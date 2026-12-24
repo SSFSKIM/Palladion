@@ -358,7 +358,7 @@ def gather(scene) -> None:
     last thing before the package is written."""
     from palladion.expr import Op
 
-    from palladion.timeline.view import _replace_reads
+    from palladion.timeline.view import replace_reads
 
     root = scene.root
     lifted, stack = {}, [root]
@@ -402,7 +402,7 @@ def gather(scene) -> None:
             return group.read(name, e.owner.component, captured=e.owner.captured)
         return None
 
-    _replace_reads(root, leaf)
+    replace_reads(root, leaf)
     scene.stand_in(lifted)
 
 

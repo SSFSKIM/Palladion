@@ -12,10 +12,9 @@ from palladion.core import PaintUse
 from palladion.core.nodes import SURFACE_MAPS, SurfaceMap
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.frame import is_live
 from palladion.mobject.values import fold
 from palladion.paint.images import ImagePaint
-
-from .placing import is_live
 
 
 def _refuse(message: str, fix: str):

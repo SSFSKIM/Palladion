@@ -5,6 +5,11 @@ severity = "error"
 summary = "A node's ways of standing before the camera (Node.world), its WorldChoice, Distance or Brightness, or the camera it is seen by, hold what cannot be: a layer in the world without a distance above 0, an entry without a moment, a layer inside another."
 fix = "Correct what is named. at_distance() on the outermost group that is to stand in the world, and a perspective camera, make a valid layer."
 
+[LAYER_BEHIND]
+severity = "warning"
+summary = "move_to_distance(...) puts something behind the camera, where it is not seen: a distance is counted from where the camera first stood, and it has travelled farther than that."
+fix = "Give a distance greater than the camera has come, or leave the thing where it was."
+
 [LAYER_UNSUPPORTED]
 severity = "error"
 summary = "A layer in the world, or a brightness, where it is not drawn yet: beside 3D content, with a blend other than Normal, Plus and Multiply, or in a layer whose place cannot be followed."

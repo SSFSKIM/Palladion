@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import struct
 import subprocess
@@ -16,6 +17,7 @@ import pytest
 
 import palladion as P
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.world import BehindCameraWarning
 from palladion.layout.tests.test_number_items import measured  # noqa: F401
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
 
@@ -156,26 +158,28 @@ def test_a_camera_of_another_lens_has_the_frame_true_where_its_units_are(frames)
 
 def test_a_line_after_a_play_moves_a_thing_from_one_way_of_standing_to_another_without_a_jump(frames):
     x = dot(2, 1)
-    s = scene(x, dot(key="other"))
+    s = scene(x, dot(key="other"), dot(key="hill").at_distance(50))
     camera = s.camera
 
     def move():
         s.play(camera.animate.travel(3), camera.frame.animate.scale(.9).shift(.2 * P.RIGHT))
 
-    for line in (lambda: x.at_distance(30), x.make_flat, lambda: x.at_distance(50), x.fix_in_frame, x.unfix_from_frame):
+    for line in (lambda: x.at_distance(30), lambda: x.at_distance(None), lambda: x.at_distance(50), x.fix_in_frame, x.unfix_from_frame):
         move()
         line()
     move()
     seen = []
     for f in frames(s, *range(0, 60)):
-        seen.append(f.world[0].at(2, 1) if f.world else None)
+        seen.append(f.world[-1].at(2, 1) if len(f.world) > 1 else None)
+        if len(seen) > 30 and seen[-1] is not None:
+            assert f.world[1].z == pytest.approx(f.world[0].z, abs=1e-4)  # 50 is 50, whenever it is said
     m = Model(s.to_wire())
-    [entries] = [m.comp.Nodes(i) for i in range(m.comp.NodesLength()) if m.comp.Nodes(i).WorldLength()]
+    [entries] = [n for i in range(m.comp.NodesLength()) if (n := m.comp.Nodes(i)).WorldLength() > 1]
     assert [entries.World(k).Stands() for k in range(entries.WorldLength())] == [0, 1, 0, 2, 1]
     assert [i for i, p in enumerate(seen) if p is not None] == [*range(10, 20), *range(30, 40)]
 
 
-@pytest.mark.parametrize("line", ["at_distance", "make_flat", "fix_in_frame"])
+@pytest.mark.parametrize("line", ["at_distance", "at_none", "fix_in_frame"])
 def test_the_place_at_the_line_is_the_place_before_it(frames, line):
     x, mark = dot(2, 1), P.Dot()
     s = scene(x, mark)
@@ -184,7 +188,7 @@ def test_the_place_at_the_line_is_the_place_before_it(frames, line):
     mark.always.move_to(s.camera.project(x))  # where it is seen, by the engine's own read
     s.play(s.camera.animate.travel(3), s.camera.frame.animate.shift(P.LEFT))
     s.play(P.Wait(.2))
-    getattr(x, line)(*((40,) if line == "at_distance" else ()))
+    {"at_distance": lambda: x.at_distance(40), "at_none": lambda: x.at_distance(None), "fix_in_frame": x.fix_in_frame}[line]()
     s.play(P.Wait(.2))
     before, after = frames(s, 11, 13)
     assert min(np.abs(p[4:] - before.flat[-1][4:]).max() for p in after.flat) < 1e-5
@@ -222,6 +226,148 @@ def test_a_copy_stands_as_the_original_does_and_then_goes_its_own_way(frames):
     both, apart = frames(s, 13, 25)
     assert both.z == [5, 5] and np.allclose(both.world[0].map, both.world[1].map) and both.world[0].map[0] == pytest.approx(2)
     assert apart.z == [8, 5]
+
+
+@pytest.mark.parametrize("copies", [1, 2, 3])
+def test_a_copy_of_a_copy_keeps_the_distance_it_was_laid_out_at(frames, copies):
+    x = dot(1).at_distance(10)
+    s = scene(x)
+    s.play(x.animate.move_to_distance(5))
+    y = x
+    for _ in range(copies):
+        y = y.copy()
+    s.add(y)
+    s.play(P.Wait(1))
+    f, = frames(s, 15)
+    assert f.z == pytest.approx([5, 5]) and [m.map[0] for m in f.world] == pytest.approx([2, 2])
+
+
+def test_a_copy_of_what_never_moved_grows_as_it_is_brought_nearer(frames):
+    x = dot(1).at_distance(10)
+    s = scene(x)
+    s.play(P.Wait(1))
+    near, nearer = x.copy(), x.copy().copy()
+    near.move_to_distance(4)
+    nearer.move_to_distance(2)
+    s.add(near, nearer)
+    s.play(P.Wait(1))
+    f, = frames(s, 15)
+    assert f.z == pytest.approx([10, 4, 2]) and [m.map[0] for m in f.world] == pytest.approx([1, 2.5, 5])
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_a_copy_of_a_part_stands_as_the_whole_does_and_is_a_part_again_in_it(frames, before):
+    pair = P.VGroup(dot(1), dot(-1)).at_distance(10)
+    s = scene(pair)
+    if before:
+        alone = pair[0].copy()
+        s.add(alone, P.VGroup(pair[1].copy(), dot()).at_distance(30))
+    s.play(pair.animate.move_to_distance(5))
+    if not before:
+        alone = pair[0].copy()
+        s.add(alone)
+    s.play(P.Wait(1))
+    f, = frames(s, 15)
+    assert f.z == pytest.approx([30, 10, 5] if before else [5, 5])
+    assert [m.map[0] for m in f.world] == pytest.approx([1, 1, 2] if before else [2, 2])
+
+
+def test_a_distance_is_counted_from_where_the_camera_first_stood_whenever_it_is_said(frames):
+    here, later = dot(1).at_distance(24), dot(2)
+    s = scene(here, later)
+    s.play(s.camera.animate.travel(3), s.camera.frame.animate.scale(.8))  # which comes 4 nearer
+    s.camera.travel(1)
+    s.play(P.Wait(1))
+    later.at_distance(24)
+    new = dot(-1).at_distance(12)
+    s.add(new)
+    s.play(new.animate.move_to_distance(10))
+    first, last = frames(s, 20, 30)
+    assert first.z == pytest.approx([16, 16, 4], abs=1e-3) and last.z == pytest.approx([16, 16, 2], abs=1e-3)
+    # What is new is laid out for the camera there, and what was there is where it was seen.
+    assert first.world[-1].at(-1) == pytest.approx([-1 / .8, 0]) and last.world[-1].map[0] == pytest.approx(2 / .8)
+
+
+def test_however_the_camera_came_there_a_distance_is_the_same(frames):
+    s = scene(dot().at_distance(30))
+    s.camera.travel(2)
+    move = s.camera.animate.set(look_at=(1, 5, 0))
+    s.play(move)
+    s.play(s.camera.animate.set(distance=17))
+    s.play(s.camera.animate(rate_func=P.there_and_back).travel(9))
+    s.add(dot().at_distance(30))
+    s.play(P.Wait(1))
+    f, = frames(s, 35)
+    assert f.z == pytest.approx([30 - 3 - 3] * 2)
+
+
+def test_what_goes_behind_the_camera_by_its_number_is_told(frames):
+    s = scene(x := dot().at_distance(24))
+    s.play(s.camera.animate.travel(8))
+    with pytest.warns(BehindCameraWarning, match=r"move_to_distance\(5\).* 8 units forward"):
+        s.play(x.animate.move_to_distance(5))
+    with pytest.raises(ValueError, match=r"at_distance\(6\).* 8 units forward"):
+        dot().at_distance(6)
+
+
+def test_a_group_is_made_flat_with_all_that_is_in_it(frames):
+    trees = P.VGroup(dot(1).at_distance(9), P.VGroup(dot(2).at_distance(12), dot(3)))
+    s = scene(trees, dot().at_distance(50))
+    trees.at_distance(None)
+    s.play(s.camera.animate.travel(3))
+    assert frames(s, 10)[0].z == pytest.approx([47])
+
+    trees = P.VGroup(dot(1).at_distance(9), dot(2).at_distance(12))
+    s = scene(trees, dot().at_distance(50))
+    s.play(s.camera.animate.travel(3))
+    trees.at_distance(None)
+    s.play(s.camera.animate.travel(3))
+    after, = frames(s, 15)
+    assert len(after.world) == 1
+    assert [_on(m, (at, 0))[0] for m, at in zip(after.flat, (1, 2), strict=True)] == pytest.approx([1 * 9 / 6, 2 * 12 / 9])  # where they were seen
+
+
+def test_a_thing_leaves_the_world_amid_a_play_too(frames):
+    s = scene(x := dot(1).at_distance(9))
+    s.play(P.Sequential(P.Wait(.5), P.Do(x.at_distance, None), P.Wait(.5)))
+    first, last = frames(s, 2, 8)
+    assert first.z == [9] and not last.world and len(last.flat) == 1
+
+
+def test_a_shadow_goes_with_what_casts_it():
+    s = scene(P.Square(fill_opacity=1).set_shadow().at_distance(10), dot())
+    s.play(s.camera.animate.travel(5))
+    m = Model(s.to_wire())
+    nodes = [m.comp.Nodes(i) for i in range(m.comp.NodesLength())]
+    layer = [i for i, n in enumerate(nodes) if n.WorldLength()]
+
+    def inside(i):
+        return i in layer or i >= 0 and nodes[i].Parent() >= 0 and inside(nodes[i].Parent())
+
+    assert len(layer) == 1 and all(inside(i) for i, t in enumerate(m.types) if t not in ("Dot", "Camera", "Tracker", "View")
+                                   and nodes[i].Parent() >= 0), m.types
+
+
+# -- what turns into another -----------------------------------------------------------------------------
+def test_what_replaces_a_thing_stands_as_that_did(frames):
+    x = dot(1).at_distance(10)
+    s = scene(x)
+    s.play(x.animate.move_to_distance(5), s.camera.animate.travel(1))
+    y, z = P.Square(.5).move_to((1, 0, 0)), x.copy().set_color(P.RED)
+    s.play(P.ReplacementTransform(x, z))
+    s.play(P.ReplacementTransform(z, y))
+    s.play(P.Wait(1))
+    for f in frames(s, 12, 19, 20, 25, 30, 35):
+        assert f.z == pytest.approx([4]) and f.world[0].at(1) == pytest.approx([2.5, 0]) and not f.flat
+
+
+def test_a_target_made_from_the_thing_itself_is_no_other_place():
+    x = dot().at_distance(10)
+    s = scene(x)
+    s.play(x.animate.move_to_distance(5))
+    s.play(P.Transform(x, x.copy().shift(P.UP)))
+    s.play(P.Transform(x, P.Square()))
+    s.to_wire()
 
 
 # -- what is one layer --------------------------------------------------------------------------------
@@ -285,6 +431,79 @@ def test_a_shift_of_the_lens_shows_what_is_higher(frames):
     s = scene(dot().at_distance(10), dot().at_distance(40))
     s.play(s.camera.animate.set(lens_shift=(0, 1)))
     assert [x.at() for x in frames(s, 10)[0].world] == [pytest.approx([0, -1])] * 2  # near and far alike
+
+
+def test_a_read_of_the_lens_changes_nothing(frames):
+    """Neither a scene of 2D things, nor what is sharp under a camera of another lens."""
+    def made(read, fov=45 * P.DEGREES):
+        s = P.Scene(fps=10, camera=P.Camera(fov=fov))
+        s.add(dot().at_distance(30), dot().at_distance(5))
+        s.camera.aperture = .3
+        if read:
+            s.camera.focus, s.camera.lens_shift
+        s.play(s.camera.animate.travel(1))
+        return s
+
+    plane = 4 / math.tan(22.5 * P.DEGREES)
+    for read in (False, True):
+        f, = frames(made(read), 0)
+        assert [x.blur for x in f.world] == pytest.approx([.3 * plane * abs(z - plane) / (z * plane) for z in (30, 5)])
+    s = scene(dot())
+    s.camera.focus, s.camera.aperture
+    assert "Camera" not in Model(s.to_wire()).types
+
+
+def test_values_drive_the_lens_and_the_distance_as_numbers_do(frames):
+    v, x = P.ValueTracker(10), dot(1)
+    x.at_distance(v.value)
+    s = scene(x, dot().at_distance(40))
+    s.camera.set(focus=v.value * 2, aperture=v.value / 100)
+    s.play(v.animate.set_value(20))
+    x.move_to_distance(v.value / 2)
+    s.play(s.camera.animate.set(focus=v.value / 2))
+    s.play(v.animate.set_value(10))
+    first, then, last = frames(s, 0, 20, 30)
+    assert first.z == [40, 10] and first.world[1].blur == pytest.approx(.1 * 20 * 10 / (10 * 20))
+    assert then.z == pytest.approx([40, 10]) and then.world[1].blur == pytest.approx(0, abs=1e-9)
+    assert last.z == pytest.approx([40, 5]) and last.world[1].blur == pytest.approx(0, abs=1e-9)
+
+
+def test_a_pull_of_the_focus_moves_nothing(frames):
+    near, mark = dot().at_distance(10), P.Dot()
+    s = scene(near, mark)
+    mark.always.next_to(near, P.UP)
+    s.play(s.camera.animate.set(focus=near, aperture=.3))
+    assert frames(s, 10)[0].world[0].blur == pytest.approx(0, abs=1e-9)
+    s = scene(near := dot().at_distance(10), mark := P.Dot())
+    mark.always.next_to(near, P.UP)
+    s.play(s.camera.animate.set(lens_shift=(1, 0)))
+    with pytest.raises(DiagnosticError, match=r"camera\.project"):
+        s.to_wire()
+
+
+# -- moves that overlap ----------------------------------------------------------------------------------
+def test_moves_of_the_camera_that_overlap_add_up(frames):
+    def ends(*moves):
+        s = scene(dot().at_distance(30))
+        s.play(*moves(s.camera) if callable(moves) else [m(s.camera) for m in moves])
+        s.play(s.camera.animate.travel(1))
+        s.to_wire()
+        f, g = frames(s, 5, 20)
+        return f, g
+
+    half, last = ends(lambda c: c.animate.travel(4), lambda c: c.animate(run_time=.5).travel(2, aside=1),
+                      lambda c: c.frame.animate.scale(.5))
+    assert last.z == pytest.approx([30 - 7 - 10]) and last.world[0].at()[0] == pytest.approx(-20 / (30 - 17))
+    assert half.z == pytest.approx([30 - 2 - 2 - 20 * (1 - 6 / 8)], abs=.35)
+    _, last = ends(lambda c: c.animate.set(look_at=(0, 5, 0)), lambda c: c.animate.set(distance=18))
+    assert last.z == pytest.approx([30 - 8])
+    s = scene(dot().at_distance(30))
+    go = s.camera.animate.travel(2)
+    s.play(go, s.camera.animate.travel(1))
+    s.play(go)
+    assert frames(s, 20)[0].z == pytest.approx([25])
+    _, last = ends(lambda c: c.animate.orbit(.1), lambda c: c.animate.orbit(.2), lambda c: c.animate.orbit(-.3))
+    assert last.z == pytest.approx([29])
 
 
 # -- by where a thing is seen ------------------------------------------------------------------------------
@@ -365,6 +584,86 @@ def moves_at_once():
     dot().at_distance(9).move_to_distance(4)
 
 
+def moves_with_a_value():
+    dot().at_distance(9).move_to_distance(P.ValueTracker(4).value)
+
+
+def moves_what_is_new():
+    s = scene(dot())
+    s.play(P.Wait(1))
+    dot().at_distance(9).move_to_distance(4)
+
+
+def moves_as_it_comes():
+    s = scene(dot())
+    s.play(P.Wait(1))
+    s.add(x := dot().at_distance(9))
+    x.move_to_distance(4)
+    return s
+
+
+def moves_as_the_film_opens():
+    s = scene(x := dot().at_distance(9))
+    s.play(P.Sequential(P.Do(x.move_to_distance, 4), P.Wait(1)))
+    return s
+
+
+def laid_out_twice_at_once():
+    s = scene(dot())
+    s.play(P.Wait(1))
+    s.add(x := dot().at_distance(9))
+    x.at_distance(4)
+    return s
+
+
+def let_go_of_in_the_world():
+    dot().at_distance(9).unfix_from_frame()
+
+
+def turns_into_what_is_elsewhere():
+    s = scene(x := dot().at_distance(9))
+    s.play(s.camera.animate.travel(2))
+    s.play(P.ReplacementTransform(x, dot(1).at_distance(30)))
+    return s
+
+
+def turns_from_flat():
+    s = scene(x := dot())
+    s.play(s.camera.animate.travel(2), P.ReplacementTransform(x, dot(1).at_distance(30)))
+    return s
+
+
+def takes_the_shape_of_what_is_elsewhere():
+    s = scene(x := dot().at_distance(9))
+    s.play(s.camera.animate.travel(2))
+    s.play(P.Transform(x, dot(1).at_distance(30)))
+    return s
+
+
+def a_part_of_its_own():
+    pair = P.VGroup(dot(), dot()).at_distance(9)
+    pair[0].at_distance(5)
+
+
+def a_part_made_flat():
+    pair = P.VGroup(dot(), dot()).at_distance(9)
+    s = scene(pair)
+    s.play(P.Wait(1))
+    pair[0].at_distance(None)
+
+
+def a_part_moved():
+    pair = P.VGroup(dot(), dot()).at_distance(9)
+    s = scene(pair)
+    s.play(pair[0].animate.move_to_distance(5))
+
+
+def amid_a_move_of_the_camera():
+    s = scene(x := dot())
+    s.play(P.Sequential(s.camera.animate.travel(2), P.Do(x.at_distance, 30)))
+    return s
+
+
 def copied_when_fixed():
     s = scene(x := dot())
     s.play(P.Wait(1))
@@ -387,9 +686,16 @@ def goes_two_ways():
     (flat_travels, r"camera\.travel\(\.\.\.\) .*`hills\.at_distance\(60\)`"), (flat_opens, r"camera\.aperture .*at_distance"),
     (within, "at one distance. Give the group one"), (follows_the_layout, r"`scene\.camera\.project\(thing\)`"),
     (beside_a_ball, "not built yet.*leave the drawing flat"), (moves_flat, r"`x\.at_distance\(20\)`"),
-    (moves_at_once, r"Write x\.at_distance\(4\)"), (copied_when_fixed, r"copy\.fix_in_frame\(\)"),
-    (lambda: dot().at_distance(0), "above 0"), (lambda: dot().at_distance(None), r"x\.make_flat\(\)"),
-    (lambda: dot().animate.at_distance(3), r"`\.animate\.move_to_distance\(d\)`"),
+    (moves_at_once, r"Write x\.at_distance\(4\)"),
+    (moves_with_a_value, r"no play has shown"), (moves_what_is_new, r"Write x\.at_distance\(4\)"),
+    (moves_as_it_comes, r"at the moment it is laid out for"), (moves_as_the_film_opens, "at the moment it is laid out for"),
+    (laid_out_twice_at_once, "at the moment it is laid out for"), (let_go_of_in_the_world, r"at_distance\(None\)"),
+    (turns_into_what_is_elsewhere, "Give what it turns into no distance"),
+    (turns_from_flat, "Give what it turns into no distance"), (takes_the_shape_of_what_is_elsewhere, "stand differently"),
+    (a_part_of_its_own, "call it on the whole"), (a_part_made_flat, "call it on the whole"), (a_part_moved, "call it on the whole"),
+    (amid_a_move_of_the_camera, "between two plays"), (copied_when_fixed, r"copy\.fix_in_frame\(\)"),
+    (lambda: dot().at_distance(0), "above 0"), (lambda: dot().at_distance(None, shutter=True), "is flat"),
+    (lambda: dot().animate.at_distance(None), r"P\.Do\(x\.at_distance, None\)"), (lambda: dot().animate.at_distance(3), r"`\.animate\.move_to_distance\(d\)`"),
     (lambda: dot().at_distance(bottom=5, top=40, distance=5), "a few strips"), (lambda: P.Sphere().at_distance(5), "3D world"),
     (looks_at_it, "focus=it"), (goes_two_ways, "one after the other")])
 def test_what_cannot_be_says_what_to_write(script, says):

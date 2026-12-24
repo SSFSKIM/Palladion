@@ -36,4 +36,4 @@
 #     Camera.frame_distance; WorldChoice, Distance, Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen,
 #     PlaceIn), and a snapshot's world and Draw2D.brightness.
 version = 49
-fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"
+fingerprint = "e2916a350639d1422eeec6887bd6e1624feaf0ddb2eb916185820b72d00af69f"

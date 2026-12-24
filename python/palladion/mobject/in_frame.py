@@ -59,7 +59,7 @@ def release(handle) -> None:
 
     for m in handle.get_family():
         m.__dict__.pop(_MARK, None)
-    for n in family_nodes([handle], "make_flat"):
+    for n in family_nodes([handle], "at_distance"):
         unmark(n)
 
 

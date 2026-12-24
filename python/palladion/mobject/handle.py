@@ -386,6 +386,9 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         `SurroundingRectangle`, `DashedVMobject`, `Cutout`, `Flash`) is held with it, and so is what held axes
         draw and label (`ax.plot(f)`, `ax.get_area(...)`). What is made of a point, `P.Dot(ax.c2p(1, 2))`, is
         not: call it there too."""
+        from .world import _whole
+
+        _whole(self, "fix_in_frame")
         in_frame.fix(self)
         return self
 
@@ -393,36 +396,32 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         """The undoing of `fix_in_frame()`: from this line on the object is a part of the picture again, where it is seen."""
         from .world import make_flat
 
-        return make_flat(self)
+        return make_flat(self, "unfix_from_frame")
 
     def at_distance(self, distance, seen_at=None, shutter: bool | None = None, *, bottom=None, top=None) -> Mobject:
-        """Stands the drawing in the world, `distance` units ahead of the camera: `hills.at_distance(60)`. What is drawn
-        flat is at 20. It looks as it did before: as large, at the same place, its lines as wide. The distance shows as the
-        camera travels (what is near passes faster), as `scene.camera.focus` picks what is sharp, and in what covers what:
-        the nearer over the farther. One object, or a `VGroup`, is one flat picture at one distance.
+        """Stands the drawing in the world, `distance` units ahead of where the camera first stood: `hills.at_distance(60)`.
+        What is drawn flat is at 20. It looks as it did before: as large, at the same place, its lines as wide. The distance
+        shows as the camera travels (what is near passes faster), as `scene.camera.focus` picks what is sharp, and in what
+        covers what: the nearer over the farther. One object, or a `VGroup`, is one flat picture at one distance.
+        `at_distance(None)` makes it flat again, over what stands in the world.
 
-        It is laid out for the camera of the first frame, or, made after a play, of that line. `seen_at` names another
-        moment, `move.end` or seconds, whose picture you lay it out in. On an object already on the film,
-        the call keeps it where it is seen at that line. `shutter`: whether motion blurs it; unless said, what
-        only the camera moves blurs, and what moves or changes shape by itself stays sharp."""
+        It is laid out for the camera of the first frame, or, made after a play, of that line. On an object already on the
+        film, the call keeps it where it is seen at that line. The distance is counted from where the camera first stood all
+        the same: after `camera.travel(8)`, `at_distance(24)` is 16 ahead of it. `seen_at` names another moment, `move.end` or
+        seconds, whose picture you lay it out in; its distance is counted from where the camera is then.
+        `shutter`: whether motion blurs it; unless said, what only the camera moves blurs, and what moves or changes shape by
+        itself stays sharp."""
         from .world import at_distance
 
         return at_distance(self, distance, seen_at, shutter, bottom, top)
 
     def move_to_distance(self, distance) -> Mobject:
         """Moves an object that has an `at_distance` nearer or farther, as a thing that walks: it grows as it comes. The
-        distance is counted as `at_distance`'s is, from where the camera stood then, and not from where it has travelled since.
+        distance is counted as `at_distance`'s is, and not from where the camera has travelled since.
         `play(fox.animate.move_to_distance(8))`. A line of its own after a play jumps there; a value is followed."""
         from .world import move_to_distance
 
         return move_to_distance(self, distance)
-
-    def make_flat(self) -> Mobject:
-        """Takes the object out of the world, from this line on: flat in the picture again, where and as large as it is
-        seen, over what stands in the world. The undoing of `at_distance`."""
-        from .world import make_flat
-
-        return make_flat(self)
 
     def replace_submobject(self, index: int, new_submob) -> Mobject:
         """OpenGL Mobject's: `new_submob` takes the member's place at `index`."""
@@ -1102,7 +1101,7 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
         how = f"set `mob.{method}` before the first animation of it is made"
     else:
         form = _RECORDED_AS.get(method, f"{method}(...)")
-        over = "" if method in ("visible", "z_index", "set_z_index", "set_order", "at_distance", "make_flat", "fix_in_frame",
+        over = "" if method in ("visible", "z_index", "set_z_index", "set_order", "at_distance", "fix_in_frame",
                                 "unfix_from_frame") else \
             f", or `mob.animate.{form}` to change it over a time"
         how = (f"to change it at a moment of that timeline, write `{at_once(form)}` there{over}; to change it from the "
