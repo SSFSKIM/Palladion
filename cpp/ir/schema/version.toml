@@ -47,4 +47,4 @@
 #     world and Draw2D.brightness.
 # 55: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
 version = 55
-fingerprint = "e48b0ad411ec1d53ba2771521bde042adeb71c8202362f02f013a8c3f104fbba"
+fingerprint = "1a5dd562ad6a4b2d4ffb319de037eff77962c4784f29063ac3c1191c97b09a26"
