@@ -29,7 +29,7 @@ target_compile_options(pld-exact-judge PRIVATE -Wall -Wextra)
 target_link_libraries(pld-exact-judge PRIVATE pld_reference_paint_scene pld_reference_paint_points pld_reference)
 set_target_properties(pld-exact-judge PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-pld_test(pld_reference_paint_layer_test SOURCES tests/layer_test.cpp DEPS pld_reference_paint_scene pld_ir_build LABELS reference)
+pld_test(pld_reference_paint_layer_test SOURCES tests/layer_test.cpp tests/lit_test.cpp DEPS pld_reference_paint_scene pld_ir_build LABELS reference)
 target_include_directories(pld_reference_paint_layer_test PRIVATE src)
 
 # Packages made by the SDK, their pixels worked out by hand; and what the sources include.

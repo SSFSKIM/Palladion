@@ -242,7 +242,7 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
           there = moved(*l.picture, map);
         } else {
           for (const Draw& d : l.picture->draws)
-            if (d.paint.kind == Paint::Kind::Image) throw Refused("an image in a sharp layer that is stretched, by points");
+            if (d.paint.image) throw Refused("an image in a sharp layer that is stretched, by points");
         }
         Rgba v;
         for (int b = 0; b < side; ++b)

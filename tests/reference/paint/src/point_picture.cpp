@@ -622,8 +622,8 @@ struct Painter {
         if (!shows) continue;
         const Straight s = d.paint.kind == Paint::Kind::Soft    ? drawn_from(d.paint, p, random, draws)
                            : d.paint.kind == Paint::Kind::Image ? straight(d.paint, imaged(d.paint, to_own(d.paint, pixels && !d.paint.pixelated && !d.paint.pointwise ? P2{std::floor(p.x) + 0.5, std::floor(p.y) + 0.5} : p), p, random, pixels))
-                           : d.paint.kind == Paint::Kind::Field ? fielded(d.paint, p, pixels)
-                           : d.paint.kind == Paint::Kind::Form  ? formed(d.paint, p, pixels, white)
+                           : d.paint.kind == Paint::Kind::Field ? fielded(d.paint, p, pixels && !d.paint.pointwise)
+                           : d.paint.kind == Paint::Kind::Form  ? formed(d.paint, p, pixels && !d.paint.pointwise, white)
                                                                 : colour(d.paint, p);
         const double a = s.a * clip(d.alpha);
         const double c = a * d.paint.bright;

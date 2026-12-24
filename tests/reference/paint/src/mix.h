@@ -28,7 +28,7 @@ class Shader {
   Rgba of_pixel(double i, double j, int level) const;
   /// Whether what it paints at the points of a frame's pixel takes something that is read once for all of it: a Field's
   /// grain, a Form's strokes.
-  bool has_beside() const { return lit_ && draw_->paint.image != nullptr; }
+  bool has_beside() const { return lit_ && draw_->paint.image != nullptr && !draw_->paint.pointwise; }
   lit::Beside beside(double i, double j, int level) const;
   Rgba at(double x, double y, const lit::Beside& beside) const;
   /// Of an image whose pixels are squares, the lines between them: a x + b y + c is `first`, one more, and so on to
