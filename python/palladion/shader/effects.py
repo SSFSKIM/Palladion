@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from palladion.core import Shader, ShaderValue
+from palladion.core.fields import FieldColumn
 from palladion.core.shaders import REACH_UNITS, WRAPS, Sampler
 from palladion.expr import Expr, call_site, where
 from palladion.mobject import at_line
@@ -102,6 +103,8 @@ class _Shader(Mobject):
                 textures[name] = source.pixels(source.found(value, what, directory), what)
             elif isinstance(value, np.ndarray) and value.ndim == 3:
                 textures[name] = source.checked(value, what)
+            elif isinstance(value, FieldColumn):
+                textures[name] = value
             elif isinstance(value, ShaderSampler):
                 samplers[name] = value._core
             elif isinstance(value, _Shader):
