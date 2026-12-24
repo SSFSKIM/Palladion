@@ -74,7 +74,14 @@ An author writes a lit scene with glass, glows, drawings on cards and labels, an
 | Glass over the shutter | – | 1.7 | 2.1 |
 | *The same scene without light, one fused node* | 1.6 | 4.0 | 3.6 |
 
-About half of what light adds is not light: its surfaces, shading and lookup are nodes of their own. They cost far more than what they compute or move (about 4,000 cycles a pixel for 1.2 ms), so lean kernels by tile class come first, then the light made where the triangle is fetched (gpu-driven-rendering, before the clusters).
+About half of what light adds is not light: its surfaces, shading and lookup are nodes of their own. They cost far more than what they compute or move (about 4,000 cycles a pixel for 1.2 ms), so lean kernels by tile class come first, then the light made where the triangle is fetched (gpu-driven-rendering, before the clusters). *First timing of the lean kernels* (L4 at about 1,965 MHz, 1080p, `classroom` / `gearbox`; kernels cut by hand, so only the times count, without what the list below costs):
+
+| ms of the pass | today | lean |
+|---|---:|---:|
+| Find the surfaces | 0.52 / 0.57 | 0.20 / 0.21, a pixel's one triangle alone |
+| Their light | 0.83 / 0.82 | 0.56 / 0.59, one surface a pixel; 0.46 without rectangle lamps |
+
+*Form:* one plain kernel over the whole picture files the pixels it can't do in a list, and the general kernel runs over that list. So here the classes are **pixels and not tiles**, and no sorting pass is needed. Rectangle lamps are a choice of pipeline for the view; colours by formula and images stay in the plain kernel, since cutting them out saves nothing.
 
 **The picture has a floor beside this budget (the owner, 2026-12-24).** Speed and quality are improved together, by better engineering, and neither is bought with the other: a form that is faster because the picture gets visibly worse isn't an improvement. So no row reaches its time by going below its floor. **The floor: at normal size and in motion, nobody notices a difference from the exact picture.**
 
