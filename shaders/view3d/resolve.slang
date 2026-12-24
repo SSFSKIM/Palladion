@@ -56,6 +56,7 @@ struct Resolve {
     uint width;
 #ifdef VIEW_IDS
     Shaded* shaded;
+    uint2 entity;  // the entities' texture; where `entities` is null, the films' (see_through.slang), or all ones
 #else
     DescriptorHandle<Texture2DMS<float4>> opaqueColor;
 #endif
@@ -64,9 +65,31 @@ struct Resolve {
     DescriptorHandle<Kept<float4>> outOW;
     DescriptorHandle<Kept<float4>> outS;
     DescriptorHandle<Kept<uint>> outEdge;
+#ifndef VIEW_IDS
     DescriptorHandle<WTexture2D<uint>> outEntity;
+#endif
     DescriptorHandle<WTexture2D<float>> outDepth;
 };
 #endif
 [[vk::push_constant]] ConstantBuffer<Resolve> gScene;
 #define gRes gScene
+#ifdef VIEW_IDS
+// Drawn by VulkanCore alone; Metal, which these modules are compiled for too, makes no handle of a number.
+struct Entity {
+    static void Store(int2 p, uint v) {
+        __target_switch {
+            case metal: return;
+            default: DescriptorHandle<WTexture2D<uint>>(gRes.entity).Store(p, v);
+        }
+    }
+};
+float4 filmAt(int2 p, int s) {
+    __target_switch {
+        case metal: return float4(0.0);
+        default: return loadMS(DescriptorHandle<Texture2DMS<float4>>(gRes.entity), p, s);
+    }
+}
+#define ENTITY Entity
+#else
+#define ENTITY gRes.outEntity
+#endif

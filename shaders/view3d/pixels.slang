@@ -11,6 +11,19 @@ void resolvePixel(int2 p) {
     uint front = kNoDraw;
 #ifdef VIEW_IDS
     opaqueSamples(p, words, front);
+#ifndef VIEW_OPAQUE_ONLY
+    if (gRes.entities == nullptr && gRes.entity.x != 0xffffffffu) {
+        // The films lie over all else that the pixel shows: where it has a list they are in that.
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+            const float4 f = filmAt(p, int(s));
+            if (f.a == 0.0) continue;
+            const float through = 1.0 - f.a;
+            const float4 o = float4(unpackHalf2(words[s].x), unpackHalf2(words[s].y)) * through;
+            const float3 l = float3(unpackHalf2(words[s].z), unpackHalf2(words[s].w).x) * through + f.rgb;
+            words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a + f.a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
+        }
+    }
+#endif
 #else
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         Acc acc = emptyAcc();
@@ -27,6 +40,9 @@ void visit(int2 p, bool ours, uint lane) {
 }
 #else
 #include "tail_route.slang"
+#ifdef VIEW_PLACES
+#include "places.slang"
+#endif
 #include "tail_enqueue.slang"
 static const uint kNoTicket = 0xFFFFFFFFu;  // bumpRefused's
 groupshared bool groupListed[64];
@@ -48,13 +64,18 @@ void visit(int2 p, bool ours, uint lane) {
         gRes.outOW.Store(p, float4(32.0, 32.0, 32.0, 1.0));
         gRes.outS.Store(p, float4(32.0, 32.0, 32.0, 0.0));
         gRes.outEdge.Store(p, 0u);
-        if (gRes.entities != nullptr) gRes.outEntity.Store(p, 0u);
+        if (gRes.entities != nullptr) ENTITY.Store(p, 0u);
         gRes.outDepth.Store(p, 0.0);
     }
 #endif
     const uint width = gScene.step[0].size.x, pixels = width * gScene.step[0].size.y;
     const uint pixel = uint(p.y) * width + uint(p.x);
-    const uint links = ours ? gRes.heads[pixels + pixel] : 0u;
+#ifdef VIEW_PLACES
+    const uint cells = cellCount(gScene.step[0].size.xy), cell = cellOf(uint2(p), width);
+#else
+    const uint cells = pixels, cell = pixel;
+#endif
+    const uint links = ours ? gRes.heads[cells + cell] : 0u;
     const uint work = tailClass(links);
     const bool listed = links != 0u && work == 0u;
 #ifdef VIEW_IDS
@@ -96,10 +117,15 @@ void visit(int2 p, bool ours, uint lane) {
     gRes.outOW.Store(p, float4(0));
     gRes.outS.Store(p, float4(0));
     gRes.outEdge.Store(p, 0u);
-    if (gRes.entities != nullptr) gRes.outEntity.Store(p, 0u);
+    if (gRes.entities != nullptr) ENTITY.Store(p, 0u);
     gRes.outDepth.Store(p, 0.0);
 #endif
-    if (!bumpRefused(ticket)) putTicket(gRes.heads + max(2u * pixels, 5u * 4096u), ticket, pixel, gRes.heads[pixel]);
+#ifdef VIEW_PLACES
+    const uint whose = listed ? pixel | links << 28 : pixel;  // csLists reads the length above the pixel
+#else
+    const uint whose = pixel;
+#endif
+    if (!bumpRefused(ticket)) putTicket(gRes.heads + max(2u * cells, 8u * 4096u), ticket, whose, gRes.heads[cell]);
 }
 #endif
 

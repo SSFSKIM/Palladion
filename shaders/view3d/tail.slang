@@ -4,9 +4,14 @@
 // One 32-thread group per ticket. firstRow is this page's capacity;
 // width is its ticket offset in words. The true width lives in step.
 groupshared uint groupWords[TAIL_LIMIT];
+#ifdef VIEW_PLACES
+#define TAIL_KEY 8
+#else
+#define TAIL_KEY 5
+#endif
 #if TAIL_LIMIT <= 512
-// At most 12 KiB including the permutation.
-groupshared uint tailKeys[5 * TAIL_LIMIT];
+// At most 18 KiB including the permutation.
+groupshared uint tailKeys[TAIL_KEY * TAIL_LIMIT];
 #else
 // Only for the largest class: the permutation alone is 16 KiB.
 // Reuse the now-dead head and count planes before the tickets. The
@@ -28,12 +33,16 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     int2 p = int2(pixel % width, pixel / width);
     uint start = 0;
 #if TAIL_LIMIT > 512
-    start = 5 * TAIL_LIMIT * gid.x;
+    start = TAIL_KEY * TAIL_LIMIT * gid.x;
 #endif
     // Coordinate the whole workgroup even if it spans partial subgroups.
     // Borrow slot 0 for the count, then restore the head from the ticket.
     if (lane == 0) {
+#ifdef VIEW_PLACES
+        uint gathered = tailGather(head, TAIL_LIMIT, p);
+#else
         uint gathered = tailGather(head, TAIL_LIMIT);
+#endif
         groupWords[0] = gathered;
         if (gathered == 0) gRes.report->truncated.max(1u);
     }
@@ -41,7 +50,11 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     uint count = groupWords[0];
     GroupMemoryBarrierWithGroupSync();
     if (count == 0) return;
+#ifdef VIEW_PLACES
+    if (lane == 0) groupWords[0] = seenNear(p, 0);
+#else
     if (lane == 0) groupWords[0] = head;
+#endif
     uint extent = tailExtent(count);
     Acc acc = emptyAcc();
     uint layers = 0;

@@ -112,7 +112,7 @@ struct Glass {
   U end() const { return base + kGlassFirst + glass_step::kSlots; }
 };
 Glass glass_of(bool under) { return {under ? U(kUnderSlots) : U(kSlots)}; }
-enum Pass : U { Raster, ClearHeads, InitPools, ClearSeen, ClearGlass, ClearDisplay, BuildGlass, ShapesOf, MotionOf, GlassArguments, GlassLayers, GlassResolve, ShapesOfGlass, MotionOfGlass, ReportGlass,
+enum Pass : U { Raster, ClearHeads, InitPools, ClearSeen, ClearGlass, ClearDisplay, BuildGlass, BlendFilms, ShapesOf, MotionOf, GlassArguments, GlassLayers, GlassResolve, ShapesOfGlass, MotionOfGlass, ReportGlass,
                 Views, ClearCounts, ClearOver, ClearKinds, ClearQueue, Sweep, Clear, Again, Distinct, Sort, ClearVaried, Shade, ShadeOver,
                 // The layer under the nearest surfaces, over the samples that the still tiles have been copied from.
                 RasterUnder, ShapesUnder, MotionUnder, ViewUnder, ShadeHidden, ClearOpened, ClearHidden };
@@ -132,7 +132,7 @@ std::vector<Placed> order(const Member& m, bool overlays) {
     if (m.glass) {
       out.push_back({ClearHeads, v});
       if (v == 1) out.push_back({InitPools, v});
-      for (Pass p : {ClearSeen, ClearGlass, ClearDisplay, BuildGlass, ShapesOf}) out.push_back({p, v});
+      for (Pass p : {ClearSeen, ClearGlass, ClearDisplay, BuildGlass, BlendFilms, ShapesOf}) out.push_back({p, v});
     }
     out.push_back({MotionOf, v});
     if (m.glass)
@@ -179,6 +179,13 @@ bool display_glass(const void* frame) {
   const auto display = [](const auto& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; };
   return std::ranges::any_of(s.cards, display) || std::ranges::any_of(s.runs, [&](const auto& placed) {
     return placed.run->display && std::ranges::any_of(placed.run->draws, [&](const scene::Draw3& d) { return d.translucent && display(d); });
+  });
+}
+// Whether films are blended into what is opaque: all of that is radiance, as they are.
+bool blends_films(const void* frame) {
+  const auto& s = *regions::FrameContext::from(frame).description->scene3;
+  return std::ranges::none_of(s.runs, [](const auto& placed) {
+    return placed.run->display && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& d) { return !d.translucent && d.domain == schema::RadiometricDomain::DisplayReferred; });
   });
 }
 bool has_glass(const void* frame) {
@@ -292,6 +299,7 @@ std::string name_of(Pass p, U view) {
     case ClearGlass: return of("glass.clear");
     case ClearDisplay: return of("glass.clear.display");
     case BuildGlass: return of("glass.build");
+    case BlendFilms: return of("films");
     case ShapesOf: return of("shapes");
     case ShapesOfGlass: return of("glass.shapes");
     case MotionOf: return of("motion");
@@ -428,6 +436,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
         return p;
       }
       case BuildGlass: return glass_step::build(pc.device_class, nodes.front(), o);
+      case BlendFilms: return glass_step::films(pc.device_class, nodes.front(), o);
       case MotionOf: {
         auto p = compute({own(slot(v, Motions), Read, cs), own(Color, Read, cs), own(Depth, Read, cs), own(slot(v, Ow), Write, cs), own(slot(v, S), Write, cs),
                           own(slot(v, Motion), Write, cs), own(slot(v, Near), Write, cs), own(Own, v ? Write : ReadWrite, cs)}, 1, 200'000);
@@ -688,7 +697,6 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   const U steps = c.nodes.front()->params[Steps].u, margin = f.producers.shutter->margin;
   const U width = c.width + 2 * margin, height = c.height + 2 * margin;
   const auto room = target(c.width, c.height, margin);
-  const Address pixels = Address(room.width) * room.height;
   const U overlays = U(c.nodes.front()->inputs[Overlay].size());
   const bool one = one_light(c.frame), glassy = member.glass && has_glass(c.frame);
   const auto glass_pipelines = [&] { return c.pipelines.subspan(GlassStep); };
@@ -707,7 +715,8 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
         if (auto* e = c.list.render(c.pass, {&extent, 1}, {})) e->end();
         return;
       }
-      return glass_step::record_build(c, glass_pipelines(), view, part(view, steps).step, room);
+      return glass_step::record_build(c, glass_pipelines(), view, part(view, steps).step, room, blends_films(c.frame));
+    case BlendFilms: return glass_step::record_films(c, glass_pipelines(), view, part(view, steps).step, room, blends_films(c.frame));
     case GlassArguments: return glass_step::record_arguments(c, glass_pipelines(), view);
     case ClearGlass:
     case ClearDisplay: {  // by itself: where no such light is, its texture is of one pixel
@@ -773,7 +782,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     return;
   }
   if (pass == GlassResolve) {
-    glass_step::record_resolve(c, *e, glass_pipelines(), view, pixels, address(SlotRef::own(glass.shared(Layers))) + view * kRef);
+    glass_step::record_resolve(c, *e, glass_pipelines(), view, room.width, room.height, address(SlotRef::own(glass.shared(Layers))) + view * kRef);
     e->end();
     return;
   }

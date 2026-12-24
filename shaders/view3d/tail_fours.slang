@@ -22,6 +22,9 @@ groupshared uint groupCount[kPixels];
 groupshared uint groupWrong[32];                     // a thread's samples that the order is wrong for
 #include "resolve_pixel.slang"
 #include "resolve_store.slang"
+#ifdef VIEW_PLACES
+#include "seen.slang"
+#endif
 #include "fours_order.slang"
 
 void sort(uint start, uint thread, uint extent, uint s, bool ours) {
@@ -44,15 +47,27 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     const uint width = gScene.step[0].size.x;
     const int2 p = int2(pixel % width, pixel / width);
+#ifdef VIEW_PLACES
+    if (head != 0 && thread < kNear) groupNode[start + thread] = seenNear(p, thread);  // these lists are longer than kNear
+#endif
     if (thread == 0) {
         uint n = 0;
+#ifdef VIEW_PLACES
+        if (head != 0) n = kNear;
+        for (uint cur = head; cur != 0; cur = seenNext(cur)) {
+#else
         for (uint cur = head; cur != 0; cur = gRes.nodes[8 * (cur - 1)]) {
+#endif
             if (n == kLinks) {  // never of a ticket's: its links were counted
                 gRes.report->truncated.max(1u);
                 n = 0;
                 break;
             }
+#ifdef VIEW_PLACES
+            groupNode[start + n++] = seenFar(cur);
+#else
             groupNode[start + n++] = cur;
+#endif
         }
         groupCount[local] = n;
     }

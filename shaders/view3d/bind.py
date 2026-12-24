@@ -95,24 +95,24 @@ import palladion.gpu.bump;
     # VulkanCore does not enable it. Keep the gated entries in Metal-only modules.
     build = replace(read("build"), "    int2 p =", "    if (culled(i.draw, front)) return;\n    int2 p =")
     cards = read("card_build")
-    def variants(name, text, ids=""):
+    def variants(name, text):
         emit(f"view_{name}", text)
-        emit(f"view_count_{name}", ids + "#define VIEW_COUNT_LINKS\n" + text)
-        emit(f"view_requested_{name}", ids + "#define VIEW_REQUESTED_LINKS\n" + text)
+        emit(f"view_count_{name}", "#define VIEW_COUNT_LINKS\n" + text)
+        emit(f"view_requested_{name}", "#define VIEW_REQUESTED_LINKS\n" + text)
 
     # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers.
-    ids = "#define VIEW_IDS\n"
+    ids = "#define VIEW_IDS\n#define VIEW_PLACES\n"
     variants("build_metal", build)
     variants("card_build_metal", cards)
-    mesh_gate = build.index('    [shader("fragment")] void fsBuildGated')
-    build = build[:mesh_gate].rstrip().removesuffix(chr(92)).rstrip() + "\n" + build[build.index("T1_BUILD(,"):]
     cards = cards[:cards.index("// Metal: the node")]
-    if "SV_SampleIndex" in build or "SV_SampleIndex" in cards:
+    if "SV_SampleIndex" in cards:
         raise ValueError("sample-rate entry in a VulkanCore module")
-    variants("build", build, ids)
-    variants("card_build", cards, ids)
-    emit("view_glass_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + build)
-    emit("view_glass_card_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + cards)
+    emit("view_cards", ids + cards)
+    emit("view_see", ids + (here / "see_through.slang").read_text())
+    for name in ("places", "place_build", "seen"):
+        emit(name, (here / f"{name}.slang").read_text())
+    emit("view_glass_see", "#define VIEW_GLASS\n#define VIEW_PLACES\n" + (here / "see_through.slang").read_text())
+    emit("view_glass_cards", "#define VIEW_GLASS\n#define VIEW_PLACES\n" + cards)
 
     abuf = section(read("abuf"), "// Per-pixel nodes", "ParameterBlock<BuildParams> gBuild;")
     abuf = section(abuf, "// A node index", "// Appends", "// Appends")
@@ -143,7 +143,18 @@ import palladion.gpu.bump;
 #else
     return zs > zo || (zs == zo && draw + 1u > od);
 #endif""")
-    emit("tier1_abuf", replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;"))
+    abuf = replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;")
+    # VulkanCore keeps a fragment in four words, a card's with its element and opacity where a surface's has slopes.
+    at = abuf.index("// Appends the node of a fragment")
+    emit("tier1_abuf", abuf[:at] + """#ifdef VIEW_PLACES
+#include "place_build.slang"
+void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
+    const uint alpha = f2h(c.a);
+    if (alpha == 0u) return;
+    keepFragment(p, uint4((key & 0xffff0000u) | kCard | m, asuint(depthAt(dp, float2(p) + 0.5)), (key & 0xffffu) | alpha << 16, packLight(c.rgb / h2f(alpha))));
+}
+#else
+""" + abuf[at:] + "#endif\n")
 
     resolve = section(read("resolve"), "struct ResolveParams {", "ParameterBlock<ResolveParams> gRes;")
     for before, after in [
@@ -157,7 +168,7 @@ import palladion.gpu.bump;
         # on a device struct member isn't available on the Metal target.
         ("gRes.counters[0].add(1)", "bumpTakeGuarded((BumpCounter*)gRes.report, 16u)"),
         ("if (idx < gScene.step.size.w) {", "if (!bumpRefused(idx)) {\n            idx /= 16u;"),
-        ("gRes.outEntity.Store", "if (gRes.entities != nullptr) gRes.outEntity.Store"),
+        ("gRes.outEntity.Store", "if (gRes.entities != nullptr) ENTITY.Store"),
     ]:
         resolve = replace(resolve, before, after)
     emit("view_resolve", "#define VIEW_RESOLVE\n" + resolve)
@@ -190,10 +201,10 @@ import palladion.gpu.bump;
     emit("view_shaded_tail_parallel32", ids + fours)
     # The same lists of a view of engine.shutter: only what a pixel keeps differs.
     for limit in (512, 4096):
-        emit(f"view_glass_tail_{limit}", f"#define VIEW_GLASS\n#define TAIL_LIMIT {limit}u\n" + tail)
-    emit("view_glass_tail_32", "#define VIEW_GLASS\n" + fours)
-    emit("view_glass_tail_128", "#define VIEW_GLASS\n" + middle)
-    emit("view_glass_lists", "#define VIEW_GLASS\n#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
+        emit(f"view_glass_tail_{limit}", f"#define VIEW_GLASS\n#define VIEW_PLACES\n#define TAIL_LIMIT {limit}u\n" + tail)
+    emit("view_glass_tail_32", "#define VIEW_GLASS\n#define VIEW_PLACES\n" + fours)
+    emit("view_glass_tail_128", "#define VIEW_GLASS\n#define VIEW_PLACES\n" + middle)
+    emit("view_glass_lists", "#define VIEW_GLASS\n#define VIEW_PLACES\n#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
 
 
 if __name__ == "__main__":
