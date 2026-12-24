@@ -111,6 +111,7 @@ class Scene:
         self._plays: list = []
         self._play_root = None
         self._script = None
+        self._early = None  # what starts `--at`'s frame once the plays reach it (`runner/early.py`)
         self._made_site = call_site()
         _drop_script(self)  # a new scene is a new script: another scene's script state answers none of it
         theme = current_theme()
@@ -390,6 +391,12 @@ class Scene:
         plain_reads.HOOK[0] = self._script  # this scene's script state answers reads from now on
         self._script.played(item)
         self._plays.append(item)
+        if len(self._plays) == 1 and any(a.startswith("--at") for a in sys.argv[1:]):
+            from palladion.runner.early import of
+
+            self._early = of(self)
+        if self._early is not None and not self._early.played(item):
+            self._early = None
 
     def add(self, *mobjects) -> Scene:
         """Puts `mobjects` (each with its family; a collection's members) on screen from

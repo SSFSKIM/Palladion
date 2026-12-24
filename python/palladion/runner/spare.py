@@ -52,7 +52,7 @@ EACH: str
 
 # What a run imports after `import palladion` and the runner, over the supported examples. One
 # missing here is loaded from disk when it is asked for; one too many costs only memory.
-EXTRAS = ("palladion.runner.measure", "palladion.runner.first", "palladion.timeline.oneframe",
+EXTRAS = ("palladion.runner.measure", "palladion.runner.first", "palladion.runner.early", "palladion.timeline.oneframe",
           "palladion.timeline.view", "palladion.plot.camera", "palladion.generation", "palladion.generation.lock",
           "palladion.expr.containers", "palladion.narration", "palladion.timeline.lens",
           "palladion.animation.running", "palladion.animation.entropy", "palladion.animation.bake",

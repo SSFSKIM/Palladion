@@ -953,19 +953,25 @@ class Runner:
         return r.RenderKeys(0).decode() if oc and oc.Ok() else ""
 
     def first_frame(self, to_wire, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
-                    cache: bool = True) -> None:
+                    cache: bool = True, plays: int | None = None) -> None:
         """Starts on the frame at `at` seconds, whose wire `to_wire(at=at)` gives, before the scene is
-        built whole, in a copy of this process (`runner/first.py`)."""
+        built whole, in a copy of this process (`runner/first.py`). `plays`: how many the scene has so
+        far, where its script still runs (`early.py`)."""
         from .first import FirstFrame
 
+        peer = self.peer
         try:
+            self.peer = peer or _measuring  # whose build it has to be
             self.connect()  # here, once: a daemon it starts is announced as without `--at`
         except Exception as e:  # noqa: BLE001 - met again where the whole scene is built
             self.report["first_frame"] = {"jobs": [], "none": f"{type(e).__name__}: {e}"}
             return
+        finally:
+            self.peer = peer
         clients = [r for r in (self, self.peer, _measuring) if r is not None]
         self.first = FirstFrame(self, to_wire, at, clients,
-                                lambda package: self.frame(package, out, preset, size, at, cache=cache))
+                                lambda package: self.frame(package, out, preset, size, at, cache=cache),
+                                {} if plays is None else {"plays": plays})
 
     def first_over(self) -> dict:
         """The first frame's part of the report, once its process is over."""
@@ -990,7 +996,8 @@ class Runner:
                 jobs.append(drawn)
                 first["jobs"].remove(drawn)
                 return True
-            print("palladion: the first picture was not this frame's; drawing it again (please report the scene)",
+            print("palladion: the script goes on to change this frame; drawing it again" if "plays" in first else
+                  "palladion: the first picture was not this frame's; drawing it again (please report the scene)",
                   file=sys.stderr)
         return self.frame(package, out, preset, size, at, cache=cache)
 
@@ -1581,6 +1588,38 @@ def _constructed(runner: Runner, scene, script: Path, out: Path, flags: argparse
         raise
 
 
+_run: tuple | None = None  # the scene that is run, or will be, its flags and its runner (`runner_of`)
+
+
+def runs(scene, flags: argparse.Namespace) -> bool:
+    """Whether `scene`'s runner is made, for the command line `flags`."""
+    return _run is not None and _run[0] is scene and _run[1] == flags
+
+
+def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) -> Runner:
+    """The runner of `scene`'s run: `run` makes it, or before that the scene's plays (`early.py`)."""
+    global _run
+    core = getattr(scene, "core", scene)
+    # The store the build checks blobs in: --blob-root, else the one the scene selected (the
+    # timeline scene's `selected_blob_store`, which creates and imports nothing), the store its
+    # narrations' bindings were read from; else C6's default rule. A --blob-root other than
+    # the scene's store may not bind a narration differently from it (`_rebound`).
+    store = getattr(scene, "selected_blob_store", None)
+    blob_root = flags.blob_root if flags.blob_root is not None else (store.root if store is not None else None)
+    if runs(scene, flags):
+        runner = _run[2]
+        if runner.client is not None and (runner.blob_root, runner.needs_blobs) != (blob_root, bool(core.blobs)):
+            runner.client.close()  # the script named its store since
+            runner.client = None
+        runner.blob_root, runner.needs_blobs = blob_root, bool(core.blobs)
+        return runner
+    runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent), blob_root=blob_root,
+                    needs_blobs=bool(core.blobs), shutter=(flags.shutter_angle, flags.shutter_steps),
+                    look=flags.look or "")
+    _run = scene, flags, runner
+    return runner
+
+
 def _tell_the_time(report: dict | None = None) -> None:
     """Says where a slow script's time went, and what its marked functions (`P.cached`) saved; once."""
     hint = "" if results.marked() else "    A function that only computes numbers is computed once if it is marked @P.cached."
@@ -1615,7 +1654,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             finally:
                 invocation.scene_name = invocation.scene_lines = None
         scene = pick(scene, flags, argv, script)  # still the author's code: `in_control` comes after it
-    global in_control
+    global in_control, _run
     in_control = True
     flags, script_path, out = _invocation(argv, script)
     if flags.scene is not None and invocation.scene_name != flags.scene:
@@ -1634,15 +1673,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     core = getattr(scene, "core", scene)  # the vocabulary's scene holds the core one
     if core.look is None:
         core.look = os.environ.get(FILM_LOOK) or None
-    # The store the build checks blobs in: --blob-root, else the one the scene selected (the
-    # timeline scene's `selected_blob_store`, which creates and imports nothing), the store its
-    # narrations' bindings were read from; else C6's default rule. A --blob-root other than
-    # the scene's store may not bind a narration differently from it (`_rebound`).
-    store = getattr(scene, "selected_blob_store", None)
-    blob_root = flags.blob_root if flags.blob_root is not None else (store.root if store is not None else None)
-    runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent), blob_root=blob_root,
-                    needs_blobs=bool(core.blobs), shutter=(flags.shutter_angle, flags.shutter_steps),
-                    look=flags.look or "")
+    runner = runner_of(scene, flags, script_path, out)
     runner.report.update({**_script_of(flags, script_path), "preset": flags.preset, "size": list(size),
                           "look": runner.look,
                           "shutter_angle": flags.shutter_angle, "shutter_steps": flags.shutter_steps, "cache": cache,
@@ -1679,10 +1710,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         with building(scene, script_path, flags.blob_root), _builder_diagnostics(runner):
             # what Manim's body declares is what the requests and the store read
             if _constructed(runner, scene, script_path, out, flags):
-                store = scene.selected_blob_store
-                runner.blob_root = flags.blob_root if flags.blob_root is not None else (
-                    store.root if store is not None else None)
-                runner.needs_blobs = bool(core.blobs)
+                runner_of(scene, flags, script_path, out)
             if early is not None and early.client is None and current_measure_provider() is early.provider:
                 set_measure_provider(None)  # the body measured nothing: the run provides as before
                 early.detach()
@@ -1693,7 +1721,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if provide:
                 set_measure_provider(DaemonMeasure(runner.connect, runner.measured(script_path)))
             to_wire = functools.partial(scene.to_wire, for_build=True) if scene is not core else scene.to_wire
-            if flags.at is not None:
+            if flags.at is not None and (runner.first is None or runner.first.failed()):  # else begun by the plays
                 alone = to_wire if scene is core else functools.partial(to_wire, last=True)  # its copy ends with it
                 runner.first_frame(alone, out / f"{stem}.frame.png", flags.preset, size, flags.at, cache=cache)
             t0 = time.perf_counter()
@@ -1775,6 +1803,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         from palladion.timeline.scene import let_script_go
 
         let_script_go(scene)  # a run that stops before its hand-over leaves no script state answering reads
+        _run = None
         if runner.client is not None:
             runner.client.close()
     _finish(runner, status)

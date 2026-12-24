@@ -4,6 +4,7 @@ built and drawn by a copy of this process (`fork`), beside this one's whole buil
 A copy, because an author's functions run while a scene is written: a random draw, a counter or
 a print of the first would change the second. This process does what it would do without `--at`,
 so the package, the errors and the warnings are the same, and each process still builds once.
+The copy is made at the script's end, or as soon as its plays reach the frame (`early.py`).
 
 The whole build then says whether the copy's picture was the frame (`Runner.frame_again`). A
 failure in the copy, whatever it is, only leaves the picture to that build: `none` in the
@@ -24,11 +25,11 @@ import warnings
 
 
 class FirstFrame:
-    def __init__(self, runner, to_wire, at, clients, draw):
+    def __init__(self, runner, to_wire, at, clients, draw, said):
         """Starts the copy, for the frame at `at` seconds, whose wire `to_wire(at=at)` gives. `clients`
         are the runners whose connections it may not share, and `draw(package)` draws the frame of a
-        package the copy has built."""
-        self.report, self._pid = {"jobs": []}, 0
+        package the copy has built. `said` goes in the report."""
+        self.report, self._pid = {"jobs": [], **said}, 0
         if threading.active_count() > 1:  # a copy has none of them, and the locks they held
             self.report["none"] = "the script has threads"
             return
@@ -98,6 +99,12 @@ class FirstFrame:
                 self.report["none"] = "the build refused its package"
         except Exception as e:  # noqa: BLE001 - the whole build meets it too, or it is this one's alone
             self.report["none"] = f"{type(e).__name__}: {e}"
+
+    def failed(self) -> bool:
+        """Whether it is known by now that the copy gives no picture."""
+        if self._pid and select.select([self._read], [], [], 0)[0]:
+            self.result()
+        return not self._pid and "none" in self.report
 
     def result(self) -> dict:
         """The copy's report, once it is over. It has less to do than this process, so one that
