@@ -14,6 +14,11 @@
 namespace palladion::render::cuts {
 
 using ResourceFn = std::function<std::span<const std::uint8_t>(const ir::Hash&)>;
+/// The points of a formula's surface at a step of its values: three numbers for each of its samples, u's one after another.
+/// None: nobody can say them.
+using PointsFn = std::function<std::vector<float>(const scene::Kernel&, std::size_t step)>;
+/// A body given by a formula has its points worked out here, too: at most so many samples.
+inline constexpr std::uint32_t kMostSamples = 200 * 200;
 
 /// What faces are made from and the faces themselves, by content alone: for all frames of any package. Bounded; the same
 /// faces with or without what it holds. Any thread.
@@ -27,7 +32,7 @@ class Faced final {
   };
   /// The frame with a run of the faces after its own, in its key views (scene::Around) too; itself where it has none.
   /// `height`: in pixels, for how fine a curved face has to be. Throws std::invalid_argument on a body that cannot be cut.
-  Frame of(std::shared_ptr<const scene::FrameDescription>, ResourceFn, std::uint32_t height);
+  Frame of(std::shared_ptr<const scene::FrameDescription>, ResourceFn, std::uint32_t height, const PointsFn& = {});
   std::size_t bytes() const;  // held now
 
  private:

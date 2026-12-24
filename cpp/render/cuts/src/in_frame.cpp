@@ -86,6 +86,55 @@ const schema::MeshData& mesh_of(const ResourceFn& resources, const ir::Hash& id)
   return *flatbuffers::GetRoot<schema::MeshData>(bytes.data());
 }
 
+Body boxed(const std::vector<float>& points, std::span<const U> triangles) {
+  Body b{Solid(points, triangles)};
+  b.lo.fill(HUGE_VAL), b.hi.fill(-HUGE_VAL);
+  for (std::size_t i = 0; i < points.size(); ++i) b.lo[i % 3] = std::min<double>(b.lo[i % 3], points[i]), b.hi[i % 3] = std::max<double>(b.hi[i % 3], points[i]);
+  return b;
+}
+
+/// A formula's grid as a mesh, its triangles as the device draws them (expr/abi.h, I). Where an edge of the grid comes back
+/// to another, or lies in one point, its points are one but for rounding, and are made one here, so that the mesh closes.
+Body body_of_grid(const scene::Kernel& k, std::vector<float> p) {
+  const U across = k.u_samples, down = k.v_samples;
+  if (p.size() != std::size_t(across) * down * 3) throw std::invalid_argument("CUT_UNSUPPORTED: the points of a formula's surface that is cut can't be worked out");
+  std::vector<std::uint8_t> there(p.size() / 3, 1);
+  std::array<float, 3> lo, hi;
+  lo.fill(HUGE_VALF), hi.fill(-HUGE_VALF);
+  for (std::size_t i = 0; i < there.size(); ++i)
+    for (std::size_t c = 0; c < 3; ++c) {
+      if (!std::isfinite(p[3 * i + c])) there[i] = 0, p[3 * i + c] = 0;
+      lo[c] = std::min(lo[c], p[3 * i + c]), hi[c] = std::max(hi[c], p[3 * i + c]);
+    }
+  const float near = 6e-5f * std::hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+  const auto point = [&](U u, U v) { return &p[3 * (std::size_t(v) * across + u)]; };
+  // `count` pairs of points that are each near one another become one.
+  const auto join = [&](U count, const auto& from, const auto& to) {
+    for (U k = 0; k < count; ++k) {
+      const float *a = from(k), *b = to(k);
+      if (std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > near) return;
+    }
+    for (U k = 0; k < count; ++k) std::copy_n(from(k), 3, to(k));
+  };
+  for (const U v : {0u, down - 1}) join(across, [&](U) { return point(0, v); }, [&](U u) { return point(u, v); });
+  for (const U u : {0u, across - 1}) join(down, [&](U) { return point(u, 0); }, [&](U v) { return point(u, v); });
+  join(down, [&](U v) { return point(0, v); }, [&](U v) { return point(across - 1, v); });
+  join(across, [&](U u) { return point(u, 0); }, [&](U u) { return point(u, down - 1); });
+  const bool turned = (k.domain[1] < k.domain[0]) != (k.domain[3] < k.domain[2]);
+  std::vector<U> triangles;
+  triangles.reserve(std::size_t(across - 1) * (down - 1) * 6);
+  const auto add = [&](U a, U b, U c) {
+    if (turned) std::swap(b, c);
+    if (there[a] && there[b] && there[c]) triangles.insert(triangles.end(), {a, b, c});
+  };
+  for (U v = 0; v + 1 < down; ++v)
+    for (U u = 0; u + 1 < across; ++u) {
+      const U a = v * across + u, b = a + across + 1;
+      add(a, a + 1, b), add(a, b, a + across);
+    }
+  return boxed(p, triangles);
+}
+
 Body read_body(const schema::MeshData& mesh, const ir::Hash& id) {
   if (!mesh.positions() || !mesh.indices()) throw std::invalid_argument("cuts: the mesh " + id.hex() + " of a body that is cut has no triangles");
   std::vector<float> points(mesh.positions()->begin(), mesh.positions()->end());
@@ -93,10 +142,7 @@ Body read_body(const schema::MeshData& mesh, const ir::Hash& id) {
   const U count = U(points.size() / 3);
   if (std::ranges::any_of(points, [](float x) { return !std::isfinite(x); }) || std::ranges::any_of(triangles, [&](U k) { return k >= count; }))
     throw std::invalid_argument("cuts: the mesh " + id.hex() + " of a body that is cut is malformed");
-  Body b{Solid(points, triangles)};
-  b.lo.fill(HUGE_VAL), b.hi.fill(-HUGE_VAL);
-  for (std::size_t i = 0; i < points.size(); ++i) b.lo[i % 3] = std::min<double>(b.lo[i % 3], points[i]), b.hi[i % 3] = std::max<double>(b.hi[i % 3], points[i]);
-  return b;
+  return boxed(points, triangles);
 }
 
 double srgb_to_linear(double e) { return e <= 0.04045 ? e / 12.92 : std::pow((e + 0.055) / 1.055, 2.4); }
@@ -273,7 +319,7 @@ struct Faced::Impl {
     std::vector<U> of;  // for each face the draw that it belongs to
     std::vector<Mesh> brings;
   };
-  Added add(const scene::FrameDescription& d, const ResourceFn& resources, U height) {
+  Added add(const scene::FrameDescription& d, const ResourceFn& resources, U height, const PointsFn& points) {
     const scene::Scene3& s = *d.scene3;
     std::vector<std::vector<U>> cut(s.cutters.size());
     for (const scene::Scene3::Placed& p : s.runs)
@@ -281,15 +327,33 @@ struct Faced::Impl {
         if (const Draw3& w = p.run->draws[k]; w.body)
           for (const U c : w.cut_by) cut.at(c).push_back(p.first + k);
     const std::size_t steps = scene::scene3_steps(d);
-    std::map<U, std::shared_ptr<const Body>> read;
-    const auto body = [&](U draw) -> const Body& {
-      auto& at = read[draw];
-      if (!at) {
-        const Draw3& w = s.draw(draw);
-        if (w.kind != Draw3::Kind::Mesh) throw std::invalid_argument("CUT_UNSUPPORTED: a surface given as a formula can't be cut open yet");
-        at = bodies.get(w.mesh, [&] { return read_body(mesh_of(resources, w.mesh), w.mesh); }, [](const Body& b) { return b.solid.bytes(); });
+    struct Shape {
+      ir::Hash name;
+      std::shared_ptr<const Body> body;
+    };
+    const auto bytes = [](const Body& b) { return b.solid.bytes(); };
+    std::map<std::pair<U, std::size_t>, Shape> read;  // by draw, and by step of a formula whose values change
+    const auto shape_at = [&](U draw, std::size_t step) -> const Shape& {
+      const Draw3& w = s.draw(draw);
+      const std::size_t of = w.kind == Draw3::Kind::Kernel && w.kernel.leaf_count && w.kernel.params.size() > w.kernel.leaf_count ? step : 0;
+      Shape& at = read[{draw, of}];
+      if (at.body) return at;
+      if (w.kind == Draw3::Kind::Mesh) {
+        at.name = w.mesh;
+        at.body = bodies.get(w.mesh, [&] { return read_body(mesh_of(resources, w.mesh), w.mesh); }, bytes);
+        return at;
       }
-      return *at;
+      const scene::Kernel& k = w.kernel;
+      if (k.u_samples < 2 || k.v_samples < 2) throw std::invalid_argument("CUT_UNSUPPORTED: a surface without a grid is cut (entity " + std::to_string(w.entity) + ")");
+      if (std::uint64_t(k.u_samples) * k.v_samples > kMostSamples)
+        throw std::invalid_argument("CUT_UNSUPPORTED: a body given by a formula has " + std::to_string(k.u_samples) + " x " + std::to_string(k.v_samples) + " samples (entity " +
+                                    std::to_string(w.entity) + "); one that is cut has at most " + std::to_string(kMostSamples));
+      scene::Encoder e("palladion.cuts.formula.v1");
+      e.hash(k.kernel).count(k.outputs).raw(k.outputs.data(), 4 * k.outputs.size()).u32(k.u_samples).u32(k.v_samples).f32s(k.domain);
+      e.raw(k.params.data() + of * k.leaf_count, 4 * std::size_t(k.leaf_count));
+      at.name = e.done();
+      at.body = bodies.get(at.name, [&] { return body_of_grid(k, points ? points(k, of) : std::vector<float>{}); }, bytes);
+      return at;
     };
     struct Face {
       U draw;
@@ -303,7 +367,10 @@ struct Faced::Impl {
       const scene::Cutter& cutter = s.cutters[c];
       const Fineness fine = fineness_of(d, cutter, height);
       std::size_t all = cutter.place.size();
-      for (const U i : cut[c]) all = std::max(all, s.draw(i).model.size());
+      for (const U i : cut[c]) {
+        const Draw3& w = s.draw(i);
+        all = std::max({all, w.model.size(), w.kind == Draw3::Kind::Kernel && w.kernel.leaf_count ? w.kernel.params.size() / w.kernel.leaf_count : 1});
+      }
       std::vector<Face> found;
       std::vector<std::pair<ir::Hash, std::shared_ptr<const Meshes>>> had;
       for (std::size_t k = 0; k < all; ++k) {
@@ -312,14 +379,16 @@ struct Faced::Impl {
         for (const U i : cut[c]) {
           const Draw3& w = s.draw(i);
           const auto into = scene::into_cutter(cutter, w, k);
-          if (!into || !may_cross(cutter.shape, *into, body(i))) continue;
+          if (!into) continue;
+          const Body& body = *shape_at(i, k).body;
+          if (!may_cross(cutter.shape, *into, body)) continue;
           Part& p = parts.emplace_back();
-          p.solid = &body(i).solid, p.to_cutter = settled(*into, body(i));
-          p.volume = std::abs(body(i).solid.volume() * determinant(scene::place_of(scene::at_step(w.model, k))));
+          p.solid = &body.solid, p.to_cutter = settled(*into, body);
+          p.volume = std::abs(body.solid.volume() * determinant(scene::place_of(scene::at_step(w.model, k))));
           for (const U other : w.cut_by) {
             if (other == c) continue;
-            if (const auto there = scene::into_cutter(s.cutters[other], w, k); there && may_meet(s.cutters[other].shape, *there, body(i)))
-              p.others.push_back({s.cutters[other].shape, after(settled(*there, body(i)), inverse(p.to_cutter))});
+            if (const auto there = scene::into_cutter(s.cutters[other], w, k); there && may_meet(s.cutters[other].shape, *there, body))
+              p.others.push_back({s.cutters[other].shape, after(settled(*there, body), inverse(p.to_cutter))});
           }
           which.push_back(i);
         }
@@ -329,7 +398,7 @@ struct Faced::Impl {
         e.u8(std::uint8_t(cutter.shape)).raw(&fine, sizeof fine).count(parts);
         for (std::size_t n = 0; n < parts.size(); ++n) {
           const Part& p = parts[n];
-          e.hash(s.draw(which[n]).mesh).raw(p.to_cutter.data(), sizeof p.to_cutter).raw(&p.volume, sizeof p.volume).count(p.others);
+          e.hash(shape_at(which[n], k).name).raw(p.to_cutter.data(), sizeof p.to_cutter).raw(&p.volume, sizeof p.volume).count(p.others);
           for (const Part::Other& o : p.others) e.u8(std::uint8_t(o.shape)).raw(o.to_other.data(), sizeof o.to_other);
         }
         const ir::Hash key = e.done();
@@ -403,13 +472,13 @@ struct Faced::Impl {
     return out;
   }
 
-  scene::KeyView faced(const scene::KeyView& view, const ResourceFn& resources, U height, std::vector<Mesh>& brings) {
+  scene::KeyView faced(const scene::KeyView& view, const ResourceFn& resources, U height, const PointsFn& points, std::vector<Mesh>& brings) {
     const auto& s = view.seen->scene3;
     if (!s || s->cutters.empty()) return view;
     const ir::Hash name = scene::Encoder("palladion.cuts.key.v1").hash(view.seen->digest).u32(height).done();
     const auto kept = keys.get(name, [&] {
       Key k;
-      Added a = add(*view.seen, resources, height);
+      Added a = add(*view.seen, resources, height, points);
       if (!a.run) return k.seen = view.seen, k;
       auto seen = std::make_shared<scene::FrameDescription>(*view.seen);
       seen->scene3 = with(*s, a.run);
@@ -426,16 +495,16 @@ Faced::Faced() : impl_(std::make_unique<Impl>()) {}
 Faced::~Faced() = default;
 std::size_t Faced::bytes() const { return impl_->bodies.bytes() + impl_->meshes.bytes(); }
 
-Faced::Frame Faced::of(std::shared_ptr<const scene::FrameDescription> d, ResourceFn resources, U height) {
+Faced::Frame Faced::of(std::shared_ptr<const scene::FrameDescription> d, ResourceFn resources, U height, const PointsFn& points) {
   if (!d || !d->scene3 || d->scene3->cutters.empty() ||
       std::ranges::none_of(d->scene3->runs, [](const scene::Scene3::Placed& p) { return p.run->cut; }))
     return {std::move(d), std::move(resources)};
-  Impl::Added added = impl_->add(*d, resources, height);
+  Impl::Added added = impl_->add(*d, resources, height, points);
   auto out = std::make_shared<scene::FrameDescription>(*d);
   if (added.run) out->scene3 = Impl::with(*d->scene3, added.run);
   if (d->around) {
     auto around = std::make_shared<scene::Around>(*d->around);
-    for (scene::KeyView& k : around->keys) k = impl_->faced(k, resources, height, added.brings);
+    for (scene::KeyView& k : around->keys) k = impl_->faced(k, resources, height, points, added.brings);
     for (std::size_t n = 0; n < added.of.size(); ++n) {
       const U draw = added.of[n], own = d->scene3->draw_count + U(n);
       const std::uint8_t still = around->still.at(draw);
