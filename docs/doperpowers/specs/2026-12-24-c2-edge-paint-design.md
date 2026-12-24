@@ -157,7 +157,7 @@ So that the CPU and a GPU pass can fill the same words (agreed with `render-rese
 
 ## Order
 
-1. **Lines of varying width,** from `P.trace`'s measured widths to the frame. CPU only. The geometry is done (`c2/line-widths`, 2026-12-24): `PathD.numbers` holds any of width, softness and distance along for each point; trim, dash and warp carry them; `StrokeStyle.widths` strokes them. A line is the union of a round pen's circles, checked against the circles themselves on 300 random paths. Next: `Path32` and the snapshot's `InlinePath` with their hashes and `coverage2d/src/outline.cpp`; `widths` on `PathData` and the evaluator, once `c3/core` is in; then the SDK and `P.trace`.
+1. **Lines of varying width,** from `P.trace`'s measured widths to the frame. CPU only. The geometry is done (`c2/line-widths`, 2026-12-24): `PathD.numbers` holds any of width, softness and distance along for each point; trim, dash and warp carry them; `StrokeStyle.widths` strokes them. A line is the union of a round pen's circles, checked against the circles themselves on 300 random paths. Schema 49 has them on `PathData` and `InlinePath`; the evaluator takes them through trim, dash and warp to the frame, and `P.trace` measures them and writes `data-widths`, which the importer reads. A morph of such a line is refused until the morph carries numbers. Next: `stroke_width={share: number}` in the SDK, once `c3/core` is in.
 2. **The edge paint** in both executors, `set_edge`, `EdgeGradient`, grain.
 3. **Pictures along a line.**
 
