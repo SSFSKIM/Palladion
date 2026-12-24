@@ -2,6 +2,7 @@
 
 #include "palladion/eval/tables.h"
 #include "palladion/render/view3d/abi.h"
+#include "palladion/scene/moments.h"
 #include "palladion/scene/stop_colours.h"
 
 #include <flatbuffers/flatbuffers.h>
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -534,7 +536,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   if (!s.cards.empty() && (width > 65536 || height > 65536)) throw std::invalid_argument("view3d: card anchor exceeds 16 bits");
   PreparedView p;
   p.steps3d = uint32_t(scene::scene3_steps(desc));
-  if (p.steps3d != 1 && p.steps3d != settings.shutter_steps) throw std::invalid_argument("view3d: shutter step count mismatch");
+  if (p.steps3d > 2 && !s.middle && p.steps3d != settings.shutter_steps) throw std::invalid_argument("view3d: shutter step count mismatch");
   p.lights = uint32_t(s.lamps.size());
   p.draw_count = s.draw_count + uint32_t(s.cards.size());
   p.list = list ? std::move(list) : std::make_shared<const DrawList>(DrawList::of(s, p.steps3d));
@@ -548,43 +550,103 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
 }  // namespace
 
 namespace {
-// Of a flat object's matrix the inverse of the one that keeps its plane and gives it a thickness: what it says of the
-// points of the plane is the same.
-M4 inverse_on_surface(M4 a) {
-  std::array<double, 3> c[3];
-  double size[3], most = 0;
-  for (int k = 0; k < 3; ++k) {
-    c[k] = {a.at(0, k), a.at(1, k), a.at(2, k)};
-    size[k] = std::hypot(c[k][0], c[k][1], c[k][2]);
-    most = std::max(most, size[k]);
-  }
-  if (std::fabs(det3(a)) > 1e-9 * most * most * most) return inverse(a);
-  const auto cross = [](const auto& x, const auto& y) {
-    return std::array<double, 3>{x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]};
-  };
-  // The directions that the matrix loses, and that no point of the surface has: the longest of the cross products.
-  const auto lost = [&](const std::array<double, 3> (&v)[3]) {
-    std::array<double, 3> best{};
-    double longest = 0;
-    for (int i = 0; i < 3; ++i) {
-      const auto n = cross(v[i], v[(i + 1) % 3]);
-      if (const double l = std::hypot(n[0], n[1], n[2]); l > longest) longest = l, best = {n[0] / l, n[1] / l, n[2] / l};
-    }
-    return best;
-  };
-  const std::array<double, 3> rows[3] = {{a.at(0, 0), a.at(0, 1), a.at(0, 2)}, {a.at(1, 0), a.at(1, 1), a.at(1, 2)}, {a.at(2, 0), a.at(2, 1), a.at(2, 2)}};
-  const auto normal = lost(c), given = lost(rows);
-  for (int r = 0; r < 3; ++r)
-    for (int k = 0; k < 3; ++k) a.at(r, k) += most * normal[size_t(r)] * given[size_t(k)];
-  return inverse(a);
-}
-
 M4 raster_of(uint32_t width, uint32_t height) {  // clip to pixels
   M4 m;
   m.at(0, 0) = .5 * width, m.at(0, 3) = .5 * width;
   m.at(1, 1) = -.5 * height, m.at(1, 3) = .5 * height;
   m.at(2, 2) = m.at(3, 3) = 1;
   return m;
+}
+
+M4 pixels_to_clip(uint32_t width, uint32_t height) {
+  M4 m;
+  m.at(0, 0) = 2. / width, m.at(0, 3) = -1;
+  m.at(1, 1) = -2. / height, m.at(1, 3) = 1;
+  m.at(2, 2) = m.at(3, 3) = 1;
+  return m;
+}
+
+// The camera of a frame described at two instants, at every other (scene::EyeBetween), in pixels.
+struct Eye {
+  scene::EyeBetween between;
+  double aspect;
+  M4 raster, back;
+  Eye(const scene::FrameDescription& d, uint32_t width, uint32_t height)
+      : between(d.view->steps), aspect(double(width) / height), raster(raster_of(width, height)), back(pixels_to_clip(width, height)) {}
+  M4 pixels(double at) const { return mul(mul(raster, projection(between.lens(at), aspect)), inverse(M4{between.world_from_view(at)})); }           // from the world
+  M4 world(double at) const { return mul(M4{between.world_from_view(at)}, mul(inverse(projection(between.lens(at), aspect)), back)); }  // from pixels
+};
+// Whether a frame is described at two instants, with the middle between them or without (scene::with_middle).
+bool at_two(const scene::FrameDescription& d) {
+  const size_t steps = scene::moving_steps(d);
+  return steps == 2 || (steps == 3 && d.scene3 && d.scene3->middle);
+}
+
+// Where a view's instant and the ends of its part of the shutter have the world in pixels, and a draw in the world.
+struct Way {
+  struct Places {
+    M4 at[2];
+  };
+  bool two;            // the frame is described at two instants, and has no step at the ends
+  ViewPart part;
+  double own = 0, end[2]{};  // then, in sixteenths of the shutter
+  M4 there[2], unview;  // the world to pixels at the ends, and pixels to the world at the view's instant
+  Way(const scene::FrameDescription& d, uint32_t width, uint32_t height, ViewPart part)
+      : two(at_two(d)), part(part) {
+    if (two) {
+      const bool middle = scene::moving_steps(d) == 3;
+      own = middle ? 8 : part.at ? 12 : 4;
+      end[0] = own - (middle ? 8 : 4), end[1] = own + (middle ? 8 : 4);
+      const Eye eye(d, width, height);
+      for (int e = 0; e < 2; ++e) there[e] = eye.pixels(end[e]);
+      unview = eye.world(own);
+      return;
+    }
+    const auto& cameras = d.view->steps;
+    const double aspect = double(width) / height;
+    const M4 raster = raster_of(width, height);
+    for (int e = 0; e < 2; ++e) {
+      const auto& cam = at_step(cameras, e ? part.to : part.from);
+      there[e] = mul(raster, mul(projection(cam, aspect), of(cam.view_from_world)));
+    }
+    const auto& cam = at_step(cameras, part.at);
+    unview = mul(inverse(of(cam.view_from_world)), mul(inverse(projection(cam, aspect)), pixels_to_clip(width, height)));
+  }
+  Places of_draw(const scene::Scene3& s, const scene::Draw3& d) const {
+    const auto model = [&](uint32_t step) { return of(seen_from(d.model[step], s.origin)); };
+    if (d.model.size() < 2) return {{model(0), model(0)}};
+    if (!two) return {{model(part.from), model(part.to)}};
+    const scene::Between way(model(0).m, model(uint32_t(d.model.size()) - 1).m);
+    return {{M4{way.at(end[0])}, M4{way.at(end[1])}}};
+  }
+};
+
+// Rows of `there` after `goes` after `unview`, less the identity's: of x, y, w and, of four, the depth. `goes` is affine.
+template <size_t kRows>
+void put_rows(std::array<float*, kRows> to, const M4& there, const M4& goes, const M4& unview) {
+  constexpr int kOf[4] = {0, 1, 3, 2};
+  for (size_t k = 0; k < kRows; ++k) {
+    const int row = kOf[k];
+    double at[4];
+    for (int c = 0; c < 4; ++c)
+      at[c] = there.at(row, 0) * goes.at(0, c) + there.at(row, 1) * goes.at(1, c) + there.at(row, 2) * goes.at(2, c) + (c == 3 ? there.at(row, 3) : 0);
+    for (int c = 0; c < 4; ++c)
+      to[k][c] = float(at[0] * unview.at(0, c) + at[1] * unview.at(1, c) + at[2] * unview.at(2, c) + at[3] * unview.at(3, c) - (c == row));
+  }
+}
+M4 identity() {
+  M4 m;
+  for (int k = 0; k < 4; ++k) m.at(k, k) = 1;
+  return m;
+}
+// f(number, how many places it has, model(step)) of each draw, then of each card.
+template <class F>
+void each_placed(const scene::Scene3& s, F&& f) {
+  s.each_draw([&](uint32_t i, const scene::Draw3& draw) {
+    f(size_t(i), uint32_t(draw.model.size()), [&](uint32_t step) { return of(seen_from(draw.model[step], s.origin)); });
+  });
+  for (size_t c = 0; c < s.cards.size(); ++c)
+    f(s.draw_count + c, uint32_t(s.cards[c].plane.size()), [&](uint32_t step) { return of(s.cards[c].plane[step]); });
 }
 }  // namespace
 
@@ -651,30 +713,24 @@ std::array<float, 16> ClipOf::operator()(const scene::Pose& pose) const {
 }
 bool ClipOf::mirrors(const scene::Pose& pose) const { return (det3(of(pose.turn)) < 0) != mirrored_; }
 
-std::vector<DrawEnds> prepare_ends(const scene::FrameDescription& d, uint32_t width, uint32_t height, std::span<const uint32_t> draws,
-                                   uint32_t at, uint32_t from, uint32_t to) {
+std::vector<DrawEnds> prepare_ends(const scene::FrameDescription& d, uint32_t width, uint32_t height, std::span<const uint32_t> draws, ViewPart part) {
   std::vector<DrawEnds> out(draws.size());
-  const ClipOf clip(d, width, height, at);
+  const Way way(d, width, height, part);
+  const ClipOf clip(d, width, height, part.at);
   // Copies stand where their places say, from the scene's origin.
   scene::Pose world{scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
   world.at = d.scene3->origin;
-  const auto pose = [&](size_t i, uint32_t step) -> const scene::Pose& {
-    const scene::Draw3& draw = d.scene3->draw(draws[i]);
-    return draw.copied ? world : at_step(draw.model, step);
-  };
+  const bool mirrored = clip.mirrors(world);
   for (size_t i = 0; i < draws.size(); ++i) {
-    std::ranges::copy(clip(pose(i, at)), out[i].clip);
+    const scene::Draw3& draw = d.scene3->draw(draws[i]);
+    std::ranges::copy(clip(draw.copied ? world : at_step(draw.model, part.at)), out[i].clip);
     split(d.scene3->origin, out[i].origin_high, out[i].origin_low);
-    out[i].mirrored = clip.mirrors(world);
-  }
-  const uint32_t steps[2] = {from, to};
-  for (int e = 0; e < 2; ++e) {
-    const auto& cam = at_step(d.view->steps, steps[e]);
-    const M4 there = mul(raster_of(width, height), mul(projection(cam, double(width) / height), of(cam.view_from_world)));
-    for (size_t i = 0; i < draws.size(); ++i) {
-      const M4 m = mul(there, of(seen_from(pose(i, steps[e]), d.scene3->origin)));
+    out[i].mirrored = mirrored;
+    const Way::Places place = draw.copied ? Way::Places{{identity(), identity()}} : way.of_draw(*d.scene3, draw);
+    for (int e = 0; e < 2; ++e) {
+      const M4 m = mul(way.there[e], place.at[e]);
       for (int c = 0; c < 4; ++c)
-        for (int row = 0; row < 3; ++row) out[i].end[e][row][c] = float(m.at(row == 2 ? 3 : row, c));
+        for (int row = 0; row < 4; ++row) out[i].end[e][row][c] = float(m.at(row < 2 ? row : 5 - row, c));
     }
   }
   return out;
@@ -709,45 +765,60 @@ std::vector<abi::CopyStep> prepare_copies(const scene::FrameDescription& d, uint
   return out;
 }
 
-std::vector<DrawMotion> prepare_motion(const scene::FrameDescription& d, uint32_t width, uint32_t height, uint32_t at,
-                                       uint32_t from, uint32_t to) {
-  const auto& cameras = d.view->steps;
-  const double aspect = double(width) / height;
-  const M4 raster = raster_of(width, height);
-  M4 back;  // pixels to clip
-  back.at(0, 0) = 2. / width, back.at(0, 3) = -1;
-  back.at(1, 1) = -2. / height, back.at(1, 3) = 1;
-  back.at(2, 2) = back.at(3, 3) = 1;
-  const auto pixels = [&](uint32_t step) {
-    const auto& cam = at_step(cameras, step);
-    return mul(raster, mul(projection(cam, aspect), of(cam.view_from_world)));
-  };
-  const scene::Scene3& s = *d.scene3;
-  std::vector<DrawMotion> out(s.draw_count + s.cards.size());
-  if (out.empty()) return out;
-  const uint32_t ends[2] = {from, to};
-  const auto& cam = at_step(cameras, at);
-  // Of the camera by itself, for a draw that stands still.
-  const M4 unview = mul(inverse(of(cam.view_from_world)), mul(inverse(projection(cam, aspect)), back));
-  const M4 there[2] = {pixels(from), pixels(to)};
-  const M4 still[2] = {mul(there[0], unview), mul(there[1], unview)};
-  const auto move = [&](size_t i, bool moves, const auto& model) {  // model(step): of one that moves
-    if (!moves && cameras.size() == 1) return;
-    for (int e = 0; e < 2; ++e) {
-      const M4 m = moves ? mul(there[e], mul(model(ends[e]), mul(inverse_on_surface(model(at)), unview))) : still[e];
-      auto* row = out[i].end[e];
-      for (int c = 0; c < 4; ++c) {
-        row[0][c] = float(m.at(0, c) - (c == 0));
-        row[1][c] = float(m.at(1, c) - (c == 1));
-        row[2][c] = float(m.at(3, c) - (c == 3));
+std::vector<std::vector<DrawMotion>> prepare_motions(const scene::FrameDescription& d, uint32_t width, uint32_t height,
+                                                     std::span<const ViewPart> parts) {
+  std::vector<std::vector<DrawMotion>> out(parts.size(), std::vector<DrawMotion>(d.scene3->draw_count + d.scene3->cards.size()));
+  std::vector<Way> ways;
+  for (const ViewPart& part : parts) ways.emplace_back(d, width, height, part);
+  each_placed(*d.scene3, [&](size_t i, uint32_t places, const auto& model) {
+    const bool moves = places > 1;
+    if (!moves && d.view->steps.size() == 1) return;
+    std::optional<scene::Between> between;
+    if (moves && ways.front().two) between.emplace(model(0).m, model(places - 1).m);
+    for (size_t k = 0; k < ways.size(); ++k) {
+      const Way& way = ways[k];
+      M4 now;  // the world to the draw's own
+      if (moves && !between) now = inverse(M4{scene::thickened(model(way.part.at).m)});
+      for (int e = 0; e < 2; ++e) {
+        auto& rows = out[k][i].end[e];
+        put_rows<3>({rows[0], rows[1], rows[2]}, way.there[e],
+                    !moves ? identity() : between ? M4{between->way(way.own, way.end[e])} : mul(model(e ? way.part.to : way.part.from), now), way.unview);
       }
     }
-  };
-  s.each_draw([&](uint32_t i, const scene::Draw3& draw) {
-    move(i, draw.model.size() > 1, [&](uint32_t step) { return of(seen_from(draw.model[step], s.origin)); });
   });
-  for (size_t c = 0; c < s.cards.size(); ++c)
-    move(s.draw_count + c, s.cards[c].plane.size() > 1, [&](uint32_t step) { return of(s.cards[c].plane[step]); });
+  return out;
+}
+
+Poses prepare_poses(const scene::FrameDescription& d, uint32_t width, uint32_t height) {
+  if (scene::moving_steps(d) > 1 && !at_two(d)) throw std::invalid_argument("view3d: the poses are those of a frame described at two instants");
+  Poses out;
+  out.draws.resize(d.scene3->draw_count + d.scene3->cards.size());
+  const Eye eye(d, width, height);
+  const M4 unview = eye.world(8);
+  std::map<uint32_t, std::vector<M4>> pixels;  // the world to pixels at so many instants
+  const auto put = [&](double turn, bool bends, const auto& way) {  // way(at), from the middle to there
+    const uint32_t steps = turn < 1e-4 ? 0 : 2 * uint32_t(std::ceil(turn / kPoseTurn / 2));  // of its turn
+    const uint32_t count = steps || bends ? std::max(steps, 2u) + 1 : 2;
+    const Poses::Draw at{uint32_t(out.rows.size()), count};
+    auto& there = pixels[count];
+    const auto time = [&](uint32_t k) { return 16. * k / (count - 1); };
+    for (uint32_t k = uint32_t(there.size()); k < count; ++k) there.push_back(eye.pixels(time(k)));
+    for (uint32_t k = 0; k < count; ++k) {
+      PoseRows& to = out.rows.emplace_back();
+      put_rows<4>({to.x, to.y, to.w, to.depth}, there[k], way(time(k)), unview);
+    }
+    return at;
+  };
+  Poses::Draw still;  // what every draw that holds still has
+  if (eye.between.moves()) still = put(eye.between.turn(), eye.between.zooms(), [](double) { return identity(); });
+  each_placed(*d.scene3, [&](size_t i, uint32_t places, const auto& model) {
+    if (places < 2) {
+      out.draws[i] = still;
+      return;
+    }
+    const scene::Between between(model(0).m, model(places - 1).m);
+    out.draws[i] = put(eye.between.turn() + between.turn(), eye.between.zooms(), [&](double at) { return M4{between.way(8, at)}; });
+  });
   return out;
 }
 
