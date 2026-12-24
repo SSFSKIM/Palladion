@@ -158,9 +158,10 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
   | target_calculus | 0.29 | 0.36 | 3.9 | 11 |
   | target_landscape | 0.26 | 0.33 | 3.2 | 8 |
   | target_cell | 0.28 | 0.40 | 4.4 | 15 |
+  | paint_note | 0.29 | 0.53 | 0.9 | 7 |
   | paint_inner | 0.10 | 1.73 | 12.0 | 37 |
 
-  An RMS of 0.29 is rounding to whole codes alone. So 2D paints are right at the size that is watched, but for the inner shadow's edge, the fault known from the small frames, whose repair (`Atop`) comes with the 50th landing. `target_cell` is a little too light along its rims (34,000 pixels by 0.4 code in the mean, 15 in the worst), likely the same fault, to be seen on that head. `paint_note` follows.
+  An RMS of 0.29 is rounding to whole codes alone. So 2D paints are right at the size that is watched, but for the inner shadow's edge, the fault known from the small frames, whose repair (`Atop`) comes with the 50th landing. `target_cell` is a little too light along its rims (34,000 pixels by 0.4 code in the mean, 15 in the worst), likely the same fault, to be seen on that head. `paint_note`'s third frame, a blur of 0.13 pixel over blurs, is drawn at 480 by 270 alone so far (1.27 at edges, 14 at the most).
 - [x] (2026-12-24) **Lamps, second look** (`c5/surface-light` 70b9ef0e7, twelve frames at 480 by 270). The bright specks at edges in two of the frames are gone; the cause was light read for other surfaces when a frame was drawn a second time. RMS over the frame, in flat places and at edges, in codes:
 
   | Scene | Whole | Flat | Edges | Mean R, G, B |
@@ -170,3 +171,28 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
   | gearbox, 4 frames | 11.1 to 11.4 | 5.9 to 6.4 | 19.3 | +3.7 +3.5 +3.2 |
 
   `diorama` and `classroom` lie at what four sample places a pixel cost at edges. In `gearbox` and on `classroom`'s walls it is still the sky's light, whose cure is on another branch; the twelve are drawn again with it.
+- [x] (2026-12-24) **`hub_gear`** 894 and 1595 (engine of the 48th landing, 480 by 270): RMS 19.5 over the frame, 5 to 6 in flat places. The exact picture is nearly black inside the hub, the engine lights it as if the whole sky reached it, since nothing in the 48th blocks the sky. It is the hardest frame there is for `c5/surface-light`'s sky and is drawn with it next.
+- [x] (2026-12-24) **Lamps, third look: the sky's cure** (`c5/sky-key-views` dfcfb2201, a trial head whose tests are still running; 480 by 270, RMS in codes):
+
+  | Scene | Whole | Flat | Edges | Flat before the cure |
+  |---|---|---|---|---|
+  | diorama, 4 frames | 3.1 to 3.3 | 0.6 | 5.2 to 5.5 | 1.2 to 1.4 |
+  | gearbox, 4 | 4.8 to 5.0 | 1.4 to 1.5 | 9.0 to 9.3 | 5.9 to 6.4 |
+  | classroom, 4 | 4.7 to 6.5 | 2.4 to 3.4 | 8.1 to 10.3 | 3.2 to 4.0 |
+  | hub_gear, 2 | 5.1, 5.7 | 0.3 to 0.4 | 8.2 to 9.0 | 4.7 to 5.9 |
+
+  Left: dark metal tubes in `classroom` too light, `gearbox`'s wheels behind the glass, a dotted border of a soft shadow. Else it is edges at four places a pixel.
+- [x] (2026-12-24) **What a viewer sees of it** is measured from these pictures by `C11` (`perf/c11/stretch.md`): a model of human judgement of video, 10 for no difference, 9.75 the floor's first value, at the worst place of a frame. Four places at an edge cost 9.66 to 9.75 there, eight 9.80 to 9.89.
+- [ ] **What a surface mirrors:** the light definition's new section, drawn by `exact-3d` behind a switch: `gearbox` and `classroom` 300 and `hub_gear` 1595, each beside the same frame by today's definition. It is the target of the engine's mirrored rays (`3d-light`), and the owner sees the pair with the engine's cost.
+- [x] (2026-12-24) **Layers in the world, 2D** (`c4/world-pass` f18ac8c4f8 on the L4, scenes u1 to u4 at 960 by 540 with a shutter of 180 degrees, thirteen frames; drawn exactly by `exact-2d` from the camera's page, its own arithmetic): no layer stands off, in place, size, blur, order or brightness. RMS over a frame 0.02 to 0.40 code, in flat places at most 0.27, which is rounding; at edges 0.16 to 0.76; the thousandth part farthest off 0.3 to 5.6; the largest 12. What differs is the dark rim of a soft disc and single pixels on sharp moving edges, both known to `C4`, the first halved since.
+- [x] (2026-12-25) **The moving stretch:** 24 neighbouring frames each of `gearbox` and `classroom` (300 to 323, 480 by 270, 180 degrees of blur, 16 instants, 0.5 code, another seed each), `~/.local/share/palladion-exact/stretch/` on the MacBook. `C11` judges a build by it (`perf/c11/stretch.py`, `stretch.md`). The trial head dfcfb2201, in motion, where 10 is no difference and 9.75 the floor's first value at the worst place:
+
+  | Scene | Whole | Worst place | What flickers or crawls alone, worst place |
+  |---|---|---|---|
+  | gearbox | 8.75 | 7.33 | 8.87 |
+  | classroom | 7.54 | 5.18 | 5.23 |
+
+  So `classroom` flickers: thin bright edges in the dark, polished metal, the dotted border of a soft shadow. Eight frames say the same as 24 within 0.3.
+- [x] (2026-12-25) **How far a mirrored chain has to be followed,** against 8 steps, the largest mean error of a block of 12 by 12 pixels in codes: `gearbox` 0.4 after 2 steps, `classroom` 1.3, `hub_gear` 5.5 (1.4 after 4). `3d-light` lets the engine's chain go on to a fourth step where the thing met still carries enough light.
+- [ ] **The light's rule changed with the 50th** ("What a sky sends on"): the pictures of scenes with a sky or an environment are drawn again, records say `sky_sent_on`, and none is compared across it.
+- [x] (2026-12-25) **2D paints of the 50th's line** (4c559eef52, on processors): the inner shadow's dark line is gone (`paint_inner` at 1920 by 1080: edges 1.7 to 0.5 RMS, largest 37 to 14); the other scenes as before or slightly better. Found by looking: a card whose fill goes to an opacity of 0.3 turns grey all over under an inner shadow, right by the definition and wrong to the eye, since the shadow is made from the fill's alpha and not from the outline; it is with `C2`. `target_cell`'s rims are clipped highlights and stay for the importer.

@@ -46,6 +46,7 @@
 #     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
 #     world and Draw2D.brightness.
 # 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
-# 56: a surface's material by a shader: ShaderPoint.SurfaceMaterial and Surface.shader.
-version = 56
-fingerprint = "7a9ba4d9dd133dc5f85eda4f33a3badde6b52854ffc52acf910820415ebfaf65"
+# 56: a fill's edge: Edge and its EdgePlaces (EdgeSoftness, Grain), Path2D.edge; LinearGradient.grain, RadialGradient.grain.
+# 57: a surface's material by a shader: ShaderPoint.SurfaceMaterial and Surface.shader.
+version = 57
+fingerprint = "FILL"

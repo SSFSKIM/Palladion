@@ -124,6 +124,8 @@ enum PropertyId : ushort {
   Aperture = 57,      // 1: of a perspective Camera, its lens's diameter in units; an orthographic one states none but 0.
                       // Base 0, no blur
   LensShift = 58,     // 2: of a Camera, by how much its lens moves the picture, in units of the frame. Base 0
+  EdgeSoftness = 59,  // 1: of an Edge, how wide it is, in its user's units; of an EdgePlace, a share of that. Below 0 counts as 0
+  Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -565,11 +567,18 @@ table StopList {}
 /// properties and tracks, and they paint nothing of their own. Whatever holds them, only what uses them sees them: they
 /// have no geometry, box, slot in a layout or place in the paint order, and no transform, opacity or visibility
 /// above them reaches them. `stops` is the index of a StopList, the gradient's own or another's; 0xFFFFFFFF for none.
+///
+/// `grain` is an ImagePaint of which only the image and its sides count, its place in the coordinates of who paints with
+/// the gradient, at rest where the gradient lies so. Between two stops, a share f of the way, it breaks the colours up as
+/// strongly as s = Grain: f' = 1/2 + (f - 1/2 + s (g - 1/2)) / (1 - s), g the image's light and f' kept in [0, 1]. So the
+/// stops stay as they are; at 1 there are grains of the two colours alone, as many of the second as f is, where the image has
+/// as many pixels of each light. It ends as a pixel comes to be as wide as the way, or as two of the image's.
 table LinearGradient {
   stops:uint = 4294967295 (id: 0);
   spread:Spread (id: 1);
   interpolation:Interpolation (id: 2);
   premultiplied:bool (id: 3);  // interpolate colours multiplied by their alpha
+  grain:PaintUse (id: 4);
 }
 
 /// Coordinate t lies on the circle whose centre and radius are GradientFrom's and GradientTo's mixed by t; where
@@ -579,6 +588,7 @@ table RadialGradient {
   spread:Spread (id: 1);
   interpolation:Interpolation (id: 2);
   premultiplied:bool (id: 3);
+  grain:PaintUse (id: 4);
 }
 
 /// The blurred picture of what node `source` and its subtree draw, as a paint: a shadow, a glow and a blur are each a
@@ -829,6 +839,30 @@ table RestMesh {
   terms:[LinearTerm] (id: 1);  // at least one
 }
 
+/// How a fill ends at its outline: soft, as wide as EdgeSoftness from where it begins inside to where the last of it is
+/// outside, the outline in the middle, and 0 as any path's. Its EdgePlace children make it wider here and narrower there: at a
+/// point it is EdgeSoftness times the mean of their own, each counting by 1 / its distance squared. Across it the fill counts
+/// as much as the share of a round kernel as wide, (1 - r^2)^2, that lies inside the outline, whatever it is painted with.
+///
+/// With stops, the fill is multiplied by their colour at the depth instead, which has a share of its own where they say so:
+/// their offset 0 stands for depth `from` and 1 for `to`, where the edge begins at depth -1/2, the outline is at 0 and 1/2 is
+/// its end, all of them as over a straight outline.
+///
+/// `grain`, an ImagePaint of which only the image and its sides count, breaks the edge up as strongly as Grain, 1 leaving
+/// nothing of it but grains: they lie as thick as the share was. Its unit is User; where the fill is one colour or lies at
+/// rest, and the path has a drawing at rest, the grain lies there. It is a definition as a gradient is.
+table Edge {
+  stops:uint = 4294967295 (id: 0);  // a StopList, its own or another's
+  from:double = -0.5 (id: 1);
+  to:double = 0.5 (id: 2);
+  interpolation:Interpolation (id: 3);
+  premultiplied:bool (id: 4);
+  grain:PaintUse (id: 5);
+}
+
+/// A place of the Edge it lies under: its Translation, x and y in the coordinates of the path that has the edge.
+table EdgePlace {}
+
 /// A use of a definition: `place` takes its coordinates on, before `unit` does (absent: as they are).
 table PaintUse {
   node:uint (id: 0);
@@ -856,6 +890,8 @@ table Path2D {
   stroke_paint:PaintUse (id: 9);
   /// A RestMesh, for the paints whose unit is Rest: a WarpClip on such a path is refused. Several paths may name one.
   rest:uint = 4294967295 (id: 10);
+  /// An Edge, of the fill and not of the stroke, whatever the fill is painted with, but for a whole SoftPicture.
+  edge:uint = 4294967295 (id: 11);
 }
 
 table TextStyle {
@@ -1224,6 +1260,7 @@ union NodeKind {
   SubdivMesh, VolumeField, PointSplatCloud, ImplicitExpr, Sliced4D, SpaceDescriptor, AudioStemNode,
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
+  Edge, EdgePlace,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
