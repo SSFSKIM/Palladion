@@ -84,7 +84,17 @@ It works on fills and strokes, linear and radial, animates with the gradient's c
 
 A draw with an edge covers the rectangle that the edge reaches, and is a rare paint: only tiles with one run that code. `PAINT_MORE` names the edge's record and the record names what stood there, so every paint is as it was. The record: 24 words, two for each cell of 16 to 256 pixels, the lists, the pieces near enough (four words each: two ends) and the places (four words). `cpp/render/coverage2d/src/edge.cpp` makes it, `edge_read.cpp` reads it on the CPU and `shaders/coverage2d/coverage2d_soft_edge.slang` in the kernels, bit for bit alike.
 
-Times on an L4: not measured yet.
+Times on an L4, clocks held (2026-12-24), of the pass that draws the step, 1080p / 4K:
+
+| Step | ms |
+|---|---|
+| 40 hard shapes, for comparison | 0.03 / 0.05 |
+| 40 soft shapes of 2 % of the frame each | 0.48 / 1.63 |
+| 30 soft shapes of 15 % | 1.45 / 5.5 |
+| 100 soft shapes of 2 % with grain | 1.84 / 6.2 |
+| a picture of nine shapes, grain over the whole frame (`edge2.png`) | 0.43 / 1.59 |
+
+**The next gain is on the processor.** One thread makes the records of those 40 shapes in 12 / 35 ms, about 0.3 / 0.9 ms a shape, far more than the L4 takes to draw them. Most of it is the test of each piece against each cell. Listing by blocks of cells first, or making the lists on the GPU as the outlines' tiles are, takes most of it away; the record and the kernels stay.
 
 A fill far enough zoomed in to be re-based is cut at the frame's margin; the cut's own sides are edges too, so with an edge the margin is as much wider as the edge reaches (`RebaseInput::soft`).
 
