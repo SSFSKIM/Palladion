@@ -601,6 +601,15 @@ public:
     virtual ~Budget() = default;
     virtual const std::string& name() const = 0;
     virtual uint64_t limit() const = 0;
+    // What new requests are held to now. For the device's frame budget, the smaller of its limit and what the system's
+    // budget leaves new frames (Release, "The system's budget"): on a card that others fill it is below the limit, and an
+    // owner that reckons with the limit alone finds room where an admission answers Wait. For every other budget, and
+    // for a child of the frame budget, its own limit. From any thread, with no lock and no driver call. Beside a changed
+    // limit it changes only as the system's budget is read: as the device opens, at each reclaim step, and once a second
+    // while it is lowered. A rise is a marked change, which calls the admissions that wait under the frame budget; a fall
+    // calls nobody (Reclaimed::frameBound tells it to who reclaims). It is an estimate's, not a limit: it counts the
+    // memory of the GPU's own heap alone, and a frame larger than it is admitted once no other frame holds any.
+    virtual uint64_t bound() const { return limit(); }
     virtual uint64_t used() const = 0;
     // Changes the limit, under the device's lock, from any thread (an owner's call). Raising it is a real return: every
     // waiter under the root whose retry now gets further is answered, as a release answers it. Lowering it revokes
@@ -677,6 +686,10 @@ public:
     virtual std::byte* cpu() = 0;
     virtual Location location() const = 0;
     virtual TableIndex index() const = 0;  // a table entry's index once published (kNoTableIndex before, or for bytes)
+    // A texture's DescriptorHandle, as Pin::handle gives it, from its allocation on (0 for bytes and where refused). For
+    // an owner that writes a recording's stream before it records: what reads the handle there reads it under a pin the
+    // same recording takes.
+    virtual uint64_t handle() const = 0;
     // A mapped write is complete: Allocated -> Published.
     virtual bool publish() = 0;
     // The owner is done with it: no new pin; its memory goes when the last pin is released.
@@ -933,8 +946,8 @@ struct SurfaceAnswer {
 // keeps a part of the heap out of its budget.
 // Passed, a step frees everything idle of that heap, and from then new frames are held to what is left of it beside the
 // other frames', until the frame budget's limit fits again.
-// The bound, a share's or what is left, counts that heap's memory alone, on a discrete GPU neither staging nor readback
-// memory. While it is lowered the device's reclaim thread reads the budget once a second; on a device
+// The bound, a share's or what is left (Budget::bound), counts that heap's memory alone, on a discrete GPU neither
+// staging nor readback memory. While it is lowered the device's reclaim thread reads the budget once a second; on a device
 // without one, each Device::reclaim its owner calls does. The bound is an
 // estimate's, so it refuses nothing for good: a frame larger than it waits until no other frame has memory of that
 // heap, and an admitted frame's growth goes by the limit. The budget's rise is a marked change (below).
@@ -1144,15 +1157,17 @@ public:
     // leaves the frame with what it had, and makes every live recording of the frame whose Stream slot of `key` is not
     // yet bound Refused at once (none for kWholeFrame). `done` may be null.
     virtual Grow grow(uint32_t key, uint64_t bytes, std::function<void(bool granted, const std::string& why)> done) = 0;
-    // What recording `graph` on the frame now would add beyond its slack (reserved() less the bytes of the chunks it
-    // holds): a dry run, changing nothing, of the placement record makes for the graph's frame-local slots that take
-    // new memory, each in its kind's usable chunks, first fit, at its placement alignment, among the free ranges the
-    // frame's placements leave, else in a new chunk, at the reservation the figure itself would give the frame (a new
-    // chunk takes its size class where the reservation holds it, else its block's size: the figure is one at which that
-    // placement needs no more). 0 when the graph places as the frame is. Stream slots are outside it (they bind to the
-    // frame's stream regions, which Frame::stream places and moves and grow(key, bytes) governs), and so are carried
-    // slots. Its cost is a walk of those slots over the frame's free ranges: meant for the path a refusal or a growth
-    // takes, not for every record.
+    // What the stream regions of `graph` and recording it on the frame now would add beyond its slack (reserved() less
+    // the bytes of the chunks it holds): a dry run, changing nothing, of what is placed in new memory for the graph's
+    // frame-local slots. First the regions of its Stream slots, in the graph's order, as Frame::stream(key, the slot's
+    // bytes) places each: none for a slot whose key has a region of at least its bytes on the frame. A region that is
+    // outgrown gives its range back once the new one is placed, unless a recording holds it: then it stays. Then the
+    // other slots, as record places them; a carried slot takes none. Each is placed in its kind's usable chunks, first fit,
+    // at its placement alignment, among the free ranges the frame's placements leave, else in a new chunk, at the
+    // reservation the figure itself would give the frame (a new chunk takes its size class where the reservation holds
+    // it, else its block's size: the figure is one at which that placement needs no more). 0 when the graph and its
+    // regions place as the frame is. Its cost is a walk of those slots over the frame's free ranges: meant for the path
+    // a refusal or a growth takes, not for every record.
     virtual uint64_t shortfall(const PassGraph& graph) const = 0;
     // A growth for the frame as a whole (kWholeFrame) of shortfall(graph), computed under the same hold: Granted at
     // once with nothing charged when that is 0, a growth of the frame's own that waits left as it is; else Granted,
@@ -1268,6 +1283,7 @@ struct ComputePipelineDesc {
     std::shared_ptr<const ShaderModule> module;
     std::string entry;
     std::string label;
+    bool operator==(const ComputePipelineDesc&) const = default;
 };
 enum class BlendFactor : uint8_t { Zero, One, SrcAlpha, OneMinusSrcAlpha };
 struct ColorTargetDesc {
@@ -1275,6 +1291,7 @@ struct ColorTargetDesc {
     bool blend = false;
     BlendFactor src = BlendFactor::One, dst = BlendFactor::Zero;
     uint32_t writeMask = 0xF;
+    bool operator==(const ColorTargetDesc&) const = default;
 };
 enum class CompareOp : uint8_t { Always, Less, LessEqual, Greater, GreaterEqual, Equal };
 struct RenderPipelineDesc {
@@ -1286,6 +1303,7 @@ struct RenderPipelineDesc {
     bool depthWrite = false;
     uint32_t samples = 1;
     std::string label;
+    bool operator==(const RenderPipelineDesc&) const = default;
 };
 // Made from any thread, with no layout: every pipeline of a device shares the one binding interface. Cached on disk by
 // content hash where DeviceOptions::pipelineCache names a directory (on Metal not under shader validation).
@@ -1841,7 +1859,8 @@ class ReadbackHold;
 // Why a Refused recording was refused, in a form its owner routes on (refusal()'s text is for people):
 // - Placement: a frame-local slot found no room in the frame's reservation, or its budget had none for the new chunk
 //   (the record-time charge); refusalShortfall() is the graph's shortfall then (Frame::shortfall), which one grow
-//   answers (Frame::grow(graph)).
+//   answers (Frame::grow(graph)), the regions of the graph's Stream slots asked for before the next record, as the
+//   figure places them.
 // - Physical: the device or the frame pool refused memory the reservation and the budget had room for, a driver out
 //   of memory at a pass's open (an attachment view) among them. No growth answers it and it carries no shortfall:
 //   memory comes back as frames finish and the reclaim step frees idle chunks.
@@ -2002,6 +2021,7 @@ struct Reclaimed {
     uint64_t keptBytes = 0;     // ranges' and products' memory kept for reuse, released (a kept image owns none)
     uint64_t retiredBytes = 0;  // memory on the retire list (let go on a frame's path or held by the backend) released
     uint64_t speculativeBytes = 0;  // released: memory a refused or undone call made and never published
+    uint64_t frameBound = 0;  // the frame budget's bound() as the step left it, the system's budget just read; 0: not allowed
     // `freed()`: the non-speculative bytes of device memory whose release this reclaim step completed on the calling
     // thread, whoever started the free. Examples are a free this call started that the backend released at once, a
     // free a serial held that this step found due and released, and a free an earlier call sent to the retire list
@@ -2086,17 +2106,18 @@ public:
     // their parts, an admission at the pool's bound may be lent an idle readback chunk larger than its part's charge,
     // and the first holdReadback on it charges the rest.
     //
-    // A grant of Frame::grow(graph) means that recording that graph next places with no record-time budget charge, if
-    // nothing is placed on the frame and no range of it is returned between the grant's dry run and the record;
-    // physical memory can still wait or be refused at the pool's bound. So a frame that records only graphs it was
-    // admitted or grown for is charged exactly frameCharge(r) plus its grants, the record-time charge of a new chunk
-    // being the named exception: charged where the budget has room, else the record is refused as
-    // RefusalKind::Placement, with the graph's shortfall then (Recording::refusalShortfall), so that one grow by it
-    // converges. Placements on the frame between a grant and its record are its owner's own calls: another recording
-    // of the frame, Frame::stream placing or moving a region, and holdReadback taking a chunk. A return in that window
-    // (a recording of the frame completing, its slots coming back) can change first fit, so that the graph no longer
-    // places in what the dry run saw: the backstop's refusal then carries the new shortfall, and one more grow
-    // converges unless another return lands in the new window.
+    // A grant of Frame::grow(graph) means that asking for the regions of that graph's Stream slots, in its order at the
+    // slots' bytes, and then recording it, places with no further budget charge, if nothing else is placed on the frame
+    // and no range of it is returned between the grant's dry run and the record; physical memory can still wait or be
+    // refused at the pool's bound. So a frame that records only graphs it was admitted or grown for is charged exactly
+    // frameCharge(r) plus its grants, the record-time charge of a new chunk being the named exception: charged where
+    // the budget has room, else the record is refused as RefusalKind::Placement, with the graph's shortfall then
+    // (Recording::refusalShortfall), so that one grow by it converges. Placements on the frame between a grant and its
+    // record are its owner's own calls: another recording of the frame, Frame::stream placing or moving any other
+    // region, and holdReadback taking a chunk. A return in that window (a recording of the frame completing, its slots
+    // coming back) can change first fit, so that the graph no longer places in what the dry run saw: the backstop's
+    // refusal then carries the new shortfall, and one more grow converges unless another return lands in the new
+    // window.
     virtual uint64_t frameCharge(const Reservation& r) const = 0;
     // What Frame::grow(key, bytes) charges the frame's budget when granted (at once, or when its wait is served).
     virtual uint64_t growCharge(uint64_t bytes) const = 0;
@@ -2174,7 +2195,8 @@ public:
                                                     ResidentUsage usage) = 0;
     virtual std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label,
                                                            Lineage retryOf = {}) = 0;
-    // Mapped staging memory for a range's copy (counted against the resident budget until the copy completes).
+    // Mapped staging memory for a range's copy (counted against the resident budget until the copy completes). A
+    // texture's: its levels from the largest, each its layers, rows from the top without padding (textureBytes).
     virtual std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&, Lineage retryOf = {}) = 0;
     // Submits the queued copies alone and returns the serial that covers them (a mark() when none is queued): an owner
     // with no frame to ride, and a close, call it.
@@ -2237,6 +2259,8 @@ public:
     // What a shader turns a TableIndex into a handle with (shaders/gpu/palladion/gpu/table.slang, tableHandle): on
     // Metal the address of the device's table of resource ids; on Vulkan 0, the index being the descriptor index.
     virtual uint64_t tableAddress() const = 0;
+    // The DescriptorHandle<SamplerState> of a sampler (SamplerDesc), for as long as the device is open.
+    virtual uint64_t samplerHandle(const SamplerDesc&) const = 0;
     // Validation as the backend set it up (ValidationState).
     virtual ValidationState validationState() const = 0;
 };

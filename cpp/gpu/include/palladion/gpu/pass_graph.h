@@ -46,6 +46,8 @@ enum class Format : uint32_t {
     R32Uint, R32Float, RG32Float, RGBA32Float,
     Depth32Float,
     RG32Uint,
+    RGBA32Uint,
+    RGBA8UnormSrgb,  // read as linear light, each texel decoded before it is filtered
 };
 
 enum TextureUsage : uint32_t {
@@ -67,6 +69,20 @@ struct TextureDesc {
     uint32_t usage = 0;  // TextureUsage bits
     friend bool operator==(const TextureDesc&, const TextureDesc&) = default;
 };
+
+// How a kernel reads a texture between its texels and past its edge. Every one there is belongs to the device from its
+// opening to its close, so a sampler has nothing to make, keep or pin (Device::samplerHandle).
+enum class Wrap : uint8_t { Clamp, Repeat, Mirror };
+struct SamplerDesc {
+    Wrap u = Wrap::Clamp, v = Wrap::Clamp;
+    // Enlarged, a texel is a square, else the weighted mean of the four round the place. Reduced, both take the mean
+    // along the longer side of what a pixel covers (up to 16 to 1, where the device has it) and between two levels.
+    bool squares = false;
+    friend bool operator==(const SamplerDesc&, const SamplerDesc&) = default;
+};
+constexpr uint32_t kSamplers = 18;
+constexpr uint32_t samplerIndex(const SamplerDesc& s) { return uint32_t(s.u) + 3 * uint32_t(s.v) + 9 * uint32_t(s.squares); }
+constexpr SamplerDesc samplerAt(uint32_t i) { return {Wrap(i % 3), Wrap(i / 3 % 3), i >= 9}; }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The form (binding: the plan's NX4; names here are the layer's, the rules are the plan's)

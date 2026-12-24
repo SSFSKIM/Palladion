@@ -33,11 +33,12 @@ struct Shot {
 
 class FilmSource final : public loop::JobSource {
  public:
-  // What every shot is drawn with, as PackageSource takes it. The registry has the formulas of all of them
-  // (exprnodes::Package::join).
+  // What every shot is drawn with, as PackageSource takes it. The registry has what all of them
+  // bring (join).
   struct With {
     std::shared_ptr<const graph::RegistrySnapshot> registry;
     std::shared_ptr<const graph::ResolvedPreset> preset;
+    std::shared_ptr<const graph::ResolvedPreset> flat = {};  // as PackageSource has it
     std::shared_ptr<loop::ResidentStore> store;
     graph::TodayRoots roots = {{graph::OutputKind::Rgba8}, false, false};
     OverlayStores kept = {};

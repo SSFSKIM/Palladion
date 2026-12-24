@@ -185,7 +185,7 @@ def table(record):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("directory", type=Path, nargs="?", help="where the measurement goes; without it, the tables from the record")
-    parser.add_argument("--pack", nargs=2, type=Path, metavar=("BEFORE", "NOW"), help="write the record anew from these two measurements")
+    parser.add_argument("--pack", nargs="+", type=Path, metavar="DIRECTORY", help="write the record anew: the measurement before, then those of now, a film each or all in one")
     parser.add_argument("--films", nargs="+", choices=FILMS, default=FILMS)
     parser.add_argument("--renderers", nargs="+", choices=("loop", "present"), default=("loop",))
     parser.add_argument("--preset", default="master-1080p")
@@ -197,7 +197,10 @@ def main():
         require(options.tree or "PALLADION_DAEMON" not in os.environ, "PALLADION_DAEMON names a daemon: say its --tree")
         return measure(options.directory, options.films, options.renderers, options.preset, options.most, options.tree or film.host()["commit"], options.editors)
     if options.pack:
-        before, now = (json.loads((d/"record.json").read_text()) for d in options.pack)
+        before, now, *more = (json.loads((d/"record.json").read_text()) for d in options.pack)
+        host = lambda r: {k: v for k, v in r.items() if k != "cells"}
+        require(all(host(r) == host(now) for r in more), "not one tree's measurements")
+        now["cells"] += [c for r in more for c in r["cells"]]
         RECORD.write_text(json.dumps(pack(before=before, now=now), indent=None, separators=(",", ":")) + "\n")
     print("\n".join(table(json.loads(RECORD.read_text()))))
 

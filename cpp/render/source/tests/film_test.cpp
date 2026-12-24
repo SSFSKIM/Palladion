@@ -64,7 +64,7 @@ class FilmTest : public ::testing::Test {
     ir::Diagnostics said;
     for (std::int64_t f = first; f < end; ++f) {
       s.frames.push_back(f);
-      s.keys.push_back(scene::sections_digest(*workers.describe(f, eval::Shutter::of(*with.preset->table.settings), said)));
+      s.keys.push_back(scene::sections_digest(*workers.describe(f, {eval::Shutter::of(*with.preset->table.settings)}, said)));
     }
     s.open = [scene] { return std::make_shared<SceneWorkers>(scene); };
     return s;
@@ -185,7 +185,7 @@ TEST_F(FilmTest, TheFormulasOfSeveralShotsAreOnePackage) {
     if (second) p.surface(0, u, v, u + v * v);
     auto package = eval::test::build(p);
     ir::Diagnostics diag;
-    return SceneWorkers(scene::OpenedScene::open(std::move(package->file), diag)).formulas;
+    return SceneWorkers(scene::OpenedScene::open(std::move(package->file), diag)).brought.formulas;
   };
   const auto one = surfaces(false), both = surfaces(true);
   ASSERT_EQ(one->surfaces().size(), 1u);
@@ -196,7 +196,7 @@ TEST_F(FilmTest, TheFormulasOfSeveralShotsAreOnePackage) {
     EXPECT_EQ(joined->structures().size(), joined->surfaces().size());
     for (const auto& p : in)
       for (const auto& s : p->surfaces()) {
-        const auto* found = joined->find(s.key.kernel, s.outputs_hash);
+        const auto* found = joined->find(s.key.kernel, s.key.outputs);
         ASSERT_TRUE(found);
         EXPECT_EQ(found->structure, s.structure);
         EXPECT_EQ(found->constants, s.constants);

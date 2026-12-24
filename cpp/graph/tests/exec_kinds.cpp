@@ -977,13 +977,15 @@ std::vector<UnitOutcome> Runner::run(const Instance& inst, const InstanceContext
   for (std::uint32_t ui = 0; ui < inst.units.size(); ++ui) {
     const Unit& u = inst.units[ui];
     std::shared_ptr<gpu::Frame> frame;
+    std::optional<std::uint64_t> grown;  // a retry's frame's reservation once it has grown
     if (u.continues && *u.continues < prev.size()) frame = prev[*u.continues];
     if (frame) {
       // A retry's graph binds while the frame still holds what the previous recording kept: grow first (Frame::grow,
-      // the layer's Admitting role). Part 2: N2's M3 replaces key 0 here with kWholeFrame (all ones), since under key 0
-      // a refused growth also refuses stream slots of the default key (the constant does not exist at 4f1287478).
-      if (const std::uint64_t more = growth(u, *frame); more && frame->grow(0, more, nullptr) != gpu::Grow::Granted)
+      // the layer's Admitting role), once, by all that prepare and the record then place.
+      if (const std::uint64_t more = growth(u, *frame);
+          more && frame->grow(gpu::kWholeFrame, more, nullptr) != gpu::Grow::Granted)
         return failed("unit " + std::to_string(ui) + ": the frame did not grow by " + std::to_string(more) + " bytes");
+      grown = frame->reserved();
     } else {
       gpu::Admission adm = dev.admit(dev.frameBudget(), u.reservation);
       if (!adm.frame) return failed("unit " + std::to_string(ui) + " was not admitted: " + adm.what);
@@ -996,6 +998,11 @@ std::vector<UnitOutcome> Runner::run(const Instance& inst, const InstanceContext
     recordings[ui] = rec;
     if (rec->state() == gpu::RecordingState::Refused)
       return failed("unit " + std::to_string(ui) + " was refused: " + rec->refusal());
+    if (grown && frame->reserved() != *grown) {
+      rec->drop();
+      return failed("unit " + std::to_string(ui) + ": its frame was grown to " + std::to_string(*grown) +
+                    " bytes for the retry, whose placement then charged " + std::to_string(frame->reserved() - *grown) + " more");
+    }
     UnitOutcome& o = out[ui];
     o.assign(u.graph.segments.size(), SegmentOutcome{false, gpu::Outcome::Completed, {}});
     gpu::Recording* raw = rec.get();
