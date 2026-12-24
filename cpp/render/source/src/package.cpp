@@ -11,6 +11,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/graph/preset.h"
 #include "palladion/ir/output_transform.h"
+#include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
@@ -188,7 +189,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       [&](ir::Diagnostics& diagnostics) {
         return workers_->describe(frame, {eval::Shutter::of(maker_.settings()), maker_.flat(), maker_.keeps()}, diagnostics);
       },
-      resources_of(workers_->scene), workers_->brought);
+      resources_of(workers_->scene), workers_->brought, runs_.size() == 1);
 }
 
 FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
@@ -212,7 +213,7 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
 
 std::shared_ptr<loop::Described> FrameMaker::make(
     std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&)>& describe,
-    regions::ResourceFn resources, const Brought& brought) const {
+    regions::ResourceFn resources, const Brought& brought, bool alone) const {
   auto result = std::make_shared<loop::Described>();
   result->name = std::move(name);
   auto refuse = [&](const std::string& why) {
@@ -250,8 +251,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   coverage2d::FrameReads kept;  // null: no step reads any
   std::vector<graph::LayeredStep> read;
   try {
-    if (layers_) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers_, paths_, soft_);
-    if (kept.layers) read = coverage2d::layered_steps(*kept.layers);
+    if (layers_) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers_, paths_, soft_,
+                                                 coverage2d::kMostLayerBytes, alone && !preset.group(coverage2d::kPartsKind).empty());
+    if (kept.layers) read = coverage2d::layered_steps(*kept.layers, kept.parts.get());
   } catch (const std::exception& e) {
     return refuse(std::string("frame preparation failed: ") + e.what());
   }
@@ -272,6 +274,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return refuse(why);
 
   regions::Producers data;
+  data.parts = kept.parts;
   const auto& nodes = result->graph->nodes();
   const bool in_3d = std::ranges::any_of(
       nodes, [](const auto& n) { return view3d::reads_view(n.kind->id); });

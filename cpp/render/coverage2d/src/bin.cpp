@@ -751,18 +751,26 @@ struct Summary {
       boxes.sum();
       for (size_t y=0; y<B; ++y) for (size_t x=0; x<R; ++x) at[y*R+x] |= boxes.at(int(x),int(y)) != 0;
     };
-    const auto count = [&] {  // with the eight around each
+    const std::span<const U,4> window(&out.constants[C_WINDOW],4);
+    const auto drawn = [&](size_t x,size_t y) { return !window[2] || (x >= window[0] && y >= window[1] && x < window[2] && y < window[3]); };
+    const auto count = [&](U& in_window) {  // with the eight around each
       std::vector<uint8_t> wide(R*B);
       for (size_t y=0; y<B; ++y) for (size_t x=0; x<R; ++x) wide[y*R+x] = at[y*R+x] | (x ? at[y*R+x-1] : 0) | (x+1 < R ? at[y*R+x+1] : 0);
       U n = 0;
-      for (size_t y=0; y<B; ++y) for (size_t x=0; x<R; ++x) n += wide[y*R+x] | (y ? wide[(y-1)*R+x] : 0) | (y+1 < B ? wide[(y+1)*R+x] : 0);
+      in_window = 0;
+      for (size_t y=0; y<B; ++y) for (size_t x=0; x<R; ++x) {
+        const U one = wide[y*R+x] | (y ? wide[(y-1)*R+x] : 0) | (y+1 < B ? wide[(y+1)*R+x] : 0);
+        n += one, in_window += drawn(x,y) ? one : 0;
+      }
       return n;
     };
     for (size_t y=0; y<B; ++y) for (size_t x=0; x<R; ++x) at[y*R+x] = plus(segments.at(int(x),int(y)),single[y*R+x]) != 0;
     painted([](const Paint& p) { return p.pictured(); });
-    out.bounds.edge_tiles = count();
+    out.bounds.edge_tiles = count(out.bounds.window_edges);
     painted([](const Paint& p) { return p.kind() != PAINT_SOLID && !p.pictured(); });
-    out.bounds.shaded_tiles = count()-out.bounds.edge_tiles;
+    U all = 0;
+    out.bounds.shaded_tiles = count(all)-out.bounds.edge_tiles;
+    out.bounds.window_shaded = all-out.bounds.window_edges;
   }
 
   // The entries of a tile stay in `draws` once this has run.
@@ -936,7 +944,8 @@ uint64_t drawn_points(const scene::FrameDescription& frame, size_t step, const C
 }
 
 Upload build(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
-             float tolerance, PathStore* kept, bool lanes, SoftStore* soft, const ResidentPlaces* resident, const StepLayers* layers, bool fold) try {
+             float tolerance, PathStore* kept, bool lanes, SoftStore* soft, const ResidentPlaces* resident, const StepLayers* layers, bool fold,
+             const TileWindow& window) try {
   if (width<=0 || height<=0 || width>kGridLimit || height>kGridLimit ||
       !(tolerance>0 && tolerance<=curve::kMaxDeviceTolerance) ||
       !frame.view || !(frame.view->frame_size[0]>0 && std::isfinite(frame.view->frame_size[0])))
@@ -1080,6 +1089,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   if (kept) kept->keep(made);
 
   Summary summary(u,width,height,tolerance,lanes,counts);
+  std::ranges::copy(window,u.constants.begin()+C_WINDOW);
   constexpr U kNone = UINT32_MAX;
   offsets.assign(paths.size(),kNone);
   u.draws.reserve(shown.size());

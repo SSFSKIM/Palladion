@@ -113,11 +113,13 @@ struct Bounds {
   // For a kept layer (layer.h): the tiles that a segment or a picture can lie in, or beside; and of the others those that a
   // gradient can. All the rest are one value, their neighbours' cells next to them too.
   uint32_t edge_tiles{}, shaded_tiles{};
+  uint32_t window_edges{}, window_shaded{};  // the same among the tiles that are drawn
   // Of a step that folds: what its folded lists take, and by path tile the
   // edges whose coverage is taken by itself, their pixels, and the records
   // made of them (bin_layout.h).
   uint32_t step_words{}, held{}, covers{}, pixels{}, heads{}, chunk_words{}, cover_words{};
 };
+using TileWindow = std::array<uint32_t, 4>;  // C_WINDOW
 struct Upload {
   std::vector<Draw> draws;
   // Of a step that folds, after them: the rows of further paints, of all paints again as record.h's readers take them,
@@ -137,10 +139,11 @@ struct Upload {
   explicit operator bool() const { return refusal.empty(); }
 };
 // `lanes`: off, every curve is bounded by itself, so more closely. `layers`: the step's, where kept ones are read. `fold`:
-// it is laid out for the passes of steps that fold, whether or not it needs them.
+// it is laid out for the passes of steps that fold, whether or not it needs them. `window`: only these tiles are drawn.
 Upload build(const scene::FrameDescription&, size_t step, int width, int height, const CpuResources& = {},
              float tolerance = kCurveTolerance, PathStore* kept = nullptr, bool lanes = true, SoftStore* soft = nullptr,
-             const ResidentPlaces* resident = nullptr, const StepLayers* layers = nullptr, bool fold = false);
+             const ResidentPlaces* resident = nullptr, const StepLayers* layers = nullptr, bool fold = false,
+             const TileWindow& window = {});
 // The points of the step's drawn paths, a path once a draw: what drawing it
 // costs the CPU grows with them. Read from the description alone, so that a
 // frame gives one figure whatever was drawn before it. An unreadable path has none.

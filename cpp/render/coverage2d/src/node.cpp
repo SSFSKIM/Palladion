@@ -179,7 +179,7 @@ Sizes sizes_records(const SizeContext& c, const Options& o) {
     for (const size_t bytes : {n.tiles, n.words, n.paints}) s.slots.push_back(std::max<uint64_t>(bytes, 4));
     s.slots.push_back(places_bytes(l.paints));
     if (o.found) s.slots.push_back(tiles * kFoundWords * 4);
-    if (const size_t layers = c.nodes.front()->inputs.at(0).size()) s.slots.push_back(product_table_bytes(0, layers));
+    if (const size_t layers = product_count(c)) s.slots.push_back(product_table_bytes(0, layers));
     s.counts = list_counts(l);
   });
 }
@@ -254,7 +254,7 @@ void record_records(RecordContext& c, const Options& o) {
   p.records = e->address(c.uses[kUseMain][regions::OverlayTiles]);
   if (ids) p.ids = e->handle(c.uses[next++][0]);
   if (o.found) p.found = e->address(c.uses[next][0]);
-  p.products = write_products(c, *e);
+  p.products = write_products(c, *e, step_layers(c));
   p.width = c.width, p.height = c.height;
   compose(*e, c, o, l, p, ids, 0);
   e->end();
@@ -379,8 +379,26 @@ void parts::read_products(Fragment& f, PassTemplate& p, uint32_t runs, uint32_t 
   for (uint32_t k = 0; k < layers; ++k) p.uses.push_back({SlotRef::input(0, int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
 }
 uint64_t parts::product_table_bytes(size_t runs, size_t layers) { return 8 * (2 * uint64_t(runs) + layers); }
-uint64_t parts::write_products(const RecordContext& c, const gpu::PassEncoder& e) {
+const StepLayers* parts::step_layers(const RecordContext& c) {
+  if (c.nodes.front()->kind->id != kKind) return nullptr;
+  return frame_data(regions::FrameContext::from(c.frame)).reads(step_of(c.nodes));
+}
+size_t parts::product_count(const SizeContext& c) {
+  if (c.nodes.front()->inputs.at(0).empty()) return 0;
+  const StepLayers* reads = frame_data(regions::FrameContext::from(c.frame)).reads(step_of(c.nodes));
+  return reads && !reads->made.empty() ? reads->made.size() : c.nodes.front()->inputs[0].size();
+}
+uint64_t parts::write_products(const RecordContext& c, const gpu::PassEncoder& e, const StepLayers* reads) {
   const TableRow row = c.table(e);
+  if (reads && !reads->made.empty() && !row.bytes.empty()) {
+    const size_t names = reads->made.size(), others = row.bytes.size() / 8 - names, first = c.uses.size() - others - reads->makers.size();
+    for (size_t k = 0; k < others + names; ++k) {
+      const auto [maker, begin] = k < others ? std::pair<uint32_t, uint64_t>{0, 0} : reads->made[k - others];
+      const uint64_t at = e.address(c.uses[k < others ? first + k : first + others + maker][0]) + begin;
+      std::memcpy(row.bytes.data() + 8 * k, &at, 8);
+    }
+    return row.address;
+  }
   for (size_t k = 0, n = row.bytes.size() / 8, first = c.uses.size() - n; k < n; ++k) {  // they are its last uses
     const uint64_t at = e.address(c.uses[first + k][0]);
     std::memcpy(row.bytes.data() + 8 * k, &at, 8);

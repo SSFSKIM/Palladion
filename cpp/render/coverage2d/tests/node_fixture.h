@@ -23,6 +23,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/loop/residency.h"
@@ -172,8 +173,9 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
   today.line = false;
   overlay2d::register_overlay2d(r, today);
   register_coverage2d(r, o);
-  register_layer2d(r, o);
-  if (!r.prefer(kLayerKind, gpu::DeviceClass::VulkanCore, {kGroup}, &error)) throw std::logic_error(error);
+  register_layer2d(r, o), register_parts2d(r, o);
+  for (const char* kind : {kLayerKind, kPartsKind})
+    if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {kGroup}, &error)) throw std::logic_error(error);
   for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
     if (std::ranges::any_of(r.members(kKind, group), [&](const auto* m) { return m->runs_on(c); }) && !r.prefer(kKind, c, {group}, &error)) throw std::logic_error(error);
   return r.freeze();
@@ -216,13 +218,15 @@ struct NodeFrame {
   bool ids;
   std::shared_ptr<LayerStore> kept;
   size_t parts = 0;  // of kept layers that its steps read
+  size_t makers = 0;  // the nodes that make them where they are for this frame alone (frame_parts.h)
   // Whether the front passes drew it (all steps have one pick here or fail), or any run of a step that is cut.
   bool fronted(const graph::Instance& in) const;
 
   NodeFrame(gpu::Device& dev, std::shared_ptr<const graph::RegistrySnapshot> reg, Frame frame,
             regions::ResourceFn paths, Size size = {}, uint32_t steps = 1, const Tuning& tuning = {},
             graph::Chooser* chooser = nullptr, std::shared_ptr<const graph::Pipelines> warmed = {}, bool with_ids = true,
-            LightSteps light = LightSteps::Cpu, loop::ResidentStore* store = nullptr, std::shared_ptr<LayerStore> layer_store = {})
+            LightSteps light = LightSteps::Cpu, loop::ResidentStore* store = nullptr, std::shared_ptr<LayerStore> layer_store = {},
+            bool alone = false)
       : device(dev), d(std::move(frame)), pipelines(std::move(warmed)), ids(with_ids),
         kept(layer_store ? std::move(layer_store) : std::make_shared<LayerStore>()) {
     if (!pipelines) pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
@@ -245,7 +249,7 @@ struct NodeFrame {
     preset = graph::resolve_preset(*p, *reg, device.deviceClass(), device.facts(), &error);
     if (!preset) return;
     FrameReads reads;  // where the class makes any, else they are drawn as others are
-    if (preset->group(kLayerKind) == kGroup) reads = read_layers(*d, int(size.width), int(size.height), paths, kept);
+    if (preset->group(kLayerKind) == kGroup) reads = read_layers(*d, int(size.width), int(size.height), paths, kept, nullptr, nullptr, kMostLayerBytes, alone);
     const auto& layers = reads.layers;
     std::vector<graph::LayeredStep> read;
     PictureHistory history;
@@ -253,7 +257,8 @@ struct NodeFrame {
     if (store) keep.emplace(*store, history, int(size.width), int(size.height), paths);
     regions::Producers producers;
     if (layers) {
-      read = layered_steps(*layers), parts = layers->parts();
+      read = layered_steps(*layers, reads.parts.get()), parts = layers->parts();
+      if (reads.parts) producers.parts = reads.parts, makers = reads.parts->makers().size();
       if (std::ranges::any_of(layers->steps, [](const auto& s) { return s.stack != nullptr; })) ids = false;  // such a step has none
       producers.layers = reads.data;
     }
@@ -308,7 +313,7 @@ struct Pixels {
 inline std::vector<uint32_t> node_passes(const graph::Unit& u, std::string_view name = "coverage2d.") {
   std::vector<uint32_t> out;
   for (uint32_t p = 0; p < u.labels.passes.size(); ++p)
-    if (u.labels.passes[p].find(name) != std::string::npos && !u.labels.passes[p].starts_with(kLayerKind)) out.push_back(p);
+    if (u.labels.passes[p].find(name) != std::string::npos && !u.labels.passes[p].starts_with(kLayerKind) && !u.labels.passes[p].starts_with(kPartsKind)) out.push_back(p);
   return out;
 }
 

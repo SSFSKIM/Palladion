@@ -29,7 +29,8 @@ struct Compose {
     uint empties;    // tiles of the empty list, the first of the records' and the flat ids'
     uint flats;      // tiles of the flat list, which come next
     uint edged;      // the edged list's first word: its tiles are the records' last. 0 in the front passes, whose lists have
-                     // not counted them
+                     // not counted them: there `flats` is how many tiles across are drawn, 0 where all are, and `empties`
+                     // the first of them, x | y << 16
     uint points;     // the four 3D positions' samples, a byte each
     uint columns;    // groups in a row of the dispatch
     uint base;       // 1 + the row that the draws lie on; 0: on nothing. With PAINTS, whose kernels write the ids or not as
@@ -81,7 +82,11 @@ void storeId(uint2 at, uint entity) {
 // the tiles' order (streams.h, `stored`); the front passes' where all tiles in
 // order would put them.
 uint placeOf(uint tile) {
-    if (g.edged == 0u) return 256u * tile;
+    if (g.edged == 0u) {
+        if (g.flats == 0u) return 256u * tile;
+        const uint across = columns();  // C_WINDOW's
+        return 256u * ((tile / across - (g.empties >> 16)) * g.flats + tile % across - (g.empties & 0xFFFFu));
+    }
     const uint tiles = columns() * ((g.height + 15u) / 16u);
     // One index: a pointer less a uint is a pointer plus nearly 2^32.
     const uint stored = g.edged - 2u * ((tiles + 31u) / 32u - tile / 32u);

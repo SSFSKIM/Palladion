@@ -65,7 +65,11 @@ Entries entriesOf(uint tile) {
 }
 // Whether folding took a tile of R_TLIST from P6: it has one value after all, or is held.
 bool folded(uint tile) { return FOLDS != 0 && (gWork[at(R_TCNT,1u,tile,0u)]&(G2_FLAT|G2_HELD)) != 0u; }
-uint placeOf(uint tile) { return 256u*tile; }
+uint placeOf(uint tile) {
+  const uint2 first = uint2(cU(C_WINDOW),cU(C_WINDOW+1u));
+  const uint tx = cU(C_TX), end = cU(C_WINDOW+2u);
+  return 256u*(end == 0u ? tile : (tile/tx-first.y)*(end-first.x)+tile%tx-first.x);
+}
 void writeId(uint2 p, uint entity) {
   if (g.writeIds != 0u && p.x < g.width && p.y < g.height) g.ids.Store(p,entity);
 }

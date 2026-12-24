@@ -115,6 +115,8 @@ class FrameData {
   const FrontData* find_front_picture(size_t picture) const;
   // What a step of the frame is laid of, if it is cut (LayerStack); null: it is drawn as it is.
   const FrameLayers::Step* cut(const ir::Hash& step) const;
+  // The layers that a step or a run reads as it is; null: none are kept.
+  const StepLayers* reads(const ir::Hash& step) const;
   // bin::drawn_points of a step; 0 for one the frame does not have.
   uint64_t points(const ir::Hash& step, const regions::FrameContext& context) const;
   uint64_t points(const regions::FrameContext& context) const;  // of all of its steps, equal ones once

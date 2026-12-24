@@ -69,7 +69,10 @@ inline graph::Implementation member(const char* id) {
 uint32_t layers_of(const graph::NodeShape&);
 void read_products(graph::Fragment&, graph::PassTemplate&, uint32_t runs, uint32_t layers);
 uint64_t product_table_bytes(size_t runs, size_t layers);
-uint64_t write_products(const graph::RecordContext&, const gpu::PassEncoder&);  // its address; 0: the pass has none
+// Its address; 0: the pass has none. `reads`: the layers that the node reads, whose parts may lie in nodes of many (StepLayers::made).
+uint64_t write_products(const graph::RecordContext&, const gpu::PassEncoder&, const StepLayers* reads);
+const StepLayers* step_layers(const graph::RecordContext&);  // the node's; null: it reads none
+size_t product_count(const graph::SizeContext&);  // how many layers the table of an uncut step names
 // Of a node that draws several pictures (engine.layers2d), whose layers are held once each: by picture, where in the table
 // its own addresses begin, one for each of its reads.
 uint64_t picture_table_bytes(const DrawnLayers&);
@@ -93,6 +96,8 @@ graph::Implementation layer_member(const Options&, bool folds);
 graph::Implementation packed_layer_member();
 // And of engine.cards2d (drawn_cards.h).
 graph::Implementation cards_member(const Options&);
+// And of engine.parts2d (frame_parts.h).
+graph::Implementation parts_member(const Options&, bool folds);
 // Of engine.layers2d: by the front passes, and by the CPU's records.
 graph::Implementation layers2d_member(const Options&, bool folds);
 graph::Implementation layers2d_records(const Options&);

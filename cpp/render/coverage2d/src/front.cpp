@@ -26,6 +26,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/render/coverage2d/drawn_cards.h"
 #include "palladion/render/coverage2d/fine.h"
+#include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/shaders/pld_coverage2d_bin_shaders.h"
@@ -187,12 +188,12 @@ void plan_pack(Fragment& f, const PlanContext& pc, bool folds) {
   f.capacities = {kLayerWords};
 }
 
-// What a member draws: a step, a part of a layer, or the cards that change (drawn_cards.h), each as a layer's part, all of
-// them in each pass; or the pictures of the layers that change (drawn_layers.h), likewise, each into its own tiles.
-enum class What : U { Step, Layer, Cards, Pictures };
+// What a member draws: a step, a part of a layer, or the cards that change (drawn_cards.h) or the parts that one frame reads
+// (frame_parts.h), each as a layer's part, all of them in each pass; or the pictures of the layers that change (drawn_layers.h), likewise, each into its own tiles.
+enum class What : U { Step, Layer, Cards, Parts, Pictures };
 
 Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Options& o, bool folds, What what) {
-  const bool layer = what == What::Layer || what == What::Cards, several = what == What::Cards || what == What::Pictures;
+  const bool layer = what == What::Layer || what == What::Cards || what == What::Parts, several = what != What::Step && what != What::Layer;
   using enum gpu::Memory;
   constexpr auto Bytes = gpu::SlotKind::Bytes;
   const bool ids = shapes.front().ids;
@@ -352,31 +353,65 @@ const DrawnCards& drawn_cards(const void* frame) {
   if (!ctx.producers.drawn) throw std::invalid_argument("the frame context holds no drawn cards (coverage2d::DrawnCards)");
   return *ctx.producers.drawn;
 }
-// The bytes of one card in each slot of a node that draws several.
-constexpr U kCardSlots = U(Cover) + kLayerSlots;
+// What a node that draws several layers' parts draws: the cards that change, or parts that one frame reads.
+struct Several {
+  struct One {
+    const Upload* upload;
+    const LayerPlace* place;
+    uint64_t first;  // of its words in the product, in bytes
+    U words;
+  };
+  std::vector<One> all;
+  bool folds = false;
+  uint64_t bytes = 0;  // of the product
+};
+Several several_of(const void* frame, std::span<const Node* const> nodes) {
+  Several out;
+  if (nodes.front()->kind->id == kCardsKind) {
+    const DrawnCards& cards = drawn_cards(frame);
+    for (size_t i = 0; i < cards.cards().size(); ++i)
+      out.all.push_back({&cards.laid()[i].upload, &cards.cards()[i].place, cards.laid()[i].first, cards.laid()[i].words});
+    out.bytes = cards.bytes();
+    return out;
+  }
+  const auto& ctx = regions::FrameContext::from(frame);
+  const FrameParts::Maker* maker = ctx.producers.parts ? ctx.producers.parts->find(nodes.front()->params[0].hash) : nullptr;
+  if (!maker) throw std::invalid_argument("the frame context holds no such parts (coverage2d::FrameParts)");
+  for (const uint32_t i : maker->parts) {
+    const FrameParts::Part& p = ctx.producers.parts->parts()[i];
+    out.all.push_back({&p.upload, &p.window, p.first, p.words});
+  }
+  out.folds = maker->folds, out.bytes = maker->bytes;
+  return out;
+}
+// The bytes of one in each slot of a node that draws several.
+constexpr U kCardSlots = kOwn + kLayerSlots;
 using CardSlots = std::array<uint64_t, kCardSlots>;
-CardSlots card_slots(const Upload& u, const LayerPlace& at) {
+// How many tiles the passes draw of it: they keep pixels of no others.
+uint64_t drawn_tiles(const Upload& u) {
+  const U* w = &u.constants[C_WINDOW];
+  return w[2] ? uint64_t(w[2] - w[0]) * (w[3] - w[1]) : uint64_t(u.constants[C_TX]) * u.constants[C_TY];
+}
+CardSlots card_slots(const Several::One& one) {
   Sizes own;
-  front_sizes(u, own);
+  front_sizes(*one.upload, own);
   own.slots[Found] = own.slots[Report];  // read back whole
-  const U width = LAYER_TILE * at.drawn_across, height = LAYER_TILE * at.drawn_down;
-  own.slots.insert(own.slots.end(), {regions::overlay_pixel_bytes(width, height), regions::overlay_tile_bytes(width, height),
+  own.slots.insert(own.slots.end(), {drawn_tiles(*one.upload) * kTilePixels, regions::overlay_tile_bytes(LAYER_TILE * one.place->drawn_across, LAYER_TILE * one.place->drawn_down),
                                      4 * LAYER_REPORT_WORDS, 4 * LAYER_REPORT_WORDS, 4 * LAYER_REPORT_WORDS});
-  CardSlots out;
+  CardSlots out{};
   std::ranges::copy(own.slots, out.begin());
   return out;
 }
-// Where each card's bytes start in them, and at the end what they come to. The reports lie at even steps, by which the
+// Where each one's bytes start in them, and at the end what they come to. The reports lie at even steps, by which the
 // judge finds them.
-std::vector<CardSlots> card_places(const DrawnCards& cards) {
-  const auto& laid = cards.laid();
-  std::vector<CardSlots> out(laid.size() + 1);
+std::vector<CardSlots> card_places(const Several& of) {
+  std::vector<CardSlots> out(of.all.size() + 1);
   uint64_t report = 0;
-  for (size_t i = 0; i < laid.size(); ++i) report = std::max(report, card_slots(laid[i].upload, cards.cards()[i].place)[Report]);
-  for (size_t i = 0; i < laid.size(); ++i) {
-    CardSlots own = card_slots(laid[i].upload, cards.cards()[i].place);
+  for (const auto& one : of.all) report = std::max(report, card_slots(one)[Report]);
+  for (size_t i = 0; i < of.all.size(); ++i) {
+    CardSlots own = card_slots(of.all[i]);
     own[Report] = own[Found] = report;
-    for (U k = 0; k < kCardSlots; ++k) out[i + 1][k] = out[i][k] + (k >= U(Cover) + ReportStart ? own[k] : (own[k] + 255) & ~uint64_t(255));
+    for (U k = 0; k < kCardSlots; ++k) out[i + 1][k] = out[i][k] + (k >= layer_slot(ReportStart, of.folds) ? own[k] : (own[k] + 255) & ~uint64_t(255));
   }
   return out;
 }
@@ -387,19 +422,35 @@ bool fits_cards(const FitContext& c) {
     return c.within("invalid frame data", 1, 0);
   }
 }
-std::vector<std::vector<uint64_t>> card_outputs(const SizeContext& c) { return {{std::max<uint64_t>(drawn_cards(c.frame).bytes(), 16)}}; }
+bool fits_parts(const FitContext& c, bool folds) {
+  try {
+    return c.within(folds ? "parts of solid draws without groups" : "parts with groups or paints", several_of(c.frame, c.nodes).folds != folds, 0);
+  } catch (const std::exception&) {
+    return c.within("invalid frame data", 1, 0);
+  }
+}
+std::vector<std::vector<uint64_t>> card_outputs(const SizeContext& c) { return {{std::max<uint64_t>(several_of(c.frame, c.nodes).bytes, 16)}}; }
 Sizes card_sizes(const SizeContext& c) {
   Sizes s;
   try {
-    const DrawnCards& cards = drawn_cards(c.frame);
-    const auto all = card_places(cards).back();
-    s.slots.assign(all.begin(), all.end());
-    for (const auto& i : cards.laid()) {
-      const auto own = counts(i.upload);
+    const Several of = several_of(c.frame, c.nodes);
+    const auto all = card_places(of).back();
+    s.slots.assign(all.begin(), all.begin() + layer_slot(LayerPixels, of.folds) + kLayerSlots);
+    uint64_t places = 0;
+    for (const auto& one : of.all) {
+      const auto own = counts(*one.upload);
+      places += one.upload->paints.places.size();
       if (s.counts.empty()) s.counts = own;
       else for (size_t k = 0; k < own.size(); ++k) s.counts[k].total += own[k].total;
     }
+    if (places > kMostPlaces) s.error = "coverage2d: more than " + std::to_string(kMostPlaces) + " pictures in the parts";
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
+    // As a part's own node: the frame's others take the same scratch after it.
+    if (c.nodes.front()->kind->id == kPartsKind) {
+      std::vector<U> scratch{Work, Report, layer_slot(LayerPixels, of.folds), layer_slot(LayerTiles, of.folds)};
+      if (of.folds) scratch.insert(scratch.end(), {Cover, Places});
+      for (const U slot : scratch) s.slots[slot] = std::max(s.slots[slot], std::min(std::bit_ceil(s.slots[slot]), limit));
+    }
     if (const uint64_t largest = std::ranges::max(s.slots); largest > limit)
       s.error = "coverage2d: a buffer of " + std::to_string(largest) + " bytes; the device binds at most " + std::to_string(limit);
   } catch (const std::exception& e) {
@@ -508,17 +559,16 @@ std::vector<Drawing> drawings(const void* frame, std::span<const Node* const> no
       out.push_back({picture_front(data, i).upload, all[i].width, all[i].height, nullptr, places[i], 0, 0, all[i].tile});
     return out;
   }
-  if (nodes.front()->kind->id != kCardsKind) {
+  if (nodes.front()->kind->id != kCardsKind && nodes.front()->kind->id != kPartsKind) {
     out.push_back(drawing(frame, nodes, width, height));
     if (out[0].layer) out[0].words = sizes.output_bytes.at(0).at(0) / 4 - out[0].layer->first();
     return out;
   }
-  const DrawnCards& cards = drawn_cards(frame);
-  const auto places = card_places(cards);
-  for (size_t i = 0; i < cards.cards().size(); ++i) {
-    const auto& in = cards.laid()[i];
-    const LayerPlace& at = cards.cards()[i].place;
-    out.push_back({in.upload, LAYER_TILE * at.drawn_across, LAYER_TILE * at.drawn_down, &at, places[i], in.first, in.words, 0});
+  const Several of = several_of(frame, nodes);
+  const auto places = card_places(of);
+  for (size_t i = 0; i < of.all.size(); ++i) {
+    const auto& one = of.all[i];
+    out.push_back({*one.upload, LAYER_TILE * one.place->drawn_across, LAYER_TILE * one.place->drawn_down, one.place, places[i], one.first, one.words, 0});
   }
   return out;
 }
@@ -540,7 +590,7 @@ Sizes sizes(const SizeContext& c) {
       s.error = "coverage2d: the step was not laid out at the node's size";
     if (!s.error.empty()) return s;
     front_sizes(front->upload, s);
-    if (const size_t layers = c.nodes.front()->inputs.at(0).size(); layers && front->upload.folds) s.slots.push_back(product_table_bytes(0, layers));
+    if (const size_t layers = product_count(c); layers && front->upload.folds) s.slots.push_back(product_table_bytes(0, layers));
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     const uint64_t largest = std::max(std::ranges::max(s.slots), regions::overlay_pixel_bytes(c.width, c.height));
     if (largest > limit)
@@ -586,6 +636,7 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
   p.width = d.width, p.height = d.height;
   p.count = UINT32_MAX, p.columns = 1;
   p.points = point_samples();
+  if (const U* w = &u.constants[C_WINDOW]; w[2]) p.empties = w[0] | w[1] << 16, p.flats = w[2] - w[0];
   p.base = (u.constants[C_BASE + 3] ? u.constants[C_ROWS] + u.rows + 1 : 0) | U(ids) << 31;
   p.ends = u.constants[C_ENDS];
   const U tiles = u.constants[C_TX] * u.constants[C_TY];
@@ -605,7 +656,7 @@ void record_pack(RecordContext& c, const std::vector<Drawing>& all) {
   if (!e) return;
   for (const Drawing& d : all) {
     const LayerPlace& at = *d.layer;
-    const auto slot = [&](LayerSlot s) { return all.size() > 1 ? d.at[layer_slot(s, false)] : 0; };
+    const auto slot = [&](LayerSlot s) { return d.at[layer_slot(s, d.upload.folds)]; };
     const PackPush p{e->address(c.uses[0][0]) + slot(LayerPixels), e->address(c.uses[1][0]) + slot(LayerTiles), e->address(c.uses[2][0]) + d.out,
                      e->address(c.uses[3][0]) + slot(PackReport), e->address(c.uses[4][0]) + d.at[Report],
                      at.drawn_across, at.drawn_down, at.across, at.down, at.skip_x, at.skip_y, at.first()};
@@ -616,7 +667,7 @@ void record_pack(RecordContext& c, const std::vector<Drawing>& all) {
 }
 
 void record(RecordContext& c, const Options& o) {
-  const bool pictures = c.nodes.front()->kind->id == kLayersKind, several = pictures || c.nodes.front()->kind->id == kCardsKind;
+  const bool pictures = c.nodes.front()->kind->id == kLayersKind, several = pictures || c.nodes.front()->kind->id == kCardsKind || c.nodes.front()->kind->id == kPartsKind;
   if (c.tmpl.name == kReportPass && !pictures) {
     c.list.copy(c.pass, 0, 0, several ? c.sizes.slots.at(Report) : 4 * K_WORDS);
     return;
@@ -646,7 +697,7 @@ void record(RecordContext& c, const Options& o) {
   if (!e) return;
   std::vector<uint64_t> products(all.size());
   if (s.kernel == Edged && pictures) products = write_picture_products(c, *e, drawn_layers(regions::FrameContext::from(c.frame)));
-  else if (s.kernel == Edged) products[0] = write_products(c, *e);
+  else if (s.kernel == Edged && !several) products[0] = write_products(c, *e, step_layers(c));
   for (const Drawing& d : all) {
     const Upload& u = d.upload;
     std::array<U, Ids + 1> use{};
@@ -656,7 +707,7 @@ void record(RecordContext& c, const Options& o) {
       const Role role = s.operands[k].role;
       use[role] = c.uses[k][0];
       if (pictures) own[role] = role == Pixels ? kTilePixels * d.tile : role == Tiles ? kTileRecord * d.tile : d.at[role];
-      else if (several) own[role] = d.at[role < Cover ? U(role) : layer_slot(role == Pixels ? LayerPixels : LayerTiles, false)];
+      else if (several) own[role] = d.at[role < kOwn ? U(role) : layer_slot(role == Pixels ? LayerPixels : LayerTiles, u.folds)];
       at[role] = role == Ids ? e->handle(use[role]) : e->address(use[role]) + own[role];
     }
     if (s.kernel == Edged) {
@@ -800,7 +851,7 @@ void add_folds(Implementation& i, const Options& o) {
 
 namespace {
 Implementation front(Implementation i, const Options& o, bool folds, What what) {
-  const bool layer = what == What::Layer || what == What::Cards;
+  const bool layer = what == What::Layer || what == What::Cards || what == What::Parts;
   // Not on apple_tile yet: P6 cannot be cut, and its time there is unknown.
   i.classes = {gpu::DeviceClass::VulkanCore};
   const auto front = bin::shaders::coverage2d_bin(), record_of = folds ? bin::shaders::coverage2d_record_folds() : bin::shaders::coverage2d_record(),
@@ -828,12 +879,13 @@ Implementation front(Implementation i, const Options& o, bool folds, What what) 
   }
   i.exec.plan = [o, folds, what](auto shapes, const PlanContext& pc) { return plan(shapes, pc, o, folds, what); };
   if (what == What::Cards) i.exec.fits = fits_cards, i.exec.sizes = card_sizes, i.exec.outputs = card_outputs;
+  else if (what == What::Parts) i.exec.fits = [folds](const FitContext& c) { return fits_parts(c, folds); }, i.exec.sizes = card_sizes, i.exec.outputs = card_outputs;
   else if (layer) i.exec.fits = [folds](const FitContext& c) { return fits_layer(c, folds); }, i.exec.sizes = layer_sizes, i.exec.outputs = layer_outputs;
   else if (what == What::Pictures) i.exec.fits = [folds](const FitContext& c) { return fits_pictures(c, folds); }, i.exec.sizes = sizes_pictures, i.exec.outputs = layers2d_outputs;
   else i.exec.fits = [from = front_from(o), folds](const FitContext& c) { return fits(c, from, folds); }, i.exec.sizes = sizes;
   i.exec.cpu = cpu;
   i.exec.record = [o](RecordContext& c) { record(c, o); };
-  i.exec.judge = what == What::Cards ? judge_cards : what == What::Pictures ? judge_pictures : layer ? judge_layer : judge;
+  i.exec.judge = what == What::Cards || what == What::Parts ? judge_cards : what == What::Pictures ? judge_pictures : layer ? judge_layer : judge;
   return i;
 }
 }  // namespace
@@ -864,6 +916,15 @@ Implementation layers2d_member(const Options& o, bool folds) {
   i.group = kGroup;
   i.forms = {kLayersForm, "", {{kLayerForm}}};
   return front(std::move(i), o, folds, What::Pictures);
+}
+
+Implementation parts_member(const Options& o, bool folds) {
+  Implementation i;
+  i.kind = kPartsKind;
+  i.id = folds ? "coverage2d.parts.groups" : "coverage2d.parts";
+  i.group = kGroup;
+  i.forms = {kLayerForm, "", {}};
+  return front(std::move(i), o, folds, What::Parts);
 }
 
 // A part whose words the CPU made (LayerFacts::packed), uploaded.

@@ -174,7 +174,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (d.overlay[k]->draws.empty()) continue;
     const auto node = [&](const ir::Hash& step, std::span<const Params> layers, std::vector<Input> runs) {
       std::vector<Input> read;
-      for (const Params& p : layers) read.push_back(Input::of(b.add("engine.layer2d", p)));
+      for (const Params& p : layers) read.push_back(Input::of(b.add(layered[k].alone ? "engine.parts2d" : "engine.layer2d", p)));
       return b.add("engine.overlay2d", {Value::of(step), Value::f32s(view.frame_size)}, {std::move(read), std::move(runs)});
     };
     std::vector<Input> runs;
