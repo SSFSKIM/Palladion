@@ -52,6 +52,36 @@ def seen_from(v, azimuth, home) -> tuple:
     return far, add(azimuth, ratio(X.arctan2, across, along)), ratio(X.arctan2, v[2], level)
 
 
+# -- the pace of a way that comes nearer ---------------------------------------------------------------
+def nearing(a, b):
+    """The logarithm of how many times as far as `a` the distance `b` is. One that follows a value may come to nothing, and
+    counts as a thousandth of the other at the least."""
+    if is_expr(b):
+        b = X.maximum(b, mul(1e-3, a))
+    if is_expr(a):
+        a = X.maximum(a, mul(1e-12, b))
+    return ratio(lambda x, y: X.log(X.lift(x) / y), b, a)
+
+
+def by_ratio(end, times, share):
+    """What goes to the distance `end`, the logarithm of whose ratio to the first is `times`, by equal ratios in equal
+    shares, so that a flight through powers of ten takes as long for each: `end` itself at 1."""
+    return mul(end, ratio(X.exp, mul(times, sub(share, 1.0))))
+
+
+def left_by_ratio(share, times):
+    """How much of a straight way is left by then, on which the distance goes `by_ratio`: 1 - share where it stays the same."""
+    small = mul(share, sub(1.0, mul(mul(0.5, times), mul(sub(1.0, share), add(1.0, mul(mul(1 / 6, times), sub(mul(2.0, share), 1.0)))))))
+    if not is_expr(times) and abs(times) < 1e-3:
+        return sub(1.0, small)
+    whole = ratio(X.exp, times)
+    much = lambda by: fold(sub(whole, ratio(X.exp, mul(share, times))) / by)  # noqa: E731
+    if not is_expr(times):
+        return much(whole - 1.0)
+    same = abs(times) < 1e-3
+    return X.where(same, sub(1.0, small), much(X.where(same, 1.0, whole - 1.0)))
+
+
 def _by_which_side(elevation):
     """1 above and -1 below, what a turn of the azimuth is in the picture there; between, where none is made, on the way."""
     return ratio(lambda e: X.clip(3.0 * e, -1.0, 1.0), elevation)
@@ -203,4 +233,4 @@ def over_time(values, times: np.ndarray, moved: set) -> np.ndarray | None:
     return out if np.isfinite(out).all() else None
 
 
-__all__ = ["between_turns", "lean", "over_the_top", "over_time", "quaternion", "seen_by_turn", "seen_from", "sub", "up_at", "wrapped"]
+__all__ = ["between_turns", "by_ratio", "lean", "left_by_ratio", "nearing", "over_the_top", "over_time", "quaternion", "seen_by_turn", "seen_from", "sub", "up_at", "wrapped"]

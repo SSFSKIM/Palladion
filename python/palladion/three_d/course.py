@@ -68,9 +68,15 @@ def _numbers(*of) -> bool:
     return not any(map(is_expr, of))
 
 
-def aimed(s: Pose, before=None) -> Pose:
-    """`s`, which stands at a place, with its distance and angles from there; `before`: the azimuth it is counted on from."""
-    distance, azimuth, elevation = L.seen_from(s.way, s.home if before is None else before, s.home)
+def way_from(s: Pose) -> tuple:
+    """From what it looks at to where it stands, also of one that goes round."""
+    return s.way if s.place is not None else tuple(mul(s.distance, b) for b in s.back)
+
+
+def aimed(s: Pose, before=None, way=None) -> Pose:
+    """`s`, which stands at a place, with its distance and angles from there; `before`: the azimuth it is counted on from;
+    `way`: from what it looks at to there, where that is known better than by the two places."""
+    distance, azimuth, elevation = L.seen_from(way or s.way, s.home if before is None else before, s.home)
     up = L.up_at(azimuth, elevation, s.home)
     return replace(s, distance=distance, azimuth=azimuth, elevation=elevation,
                    lean=0.0 if up is azimuth else L.lean(up, azimuth, elevation))
@@ -133,13 +139,16 @@ class Course:
         looks = [m._ends[t] for t in camera._target] if camera._target[0] in m._ends else None
         keep = self._keeper(m) if ways is not None else (lambda v: self._guessed(v, m)) if guess else (lambda v: v)
 
-        def go(value, given):
+        def go(value, given, times=None):
+            """`times`: of what goes with a distance that goes by ratio, the logarithm of that."""
             end, by = given
             if by:
                 return add(value, mul(own, end))
             then = m._when_it_ends(value, running) if running else value
             left = 0.0 if then is value else L.sub(value, then)
-            return add(add(then, mul(own, L.sub(end, then))), left)
+            way = add(then, mul(own, L.sub(end, then))) if times is None else add(
+                end, mul(L.left_by_ratio(own, times), L.sub(then, end)))
+            return add(way, left)
 
         round_it, aim = any(n in ends for n in _ANGLES), False
         if s.turned and m._to_turn is None and (looks or round_it or "roll" in ends):  # it is let go of
@@ -162,8 +171,19 @@ class Course:
             way = [mul(own, sum_of(m._by, axes, k)) for k in range(3)]
             n = replace(n, target=tuple(map(add, n.target, way)), place=n.place and tuple(map(add, n.place, way)),
                         came=add(n.came, mul(own, m._by[0])))
+        times = None
+        if "distance" in ends:
+            first = m._when_it_ends(s.distance, running) if running else s.distance
+            times = L.nearing(first, ends["distance"][0])
+        elif m._to_place is not None:
+            to = tuple(map(L.sub, m._to_place, [end for end, _ in looks] if looks else s.target))
+            near, away = (L.ratio(X.sqrt, L.dot(v, v)) for v in (to, way_from(s)))
+            if not is_expr(near) and near < 1e-12 * max(1.0, *(abs(v) for v in map(fold, m._to_place) if not is_expr(v)), 0.0):
+                _refuse("camera.animate.set(at=...): this is the point that the camera looks at, and from there it can't. Stop before "
+                        "it, or give `look_at` in the same animation", m.site)
+            times = L.nearing(away, near)
         if looks:
-            n = replace(n, target=tuple(map(go, s.target, looks)))
+            n = replace(n, target=tuple(go(t, end, times) for t, end in zip(s.target, looks)))
             if s.place is None and m._to_place is None:
                 n = replace(n, came=L.sub(n.came, L.dot(tuple(map(L.sub, n.target, s.target)), back)))
         if m._to_place is not None or m._to_turn is not None:
@@ -172,15 +192,18 @@ class Course:
             elif m._to_home is not None:
                 n = replace(n, home=m._to_home)
         if m._to_place is not None:
-            n = replace(n, place=tuple(go(p, (end, False)) for p, end in zip(n.place, m._to_place)))
+            n = replace(n, place=tuple(go(p, (end, False), times) for p, end in zip(n.place, m._to_place)))
             by = tuple(map(L.sub, n.place, s.stands))
             n = replace(n, came=L.sub(n.came, L.dot(by, back)))
             if s.turned:
                 n = replace(n, target=tuple(map(add, n.target, by)))
         if round_it:
             for name in _ANGLES:
-                if name in ends:
+                if name in ends and name != "distance":
                     n = replace(n, **{name: go(getattr(s, name), ends[name])})
+            if times is not None:
+                left = 0.0 if first is s.distance else L.sub(s.distance, first)
+                n = replace(n, distance=add(L.by_ratio(ends["distance"][0], times, own), left))
             n = replace(n, came=L.sub(n.came, L.sub(n.distance, s.distance)))
             if "azimuth" in ends or "elevation" in ends:
                 n = replace(n, lean=mul(L.wrapped(s.lean), L.sub(1.0, own)), home=n.azimuth)
@@ -192,7 +215,11 @@ class Course:
             n = turned(replace(n, distance=keep(s.distance), azimuth=before), q)
         elif n.place is not None and not n.turned and (looks or m._to_place is not None or aim):
             still = aimed(replace(n, place=s.stands, target=s.target), before)
-            n, first = aimed(n, before), still.lean
+            way = None
+            if m._to_place is not None and not running:  # as itself: of a near end what is left of two far places is nothing
+                a, left = way_from(s), L.left_by_ratio(own, times)
+                way = tuple(add(q, mul(left, L.sub(p, q))) for p, q in zip(a, to))
+            n, first = aimed(n, before, way), still.lean
             if ways is not None:
                 lean, up = self._leaning(m, own, running, ways, n)
                 n, first = replace(n, lean=lean), first if up is None else L.lean(up, still.azimuth, still.elevation)
@@ -243,16 +270,25 @@ class Course:
         if not _numbers(*start.way, *end.way):
             return self._onto(m, own, start, end, home, n)
         start = aimed(start)
-        p, q = np.array(start.way), np.array(end.way)
-        v = p + (q - p) * np.linspace(0, 1, _STEPS + 1)[:, None]
+        v = self._way(m, np.array(start.way), np.array(end.way), np.linspace(0, 1, _STEPS + 1))
         far = np.linalg.norm(v, axis=1)
-        if far.min() < 1e-3 * far.max():
+        if far.min() < 1e-3 * min(far[0], far[-1]):
             _refuse(f"camera.animate.set({'at' if m._to_place is not None else 'look_at'}=...): the way there goes straight through what "
                     "the camera looks at. Move it in two steps, past that, or give `at` and `look_at` in the same animation", m.site)
         up = L.over_the_top(v, home, start.up, end.up)
         if up is None:
             return 0.0, None
         return L.lean(X.sampled(X.SampledTable(0, 1, up), own), n.azimuth, n.elevation), float(up[0])
+
+    def _way(self, m, a: np.ndarray, b: np.ndarray, share: np.ndarray) -> np.ndarray:
+        """The way of `m` from `a` to `b`, numbers or n of them, at each `share` of it."""
+        if m._to_place is None:
+            return a + (b - a) * share[:, None]
+        far = [np.broadcast_to(np.linalg.norm(x, axis=-1), share.shape) for x in (a, b)]
+        times = np.log(np.maximum(far[1], 1e-3 * far[0] if b.ndim > 1 else 0.0) / np.maximum(far[0], 1e-300))
+        same = np.abs(times) < 1e-6
+        left = np.where(same, 1 - share, (np.exp(times) - np.exp(share * times)) / np.where(same, 1.0, np.expm1(times)))
+        return b + left[:, None] * (a - b)
 
     def _onto(self, m, own, start: Pose, end: Pose, home: float, n: Pose):
         """The same on the way from or to a place that follows the time: as far as the script tells when `m` is, and its last
@@ -263,7 +299,7 @@ class Course:
         a, b = (L.over_time(p.way, times, moved) for p in (start, end))
         there, lean, first = self._over_time(end, n, n.lean), n.lean, None
         if a is not None and b is not None:
-            v = a + (b - a) * np.array([float(m.rate_func(p)) for p in done.tolist()])[:, None]
+            v = self._way(m, a, b, np.array([float(m.rate_func(p)) for p in done.tolist()]))
             if np.linalg.norm(v, axis=1).all():
                 up = L.over_the_top(v, home, self._up_then(start, times[0], a[0], home), self._up_then(end, times[-1], b[-1], home))
                 lean = 0.0

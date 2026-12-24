@@ -723,11 +723,16 @@ class Camera(FrameCamera, Mobject):
             if order is not None and any(not by and any(k._moves(t) and not order.ends_by(k, m) for k in moves[:i])
                                          for t, (_, by) in m._ends.items()):
                 return None  # what a move that was still running did after this one ended
-            share, before = float(m.rate_func(1.0)), dict(now)
+            share, before, far = float(m.rate_func(1.0)), dict(now), self._values["distance"]
             turning = [before[id(t)] for t in self._turning()]
             for t, (end, by) in m._ends.items():
                 if id(t) not in now or is_expr(end := fold(end)) or before[id(t)] is None and (by or share != 1.0):
                     now[id(t)] = None
+                elif not by and share != 1.0 and (far in m._ends and (t is far or any(t is x for x in self._target))):
+                    a, b = before[id(far)], fold(m._ends[far][0])
+                    times = None if a is None or is_expr(b) else L.nearing(a, b)
+                    now[id(t)] = None if times is None else L.by_ratio(end, times, share) if t is far else (
+                        end + L.left_by_ratio(share, times) * (before[id(t)] - end))
                 else:
                     now[id(t)] = end if share == 1.0 and not by else before[id(t)] + share * (end if by else end - before[id(t)])
             if m._by:
@@ -742,7 +747,7 @@ class Camera(FrameCamera, Mobject):
                 if None in turning or any(None in p for p in pairs):
                     return None
                 came -= sum((a - b) * k for (a, b), k in zip(pairs, _axes(*turning)[0], strict=True))
-            if (far := self._values["distance"]) in m._ends:
+            if far in m._ends:
                 if now[id(far)] is None or before[id(far)] is None:
                     return None
                 came -= now[id(far)] - before[id(far)]
@@ -856,7 +861,8 @@ class Camera(FrameCamera, Mobject):
         moves, order = self._by_start(moves)
         if placed := self._is_placed(moves):
             self._go_by_course(moves, order)
-        pose = [] if placed else [*self._turning(), self._values["distance"], self._values["fov"], *self._target]
+        far, nearing = self._values["distance"], {}  # by the move: how it brings the camera nearer (`place.nearing`)
+        pose = [] if placed else [*self._turning(), far, self._values["fov"], *self._target]
         together = order is not None and any(
             not (order.before(a, b) or order.before(b, a)) for i, b in enumerate(moves) if any(map(b._moves, pose))
             for a in moves[:i] if any(map(a._moves, pose)))
@@ -891,7 +897,13 @@ class Camera(FrameCamera, Mobject):
                     running = [] if lens or order is None else [k for k in moves[:i] if not order.before(k, m)]
                     then = m._when_it_ends(value, running)
                     left = 0.0 if then is value else add(value, mul(-1.0, then))
-                    value = add(_between(then, end, own), left)
+                    if t is far:
+                        nearing[id(m)] = times = L.nearing(then, end)
+                        value = add(L.by_ratio(end, times, own), left)
+                    elif id(m) in nearing and any(t is x for x in self._target):
+                        value = add(add(end, mul(L.left_by_ratio(own, nearing[id(m)]), add(then, mul(-1.0, end)))), left)
+                    else:
+                        value = add(_between(then, end, own), left)
                     if any(t is x for x in self._target):
                         back = _axes(*(looks[id(m), id(a)] for a in self._turning()))[0]
                         way = mul(add(value, mul(-1.0, before)), -back[next(k for k, x in enumerate(self._target) if x is t)])
@@ -1152,17 +1164,31 @@ class CameraMove(Animation):
                 return add(cur[0], mul(r, end if by else add(end, mul(-1.0, cur[0])))), 0.0
             return value
 
+        view = self._view
+        far = view._values["distance"]
+
+        def nearer(end):  # by ratio, each power of ten in the same time
+            return lambda p, cur: (L.by_ratio(end, L.nearing(cur[0], end), self.rate_func(p)), 0.0)
+
+        def beside(end):  # what it looks at, on the straight way that this makes
+            times = L.nearing(far.node.read("value", 0, captured=True), self._ends[far][0]) if far in self._ends else None
+            return moved(end, False) if times is None else (
+                lambda p, cur: (add(end, mul(L.left_by_ratio(self.rate_func(p), times), add(cur[0], mul(-1.0, end)))), 0.0))
+
+        def going(t, end, by):
+            return focused(end) if t is view._lens.get("focus") else moved(end, by) if by else nearer(end) if t is far else (
+                beside(end) if any(t is x for x in view._target) else moved(end, by))
+
         def focused(end):  # evenly in how soft things are, which goes by 1 / distance
             return lambda p, cur: (1.0 / _between(1.0 / cur[0], 1.0 / end, self.rate_func(p)), 0.0)
 
         def share(p, cur):
             return self.rate_func(p), 0.0
 
-        view = self._view
         whole = "pose" in self._shares  # what the camera goes by goes by one share (`course.py`)
         pose = {*view._target, *view._values.values()} if whole else ()
         out = [Change(self._shares[t].node, "value", share) if t in self._shares else
-               Change(t.node, "value", focused(end) if t is view._lens.get("focus") else moved(end, by))
+               Change(t.node, "value", going(t, end, by))
                for t, (end, by) in self._ends.items() if t not in pose]
         out += [Change(kept.node, "value", lambda p, cur, t=t: (t.value, 0.0)) for kept, t in self._held]
         if whole:
