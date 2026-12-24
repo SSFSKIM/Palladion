@@ -93,8 +93,8 @@ float3 sceneRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool fro
     float r = d.emission.w;
     float a = max(r * r, 0.002);
     float3 cDiff = d.base.rgb * (1.0 - metal);
-    float3 f0 = lerp(float3(0.04), d.base.rgb, metal);
-    float nv = max(dot(n, v), 1e-4);
+    float3 f0 = mirroredStraight(d.base.rgb, metal);
+    float nv = viewCosine(n, v);
     MirrorShares shares = mirrorShares(nv, a);
     float3 once = mirroredOnce(shares, f0), bounces = manyBounces(shares, f0);
     float3 matte = matteShare(cDiff, once);

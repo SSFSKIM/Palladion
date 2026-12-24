@@ -33,7 +33,7 @@ struct Scattering {
     float3 normal;    // unit, on the viewer's side
     float3 toEye;     // unit
     float nv;         // of the two, at least 1e-4
-    float3 diffuse;   // the share scattered evenly, before 1 - F
+    float3 diffuse;   // the colour scattered evenly, before what the first bounce mirrors
     float3 f0;        // the share mirrored at normal incidence
     float width;      // GGX's alpha, at least 0.002
     float3 emitted;   // radiance, pre-exposed
@@ -46,9 +46,9 @@ Scattering metalRough(float3 base, float metal, float roughness, float3 emitted,
     s.position = position;
     s.normal = normal;
     s.toEye = toEye;
-    s.nv = max(dot(normal, toEye), 1e-4);
+    s.nv = viewCosine(normal, toEye);
     s.diffuse = base * (1.0 - metal);
-    s.f0 = lerp(float3(0.04), base, metal);
+    s.f0 = mirroredStraight(base, metal);
     s.width = max(roughness * roughness, 0.002);
     s.emitted = emitted;
     return s;
