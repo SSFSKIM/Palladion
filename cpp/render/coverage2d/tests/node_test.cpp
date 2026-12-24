@@ -513,6 +513,17 @@ TEST(CoverageNode, AStepOfFewPointsIsTheCpusWhereTheFrameSaysSo) {
     EXPECT_EQ(f.fronted(*in.instance), d == enough);
     EXPECT_EQ(f.data->find_front(d->overlay[0]->hash) != nullptr, d == enough);  // nor is its input laid out
   }
+  // The steps of a blurred frame count together, equal ones once; one that draws nothing stays the CPU's.
+  scene::Draw2 moved = one;
+  moved.transform[4] += .5f;
+  for (const auto& [d, front] : {std::pair{frame({{one}, {moved}}), true}, {frame({{one}, {one}}), false}, {frame({{one}, {moved}, {clear}}), true}}) {
+    NodeFrame f(*dev, reg, d, nothing(), {160, 96}, uint32_t(d->overlay.size()));
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const auto in = graph::instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_EQ(f.data->find_front(d->overlay[0]->hash) != nullptr, front);
+    if (d->overlay.size() == 3) EXPECT_EQ(f.data->find_front(d->overlay[2]->hash), nullptr);
+  }
   // As shipped, neither is enough.
   NodeFrame f(*dev, registry(Options{}), enough, nothing(), {160, 96});
   ASSERT_TRUE(f.error.empty()) << f.error;
