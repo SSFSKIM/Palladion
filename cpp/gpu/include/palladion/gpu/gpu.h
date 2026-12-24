@@ -1201,13 +1201,20 @@ uint64_t textureBytes(const TextureDesc&);
 // asked, the format, the use and the fact that denied it. The admitted uses, exactly (no subset of one, no other bit):
 //  - Depth32Float, kTexDepthTarget, with or without kTexTransient: msaa.targetDepth32Float;
 //  - RGBA16Float or R32Uint, kTexColorTarget | kTexSampled: msaa.sampledTargetRGBA16Float, msaa.sampledTargetR32Uint;
-//  - Depth32Float, kTexDepthTarget | kTexSampled: msaa.sampledTargetDepth32Float.
+//  - Depth32Float, kTexDepthTarget | kTexSampled: msaa.sampledTargetDepth32Float;
+//  - RGBA32Uint, kTexColorTarget | kTexTransient: msaa.transientTargetRGBA32Uint.
 // Any other multisampled texture reads "no fact states it", and one of a stated use with more than one level or layer
 // names the fact, which states one of each. Standard sample locations are no part of it (MsaaFacts).
 // The device refuses with it wherever a texture is made: a recording's frame-local texture slots (and a growth for its
 // graph, Frame::grow), a resident texture, a product's component, a surface's plane (a slot bound to a component or plane is not checked again: a slot may bind a
 // plane for part of its usage). A pass states its need with it, or with the masks, when its preset is resolved.
 std::string msaaRefusal(const DeviceFacts&, const TextureDesc&);
+
+// Why a device with these facts does not run pass `pass` of `g`, a Render pass with a tile stage: it has no tile kernels,
+// or the pass's colour attachments hold more of a pixel than was measured to work at the pass's tile size
+// (DeviceFacts::tile), or have another count of samples than 4. Empty for any other pass, and where it runs. Record
+// refuses a graph with it. A preset picks an implementation from the facts, and never by this refusal.
+std::string tileRefusal(const DeviceFacts&, const PassGraph& g, uint32_t pass);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Pipelines
@@ -1231,7 +1238,7 @@ constexpr uint32_t kPushBytesUnknown = ~0u;
 // A shader module as its builder made it: code for both targets, its entry points' declared interfaces, and two marks
 // the builder set. A pipeline is made from a module and one of its entry points (the design's 4.11: one source type,
 // whatever its origin). A module from any builder other than the layer's shader tool has neither mark.
-enum class EntryStage : uint8_t { Compute, Vertex, Fragment };
+enum class EntryStage : uint8_t { Compute, Vertex, Fragment, Tile };  // Tile: Metal's tile kernel (TilePipelineDesc)
 struct ShaderEntry {
     std::string name;
     EntryStage stage = EntryStage::Compute;
@@ -1246,6 +1253,9 @@ struct ShaderEntry {
     // function takes every block of the module, pushMask, and the backend binds the same bytes at each, so the block
     // read is the same one); 0 when it reads none; kPushBytesUnknown when the module does not record it.
     uint32_t pushBytes = kPushBytesUnknown;
+    // Written in the Metal Shading Language beside the module's Slang (tools/shaders, `//! metal`): the module's SPIR-V
+    // has no such entry, and a Vulkan device refuses a pipeline of it by name.
+    bool metalOnly = false;
 };
 struct ShaderModule {
     std::string id;  // the builder's name for it (a test names a module with no code by its own id)
@@ -1307,6 +1317,16 @@ struct RenderPipelineDesc {
     std::string label;
     bool operator==(const RenderPipelineDesc&) const = default;
 };
+// A tile kernel's pipeline (Metal): `entry`, an entry of stage Tile, reads and writes the colour attachments of a Render
+// pass in tile memory, whose formats, in the order the pass names them, and samples are these.
+struct TilePipelineDesc {
+    std::shared_ptr<const ShaderModule> module;
+    std::string entry;
+    std::vector<Format> colors;
+    uint32_t samples = 1;
+    std::string label;
+    bool operator==(const TilePipelineDesc&) const = default;
+};
 // Made from any thread, with no layout: every pipeline of a device shares the one binding interface. Cached on disk by
 // content hash where DeviceOptions::pipelineCache names a directory (on Metal not under shader validation).
 // Device::computePipeline and ::renderPipeline may be called from any thread while frames are in flight: the driver's
@@ -1336,7 +1356,14 @@ struct RenderPipelineDesc {
 class Pipeline;
 namespace detail {
 void setPushBytes(Pipeline&, uint32_t);  // the device that made it
+void setTileShape(Pipeline&, std::vector<Format> colors, uint32_t samples);
 }
+
+// What a tile kernel's pipeline was made for (TilePipelineDesc), which PassEncoder::tile holds against the open pass.
+struct TileShape {
+    std::vector<Format> colors;
+    uint32_t samples = 0;  // 0: no tile kernel's pipeline
+};
 
 class Pipeline {
 public:
@@ -1349,18 +1376,21 @@ public:
     virtual const ShaderModule& module() const = 0;
     bool noContract() const { return module().noContract; }
     bool mutationSafe() const { return module().mutationSafe; }
-    // A compute pipeline's threads per group (groupThreadsOf its entry); 0 for a render pipeline, or an entry the
-    // module does not describe.
+    // A compute pipeline's threads per group (groupThreadsOf its entry); a tile kernel's: the most threads a tile may
+    // give it, which the driver decides from its code; 0 for a render pipeline, or an entry the module does not describe.
     virtual uint32_t groupThreads() const = 0;
     // The bytes a dispatch or draw with it pushes (pushBytesOf its entry; a render pipeline's is the non-zero one of
     // its two entries', or 0 when neither reads a block, and one whose entries read blocks of two different non-zero
     // sizes is refused when made); kPushBytesUnknown, unchecked, when its module does not record it. Set by the device
     // that made it.
     uint32_t pushBytes() const { return pushBytes_; }
+    const TileShape& tileShape() const { return tile_; }
 
 private:
     friend void detail::setPushBytes(Pipeline&, uint32_t);
+    friend void detail::setTileShape(Pipeline&, std::vector<Format>, uint32_t);
     uint32_t pushBytes_ = kPushBytesUnknown;
+    TileShape tile_;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1399,6 +1429,7 @@ enum class RecordingState : uint8_t {
     Dropped,    // abandoned by its owner before its last segment was submitted
 };
 
+constexpr uint32_t kNoResolve = ~0u;
 struct Attachment {
     uint32_t use = 0;  // the pass's use (index into its run of uses) this attachment records
     uint32_t level = 0, layer = 0;  // the mip level and array layer it draws into
@@ -1407,6 +1438,12 @@ struct Attachment {
     float clear[4] = {0, 0, 0, 0};
     float clearDepth = 0;
     bool store = true;
+    // A multisampled depth attachment's: another use of the pass, a Write at kStageDepthTarget of a one-sample
+    // Depth32Float texture of the same extent, level 0 of layer 0 of which takes sample 0 of every pixel as the pass ends
+    // (whatever the render area, and once, at the end of the last part, where a pass is continued over lists). It is no
+    // attachment of its own, and with it `store` false or a transient target loses nothing. DeviceFacts::tile
+    // .depthResolve says which devices have it; the others refuse the pass by name.
+    uint32_t resolve = kNoResolve;
 };
 struct RenderArea {
     uint32_t x = 0, y = 0, width = 0, height = 0;  // width 0: the whole target
@@ -1531,6 +1568,12 @@ public:
     void drawIndexed(Pipeline* pipe, const void* push, uint32_t pushBytes, const IndexSource& source, uint32_t indices) {
         drawIndexed(pipe, push, pushBytes, source, indices, 1);
     }
+    // A tile kernel, in a Render pass that gives a tile size (PassDecl::tileWidth): one thread for each pixel of every
+    // tile of the target, after all draws of the pass recorded before it, reading and writing the colour attachments in
+    // tile memory. What earlier draws wrote to device memory in the same tile it reads too. The render area does not
+    // bound it. Refused by name: a pass with no tile size, a pipeline that is no tile kernel's, one made for other
+    // colour formats or samples than the pass's attachments, and one that takes fewer threads than the tile has pixels.
+    virtual void tile(Pipeline*, const void* push, uint32_t pushBytes) = 0;
     // Declares a pool the pass's work bumps (the bump helper, above); a refusal refuses the recording, naming the pass
     // and the pool. Refused at once: a use that is not a ReadWrite of a Bytes slot holding the header, a zero largest
     // request, a pool declared again with another capacity or form (kernels sharing a pool may differ in BumpDemand);
@@ -2227,6 +2270,8 @@ public:
     // device on an Apple GPU is given a module without the mutation-safe mark.
     virtual std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) = 0;
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) = 0;
+    // Null, with an error counted, on a device without tile kernels too (DeviceFacts::tile).
+    virtual std::shared_ptr<Pipeline> tilePipeline(const TilePipelineDesc&) = 0;
     // Writes the pipeline cache's file now, for an owner that never closes its device: a close writes it by itself. From
     // any thread, beside creations and frames. Writes nothing where every pipeline made since the last time was found in
     // the cache. False where there is no such file: none asked for, a write that failed, and on Metal, whose archive is

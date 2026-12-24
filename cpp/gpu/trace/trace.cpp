@@ -63,6 +63,8 @@ DeviceFacts factsFor(DeviceClass c) {
         f.apiVersion = 4;
         f.appleGpu = true;
         f.appleFamily = 8;
+        f.tile = {.pixelBytes16x16 = 512, .pixelBytes32x16 = 128, .depthResolve = true};  // the Metal backend's
+        f.msaa.transientTargetRGBA32Uint = 0b111;
         for (auto& d : f.limits.maxDispatch) d = kMetalMaxDispatch;  // as the Metal backend reports it
         f.unifiedMemory = true;
         f.deviceLocalMapped = true;
@@ -456,6 +458,10 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         ++builds;
         return std::make_shared<TracePipeline>(d.module, d.label);
     }
+    std::shared_ptr<Pipeline> tilePipeline(const TilePipelineDesc& d, std::string&) override {
+        ++builds;
+        return std::make_shared<TracePipeline>(d.module, d.label, 512);  // what a tile of 32 x 16 asks
+    }
     // testkit::CacheStats: the creations that reached this backend (no cache: every one a miss, timed at nothing).
     CacheStats cacheStats() const override {
         CacheStats c;
@@ -543,7 +549,7 @@ struct TraceList final : detail::NativeList {
         }
         if (b_->opensAllowed != ~uint64_t(0)) --b_->opensAllowed;
         pass_ = po.pass;
-        for (const detail::AttachmentView& a : po.attachments) note(a.slot);
+        for (const detail::AttachmentView& a : po.attachments) note(a.slot), note(a.resolve);
         note(po.src), note(po.dst);
     }
     void dispatch(Pipeline&, const void* push, uint32_t pushBytes, uint32_t, uint32_t, uint32_t) override {
@@ -559,6 +565,9 @@ struct TraceList final : detail::NativeList {
     void drawIndirect(Pipeline&, const void* push, uint32_t pushBytes, const detail::SlotView& args,
                       uint64_t) override {
         notePush(push, pushBytes, &args);
+    }
+    void tile(Pipeline&, const void* push, uint32_t pushBytes, uint32_t, uint32_t) override {
+        notePush(push, pushBytes, nullptr);
     }
     // The index buffer is one more object the list names (the lifetime rule), and the draw is recorded as given.
     void drawIndexed(Pipeline&, const void* push, uint32_t pushBytes, const detail::SlotView& indices, uint64_t offset,

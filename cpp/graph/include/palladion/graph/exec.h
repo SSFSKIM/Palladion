@@ -388,6 +388,7 @@ struct PassTemplate {
   std::string name;
   gpu::PassKind kind = gpu::PassKind::Compute;  // never HandOff or Timestamp: the lowering places those
   std::uint32_t flags = 0;                      // gpu::PassFlags
+  std::uint32_t tile_width = 0, tile_height = 0;  // a Render pass with a tile stage (gpu::PassDecl::tileWidth)
   Axis repeat = Axis::None;
   std::vector<UseTemplate> uses;
   /// Its estimate of one dispatch (Cost). On apple_tile with `dispatch_ns` set, a compute pass (a Compute pass, or a
@@ -846,6 +847,11 @@ struct Pointwise {
 };
 
 /// The functions of an implementation or a fused form.
+/// One pipeline of an implementation, of any of the layer's three kinds.
+using PipelineDesc = std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc, gpu::TilePipelineDesc>;
+/// Made on `device`; null with an error counted there where it refuses it.
+std::shared_ptr<gpu::Pipeline> make_pipeline(gpu::Device& device, const PipelineDesc& desc);
+
 struct Executable {
   /// The plan fragment. For a single node `shapes` holds one shape; for a fused form, one per chain link.
   std::function<Fragment(std::span<const NodeShape> shapes, const PlanContext&)> plan;
@@ -908,7 +914,7 @@ struct Executable {
   /// Every pipeline its record callbacks use, each from one of `modules` (checked when it is registered). They are made
   /// by an Owner when the implementation is warmed on a device (Pipelines::warm), never on the frame's path, and handed
   /// to `record` in this order (RecordContext::pipelines).
-  std::vector<std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>> pipelines;
+  std::vector<PipelineDesc> pipelines;
 };
 
 /// The forms an implementation writes and reads. The members of one identity group declare equal forms.

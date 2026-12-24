@@ -58,6 +58,12 @@ bool FusedForm::runs_on(gpu::DeviceClass c) const {
   return std::find(classes.begin(), classes.end(), c) != classes.end();
 }
 
+std::shared_ptr<gpu::Pipeline> make_pipeline(gpu::Device& device, const PipelineDesc& desc) {
+  if (const auto* c = std::get_if<gpu::ComputePipelineDesc>(&desc)) return device.computePipeline(*c);
+  if (const auto* r = std::get_if<gpu::RenderPipelineDesc>(&desc)) return device.renderPipeline(*r);
+  return device.tilePipeline(std::get<gpu::TilePipelineDesc>(desc));
+}
+
 gpu::PassEncoder* RecordContext::open() const {
   const gpu::PassDecl& p = graph.passes[pass];
   switch (p.kind) {
@@ -170,12 +176,7 @@ std::shared_ptr<const Pipelines> Pipelines::warm(const RegistrySnapshot& registr
       Creation& c = todo[at];
       std::shared_ptr<gpu::Pipeline>& made = items[c.item].entry.made[c.pipeline];
       try {
-        made = std::visit(
-            [&](const auto& d) -> std::shared_ptr<gpu::Pipeline> {
-              if constexpr (std::is_same_v<std::decay_t<decltype(d)>, gpu::ComputePipelineDesc>) return device.computePipeline(d);
-              else return device.renderPipeline(d);
-            },
-            items[c.item].exec->pipelines[c.pipeline]);
+        made = make_pipeline(device, items[c.item].exec->pipelines[c.pipeline]);
       } catch (...) {
         c.threw = std::current_exception();
       }

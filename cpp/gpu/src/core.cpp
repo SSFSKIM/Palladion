@@ -1610,6 +1610,7 @@ public:
     void draw(Pipeline*, const void*, uint32_t pushBytes, uint32_t, uint32_t) override;
     void drawIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
     void drawIndexed(Pipeline*, const void*, uint32_t pushBytes, const IndexSource&, uint32_t, uint32_t) override;
+    void tile(Pipeline*, const void*, uint32_t pushBytes) override;
     void bump(const BumpPool&) override;
     void buildBottom(std::span<const BottomBuild>) override;
     void buildTop(const TopBuild&) override;
@@ -1639,6 +1640,7 @@ public:
     uint32_t pass = 0;
     bool open = false;
     std::vector<BumpPool> pools;  // declared by bump() since the pass opened
+    TileShape target;  // a pass with a tile size: its colour attachments, in the order it was given them
 };
 
 class ListImpl final : public List {
@@ -2047,6 +2049,7 @@ public:
     }
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) override;
+    std::shared_ptr<Pipeline> tilePipeline(const TilePipelineDesc&) override;
     bool savePipelines() override { return backend_->savePipelines(); }
     uint64_t errorCount() const override { return errors_.load(); }
     uint64_t budgetUnderruns_ = 0;  // credits past what a budget had charged (BudgetImpl::credit), under the lock
@@ -5379,6 +5382,8 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const cha
         why = "a pushed block of " + std::to_string(pushBytes) + " bytes to pipeline '" + p->label() + "', whose entry " +
               (p->pushBytes() ? "reads one of " + std::to_string(p->pushBytes()) + " (its padded size)"
                               : std::string("reads none (push 0 bytes)"));
+    else if (p->tileShape().samples && std::string_view(call) != "tile")
+        why = "pipeline '" + p->label() + "' is a tile kernel's, which PassEncoder::tile alone runs";
     else if (indirectUse >= 0 && (uint32_t(indirectUse) >= pd.useCount ||
                                   !(r.graph->uses[pd.firstUse + uint32_t(indirectUse)].stages & kStageIndirect)))
         why = "its arguments' use is not declared at kStageIndirect";
@@ -5517,6 +5522,31 @@ void PassImpl::drawIndirect(Pipeline* p, const void* push, uint32_t pushBytes, u
     RoleScope role_(Role::Recording);
     if (!check(p, pushBytes, int(use), "drawIndirect") || !list->nat) return;
     list->nat->drawIndirect(*p, push, pushBytes, view(use), offset);
+}
+// Metal checks a tile kernel against its pass in its validation layer only, so what it would find is found here.
+void PassImpl::tile(Pipeline* p, const void* push, uint32_t pushBytes) {
+    RoleScope role_(Role::Recording);
+    if (!check(p, pushBytes, -1, "tile")) return;
+    RecordingImpl& r = *list->rec;
+    const PassDecl& pd = r.graph->passes[pass];
+    const TileShape& made = p->tileShape();
+    const auto words = [](const TileShape& t) {
+        std::string s = std::to_string(t.samples) + "x";
+        for (Format f : t.colors) s += std::string(" ") + formatName(f);
+        return s;
+    };
+    std::string why;
+    if (pd.kind != PassKind::Render || !pd.tileWidth) why = "the pass gives no tile size (PassDecl::tileWidth)";
+    else if (!made.samples) why = "pipeline '" + p->label() + "' is no tile kernel's (Device::tilePipeline)";
+    else if (made.colors != target.colors || made.samples != target.samples)
+        why = "pipeline '" + p->label() + "' was made for colour attachments " + words(made) + ", and the pass has " +
+              words(target);
+    else if (p->groupThreads() < pd.tileWidth * pd.tileHeight)
+        why = "pipeline '" + p->label() + "' takes " + std::to_string(p->groupThreads()) + " threads a tile, and a tile of " +
+              std::to_string(pd.tileWidth) + " x " + std::to_string(pd.tileHeight) + " has " +
+              std::to_string(pd.tileWidth * pd.tileHeight);
+    if (!why.empty()) return r.refuseOnRecorder("tile: pass " + r.passName(pass) + ": " + why, true);
+    if (list->nat) list->nat->tile(*p, push, pushBytes, pd.tileWidth, pd.tileHeight);
 }
 // The source is resolved to the range the recording holds (by the Pin's buffer among its Index pins), and the address
 // and extent are that range's, never the caller's Pin fields. Checked in 64 bits: the offset within the range, then the
@@ -5990,6 +6020,7 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
     ++next;
     enc.list = this, enc.pass = pass;
     enc.pools.clear();
+    enc.target.colors.clear(), enc.target.samples = 0;
     enc.open = kind == PassKind::Compute || kind == PassKind::Render || kind == PassKind::Native ||
                kind == PassKind::BuildStructures;
     tlRecording = r.id_;
@@ -6045,6 +6076,22 @@ PassEncoder* ListImpl::render(uint32_t pass, std::span<const Attachment> atts, R
                 return "an attachment clears or discards where its use reads";
             if (u.access == Access::Read && x.store) return "an attachment stores where its use is a Read";
         }
+        for (const Attachment& x : a) {
+            if (x.resolve == kNoResolve) continue;
+            const std::string what = "an attachment's resolve names use " + std::to_string(x.resolve);
+            if (!rec->dev->facts_.tile.depthResolve)
+                return "an attachment has a resolve, which the device does not do (DeviceFacts::tile.depthResolve)";
+            if (x.resolve >= pd.useCount) return what + ", which it has not";
+            const UseDecl &from = g.uses[pd.firstUse + x.use], &to = g.uses[pd.firstUse + x.resolve];
+            if (seen[x.resolve]++) return what + ", which another attachment or resolve names";
+            if (to.access != Access::Write || to.stages != kStageDepthTarget || from.stages != kStageDepthTarget)
+                return what + ": it goes from a depth target's use to a Write at kStageDepthTarget alone";
+            const TextureDesc &s = g.slots[from.slot].texture, &t = g.slots[to.slot].texture;
+            if (s.samples <= 1 || t.samples > 1 || s.format != Format::Depth32Float || t.format != Format::Depth32Float)
+                return what + ": it goes from a multisampled Depth32Float texture to one of one sample";
+            if (std::max(1u, s.width >> x.level) != t.width || std::max(1u, s.height >> x.level) != t.height)
+                return what + ", a texture of another extent";
+        }
         for (uint32_t i = 0; i < pd.useCount; ++i)
             if ((g.uses[pd.firstUse + i].stages & (kStageColorTarget | kStageDepthTarget)) && !seen[i])
                 return "use " + std::to_string(i) + " is at a target stage and has no attachment";
@@ -6067,17 +6114,26 @@ PassEncoder* ListImpl::render(uint32_t pass, std::span<const Attachment> atts, R
         const PassGraph& g = *rec->graph;
         const PassDecl& pd = g.passes[pass];
         po.area = area;
+        po.tileWidth = pd.tileWidth, po.tileHeight = pd.tileHeight;
         for (const Attachment& x : a) {
             const UseDecl& u = g.uses[pd.firstUse + x.use];
             AttachmentView v;
             v.slot = enc.view(x.use);
             v.att = x;
             v.depth = (u.stages & kStageDepthTarget) != 0;
+            if (x.resolve != kNoResolve) v.resolve = enc.view(x.resolve), v.resolves = true;
             v.poisonClear = rec->dev->opts_.poison && u.access == Access::Write && x.discard;
             v.poisonPattern = rec->dev->opts_.poisonPattern;
             po.attachments.push_back(v);
         }
     });
+    if (ok && rec->graph->passes[pass].tileWidth)
+        for (const Attachment& x : a) {
+            const UseDecl& u = rec->graph->uses[rec->graph->passes[pass].firstUse + x.use];
+            if (!(u.stages & kStageColorTarget)) continue;
+            const TextureDesc& t = rec->graph->slots[u.slot].texture;
+            enc.target.colors.push_back(t.format), enc.target.samples = std::max(1u, t.samples);
+        }
     if (ok && resumes) resumedAtts = a, resumedArea = area;
     if (ok && suspends) suspendedAtts = a, suspendedArea = area;
     return ok ? &enc : nullptr;
@@ -7647,6 +7703,9 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                 if (const uint32_t s = deniedSlot(g, denied); !denied.empty())
                     why = "slot " + r->slotName(s) + ": " + denied;
             }
+            for (uint32_t p = 0; p < g.passes.size() && why.empty(); ++p)
+                if (const std::string denied = tileRefusal(facts_, g, p); !denied.empty())
+                    why = "pass " + r->passName(p) + ": " + denied;
             // Carried slots: kept by the frame's previous recording, at the same size, from a writer not gone bad.
             for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
                 const SlotDecl& sd = g.slots[s];
@@ -7980,7 +8039,7 @@ static bool sameInstance(const std::vector<Attachment>& a, const RenderArea& aa,
     for (size_t i = 0; i < a.size(); ++i) {
         const Attachment &x = a[i], &y = b[i];
         if (x.use != y.use || x.level != y.level || x.layer != y.layer || x.load != y.load || x.discard != y.discard ||
-            x.store != y.store || x.clearDepth != y.clearDepth || !std::equal(x.clear, x.clear + 4, y.clear))
+            x.store != y.store || x.resolve != y.resolve || x.clearDepth != y.clearDepth || !std::equal(x.clear, x.clear + 4, y.clear))
             return false;
     }
     return true;
@@ -9150,6 +9209,12 @@ bool asksRays(const ShaderModule& m) {
     }
     return false;
 }
+// An entry a Vulkan device has no code of, whatever else its module holds (ShaderEntry::metalOnly).
+bool lacksCode(const DeviceFacts& f, const ShaderModule& m, const std::string& entry) {
+    return f.backend == Backend::Vulkan && std::any_of(m.entries.begin(), m.entries.end(), [&](const ShaderEntry& e) {
+        return e.metalOnly && e.name == entry;
+    });
+}
 }  // namespace
 
 std::shared_ptr<Pipeline> DeviceImpl::computePipeline(const ComputePipelineDesc& desc) {
@@ -9177,6 +9242,9 @@ std::shared_ptr<Pipeline> DeviceImpl::renderPipeline(const RenderPipelineDesc& d
     std::shared_ptr<Pipeline> p;
     if (!desc.module) {
         error = "render pipeline '" + desc.label + "': no module";
+    } else if (lacksCode(facts_, *desc.module, desc.fragment)) {
+        error = "render pipeline '" + desc.label + "': module '" + desc.module->id + "' has its entry " + desc.fragment +
+                " in Metal's language alone (ShaderEntry::metalOnly)";
     } else if (!facts_.rays.enabled && asksRays(*desc.module)) {
         error = "render pipeline '" + desc.label + "': module '" + desc.module->id + "' asks rays, and " + rayRefusal(facts_);
     } else if (opts_.mutation != Mutation::None && facts_.appleGpu && !desc.module->mutationSafe) {
@@ -9196,6 +9264,27 @@ std::shared_ptr<Pipeline> DeviceImpl::renderPipeline(const RenderPipelineDesc& d
             detail::setPushBytes(*p, v == kPushBytesUnknown || f == kPushBytesUnknown ? kPushBytesUnknown : std::max(v, f));
     }
     if (!p) raise(layerIncident(LayerRule::Pipeline, error));
+    return p;
+}
+
+std::shared_ptr<Pipeline> DeviceImpl::tilePipeline(const TilePipelineDesc& desc) {
+    std::string error;
+    std::shared_ptr<Pipeline> p;
+    if (!desc.module) {
+        error = "tile pipeline '" + desc.label + "': no module";
+    } else if (!facts_.tile.pixelBytes16x16) {
+        error = "tile pipeline '" + desc.label + "': the device has no tile kernels (DeviceFacts::tile)";
+    } else if (opts_.mutation != Mutation::None && facts_.appleGpu && !desc.module->mutationSafe) {
+        error = "tile pipeline '" + desc.label + "': module '" + desc.module->id +
+                "' is not mutation-safe, and this device runs a mutation on an Apple GPU";
+    } else if (desc.colors.empty() || !desc.samples) {
+        error = "tile pipeline '" + desc.label + "': it names no colour attachment, or no samples";
+    } else {
+        parkAt(ParkPoint::PipelineCreate);  // testing: a creation held in the driver
+        p = backend_->tilePipeline(desc, error);
+    }
+    if (!p) raise(layerIncident(LayerRule::Pipeline, error));
+    else detail::setPushBytes(*p, pushBytesOf(*desc.module, desc.entry)), detail::setTileShape(*p, desc.colors, desc.samples);
     return p;
 }
 
@@ -9597,6 +9686,7 @@ bool deviceLockHeld(Device& d) {
 }
 
 void setPushBytes(Pipeline& p, uint32_t bytes) { p.pushBytes_ = bytes; }
+void setTileShape(Pipeline& p, std::vector<Format> colors, uint32_t samples) { p.tile_ = {std::move(colors), samples}; }
 
 }  // namespace palladion::gpu::detail
 

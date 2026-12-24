@@ -46,12 +46,7 @@ int main(int argc, char** argv) try {
     const auto make = [&](const graph::Executable& e) {
       for (const auto& d : e.pipelines) {
         const auto from = Clock::now();
-        const bool made = std::visit(
-            [&](const auto& x) {
-              if constexpr (requires { x.entry; }) return device->computePipeline(x) != nullptr;
-              else return device->renderPipeline(x) != nullptr;
-            },
-            d);
+        const bool made = graph::make_pipeline(*device, d) != nullptr;
         const std::string label = std::visit([](const auto& x) { return x.label; }, d);
         if (!made) throw std::runtime_error(label + " was refused");
         each.emplace_back(ms(from), label);

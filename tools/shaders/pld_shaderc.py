@@ -798,6 +798,15 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
 # New directive: `//! mutation-safe`, the author's declaration that no loop bound, index, address or table index in the
 # module depends on memory the GPU wrote (the hang rule: gpu.h, Mutation). Carried into the module value as
 # `mutationSafe`; a device made with a mutation on an Apple GPU refuses a module without it.
+# `//! metal <file>` appends a file written in the Metal Shading Language (beside the module, by its relative path) to
+# Slang's Metal text: what Slang cannot express, a tile kernel or a fragment that reads the sample it draws into. It calls
+# the module's `export`ed functions by the names Slang gives them (`<name>_0`). Each entry of it is declared by a line
+# `//! metal-entry <fragment|tile> <function> <block>`, <block> being the Slang pushed block the function takes (at that
+# block's Metal buffer index) or `-`, so a caller's push is checked as every entry's is. A tile entry's function is a
+# `kernel`. It takes no texture, sampler or other buffer (as every module: it reaches them through its block), and no
+# threadgroup memory, which would share the tile's with the attachments (DeviceFacts::tile counts none). The SPIR-V has
+# no such entry: ShaderEntry::metalOnly, by which a Vulkan device refuses a pipeline of it. Nothing checks the two texts
+# against each other but Metal's compiler, when the pipeline is made.
 # NO_CONTRACT (--no-contract): contraction pinned off. In SPIR-V every result of the core floating-point arithmetic
 # opcodes in NO_CONTRACT_OPS (negate, add, subtract, multiply, divide, remainder, modulo, the vector and matrix products,
 # the dot product) is decorated NoContraction, which is what Slang's `precise` emits, applied to the whole module.
@@ -812,6 +821,8 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
 # Slang drops `precise` on Metal). The module value's `noContract` is set when, and only when, the library was built so.
 
 MUTATION_SAFE_RE = re.compile(r"^//! mutation-safe\s*$", re.M)
+METAL_FILE_RE = re.compile(r"^//! metal (\S+)\s*$", re.M)
+METAL_ENTRY_RE = re.compile(r"^//! metal-entry (fragment|tile) (\w+) (\w+|-)\s*$", re.M)
 OP_FNEGATE, OP_FADD, OP_FSUB, OP_FMUL, OP_FDIV, OP_FREM, OP_FMOD = 127, 129, 131, 133, 136, 140, 141
 OP_VECTOR_TIMES_SCALAR, OP_MATRIX_TIMES_SCALAR, OP_VECTOR_TIMES_MATRIX = 142, 143, 144
 OP_MATRIX_TIMES_VECTOR, OP_MATRIX_TIMES_MATRIX, OP_OUTER_PRODUCT, OP_DOT = 145, 146, 147, 148
@@ -1117,7 +1128,45 @@ def gpu_entries(module: str, spv_refl: dict, words: list[int], msl_text: str | N
     return entries
 
 
-GPU_STAGE = {"vertex": "Vertex", "fragment": "Fragment", "compute": "Compute"}
+def gpu_metal_entries(module: str, source: str, text: str, blocks: list[str], sizes: list[int],
+                      msl_refl: dict) -> list[dict]:
+    """The entries declared by `//! metal-entry`, whose functions are in `text`, the hand-written file (gpu_entries'
+    form, with "metal_only")."""
+    buffers = {p["name"]: b["index"] for p in msl_refl.get("parameters", [])
+               for b in p.get("bindings", [p.get("binding", {})]) if b.get("kind") == "constantBuffer"}
+    code = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)
+    if re.search(r"\bthreadgroup\b", code):
+        raise ShaderError(f"{module}: its Metal file names threadgroup memory, which shares the tile's with the "
+                          f"attachments and is counted nowhere")
+    functions = {m.group(1): m for m in CROSS_ENTRY_RE.finditer(code)}
+    entries = []
+    for stage, name, block in METAL_ENTRY_RE.findall(source):
+        sig = functions.pop(name, None)
+        qualifier = "kernel" if stage == "tile" else "fragment"
+        if sig is None or not re.search(rf"\b{qualifier}\b", sig.group(0)):
+            raise ShaderError(f"{module}: its Metal file has no {qualifier} function {name!r}")
+        if block != "-" and block not in buffers:
+            raise ShaderError(f"{module}: Metal entry {name!r} takes {block!r}, which is no pushed block of the module")
+        params = parameter_list(code, sig.end() - 1)
+        for bad in ("texture(", "sampler("):
+            if f"[[{bad}" in params:
+                raise ShaderError(f"{module}: Metal entry {name!r} takes a {bad[:-1]} argument; a module of the GPU "
+                                  f"layer has no bindings")
+        takes = sorted(int(n) for n in re.findall(r"\[\[\s*buffer\((\d+)\)\s*\]\]", params))
+        want = [] if block == "-" else [buffers[block]]
+        if takes != want:
+            raise ShaderError(f"{module}: Metal entry {name!r} takes buffers {takes}, and its pushed block {block} is "
+                              f"at {want}")
+        at = 0 if block == "-" else blocks.index(block)
+        entries.append({"name": name, "stage": stage, "threads": [1, 1, 1], "push": want[0] if want else 0, "block": at,
+                        "mask": 1 << want[0] if want else 0, "bytes": sizes[at] if want else 0, "metal_only": True})
+    if functions:
+        raise ShaderError(f"{module}: its Metal file's function {sorted(functions)[0]!r} is declared by no "
+                          f"`//! metal-entry` line")
+    return entries
+
+
+GPU_STAGE = {"vertex": "Vertex", "fragment": "Fragment", "compute": "Compute", "tile": "Tile"}
 
 
 def emit_gpu_cpp(name: str, namespace: str, spirv: bytes, msl: str, entries: list, version: str, no_contract: bool,
@@ -1139,7 +1188,7 @@ def emit_gpu_cpp(name: str, namespace: str, spirv: bytes, msl: str, entries: lis
     for e in entries:
         t = e["threads"]
         out.append(f'            {{"{e["name"]}", EntryStage::{GPU_STAGE[e["stage"]]}, {{{t[0]}, {t[1]}, {t[2]}}}, '
-                   f'{e["push"]}, 0x{e["mask"]:x}u, {e["bytes"]}u}},')
+                   f'{e["push"]}, 0x{e["mask"]:x}u, {e["bytes"]}u{", true" if e.get("metal_only") else ""}}},')
     out += ["        };",
             f"        m->noContract = {'true' if no_contract else 'false'};",
             f"        m->mutationSafe = {'true' if mutation_safe else 'false'};",
@@ -1222,14 +1271,28 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
         words, _ = no_contraction(words)
     spv.write_bytes(struct.pack(f"<{len(words)}I", *words))
     run([spirv_val, "--target-env", "vulkan1.3", str(spv)], out_dir)
-    msl_text = ""
+    msl_text = metal = ""
+    files = [src.parent / f for f in METAL_FILE_RE.findall(source)]
+    if files and "metal" not in targets:
+        raise ShaderError(f"{name}: a Metal file, in a module without a Metal target")
+    if METAL_ENTRY_RE.search(source) and not files:
+        raise ShaderError(f"{name}: a Metal entry, and no `//! metal <file>`")
     if "metal" in targets:
         msl_text = patch_msl(msl.read_text(), name, entry_patches, {}, [])
+        for f in files:
+            if not f.is_file():
+                raise ShaderError(f"{name}: no Metal file {f.name}")
+            metal += f'\n#line 1 "{f.name}"\n' + f.read_text()
         if no_contract:
             msl_text = METAL_CONTRACT_OFF + msl_text
-        msl.write_text(msl_text)
+        msl.write_text(msl_text + metal)
     blocks = gpu_block_layouts(name, spv_refl, msl_refl)
     entries = gpu_entries(name, spv_refl, words, msl_text or None, [b["size"] for b in blocks], msl_refl)
+    if metal:
+        entries += gpu_metal_entries(name, source, metal, [b["name"] for b in blocks], [b["size"] for b in blocks], msl_refl)
+        if len({e["name"] for e in entries}) != len(entries):
+            raise ShaderError(f"{name}: two entries of one name")
+        msl_text += metal
     for b in blocks:
         b["entries"] = [e["name"] for e in entries if e["bytes"] and e["block"] == blocks.index(b)]
     layout = json.dumps({"blocks": blocks, "entries": {e["name"]: e["bytes"] for e in entries}}, indent=1) + "\n"
@@ -1242,7 +1305,7 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
     if not gen.exists() or gen.read_text() != text:
         gen.write_text(text)
     if depfile:
-        deps = [str((base / d).resolve()) for d in make_prerequisites(dep.read_text())]
+        deps = [str((base / d).resolve()) for d in make_prerequisites(dep.read_text())] + [str(f) for f in files]
         Path(depfile).write_text(f"{make_escape(str(gen))}: " + " ".join(make_escape(d) for d in deps) + "\n")
 
 

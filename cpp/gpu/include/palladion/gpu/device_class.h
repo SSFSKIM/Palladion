@@ -84,11 +84,29 @@ struct MsaaFacts {
     uint32_t sampledTargetRGBA16Float = 0;
     uint32_t sampledTargetR32Uint = 0;
     uint32_t sampledTargetDepth32Float = 0;
+    // RGBA32Uint as a colour target that lives in tile memory alone (kTexColorTarget | kTexTransient): what a tile kernel
+    // reads. Zero where a device has none (TileFacts).
+    uint32_t transientTargetRGBA32Uint = 0;
     // Samples sit at Vulkan's standard locations (Vulkan: VkPhysicalDeviceLimits::standardSampleLocations; Metal: the
     // default 4x positions are the standard 4x ones, as cpp/rhi compares them). No creation is refused for it: the layer
     // depends on no position, and a pass whose shaders do states the need when its preset is resolved.
     bool standardSampleLocations = false;
     bool operator==(const MsaaFacts&) const = default;
+};
+
+// Tile kernels in a Render pass (gpu.h, PassEncoder::tile): a pass whose attachments stay in tile memory, read whole by a
+// kernel that runs once a tile after the draws before it. How much a tile holds was measured, not read from a
+// documented limit: a 32 x 16 tile whose pixels held more was accepted by Metal and gave garbage. So each figure is the
+// largest that was seen to work for that one size, at 4 samples (docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md,
+// F4, an M1 Max and an M2 Pro), and any other size, sample count or larger figure is refused by name until it is
+// measured (tileRefusal, gpu.h). Zero: the device has no tile kernels.
+struct TileFacts {
+    uint32_t pixelBytes16x16 = 0;  // a pixel's bytes over all colour attachments and all its samples
+    uint32_t pixelBytes32x16 = 0;
+    // An attachment's `resolve` (gpu.h, Attachment): a multisampled depth target's sample 0 written to a one-sample
+    // target as the pass ends. Metal has it; the Vulkan backend does not build it.
+    bool depthResolve = false;
+    bool operator==(const TileFacts&) const = default;
 };
 
 // Acceleration structures and ray queries in compute kernels (gpu.h, "Rays"): a capability, which no class has. A device
@@ -132,6 +150,7 @@ struct DeviceFacts {
     uint32_t subgroupSize = 0;
     uint32_t sampleCounts = 1;  // bit n: 2^n samples per pixel supported for a colour target (by format and use: msaa)
     MsaaFacts msaa;
+    TileFacts tile;
     RayFacts rays;
     uint32_t encoderInterop = 0;  // EncoderInterop bits
     // A Vulkan device on an Apple GPU (KosmicKrisp) reports none, by the layer's decision: its timestamps do not bracket

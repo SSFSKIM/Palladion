@@ -38,7 +38,7 @@ graph::Judgement judge(U views, std::span<const std::byte> report);
 
 /// The pipelines: a mesh's and a card's fragments, the arguments', then a queue's each: four classes and the short lists.
 inline constexpr U kPipelines = 8;
-using ExecPipeline = std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>;
+using ExecPipeline = graph::PipelineDesc;
 std::vector<ExecPipeline> pipelines();
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules();
 

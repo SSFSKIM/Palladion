@@ -745,6 +745,10 @@ struct Tap {
           " " + std::to_string(count) + " " + std::to_string(i));
       in->drawIndexed(p, push, n, src, count, i);
     }
+    void tile(gpu::Pipeline* p, const void* push, std::uint32_t n) override {
+      put("tile " + std::to_string(std::uintptr_t(p)) + " " + bytes(push, n));
+      in->tile(p, push, n);
+    }
     void bump(const gpu::BumpPool& b) override {
       put("bump " + std::to_string(b.use) + " " + std::to_string(b.offset) + " " + std::to_string(b.capacity));
       in->bump(b);
@@ -3582,6 +3586,10 @@ class CountingDevice : public gpu::Device {
   std::shared_ptr<gpu::Pipeline> renderPipeline(const gpu::RenderPipelineDesc& d) override {
     ++created;
     return d_->renderPipeline(d);
+  }
+  std::shared_ptr<gpu::Pipeline> tilePipeline(const gpu::TilePipelineDesc& d) override {
+    ++created;
+    return d_->tilePipeline(d);
   }
   gpu::Reclaimed reclaim() override { return d_->reclaim(); }
   gpu::Outstanding outstanding() const override { return d_->outstanding(); }

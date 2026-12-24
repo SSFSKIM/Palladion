@@ -310,7 +310,7 @@ public:
     const std::string& label() const override { return label_; }
     const ShaderModule& module() const override { return *module_; }
     uint32_t groupThreads() const override {
-        return compute ? uint32_t(threads.width * threads.height * threads.depth) : 0;
+        return compute ? uint32_t(threads.width * threads.height * threads.depth) : tileThreads;
     }
     std::shared_ptr<const ShaderModule> module_;
     std::string label_;
@@ -318,6 +318,7 @@ public:
     id<MTLRenderPipelineState> render;
     id<MTLDepthStencilState> depth;
     MTLSize threads = {1, 1, 1};
+    uint32_t tileThreads = 0;  // a tile kernel's: the most threads its tile may have
     uint32_t slots = 0;  // the buffer indices its entry points take
 };
 
@@ -341,6 +342,7 @@ public:
     void dispatchIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
     void draw(Pipeline&, const void*, uint32_t, uint32_t, uint32_t) override;
     void drawIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
+    void tile(Pipeline&, const void*, uint32_t, uint32_t width, uint32_t height) override;
     void drawIndexed(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t, uint32_t, uint32_t) override;
     void* native() override { return nativeOpen ? (__bridge void*)encoder : nullptr; }
     void close() override { nativeOpen = false; }
@@ -407,6 +409,7 @@ public:
     void drain(Serial) override;
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) override;
+    std::shared_ptr<Pipeline> tilePipeline(const TilePipelineDesc&, std::string& error) override;
     uint64_t textureHandle(uint64_t texture, bool storage) override;
     uint64_t timestamp(const StampKey&) override;
     void shutdown() override;
@@ -928,7 +931,8 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
         // edition of 2026-10-23), "Texture capabilities by pixel format", read for Apple2 to Apple11. Its rows:
         //   RGBA16Float   "All" (Color and MSAA among them) from Apple2;
         //   R32Uint       Color from Apple2, MSAA from Apple7 (Apple6 has none);
-        //   Depth32Float  MSAA from Apple2.
+        //   Depth32Float  MSAA from Apple2;
+        //   RGBA32Uint    Color from Apple2, MSAA from Apple7.
         // The table states shader reads for every format ("All graphics and compute kernels can read or sample a
         // texture with any pixel format"), so a sampled target's mask is its target's; and memoryless render targets
         // from Apple2, so targetDepth32Float holds memoryless too. apple_tile is Apple7 or later, so on every device of
@@ -936,7 +940,7 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
         constexpr struct {
             Format format;
             uint32_t msaaFrom;  // the first Apple family whose row has MSAA (and Color, for a colour format)
-        } kTable[] = {{Format::RGBA16Float, 2}, {Format::R32Uint, 7}, {Format::Depth32Float, 2}};
+        } kTable[] = {{Format::RGBA16Float, 2}, {Format::R32Uint, 7}, {Format::Depth32Float, 2}, {Format::RGBA32Uint, 7}};
         const auto counts = [&](Format f) -> uint32_t {
             for (const auto& row : kTable)
                 if (row.format == f) return F.appleFamily >= row.msaaFrom ? F.sampleCounts : 1u;
@@ -946,6 +950,10 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
         F.msaa.sampledTargetRGBA16Float = counts(Format::RGBA16Float);
         F.msaa.sampledTargetR32Uint = counts(Format::R32Uint);
         F.msaa.sampledTargetDepth32Float = counts(Format::Depth32Float);
+        F.msaa.transientTargetRGBA32Uint = counts(Format::RGBA32Uint);
+        // What a tile was measured to hold at 4 samples, on an Apple7 and an Apple8 (TileFacts).
+        if (F.appleFamily >= 7 && (F.sampleCounts & 4u))
+            F.tile = {.pixelBytes16x16 = 512, .pixelBytes32x16 = 128, .depthResolve = true};
         // The standard 4x positions (Vulkan's standard sample locations), compared with the default ones as cpp/rhi
         // compares them; a device without 4x has none to compare and states false.
         static const float kStd[4][2] = {{0.375f, 0.125f}, {0.875f, 0.375f}, {0.125f, 0.625f}, {0.625f, 0.875f}};
@@ -982,6 +990,7 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
           << ",\"sampledTargetRGBA16Float\":" << F.msaa.sampledTargetRGBA16Float
           << ",\"sampledTargetR32Uint\":" << F.msaa.sampledTargetR32Uint
           << ",\"sampledTargetDepth32Float\":" << F.msaa.sampledTargetDepth32Float
+          << ",\"transientTargetRGBA32Uint\":" << F.msaa.transientTargetRGBA32Uint
           << ",\"standardSampleLocations\":" << (F.msaa.standardSampleLocations ? "true" : "false") << "}"
           << ",\"apiValidation\":" << (apiValidation ? "true" : "false")
           << ",\"validation\":{\"api\":" << (validationRead.api ? "true" : "false")
@@ -1549,6 +1558,53 @@ std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d
     return p;
 }
 
+std::shared_ptr<Pipeline> MtlBackend::tilePipeline(const TilePipelineDesc& d, std::string& error) {
+    Pool pool;
+    const ShaderModule& mod = *d.module;
+    const std::string what = "tile pipeline '" + d.label + "'";
+    auto e = std::find_if(mod.entries.begin(), mod.entries.end(),
+                          [&](const ShaderEntry& x) { return x.name == d.entry && x.stage == EntryStage::Tile; });
+    if (e == mod.entries.end()) {
+        error = what + ": module '" + mod.id + "' has no tile entry '" + d.entry + "'";
+        return nullptr;
+    }
+    id<MTLLibrary> lib = library(mod, error);
+    if (!lib) {
+        error = what + ": " + error;
+        return nullptr;
+    }
+    MTL4LibraryFunctionDescriptor* fd = [MTL4LibraryFunctionDescriptor new];
+    fd.library = lib, fd.name = str(d.entry);
+    MTL4TileRenderPipelineDescriptor* pd = [MTL4TileRenderPipelineDescriptor new];
+    pd.label = str(d.label);
+    pd.tileFunctionDescriptor = fd;
+    pd.rasterSampleCount = d.samples;
+    pd.threadgroupSizeMatchesTileSize = YES;
+    for (size_t i = 0; i < d.colors.size(); ++i) pd.colorAttachments[i].pixelFormat = toMtl(d.colors[i]);
+    NSError* err = nil;
+    bool hit = false;
+    if (serializer) {
+        const uint64_t a0 = nowNs();
+        hit = [archive newRenderPipelineStateWithDescriptor:pd error:nil] != nil;
+        ++archiveLookups, archiveLookupNs += nowNs() - a0;
+        ++(hit ? cacheHits : cacheMisses);
+    }
+    const uint64_t t0 = nowNs();
+    id<MTLRenderPipelineState> s = [compiler newRenderPipelineStateWithDescriptor:pd
+                                                             compilerTaskOptions:taskOptions
+                                                                           error:&err];
+    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += nowNs() - t0;
+    if (!s) {
+        error = what + " rejected: " + (err ? err.localizedDescription.UTF8String : "unknown");
+        return nullptr;
+    }
+    auto p = std::make_shared<MtlPipe>();
+    p->module_ = d.module, p->label_ = d.label, p->render = s;
+    p->tileThreads = uint32_t(s.maxTotalThreadsPerThreadgroup);
+    p->slots = entrySlots(*e);
+    return p;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Recording
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1772,6 +1828,12 @@ void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
             x.storeAction = a.att.store && t.storageMode != MTLStorageModeMemoryless ? MTLStoreActionStore
                                                                                       : MTLStoreActionDontCare;
             const TextureDesc& d = a.slot.desc;
+            if (id<MTLTexture> to = a.resolves ? b.tex(a.resolve.texture) : nil) {
+                x.resolveTexture = to;
+                x.storeAction = x.storeAction == MTLStoreActionStore ? MTLStoreActionStoreAndMultisampleResolve
+                                                                     : MTLStoreActionMultisampleResolve;
+                pd.depthAttachment.depthResolveFilter = MTLMultisampleDepthResolveFilterSample0;
+            }
             if (a.depth) {
                 pd.depthAttachment.clearDepth =
                     a.poisonClear ? double(a.poisonPattern & 0xFFFFu) / 65535.0 : double(a.att.clearDepth);
@@ -1797,6 +1859,8 @@ void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
             }
             w = std::max(1u, d.width >> a.att.level), h = std::max(1u, d.height >> a.att.level);
         }
+        // Stated: a tile kernel is dispatched with this size, and Metal's own choice is not known here.
+        if (po.tileWidth) pd.tileWidth = po.tileWidth, pd.tileHeight = po.tileHeight;
         MTL4RenderEncoderOptions options = MTL4RenderEncoderOptionNone;
         if (po.suspending) options |= MTL4RenderEncoderOptionSuspending;
         if (po.resuming) options |= MTL4RenderEncoderOptionResuming;
@@ -1808,7 +1872,8 @@ void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
         [re setScissorRect:sc];
         [re setCullMode:MTLCullModeNone];
         [re setFrontFacingWinding:MTLWindingCounterClockwise];
-        if (table) [re setArgumentTable:table atStages:MTLRenderStageVertex | MTLRenderStageFragment];
+        const MTLRenderStages reads = MTLRenderStageVertex | MTLRenderStageFragment | (po.tileWidth ? MTLRenderStageTile : 0);
+        if (table) [re setArgumentTable:table atStages:reads];
     } else {
         id<MTL4ComputeCommandEncoder> ce = [cmd computeCommandEncoder];
         encoder = ce;
@@ -1994,6 +2059,15 @@ void MtlList::drawIndirect(Pipeline& p, const void* push, uint32_t bytes, const 
     [re setDepthStencilState:mp.depth];
     bindPush(push, bytes, mp.slots);
     [re drawPrimitives:MTLPrimitiveTypeTriangle indirectBuffer:bufferOf(a.buffer).gpuAddress + a.offset + offset];
+}
+void MtlList::tile(Pipeline& p, const void* push, uint32_t bytes, uint32_t width, uint32_t height) {
+    Pool pool;
+    auto& mp = static_cast<MtlPipe&>(p);
+    if (kind != Encoder::Render) return;
+    id<MTL4RenderCommandEncoder> re = (id<MTL4RenderCommandEncoder>)encoder;
+    [re setRenderPipelineState:mp.render];
+    bindPush(push, bytes, mp.slots);
+    [re dispatchThreadsPerTile:MTLSizeMake(width, height, 1)];
 }
 // The index buffer is resident from its allocation until the reclaim after its last pin (addResident; reclaim). Its
 // address is 4-aligned and its length holds `count` indices (the core's checks).

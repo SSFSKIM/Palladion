@@ -869,11 +869,16 @@ struct SlotView {
     bool isTexture() const { return texture != 0; }
 };
 
+const char* formatName(Format);  // for a refusal's words (names.cpp)
+
 // One attachment of a render pass, resolved.
 struct AttachmentView {
     SlotView slot;
     Attachment att;
     bool depth = false;
+    // Its sample 0 written to `resolve` as the pass ends (Attachment::resolve).
+    bool resolves = false;
+    SlotView resolve;
     // Poison (DeviceOptions::poison): a Write that discards clears to the pattern instead.
     bool poisonClear = false;
     uint32_t poisonPattern = 0;
@@ -889,6 +894,7 @@ struct PassOpen {
     // Render (and a Native render pass): attachments and the render area (width 0: the whole target).
     std::vector<AttachmentView> attachments;
     RenderArea area;
+    uint32_t tileWidth = 0, tileHeight = 0;  // Render: its tiles (PassDecl); 0: the driver's choice
     // Render: the pass suspends at its end (the next list resumes it), or resumes the previous list's suspended pass
     // (detail::continueRenderPass, a test-only hook): the backend begins it with the API's suspending or resuming
     // option, and nothing is recorded between the two.
@@ -953,6 +959,10 @@ public:
     // a pinned Index range's, checked to hold them), a triangle list, base vertex, first index and first instance 0.
     virtual void drawIndexed(Pipeline&, const void* push, uint32_t pushBytes, const SlotView& indices, uint64_t offset,
                              uint32_t count, uint32_t instances) = 0;
+    // The open Render pass's tile kernel, one thread a pixel of its tiles. Only a backend whose facts give tiles is asked.
+    virtual void tile(Pipeline&, const void* push, uint32_t pushBytes, uint32_t width, uint32_t height) {
+        (void)push, (void)pushBytes, (void)width, (void)height;
+    }
     // Rays: the open Build pass's work, and the value a shader's DescriptorHandle takes for a top-level structure, which
     // the list keeps until its submission has ended. Only a backend whose facts say RayFacts::enabled is asked. What the
     // driver refuses is noted (noteRefusal), and the core refuses the recording.
@@ -1231,6 +1241,11 @@ public:
     virtual void drain(Serial) = 0;
     virtual std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) = 0;
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) = 0;
+    // Only a backend whose facts give tiles is asked.
+    virtual std::shared_ptr<Pipeline> tilePipeline(const TilePipelineDesc&, std::string& error) {
+        error = "the backend has no tile kernels";
+        return nullptr;
+    }
     virtual bool savePipelines() { return false; }  // Device's: under no lock of the core's
     // The value a shader's DescriptorHandle<T> takes for a texture object (sampled, or storage).
     virtual uint64_t textureHandle(uint64_t texture, bool storage) = 0;

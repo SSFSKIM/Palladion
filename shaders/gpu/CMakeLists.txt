@@ -3,5 +3,5 @@
 # tools/shaders' pld_gpu_shader_library.
 pld_gpu_shader_library(pld_gpu_battery_shaders NAMESPACE palladion::gpu::battery
   SOURCES battery/basics.slang battery/cost.slang battery/differential.slang battery/forms.slang battery/indexed.slang
-          battery/msaa.slang battery/planes.slang battery/rays.slang battery/unmarked.slang
+          battery/msaa.slang battery/planes.slang battery/rays.slang battery/tile.slang battery/unmarked.slang
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common")  # msaa.slang's loadMS (palladion/msaa.slang)
