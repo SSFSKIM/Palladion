@@ -44,7 +44,11 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         uint gathered = tailGather(head, TAIL_LIMIT);
 #endif
         groupWords[0] = gathered;
+#ifdef VIEW_PLACES
+        if (gathered == 0 && head != 0) gRes.report->truncated.max(1u);  // with no link the pool refused all that had no place
+#else
         if (gathered == 0) gRes.report->truncated.max(1u);
+#endif
     }
     AllMemoryBarrierWithGroupSync();
     uint count = groupWords[0];

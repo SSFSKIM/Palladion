@@ -71,6 +71,7 @@ inline void check_scratch(const graph::Instance& instance, bool control, unsigne
     const auto& work = instance.works.at(site.work);
     const auto& pass = work.fragment->passes.at(site.tmpl);
     if (pass.name == "tail") rewrites_nodes |= pass.uses.at(3).access == gpu::Access::ReadWrite;
+    rewrites_nodes |= pass.name == "films";  // which add to the lists that the build began
     if (pass.name != "resolve") continue;
     ++views;
     const auto physical = [&](std::size_t use) {
