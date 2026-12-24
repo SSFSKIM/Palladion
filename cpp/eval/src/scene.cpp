@@ -745,13 +745,13 @@ bool Preparer::run() {
             [&](std::uint32_t m) { e_.nodes[m].in_framed_box = true; });
     }
 
-  bool three_d = false;
+  bool three_d = e_.sees_sky();
   for (std::uint32_t i = 0; i < count; ++i) {
     const NodePrep& n = e_.nodes[i];
     if (n.kind == S::NodeKind::Surface || (n.draws_2d() && n.card >= 0)) three_d = true;
   }
   if (three_d && e_.camera < 0)
-    return unsupported("the scene has 3D content (a Surface or an in-world card) and no Camera; add a Camera node", -1);
+    return unsupported("the scene has 3D content (a Surface, an in-world card or a sky's picture) and no Camera; add a Camera node", -1);
   if (!e_.unbaked.empty()) {
     // What the realizer reads (frame_snapshot.cpp): the 2D draws, the surfaces and the
     // in-world cards; and only where Tier 1 can hold a draw or a card, the camera it
@@ -3397,6 +3397,7 @@ bool SceneEvaluator::bakes_available(std::span<const std::uint32_t> nodes, ir::D
 const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
 std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
 bool SceneEvaluator::draws_3d() const {
+  if (impl_->sees_sky()) return true;
   for (std::size_t i = 0; i < impl_->nodes.size(); ++i)
     if (const NodePrep& p = impl_->nodes[i]; p.kind == schema::NodeKind::Surface || p.card == std::int32_t(i)) return true;
   return false;

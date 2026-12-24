@@ -810,15 +810,16 @@ def camera_of(scene) -> Camera:
 def default_pose(tree) -> CameraNode | None:
     """The camera written for a scene that shows 3D content and poses none: `tree` is its nodes, each with its parent's
     place among them."""
-    from palladion.core import Node, Surface
+    from palladion.core import Light, Node, Surface
 
     nodes = [n for n, _ in tree]
     if any(isinstance(n, CameraNode) for n in nodes):
         return None
-    of = next((n for n in nodes if isinstance(n, Surface) or n.embedding == Node.EMBEDDINGS["planar_in_world"]), None)
+    of = next((n for n in nodes if isinstance(n, Surface) or n.embedding == Node.EMBEDDINGS["planar_in_world"]),
+              next((n for n in nodes if isinstance(n, Light) and n.picture is not None and not n.unseen), None))
     if of is None:
         return None
-    made = Camera().node
+    made = (Camera(elevation=0) if isinstance(of, Light) else Camera()).node  # a sky alone is seen as one looks at it: level
     camera = CameraNode(key="palladion.default_camera")
     for name in ("translation", "rotation", "vertical_fov"):
         setattr(camera, name, tuple(_at_start(c) for c in made.current(name)) if name != "vertical_fov" else

@@ -15,9 +15,9 @@ using P = S::PropertyId;
 struct Harbour : eval::test::Package {
   std::uint32_t sky;
   std::int64_t frames_of = 5;
-  explicit Harbour(bool seen = true, std::vector<double> color = {1, .5, .25}) {
-    camera();
-    mesh(0);
+  explicit Harbour(bool seen = true, std::vector<double> color = {1, .5, .25}, bool with_camera = true, bool with_mesh = true) {
+    if (with_camera) camera();
+    if (with_mesh) mesh(0);
     sky = light(0, K::Environment);
     auto& l = *pkg->composition->nodes[sky]->kind.AsLight();
     l.picture = std::make_unique<S::ResourceRef>(ref(eval::test::half_data(4, 2, std::vector<std::uint16_t>(24, 0x3C00))));
@@ -109,6 +109,33 @@ TEST(SceneSkyPicture, TheCameraSeesItOnABoxThatGoesWithIt) {
   const auto u = open(unseen);
   ASSERT_TRUE(u.scene);
   EXPECT_EQ(u.at(1)->scene3->draw_count, 1u);
+}
+
+bool draws_3d(Harbour& h) {
+  const auto b = eval::test::build(h);
+  ir::Diagnostics d;
+  if (!b) return false;
+  const auto e = eval::SceneEvaluator::create(*b->container, d);
+  return e && e->draws_3d();
+}
+
+TEST(SceneSkyPicture, ASceneOfNothingElseIsDrawnIn3D) {
+  Harbour h(true, {1, 1, 1}, true, false);
+  const auto o = open(h);
+  ASSERT_TRUE(o.scene);
+  EXPECT_TRUE(draws_3d(h));  // so that a frame is described at each step of its shutter
+  const auto d = o.at(1, 4);
+  ASSERT_EQ(d->scene3->draw_count, 1u);
+  EXPECT_EQ(d->scene3->draw(0).model.size(), 4u);
+  Harbour unseen(false, {1, 1, 1}, false, false);
+  const auto u = open(unseen);
+  ASSERT_TRUE(u.scene);
+  EXPECT_FALSE(draws_3d(unseen));
+
+  Harbour none(true, {1, 1, 1}, false, false);
+  const auto b = eval::test::build(none);
+  ir::Diagnostics said;
+  EXPECT_FALSE(b && OpenedScene::open(b->file, said, {}));
 }
 
 TEST(SceneSkyPicture, OneThatGivesNoLightIsStillBehindTheScene) {

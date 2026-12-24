@@ -1022,6 +1022,8 @@ struct SceneEvaluator::Impl {
   bool effects = false;
   /// A light with a picture, or -1: no snapshot holds one.
   std::int32_t sky_picture = -1;
+  /// Whether the camera sees it, wherever it is visible.
+  bool sees_sky() const { return sky_picture >= 0 && nodes[std::size_t(sky_picture)].sky_image->seen; }
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
   bool has_snapshots() const { return !pictures && !effects && !materials && !rows && sky_picture < 0; }

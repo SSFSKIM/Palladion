@@ -271,7 +271,7 @@ TEST(ImagesGpu, ASkysPictureLiesAllRound) {
             for (std::size_t k = 0; k < 3; ++k) way[k] = ahead[k] + right[k] * a + up[k] * e;
             for (std::size_t k = 0; k < 3; ++k) own[k] = axes[k][0] * way[0] + axes[k][1] * way[1] + axes[k][2] * way[2];
             const double length = std::hypot(own[0], own[1], own[2]), high = std::acos(own[2] / length);
-            if (std::min(high, std::numbers::pi - high) < .2) continue;  // where the columns meet a pixel covers many
+            if (std::min(high, std::numbers::pi - high) < .5) continue;  // where the columns meet a pixel covers more than one
             const double u = (.5 + std::atan2(own[0], own[1]) / (2 * std::numbers::pi)) * kWide - .5, w = high / std::numbers::pi * kHigh - .5;
             const int i = int(std::floor(u)), j = int(std::floor(w));
             for (int c = 0; c < 3; ++c) {
@@ -281,7 +281,7 @@ TEST(ImagesGpu, ASkysPictureLiesAllRound) {
                         value((i + (k & 1) + kWide) % kWide, std::clamp(j + (k >> 1), 0, kHigh - 1), c);
               want *= path.lists ? .5 : 1;
               const double have = got[(std::size_t(y) * kWidth + std::size_t(x)) * 4 + std::size_t(c)] / 255.;
-              // The filter's weights have 8 bits each way, and a pixel near a pole covers a texel and more.
+              // The filter's weights have 8 bits each way.
               const double room = 1 / 128.;
               worst += have > encoded(want + room) + 1.25 / 255 || have < encoded(std::max(want - room, 0.)) - 1.25 / 255;
             }

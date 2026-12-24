@@ -296,13 +296,15 @@ std::vector<std::int64_t> beats_of(const schema::ScenePackage& p) {
   return out;
 }
 
-// By the nodes alone: a Surface that states no other domain is in light, and so is a plane in the world that states it.
+// By the nodes alone: a Surface that states no other domain is in light, and so are a plane in the world that states it and a
+// sky's picture that the camera sees.
 bool light_of(const schema::ScenePackage& p) {
   const auto* nodes = p.composition() ? p.composition()->nodes() : nullptr;
   if (!nodes) return false;
   using enum schema::RadiometricDomain;
   std::vector<schema::RadiometricDomain> domain;  // through the parents, which come first
   for (const schema::Node* n : *nodes) {
+    if (const auto* l = n->kind_as_Light(); l && l->picture() && !l->unseen()) return true;
     const bool inherits = n->domain() == Inherit && n->parent() >= 0 && std::size_t(n->parent()) < domain.size();
     domain.push_back(inherits ? domain[std::size_t(n->parent())] : n->domain());
     if (n->kind_type() == schema::NodeKind::Surface ? domain.back() != DisplayReferred

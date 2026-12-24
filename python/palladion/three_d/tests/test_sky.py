@@ -103,3 +103,27 @@ def test_a_large_picture_is_kept_smaller_and_as_bright():
     small = _light(picture, "", 256)
     assert small.shape == (128, 256, 3)
     assert np.allclose(small.mean(axis=(0, 1), dtype=float), picture.mean(axis=(0, 1), dtype=float), rtol=1e-5)
+
+
+def test_a_drawing_over_a_sky_has_a_camera_and_a_sky_that_is_not_seen_needs_none():
+    for seen in (True, False):
+        scene = P.Scene(sky=P.SkyPicture(harbour(32), seen=seen))
+        scene.add(P.Circle())
+        assert any(n.KindType() == fb.NodeKind.Camera for n in nodes_of(scene)) == seen
+
+
+def test_an_authors_own_sky_is_a_name_like_any_other():
+    scene = P.Scene()
+    scene.sky = P.Rectangle()
+    scene.add(scene.sky)
+    scene.remove(scene.sky)
+    assert not any(n.KindType() == fb.NodeKind.Path2D for n in nodes_of(scene))
+    scene = P.Scene()
+    scene.sky = "blue"
+    scene.add(P.Circle())
+    assert nodes_of(scene)
+
+
+def test_a_picture_of_few_pixels_has_no_sun():
+    assert P.SkyPicture(harbour(256), resolution=16).suns is not None
+    assert sky_suns.find(harbour(8)) == []

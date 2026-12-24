@@ -105,6 +105,8 @@ def _spot(picture: np.ndarray, to: np.ndarray) -> Sun | None:
     """The best cap for the bright place at `to`, moved to the middle of its light; None where there is none so small."""
     pixel = math.pi / picture.shape[0]
     caps = [c for c in map(math.radians, (*CAPS, WIDE)) if c >= 1.5 * pixel]
+    if not caps:
+        return None  # so few pixels tell no sun from the sky about it
     for _ in range(3):
         near = _Around(picture, to, RING * caps[-1])
         taken = [float((near.bright * near.area)[inside] @ part) for _, inside, part in map(near.cap, caps)]

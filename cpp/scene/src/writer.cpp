@@ -398,7 +398,7 @@ static void hold(eval::Bounds& box, const eval::Bounds& at) {
 }
 
 bool Writer::sees_sky(const Scene& sc) const {
-  return e_.sky_picture >= 0 && prep(std::uint32_t(e_.sky_picture)).sky_image->seen && node(sc, std::uint32_t(e_.sky_picture)).visible;
+  return e_.sees_sky() && node(sc, std::uint32_t(e_.sky_picture)).visible;
 }
 
 void Writer::sections_at(const Scene& sc) {
