@@ -68,7 +68,7 @@ constexpr U kFront = 1u << 8;  // of Lit::kinds: its class 0, and the next bit i
 std::vector<U> classes(const FrameData& f) {
   std::vector<U> out;
   for (const U glass : {0u, 1u})
-    if (!f.front(glass != 0).empty()) out.push_back(glass);
+    if (f.front(glass != 0).count) out.push_back(glass);
   return out;
 }
 constexpr U kSeen[] = {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}, kShare[] = {LampSharesLight, LampSharesRest}, kRound[] = {AroundLightPart, AroundRest};

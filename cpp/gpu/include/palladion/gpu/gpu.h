@@ -688,7 +688,8 @@ public:
     virtual TableIndex index() const = 0;  // a table entry's index once published (kNoTableIndex before, or for bytes)
     // A texture's DescriptorHandle, as Pin::handle gives it, from its allocation on (0 for bytes and where refused). For
     // an owner that writes a recording's stream before it records: what reads the handle there reads it under a pin the
-    // same recording takes.
+    // same recording takes, of the range or of a group that names it. Once the last holder of a texture has gone, its
+    // handle may be another's.
     virtual uint64_t handle() const = 0;
     // A mapped write is complete: Allocated -> Published.
     virtual bool publish() = 0;
@@ -1936,7 +1937,7 @@ public:
     virtual Pin pin(const std::shared_ptr<ResidentRange>&) = 0;
     // The same of every range of a group, at once, and returns in its order what a shader reads each by, a texture's handle
     // or the address of bytes: the group's own and valid as long as it is; none where one of them would be refused, which
-    // it names. Its cost does not grow with the group while
+    // it names. Those are good for this recording alone, as a Pin's are. Its cost does not grow with the group while
     // no range of the device has been retired since every one of the group was last found Published, and a recording keeps
     // a group once, however many of its passes pin it. It gives no Pin: a pass that asks for one, for an indexed draw or a
     // build, pins the range by itself.

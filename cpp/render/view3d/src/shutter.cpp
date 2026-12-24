@@ -737,6 +737,12 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   e->end();
 }
 
+std::uint64_t changing_shapes(const scene::Scene3& s) {
+  std::uint64_t n = 0;
+  for (const auto& placed : s.runs)
+    if (placed.run->formula && placed.run->steps > 1) n += std::uint64_t(std::ranges::count_if(placed.run->draws, changes));
+  return n;
+}
 bool fits(const FitContext& c) {
   return c.within("a draw, a surface or an extent that the shutter's lookup does not take",
                   shutter_draws(*regions::FrameContext::from(c.frame).description, c.width, c.height) ? 0 : 1, 0);

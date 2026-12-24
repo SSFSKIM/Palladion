@@ -484,9 +484,10 @@ TEST(View3dRecord, FramesWhoseObjectsOnlyMoveShareTheirSet) {
     ir::Hash mesh;
     float x = 0, alpha = 1;
     U grid = 0;  // of a surface given as a formula instead
+    float leaf = 1;
   };
   DrawSets kept;
-  const auto frame = [&](const std::vector<Object>& objects) {
+  const auto frame = [&](const std::vector<Object>& objects, std::vector<loop::ResidentRequest> also = {}) {
     scene::DescriptionBuilder b;
     scene::View view;
     view.frame_size = {8, 4};
@@ -500,13 +501,13 @@ TEST(View3dRecord, FramesWhoseObjectsOnlyMoveShareTheirSet) {
       d.entity = i + 1, d.mesh = o.mesh, d.model = {identity};
       d.model[0].at[0] = o.x;
       d.material.base_color = {1, 1, 1, o.alpha}, d.translucent = o.alpha < 1;
-      if (o.grid) d.kind = scene::Draw3::Kind::Kernel, d.mesh = {}, d.kernel.u_samples = d.kernel.v_samples = o.grid, d.kernel.leaf_count = 1, d.kernel.params = {1, 2};
+      if (o.grid) d.kind = scene::Draw3::Kind::Kernel, d.mesh = {}, d.kernel.u_samples = d.kernel.v_samples = o.grid, d.kernel.leaf_count = 1, d.kernel.params = {o.leaf, 2};
       b.draw3(d);
     }
     b.overlay_step({});
-    return std::make_shared<const FrameData>(b.finish(), settings, resources, store, &kept);
+    return std::make_shared<const FrameData>(b.finish(), settings, resources, store, std::move(also), &kept);
   };
-  const std::vector<Object> objects{{cube}, {large, 0, .5f}, {cube, 1}, {{}, 0, 1, 4}, {cube, 2}};
+  const std::vector<Object> objects{{cube}, {large, 0, .5f}, {cube, 1}, {{}, 0, 1, 4}, {cube, 2}, {{}, 0, 1, 4, 3}};
   const auto first = frame(objects);
   auto other = objects;
   other[0].x = 5, other[1].x = 6, other[1].alpha = .25f;
@@ -522,9 +523,25 @@ TEST(View3dRecord, FramesWhoseObjectsOnlyMoveShareTheirSet) {
   EXPECT_NE(frame(other)->set, first->set);
   other = objects, other.pop_back();
   EXPECT_NE(frame(other)->set, first->set);
+  other = objects, other[5].leaf = 4;
+  EXPECT_EQ(frame(other)->set, frame(objects)->set);
+  other[5].leaf = other[3].leaf;
+  EXPECT_NE(frame(other)->set, first->set) << "two surfaces that are the same are evaluated once";
+  struct Same final : loop::ResidentLoader {
+    loop::ResidentLayout measure(const ir::Hash&) const override { return {16, {}}; }
+    void write(const ir::Hash&, const loop::ResidentLayout&, std::span<std::byte>) const override {}
+  };
+  loop::ResidentRequest more;
+  more.layout = "test.more", more.contents = {ir::blake3(std::vector<std::uint8_t>{1})}, more.loader = std::make_shared<Same>();
+  const auto with = frame(objects, {more});
+  EXPECT_NE(with->set, first->set);
+  EXPECT_EQ(with->residents()->size(), first->residents()->size() + 1);
+  EXPECT_EQ(frame(objects, {more})->set, with->set);
+  more.contents[0] = ir::blake3(std::vector<std::uint8_t>{2});
+  EXPECT_NE(frame(objects, {more})->set, with->set);
 
   const DrawSet& set = *first->set;
-  EXPECT_EQ(std::vector(set.list->order), (std::vector<U>{0, 2, 3, 4, 1}));
+  EXPECT_EQ(std::vector(set.list->order), (std::vector<U>{0, 2, 3, 4, 5, 1}));
   EXPECT_EQ(first->opaque().first, 0u);
   EXPECT_EQ(first->translucent().first, first->opaque().count);
   EXPECT_EQ(first->opaque().count + first->translucent().count, set.ids.chunks);
@@ -537,8 +554,8 @@ TEST(View3dRecord, FramesWhoseObjectsOnlyMoveShareTheirSet) {
       U seen = 0;
       for (U at = (id - 1) >> set.ids.bits; at < chunks.size() && chunks[at].draw == draw; ++at) {
         EXPECT_EQ(chunks[at].mesh, surface ? 2u : set.meshes[draw].place) << "the surfaces' come after the two meshes'";
-        EXPECT_EQ(chunks[at].vertices, surface ? surface->layout.draw_offset(step) / 4 : 0u);
-        EXPECT_EQ(chunks[at].indices, (surface ? surface->layout.index_offset(step) : set.meshes[draw].index_offset) / 4 + 3 * seen);
+        EXPECT_EQ(chunks[at].vertices, surface ? surface->vertices(step) / 4 : 0u);
+        EXPECT_EQ(chunks[at].indices, (surface ? surface->triangles(step) : set.meshes[draw].index_offset) / 4 + 3 * seen);
         seen += chunks[at].triangles;
       }
       EXPECT_EQ(seen, n) << "draw " << draw;

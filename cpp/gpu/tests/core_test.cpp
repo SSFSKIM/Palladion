@@ -551,6 +551,37 @@ TEST(Group, AnUploadingRangeIsPinnedAndAnAllocatedOneRefused) {
 }
 
 // However many passes pin a group, a recording keeps it once.
+// A texture is as good a member as bytes: its copy orders and can invalidate the reader, and it is refused once retired.
+TEST(Group, ATexturesCopyAndRetirementCountAsARangesDo) {
+    DeviceOptions o;
+    o.transferQueue = true;
+    DeviceFacts facts = trace::factsFor(DeviceClass::VulkanCore);
+    facts.transferQueue = true;
+    Fixture f;
+    f.t = TraceDevice::create(DeviceClass::VulkanCore, facts, o);
+    Ranges r(f.d(), 1);
+    auto texture = f.d().allocateTexture(f.d().residentBudget(), {Format::R8Unorm, 16, 16, 1, 1, 1, kTexSampled}, "t");
+    ASSERT_TRUE(f.d().stage(texture)->commit());
+    ASSERT_EQ(texture->state(), RangeState::Uploading);
+    const auto copy = f.t->pending();
+    ASSERT_EQ(copy.size(), 1u);
+    auto g = f.d().group(std::vector{r.all[0], texture});
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    auto reader = f.record(f.admit(), b.build());
+    ASSERT_EQ(reader->pin(g).size(), 2u) << reader->refusal();
+    const Serial s = f.submitAll(reader);
+    ASSERT_NE(s, 0u);
+    texture->retire();
+    Completion c;
+    f.d().onComplete(s, [&](const Completion& x) { c = x; });
+    f.t->complete(copy[0], true, "fault");
+    f.t->completeAll();
+    EXPECT_EQ(c.outcome, Outcome::Invalidated);
+    auto later = one_pass(f);
+    EXPECT_TRUE(later->pin(g).empty());
+    EXPECT_NE(later->refusal().find("'t' cannot be pinned"), std::string::npos) << later->refusal();
+}
 TEST(Group, IsKeptOnceByARecording) {
     Fixture f;
     Ranges r(f.d(), 2);

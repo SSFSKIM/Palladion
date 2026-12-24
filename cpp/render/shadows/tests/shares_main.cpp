@@ -61,10 +61,14 @@ std::shared_ptr<const scene::FrameDescription> thinned(const scene::FrameDescrip
   auto s = std::make_shared<scene::Scene3>(*d.scene3);
   pick(v->steps), pick(s->sky.values), pick(s->fill.values);
   for (auto& l : s->lamps) pick(l.value.values);
-  for (auto& w : s->draws) {
+  std::vector<scene::Draw3> draws;
+  s->each_draw([&](U, const scene::Draw3& w) { draws.push_back(w); });
+  for (auto& w : draws) {
     pick(w.model);
     if (w.kernel.leaf_count) pick(w.kernel.params, w.kernel.leaf_count);
   }
+  s->runs.clear(), s->draw_count = 0;
+  if (!draws.empty()) s->add(scene::make_run3({draws.begin(), draws.end()}));
   v->hash.bytes[0] ^= U(j + 1), s->hash.bytes[0] ^= U(j + 1);
   out->view = v, out->scene3 = s;
   return out;
