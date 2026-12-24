@@ -172,7 +172,7 @@ void record(RecordContext& c) {
       if (auto* e = c.list.render(c.pass, targets, {})) e->end();
       return;
     }
-    case Build: return glass_step::record_build(c, images_step::of_draws(c.pipelines, GlassStep), c.pipelines[GlassStep + 1], 0, step, {c.width, c.height, 0}, true);
+    case Build: return glass_step::record_build(c, images_step::of_draws(c.pipelines, GlassStep), c.pipelines[GlassStep + 1], 0, step, {c.width, c.height, 0}, false, true);
     case Arguments: return glass_step::record_arguments(c, glass(), 0);
     default: break;
   }
@@ -200,7 +200,7 @@ void record(RecordContext& c) {
     layer.ow = by.handle(out(GlassOw)), layer.s = by.handle(out(GlassS)), layer.edge = by.handle(out(GlassEdge));
     put_record(*e, c.pipelines[CsRefs], by.address(SlotRef::own(kLayer)), layer);
   } else {
-    glass_step::record_resolve(c, *e, glass(), 0, Address(c.width) * c.height, by.address(SlotRef::own(kLayer)), sample_words(c.sizes));
+    glass_step::record_resolve(c, *e, glass(), 0, c.width, c.height, by.address(SlotRef::own(kLayer)), sample_words(c.sizes));
   }
   e->end();
 }
