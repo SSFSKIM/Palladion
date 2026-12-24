@@ -575,7 +575,7 @@ struct Way {
     const auto model = [&](uint32_t step) { return of(seen_from(d.model[step], s.origin)); };
     if (d.model.size() < 2) return {{model(0), model(0)}};
     if (!two) return {{model(part.from), model(part.to)}};
-    const scene::Between way(model(0).m, model(1).m, 4);
+    const scene::Between way(model(0).m, model(1).m);
     return {{M4{way.at(end[0])}, M4{way.at(end[1])}}};
   }
 
@@ -590,7 +590,7 @@ struct Way {
     back.at(1, 1) = -2. / height, back.at(1, 3) = 1;
     back.at(2, 2) = back.at(3, 3) = 1;
     if (two && cameras.size() == 2) {
-      const scene::Between eye(inverse(of(cameras[0].view_from_world)).m, inverse(of(cameras[1].view_from_world)).m, 4);
+      const scene::Between eye(inverse(of(cameras[0].view_from_world)).m, inverse(of(cameras[1].view_from_world)).m);
       const auto lens = [&](int sixteenths) { return mix(projection(cameras[0], aspect), projection(cameras[1], aspect), (sixteenths - 4) / 8.); };
       for (int e = 0; e < 2; ++e) there[e] = mul(mul(raster, lens(end[e])), inverse(M4{eye.at(end[e])}));
       unview = mul(M4{eye.at(own)}, mul(inverse(lens(own)), back));
@@ -628,7 +628,7 @@ void put_ends(const scene::FrameDescription& d, std::span<const Way> ways, Moves
   const auto move = [&](size_t i, bool moves, const auto& model) {  // model(step): of one that moves
     if (!moves && d.view->steps.size() == 1) return;
     std::optional<scene::Between> between;
-    if (moves && ways.front().two) between.emplace(model(0).m, model(1).m, 4);
+    if (moves && ways.front().two) between.emplace(model(0).m, model(1).m);
     for (size_t k = 0; k < ways.size(); ++k) {
       const Way& way = ways[k];
       M4 now;  // the world to the draw's own

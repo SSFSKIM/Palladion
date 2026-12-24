@@ -152,17 +152,15 @@ TEST(SceneMoments, AFadeStaysVisibleAndWithinItsRange) {
 
 TEST(Between, TurnsAndGrowsAboutAnOriginThatGoesStraight) {
   const auto place = [](double t) {
-    const double a = 4.7 * t, size = std::exp(.4 * t), c = std::cos(a) * size, n = std::sin(a) * size;
+    const double a = 4.7 * t, size = 1 + .4 * t, c = std::cos(a) * size, n = std::sin(a) * size;
     return Between::Place{c, n, 0, 0, -n * .3, c * .3, 0, 0, 0, 0, size, 0, 3 * t, 1 - t, .5 * t, 1};
   };
   const Between between(place(.25), place(.75));
   for (int k = 0; k <= 16; ++k)
     for (std::size_t i = 0; i < 16; ++i) EXPECT_NEAR(between.at(k)[i], place(k / 16.)[i], 1e-9) << k << ' ' << i;
-  const Between coarse(place(.25), place(.75), 4);
-  for (int k = 0; k <= 16; k += 4) EXPECT_EQ(coarse.at(k), between.at(k));
   // From one time to another, back as well as on.
   for (const auto& [from, to] : {std::pair{4, 0}, {4, 8}, {12, 8}, {12, 16}, {8, 0}, {8, 16}, {16, 0}, {8, 8}}) {
-    const auto way = coarse.way(from, to), p = coarse.at(from), q = coarse.at(to);
+    const auto way = between.way(from, to), p = between.at(from), q = between.at(to);
     for (std::size_t c = 0; c < 4; ++c)
       for (std::size_t r = 0; r < 4; ++r) {
         double is = 0;
@@ -172,12 +170,44 @@ TEST(Between, TurnsAndGrowsAboutAnOriginThatGoesStraight) {
   }
 }
 
-TEST(Between, WhatHasNoRootGoesStraight) {
+TEST(Between, WhatComesFromNothingGrowsByAsMuchInEqualTimes) {
+  // From nothing as the shutter opens; from nearly nothing at its first moment, turning; and away again.
+  const auto place = [](double size, double a) {
+    const double c = std::cos(a) * size, n = std::sin(a) * size;
+    return Between::Place{c, n, 0, 0, -n, c, 0, 0, 0, 0, size, 0, 0, 0, 0, 1};
+  };
+  for (const auto& [from, to, turn] : {std::array{.25, .75, 0.}, {.02, .52, 0.}, {.001, .5, .7}, {.5, .02, -.4}, {.5, .0001, 0.}}) {
+    const Between between(place(from, 0), place(to, turn));
+    for (int k = 0; k <= 16; ++k) {
+      const double t = (k - 4) / 8.;
+      const auto is = between.at(k), want = place(from + (to - from) * t, turn * t);
+      for (std::size_t i = 0; i < 16; ++i) EXPECT_NEAR(is[i], want[i], 1e-9) << from << ' ' << to << ' ' << k << ' ' << i;
+    }
+  }
+  // Along one of its axes alone, through nothing to its mirror image.
+  Between::Place slim = place(1, .3), mirrored = slim;
+  for (std::size_t r = 0; r < 3; ++r) mirrored[r] *= -1;
+  EXPECT_NEAR(Between(slim, mirrored).at(8)[0], 0, 1e-12);
+  EXPECT_NEAR(Between(slim, mirrored).at(8)[5], slim[5], 1e-12);
+}
+
+TEST(Between, AFlatThingTurnsWhicheverSideItsThicknessLiesOn) {
+  const auto place = [](double a) {  // about an upright axis
+    return Between::Place{std::cos(a), 0, -std::sin(a), 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+  };
+  for (double at = -3; at < 3; at += .1) {
+    const auto is = Between(place(at - .2), place(at + .2)).at(16), want = place(at + .4);
+    for (std::size_t i = 0; i < 16; ++i) EXPECT_NEAR(is[i], want[i], 1e-9) << at << ' ' << i;
+  }
+}
+
+TEST(Between, WhatHasNoTurnIsStillSomewhere) {
   const auto facing = [](double x) { return Between::Place{x, 0, 0, 0, 0, x, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1}; };
-  for (const Between& b : {Between(facing(1), facing(-1)), Between(facing(0), facing(1))}) {
+  for (const Between& b : {Between(facing(1), facing(-1)), Between(facing(0), facing(1)), Between(facing(0), facing(0))}) {
     EXPECT_NEAR(b.at(8)[12], 2, 1e-12);
     for (int k = 0; k <= 16; ++k)
-      for (const double v : b.at(k)) EXPECT_TRUE(std::isfinite(v));
+      for (const auto& place : {b.at(k), b.way(4, k)})
+        for (const double v : place) EXPECT_TRUE(std::isfinite(v));
   }
   EXPECT_NEAR(Between(facing(0), facing(1)).at(8)[0], .5, 1e-12);
 }

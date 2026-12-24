@@ -45,7 +45,7 @@ TEST(Shutter, WhatTurnsGoesOnTurningBetweenTheTwoMomentsAndPastThem) {
   // Three quarters of a turn a shutter in the picture's plane, growing and going right, while the camera goes up. 100 px
   // show 10 units.
   const auto model = [](double t) {
-    const double a = 4.7 * t, size = std::exp(.4 * t), x = std::cos(a) * size, y = std::sin(a) * size;
+    const double a = 4.7 * t, size = 1 + .4 * t, x = std::cos(a) * size, y = std::sin(a) * size;
     return scene::Mat4{float(x), float(y), 0, 0, float(-y), float(x), 0, 0, 0, 0, float(size), 0, float(2.5 * t - 1), .2f, 0, 1};
   };
   scene::DescriptionBuilder b;
