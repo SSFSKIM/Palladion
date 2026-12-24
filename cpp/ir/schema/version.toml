@@ -34,4 +34,4 @@
 # 51: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
 # 52: a surface's material by a shader: ShaderPoint.SurfaceMaterial and Surface.shader.
 version = 52
-fingerprint = "5a2768844535256b820188f54932f12dc03074d9148e61944c1ab5669e8b1d3e"
+fingerprint = "b374ad250733093c887b67f93632acb24aa398567178c4ed4ae30226c7dc01ae"

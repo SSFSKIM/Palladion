@@ -654,7 +654,10 @@ TEST(Shaderc, AMaterialCompilesForBothTargets) {
     if (i.op == 71 && m->operands(i)[1] == 5300) marked.insert(m->operands(i)[0]);
   std::size_t reads = 0;
   for (const Instruction& i : m->instructions)
-    if (i.op == 88) ++reads, EXPECT_EQ(marked.count(m->operands(i)[0]), 1u);
+    if (i.op == 88) {
+      ++reads;
+      EXPECT_EQ(marked.count(m->operands(i)[0]), 1u);
+    }
   EXPECT_GE(reads, 21u);
   const std::string metal(c.codes[1]->code.begin(), c.codes[1]->code.end());
   EXPECT_NE(metal.find("csPackage"), metal.npos);
@@ -663,7 +666,7 @@ TEST(Shaderc, AMaterialCompilesForBothTargets) {
 TEST(Shaderc, AMaterialIsHeldToWhatItSaysItReads) {
   const auto why = [](const std::string& text) { return said(surface(text)->compiled->messages); };
   EXPECT_EQ(why(material("return metalRough(at.uv.xyx, 0.0, p.x);")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
-  EXPECT_EQ(why(material("return metalRough(0.5, 0.0, p.x).withNormal(at.tangentNormal(float3(0.0, 0.0, 1.0)));")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
+  EXPECT_EQ(why(material("return metalRough(0.5, 0.0, p.x).withNormal(at.tangentNormal(float3(0.1, 0.0, 0.9)));")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
   EXPECT_EQ(why(material("return metalRough(at.uv2.xyx, 0.0, p.x);", "float x;", "kReadsUv")), "look.slang:2: reads the point's uv2, and its `reads` is without kReadsUv2: it would be 0\n");
   EXPECT_EQ(why(material("return metalRough(0.5, 0.0, p.x);", "float x;", "64u")), "look.slang:2: has a `reads` of 64; it is made of kReadsUv, kReadsUv2, kReadsColor and kReadsValue, or 0\n");
   EXPECT_EQ(why(effect("return c;")), "look.slang:2: E is no ISurfaceMaterial, which a surface's material is\n");
@@ -678,7 +681,7 @@ TEST(Shaderc, AMaterialIsTriedOnPointsOfASurface) {
   EXPECT_NE(root.find("NaN"), root.npos) << root;
   EXPECT_TRUE(root.starts_with("look.slang:6: ") || root.starts_with("look.slang:7: ")) << root;
   EXPECT_NE(root.find("of a surface's own space"), root.npos) << root;
-  const std::string ranged = surface_says(material("return metalRough(0.5, 0.0, 1.0 / (p.x - 2.0) * 0.0);", "[Range(0.0, 2.0)] float x;"));
+  const std::string ranged = surface_says(material("return metalRough(0.5, 0.0, sqrt(1.9 - p.x));", "[Range(0.0, 2.0)] float x;"));
   EXPECT_NE(ranged.find("with x = 2"), ranged.npos) << ranged;
 }
 
