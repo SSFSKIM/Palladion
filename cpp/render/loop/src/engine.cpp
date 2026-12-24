@@ -508,7 +508,7 @@ class Engine::Resolver final : public graph::Resolver {
     const std::vector<std::uint64_t> gens = e_.core_.readAhead(att_, walk, keys);
     for (std::size_t k = 0; k < keys.size(); ++k) {
       if (!gens[k]) continue;
-      ahead_.emplace(keys[k], Ahead{gens[k], e_.products_.at({keys[k], gens[k]}), e_.core_.claims().at(keys[k]).state == ClaimState::Trusted});
+      ahead_.emplace(keys[k], Ahead{gens[k], e_.products_.at({keys[k], gens[k]}), e_.core_.claims().at(keys[k]).state == ClaimState::Trusted || e_.core_.madeAhead(att_, keys[k])});
     }
   }
   // Ends the reading ahead: what no walk had a use for. Only what one did has been used, by which the store orders what
@@ -569,6 +569,7 @@ class Engine::Resolver final : public graph::Resolver {
           const bool fits = walk.held + charge <= limit;
           if (!standing && !again && e_.keeps(a, k, r, fits)) {
             chose |= fits;
+            e_.core_.keptOwn(att_, k);
             return {};
           }
           const std::uint64_t want = store.used() + charge;
@@ -581,7 +582,10 @@ class Engine::Resolver final : public graph::Resolver {
               seen = e_.destroyed_;
               // Nothing to evict, and nothing in flight whose end could change that: a wait here might never end.
               const bool later = room.later && e_.inbox_->inFlight();
-              if (!over.size() && !wait && !again && !later && e_.keeps(a, k, r, false)) return {};
+              if (!over.size() && !wait && !again && !later && e_.keeps(a, k, r, false)) {
+                e_.core_.keptOwn(att_, k);
+                return {};
+              }
             }
           }
         }
@@ -678,7 +682,8 @@ class Engine::Resolver final : public graph::Resolver {
       return reply({graph::Answer::Publish, p, {}, !e_.mayHost(a, k)});
     }
     const Claim& c = claims.at(k);
-    return reply({graph::Answer::Read, p, split, true, c.gen == s.gen && c.state == ClaimState::Trusted});
+    // The last says only whether this frame's unit may write what the frame publishes (graph::Resolution::trusted).
+    return reply({graph::Answer::Read, p, split, true, c.gen == s.gen && (c.state == ClaimState::Trusted || e_.core_.madeAhead(att_, k))});
   }
 
   Engine& e_;
@@ -2599,6 +2604,7 @@ void Engine::execPool(const Effect& e) {
           if (!in.job->ended) {
             for (std::size_t k = 0; k < wants.size(); ++k) wants_.emplace(wants[k], Want{Where{e.job, e.stream, e.pos}, over[k]});
             JobRt::Picks& picks = in.job->picks[{e.stream, e.pos}];
+            d.wants = wants;
             picks.wants = std::move(wants), picks.forms = std::move(forms), picks.names = std::move(names);
           }
           in.job->described[{e.stream, e.pos}] = std::move(desc);  // one that comes after the job ended is the reaper's
@@ -3012,6 +3018,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
   } handBack{*resolver, d};
   const auto sizes = std::make_shared<FixedCapacities>(*capacities_, desc->sizedAs, e.job, options_.capacityMargin, sized);
   FixedCapacities& fixed = *sizes;
+  if (!retry && options_.startSmall && options_.startSmall(e.pos)) fixed.small();
   ctx.capacities = &fixed;
   {
     Builders& own = builders();
@@ -3096,8 +3103,10 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
       s.bytes = dev_.frameCharge(unit.reservation);
     }
     s.producer = unit.kind == graph::Unit::Kind::Producer;
+    s.unjudged = unit.judged.empty();
+    s.after = unit.after;
     for (const std::uint32_t q : unit.products) s.publishes.push_back(resolver->key(inst->answers[q].key));
-    d.units.push_back(s);
+    d.units.push_back(std::move(s));
   }
   {
     std::lock_guard l(eM_);
@@ -3203,6 +3212,14 @@ bool Engine::remakeForRecord(const Effect& e, Event& r) {
   std::lock_guard l(eM_);
   atts_.at(e.att)->replacement.reset();
   return true;
+}
+
+// A product it reads had failed: the layer refuses such a recording at once and counts nothing (gpu.h, ProductState).
+static bool readsFailed(const graph::Unit& u) {
+  for (std::size_t s = 0; s < u.bindings.slots.size(); ++s)
+    if (const auto& p = u.bindings.slots[s].product; p && !u.graph.slots[s].produced && p->state() == gpu::ProductState::Failed)
+      return true;
+  return false;
 }
 
 void Engine::doRecord(const Effect& e) {
@@ -3433,6 +3450,8 @@ void Engine::doRecord(const Effect& e) {
       r.refusal = Refusal::BindNever;
     } else if (dev_.errorCount() != before) {
       r.refusal = Refusal::Counted;
+    } else if (!why.waits() && readsFailed(u)) {
+      r.refusal = Refusal::SourceLost;
     } else if (why.waits()) {
       r.obstacle = obstacle(why.obstacle());
       r.placementBytes = why.bytes();

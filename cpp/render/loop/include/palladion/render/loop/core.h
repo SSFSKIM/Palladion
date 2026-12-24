@@ -7,7 +7,9 @@
 //
 // What it decides, by the plan's items:
 //   S3  producer claims by generation (the store, below); a reader in another instance is admitted only once the
-//       generation it reads is trusted; the progress winner takes over a claim not yet admitted.
+//       generation it reads is trusted, or is submitted and no verdict can end it (Claim::early); the progress winner
+//       takes over a claim not yet admitted. Of the frames of a shot, the first that wants a product makes it, whoever
+//       asks first (firstWanting), so within a stream a frame waits only for an earlier one.
 //   S4  one progress winner (the heads of the open streams: class, then the job's age, then the position); only the
 //       winner waits while holding; it revokes others' revocable holdings, never waits on itself, unwinds and goes cold
 //       when no independent return can cover its wait; effect leases (what an effect in flight can touch is released
@@ -256,7 +258,7 @@ enum class Mutation : std::uint8_t {
   LayoutEndsJob,             // a producer that finds its generation at another layout fails its job           -> product
   SpareEndsJob,              // the store's refusal of a product asked for with room to spare fails its job    -> progress
   WaitSkipsRestart,          // the winner's superseded walk holds no room until it has asked again            -> return
-  HostsOneKey,               // of the products a unit publishes only the first follows it                      -> progress
+  HostsOneKey,               // of the products a unit publishes only the first follows it                      -> product
   PrepareWhileRunning,       // a unit is prepared again on its frame once it is submitted                     -> frame data
   DryStreamEnds,             // an open stream ends once every position it has is committed                    -> progress
   KeepFinishedClaims,        // a claim stays when its generation has ended and nobody names it                -> claims
@@ -313,6 +315,17 @@ enum class Mutation : std::uint8_t {
   LaterFrameFirst,           // a later frame asks for memory that one still being made ahead of it needs    -> turn
   FallbackBesideDead,        // the pool fallback doesn't wait for the frame of an attempt already revoked    -> return
   LeftOutStays,              // a frame waits for what was read ahead for it and it had no use for      -> reads
+  AfterOneClean,             // a shot that had an overflow is trusted to fit again after one clean unit -> trust
+  RejectedReadAgain,         // a rejected generation still stands, and whoever is drawn again reads it  -> product
+  LostTeachesAlone,          // a frame lost with what it read is taken for one rejected in its pack     -> lost
+  LostCommits,               // a frame whose source was rejected is committed as it was drawn           -> clean
+  TrustAheadOfSource,        // a product is trusted ahead of what it was made from                      -> trust
+  HostsBehindLater,          // a frame hosts though it reads what a later one is to make                -> hosting
+  EarlyBehindJudged,         // ... and so is one made from what a judged unit of its frame wrote    -> trust
+  WhoeverAsksMakes,          // a product is its first asker's, though an earlier frame wants it too         -> order
+  WalksBeforeDescribed,      // a frame's walk doesn't wait for the wants of an earlier one               -> order
+  GivenForgotten,            // a frame that doesn't make what it was given keeps the claim to it           -> claims
+  GivenPastItsWalk,          // a frame is given what its walk has already passed without the store       -> walks
   PackedAgain,               // a position that lost its work to another's rejection is packed again     -> progress
 };
 const char* name(Mutation);
@@ -468,6 +481,8 @@ struct UnitSpec {
   std::vector<Key> publishes{};
   bool producer = false;  // made for one product, publishes' only; else the frame's own unit, whatever it publishes
   std::int32_t continues = -1;    // a retry's unit: the previous round's unit whose frame it records on
+  bool unjudged = false;          // no verdict of its own can end or repeat what it wrote (graph::Unit::judged is empty)
+  std::vector<std::uint32_t> after{};  // units of its round whose products it reads, each before it (graph::Unit::after)
 };
 
 // A resident range a frame reads (NX9).
@@ -528,7 +543,9 @@ enum class Answer : std::uint8_t { Granted, Wait, Never };
 //  - BindNever: Never, refused for good on this frame: go cold once, then end by name.
 // BindBudget: of the reservation or budget kind, carrying the graph's shortfall (Event::demand): N2's typed refusal
 // (#439); the engine maps no answer to it yet.
-enum class Refusal : std::uint8_t { None, BeforeRecord, Bind, Counted, Skipped, BindBudget, HolderEnds, LoansEnd, BindNever };
+enum class Refusal : std::uint8_t { None, BeforeRecord, Bind, Counted, Skipped, BindBudget, HolderEnds, LoansEnd, BindNever,
+  SourceLost,  // a product it reads had failed when it was recorded: nothing is counted, and its frame is made again
+};
 enum class Outcome : std::uint8_t { Completed, Failed, Invalidated };
 enum class CommitResult : std::uint8_t { Done, Stale, Stopped, Gate, Delivered };
 
@@ -557,7 +574,7 @@ struct Event {
   enum class Kind : std::uint8_t {
     AddJob,          // spec
     Cancel,          // job
-    Described,       // stream, pos; the set of ranges the position needs; text: its name to a person
+    Described,       // stream, pos; the set of ranges the position needs; the products it wants; text: its name to a person
     Instantiated,    // att, req; units (round's), or text on failure; answer Wait: a derived product waits (its ticket
                      // kept); flag: a product was refused, and it had asked for more than it needs (its last ask does not)
     Admitted,        // att, req; answer; frame; value = reserved bytes, or a Wait's whole charge; its obstacle
@@ -630,6 +647,7 @@ struct Event {
   std::vector<UnitSpec> units;
   std::shared_ptr<const RangeSet> set;  // Described: null where the position needs none
   std::vector<Key> leftOut;  // Instantiated: of what was read ahead for it (Core::readAhead), what the walk had no use for
+  std::vector<Key> wants;  // Described: the products its walk may ask for that another frame's may too
   std::vector<Req> detached;  // Reclaimed: no Room was or can still be posted for these obsolete subscriptions
   std::vector<Req> copies;
   std::vector<std::uint32_t> starts;  // Extend
@@ -729,7 +747,11 @@ struct Claim {
   std::uint64_t gen = 0;
   ClaimState state = ClaimState::Abandoned;
   AttemptId producer = 0;
-  std::vector<AttemptId> waiters;  // readers in other instances, waiting for its trust
+  // Set as its last write is submitted, where that write is expected to stand, and every write of its own frame that it
+  // read: nothing judges it, or the shot's have been holding (Core::expectedToStand). So a reader in another frame may go
+  // ahead behind it, and only that reader's commit waits for the trust (Core::readable).
+  bool early = false;
+  std::vector<AttemptId> waiters;  // readers in other instances, that wait for it or have gone ahead behind it
   std::set<PositionKey> consumers;  // distinct positions that read this generation (the record)
 };
 
@@ -904,6 +926,11 @@ struct Config {
   // engine it still does where an edit comes after it, or nothing has shown the size of the one ahead, or that one waits
   // for a claim.
   bool leaveRoomAhead = true;
+  // What a judged unit published is read ahead of its verdict (Claim::early) where the shot's writes have been holding:
+  // the last `standsAfter` units of the shot that published something came through, or `standsAfterOverflow` once one of
+  // them has overflowed. A wrong guess costs the frames in flight behind it, which are drawn again. ~0u: never ahead.
+  std::uint32_t standsAfter = 1;
+  std::uint32_t standsAfterOverflow = 16;
   // Beyond T_q: master work is also granted while at most this many other master submissions are outstanding, whatever
   // the estimates, so the GPU finds the next frame waiting when one ends. Off while an edit job is live and for
   // `editQuietNs` after the last one ended (the core reads time only from its events). 0: T_q alone.
@@ -924,7 +951,7 @@ struct Config {
 enum class Phase : std::uint8_t {
   Candidate,      // taking its surface and ranges
   Instantiating,  // an Instantiate or Retry effect in flight
-  WaitingClaims,  // its reads in other instances are not yet trusted (holds no frame)
+  WaitingClaims,  // its reads in other instances are not yet readable (Core::readable; holds no frame)
   Admitting,      // its units admitted, or grown, one by one
   Preparing,
   Recording,
@@ -963,6 +990,12 @@ class Core {
   // 0: the walk asks. What it then has no use for, it hands back (Event::leftOut).
   std::vector<std::uint64_t> readAhead(AttemptId, const ProductWalk&, const std::vector<Key>&);
   void leaveOut(AttemptId, const std::vector<Key>&);  // ... or in the middle of the walk
+  // Whether `att` may make its products in its frame's unit though it reads this one, which is not trusted yet: an earlier
+  // position of its stream makes it. Hosting could close a circle of waits only through a frame that waits for a later
+  // one. A frame waits as a whole, whatever it hosts: no unit of it is admitted while one of its reads isn't ready.
+  bool madeAhead(AttemptId att, Key key) const;
+  // The walk of `att` made this one inside its own unit, or did without the store: it asks for it no more.
+  void keptOwn(AttemptId att, Key key);
   // A single critical section: ask, perform the requested acquisition
   // (if any), then commit its actual components or report its refusal.
   ProductStep productAsk(AttemptId, ProductWalk&, Key, ProductOffer);
@@ -1079,6 +1112,9 @@ class Core {
   // A product's generation that failed or was abandoned, whose claim no attempt names: none stands after a step.
   std::vector<Key> finishedClaims() const;
   std::vector<Key> waitsOn(AttemptId) const;  // the products whose trust it waits for
+  // A claim held by an attempt whose instance doesn't make the product, with no instance to come that could: its askers
+  // would wait for as long as the attempt lives. None stands after a step.
+  std::vector<Key> unmadeClaims() const;
   // What a step walks in place of the whole (openJobs_, openStreams_, openRanges_, unfinished_), against the whole: empty
   // while they agree, else what differs.
   std::string indexFault() const;
@@ -1135,6 +1171,7 @@ class Core {
     std::string holdRefused;  // its output's readback hold was refused in the hook: which, by name
     std::uint64_t demand = 0;
     std::uint64_t countBefore = 0;
+    bool early = false;  // submitted: what it publishes may be read ahead of its trust (Claim::early)
     bool trustAsked = false, trusted = false;
     Req trustReq;
   };
@@ -1181,7 +1218,8 @@ class Core {
     bool resized = false;         // made again in this turn for memory, at sizes learned since (Event::outgrown)
     bool reresolve = false;       // a claim it waited on, or held, changed: instantiate again
     bool waitedRunnable = false;  // the record's: it waited on a runnable producer (S3's claim row)
-    std::set<Key> adopted;        // claims kept for its next instance to produce, none yet begun (S3's claim row, adopt)
+    std::set<Key> adopted;        // claims kept for its next instance to produce, or given to it, none yet begun (S3's claim row, adopt)
+    std::set<Key> kept;           // products its walk has passed without the store (keptOwn)
     std::set<Serial> outstanding; // its serials not yet final
     std::set<Serial> serials;     // every serial that carried its work
     bool holdsOutput = false;     // a completed output awaiting commit (a readback hold or a finished surface)
@@ -1197,6 +1235,7 @@ class Core {
     bool described = false, describing = false, committed = false, stopped = false;
     bool tried = false;  // an attempt of it was started: the next is cold
     bool shown = false;  // a round of it was clean, so what its frame needs is learned, whatever becomes of the attempt
+    std::vector<Key> wants;  // Event::wants, sorted, until it is committed or stopped
     SetId set = 0;  // the ranges its frame needs; live (sets_) until the position is committed or stopped
     std::uint64_t learned = 0;  // what its frames needed (the capacity table's entry for this position)
     std::uint32_t refusals = 0;  // attempts refused before recording (not placement refusals)
@@ -1237,6 +1276,13 @@ class Core {
     std::uint32_t head = 0, committed = 0;  // the first position not committed; how many are
     bool open = false;                      // more positions may come (StreamSpec::open)
     std::vector<std::uint32_t> starts;      // StreamSpec::starts, and what Extend added
+    // By shot (Core::shotOf): the judged units in a row that published something and held it, no more than decide
+    // anything, and whether one had overflowed.
+    struct Held {
+      std::uint32_t inARow = 0;
+      bool overflowed = false;
+    };
+    std::map<std::uint32_t, Held> held;
     std::uint32_t ring = 0;
     enum class Surf : std::uint8_t { Free, Held, Bound, Consumer } ;
     std::vector<Surf> surfaces;
@@ -1369,6 +1415,17 @@ class Core {
   void askTrust(Attempt& a, std::uint32_t round);
   bool refusedPast(Attempt& a);
   bool serialClean(Serial s) const;
+  bool cleanUnit(const Unit& u) const;
+  // Whether a frame that reads `gen` of a product of another frame may go on: that write is trusted, or is submitted and
+  // `early`. Its commit waits for the trust in either case (finalCheck).
+  bool readable(const Claim& c, std::uint64_t gen) const {
+    return c.gen == gen && (c.state == ClaimState::Trusted || (c.state == ClaimState::Submitted && c.early));
+  }
+  bool expectedToStand(const Attempt& a) const;
+  void learnHeld(const Attempt& a, const Unit& u);
+  static std::size_t shotOf(const Stream& st, std::uint32_t pos) {
+    return std::size_t(std::ranges::upper_bound(st.starts, pos) - st.starts.begin());
+  }
   bool producerRunnable(const Attempt& p, Key key) const;
   // S5 and the edit dependency (M2).
   Class effClass(const Attempt& a) const;          // its class, or the edit's it is lent (Inherit)
@@ -1481,6 +1538,12 @@ class Core {
   // StreamSpec::starts: whether `pos` waits for the verdict of the start before it, and whether `a` is one others wait for.
   bool behindStart(const Stream& st, std::uint32_t pos) const;
   bool leadsShot(const Attempt& a) const;
+  std::uint32_t shotBegin(const Stream& st, std::uint32_t pos) const;  // the start at or before `pos`, or the head past it
+  // S3: the first frame of its shot, before `a`, that wants the product and whose walk can still make it; and whether `a`
+  // would make one that an earlier frame, not yet described, may turn out to want.
+  Attempt* firstWanting(const Attempt& a, Key key);
+  bool behindWants(const Attempt& a) const;
+  Resolved claimAnew(Attempt* a, AttemptId att, Key key, Claim& c, bool fresh);
   bool passedByStart(const Attempt& a) const;  // ... and whether one that is recorded is submitted before `a`
   bool winnerCover(Attempt& w, std::uint64_t need);  // revoke others for `need` bytes; false: nothing independent
   void coverWinner();  // the winner's outstanding waits, judged again
