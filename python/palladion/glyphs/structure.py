@@ -512,9 +512,12 @@ class TypesetToolProvider(VectorProvider, MeasureProvider):
 
         [(m, faces, _)] = tool.measure([item], self.exe)
         if not m.ok:
-            what = (repr(item.source) if isinstance(item, Math) else
-                    f"the Tex {item.source!r} in {item.environment!r}" if isinstance(item, TexParagraph) else
-                    f"the text {item.source!r}")
+            from palladion.tex.source import as_written
+
+            source = as_written(item.source)
+            what = (repr(source) if isinstance(item, Math) else
+                    f"the Tex {source!r} in {item.environment!r}" if isinstance(item, TexParagraph) else
+                    f"the text {source!r}")
             message = f" ({m.message})" if not isinstance(item, Math) and m.message else ""
             try:
                 status = MeasureStatus(m.status).name.title()

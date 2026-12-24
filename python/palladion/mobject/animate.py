@@ -61,6 +61,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.compat import idioms
+from palladion.core import PLACING
 from palladion.core.nodes import ReadTarget
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import PropertyId
@@ -181,7 +182,7 @@ class AnimationBuilder(Animation):
     `group.animate(lag_ratio=.2)` its members, a text among them one member whole.
     """
 
-    _mapped_props = ("translation", "angle", "rotation", "scale")
+    _mapped_props = PLACING
     _path_arc = None  # Manim's `path_arc`, signed about OUT; None for the straight path (`_path_arc`)
 
     def __init__(self, mobject):

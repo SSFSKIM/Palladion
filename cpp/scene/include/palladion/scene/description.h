@@ -36,6 +36,7 @@
 #include <span>
 #include <vector>
 
+#include "palladion/eval/loose_curves.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/draw_groups.h"
 #include "palladion/ir/hash.h"
@@ -433,11 +434,13 @@ struct DrawGroup {
 
 /// Draws that show as one picture, in a space of their own (y up) that no camera enters: each is Direct, its transform
 /// taking its geometry there, and they lie on nothing. Their entities count for nothing. A draw may be painted by
-/// another picture. `hash` is over the draws and the groups.
+/// another picture. `hash` is over the draws and the groups. `loose`: its curves that were not resolved, and those of the
+/// pictures that paint its draws, at no time (0): what a frame that shows it says of them. In no hash.
 struct PictureContent {
   std::vector<Draw2> draws;
   std::vector<DrawGroup> groups;
   Hash hash;
+  std::vector<eval::IncompleteDraw> loose = {};
 };
 
 /// One shutter step's overlay section: its header, present exactly when the composition has a
@@ -508,6 +511,9 @@ struct FrameDescription {
   Hash digest;
   /// What the producer pins beyond the sections (the opened scene).
   std::vector<std::shared_ptr<const void>> pins;
+  /// The curves it draws unresolved, a node once, at the step where it is farthest off
+  /// (eval/loose_curves.h). Beside the sections, and in no hash.
+  std::vector<eval::IncompleteDraw> loose;
 };
 
 enum class SectionKind : std::uint8_t { View, Scene3, CardContent, Overlay };

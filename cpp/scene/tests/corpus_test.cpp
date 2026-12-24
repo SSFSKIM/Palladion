@@ -2210,15 +2210,15 @@ TEST(SceneCorpus, ASpringZeroLengthStepsAndAReleasedClip) {
 }
 
 TEST(SceneCorpus, RefusedFrames) {
-  // A plot no sampling resolves (an oscillation past the budget: PLOT_UNRESOLVED), shown from frame
+  // A plot of more dashes than a path may have (PLOT_UNRESOLVED), shown from frame
   // 5 on (its opacity tweened in over that frame; its sampling is constant, so it is made once),
   // and a scale past float32's range from frame 9 (a transform that is not finite: SNAPSHOT_INVALID).
   // Every mode refuses the same frames with the same messages.
   Package s;
   Spans span{s, {}};
-  const double f = std::ldexp(std::numbers::pi, 20);
   const E t = s.b.param(0);
-  const auto plot = s.curve(0, t, sin(t * f), 0, 1);
+  const auto plot = s.curve(0, t, t, 0, 1);
+  s.overdash(plot);
   styled(s, plot, 0.02, 0);
   s.tween(plot, P::Opacity, span(5, 1), constant({0}), constant({1}));
   const auto big = s.path(0, unit_square());
@@ -2230,6 +2230,164 @@ TEST(SceneCorpus, RefusedFrames) {
   const auto results = expect_same("refused", *built);
   ASSERT_FALSE(results.empty());
   EXPECT_GT(results[0].refused_both, 0u);
+}
+
+TEST(SceneCorpus, UnresolvedPlotsAreDrawnAndSaidAsProductionSaysThem) {
+  // An oscillation finer than the 64 doubles its parameter has, on a track that magnifies it, uncovered
+  // by a trim, and one that never varies, on the screen, on an in-world card, and the last alone, when the
+  // whole overlay is resident: every frame stands, and every mode says of each frame what the snapshot
+  // says (expect_same compares the messages too).
+  for (const char* name : {"loose", "loose-on-a-card", "loose-and-resident"}) {
+    const bool on_card = std::string(name) == "loose-on-a-card", alone = std::string(name) == "loose-and-resident";
+    Package s;
+    Spans span{s, {}};
+    const E x = (s.b.param(0) - 1.0) * 0x1p46;
+    std::uint32_t parent = 0;
+    if (on_card) {
+      s.base(s.camera(), P::Translation, constant({0, -6, 1}));
+      parent = s.group(0, S::Embedding::PlanarInWorld);
+    }
+    styled(s, s.curve(parent, x, sin(x * 100.0), 1, 1 + 0x1p-46), 0.02, 0);
+    if (!alone) {
+      const auto moving = s.curve(parent, x, sin(x * 100.0 + s.b.time()), 1, 1 + 0x1p-46);
+      styled(s, moving, 0.02, 0);
+      s.tween(moving, P::Scale, span(0, 4), constant({1, 1, 1}), constant({3, 3, 1}));
+      s.tween(moving, P::TrimEnd, span(2, 4), constant({0.5}), constant({1}));
+    }
+    span.finish(8);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto results = expect_same(name, *built);
+    ASSERT_FALSE(results.empty());
+    EXPECT_EQ(results[0].refused_both, 0u);
+    ir::Diagnostics d;
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    EXPECT_TRUE(e->snapshot(3, {2}, d));
+    EXPECT_EQ(d.items().size(), alone ? 1u : 2u) << messages(d);
+  }
+}
+
+TEST(SceneCorpus, AClipWithNoPointLeavesNothingOfWhatItClips) {
+  // A logarithm of what is never positive, and a secant's slope with a step of 0 at frame 3, as clips: a frame that
+  // could not draw them as shapes must not show what they clip whole.
+  Package s;
+  Spans span{s, {}};
+  const E x = s.b.param(0), h = floor(s.b.time() * 60.0 + 0.25) - 3.0;
+  const auto cut = [&](E y) {
+    const auto g = s.group();
+    styled(s, s.path(g, unit_square()));
+    const auto clip = s.curve(g, x, y, 0, 1);
+    s.pkg->composition->nodes[clip]->part = S::Part::Clip;
+  };
+  cut(log(-1.0 - x * x));
+  cut((sin(h + 1.0) - std::sin(1.0)) / h * x);
+  span.finish(6);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto results = expect_same("empty-clips", *built);
+  ASSERT_FALSE(results.empty());
+  EXPECT_EQ(results[0].refused_both, 0u);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  for (const std::int64_t f : {2, 3}) {
+    const auto desc = w.describe(f, {1}, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const OverlayStep& step = *desc->overlay[0];
+    ASSERT_EQ(step.groups.size(), 2u) << f;
+    for (std::size_t g = 0; g < 2; ++g) {
+      EXPECT_TRUE(step.groups[g].clipped);
+      const auto& path = step.draws[step.groups[g].first]->geometry.path;
+      ASSERT_TRUE(path);
+      EXPECT_EQ(path->verbs.empty(), g == 0 || f == 3) << f;
+    }
+    EXPECT_EQ(desc->loose.size(), f == 3 ? 2u : 1u);
+  }
+}
+
+TEST(SceneCorpus, ALoosePlotInAPictureIsDrawnThereAndNamedItself) {
+  // The shadow of a group that holds a plot no sampling resolves and one with no point, painted twice, once through a
+  // picture of a picture; while the group moves whole, so that its picture is kept, and while the plot changes in it.
+  Package s;
+  Spans span{s, {}};
+  const auto stage = s.group();
+  const auto shadow = s.whole_picture(stage, 0, 0.5);
+  const auto of = s.group(stage);
+  const E x = (s.b.param(0) - 1.0) * 0x1p46, t = s.b.param(0);
+  const E turn = select(lt(s.b.time(), s.b.constant(5.5 / 60)), s.b.constant(0.0), s.b.time());
+  const auto loose = s.curve(of, x, sin(x * 100.0 + turn), 1, 1 + 0x1p-46), none = s.curve(of, t, log(-1.0 - t * t), 0, 1);
+  styled(s, loose, 0.02, 0), styled(s, none, 0.02, 0);
+  s.paint_with(shadow, true, s.soft_picture(of, {0.1, 0.1}, true));
+  const auto ink = s.group(stage);
+  s.pkg->composition->nodes[ink]->part = S::Part::Source;
+  s.whole_picture(ink, s.soft_picture(of, {0.05, 0}));
+  s.whole_picture(stage, s.soft_picture(ink, {0, 0.2}));
+  s.tween(of, P::Translation, span(1, 4), constant({0, 0, 0}), constant({2, 1, 0}));
+  span.finish(10);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto results = expect_same("loose-in-a-picture", *built);
+  ASSERT_FALSE(results.empty());
+  EXPECT_EQ(results[0].refused_both, 0u);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  std::shared_ptr<const SoftPicture> before;
+  for (std::int64_t f = 0; f < 9; ++f) {
+    const auto desc = w.describe(f, {2}, d);
+    ASSERT_TRUE(desc) << f << ": " << messages(d);
+    std::vector<std::uint32_t> named;
+    for (const eval::IncompleteDraw& y : desc->loose) named.push_back(y.node);
+    std::sort(named.begin(), named.end());
+    EXPECT_EQ(named, (std::vector<std::uint32_t>{loose, none})) << f;
+    for (const Draw2* y : desc->overlay[0]->draws)
+      if (y->picture) {
+        EXPECT_FALSE(y->picture->soft->content->draws.empty()) << f;
+        if (f > 0 && f < 5) EXPECT_EQ(y->picture->soft->content->hash, before->content->hash) << f;  // moved whole
+        before = y->picture->soft;
+        break;
+      }
+  }
+}
+
+TEST(SceneCorpus, PlotsWithNoPointAreDrawnAsNothingAndSaidAsProductionSaysThem) {
+  // One that never has a point, and a secant whose step passes 0 at frame 3, so that its slope is 0 / 0 there: on
+  // the screen, on an in-world card, and the first alone, when the whole overlay is resident.
+  for (const char* name : {"empty", "empty-on-a-card", "empty-and-resident"}) {
+    const bool on_card = std::string(name) == "empty-on-a-card", alone = std::string(name) == "empty-and-resident";
+    Package s;
+    Spans span{s, {}};
+    const E x = s.b.param(0);
+    std::uint32_t parent = 0;
+    if (on_card) {
+      s.base(s.camera(), P::Translation, constant({0, -6, 1}));
+      parent = s.group(0, S::Embedding::PlanarInWorld);
+    }
+    styled(s, s.curve(parent, x, log(-1.0 - x * x), 0, 1), 0.02, 0);
+    if (!alone) {
+      const E h = floor(s.b.time() * 60.0 + 0.25) - 3.0;
+      const auto secant = s.curve(parent, x, (sin(h + 1.0) - std::sin(1.0)) / h * x, 0, 1);
+      styled(s, secant, 0.02, 0);
+      s.tween(secant, P::Scale, span(0, 4), constant({1, 1, 1}), constant({3, 3, 1}));
+    }
+    span.finish(8);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto results = expect_same(name, *built);
+    ASSERT_FALSE(results.empty());
+    EXPECT_EQ(results[0].refused_both, 0u);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    for (const std::int64_t f : {2, 3}) {
+      ir::Diagnostics d;
+      EXPECT_TRUE(e->snapshot(f, {2}, d));
+      EXPECT_EQ(d.items().size(), alone || f == 2 ? 1u : 2u) << messages(d);
+      for (const auto& x : d.items()) EXPECT_EQ(x.code->code, "PLOT_EMPTY") << messages(d);
+    }
+  }
 }
 
 TEST(SceneCorpus, LightThatIsNotFiniteIsRefusedWithOneMessage) {
@@ -2276,10 +2434,10 @@ TEST(SceneCorpus, LightThatIsNotFiniteIsRefusedWithOneMessage) {
   });
 }
 
-TEST(SceneCorpus, AStrokeOnlyUnresolvedPlotInViewIsRefusedWhereProductionDrawsIt) {
-  // A stroke-only plot no sampling resolves, under a view group whose StrokeScale tweens to 0 and
-  // back: production draws it, and refuses the frame, only where its stroke shows at the width the
-  // group's scale composes (Realizer::draws' gate before the unresolved check). Under a still camera
+TEST(SceneCorpus, AStrokeOnlyPlotThatCannotBeDrawnIsRefusedWhereProductionDrawsIt) {
+  // A stroke-only plot of more dashes than a path may have, under a view group whose StrokeScale tweens to 0
+  // and back: production draws it, and refuses the frame, only where its stroke shows at the width the
+  // group's scale composes (Realizer::draws' gate before the refusal). Under a still camera
   // the scale's steps move the plot without writing it again, so its decision is read again at each
   // step (Kept::Node::by_width); under a panning one its sampling runs again.
   for (const bool pan : {false, true}) {
@@ -2290,13 +2448,10 @@ TEST(SceneCorpus, AStrokeOnlyUnresolvedPlotInViewIsRefusedWhereProductionDrawsIt
     if (pan) s.tween(view, P::Translation, span(0, 12), constant({0, 0, 0}), constant({1.5, -0.75, 0}));
     s.tween(view, P::StrokeScale, span(3, 2), constant({1}), constant({0}));
     s.tween(view, P::StrokeScale, span(8, 2), constant({0}), constant({1}));
-    const double f = std::ldexp(std::numbers::pi, 20);
     const E t = s.b.param(0);
-    const auto plot = s.curve(s.group(view), t, sin(t * f), 0, 1);
+    const auto plot = s.curve(s.group(view), t, t, 0, 1);
+    s.overdash(plot);  // so it is no clipped plot: the group's scale moves it (Impl::moves_only)
     styled(s, plot, 0.02, 0);
-    // A fill opacity on a track (0 throughout) makes it no clipped plot, so the group's scale moves
-    // it (Impl::moves_only) rather than writing it again.
-    s.tween(plot, P::FillOpacity, span(11, 1), constant({0}), constant({0}));
     styled(s, s.path(view, unit_square()));
     span.finish(12);
     auto built = build(s);
@@ -2308,22 +2463,23 @@ TEST(SceneCorpus, AStrokeOnlyUnresolvedPlotInViewIsRefusedWhereProductionDrawsIt
   }
 }
 
-TEST(SceneCorpus, AConstantUnresolvedPlotIsRefusedFromItsResidentRecords) {
-  // A plot no sampling resolves and that never varies: its records are made at open, flagged, and
+TEST(SceneCorpus, AConstantPlotThatCannotBeDrawnIsRefusedFromItsResidentRecords) {
+  // A plot of more dashes than a path may have, that never varies: its records are made at open, flagged, and
   // every frame that draws it is refused with the snapshot's message at each shutter step's time;
   // alone (the whole overlay resident), and beside a node that moves (its records resident).
   // And on an in-world card, where Tier 1 names the frame's first instant (Realizer's scenes_[0]).
   for (int variant = 0; variant < 3; ++variant) {
     const bool moving = variant == 1, on_card = variant == 2;
     Package s;
-    const double f = std::ldexp(std::numbers::pi, 20);
     const E t = s.b.param(0);
     std::uint32_t parent = 0;
     if (on_card) {
       s.base(s.camera(), P::Translation, constant({0, -6, 1}));
       parent = s.group(0, S::Embedding::PlanarInWorld);
     }
-    styled(s, s.curve(parent, t, sin(t * f), 0, 1), 0.02, 0);
+    const auto plot = s.curve(parent, t, t, 0, 1);
+    s.overdash(plot);
+    styled(s, plot, 0.02, 0);
     if (moving) {
       const auto m = s.path(0, unit_square());
       styled(s, m);

@@ -178,8 +178,10 @@ class DaemonMeasure(VectorProvider):
     @staticmethod
     def _checked(request, m):
         if not m.ok:
+            from palladion.tex.source import as_written
+
             raise DiagnosticError(CODES.get(m.status, "TYPESET_INVALID"),
-                                  f"{request.kind} {request.source!r}: {m.message}", *call_site())
+                                  f"{request.kind} {as_written(request.source)!r}: {m.message}", *call_site())
         return m
 
     def _send(self, request, items):

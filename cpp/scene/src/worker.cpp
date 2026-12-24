@@ -76,7 +76,8 @@ namespace detail {
 /// Everything a memoized geometry step reads (its sources' input list, D7): the node (its
 /// constants: the curve's, ExprPath's or LinearPath's program (a switch's drawn alternate's: its Choice says which), the curve's parameter range and declared cuts,
 /// the morph's bake, the path operations and their source, a glyph's items); every value its
-/// live reads took, in the step's order; the instant if its expressions read time themselves;
+/// live reads took, in the step's order, and the instant if its expressions read time themselves,
+/// or, of a curve, the values its expressions make of the two (SourcePrep::curve_split);
 /// a glyph's or a switch's Choice; a morph's progress; a trim's and dash's TrimStart, TrimEnd and DashOffset;
 /// a curve's tolerance exponent. A warp, a box read in a frame and every other source are run as
 /// they are (D3; open.cpp sets which nodes come here).
@@ -86,13 +87,22 @@ ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::E
   const eval::NodePrep& p = o.e->nodes[i];
   const eval::EvaluatedNode& n = node(sc, i);
   const eval::SourcePrep& source = p.drawn(n);
-  const std::span<const std::uint32_t> reads = o.e->reads_taken(step, sc);
-  const bool time = p.switches ? source.own_time : o.varies->geometry_time(i);
   Encoder h("palladion.scene.memo.geometry.v1");
-  h.u32(i).u64(reads.size());
-  for (std::uint32_t r : reads) h.u64(bits(sc.reads[r]));
-  h.u8(time ? 1 : 0);
-  if (time) h.u64(std::uint64_t(t));
+  h.u32(i).u8(source.curve_split ? 1 : 0);
+  if (source.curve_split) {
+    const eval::Program& instant = source.curve_split->instant;
+    std::vector<double> values(instant.output_count());
+    instant.evaluate(eval::Point{eval::FrameGrid::seconds(t), {}, sc.reads}, std::span<double>(values));
+    h.u64(values.size());
+    for (double v : values) h.u64(bits(v));
+  } else {
+    const std::span<const std::uint32_t> reads = o.e->reads_taken(step, sc);
+    const bool time = p.switches ? source.own_time : o.varies->geometry_time(i);
+    h.u64(reads.size());
+    for (std::uint32_t r : reads) h.u64(bits(sc.reads[r]));
+    h.u8(time ? 1 : 0);
+    if (time) h.u64(std::uint64_t(t));
+  }
   if (p.chooses) h.u64(bits(n[P::Choice][0]));
   if (p.morph) h.u64(bits(n[P::MorphProgress][0]));
   if (p.ops.any) h.u64(bits(n[P::TrimStart][0])).u64(bits(n[P::TrimEnd][0])).u64(bits(n[P::DashOffset][0]));
@@ -137,7 +147,8 @@ std::string effect_difference(const eval::EvaluatedNode& a, const eval::Evaluate
     return "geometry";
   if (a.geometry.path && a.geometry.path != b.geometry.path &&
       (a.geometry.path->verbs != b.geometry.path->verbs || a.geometry.path->complete != b.geometry.path->complete ||
-       (!a.geometry.path->complete && a.geometry.path->refusal != b.geometry.path->refusal) ||
+       (!a.geometry.path->complete &&
+        (a.geometry.path->refusal != b.geometry.path->refusal || a.geometry.path->loose != b.geometry.path->loose)) ||
        a.geometry.path->points.size() != b.geometry.path->points.size() ||
        std::memcmp(a.geometry.path->points.data(), b.geometry.path->points.data(),
                    a.geometry.path->points.size() * sizeof(double)) != 0))
@@ -268,7 +279,8 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
     if (x.geometry.path && x.geometry.path != y.geometry.path &&
         (x.geometry.path->verbs != y.geometry.path->verbs || !bits(x.geometry.path->points, y.geometry.path->points) ||
          x.geometry.path->complete != y.geometry.path->complete ||
-         (!x.geometry.path->complete && x.geometry.path->refusal != y.geometry.path->refusal)))
+         (!x.geometry.path->complete &&
+          (x.geometry.path->refusal != y.geometry.path->refusal || x.geometry.path->loose != y.geometry.path->loose))))
       return at + "points";
   }
   if (a.reads.size() != b.reads.size()) return "read count";
@@ -839,12 +851,13 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
       ~Last() { last = records == before ? nullptr : std::move(made); }
     } last{s.last_block, ctx.block, s.counts.records_made};
     auto d = w.run(std::move(hold));
-    for (std::size_t u = 0; u < w.unresolved().size(); ++u) {
-      const auto& [node, time] = w.unresolved()[u];
-      const eval::PathRefusal why = eval::path_refusal(w.refusals()[u], time);
-      own.add(why.code, "frame " + std::to_string(frame) + ", node " + std::to_string(node) + ": " + why.text);
-    }
+    eval::settle_incomplete(w.unresolved(), frame, *o.e->pkg->composition(), ev.grid(), own);
     if (d) {
+      for (const eval::IncompleteDraw& x : w.unresolved()) {
+        const auto of = std::ranges::find(d->loose, x.node, &eval::IncompleteDraw::node);
+        if (of == d->loose.end()) d->loose.push_back(x);
+        else if (x.loose.bound > of->loose.bound) *of = x;
+      }
       // Every transform and every light finite, every panel's sides at right angles (validate_snapshot's rules); where one is not, the snapshot's own
       // check names it, with its message.
       bool ok = true;
@@ -901,7 +914,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
       if (const std::string d = detail::compare_with_oracle(*out, *oracle); !d.empty()) defect(frame, shutter.steps, d);
     }
   }
-  for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, x.message);
+  for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, {}) = x;
   return out;
 }
 

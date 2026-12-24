@@ -199,16 +199,16 @@ def test_move_to_respects_the_coordinate_mask_and_does_not_freeze_the_rest(pld_i
     assert center(ev, "d", -1) == pytest.approx([2, 1, 0])
 
 
-def test_a_conflicting_accent_cannot_hide_a_move_of_the_same_property(pld_ir):
+def test_an_accent_beside_a_move_of_the_same_property_does_not_hide_it(pld_ir):
     s = P.Scene(fps=10)
     t = P.ValueTracker(0.)
     d = P.Dot((t.value, 0., 0.), key="d")
     s.add(t, d)
-    s.play(d.animate.shift(P.RIGHT), P.Indicate(d))
-    from palladion.ir.diagnostics import DiagnosticError
-
-    with pytest.raises(DiagnosticError, match="PROPERTY_CONFLICT"):
-        s.to_wire()
+    s.play(d.animate(rate_func=P.linear).shift(P.RIGHT), P.Indicate(d))
+    s.wait(.2)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for f in range(12):
+        assert center(ev, "d", f) == pytest.approx([min(f / 10, 1), 0, 0]), f
 
 
 def test_a_turn_out_of_the_plane_uses_the_whole_groups_pivot(pld_ir):
@@ -541,3 +541,32 @@ def test_a_line_drawn_from_expressions_says_what_to_animate(verb, args):
     line = P.Line(P.LEFT, (t.value, 0., 0.))
     with pytest.raises(NotImplementedError, match="Animate what the ends follow"):
         getattr(line.animate, verb)(*args)
+
+
+@pytest.mark.parametrize("off", [0., .6])
+def test_two_moves_of_a_followed_place_add_up_where_each_only_carries_it(pld_ir, off):
+    t = P.ValueTracker(0.)
+    sq = P.VMobject(key="sq").set_points_as_corners([[off, 0, 0], [off + 1, 0, 0], [off + 1, 1, 0], [off, 0, 0]])
+    sq.node.translation = (t.value, 0., 0.)
+    s = P.Scene(fps=10)
+    s.add(t, sq)
+    s.play(t.animate(rate_func=P.linear).set_value(1), sq.animate(rate_func=P.linear, run_time=2).shift(2 * P.UP),
+           P.Sequential(P.Wait(.5), sq.animate(rate_func=P.linear).shift(P.LEFT)),
+           P.Sequential(P.Wait(1), P.Indicate(sq, rate_func=P.there_and_back)))
+    s.play(t.animate(rate_func=P.linear).set_value(2))
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for f in range(30):
+        at = [min(f / 10, 1) + max(f / 10 - 2, 0) - min(max(f / 10 - .5, 0), 1), min(f / 10, 2), 0]
+        assert center(ev, "sq", f) == pytest.approx([off + .5 + at[0], .5 + at[1], 0]), f
+
+
+def test_moves_of_a_followed_place_that_do_not_add_up_are_refused():
+    t = P.ValueTracker(0.)
+    sq = P.Square(key="sq").shift((t.value, 0., 0.))
+    s = P.Scene(fps=10)
+    s.add(t, sq)
+    s.play(sq.animate.shift(P.UP), sq.animate.move_to(P.RIGHT))
+    from palladion.ir.diagnostics import DiagnosticError
+
+    with pytest.raises(DiagnosticError, match="PROPERTY_CONFLICT.*follows a value.*Sequential"):
+        s.to_wire()

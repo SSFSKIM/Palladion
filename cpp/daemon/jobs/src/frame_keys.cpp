@@ -98,7 +98,7 @@ Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d
 // frames. A sheet's lie far apart: each is a block of its own.
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>& scene,
                                                   std::span<const std::int64_t> frames, const render::source::Blur& blur,
-                                                  ir::Diagnostics& d) {
+                                                  ir::Diagnostics& d, eval::LooseCurves& loose) {
   const std::size_t threads = std::max(1u, std::thread::hardware_concurrency());
   const bool apart = !frames.empty() && std::size_t(frames.back() - frames.front()) >= 2 * frames.size();
   const std::size_t block = apart ? 1 : std::clamp<std::size_t>(frames.size() / (4 * threads), 8, 128);
@@ -106,6 +106,7 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
   const std::size_t n = std::clamp<std::size_t>((frames.size() + block - 1) / block, 1, threads);
   std::vector<std::exception_ptr> thrown(n);
   std::vector<ir::Diagnostics> said(n);
+  std::vector<eval::LooseCurves> drawn(n);
   std::atomic<std::size_t> next{0};
   std::atomic<bool> failed{false};
   // Of frames that need not all be under it, the shutter proves what the frame's start alone would.
@@ -115,12 +116,15 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
       render::source::Describer worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20});
       for (std::size_t first; !failed && (first = next.fetch_add(block)) < frames.size();)
         for (std::size_t i = first; i < std::min(first + block, frames.size()) && !failed; ++i) {
-          if (i > first && scene->holds_between(frames[i - 1], frames[i], shutter))
+          if (i > first && scene->holds_between(frames[i - 1], frames[i], shutter)) {
             out[i] = out[i - 1];
-          else if (const auto description = worker.describe(frames[i], blur, said[t]))
+            drawn[t].add_as(frames[i], frames[i - 1]);
+          } else if (const auto description = worker.describe(frames[i], blur, said[t])) {
             out[i] = shown_by(*scene, *description);
-          else
+            add_loose(*description, frames[i], drawn[t]);
+          } else {
             failed = true;
+          }
         }
     } catch (...) {
       thrown[t] = std::current_exception();
@@ -133,10 +137,23 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
   for (std::thread& t : others) t.join();
   for (const std::exception_ptr& e : thrown)
     if (e) std::rethrow_exception(e);
-  if (!failed) return out;
+  if (!failed) {
+    for (const eval::LooseCurves& x : drawn) loose.add(x);
+    return out;
+  }
   for (const ir::Diagnostics& x : said)
-    for (const ir::Diagnostic& i : x.items()) d.add(*i.code, i.message);
+    for (const ir::Diagnostic& i : x.items())
+      if (i.severity() == ir::Severity::Error) d.add(*i.code, {}) = i;
   return std::nullopt;
+}
+
+void add_loose(const scene::FrameDescription& description, std::int64_t frame, eval::LooseCurves& to) {
+  for (const eval::IncompleteDraw& x : description.loose) to.add(frame, x.node, x.loose);
+}
+
+void report_loose(const dl::PackageFrames& package, const eval::LooseCurves& loose, ir::Diagnostics& d, std::int64_t first,
+                  std::int64_t end) {
+  if (!loose.empty()) loose.report(*package.container().package()->composition(), package.evaluator().grid(), d, first, end);
 }
 
 namespace {
@@ -181,9 +198,9 @@ PackagePlan plan_of(const ir::Hash& package, const std::function<std::shared_ptr
   const std::shared_ptr<const scene::OpenedScene> scene = open();
   std::vector<std::int64_t> frames(std::size_t(scene->duration()));
   std::iota(frames.begin(), frames.end(), std::int64_t(0));
-  const std::optional<std::vector<Shown>> shown = describe_frames(scene, frames, blur, d);
-  if (!shown) return nullptr;
   auto plan = std::make_shared<PlannedFrames>();
+  const std::optional<std::vector<Shown>> shown = describe_frames(scene, frames, blur, d, plan->loose);
+  if (!shown) return nullptr;
   for (const Shown& s : *shown) plan->keys.push_back(s.key);
   plan->brought = render::source::brought_by(scene);
   Plans& p = plans();

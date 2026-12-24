@@ -4824,7 +4824,7 @@ TEST(K5dWriter, DecideRebaseAnswersPlainCulledWrittenAndPlainPastSwitch) {
   // A small square under a world of zoom 10^4: 10^6 frame units off (past the switch: both parts
   // culled) and at the origin (below it under the switch's form; written, fill and stroke, forced
   // re-based). The plain form answers Plain with no part, as a caller that does not call it
-  // writes; so does a source that is not given, and a path that is not complete. A stroke's reach
+  // writes; so does a source that is not given, and a path that is not drawable. A stroke's reach
   // past float32's makes the draw PlainPastSwitch, no part.
   using Form = RebaseDecision::Form;
   using Part = RebaseDecision::Part;
@@ -4873,9 +4873,10 @@ TEST(K5dWriter, DecideRebaseAnswersPlainCulledWrittenAndPlainPastSwitch) {
   plain(decide_rebase(none), Form::Plain, "no source");
   EvaluatedPath unresolved = sq;
   unresolved.complete = false;
+  unresolved.refusal = EvaluatedPath::Refusal::TrimUnderWarp;
   RebaseInput incomplete = input(1e6);
   incomplete.path = &unresolved;
-  plain(decide_rebase(incomplete), Form::Plain, "a path that is not complete");
+  plain(decide_rebase(incomplete), Form::Plain, "a path that is not drawable");
   RebaseInput reach = input(1e6);
   reach.reach = 0x1p101;
   plain(decide_rebase(reach), Form::PlainPastSwitch, "a stroke's reach past float32's");

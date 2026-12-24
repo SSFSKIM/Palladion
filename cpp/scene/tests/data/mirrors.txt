@@ -6,6 +6,8 @@
 # D2 read (#783, schema 39): the shutter's angle and steps choose the instants; what an instant writes is the same.
 # C2 read (schema 40): what a draw is painted by and how it blends (writer.cpp painted, varies, presence), a
 # gradient's step in the read graph, and the paint box a geometry step leaves (the memo's GeometryEffect).
+# D2 read (a curve's sampling that does not resolve is drawn): a draw of one is written, and recorded with how far it
+# may be off (writer.cpp incomplete_, IncompleteDraw); one that is not drawable is refused as before.
 # C5 read (schema 41): a material's colour by value (writer.cpp kept_list, the description's ValueColor).
 # C5 read (schema 41): the frame's light, made for both writers by cpp/eval/src/frame_light.h; a draw's shadow; the look.
 # C2 read (schema 42): a step's groups (eval groups.h, which both use), the place of a clip and a mask among their
@@ -42,6 +44,8 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # State::run), and one it does not runs as it did, so the memo's key and value stand; the narrowing keys a held path
 # by that same key once it holds (Writer::identity_of).
 # D2 read (#811, schema 40): both also give the box a gradient lies in, which the memo and the worker carry.
-run_geometry	6377688c25fea417751b415c2fef8ddf
+# D2 read (as frame_snapshot.cpp above): a sampling's distances are put in shares of the frame from its tolerance
+# alone, which the memo's key holds, and lie in the path, which its value holds.
+run_geometry	51edfe63700b7e5130ceee7c9f8be755
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

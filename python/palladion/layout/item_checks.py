@@ -9,6 +9,7 @@ import warnings
 
 import numpy as np
 
+from palladion.core import PLACING
 from palladion.core.nodes import ExprPath, Path, _Path2D
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.membership import members_now
@@ -17,8 +18,6 @@ from palladion.mobject.values import fold, is_expr
 
 from . import measure, members
 from .rooms import changing
-
-_PLACE = ("translation", "rotation", "angle", "scale")
 
 
 class GroupItemWarning(UserWarning):
@@ -52,7 +51,7 @@ def refuse_unmeasured(container, item) -> None:
             continue
         curve = isinstance(n, _Path2D) and not isinstance(n, (Path, ExprPath))
         live = isinstance(n, ExprPath) or (group is not None and any(
-            is_expr(fold(v)) for p in _PLACE for v in np.atleast_1d(np.array(measure.laid_out_base(n, p), dtype=object))))
+            is_expr(fold(v)) for p in PLACING for v in np.atleast_1d(np.array(measure.laid_out_base(n, p), dtype=object))))
         if not (curve or live):
             continue
         name = members.label(h) if h is item else f"{members.label(h)} in {members.label(item)}"
