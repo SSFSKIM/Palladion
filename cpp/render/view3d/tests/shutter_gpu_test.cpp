@@ -157,6 +157,35 @@ TEST_P(ShutterGpu, WhatMovesIsAboutAsNearALongExposureAsEightSteps) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// What goes far as one is read over all of its way: 66 px up, and 189 sideways.
+TEST_P(ShutterGpu, AllThatGoesFarAsOneIsReadOverItsWholeWay) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  set(draw);
+  for (const Shutter& s : {Shutter{.way = 2.45f, .pan = true, .ortho = true, .upward = true, .ground = true}, {.way = 7, .pan = true, .ortho = true, .ground = true}}) {
+    SCOPED_TRACE(::testing::Message() << "way " << s.way);
+    const auto two = draw(s, true), eight = draw(s);
+    Shutter many = s;
+    many.steps = 64;
+    const auto exposure = draw(many);
+    // Of a picture's rows the one that is farthest off, and all of them.
+    const auto off = [&](const auto& picture) {
+      const auto row = [](const auto& p, U y) { return std::vector<std::uint8_t>(p.begin() + std::size_t(y) * kWidth * 4, p.begin() + std::size_t(y + 1) * kWidth * 4); };
+      double worst = 0;
+      for (U y = 0; y < kHeight; ++y) worst = std::max(worst, rms(row(picture, y), row(exposure, y)));
+      return std::pair{worst, rms(picture, exposure)};
+    };
+    const auto [row, all] = off(two);
+    const auto [row8, all8] = off(eight);
+    std::printf("[shutter] far: rms from 64 steps: two views %.3f, eight steps %.3f; of the worst row %.3f and %.3f\n", all, all8, row, row8);
+    EXPECT_LT(all, .2 * all8);
+    EXPECT_LT(row, .2 * row8);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Each step's overlay lies over that step's own part of the light: where nothing else moves the picture is that of eight
 // plain steps, samples and all, and where something does it is about as near a long exposure under the same eight overlays, or nearer.
 TEST_P(ShutterGpu, AnOverlayThatChangesLiesOverItsOwnPartOfTheShutter) {
@@ -360,7 +389,7 @@ TEST_P(ShutterGpu, TheEmptyBackgroundMayGoAlongWithWhatMovesInFrontOfIt) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// The forms that end in an encoder's samples write those of the passes they replace, to a code in one of a thousand: tiles of
+// The forms that end in an encoder's samples write those of the passes they replace, to one code in a few of them: tiles of
 // every kind, at the picture's edges too, where it is no multiple of a tile. By whether other nodes draw the views, and by the samples' bits.
 class ShutterCodesGpu : public ::testing::TestWithParam<std::tuple<bool, FusedOutput>> {};
 INSTANTIATE_TEST_SUITE_P(Views, ShutterCodesGpu, ::testing::Combine(::testing::Bool(), ::testing::Values(FusedOutput::Linear, FusedOutput::Linear10)),
@@ -400,17 +429,18 @@ TEST_P(ShutterCodesGpu, AreTheSamplesOfThePassesTheyReplace) {
         bytes[on] = tight(bytes[on], bits, width, height);
       }
       ASSERT_EQ(bytes[0].size(), bytes[1].size());
-      // A kernel of its own rounds a last place its own way here and there (on an L4, up to 162 of 345600 samples).
+      // A kernel of its own rounds a last place its own way here and there: on an L4 up to 169 of 345600 samples of 8 bits,
+      // and nine times as many of 10 bits, whose codes are finer and whose chroma is sharpened.
       std::size_t samples = 0, differ = 0;
       int most = 0;
-      for (std::size_t i = 0, size = bits / 8; i + size <= bytes[0].size(); i += size, ++samples) {
+      for (std::size_t i = 0, size = bits > 8 ? 2 : 1; i + size <= bytes[0].size(); i += size, ++samples) {
         const auto code = [&](const auto& b) { return size == 1 ? int(b[i]) : (b[i] | b[i + 1] << 8) >> 6; };
         const int d = std::abs(code(bytes[0]) - code(bytes[1]));
         differ += d != 0, most = std::max(most, d);
       }
       if (differ) std::printf("[codes] %zu of %zu samples differ, at most by %d\n", differ, samples, most);
       EXPECT_LE(most, 1);
-      EXPECT_LE(differ, samples / 1000);
+      EXPECT_LE(differ, samples / (bits > 8 ? 100 : 1000));
       EXPECT_GT(std::set(bytes[1].begin(), bytes[1].end()).size(), 16u);
     }
   }
