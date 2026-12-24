@@ -29,3 +29,9 @@ kept csChange
 kept csTest
 kept csNeeds
 kept csFilm
+kept csFilm -DLISTED=1
+kept csAsk
+kept csShine
+kept csShineWindow
+kept csShineOver
+kept csResolve

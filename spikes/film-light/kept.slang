@@ -16,7 +16,7 @@ struct Cells {
     float share;                          // of the samples that follow the guide
     float far;                            // a ray shorter than so many cells goes on: what lies that near is finer than a cell
     float4* other; float mix;             // the light at the next of the times it is kept at, and how far on towards that one
-    uint pad;
+    float wide;                           // how much of a lobe's width widens the next one's (0: none; the chains of narrow lobes are then right and full of sparks)
 };
 static const uint kBins = 16u;            // along each side of the square a sphere is laid out on
 
@@ -107,8 +107,9 @@ bool aroundAt(Cells c, Surface at, Hit h, inout Rng rng, out float3 light) {
 }
 // What one ray brings back that starts off a surface: the light and how far off it was sent. Where it meets a cell without light it goes on.
 struct Brought { float3 light; float reach; };
-Brought bringFrom(Cells c, float3 from, float3 g, float3 way, uint slot, uint instant, uint moment, inout Rng rng) {
+Brought bringFrom(Cells c, float3 from, float3 g, float3 way, uint slot, uint instant, uint moment, inout Rng rng, float lobe = 0.0) {
     Brought o;
+    float wide = lobe * c.wide;  // not after a matte surface: what mirrors at a grazing angle would lose light that the room is seen by
     o.light = 0.0, o.reach = 1e30;
     float3 through = 1.0;
     [loop] for (uint b = 0; b < 8u; ++b) {
@@ -117,7 +118,7 @@ Brought bringFrom(Cells c, float3 from, float3 g, float3 way, uint slot, uint in
         const Hit h = closest(S, slot, instant, moment, from, bent, 0.0, 1e30, false, rng);
         if (b == 0u) o.reach = h.t;
         if (!h.any()) { if ((S->choices & kSkyLight) != 0u) o.light += through * skyFrom(S->skies[instant], way); break; }
-        const Surface at = surfaceOf(S, instant, h.body, h.prim, h.bary, -bent);
+        const Surface at = surfaceOf(S, instant, h.body, h.prim, h.bary, -bent, wide);
         Answer how;
         const float3 lamps = fromLamps(at, slot, instant, moment, rng, how, true);
         o.light += through * (at.emitted + lamps * how.all());
@@ -132,6 +133,7 @@ Brought bringFrom(Cells c, float3 from, float3 g, float3 way, uint slot, uint in
             const Answer r = answerOf(m, way);
             if (!(r.density > 0.0)) break;
             through *= r.mirrored / (r.density * gloss);
+            wide = min(at.s.width, 1.0) * c.wide;
             continue;
         }
         through *= at.s.matte / (1.0 - gloss);
@@ -139,6 +141,7 @@ Brought bringFrom(Cells c, float3 from, float3 g, float3 way, uint slot, uint in
         if (aroundAt(c, at, h, rng, around) && (h.t > c.far * c.size || b >= 7u)) { o.light += through * around; break; }
         const float2 d = disc(rng.two());
         way = basisOf(at.n).outOf(float3(d, sqrt(max(1.0 - dot(d, d), 0.0))));
+        wide = 0.0;
     }
     return o;
 }
@@ -412,13 +415,65 @@ void csNeeds(uint3 t : SV_DispatchThreadID) {
     ((uint*)p.c)[k] = i;
 }
 
-// ---- the picture, whole: every sample its own place in the pixel, on the lens and in the shutter; what it sees is lit by a lamp's ray, by a ray the way it
-// mirrors, and for the rest by the light that is kept. a: float4[2 a pixel], as csTruth's; b, c, d, x as csWindow's and csChange's (b: unused); y: 1: no rays for what is mirrored; n samples, z of them in all
+float3 brightness(float3 shown) { const float b = 255.0 * luminance(encoded(shown)); return float3(b, b * b, 1.0); }
+// The pixels whose error is over y 1024ths of a code: b as csFilm's; e: the list out; f: its length. The error is that of the 3 x 3 about a pixel.
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csFilm(uint3 t : SV_DispatchThreadID) {
+void csAsk(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= uint2(S->width, S->height))) return;
-    float4* sum = (float4*)p.a + 2u * pixelOf(t.xy);
+    float error = 0.0, n = 0.0;
+    [loop] for (int y = -1; y <= 1; ++y)
+        [loop] for (int x = -1; x <= 1; ++x) {
+            const float3 s = ((float3*)p.b)[pixelOf(uint2(clamp(int2(t.xy) + int2(x, y), int2(0), int2(S->width, S->height) - 1)))];
+            const float w = x == 0 && y == 0 ? 4.0 : x == 0 || y == 0 ? 2.0 : 1.0;
+            error += w * max(s.y / s.z - (s.x / s.z) * (s.x / s.z), 0.0) / max(s.z - 1.0, 1.0), n += w;
+        }
+    if (sqrt(error / n) * 1024.0 <= float(p.y)) return;
+    uint at;
+    InterlockedAdd(((uint*)p.f)[0], 1u, at);
+    ((uint*)p.e)[at] = pixelOf(t.xy);
+}
+
+// What one ray brings the way a surface mirrors, its own colour of mirroring taken out; the lamps that the ray meets with their share beside lampRay's.
+float3 mirroredRay(Cells c, Surface at, uint slot, uint instant, uint moment, float2 u, inout Rng rng, out float reach) {
+    reach = 1e30;
+    Surface m = at;
+    m.s.gloss = 1.0;
+    const float3 way = directionFrom(m, 0.0, u);
+    const Answer a = answerOf(m, way);
+    if (!(a.density > 0.0) || !(luminance(at.s.mirrored) > 0.0)) return 0.0;
+    const Brought o = bringFrom(c, leaving(at, at.g), at.g, way, slot, instant, moment, rng, at.s.width);
+    reach = o.reach;
+    float3 l = o.light;
+    [loop] for (uint j = 0; j < min(S->nlamps, kLamps); ++j) {
+        Towards w;
+        if (!meetsLamp(S->lamps[instant * S->nlamps + j], at.at, way, w) || w.reach > o.reach) continue;
+        l += w.light * (a.density / (a.density + chanceOf(j, at, instant) * w.density));
+    }
+    return l * without(a.mirrored / a.density, at.s.mirrored);
+}
+
+// ---- the picture, whole: every sample its own place in the pixel, on the lens and in the shutter; what it sees is lit by a lamp's ray, by a ray the way it
+// mirrors, and for the rest by the light that is kept. a: float4[2 a pixel], as csTruth's; b, c, d, x as csWindow's and csChange's (b: unused); n samples, z of them in all;
+// b: float3 a pixel, added to: how bright each sample is as shown, its square, 1. LISTED: e: the pixels, y of them
+[shader("compute")]
+#ifdef LISTED
+[numthreads(64, 1, 1)]
+#else
+[numthreads(8, 8, 1)]
+#endif
+void csFilm(uint3 t : SV_DispatchThreadID) {
+#ifdef LISTED
+    const uint which = t.x + t.y * 4096u * 64u;
+    if (which >= p.y) return;
+    const uint i = ((uint*)p.e)[which];
+    t.xy = uint2(i % S->width, i / S->width);
+#else
+    if (any(t.xy >= uint2(S->width, S->height))) return;
+    const uint i = pixelOf(t.xy);
+#endif
+    float4* sum = (float4*)p.a + 2u * i;
+    float3 asShown = 0.0;
     const Cells cells = *(Cells*)p.d;
     float4 light = 0.0, shown = 0.0;
     const uint first = alongZ(t.xy) * p.z + p.seed;
@@ -430,28 +485,17 @@ void csFilm(uint3 t : SV_DispatchThreadID) {
         const Eye e = eyeOf(c, float2(t.xy) + evenly(first + k, pcg(p.frame)), evenly(first + k, pcg(p.frame ^ 0x33u)));
         const float size = length(e.way);
         const Hit h = closest(S, p.slot, instant, moment, e.from, e.way / size, c.near * size, 1e30, true, rng);
-        if (!h.any()) { shown += float4(S->skies[instant].background.rgb, 1.0); continue; }
+        if (!h.any()) { shown += float4(S->skies[instant].background.rgb, 1.0); asShown += brightness(S->skies[instant].background.rgb); continue; }
         const Surface at = surfaceOf(S, instant, h.body, h.prim, h.bary, -e.way / size);
-        if (at.unlit) { shown += float4(at.base, 1.0); continue; }
+        if (at.unlit) { shown += float4(at.base, 1.0); asShown += brightness(at.base); continue; }
         Surface m = at;
         m.s.gloss = 1.0;
         Answer how;
         float weight;
         const float3 lamp = lampRay(m, p.slot, instant, moment, rng, how, weight);
         float3 whole = at.emitted + lamp * (how.matte + how.mirrored * weight);
-        // What is mirrored.
-        const float3 way = directionFrom(m, 0.0, evenly(first + k, pcg(p.frame ^ 0x55u)));
-        const Answer a = answerOf(m, way);
-        if (p.y == 0u && a.density > 0.0 && luminance(at.s.mirrored) > 0.0) {
-            const Brought o = bringFrom(cells, leaving(at, at.g), at.g, way, p.slot, instant, moment, rng);
-            float3 l = o.light;
-            [loop] for (uint j = 0; j < min(S->nlamps, kLamps); ++j) {
-                Towards w;
-                if (!meetsLamp(S->lamps[instant * S->nlamps + j], at.at, way, w) || w.reach > o.reach) continue;
-                l += w.light * (a.density / (a.density + chanceOf(j, at, instant) * w.density));
-            }
-            whole += l * a.mirrored / a.density;
-        }
+        float reach;
+        whole += at.s.mirrored * mirroredRay(cells, at, p.slot, instant, moment, evenly(first + k, pcg(p.frame ^ 0x55u)), rng, reach);
         // The light from all round: as the views about this frame hold it; where none does, the cell's.
         Vis v;
         v.body = h.body, v.prim = h.prim, v.bary = h.bary;
@@ -461,8 +505,196 @@ void csFilm(uint3 t : SV_DispatchThreadID) {
         if (r.sum > 0.0) round = r.matte / r.sum / c.exposure;
         else aroundAt(cells, at, h, rng, round);
         whole += round * at.s.matte;
-        if (all(whole == whole)) light += float4(whole * c.exposure, 1.0);
+        if (all(whole == whole)) light += float4(whole * c.exposure, 1.0), asShown += brightness(agxFilm(whole * c.exposure));
         shown.w += 1.0;
     }
     sum[0] += light, sum[1] += shown;
+    ((float3*)p.b)[i] += asShown;
+}
+
+// ==== the same picture with its light found apart from its samples ==========================================================================================
+// A frame's light is found once, for what the pixels' middles see at one instant through the middle of the lens: from all round (the views, csWindow), from the lamps
+// and by mirroring (csShine), and is shared with the frames about it and over the picture. The picture's samples, over the pixel, the lens and the shutter, then only see: each takes
+// the light of the place it meets. What mirrors more sharply than `sharp` (GGX's alpha) keeps its own rays, since its picture changes within a pixel.
+float widthOf(uint body, uint instant) { const float r = S->materials[(instant / S->moments) * S->nbodies + S->bodies[body].material].rough; return max(r * r, 0.002); }
+float sharpest() { return float(p.y >> 16) / 65536.0; }
+bool lampsAsked() { return (p.y & 1u) != 0u; }  // by each of the picture's samples, for the edges of shadows: csShine then leaves their rays out
+
+// a: Vis; b: Geo; d: Cells; e: Light out: `matte` the lamps' light on what is matte, `mirrored` all that is mirrored, `near` of the latter; n samples; y: sharp in its upper half
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csShine(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= uint2(S->width, S->height))) return;
+    const uint i = pixelOf(t.xy), instant = instantOf(p.frame);
+    const Vis v = ((Vis*)p.a)[i];
+    Light o = {};
+    if (((Geo*)p.b)[i].body != ~0u) {
+        const Cells cells = *(Cells*)p.d;
+        const Surface q = seenAt(v, instant);
+        const float exposure = S->cameras[instant].exposure;
+        const bool own = q.s.width < sharpest();
+        Surface m = q;
+        m.s.gloss = 1.0;
+        float3 matte = 0.0, mirrored = 0.0;
+        float2 squares = 0.0;
+        float near = 0.0;
+        const uint first = alongZ(t.xy) * p.n;
+        [loop] for (uint k = 0; k < p.n; ++k) {
+            Rng rng = rngOf(t.xy, p.seed + k, p.frame ^ 0x2c1b3c6du);
+            Answer how;
+            float weight, reach;
+            float3 lamp = 0.0;
+            how = {}, weight = 0.0;
+            if (!lampsAsked()) lamp = lampRay(m, p.slot, instant, p.moment, rng, how, weight) * exposure;
+            const float3 a = lamp * without(how.matte, q.s.matte);
+            float3 b = 0.0;
+            if (!own) {
+                b = lamp * weight * without(how.mirrored, q.s.mirrored) + mirroredRay(cells, q, p.slot, instant, p.moment, evenly(first + k, pcg(p.frame ^ 0x55u)), rng, reach) * exposure;
+                near += 1.0 / max(reach, 1e-3);
+            }
+            if (!all(a + b < 1e9)) continue;
+            matte += a, mirrored += b, squares += float2(luminance(a) * luminance(a), luminance(b) * luminance(b));
+        }
+        const float n = float(p.n);
+        o.matte = H3(min(matte / n, 6e4)), o.mirrored = H3(min(mirrored / n, 6e4)), o.near = H(min(near / n, 6e4)), o.n = H(n);
+        o.mattes = H(min(errorOf(luminance(matte), squares.x, n), 6e4)), o.mirroreds = H(min(errorOf(luminance(mirrored), squares.y, n), 6e4));
+    }
+    ((Light*)p.e)[i] = o;
+}
+// As csWindow, but what is mirrored is taken from another frame only as far as the lobe looks the same way there. a: Vis; b: Geo; c: Frame[n]; d: Light out; x: as csWindow's
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csShineWindow(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= uint2(S->width, S->height))) return;
+    const uint i = pixelOf(t.xy), instant = instantOf(p.frame);
+    const Vis v = ((Vis*)p.a)[i];
+    const Geo own = ((Geo*)p.b)[i];
+    Taken l = {}, m = {};
+    if (own.body != ~0u) {
+        const bool about = turnedAt(v, own);
+        const float width = widthOf(v.body, instant);
+        const Place here = placeAt(v, instant);
+        const float3 back = reflect(-toEye(S->cameras[instant], here.at), here.n);
+        [loop] for (uint k = 0; k < p.n; ++k) {
+            const Frame f = ((Frame*)p.c)[k];
+            const Taken o = takenFrom(f, v, t.xy, about, float(p.x) / 256.0);
+            l.add(o);
+            const Place there = placeAt(v, instantOf(f.frame));
+            const float off = length(reflect(-toEye(S->cameras[instantOf(f.frame)], there.at), there.n) - back) / (0.35 * width);
+            const float w = exp(-off * off);
+            if (w < 0.01) continue;
+            Taken s = o;
+            s.matte *= w, s.mirrored *= w, s.errors *= w * w, s.near *= w, s.sum *= w, s.squares *= w * w;
+            m.add(s);
+        }
+    }
+    Light o = l.mean();
+    const Light r = m.mean();
+    o.mirrored = r.mirrored, o.mirroreds = r.mirroreds, o.near = r.near;
+    ((Light*)p.d)[i] = o;
+}
+// Over the picture. a: Geo; b: Light in; c: Light out; n: pixels between taps; x: how much of its lobe's width what is mirrored may shift from tap to tap, in 256ths; y: how far apart in light, in 16ths of the error
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csShineOver(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= uint2(S->width, S->height))) return;
+    const uint i = pixelOf(t.xy), instant = instantOf(p.frame);
+    const Geo own = ((Geo*)p.a)[i];
+    const Light mid = ((Light*)p.b)[i];
+    Light o = mid;
+    if (own.body != ~0u) {
+        const Camera c = S->cameras[instant];
+        const float3 at = whereOf(c, float2(t.xy) + 0.5, own.z), n = octahedral(own.normal);
+        const float pixel = length(c.down) / float(S->height) * own.z, lobe = float(p.x) / 256.0 * widthOf(own.body, instant);
+        float2 error2 = 0.0;
+        float near = 0.0, seen = 0.0;
+        [loop] for (int y = -1; y <= 1; ++y)
+            [loop] for (int x = -1; x <= 1; ++x) {
+                const uint j = pixelOf(uint2(clamp(int2(t.xy) + int2(x, y), int2(0), int2(S->width, S->height) - 1)));
+                if (((Geo*)p.a)[j].body != own.body) continue;
+                const Light l = ((Light*)p.b)[j];
+                error2 += float2(l.mattes, l.mirroreds) * float2(l.mattes, l.mirroreds), near += float(l.near), seen += 1.0;
+            }
+        const float2 light = float2(luminance(float3(mid.matte)), luminance(float3(mid.mirrored)));
+        const float2 apart = float(p.y) / 16.0 * (sqrt(error2 / seen) + 0.002 * light + 1e-6);
+        const float nearest = max(near / seen, 1e-3);
+        static const float spread[3] = { 0.375, 0.25, 0.0625 };
+        float3 matte = 0.0, mirrored = 0.0;
+        float2 errors = 0.0, sum = 0.0;
+        near = 0.0;
+        [loop] for (int y = -2; y <= 2; ++y)
+            [loop] for (int x = -2; x <= 2; ++x) {
+                const int2 xy = int2(t.xy) + int2(x, y) * int(p.n);
+                if (any(xy < 0) || any(xy >= int2(S->width, S->height))) continue;
+                const uint j = pixelOf(uint2(xy));
+                const Geo g = ((Geo*)p.a)[j];
+                if (g.body != own.body) continue;
+                const float3 way = whereOf(c, float2(xy) + 0.5, g.z) - at;
+                const float bend = max(1.0 - dot(octahedral(g.normal), n), 0.0);
+                const float base = spread[abs(x)] * spread[abs(y)] * exp(-abs(dot(way, n)) / (pixel * (0.5 + 0.5 * float(p.n)) + 1e-6));
+                if (base < 1e-4) continue;
+                const Light l = ((Light*)p.b)[j];
+                const float2 value = float2(luminance(float3(l.matte)), luminance(float3(l.mirrored)));
+                float2 w = base * float(l.n) * exp(-abs(value - light) / apart);
+                // The lamps' light turns with the surface slowly; a lobe's picture by twice the bend, and with the place by what is near.
+                const float turned2 = 8.0 * bend, off = length(way) * nearest;
+                w.x *= exp(-bend * 40.0), w.y *= exp(-(turned2 + off * off) / (lobe * lobe));
+                matte += float3(l.matte) * w.x, mirrored += float3(l.mirrored) * w.y, near += float(l.near) * w.y, sum += w;
+                errors += float2(l.mattes, l.mirroreds) * float2(l.mattes, l.mirroreds) * w * w;
+            }
+        if (sum.x > 0.0) o.matte = H3(matte / sum.x), o.mattes = H(sqrt(errors.x) / sum.x);
+        if (sum.y > 0.0) o.mirrored = H3(mirrored / sum.y), o.mirroreds = H(sqrt(errors.y) / sum.y), o.near = H(near / sum.y);
+    }
+    ((Light*)p.c)[i] = o;
+}
+// The picture's samples. a: float4[2 a pixel], as csTruth's; b: float3 a pixel, as csFilm's; c: Frame[2]: this frame's round light, its lamps' and mirrored; d: Cells; n samples, z of them in all;
+// x: how near in pixels two places must lie, in 256ths; y: sharp in its upper half; h: uint: samples that found no light and asked for themselves
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csResolve(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= uint2(S->width, S->height))) return;
+    const uint i = pixelOf(t.xy);
+    const Cells cells = *(Cells*)p.d;
+    const Frame around = ((Frame*)p.c)[0], shine = ((Frame*)p.c)[1];
+    float4 light = 0.0, shown = 0.0;
+    uint missed = 0u;
+    const uint first = alongZ(t.xy) * p.z + p.seed;
+    [loop] for (uint k = 0; k < p.n; ++k) {
+        Rng rng = rngOf(t.xy, p.seed + k, p.frame ^ 0x7f4a7c15u);
+        const uint moment = (first + k + pcg(p.frame)) % S->moments, instant = p.frame * S->moments + moment;
+        const Camera c = S->cameras[instant];
+        const Eye e = eyeOf(c, float2(t.xy) + evenly(first + k, pcg(p.frame)), evenly(first + k, pcg(p.frame ^ 0x33u)));
+        const float size = length(e.way);
+        const Hit h = closest(S, p.slot, instant, moment, e.from, e.way / size, c.near * size, 1e30, true, rng);
+        if (!h.any()) { shown += float4(S->skies[instant].background.rgb, 1.0); continue; }
+        const Surface at = surfaceOf(S, instant, h.body, h.prim, h.bary, -e.way / size);
+        if (at.unlit) { shown += float4(at.base, 1.0); continue; }
+        Vis v;
+        v.body = h.body, v.prim = h.prim, v.bary = h.bary;
+        const bool about = dot(placeAt(v, instant).n, at.n) < 0.0, own = at.s.width < sharpest();
+        const Taken r = takenFrom(around, v, uint2(~0u), about, float(p.x) / 256.0), s = takenFrom(shine, v, uint2(~0u), about, float(p.x) / 256.0);
+        float3 whole = at.emitted * c.exposure;
+        float reach;
+        if (r.sum > 0.0) whole += r.matte / r.sum * at.s.matte;
+        else { float3 l; aroundAt(cells, at, h, rng, l); whole += l * at.s.matte * c.exposure; }
+        const bool found_ = s.sum > 0.0;
+        if (found_ && !lampsAsked()) whole += s.matte / s.sum * at.s.matte;
+        if (found_ && !own) whole += s.mirrored / s.sum * at.s.mirrored;
+        missed += found_ ? 0u : 1u;
+        if (lampsAsked() || own || !found_) {
+            Surface m = at;
+            m.s.gloss = 1.0;
+            Answer how;
+            float weight;
+            const float3 lamp = lampRay(m, p.slot, instant, moment, rng, how, weight);
+            if (lampsAsked() || !found_) whole += lamp * how.matte * c.exposure;
+            if (lampsAsked() || !found_ || own) whole += lamp * how.mirrored * weight * c.exposure;
+        }
+        if (own || !found_) whole += at.s.mirrored * mirroredRay(cells, at, p.slot, instant, moment, evenly(first + k, pcg(p.frame ^ 0x55u)), rng, reach) * c.exposure;
+        if (all(whole == whole)) light += float4(whole, 1.0);
+        shown.w += 1.0;
+    }
+    float4* sum = (float4*)p.a + 2u * i;
+    sum[0] += light, sum[1] += shown;
+    if (missed > 0u) InterlockedAdd(((uint*)p.h)[0], missed);
 }

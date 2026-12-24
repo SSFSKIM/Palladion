@@ -151,7 +151,8 @@ Scattering scatteringOf(float3 base, float metal, float rough, float ior, float 
     s.gloss = a + b > 0.0 ? clamp(a / (a + b), 0.05, b > 0.0 ? 0.95 : 1.0) : 1.0;
     return s;
 }
-Surface surfaceOf(Scene* S, uint instant, uint body, uint prim, float2 bary, float3 v) {
+// `wide`: how far a lobe that the light went through before blurs what is seen here (in GGX's alpha): this one's is widened by it.
+Surface surfaceOf(Scene* S, uint instant, uint body, uint prim, float2 bary, float3 v, float wide = 0.0) {
     const Body b = S->bodies[body];
     const Shape sh = S->shapes[S->wears[instant * S->nbodies + body]];
     const Pose m = S->poses[instant * S->nbodies + body];
@@ -172,7 +173,7 @@ Surface surfaceOf(Scene* S, uint instant, uint body, uint prim, float2 bary, flo
     o.base = base;
     o.emitted = x.emission;
     o.unlit = (b.flags & 4u) != 0u;
-    o.s = scatteringOf(base, x.metal, x.rough, x.ior, max(dot(o.n, v), 1e-4));
+    o.s = scatteringOf(base, x.metal, wide > 0.0 ? sqrt(min(sqrt(pow(x.rough, 4.0) + wide * wide), 1.0)) : x.rough, x.ior, max(dot(o.n, v), 1e-4));
     return o;
 }
 float ggxD(float nh, float a) { const float a2 = a * a, d = nh * nh * (a2 - 1.0) + 1.0; return a2 / (kPi * d * d); }

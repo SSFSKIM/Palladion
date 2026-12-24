@@ -27,5 +27,7 @@ if __name__ == "__main__":
     w, h = int(w), int(h)
     if what == "png": Image.fromarray(np.concatenate([codes(read(p, w, h)) for p in rest[1:]], 1)).save(rest[0])
     elif what == "folder":
-        for p in Path(rest[0]).glob("*.f32"): Image.fromarray(codes(read(p, w, h))).save(p.with_suffix(".png"))
+        for p in Path(rest[0]).glob("*.f32"):
+            q = p.with_suffix(".png")
+            if not q.exists() or q.stat().st_mtime < p.stat().st_mtime: Image.fromarray(codes(read(p, w, h))).save(q)
     elif what == "apart": print(apart(read(rest[0], w, h), read(rest[1], w, h)))
