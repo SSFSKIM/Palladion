@@ -1293,6 +1293,11 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     dci.pNext = &want.f2;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
+    static VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR exe{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
+    if (std::getenv("PLD_STATS")) {
+        dext.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+        exe.pipelineExecutableInfo = VK_TRUE, exe.pNext = const_cast<void*>(dci.pNext), dci.pNext = &exe;
+    }
     dci.enabledExtensionCount = uint32_t(dext.size());
     dci.ppEnabledExtensionNames = dext.data();
     if (const VkResult r = vkCreateDevice(phys, &dci, nullptr, &dev); r != VK_SUCCESS)
@@ -2081,9 +2086,28 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     ci.stage.pName = d.entry.c_str();
     ci.layout = layout;
     VkPipeline p = VK_NULL_HANDLE;
+    static const bool stats = std::getenv("PLD_STATS") != nullptr;
+    if (stats) ci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
     const uint64_t t0 = nowNs();
     const VkResult r = vkCreateComputePipelines(dev, cache, 1, &ci, nullptr, &p);
     countBuild(t0, fb);
+    if (stats && r == VK_SUCCESS) {
+        static const auto props = PFN_vkGetPipelineExecutablePropertiesKHR(vkGetDeviceProcAddr(dev, "vkGetPipelineExecutablePropertiesKHR"));
+        static const auto get = PFN_vkGetPipelineExecutableStatisticsKHR(vkGetDeviceProcAddr(dev, "vkGetPipelineExecutableStatisticsKHR"));
+        VkPipelineInfoKHR pi{VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR, nullptr, p};
+        uint32_t n = 0;
+        props(dev, &pi, &n, nullptr);
+        for (uint32_t e = 0; e < n; ++e) {
+            VkPipelineExecutableInfoKHR ei{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR, nullptr, p, e};
+            uint32_t c = 0;
+            get(dev, &ei, &c, nullptr);
+            std::vector<VkPipelineExecutableStatisticKHR> st(c, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR});
+            get(dev, &ei, &c, st.data());
+            std::string line = "STATS " + m.id + " " + d.entry;
+            for (const auto& x : st) line += std::string(" | ") + x.name + " " + (x.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR ? std::to_string(x.value.f64) : std::to_string(x.value.u64));
+            fprintf(stderr, "%s\n", line.c_str());
+        }
+    }
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {
         error = "compute pipeline '" + d.label + "': vkCreateComputePipelines failed (" + std::to_string(int(r)) + ")";
