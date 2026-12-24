@@ -113,7 +113,8 @@ def snapshots(frames, tmp):
             else:  # evaluated for this frame: a partial reveal, a morph
                 path = fb.InlinePath()
                 path.Init(geom.Bytes, geom.Pos)
-                points = np.array([(q.X(), q.Y()) for q in map(path.Points, range(path.PointsLength()))]).ravel()
+                points = on_curve([path.Verbs(i) for i in range(path.VerbsLength())],
+                                  [(q.X(), q.Y()) for q in map(path.Points, range(path.PointsLength()))]).ravel()
             if not len(points):
                 continue
             paint = fb.SolidPaint()
@@ -134,6 +135,23 @@ def shot():
         pytest.skip("needs release pld-ir, palladion and palladiond")
     with TemporaryDirectory(dir="/tmp", prefix="s08-") as tmp:
         yield snapshots(FRAMES, tmp)
+
+
+def on_curve(verbs, points):
+    """`points` with, in place of each cubic's two handles, seven points of the cubic."""
+    out, at = [], 0
+    for verb in verbs:
+        if verb == fb.PathVerb.CubicTo:
+            t = np.arange(1, 8)[:, None] / 8
+            a, b, c, d = np.array([out[-1], *points[at:at + 3]])
+            out.extend((1 - t)**3 * a + 3 * t * (1 - t)**2 * b + 3 * t * t * (1 - t) * c + t**3 * d)
+            out.append(points[at + 2])
+            at += 3
+        else:
+            n = {fb.PathVerb.QuadTo: 2, fb.PathVerb.Close: 0}.get(verb, 1)
+            out.extend(points[at:at + n])
+            at += n
+    return np.array(out, dtype=float)
 
 
 def _points(draws):

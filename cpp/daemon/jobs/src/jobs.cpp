@@ -46,6 +46,7 @@
 #include "render_job.h"
 #include "hang_report.h"
 #include "opened_packages.h"
+#include "saved_shaders.h"
 #include "picture_path.h"
 
 namespace palladion::daemon::jobs {
@@ -221,12 +222,15 @@ ir::OutputTransform output_name(const W::RenderSettings* s) {
 void set_output(schema::PresetSettingsT& settings, const W::RenderSettings* s) { settings.output_transform = ir::name(output_name(s)); }
 
 // The request's preset resolved against this device, before any renderer is made for it.
-rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s) {
+rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s, bool opening) {
   const std::string name = preset_name(s);
   const std::uint32_t w = s ? s->width() : 0, h = s ? s->height() : 0;
   std::string error;
   std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(
-      name, g.device->caps(), w, h, &error, [&](schema::PresetSettingsT& p) { set_shutter(p, s), set_look(p, s); });
+      name, g.device->caps(), w, h, &error, [&](schema::PresetSettingsT& p) {
+        set_shutter(p, s), set_look(p, s);
+        if (opening) eval::choose_shutter(p, 1, 0);
+      });
   if (!preset) throw JobError("preset " + name + ": " + error);
   return std::move(*preset);
 }
@@ -640,6 +644,12 @@ Packages open_mixed(const JobRequest& q, const std::string& what, const flatbuff
   return out;
 }
 
+std::vector<fs::path> files_of(const JobRequest& q, const flatbuffers::Vector<flatbuffers::Offset<W::PackageRef>>& refs) {
+  std::vector<fs::path> out;
+  for (const W::PackageRef* p : refs) out.push_back(resolve(q, p->path(), "package"));
+  return out;
+}
+
 // A picture that somebody waits for, with who draws it (ipc/frame_path.h): whom the request names, and else each package's
 // usual_painter. What the loop refuses by default the present renderer draws: the job begins again, and writes over what it
 // had written. Of a sheet with a film's passages on it, every cell but theirs.
@@ -705,6 +715,11 @@ JobReply build_job(const JobRequest& q) {
   o.stage_seconds = &stage_seconds;
   const detail::HangReport hang(q.hung);
   std::optional<ir::BuiltPackage> built = build_package(q.resources[0], d, o);
+  if (r.shader_files()) {
+    std::vector<std::string> files;
+    for (const auto* f : *r.shader_files()) files.push_back(f->str());
+    detail::saved_shaders().built(out.string(), q.resources[0], o, files);
+  }
   flatbuffers::FlatBufferBuilder fbb;
   auto stages = [&] {
     std::vector<flatbuffers::Offset<W::StageTime>> v;
@@ -776,7 +791,8 @@ JobReply render_job(const JobRequest& q) {
   const Painter by = r.entity() ? daemons_own() : frames_painter("render", r.renderer(), *pkg);
   const fs::path out = resolve(q, r.out(), "output directory");
   require_drawable(r.settings(), *pkg, by == Painter::Loop);
-  const std::unique_ptr<PicturePath> path = pictures(by, {q, "render", *pkg, r.settings(), r.entity()});
+  const std::unique_ptr<PicturePath> path = pictures(by, {.q = q, .job = "render", .package = *pkg, .settings = r.settings(), .entity = r.entity(),
+                                                              .files = {resolve(q, r.package(), "package")}});
   const PictureMaker& maker = path->maker();
   const std::vector<std::int64_t> frames = frames_of(r.frames(), *pkg);
   path->ready(d);
@@ -1011,7 +1027,8 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for) {
     }
     const dl::PackageFrames& pkg = *open_now[0];
     PictureAsk ask{q, "sheet", pkg, r.settings()};
-    if (part && mixes(*part)) ask.mixed = frames_in(*part->mixed()), ask.packages = open_now;
+    if (part && mixes(*part)) ask.mixed = frames_in(*part->mixed()), ask.packages = open_now, ask.files = files_of(q, *part->packages());
+    else ask.files = {resolve(q, part ? part->package() : r.package(), "package")};
     // Each cell's frame, or the first picture's of one that is made of two, and the path's name for it.
     std::vector<std::int64_t> shown, by_path;
     for (const W::MixedFrame& m : ask.mixed) by_path.push_back(std::int64_t(shown.size())), shown.push_back(m.frame());
@@ -1225,6 +1242,7 @@ JobReply encode_job(const JobRequest& q) {
   }
   refuse_on_backend_errors(g, errors, "encode");
   report_store_errors(stats, d);
+  report_loose(*pkg, stats.loose, d);
   // The old sidecar describes the old stream: it goes first, the stream takes its name, and the
   // new sidecar is written last, so a sidecar never describes another stream.
   const fs::path sidecar(out.string() + ".json");
@@ -1300,7 +1318,8 @@ JobReply frame_job(const JobRequest& q, std::optional<Painter> asked_for) {
   if (!mixes(r)) require_drawable(r.settings(), *packages[0], by == Painter::Loop);
   laps("package");
   PictureAsk ask{.q = q, .job = "frame", .package = *packages[0], .settings = r.settings(), .laps = &laps};
-  if (mixes(r)) ask.mixed = {r.mixed(), 1}, ask.packages = packages;
+  if (mixes(r)) ask.mixed = {r.mixed(), 1}, ask.packages = packages, ask.files = files_of(q, *r.packages());
+  else ask.files = {resolve(q, r.package(), "package")};
   const std::unique_ptr<PicturePath> path = pictures(by, ask);
   const PictureMaker& maker = path->maker();
   path->ready(d);
@@ -1513,7 +1532,8 @@ JobReply pick_job(const JobRequest& q) {
   Gpu& g = gpu();
   const std::lock_guard alone(g.use);
   const std::uint32_t errors = backend_errors(g);
-  dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
+  // Whatever blur is asked for: what drew a pixel is of one instant, the frame's opening, where no step of a blur stands.
+  dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings(), true), d);
   const auto& settings = *delegate.preset().table.settings;
   const std::uint32_t width = settings.output_width, height = settings.output_height;
   std::vector<std::uint64_t> pixels;

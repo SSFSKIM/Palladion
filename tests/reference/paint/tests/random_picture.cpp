@@ -86,6 +86,33 @@ Paint paint(Random& r, const Picture& f, bool gradients) {
   return p;
 }
 
+// A small image, drawn from six times its size down to a sixth of it, turned, mirrored and leaning.
+Paint image(Random& r) {
+  auto made = std::make_shared<Pixels>();
+  made->width = 1 + r.below(9);
+  made->height = 1 + r.below(9);
+  const bool solid = r.one_in(3);
+  for (int k = 0; k < made->width * made->height * 4; ++k)
+    made->rgba.push_back(std::uint8_t(k % 4 == 3 && solid ? 255 : r.one_in(3) ? 255 * r.below(2) : r.below(256)));
+  Paint p;
+  p.kind = Paint::Kind::Image;
+  p.color = {r.unit(), r.unit(), r.unit(), 1};
+  p.image = made;
+  p.pixelated = r.one_in(3);
+  p.tinted = r.one_in(4);
+  p.wrap = {Paint::Spread(r.below(3)), Paint::Spread(r.below(3))};
+  const double turn = r.one_in(3) ? 0 : r.in(0, 6.3), large = p.pixelated ? 1.1 : 1.8, k = std::exp(r.in(-1.8, large)),
+               l = r.one_in(2) ? k : std::exp(r.in(-1.8, large));
+  const double lean = r.one_in(3) ? r.in(-1, 1) : 0;
+  p.to_gradient = {k * std::cos(turn), k * std::sin(turn), l * (lean * std::cos(turn) - std::sin(turn)),
+                   l * (lean * std::sin(turn) + std::cos(turn)), 0, 0};
+  // Somewhere in the picture its first corner.
+  const double x = r.in(-4, 20), y = r.in(-4, 12);
+  p.to_gradient[4] = -(p.to_gradient[0] * x + p.to_gradient[2] * y);
+  p.to_gradient[5] = -(p.to_gradient[1] * x + p.to_gradient[3] * y);
+  return p;
+}
+
 }  // namespace
 
 Picture random_picture(std::uint64_t seed, const Wants& wants) {
@@ -114,11 +141,12 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
     d.region = region(wants.strokes && r.below(5) < 3);
     d.group = group;
     d.paint = paint(r, f, wants.gradients);
+    if (wants.images && r.one_in(2)) d.paint = image(r);
     if (wants.blurs && r.one_in(2)) {
       // Another picture, turned and scaled, blurred by half a pixel to a dozen of the frame's.
       Paint& p = d.paint;
       p.kind = Paint::Kind::Soft;
-      p.source = std::make_shared<const Picture>(random_picture(r.next(), {.strokes = true, .gradients = false, .groups = false}));
+      p.source = std::make_shared<const Picture>(random_picture(r.next(), {.strokes = true, .gradients = false, .groups = false, .images = wants.images}));
       const double turn = r.in(0, 6.3), k = std::exp(r.in(-0.5, 0.5)), blur = std::exp(r.in(std::log(0.5), std::log(12.0)));
       p.to_gradient = {k * std::cos(turn), k * std::sin(turn), -k * std::sin(turn), k * std::cos(turn), r.in(-3, 12), r.in(-3, 8)};
       p.sigma = {k * blur, k * blur * (r.one_in(2) ? 1 : r.in(0.5, 2))};

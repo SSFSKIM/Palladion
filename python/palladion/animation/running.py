@@ -27,9 +27,8 @@ import math
 import threading
 from typing import Protocol
 
+from palladion.core.properties import PLACING, linear_part
 from palladion.expr import Expr
-
-_TRANSFORM = ("translation", "rotation", "angle", "scale")
 
 
 class Source(Protocol):
@@ -69,8 +68,8 @@ class ConcreteReads:
         where a component of it is not a number."""
         if id(node) in self._locals:
             return self._locals[id(node)]
-        t, q, a, s = (self.prop(node, p) for p in _TRANSFORM)
-        m = None if None in (t, q, a, s) else local_transform(t, unit_quaternion(q), a[0], s)
+        t, q, a, k, s = (self.prop(node, p) for p in PLACING)
+        m = None if None in (t, q, a, k, s) else _placed(t, linear_part(q, a[0], k, s))
         self._locals[id(node)] = m
         return m
 
@@ -155,33 +154,9 @@ def _anchor_indices(verbs):
 IDENTITY = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
 
 
-def unit_quaternion(q) -> tuple:
-    """`properties.cpp`'s `unit_quaternion`: `q` at unit length, the identity where it has no
-    length or is not finite."""
-    n = math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
-    if not n > 0 or not math.isfinite(n):
-        return (0.0, 0.0, 0.0, 1.0)
-    return tuple(v / n for v in q)
-
-
-def local_transform(t, q, angle: float, s) -> tuple:
-    """`scene.cpp`'s `local_transform`, operation for operation: T * R * Rz(angle) * S,
-    column-major."""
-    x, y, z, w = q
-    r = ((1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)),
-         (2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)),
-         (2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)))
-    c, sn = math.cos(angle), math.sin(angle)
-    rz = ((c, -sn, 0.0), (sn, c, 0.0), (0.0, 0.0, 1.0))
-    m = list(IDENTITY)
-    for row in range(3):
-        for col in range(3):
-            v = 0.0
-            for k in range(3):
-                v = v + (r[row][k] * rz[k][col])
-            m[col * 4 + row] = v * s[col]
-    m[12], m[13], m[14] = t[0], t[1], t[2]
-    return tuple(m)
+def _placed(t, linear) -> tuple:
+    """The local transform of the rows `linear` at the place `t`, column-major."""
+    return (*(c for col in zip(*linear, strict=True) for c in (*col, 0.0)), *t, 1.0)
 
 
 def multiply(a, b) -> tuple:

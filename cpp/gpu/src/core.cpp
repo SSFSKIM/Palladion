@@ -9201,8 +9201,8 @@ std::shared_ptr<Pipeline> DeviceImpl::computePipeline(const ComputePipelineDesc&
         parkAt(ParkPoint::PipelineCreate);  // testing: a creation held in the driver
         p = backend_->computePipeline(desc, error);
     }
-    if (!p) raise(layerIncident(LayerRule::Pipeline, error));
-    else detail::setPushBytes(*p, pushBytesOf(*desc.module, desc.entry));
+    if (!p && !desc.ahead) raise(layerIncident(LayerRule::Pipeline, error));
+    else if (p) detail::setPushBytes(*p, pushBytesOf(*desc.module, desc.entry));
     return p;
 }
 
