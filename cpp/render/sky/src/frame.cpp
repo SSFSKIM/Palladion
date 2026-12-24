@@ -131,16 +131,32 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
 }
 
 KeyPlace key_place(const scene::KeyView& key, std::uint32_t width, std::uint32_t height) {
-  KeyPlace out{};
-  out.camera = view3d::surface_camera(key.seen->view->steps.at(0), width, height);
+  KeyPlace out = place_of(view3d::surface_camera(key.seen->view->steps.at(0), width, height));
   for (int k = 0; k < 3; ++k) out.from[k] = float(double(out.camera.origin[k]) - key.origin[k]);
+  return out;
+}
+KeyPlace place_of(const view3d::SurfaceCamera& camera) {
+  KeyPlace out{};
+  out.camera = camera;
+  std::ranges::copy(camera.origin, out.from);
   // A point is origin + ahead d + across x + down y, the last two times d in perspective: the inverse of the three.
   const D3 a = of(out.camera.across), b = of(out.camera.down), c = of(out.camera.ahead);
   const D3 x = cross(b, c), y = cross(c, a), z = cross(a, b);
   const double whole = dot(a, x);
-  if (!(std::abs(whole) > 0)) throw std::invalid_argument("sky: a key view's camera has no extent");
+  if (!(std::abs(whole) > 0)) throw std::invalid_argument("sky: a view's camera has no extent");
   for (int k = 0; k < 3; ++k) out.x[k] = float(x[k] / whole), out.y[k] = float(y[k] / whole), out.ahead[k] = float(z[k] / whole);
   return out;
+}
+
+view3d::SurfaceCamera every(std::uint32_t by, view3d::SurfaceCamera c, std::uint32_t width, std::uint32_t height) {
+  // A pixel p + .5 is another's by p + .5.
+  const float aside = float(by - 1) / 2;
+  for (int k = 0; k < 3; ++k) {
+    (c.perspective != 0 ? c.ahead : c.origin)[k] -= aside * (c.across[k] + c.down[k]);
+    c.across[k] *= float(by), c.down[k] *= float(by);
+  }
+  c.pixel *= float(by), c.width = width, c.height = height;
+  return c;
 }
 
 void put_points(Frame& f) {
