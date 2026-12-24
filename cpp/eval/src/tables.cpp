@@ -654,6 +654,53 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
   return out;
 }
 
+RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint32_t copies) {
+  const auto& nodes = *comp.nodes();
+  RowSources out;
+  std::set<std::pair<std::uint32_t, std::uint32_t>> met;
+  std::vector<std::span<const std::uint32_t>> todo;  // expressions whose column reads are to be followed
+  const auto take = [&](const S::ExprRef* e) {
+    if (!e || !e->outputs()) return;
+    out.outputs.insert(out.outputs.end(), e->outputs()->begin(), e->outputs()->end());
+    todo.push_back({e->outputs()->data(), e->outputs()->size()});
+  };
+  const auto table = [&](std::uint32_t t) {
+    if (std::find(out.tables.begin(), out.tables.end(), t) != out.tables.end()) return;
+    out.tables.push_back(t);
+    take(nodes[t]->kind_as_Table()->sample_time());
+  };
+  const auto column = [&](std::uint32_t t, std::uint32_t c) {
+    table(t);
+    const S::Table& of = *nodes[t]->kind_as_Table();
+    if (c >= size_of(of.columns()) || !met.insert({t, c}).second) return;
+    if (of.columns()->Get(c)->source() == S::ColumnSource::Formula) take(of.columns()->Get(c)->formula());
+  };
+  const S::Copies& c = *nodes[copies]->kind_as_Copies();
+  table(c.table());
+  for (const std::uint32_t k : {c.place(), c.turn(), c.size(), c.shown(), c.which()}) column(c.table(), k);
+  std::vector<char> below(nodes.size(), 0);
+  for (std::uint32_t i = copies + 1; i < nodes.size(); ++i) {  // parents precede children
+    const std::int32_t up = nodes[i]->parent();
+    below[i] = up >= std::int32_t(copies) && (std::uint32_t(up) == copies || below[std::size_t(up)]);
+    if (!below[i] || !nodes[i]->kind_as_Surface()) continue;
+    for (std::uint32_t k = 0; k < size_of(nodes[i]->properties()); ++k) {
+      const S::Property& p = *nodes[i]->properties()->Get(k);
+      const S::ExprRef* e = p.value_as_ExprRef();
+      if (own_of_each_copy(p.id()) && e && e->outputs() && of_the_row(graph, {e->outputs()->data(), e->outputs()->size()})) take(e);
+    }
+  }
+  while (!todo.empty()) {
+    const auto outputs = todo.back();
+    todo.pop_back();
+    for (const std::uint32_t r : column_reads_of(graph, outputs)) {
+      const S::ColumnRead& x = *comp.column_reads()->Get(r);
+      if (x.component() == kRowItself || x.component() == kRowNumber) table(x.table());
+      else column(x.table(), x.column());
+    }
+  }
+  return out;
+}
+
 const RowTable* RowTables::table(std::uint32_t node) const {
   const auto found = tables_.find(node);
   return found == tables_.end() ? nullptr : found->second.rows.get();
@@ -815,38 +862,48 @@ RowTable::Moment RowWork::moment(std::uint32_t step, std::uint32_t table) const 
 }
 
 RowWork RowTables::work(std::shared_ptr<const RowTables> tables, std::shared_ptr<const RowAsk> ask, std::span<const Instant> steps) {
-  RowWork out;
-  const RowPlan& plan = ask->plan;
-  std::vector<ir::Hash> keys;
-  for (const Instant& at : steps) {
-    Working w{at, {}, {}, {}};
-    Preimage p("palladion.rows.step");
-    for (const std::uint32_t v : plan.wanted) {
-      const RowPlan::Value& x = plan.values[v];
-      p.hash(x.of == RowPlan::Value::Of::Row ? tables->rows_key(x.table, at) : tables->key(x.table, x.column, w));
-    }
-    keys.push_back(p.done());
+  RowWorking out(std::move(tables), std::move(ask));
+  for (const Instant& at : steps) out.step(at);
+  return out.done();
+}
+
+RowWorking::RowWorking(std::shared_ptr<const RowTables> tables, std::shared_ptr<const RowAsk> ask) {
+  for (const RowPlan::Value& v : ask->plan.values)
+    if (std::find(made_.of.begin(), made_.of.end(), v.table) == made_.of.end()) made_.of.push_back(v.table);
+  made_.ask = std::move(ask), made_.tables = std::move(tables);
+}
+
+void RowWorking::step(const RowTables::Instant& at) {
+  const RowPlan& plan = made_.ask->plan;
+  RowTables::Working w{at, {}, {}, {}};
+  Preimage p("palladion.rows.step");
+  for (const std::uint32_t v : plan.wanted) {
+    const RowPlan::Value& x = plan.values[v];
+    p.hash(x.of == RowPlan::Value::Of::Row ? made_.tables->rows_key(x.table, at) : made_.tables->key(x.table, x.column, w));
   }
-  const bool held = std::all_of(keys.begin(), keys.end(), [&](const ir::Hash& k) { return k == keys[0]; });
-  out.steps = held ? 1 : std::uint32_t(steps.size());
+  keys_.push_back(p.done());
+  for (const std::uint32_t t : made_.of) made_.moments.push_back(made_.tables->moment(t, at));
+  for (const RowPlan::Value& v : plan.values)
+    for (const std::uint32_t leaf : v.leaves) made_.leaves.push_back(float(leaf == kNone ? FrameGrid::seconds(at.flicks) : at.reads[leaf]));
+}
+
+RowWork RowWorking::done() {
+  const RowPlan& plan = made_.ask->plan;
+  const std::size_t steps = keys_.size();
+  const bool held = std::all_of(keys_.begin(), keys_.end(), [&](const ir::Hash& k) { return k == keys_[0]; });
+  made_.steps = held ? 1 : std::uint32_t(steps);
+  if (held && steps > 1) made_.moments.resize(made_.of.size()), made_.leaves.resize(made_.leaves.size() / steps);
   Preimage whole("palladion.rows");
-  whole.u32(out.steps).u32(std::uint32_t(plan.wanted.size()));
-  if (const auto& p = ask->placing) {
+  whole.u32(made_.steps).u32(std::uint32_t(plan.wanted.size()));
+  if (const auto& p = made_.ask->placing) {
     const auto place = [&](std::uint32_t v) { whole.u32(v == kNone ? kNone : std::uint32_t(std::find(plan.wanted.begin(), plan.wanted.end(), v) - plan.wanted.begin())); };
     for (const std::uint32_t v : {p->place, p->turn, p->size, p->shown, p->which, p->itself}) place(v);
     whole.u32(p->children);
+    for (const double x : p->origin) whole.f64(x);  // what its places are counted from
   }
-  for (std::uint32_t s = 0; s < out.steps; ++s) whole.hash(keys[s]);
-  out.hash = whole.done();
-  for (const RowPlan::Value& v : plan.values)
-    if (std::find(out.of.begin(), out.of.end(), v.table) == out.of.end()) out.of.push_back(v.table);
-  for (std::uint32_t s = 0; s < out.steps; ++s) {
-    for (const std::uint32_t t : out.of) out.moments.push_back(tables->moment(t, steps[s]));
-    for (const RowPlan::Value& v : plan.values)
-      for (const std::uint32_t leaf : v.leaves) out.leaves.push_back(float(leaf == kNone ? FrameGrid::seconds(steps[s].flicks) : steps[s].reads[leaf]));
-  }
-  out.ask = std::move(ask), out.tables = std::move(tables);
-  return out;
+  for (std::uint32_t s = 0; s < made_.steps; ++s) whole.hash(keys_[s]);
+  made_.hash = whole.done();
+  return std::move(made_);
 }
 
 }  // namespace palladion::eval

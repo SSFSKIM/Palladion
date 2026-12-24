@@ -554,6 +554,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         g.domain = vec4f(k.domain);
         draw->geometry.Set(std::move(g));
       }
+      if (r.copied) throw std::invalid_argument("a snapshot holds no copies");
       if (!r.maps.empty()) throw std::invalid_argument("a snapshot holds no images on surfaces");
       for (const Pose& p : r.model) draw->model.push_back(mat4f(seen_from(p, t->origin)));
       draw->material = std::make_unique<S::MaterialT>();

@@ -82,6 +82,7 @@ class RowTable {
   void places(std::uint32_t k, std::span<std::uint32_t> out) const;
   ir::Hash places_key(std::uint32_t k) const { return entry(k).rows_key; }
   double seconds() const;  // from one sample to the next
+  std::int64_t last() const { return samples_ ? step_ * std::int64_t(samples_ - 1) : 0; }  // the last sample's flicks
 
  private:
   struct Numbers {  // a ColumnData's
@@ -126,6 +127,14 @@ class RowTable {
   };
   std::unique_ptr<Kept> kept_ = std::make_unique<Kept>();
 };
+
+/// What decides the rows that a Copies draws, beside the tables' own numbers: the expressions of every column that it needs,
+/// of what its surfaces have by the row and of its tables' times, and those tables.
+struct RowSources {
+  std::vector<std::uint32_t> outputs;
+  std::vector<std::uint32_t> tables;
+};
+RowSources row_sources(const schema::Composition& comp, const Graph& graph, std::uint32_t copies);
 
 /// What has to be worked out for every row, and in which order, so that some columns have values: for who works out all
 /// rows at once, on a GPU.
@@ -224,6 +233,7 @@ class RowTables {
   std::uint32_t width(std::uint32_t node, std::uint32_t column) const { return tables_.at(node).widths[column]; }
 
  private:
+  friend class RowWorking;
   struct Leaf {
     enum class Kind : std::uint8_t { Time, Read, Column, Table } kind;
     std::uint32_t index = 0;  // Read, Column: the composition's
@@ -252,6 +262,18 @@ class RowTables {
   std::map<std::uint32_t, Held> tables_;
   std::vector<schema::ColumnReadT> reads_;
   std::map<std::pair<std::uint32_t, schema::PropertyId>, std::uint32_t> own_;
+};
+
+/// RowTables::work step by step, for who has a step's reads only while it stands at that step. One step at least.
+class RowWorking {
+ public:
+  RowWorking(std::shared_ptr<const RowTables> tables, std::shared_ptr<const RowAsk> ask);
+  void step(const RowTables::Instant& at);
+  RowWork done();  // once
+
+ private:
+  RowWork made_;
+  std::vector<ir::Hash> keys_;
 };
 
 }  // namespace palladion::eval

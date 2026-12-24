@@ -89,6 +89,7 @@ struct Roots {
 
   explicit Roots(const S::Composition& comp) {
     const auto* nodes = comp.nodes();
+    std::optional<Graph> graph;  // of one with copies
     for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
       const S::Node& n = *nodes->Get(i);
       if (const auto* props = n.properties())
@@ -110,6 +111,10 @@ struct Roots {
           append_node(g, ps->y());
           append_node(g, ps->z());
         }
+      }
+      if (n.kind_as_Copies()) {  // its rows
+        if (!graph) graph = from_schema(comp.expr());
+        g = row_sources(comp, *graph, i).outputs;
       }
       if (!g.empty()) geometry[i] = std::move(g);
     }

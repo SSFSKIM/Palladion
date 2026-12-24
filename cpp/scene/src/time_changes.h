@@ -31,12 +31,13 @@ class TimeChanges {
   /// Of all of `outputs` together: in order of time and disjoint, into `out`; false where one changes at every instant.
   bool of(std::span<const std::uint32_t> outputs, std::vector<TimeChange>& out);
 
+  /// In order of time and disjoint.
+  static void join(std::vector<TimeChange>& changes);
+
  private:
   struct Clock;
   void make(std::uint32_t node);  // made_[node], its operands' made before
   bool table_changes(std::uint32_t node, std::vector<TimeChange>& out) const;
-  static void join(std::vector<TimeChange>& changes);
-
   static constexpr std::int32_t kUnmade = -1, kAlways = -2;
   const eval::Graph& graph_;
   std::span<const eval::NodeFacts> facts_;

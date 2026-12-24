@@ -43,6 +43,8 @@
 #include "palladion/ir/schema.h"
 #include "palladion/scene/frame_block.h"
 
+namespace palladion::eval { struct RowWork; }
+
 namespace palladion::scene {
 
 using ir::Hash;
@@ -252,6 +254,19 @@ inline Mat4 seen_from(const Pose& p, const Vec3d& origin) {
   return m;
 }
 
+/// The rows of a table that a draw is drawn for (package.fbs Copies): a copy is the draw's shape taken through `below`, then
+/// through its row's matrix, which engine.rows works out from `places` (eval/tables.h), then through the draw's model,
+/// which is the Copies' own with what its places are counted from.
+struct Copied {
+  std::shared_ptr<const eval::RowWork> places;
+  std::uint32_t child = 0;  // the rows that show it are those whose word is this
+  std::vector<Mat4> below;  // from the draw's own space to that of the Copies' child; per shutter step, or one
+  /// What of its material each copy has its own of, at the frame's instant: null for nothing; and for the colour, the
+  /// metalness, the roughness and the emission which of `looks`' values it is, eval::kNone for the material's own.
+  std::shared_ptr<const eval::RowWork> looks;
+  std::array<std::uint32_t, 4> own{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+};
+
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, or a kernel surface.
 struct Draw3 {
   enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1 };
@@ -263,6 +278,7 @@ struct Draw3 {
   std::optional<ValueColor> color_by;
   std::vector<SurfaceMap> maps;  // by kind; no FrameSnapshot holds one
   float cut = 0;                 // of a Cut's
+  std::shared_ptr<const Copied> copied;  // null: drawn once. No FrameSnapshot holds one
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   bool double_sided = false;
@@ -300,7 +316,8 @@ struct Run3 {
   bool display = false;      // is display-referred,
   bool formula = false;      // is a kernel surface,
   bool coloured = false;     // has a colour by value,
-  bool images = false;       // or images on it
+  bool images = false;       // or images on it,
+  bool copied = false;       // is drawn for the rows of a table
   double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite
   /// Of a run that frames share, a number no other run of this process has; 0 of a frame's own. What a
   /// reader keeps of more than the look (the entity ids) goes by it: an address may come again for

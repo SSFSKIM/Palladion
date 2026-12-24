@@ -50,6 +50,14 @@ bool of_the_row(const Graph& graph, std::span<const std::uint32_t> outputs) {
   return found;
 }
 
+std::vector<std::uint32_t> column_reads_of(const Graph& graph, std::span<const std::uint32_t> outputs) {
+  std::set<std::uint32_t> found;
+  each_reached(graph, outputs, [&](const ExprNode& n) {
+    if (n.op == ExprOp::Column) found.insert(n.index);
+  });
+  return {found.begin(), found.end()};
+}
+
 bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostics& d, std::vector<std::int32_t>& over) {
   const S::Composition* comp = pkg.composition();
   const auto* nodes = comp ? comp->nodes() : nullptr;

@@ -145,9 +145,10 @@ Hash draw2_hash(const Draw2& d, Bytes* preimage = nullptr);
 ///   vec(u32 output), u32 leaf_count, vec(f32 param), u32 u_samples, u32 v_samples,
 ///   f32x4 domain; then vec(f32x16 turn, f64x3 at), f32x4 base_color, f32 metalness, f32 roughness,
 ///   f32x3 emission, u8 translucent, u8 domain, u8 (1 double_sided, 2 casts_shadows, 4 a colour by value, 8 images on
-///   it); of a colour by value, u8 value, f32 low, f32 high, its stops' hash, f32 share; of images, their u64 count, f32
+///   it, 16 copies); of a colour by value, u8 value, f32 low, f32 high, its stops' hash, f32 share; of images, their u64 count, f32
 ///   cut and, of each, u8 kind, the image's hash, u8 wrap_u, u8 wrap_v, u8 uv_set, u8 pixelated, u8 alpha, f32 strength,
-///   f32x6 to_image; then zeros until the domain and all of this fill whole 64-byte blocks, which lets many be hashed
+///   f32x6 to_image; of copies, their places' hash (eval RowWork), u32 child, vec(f32x16 below), u8 whether they have
+///   looks and, if so, those' hash and u32x4 own; then zeros until the domain and all of this fill whole 64-byte blocks, which lets many be hashed
 ///   side by side). A mesh contributes its hash alone; the kernel's fields follow only a kernel's hash.
 Hash draw3_hash(const Draw3& d, Bytes* preimage = nullptr);
 /// The length of that preimage, and the preimage itself at `out`.

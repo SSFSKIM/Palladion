@@ -24,4 +24,7 @@ bool check_copies(const schema::ScenePackage& package, const Graph& graph, ir::D
 /// Whether what `outputs` reach has a Column leaf without a row, which is of the row that is worked out.
 bool of_the_row(const Graph& graph, std::span<const std::uint32_t> outputs);
 
+/// The column reads that `outputs` reach (Composition.column_reads), each once.
+std::vector<std::uint32_t> column_reads_of(const Graph& graph, std::span<const std::uint32_t> outputs);
+
 }  // namespace palladion::eval

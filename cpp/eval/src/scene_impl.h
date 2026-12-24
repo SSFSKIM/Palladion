@@ -208,6 +208,10 @@ struct NodePrep {
     /// surface's property.
     std::shared_ptr<const RowAsk> looks;
     std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
+    // What its Geometry step follows: the rows, as another node's follows its shape (row_sources).
+    std::vector<std::uint32_t> outputs;
+    std::int64_t sampled_until = 0;  // the last sample of a table that is read by the scene's own time
+    bool time = false;               // the rows change by themselves as time goes on
   };
   std::shared_ptr<const CopiesPrep> copies;
   /// Below the composition's view group (package.fbs Composition.view_group): its overlay
@@ -775,7 +779,7 @@ struct SceneEvaluator::Impl {
   bool pictures = false;
   /// The scene has effects (Composition.effects), which none holds either.
   bool effects = false;
-  bool has_snapshots() const { return !pictures && !effects; }
+  bool has_snapshots() const { return !pictures && !effects && !rows; }
   // Scenes the computations of captures.h run their steps in, reused: a free one
   // has every node blank and no read taken.
   struct Scratch {

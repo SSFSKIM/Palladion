@@ -916,6 +916,12 @@ void Preparer::copies() {
         if (e_.nodes[k].copied == std::int32_t(i))
           if (const std::uint32_t column = e_.rows->own(k, id); column != kNone) columns.push_back(column), made->look_of.push_back({k, id});
     if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
+    RowSources from = row_sources(*comp_, e_.graph, i);
+    made->time = timed(from.outputs);
+    for (const std::uint32_t t : from.tables)
+      if (!comp_->nodes()->Get(t)->kind_as_Table()->sample_time()) made->sampled_until = std::max(made->sampled_until, e_.rows->table(t)->last());
+    made->time = made->time || made->sampled_until > 0;
+    made->outputs = std::move(from.outputs);
     e_.nodes[i].copies = std::move(made);
   }
 }

@@ -180,7 +180,11 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (p.card == std::int32_t(i)) o.card_roots.push_back(i);
     if (p.kind == schema::NodeKind::Light) o.lights.push_back(i);
   }
-  o.parts3.part(o.varies->nodes_varying());
+  const std::span<const char> varying = o.varies->nodes_varying();
+  std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for
+  for (const std::uint32_t i : o.parts3.nodes)
+    if (e.nodes[i].copied >= 0) drawn_varying[i] |= varying[std::size_t(e.nodes[i].copied)];
+  o.parts3.part(drawn_varying);
   o.varies->index_presence(o.resident, &o.parts3);
   o.stages.presence_ms = ms_since(t);
 
