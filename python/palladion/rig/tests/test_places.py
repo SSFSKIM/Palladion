@@ -133,3 +133,12 @@ def test_a_hand_on_another_figures_point_stays_on_it(pld_ir, tmp_path) -> None: 
     whole = keys(s, tmp_path, pld_ir)
     for f in (0, 3, 8):
         assert keys(s, tmp_path, pld_ir, "--frames", f"{f}:{f + 1}", at=Fraction(f, 10)) == [whole[f]]
+
+
+def test_two_hands_each_put_on_the_other_are_refused_in_words() -> None:
+    g, boy = girl(), girl()
+    P.Scene().add(g, boy.shift((3, 0, 0)))
+    g.set_pose({"left hand": {"at": boy["right hand"]}})
+    boy.set_pose({"right hand": {"at": g["left hand"]}})
+    with pytest.raises(ValueError, match="depends on itself: what it follows follows it"):
+        g["left hand"].get_center()

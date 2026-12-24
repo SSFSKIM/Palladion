@@ -38,6 +38,9 @@ def now(values, what: str) -> np.ndarray:
     except _ValueUnknown as e:
         raise DiagnosticError(CODE, f"{what} is not known at this line of the script: {e}. `.live` reads it as the film has it",
                               *X.call_site()) from None
+    except RecursionError:
+        raise ValueError(f"{what} depends on itself: what it follows follows it in turn, as two hands do that are each put on the other. Put one where "
+                         "both are to be, `{\"at\": (x, y)}`, and the other on that one") from None
     return np.array(out, dtype=float).reshape(a.shape)
 
 
