@@ -70,12 +70,24 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
   return out;
 }
 
-std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan, const PropertyAt& value, bool& finite) {
-  std::vector<std::shared_ptr<const ShaderCall>> made(plan.shaders.size()), out;
-  const auto call = [&](auto&& self, std::uint32_t k) -> const std::shared_ptr<const ShaderCall>& {
+std::int64_t ShaderPlan::place(std::uint32_t node) const {
+  const auto at = std::ranges::find(shaders, node, &ShaderPrep::node);
+  return at == shaders.end() ? -1 : at - shaders.begin();
+}
+
+namespace {
+
+/// The calls of one instant, each made once.
+struct Calls {
+  const ShaderPlan& plan;
+  const PropertyAt& value;
+  std::vector<std::shared_ptr<const ShaderCall>> made = std::vector<std::shared_ptr<const ShaderCall>>(plan.shaders.size());
+
+  const std::shared_ptr<const ShaderCall>& operator()(std::uint32_t k) {
     if (made[k]) return made[k];
     const ShaderPrep& p = plan.shaders[k];
     auto c = std::make_shared<ShaderCall>(p.fixed);
+    bool finite = true;
     for (const ShaderPrep::Value& v : p.values)
       for (std::uint32_t x = 0; x < v.size; ++x) {
         double given = value(v.node, S::PropertyId::ShaderElement, x);
@@ -84,18 +96,30 @@ std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan
         c->values.push_back(std::isfinite(given) ? eval::field_bits(v.type, given) : 0);
       }
     for (std::size_t t = 0; t < p.made.size(); ++t)
-      if (p.made[t] >= 0) c->textures[t].made = self(self, std::uint32_t(p.made[t]));
+      if (p.made[t] >= 0) c->textures[t].made = (*this)(std::uint32_t(p.made[t])), finite = finite && c->textures[t].made->finite;
     if (c->point == S::ShaderPoint::FrameFilter) {
       c->reach = float(value(p.node, S::PropertyId::ShaderReach, 0));
       finite = finite && std::isfinite(c->reach);
       if (!(c->reach > 0)) c->reach = 0;  // one zero
     }
+    c->finite = finite;
     seal(*c);
     return made[k] = std::move(c);
-  };
+  }
+};
+
+}  // namespace
+
+std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan, const PropertyAt& value, bool& finite) {
+  std::vector<std::shared_ptr<const ShaderCall>> out;
+  Calls call{plan, value};
   for (const std::uint32_t k : plan.effects)
-    if (value(plan.shaders[k].node, S::PropertyId::Visible, 0) != 0) out.push_back(call(call, k));
+    if (value(plan.shaders[k].node, S::PropertyId::Visible, 0) != 0) out.push_back(call(k)), finite = finite && out.back()->finite;
   return out;
+}
+
+std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value) {
+  return Calls{plan, value}(std::uint32_t(plan.place(node)));
 }
 
 }  // namespace palladion::scene::detail
@@ -108,7 +132,10 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
   std::vector<std::shared_ptr<const ShaderCall>> out;
   const auto plan = detail::shader_plan(eval::impl_of(scene), diagnostics);
   if (!plan) return std::nullopt;
-  if (plan->effects.empty()) return out;
+  std::set<std::uint32_t> materials;  // the Shader nodes of surfaces
+  for (const eval::NodePrep& p : eval::impl_of(scene).nodes)
+    if (p.shader >= 0) materials.insert(std::uint32_t(p.shader));
+  if (plan->effects.empty() && materials.empty()) return out;
   std::set<Hash> had;
   const auto keep = [&](auto&& self, const std::shared_ptr<const ShaderCall>& c) -> void {
     if (!had.insert(c->hash).second) return;
@@ -125,6 +152,11 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
     const eval::EvaluatedScene now = scene.evaluate(scene.step_times(frame, {})[0]);
     const auto value = [&](std::uint32_t node, S::PropertyId id, std::uint32_t x) { return now.nodes[node][id][x]; };
     for (const auto& c : detail::effects_at(*plan, value, here)) keep(keep, c);
+    for (const std::uint32_t node : materials) {  // shown then or not
+      const auto c = detail::material_at(*plan, node, value);
+      here = here && c->finite;
+      keep(keep, c);
+    }
     if (!here && finite)
       diagnostics.add(ir::code("SHADER_FIELD"), "frame " + std::to_string(frame) + " gives a shader's field or its reach a value that is no finite number");
     finite = finite && here;
