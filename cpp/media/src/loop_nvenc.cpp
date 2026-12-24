@@ -4,6 +4,7 @@
 // on another, in the order they were submitted.
 #include "loop_parts.h"
 #include "palladion/gpu/export.h"
+#include "palladion/media/hevc_messages.h"
 #include "palladion/media/hevc_repeats.h"
 #include "palladion/media/hevc_strips.h"
 #include "palladion/media/loop_encoder.h"
@@ -50,6 +51,18 @@ constexpr auto kDrainBound = std::chrono::seconds(10);
 // The most pictures from one the encoder keeps to the next it makes, just under what the writer can number (2^15).
 constexpr uint32_t kReach = 32000;
 
+// The constant QP of the pictures, and what is added to it for their chroma.
+struct Quantizer {
+    uint32_t qp;
+    int8_t chroma;
+};
+// PQ has the range of a graphic's colours in about a third of the codes that sRGB gives it, so an error of one code is seen
+// sooner. At these, patches of 4,160 colours come out as near as its codes can hold them, and a drawn scene's file is as
+// large as sRGB's or up to twice that. Any larger, or with chroma's equal to luma's, some are past a CIEDE2000 of 1.
+Quantizer quantizer(const LoopEncoderOptions& o) {
+    if (o.format.output != ir::OutputTransform::Pq) return {o.qp, 0};
+    return {o.qp - std::min(o.qp, 6u), -3};
+}
 // Frames between key frames.
 uint32_t keyInterval(const LoopEncoderOptions& o) {
     return o.keyframeInterval ? o.keyframeInterval : std::max(1u, 2 * o.format.rate.num / o.format.rate.den);
@@ -587,7 +600,9 @@ private:
         c.gopLength = gop;
         c.frameIntervalP = 1;  // I and P only: pictures leave in the order they came
         c.rcParams.rateControlMode = NV_ENC_PARAMS_RC_CONSTQP;
-        c.rcParams.constQP = {o_.qp, o_.qp, o_.qp};
+        const Quantizer q = quantizer(o_);
+        c.rcParams.constQP = {q.qp, q.qp, q.qp};
+        c.rcParams.cbQPIndexOffset = c.rcParams.crQPIndexOffset = q.chroma;
         c.rcParams.enableLookahead = 0;
         auto& h = c.encodeCodecConfig.hevcConfig;
         h.idrPeriod = gop;
@@ -596,16 +611,17 @@ private:
         h.inputBitDepth = h.outputBitDepth = ten ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
         // No motion and no filter crosses a strip's edge; each picture asks for it too.
         if (e.strip) h.enableConstrainedEncoding = h.disableDeblockAcrossSliceBoundary = 1;
+        const ColourTags& tags = videoTags(f.output);
         auto& v = h.hevcVUIParameters;
         v.videoSignalTypePresentFlag = 1;
         v.videoFormat = NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED;
-        v.videoFullRangeFlag = kVideoTags.fullRange ? 1 : 0;
+        v.videoFullRangeFlag = tags.fullRange ? 1 : 0;
         v.colourDescriptionPresentFlag = 1;
-        v.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES(kVideoTags.primaries);
-        v.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC(kVideoTags.transfer);
-        v.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS(kVideoTags.matrix);
+        v.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES(tags.primaries);
+        v.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC(tags.transfer);
+        v.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS(tags.matrix);
         v.chromaSampleLocationFlag = 1;
-        v.chromaSampleLocationTop = v.chromaSampleLocationBot = kVideoTags.chromaLocation;
+        v.chromaSampleLocationTop = v.chromaSampleLocationBot = tags.chromaLocation;
         NV_ENC_INITIALIZE_PARAMS& init = e.init;
         init = {NV_ENC_INITIALIZE_PARAMS_VER};
         init.encodeGUID = codec;
@@ -953,6 +969,7 @@ private:
     // collects what is queued, so that every surface comes back, and writes nothing more.
     void collect() {
         std::vector<std::vector<uint8_t>> parts(1 + encoder_->strips.size());
+        std::vector<uint8_t> told;
         bool open = false;  // the writer's part
         for (;;) {
             Queued q;
@@ -1008,7 +1025,8 @@ private:
             freed_.notify_all();
             if (!write) continue;
             t = Clock::now();
-            const std::span<const uint8_t> whole = strips_ ? joined(q, parts) : std::span<const uint8_t>(parts[0]);
+            std::span<const uint8_t> whole = strips_ ? joined(q, parts) : std::span<const uint8_t>(parts[0]);
+            if (withDisplayMessages(encoder_->format().output, whole, told)) whole = told;
             bool ok = !strips_ || !whole.empty();
             if (!ok) {
             } else if (encoder_->repeats()) {
@@ -1110,8 +1128,10 @@ private:
 
 std::string streamSettings(const LoopEncoderOptions& o) {
     const StripCut cut = stripCut(o.format.height);
-    return "loop/2 nvenc hevc p1 hq qp " + std::to_string(o.qp) + " key " + std::to_string(keyInterval(o)) +
-           (o.format.bits == 10 ? " main10" : "") + (o.repeats ? " repeats" : " every") +
+    const Quantizer q = quantizer(o);
+    return "loop/2 nvenc hevc p1 hq qp " + std::to_string(q.qp) + (q.chroma ? " chroma " + std::to_string(q.chroma) : "") +
+           " key " + std::to_string(keyInterval(o)) +
+           (o.format.bits == 10 ? " main10" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every") +
            (stripRows(o).empty() ? "" : " strips/2 " + std::to_string(cut.count) + " under " + std::to_string(cut.under) + " ahead " +
                                             std::to_string(ahead(std::max(o.ring, 1u))));
 }

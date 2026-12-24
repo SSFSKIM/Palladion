@@ -148,6 +148,8 @@ struct EngineJob {
   std::shared_ptr<JobSource> source;
   std::shared_ptr<const graph::RegistrySnapshot> registry;
   std::shared_ptr<const graph::ResolvedPreset> preset;
+  // They may still be being made (graph::Pipelines::begin): a frame waits for its own, before it takes any room, and one
+  // that the device refuses ends the job by name when a frame needs it.
   std::shared_ptr<const graph::Pipelines> pipelines;
   ir::Hash renderEpoch;
   std::vector<std::shared_ptr<Sink>> sinks;  // per stream
@@ -192,7 +194,9 @@ struct EngineOptions {
   // Every product is published, whatever else wants it.
   bool publishAll = false;
   // An edit's frame writes what it publishes in its own unit (graph::Resolution::own_unit), so its views share scratch
-  // with it and with each other; false: each has a unit of its own, and scratch of its own.
+  // with it and with each other; false: each has a unit of its own, and scratch of its own. A master's
+  // frame does so with the products of which it makes many (graph::Form::together); its others are read by frames that
+  // would then wait for the whole of it.
   bool hostProducts = true;
   // Tests only: resident ranges are written through staging copies, as where the device maps no resident memory.
   bool stageResident = false;
@@ -280,7 +284,7 @@ class Engine {
     std::size_t attempts = 0, products = 0, described = 0, frames = 0;
     std::size_t holds = 0;      // readback holds kept for outputs not yet committed or discarded
     std::size_t discarded = 0;  // readback holds dropped by DiscardHold so far (outputs never committed)
-    std::size_t claimsLooked = 0;  // claims the last reclaim looked up
+    std::uint64_t passedLooked = 0;  // generations the reclaims have looked for among the products, all in all
     std::size_t jobs = 0, streamThreads = 0;  // jobs not yet let go of; threads of streams not yet joined
   };
   Holding holding();
@@ -368,7 +372,12 @@ class Engine {
 
   void doLoad(const Effect& e);
   void doInstantiate(const Effect& e, bool retry);
-  gpu::RoomTicket buildInstance(const Effect& e, bool retry, Event& answer);
+  // The pipelines a new instance's frame needs and its job's set has not made yet.
+  struct Unmade {
+    std::shared_ptr<const graph::Pipelines> of;
+    std::vector<gpu::Pipeline*> pipelines;
+  };
+  gpu::RoomTicket buildInstance(const Effect& e, bool retry, Event& answer, Unmade& unmade);
   void doRecord(const Effect& e);
   bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
@@ -522,10 +531,11 @@ class Engine {
     std::vector<std::uint32_t> split;  // its publisher's
     std::uint64_t charge = 0;          // on the derived budget
     std::uint64_t used = 0;            // when it was last answered, by useClock_
+    std::vector<std::weak_ptr<gpu::Product>> names;  // whose structures its own name (graph::ProductRequest::names)
   };
   std::map<std::pair<Key, std::uint64_t>, Stored> products_;
   std::uint64_t useClock_ = 0;
-  std::size_t claimsLooked_ = 0;
+  std::uint64_t passedLooked_ = 0;
   struct Want {
     Where at;
     Key over = 0;  // the nearest product that every reader of this one there is under; 0: none

@@ -7,6 +7,7 @@
 //   PLD_N5_VIDEOS  the directory of packages.py's packages: the frames of
 //                  video_frames.h at 1080p and 4K, and three at eight steps
 //   PLD_N5_DRAWS   lists of draws (draws_file.h), by ':', at 1080p
+//   PLD_N5_WIRES   packages that aren't built (wire_file.h), by ':', their first frames at 1080p and 4K
 //   PLD_N5_ONLY    of the made frames those with one of these, by '|', in their names
 //   PLD_N5_SCALES  of the captures: 1 is 1080p (default "1,2")
 //   PLD_N5_FRAMES  most frames of a capture, spread over it (default 2)
@@ -14,17 +15,21 @@
 #include <cstdlib>
 #include <cstdio>
 #include <map>
+#include <set>
 #include <sstream>
 
+#include "../../view3d/tests/store.h"
 #include "cpu_corpus.h"
 #include "draws_file.h"
 #include "groups_fixture.h"
+#include "kept_scenes.h"
 #include "node_fixture.h"
 #include "paint_scenes.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/shaders/pld_coverage2d_control_shaders.h"
 #include "palladion/shaders/pld_overlay2d_control_shaders.h"
 #include "video_frames.h"
+#include "wire_file.h"
 
 namespace palladion::render::coverage2d::test {
 namespace {
@@ -77,6 +82,12 @@ std::vector<Input> made() {
       veils.push_back(star(400.f, .1f * float(i), 0, 0, {.02f * float(i), .5f, .9f, opaque && i == 7 ? 1.f : .06f}, i + 2));
     one(opaque ? "covered" : "veils", std::move(veils), {50, 40});
   }
+  // Draws outside the frame, by the hundred between two that show a tile each.
+  std::vector<scene::Draw2> away;
+  for (uint32_t i = 0; i < 900; ++i)
+    away.push_back(star(5.f, .1f * float(i), i % 150 < 3 ? float(i % 40) - 20 : 4000.f, i % 150 < 3 ? 6.f - float(i % 13) : -900.f,
+                        {.3f, float(i % 7) / 7, .8f, .6f}, i + 1));
+  one("draws outside the frame", std::move(away), {50, 40});
   // More segments in a tile than the fast kernels take, and in its pixels.
   out.push_back({"knot", knots(1500), 1, {1920, 1080}, std::cref(paths)});
   std::vector<scene::Draw2> deep;
@@ -85,7 +96,9 @@ std::vector<Input> made() {
                         {float(i % 11) / 11, float(i % 13) / 13, float(i % 17) / 17, i % 2 ? .01f : .3f}, i + 1));
   one("deep", std::move(deep), {33, 32});
   for (auto& s : testing::PaintScenes::all())
-    out.push_back({s.name, s.frame, 1, {uint32_t(s.width), uint32_t(s.height)}, std::cref(paths)});
+    out.push_back({s.name, s.frame, 1, {uint32_t(s.width), uint32_t(s.height)}, testing::scene_images});
+  for (auto& s : testing::KeptScenes::all())
+    out.push_back({s.name, s.frame, 1, {uint32_t(s.width), uint32_t(s.height)}, testing::scene_images});
   for (uint32_t seed = 0; seed < 80; ++seed) {
     const testing::Scene s = testing::random_scene(seed);
     out.push_back({"groups " + std::to_string(seed), testing::frame_of(s, seed % 2), 1, {uint32_t(s.width), uint32_t(s.height)}, std::cref(paths)});
@@ -102,6 +115,46 @@ std::vector<Input> made() {
       s.close();
     }
     out.push_back({"groups, deep", testing::frame_of(s), 1, {40, 40}, std::cref(paths)});
+  }
+  // What the small fold and the small cover pass leave to the deep ones: groups too deep for the first, as levels and as
+  // clips; too many draws; and paths of many segments in a tile, with some crowded into a pixel.
+  for (const bool clips : {false, true}) {
+    testing::Scene s(40, 40);
+    s.draw(testing::box(-9, -9, 60, 60), {.2f, .4f, .9f, 1});
+    for (int k = 0; k < 11; ++k) {
+      if (clips) s.open({.clipped = true}, testing::poly({{1.f + k, 2.3f}, {39, 4.f + k}, {22.f - k, 38}}));
+      else s.open({.blend = k % 2 ? BLEND_OVERLAY : BLEND_NORMAL, .opacity = .9f});
+      s.draw(testing::poly({{2.f + k, 3}, {38, 5.f + k}, {21.f - k, 37}}), {.9f, .09f * k, .3f, .8f});
+      s.draw(testing::poly({{3, 21.f + k}, {30.f + .5f * k, 11}, {33, 36}}), {.1f * k, .3f, .6f, .4f});
+    }
+    for (int k = 0; k < 11; ++k) {
+      s.draw(testing::poly({{4, 30.f - k}, {36, 26}, {30, 38}}), {.1f, .9f, .09f * k, .5f});
+      s.close();
+    }
+    out.push_back({clips ? "groups, many clips in one another" : "groups, deeper", testing::frame_of(s), 1, {40, 40}, std::cref(paths)});
+  }
+  {
+    const auto comb = [](float x, float y, float wide, int teeth) {
+      std::vector<curve::Point> p{{x, y + 9}};
+      for (int k = 0; k < teeth; ++k) p.push_back({x + wide * k / teeth, y + (k % 2 ? 5.2f : .3f * (k % 7))});
+      p.push_back({x + wide, y + 9});
+      return testing::poly(p);
+    };
+    testing::Scene s(60, 50);
+    s.draw(testing::box(-9, -9, 80, 80), {.9f, .8f, .6f, 1});
+    s.open({.opacity = .6f});
+    for (int k = 0; k < 90; ++k)
+      s.draw(testing::poly({{2.f + .3f * k, 3}, {55, 5.f + .4f * k}, {21.f - .2f * k, 47}}), {.01f * k, .9f - .01f * k, .3f, .1f});
+    s.close();
+    s.open({.clipped = true, .opacity = .8f}, comb(3.2f, 4.1f, 40, 120));
+    s.draw(testing::box(1, 1, 50, 40), {.2f, .9f, .4f, 1});
+    s.draw(comb(8.4f, 6.3f, 3.5f, 60), {.7f, .1f, .4f, .7f});
+    s.close();
+    s.open({.opacity = .5f});
+    s.draw(comb(20.4f, 26.3f, 14, 34), {.1f, .1f, .8f, 1});
+    s.draw(comb(17.6f, 24.9f, .8f, 12), {.8f, .1f, .1f, 1});
+    s.close();
+    out.push_back({"groups, many draws and segments", testing::frame_of(s), 1, {60, 50}, std::cref(paths)});
   }
   {  // a fade over an opaque ground, in solid colours alone
     testing::Scene s(40, 40);
@@ -221,19 +274,34 @@ template <class F>
 void each_real(F&& f) {
   each_capture(f);
   each_video_frame(f);
+  each_word("PLD_N5_WIRES", "", ':', [&](const std::string& file) {
+    const auto wire = testing::read_wire(file);
+    for (const int height : {1080, 2160})
+      f(Input{file.substr(file.rfind('/') + 1) + " x" + std::to_string(height), wire.frame, 1, {uint32_t(wire.width(height)), uint32_t(height)}, wire.resources()});
+  });
   each_word("PLD_N5_DRAWS", "", ':', [&](const std::string& file) {
     f(Input{file.substr(file.rfind('/') + 1), testing::read_draws(file, 1920, 1080), 1, {1920, 1080},
             [](const ir::Hash&) { return std::span<const uint8_t>{}; }});
   });
 }
 
+// A painted pixel is worked out in binary32, whose operations the kernels ask to be rounded each by itself (NoContraction).
+// KosmicKrisp, the Vulkan driver over Metal that no film is made on, does not keep to that: a half float may be one off.
+bool rounds_alike(uint32_t a, uint32_t b) {
+  if (a == b) return true;
+  static const bool loose = gpu::testkit::executor() == "kosmickrisp";
+  const auto near = [](uint32_t x, uint32_t y) { return x + 1 >= y && y + 1 >= x; };
+  return loose && near(a & 0xffffu, b & 0xffffu) && near(a >> 16, b >> 16);
+}
+
 struct Differences {
-  uint64_t frames = 0, fronted = 0, colour = 0, points = 0, records = 0, ids = 0;
+  uint64_t frames = 0, fronted = 0, stacked = 0, parts = 0, colour = 0, points = 0, records = 0, ids = 0;
   std::string first;
   uint64_t all() const { return colour + points + records + ids; }
 };
 void compare(const std::string& name, const Pixels& got, const Pixels& want, Differences& d) {
   ++d.frames;
+  const uint64_t before = d.all();
   ASSERT_EQ(got.y5.size(), want.y5.size()) << name;
   const auto miss = [&](const char* what, uint64_t pixel, uint32_t a, uint32_t b) {
     if (!d.first.empty()) return;
@@ -245,8 +313,9 @@ void compare(const std::string& name, const Pixels& got, const Pixels& want, Dif
     d.first = s;
   };
   for (uint64_t i = 0; i < got.y5.size(); ++i)
-    if (got.y5[i] != want.y5[i]) ++(i % 4 < 2 ? d.colour : d.points), miss(i % 4 < 2 ? "colour" : "point alpha", i / 4, got.y5[i], want.y5[i]);
-  ASSERT_EQ(got.records.size(), want.records.size()) << name;
+    if (!rounds_alike(got.y5[i], want.y5[i])) ++(i % 4 < 2 ? d.colour : d.points), miss(i % 4 < 2 ? "colour" : "point alpha", i / 4, got.y5[i], want.y5[i]);
+  if (got.records.empty()) ++d.stacked;
+  else ASSERT_EQ(got.records.size(), want.records.size()) << name;
   for (uint64_t i = 0; i < got.records.size(); ++i)
     if (got.records[i] != want.records[i]) {
       ++d.records;
@@ -256,12 +325,14 @@ void compare(const std::string& name, const Pixels& got, const Pixels& want, Dif
     }
   for (uint64_t i = 0; i < got.ids.size(); ++i)
     if (got.ids[i] != want.ids[i]) ++d.ids, miss("id", i, got.ids[i], want.ids[i]);
+  if (d.all() != before) std::printf("{\"differs\": \"%s\", \"words\": %llu}\n", name.c_str(), (unsigned long long)(d.all() - before));
 }
 
 struct Arm {
   Options options = records();
   Tuning tuning;
   bool stepped = false;  // the stepped capture, which has no ids
+  bool resident = false;  // the pictures lie in resident memory
 };
 
 // One registry and its pipelines on a device, for many frames.
@@ -272,28 +343,36 @@ struct Bench {
   Tuning tuning;
   bool stepped;
   std::string error;
+  std::optional<view3d::TestStore> store;
 
   Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, kGroup, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped) {
+    if (arm.resident) store.emplace(device);
     pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
   }
   // Runs one frame; `after` sees the frame's data too.
   template <class F>
   void frame(const Input& in, F&& after) {
     ASSERT_TRUE(pipelines) << error;
-    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, !stepped);
+    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, !stepped, LightSteps::Cpu, store ? &*store : nullptr);
     ASSERT_TRUE(f.error.empty()) << in.name << ": " << f.error;
-    const auto made = graph::instantiate(f.ic);
+    auto made = graph::instantiate(f.ic);
     ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
     std::string why;
-    const Pixels got = run(f, *made.instance, why);
+    Pixels got = run(f, *made.instance, why);
+    if (got.layer_words) {
+      room_for_layers(f, got.layer_words);
+      made = graph::instantiate(f.ic), why.clear();
+      ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
+      got = run(f, *made.instance, why);
+    }
     ASSERT_TRUE(why.empty()) << in.name << ": " << why;
     after(f, *made.instance, got);
   }
 };
 
 void say(const char* arm, const Differences& d, double seconds) {
-  std::printf("{\"arm\": \"%s\", \"frames\": %llu, \"fronted\": %llu, \"colour_words\": %llu, \"point_words\": %llu, \"record_words\": %llu, \"ids\": %llu, \"seconds\": %.1f}\n",
-              arm, (unsigned long long)d.frames, (unsigned long long)d.fronted, (unsigned long long)d.colour, (unsigned long long)d.points,
+  std::printf("{\"arm\": \"%s\", \"frames\": %llu, \"fronted\": %llu, \"stacked\": %llu, \"layer_parts\": %llu, \"colour_words\": %llu, \"point_words\": %llu, \"record_words\": %llu, \"ids\": %llu, \"seconds\": %.1f}\n",
+              arm, (unsigned long long)d.frames, (unsigned long long)d.fronted, (unsigned long long)d.stacked, (unsigned long long)d.parts, (unsigned long long)d.colour, (unsigned long long)d.points,
               (unsigned long long)d.records,
               (unsigned long long)d.ids, seconds);
   if (!d.first.empty()) std::printf("{\"arm\": \"%s\", \"first\": \"%s\"}\n", arm, d.first.c_str());
@@ -307,7 +386,7 @@ Differences against_cpu(gpu::Device& device, const char* name, const Arm& arm, b
   const auto one = [&](const Input& in) {
     bench.frame(in, [&](const NodeFrame& f, const graph::Instance& in_, const Pixels& got) {
       compare(in.name, got, finished(f), d);
-      d.fronted += f.fronted(in_);
+      d.fronted += f.fronted(in_), d.parts += f.parts;
       if (arm.options.members != Options::Members::Both || device.deviceClass() != gpu::DeviceClass::VulkanCore) return;
       for (const auto& step : in.frame->overlay)
         if (const FrontData* front = step ? f.data->find_front(step->hash) : nullptr)  // none for a step that draws nothing
@@ -336,6 +415,30 @@ TEST(CoverageCompose, TheFrontPassesGiveTheCpusPixelsAndIds) {
   const Differences diff = against_cpu(*d, "front", arm, true);
   EXPECT_EQ(diff.all(), 0u);
   EXPECT_EQ(diff.fronted != 0, d->deviceClass() == gpu::DeviceClass::VulkanCore);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// Pictures that lie in the device's resident memory are read as those that come with the frame.
+TEST(CoverageCompose, TheResidentPicturesGiveTheSameBytes) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  for (const Options& options : {records(), fronted()}) {
+    Arm arm;
+    arm.options = options;
+    arm.resident = true;
+    Bench bench(*d, arm);
+    Differences diff;
+    size_t ranges = 0;
+    for (const Input& in : made())
+      if (std::ranges::any_of(in.frame->overlay, [](const auto& o) { return o && std::ranges::any_of(o->draws, [](const auto& x) { return bool(x->picture); }); }))
+        bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) {
+          compare(in.name, got, finished(f), diff);
+          if (const auto& set = f.data->residents()) ranges += set->size();
+        });
+    EXPECT_GT(diff.frames, 20u);
+    EXPECT_GT(ranges, 20u);
+    EXPECT_EQ(diff.all(), 0u) << diff.first;
+  }
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
@@ -388,11 +491,17 @@ TEST(CoverageCompose, ARetriedFrameGivesTheSameBytes) {
   for (const Input& in : made()) {
     NodeFrame f(*d, bench.reg, in.frame, in.resources, in.size, in.steps, {}, nullptr, bench.pipelines);
     ASSERT_TRUE(f.error.empty()) << f.error;
-    const auto first = graph::instantiate(f.ic);
+    auto first = graph::instantiate(f.ic);
     ASSERT_TRUE(first.instance) << first.error;
     std::string why;
     std::shared_ptr<gpu::Frame> held;
-    run(f, *first.instance, why, &held);
+    if (const uint64_t words = run(f, *first.instance, why, &held).layer_words) {
+      held->release(), held.reset(), why.clear();
+      room_for_layers(f, words);
+      first = graph::instantiate(f.ic);
+      ASSERT_TRUE(first.instance) << first.error;
+      run(f, *first.instance, why, &held);
+    }
     ASSERT_TRUE(why.empty()) << why;
     graph::UnitOutcome out(first.instance->units[0].graph.segments.size());
     out.at(0).verdict.retry = true;
@@ -425,7 +534,7 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
   const auto one = [&](const Input& in) {
     bench.frame(in, [&](const NodeFrame& f, const graph::Instance& instance, const Pixels& got) {
       compare(in.name, got, finished(f), diff);
-      if (in.steps != 1) return;  // which slot is which step's is not known here
+      if (in.steps != 1 || f.data->cut(in.frame->overlay[0]->hash)) return;  // which slot is which step's or run's is not known here
       ASSERT_EQ(got.found.size(), 1u) << in.name;
       const StepData& s = *f.data->find(in.frame->overlay[0]->hash);
       std::map<std::string, graph::Count> counts;
@@ -433,6 +542,9 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
         auto& c = counts.try_emplace(name, graph::Count{name, 0, 0}).first->second;
         c.total += n, c.worst = std::max(*c.worst, n);
       };
+      std::set<uint32_t> leveled;  // drawn by the kernels of levels: with some, or with a rare paint
+      for (const TileList* l : {&s.lists.few, &s.lists.many})
+        for (uint32_t k = 0; k < l->count; ++k) leveled.insert(s.lists.tiles[l->first + 2 * k]);
       const uint32_t* w = got.found[0].data();
       for (size_t t = 0; t < got.found[0].size() / kFoundWords; ++t, w += kFoundWords) {
         const TileWork e = edged_work(*s.drawn, t), x = complex_work(*s.drawn, t);
@@ -449,7 +561,7 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
         if (flat) continue;
         add(kEdgedTiles, 1);
         if (c.complex) add(kComplexTiles, 1);
-        if (c.levels > 1) add(kLevelEntries, c.levels * (e.entries + x.batch_entries));
+        if (leveled.contains(uint32_t(t))) add(kLevelEntries, std::max(uint32_t(c.levels), kFewLevels) * (e.entries + x.batch_entries));
         add(kEdgedEntries, c.complex == 256 ? e.entries : w[0]), add(kEdgedPayload, w[1]);
         if (w[7]) add(kComplexEntries, w[4]), add(kComplexMasks, w[5]);
       }

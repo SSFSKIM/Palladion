@@ -68,6 +68,9 @@
 //   pld-scene runs <package> [--steps n] [--frames a:b]
 //       The runs of frames the opened scene proves equal (OpenedScene::runs) and what listing them costs, beside a
 //       proof per pair of neighbours (holds_between); exits 1 where the two differ. Untimed figures.
+//   pld-scene layers <package> [--steps n] [--frames a:b]
+//       What the frames keep as pictures while it moves (Worker::describe's `layers`): a line for each stretch of
+//       frames that keep the same, with the draws each picture stands for; and what the choice costs. Untimed figures.
 // Every --steps takes a --shutter-angle beside it: the degrees of the frame the steps cover, 360 (all of it) without.
 #include <algorithm>
 #include <atomic>
@@ -427,13 +430,13 @@ int open_table(const Args& a) {
   std::printf(
       "{\"package\": \"%s\", \"nodes\": %u, \"steps\": %u, \"varying_steps\": %u, \"varying_nodes\": %u, "
       "\"resident_nodes\": %u, \"memo_nodes\": %u, \"paint_order_static\": %s, \"overlay_resident\": %s, "
-      "\"resident_scene_bytes\": %zu, \"held_bytes\": %zu, \"duration\": %lld,\n"
+      "\"objects3\": %u, \"parts3\": %u, \"resident_scene_bytes\": %zu, \"held_bytes\": %zu, \"duration\": %lld,\n"
       " \"production_ms\": {\"read\": %.3f, \"verify\": %.3f, \"create\": %.3f},\n"
       " \"n1_ms\": {\"read\": %.3f, \"verify\": %.3f, \"create\": %.3f, \"analysis\": %.3f, \"resident\": %.3f, "
       "\"records\": %.3f, \"presence\": %.3f}",
       path.c_str(), c.nodes, c.steps, c.varying_steps, c.varying_nodes, c.resident_nodes, c.memo_nodes,
-      c.paint_order_static ? "true" : "false", c.overlay_resident ? "true" : "false", c.resident_scene_bytes, opened->held_bytes(),
-      static_cast<long long>(opened->duration()), p_read, p_verify, p_create, s.read_ms,
+      c.paint_order_static ? "true" : "false", c.overlay_resident ? "true" : "false", c.objects3, c.parts3,
+      c.resident_scene_bytes, opened->held_bytes(), static_cast<long long>(opened->duration()), p_read, p_verify, p_create, s.read_ms,
       s.verify_ms, s.create_ms, s.analysis_ms, s.resident_ms, s.records_ms, s.presence_ms);
   std::printf(",\n %s", d19_json(c).c_str());
   scene::WorkerOptions worker_options;
@@ -2095,6 +2098,10 @@ static std::uint64_t read_whole(const scene::FrameDescription& d) {
       for (const std::uint8_t v : x->geometry.path->verbs) sum += v;
       for (const scene::Vec2& p : x->geometry.path->points) sum += std::uint64_t(p[0] > p[1]);
     }
+  d.scene3->each_draw([&](std::uint32_t number, const scene::Draw3& x) {
+    sum += x.mesh.bytes[0] + x.entity + number + std::uint64_t(x.material.metalness > 0);
+    for (const scene::Pose& p : x.model) sum += std::uint64_t(p.at[0] > p.at[1]);
+  });
   return sum;
 }
 
@@ -2211,6 +2218,8 @@ int describe_cmd(const Args& a) {
       c.records_kept += x.records_kept, c.records_moved += x.records_moved;
       c.blocks.held += x.blocks.held, c.blocks.held_bytes += x.blocks.held_bytes, c.blocks.made += x.blocks.made;
       c.blocks.spare += x.blocks.spare, c.blocks.spare_bytes += x.blocks.spare_bytes;
+      c.runs3_kept += x.runs3_kept, c.runs3_found += x.runs3_found, c.runs3_made += x.runs3_made;
+      c.runs3_written += x.runs3_written, c.draws3_written += x.draws3_written;
       c.memo_gated += x.memo_gated;
       c.geometry.hits += x.geometry.hits, c.geometry.misses += x.geometry.misses;
       c.narrow.hits += x.narrow.hits, c.narrow.misses += x.narrow.misses;
@@ -2223,7 +2232,8 @@ int describe_cmd(const Args& a) {
                 "\"advance_ms\": %.4f, \"varies_ms\": %.4f, "
                 "\"overlay_ms\": %.4f, \"overlay_hash_ms\": %.4f, \"steps_run\": %.1f, \"records_made\": %.1f, "
                 "\"records_kept\": %.1f, \"records_moved\": %.1f, \"blocks\": {\"made\": %llu, \"held\": [%zu, %zu], "
-                "\"spare\": [%zu, %zu]}, \"memo\": {\"geometry\": [%llu, %llu], \"gated\": %llu, \"narrow\": [%llu, %llu]}, "
+                "\"spare\": [%zu, %zu]}, \"runs3\": {\"objects\": %u, \"parts\": %u, \"kept\": %llu, \"found\": %llu, "
+                "\"made\": %llu, \"written\": %llu, \"draws_written\": %llu}, \"memo\": {\"geometry\": [%llu, %llu], \"gated\": %llu, \"narrow\": [%llu, %llu]}, "
                 "\"refused\": %llu}\n",
                 lanes, (long long)block, steps, (long long)n, wall, double(n) * 1e3 / wall, total / double(n),
                 std::accumulate(cpu.begin(), cpu.end(), 0.0) / double(n),
@@ -2234,8 +2244,10 @@ int describe_cmd(const Args& a) {
                 ms(c.advance_ns), ms(c.varies_ns), ms(c.overlay_ns), ms(c.overlay_hash_ns),
                 double(c.steps_run) / double(n), double(c.records_made) / double(n), double(c.records_kept) / double(n),
                 double(c.records_moved) / double(n), static_cast<unsigned long long>(c.blocks.made), c.blocks.held,
-                c.blocks.held_bytes, c.blocks.spare, c.blocks.spare_bytes,
-                static_cast<unsigned long long>(c.geometry.hits), static_cast<unsigned long long>(c.geometry.misses),
+                c.blocks.held_bytes, c.blocks.spare, c.blocks.spare_bytes, opened->counts().objects3, opened->counts().parts3,
+                static_cast<unsigned long long>(c.runs3_kept), static_cast<unsigned long long>(c.runs3_found),
+                static_cast<unsigned long long>(c.runs3_made), static_cast<unsigned long long>(c.runs3_written),
+                static_cast<unsigned long long>(c.draws3_written), static_cast<unsigned long long>(c.geometry.hits), static_cast<unsigned long long>(c.geometry.misses),
                 static_cast<unsigned long long>(c.memo_gated), static_cast<unsigned long long>(c.narrow.hits),
                 static_cast<unsigned long long>(c.narrow.misses), static_cast<unsigned long long>(refused.load()));
     std::fflush(stdout);
@@ -2249,9 +2261,59 @@ int describe_cmd(const Args& a) {
   return 0;
 }
 
+int layers_cmd(const Args& a) {
+  using Clock = std::chrono::steady_clock;
+  const auto ms = [](Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); };
+  if (a.pos.empty()) return 2;
+  ir::Diagnostics d;
+  const auto opened = scene::OpenedScene::open_file(a.pos[0], d);
+  if (!opened) return 1;
+  const auto [first, last0] = frames_of(a);
+  const std::int64_t last = last0 < 0 ? opened->duration() : last0;
+  const eval::Shutter shutter = shutter_of(a);
+  scene::Worker with(opened), without(opened);
+  double cost[2] = {}, once[2] = {}, most = 0;
+  std::string held;
+  std::int64_t from = first;
+  const auto told = [&](std::int64_t to) {
+    if (to > from) std::printf("%6lld-%-6lld %s\n", static_cast<long long>(from), static_cast<long long>(to - 1), held.c_str());
+  };
+  for (std::int64_t f = first; f < last; ++f) {
+    ir::Diagnostics x;
+    const auto t0 = Clock::now();
+    const auto plain = without.describe(f, shutter, x);
+    const double t_plain = ms(t0);
+    const auto t1 = Clock::now();
+    const auto got = with.describe(f, shutter, x, true);
+    const double t_got = ms(t1);
+    if (!plain || !got) return 1;
+    if (f == first) once[0] = t_plain, once[1] = t_got;
+    else cost[0] += t_plain, cost[1] += t_got, most = std::max(most, t_got);
+    std::string now;  // from the back: the draws between pictures counted, and the pictures by name
+    std::size_t kept = 0, drawn = 0, between = 0;
+    const auto listed = [&] {
+      if (between) now += " " + std::to_string(between);
+      between = 0;
+    };
+    for (const scene::Draw2* q : got->overlay[0]->draws)
+      if (q->picture && q->picture->soft && q->picture->kept > 0)
+        listed(), now += " [" + q->picture->soft->hash.hex().substr(0, 6) + " " + std::to_string(q->picture->soft->content->draws.size()) + "]", ++kept;
+      else
+        ++drawn, ++between;
+    listed();
+    now = std::to_string(kept) + " kept, " + std::to_string(drawn) + " drawn of " + std::to_string(plain->overlay[0]->draws.size()) + ":" + now;
+    if (f > first && now != held) told(f), from = f;
+    held = now;
+  }
+  told(last);
+  const double n = std::max<double>(1, double(last - first - 1));
+  std::printf("ms a frame: %.4f without, %.4f with (the most %.3f); the first frame %.3f and %.3f\n", cost[0] / n, cost[1] / n, most, once[0], once[1]);
+  return 0;
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|describe|reruns|runs|record-form|leaf-table|view-forms ...\n");
+    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|describe|reruns|runs|layers|record-form|leaf-table|view-forms ...\n");
     return 2;
   }
   const std::string cmd = argv[1];
@@ -2272,9 +2334,10 @@ int main(int argc, char** argv) {
   else if (cmd == "describe") rc = describe_cmd(a);
   else if (cmd == "reruns") rc = reruns_cmd(a);
   else if (cmd == "runs") rc = runs_cmd(a);
+  else if (cmd == "layers") rc = layers_cmd(a);
   else if (cmd == "record-form") rc = record_form(a);
   else if (cmd == "leaf-table") rc = leaf_table_cmd(a);
   else if (cmd == "view-forms") rc = view_forms(a);
-  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|describe|reruns|runs|record-form|leaf-table|view-forms <package> ...\n");
+  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|describe|reruns|runs|layers|record-form|leaf-table|view-forms <package> ...\n");
   return rc;
 }

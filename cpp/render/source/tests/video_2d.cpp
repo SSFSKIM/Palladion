@@ -102,6 +102,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
                         bool passes) {
   source::Parts parts;
   parts.overlay = overlay;
+  if (const char* layers = std::getenv("PLD_LAYERS")) parts.layers = number(layers) != 0;  // 0: everything drawn in every frame
   return source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
     auto& settings = *preset.settings;
     settings.output_width = format.width;
