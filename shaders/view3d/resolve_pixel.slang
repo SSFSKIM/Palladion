@@ -9,7 +9,7 @@
 #include "lit.slang"
 static float litDepth;  // of the pixel in hand
 #endif
-#ifdef VIEW_RANGES
+#if defined(VIEW_RANGES) || defined(VIEW_EDGES)
 float ocioTableAt(uint i) { return ((float*)(gRes.edges + 1))[gRes.edges->tables + i]; }
 #include "finished.slang"
 static Finished shownHere;  // the pixel in hand, for its tile's range

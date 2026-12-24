@@ -163,7 +163,7 @@ struct Edges {
 };
 static_assert(sizeof(Edges) == 104);
 struct Cleaned {
-  std::uint64_t step, draws, heads, report, store, shaded, counts, picked, parts;
+  std::uint64_t step, frame, heads, report, store, shaded, counts, picked, parts;
   std::uint32_t room, pad;
   std::uint64_t films, opaque_draw, opaque_depth, ow, s, edge;
 };

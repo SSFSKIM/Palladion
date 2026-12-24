@@ -19,18 +19,17 @@ Finished loadFinished(Texture2D<float4> ow, Texture2D<float4> s, int2 p) { retur
 
 float shownDecode(float x) { return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4); }
 float shownReinhard(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
-// The colour that a viewer sees, in OKLab times 100, where a distance of 2 can just be seen. `look`: a view transform's
-// number as the composite has it, 1 its own curve; its tables are ocioTableAt's.
+// What the look makes of radiance, in display-linear light. `look`: a view transform's number as the composite has it, 1 its
+// own curve; its tables are ocioTableAt's.
+float3 shownLight(float3 x, uint look) {
+    if (look == 1u) return float3(shownReinhard(x.x), shownReinhard(x.y), shownReinhard(x.z));
+    const float3 e = ocioViewTransform(look, x);
+    return float3(shownDecode(e.x), shownDecode(e.y), shownDecode(e.z));
+}
+// The colour that a viewer sees, in OKLab times 100, where a distance of 2 can just be seen.
 float3 shownLab(Finished f, uint look) {
     float3 c = f.o;
-    if (f.w > 0.0) {
-        const float3 x = f.s / f.w;
-        if (look == 1u) c += f.w * float3(shownReinhard(x.x), shownReinhard(x.y), shownReinhard(x.z));
-        else {
-            const float3 e = ocioViewTransform(look, x);
-            c += f.w * float3(shownDecode(e.x), shownDecode(e.y), shownDecode(e.z));
-        }
-    }
+    if (f.w > 0.0) c += f.w * shownLight(f.s / f.w, look);
     c = saturate(c);
     const float3 m = pow(float3(dot(c, float3(0.4122214708, 0.5363325363, 0.0514459929)), dot(c, float3(0.2119034982, 0.6806995451, 0.1073969566)),
                                 dot(c, float3(0.0883024619, 0.2817188376, 0.6299787005))), 1.0 / 3.0);

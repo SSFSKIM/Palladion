@@ -73,7 +73,7 @@ struct Resolve {
 #include "edge_types.slang"
 struct Resolve {
     StepUniforms* step;
-    DrawRec* draws;
+    EdgeFrame* edges;     // the draws are `shaded`'s
     uint* heads;
     ResolveReport* report;
     uint* store;

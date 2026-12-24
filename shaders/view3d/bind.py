@@ -82,7 +82,7 @@ import palladion.gpu.bump;
 #else
 """ + glyph + '#include "raster.slang"\n#endif\n'
     bindings += """
-#ifdef VIEW_RANGES
+#if defined(VIEW_RANGES) || defined(VIEW_EDGES)
 #define SCENE_DRAWS gScene.shaded->draws
 #else
 #define SCENE_DRAWS gScene.draws
