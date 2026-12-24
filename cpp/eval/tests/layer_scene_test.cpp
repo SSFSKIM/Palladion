@@ -217,44 +217,75 @@ TEST(PlaceInRead, FollowsTheDistancesAndTheLayouts) {
   near(s.place(h, 5), {2, 0, 5}, "it keeps its true size and its place across");
 }
 
-TEST(PlaceInRead, OfWhatDoesNotStandAlikeIsRefusedByName) {
-  {
-    World w;  // never alike
-    const auto l = w.layer(10), out = w.s.group();
-    w.holder(l, C::PlaceIn, out);
-    EXPECT_NE(w.refused().find("never stand alike"), std::string::npos);
+/// The camera and the view group move over all 20 frames.
+void move_the_camera(World& w) {
+  w.s.tween(w.camera, P::Translation, w.whole, constant({0, 0, 20}), constant({2, 3, 15}));
+  w.s.tween(w.camera, P::Angle, w.whole, constant({0}), constant({1}));
+  w.s.tween(w.view, P::Translation, w.whole, constant({0, 0, 0}), constant({3, 1, 0}));
+}
+
+TEST(PlaceInRead, OfOneInTheWorldAndOneThatIsFlatIsTheLayoutsOwn) {
+  World w;
+  const auto l = w.layer(10), flat = w.at(w.view, {4, 1, 2}), part = w.at(l, {1, 0, 5});
+  w.s.base(part, P::Scale, constant({2, 2, 1}));
+  move_the_camera(w);
+  const auto to = w.holder(flat, C::PlaceIn, part), back = w.holder(part, C::PlaceIn, flat);
+  const Shown s(w);
+  for (const int f : {0, 13}) {
+    near(s.place(to, f), {1.5, 0.5, 1}, "a flat lamp; the part's Distance counts for nothing");
+    near(s.place(back, f), {-3, -1, 5}, "a lamp in the world");
   }
+  EXPECT_EQ(s.place(to, 0), s.place(to, 13)) << "to the bit, so that a picture lit by it is kept";
+  EXPECT_EQ(s.place(back, 0), s.place(back, 13));
+}
+
+TEST(PlaceInRead, OfWhatIsFixedAndWhatIsNotGoesByTheirOwnCoordinates) {
+  World w;
+  const auto fixed = w.s.group(), flat = w.at(w.view, {1, 1, 0}), in_world = w.at(w.layer(40), {2, 0, 0});
+  w.s.base(fixed, P::Translation, constant({0, 3, 1}));
+  move_the_camera(w);
+  const auto a = w.holder(fixed, C::PlaceIn, flat), b = w.holder(flat, C::PlaceIn, fixed), c = w.holder(fixed, C::PlaceIn, in_world);
+  const Shown s(w);
+  for (const int f : {0, 13}) {
+    near(s.place(a, f), {-1, 2, 1});
+    near(s.place(b, f), {1, -2, 0});
+    near(s.place(c, f), {-2, 3, 1});
+  }
+}
+
+TEST(PlaceInRead, KeepsItsValueAsOneOfTheTwoPassesIntoTheWorld) {
+  World w;
+  const auto l = w.s.group(w.view), lamp = w.at(l, {4, 1, 2}), part = w.at(w.view, {1, 0, 0});
+  w.s.base(l, P::Distance, constant({10}));
+  w.entry(l, S::Stands::World, start(w.after(8, 1)));
+  w.s.tween(l, P::WorldChoice, w.after(8, 0), constant({0}), constant({1}));
+  move_the_camera(w);
+  const auto h = w.holder(lamp, C::PlaceIn, part);
+  const Shown s(w);
+  for (const int f : {0, 7, 8, 15}) near(s.place(h, f), {3, 1, 2}, std::to_string(f));
+}
+
+TEST(PlaceInRead, OfALayerWhoseChoiceNamesNoEntryIsAsOfAFlatOne) {
+  World w;  // a hidden lamp's; a layer that is shown is refused for it
+  const auto l = w.s.group(w.view), lamp = w.at(l, {4, 1, 2}), part = w.at(w.view, {1, 0, 0});
+  w.entry(l);
+  w.s.base(l, P::Distance, constant({10}));
+  w.s.base(l, P::Visible, constant({0}));
+  w.s.tween(l, P::WorldChoice, w.whole, constant({0}), constant({1}));
+  const auto h = w.holder(lamp, C::PlaceIn, part);
+  near(Shown(w).place(h, 5), {3, 1, 2});
+}
+
+TEST(PlaceInRead, IsOfTwoThatAreDrawnIn2D) {
   {
     World w;  // a 3D node
     const auto l = w.layer(10);
     w.holder(w.camera, C::PlaceIn, l);
     EXPECT_NE(w.refused().find("not drawn in 2D"), std::string::npos);
   }
-  {
-    World w;  // no part
-    w.holder(w.view, C::PlaceIn);
-    EXPECT_NE(w.refused().find("names no part"), std::string::npos);
-  }
-  World w;  // one passes into the world and the other stays: named in the frames that use it
-  const auto a = w.s.group(w.view), b = w.layer(10), h = w.s.group();
-  w.s.base(a, P::Distance, constant({10}));
-  w.entry(a);
-  w.s.tween(a, P::WorldChoice, w.after(8, 0), constant({0}), constant({1}));
-  S::ClipContentUnion u;
-  S::ExprClipT c;
-  c.value = std::make_unique<S::ExprRefT>();
-  c.value->outputs = {read(w.s, a, C::PlaceIn, 0, b).id};
-  u.Set(std::move(c));
-  w.s.clip(h, P::Angle, w.after(4, 10), std::move(u));
-  const Shown s(w);
-  ASSERT_TRUE(s.e);
-  const auto shown = [&](std::int64_t f) {
-    ir::Diagnostics d;
-    return s.e->snapshot(f, {}, d) ? "" : messages(d);
-  };
-  EXPECT_EQ(shown(3), "") << "not used yet";
-  EXPECT_NE(shown(5).find("one is flat and the other in the world"), std::string::npos) << "\"" << shown(5) << "\"";
-  EXPECT_EQ(shown(9), "");
+  World w;  // no part
+  w.holder(w.view, C::PlaceIn);
+  EXPECT_NE(w.refused().find("names no part"), std::string::npos);
 }
 
 TEST(PlaceInRead, APartWithoutASizeHasNoPlaceForAnything) {
@@ -424,37 +455,21 @@ struct Passing : World {
   }
 };
 
-TEST(PlaceInRead, ACaptureOfWhatDidNotStandAlikeIsRefusedWhileItHolds) {
+TEST(PlaceInRead, ACaptureThroughAHiddenTrackerHasItsValueInWhatIsShown) {
   Passing w;
-  const auto n = w.square();
-  progress(w, n, P::Opacity, w.after(4, 8), read(w.s, w.a, C::PlaceIn, 0, w.b, true) + w.s.b.constant(1));
+  const auto lamp = w.at(w.a, {0.25, 0, 0}), n = w.square();
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  const auto tracker = w.s.add(std::move(k), 0, "ValueTracker");
+  w.s.base(tracker, P::Value, expr({read(w.s, lamp, C::PlaceIn, 0, w.b).id, w.s.b.constant(0).id}));
+  const E of = s_read(w.s, tracker, P::Value);
+  w.s.pkg->composition->reads.back()->captured = true;
+  progress(w, n, P::Opacity, w.after(4, 8), of);
   const Shown s(w);
-  EXPECT_EQ(refusal(s, 3), "") << "not begun";
-  for (const std::int64_t f : {5, 9, 15})  // while it runs, once the two do stand alike, and as its end holds
-    EXPECT_NE(refusal(s, f).find("at frame 4, where its clip starts, and of the two one is flat and the other in the world"), std::string::npos)
-        << f << " \"" << refusal(s, f) << "\"";
-}
-
-TEST(PlaceInRead, WhatNothingShownAsksForIsNoFault) {
-  Passing w;
-  const auto n = w.square();
-  w.s.base(n, P::Opacity, expr({(read(w.s, w.a, C::PlaceIn, 0, w.b) + w.s.b.constant(1)).id}));
-  w.s.base(n, P::Visible, constant({0}));
-  w.s.tween(n, P::Visible, w.after(6, 0), constant({0}), constant({1}));
-  const Shown s(w);
-  EXPECT_EQ(refusal(s, 3), "") << "it is hidden";
-  EXPECT_NE(refusal(s, 7).find("one is flat and the other in the world"), std::string::npos);
-  EXPECT_EQ(refusal(s, 9), "");
-}
-
-TEST(PlaceInRead, WhatIsShownByAHiddenNodesValueIsAFault) {
-  Passing w;
-  const auto n = w.square(), shown = w.square();
-  w.s.base(n, P::Visible, constant({0}));
-  w.s.base(n, P::Opacity, expr({(read(w.s, w.a, C::PlaceIn, 0, w.b) + w.s.b.constant(1)).id}));
-  w.s.base(shown, P::Opacity, expr({s_read(w.s, n, P::Opacity).id}));
-  const Shown s(w);
-  EXPECT_NE(refusal(s, 3).find("one is flat and the other in the world"), std::string::npos);
+  for (const std::int64_t f : {3, 5, 9, 15}) EXPECT_EQ(refusal(s, f), "") << f;
+  ASSERT_TRUE(s.e);
+  for (const std::int64_t f : {5, 9, 15})  // while it runs, once both stand in the world, and as its end holds
+    EXPECT_EQ(s.e->evaluate(s.e->grid().frame_start(f)).nodes[n][P::Opacity][0], 0.25) << f;
 }
 
 TEST(PlaceInRead, OfALampThatIsTheLayerItselfCountsNoHeightAbove) {

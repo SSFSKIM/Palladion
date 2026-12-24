@@ -124,17 +124,35 @@ TEST_F(World2dGpu, WhatADrawAddsIsLight) {
   near("a glow of 9 px, 14 px", world({standing(on, pan(14, 3), 20, float(9 * kPx))}, {.3f, .3f, .3f}), 1, 6);
 }
 
-// Waits for the 2D function: its Plus still stops at white (coverage2d_paint.slang; its CPU twin in the reference too), and
-// so do kept pictures (coverage2d_pack.slang, coverage2d_layer.slang). With those gone it passes as it is.
-TEST_F(World2dGpu, DISABLED_AGlowOnABrightShapeGoesAboveWhite) {
-  const auto lit = scene::make_picture_content({box(-3, -2, 3, 2, {.8f, .7f, .3f, 1}), adds(box(-3, -2, 3, 2, {.6f, .4f, .1f, 1}))});
-  const std::array<float, 3> sum{1.4f, 1.1f, .4f};
-  for (const bool kept : {true, false})
-    for (const float blur : {0.f, float(10 * kPx)}) {
-      const Picture p = drawn(world({kept ? standing(lit, {kHome}, 20, blur) : changing(lit, {kHome}, blur)}, {.3f, .3f, .3f}));
-      // On a whole cover both parts of the rule come to one: the sum's light.
-      for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(double(p(kWide / 2, kHigh / 2)[c]), double(decoded(sum[c])), 5e-3) << kept << ", " << blur << ", channel " << c;
-    }
+// Such a layer is drawn for the frame, never kept (scene::may_pass_white).
+TEST_F(World2dGpu, WhatShinesInsideALayerGoesAboveWhite) {
+  const auto on = [](float brightness) {
+    auto glow = adds(box(-3, -2, 3, 2, {.6f, .4f, .1f, 1}));
+    glow.brightness = brightness;
+    return scene::make_picture_content({box(-3, -2, 3, 2, {.8f, .7f, .3f, 1}), glow});
+  };
+  auto lamp = box(-3, -2, 3, 2, {1, .5f, 0, .5f});
+  lamp.brightness = 40;
+  auto screens = lamp;
+  screens.blend = schema::BlendMode::Screen, screens.color[3] = 1;
+  const auto coded = [](double light) { return light <= .0031308 ? 12.92 * light : 1.055 * std::pow(light, 1 / 2.4) - .055; };
+  const double f = coded(40), over = f - 1;  // what the lamp's red has beyond white, encoded
+  const auto lit = [](double c) { return double(decoded(float(c))); };
+  for (const float blur : {0.f, float(10 * kPx)}) {
+    const auto at = [&](const Content& c, const char* what, const std::array<double, 3>& want) {
+      const Picture p = drawn(world({changing(c, {kHome}, blur)}, {.3f, .3f, .3f}));
+      for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(double(p(kWide / 2, kHigh / 2)[k]), want[k], 5e-3 * std::max(1., want[k])) << what << ", " << blur << ", channel " << k;
+    };
+    // On a whole cover both parts of the rule for what adds come to one: the sum's light.
+    at(on(1), "a glow", {lit(1.4), lit(1.1), lit(.4)});
+    // Its brightness is a factor on its encoded colour.
+    at(on(.25f), "a glow at a quarter", {lit(.8 + .6 * coded(.25)), lit(.7 + .4 * coded(.25)), lit(.3 + .1 * coded(.25))});
+    at(one(lamp), "a lamp, half through", {.5 * 40 + .5 * lit(.3), .5 * lit(.5 * f) + .5 * lit(.3), .5 * lit(.3)});
+    // Two of them, one by Screen: up to white the mode's own, and beyond it both.
+    auto whole = lamp;
+    whole.color[3] = 1;
+    at(scene::make_picture_content({whole, screens}), "two lamps by Screen", {lit(1 + 2 * over), lit(1 + 2 * (.5 * f - 1)), 0});
+  }
 }
 
 TEST_F(World2dGpu, LayersLieOnOneAnotherAsTheReferenceHasIt) {

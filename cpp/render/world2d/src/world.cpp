@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 #include "../../coverage2d/src/maps.h"
+#include "palladion/render/coverage2d/paint.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/pictures.h"
 
@@ -89,12 +90,16 @@ const scene::Draw2* kept_picture(const scene::OverlayStep& c) {
   return d.color[3] * d.opacity == 1 && d.brightness == 1 ? &d : nullptr;
 }
 /// What a picture's colours can be beyond their alpha: whether something in there blends by Plus, at any depth but in a
-/// mask, and how much more than white the brightest draw is.
+/// mask, how much more than white the brightest draw is, and whether a blend there sums what two have beyond white.
 struct Beyond {
-  bool adding = false;
+  bool adding = false, sums = false;
   double brightness = 1;
-  float most() const { return float(1.055 * std::pow(std::max(brightness, 1.), 1 / 2.4) - .055); }
+  float most() const {
+    if (!(brightness > 1)) return 1;
+    return sums ? coverage2d::kAboveWhite : float(1.055 * std::pow(brightness, 1 / 2.4) - .055);
+  }
 };
+bool sums(schema::BlendMode m) { return m == schema::BlendMode::Screen || m == schema::BlendMode::Overlay || m == schema::BlendMode::SoftLight; }
 std::vector<const scene::Draw2*> each(const std::vector<scene::Draw2>& draws) {
   std::vector<const scene::Draw2*> all;
   for (const auto& d : draws) all.push_back(&d);
@@ -104,11 +109,12 @@ void look(Beyond& b, std::span<const scene::Draw2* const> draws, std::span<const
   const auto masks = [&](std::size_t i) {
     return std::ranges::any_of(groups, [&](const scene::DrawGroup& g) { return g.mask != schema::MaskKind::None && i >= g.mask_first && i < g.last; });
   };
-  for (const auto& g : groups) b.adding = b.adding || (g.blend == schema::BlendMode::Plus && !masks(g.first));
+  for (const auto& g : groups) b.adding = b.adding || (g.blend == schema::BlendMode::Plus && !masks(g.first)), b.sums = b.sums || sums(g.blend);
   for (std::size_t i = 0; i < draws.size(); ++i) {
     const scene::Draw2& d = *draws[i];
     const auto* in = d.picture && d.picture->soft ? d.picture->soft->content.get() : nullptr;
     const bool lit = d.brightness > 1;
+    b.sums = b.sums || sums(d.blend);
     if (!in && !lit && (b.adding || d.blend != schema::BlendMode::Plus)) continue;
     if (masks(i)) continue;
     b.adding = b.adding || d.blend == schema::BlendMode::Plus;

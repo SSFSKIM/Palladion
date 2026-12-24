@@ -71,7 +71,6 @@ class Describer {
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur&, ir::Diagnostics&);
 
  private:
-  std::shared_ptr<const scene::FrameDescription> under(std::int64_t frame, const Blur&, ir::Diagnostics&);
   std::shared_ptr<const scene::OpenedScene> scene_;
   scene::Worker worker_;
   bool flat_ = false;  // the last frame had nothing in the 3D pass: tried first at the next
@@ -82,9 +81,11 @@ class Describer {
 // the high-water mark of concurrent evaluations survives for reuse.
 class SceneWorkers final {
  public:
-  // `made`: brought_by() the same scene, by who has it already.
-  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {});
+  // `made`: brought_by() the same scene, by who has it already. `name`: what its frames are sized as (loop::Described),
+  // the same for the scene before an edit and after; none: its bytes' hash.
+  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {}, std::string name = {});
   const std::shared_ptr<const scene::OpenedScene> scene;
+  const std::string name;
   // brought_by(scene), once.
   const Brought brought;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics);

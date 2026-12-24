@@ -101,13 +101,13 @@ def _compared(scene, for_build: bool = False) -> None:
         log.write(json.dumps({"test": _test[0], "core": isinstance(scene, Core), **row}) + "\n")
 
 
-def _to_wire(self, arm=None, *, for_build=False, at=None):
+def _to_wire(self, *, for_build=False, at=None):
     asking, _asking[0] = _asking[0], True  # the core scene it writes is no scene of its own
     try:
-        out = _real(self, arm, for_build=for_build, at=at)
+        out = _real(self, for_build=for_build, at=at)
     finally:
         _asking[0] = asking
-    if arm is None and at is None and not asking and solve.tool() is not None:
+    if at is None and not asking and solve.tool() is not None:
         _compared(self, for_build)
     return out
 

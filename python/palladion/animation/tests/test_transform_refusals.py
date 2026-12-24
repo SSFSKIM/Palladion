@@ -144,7 +144,7 @@ def test_a_rate_past_its_end_across_a_faded_copy_is_refused_and_one_within_build
         np.testing.assert_allclose(sorted(drawn), want, rtol=0, atol=1e-9, err_msg=f"frame {k}")
 
 
-def _faded_copy_scene(rate, clock=None, run_time=1.0, members: int = 1):
+def _faded_copy_scene(rate, run_time=1.0, members: int = 1):
     """A square at stroke 0.8 into two circles at stroke 0.5 over 30 frames (at 30 fps):
     the faded copy's morph opacity reads both ends' paint, under `rate`; with `members`=2,
     two squares, ends of one opacity (no faded copy)."""
@@ -153,21 +153,20 @@ def _faded_copy_scene(rate, clock=None, run_time=1.0, members: int = 1):
     s = [Square() for _ in range(members)]
     a = VGroup(*s)
     b = VGroup(Circle().set_stroke(opacity=0.5), Circle().set_stroke(opacity=0.5))
-    sc = Scene(fps=30) if clock is None else Scene(fps=30, frame_clock=clock)
+    sc = Scene(fps=30)
     sc.add(a)
     sc.timeline = Sequential(*(m.animate.set_stroke(opacity=0.8) for m in s),
                              ReplacementTransform(a, b, rate_func=rate, run_time=run_time))
     return sc
 
 
-@pytest.mark.parametrize("clock", [None, "manim"])
 @pytest.mark.parametrize("name", EXACT_RATES)
-def test_every_rate_the_remedy_names_builds(name, clock, pld_ir) -> None:
+def test_every_rate_the_remedy_names_builds(name, pld_ir) -> None:
     """Each rate the refusals name (`EXACT_RATES`: proved within 0 and 1 exactly in
-    `morph/tests`) builds across the faded copy, whatever the clock."""
+    `morph/tests`) builds across the faded copy."""
     from palladion import rate as R
 
-    assert _faded_copy_scene(getattr(R, name), clock).to_wire()
+    assert _faded_copy_scene(getattr(R, name)).to_wire()
 
 
 _ROUNDED = [n for n in LIBRARY_RATES if n not in EXACT_RATES]

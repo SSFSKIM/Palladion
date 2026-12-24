@@ -1,6 +1,7 @@
 // The pictures of the layers that change in a frame (engine.layers2d; C4's layers in the world), each on cells of its
 // own and all of them in one run of the front passes. A picture's bytes are those that engine.overlay2d gives the same
-// step alone at that size, whatever else the frame draws. Kept pictures among a layer's draws are read from their parts.
+// step alone at that size, but that its colours don't stop at white: where one may pass it (scene::may_pass_white), all of the
+// frame's pictures are held as CpuFrame's `above` has it, which moves no colour up to white by more than 2^-16. Kept pictures among a layer's draws are read from their parts.
 #pragma once
 #include <cstdint>
 #include <memory>
@@ -45,6 +46,7 @@ class DrawnLayers {
   const std::vector<LayerName>& names() const { return names_; }
   const std::vector<std::shared_ptr<const scene::PictureContent>>& contents() const { return contents_; }
   bool folds() const { return folds_; }  // whether a picture has groups or paints: then all go through the passes for those
+  bool above() const { return above_; }  // whether a colour of a picture may pass white
   const ir::Hash& hash() const { return hash_; }
 
  private:
@@ -52,7 +54,7 @@ class DrawnLayers {
   std::vector<LayerName> names_;
   std::vector<std::shared_ptr<const scene::PictureContent>> contents_;
   uint64_t tiles_ = 0;
-  bool folds_ = false;
+  bool folds_ = false, above_ = false;
   ir::Hash hash_;
 };
 

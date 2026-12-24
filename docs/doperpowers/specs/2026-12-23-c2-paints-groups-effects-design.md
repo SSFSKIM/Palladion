@@ -173,7 +173,7 @@ Values are kept at more than 8 bits up to the output, so whether a dark gradient
 
 ### 4. A blend mode belongs to a draw or to a group **[binding — the draw's record, and what an overlay can hold over 3D]**
 
-The walk has the colour below at hand, so a blend mode on a draw is another line in the kernel and needs no group. The first version has `normal`, `plus` (light added, colour without alpha), `screen`, `multiply`, `darken`, `lighten`, `overlay` and `soft-light`. A draw that blends is never opaque.
+The walk has the colour below at hand, so a blend mode on a draw is another line in the kernel and needs no group. The first version has `normal`, `plus` (light added, colour without alpha), `screen`, `multiply`, `darken`, `lighten`, `overlay` and `soft-light`; then `atop`, on what lies below in the group alone, for shadows inside shapes and the like. A draw that blends is never opaque.
 
 **The lowest layer.** In a frame without 3D that holds any draw with a blend mode, the background colour is the lowest draw, in the stored form too, so `multiply` darkens it as an author expects. Every step saturates at white.
 

@@ -518,15 +518,21 @@ TEST_F(PackageTest, AFrameIsDescribedWithItsLayersInTheWorld) {
   EXPECT_EQ(describer.describe(5, {}, diag)->world[0].seen.size(), 1u) << "and one without a shutter";
 }
 
-// What draws a brightness of its own inside a layer is not there yet: it is refused by name, and never drawn at 1.
-TEST_F(PackageTest, ABrightnessInsideALayerInTheWorldIsRefused) {
+// A drawing's brightness inside a layer in the world is its draw's, in a kept picture as in the layer's own draws. One above
+// white is drawn for the frame: kept pictures stop at white.
+TEST_F(PackageTest, ABrightnessInsideALayerInTheWorldIsItsDraws) {
   for (const double shines : {0.5, 5.}) {
     const auto scene = moving_layer(true, shines);
     ASSERT_TRUE(scene);
     for (const Kept kept : {Kept::None, Kept::Worlds}) {
       ir::Diagnostics diag;
-      EXPECT_FALSE(Describer(scene).describe(6, {.shutter = {8, 180}, .kept = kept}, diag)) << shines;
-      EXPECT_NE(eval::test::messages(diag).find("a brightness of its own"), std::string::npos) << eval::test::messages(diag);
+      const auto d = Describer(scene).describe(6, {.shutter = {8, 180}, .kept = kept}, diag);
+      ASSERT_TRUE(d) << eval::test::messages(diag);
+      const auto& draws = d->world.at(0).content->draws;
+      const bool read = draws.size() == 1;
+      EXPECT_EQ(read, kept == Kept::Worlds && shines < 1);
+      const float first = read ? draws[0]->picture->soft->content->draws[0].brightness : draws[0]->brightness;
+      EXPECT_EQ(first, float(shines));
     }
   }
 }
@@ -589,9 +595,9 @@ TEST_F(PackageTest, OnAMacAFrameWithALayerInTheWorldIsRefusedByNameAndTheOthersA
   EXPECT_NE(source.describe(0, 1)->refusal.find("LAYER_UNSUPPORTED"), std::string::npos);
 }
 
-// The same of a drawing's brightness, also where the frame reads the drawing from a picture: one kept because it holds
+// A drawing's brightness is its draw's, also where the frame reads the drawing from a picture: one kept because it holds
 // still in a space that moves, or the blurred picture of a node.
-TEST_F(PackageTest, ABrightnessInsideAPictureIsRefusedToo) {
+TEST_F(PackageTest, ABrightnessInsideAPictureIsItsDraws) {
   using eval::test::constant;
   using P = schema::PropertyId;
   for (const bool soft : {false, true})
@@ -619,14 +625,10 @@ TEST_F(PackageTest, ABrightnessInsideAPictureIsRefusedToo) {
       ASSERT_TRUE(scene) << eval::test::messages(diag);
       Describer describer(scene);
       const auto d = describer.describe(30, {.shutter = {1, 180}, .kept = Kept::All}, diag);
-      if (dim) {
-        EXPECT_FALSE(d) << soft;
-        EXPECT_NE(eval::test::messages(diag).find("a drawing has a brightness of its own"), std::string::npos);
-        continue;
-      }
       ASSERT_TRUE(d) << eval::test::messages(diag);
       ASSERT_EQ(d->overlay[0]->draws.size(), 1u) << "one picture has them all";
-      EXPECT_TRUE(d->overlay[0]->draws[0]->picture && d->overlay[0]->draws[0]->picture->soft);
+      ASSERT_TRUE(d->overlay[0]->draws[0]->picture && d->overlay[0]->draws[0]->picture->soft);
+      for (const scene::Draw2& in : d->overlay[0]->draws[0]->picture->soft->content->draws) EXPECT_EQ(in.brightness, dim ? 0.5f : 1.f) << soft;
     }
 }
 

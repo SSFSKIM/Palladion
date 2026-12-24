@@ -325,12 +325,20 @@ std::uint32_t bake_stop(const S::Composition& comp, std::uint32_t root, std::siz
     case S::PathSource::PathResource:
     case S::PathSource::SampledCurve:
     case S::PathSource::ExprPath:
+    case S::PathSource::LinearPath:
     case S::PathSource::Morph: return g;
+    case S::PathSource::PathSwitch: {
+      const auto* alts = path->source_as_PathSwitch()->alternates();
+      const bool curve = alts && std::any_of(alts->begin(), alts->end(), [](const S::PathAlternate* a) {
+        return a->source_type() == S::PathSource::ParametricCurve;
+      });
+      return curve ? kWorldFrame : g;
+    }
     case S::PathSource::LatticeLines:  // drawn from the view group's world (its levels and window), as a curve's sampling is; unreachable while scene.cpp refuses a lattice endpoint (C3 V7)
     case S::PathSource::StepTrail:  // unreachable while check_morphs refuses a trail endpoint (MORPH_ENDPOINT; C3 V7)
     case S::PathSource::PathChoice:  // unreachable: validation refuses a redraw slot as an endpoint (check_redraw_slots)
     default:
-      static_assert(S::PathSource::MAX == S::PathSource::PathChoice, "bake_stop: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::PathSwitch, "bake_stop: a new PathSource member");
       return kWorldFrame;
   }
 }
@@ -429,11 +437,7 @@ class SampleReach {
       targets(node.place, node.place);
       values(false);
       if (const S::Path2D* path = n.kind_as_Path2D()) {
-        if (const S::ParametricCurve* c = path->source_as_ParametricCurve()) {
-          stack.insert(stack.end(), {c->x(), c->y(), c->z()});
-        } else if (const S::ExprPath* e = path->source_as_ExprPath(); e && e->points() && e->points()->outputs()) {
-          stack.insert(stack.end(), e->points()->outputs()->begin(), e->points()->outputs()->end());
-        }
+        each_point_root(*path, [&](std::uint32_t o) { stack.push_back(o); });
       } else if (const S::Surface* surface = n.kind_as_Surface()) {
         if (const S::ParametricSurface* ps = surface->source_as_ParametricSurface())
           stack.insert(stack.end(), {ps->x(), ps->y(), ps->z()});
@@ -986,9 +990,25 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
               return report(d, ir::code("PLOT_TRIM_UNDER_WARP"), comp, node,
                             what + " is a curve whose partial trim is under a warp at the morph's instant: the "
                                    "trim is measured on the curve's parameter, which a warp does not keep");
+            if (n.geometry.path->refusal == EvaluatedPath::Refusal::Dashes)
+              return report(d, ir::code("PLOT_UNRESOLVED"), comp, node,
+                            what + " has more than the 2^20 dashes a path may have at the morph's instant");
+            const EvaluatedPath::Loose& at = n.geometry.path->loose;
+            if (at.nothing)
+              return report(d, ir::code("PLOT_UNRESOLVED"), comp, node,
+                            what + " is a curve with no point at the morph's instant (its expression has no value there), "
+                                   "and a morph takes its points: morph where it has some, or fade it instead");
+            char range[96];
+            std::snprintf(range, sizeof range, "from t = %.6g to %.6g", at.t0, at.t1);
             return report(d, ir::code("PLOT_UNRESOLVED"), comp, node,
-                          what + " is a curve whose sampling did not resolve at the morph's instant");
+                          what + " is a curve that is not resolved " + range + " at the morph's instant, and a morph takes "
+                                 "its points: end the curve's range before that, or plot it for the morph from a number of "
+                                 "points of your own (samples=)");
           }
+          if (n.geometry.path->pieces)
+            return invalid(d, comp, node,
+                           what + " is an outline whose curves were cut into pieces to bend, which a Morph would pair as "
+                                  "curves of their own; morph the drawing it was cut from");
           path = path_d(*n.geometry.path);
         }
         break;
@@ -1124,7 +1144,9 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
                                                    ir::Diagnostics& d) {
   std::vector<MorphBaked> out;
   if (level.empty()) return out;
-  const auto e = SceneEvaluator::create(package, d);
+  EvaluatorOptions options;
+  options.curves_in_lines = true;
+  const auto e = SceneEvaluator::create(package, d, options);
   if (!e) return std::nullopt;
   const S::ScenePackage& pkg = *package.package();
   const S::Composition& comp = *pkg.composition();

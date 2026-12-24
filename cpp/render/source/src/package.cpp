@@ -56,8 +56,9 @@ Brought join(std::span<const Brought> all) {
   return {exprnodes::Package::join(formulas), package::Package::join(shaders), world};
 }
 
-SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made)
-    : scene(std::move(opened)), brought(made.formulas ? std::move(made) : brought_by(scene)) {}
+SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made, std::string named)
+    : scene(std::move(opened)), name(!named.empty() || !scene ? std::move(named) : scene->container().package_hash.hex()),
+      brought(made.formulas ? std::move(made) : brought_by(scene)) {}
 
 bool keeps_layers(const graph::ResolvedPreset& preset) {
   return preset.group("engine.overlay2d") == coverage2d::kGroup && preset.group(coverage2d::kLayerKind) == coverage2d::kGroup;
@@ -68,37 +69,7 @@ bool has_3d(const scene::FrameDescription& d) { return d.scene3 && (!d.scene3->r
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
     : scene_(std::move(scene)), worker_(scene_, options) {}
 
-namespace {
-/// Whether the light of `d`, or of what a picture in it shows, is not 1. A tinted picture shows none of its content's.
-bool has_light(const scene::Draw2& d) {
-  if (d.brightness != 1) return true;
-  if (!d.picture || !d.picture->soft || d.picture->tinted || !d.picture->soft->content) return false;
-  const auto& below = d.picture->soft->content->draws;
-  return std::any_of(below.begin(), below.end(), has_light);
-}
-}  // namespace
-
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
-  auto out = under(frame, blur, diagnostics);
-  if (!out) return out;
-  // Until the paints have it. A layer's own, on its whole picture, they have (engine.world2d).
-  bool light = false;
-  if (scene_->has_brightness()) {
-    const auto lit = [](const scene::Draw2* d) { return has_light(*d); };
-    for (const auto& step : out->overlay)
-      if (std::ranges::any_of(step->draws, lit)) light = true;
-    for (const scene::SeenLayer& l : out->world)
-      if (std::ranges::any_of(l.content->draws, lit)) light = true;
-    if (out->scene3)
-      for (const scene::Card& c : out->scene3->cards)
-        if (c.content && std::ranges::any_of(c.content->draws, has_light)) light = true;
-  }
-  if (!light) return out;
-  diagnostics.add(ir::code("LAYER_UNSUPPORTED"), "frame " + std::to_string(frame) + ": a drawing has a brightness of its own, which no pass draws yet");
-  return nullptr;
-}
-
-std::shared_ptr<const scene::FrameDescription> Describer::under(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
   const bool layers = blur.kept == Kept::All || (blur.kept == Kept::Worlds && scene_->has_world());
   if (!blur.only_3d || scene_->shows_world(frame)) return worker_.describe(frame, blur.shutter, diagnostics, layers);
   // What lies in the 3D pass is read at the frame's start under any shutter, so both descriptions answer alike.
@@ -216,12 +187,14 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     result->name = name;
     return result;
   }
-  return maker_.make(
+  auto result = maker_.make(
       name,
       [&](ir::Diagnostics& diagnostics) {
         return workers_->describe(frame, maker_.blur(), diagnostics);
       },
       resources_of(workers_->scene), workers_->brought);
+  result->sizedAs = workers_->name;
+  return result;
 }
 
 FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
@@ -282,6 +255,17 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   auto roots = roots_;
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
+  std::string wrong;  // what a shader asks for and is not made
+  const graph::PassesOf passes = [&](const scene::ShaderCall& call) {
+    if (!brought.shaders || !wrong.empty()) return graph::ShaderPasses{};
+    try {
+      const auto all = brought.shaders->passes(call, settings.output_width, settings.output_height, description->view->frame_size[1]);
+      return all ? graph::ShaderPasses{std::uint32_t(all->each.size()), all->sized} : graph::ShaderPasses{};
+    } catch (const std::runtime_error& e) {
+      wrong = e.what();
+      return graph::ShaderPasses{};
+    }
+  };
   coverage2d::FrameReads kept;  // null: no step reads any
   world2d::WorldReads world;
   std::optional<graph::WorldInputs> in_world;
@@ -309,10 +293,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   } catch (const std::exception& e) {
     return refuse(std::string("frame preparation failed: ") + e.what());
   }
-  if (const std::string why = plan_into(*result, graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr,
-                                                                        in_world ? &*in_world : nullptr), *plans_,
-                                        preset, *registry_);
-      !why.empty())
+  auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr, passes, in_world ? &*in_world : nullptr);
+  if (!wrong.empty()) return refuse(wrong);
+  if (const std::string why = plan_into(*result, std::move(built), *plans_, preset, *registry_); !why.empty())
     return refuse(why);
 
   regions::Producers data;
@@ -364,7 +347,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
     if (!description->effects.empty())
-      data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_);
+      data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
+                                                                std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});
     const std::array both{first, data.coverage ? data.coverage->residents() : nullptr};
     result->residents = store_->join(both);
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.

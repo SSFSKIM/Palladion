@@ -29,8 +29,20 @@
 #     lies past an ImagePaint's edges, and an ImagePaint's own Translation, Angle and Scale.
 # 48: a table of rows, many of one kind under one record: Table with Column and TableSamples, their numbers as resources
 #     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
-# 49: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
+# 49: a stroke's width at each point of a path (PathData.widths, InlinePath.widths).
+# 50: Skew, the three numbers that make a node's transform any linear map; a place in the paint order beside a named node
+#     (Node.order_by, OrderBy, Order); an outline that is a sum of constant columns times values (LinearPath, LinearTerm,
+#     LinearData), one source of several by the node's Choice (PathSwitch, PathAlternate), and the pieces a curve was cut
+#     into (PathVerbs.pieces).
+# 51: light mixed between the places of a lamp: FieldPaint and its FieldSets (FieldOffset, FieldSoftness, FieldWeight), and
+#     pictures of numbers (ImageData.numbers, channels). And light from a form and a lamp: Form and its FormPieces, FormLamp,
+#     FormPaint and its FormLights (FormMelt, LampReach, LightGain, LightAt, LightSoftness).
+#     Paints that lie on a drawing at rest: RestMesh with its RestPlaces, PaintUnit.Rest, Path2D.rest, and an alternate's
+#     own rest and paints.
+#     BlendMode.Atop. A SoftPicture's own Translation, Angle and Scale.
+# 52: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
+# 53: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
 #     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
 #     world and Draw2D.brightness.
-version = 49
-fingerprint = "79afaba36797870e5d0d3afdb3c8f68654bcd69c1ad375b7bdf7b6dd0488186e"
+version = 53
+fingerprint = "32b974af8e67bf16cff6f8c6ac15eda7f6d4e7348fd2be4ffc8e8d47be15e5d3"

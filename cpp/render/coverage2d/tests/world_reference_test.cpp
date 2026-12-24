@@ -181,15 +181,13 @@ TEST(WorldReference, WhatADrawAddsInALayerIsLight) {
   }
 }
 
-TEST(WorldReference, ABrightnessInsideAPictureIsRefused) {
-  for (const float shines : {1.f, .5f}) {
+TEST(WorldReference, ABrightnessInsideAPictureIsItsDraws) {
+  for (const float shines : {1.f, .5f, 4.f}) {
     const auto content = make_picture_content({a_draw(box(-9, -9, 9, 9), {1, 0, 0, 1}, shines), a_draw(box(-5, -5, 5, 5), {0, 1, 0, 1})});
     Draw2 d = a_draw(box(-9, -9, 9, 9), {1, 1, 1, 1});
     d.geometry = GeometryRef::whole();
     paint_with(d, make_soft_picture(content, {0, 0}, schema::Interpolation::Encoded, false), {1, 0, 0, 1, 0, 0}, std::nullopt, 1, false, 1);
-    const Layer l{.path = box(-9, -9, 9, 9), .more = d};
-    if (shines == 1) EXPECT_NEAR(drawn({l}).at(48, 41)[0], 1, 1e-3);
-    else EXPECT_THROW(drawn({l}), std::invalid_argument);
+    EXPECT_NEAR(drawn({{.path = box(-9, -9, 9, 9), .more = d}}).at(48, 41)[0], shines, 5e-3 * shines);
   }
 }
 

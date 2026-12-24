@@ -248,6 +248,10 @@ JobReply chunk_plan_job(const JobRequest& q) {
     if (!plan) return refused();
     plans.push_back(std::move(plan));
   }
+  for (std::uint32_t i = 0; i < packages.size(); ++i) {
+    const auto [from, to] = mixing ? frames_shown(i, mixed) : std::pair(first, end);
+    report_loose(packages[i].file, plans[i]->loose, d, from, to);
+  }
   const std::vector<ir::Hash> made = keys_of(mixed, plans);
   const std::span<const ir::Hash> keys =
       mixing ? std::span<const ir::Hash>(made) : std::span<const ir::Hash>(plans[0]->keys).subspan(std::size_t(first), std::size_t(end - first));

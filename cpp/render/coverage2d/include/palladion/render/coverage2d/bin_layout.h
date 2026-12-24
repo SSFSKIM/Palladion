@@ -75,7 +75,8 @@
 #define C_GROUPS (C_BASE + 6)          // word there: the groups' records
 #define C_ENDS (C_BASE + 7)            // word there: their ends (streams.h)
 #define C_COVER (C_BASE + 8)           // words in the cover slot, where begin: V_*
-#define C_WORDS (C_COVER + V_COUNT)
+#define C_ABOVE (C_COVER + V_COUNT)    // by how many bits a colour is held lower than its alpha: 0, or ABOVE_BITS (paint_layout.h)
+#define C_WORDS (C_ABOVE + 1)
 
 // Groups (groups.h), and paints. `foldTiles` folds each tile that has some, and
 // `foldDeep` those with more than that has room for. What is left with no level,

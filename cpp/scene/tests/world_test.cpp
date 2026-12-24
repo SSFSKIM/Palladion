@@ -517,6 +517,116 @@ TEST(SceneWorld, AGlowIsDimmedWithItsLampAndByWhatItIsMadeOfNoMore) {
   }
 }
 
+// A node of a layer drawn beside another of it (Node.order_by): in the pictures that hold its place, with the light and the
+// fades that its own parents give it. The same in the world, flat in a way of its own, and plain flat.
+TEST(SceneWorld, WhatStandsBesideAnotherDoesSoInALayer) {
+  for (const int way : {0, 1, 2}) {
+    World w;
+    const auto l = way == 2 ? w.layer(10) : w.s.group(w.view);
+    if (way == 1) w.entry(l, S::Stands::Fixed), w.s.base(l, P::WorldChoice, constant({1}));
+    w.s.base(l, P::Opacity, constant({0.8}));
+    const auto a = w.s.group(l), x = w.square(a, 0, 1), b = w.s.group(l), y = w.square(b, 0, 0.9), u = w.square(b, 0, 0.8);
+    w.node(a).isolate = true;
+    w.node(x).blend = S::BlendMode::Multiply;
+    w.s.base(a, P::Opacity, constant({0.5}));
+    w.s.base(a, P::Brightness, constant({0.5}));
+    w.s.base(b, P::Opacity, constant({0.7}));
+    w.s.base(b, P::Brightness, constant({0.25}));
+    w.s.base(u, P::Opacity, constant({0.9}));
+    auto& by = w.node(u).order_by;
+    by.emplace_back(a, S::OrderSide::Behind);
+    by.emplace_back(x, S::OrderSide::InFront);
+    for (const std::int64_t f : {2, 4}) {
+      const auto at = w.s.frames(0);
+      w.span.roots.push_back(w.s.seq({w.s.frames(f), at}));
+      w.s.tween(u, P::Order, at, constant({double(f / 2)}), constant({double(f / 2)}));
+    }
+    w.span.finish(6);
+    const auto built = build(w.s);
+    ASSERT_TRUE(built);
+    expect_same("beside another, way " + std::to_string(way), *built);
+    ir::Diagnostics d;
+    Opened o;
+    o.scene = OpenedScene::open(built->file, d);
+    const std::vector<std::uint32_t> orders[] = {{x, y, u}, {u, x, y}, {x, u, y}};
+    const double up = way == 2 ? 1 : 0.8;  // the layer's own is its picture's in the world
+    for (const std::int64_t f : {0, 2, 4}) {
+      const auto now = described(o, f);
+      if (!now) return;
+      const OverlayStep& step = way == 2 ? *now->world.at(0).content : *now->overlay.at(0);
+      const auto& order = orders[f / 2];
+      ASSERT_EQ(step.draws.size(), 3u) << way << ", " << f;
+      for (std::size_t k = 0; k < 3; ++k) {
+        const Draw2& at = *step.draws[k];
+        EXPECT_EQ(at.entity, o.scene->evaluator().entity(order[k])) << way << ", " << f;
+        EXPECT_FLOAT_EQ(at.brightness, order[k] == x ? 0.5f : 0.25f);
+        // Inside the group's picture, which has the layer's opacity, it keeps what its own parents below the layer give.
+        const double own = order[k] == x ? 1 : order[k] == y ? up * 0.7 : f == 4 ? 0.7 * 0.9 : up * 0.7 * 0.9;
+        EXPECT_NEAR(at.opacity, own, 1e-6) << way << ", " << f << ", " << k;
+      }
+      ASSERT_EQ(step.groups.size(), 1u);
+      EXPECT_EQ(step.groups[0].last - step.groups[0].first, f == 4 ? 2u : 1u);
+      EXPECT_NEAR(step.groups[0].opacity, up * 0.5, 1e-6);
+    }
+  }
+}
+
+// What shines on a node drawn beside one of a picture's source is its own parents' light, which the picture follows.
+TEST(SceneWorld, APictureFollowsTheLightOfWhatStandsInIt) {
+  World w;
+  const auto source = w.s.group();
+  w.node(source).part = S::Part::Source;
+  const auto x = w.square(source), b = w.s.group(), n = w.square(b, 0, 0.5);
+  w.s.whole_picture(w.view, w.s.soft_picture(source, {0.2, 0.2}, false));
+  w.node(n).order_by.emplace_back(x, S::OrderSide::InFront);
+  w.s.base(n, P::Order, constant({1}));
+  w.s.tween(b, P::Brightness, w.span(0, 4), constant({1}), constant({0}));
+  const Opened o = opened(w, 6);
+  if (!o.scene) return;
+  Worker worker(o.scene);
+  for (std::int64_t f = 0; f < 6; ++f) {
+    ir::Diagnostics d;
+    const auto got = worker.describe(f, {1, 360}, d);
+    ASSERT_TRUE(got) << messages(d);
+    ASSERT_EQ(got->overlay[0]->draws.size(), 1u);
+    const PictureContent& in = *got->overlay[0]->draws[0]->picture->soft->content;
+    ASSERT_EQ(in.draws.size(), 2u);
+    EXPECT_FLOAT_EQ(in.draws[1].brightness, float(1 - std::min(1., double(f) / 4))) << f;
+    EXPECT_EQ(got->digest, described(o, f)->digest) << f;
+  }
+}
+
+TEST(SceneWorld, WhatAddsLightIsNotKept) {
+  World w;
+  const auto plain = w.layer(40), glow = w.layer(30);
+  for (const std::uint32_t l : {plain, glow}) w.s.base(l, P::Scale, constant({3, 3, 1}));
+  w.s.base(w.camera, P::Aperture, constant({0.1}));
+  w.square(plain), w.square(plain, 0, 0.8);
+  w.square(glow);
+  w.node(w.square(glow, 0, 0.8)).blend = S::BlendMode::Plus;
+  EXPECT_EQ(kept_in(opened(w, 40), 10), (std::vector<bool>{true, false}));
+}
+
+TEST(SceneWorld, NoOrderCrossesALayersBorder) {
+  const auto said = [](const auto& change) {
+    World w;
+    const auto l = w.layer(10), in = w.square(l), out = w.square(w.view), holds = w.s.group(w.view);
+    w.layer(5, holds);
+    const auto [node, by] = change(l, in, out, holds);
+    w.node(node).order_by.emplace_back(by, S::OrderSide::InFront);
+    w.span.finish(2);
+    ir::Diagnostics d;
+    return ir::build_package(w.s.wire(), d) ? "" : messages(d);
+  };
+  using U = std::uint32_t;
+  EXPECT_NE(said([](U, U in, U out, U) { return std::pair(in, out); }).find("the two do not lie in one layer"), std::string::npos);
+  EXPECT_NE(said([](U, U in, U out, U) { return std::pair(out, in); }).find("the two do not lie in one layer"), std::string::npos);
+  EXPECT_NE(said([](U l, U, U out, U) { return std::pair(out, l); }).find("that one has entries of its own"), std::string::npos);
+  EXPECT_NE(said([](U l, U, U out, U) { return std::pair(l, out); }).find("it has entries of its own"), std::string::npos);
+  EXPECT_NE(said([](U, U, U out, U holds) { return std::pair(holds, out); }).find("in it has entries of its own"), std::string::npos);
+  EXPECT_EQ(said([](U, U, U out, U holds) { return std::pair(out, holds); }), "");
+}
+
 TEST(SceneWorld, TheSelfCheckComparesWhoseTheLayersDrawsAre) {
   World w;
   const auto l = w.layer(10);

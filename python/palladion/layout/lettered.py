@@ -45,6 +45,8 @@ def _source(container, text, giver: str) -> str:
     """The text of `text` with a line end wherever the build ends a line of it, at the width
     `giver` gives it; refused, naming it, where that is not known."""
     node = text.node
+    if getattr(text, "ONE_LINE", False):
+        return node.source
     scale = measure.uniform_scale(measure.measured_linear(node))
     if scale is None:
         raise _refusal(text, giver, "it is turned or stretched: write its line ends in it (\\n) and leave its "

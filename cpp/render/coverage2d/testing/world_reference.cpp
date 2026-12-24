@@ -50,35 +50,17 @@ bool adding(std::span<const scene::Draw2* const> draws, const std::vector<scene:
   }
   return false;
 }
-/// Whether a draw in the picture that paints `d`, or in one of its own, has a brightness; a tinted picture shows none.
-bool lit_within(const scene::Draw2& d) {
-  if (!d.picture || !d.picture->soft || d.picture->tinted || !d.picture->soft->content) return false;
-  return std::ranges::any_of(d.picture->soft->content->draws, [](const scene::Draw2& in) { return in.brightness != 1 || lit_within(in); });
-}
 Cells drawn(const scene::SeenLayer& l, const scene::OverlayHeader& map, const scene::View& view, int width, int height, int margin,
             int cells, const CpuResources& resources) {
-  // The 2D function takes no colour above white, so all are drawn darker by the brightest one's factor, and the picture is
-  // made as much brighter: what Normal does to encoded colours it does to any multiple of them.
-  float most = 1;
-  for (const scene::Draw2* d : l.content->draws) most = std::max(most, encode(d->brightness));
-  if (most > 1 && (std::ranges::any_of(l.content->draws, [](const scene::Draw2* d) { return d->blend != schema::BlendMode::Normal; }) ||
-                   std::ranges::any_of(l.content->groups, [](const scene::DrawGroup& g) { return g.blend != schema::BlendMode::Normal || g.mask == schema::MaskKind::Luminance; })))
-    throw std::invalid_argument("world reference: a brightness above 1 beside another blend than Normal");
   auto draws = std::make_shared<std::vector<scene::Draw2>>();
   for (const scene::Draw2* from : l.content->draws) {
     scene::Draw2 d = *from;
-    if (lit_within(d)) throw std::invalid_argument("world reference: a brightness inside a picture");
     if (d.place != scene::Place::Direct) throw std::invalid_argument("world reference: a content that is not in its own space");
     scene::Affine2d own;
     std::copy(d.transform.begin(), d.transform.end(), own.begin());
     const scene::Affine2d to = scene::composed_affine(map.transform, own);
     std::transform(to.begin(), to.end(), d.transform.begin(), [](double v) { return float(v); });
     if (d.stroke) d.stroke->width = float(d.stroke->width * map.stroke_scale);
-    if (const float factor = encode(d.brightness) / most; factor != 1) {
-      if (d.gradient || (d.picture && !d.picture->tinted)) throw std::invalid_argument("world reference: a gradient or a picture with a brightness");
-      for (std::size_t k = 0; k < 3; ++k) d.color[k] *= factor;
-      d.brightness = 1;
-    }
     draws->push_back(std::move(d));
   }
   std::vector<const scene::Draw2*> order;
@@ -94,7 +76,7 @@ Cells drawn(const scene::SeenLayer& l, const scene::OverlayHeader& map, const sc
 
   Cells out{(width + 2 * margin) * cells, (height + 2 * margin) * cells, {}};
   CpuExecutor one(1);
-  const CpuFrame picture(std::move(frame), out.width, out.height, resources, 0.05f / float(cells), Keys::Skip);
+  const CpuFrame picture(std::move(frame), out.width, out.height, resources, 0.05f / float(cells), Keys::Skip, nullptr, nullptr, nullptr, nullptr, true);
   const Overlay shown = picture.sizes(0, one).finish();
   out.at.reserve(shown.pixels.size());
   // Where a draw adds, what a colour has beyond its alpha is light that was added, and no colour above white.
@@ -105,7 +87,7 @@ Cells drawn(const scene::SeenLayer& l, const scene::OverlayHeader& map, const sc
     Light v{};
     const std::array<float, 3> colour{half(p[0], 0), half(p[0], 1), half(p[1], 0)};
     for (std::size_t k = 0; k < 3; ++k) {
-      const float c = colour[k] * most, in = adds ? std::min(c, alpha) : c;
+      const float c = colour[k], in = adds ? std::min(c, alpha) : c;
       double light = alpha > 0 ? double(decode(in / alpha)) * alpha : 0;
       if (adds) light += double(decode(c)) - double(decode(in));
       v[k] = light * l.brightness * l.opacity;

@@ -11,11 +11,13 @@
 #include <list>
 #include <mutex>
 #include <numeric>
+#include <string_view>
 #include <thread>
 #include <utility>
 
 #include "opened_packages.h"
 #include "palladion/daemon/ipc/frame_path.h"
+#include "palladion/eval/reads.h"
 #include "palladion/ir/container.h"
 #include "palladion/render/source/package.h"
 #include "palladion/scene/scene_cache.h"
@@ -81,6 +83,18 @@ std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile& file) 
   return opened(package, d);
 }
 
+std::string scene_name(const std::filesystem::path& package) {
+  constexpr std::string_view kFirst = ".frame.pldn";
+  const std::string file = package.filename().string();
+  if (file.starts_with('.') && file.ends_with(kFirst)) {
+    const std::string_view rest = std::string_view(file).substr(1, file.size() - 1 - kFirst.size());  // <stem>.<process>
+    const std::size_t dot = rest.rfind('.');
+    if (dot != rest.npos && dot && dot + 1 < rest.size() && rest.find_first_not_of("0123456789", dot + 1) == rest.npos)
+      return (package.parent_path() / (std::string(rest.substr(0, dot)) + ".pldn")).string();
+  }
+  return package.string();
+}
+
 Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d) {
   ir::Hash key = scene::sections_digest(d);
   // What the engine that built the package wrote round its shaders (package.fbs, ShaderBuild): the picture does not say it.
@@ -98,7 +112,7 @@ Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d
 // frames. A sheet's lie far apart: each is a block of its own.
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>& scene,
                                                   std::span<const std::int64_t> frames, const render::source::Blur& blur,
-                                                  ir::Diagnostics& d) {
+                                                  ir::Diagnostics& d, eval::LooseCurves& loose) {
   const std::size_t threads = std::max(1u, std::thread::hardware_concurrency());
   const bool apart = !frames.empty() && std::size_t(frames.back() - frames.front()) >= 2 * frames.size();
   const std::size_t block = apart ? 1 : std::clamp<std::size_t>(frames.size() / (4 * threads), 8, 128);
@@ -106,6 +120,7 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
   const std::size_t n = std::clamp<std::size_t>((frames.size() + block - 1) / block, 1, threads);
   std::vector<std::exception_ptr> thrown(n);
   std::vector<ir::Diagnostics> said(n);
+  std::vector<eval::LooseCurves> drawn(n);
   std::atomic<std::size_t> next{0};
   std::atomic<bool> failed{false};
   // Of frames that need not all be under it, the shutter proves what the frame's start alone would.
@@ -115,12 +130,15 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
       render::source::Describer worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20});
       for (std::size_t first; !failed && (first = next.fetch_add(block)) < frames.size();)
         for (std::size_t i = first; i < std::min(first + block, frames.size()) && !failed; ++i) {
-          if (i > first && scene->holds_between(frames[i - 1], frames[i], shutter))
+          if (i > first && scene->holds_between(frames[i - 1], frames[i], shutter)) {
             out[i] = out[i - 1];
-          else if (const auto description = worker.describe(frames[i], blur, said[t]))
+            drawn[t].add_as(frames[i], frames[i - 1]);
+          } else if (const auto description = worker.describe(frames[i], blur, said[t])) {
             out[i] = shown_by(*scene, *description);
-          else
+            add_loose(*description, frames[i], drawn[t]);
+          } else {
             failed = true;
+          }
         }
     } catch (...) {
       thrown[t] = std::current_exception();
@@ -133,10 +151,32 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
   for (std::thread& t : others) t.join();
   for (const std::exception_ptr& e : thrown)
     if (e) std::rethrow_exception(e);
-  if (!failed) return out;
+  if (!failed) {
+    for (const eval::LooseCurves& x : drawn) loose.add(x);
+    return out;
+  }
   for (const ir::Diagnostics& x : said)
-    for (const ir::Diagnostic& i : x.items()) d.add(*i.code, i.message);
+    for (const ir::Diagnostic& i : x.items())
+      if (i.severity() == ir::Severity::Error) d.add(*i.code, {}) = i;
   return std::nullopt;
+}
+
+void add_loose(const scene::FrameDescription& description, std::int64_t frame, eval::LooseCurves& to) {
+  for (const eval::IncompleteDraw& x : description.loose) to.add(frame, x.node, x.loose);
+}
+
+void report_loose(const dl::PackageFrames& package, const eval::LooseCurves& loose, ir::Diagnostics& d, std::int64_t first,
+                  std::int64_t end) {
+  if (!loose.empty()) loose.report(*package.container().package()->composition(), package.evaluator().grid(), d, first, end);
+}
+
+void report_loose(const scene::OpenedScene& scene, const eval::LooseCurves& loose, ir::Diagnostics& d, std::int64_t first,
+                  std::int64_t end) {
+  if (!loose.empty()) loose.report(*scene.container().package()->composition(), scene.evaluator().grid(), d, first, end);
+}
+
+void report_loose(const PackageFile& file, const eval::LooseCurves& loose, ir::Diagnostics& d, std::int64_t first, std::int64_t end) {
+  if (!loose.empty() && first < end) report_loose(*opened_scene(file), loose, d, first, end);
 }
 
 namespace {
@@ -181,9 +221,9 @@ PackagePlan plan_of(const ir::Hash& package, const std::function<std::shared_ptr
   const std::shared_ptr<const scene::OpenedScene> scene = open();
   std::vector<std::int64_t> frames(std::size_t(scene->duration()));
   std::iota(frames.begin(), frames.end(), std::int64_t(0));
-  const std::optional<std::vector<Shown>> shown = describe_frames(scene, frames, blur, d);
-  if (!shown) return nullptr;
   auto plan = std::make_shared<PlannedFrames>();
+  const std::optional<std::vector<Shown>> shown = describe_frames(scene, frames, blur, d, plan->loose);
+  if (!shown) return nullptr;
   for (const Shown& s : *shown) plan->keys.push_back(s.key);
   plan->brought = render::source::brought_by(scene);
   Plans& p = plans();
@@ -244,7 +284,7 @@ std::string loop_only(const schema::ScenePackage& package) {
     const schema::Node& n = *nodes->Get(i);
     if (n.blend() != schema::BlendMode::Normal) return it(i, std::string(" blends by ") + schema::EnumNameBlendMode(n.blend()));
     if (n.part() != schema::Part::Content || n.isolate()) return it(i, " is of a group that shows as one picture");
-    if (const auto* p = n.kind_as_Path2D(); p && (p->fill_paint() || p->stroke_paint()))
+    if (n.kind_as_Path2D() && eval::uses_paint(n))
       return it(i, " is painted by a gradient or a picture");
     if (const auto* s = n.kind_as_Surface(); s && s->maps() && s->maps()->size()) return it(i, " has an image on it");
     if (n.properties())

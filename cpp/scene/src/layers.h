@@ -120,6 +120,8 @@ class LayerRule {
     std::int32_t space = -1;
     Stretch frames;
   };
+  /// Whether the node, or one above it, stands beside another in the paint order of this instant (Node.order_by).
+  bool beside(std::uint32_t node, const Scene& sc) const;
   Standing standing(const Listed& l, const OverlayStep& step, const Scene& sc, std::int64_t frame);
   Affine2d own_place(const Scene& sc, std::int32_t node) const;  // in its parent's space
   bool inside(std::int32_t node, std::uint32_t above) const;  // or that node

@@ -77,7 +77,7 @@ from palladion.core.nodes import TRIM_MODES, coerce
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import add, affine_vector
 from palladion.mobject.handle import _guard_edit, guard_family, is_taken, is_view, settling, take_with
-from palladion.mobject.membership import _PROBE, last_held, owner_of, register_owner
+from palladion.mobject.membership import _PROBE, _affine, last_held, owner_of, register_owner
 from palladion.mobject import manim_math as mm
 from palladion.theme.colors import _live
 from palladion.mobject.style import STROKE_WIDTH_UNIT, _one_value, _paint_color, apply_style
@@ -139,7 +139,7 @@ def _chain(owner, member, stop=None):
     while (o := owner_of(h)) is not None and o is not stop:
         groups, h = o._member_groups(h, groups), o
     (a, off), = groups
-    return (a[1:] - a[0]).T, [a[0][i] if off[i] is None else add(off[i], a[0][i]) for i in range(3)]
+    return _affine(a, off)
 
 
 _REL = 1e-9  # an entry this small against its row's and column's scale is roundoff
@@ -191,6 +191,9 @@ def _between(source, dest):
     keeps such a term), and is then written as exactly zero."""
     S, s = source if source is not None else (np.identity(3), [0.0, 0.0, 0.0])
     D, d = dest if dest is not None else (np.identity(3), [0.0, 0.0, 0.0])
+    if S.dtype == object or D.dtype == object:
+        raise TypeError("what a value turns or sizes is given no other member, and gives none away: do that before you turn or "
+                        "size it by the value, or put the two in a group, `P.VGroup(a, b)`")
     Di = _decoupled(np.linalg.inv(D))
     S = _decoupled(S)
     if Di is None or S is None:
@@ -235,11 +238,12 @@ def _copied(d: dict) -> dict:
 def _snapshot(h):
     """A handle's state and its node's, to undo a conversion that cannot complete."""
     node = h.node
-    return h, _copied(h.__dict__), node, _copied(node.__dict__), node.stated_properties()
+    return h, _copied(h.__dict__), node, type(node), _copied(node.__dict__), node.stated_properties()
 
 
 def _restore(snap) -> None:
-    h, state, node, node_state, props = snap
+    h, state, node, kind, node_state, props = snap
+    node.__class__ = kind
     h.__dict__.clear()
     h.__dict__.update(state)
     node.__dict__.clear()
