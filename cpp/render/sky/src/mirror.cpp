@@ -40,8 +40,7 @@ struct MirrorFrame {
   float seen, rises;
   U times;
   U over;
-  float dulls;
-  U pad;
+  float dulls, bound;
 };
 static_assert(sizeof(MirrorFrame) == 80);
 struct MirrorTable {
@@ -68,7 +67,7 @@ constexpr float kRises = .7f;
 constexpr U kTimes = 4;
 // Which of the passes over the picture share means: taps 1, 2 and 4 pixels apart.
 constexpr U kOver = 6;
-constexpr float kDulls = 1;
+constexpr float kDulls = 1, kBound = 0;
 
 Fragment plan(std::span<const NodeShape> nodes, bool own) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
@@ -177,7 +176,7 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   const Places at = places(n, view);
   std::byte* to = c.stream[Values].data();
   MirrorFrame f{};
-  f.first = q.first, f.own = q.own, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = kSeen, f.rises = kRises, f.times = kTimes, f.over = kOver, f.dulls = kDulls;
+  f.first = q.first, f.own = q.own, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = kSeen, f.rises = kRises, f.times = kTimes, f.over = kOver, f.dulls = kDulls, f.bound = kBound;
   f.mask = moments_of(step, U(scene::scene3_steps(d)), n.params[kWhole].u != 0);
   f.reach = n.params[kReach].f[0];
   f.room = U(c.sizes.output_bytes[0][view3d::MirrorRest] / view3d::kMirrorBytes), f.list = U((c.sizes.slots[Own] - kOwnHead) / 8);
