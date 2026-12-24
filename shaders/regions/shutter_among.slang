@@ -70,6 +70,7 @@ struct Side {
     float4 colour() { return goes > 1e-3 ? clamp(ow / goes, low, high) : float4(0); }
     float3 display() { return goes > 1e-3 ? clamp(s / goes, lowS, highS) : float3(0); }
 };
+bool innermost(uint j) { return j == 5u || j == 6u || j == 9u || j == 10u; }  // of a cubic read's pixels, the four about the place
 void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
     const ViewRef r = g.views[v];
     const CardsRef::View among = cardsRef()->views[v];
@@ -85,8 +86,10 @@ void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
         if (abs(weight(q, j)) < 1.0 / 1024.0) continue;
         const int3 on = texel(q, j);
         ranks[j] = among.ranks.Load(on);
-        lowest = min(lowest, min(ranks[j] & kRankMask, ranks[j] >> kRankBits & kRankMask));
-        highest = max(highest, max(ranks[j] & kRankMask, ranks[j] >> kRankBits & kRankMask));
+        if (innermost(j)) {  // the others only sharpen the read: they go with the one of those that is nearest among the cards
+            lowest = min(lowest, min(ranks[j] & kRankMask, ranks[j] >> kRankBits & kRankMask));
+            highest = max(highest, max(ranks[j] & kRankMask, ranks[j] >> kRankBits & kRankMask));
+        }
         if (found.over != Over.Own) continue;
         const float its = r.near1.Load(on).x;
         if (its > 0.0 && its < near) front = max(front, its);
@@ -113,7 +116,7 @@ void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
         if (ranks[j] == ~0u) continue;
         const int3 on = texel(q, j);
         const float w = weight(q, j);
-        const bool about = j == 5u || j == 6u || j == 9u || j == 10u;
+        const bool about = innermost(j);
         float4 a = r.ow.Load(on);
         float3 b = float3(0);
         if (!oneLight()) b = r.s.Load(on).xyz;
@@ -135,10 +138,10 @@ void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
             most = max(most, layer.ow), mostS = max(mostS, layer.s);
         }
         const uint one = ranks[j] & kRankMask, two = ranks[j] >> kRankBits & kRankMask;
-        const uint placeOne = places.of(one), placeTwo = one == two ? placeOne : places.of(two);
+        const uint placeOne = clamp(places.of(one), low, high), placeTwo = one == two ? placeOne : clamp(places.of(two), low, high);
         const uint k1 = placeOne - low < high - placeOne || low == high ? 0u : 1u, k2 = placeTwo - low < high - placeTwo || low == high ? 0u : 1u;
-        if (k1 == 1u) second = min(second, placeOne);
-        if (k2 == 1u) second = min(second, placeTwo);
+        if (about && k1 == 1u) second = min(second, placeOne);
+        if (about && k2 == 1u) second = min(second, placeTwo);
         float share = 0.0;
         if (one != two) {
             const float4 f = among.front.Load(on);
@@ -150,7 +153,7 @@ void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
         }
         sides[k2].add(w, 1.0 - share, through, a, b, about);
     }
-    // A thing that only the read's outer pixels have is not there.
+    // The nearer one's part of the pixel, of what the layer lets through.
     float share = saturate(sides[0].goes / max(sides[0].goes + sides[1].goes, 1e-3));
     if (!sides[1].about) share = 1.0;
     else if (!sides[0].about) share = 0.0;
