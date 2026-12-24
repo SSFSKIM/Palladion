@@ -647,9 +647,10 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
   };
   constexpr Kernel kinds[2 * V_KINDS] = {Edged, Few, Many, DrawnPaint, EdgedComplex, FewComplex, ManyComplex, DrawnComplex};
   for (U k = 0; k < 2 * V_KINDS; ++k) draw(kinds[k], k, k);
-  if (ids) draw(Many, V_VALUES + 1, V_VALUES);  // their ids; no reader takes the pixels
+  const Kernel values = u.constants[C_ABOVE] ? DrawnPaint : Many;  // which alone blends what may pass white
+  if (ids) draw(values, V_VALUES + 1, V_VALUES);  // their ids; no reader takes the pixels
   p.one = V_FIRST - 1;
-  draw(Many, V_VALUES, V_VALUES);
+  draw(values, V_VALUES, V_VALUES);
 }
 
 void record_pack(RecordContext& c, const std::vector<Drawing>& all) {
