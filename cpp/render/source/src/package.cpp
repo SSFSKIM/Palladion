@@ -29,6 +29,7 @@
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/render/world2d/node.h"
+#include "palladion/scene/compose.h"
 #include "palladion/scene/moments.h"
 #include "planned.h"
 
