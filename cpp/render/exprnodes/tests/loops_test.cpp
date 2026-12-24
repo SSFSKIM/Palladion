@@ -111,6 +111,35 @@ TEST(ExprLoops, NoCorpusSurfaceIsRefusedAtItsFinestChunk) {
   }
 }
 
+// Where a surface lies about (about), of the corpus' surfaces: the box holds what the tape makes of a finer grid.
+TEST(ExprLoops, AboutWhereASurfaceLiesHoldsIt) {
+  int known = 0, held = 0;
+  for (const SurfaceCase& c : corpus()) {
+    Resources res;
+    const auto d = kernel_draw(c, res, leaf_count_of(c));
+    const auto package = Package::open(res.fn(), {{d.kernel.kernel, d.kernel.outputs}});
+    const Surface* s = package->find(d.kernel.kernel, d.kernel.outputs);
+    ASSERT_NE(s, nullptr);
+    for (std::uint32_t step = 0; step < steps_of(c); ++step) {
+      const auto box = about(*package, d.kernel, step);
+      if (!box) continue;
+      ++known;
+      const auto leaves = std::span(c.leaves).subspan(std::size_t(step) * d.kernel.leaf_count, d.kernel.leaf_count);
+      bool in = true;
+      for (int j = 0; j <= 20; ++j)
+        for (int i = 0; i <= 20; ++i) {
+          const auto p = expr::run_tape(s->tape, std::lerp(c.domain[0], c.domain[1], float(i) / 20), std::lerp(c.domain[2], c.domain[3], float(j) / 20), leaves).p;
+          for (std::size_t a = 0; a < 3; ++a) in = in && !(p[a] < (*box)[a] || p[a] > (*box)[3 + a]);
+        }
+      held += in;
+      EXPECT_TRUE(in || !(c.name.contains("sphere") || c.name.contains("ripple") || c.name.contains("hemisphere"))) << c.name;
+    }
+  }
+  std::printf("[about] %d of %d boxes hold their surface\n", held, known);
+  EXPECT_GE(known, 10);
+  EXPECT_GE(10 * held, 9 * known);  // of the others a part between the places goes farther
+}
+
 TEST(ExprLoops, NestedTripCountsSaturateRatherThanWrap) {
   // Three nested loops of 2^23 trips: 2^69 a sample.
   const Counted k = count(invariant_loop(1u << 23, 3));
