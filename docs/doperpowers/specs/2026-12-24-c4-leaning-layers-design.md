@@ -11,14 +11,27 @@ A layer today is an upright card that faces the camera. This adds one thing: **a
 - **As seen:** a floor drawn in perspective, as a painter draws it. It looks as laid out until the camera moves.
 - **In plan:** paving, a map, a sign's lettering, a river, a door, drawn face-on in true lengths. The plane puts it into perspective. Both grounds of the approved shot are of this kind.
 
+The words, by `C3` (2026-12-24), with one rule for authors: **`at_distance` and `stand_on` never change what is seen; `lay_flat` and `lay_on` take a plan and put it there in true size; a card turns by Manim's `rotate`.**
+
 ```python
-square = paving.lay_flat(eye=1.6)                        # in plan, on level ground 1.6 below the camera
-houses.at_distance(left=6, right=60)                     # as seen: its left edge is 6 ahead, its right edge 60
-boy.stands_on(square);  shadow.lies_on(square)
-door.animate.turn(80*DEGREES, about=LEFT)                # a card that opens
+houses.at_distance(left=6, right=60)            # as seen: a wall
+floor.at_distance(bottom=2, top=60)             # as seen: a floor or a ramp painted in perspective
+floor.at_distance(below=1.6)                    # as seen, level: 1.6 under the eye (above=3: a ceiling)
+shadow.at_distance(on=square)                   # as seen, on the square's plane
+boy.stand_on(square)                            # as seen, upright, at the distance of the ground under his foot
+boy.stand_on(square, at=(3, 12))                # at a place of the plan, in his own size
+
+square = paving.lay_flat(below=1.6, near=2)     # a plan: its bottom edge 2 ahead, its up away from us
+cover.lay_on(square)                            # a plan, in the square's own drawing
+ground = P.Ground(below=1.6)                    # a ground without a drawing, to stand and lie on
+scene.play(door.animate.rotate(-80*P.DEGREES, axis=P.UP, about_edge=P.LEFT))
 ```
 
-The words are a proposal; `C3` settles them. Two distances name a plane but not always the one meant (a square meant to be level can come out as a ramp of 2 degrees), so for a floor the author says "level" and one number.
+- `below` and `above` count from the eye's height where the camera first stood, as distances do; `near` is 0 by default, the camera's feet. For a floor the author so says "level" and one number: two distances name a plane, but not always the one meant (a square meant to be level can come out as a ramp of 2 degrees).
+- In a plan one unit drawn is one unit on the plane: the SDK takes the scale of the anchor's distance out in the entry's `L`. For a card that turns it stays in, since a card looks unchanged until it turns.
+- `rotate` about an edge that isn't the anchor also moves the anchor along the arc. A flat object keeps Manim's squash without perspective.
+- `stand_on` sets the distance once; that he comes before his ground holds. On level ground he stays on it as he walks. `always.stand_on(ramp)` comes second; until then a walk along a plane that isn't level is refused. `lay_on` a ground painted as seen is refused, with `at_distance(on=floor)` as the line to write.
+- **What a script reads** from a thing on a plane is what is drawn, by the nine numbers, live while the camera moves: `square.get_top()`, `next_to(door)`; and `square.point_at((3, 12))` is a spot on it, for a label, an arrow, a focus or a move. Whatever of this isn't built yet is refused by name.
 
 ## The record
 
@@ -71,7 +84,7 @@ At an instant, `(u, v)` stands at `A + PlaneTurn · (u, v, 0)` in the axes of `P
 - **Kept parts of different cells:** each part takes the cells that its nearest visible edge needs, in steps of 2, and reads mix two steps. While the camera travels, a part is drawn again only when its step changes.
 - **A layer that changes** comes from `engine.layers2d` in bands whose scale changes by at most 2, since a map to cells is affine there.
 - **`Seen`** gets nine numbers for a node on a plane, so that a label on a sign and a focus on a spot of the floor are right away from the anchor. **`PlaceIn`** *(agreed with `light-transport`)* gives a lamp's place for a part on a plane in plan as `PlaneTurn⁻¹ · (lamp − A)`, the height along the normal, in the plane's units; a far lamp, which has a direction and no place, answers with that direction turned the same way. For a part drawn as seen, as for an upright one, the axes are the upright card's at the anchor, since a painter drew it as it looks from the layout's eye. The back keeps the front's light. **`Order`** by a named object is refused between different planes.
-- **3D:** a plane stands in the fold's list with `1/z` as three numbers. The fold's ranges of blur are cut at one distance over the whole frame today, and a floor has none: a cut has to be a plane too. To be agreed with the [3D picture's design](2026-12-24-c12-3d-picture-design.md); until then a plane with blur beside 3D is refused by name.
+- **3D:** a plane stands in the fold's list with `1/z` as three numbers. The fold's ranges of blur are cut by planes too, `1/z` evaluated at the pixel, at most three such cuts; a solid that is marked as standing on a ground comes before it, one that isn't goes into it by geometry (agreed, the [3D picture's design](2026-12-24-c12-3d-picture-design.md), section 5a).
 
 **Expected on an L4 at 1080p, not measured:** 0.3 to 0.5 ms for a full-screen floor, half of it blurred.
 
@@ -86,5 +99,5 @@ At an instant, `(u, v)` stands at `A + PlaneTurn · (u, v, 0)` in the axes of `P
 
 ## Open
 
-- The words, with `C3`: how a plane is said (`lay_flat`, `left=`/`right=`, `turn`), and `stands_on`, `lies_on`.
+- Whether the cards of a 3D scene and these planes share one record of pose and camera, evaluated exactly at a moment (proposed to `C12-cards`, who would build the sharp plane; `C4` the package, the evaluator, the blur and the order).
 - Shadows that standing figures cast on a ground: drawn by the author as a layer that lies on it. Cast by the engine only with 3D, or by `light-transport`'s light from a form.
