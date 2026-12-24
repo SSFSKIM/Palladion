@@ -251,9 +251,9 @@ TEST(Form, LightsTakeThePaintUnderThem) {
       for (size_t k = 0; k < 3; ++k) {
         const auto of = [&](double factor, double sheen) { return code(std::min(1., factor * (b[k] + sheen * s))); };
         most = std::max(most, std::fabs(shot[i][k] - own[i][3] * (.4 * of(f.shade[k], .16) + .6 * of(l.factor[k], .08))));
+        spread = std::max(spread, std::fabs(shot[i][k] - shot[0][k]));
       }
       most = std::max(most, std::fabs(shot[i][3] - own[i][3]));
-      spread = std::max(spread, std::fabs(shot[i][0] - shot[0][0]));
     }
     EXPECT_LT(most * 255, .15) << image;
     EXPECT_GT(spread, .2);

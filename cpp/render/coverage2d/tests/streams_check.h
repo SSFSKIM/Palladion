@@ -88,8 +88,10 @@ inline Seen check_streams(const CpuStep& step) {
       const auto words = std::span(paints).subspan(p[PAINT_AT], form.words.size());
       hold(p[PAINT_AT] % 4 == 0 && p[3] == std::bit_cast<uint32_t>(draws[i].color[3]), "a form's row differs");
       const uint32_t lights = form.words[FORM_LIGHTS];
+      const auto row = [&](uint32_t k) { return form.under && k >= FORM_ROW && k < FORM_ROW + PAINT_WORDS; };
+      if (form.under) hold(words[FORM_ROW + PAINT_WHAT] == form.under->what && words[FORM_ROW + PAINT_ENTITY] == form.under->entity, "what lies under a form differs");
       for (uint32_t k = 0; k < words.size(); ++k)
-        hold(words[k] == form.words[k] || (k == FORM_NET && draws[i].net) || (k >= lights && (k - lights) % LIGHT_WORDS == LIGHT_LIST), "a form's record differs");
+        hold(words[k] == form.words[k] || (k == FORM_NET && draws[i].net) || row(k) || (k >= lights && (k - lights) % LIGHT_WORDS == LIGHT_LIST), "a form's record differs");
       for (size_t k = 0; k < form.lists.size(); ++k) {
         const auto& list = form.lists[k]->words;
         hold(std::ranges::equal(std::span(paints).subspan(words[lights + k * LIGHT_WORDS + LIGHT_LIST], list.size()), list), "a form's list differs");
