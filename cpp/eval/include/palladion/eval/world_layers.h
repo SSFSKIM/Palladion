@@ -39,9 +39,6 @@ struct LayerMap {
 /// `a` after `b`; the affine of any `b`.
 std::array<double, 6> after(const std::array<double, 6>& a, const std::array<double, 6>& b);
 
-/// "in the world", "flat", "fixed": how a layer stands, in a message.
-const char* stands_name(schema::Stands s);
-
 /// The scene's camera at an instant. Made by of(), which refuses what no layer can be seen by.
 struct SeeingCamera {
   Vec3d at{}, right{1, 0, 0}, up{0, 0, 1}, ahead{0, 1, 0};  // the pose, in the world
