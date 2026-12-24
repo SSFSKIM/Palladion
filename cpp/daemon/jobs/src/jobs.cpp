@@ -640,6 +640,12 @@ Packages open_mixed(const JobRequest& q, const std::string& what, const flatbuff
   return out;
 }
 
+std::vector<fs::path> files_of(const JobRequest& q, const flatbuffers::Vector<flatbuffers::Offset<W::PackageRef>>& refs) {
+  std::vector<fs::path> out;
+  for (const W::PackageRef* p : refs) out.push_back(resolve(q, p->path(), "package"));
+  return out;
+}
+
 // A picture that somebody waits for, with who draws it (ipc/frame_path.h): whom the request names, and else each package's
 // usual_painter. What the loop refuses by default the present renderer draws: the job begins again, and writes over what it
 // had written. Of a sheet with a film's passages on it, every cell but theirs.
@@ -776,7 +782,8 @@ JobReply render_job(const JobRequest& q) {
   const Painter by = r.entity() ? daemons_own() : frames_painter("render", r.renderer(), *pkg);
   const fs::path out = resolve(q, r.out(), "output directory");
   require_drawable(r.settings(), *pkg, by == Painter::Loop);
-  const std::unique_ptr<PicturePath> path = pictures(by, {q, "render", *pkg, r.settings(), r.entity()});
+  const std::unique_ptr<PicturePath> path = pictures(by, {.q = q, .job = "render", .package = *pkg, .settings = r.settings(), .entity = r.entity(),
+                                                              .files = {resolve(q, r.package(), "package")}});
   const PictureMaker& maker = path->maker();
   const std::vector<std::int64_t> frames = frames_of(r.frames(), *pkg);
   path->ready(d);
@@ -1011,7 +1018,8 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for) {
     }
     const dl::PackageFrames& pkg = *open_now[0];
     PictureAsk ask{q, "sheet", pkg, r.settings()};
-    if (part && mixes(*part)) ask.mixed = frames_in(*part->mixed()), ask.packages = open_now;
+    if (part && mixes(*part)) ask.mixed = frames_in(*part->mixed()), ask.packages = open_now, ask.files = files_of(q, *part->packages());
+    else ask.files = {resolve(q, part ? part->package() : r.package(), "package")};
     // Each cell's frame, or the first picture's of one that is made of two, and the path's name for it.
     std::vector<std::int64_t> shown, by_path;
     for (const W::MixedFrame& m : ask.mixed) by_path.push_back(std::int64_t(shown.size())), shown.push_back(m.frame());
@@ -1301,7 +1309,8 @@ JobReply frame_job(const JobRequest& q, std::optional<Painter> asked_for) {
   if (!mixes(r)) require_drawable(r.settings(), *packages[0], by == Painter::Loop);
   laps("package");
   PictureAsk ask{.q = q, .job = "frame", .package = *packages[0], .settings = r.settings(), .laps = &laps};
-  if (mixes(r)) ask.mixed = {r.mixed(), 1}, ask.packages = packages;
+  if (mixes(r)) ask.mixed = {r.mixed(), 1}, ask.packages = packages, ask.files = files_of(q, *r.packages());
+  else ask.files = {resolve(q, r.package(), "package")};
   const std::unique_ptr<PicturePath> path = pictures(by, ask);
   const PictureMaker& maker = path->maker();
   path->ready(d);
