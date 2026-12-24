@@ -132,6 +132,7 @@ std::vector<Pair> sample_places(int n) {
 
 namespace {
 Picture draw_all(std::span<const Stage* const> instants, const Look& look, const Ask& ask) {
+  if (!ask.places.empty() && (ask.least % ask.places.size() || ask.most % ask.places.size())) throw std::invalid_argument("a batch holds each of a pixel's places as often");
   const auto start = std::chrono::steady_clock::now();
   const int w = ask.width, h = ask.height;
   const Stage& stage = *instants[0];

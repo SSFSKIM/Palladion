@@ -219,6 +219,10 @@ def test_what_a_surface_mirrors(tmp_path):
         assert record["mirror"] == (rule[1] if rule else "sky")
     run, _, _ = draw(tmp_path, floor(), InWorld(square(), key="card"), sun(), camera(), options=("--mirror", "neighbours"))
     assert run.returncode == 3 and "mirrored-card" in run.stderr
+    behind = InWorld(square(), key="card")
+    behind.translation = (0, 0, 9)
+    run, _, _ = draw(tmp_path, floor(), behind, sun(), camera(), options=("--mirror", "neighbours"))
+    assert run.returncode == 3 and "mirrored-card" in run.stderr
 
 
 def test_a_crop_is_part_of_the_picture(tmp_path):
@@ -229,6 +233,16 @@ def test_a_crop_is_part_of_the_picture(tmp_path):
     record = json.loads((tmp_path / "crop" / "record.json").read_text())
     assert (record["width"], record["height"], record["crop"]) == (5, 7, {"x": 10, "y": 4, "of_width": 32, "of_height": 18})
     assert np.array_equal(np.fromfile(tmp_path / "crop" / "picture.f32", "f4").reshape(7, 5, 3), whole[4:11, 10:15])
+
+
+def test_every_place_counts_alike(tmp_path):
+    # An edge down the middle of a pixel, at its right: of 64 places on 16 points a batch, the left ones alone would see none.
+    half = lambda: sheet(positions=[(0.5, -9, 0), (9, -9, 0), (9, 9, 0), (0.5, 9, 0)])
+    _, whole, _ = draw(tmp_path, half(), sun(), camera(), size=(5, 5))
+    _, places, record = draw(tmp_path, half(), sun(), camera(), options=("--places", "64", "--least", "256", "--most", "1600"), size=(5, 5))
+    assert record["least"] == 1024 and np.allclose(places, whole, atol=0.02) and np.ptp(whole[2]) > 0.3
+    run, _, _ = draw(tmp_path, sheet(), sun(), camera(), options=("--crop", "0,0,0x3"))
+    assert run.returncode == 2
 
 
 def test_a_traced_curve_is_stated(tmp_path):
