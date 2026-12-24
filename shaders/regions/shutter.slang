@@ -670,7 +670,7 @@ uint4 overlayOf(uint k, uint2 out, uint width) {
 
 // The first view's own pixel at each of its samples, as a frame of one step has it.
 struct Samples { float4 ow[4]; float3 s[4]; };
-Samples samplesOf<let glass : bool>(uint2 xy) {
+Samples samplesOf(uint2 xy, bool glass) {
     const ViewRef r = g.views[0];
     const bool listed = glass && r.near1.Load(int3(xy, 0)).y != 0.0;
     Samples to;
@@ -700,16 +700,19 @@ void under(Samples c, OverlayRec ov, out float4 ow, out float3 s) {
         s += q[j] * c.s[j];
     }
 }
+// Where one overlay holds, a pixel's transparent surfaces are stored with what is behind them, as one.
+void sharpListed(ViewRef r, uint2 xy, out float4 ow, out float3 s) {
+    ow = r.sharpOw.Load(int3(xy, 0));
+    if ((g.flags & SHARP_ONE) != 0u) {
+        s = ow.xyz;
+        ow.xyz = (1.0 - ow.w) * float3(g.tables[0], g.tables[1], g.tables[2]);
+    } else s = r.sharpS.Load(int3(xy, 0)).xyz;
+}
 void sharp<let glass : bool>(uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
     const ViewRef r = g.views[0];
     const bool listed = glass && r.near1.Load(int3(xy, 0)).y != 0.0;
-    if (listed && overlays() < 2u) {
-        ow = r.sharpOw.Load(int3(xy, 0));
-        if ((g.flags & SHARP_ONE) != 0u) {
-            s = ow.xyz;
-            ow.xyz = (1.0 - ow.w) * float3(g.tables[0], g.tables[1], g.tables[2]);
-        } else s = r.sharpS.Load(int3(xy, 0)).xyz;
-    } else if (listed || oneLight() || ov.a > 0.0) under(samplesOf<glass>(xy), ov, ow, s);
+    if (listed && overlays() < 2u) sharpListed(r, xy, ow, s);
+    else if (listed || oneLight() || ov.a > 0.0) under(samplesOf(xy, glass), ov, ow, s);
     else {
         ow = r.ow.Load(int3(xy, 0));
         s = r.s.Load(int3(xy, 0)).xyz;
@@ -901,16 +904,18 @@ Samples samplesAmong(uint2 xy, uint tile) {
     Cards* all_ = cardsOf();
     const ViewRef r = g.views[0];
     Samples to;
-    if (overlays() < 2u && r.near1.Load(int3(xy, 0)).y != 0.0) {  // stored as one
-        OverlayRec none = unpackOverlay(uint4(0u));
+    const bool sees = (g.kinds[tile] & kSees) != 0u;  // else the view may have no such layer
+    float2 sheet = float2(0);
+    if (sees) sheet = r.near1.Load(int3(xy, 0));
+    if (overlays() < 2u && sheet.y != 0.0) {
         float4 ow;
         float3 s;
-        sharp<true>(xy, none, ow, s);
-        [ForceUnroll] for (uint j = 0; j < 4u; ++j) to.ow[j] = ow, to.s[j] = s;
-    } else to = samplesOf<true>(xy);
+        sharpListed(r, xy, ow, s);
+        for (uint j = 0; j < 4u; ++j) to.ow[j] = ow, to.s[j] = s;
+    } else to = samplesOf(xy, sees);
     const DescriptorHandle<Texture2DMS<float>> depth = cardsRef()->depth;
     CardsTo cards = CardsTo();
-    const float near = r.near1.Load(int3(xy, 0)).x;
+    const float near = sheet.x;
     const uint glass = near > 0.0 ? cardRankOf(all_, 0u, near) : kRankMask;
     if (near > 0.0) cards.ask(glass);
     uint rank[4];
@@ -1125,7 +1130,7 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     Samples still;
     if (!moved) {
         if (kind == AMONG_CARDS) still = samplesAmong(xy, tile);
-        else still = samplesOf<kind == GLASS>(xy);
+        else still = samplesOf(xy, kind == GLASS);
     }
     float3 sum = float3(0), light = float3(0);
     float4 behind = float4(0);
