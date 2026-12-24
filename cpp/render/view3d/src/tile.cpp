@@ -19,6 +19,7 @@
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 #include "images_step.h"
+#include "lit_step.h"
 #include "tile_step.h"
 
 namespace palladion::render::view3d::tile_step {
@@ -69,6 +70,8 @@ struct Split {
   explicit Split(Bytes nodes) : stripe((nodes - nodes / 4) / kStripes), shared(nodes / 4) {}
 };
 constexpr Bytes kFewestNodes = 1024;
+// What the nodes of one band may take. A Mac's largest buffer is half its memory or more, which a frame alone would fill.
+constexpr Bytes kMostNodeBytes = Bytes(1) << 30;
 
 enum Slot : U { Step, Draws, Glyphs, Curves, Words, Entities, Initial, Counters, Readback, Meshes, Header, First, Depth, Nodes };
 enum Use : U { StepUse, DrawsUse, GlyphsUse, CurvesUse, WordsUse, CountersUse, NodesUse, HeaderUse, FirstUse, DepthUse, MeshesUse, OutputUse, More };
@@ -131,11 +134,11 @@ Sizes sizes(const SizeContext& c) {
     const FrameData& f = parts::frame(c.frame);
     const auto& v = f.view3d;
     s.error = parts::mismatch(c, f);
+    if (s.error.empty()) s.error = lit_step::needed(f);
     const Bytes pixels = Bytes(c.width) * c.height;
     const Bytes wanted = std::max(c.learned[NodeRecords].value_or(pixels), kFewestNodes), edges = parts::edge_records(c, EdgeRecords);
     const auto [bands, nodes] = bands_of(wanted, c.slot_bytes_limit);
-    if (wanted == kUnmeetableDemand) s.error = "transparency list exceeded its walk limit";
-    else if (!bands) s.error = "the view's layers in tile memory are more than its bands hold";
+    if (wanted == kUnmeetableDemand) s.error = "a view's layers in tile memory are more than its bands or a sample's list hold";
     if (s.error.empty() && (!pixels || c.width > 65535 || c.height > 65535 || !parts::addressable(nodes, 1) || !parts::addressable(edges, 16)))
       s.error = "view exceeds guarded pool addressing";
     if (!s.error.empty()) return s;
@@ -204,7 +207,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
     most = std::max(most, nodes_needed(asked)), over |= band.shared.nodes.overflowed(form), ++bands;
   }
   if (over) {
-    j.overflowed(NodeRecords, most * bands);  // and pixels that miss layers say nothing of the edges
+    j.overflowed(NodeRecords, bands == kMostBands ? kUnmeetableDemand : most * bands);  // and pixels that miss layers say nothing of the edges
     return j;
   }
   j.needed(NodeRecords, most * bands);
@@ -271,9 +274,9 @@ void record(RecordContext& c) {
 }  // namespace
 
 Bands bands_of(Bytes wanted, Bytes most_bytes) {
-  const Bytes most = most_bytes ? std::max(most_bytes / (kNodeWords * sizeof(U)), kFewestNodes) : wanted;
+  const Bytes most = std::max(std::min(most_bytes ? most_bytes : kMostNodeBytes, kMostNodeBytes) / (kNodeWords * sizeof(U)), kFewestNodes);
   if (wanted <= most) return {1, wanted};
-  if (wanted > most * kMostBands) return {0, most};
+  // A band may hold what it was asked for with less to spare than `wanted` has, so only judge says what is too much.
   return {U(std::min<Bytes>((wanted + wanted / 4 + most - 1) / most, kMostBands)), most};
 }
 

@@ -1507,8 +1507,9 @@ void draw_copies(const RecordContext& c, gpu::PassEncoder& e, const raster_step:
 }
 Bytes most_copied_triangles(const FrameData& f) {
   Bytes all = 0;
-  for (const auto& c : f.view3d.list->copied) all += Bytes(c.rows) * (f.index_count(c.draw) / 3);
-  return all;
+  const U bits = f.triangle_ids().bits;
+  for (const auto& c : f.view3d.list->copied) all += Bytes(c.rows) * ((f.index_count(c.draw) / 3 + (Bytes(1) << bits) - 1) >> bits);
+  return all << bits;
 }
 void count_draw(U vertices) { view3d::count_draw(vertices); }
 bool addressable(Bytes count, U words) { return view3d::addressable(count, words); }

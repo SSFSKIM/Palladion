@@ -127,6 +127,29 @@ TEST_P(RasterOutputs, OtherFramesGoAsBefore) {
   }
 }
 
+// A rectangle light is engine.lit3d's to draw: every member that draws layers refuses the frame, and none leaves it out.
+TEST_P(RasterOutputs, ARectangleLightIsNotLeftOut) {
+  const Ask ask{.fused = false};
+  auto desc = std::make_shared<scene::FrameDescription>(*describe(meshes, {.translucent = true}, ask.width, ask.height));
+  auto lit = std::make_shared<scene::Scene3>(*desc->scene3);
+  lit->lamps.front().kind = schema::LightKind::Rectangle;
+  desc->scene3 = lit;
+  const auto reg = registry(linear(ask.form), true);
+  const auto pl = Pipelines::warm(*reg, trace->device(), nullptr);
+  ASSERT_TRUE(pl);
+  std::vector<std::string> members{view()};
+  if (GetParam() == gpu::DeviceClass::AppleTile) members.push_back(view() + ".tile");
+  for (const std::string& member : members) {
+    SCOPED_TRACE(member);
+    Ask by = ask;
+    by.view = member;
+    Frame f;
+    ASSERT_NO_FATAL_FAILURE(try_frame(trace->device(), reg, pl, desc, meshes, store, by, f));
+    EXPECT_FALSE(f.inst.instance);
+    EXPECT_NE(f.inst.error.find("Rectangle light"), std::string::npos) << f.inst.error;
+  }
+}
+
 // Layers in tile memory that one buffer does not hold are drawn a band of rows after another, with ids and without.
 TEST_P(RasterOutputs, LayersInTileMemoryAreDrawnInBands) {
   if (GetParam() != gpu::DeviceClass::AppleTile) GTEST_SKIP() << "no tile memory";
@@ -207,8 +230,13 @@ TEST(TileNodes, MoreLayersThanABufferHoldsAreDrawnInBands) {
   EXPECT_EQ(of(most + 1).count, 2u);
   for (std::uint32_t bands = 2; bands < 6; ++bands) EXPECT_GT(of((most + 1) * bands).count, bands);
   EXPECT_EQ(of(most * tile_step::kMostBands).count, tile_step::kMostBands);
-  EXPECT_EQ(of(most * tile_step::kMostBands + 1).count, 0u);
-  EXPECT_EQ(tile_step::bands_of(1ull << 40, 0).count, 1u);
+  EXPECT_EQ(of(most * tile_step::kMostBands * 2).count, tile_step::kMostBands);  // which may still do
+  // A device whose buffers may be larger than a frame should take: 30 layers of a 2160p picture.
+  for (const std::uint64_t device : {0ull, 9ull << 30}) {
+    const auto many = tile_step::bands_of(30ull * 3840 * 2160, device);
+    EXPECT_GT(many.count, 4u);
+    EXPECT_LE(many.nodes * 20, 1ull << 30);
+  }
 }
 
 }  // namespace
