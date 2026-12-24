@@ -504,7 +504,7 @@ TEST(View3dPrepare, FilmsAreFaintRadiantSurfacesThatHoldStill) {
   auto thicker = mesh, shown = mesh, moving = mesh;
   thicker.material.base_color[3] = .02f;
   shown.domain = schema::RadiometricDomain::DisplayReferred;
-  auto there = identity;
+  scene::Pose there = identity;
   there.at[0] += 1;
   moving.model = {identity, there};
   scene::Draw3 formula = mesh;
