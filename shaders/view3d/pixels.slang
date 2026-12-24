@@ -7,6 +7,10 @@
 static const uint kTilesPerRow = 64u;  // abi.h's
 
 void resolvePixel(int2 p, bool alone = false) {
+#if defined(T_ONE) && defined(VIEW_LIT) && defined(VIEW_OPAQUE_ONLY)
+    plainPixel(p);
+    return;
+#endif
     uint4 words[4];
     uint front = kNoDraw;
 #ifdef VIEW_IDS

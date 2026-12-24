@@ -1,6 +1,7 @@
 // The lamps of a view that engine.lit3d draws, for whatever shades a surface of it: an opaque one from its pixels'
 // surfaces (lit.slang), a transparent one or a card where it is drawn (lit_through.slang), which gets all of their light.
 #pragma once
+#include "trial.slang"
 #include "surfaces.slang"
 #include "light/lamps.slang"
 #include "shadows/arrives.slang"
@@ -43,7 +44,11 @@ struct FrontLit {
 };
 static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
+#ifdef T_SUN
+static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun;
+#else
 static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun | 1u << kLampRectangle;
+#endif
 
 interface IArriving {
     float share(uint lamp);

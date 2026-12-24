@@ -2,6 +2,7 @@
 import palladion.gpu.bump;
 #include "palladion/msaa.slang"
 #include "scene_types.slang"
+#include "trial.slang"
 #include "half16.slang"
 #define SHADED g.shaded
 #include "shade.slang"
@@ -80,6 +81,9 @@ void find(int2 p) {
     SurfaceCamera* camera = (SurfaceCamera*)(g.shaded->step + 1);
     bool alone = true;
     [ForceUnroll] for (uint s = 0; s < 4; ++s) alone = alone && (id[s] == one || id[s] == 0u);
+#ifdef T_FIND
+    alone = true;
+#endif
     if (alone) {  // most pixels
         const Seen v = seenOf(one, chunkOf(g.shaded, one));
         const float3 w = v.t.shares(float2(p) + middle(covered), pictureSize());
@@ -88,6 +92,7 @@ void find(int2 p) {
         return;
     }
 
+#ifndef T_FIND
     // Each triangle is read once, for all of its samples, which stay together.
     float3 at[4], flat[4];
     Found found[4];
@@ -160,6 +165,7 @@ void find(int2 p) {
         if (k == 0u) g.k.Store(p, a), g.s.Store(p, b);
         else g.rest[rest + k - 1u] = uint4(a, b);
     }
+#endif
 }
 
 [shader("compute")]

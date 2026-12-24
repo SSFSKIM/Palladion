@@ -2,6 +2,7 @@
 // (shadows/arrives.slang): engine.lit3d's shading, in the place of shade.slang's, which shades triangles without shadow.
 // Each surface is shaded once, at its own point and normal, with the lamps' own functions (light/lamps.slang).
 #pragma once
+#include "trial.slang"
 #include "lamps_of.slang"
 
 struct Arriving : IArriving {
@@ -24,6 +25,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     const Chunk chunk = chunkOf(SHADED, f.triangle);
     Look d = lookOf(chunk);
     float3 normal = f.normal;
+#ifndef T_BARE
     if (d.meta.w != 0u || hasImages(chunk.looks)) {  // what is linear over the triangle; the surface's point may lie past its edge
         const Placed place = placeOf(chunk);
         const Corners t = cornersOf(f.triangle, chunk, place);
@@ -37,6 +39,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
             if (t.front == place.mirrored) normal = -normal;
         }
     }
+#endif
     holdMaterial(d);
     if (!f.lit) return float4(roundHalf3(d.base.rgb), 0.0);
     const float3 at = surfacePoint(lit->camera, p, f);
@@ -45,6 +48,32 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     const Arriving arriving = { lit->shares, f, p, leansBy(chunk.looks) };
     return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, 1.0 - d.params.z, arriving)), 1.0);
 }
+
+#ifdef T_ONE
+// A pixel of one surface at all its samples, or of none.
+void plainPixel(int2 p) {
+    Lit* lit = litOf(SHADED);
+    const Surfaces surfaces = lit->surfaces;
+    const uint2 k = surfaces.k.Load(int3(p, 0));
+    float4 ow = float4(gScene.step[0].background.rgb, 0.0);
+    float3 light = 0.0;
+    float depth = 0.0;
+    uint entity = 0u;
+    if (k.y >> 28 != 0u) {
+        const Surface f = unpackSurface(k, surfaces.s.Load(int3(p, 0)), kFirstSurface);
+        const float4 c = surfaceLight(lit, f, p);
+        if (c.a > 0.5) ow = float4(0, 0, 0, 1), light = c.rgb;
+        else ow = float4(c.rgb, 0.0);
+        depth = lit->depth.x + (lit->camera->perspective != 0.0 ? lit->depth.y / f.depth : lit->depth.y * f.depth);
+        if (gRes.entities != nullptr) entity = gRes.entities[entitySlot(drawOf(SHADED, f.triangle) << 16)];
+    }
+    gRes.outOW.Store(p, ow);
+    gRes.outS.Store(p, float4(light, ow.w));
+    gRes.outEdge.Store(p, 0u);
+    if (gRes.entities != nullptr) gRes.outEntity.Store(p, entity);
+    gRes.outDepth.Store(p, depth);
+}
+#endif
 
 // The colours of a pixel's four samples; `background`, which is display-linear, where nothing opaque is. And of the
 // surface that the first of them sees, the draw, one more than its number, and the raster's depth: 0 where there is none.

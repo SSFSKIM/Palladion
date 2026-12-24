@@ -30,6 +30,9 @@ def generate(old, out):
     out.mkdir(parents=True, exist_ok=True)
     here = Path(__file__).parent
 
+    import os
+    (out / "trial.slang").write_text("#pragma once\n" + "".join(f"#define T_{t}\n" for t in os.environ.get("TRIAL", "").split()))
+
     def read(name):
         return (old / f"tier1_{name}.slang").read_text()
 
