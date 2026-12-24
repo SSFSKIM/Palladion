@@ -75,6 +75,8 @@ struct Was {
 };
 static_assert(sizeof(Was) == 48 + 64 + 16);
 bool moved(const scene::Scene3&, std::uint32_t step, std::uint32_t from);
+/// Those twelve: three rows a draw that take a point of its from where it is at `step` to where it is at `from`.
+void put_carries(const scene::Scene3&, std::uint32_t step, std::uint32_t from, std::byte* to);
 void put_was(const view3d::SurfaceCamera& first, const scene::Scene3&, std::uint32_t step, std::uint32_t from,
              std::span<const std::uint32_t> chunks, std::byte* to);
 

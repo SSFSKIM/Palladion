@@ -36,7 +36,7 @@ void csAsk(uint3 id: SV_DispatchThreadID) {
     while (glass.Proceed())
         if (glass.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             ++count;
-            through *= 1 - gAsk.alphas[glass.CandidateInstanceID()];
+            through *= 1 - gAsk.alphas[glass.CandidateInstanceID() + glass.CandidateGeometryIndex()];
         }
     h[2] = count;
     h[3] = asuint(through);

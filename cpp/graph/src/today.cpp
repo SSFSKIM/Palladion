@@ -162,13 +162,13 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   using First = std::optional<TodayRoots::FirstView>;
   const auto arriving = [&](NodeRef seen, std::uint32_t step, bool whole, float opacity = 1, First* taken = nullptr) {
     std::pair<std::vector<Input>, std::vector<Input>> out;
-    if (roots.shares) {
-      auto shares = roots.shares(b, seen, step, whole, opacity, taken && *taken ? &**taken : nullptr);
-      for (const NodeRef n : shares) out.first.push_back(Input::of(n));
-      if (taken && !*taken) *taken = {seen, std::move(shares), step};
-    }
+    const TodayRoots::FirstView* first = taken && *taken ? &**taken : nullptr;
+    std::vector<NodeRef> shares;
+    if (roots.shares) shares = roots.shares(b, seen, step, whole, opacity, first);
+    for (const NodeRef n : shares) out.first.push_back(Input::of(n));
     if (roots.around)
-      if (const auto n = roots.around(b, seen, step, whole && !pair, opacity)) out.second.push_back(Input::of(*n));
+      if (const auto n = roots.around(b, seen, step, whole && !pair, opacity, first)) out.second.push_back(Input::of(*n));
+    if (taken && !*taken) *taken = {seen, std::move(shares), step};
     return out;
   };
   // The same of the nearest transparent surfaces of the view `what`, of those that fade and of glass: the products for

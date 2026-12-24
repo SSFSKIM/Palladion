@@ -372,6 +372,7 @@ static const float kFull = .8;     // of the filter's window along a line pair: 
 static const float kWhole = .7;
 static const uint kSliver = 1u << 7;
 static const uint kCalm = 16u;     // rays that all agree are enough to ask no more
+static const uint kFirstOwn = 4u;  // of a surface's own
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -425,6 +426,15 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     }
 }
 
+// Whole light or none, by a quarter of the rays, one to each quarter of the lamp, and by those that the surface asked
+// before: the others would say so too. In a second view it has asked none, and behind glass asked `apart` those hold the
+// glass's part: half of the rays then.
+bool settledBy(uint asked, Asked o, float before, bool apart) {
+    if ((asked != kFirstOwn && asked != 2u * kFirstOwn) || o.sent <= 0.0) return false;
+    const bool none = o.arrived == 0.0, whole = o.arrived >= .9999 * o.sent;
+    return asked == kFirstOwn ? g.spare != nullptr && (none && before <= 0.0 || whole && !apart && before >= .9999) : none || whole;
+}
+
 // Those that share on hold four sets of points between them, the others all the same one: others would leave a pattern.
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -439,6 +449,7 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
     if (!s.lit) return;
     const Spot spot = spotOf(f, px, s);
     float3 light = lightOf(ownLight(p, s.index));
+    const bool few = (what & kSliver) == 0u;  // of a slit the first rays agree and are wrong
     for (uint j = 0; j < f->lamps; ++j) {
         if ((what >> (2u + j) & 1u) == 0u || !everFaces(f, j, spot)) continue;
         Asked o = {};
@@ -446,12 +457,18 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
 #ifdef GLASS
         if (f->apart != 0u) {
             Asked by = {};
-            for (uint t = 0; t < asks; ++t) ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, pointAt(f, table, (16u * set + t) & (64u * f->rays - 1u), spot), o);
+            for (uint t = 0; t < asks; ++t) {
+                if (few && settledBy(t, o, light[j], true)) break;
+                ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, pointAt(f, table, (16u * set + t) & (64u * f->rays - 1u), spot), o);
+            }
             for (uint t = 0; t < f->apart; ++t) ask<Asks::Glass>(g.scene, g.glass, f, j, spot, pointAt(f, table, (16u * set + t) & (64u * f->rays - 1u), spot), by);
             if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
         } else
 #endif
-        for (uint t = 0; t < asks; ++t) ask(g.scene, g.glass, f, j, spot, pointAt(f, table, (16u * set + t) & (64u * f->rays - 1u), spot), o);
+        for (uint t = 0; t < asks; ++t) {
+            if (few && settledBy(t, o, light[j], false)) break;
+            ask(g.scene, g.glass, f, j, spot, pointAt(f, table, (16u * set + t) & (64u * f->rays - 1u), spot), o);
+        }
         light[j] = o.sent > 0.0 ? o.arrived / o.sent : 1.0;
     }
     if (g.spare == nullptr) return keepLight(p, s.index, packLight(light));  // a second view's (from_first.slang)

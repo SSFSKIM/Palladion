@@ -50,7 +50,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     auto& s = *preset.settings;
     s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? 180 : s.shutter_angle;
     for (auto& line : preset.class_preferences)
-      if (line->node == kSkyLight || (!many && line->node == kKeyLight)) line->implementations = {ask.group};
+      if (line->node == kSkyLight || (!many && (line->node == kSkyNow || line->node == kKeyLight))) line->implementations = {ask.group};
   }, parts);
   loop::EngineOptions options;
   options.poolThreads = ask.workers;
