@@ -88,7 +88,7 @@ class Theme:
         if len(args) > len(names):
             raise TypeError(f"Theme takes {len(names)} values by place, not {len(args)}")
         given = dict(zip(names, args)) | given
-        plain = getattr(tokens, "given", {})
+        raw = getattr(tokens, "given", {})
         own = {n: v for n, v in given.items() if n not in names}
         put = lambda name, v: object.__setattr__(self, name, v)  # noqa: E731
         kept = _Tokens({**(tokens or {}), **own})
@@ -98,8 +98,8 @@ class Theme:
         kept.fields, kept.given = {}, {}
         for name in names:
             v = given.get(name, _DEFAULTS[name])
-            if name in _LIVE and _reads_itself(v, name) and name in plain:  # as `dataclasses.replace` hands it on
-                v = plain[name]
+            if name in _LIVE and name in raw and (_reads_itself(v, name) or v == tokens.fields[name]):  # as `dataclasses.replace` hands it on
+                v = raw[name]
             if name in ("font", "number_font"):  # found and read here, so that what is wrong with it is said at this line
                 v = self._typeface(v)
             kept.fields[name] = kept.given[name] = v
@@ -124,9 +124,9 @@ class Theme:
 
     def __getattr__(self, name: str):
         if name in _LIVE and self.__dict__.get("tokens"):
-            from .tokens import token
+            from .tokens import in_force, token
 
-            return token(name)
+            return token(name) if self is _current or self is in_force().now else self[name]
         if "tokens" in self.__dict__ and name in self.tokens:
             raise AttributeError(f"{name!r} is a token of the theme: `theme[{name!r}]` is its value, and `P.token({name!r})` what follows the scene's theme")
         raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
