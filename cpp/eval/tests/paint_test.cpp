@@ -242,7 +242,7 @@ TEST(Fields, WhatDoesNotFitTogetherIsRefusedByName) {
     return *field(s, f).grain;
   };
   const std::array<double, 2> ends{-100, 100};
-  const auto photo = [](Pkg& s) { return s.image_paint(image_data(1, 1, {1, 2, 3, 4})); };
+  const auto photo = [](Pkg& s) { return s.image_paint(image_data(1, 1, {1, 2, 3, 255})); };
   says("", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, line_data(8, 4, 2), ends), grain(s, f, photo(s), 1); });
   says("", [](Pkg&, std::uint32_t, std::uint32_t) {});
   says("lies under no FieldPaint", [&](Pkg& s, std::uint32_t n, std::uint32_t) { s.field_set(n, line_data(8, 4, 2), ends); });
@@ -255,6 +255,7 @@ TEST(Fields, WhatDoesNotFitTogetherIsRefusedByName) {
   says("a strength without a grain", [&](Pkg& s, std::uint32_t, std::uint32_t f) { field(s, f).grain_strength = 1; });
   says("which is no ImagePaint", [&](Pkg& s, std::uint32_t n, std::uint32_t f) { grain(s, f, n, 1); });
   says("its unit is User", [&](Pkg& s, std::uint32_t, std::uint32_t f) { grain(s, f, photo(s), 1).unit = S::PaintUnit::Box; });
+  says("its grain's image has alpha", [&](Pkg& s, std::uint32_t, std::uint32_t f) { grain(s, f, s.image_paint(image_data(1, 1, {1, 2, 3, 254})), 1); });
   says("holds colours, where numbers are read", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, image_data(1, 1, {1, 2, 3, 4}), ends); });
   says("holds numbers, which are no colours", [&](Pkg& s, std::uint32_t n, std::uint32_t) { s.paint_with(n, true, s.image_paint(line_data(8, 4, 2))); });
   says("8 numbers for 3 x 3 of 1", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, number_data(3, 3, 1, std::vector<std::uint16_t>(8)), ends); });

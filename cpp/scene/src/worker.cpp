@@ -226,7 +226,7 @@ bool same_field(const eval::EvaluatedPaint::Field& a, const eval::EvaluatedPaint
   const auto bits = [](const auto& x, const auto& y) { return std::memcmp(x.data(), y.data(), sizeof x) == 0; };
   const auto numbers = [](const eval::EvaluatedPaint::Field& f) { return std::array{f.from, f.to, f.width, f.height, f.offset, f.softness, f.grain_strength}; };
   const auto of = [](const eval::EvaluatedPaint::FieldSet& s) { return std::array{s.weight, s.low, s.high, s.softness_high}; };
-  return bits(numbers(a), numbers(b)) && a.grain == b.grain && bits(a.grain_place, b.grain_place) && a.grain_size == b.grain_size && a.keeps_width == b.keeps_width &&
+  return bits(numbers(a), numbers(b)) && a.grain == b.grain && bits(a.grain_place, b.grain_place) && a.grain_size == b.grain_size && a.grain_u == b.grain_u && a.grain_v == b.grain_v && a.keeps_width == b.keeps_width &&
          std::ranges::equal(a.sets, b.sets, [&](const auto& x, const auto& y) {
            return x.picture == y.picture && x.distance == y.distance && x.softness == y.softness && bits(of(x), of(y));
          });
@@ -242,7 +242,7 @@ bool same_form(const eval::EvaluatedPaint::Form* a, const eval::EvaluatedPaint::
   return a->pieces == b->pieces && bits(a->marks->points, b->marks->points) && bits(std::array{a->melt, a->stroke_reach, a->stroke_share}, std::array{b->melt, b->stroke_reach, b->stroke_share}) &&
          bits(std::array{a->shade[0], a->shade[1], a->shade[2], a->shade_sheen}, std::array{b->shade[0], b->shade[1], b->shade[2], b->shade_sheen}) && a->base_at_rest == b->base_at_rest &&
          !a->base == !b->base && (!a->base || same_paint(*a->base, *b->base)) &&
-         a->strokes == b->strokes && bits(a->strokes_place, b->strokes_place) &&
+         a->strokes == b->strokes && a->strokes_u == b->strokes_u && a->strokes_v == b->strokes_v && bits(a->strokes_place, b->strokes_place) &&
          std::ranges::equal(a->lights, b->lights, [&](const auto& x, const auto& y) { return bits(of(x), of(y)) && bits(x.stops, y.stops); });
 }
 

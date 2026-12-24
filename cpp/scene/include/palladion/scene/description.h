@@ -200,7 +200,7 @@ struct FieldSet {
 /// 1 being t = `to`, r what keeps an edge between two sets as wide as asked. The pictures fill (0, 0) to (`width`,
 /// `height`), their first row along y = `height`, and all its lengths are of that space; `place` takes it on as a
 /// gradient's does. No set has the weight 0. `grain`: an image whose light moves the place where the list is read, by
-/// `grain_strength`, its own `grain_place` being a PictureUse's; zero for none. `hash` is over all of it (rest.h).
+/// `grain_strength`, without alpha, its own `grain_place` being a PictureUse's; zero for none. `hash` is over all of it (rest.h).
 struct FieldUse {
   std::shared_ptr<const StopList> stops;
   double from = -.5, to = .5;
@@ -211,6 +211,7 @@ struct FieldUse {
   bool keeps_width = true;  // else r is 1
   Hash grain;
   Affine2d grain_place{1, 0, 0, 1, 0, 0};
+  schema::Spread grain_u = schema::Spread::Pad, grain_v = schema::Spread::Pad;  // past its edges
   double grain_strength = 0;
   Hash hash;
 };

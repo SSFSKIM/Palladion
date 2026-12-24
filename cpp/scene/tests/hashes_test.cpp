@@ -194,6 +194,7 @@ Draw2 field_draw() {
   f.grain = filled(13);
   f.grain_place = {0.5, 0.01, -0.02, 0.6, 7, 8.1};
   f.grain_strength = 1.0 / 9;
+  f.grain_u = schema::Spread::Reflect, f.grain_v = schema::Spread::Repeat;
   d.field = make_field(std::move(f));
   d.rest = make_rest(make_rest_net({{0, 0}, {1, 0.5f}, {-0.25f, 2}, {1.5f, 2.5f}}, {0, 1, 2, 1, 3, 2}),
                      {{0.125f, 0}, {1.25f, 0.5f}, {-0.5f, 2}, {1.5f, 3}}, {0.9, 0.1, -0.1, 0.9, 1.0 / 3, 2});
@@ -343,6 +344,7 @@ Pre field_pre(const FieldUse& f) {
     p.hash(s.picture).u8(s.distance).u8(s.softness).f64(s.weight).f64(s.low).f64(s.high).f64(s.softness_high);
   p.u8(f.keeps_width).hash(f.grain);
   if (f.grain == Hash{}) return p;
+  p.u8(std::uint8_t(f.grain_u)).u8(std::uint8_t(f.grain_v));
   for (double v : f.grain_place) p.f64(v);
   p.f64(f.grain_strength);
   return p;

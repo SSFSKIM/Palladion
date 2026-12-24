@@ -3471,8 +3471,9 @@ class FieldPaint(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 1.0
 
-    # An ImagePaint, of which only the image counts: within the edge the mean g of its three colours moves t by
-    # grain_strength (g - 1/2) (1 - 4 t^2). Its unit is User: it lies in the user's coordinates.
+    # An ImagePaint, of which only the image and its sides count, read as numbers: within the edge the mean g of its three
+    # colours moves t by grain_strength (g - 1/2) (1 - 4 t^2). Its unit is User: it lies in the user's coordinates. It has no
+    # alpha.
     # FieldPaint
     def Grain(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))

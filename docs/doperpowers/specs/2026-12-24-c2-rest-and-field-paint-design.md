@@ -63,7 +63,7 @@ with `g` the change of `d` over the pixel along its slope: `|G|` through the pix
 - **Any number of sets.** A set of weight 0 isn't read. The kernel has no limit; each set that counts costs its own reads, and weights from a lamp's place make two or three count.
 - **Several borders** are several uses: the brightest light has channels of its own in the same pictures. A seam is a stop.
 - **A soft edge's roundness is in its stops:** between two of them the colour goes straight. The author's side writes the Gaussian's profile as stops, for both ways to an edge.
-- **Grain** moves the place where the stops are read: `t + strength (g - 1/2) (1 - 4 t^2)` within the edge, `g` the mean of an image's three colours. It is most on the border, nothing at the edge's two ends, and nothing at all, in length, where the edge is hard. It moves only a `t` between -1/2 and 1/2, and the moved one isn't held to that. `g` is read once a pixel. Past the image's edges its last pixels go on, whatever its ImagePaint says of its sides, and it is meant to have no alpha.
+- **Grain** moves the place where the stops are read: `t + strength (g - 1/2) (1 - 4 t^2)` within the edge, `g` the mean of an image's three colours. It is most on the border, nothing at the edge's two ends, and nothing at all, in length, where the edge is hard. It moves only a `t` between -1/2 and 1/2, and the moved one isn't held to that. `g` is read once a pixel. Past the image's edges it goes on as its ImagePaint says of its sides, as a form's strokes do, and one with alpha is refused at load.
 
 With one set, weight 1, it is also a kept field with a ramp: tearing, a bevel, light that swells by its offset.
 

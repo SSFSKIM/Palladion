@@ -252,6 +252,7 @@ struct EvaluatedPaint {
     ir::Hash grain;  // zero: none
     std::array<double, 6> grain_place{1, 0, 0, 1, 0, 0};
     std::array<std::uint32_t, 2> grain_size{};
+    schema::Spread grain_u = schema::Spread::Pad, grain_v = schema::Spread::Pad;
     double grain_strength = 0;
     bool keeps_width = true;
   };

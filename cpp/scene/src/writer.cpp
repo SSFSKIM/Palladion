@@ -1033,7 +1033,7 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::arra
     f.from = from.from, f.to = from.to, f.width = from.width, f.height = from.height, f.offset = from.offset, f.softness = from.softness, f.keeps_width = from.keeps_width;
     f.place = g.place;
     for (const auto& s : from.sets) f.sets.push_back({s.picture, s.distance, s.softness, s.weight, s.low, s.high, s.softness_high});
-    if (!from.grain.is_zero()) f.grain = from.grain, f.grain_place = of_pixels(from.grain_place, from.grain_size), f.grain_strength = from.grain_strength;
+    if (!from.grain.is_zero()) f.grain = from.grain, f.grain_u = from.grain_u, f.grain_v = from.grain_v, f.grain_place = of_pixels(from.grain_place, from.grain_size), f.grain_strength = from.grain_strength;
     if (q0)
       for (std::size_t k = 0; k < 2; ++k) f.place[4 + k] -= (*q0)[k], f.grain_place[4 + k] -= (*q0)[k];
     d.paint = PaintKind::Field;

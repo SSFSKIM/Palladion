@@ -47,5 +47,6 @@
 #     world and Draw2D.brightness.
 # 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
 # 56: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
+#     A field's grain goes past its image's edges as that says of its sides, and has no alpha.
 version = 56
 fingerprint = "9f7a06faa8112800571297929afdc9055ecc2933865871778d1941550b871dab"

@@ -198,9 +198,10 @@ class PaintScenes {
     f.offset = pick(2) ? 0 : signed_(f.width * .2);
     f.softness = hard ? 0 : pick(2) ? f.width * .3 * unit() : -f.width * .05 * unit();
     if (!pick(3)) {
-      f.grain = scene_image(pick(8)), f.grain_strength = signed_(1);
+      f.grain = scene_image(2 * pick(4)), f.grain_strength = signed_(1);
       const double g = std::exp2(signed_(2));
       f.grain_place = {g, 0, .2 * g, -g, signed_(half_width), signed_(half_width)};
+      if (pick(2)) f.grain_u = schema::Spread(pick(3)), f.grain_v = schema::Spread(pick(3));
     }
     d.color = {0, 0, 0, pick(2) ? 1.f : float(unit())};
     d.gradient = nullptr, d.picture = nullptr, d.paint = scene::PaintKind::Field, d.field = scene::make_field(std::move(f));
@@ -249,6 +250,7 @@ class PaintScenes {
       f.strokes = scene_image(2 * pick(4)), f.stroke_reach = half_width * .3 * unit(), f.stroke_share = unit();
       const double g = std::exp2(signed_(2));
       f.strokes_place = {g, 0, .2 * g, -g, signed_(half_width), signed_(half_width)};
+      if (pick(2)) f.strokes_u = schema::Spread(pick(3)), f.strokes_v = schema::Spread(pick(3));
     }
     if (!pick(3)) {  // over another paint
       scene::Draw2 under = d;

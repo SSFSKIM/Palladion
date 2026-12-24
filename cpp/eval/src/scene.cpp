@@ -984,10 +984,12 @@ bool Preparer::paints(std::uint32_t i) {
         out->sets.push_back(at), f.sets.push_back(s);
       }
       if (const auto* grain = g->grain(); grain && g->grain_strength() != 0) {
-        const auto* data = held(comp_->nodes()->Get(grain->node())->kind_as_ImagePaint()->data(), grain->node(), &f.grain, image_data_problem);
+        const auto* image = comp_->nodes()->Get(grain->node())->kind_as_ImagePaint();
+        const auto* data = held(image->data(), grain->node(), &f.grain, image_numbers_problem);
         if (!data) return nullptr;
         if (const auto* m = grain->place()) std::copy_n(m->m()->data(), 6, f.grain_place.begin());
         f.grain_size = {data->width(), data->height()};
+        f.grain_u = image->wrap_u(), f.grain_v = image->wrap_v();
         f.grain_strength = g->grain_strength();
       }
     }
@@ -1025,7 +1027,7 @@ bool Preparer::paints(std::uint32_t i) {
       if (g->base() && !(out->base = self(g->base(), rest))) return nullptr;
       if (const auto* strokes = g->strokes()) {
         const auto* image = comp_->nodes()->Get(strokes->node())->kind_as_ImagePaint();
-        const auto* data = held(image->data(), strokes->node(), &out->lit.strokes, strokes_problem);
+        const auto* data = held(image->data(), strokes->node(), &out->lit.strokes, image_numbers_problem);
         if (!data) return nullptr;
         if (const auto* m = strokes->place()) std::copy_n(m->m()->data(), 6, out->lit.strokes_place.begin());
         out->lit.strokes_size = {data->width(), data->height()};

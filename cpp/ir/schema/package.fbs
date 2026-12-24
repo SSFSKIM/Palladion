@@ -642,8 +642,9 @@ table FieldPaint {
   premultiplied:bool (id: 4);
   width:double = 1 (id: 5);
   height:double = 1 (id: 6);
-  /// An ImagePaint, of which only the image counts: within the edge the mean g of its three colours moves t by
-  /// grain_strength (g - 1/2) (1 - 4 t^2). Its unit is User: it lies in the user's coordinates.
+  /// An ImagePaint, of which only the image and its sides count, read as numbers: within the edge the mean g of its three
+  /// colours moves t by grain_strength (g - 1/2) (1 - 4 t^2). Its unit is User: it lies in the user's coordinates. It has no
+  /// alpha.
   grain:PaintUse (id: 7);
   grain_strength:double (id: 8);
   /// False: r is 1, for numbers that are no distances, such as a form's slopes, whose mix is as steep as it is.

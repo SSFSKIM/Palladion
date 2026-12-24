@@ -462,6 +462,8 @@ TEST(SceneCorpus, LightBetweenPlacesOfALamp) {
     paint.grain = std::make_unique<S::PaintUseT>();
     paint.grain_strength = 0.5;
     paint.grain->node = s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 255}));
+    auto& paper = *s.pkg->composition->nodes[paint.grain->node]->kind.AsImagePaint();
+    paper.wrap_u = S::Spread::Repeat, paper.wrap_v = S::Spread::Reflect;
     s.paint_with(face, true, light, S::PaintUnit::User, std::array<double, 6>{0.5, 0, 0, 0.5, -1, -1});
     s.paint_with(hand, true, light, S::PaintUnit::Box);
     s.tween(a, P::FieldWeight, span(2, 6), constant({1}), constant({0}));
@@ -498,6 +500,8 @@ TEST(SceneCorpus, LightBetweenPlacesOfALamp) {
     EXPECT_EQ(soft[0].softness, 1);
     EXPECT_EQ(first[0].stops, first[1].stops);
     EXPECT_EQ(first[0].grain_strength, 0.5);
+    EXPECT_EQ(first[0].grain_u, S::Spread::Repeat);
+    EXPECT_EQ(first[0].grain_v, S::Spread::Reflect);
     if (name == "fields") {
       EXPECT_EQ(first[0].place, (Affine2d{0.5, 0, 0, 0.5, -1, -1}));
       EXPECT_EQ(first[1].place, (Affine2d{2, 0, 0, 2, -1, -1}));
