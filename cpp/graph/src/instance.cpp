@@ -2841,6 +2841,7 @@ class Build {
       Pending pd;
       pd.decl.kind = pt.kind;
       pd.decl.flags = pt.flags;
+      pd.decl.tileWidth = pt.tile_width, pd.decl.tileHeight = pt.tile_height;
       pd.site.kind = PassSite::Kind::Work;
       pd.site.work = w;
       pd.site.tmpl = std::uint32_t(t);
@@ -4806,6 +4807,7 @@ class CountingEncoder final : public gpu::PassEncoder {
                    std::uint32_t indices, std::uint32_t instances) override {
     inner->drawIndexed(pl, push, bytes, src, indices, instances);
   }
+  void tile(gpu::Pipeline* pl, const void* push, std::uint32_t bytes) override { inner->tile(pl, push, bytes); }
   void bump(const gpu::BumpPool& pool) override { inner->bump(pool); }
   void buildBottom(std::span<const gpu::BottomBuild> b) override { inner->buildBottom(b); }
   void buildTop(const gpu::TopBuild& b) override { inner->buildTop(b); }
@@ -4890,6 +4892,7 @@ class CheckedEncoder final : public gpu::PassEncoder {
                    std::uint32_t indices, std::uint32_t instances) override {
     in_->drawIndexed(p, push, bytes, src, indices, instances);
   }
+  void tile(gpu::Pipeline* p, const void* push, std::uint32_t bytes) override { in_->tile(p, push, bytes); }
   void buildBottom(std::span<const gpu::BottomBuild> b) override { in_->buildBottom(b); }
   void buildTop(const gpu::TopBuild& b) override { in_->buildTop(b); }
   void references(std::span<const gpu::StructurePlace> from, std::uint32_t use, std::uint64_t at) override {
@@ -4992,6 +4995,7 @@ class SeeingEncoder final : public gpu::PassEncoder {
   void drawIndexed(gpu::Pipeline* p, const void*, std::uint32_t, const gpu::IndexSource&, std::uint32_t, std::uint32_t) override {
     see(p);
   }
+  void tile(gpu::Pipeline* p, const void*, std::uint32_t) override { see(p); }
   void bump(const gpu::BumpPool&) override {}
   void buildBottom(std::span<const gpu::BottomBuild>) override {}
   void buildTop(const gpu::TopBuild&) override {}

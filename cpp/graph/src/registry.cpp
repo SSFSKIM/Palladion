@@ -41,6 +41,7 @@ bool runs_too(const Executable& a, const std::shared_ptr<const gpu::ShaderModule
   const auto module = [](const auto& p) { return std::visit([](const auto& d) { return d.module; }, p); };
   const auto entries = [](const auto& p) -> std::pair<std::string, std::string> {
     if (const auto* c = std::get_if<gpu::ComputePipelineDesc>(&p)) return {c->entry, {}};
+    if (const auto* t = std::get_if<gpu::TilePipelineDesc>(&p)) return {t->entry, {}};
     const auto& r = std::get<gpu::RenderPipelineDesc>(p);
     return {r.vertex, r.fragment};
   };

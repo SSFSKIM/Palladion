@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "id_step.h"
+#include "palladion/eval/shaders.h"
 #include "palladion/graph/graph.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/regions/context.h"
@@ -336,6 +337,13 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
     if (const auto* fields = row_of(d, call.code).fields())
       for (const S::ShaderField* field : *fields) {
         if (field->type() <= S::ShaderFieldType::Bool) continue;
+        if (eval::grid_axes(field->type())) {
+          for (U k = 0; k < scene::kFieldTextures; ++k, at += sizeof(Bytes)) {
+            const Bytes handle = d.shaders().residents()->handle(std::uint32_t(call.of->images[texture++]));
+            std::memcpy(at, &handle, sizeof handle);
+          }
+          continue;
+        }
         Bytes handle = 0;  // of a texture that a shader makes: written on the GPU
         if (field->type() == S::ShaderFieldType::Sampler) handle = call.of->samplers[sampler++];
         else if (const std::int64_t place = call.of->images[texture++]; place >= 0) handle = d.shaders().residents()->handle(std::uint32_t(place));
@@ -442,6 +450,10 @@ FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_
     if (const auto* fields = shaders_->package().shaders()[call->shader].row->fields())
       for (const S::ShaderField* f : *fields) {
         if (f->type() <= S::ShaderFieldType::Bool) continue;
+        if (eval::grid_axes(f->type())) {
+          texture += scene::kFieldTextures, value_words_ += 2 * scene::kFieldTextures;
+          continue;
+        }
         if (f->type() != S::ShaderFieldType::Sampler && call->images[texture++] < 0) made_.push_back({value_words_, U(made_.size())});
         value_words_ += 2;
       }
