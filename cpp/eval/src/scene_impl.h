@@ -222,6 +222,7 @@ struct NodePrep {
   NodeGeometry geometry;
   Bounds local_bounds;
   const S::PathData* path_data = nullptr;  // a PathResource's points, for box reads
+  double widest = 1;                       // how much wider than its StrokeWidth its stroke gets (path_ops.h widest)
   const S::MeshData* mesh = nullptr;       // a mesh Surface's, for box reads
   // A ParametricCurve: sampled at evaluation, at the tolerance its world transform
   // gives (scene.cpp). One that does not vary with time keeps its samplings, one
@@ -613,7 +614,7 @@ class PlacedMemo {
   void set_cap(std::size_t cap) { cap_ = cap; }
   /// A path's bytes as the cap counts them.
   static std::size_t bytes_of(const EvaluatedPath& p) {
-    return sizeof(EvaluatedPath) + p.verbs.size() + p.points.size() * sizeof(double);
+    return sizeof(EvaluatedPath) + p.verbs.size() + (p.points.size() + p.widths.size()) * sizeof(double);
   }
 
  private:

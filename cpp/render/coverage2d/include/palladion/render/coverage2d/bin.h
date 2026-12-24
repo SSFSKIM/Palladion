@@ -110,6 +110,9 @@ struct Bounds {
   uint32_t row_visits{}, max_row_visits{}, max_incidences{}, scan_blocks[2]{};
   uint32_t chords{}, max_chords{};
   std::array<uint32_t,7> groups{};
+  // For a kept layer (layer.h): the tiles that a segment or a picture can lie in, or beside; and of the others those that a
+  // gradient can. All the rest are one value, their neighbours' cells next to them too.
+  uint32_t edge_tiles{}, shaded_tiles{};
   // Of a step that folds: what its folded lists take, and by path tile the
   // edges whose coverage is taken by itself, their pixels, and the records
   // made of them (bin_layout.h).
@@ -133,10 +136,10 @@ struct Upload {
   std::string refusal;  // nonempty: no dispatch, including fused forms
   explicit operator bool() const { return refusal.empty(); }
 };
-// `lanes`: off, every curve is bounded by itself, so more closely.
+// `lanes`: off, every curve is bounded by itself, so more closely. `layers`: the step's, where kept ones are read.
 Upload build(const scene::FrameDescription&, size_t step, int width, int height, const CpuResources& = {},
              float tolerance = .05f, PathStore* kept = nullptr, bool lanes = true, SoftStore* soft = nullptr,
-             const ResidentPlaces* resident = nullptr);
+             const ResidentPlaces* resident = nullptr, const StepLayers* layers = nullptr);
 // The points of the step's drawn paths, a path once a draw: what drawing it
 // costs the CPU grows with them. Read from the description alone, so that a
 // frame gives one figure whatever was drawn before it. An unreadable path has none.

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <vector>
@@ -148,7 +149,15 @@ std::vector<DrawEnds> prepare_ends(const scene::FrameDescription&, std::uint32_t
 // A validated N1 description and its preset. Resources are read only for card paths.
 // Throws std::invalid_argument on a surface whose leaves disagree with the shutter, a bad path,
 // or a view exceeding the shader's limits.
-PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&);
+// `pictured`: whether a card is read as a picture (card_pictures.h); it then has no glyph, and one entity.
+struct CardRead {
+  bool pictured = false;  // and not drawn from its paths
+  double nearer = 1;      // times its depth
+};
+using Pictured = std::function<CardRead(std::uint32_t card)>;
+PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&, const Pictured& = {});
+// A card's plane to clip, column-major, at the first step.
+std::array<double, 16> card_clip(const scene::FrameDescription&, std::size_t card, std::uint32_t width, std::uint32_t height);
 
 // Optional, per preparation worker. Remembers decoded outlines by content hash across calls.
 // A PreparedView owns its data independently of the cache, description and resource bytes.
@@ -160,9 +169,9 @@ class ShapeCache {
  private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
-  friend PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&, ShapeCache&);
+  friend PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&, ShapeCache&, const Pictured&);
 };
 
-PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&, ShapeCache&);
+PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&, ShapeCache&, const Pictured& = {});
 
 }  // namespace palladion::render::view3d

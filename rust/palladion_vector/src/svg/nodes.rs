@@ -89,7 +89,8 @@ struct Under {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Data {
     /// `PathData`'s verbs, and its points as x and y in turn.
-    Path { verbs: Vec<u8>, points: Vec<f64> },
+    /// `widths` has none, or one for each point.
+    Path { verbs: Vec<u8>, points: Vec<f64>, widths: Vec<f32> },
     /// Red, green, blue and straight alpha, rows from the top.
     Image { width: u32, height: u32, pixels: Vec<u8> },
 }
@@ -149,7 +150,7 @@ fn encoded(c: Color) -> Vec<f64> {
 
 fn pairs(d: &Draw, s: &Draw) -> bool {
     let plain = |d: &Draw| d.blend == Blend::Normal && !matches!(d.paint, Ground::Soft(_));
-    matches!((d.ink, s.ink), (Ink::Fill(_), Ink::Stroke { .. }))
+    matches!((&d.ink, &s.ink), (Ink::Fill(_), Ink::Stroke { .. }))
         && (d.node, d.place) == (s.node, s.place)
         && plain(d)
         && plain(s)
@@ -159,8 +160,12 @@ fn pairs(d: &Draw, s: &Draw) -> bool {
 impl Data {
     fn encoded(&self) -> Vec<u8> {
         let table = match self {
-            Data::Path { verbs, points } => {
-                Table::new("PathData", [("verbs", Val::Bytes(verbs.clone())), ("points", Val::F64s(points.clone()))])
+            Data::Path { verbs, points, widths } => {
+                let mut fields = vec![("verbs", Val::Bytes(verbs.clone())), ("points", Val::F64s(points.clone()))];
+                if !widths.is_empty() {
+                    fields.push(("widths", Val::F32s(widths.clone())));
+                }
+                Table::new("PathData", fields)
             }
             Data::Image { width, height, pixels } => {
                 let (width, height) = (Val::U32(*width), Val::U32(*height));
@@ -173,8 +178,9 @@ impl Data {
     fn hash(&self) -> u64 {
         let mut h = DefaultHasher::new();
         match self {
-            Data::Path { verbs, points } => {
+            Data::Path { verbs, points, widths } => {
                 h.write(verbs);
+                widths.iter().for_each(|w| h.write_u32(w.to_bits()));
                 points.iter().for_each(|p| h.write_u64(p.to_bits()));
             }
             Data::Image { width, height, pixels } => {
@@ -286,7 +292,7 @@ impl<'a> Out<'a> {
     }
 
     /// A path of the picture's space, as it is in the scene's under `m`.
-    fn path(&mut self, outline: &BezPath, m: Affine) -> u32 {
+    fn path(&mut self, outline: &BezPath, widths: &[f32], m: Affine) -> u32 {
         let k = self.unit;
         let m = m * Affine::new([k, 0.0, 0.0, -k, 0.0, 0.0]);
         let (mut verbs, mut points) = (Vec::new(), Vec::new());
@@ -303,11 +309,11 @@ impl<'a> Out<'a> {
                 PathEl::ClosePath => verb(4, &[]),
             }
         }
-        self.resource(Data::Path { verbs, points })
+        self.resource(Data::Path { verbs, points, widths: widths.to_vec() })
     }
 
     fn clip(&mut self, of: At, type_name: &str, region: &Region, m: Affine) {
-        let form = Form { outline: Some(self.path(&region.path, m)), ..Form::default() };
+        let form = Form { outline: Some(self.path(&region.path, &[], m)), ..Form::default() };
         let form = Form { even_odd: region.rule == FillRule::EvenOdd, ..form };
         let at = self.add(Some(of), Is::Path(form), type_name);
         self.nodes[at].part = "Clip";
@@ -410,7 +416,7 @@ impl<'a> Out<'a> {
         }
     }
 
-    fn draw(&mut self, piece: Piece, under: Under) -> Option<At> {
+    fn draw(&mut self, piece: Piece<'_>, under: Under) -> Option<At> {
         let d = piece.first;
         let m = under.carry * self.up(d.place);
         if m.determinant() == 0.0 {
@@ -420,24 +426,25 @@ impl<'a> Out<'a> {
         self.name(node, d.node, under.of);
         let rest = self.place(node, m);
         let (mut form, mut outline) = (Form::default(), &d.outline);
-        let ends = |ink| match ink {
-            Ink::Stroke { width, cap, join } => Some((width, cap, join)),
+        let line = match &piece.stroke.unwrap_or(d).ink {
+            Ink::Stroke { width, cap, join, widths } => Some((*width, *cap, *join, widths.as_deref())),
             Ink::Fill(_) => None,
         };
-        let line = ends(piece.stroke.unwrap_or(d).ink);
+        let mut widths = None;
         let wide;
-        if let (Some((width, cap, join)), None, false) = (line, piece.stroke, even(under.within * m)) {
+        if let (Some((width, cap, join, _)), None, false) = (line, piece.stroke, even(under.within * m)) {
             // Only where a source's own space is stretched: the lowering has seen to all others.
-            let s = Stroke { paint: Paint::Color(BLACK), opacity: 1.0, width, dash: Vec::new(), dash_offset: 0.0, cap, join };
+            let s = Stroke { paint: Paint::Color(BLACK), opacity: 1.0, width, dash: Vec::new(), dash_offset: 0.0, cap, join, widths: None };
             wide = stroked(&d.outline, &s, under.within * m).0;
             outline = &wide;
             self.fill(node, d, rest, &mut form);
         } else {
-            if let Ink::Fill(rule) = d.ink {
-                form.even_odd = rule == FillRule::EvenOdd;
+            if let Ink::Fill(rule) = &d.ink {
+                form.even_odd = *rule == FillRule::EvenOdd;
                 self.fill(node, d, rest, &mut form);
             }
-            if let Some((width, cap, join)) = line {
+            if let Some((width, cap, join, shares)) = line {
+                widths = shares;
                 let s = piece.stroke.unwrap_or(d);
                 let (color, paint) = self.paint(&s.paint, rest, s.node)?;
                 self.set(node, "StrokeColor", color);
@@ -446,7 +453,7 @@ impl<'a> Out<'a> {
                 (form.stroke, form.stroke_paint) = (Some((cap, join)), paint);
             }
         }
-        form.outline = Some(self.path(outline, rest));
+        form.outline = Some(self.path(outline, widths.unwrap_or_default(), rest));
         if form.stroke.is_none() {
             self.set(node, "StrokeOpacity", [0.0]);
         }
@@ -571,7 +578,7 @@ impl Out<'_> {
             self.set(at, "FillColor", encoded(c));
         }
         self.nodes[at].kind = Is::Path(Form {
-            outline: if whole(d, s) { None } else { Some(self.path(&d.outline, m)) },
+            outline: if whole(d, s) { None } else { Some(self.path(&d.outline, &[], m)) },
             even_odd: rule == FillRule::EvenOdd,
             fill_paint: Some((picture, by)),
             ..Form::default()

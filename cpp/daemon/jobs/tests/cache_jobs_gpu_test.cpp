@@ -18,7 +18,6 @@
 #include "encode_seam.h"
 #include "jobs_fixture.h"
 #include "skeleton_package.h"
-#include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/media/process.h"
 #include "palladion/rhi/rhi.h"
 
@@ -583,18 +582,17 @@ TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
   EXPECT_EQ(count(store / epoch.substr(0, 16)), 2u);
 }
 
-// Who draws a picture that somebody asks an idle daemon for: whom the request names, and else the platform's default, but the
-// present renderer for what the loop refuses. The keys are those of who drew it.
-TEST(CacheJobsGpu, APicturesRendererIsTheOneItNamesOrTheDefaults) {
+// Who draws a picture that somebody asks an idle daemon for: whom the request names, and else the loop, but the present
+// renderer for what the loop refuses. The keys are those of who drew it.
+TEST(CacheJobsGpu, APicturesRendererIsTheOneItNamesOrTheLoop) {
   if (!have_device()) GTEST_SKIP();
   Scene s;
   const fs::path out = s.daemon.dir / "a.png";
-  const std::string usual = palladion::daemon::ipc::kLoopByDefault ? "loop" : "present";
   for (const std::string by : {"", "present", "loop"}) {
     const auto* p = s.frame(3, out, true, by.c_str());
     ASSERT_TRUE(p->outcome()->ok()) << diagnostics(p->outcome());
     const std::string who = p->renderer()->str();
-    EXPECT_EQ(who, by.empty() ? usual : by);
+    EXPECT_EQ(who, by.empty() ? "loop" : by);
     EXPECT_EQ(p->render_key()->str(), s.keys({3}, who.c_str())->render_keys()->Get(0)->str());
     const auto* sheet = s.sheet(s.daemon.dir / "sheet.png", by.c_str());
     ASSERT_TRUE(sheet->outcome()->ok()) << diagnostics(sheet->outcome());
@@ -605,16 +603,16 @@ TEST(CacheJobsGpu, APicturesRendererIsTheOneItNamesOrTheDefaults) {
   ASSERT_TRUE(refused->outcome()->ok()) << diagnostics(refused->outcome());
   EXPECT_EQ(refused->renderer()->str(), "present");
   EXPECT_THROW(s.frame(3, out, true, "loop", "shared"), std::exception);
-  if (palladion::daemon::ipc::kLoopByDefault) try {  // the present renderer has no such 2D function: the loop's reason stays
-      s.frame(3, out, true, "", "shared", "coverage2d");
-      ADD_FAILURE() << "drawn";
-    } catch (const std::exception& e) {
-      EXPECT_NE(std::string(e.what()).find("preset shared"), std::string::npos) << e.what();
-    }
+  try {  // the present renderer has no such 2D function: the loop's reason stays
+    s.frame(3, out, true, "", "shared", "coverage2d");
+    ADD_FAILURE() << "drawn";
+  } catch (const std::exception& e) {
+    EXPECT_NE(std::string(e.what()).find("preset shared"), std::string::npos) << e.what();
+  }
   EXPECT_THROW(s.frame(3, out, true, "another"), std::exception);
 }
 
-// What only the loop draws goes to it wherever nobody names a renderer, on a Mac too: pictures, a video, and `render` with
+// What only the loop draws goes to it wherever nobody names a renderer: pictures, a video, and `render` with
 // `keys`, which have to agree. The present renderer, asked for by name, still says what its frames' keys are (an author's
 // first picture, drawn without the gradient, is compared by them) and refuses the frame that shows the gradient.
 TEST(CacheJobsGpu, APackageThatOnlyTheLoopDrawsIsTheLoops) {
