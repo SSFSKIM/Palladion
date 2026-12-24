@@ -24,7 +24,8 @@ public struct Ray {
     public float3 from, towards;   // in the drawing's own space, `towards` of length 1
     public float near, far;        // what to draw: what lies between these two distances. `far` may be infinite
     public float width, spread;    // how wide a pixel is at the distance s: width + spread * s; both may be 0
-    public float opening, sharp;   // how wide the lens blurs there: opening * abs(1 - s / sharp); 0 for a closed one
+    public float opening, sharp;   // the lens' disc at the distance s is opening * abs(1 - s / sharp) wide: `opening` is the
+                                   // lens' diameter, in the drawing's own units as `width` is; 0 for a closed one
     // pixel(s) and lens(s) give the two widths. A number that differs by ray and frame is inside, for the marching helper
 }
 public struct Along {
@@ -81,7 +82,7 @@ An ordinary object of the scene: moved, turned, scaled, grouped, copied, faded. 
 ## In steps
 
 1. The function and the record. A kernel of its own, as a material's, over the tiles of the box, writes `light` with `at`, and `through`, for each pixel up to the nearest solid. An edge pixel has up to four depths, and each needs its own answer, or a solid before a bright body gets a wrong rim: an optional second form of the function answers several ends in one walk, and the plain one is called again in those few pixels where a type lacks it. The whole takes its place among panes, cards, drawings at a distance and densities by `at`.
-2. Cut where panes, cards, planes and layers stand; the lens asks once for each of its ranges of blur that the box spans, at most four, since the mean distance of a near and a far thread is a place where nothing is; mirrored rays; `shades`; `W` in three channels.
+2. Cut where panes, cards, planes and layers stand; a body that is deep in distance is asked at two or three depths and each answer is laid as a layer at its own `at`, since the mean distance of a near and a far thread is a place where nothing is (the lens itself knows no ranges of depth: it asks the picture from several places on the lens, `C12-lens-3d`'s study 8); mirrored rays; `shades`; `W` in three channels.
 
 Until step 2 the guide says: what overlaps goes into one body, and a thin thing before a wide haze goes into two.
 
