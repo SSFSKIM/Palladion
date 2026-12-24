@@ -183,17 +183,21 @@ TEST(Slots, NoPassOfTheShutterAsksForOneThatItDoesNotNameOrHave) {
       const auto pl = Pipelines::warm(*reg, *d, nullptr, &why);
       ASSERT_TRUE(pl) << why;
       for (const auto& [name, scene] : scenes)
-        for (const U steps : {4u, 8u, 16u}) {
+        for (const auto& [steps, given] : {std::pair{4u, false}, {8u, false}, {16u, false}, {4u, true}, {8u, true}, {16u, true}}) {
           if (o.moving && steps > 8) continue;  // it takes eight at the most
-          SCOPED_TRACE(std::string(name) + ", " + o.name + ", " + std::to_string(steps) + " steps" + (under ? "" : ", no hidden layer"));
+          if (given && !under) continue;  // that one is engine.shutter's own
+          SCOPED_TRACE(std::string(name) + ", " + o.name + ", " + std::to_string(steps) + " steps" + (under ? "" : ", no hidden layer") + (given ? ", given views" : ""));
           TestStore store(*d);
           Shutter s = scene;
           s.steps = steps, s.overlay = o.still, s.moving_overlay = o.moving;
           s.glass |= s.display_glass;
-          ASSERT_NO_FATAL_FAILURE(ask_all(*d, reg, pl, meshes, store, s, {.width = 320, .height = 180, .steps = steps, .two_views = true}, nullptr, passes));
+          ASSERT_NO_FATAL_FAILURE(ask_all(*d, reg, pl, meshes, store, s, {.width = 320, .height = 180, .steps = steps, .two_views = true, .wide = given, .lit = given}, nullptr, passes));
         }
     }
-  for (const char* pass : {"shutter.lookup.opaque: shutter.overlays", "shutter.lookup: shutter.overlays"}) EXPECT_TRUE(passes.contains(pass)) << pass;
+  for (const char* pass : {"shutter.lookup.opaque: shutter.overlays", "shutter.lookup: shutter.overlays", "shutter.given.rigid: shutter.overlays",
+                           "shutter.given: shutter.overlays", "shutter.need.rigid: shutter.need0", "shutter.need: shutter.need0", "shutter.motion.rigid: shutter.open1",
+                           "shutter.motion: shutter.open1", "shutter.glass: shutter.glass.layer"})
+    EXPECT_TRUE(passes.contains(pass)) << pass;
 }
 
 TEST(Slots, NoPassOfTheCompositeAsksForOneThatItDoesNotNameOrHave) {
