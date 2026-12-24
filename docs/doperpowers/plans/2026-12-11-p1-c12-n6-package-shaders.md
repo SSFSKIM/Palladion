@@ -119,6 +119,8 @@ With light-transport, render-research and C2-shapes-svg:
 - **`spread` travels with a normal**: how much the normals it stands for differ inside the pixel. `tangentNormal` finds it from how much shorter an averaged normal is, and leaves out what the rounding of 8 bits alone does. The engine adds it to the square of the highlight's width, after the clamp of what the footprint gives (3d-light).
 - **Holes are no function.** A surface that cuts takes a texture over (u, v) and a threshold, which shadow rays and the raster of triangle numbers sample themselves (3d-light). A package's material on a transparent surface is refused by name until glass is shaded where its lists are folded.
 - **It runs between `engine.surfaces` and the lighting** (gpu-driven-rendering), over the tiles that hold its surfaces. A frame without such a material has no such pass.
+- **Its record is found as the engine's surface is** (settled with gpu-driven-rendering, 2026-12-24): indexed as `surfaces.slang` indexes a surface, with a flag of the draw that says it has one. One dispatch for each material goes over the lists that `find_surfaces.slang` writes.
+- **On a see-through surface, once that is allowed, it is evaluated in the fragment stage** and never goes through `packed`. How much is seen through it would be one more function (`.seenThrough(share)`); 8 of the record's 12 spare bits are kept for that, and gpu-driven-rendering is asked before it is added.
 - **A stylised look of the light itself** (toon steps) is another point with another name, which a path tracer cannot serve. Not in this child.
 
 ## The resource kind (schema 45)
