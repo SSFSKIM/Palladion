@@ -4,7 +4,7 @@
 //       FRAMES: first-last. STEPS: past 1, blurred as a film's
 //       frames are. GROUP: one of sky.h's qualities, or of shadows.h's rays. A line of JSON on standard output: of the frames in which
 //       no key view was lit, each node's milliseconds, the middle of theirs, and each pass's; and
-//       the middle of what the key views cost, where one was; the mean of all frames; and how many of each kind of
+//       the middle of what the key views cost, where one was; the mean of all frames, and the slowest; and how many of each kind of
 //       structure and of key views were built in one; and each node by itself, where a frame has several of a kind; and what
 //       asked for a frame again, with how much; and what each node of the last frame reported. UNLIT=1: without shadows, as if the device had no rays.
 #include <iostream>
@@ -124,6 +124,8 @@ TEST(Package, Times) {
   };
   std::printf("{\"frames\":%zu,\"without_a_key_view\":%zu,\"ms\":%.3f,\"mean_of_all\":%.3f", frames.size() - 1, all.size(), middle(all),
               std::accumulate(every.begin(), every.end(), 0.0) / double(every.size()));
+  const auto slowest = std::ranges::max_element(every);
+  std::printf(",\"slowest\":[%lld,%.3f]", static_cast<long long>(frames[1 + (slowest - every.begin())]), *slowest);
   for (const auto& [kind, n] : built) std::printf(",\"%s a frame\":%.3f", kind.c_str(), double(n) / double(frames.size() - 1));
   say("nodes", nodes), say("with_a_key_view", keys), say("passes", passes), say("each", each);
   std::printf(",\"again\":{");
