@@ -35,7 +35,7 @@ Culling by compute is in these figures: 0.004 to 0.008 ms.
 
 ## What to know before building it
 
-- **The order of draws must be kept.** Where two surfaces have the same depth the later draw wins. Commands compacted by an atomic counter come in any order, so a frame's bytes could change from run to run: up to 24 of 8.3 million samples showed another triangle than today in `container_port`. The forms that keep the clusters in order differ in 20 there, always the same ones, because the clusters reorder triangles within a draw.
+- **The order of draws must be kept.** Where two surfaces have the same depth the later draw wins. Commands compacted by an atomic counter come in any order, so a frame's bytes could change from run to run: 21 to 24 of 8.3 million samples showed another triangle than today in `container_port`. Each form that keeps the clusters in order shows 20 there: the clusters reorder the triangles within a draw, which would change once and not from run to run.
 - **Faces.** Draws that leave out other faces than their neighbours split the raster into runs, since the state is the pipeline's.
 - **Each cluster should keep its own copies of its corners**, one after another. That is what a structure for rays made of clusters asks for (`VK_NV_cluster_acceleration_structure`), it saves the table of corners, and shading then reads one word for a triangle.
 - In the engine a cluster can be a chunk of the draw set (128 triangles, `TriangleIds::bits` of 7), so the kernels that shade from triangle numbers stay as they are. The GPU layer has neither mesh shaders nor indexed indirect draws yet.
