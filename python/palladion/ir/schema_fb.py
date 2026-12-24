@@ -3186,7 +3186,7 @@ def RadialGradientEnd(builder):
 # has no box and takes no part in a layout.
 #
 # Refused: a source that holds the user, directly or through other pictures; one with 3D content or LatticeLines, or
-# that is a clip; a user on an in-world card; the interpolation OkLab.
+# that is a clip; a user on an in-world card; the interpolation OkLab; a Skew but a constant 0.
 class SoftPicture(object):
     __slots__ = ['_tab']
 
@@ -3260,7 +3260,7 @@ def SoftPictureEnd(builder):
 
 # An image as a paint: it fills (0, 0) to (1, 1) of its own space upright, its first row along y = 1. PaintUse.place and
 # unit act as on a gradient. Before them its own Translation, turn about z (Angle) and Scale act, x and y alone, so that
-# it slides, turns and grows as anything else does; the other transform properties are not read.
+# it slides, turns and grows as anything else does. Its Rotation is not read, and a Skew but a constant 0 is refused.
 class ImagePaint(object):
     __slots__ = ['_tab']
 
@@ -3863,8 +3863,8 @@ def FormLampEnd(builder):
 # pixel, times
 #   clamp(gain / (1 + (|lamp - P| / reach)^2) - cut, 0, 1)     and, unless both are 0,
 #   clamp((1 - n.z - rim_from) / (rim_to - rim_from), 0, 1).
-# PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite paints
-# the colour alone. It is a definition as a gradient is.
+# PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
+# paints the colour alone. It is a definition as a gradient is.
 class FormPaint(object):
     __slots__ = ['_tab']
 
@@ -4709,8 +4709,7 @@ class Path2D(object):
             return obj
         return None
 
-    # A RestMesh, for the paints whose unit is Rest. Several paths may name one. None on a path with a warp, or without a
-    # source.
+    # A RestMesh, for the paints whose unit is Rest: a WarpClip on such a path is refused. Several paths may name one.
     # Path2D
     def Rest(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
