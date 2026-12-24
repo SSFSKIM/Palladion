@@ -29,4 +29,4 @@ pld_gpu_shader_library(pld_loop_present_shaders NAMESPACE palladion::render::loo
 # the output kinds' kernels over that picture where they make it themselves.
 pld_gpu_shader_library(pld_loop_finish_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT
   SOURCES finish_spread.slang finish_grain.slang finish_store.slang finish_outputs.slang
-  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph")
+  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common")

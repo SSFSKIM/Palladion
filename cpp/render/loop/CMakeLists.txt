@@ -222,6 +222,20 @@ if(APPLE)
   set_tests_properties(pld_loop_output_gpu_test PROPERTIES ENVIRONMENT "${_pld_loop_metal_validation}")
 endif()
 
+# The finish's own reference (tests/finish_reference.h), in no production library.
+add_library(pld_loop_finish_reference STATIC tests/finish_reference.cpp)
+target_link_libraries(pld_loop_finish_reference PUBLIC pld_loop_finish pld_loop_output_reference PRIVATE Threads::Threads)
+target_compile_options(pld_loop_finish_reference PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
+set(_pld_loop_finish_deps pld_loop_finish pld_loop_finish_reference pld_loop_check_shaders pld_motion_composite pld_render_context pld_gpu_testkit)
+pld_test(pld_loop_finish_test SOURCES tests/finish_test.cpp DEPS ${_pld_loop_finish_deps})
+target_compile_options(pld_loop_finish_test PRIVATE ${_pld_loop_prefix_map})
+pld_test(pld_loop_finish_gpu_test SOURCES tests/finish_gpu_test.cpp DEPS ${_pld_loop_finish_deps} LABELS gpu)
+target_compile_options(pld_loop_finish_gpu_test PRIVATE ${_pld_loop_prefix_map})
+set_tests_properties(pld_loop_finish_gpu_test PROPERTIES TIMEOUT 900)
+if(APPLE)
+  set_tests_properties(pld_loop_finish_gpu_test PROPERTIES ENVIRONMENT "${_pld_loop_metal_validation}")
+endif()
+
 # The conversion's identity case, the one test here that links the present path (pld_media, and through it cpp/rhi), as
 # a baseline only ("Beside, not on top"): the kinds' matrix rows held to videoTags (gated), and the present Converter's
 # NV12 against the kinds' bytes on a GPU (reported, not gated).

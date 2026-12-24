@@ -1,0 +1,127 @@
+// The finish without a GPU: what is added to a frame's graph, the spread's design, the reference's two ways to spread light, and
+// the grain at every size of the picture.
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstdio>
+
+#include "finish_world.h"
+
+namespace palladion::render::loop {
+namespace {
+
+using namespace graph;
+using U = std::uint32_t;
+
+TEST(Finish, AFrameThatAsksForNoneHasNoNodeOfIt) {
+  const auto registry = test::finish_registry({}, false);
+  const auto nodes = [&](const Finish& f, bool fixed, bool effect) {
+    GraphBuilder b(*registry);
+    const std::array<float, 2> size{64, 64};
+    const NodeRef light = b.add("engine.composite", {Value::f32s(std::array<float, 3>{}), Value::f32s(size), Value::u32(0)}, {{Input::absent()}, {Input::absent()}});
+    std::optional<NodeRef> overlay, source;
+    if (fixed) overlay = b.add("engine.overlay2d", {Value::of(ir::Hash{}), Value::f32s(size)});
+    if (f.spreads()) source = add_finish_source(b, light, f);
+    const NodeRef shown = add_finish(b, light, source, overlay, f, {}, effect ? [](NodeRef x) { return x; } : std::function<NodeRef(NodeRef)>{});
+    b.picture(shown);
+    b.root(RootKind::Output, b.add(output_kind_id(OutputKind::Rgba8), {}, {{Input::of(shown)}}));
+    const BuildResult built = b.build();
+    EXPECT_TRUE(built.graph) << (built.errors.empty() ? "" : built.errors[0].to_string());
+    int n = 0;
+    for (const Node& node : built.graph->nodes) n += node.kind == kFinish;
+    return n;
+  };
+  EXPECT_EQ(nodes({}, false, false), 0);
+  EXPECT_EQ(nodes({}, false, true), 0);
+  EXPECT_EQ(nodes({}, true, false), 1);  // what is fixed to the frame is always the last thing over it
+  Finish f;
+  f.bloom = 0.1f;
+  EXPECT_EQ(nodes(f, false, false), 1);
+  EXPECT_EQ(nodes(f, false, true), 2);
+  f = {};
+  f.grain = 0.01f;
+  EXPECT_EQ(nodes(f, true, true), 1);
+}
+
+TEST(Finish, EverySpreadHasAllOfItsLightAndItsWidth) {
+  for (const U height : {97u, 360u, 540u, 720u, 971u, 972u, 1080u, 1440u, 1943u, 1944u, 2160u, 4320u}) {
+    const abi::SpreadBlock d = design_spread(height * 16 / 9, height, 1, 1);
+    const double unit = std::pow(height / 1080.0 / d.cell, 2), splat = (d.cell == 2 ? 4 : 1) * 5.0 / 12;
+    const auto check = [&](const abi::SpreadKernel& k, int channel, double width, double have, double cell) {
+      ASSERT_LE(k.reach, abi::kSpreadReach);
+      double sum = 0, var = 0;
+      for (int i = -int(k.reach); i <= int(k.reach); ++i) sum += k.at[std::abs(i)][channel], var += i * i * k.at[std::abs(i)][channel];
+      EXPECT_NEAR(sum, 1, 1e-6) << height;
+      const double want = width * width * unit, got = var * cell * cell + have + cell * cell / 3;
+      // Under some 700 lines the narrowest widths are finer than the cells can hold, and stay wider.
+      if (height >= 720) EXPECT_NEAR(std::sqrt(got / want), 1, 0.03) << height << " lines, " << width << " px";
+    };
+    check(d.narrow, 0, kBloomWidths[0].width, splat, 1);
+    check(d.narrow, 1, kHalationWidths[0].width, splat, 1);
+    check(d.middle, 0, kBloomWidths[1].width, splat + 3.75, 4);
+    check(d.middle, 1, kHalationWidths[1].width, splat + 3.75, 4);
+    check(d.wide, 0, kBloomWidths[2].width, splat + 63.75, 16);
+  }
+}
+
+TEST(Finish, TheGridsSpreadLightAsItsDefinitionDoes) {
+  // Lights inside and at the edges, over a faint field.
+  const U width = 480, height = 1080;
+  std::vector<reference::Glowing> px(std::size_t(width) * height, {0.02, 0.03, 0.05, 0});
+  const auto lamp = [&](double x, double y, double r, reference::Glowing v) {
+    for (U j = 0; j < height; ++j)
+      for (U i = 0; i < width; ++i)
+        if (std::hypot(i + 0.5 - x, j + 0.5 - y) < r) px[std::size_t(j) * width + i] = v;
+  };
+  lamp(200, 300, 12, {20, 12, 6, 19});
+  lamp(3, 700, 9, {8, 9, 12, 11});
+  lamp(400.5, 900.5, 1, {70, 70, 60, 69});
+  const reference::Light exact = reference::glow_defined(width, height, px, 0.28, 0.16);
+  const reference::Light grids = reference::glow_gridded(width, height, reference::records_of(width, height, px), 0.28, 0.16);
+  double most = 0, at_most = 0;
+  for (std::size_t i = 0; i < exact.px.size(); ++i)
+    for (std::size_t c = 0; c < 3; ++c) {
+      const double d = std::abs(reference::encode(std::min(exact.px[i][c], 1.0)) - reference::encode(std::min(grids.px[i][c], 1.0))) * 255;
+      if (d > most) most = d, at_most = double(i);
+    }
+  std::printf("[finish] the grids against the definition: %.2f of 255 at most (at %d, %d)\n", most, int(at_most) % int(width), int(at_most) / int(width));
+  EXPECT_LE(most, 4.0);
+}
+
+TEST(Finish, GrainIsAlikeAtEverySizeOfThePicture) {
+  // The mean over what a pixel of 1080 lines covers, or the picture itself where it is smaller.
+  const auto at = [](U height) {
+    double sum = 0, square = 0, beside = 0;
+    const U n = 240;
+    std::vector<double> v(std::size_t(n) * n);
+    const double tall = height / 1080.0;
+    const U by = U(std::max(std::lround(tall), 1L));
+    for (U y = 0; y < n; ++y)
+      for (U x = 0; x < n; ++x) {
+        double m = 0;
+        for (U j = 0; j < by; ++j)
+          for (U i = 0; i < by; ++i) m += reference::grain(x * by + i, y * by + j, height, 42)[1] / (by * by);
+        v[std::size_t(y) * n + x] = m, sum += m, square += m * m;
+      }
+    for (U y = 0; y < n; ++y)
+      for (U x = 1; x < n; ++x) beside += v[std::size_t(y) * n + x] * v[std::size_t(y) * n + x - 1];
+    const double mean = sum / (n * n), var = square / (n * n) - mean * mean;
+    std::printf("[finish] grain at %u lines, seen at 1080: mean %.4f, deviation %.3f, beside its neighbour %.3f\n", height, mean, std::sqrt(var), (beside / (n * (n - 1)) - mean * mean) / var);
+    return std::sqrt(var);
+  };
+  const double film = at(1080);
+  EXPECT_NEAR(at(2160) / film, 1, 0.15);
+  EXPECT_NEAR(at(3240) / film, 1, 0.2);
+  at(540);
+  // Another frame's is another.
+  EXPECT_NE(finish_seed(0), finish_seed(1));
+  double both = 0, one = 0;
+  for (U i = 0; i < 4096; ++i) {
+    const double a = reference::grain(i % 64, i / 64, 1080, finish_seed(0))[0], b = reference::grain(i % 64, i / 64, 1080, finish_seed(1))[0];
+    both += a * b, one += a * a;
+  }
+  EXPECT_LT(std::abs(both / one), 0.15);
+}
+
+}  // namespace
+}  // namespace palladion::render::loop
