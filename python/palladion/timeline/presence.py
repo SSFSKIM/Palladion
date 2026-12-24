@@ -508,8 +508,6 @@ class PresenceMixin:
                 for n in _subtree(top):  # what an owner draws leaves with it: a later frame-only
                     add(n, _Event(0.0, iv, which, item, order))  # return of the owner brings none of it
                     removed.add(id(n))
-                if isinstance(item, Remove) and top_of(top) is top:  # Manim's `scene.remove`, from both its lists
-                    fronts.append((_Event(0.0, iv, which, item, order), top, False))
 
         def of(item, name: str) -> list:
             only = self.presence_methods.get(id(item))
@@ -576,7 +574,7 @@ class PresenceMixin:
 
         deferred: dict[int, list] = {}  # node id -> (item, group) whose cleanup at the group's end puts it on
         # What the script says at a moment, `(edge, node, value)`: a `z_index`, whether it shows, whether it
-        # is in the foreground; and the parts of an owner sent to its front or back, by the owner.
+        # are in the foreground (its nodes together); and the parts of an owner sent to its front or back, by the owner.
         z: list = []
         shows: list = []
         fronts: list = []
@@ -599,7 +597,7 @@ class PresenceMixin:
                 if self._drawn_together(ev.item, shell) <= {id(n) for n in nodes}:
                     nodes = [shell, *(n for n in nodes if n.parent is not shell)]
             if what == "foreground":
-                fronts.extend((ev, n, value) for n in dict.fromkeys(map(top_of, nodes)))
+                fronts.append((ev, h, tuple(dict.fromkeys(map(top_of, nodes))), value))
                 return
             if isinstance(value, tuple):  # ("under", another) or ("over", another)
                 tops = list(dict.fromkeys(map(top_of, nodes)))
@@ -608,12 +606,15 @@ class PresenceMixin:
                 for n in tops if where == "under" else reversed(tops):
                     place_again(n, (where, by), ev.item, ev.interval, "start", ev.order)
                 return
+            comes = {id(p.node): p for p in placements if p.edge is not None and p.edge.item is ev.item}
             for n in nodes:
                 if top_of(n) is not n:
                     inner.setdefault(id(n.parent), []).append((ev, n, value))
-                elif value != "last" or not any(p.node is n and p.edge is not None and p.edge.item is ev.item
-                                                for p in placements):  # "last": in front if it is there already
+                elif value != "last" or id(n) not in comes:  # "last": in front if it is there already
                     place_again(n, "back" if value == "back" else "top", ev.item, ev.interval, "start", ev.order)
+                elif len(comes) < len(nodes):  # some are there already: all in their own order
+                    placements.remove(comes[id(n)])
+                    placements.append(comes[id(n)])
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
             for h, source in of(item, "replaces"):  # the source leaves as the handle takes its slot
                 # a source drawn inside an owner leaves alone; the handle takes the owner's slot
@@ -658,6 +659,8 @@ class PresenceMixin:
                 introduce(h, item, end_iv, "end", end_order, source or whose, stays=source is None and whose is not None)
             for h in of(item, "removes"):
                 remove(h, item, end_iv, end_order)
+                if isinstance(item, Remove):  # Manim's `scene.remove`, from both its lists
+                    say("foreground", h, None, _Event(0.0, end_iv, "end", item, end_order))
             said = _Event(0.0, getattr(item, "during", None) or start_iv, "start", item, start_order)
             for what, h, value in item._said():  # a group's member says it at its own start
                 say(what, h, value, said)
@@ -1133,7 +1136,7 @@ class PresenceMixin:
         """Which of the scene's own objects lies over which, through the film: one walk in time over what
         comes, leaves, takes another's place or is moved. `changes`: each node's comings and goings
         (`(kind, item, edge, order)`); `z`: `(edge, node, value)` for each change of `z_index`;
-        `fronts`: `(edge, node, whether)` for each change of the foreground.
+        `fronts`: `(edge, object, its nodes, whether)` for each change of the foreground (`Item._said`).
 
         What comes on lies on top. What takes another's place lies directly above it, with its `z_index`
         if it has said none of its own, and counts as it for whatever lay under it. What comes back lies
@@ -1141,9 +1144,10 @@ class PresenceMixin:
         that is. An order between two of these that the tree does not prove is the solve's (`_in_time`)."""
         placements.sort(key=lambda p: p.order)
         written = list({id(p.node): None for p in placements})  # whose ranks are written, in the script's order
-        fg = self.foreground()
-        if not fg and not any(on for *_, on in fronts):
+        listed = self.foreground()
+        if not listed and not any(on for *_, on in fronts):
             fronts = ()
+        fg = set().union(*(ids for _, ids in listed))
         stack = self._as_said([p for p in placements if p.edge is None])
         writes: dict[int, list[_Placement]] = {}
         for p in stack:
@@ -1158,7 +1162,7 @@ class PresenceMixin:
                 first[id(p.node)] = p
             seq.append(p)
         events = [(p.edge, p, None) for p in placements if p.edge is not None]
-        events += [(e, "front", (n, on)) for e, n, on in fronts]
+        events += [(e, "front", x) for e, *x in fronts]
         events += [(e, "z", (n, v)) for e, n, v in z]
         # what comes on by itself, having a place already or been told one
         again = {nid for nid, seq in places.items() if any(p.move is not None for p in seq) or len(seq) > 1 and any(
@@ -1204,6 +1208,11 @@ class PresenceMixin:
         def put(p: _Placement, at: int | None = None) -> None:
             stack.insert(len(stack) if at is None else at, p)
             writes.setdefault(id(p.node), []).append(p)
+
+        def told_since(n: Node) -> None:
+            """What the script said of where `n` lies before the film no longer holds, should it still be to come."""
+            if id(n) in first and first[id(n)] not in stack:
+                first[id(n)].move = None
 
         def tail(p: _Placement) -> _Placement:
             while p in last:
@@ -1280,17 +1289,22 @@ class PresenceMixin:
                     zs[id(arg[0])] = arg[1]
                     z_given.add(id(arg[0]))
                 elif what == "front":
-                    n, on = arg
-                    if id(n) in writes and writes[id(n)][-1].front != on:
-                        p = _Placement(n, edge, n)
-                        p.owner, p.front = writes[id(n)][-1].owner, on
-                        placements.append(p)
-                        put(p)
-                    (fg.add if on else fg.discard)(id(n))
-                    if on:  # one that is away comes on at the front, wherever it was sent before
-                        over.pop(id(n), None)
-                        if id(n) in first and first[id(n)] not in stack:
-                            first[id(n)].move = None
+                    h, ns, on = arg
+                    ids = {id(n) for n in ns}
+                    if on is None:  # what is listed by itself stays
+                        ids -= set().union(*(its for x, its in listed if its < ids or its == ids and x is not h and (
+                            h.node is None and (x.node is not None or any(x is m for m in h.get_family())))))
+                    listed = [(x, left) for x, its in listed if (left := its - ids)] + ([(h, ids)] if on else [])
+                    fg = fg | ids if on else fg - ids
+                    for n in ns:
+                        if id(n) in ids and id(n) in writes and writes[id(n)][-1].front != bool(on):
+                            p = _Placement(n, edge, n)
+                            p.owner, p.front = writes[id(n)][-1].owner, bool(on)
+                            placements.append(p)
+                            put(p)
+                        if on:  # one that is away comes on at the front
+                            over.pop(id(n), None)
+                            told_since(n)
                 else:
                     p, n = what, what.node
                     if p.family:
@@ -1316,6 +1330,7 @@ class PresenceMixin:
                             else min(by) if p.move[0] == "under" else max(by) + 1)
                     elif prior is not None and p.move is None:
                         stands[id(n)] = stands.get(id(p.source), {id(p.source)}) | {id(n)}
+                        listed = [(x, its - {id(p.source)} | {id(n)} if id(p.source) in its else its) for x, its in listed]
                         put(p, stack.index(tail(prior)) + 1)
                         last[prior] = p
                         if not p.inner:
@@ -1334,6 +1349,7 @@ class PresenceMixin:
                         under = p.move[1] if p.move[0] == "under" else ()
                         over[id(n)] = here if p.move == "back" else frozenset(
                             x for t in under for x in stands.get(id(t), {id(t)}))
+                        told_since(n)
                     if len(writes[id(n)]) > 1:
                         carried(p)
 
@@ -1793,15 +1809,17 @@ class PresenceMixin:
             item, iv = parent, self.intervals[id(parent)]
         return ("end", id(iv))
 
-    def foreground(self) -> set[int]:
-        """Ids of the scene's authored foreground nodes, above their z_index peers."""
+    def foreground(self) -> list:
+        """Each object the scene's foreground lists with the ids of its nodes, which lie above their z_index peers."""
         from palladion.mobject.handle import family_nodes
 
-        out = set()
-        for n in family_nodes(self.s._foreground, "Scene.add_foreground_mobjects"):
-            while n.parent is not None and n.parent is not self.core.root:
-                n = n.parent
-            out.add(id(n))
+        out = []
+        for h in self.s._foreground:
+            out.append((h, set()))
+            for n in family_nodes([h], "Scene.add_foreground_mobjects"):
+                while n.parent is not None and n.parent is not self.core.root:
+                    n = n.parent
+                out[-1][1].add(id(n))
         return out
 
     def never_on_screen(self) -> None:

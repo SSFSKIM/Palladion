@@ -1796,8 +1796,8 @@ class ScriptState:
         stays its own."""
         from .regroup import above
 
-        was = self.state(h)
-        for shadow in (self.memo.get(id(g)) for g in above(h)[1:]):
+        was, views = self.state(h), () if self._occupants is None else self._occupants.views.values()
+        for shadow in (self.memo.get(id(g)) for g in (*above(h)[1:], *(v.view for v in views))):
             if shadow is not None:
                 shadow._submobjects = [new if m is was else m for m in shadow._submobjects]
         z, shows = own_z(was), vars(was).get("_visible", True)

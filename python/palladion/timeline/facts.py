@@ -13,6 +13,7 @@ from palladion.core import timing as T
 
 WHOLE = 0.0, 1.0  # a leaf's part of the time of the group whose clock it is on
 _LISTED = "foreground", None  # the order of what is in front, by which each change of it is taken in turn
+_NOTHING = object()  # of the foreground
 _INHERITED = object()  # the z_index of what an object takes the place of, which is known when it does
 
 
@@ -109,6 +110,7 @@ class Facts:
         self.seen = set(self.pinned)  # what ever came on
         self.items: set = set()  # what joined a layout in the film
         self.holder: dict = {}  # id -> what took its place
+        self.took: dict = {}  # id -> what it took the place of
         self.taken: dict = {}  # as `holder`, of what the play at hand has done so far
         self.front = list(scene._foreground)
         self.told: set = set()  # what was given a z_index in the film
@@ -125,8 +127,17 @@ class Facts:
             if id(x) in self.put:
                 return True
             seen.add(id(x))
-            stack += [p for ref in x._parents.values() if (p := ref()) is not None and any(m is x for m in p._submobjects)]
+            stands_for = [x]
+            while (old := self.took.get(id(stands_for[-1]))) is not None and all(old is not h for h in stands_for):
+                stands_for.append(old)
+            stack += [p for h in stands_for for ref in h._parents.values() if (p := ref()) is not None and any(
+                m is x for m in self._members(p))]
         return False
+
+    def _members(self, h) -> list:
+        """What stands in the slots of `h` at the script's line."""
+        slots = self.state._occupants
+        return h._submobjects if slots is None or (held := slots.held.get(id(h))) is None else held.members
 
     def _there(self, h) -> bool:
         """Whether `h` came on and has not left: of a group, whether one of its members did."""
@@ -134,9 +145,7 @@ class Facts:
 
         self.known(h, "stage")
         if h.node is None and h._submobjects:
-            slots = self.state._occupants
-            held = None if slots is None else slots.held.get(id(h))
-            return any(map(self._there, h._submobjects if held is None else held.members))
+            return any(map(self._there, self._members(h)))
         if id(h) in self.here:
             return True
         h = self.holder.get(id(h)) or owner_of(h)  # what took its place, or what draws a part made since
@@ -201,6 +210,8 @@ class Facts:
                     refuse_join(layout, x, leaf.item)
 
     def _says(self, i: int, leaf, order) -> list:
+        from palladion.animation.remove import Remove
+
         item, out = leaf.written or leaf.item, []
         mobjects = list(getattr(item, "mobjects", ()))
         given = list(vars(item).get("_subjects_given") or mobjects)
@@ -224,16 +235,16 @@ class Facts:
             say(5, self._place, swap, edge="end", sets={**taken,
                 **_all("stage", _family([swap.new]), True), **_all("z_index", map(id, _drawn(swap.new)), _INHERITED),
                 ("foreground", id(swap.old)): False, ("foreground", id(swap.new)): _INHERITED, _LISTED: None})
-        front = False if type(item).__name__ == "Remove" else None
+        front = None if isinstance(item, Remove) else _NOTHING
         for what, h, value in leaf.item._said() if leaf.item is item else (  # of a group's slots now, and the group's own
                 *(x for x in leaf.item._said() if x[1].node is not None), *(x for x in item._said() if x[1].node is None)):
             if what == "foreground":
                 front = value
             elif what != "order":
                 say(1, self._tell, h, what, value, sets={(what, id(h)): value}, own=leaf.item._writes_own_clips())
-        if front is not None:
-            its = _family(given) if front is False and type(item).__name__ != "Remove" else {id(h): h for h in given}
-            say(1, self._forward, its, given if front else [], sets={**_all("foreground", its, front), _LISTED: None})
+        if front is not _NOTHING:
+            its = _family(given) if front is False else {id(h): h for h in given}
+            say(1, self._forward, its, given if front else [], sets={**_all("foreground", its, bool(front)), _LISTED: None})
         joins, leaves = item._presence() if getattr(item, "_layout_calls", None) else ((), ())
         if getattr(item, "introducer", False):
             its = self._holds(mobjects)
@@ -309,6 +320,7 @@ class Facts:
         self._come([new], self._holds([new]))
         self.pinned[id(old)] = old
         self.holder[id(old)] = self.taken[id(old)] = new
+        self.took[id(new)] = old
         self.front = [new if h is old else h for h in self.front]
         for m in _drawn(new) if swap.z is not None else ():
             if id(m) in self.told or m.node is not None and "_z_said" in vars(m.node) or not self._agree(own_z(m), 0):

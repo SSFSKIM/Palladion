@@ -310,7 +310,8 @@ class Lens:
         drawn = version.result
         if drawn is None or not drawn.contributes(drawn.final_progress):
             return origin
-        view = _Drawable(drawn.node)
+        view = _Drawable(drawn.node) if drawn.handle is None else type(drawn.handle)(
+            drawn.transform, drawn.index, drawn.node)
         view._submobjects = [v for m in members_now(origin) if (v := resolve(m)) is not None]
         self._origins[id(view)] = (view, origin)
         return view

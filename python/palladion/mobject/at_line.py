@@ -351,7 +351,7 @@ def _worked_out(h, name: str, args, kwargs, setter: bool):
     _found(item, h, name, args, kwargs, of=("look", "place") if items else ("look",))
     if joins is None:
         return item
-    return Regrouped(item, h, joins, {k: v for k, v in vars(now).items() if k not in vars(was)})
+    return Regrouped(item, h, joins, {k: v for k, v in vars(now).items() if k not in vars(was) or any(v is m for m in joins)})
 
 
 # -- a value from here on --------------------------------------------------------------------------

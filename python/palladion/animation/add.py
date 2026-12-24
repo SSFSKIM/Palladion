@@ -71,7 +71,7 @@ def listed(method: str, *mobjects):
     if method in ("remove_foreground_mobjects", "remove_foreground_mobject"):
         return _Say(Add(*mobjects).mobject, ("foreground", False))
     said = {"add": [("order", "last")], "bring_to_front": [("order", "front")],
-            "bring_to_back": [("foreground", False), ("order", "back")],
+            "bring_to_back": [("foreground", None), ("order", "back")],
             "add_foreground_mobjects": [("order", "last"), ("foreground", True)],
             "add_foreground_mobject": [("order", "last"), ("foreground", True)]}[method]
     item = Add(*mobjects)

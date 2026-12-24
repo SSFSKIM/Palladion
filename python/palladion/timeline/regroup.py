@@ -232,12 +232,12 @@ def _set_apart(state, groups: list):
     asks = {id(fn): fn for x in carriers for fn in _functions(state, x) if not then(fn) and reaches([fn], ids)}
     dos = [it for it in _items(scene._plays) if type(it).__name__ == "Do" and not then(it.fn) and reaches([it.fn], ids)]
     listed = {id(h) for it in _items(scene._plays) for h in vars(it).get("_subjects_given") or ()}
-    in_slots = {} if state._occupants is None else state._occupants.held
-    held = [h for h in groups if asks or dos or "_taken_by" in vars(h) or id(h) in listed or id(h) in in_slots or any(
+    in_slots = None if state._occupants is None else state._occupants.held  # which goes by the members of then
+    held = [h for h in groups if asks or dos or in_slots is not None or "_taken_by" in vars(h) or id(h) in listed or any(
         x is h for x in carriers) or any(id(m.node) in state._read for m in h.get_family())]
     if not held:
         return list
-    now = {id(h): list(in_slots[id(h)].members) if id(h) in in_slots else None for h in held}
+    now = {id(h): list(in_slots[id(h)].members) if in_slots and id(h) in in_slots else None for h in held}
     running = {id(x): (x, *_running(state, x)) for x in carriers}
     old = {id(h): object.__new__(type(h)) for h in held}
     for h in held:  # each names the stand-ins of the others
