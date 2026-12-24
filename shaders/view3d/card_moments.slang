@@ -76,7 +76,7 @@ void csCardBins(uint3 t : SV_DispatchThreadID) {
 
 struct RankPush {
     Cards* cards;
-    uint* tiles;     // those that the dispatch is for, a word each; csCardRanks: or null for all
+    uint* tiles;     // those that the dispatch is for (x | y << 16); csCardRanks: or null for all
     uint2 size;      // px of the view
     uint view;       // the third is the first one without its nearest surfaces
     float range;     // draw_code.slang's
@@ -127,9 +127,10 @@ void csCardRanks(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint lane
     if (lane == 0u) least = kRankMask, most = 0u;
     GroupMemoryBarrierWithGroupSync();
     const uint2 tiles = (g.size + 15u) / 16u;
-    uint tile = gid.y * tiles.x + gid.x;
-    if (g.tiles != nullptr) tile = g.tiles[gid.x];
-    const uint2 xy = uint2(tile % tiles.x, tile / tiles.x) * 16u + lid.xy;
+    uint2 at = gid.xy;
+    if (g.tiles != nullptr) at = uint2(g.tiles[gid.x] & 0xffffu, g.tiles[gid.x] >> 16u);
+    const uint tile = at.y * tiles.x + at.x;
+    const uint2 xy = at * 16u + lid.xy;
     if (all(xy < g.size)) {
         const uint2 r = rankPixel(int2(xy), g.view, true);
         uint first = r.x;
@@ -146,8 +147,8 @@ void csCardRanks(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint lane
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csCardRanksUnder(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
-    const uint across = (g.size.x + 15u) / 16u, tile = g.tiles[gid.x];
-    const uint2 xy = uint2(tile % across, tile / across) * 16u + lid.xy;
+    const uint tile = g.tiles[gid.x];
+    const uint2 xy = uint2(tile & 0xffffu, tile >> 16u) * 16u + lid.xy;
     if (all(xy < g.size)) rankPixel(int2(xy), 0u, false);
 }
 

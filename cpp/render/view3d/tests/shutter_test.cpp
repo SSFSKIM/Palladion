@@ -242,10 +242,10 @@ TEST(Slots, NoPassOfTheShutterAsksForOneThatItDoesNotNameOrHave) {
   for (const bool under : {true, false})
     for (const Overlays& o : kOverlayShapes) {
       if (o.moving && !under) continue;  // that one takes a single overlay
-      const auto reg = registry(false, true, o.tiled, 64, under);
+      const auto reg = registry(false, true, o.tiled, {.under = under}), coded = registry(true, false, o.tiled, {.under = under}, false, {}, true);
       std::string why;
-      const auto pl = Pipelines::warm(*reg, *d, nullptr, &why);
-      ASSERT_TRUE(pl) << why;
+      const auto pl = Pipelines::warm(*reg, *d, nullptr, &why), coded_pl = Pipelines::warm(*coded, *d, nullptr, &why);
+      ASSERT_TRUE(pl && coded_pl) << why;
       for (const auto& [name, scene] : scenes)
         for (const auto& [steps, given] : {std::pair{4u, false}, {8u, false}, {16u, false}, {4u, true}, {8u, true}, {16u, true}}) {
           if (o.moving && steps > 8) continue;  // it takes eight at the most
@@ -255,12 +255,19 @@ TEST(Slots, NoPassOfTheShutterAsksForOneThatItDoesNotNameOrHave) {
           Shutter s = scene;
           s.steps = steps, s.overlay = o.still, s.moving_overlay = o.moving;
           s.glass |= s.display_glass;
-          ASSERT_NO_FATAL_FAILURE(ask_all(*d, reg, pl, meshes, store, s, {.width = 320, .height = 180, .steps = steps, .two_views = true, .wide = given, .lit = given}, nullptr, passes));
+          const Ask ask{.width = 320, .height = 180, .steps = steps, .two_views = true, .wide = given, .lit = given};
+          ASSERT_NO_FATAL_FAILURE(ask_all(*d, reg, pl, meshes, store, s, ask, nullptr, passes));
+          for (const FusedOutput form : {FusedOutput::Linear, FusedOutput::Linear10}) {
+            Ask samples = ask;
+            samples.form = form;
+            ASSERT_NO_FATAL_FAILURE(ask_all(*d, coded, coded_pl, meshes, store, s, samples, nullptr, passes));
+          }
         }
     }
   for (const char* pass : {"shutter.lookup.opaque: shutter.overlays", "shutter.lookup: shutter.overlays", "shutter.given.rigid: shutter.overlays",
                            "shutter.given: shutter.overlays", "shutter.need.rigid: shutter.need0", "shutter.need: shutter.need0", "shutter.motion.rigid: shutter.open1",
-                           "shutter.motion: shutter.open1", "shutter.glass: shutter.glass.layer"})
+                           "shutter.motion: shutter.open1", "shutter.glass: shutter.glass.layer", "shutter.lookup.codes8: shutter.codes", "shutter.lookup.opaque.codes10: shutter.codes",
+                           "shutter.given.codes10: shutter.codes", "shutter.given.rigid.codes8: shutter.codes"})
     EXPECT_TRUE(passes.contains(pass)) << pass;
 }
 

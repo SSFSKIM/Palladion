@@ -91,11 +91,11 @@ inline void register_overlay(Registry& r, bool tiled) {
 
 /// The production registry of an engine, with the surface kinds' two planes or their linear one, each written to
 /// Readback memory. `raster`: with the forms under test. `tiled`: overlays store only their tiles with ink.
-/// `shutter_fits`, `under`: register_shutter's. `both_sorts`: with the view's member that sorts its lists the other way.
-/// `beside`: only the forms of the outputs beside sRGB, or all but those.
+/// `shutter`: register_shutter's. `both_sorts`: with the view's member that sorts its lists the other way.
+/// `beside`: only the forms of the outputs beside sRGB, or all but those. `codes`: with shutter_codes, for one plane.
 inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool raster = true, bool tiled = false,
-                                                       U shutter_fits = 64, bool under = true, bool both_sorts = false,
-                                                       std::optional<bool> beside = {}) {
+                                                       const ShutterOptions& shutter = {}, bool both_sorts = false,
+                                                       std::optional<bool> beside = {}, bool codes = false) {
   Registry r;
   register_today_kinds(r);
   exprnodes::register_kind(r);
@@ -114,10 +114,12 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   coverage2d::register_cards2d(r);
   for (const char* kind : {coverage2d::kLayerKind, coverage2d::kCardsKind})
     EXPECT_TRUE(r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) << why;
-  register_shutter(r, shutter_fits, under, true);
+  ShutterOptions with = shutter;
+  with.cards = true;
+  register_shutter(r, with);
   register_surfaces_kind(r), register_surfaces(r);
   register_lit_kind(r), register_lit(r);
-  register_shutter_lookup(r, shutter_fits);
+  register_shutter_lookup(r, with);
   const auto add = [&](const Implementation& i) {
     EXPECT_TRUE(r.add_implementation(i, &why)) << why;
     for (auto cls : i.classes) EXPECT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
@@ -141,6 +143,11 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
     for (auto cls : kClasses)
       if (raster) form(raster_output(o, cls), 2, cls == gpu::DeviceClass::VulkanCore ? 3 : 2);
   }
+  if (codes)
+    for (FusedForm& f : shutter_codes(r, with)) {
+      f.chain.back().group = surface(f.id.ends_with("10") ? OutputKind::Surface10 : OutputKind::Surface).id;
+      EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
+    }
   auto snapshot = r.freeze(&why);
   EXPECT_TRUE(snapshot) << why;
   return snapshot;
@@ -278,6 +285,17 @@ struct Ask {
   const char* shutter = "shutter.lookup";  // the member of engine.shutter that the preset names
   std::function<Answer(const ProductRequest&)> store = [](const ProductRequest&) { return Answer::Keep; };
 };
+
+/// The linear plane without what its rows hold past the even width, which is unspecified.
+inline std::vector<std::uint8_t> tight(const std::vector<std::uint8_t>& plane, U bits, U width, U height) {
+  const loop::Extent e = loop::even_extent(width, height);
+  const U pitch = loop::surface_pitch(width, bits), row = e.width * (bits > 8 ? 2 : 1);
+  std::vector<std::uint8_t> out;
+  for (std::size_t at = 0; at + pitch <= plane.size(); at += pitch)
+    out.insert(out.end(), plane.begin() + at, plane.begin() + at + row);
+  EXPECT_EQ(out.size(), std::size_t(row) * e.height * 3 / 2);
+  return out;
+}
 
 /// The outputs a form is for.
 inline std::vector<const char*> outputs_of(FusedOutput o) {
