@@ -599,13 +599,14 @@ class Shapes:
                         if w is item or c._holds(w, item) or c._holds(item, w) or self.over(w, item) or self.over(item, w) \
                                 or getattr(w, "_changes_shape", False) and not self.began(w, item):  # it comes there in its turn
                             continue
+                        at_once = not self.began(w, item) and not self.began(item, w)
                         raise DiagnosticError(
                             "MANIM_FORM_UNSUPPORTED",
                             f"{_said(w)} changes the {prop} of {_name(n)}, and while it runs {_said(item)} puts "
                             f"{shape.by.target_mobject!r} in its place, which does not go on with that. Write "
                             f"`Transform(x, y)` there (x being {shape.by.mobject!r}, y {shape.by.target_mobject!r}): x "
-                            "changes shape inside itself, whatever else it does. Or start the first together with it or "
-                            "after it, on the whole of what changes", *w.site[:2])
+                            "changes shape inside itself, whatever else it does. Or start the first "
+                            f"{'' if at_once else 'together with it or '}after it, on the whole of what changes", *w.site[:2])
 
     def _shared(self) -> None:
         """What an animation writes on a leaf that has a part with no partner it writes on that too, where it acts on what

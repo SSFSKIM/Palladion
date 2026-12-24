@@ -34,10 +34,11 @@ EDITS = [
      ("ModelStopped", "")),
     ("own0581", "write the members in a Sequential", [("i_a15 = Succession(", "i_a15 = Sequential(")],
      ("ModelStopped", "")),
+    # the LaggedStart fades g0 into t5 and, before that ends, x1 and g1 (which hold the same x0) out
+    ("own0503", "a Succession to play them in turn", [("i_a9 = LaggedStart(", "i_a9 = Succession(")], None),
     # the ReplacementTransform of g0 plays beside the group that fades its member x0 out and in
-    ("own0833", "fade before the morph",
-     [("s.timeline = Sequential(Parallel(i_a5, i_a6),", "s.timeline = Sequential(i_a5, i_a6,")], None),
-    ("own0833", "fade the result after it",
+    ("own0833", "write Transform there", [("i_a6 = ReplacementTransform(", "i_a6 = Transform(")], None),
+    ("own0833", "start the fade after it",
      [("s.timeline = Sequential(Parallel(i_a5, i_a6),", "s.timeline = Sequential(i_a6, i_a5,")], None),
 ]
 
@@ -78,20 +79,17 @@ def test_a_remedy_as_worded_gets_past_its_refusal(monkeypatch, needs_solver, nam
         assert type(err).__name__ == code[0] and str(err).startswith(code[1]), f"{type(err).__name__}: {err}"
 
 
-def test_the_owner_refusal_satisfied_by_hand_gets_past_it(monkeypatch, needs_solver, pld_ir) -> None:
-    """Two branches try to replace x1 at the same cut. Playing the branch
-    that brings x1 back first resolves it, and so does the opposite order."""
+def test_two_replacements_of_one_source_build_in_either_order(monkeypatch, needs_solver, pld_ir) -> None:
+    """Two branches try to replace x1 at the same cut. Played one after the other, in either order,
+    each goes from what is there, and so does the replacement of their group after them."""
     name = "own0843"
     source = _sources()[name]["source"]
     err, _ = _run(monkeypatch, name, source)
     assert isinstance(err, O.OwnerRefused) and err.kind == "unresolved"
     assert "same source" in str(err) and "Sequential" in str(err), str(err)
     assert _recorded(err) == MOVED[name]
-
-    pair = "Parallel(i_a4, i_a5)"
-    _package(monkeypatch, name, source.replace(pair, "i_a4, i_a5"), pld_ir)
-    # The other way round `g0` is played after the group's members changed: it acts on what stands in its slots now.
-    _package(monkeypatch, name, source.replace(pair, "i_a5, i_a4"), pld_ir)
+    for order in ("i_a4, i_a5", "i_a5, i_a4"):
+        _package(monkeypatch, name, source.replace("Parallel(i_a4, i_a5)", order), pld_ir)
 
 
 # Group numbers in the recorded scripts, not line numbers. Four scripts also

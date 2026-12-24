@@ -37,7 +37,6 @@ from palladion import (
 from palladion import rate as R
 from palladion.animation import Add, ChangeSpeed, ShowSubmobjectsOneByOne, Unwrite
 from palladion.morph import ClockwiseTransform, CounterclockwiseTransform
-from palladion.morph.family import DuplicateMember
 from palladion.mobject.typeset import using_measure_provider
 from palladion.tex.tests.conftest import FakeStructures
 from palladion.timeline import owners as O
@@ -2727,8 +2726,8 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
             script.ordered.add(label)
             met.append((label, e, ns))
             continue
-        except (NeverOnScreen, DuplicateMember) as e:
-            return ns, met, e  # structural projection exposed an implicit introduction; one thing held twice
+        except NeverOnScreen as e:
+            return ns, met, e  # structural projection exposed an implicit introduction
         except (NotImplementedError, ValueError, TypeError) as e:
             if not met:
                 raise
@@ -3546,20 +3545,26 @@ BLOCKED: dict[str, str] = {
     # through one stops the model
     "gen0027": _MET,
     "gen0134": _MET,
-    "gen0158": "MORPH_DUPLICATE_MEMBER",  # a group that holds one dot twice
     "gen0372": _MET,
     "gen0419": _MET,
     "gen0551": _MET,
+    "gen0581": _MET,
+    "own0001": _MET,
+    "own0023": _MET,
     "own0115": _MET,
     "own0184": _MET,
     "own0223": _MET,
+    "own0239": _MET,
+    "own0300": _MET,
     "own0302": _MET,
     "own0336": _MET,
     "own0446": _MET,
     "own0457": _MET,
     "own0500": _MET,
+    "own0508": _MET,
     "own0609": _MET,
     "own0644": _MET,
+    "own0652": _MET,
     "own0685": _MET,
     "own0827": _MET,
     "own0868": _MET,
@@ -3568,8 +3573,9 @@ BLOCKED: dict[str, str] = {
 }
 
 
-# What takes the matching's groups apart is a member of its own Succession: only two plays satisfy it.
-OWN_PLAY = {"gen0212"}
+# What takes the matching's groups apart is a member of its own Succession (gen0212: only two plays
+# satisfy it); a group holds one dot twice, which is what is said (gen0158).
+OTHER_REFUSALS = {"gen0158", "gen0212"}
 
 
 def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
@@ -3588,7 +3594,7 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
         script = Script(case)
         path = tmp_path / f"{name}.py"
         path.write_text(script.source()[0])
-        if name in OWN_PLAY or not _built_today(path, _fixed_family_wire):
+        if name in OTHER_REFUSALS or not _built_today(path, _fixed_family_wire):
             continue
         _, met, other = _remedied(script, path, name)
         refused_scenes += bool(met)
