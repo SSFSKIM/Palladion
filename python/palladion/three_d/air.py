@@ -11,13 +11,13 @@ import math
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Density
-from palladion.core.nodes import DENSITY_KINDS  # noqa: F401  (what a Density may be)
+from palladion.core import Density, Tracker
 from palladion.ir import schema_fb as fb
 from palladion.mobject.frame import Hull, is_live
 from palladion.mobject.values import as_point, fold, is_expr
 from palladion.theme import constants as C
 from palladion.theme.colors import WHITE
+from palladion.theme.colors import color as _color
 
 from . import shapes
 from .coloring import SpaceHandle
@@ -44,17 +44,27 @@ class InTheAir(SpaceHandle):
     """Light or mist: what has a colour, a size and a place, and no surface."""
 
     def __init__(self, node: Density, color, *, unlit: bool = False):
-        node.base_color = color
+        if color is not None:
+            node.base_color = _color(color)
         if unlit:
             node.domain = fb.RadiometricDomain.DisplayReferred
         super().__init__(node)
 
+
+class _Shining(InTheAir):
+    """What adds light, as much as its `strength` says."""
+
     @property
     def strength(self):
-        return self.node.base("strength")
+        """How bright it is: 1 as it is made, 0 not at all. It is animated as a place is: `lamp.animate.set(strength=2)`."""
+        return self._get_number("strength")
+
+    @strength.setter
+    def strength(self, value) -> None:
+        self._set_number("strength", _strength(value, type(getattr(self, "_real", self)).__name__))
 
 
-class Halo(InTheAir):
+class Halo(_Shining):
     """Light in the air round `center`, as a lamp has in a room that is not quite clear: bright in the middle, less and less
     towards `radius`, and none there. `strength=2` is twice as bright; `lamp` is how much of the radius its bright middle takes.
     It lights nothing: put a Light there for that. In a scene that is lit its colour is a light's; `unlit=True` shows it as it
@@ -84,7 +94,7 @@ class Haze(InTheAir):
     `height` it lies on the ground at `floor` and thins above it, to a third at that height. Unless it has a `color` it has the
     scene's background, so that things fade into the distance; it may follow a value, and `half_at` too."""
 
-    def __init__(self, half_at=40, color=None, *, floor=None, height=None, opacity=None, unlit: bool | None = None, key: str | None = None):
+    def __init__(self, half_at=40, color=None, *, floor=None, height=None, opacity=None, unlit: bool = False, key: str | None = None):
         what = type(self).__name__
         half = _size(half_at, what, "half_at")
         if height is not None:
@@ -95,14 +105,83 @@ class Haze(InTheAir):
             _refuse(f"{what}(floor={floor!r}) needs a height=, how fast it thins above that floor")
         node = Density(kind="haze", height=height, key=key, type_name=what)
         node.translation = (0., 0., 0. if floor is None else fold(floor))
-        node.strength = math.log(2) / half if not is_live(half) else X.const(math.log(2)) / half
+        node.strength = math.log(2) / half  # half is gone where strength times distance is ln 2
         if opacity is not None:
             node.opacity = _share(opacity, what, "opacity")
-        self._of_background = color is None
-        super().__init__(node, WHITE if color is None else color, unlit=color is None if unlit is None else unlit)
+        super().__init__(node, color, unlit=unlit)
+
+    @property
+    def half_at(self):
+        """How far from the camera things are half hidden, in metres: `haze.animate.set(half_at=10)` thickens it."""
+        return math.log(2) / self._get_number("strength")
+
+    @half_at.setter
+    def half_at(self, value) -> None:
+        self._set_number("strength", math.log(2) / _size(value, type(getattr(self, "_real", self)).__name__, "half_at"))
 
     def _has_own_points(self) -> bool:
         return False  # it is everywhere
 
     def _points(self) -> np.ndarray:
         return np.zeros((0, 3))
+
+
+# -- the glow of a solid (`P.Glow`, mobject/effects.py) --------------------------------------------------------------------
+# It is a halo stretched over the solid's own box and as much further as the glow's size says, a child of the solid's node: so
+# it moves, turns, fades and comes and goes with it. Where the glow makes the solid white, the solid sends out light itself.
+_BRIGHT = 3.0  # the light of a solid that its glow turns all white
+
+
+def _box(h) -> tuple:
+    p = h._points()
+    low, high = p.min(0), p.max(0)
+    return tuple(float(v) for v in (low + high) / 2), tuple(float(v) for v in (high - low) / 2)
+
+
+def half_sizes(h) -> tuple:
+    """Half its box along its own three axes, in units of the scene where its size is a number."""
+    size = [h.node.base("scale")[k] for k in range(3)]
+    return tuple(v * (1.0 if is_live(s) else abs(float(s))) for v, s in zip(_box(h)[1], size))
+
+
+def refuse_glow(h) -> None:
+    from .curve import Curve3D
+
+    if isinstance(h, Curve3D):
+        raise NotImplementedError(f"{h!r} has no glow yet, which would follow it along its length: lay a P.Halo(center, radius) where "
+                                  "it should shine")
+    h._points()  # what changes shape says so
+
+
+def glow_of(source, spec, share: int, fixed: tuple):
+    from palladion.mobject.effects import _WHITE, Cast, _values
+
+    lengths = Tracker(label="glow")
+    lengths.casts = "glow"
+    if share == _WHITE:
+        source.add(lengths)
+        return Cast("glow", (), lengths, None, share, fixed)
+    halo = Density(kind="halo", core=.15, type_name="Glow")
+    halo.casts = "glow"
+    source.add(halo, lengths)
+    cast = Cast("glow", (halo,), lengths, None, share, fixed)
+    for n, prop, v in _values(cast, spec):
+        setattr(n, prop, (v[0], 0.0) if n is lengths else v)
+    return cast
+
+
+def tie_glow(h, casts) -> None:
+    """Writes how the glow of `h` follows from its numbers and from the solid."""
+    src, (middle, half) = h.node, _box(h)
+    size = [X.maximum(abs(src.read("scale", k)), .01) for k in range(3)]
+    for cast in casts:
+        if not cast.draws:
+            white = X.minimum(X.maximum(cast.lengths.read("value", 1), 0.0), 1.0) * _BRIGHT
+            src.emission = (white, white, white)
+            continue
+        halo = cast.draws[0]
+        halo.translation = middle
+        halo.scale = tuple(v + cast.lengths.read("value", 0) / s for v, s in zip(half, size))
+        halo.strength = X.maximum(cast.lengths.read("value", 1), 0.0)
+        if not cast.fixed[0]:  # of no colour of its own
+            halo.base_color = tuple(src.read("base_color", k) for k in range(3))

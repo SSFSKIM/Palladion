@@ -2244,11 +2244,13 @@ class Density(Node):
     `strength` is of a light how much of its colour is added where one looks through its middle, times `opacity`; of a mist
     how many times as thick it is as one that hides `opacity` of what lies behind its middle; of a haze how thick a metre of
     it is, times `opacity`. The colour is taken as a Light's is, and is a luminance in a lit scene;
-    `domain=RadiometricDomain.DisplayReferred` makes it the very colour that is shown."""
+    `domain=RadiometricDomain.DisplayReferred` makes it the very colour that is shown. A haze of which nobody states a
+    colour has the scene's background as it is shown, so that things fade into it."""
 
     KIND = fb.NodeKind.Density
     base_color = LightColor(P.LightColor, 3)  # as a surface's is named, whose words for a colour and a fade it takes
     strength = Prop(P.Strength, 1)
+    maps, color_by = (), None  # what else a surface's colour may come from
 
     def __init__(self, *children: Node, kind: str = "ball", covers: bool = False, core: float | None = None,
                  height: float | None = None, color=None, **kw):
@@ -2266,6 +2268,16 @@ class Density(Node):
         self.core, self.height = None if core is None else float(core), None if height is None else float(height)
         if color is not None:
             self.base_color = color
+
+    def over(self, background) -> dict:
+        """What is stated of it in a scene with this background."""
+        from palladion.theme.colors import srgb_to_linear
+
+        return {P.LightColor: tuple(srgb_to_linear(background))} | self._props if self.of_background else self._props
+
+    @property
+    def of_background(self) -> bool:
+        return self.density_kind == fb.DensityKind.Haze and P.LightColor not in self._props
 
 
 def _array(values, dtype, what: str) -> np.ndarray:

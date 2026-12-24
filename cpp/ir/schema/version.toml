@@ -43,4 +43,4 @@
 # 52: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
 # 53: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
 version = 53
-fingerprint = "949a54bb465bf672e246d41b6ab6e151e8462db4a78f07a8c6b9cf141511eddf"
+fingerprint = "806065413b305e02bed8fb9d9c34bba5dab7e1f5a444401e393d0d9c9ba4cc44"
