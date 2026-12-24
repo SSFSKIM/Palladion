@@ -47,6 +47,7 @@ static_assert(sizeof(Push) == shaders::push::around::g::size && sizeof(PushKeep)
               sizeof(PushTake) == shaders::push::around_take::g::size);
 constexpr A kTilesHead = 64, kOwnHead = 64;  // bytes
 constexpr U kOwnCount = 4, kOwnRest = 5;     // words of the latter
+constexpr U kWays = 33;                       // words of a key view's tile: how many ways, and they
 constexpr U kKeptWords = 6;                  // of one of a key view's other surfaces
 
 // The nodes' own slots, in this order, and what else a pass uses.
@@ -274,7 +275,7 @@ Sizes sizes(const SizeContext& c) {
     if (c.width != (view.width + 2 * margin + by - 1) / by || c.height != (view.height + 2 * margin + by - 1) / by) throw std::invalid_argument("sky: the node's data is of another size");
     if (form != Form::Key && (!view.source->around || (form == Form::Frame && view.source->around->keys.size() < n.inputs[Keys].size())))
       throw std::invalid_argument("sky: the frame's light from all round is not the node's");
-    s.slots = {frame_bytes(n, view), kTilesHead + 3 * 4 * tiles, kOwnHead + 8 * own, 4 * 16 * (pixels + rest) + 4096,
+    s.slots = {frame_bytes(n, view), kTilesHead + 3 * 4 * tiles, kOwnHead + 8 * own, 4 * 16 * (pixels + rest) + (form == Form::Key ? 4 * kWays * tiles : 0) + 4096,
                4 * A((c.width + 3) / 4) * ((c.height + 3) / 4), kOwnHead, sizeof(From)};
     s.slots.resize(c.fragment.slots.size());
   } catch (const std::exception& e) {
