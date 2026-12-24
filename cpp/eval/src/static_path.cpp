@@ -193,6 +193,7 @@ void SceneEvaluator::Impl::plan_static_path() {
   // from; it is now each style property's own step, which follows the node's MorphProgress
   // step (the header), so only the morph's own steps, and what reads them, vary over its span.
   static_plan.maybe.clear();
+  static_plan.opening = false;
   // Per track: every clip's start and end, and the spans in which a clip whose value
   // moves runs (ClipEval::holds), merged.
   static_plan.tracks.assign(tracks.size(), {});
@@ -219,6 +220,7 @@ void SceneEvaluator::Impl::plan_static_path() {
   for (std::uint32_t s = 0; s < order.size(); ++s)
     if (varies(*this, s, Span{}, flags, marks)) {
       static_plan.maybe.push_back(s);
+      static_plan.opening = static_plan.opening || read_at_opening(nodes, order[s]);
       if (!marks.empty()) marks[s] = 1;
     }
 }
@@ -237,11 +239,73 @@ std::vector<std::uint32_t> SceneEvaluator::Impl::varying_steps(std::int64_t t0, 
   return out;
 }
 
+bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step) {
+  using P = S::PropertyId;
+  const NodePrep& p = nodes[step.node];
+  const bool property = step.kind == Kind::Property;
+  if (is_shader(p.kind)) return property;
+  if (p.kind == S::NodeKind::Surface &&
+      (step.kind == Kind::Paint || step.kind == Kind::Gradient ||
+       (property && (step.property == P::BaseColor || step.property == P::Emission || step.property == P::Metalness ||
+                     step.property == P::Roughness || step.property == P::ColorByShare))))
+    return true;
+  if (p.card < 0) return false;
+  if (std::uint32_t(p.card) == step.node)  // the card itself: its plane is a value of each step
+    return step.kind != Kind::Transform && !(property && (step.property == P::Translation || step.property == P::Rotation ||
+                                                          step.property == P::Angle || step.property == P::Scale));
+  // On a card a node lies where its transform properties put it, below the card. Its transform step follows the card's
+  // too, and by itself only a layout pose or a travel.
+  return step.kind != Kind::Transform || p.layout.size() > 1 || !p.travels.empty();
+}
+
+namespace {
+
+/// `scene` at `t`: a copy of `first`'s nodes at `place` (`owned`, in its order), in which `run` runs again.
+void run_again(const SceneEvaluator::Impl& e, const EvaluatedScene& first, std::span<const std::uint32_t> run,
+               std::span<const std::uint32_t> owned, std::span<const std::int32_t> place, std::int64_t t, EvaluatedScene& scene) {
+  scene.time = t;
+  // Each step that runs again takes its reads anew, as at the first step.
+  scene.reads = first.reads;
+  scene.has_read.assign(first.has_read.size(), 0);
+  scene.in_frame.clear();
+  scene.nodes.clear();
+  scene.nodes.reserve(owned.size());
+  for (std::uint32_t i : owned) scene.nodes.push_back(first.nodes[i]);
+  const StepScene step(scene, first.nodes, place);
+  for (std::uint32_t s : run) e.run_step(step, s, t, {});
+}
+
+/// The nodes that the steps `run` write (a step writes its own node alone: run_step), and each node's place there, else -1.
+std::vector<std::uint32_t> written_by(const SceneEvaluator::Impl& e, std::span<const std::uint32_t> run, std::vector<std::int32_t>& place) {
+  std::vector<std::uint32_t> owned;
+  place.assign(e.nodes.size(), -1);
+  for (std::uint32_t s : run)
+    if (const std::uint32_t i = e.order[s].node; place[i] < 0) {
+      place[i] = std::int32_t(owned.size());
+      owned.push_back(i);
+    }
+  return owned;
+}
+
+}  // namespace
+
+void SceneEvaluator::Impl::evaluate_opening(std::int64_t t, FrameSteps& steps) const {
+  const EvaluatedScene& first = steps.scenes[0];
+  steps.opens_apart = false;
+  if (t == first.time || !static_plan.opening) return;
+  const std::vector<std::uint32_t> run = varying_steps(t, first.time);
+  if (std::ranges::none_of(run, [&](std::uint32_t s) { return read_at_opening(nodes, order[s]); })) return;
+  steps.opens_apart = true;
+  const std::vector<std::uint32_t> owned = written_by(*this, run, steps.opening_place);
+  run_again(*this, first, run, owned, steps.opening_place, t, steps.opening);
+}
+
 void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, FrameSteps& out) const {
   // `out`'s scenes keep their storage from the frame it held before (FrameSteps::resize): each
   // is overwritten here, so a frame is the same whatever `out` held.
   out.place.clear();
   out.rerun.clear();
+  out.opens_apart = false;
   out.resize(1);
   evaluate_into(times[0], out.scenes[0]);
   if (times.size() == 1) return;
@@ -252,27 +316,8 @@ void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, F
   // R in a frame is the first step's: no later scene inherits it.
   EvaluatedScene& first = out.scenes[0];
   first.in_frame.clear();
-  // A step writes its own node alone (run_step): the nodes the varying steps write.
-  std::vector<std::uint32_t> owned;
-  out.place.assign(nodes.size(), -1);
-  for (std::uint32_t s : out.rerun)
-    if (const std::uint32_t i = order[s].node; out.place[i] < 0) {
-      out.place[i] = std::int32_t(owned.size());
-      owned.push_back(i);
-    }
-  for (std::size_t k = 1; k < times.size(); ++k) {
-    EvaluatedScene& scene = out.scenes[k];
-    scene.time = times[k];
-    // Each step that runs again takes its reads anew, as at the first step.
-    scene.reads = first.reads;
-    scene.has_read.assign(first.has_read.size(), 0);
-    scene.in_frame.clear();
-    scene.nodes.clear();
-    scene.nodes.reserve(owned.size());
-    for (std::uint32_t i : owned) scene.nodes.push_back(first.nodes[i]);
-    const StepScene step(scene, first.nodes, out.place);
-    for (std::uint32_t s : out.rerun) run_step(step, s, times[k], {});
-  }
+  const std::vector<std::uint32_t> owned = written_by(*this, out.rerun, out.place);
+  for (std::size_t k = 1; k < times.size(); ++k) run_again(*this, first, out.rerun, owned, out.place, times[k], out.scenes[k]);
 }
 
 void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const {

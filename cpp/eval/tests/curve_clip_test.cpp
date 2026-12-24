@@ -2562,18 +2562,18 @@ TEST(CurveClip, UnderAViewGroupTheWeldReadsTheDrawsSceneMap) {
 TEST(CurveClip, UnderAViewGroupTheWeldIsDecidedAtEachStep) {
   // drawn_once's reuse within a frame keys on the draw's scene map: a weld served from one shutter
   // step to another while the map changes and the world does not would fail this. The view pans
-  // right by 200 units over the frame while the plot's parent moves left by as much, so the plot's
+  // right by 8 units over the frame while the plot's parent moves left by as much, so the plot's
   // world stays the identity, bit for bit, and its scene map (the parent's translation) moves from
-  // 0 to -200 at x. Seam ends 1e-5 apart at x = 0 fail the stroker's test at the shutter's opening
-  // (1e-6 there) and pass once the scene x is past about 1 (1e-6 + 1e-5 |x|).
+  // 0 to -8 at x. Seam ends 1e-5 apart at x = 0 fail the stroker's test at the first of 8 steps
+  // (x -0.5) and pass once the scene x is past about 1 (1e-6 + 1e-5 |x|).
   Package s;
   const auto iv = s.frames(1, "pan");
   s.t().root = s.seq({iv, s.frames(1)});
   const auto view = s.group();
   s.pkg->composition->view_group = view;
   const auto parent = s.group(view);
-  s.tween(view, P::Translation, iv, constant({0, 0, 0}), constant({200, 0, 0}));
-  s.tween(parent, P::Translation, iv, constant({0, 0, 0}), constant({-200, 0, 0}));
+  s.tween(view, P::Translation, iv, constant({0, 0, 0}), constant({8, 0, 0}));
+  s.tween(parent, P::Translation, iv, constant({0, 0, 0}), constant({-8, 0, 0}));
   const auto plot = s.sampled(parent, 0, 1, 2, {0, 0, 0, 3000, 1000, 3000, 1e-5, 0});
   k5d_clip_detail::stroke(s, plot);
   auto b = build(s);

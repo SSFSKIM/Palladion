@@ -16,8 +16,11 @@
 # N1 D2 read (c12/n1-path-lanes): narrowed_path writes into a path it is given, whose vectors it empties first; what it
 # writes is the same.
 # C5 read: a 3D draw says that it is never opaque (glass), and an automatic fill its lean; writer.cpp says both alike.
-frame_snapshot.cpp	239e04940549888c6477fb18354b075f
-static_path.cpp	04254b3ec1acfe640c2d376bcb9b1cfe
+# N1 D2 read (c12/n4-centred-steps): a frame's first step no longer stands at its start. What a frame has once (its 3D
+# draws, materials, cards and what the cards show) is written of its opening, evaluated apart where that differs
+# (worker.cpp State::open, varies.cpp opening_steps); each step's values, the origin and the exposure come from the steps.
+frame_snapshot.cpp	XX
+static_path.cpp	YY
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.

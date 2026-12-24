@@ -86,8 +86,8 @@ namespace palladion::eval {
 /// Column-major 4x4 acting on column vectors: m[column * 4 + row].
 using Mat4 = std::array<double, 16>;
 
-/// A frame's shutter as it is drawn: `steps` instants, spread evenly over the first `angle` / 360 of the frame. They
-/// travel together, since steps alone do not say when they are.
+/// A frame's shutter as it is drawn: the first `angle` / 360 of the frame in `steps` equal parts, each shown as it is in
+/// its middle; one step shows the frame's start. They travel together, since steps alone do not say when they are.
 struct Shutter {
   std::uint32_t steps = 1;
   std::uint32_t angle = 360;  // whole degrees, 1 to 360; 360 is the whole frame
@@ -105,8 +105,10 @@ struct Shutter {
 /// no blur.
 void choose_shutter(schema::PresetSettingsT& settings, std::uint32_t steps, std::uint32_t angle);
 
-/// When step `step` of `frame`'s shutter opens: floor(step * angle * frame length / (360 * steps)) after the frame's
-/// start. Step 0 opens at the start whatever the shutter: the static path and a StepClip's hold rest on it.
+/// The instant that step `step` of `frame`'s shutter shows: the middle of its part, floor((2 step + 1) * angle * frame
+/// length / (720 * steps)) after the frame's start, and so before the next frame's at any angle. One step shows the
+/// frame's start. The shutter's opening is the frame's start whatever its steps: what a frame has once and not for each
+/// step is read there (FrameSnapshot, cpp/eval/src/frame_snapshot.cpp), so it is the same under any shutter.
 std::int64_t step_time(const FrameGrid& grid, std::int64_t frame, const Shutter& shutter, std::uint32_t step);
 
 inline constexpr std::size_t kPropertyCount = std::size_t(schema::PropertyId::MAX) + 1;

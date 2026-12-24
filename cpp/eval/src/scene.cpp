@@ -1462,9 +1462,10 @@ bool Preparer::tracks() {
           break;
         }
         case S::ClipContent::StepClip: {  // C3 AD13: its value is its samples, one per frame
-          // A discrete one, or a held one (sample_mode Hold), changes only at a frame's start, so it
-          // holds from a frame's first shutter step to its last because step_times starts the steps
-          // at the frame's start; any other moves between its samples.
+          // A discrete one, or a held one (sample_mode Hold), changes only at a frame's start (start + kF, F the
+          // frame period rounded down, is at most k Flicks before frame k's, long after the frame before has
+          // closed), so every instant from a frame's opening to its last shutter step sees one sample; any
+          // other moves between its samples.
           ce.copies = step_copies(*clip.content_as_StepClip(), tr.property());
           ce.holds = ce.copies;
           auto r = resolved_.find({t, c});

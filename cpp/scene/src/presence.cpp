@@ -20,7 +20,9 @@
 // 5. When each part of the 3D objects can change (Parts3, D21): the changes of every step that its objects' records are
 //    computed from, by the same following. Where those are too many to be worth it, or presence is off, the part is one
 //    that every frame writes.
-// 6. Epochs: maximal runs of frames needing the same steps, consecutive epochs never equal.
+// 6. What a frame's opening needs (Varies::opening_steps), by the same following from what is read there
+//    (eval::read_at_opening), and when that changes.
+// 7. Epochs: maximal runs of frames needing the same steps, consecutive epochs never equal.
 //
 // Where a step's reads cannot be followed (a read N1 has no rule for, one of a step not yet reached), presence is off:
 // every step is needed at every frame, as before it.
@@ -456,7 +458,8 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
     for (std::size_t q = 0; q < e_.order_of.size(); ++q)
       if (const std::int32_t s = e_.order_of[q]; s >= 0) graph_at[std::size_t(s)] = std::int32_t(q);
   }
-  auto reads = [&](std::uint32_t item, auto&& take) {
+  // `placed`: whether a geometry step is followed to its node's place, which gives its bounds and only a curve's points.
+  auto reads = [&](std::uint32_t item, auto&& take, bool placed = true) {
     const std::uint32_t j = slot_at[item];
     const std::uint32_t s = ever_[j];
     const EvalStep& step = e_.order[s];
@@ -500,7 +503,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
         take(j);
         break;
       case Kind::Geometry:
-        at(transform_step[n]);
+        if (placed || p.curve) at(transform_step[n]);
         for (P q : kGeometryProps) prop(q);
         break;
       case Kind::Content: break;  // the graph's waits, above
@@ -612,7 +615,60 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
   }
   std::sort(tagged_.begin(), tagged_.end(), [](const Tagged& a, const Tagged& b) { return a.first < b.first; });
 
-  // 6. Epochs, by a sweep over the frames where a step's need begins or ends.
+  // 6. The opening's: when what is read there changes, then the steps that make it, which are more. A node on a card is
+  // read by its place on the card (EvaluatedNode::local), so it changes with its own transform properties and not where
+  // the card goes; but it is its transform step that writes it.
+  if (!opening_.empty()) {
+    std::vector<char> seen(items, 0);
+    std::vector<std::uint32_t> stack, placed;
+    const auto take = [&](std::uint32_t item) {
+      if (!seen[item]) seen[item] = 1, stack.push_back(item);
+    };
+    const auto start = [&](bool steps) {
+      std::ranges::fill(seen, 0);
+      for (std::uint32_t j = 0; j < slots; ++j) {
+        const EvalStep& step = e_.order[ever_[j]];
+        const std::int32_t card = e_.nodes[step.node].card;
+        if (eval::read_at_opening(e_.nodes, step) || (steps && step.kind == Kind::Transform && card >= 0 && std::uint32_t(card) != step.node))
+          take(opacity_of[j] >= 0 ? std::uint32_t(opacity_of[j]) : j);
+      }
+    };
+    std::vector<Change> found;
+    opening_always_ = false;
+    start(false);
+    while (!stack.empty() && !opening_always_) {
+      const std::uint32_t item = stack.back();
+      stack.pop_back();
+      opening_always_ = own_changes(slot_at[item], found, placed, true);
+      reads(item, take, false);
+    }
+    stack.clear();
+    std::sort(found.begin(), found.end(), [](const Change& a, const Change& b) { return a.first < b.first; });
+    opening_changes_.clear();
+    for (const Change& c : found)
+      if (!opening_changes_.empty() && c.first <= opening_changes_.back().last)
+        opening_changes_.back().last = std::max(opening_changes_.back().last, c.last);
+      else
+        opening_changes_.push_back(c);
+    opening_changes_.shrink_to_fit();
+    start(true);
+    while (!stack.empty()) {
+      const std::uint32_t item = stack.back();
+      stack.pop_back();
+      reads(item, take);
+    }
+    std::vector<char> in(slots, 0);
+    for (std::uint32_t i = 0; i < items; ++i)
+      if (seen[i]) in[slot_at[i]] = 1;
+    opening_.clear();
+    for (std::uint32_t j = 0; j < slots; ++j)
+      if (in[j]) {
+        if (opening_.empty() || opening_.back().end != j) opening_.push_back({j, j});
+        ++opening_.back().end;
+      }
+  }
+
+  // 7. Epochs, by a sweep over the frames where a step's need begins or ends.
   struct Event {
     std::int64_t frame;
     std::uint32_t slot;
