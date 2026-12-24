@@ -138,10 +138,10 @@ struct Surface {
 float2 offsetSlack(float3 p) { return max(max(abs(p.x), abs(p.y)), abs(p.z)) * float2(6e-7, 0.0) + float2(2e-5, 0.0); }
 float3 leaving(Surface s, float3 way) { return s.at + s.g * (dot(way, s.g) >= 0.0 ? 1.0 : -1.0) * offsetSlack(s.at).x; }
 
-Scattering scatteringOf(float3 base, float metal, float rough, float nv) {
+Scattering scatteringOf(float3 base, float metal, float rough, float ior, float nv) {
     Scattering s;
     s.width = max(rough * rough, 0.002), s.nv = nv;
-    s.f0 = lerp(float3(0.04), base, metal);
+    s.f0 = lerp(float3(((ior - 1.0) / (ior + 1.0)) * ((ior - 1.0) / (ior + 1.0))), base, metal);
     const MirrorShares m = mirrorShares(nv, s.width);
     s.bounces = manyBounces(m, s.f0);
     const float3 once = mirroredOnce(m, s.f0);
@@ -172,7 +172,7 @@ Surface surfaceOf(Scene* S, uint instant, uint body, uint prim, float2 bary, flo
     o.base = base;
     o.emitted = x.emission;
     o.unlit = (b.flags & 4u) != 0u;
-    o.s = scatteringOf(base, x.metal, x.rough, max(dot(o.n, v), 1e-4));
+    o.s = scatteringOf(base, x.metal, x.rough, x.ior, max(dot(o.n, v), 1e-4));
     return o;
 }
 float ggxD(float nh, float a) { const float a2 = a * a, d = nh * nh * (a2 - 1.0) + 1.0; return a2 / (kPi * d * d); }

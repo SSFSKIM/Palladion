@@ -1,6 +1,6 @@
 # show.sh ALIAS OUT FRAME W H [@X,Y,w,h[,times]] NAME...: those pictures of one frame (or a crop, enlarged) in a row, fetched, with their difference to ref eight times as large below
 h=$1; shift
-ssh $h "cd film-light && ~/.local/bin/uv run -q --with numpy --with pillow python - $*" > ~/.local/share/palladion-film-light/show.png <<'PY'
+ssh -o ControlMaster=auto -o ControlPersist=900 -o ControlPath=$HOME/.ssh/cm-film-%C $h "cd film-light && ~/.local/bin/uv run -q --with numpy --with pillow python - $*" > ~/.local/share/palladion-film-light/show.png <<'PY'
 import sys, io
 import numpy as np
 from PIL import Image

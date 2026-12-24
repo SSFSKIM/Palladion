@@ -67,14 +67,14 @@ float3 without(float3 c, float3 colour) { return c / max(colour, 1e-4); }
 #endif
 void csLight(uint3 t : SV_DispatchThreadID) {
 #ifdef LISTED
-    const uint at = t.x + t.y * 4096u * 64u;
-    if (at >= p.x) return;
-    const uint i = ((uint*)p.c)[at];
+    const uint at = t.x + t.y * 4096u * 64u, threads = p.y >> 8;
+    if (at >= p.x * threads) return;
+    const uint i = ((uint*)p.c)[at / threads], from_ = p.seed + (at % threads) * p.n;
     const uint2 px = uint2(i % S->width, i / S->width);
 #else
     if (any(t.xy >= uint2(S->width, S->height))) return;
     const uint2 px = t.xy;
-    const uint i = pixelOf(px);
+    const uint i = pixelOf(px), from_ = p.seed;
 #endif
     const uint instant = instantOf(p.frame);
     const Vis v = ((Vis*)p.a)[i];
@@ -83,7 +83,7 @@ void csLight(uint3 t : SV_DispatchThreadID) {
     const float exposure = S->cameras[instant].exposure;
     Sum s = {};
     [loop] for (uint k = 0; k < p.n; ++k) {
-        Rng rng = rngOf(px, p.seed + k, p.frame);
+        Rng rng = rngOf(px, from_ + k, p.frame);
         const Parts o = pathFrom(q, p.slot, instant, p.moment, S->bounces, rng);
         if (!all(o.roundMatte + o.roundMirrored + o.lampMatte + o.lampMirrored < 1e9)) continue;
         const float3 a = without(o.roundMatte, q.s.matte) * exposure, b = without(o.roundMirrored, q.s.mirrored) * exposure;
@@ -91,17 +91,35 @@ void csLight(uint3 t : SV_DispatchThreadID) {
         s.matte += a, s.mirrored += b, s.mattes += la * la, s.mirroreds += lb * lb, s.lamps += (o.lampMatte + o.lampMirrored) * exposure;
         s.near += 1.0 / max(o.reach, 1e-3), s.n += 1.0;
     }
+#ifdef LISTED
+    Sum* o = (Sum*)p.b + at;
+#else
     Sum* o = (Sum*)p.b + i;
+#endif
     o.lamps += s.lamps, o.matte += s.matte, o.mirrored += s.mirrored, o.mattes += s.mattes, o.mirroreds += s.mirroreds, o.near += s.near, o.n += s.n;
 }
 float errorOf(float sum, float squares, float n) { return n > 1.0 ? sqrt(max(squares / n - (sum / n) * (sum / n), 0.0) / (n - 1.0)) : abs(sum); }
-// a: Sum; b: Light out
+// a: Sum; b: Light out. LISTED here and below: only the pixels of the list c (uint), x of them; their Sum lie in the list's order, y of them for each
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csMean(uint3 t : SV_DispatchThreadID) {
-    const uint i = t.x + t.y * 4096u * 64u;
+    const uint at = t.x + t.y * 4096u * 64u;
+#ifdef LISTED
+    if (at >= p.x) return;
+    const uint i = ((uint*)p.c)[at];
+#else
+    const uint i = at;
     if (i >= S->width * S->height) return;
-    const Sum s = ((Sum*)p.a)[i];
+#endif
+#ifdef LISTED
+    Sum s = {};
+    [loop] for (uint k = 0; k < p.y; ++k) {
+        const Sum o = ((Sum*)p.a)[at * p.y + k];
+        s.lamps += o.lamps, s.matte += o.matte, s.mirrored += o.mirrored, s.mattes += o.mattes, s.mirroreds += o.mirroreds, s.near += o.near, s.n += o.n;
+    }
+#else
+    const Sum s = ((Sum*)p.a)[at];
+#endif
     Light o = {};
     if (s.n > 0.0) {
         o.matte = H3(min(s.matte / s.n, 6e4)), o.mirrored = H3(min(s.mirrored / s.n, 6e4)), o.near = H(min(s.near / s.n, 6e4)), o.n = H(min(s.n, 6e4));
@@ -120,16 +138,14 @@ void csHoles(uint3 t : SV_DispatchThreadID) {
     InterlockedAdd(((uint*)p.d)[0], 1u, at);
     ((uint*)p.c)[at] = i;
 }
-// d = where a holds light, b; elsewhere c, or none
+// d = a, Light, at the pixels of the list c, x of them
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csPick(uint3 t : SV_DispatchThreadID) {
-    const uint i = t.x + t.y * 4096u * 64u;
-    if (i >= S->width * S->height) return;
-    Light o = {};
-    if (float(((Light*)p.a)[i].n) > 0.0) o = ((Light*)p.b)[i];
-    else if (p.c != nullptr) o = ((Light*)p.c)[i];
-    ((Light*)p.d)[i] = o;
+void csPut(uint3 t : SV_DispatchThreadID) {
+    const uint at = t.x + t.y * 4096u * 64u;
+    if (at >= p.x) return;
+    const uint i = ((uint*)p.c)[at];
+    ((Light*)p.d)[i] = ((Light*)p.a)[i];
 }
 
 // ---- what a view holds of the place a pixel sees -----------------------------------------------------------------------------
@@ -239,12 +255,23 @@ void csAdd(uint3 t : SV_DispatchThreadID) {
 }
 
 // ---- over the picture: a: Geo; b: Light in; c: Light out; n: pixels between taps; x: how much of the distance to what is
-// near a tap may lie away, in 256ths; y: how far apart in light, in 16ths of the error (0: any)
+// near a tap may lie away, in 256ths; y: how far apart in light, in 16ths of the error (0: any). LISTED: d: the pixels, z of them
 [shader("compute")]
+#ifdef LISTED
+[numthreads(64, 1, 1)]
+#else
 [numthreads(8, 8, 1)]
+#endif
 void csOver(uint3 t : SV_DispatchThreadID) {
+#ifdef LISTED
+    const uint which = t.x + t.y * 4096u * 64u;
+    if (which >= p.z) return;
+    const uint i = ((uint*)p.d)[which];
+    t.xy = uint2(i % S->width, i / S->width);
+#else
     if (any(t.xy >= uint2(S->width, S->height))) return;
     const uint i = pixelOf(t.xy);
+#endif
     const Geo own = ((Geo*)p.a)[i];
     const Light mid = ((Light*)p.b)[i];
     Light o = mid;

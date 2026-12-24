@@ -216,7 +216,7 @@ void csGuide(uint3 t : SV_DispatchThreadID, uint3 g : SV_GroupID) {
 }
 
 // A view's light: a: Vis; b: Sum, added to (its matte part alone); d: Cells; n samples a pixel of z in all, from the seed-th on. y: 1: also counts what it finds.
-// LISTED: c: the pixels (uint), x of them
+// LISTED: c: the pixels (uint), x of them, each by y >> 8 threads of n samples; their Sum lie in the threads' order
 [shader("compute")]
 #ifdef LISTED
 [numthreads(64, 1, 1)]
@@ -226,13 +226,14 @@ void csGuide(uint3 t : SV_DispatchThreadID, uint3 g : SV_GroupID) {
 void csGather(uint3 t : SV_DispatchThreadID) {
 #ifdef LISTED
     const uint at = t.x + t.y * 4096u * 64u;
-    if (at >= p.x) return;
-    const uint i = ((uint*)p.c)[at];
+    const uint threads = p.y >> 8;
+    if (at >= p.x * threads) return;
+    const uint i = ((uint*)p.c)[at / threads], from_ = p.seed + (at % threads) * p.n;
     const uint2 px = uint2(i % S->width, i / S->width);
 #else
     if (any(t.xy >= uint2(S->width, S->height))) return;
     const uint2 px = t.xy;
-    const uint i = pixelOf(px);
+    const uint i = pixelOf(px), from_ = p.seed;
 #endif
     const uint instant = instantOf(p.frame);
     const Vis v = ((Vis*)p.a)[i];
@@ -259,9 +260,9 @@ void csGather(uint3 t : SV_DispatchThreadID) {
     }
     const float share = whole > 0.0 ? c.share : 0.0;
     Sum s = {};
-    const uint first = alongZ(px) * p.z + p.seed;
+    const uint first = alongZ(px) * p.z + from_;
     [loop] for (uint k = 0; k < p.n; ++k) {
-        Rng rng = rngOf(px, p.seed + k, p.frame ^ 0x1b873593u);
+        Rng rng = rngOf(px, from_ + k, p.frame ^ 0x1b873593u);
         float2 u = evenly(first + k, pcg(p.frame));
         float3 way;
         if (u.x < share) {
@@ -286,9 +287,13 @@ void csGather(uint3 t : SV_DispatchThreadID) {
         if (!all(a < 1e9)) continue;
         const float la = luminance(a);
         s.matte += a, s.mattes += la * la, s.near += nl / kPi / density / max(o.reach, 1e-3);
-        if (p.y != 0u) c.seen[((px.y / c.tile) * c.across + px.x / c.tile) * kBins * kBins + bin].add(luminance(o.light) / density);
+        if ((p.y & 1u) != 0u) c.seen[((px.y / c.tile) * c.across + px.x / c.tile) * kBins * kBins + bin].add(luminance(o.light) / density);
     }
+#ifdef LISTED
+    Sum* o = (Sum*)p.b + at;
+#else
     Sum* o = (Sum*)p.b + i;
+#endif
     o.matte += s.matte, o.mattes += s.mattes, o.near += s.near, o.n += s.n;
 }
 

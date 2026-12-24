@@ -12,7 +12,9 @@ film csLight
 film csLight -DLISTED=1
 film csMean
 film csHoles
-film csPick
+film csPut
+film csMean -DLISTED=1
+film csOver -DLISTED=1
 film csWindow
 film csOver
 film csPicture

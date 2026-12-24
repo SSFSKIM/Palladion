@@ -116,11 +116,11 @@ def record(base=(.8, .8, .8), metal=0., rough=1., ior=1.5):
     return m
 
 
-def value(node, name, where, usual=None, lossy=True):
+def value(node, name, where, usual=None):
     """An input's own value; a picture or formula behind it is not held."""
     i = node.inputs.get(name)
     if i is None: return usual
-    if i.is_linked and lossy: lose(f"what is linked to '{name}' (its own value is taken)", where)
+    if i.is_linked: lose(f"what is linked to '{name}' (its own value is taken)", where)
     v = i.default_value
     return tuple(v)[:3] if hasattr(v, "__len__") else v
 
@@ -255,7 +255,7 @@ def export(engine, dg, first, count, moments, out):
         for m in range(moments):
             at = f + opens + shutter * (2 * m + 1) / (2 * moments)
             engine.frame_set(math.floor(at), subframe=at - math.floor(at))
-            worn, lit = {}, {}
+            worn, lit, met = {}, {}, {}
             for i in dg.object_instances:
                 if not i.show_self: continue
                 ob = i.object
@@ -265,21 +265,24 @@ def export(engine, dg, first, count, moments, out):
                     if (l := lamp(ob, place)) is not None: lit[lamps.setdefault(who, len(lamps))] = l
                     continue
                 if ob.type in ("EMPTY", "CAMERA", "ARMATURE", "LATTICE", "SPEAKER", "LIGHT_PROBE"): continue
-                mesh = ob.to_mesh() if ob.type in ("MESH", "CURVE", "SURFACE", "META", "FONT") else None
-                if mesh is None:
+                if ob.type not in ("MESH", "CURVE", "SURFACE", "META", "FONT"):
                     lose(f"{ob.type.lower()} objects", who)
                     continue
                 for how in ("camera", "diffuse", "glossy", "transmission"):
                     if not getattr(ob, "visible_" + how): lose(f"things left out of {how} light", who)
                 if ob.is_shadow_catcher or ob.is_holdout: lose("shadow catchers and holdouts", who)
-                slots = [s.material for s in ob.material_slots] or list(mesh.materials)
-                if not len(mesh.polygons) and len(mesh.vertices): lose("loose points and edges", who)
-                for slot, shape in shapes.meshed(who, mesh) if len(mesh.polygons) else ():
+                known = ob.name_full, ob.data.as_pointer()  # one mesh for all its instances
+                if known not in met:
+                    mesh = ob.to_mesh()
+                    if not len(mesh.polygons) and len(mesh.vertices): lose("loose points and edges", who)
+                    met[known] = shapes.meshed(ob.name_full, mesh) if len(mesh.polygons) else [], [s.material for s in ob.material_slots] or list(mesh.materials)
+                    ob.to_mesh_clear()
+                parts, slots = met[known]
+                for slot, shape in parts:
                     mat = slots[min(slot, len(slots) - 1)] if slots else None
                     b = bodies.setdefault((who, slot), (len(bodies), len(bodies), 1 | (2 if ob.visible_shadow else 0), f"{who}/{mat.name if mat else 'none'}"))[0]
                     worn[b] = shape, place[:3].astype(np.float32).ravel()
                     if b not in worn_materials: worn_materials[b] = material(mat.evaluated_get(dg) if mat else None)
-                ob.to_mesh_clear()
             instants.append((worn, lit, camera(scene, dg, scene.camera.evaluated_get(dg), exposure), sky(scene, exposure)))
         materials.append(worn_materials)
         print(f"frame {f}: {len(shapes.records)} shapes, {time.time() - began:.1f} s", flush=True)

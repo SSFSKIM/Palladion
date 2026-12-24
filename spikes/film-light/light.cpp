@@ -417,20 +417,22 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
     cells.light = la, cells.other = lb, cells.mix = lb ? float(f - a0) / float(ckey) : 0;
     cells.across = (t.rec.width + cells.tile - 1) / cells.tile;
   };
-  // N paths for each pixel of the list, or of all: in parts that stay short.
-  const auto lit = [&](const std::string& what, U f, U scale, U n, U first, const Buffer* list, std::size_t listed) {
+  // N paths for each pixel of the list, or of all: in parts that stay short. A list's light is laid over that of `under`.
+  const auto lit = [&](const std::string& what, U f, U scale, U n, U first, const Buffer* list, std::size_t listed, const Buffer* under = nullptr) {
     View& v = view(f, scale);
-    Buffer sum = g.buffer(pixels(scale) * kSum), b = g.buffer(pixels(scale) * kLight);
-    g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, sum.b, 0, VK_WHOLE_SIZE, 0); });
     const std::size_t many = list ? listed : pixels(scale);
-    const U part = U(std::clamp<std::size_t>(8000000 / std::max<std::size_t>(many, 1), 1, 64));
+    // A list is short, so its pixels' samples go to threads of their own, eight to each.
+    const U each = list ? std::min(n, 8u) : 0, threads = list ? U(std::clamp<std::size_t>(8000000 / std::max<std::size_t>(many * each, 1), 1, (n + each - 1) / each)) : 1;
+    Buffer sum = g.buffer(many * threads * kSum), b = g.buffer(pixels(scale) * kLight);
+    pass("clear", f, [&](VkCommandBuffer c) { vkCmdFillBuffer(c, sum.b, 0, VK_WHOLE_SIZE, 0); });
+    const U part = list ? each * threads : U(std::clamp<std::size_t>(8000000 / std::max<std::size_t>(many, 1), 1, 64));
     double ms = 0;
     const bool gathers = size > 0 && what != "raw paths";
     const auto gather = [&](U samples, U from_, U all, bool learns) {
       for (U done = 0; done < samples && many; done += part) {
         Push q = push(f, {v.vis.a, sum.a, list ? list->a : 0, cells_at.a});
-        q.slot = t.top(f), q.n = std::min(part, samples - done), q.seed = from_ + done, q.x = U(many), q.y = learns, q.z = all;
-        ms += g.timed([&](VkCommandBuffer c) { if (list) kept_row(c, "csGather", q, many, scale, "-DLISTED=1"); else t.run(c, t.kernel("csGather", "", "kept"), q, (v.w + 7) / 8, (v.h + 7) / 8, scale); });
+        q.slot = t.top(f), q.n = list ? each : std::min(part, samples - done), q.seed = from_ + done, q.x = U(many), q.y = U(learns) | threads << 8, q.z = all;
+        ms += g.timed([&](VkCommandBuffer c) { if (list) kept_row(c, "csGather", q, many * threads, scale, "-DLISTED=1"); else t.run(c, t.kernel("csGather", "", "kept"), q, (v.w + 7) / 8, (v.h + 7) / 8, scale); });
       }
     };
     if (gathers) {
@@ -455,12 +457,15 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
     } else
       for (U done = 0; done < n && many; done += part) {
         Push q = push(f, {v.vis.a, sum.a, list ? list->a : 0});
-        q.slot = t.top(f), q.n = std::min(part, n - done), q.seed = seed + first + done, q.x = U(many);
-        ms += g.timed([&](VkCommandBuffer c) { if (list) row(c, "csLight", q, many, scale, "-DLISTED=1"); else over2(c, "csLight", q, scale); });
+        q.slot = t.top(f), q.n = list ? each : std::min(part, n - done), q.seed = seed + first + done, q.x = U(many), q.y = threads << 8;
+        ms += g.timed([&](VkCommandBuffer c) { if (list) row(c, "csLight", q, many * threads, scale, "-DLISTED=1"); else over2(c, "csLight", q, scale); });
       }
     times[what].push_back(ms), booked(f, ms);
     if (f >= from && f <= to) traced += double(many) * n;
-    pass("mean", f, [&](VkCommandBuffer c) { row(c, "csMean", push(f, {sum.a, b.a}), pixels(scale), scale); });
+    Push m = push(f, {sum.a, b.a, list ? list->a : 0});
+    m.x = U(many), m.y = threads;
+    if (list) pass("mean of few", f, [&](VkCommandBuffer c) { VkBufferCopy r{0, 0, px * kLight}; vkCmdCopyBuffer(c, under->b, b.b, 1, &r), Gpu::barrier(c), row(c, "csMean", m, many, 1, "-DLISTED=1"); });
+    else pass("mean", f, [&](VkCommandBuffer c) { row(c, "csMean", m, pixels(scale), scale); });
     g.free(sum);
     return b;
   };
@@ -548,14 +553,21 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
       const U n = *static_cast<const U*>(counted.p);
       times["lit at step " + std::to_string(step) + ", 1000ths"].push_back(1000. * n / double(px));
       if (n) {
-        Buffer b = lit("hole paths", f, 1, paths, 500000, &listed, n);
-        if (!kover.empty()) {
-          Buffer all = g.buffer(px * kLight), only = g.buffer(px * kLight);
-          pass("pick", f, [&](VkCommandBuffer c) { row(c, "csPick", push(f, {b.a, b.a, have.a, all.a}), px, 1); });
-          Buffer e = filtered("hole over", f, 1, all, kover);
-          pass("pick", f, [&](VkCommandBuffer c) { row(c, "csPick", push(f, {b.a, e.a, 0, only.a}), px, 1); });
-          g.free(all), g.free(e), g.free(b), b = only;
+        Buffer b = lit("hole paths", f, 1, paths, 500000, &listed, n, &have), only = g.buffer(px * kLight);
+        Buffer two[2] = {b, kover.empty() ? Buffer{} : g.buffer(px * kLight)};
+        if (!kover.empty()) pass("copy", f, [&](VkCommandBuffer c) { VkBufferCopy r{0, 0, px * kLight}; vkCmdCopyBuffer(c, have.b, two[1].b, 1, &r); });
+        U k = 0;
+        for (const U apart : kover) {
+          Push q = push(f, {view(f, 1).geo.a, two[k & 1].a, two[~k & 1].a, listed.a});
+          q.n = apart, q.x = U(real("reach") * 256), q.y = k ? U(real("apart") * 16) : 0, q.z = n;
+          pass("hole over", f, [&](VkCommandBuffer c) { row(c, "csOver", q, n, 1, "-DLISTED=1"); });
+          ++k;
         }
+        Push q = push(f, {two[k & 1].a, 0, listed.a, only.a});
+        q.x = n;
+        pass("put", f, [&](VkCommandBuffer c) { vkCmdFillBuffer(c, only.b, 0, VK_WHOLE_SIZE, 0), Gpu::barrier(c), row(c, "csPut", q, n, 1); });
+        for (Buffer& x : two) if (x.b) g.free(x);
+        b = only;
         own.push_back({f, 1, b});
       }
       g.free(have);
