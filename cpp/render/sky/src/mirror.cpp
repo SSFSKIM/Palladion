@@ -199,7 +199,10 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   }
   if (!view.view3d.list->copied.empty())
     for (const auto& copied : view3d::Copies::of_frame(c.frame, view).draws) {
-      const auto& chunk = copied.draw.chunk;
+      // One with a look of each copy's own has the draw's here, whichever copy a ray meets.
+      auto chunk = copied.draw.chunk;
+      const auto& list = *view.view3d.list;
+      chunk.looks = (U(std::ranges::upper_bound(list.runs, chunk.draw) - list.runs.begin()) - 1) << view3d::abi::kRunFrom | list.flags[chunk.draw];
       things.at(3 * std::size_t(chunk.draw) + 1) = U(things.size());
       things.resize(things.size() + sizeof chunk / sizeof(U));
       std::memcpy(things.data() + things.size() - sizeof chunk / sizeof(U), &chunk, sizeof chunk);
