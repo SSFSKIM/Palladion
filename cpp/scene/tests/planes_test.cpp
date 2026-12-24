@@ -546,9 +546,9 @@ TEST(PlanesSeen, APlaneGoesBehindTheFirstThatIsNearer) {
   // Two planes at one place among them go by their own distances.
   l = {share(1, 1, 0.1, 1), share(1, 1, 0.08, 2, 2), share(1, 1, 0.07, 3, 3), share(1, 1, 0.08, 4, 2)};
   EXPECT_EQ(order_along(l), (Order{2, 1, 3, 0}));
-  // At one distance each has its ground's place in paint order, though that one is hidden; and nothing is under its ground.
-  l = {share(1, 1, 0.1, 5, 2), share(1, 1, 0.1, 3, 3), share(1, 1, 0.1, 1, 3)};
-  EXPECT_EQ(order_along(l), (Order{0, 1, 2}));
+  // At one distance each has its ground's place in paint order, though that one is hidden.
+  l = {share(1, 1, 0.1, 5, 2), share(1, 1, 0.1, 4, 3), share(1, 1, 0.1, 3, 3)};
+  EXPECT_EQ(order_along(l), (Order{0, 2, 1}));
 }
 
 TEST(PlanesSeen, NoGroundCutsWhatStandsOnIt) {
