@@ -101,7 +101,7 @@ TEST(Shadows, AMoversRowsTakeAPointThroughTheShutter) {
   taken.words = {1, 2, 3};
   std::vector<std::byte> to(sizeof(Frame) + after_bytes(taken, m, chunks.size()));
   Frame f{};
-  EXPECT_EQ(put_after(*d, nullptr, 2, taken, m, chunks, f, to.data()), to.size() - sizeof(Frame));
+  EXPECT_EQ(put_after(*d, nullptr, 2, taken, m, chunks, nullptr, f, to.data()), to.size() - sizeof(Frame));
   EXPECT_EQ(f.moves, sizeof(Frame) + 16);
   const auto word = [&](std::size_t k) { U v; std::memcpy(&v, to.data() + sizeof(Frame) + 16 + 4 * k, 4); return v; };
   EXPECT_EQ(word(0), 1u);
