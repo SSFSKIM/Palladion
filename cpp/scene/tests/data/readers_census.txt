@@ -1,6 +1,6 @@
 # D19's readers' census: per file, the tokens reading a node's world transform, world bounds or
 # stroke scale (readers_census_test.cpp). Edited only with the plan's D19 (the readers' table). In description.cpp,
-# hashes.cpp and bridge.cpp `.world` is FrameDescription::world, the layers in the world, and reads no node.
+# hashes.cpp, bridge.cpp and validate.cpp `.world` and `.world()` are the layers in the world, and read no node.
 cpp/eval/src/bake.cpp 0
 cpp/eval/src/captures.cpp 1
 cpp/eval/src/color_range.cpp 1
@@ -33,9 +33,9 @@ cpp/eval/src/timing.cpp 1
 cpp/eval/src/timing_optimize.cpp 7
 cpp/eval/src/tracks.cpp 0
 cpp/eval/src/trail.cpp 0
-cpp/eval/src/validate.cpp 0
+cpp/eval/src/validate.cpp 10
 cpp/scene/src/blake3_many.h 0
-cpp/scene/src/bridge.cpp 0
+cpp/scene/src/bridge.cpp 10
 cpp/scene/src/carry.cpp 0
 cpp/scene/src/compare.cpp 4
 cpp/scene/src/compare.h 1

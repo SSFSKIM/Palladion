@@ -2149,6 +2149,12 @@ TEST(FrameKeys, EverySemanticSnapshotFieldChangesTheKeyAndEntityIdsDoNot) {
   std::set<const reflection::Object*> seen;
   reachable(ir::object_of<S::FrameSnapshot>(), all, seen);
   all.erase("palladion.schema.OverlayStep.base");  // of a frame without 3D alone (paint_test.cpp)
+  // Nor may a layer in the world stand beside 3D: cpp/scene's bridge_test.cpp flips its bytes and key_contract.h its key.
+  std::erase_if(all, [](const std::string& f) {
+    return f.starts_with("palladion.schema.WorldSection.") || f.starts_with("palladion.schema.SeenLayer.") ||
+           f.starts_with("palladion.schema.LayerMap.") || f == "palladion.schema.FrameSnapshot.world" ||
+           f == "palladion.schema.Draw2D.brightness";
+  });
   for (const std::string& f : all) EXPECT_TRUE(fields.count(f)) << f << " is not held by the test's frame";
   // Every snapshot field is semantic but the entity ids (snapshot.fbs).
   const std::set<std::string> entity_ids = {"palladion.schema.Draw2D.entity", "palladion.schema.Tier1Draw.entity",

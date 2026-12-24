@@ -459,6 +459,38 @@ struct OverlayStep {
   Hash hash;
 };
 
+/// A shader of the package as a frame calls it (package.fbs Shader): its code by name, and what its Params holds.
+struct ShaderCall {
+  schema::ShaderPoint point = schema::ShaderPoint::FrameEffect;
+  /// What its pixels follow of its code (hashes.h shader_program_hash). Never the code itself.
+  Hash program;
+  /// Its random numbers' only source, whatever its values are (hashes.h shader_seed).
+  std::uint32_t seed = 0;
+  /// The fields that hold numbers, in the order of Params, one 32-bit word a number (eval::field_bits), held to the range
+  /// the field states. A colour as the scene gives it, sRGB-encoded.
+  std::vector<std::uint32_t> values;
+  /// The textures and the samplers, likewise. A texture is an image of the package by its resource's hash, or what another
+  /// shader makes.
+  struct Texture {
+    Hash image;  // zero where `made` is there
+    std::shared_ptr<const ShaderCall> made;
+  };
+  struct Sampler {
+    bool smooth = true;
+    schema::TextureWrap u = schema::TextureWrap::Clamp, v = schema::TextureWrap::Clamp;
+  };
+  std::vector<Texture> textures;
+  std::vector<Sampler> samplers;
+  /// A DataTexel's texture.
+  schema::TexelFormat format = schema::TexelFormat::Half;
+  std::uint32_t width = 0, height = 0;
+  /// A FrameFilter's reach, not below 0.
+  schema::ReachUnit reach_unit = schema::ReachUnit::Frame;
+  float reach = 0;
+  std::uint32_t shader = 0;  // its place in Baked.shaders, for whoever draws it; in no hash
+  Hash hash;
+};
+
 /// A picture that stands in the world, seen by the scene's camera (package.fbs WorldLayer; eval/world_layers.h).
 ///
 /// `content` is what lies below the layer's node, in the node's own space: draws that are each Direct, in paint order,
@@ -493,6 +525,8 @@ struct FrameDescription {
   std::vector<SeenLayer> world;
   /// One, or the preset's shutter steps when their hashes differ.
   std::vector<std::shared_ptr<const OverlayStep>> overlay;
+  /// What is done to the whole frame then, in order, at its first instant. One that changes nothing is not here.
+  std::vector<std::shared_ptr<const ShaderCall>> effects;
   /// sections_digest over the above.
   Hash digest;
   /// What the producer pins beyond the sections (the opened scene).
@@ -562,6 +596,8 @@ class DescriptionBuilder {
   /// `over_scene`: whatever 3D the frame has (OverlayStep::over_scene).
   void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt,
                     std::optional<Vec3> base = std::nullopt, std::vector<DrawGroup> groups = {}, bool over_scene = false);
+  /// The frame's next effect. A call is sealed here, and what it reads before it (seal).
+  void effect(ShaderCall c);
   void pin(std::shared_ptr<const void> p);
 
   /// The description; the builder is left empty.
@@ -575,8 +611,12 @@ class DescriptionBuilder {
   Vec3d origin_{};
   std::vector<SeenLayer> world_;
   std::vector<std::shared_ptr<const OverlayStep>> overlay_;
+  std::vector<std::shared_ptr<const ShaderCall>> effects_;
   std::vector<std::shared_ptr<const void>> pins_;
 };
+
+/// Sets a call's hash from its values.
+void seal(ShaderCall& c);
 
 /// An overlay step that owns `draws`, in resolved paint order, with `groups` over them: a layer's content, or a step
 /// written by hand.

@@ -3528,6 +3528,7 @@ class CountingDevice : public gpu::Device {
   std::atomic<std::uint64_t> created = 0;
   std::uint64_t pad = 0;  // added to need's textures per texture slot: a backend that pads (the trace device does not)
   gpu::DeviceClass deviceClass() const override { return d_->deviceClass(); }
+  std::uint64_t samplerHandle(const gpu::SamplerDesc& s) const override { return d_->samplerHandle(s); }
   const gpu::DeviceFacts& facts() const override { return d_->facts(); }
   const gpu::DeviceOptions& options() const override { return d_->options(); }
   gpu::Budget& residentBudget() override { return d_->residentBudget(); }

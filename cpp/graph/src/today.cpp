@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <bit>
+#include <functional>
 #include <span>
 
 #include "palladion/graph/preset.h"
+#include "palladion/render/exprnodes/groups.h"
 
 namespace palladion::graph {
 
@@ -54,7 +56,7 @@ void register_today_kinds(Registry& r) {
   NodeKind overlay2d;
   overlay2d.id = "engine.overlay2d";
   overlay2d.stage = Stage::Layer;
-  overlay2d.inputs = {port_of("layers", table(), true, true)};
+  overlay2d.inputs = {port_of("layers", table(), true, true), port_of("runs", overlay(), true, true)};
   overlay2d.params = {param("step", ParamType::Hash), param("frame_size", ParamType::F32, 2)};
   overlay2d.output = fixed(overlay());
   overlay2d.ids = true;
@@ -106,19 +108,31 @@ const char* output_kind_id(OutputKind k) {
   return "?";
 }
 
-Params expr_surface_params(const scene::Kernel& k) {
-  static_assert(std::endian::native == std::endian::little);
-  const auto hash = [](const auto& words) {
-    const auto bytes = std::as_bytes(std::span(words));
-    return ir::blake3({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
-  };
-  const std::uint32_t steps = k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1;
-  return {Value::of(k.kernel),       Value::of(hash(k.outputs)), Value::u32(k.u_samples), Value::u32(k.v_samples),
-          Value::f32s(k.domain),     Value::u32(k.leaf_count),   Value::u32(steps),       Value::of(hash(k.params))};
+std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s) {
+  std::vector<Input> out;
+  for (const render::exprnodes::Group& g : render::exprnodes::groups_of(s))
+    out.push_back(Input::of(b.add(kExprSurface, {Value::of(render::exprnodes::group_hash(s, g))})));
+  return out;
+}
+
+const char* package_texel_kind(schema::TexelFormat f) {
+  static const char* const ids[] = {"package.texel.half", "package.texel.half2", "package.texel.half4", "package.texel.float", "package.texel.float2",
+                                    "package.texel.float4", "package.texel.uint", "package.texel.uint2", "package.texel.uint4"};
+  return ids[std::size_t(f)];
+}
+
+bool package_values_in_memory(const scene::ShaderCall& c) {
+  return 4 * (c.values.size() + c.values.size() % 2) + 8 * (c.textures.size() + c.samplers.size()) > 80;
+}
+
+Params package_params(const scene::ShaderCall& c) {
+  Params p{Value::of(c.hash), Value::u32(package_values_in_memory(c))};
+  if (c.point == schema::ShaderPoint::DataTexel) p.push_back(Value::u32(c.width)), p.push_back(Value::u32(c.height));
+  return p;
 }
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots,
-                        std::span<const std::vector<Params>> layers) {
+                        std::span<const LayeredStep> layered) {
   GraphBuilder b(registry);
   const scene::View& view = *d.view;
   const scene::Scene3& s3 = *d.scene3;
@@ -134,11 +148,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const std::size_t light = scene::only_dims(s3) ? all : all / 2;
   const std::size_t steps3 = lamps_alone ? 1 : all;
   std::vector<std::optional<NodeRef>> v3(steps3);
-  std::vector<Input> surfaces;
-  for (const auto& placed : s3.runs)
-    for (const scene::Draw3& draw : placed.run->formula ? std::span(placed.run->draws) : std::span<const scene::Draw3>())
-      if (draw.kind == scene::Draw3::Kind::Kernel && draw.kernel.u_samples && draw.kernel.v_samples)
-        surfaces.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
+  const std::vector<Input> surfaces = formula_surfaces(b, s3);
   const bool pair = roots.two_views && !roots.ids && steps3 >= 4 && steps3 % 4 == 0 && (one_overlay || (!still && d.overlay.size() == steps3 && steps3 <= 8));
   if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
@@ -151,10 +161,15 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   std::vector<std::optional<NodeRef>> ov(d.overlay.size());
   for (std::size_t k = 0; k < d.overlay.size(); ++k) {
     if (d.overlay[k]->draws.empty()) continue;
-    std::vector<Input> read;
-    if (k < layers.size())
-      for (const Params& p : layers[k]) read.push_back(Input::of(b.add("engine.layer2d", p)));
-    ov[k] = b.add("engine.overlay2d", {Value::of(d.overlay[k]->hash), Value::f32s(view.frame_size)}, {std::move(read)});
+    const auto node = [&](const ir::Hash& step, std::span<const Params> layers, std::vector<Input> runs) {
+      std::vector<Input> read;
+      for (const Params& p : layers) read.push_back(Input::of(b.add("engine.layer2d", p)));
+      return b.add("engine.overlay2d", {Value::of(step), Value::f32s(view.frame_size)}, {std::move(read), std::move(runs)});
+    };
+    std::vector<Input> runs;
+    if (k < layered.size())
+      for (const auto& run : layered[k].runs) runs.push_back(Input::of(node(run.step, run.layers, {})));
+    ov[k] = node(d.overlay[k]->hash, k < layered.size() ? layered[k].layers : std::vector<Params>{}, std::move(runs));
   }
 
   // The composite, per shutter step; a list of one holds for every step.
@@ -186,11 +201,21 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size), look},
                  {std::move(view_in), std::move(overlay_in)});
   }
-  b.picture(comp);
+  // A texture that a shader makes reads those that others make for it, in the order of its fields.
+  std::function<std::vector<Input>(const scene::ShaderCall&)> made = [&](const scene::ShaderCall& c) {
+    std::vector<Input> all;
+    for (const scene::ShaderCall::Texture& t : c.textures)
+      if (t.made) all.push_back(Input::of(b.add(package_texel_kind(t.made->format), package_params(*t.made), {made(*t.made)})));
+    return all;
+  };
+  NodeRef shown = comp;
+  for (const auto& e : d.effects)
+    shown = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, package_params(*e), {{Input::of(shown)}, made(*e)});
+  b.picture(shown);
   // One node per output asked for, each reading the picture; the cache write roots the rgba8 node, the frames output's
   // when both are asked (one node: equal hashes merge).
-  for (OutputKind o : roots.outputs) b.root(RootKind::Output, b.add(output_kind_id(o), {}, {{Input::of(comp)}}));
-  if (roots.cache_write) b.root(RootKind::CacheWrite, b.add(output_kind_id(OutputKind::Rgba8), {}, {{Input::of(comp)}}));
+  for (OutputKind o : roots.outputs) b.root(RootKind::Output, b.add(output_kind_id(o), {}, {{Input::of(shown)}}));
+  if (roots.cache_write) b.root(RootKind::CacheWrite, b.add(output_kind_id(OutputKind::Rgba8), {}, {{Input::of(shown)}}));
   if (roots.ids) b.root(RootKind::Ids, comp);
   return b.build();
 }

@@ -598,12 +598,12 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   Pre sections("palladion.scene.sections.v1");
   sections.hash(w.v.hash).hash(w.s.hash).u64(2).hash(steps[0]).hash(steps[1]);
   put("sections", sections, [&](Bytes* b) { return sections_digest(w.v.hash, w.s.hash, steps, b); });
-  // With layers in the world: the look, whatever it is, and their hashes.
+  // With layers in the world: the look, whatever it is, the effects, of which there are none, and the layers' hashes.
   const SeenLayer layer = seen_layer();
   put("seen-layer", seen_layer_pre(layer), [&](Bytes* b) { return seen_layer_hash(layer, b); });
-  sections.u8(0).u64(1).hash(layer.hash);
+  sections.u8(0).u64(0).u64(1).hash(layer.hash);
   put("sections-world", sections, [&](Bytes* b) {
-    return sections_digest(w.v.hash, w.s.hash, steps, b, S::Look::Film, std::span(&layer, 1));
+    return sections_digest(w.v.hash, w.s.hash, steps, b, S::Look::Film, {}, std::span(&layer, 1));
   });
   return out;
 }

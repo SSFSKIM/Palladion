@@ -1771,15 +1771,12 @@ CpuFrame::~CpuFrame() = default;
 
 const CpuStep& CpuFrame::sizes(size_t step, CpuExecutor& worker, CpuProfile* profile) const & {
   auto& f = *impl_;
-  const auto& whole = f.frame->overlay.at(step);
-  const auto stack = f.layers ? f.layers->at(step).stack : nullptr;
-  const auto& overlay = stack ? stack->rest : whole;
+  const auto& overlay = f.frame->overlay.at(step);
   if (!overlay) throw std::invalid_argument("coverage2d: missing overlay step");
   auto& slot = f.steps[step];
   std::call_once(slot.once, [&] {
     auto value = std::make_shared<CpuStep>();
     value->keyed_ = f.keys == Keys::Write;
-    value->stack_ = stack;
     CpuReuse::Turn turn{};
     std::shared_ptr<CpuReuse::Held> keep;
     if (f.reuse) turn = f.reuse->begin(), keep = std::make_shared<CpuReuse::Held>();
@@ -1828,10 +1825,6 @@ void CpuStep::copy_to(std::span<std::byte> index, std::span<std::byte> words, st
   if (n.paint) std::memcpy(paint.data(), paints_.data(), n.paint);
 }
 
-Overlay CpuStep::finish() const {
-  Overlay out = replay(view(), paints());
-  if (stack_) lay(*stack_, width_, height_, out);
-  return out;
-}
+Overlay CpuStep::finish() const { return replay(view(), paints()); }
 
 }  // namespace palladion::render::coverage2d

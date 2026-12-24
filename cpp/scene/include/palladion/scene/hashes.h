@@ -21,6 +21,7 @@
 // domain's length and text first), for the golden tests.
 #pragma once
 #include <algorithm>
+#include <memory>
 #include <optional>
 #include <cstddef>
 #include <cstdint>
@@ -53,6 +54,9 @@ inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-
 inline constexpr std::string_view kDraw2ListDomain = "palladion.scene.draw2-list.v1";
 inline constexpr std::string_view kSeenLayerDomain = "palladion.scene.seen-layer.v1";
 inline constexpr std::string_view kSectionsDomain = "palladion.scene.sections.v1";
+inline constexpr std::string_view kShaderProgramDomain = "palladion.scene.shader-program.v1";
+inline constexpr std::string_view kShaderSeedDomain = "palladion.scene.shader-seed.v1";
+inline constexpr std::string_view kShaderCallDomain = "palladion.scene.shader-call.v1";
 inline constexpr std::string_view kLeafGroupDomain = "palladion.scene.leaf-group.v1";
 inline constexpr std::string_view kLeafPieceDomain = "palladion.scene.leaf-piece.v1";
 
@@ -192,10 +196,24 @@ Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& l
 ///   f32 blur, f32 opacity, f32 brightness, u8 blend).
 Hash seen_layer_hash(const SeenLayer& l, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)), and u8 look where it is not Film or there are layers in
-/// the world, whose vec(hash) then follows.
+/// H("palladion.scene.shader-program.v1", source, u64-counted type name, module, u64-counted compiler): what decides the
+/// pixels of a shader's code. `source` is its ShaderSource resource's hash, `module` that of palladion.shader as it was
+/// compiled with. Not in it: the code, which differs by target, and what the engine wrote round it (Baked.shader_build).
+Hash shader_program_hash(const Hash& source, std::string_view type_name, const Hash& module, std::string_view compiler,
+                         Bytes* preimage = nullptr);
+/// The first four bytes, little-endian, of H("palladion.scene.shader-seed.v1", source, u64-counted type name): the author's
+/// own files alone, so that no change to the module moves the grain of a film.
+std::uint32_t shader_seed(const Hash& source, std::string_view type_name, Bytes* preimage = nullptr);
+/// H("palladion.scene.shader-call.v1", u8 point, program, vec(u32 value), vec(u8 1 and the call, or u8 0 and the image),
+///   vec(u8 smooth, u8 u, u8 v)); a DataTexel's then u8 format, u32 width, u32 height; a FrameFilter's u8 reach_unit, f32
+///   reach. The seed follows from the program's own parts, and is not in it.
+Hash shader_call_hash(const ShaderCall& c, Bytes* preimage = nullptr);
+
+/// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)), and u8 look where it is not Film or anything follows;
+/// then vec(shader call) where there are effects or layers in the world, and vec(seen layer) where there are those.
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps,
                      Bytes* preimage = nullptr, schema::Look look = schema::Look::Film,
+                     std::span<const std::shared_ptr<const ShaderCall>> effects = {},
                      std::span<const SeenLayer> world = {});
 
 }  // namespace palladion::scene

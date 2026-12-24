@@ -216,7 +216,7 @@ struct NodeFrame {
   bool ids;
   std::shared_ptr<LayerStore> kept;
   size_t parts = 0;  // of kept layers that its steps read
-  // Whether the front passes drew it (all steps have one pick here or fail).
+  // Whether the front passes drew it (all steps have one pick here or fail), or any run of a step that is cut.
   bool fronted(const graph::Instance& in) const;
 
   NodeFrame(gpu::Device& dev, std::shared_ptr<const graph::RegistrySnapshot> reg, Frame frame,
@@ -244,20 +244,17 @@ struct NodeFrame {
     settings = *p->settings;
     preset = graph::resolve_preset(*p, *reg, device.deviceClass(), device.facts(), &error);
     if (!preset) return;
-    std::shared_ptr<const std::vector<StepLayers>> layers;  // where the class makes any, else they are drawn as others are
+    std::shared_ptr<const FrameLayers> layers;  // where the class makes any, else they are drawn as others are
     if (preset->group(kLayerKind) == kGroup) layers = frame_layers(*d, int(size.width), int(size.height), paths, kept->cells());
-    std::vector<std::vector<graph::Params>> read;
+    std::vector<graph::LayeredStep> read;
     PictureHistory history;
     std::optional<KeepPictures> keep;
     if (store) keep.emplace(*store, history, int(size.width), int(size.height), paths);
     regions::Producers producers;
     if (layers) {
-      for (const StepLayers& s : *layers) {
-        read.emplace_back();
-        for (const LayerName& n : s.names) read.back().push_back(layer_params(n));
-        parts += s.names.size();
-      }
-      producers.layers = LayerData::make(contents_of(*layers), kept);
+      read = layered_steps(*layers), parts = layers->parts();
+      if (std::ranges::any_of(layers->steps, [](const auto& s) { return s.stack != nullptr; })) ids = false;  // such a step has none
+      producers.layers = LayerData::make(layers->contents, kept);
     }
     data = FrameData::make(d, nullptr, nullptr, nullptr, light, nullptr, keep ? &*keep : nullptr, layers);
     if (preset->group(kKind) == kGroup) producers.coverage = data;
@@ -316,7 +313,7 @@ inline std::vector<uint32_t> node_passes(const graph::Unit& u, std::string_view 
 
 inline bool NodeFrame::fronted(const graph::Instance& in) const {
   const size_t front = node_passes(in.units.at(0), "coverage2d.draws").size(), other = node_passes(in.units[0], kComposePass).size();
-  if (front && other) throw std::logic_error("two members drew one frame");
+  if (front && other && node_passes(in.units[0], kStackPass).empty()) throw std::logic_error("two members drew one frame");
   return front != 0;
 }
 
@@ -490,6 +487,11 @@ inline Pixels finished(const NodeFrame& f) {
   p.ids.assign(plane, 0);  // and stay so if none are asked for
   for (uint32_t k = 0; k < p.steps && !f.d->overlay.empty(); ++k) {
     const auto& step = f.d->overlay[f.d->overlay.size() == 1 ? 0 : k];
+    if (step && f.data->cut(step->hash)) {
+      const auto o = f.data->laid(step->hash, *f.context);
+      if (o) std::memcpy(p.y5.data() + plane * 4 * k, o->pixels.data(), plane * sizeof(Y5));
+      continue;
+    }
     if (step) f.data->build(step->hash, *f.context);  // the member that ran may not have
     const Overlay* o = step ? f.data->finished(step->hash) : nullptr;
     if (!o) continue;

@@ -1,10 +1,12 @@
-// engine.expr_surface's declaration is D15's, term by term (a cross-lane contract: N3's wiring makes these nodes and the
-// terms enter the kind hashes), its form is D16's, and a described kernel draw becomes the node D15 states.
+// engine.expr_surface's declaration is D15's, term by term (a cross-lane contract: the terms enter the kind's hash), its
+// form is D16's, and a frame's surfaces are shared out among its nodes as D23 states (groups.h).
 #include <gtest/gtest.h>
 
-#include <cstring>
+#include <bit>
+#include <set>
 
 #include "palladion/graph/registry.h"
+#include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/exprnodes/kind.h"
 
 namespace palladion::render::exprnodes {
@@ -21,22 +23,10 @@ TEST(ExprKind, IsDeclaredAsD15States) {
   EXPECT_EQ(k->conversion, Conversion::None);
   EXPECT_EQ(k->scene_form, SceneForm::None);
   EXPECT_TRUE(k->inputs.empty());
-  struct P {
-    const char* name;
-    ParamType type;
-    std::uint8_t count;
-  };
-  const P want[] = {{"kernel", ParamType::Hash, 1},    {"outputs", ParamType::Hash, 1},  {"u_samples", ParamType::U32, 1},
-                    {"v_samples", ParamType::U32, 1},  {"domain", ParamType::F32, 4},    {"leaf_count", ParamType::U32, 1},
-                    {"leaf_steps", ParamType::U32, 1}, {"leaves", ParamType::Hash, 1}};
-  ASSERT_EQ(k->params.size(), std::size(want));
-  for (std::size_t i = 0; i < std::size(want); ++i) {
-    SCOPED_TRACE(want[i].name);
-    EXPECT_EQ(k->params[i].name, want[i].name);
-    EXPECT_EQ(k->params[i].type, want[i].type);
-    if (want[i].type == ParamType::F32) EXPECT_EQ(k->params[i].count, want[i].count);
-    EXPECT_FALSE(k->params[i].shape) << "every parameter is a value";
-  }
+  ASSERT_EQ(k->params.size(), 1u);
+  EXPECT_EQ(k->params[0].name, "surfaces");
+  EXPECT_EQ(k->params[0].type, ParamType::Hash);
+  EXPECT_FALSE(k->params[0].shape) << "a value";
   const ProductType t = k->output(TypeArgs{k, {}, {}});
   EXPECT_EQ(t.domain, Domain::Data);
   EXPECT_EQ(t.structure, Structure::Records);
@@ -67,47 +57,112 @@ TEST(ExprKind, TheFormIsOneByteComponentOfFourByteRecordsRegisteredOnce) {
   EXPECT_THROW(ensure_streams_form(other), std::logic_error);
 }
 
-// The two hashes: BLAKE3-256 of the u32 / f32 values, little-endian, in order. Order and every bit count: -0.0 and a
-// NaN payload are not canonicalised.
-TEST(ExprKind, OutputsAndLeavesHashTheirLittleEndianWordsInOrder) {
-  const std::uint32_t o[] = {7, 2, 9};
-  const std::uint8_t ob[] = {7, 0, 0, 0, 2, 0, 0, 0, 9, 0, 0, 0};
-  EXPECT_EQ(outputs_hash(o), ir::blake3(ob));
-  const std::uint32_t swapped[] = {2, 7, 9};
-  EXPECT_NE(outputs_hash(o), outputs_hash(swapped));
-  const float zero[] = {0.0f}, negzero[] = {-0.0f};
-  EXPECT_NE(leaves_hash(zero), leaves_hash(negzero));
-  float nan1, nan2;
-  const std::uint32_t n1 = 0x7fc00000u, n2 = 0x7fc00001u;
-  std::memcpy(&nan1, &n1, 4);
-  std::memcpy(&nan2, &n2, 4);
-  EXPECT_NE(leaves_hash(std::span(&nan1, 1)), leaves_hash(std::span(&nan2, 1)));
+/// A draw of a formula: a grid of u x v, and what its leaves hold (one leaf where any).
+scene::Draw3 surface(std::uint32_t u, std::uint32_t v, std::vector<float> leaves) {
+  scene::Draw3 d;
+  d.kind = scene::Draw3::Kind::Kernel;
+  d.kernel.outputs = {3, 1, 4};
+  d.kernel.leaf_count = leaves.empty() ? 0 : 1;
+  d.kernel.params = std::move(leaves);
+  d.kernel.u_samples = u, d.kernel.v_samples = v;
+  d.kernel.domain = {0, 1, -1, 2};
+  return d;
+}
+scene::Scene3 scene_of(const std::vector<scene::Draw3>& draws) {
+  scene::Scene3 s;
+  s.add(scene::make_run3({draws.begin(), draws.end()}));
+  return s;
+}
+std::vector<std::uint32_t> draws_of(const Group& g) {
+  std::vector<std::uint32_t> out;
+  for (const Member& m : g.members) out.push_back(m.draw);
+  return out;
 }
 
-TEST(ExprKind, ADescribedDrawIsItsNode) {
-  scene::Kernel k;
-  k.kernel = ir::blake3(std::span<const std::uint8_t>());
-  k.outputs = {3, 1, 4};
-  k.leaf_count = 2;
-  k.params = {1, 2, 3, 4, 5, 6};
-  k.u_samples = 9;
-  k.v_samples = 5;
-  k.domain = {0, 1, -1, 2};
-  const Described d = describe(k);
-  const Values v = values_of(d.params);
-  EXPECT_EQ(v.kernel, k.kernel);
-  EXPECT_EQ(v.outputs, outputs_hash(k.outputs));
-  EXPECT_EQ(v.u, 9u);
-  EXPECT_EQ(v.v, 5u);
-  EXPECT_EQ(v.domain[2], -1.0f);
-  EXPECT_EQ(v.leaf_count, 2u);
-  EXPECT_EQ(v.leaf_steps, 3u);
-  EXPECT_EQ(v.leaves, leaves_hash(k.params));
-  k.params = {1, 2};  // collapsed: every step reads slot 0
-  EXPECT_EQ(values_of(describe(k).params).leaf_steps, 1u);
-  k.leaf_count = 0;
-  k.params = {};
-  EXPECT_EQ(values_of(describe(k).params).leaf_steps, 1u);
+// The small surfaces share two nodes, those with leaves and those without; one of kAloneBytes or more, and one that
+// abi.h cannot lay out, has a node of its own; an empty grid and a mesh have none.
+TEST(ExprGroups, SurfacesAreSharedOutByTheirLeavesAndTheirSize) {
+  std::vector<scene::Draw3> all{surface(4, 4, {1, 2}), surface(9, 5, {}), surface(256, 256, {1}), scene::Draw3{},
+                                surface(0, 5, {1}), surface(3, 7, {1}), surface(5, 1, {1}), surface(2, 2, {})};
+  const scene::Scene3 s = scene_of(all);
+  const std::vector<Group> groups = groups_of(s);
+  ASSERT_EQ(groups.size(), 4u);
+  using Draws = std::vector<std::uint32_t>;
+  EXPECT_EQ(draws_of(groups[0]), (Draws{0, 5}));
+  EXPECT_EQ(draws_of(groups[1]), (Draws{1, 7}));
+  EXPECT_EQ(draws_of(groups[2]), (Draws{2})) << "3.4 MB";
+  EXPECT_EQ(draws_of(groups[3]), (Draws{6})) << "a grid of one row";
+  for (const Group& g : {groups[0], groups[1], groups[2]}) {
+    std::uint64_t at = 0;
+    for (const Member& m : g.members) {
+      const scene::Kernel& k = s.draw(m.draw).kernel;
+      EXPECT_EQ(m.layout, streams_layout(k.u_samples, k.v_samples, leaf_steps(k)));
+      EXPECT_EQ(m.offset, at) << "one after another";
+      at += m.layout.bytes();
+    }
+    EXPECT_EQ(g.bytes, at);
+  }
+  // What cannot be laid out changes no other surface's node.
+  all[6].kernel.u_samples = 0;
+  const scene::Scene3 sound = scene_of(all);
+  const std::vector<Group> without = groups_of(sound);
+  ASSERT_EQ(without.size(), 3u);
+  for (std::size_t i = 0; i < 3; ++i) EXPECT_EQ(group_hash(sound, without[i]), group_hash(s, groups[i]));
+}
+
+// The same surface in several places is evaluated once: they share its streams, and the node is what it is with one.
+TEST(ExprGroups, ASurfaceDrawnAgainSharesItsStreams) {
+  const scene::Draw3 a = surface(4, 4, {0.0f}), b = surface(3, 7, {1});
+  const scene::Scene3 one = scene_of({a, b});
+  std::vector<scene::Draw3> many{a, b, a, surface(4, 4, {-0.0f}), b};
+  many[2].model = {scene::Pose(scene::Mat4{2})};
+  const std::vector<Group> groups = groups_of(scene_of(many));
+  ASSERT_EQ(groups.size(), 1u);
+  const auto& m = groups[0].members;
+  ASSERT_EQ(m.size(), 5u);
+  EXPECT_EQ(m[2].offset, m[0].offset);
+  EXPECT_EQ(m[4].offset, m[1].offset);
+  EXPECT_EQ((std::vector<bool>{m[0].again, m[1].again, m[2].again, m[3].again, m[4].again}), (std::vector<bool>{0, 0, 1, 0, 1}));
+  EXPECT_EQ(groups[0].bytes, m[3].offset + m[3].layout.bytes()) << "another bit is another surface";
+  many.erase(many.begin() + 3);
+  const scene::Scene3 less = scene_of(many);
+  EXPECT_EQ(group_hash(less, groups_of(less)[0]), group_hash(one, groups_of(one)[0]));
+}
+
+// The hash is of all that an evaluation reads, bit for bit, and of nothing else.
+TEST(ExprGroups, TheHashIsOfWhatIsRead) {
+  const auto hash = [](const auto& change) {
+    std::vector<scene::Draw3> draws{surface(4, 4, {0.0f, 2}), surface(3, 7, {1})};
+    change(draws);
+    const scene::Scene3 s = scene_of(draws);
+    const std::vector<Group> groups = groups_of(s);
+    EXPECT_EQ(groups.size(), 1u);
+    return group_hash(s, groups[0]);
+  };
+  using Draws = std::vector<scene::Draw3>;
+  const auto with_nan = [&](std::uint32_t bits) {
+    return hash([&](Draws& d) { d[0].kernel.params[0] = std::bit_cast<float>(bits); });
+  };
+  const std::vector<ir::Hash> hashes = {
+      hash([](Draws&) {}),
+      hash([](Draws& d) { d[0].kernel.kernel.bytes[0] = 1; }),
+      hash([](Draws& d) { std::swap(d[0].kernel.outputs[0], d[0].kernel.outputs[1]); }),
+      hash([](Draws& d) { std::swap(d[0].kernel.u_samples, d[1].kernel.u_samples); }),
+      hash([](Draws& d) { d[0].kernel.domain[0] = -0.0f; }),
+      hash([](Draws& d) { d[0].kernel.params[0] = -0.0f; }),
+      hash([](Draws& d) { d[1].kernel.params[0] = 5; }),
+      hash([](Draws& d) { std::swap(d[0], d[1]); }),
+      hash([](Draws& d) { d.pop_back(); }),
+      with_nan(0x7fc00000u),
+      with_nan(0x7fc00001u),
+  };
+  EXPECT_EQ(std::set<ir::Hash>(hashes.begin(), hashes.end()).size(), hashes.size());
+  EXPECT_EQ(hashes[0], hash([](Draws& d) {
+              d[0].model = {scene::Mat4{1}};
+              d[0].material.base_color = {1, 0, 0, 1};
+              d[0].entity = 7;
+              d.insert(d.begin(), scene::Draw3{});  // a mesh before them
+            }));
 }
 
 }  // namespace

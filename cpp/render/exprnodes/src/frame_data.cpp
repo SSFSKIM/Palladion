@@ -1,72 +1,65 @@
 #include "palladion/render/exprnodes/frame_data.h"
 
-#include <bit>
 #include <algorithm>
+#include <bit>
 
 namespace palladion::render::exprnodes {
 
-std::array<std::uint32_t, expr::abi::kJobWords> job_record(const Values& v) {
+std::array<std::uint32_t, expr::abi::kJobWords> job_record(const scene::Kernel& k, const StreamsLayout& l, std::uint64_t offset) {
   namespace abi = expr::abi;
-  const StreamsLayout l = streams_layout(v.u, v.v, v.leaf_steps);
+  const auto at = [&](std::uint64_t region) { return std::uint32_t((offset + region) / 4); };
   std::array<std::uint32_t, abi::kJobWords> job{};
   job[abi::kJobCount] = l.count;
   job[abi::kJobMode] = abi::kModeGrid;
-  job[abi::kJobGridU] = v.u;
-  job[abi::kJobGridV] = v.v;
-  job[abi::kJobU0] = std::bit_cast<std::uint32_t>(v.domain[0]);
-  job[abi::kJobU1] = std::bit_cast<std::uint32_t>(v.domain[1]);
-  job[abi::kJobV0] = std::bit_cast<std::uint32_t>(v.domain[2]);
-  job[abi::kJobV1] = std::bit_cast<std::uint32_t>(v.domain[3]);
+  job[abi::kJobGridU] = k.u_samples;
+  job[abi::kJobGridV] = k.v_samples;
+  job[abi::kJobU0] = std::bit_cast<std::uint32_t>(k.domain[0]);
+  job[abi::kJobU1] = std::bit_cast<std::uint32_t>(k.domain[1]);
+  job[abi::kJobV0] = std::bit_cast<std::uint32_t>(k.domain[2]);
+  job[abi::kJobV1] = std::bit_cast<std::uint32_t>(k.domain[3]);
   job[abi::kJobSurface] = 1;
-  job[abi::kJobLeafStride] = l.steps > 1 ? v.leaf_count : 0;
-  job[abi::kJobOutA] = std::uint32_t(l.draw_offset(0) / 4);
+  job[abi::kJobLeafStride] = l.steps > 1 ? k.leaf_count : 0;
+  job[abi::kJobOutA] = at(l.draw_offset(0));
   job[abi::kJobOutB] = abi::kNoRegion;
-  job[abi::kJobOutF] = std::uint32_t(l.flags_offset(0) / 4);
-  job[abi::kJobOutI] = std::uint32_t(l.index_offset(0) / 4);
-  job[abi::kJobOutS] = l.seam_words != 0 ? std::uint32_t(l.seam_offset(0) / 4) : abi::kNoRegion;
+  job[abi::kJobOutF] = at(l.flags_offset(0));
+  job[abi::kJobOutI] = at(l.index_offset(0));
+  job[abi::kJobOutS] = l.seam_words != 0 ? at(l.seam_offset(0)) : abi::kNoRegion;
   return job;
 }
-
-namespace {
-
-/// Parameters equal bit for bit, as the graph hashes them: Value's own equality compares floats as numbers, so +0 and
-/// -0 (two distinct nodes) would compare equal and NaNs unequal.
-bool same_bits(const graph::Params& a, const graph::Params& b) {
-  if (a.size() != b.size()) return false;
-  for (std::size_t k = 0; k < a.size(); ++k) {
-    const graph::Value &x = a[k], &y = b[k];
-    if (x.type != y.type || x.count != y.count || x.u != y.u || x.i != y.i || x.hash != y.hash) return false;
-    for (std::size_t j = 0; j < x.f.size(); ++j)
-      if (std::bit_cast<std::uint32_t>(x.f[j]) != std::bit_cast<std::uint32_t>(y.f[j])) return false;
-  }
-  return true;
-}
-
-}  // namespace
 
 std::shared_ptr<const FrameData> FrameData::make(const scene::FrameDescription& d, std::shared_ptr<const Package> package) {
   auto f = std::make_shared<FrameData>();
   f->package_ = std::move(package);
-  // Nodes of equal parameters, bit for bit, are one node.
-  if (d.scene3)
-    for (const auto& placed : d.scene3->runs) {
-      if (!placed.run->formula) continue;
-      for (const scene::Draw3& draw : placed.run->draws) {
-        if (draw.kind != scene::Draw3::Kind::Kernel) continue;
-        if (std::uint64_t(draw.kernel.u_samples) * draw.kernel.v_samples == 0) continue;
-        Described n = describe(draw.kernel);
-        const Values v = values_of(n.params);
-        f->leaves_.try_emplace(v.leaves, n.leaves.begin(), n.leaves.end());
-        if (std::any_of(f->nodes_.begin(), f->nodes_.end(), [&](const Node& m) { return same_bits(m.params, n.params); })) continue;
-        f->nodes_.push_back({std::move(n.params), job_record(v)});
-      }
+  if (!d.scene3) return f;
+  for (const Group& g : groups_of(*d.scene3)) {
+    Prepared p;
+    p.hash = group_hash(*d.scene3, g);
+    p.bytes = g.bytes;
+    for (const Member& m : g.members) {
+      if (m.again) continue;
+      const scene::Kernel& k = d.scene3->draw(m.draw).kernel;
+      p.entries.push_back({f->package_ ? f->package_->find(k.kernel, k.outputs) : nullptr, &k, m.layout, m.offset});
     }
+    std::ranges::stable_sort(p.entries, {}, [](const Entry& e) { return e.surface ? e.surface->kernel : 0; });
+    for (const Entry& e : p.entries) {
+      Record r;
+      r.job = job_record(*e.kernel, e.layout, e.offset);
+      r.main = std::uint32_t(main_groups(e.layout)), r.seam = e.layout.seam_words;
+      for (int axis = 0; axis < 2; ++axis) {
+        r.first[axis] = std::uint32_t(p.units[axis]);
+        p.units[axis] += extent(axis ? Pass::Fixup : Pass::Evaluate, e.layout);
+      }
+      p.leaves += e.kernel->params.size();
+      p.records.push_back(r);
+    }
+    f->groups_.push_back(std::move(p));
+  }
   return f;
 }
 
-const std::vector<float>* FrameData::leaves(const ir::Hash& h) const {
-  auto it = leaves_.find(h);
-  return it == leaves_.end() ? nullptr : &it->second;
+const FrameData::Prepared* FrameData::find(const ir::Hash& surfaces) const {
+  const auto it = std::ranges::find(groups_, surfaces, &Prepared::hash);
+  return it == groups_.end() ? nullptr : &*it;
 }
 
 }  // namespace palladion::render::exprnodes

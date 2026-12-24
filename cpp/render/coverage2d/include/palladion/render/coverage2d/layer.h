@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "palladion/graph/registry.h"
+#include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/bin.h"
 #include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/node.h"
@@ -25,6 +26,8 @@ inline constexpr char kLayerPack[] = "coverage2d.pack";
 
 graph::Params layer_params(const LayerName&);
 LayerName layer_name(std::span<const graph::Value>);
+// What the frame's graph reads (graph::build_today).
+std::vector<graph::LayeredStep> layered_steps(const FrameLayers&);
 
 // What the graph asks of a part in every frame that reads it, whether or not it is made there.
 struct LayerFacts {
@@ -52,7 +55,7 @@ class LayerStore {
   std::shared_ptr<const LayerFacts> facts(const LayerName&) const;
   void keep(const LayerName&, std::shared_ptr<const LayerFacts>);
   uint64_t laid_out() const;  // parts, so far
-  const std::shared_ptr<LayerCells>& cells() const;  // for step_layers
+  const std::shared_ptr<LayerCells>& cells() const;  // for frame_layers
 
  private:
   struct Impl;

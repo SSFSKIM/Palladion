@@ -13,6 +13,7 @@
 #include "palladion/graph/registry.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/exprnodes/package.h"
+#include "palladion/render/package/package.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/regions/composite.h"
 
@@ -45,6 +46,11 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass, c
 // draw. A scene with none needs it too: such a preset names the kernels' group. The same registry comes of every such scene.
 std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::RegistrySnapshot&,
                                                            std::shared_ptr<const exprnodes::Package> formulas);
+
+// The registry with a scene's own shaders (SceneWorkers::brought), which every preset draws them by. Their pictures are of
+// another render epoch (package::render_epoch).
+std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::RegistrySnapshot&,
+                                                           std::shared_ptr<const package::Package> shaders);
 
 // The registry with the node that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.

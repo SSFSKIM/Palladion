@@ -678,6 +678,15 @@ graph::Form overlay_tiled_form() {
   return {kOverlayTiled, {pixels, tiles}, "roundHalf"};
 }
 
+void add_package_picture(graph::Registry& r) {
+  Component c;
+  c.name = "colour";
+  c.format = gpu::Format::RGBA16Float;
+  c.usage = gpu::kTexStorage | gpu::kTexSampled | gpu::kTexCopySrc;
+  std::string error;
+  if (!r.form(kPackagePicture) && !r.add_form({kPackagePicture, {c}, "roundHalf"}, &error)) throw std::logic_error(error);
+}
+
 void register_composite(graph::Registry& r, ViewReads views) {
   using namespace graph;
   std::string error;

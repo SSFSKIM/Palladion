@@ -61,6 +61,8 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.GroundColor: (1.0, 1.0, 1.0),
     P.LayerOpacity: (1.0,),
     P.BlurSigma: (0.0, 0.0),
+    P.ShaderElement: (0.0, 0.0, 0.0, 0.0),
+    P.ShaderReach: (0.0,),
     P.WorldChoice: (0.0,),
     P.Distance: (0.0,),
     P.Brightness: (1.0,),

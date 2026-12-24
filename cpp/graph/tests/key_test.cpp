@@ -33,16 +33,10 @@ void register_surface_kind(Registry& r) {
   NodeKind surface;
   surface.id = kExprSurface;
   surface.stage = Stage::Data;
-  for (const auto& [name, type, count] : {std::tuple{"kernel", ParamType::Hash, 1}, {"outputs", ParamType::Hash, 1},
-                                          {"u_samples", ParamType::U32, 1}, {"v_samples", ParamType::U32, 1},
-                                          {"domain", ParamType::F32, 4}, {"leaf_count", ParamType::U32, 1},
-                                          {"leaf_steps", ParamType::U32, 1}, {"leaves", ParamType::Hash, 1}}) {
-    ParamDecl p;
-    p.name = name;
-    p.type = type;
-    p.count = std::uint8_t(count);
-    surface.params.push_back(p);
-  }
+  ParamDecl surfaces;
+  surfaces.name = "surfaces";
+  surfaces.type = ParamType::Hash;
+  surface.params = {surfaces};
   surface.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
   surface.reuse = Reuse::Shared;
   std::string error;
@@ -248,7 +242,7 @@ Graph golden_graph() {
 }
 
 // Re-pinned when engine.view3d gained its list of surfaces, when engine.composite gained the frame's look, and when
-// engine.overlay2d gained its list of kept layers: the hashes of the kind, and of what reads one, moved.
+// engine.overlay2d gained its lists of kept layers and of runs: the hashes of the kind, and of what reads one, moved.
 TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
   const Graph g = golden_graph();
   std::map<std::string, std::string> by_kind;
@@ -259,15 +253,15 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
     EXPECT_EQ(std::string(pre.begin() + 8, pre.begin() + 8 + std::ptrdiff_t(kNodeDomain.size())), kNodeDomain);
   }
   EXPECT_EQ(by_kind, (std::map<std::string, std::string>{
-                         {"engine.composite", "ff72bd4da8a7b6663185588a685b78c6dfe26a2112ddf3468c5d89befb1cafed"},
-                         {"engine.out.rgba8", "5953bb5172e6c266daafdfa7becbbd0fee8a0e5bd878460eb4603b155c1ec361"},
-                         {"engine.overlay2d", "6ccc5836678d2e4e933293d45aa5b125bb4fc1db5e6da018aa4e587cb0ae6df1"},
+                         {"engine.composite", "f6dd0b5c55c5e9f79d4f5cfb915869e9deb4a2387a2f93fb94480dd63bb7aa54"},
+                         {"engine.out.rgba8", "0975bd2058eda3affe24c218d0ba7534003a10686b796bab0f793c2c65474e8c"},
+                         {"engine.overlay2d", "4559648afc6a0bfbc5331ca50367f72805bdfe3187f4c212eb6e219a414b0a82"},
                          {"engine.view3d", "9114342cef173e727f4f8f1f35b73f471f053aecbff2db66fd7a6536452a1297"},
                      }));
-  EXPECT_EQ(frame_key(g).hex(), "34648a527264331f612b993ffbf516f340132a2e3f2433407fa6e9a6a523589c");
+  EXPECT_EQ(frame_key(g).hex(), "9f27969fa0bb43d48effc8a3f24a6d7ae17c4f375235e6c2635f8b291bb2d46b");
 
   // The overlay node's preimage, written out by hand from graph.h's definition: the domain, the kind as text,
-  // vec(parameter) (the step's hash, frame_size as two f32), and vec(port): the one list of kept layers, with none.
+  // vec(parameter) (the step's hash, frame_size as two f32), and vec(port): the lists of kept layers and of runs, with none.
   Bytes want;
   const auto u64 = [&](std::uint64_t v) {
     for (int k = 0; k < 8; ++k) want.push_back(std::uint8_t(v >> (8 * k)));
@@ -286,7 +280,8 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
     std::memcpy(b, &f, 4);
     want.insert(want.end(), b, b + 4);
   }
-  u64(1);
+  u64(2);
+  u64(0);
   u64(0);
   const auto f32 = [&](float f) {
     std::uint8_t b[4];
@@ -371,7 +366,7 @@ std::vector<std::string> ids_keys_of(const Graph& g) {
 TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
   EXPECT_EQ(keys_of(eight_step_graph(registry())),
             (std::vector<std::string>{
-                "engine.overlay2d 6ccc5836678d2e4e933293d45aa5b125bb4fc1db5e6da018aa4e587cb0ae6df1",
+                "engine.overlay2d 4559648afc6a0bfbc5331ca50367f72805bdfe3187f4c212eb6e219a414b0a82",
                 "engine.view3d 9114342cef173e727f4f8f1f35b73f471f053aecbff2db66fd7a6536452a1297",
                 "engine.view3d 966eb339205bddcf09b042b3ba5672f3602a7b237ffe6eeeb7ab2f4bc38b98b3",
                 "engine.view3d ee8dedc63f9e9904bafa7182f800e69f5e3c0f934d7f586814b455020194e121",
@@ -380,10 +375,10 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "engine.view3d 6220f4a36fa9203514e250aada51b342c68254e1d7b185f8e1b9865607a5a739",
                 "engine.view3d be9848157b0faef8adc905cb286bfebbe262877433d58a36a9d4149c5f34042a",
                 "engine.view3d bc17c8324515dc0d4af1ab9bb752c6f1a29199f36ada76d433343486551c89a4",
-                "engine.composite 9c2b4b06bdbc7c4a1bdfad6463703aa547db8f25a9583f3ccacab74c0454c051",
-                "engine.out.rgba8 b9fb058408e66f3dd9b1c5179069a6dadb95e34abe47fd2f7fc61e612178e682",
-                "frame ccd80c08f25bb6ec3470d393570b4b70bce08b68fa811f3ab9dbb11bd2ed3ff8",
-                "product 2fcb57b0f8f92bceb7665c218405c930b8cd9eb716ec13818875b3f7c915b5e0",
+                "engine.composite afb4dd63c48243ffddf3c1e555ded2cafc892fbbe2e255ed25c0a2d9ea3c2f20",
+                "engine.out.rgba8 baa97b7f432465070b5cdf611ef06be78aa8dc28b111fa7e1386735d058b01ae",
+                "frame f855524875e573fdc40f5ad9f6202dd4fb3d1778397b5bdfb0fea93e1b7e1d47",
+                "product fc9ab8611d7edba8249caaf160ba9107c360ec98f37c0c17f7c86891fe9f1e0d",
                 "product d25b34ba87858f22685e06ce1549fe8263e10cd5a1b2f0173e1110aef9575e9a",
                 "product f7fa2658de58286bc4da51576b31b309662bd4e502c5dbec89ab8a50c6dff770",
                 "product 6db98f31cf9b4512e8c8a5ac8af72c79b972b6dd335b2ee6a0d2a4fadcea395a",
@@ -392,12 +387,12 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "product d0f03d7055e327975d323294765dca49d52e7005702fbad668d170ee1cf66b3a",
                 "product 27b066723bbd5a03f6f08de49b55bea8435373b64d24502dcf9113359ad6d917",
                 "product e5822d99334285b15d3f70d71185f85d6d4eff7ab6706ba21a4ef855c1c3bfc9",
-                "product 90f6083a22f41cb9a7d63f66052d4ed5c6d5d5ef51b9b496536ecf07334a9d0b",
-                "product e1effd99e6a20c7cd6993a17896e73d7955bc02579cf1854c29ebdc032fd9797",
+                "product 13ebc8659ad6007675d9899d9eb388d7967131306b42bfa52963016eb92b522e",
+                "product 195f1b19e5d0baae017e379df4677b24cc3162258c5b154496e14e6d4b67341e",
             }));
   EXPECT_EQ(ids_keys_of(eight_step_graph(registry())),
             (std::vector<std::string>{
-                "engine.overlay2d 4c39c096d5849b8ee0c5d346067f35f614750567978a3c7fd5c9d32aecdbc0ca",
+                "engine.overlay2d 2b07a9eff2ac3dd635d0a7c9bd94e11e185316f5014873c940b674a78730680a",
                 "engine.view3d c3077829716b73e6b470dff0754cc6bb7f6d0d4d13395370b3d03ab92741c383",
                 "engine.view3d d719ff4057d06e9e3d3ee491d06d86bcca6e5eaa18cb6e04286636898ee63d00",
                 "engine.view3d c164aa87e375ce3e5b158b61f56550c626550b3025f5fdc51b6ef8c7ecfaa439",
@@ -406,7 +401,7 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "engine.view3d c9b81b88c5ad016aa5640fb0d2709dff1c1445fa5efee50a54b037b94668298d",
                 "engine.view3d 410eb3b5784be7f7c28c9a56bfafd10e897a180d164d26c8d8126e28da2ed2ca",
                 "engine.view3d f2b901e540d62ba887e65400d2a261984654edbdef54da7f52881c98421ceeb6",
-                "engine.composite 65b86cabe357741a236e8c051e19025a469b85bb5840065596f77e0a49f079ed",
+                "engine.composite 3c1756e74583b3f536c71b50c0ae16dcf6545122cffc66c12a6ad2d645cc614e",
             }));
 }
 
@@ -481,7 +476,8 @@ TEST(TodaysGraph, LightAloneThatChangesTakesOneViewWhereAShutterTakesTwo) {
   EXPECT_EQ(selectors(*frame({}, false, 4), true), each) << "a label that moves covers each step's own light";
 }
 
-// Surfaces given as a formula: one node per distinct evaluation, one list element per draw that has a grid.
+// Surfaces given as a formula: one node for those with leaves and one for those without, whatever stands where, read by
+// every step's view.
 TEST(TodaysGraph, SurfacesAreNodesOfTheirOwnReadByEveryStepsView) {
   const auto frame = [](float camera) {
     constexpr scene::Mat4 identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -500,19 +496,19 @@ TEST(TodaysGraph, SurfacesAreNodesOfTheirOwnReadByEveryStepsView) {
     scene::Draw3 d;
     d.kind = scene::Draw3::Kind::Kernel;
     d.kernel.outputs = {0, 1, 2};
-    d.kernel.leaf_count = 1;
     const auto draw = [&](std::uint32_t samples, std::vector<float> leaves, scene::BlockArray<scene::Pose> model) {
       d.kernel.u_samples = d.kernel.v_samples = samples;
+      d.kernel.leaf_count = leaves.empty() ? 0 : 1;
       d.kernel.params = std::move(leaves);
       d.model = std::move(model);
       b.draw3(d);
     };
     auto moved = identity;
-    moved[12] = 1;
+    moved[12] = camera;
     draw(4, {1}, {identity});
-    draw(0, {1}, {identity});         // an empty grid: nothing to evaluate or to read
-    draw(4, {1, 2}, {identity});      // its leaves change inside the shutter
-    draw(4, {1}, {identity, moved});  // the first's evaluation, moving
+    draw(0, {1}, {identity});        // an empty grid: nothing to evaluate or to read
+    draw(4, {1, 2}, {identity});     // its leaves change inside the shutter
+    draw(4, {}, {identity, moved});  // it only moves
     b.overlay_step({});
     return b.finish();
   };
@@ -531,10 +527,8 @@ TEST(TodaysGraph, SurfacesAreNodesOfTheirOwnReadByEveryStepsView) {
     if (n.kind->id != "engine.view3d") continue;
     ASSERT_EQ(n.inputs.size(), 1u);
     const auto& list = n.inputs[0];
-    ASSERT_EQ(list.size(), 3u);
-    EXPECT_EQ(a.nodes()[list[0].node.index].params[6].u, 1u);
-    EXPECT_EQ(a.nodes()[list[1].node.index].params[6].u, 2u);
-    EXPECT_EQ(list[2].node, list[0].node);
+    ASSERT_EQ(list.size(), 2u);
+    EXPECT_NE(list[0].node, list[1].node);
   }
 
   Registry none;

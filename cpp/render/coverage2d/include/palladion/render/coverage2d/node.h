@@ -4,8 +4,9 @@
 // names the empty and the flat tiles, where today's is motion.overlay.v1; its
 // ids are ids.v1. No preset names the group; tests prefer it.
 //
-// Four members, which give the same pixels and ids, and all but kStack the same records. kStack takes the steps that show
-// kept layers alone (layer_view.h, stack.cpp), and no other. kFront (G.2) draws
+// Four members, which give the same pixels and ids, and all but kStack the same records. kStack takes the steps that are
+// cut into runs and kept layers (layer_view.h's LayerStack, stack.cpp), and no other: it lays what the nodes of those left.
+// kFront (G.2) draws
 // a step wholly on the GPU, from the draws' paths (front.cpp): one it can prove
 // the size of, if the frame leaves its light steps to the GPU (LightSteps,
 // frame_data.h) or the step has CostRow::front_from path points. kFrontGroups
@@ -93,7 +94,7 @@ std::span<const CostRow> cost_rows();
 
 // Production takes the defaults.
 struct Options {
-  // Both: kept layers alone by their own pass, the front passes for the steps that fit them, else the CPU's records.
+  // Both: the front passes for the steps that fit them, else the CPU's records. kStack is there with any.
   enum class Members { Both, Front, Records };
   Members members = Members::Both;
   // Test-only: in place of the row's; 0: whatever they can prove. A Front
@@ -129,7 +130,8 @@ struct Options {
 // complex list.
 inline constexpr uint32_t kFoundWords = 8;
 
-// The kept layers that a step reads are its node's inputs (port `layers`), in the order of StepLayers::names.
+// The kept layers that a step reads are its node's inputs (port `layers`), in the order of StepLayers::names; and those of
+// one that is cut are the layers that are laid (port `layers`) and its runs, from the lowest (port `runs`).
 // On a registry that has the kind, ids.v1 and the composite's forms. Adds no preset line.
 void register_coverage2d(graph::Registry& r, const Options& options = {});
 

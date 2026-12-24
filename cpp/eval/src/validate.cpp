@@ -19,6 +19,7 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lights.h"
+#include "palladion/eval/shaders.h"
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
@@ -450,6 +451,8 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::LayerOpacity:
     case schema::PropertyId::Brightness: return !shows_in_2d(kind);
     case schema::PropertyId::BlurSigma: return kind != schema::NodeKind::SoftPicture;
+    case schema::PropertyId::ShaderElement: return kind != schema::NodeKind::ShaderValue;
+    case schema::PropertyId::ShaderReach: return kind != schema::NodeKind::Shader;
     case schema::PropertyId::WorldChoice:
     case schema::PropertyId::Distance: return !n.world() || n.world()->size() == 0;
     case schema::PropertyId::FocusDistance:
@@ -504,6 +507,11 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (id == P::BlurSigma) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): blur_sigma", " is a SoftPicture's", "");
+      continue;
+    }
+    if (id == P::ShaderElement || id == P::ShaderReach) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
+             id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : " is a Shader's", "");
       continue;
     }
     if (id == P::StopOffset || id == P::GradientFrom || id == P::GradientTo) {
@@ -1862,6 +1870,8 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::RadialGradient:
       case schema::NodeKind::SoftPicture:
       case schema::NodeKind::ImagePaint:
+      case schema::NodeKind::Shader:
+      case schema::NodeKind::ShaderValue:
       case schema::NodeKind::FlexContainer:
       case schema::NodeKind::GridContainer:
         break;
@@ -2355,6 +2365,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_layers(pkg, diagnostics) && members;
   members = check_colors(pkg, diagnostics) && members;
   members = check_lights(pkg, diagnostics) && members;
+  members = check_shaders(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;
   members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)

@@ -22,7 +22,9 @@
 # 43: pictures as paint: SoftPicture (the blurred picture of a node, by BlurSigma), ImagePaint with its ImageData, a node
 #     that only pictures show (Part.Source), and a Path2D without a source.
 # 44: Composition.sounds (SoundClip): sound effects placed at events of the timeline.
-# 45: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
+# 45: shaders the package brings with it: Shader and ShaderValue with ShaderElement and ShaderReach, their source and code
+#     as resources, Composition.effects, Baked.shaders and Baked.shader_build.
+# 46: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
 #     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen), and a snapshot's world and Draw2D.brightness.
-version = 45
-fingerprint = "9ea8588501e14ea1382d6d63cab5b03cabb06312e876b61c12160e366163c74a"
+version = 46
+fingerprint = "1decc1d7449c9724db14e5ea58e5e7786e2a2d2bee03a8d1fa435204d5ff11e8"
