@@ -453,6 +453,7 @@ P.run(scene)
 - **A tracker may stand for any of its numbers**: a colour, its place, its opacity, an end.
 - A linear gradient does not turn into a radial one: lay a second shape over the first and fade it in. Letters take one colour each: `text.set_color_by_gradient(a, b)`.
 - **`blend=`**, or `.set_blend(...)`, says how a thing meets what lies below: `"plus"` and `"screen"` add light, `"multiply"` darkens as a shadow does, `"overlay"` and `"soft-light"` tint. It holds for the whole scene.
+- **`brightness=`**, or `.set_brightness(...)`, multiplies the light of a shape, a line, words or a layer: `.4` dims it and leaves what is behind it covered, where an opacity would let that through. In [a scene with depth](#a-drawn-scene-with-depth) it goes above 1: a flame, a spark, a wave of light, `P.Line(a, b, brightness=6, blend="plus")`, are brighter than white paper, and where such lines cross their light adds up. What lies flat on the frame ends at white. `it.animate.set_brightness(9)` flares up.
 
 ### Paper, cloth, a photograph on a shape
 
