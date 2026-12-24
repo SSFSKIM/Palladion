@@ -1,0 +1,259 @@
+#include "palladion/render/world2d/node.h"
+
+#include <algorithm>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+
+#include "node_parts.h"
+#include "palladion/graph/forms.h"
+#include "palladion/render/coverage2d/layer.h"
+#include "palladion/render/regions/composite.h"
+#include "palladion/shaders/pld_world2d_shaders.h"
+
+namespace palladion::render::world2d {
+namespace {
+
+using namespace graph;
+using namespace parts;
+using U = std::uint32_t;
+
+constexpr char kTiles[] = "world_tiles", kLooks[] = "world_looks", kLaid[] = "world_laid";
+enum Port_ : U { kLayers, kCopies, kDrawn };
+
+struct Push {
+  std::uint64_t table = 0, products = 0, seen = 0;
+  U width = 0, height = 0, layers = 0, reads = 0, copies = 0, begin = 0, count = 0, columns = 0;
+  U exact = 0, pad = 0;
+  float background[4]{};
+  std::uint64_t picture = 0, last = 0;
+};
+using Layout = shaders::push::world2d::g;
+static_assert(sizeof(Push) == Layout::size && offsetof(Push, background) == Layout::offset::background && offsetof(Push, columns) == Layout::offset::columns &&
+              offsetof(Push, picture) == Layout::offset::picture && offsetof(Push, exact) == Layout::offset::exact);
+
+U lay_pipeline(const FrameWorld& w) { return 1 + U(w.turned) + 2 * U(w.blurred) + 4 * U(w.smeared); }
+constexpr U words_each(U layers) { return (layers + 7) / 8; }
+
+Fragment plan(std::span<const NodeShape> shapes, const PlanContext&) {
+  using enum gpu::Access;
+  const NodeShape& s = shapes.front();
+  Fragment f;
+  f.cpu = true;
+  f.slots = {{"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"seen"}};
+  for (const char* name : {kFindPass, kLayPass}) {
+    PassTemplate p;
+    p.name = name;
+    p.cut = CutAxis{kTiles, 1, std::nullopt};
+    Cost c;  // guesses, above what the L4 takes
+    c.fixed = Cost::Fs::fs(8'000'000'000);
+    c.counts = {{name == kFindPass ? kLooks : kLaid, Cost::Fs::fs(name == kFindPass ? 500'000 : 60'000'000)}};
+    p.cost = c;
+    p.uses = {{SlotRef::own(0), Read, gpu::kStageCompute}, {SlotRef::own(1), name == kFindPass ? Write : Read, gpu::kStageCompute}};
+    if (name == kLayPass) p.uses.push_back({SlotRef::output(), Write, gpu::kStageCompute});
+    p.table = U(f.slots.size());
+    f.slots.push_back({"products", gpu::SlotKind::Bytes, gpu::Memory::Stream});
+    p.uses.push_back({SlotRef::own(*p.table), Read, gpu::kStageCompute});
+    for (const U port : {kLayers, kCopies})
+      for (std::size_t e = 0; e < s.inputs[port].size(); ++e) p.uses.push_back({SlotRef::input(port, std::int32_t(e)), Read, gpu::kStageCompute});
+    for (std::size_t e = 0; e < s.inputs[kDrawn].size(); ++e)
+      for (const U part : {regions::OverlayPixels, regions::OverlayTiles}) p.uses.push_back({SlotRef::input(kDrawn, std::int32_t(e), part), Read, gpu::kStageCompute});
+    f.passes.push_back(std::move(p));
+  }
+  return f;
+}
+
+Sizes sizes(const SizeContext& c) {
+  Sizes s;
+  try {
+    const FrameWorld& w = world_of(c.frame);
+    const auto& in = c.nodes.front()->inputs;
+    if (w.hash != c.nodes.front()->params[0].hash) s.error = "world2d: the frame's data is another world's";
+    else if (w.size != std::array<U, 2>{c.width, c.height}) s.error = "world2d: the layers were not laid out at the node's size";
+    else if (in[kLayers].size() != w.read.size() || in[kCopies].size() != w.copies.size() || in[kDrawn].size() != w.steps.size())
+      s.error = "world2d: the node reads other pictures than its layers'";
+    if (!s.error.empty()) return s;
+    const std::uint64_t tiles = regions::overlay_tiles(c.width, c.height), looks = tiles * words_each(w.layers);
+    const std::uint64_t products = std::max<std::uint64_t>(8, 8 * (w.read.size() + w.copies.size() + 2 * w.steps.size()));
+    s.slots = {4 * w.table.size(), std::max<std::uint64_t>(4, 4 * looks), products, products};
+    const std::uint64_t each = std::uint64_t(std::ceil(std::max(1., w.screens)));
+    s.counts = {{kTiles, tiles, 1}, {kLooks, tiles * w.layers, w.layers}, {kLaid, tiles * each, 4 * each}};
+  } catch (const std::exception& e) {
+    s.error = *e.what() ? e.what() : "world2d: the layers could not be laid out";
+  }
+  return s;
+}
+
+void cpu(const CpuContext& c) {
+  const auto& words = world_of(c.frame).table;
+  std::memcpy(c.stream[0].data(), words.data(), 4 * words.size());
+}
+
+void record(RecordContext& c, const Options& o) {
+  const FrameWorld& w = world_of(c.frame);
+  gpu::PassEncoder* e = c.open();
+  if (!e) return;
+  const bool lay = c.tmpl.name == kLayPass;
+  Push p;
+  p.table = e->address(c.uses[0][0]), p.seen = e->address(c.uses[1][0]);
+  p.products = write_products(c, *e, lay ? 4 : 3);
+  if (lay) p.picture = e->handle(c.uses[2][0]);
+  p.width = c.width, p.height = c.height, p.layers = w.layers, p.reads = U(w.read.size()), p.copies = U(w.copies.size());
+  p.begin = U(c.chunk.begin), p.count = U(c.chunk.end - c.chunk.begin);
+  p.exact = o.exact;
+  std::ranges::copy(w.background, p.background);
+  const std::uint64_t groups = lay ? p.count : (std::uint64_t(p.count) * words_each(w.layers) + 63) / 64;
+  if (groups) {
+    const U rows = U((groups - 1) / 65535 + 1);
+    p.columns = U((groups - 1) / rows + 1);
+    e->dispatch(c.pipelines[lay ? lay_pipeline(w) : 0], &p, sizeof p, p.columns, rows);
+  }
+  e->end();
+}
+
+// ---- engine.over2d
+
+struct OverPush {
+  std::uint64_t pixels = 0, tiles = 0;
+  U width = 0, height = 0;
+  std::uint64_t behind = 0, picture = 0;
+};
+static_assert(sizeof(OverPush) == shaders::push::over2d::g::size);
+
+Implementation over_member() {
+  Implementation i;
+  i.kind = kOver2d, i.id = i.group = "world2d.over";
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  i.forms = {regions::kPicture, "", {{regions::kPackagePicture}, {regions::kOverlayTiled}}};
+  const auto module = shaders::over2d();
+  i.exec.modules = {module};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{module, "over", "world2d.over"}};
+  i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    using enum gpu::Access;
+    Fragment f;
+    PassTemplate p;
+    p.name = kOverPass;
+    Cost c;
+    c.fixed = Cost::Fs::fs(8'000'000'000);
+    c.counts = {{std::string(kTexels), Cost::Fs::fs(1'050'000)}};  // as the composite's
+    p.cost = c;
+    p.uses = {{SlotRef::input(0), Read, gpu::kStageCompute},
+              {SlotRef::input(1, 0, regions::OverlayPixels), Read, gpu::kStageCompute},
+              {SlotRef::input(1, 0, regions::OverlayTiles), Read, gpu::kStageCompute},
+              {SlotRef::output(), Write, gpu::kStageCompute}};
+    f.passes.push_back(std::move(p));
+    return f;
+  };
+  i.exec.sizes = [](const SizeContext&) { return Sizes{}; };
+  i.exec.record = [](RecordContext& c) {
+    gpu::PassEncoder* e = c.open();
+    if (!e) return;
+    const OverPush p{e->address(c.uses[1][0]), e->address(c.uses[2][0]), c.width, c.height, e->handle(c.uses[0][0]), e->handle(c.uses[3][0])};
+    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+    e->end();
+  };
+  return i;
+}
+
+PortDecl port(const char* name, Domain domain, Structure structure, graph::Coverage coverage, bool list) {
+  PortDecl p;
+  p.name = name, p.domain = domain, p.structure = structure, p.coverage = coverage, p.list = list, p.optional = list;
+  return p;
+}
+ParamDecl param(const char* name, ParamType type, std::uint8_t count = 1) {
+  ParamDecl p;
+  p.name = name, p.type = type, p.count = count;
+  return p;
+}
+
+}  // namespace
+
+const FrameWorld& parts::world_of(const void* frame) {
+  const auto& w = regions::FrameContext::from(frame).producers.world;
+  if (!w) throw std::invalid_argument("the frame context holds no layers in the world (world2d::frame_world)");
+  return *w;
+}
+std::uint64_t parts::write_products(const RecordContext& c, const gpu::PassEncoder& e, std::size_t first) {
+  const TableRow row = c.table(e);
+  for (std::size_t k = 0; first + k < c.uses.size() && 8 * k + 8 <= row.bytes.size(); ++k) {
+    const std::uint64_t at = e.address(c.uses[first + k][0]);
+    std::memcpy(row.bytes.data() + 8 * k, &at, 8);
+  }
+  return row.address;
+}
+
+graph::WorldInputs world_inputs(const FrameWorld& w) {
+  graph::WorldInputs out;
+  out.hash = w.hash;
+  const auto params = [](const std::vector<LayerName>& names) {
+    std::vector<graph::Params> all;
+    for (const LayerName& n : names) all.push_back(coverage2d::layer_params(n));
+    return all;
+  };
+  out.layers = params(w.read);
+  for (const Copy& c : w.copies) out.copies.push_back({copy_params(c.name), params(c.from)});
+  out.steps = w.steps;
+  return out;
+}
+
+void register_world2d(Registry& r, const Options& options) {
+  std::string error;
+  const auto require = [&](bool ok) {
+    if (!ok) throw std::logic_error("world2d: " + error);
+  };
+  coverage2d::ensure_layer_form(r);
+  regions::add_package_picture(r);
+  Component words;
+  words.name = "words", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 4;
+  require(r.add_form({kCopyForm, {words}, ""}, &error));
+
+  const PortDecl layers = port("layers", Domain::Data, Structure::Records, graph::Coverage::None, true);
+  NodeKind lens;
+  lens.id = kLens2d, lens.stage = Stage::Data;
+  lens.inputs = {layers};
+  lens.params = {param("content", ParamType::Hash), param("cells", ParamType::F32, 2), param("halvings", ParamType::U32), param("disc", ParamType::F32, 2),
+                 param("part_x", ParamType::I32),   param("part_y", ParamType::I32)};
+  lens.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
+  lens.reuse = Reuse::Shared;
+  require(r.add_kind(std::move(lens), &error));
+
+  Raster raster;
+  const ProductType picture{Domain::DisplayLinear, Structure::PerPixel, graph::Coverage::None, raster};
+  NodeKind world;
+  world.id = kWorld2d, world.stage = Stage::Frame, world.conversion = Conversion::Composite;
+  PortDecl copies = layers;
+  copies.name = "copies";
+  world.inputs = {layers, copies, port("drawn", Domain::SrgbEncoded, Structure::PerPixel, graph::Coverage::Overlay, true)};
+  world.params = {param("layers", ParamType::Hash), param("background", ParamType::F32, 3), param("frame_size", ParamType::F32, 2)};
+  world.output = fixed(picture);
+  world.reuse = Reuse::Shared;  // under flat drawings that change, a world that stands still is read
+  require(r.add_kind(std::move(world), &error));
+
+  NodeKind over;
+  over.id = kOver2d, over.stage = Stage::Frame, over.conversion = Conversion::Composite;
+  over.inputs = {port("world", Domain::DisplayLinear, Structure::PerPixel, graph::Coverage::None, false),
+                 port("overlay", Domain::SrgbEncoded, Structure::PerPixel, graph::Coverage::Overlay, false)};
+  over.output = fixed(picture);
+  require(r.add_kind(std::move(over), &error));
+
+  Implementation i;
+  i.kind = kWorld2d, i.id = i.group = kGroup;
+  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.forms = {regions::kPackagePicture, "", {{coverage2d::kLayerForm}, {kCopyForm}, {regions::kOverlayTiled}}};
+  const auto module = shaders::world2d();
+  i.exec.modules = {module};
+  for (const char* e : {"find", "lay", "layTurned", "layBlurred", "layBlurredTurned", "laySmeared", "laySmearedTurned", "laySmearedBlurred", "laySmearedBlurredTurned"})
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "world2d." + std::string(e)});
+  i.exec.plan = plan;
+  i.exec.sizes = sizes;
+  i.exec.cpu = cpu;
+  i.exec.record = [options](RecordContext& c) { record(c, options); };
+  require(r.add_implementation(std::move(i), &error));
+  require(r.add_implementation(lens_member(), &error));
+  require(r.add_implementation(over_member(), &error));
+  require(r.prefer(kWorld2d, gpu::DeviceClass::VulkanCore, {kGroup}, &error));
+  require(r.prefer(kLens2d, gpu::DeviceClass::VulkanCore, {kGroup}, &error));
+  for (const auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) require(r.prefer(kOver2d, cls, {"world2d.over"}, &error));
+}
+
+}  // namespace palladion::render::world2d

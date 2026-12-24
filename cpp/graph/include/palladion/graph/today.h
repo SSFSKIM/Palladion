@@ -90,10 +90,26 @@ struct LayeredStep {
   std::vector<Run> runs;
 };
 
+/// What the layers in the world read (cpp/render/world2d, whose kinds these are): engine.world2d lays them down as light,
+/// behind all that is flat; engine.lens2d blurs a kept picture; engine.over2d lays the overlay on the world's picture.
+inline constexpr char kWorld2d[] = "engine.world2d", kLens2d[] = "engine.lens2d", kOver2d[] = "engine.over2d";
+struct WorldInputs {
+  ir::Hash hash;               // of all the layers: where they lie, and how they are laid down
+  std::vector<Params> layers;  // the parts of kept pictures that are read as they are (engine.layer2d)
+  struct Copy {
+    Params params;
+    std::vector<Params> layers;  // what it is made from
+  };
+  std::vector<Copy> copies;
+  std::vector<ir::Hash> steps;  // layers drawn for the frame: steps of engine.overlay2d, in `layered` behind the frame's own
+};
+
 /// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the
 /// composite, in the description's order, and the picture is the last one's. `layered`: by overlay step; none: no kept
-/// layer is read.
+/// layer is read. `world`: of a description with layers in the world, which is refused without; its frame has no 3D, and one
+/// overlay for the whole shutter. Such a frame has no engine.composite: engine.world2d takes the background's place, and
+/// engine.over2d the composite's, where the overlay draws anything.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
-                        std::span<const LayeredStep> layered = {});
+                        std::span<const LayeredStep> layered = {}, const WorldInputs* world = nullptr);
 
 }  // namespace palladion::graph

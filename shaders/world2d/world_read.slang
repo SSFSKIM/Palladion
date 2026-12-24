@@ -1,0 +1,134 @@
+// How the kernels read a layer in the world (world_layout.h): where the frame's pixels lie in its pictures, what those hold
+// there as light, and which of their tiles say so beforehand. `L` is the layer's record, in the frame's table.
+//
+// The including kernel declares its push block `g` with `uint* table`, `uint64_t* products` (where the pictures are: the
+// kept parts, the copies, then two of each picture drawn for the frame, its pixels and its tiles), and `reads` and
+// `copies`, how many there are of the first two.
+#pragma once
+#define LAYER_ALONE 1
+#include "../../cpp/render/world2d/include/palladion/render/world2d/world_layout.h"
+#include "../coverage2d/coverage2d_arith.slang"
+float inverse(float v) {  // 1 / v, as coverage2d_paint.slang's: a kept layer reads the same here and there
+    float y = asfloat(0x7EF311C7u - asuint(v));
+    [ForceUnroll] for (uint i = 0u; i < 3u; ++i) y = y * (2.0f - v * y);
+    return y;
+}
+#include "../coverage2d/coverage2d_layer.slang"
+#include "../regions/overlay_record.slang"
+#include "../tier1/half16.slang"
+
+float decode1(float x) { return x <= 0.04045f ? x * (1.0f / 12.92f) : pow((x + 0.055f) * (1.0f / 1.055f), 2.4f); }
+float3 decode3(float3 v) { return float3(decode1(v.x), decode1(v.y), decode1(v.z)); }
+// Premultiplied colour as light, still premultiplied. What a colour has beyond its alpha is a colour above white; or, where
+// the picture holds draws that add light, that light.
+float4 lightOf(float4 v, bool adding) {
+    const float a = v.w;
+    float3 c = v.xyz;
+    if (adding) {
+        const float3 in = min(c, float3(a));
+        return float4((a > 0.0f ? a * decode3(in * (1.0f / a)) : float3(0.0f)) + (decode3(c) - decode3(in)), a);
+    }
+    if (!(a > 0.0f)) return float4(0.0f);
+    if (a < 1.0f) c *= 1.0f / a;
+    return float4(a * decode3(c), a);
+}
+float4 halves4(uint2 v) { return float4(unpackHalf2(v.x), unpackHalf2(v.y)); }
+
+// Where a tile's word lies, of a picture's parts: null where it has none.
+uint* tileWord(uint partsAt, uint2 parts, uint first, int2 tile, uint side) {
+    if (any(tile < 0)) return nullptr;
+    const uint2 of = uint2(tile) / side;
+    if (any(of >= parts)) return nullptr;
+    uint4* part = (uint4*)(g.table + partsAt) + LAYER_PART_WORDS / 4 * (of.y * parts.x + of.x);
+    const uint4 where = part[0];
+    const uint2 own = uint2(tile) - where.xy;
+    if (any(own >= where.zw)) return nullptr;
+    return (uint*)g.products[first + part[1].x] + own.y * where.z + own.x;
+}
+
+// The kept picture at q, a place among the frame's pixels: its mean over a pixel there.
+float4 keptAt<let TURNS : bool>(uint4* L, float2 q) {
+    const float4 turn = asfloat(L[(WORLD_PLACE + LAYER_TURN) / 4]);
+    const float2 p = (turn.xy * q.x + turn.zw * q.y) + asfloat(L[(WORLD_PLACE + LAYER_FROM) / 4]).xy;
+    const int2 tile = int2(floor(p * (1.0f / float(LAYER_TILE))));
+    if (any(tile < 0)) return float4(0.0f);
+    const uint2 parts = L[(WORLD_PLACE + LAYER_ACROSS) / 4].xy, of = uint2(tile) / uint(LAYER_PART);
+    if (any(of >= parts)) return float4(0.0f);
+    uint4* part = (uint4*)(g.table + L[WORLD_FLAGS / 4].y) + LAYER_PART_WORDS / 4 * (of.y * parts.x + of.x);
+    const uint4 where = part[0];
+    const uint2 own = uint2(tile) - where.xy;
+    if (any(own >= where.zw)) return float4(0.0f);
+    uint* words = (uint*)g.products[part[1].x];
+    const uint word = words[own.y * where.z + own.x];
+    if ((word & 7u) == LAYER_EMPTY) return float4(0.0f);
+    return layerIn<TURNS>(L, word, words + (word >> 4), p - float2(tile * LAYER_TILE));
+}
+
+// A picture drawn for the frame, whose cells are its pixels: at one of them, or between four.
+float4 ownCell(uint4* L, int2 at, bool adding) {
+    const uint4 own = L[WORLD_OWN / 4];  // two flags' words, then the product and the first pixel's x
+    const uint4 rest = L[WORLD_OWN / 4 + 1];
+    const int2 in = at - int2(int(own.w), int(rest.x));
+    if (any(in < 0) || any(in >= int2(rest.yz))) return float4(0.0f);
+    const uint first = g.reads + g.copies + 2u * own.z;
+    return lightOf(halves4(overlayRecord((uint4*)g.products[first], (uint4*)g.products[first + 1u], uint2(in), rest.y).xy), adding);
+}
+float4 ownAt(uint4* L, float2 q, bool adding) {
+    const float2 low = floor(q), part = q - low;
+    const int2 at = int2(low);
+    float4 v = (1.0f - part.x) * (1.0f - part.y) * ownCell(L, at, adding);
+    if (part.x > 0.0f) v += part.x * (1.0f - part.y) * ownCell(L, at + int2(1, 0), adding);
+    if (part.y > 0.0f) v += (1.0f - part.x) * part.y * ownCell(L, at + int2(0, 1), adding);
+    if (part.x > 0.0f && part.y > 0.0f) v += part.x * part.y * ownCell(L, at + int2(1, 1), adding);
+    return v;
+}
+
+// Copy k at q: the quadratic spline through its cells.
+float4 copyAt(uint4* L, uint k, float2 q) {
+    uint4* C = L + (WORLD_COPY + COPY_WORDS * k) / 4;
+    const float4 turn = asfloat(C[COPY_TURN / 4]);
+    const uint4 where_ = C[COPY_FROM / 4], more = C[COPY_PARTS / 4];
+    const float2 p = (turn.xy * q.x + turn.zw * q.y) + asfloat(where_.xy);
+    const int2 tile = int2(floor(p * (1.0f / float(COPY_TILE))));
+    if (any(tile < 0)) return float4(0.0f);
+    const uint2 of = uint2(tile) / uint(COPY_PART);
+    if (any(of >= where_.zw)) return float4(0.0f);
+    uint4* part = (uint4*)(g.table + more.x) + LAYER_PART_WORDS / 4 * (of.y * where_.z + of.x);
+    const uint4 place = part[0];
+    const uint2 own = uint2(tile) - place.xy;
+    if (any(own >= place.zw)) return float4(0.0f);
+    uint* words = (uint*)g.products[g.reads + part[1].x];
+    if ((words[own.y * place.z + own.x] & SEEN_SHOWS) == 0u) return float4(0.0f);
+    const uint across = place.z * uint(COPY_TILE) + 2u;
+    uint2* cells = (uint2*)(words + ((place.z * place.w + 3u) & ~3u));
+    const float2 in = p - float2(int2(place.xy) * COPY_TILE), low = floor(in), f = in - low - 0.5f;
+    const float3 x = float3(0.5f * (0.5f - f.x) * (0.5f - f.x), 0.75f - f.x * f.x, 0.5f * (0.5f + f.x) * (0.5f + f.x));
+    const float3 y = float3(0.5f * (0.5f - f.y) * (0.5f - f.y), 0.75f - f.y * f.y, 0.5f * (0.5f + f.y) * (0.5f + f.y));
+    uint row = uint(low.y) * across + uint(low.x);  // the cell before, both ways, as the first is one beside
+    float4 v = float4(0.0f);
+    [ForceUnroll] for (uint b = 0u; b < 3u; ++b, row += across)
+        v += y[b] * (x[0] * halves4(cells[row]) + x[1] * halves4(cells[row + 1u]) + x[2] * halves4(cells[row + 2u]));
+    return asfloat(more.y) * v;
+}
+
+// The layer's light through the lens, at q, before its opacity and brightness.
+float4 throughLens<let TURNS : bool, let BLURS : bool>(uint4* L, uint flags, float2 q) {
+    float4 v = float4(0.0f);
+    if ((flags & WORLD_IS_SHARP) != 0u) {
+        const bool adding = (flags & WORLD_IS_ADDING) != 0u;
+        if ((flags & WORLD_IS_OWN) != 0u) v = ownAt(L, q, adding);
+        else v = lightOf(keptAt<TURNS>(L, q), adding);
+        if (BLURS) v *= asfloat(L[WORLD_SHARE / 4].x);
+    }
+    if (BLURS) {
+        if ((flags & WORLD_IS_COPY) != 0u) v += copyAt(L, 0u, q);
+        if ((flags & (2u * WORLD_IS_COPY)) != 0u) v += copyAt(L, 1u, q);
+    }
+    return v;
+}
+// What a pixel gains to where the middle of the shutter shows what it sees at its opening (0) and its closing (1).
+float2 gain(uint4* L, uint end, float2 q) {
+    const uint at = end == 0u ? WORLD_BACK : WORLD_ON;  // 16 and 22
+    const float4 a = asfloat(L[at / 4]), b = asfloat(L[at / 4 + 1]);
+    return end == 0u ? a.xy * q.x + a.zw * q.y + b.xy : a.zw * q.x + b.xy * q.y + b.zw;
+}

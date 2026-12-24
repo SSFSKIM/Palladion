@@ -15,6 +15,7 @@ namespace exprnodes { struct FrameData; }
 namespace view3d { struct FrameData; struct ShutterData; }
 namespace coverage2d { class FrameData; class LayerData; }
 namespace package { class FrameData; }
+namespace world2d { struct FrameWorld; }
 
 namespace regions {
 
@@ -32,6 +33,7 @@ struct Producers {
   std::shared_ptr<const view3d::ShutterData> shutter{};     // of `view`, for engine.shutter
   std::shared_ptr<const package::FrameData> shaders{};      // of the package's own
   std::shared_ptr<const coverage2d::LayerData> layers{};    // for engine.layer2d
+  std::shared_ptr<const world2d::FrameWorld> world{};       // for engine.world2d and engine.lens2d
 };
 
 class FrameContext final : public CompositeFrame {

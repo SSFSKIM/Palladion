@@ -28,6 +28,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/light                                  # C5 lamps
   cpp/render/overlay2d                              # N4 2D nodes (C12)
   cpp/render/coverage2d                             # N5 2D function (C12)
+  cpp/render/world2d                                # layers in the world (C4)
   cpp/render/loop                                   # N4 frame loop (C12)
   cpp/render/source                                 # N4 job source (C12)
   cpp/render/expr                                   # K8
@@ -51,6 +52,7 @@ set(PALLADION_DIRECTORIES
   shaders/light                                     # C5 lamps
   shaders/overlay2d                                 # N4 2D nodes (C12)
   shaders/coverage2d                                # N5 2D function (C12)
+  shaders/world2d                                   # layers in the world (C4)
   shaders/loop                                      # N4 frame loop (C12)
   shaders/expr                                      # K8
   shaders/exprnodes                                 # N4 expression nodes (C12)

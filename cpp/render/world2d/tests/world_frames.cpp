@@ -1,0 +1,192 @@
+// Frames with layers in the world on a GPU: how far they are from sums by hand, what they look like, and what they cost.
+//
+//   pld-world2d check [HEIGHT]                     each effect alone, on drawings of ink and blots, against the mean of many
+//                                                  sharp frames: over the disc, over the shutter, or both
+//   pld-world2d show SCENE HEIGHT FRAMES DIR       a scene's frames as PPM files (sRGB)
+//   pld-world2d times LAPS HEIGHT SCENE            the GPU's time by pass, the least of LAPS; meant for a machine of its own
+//                                                  with its clocks held and without validation
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+
+#include "world_scenes.h"
+
+using namespace palladion;
+using namespace render::world2d;
+using namespace render::world2d::test;
+
+namespace {
+
+void write(const Picture& p, const std::string& file) {
+  std::ofstream out(file, std::ios::binary);
+  out << "P6\n" << p.width << ' ' << p.height << "\n255\n";
+  std::vector<char> row(std::size_t(p.width) * 3);
+  for (int y = 0; y < p.height; ++y) {
+    for (int x = 0; x < p.width; ++x)
+      for (int c = 0; c < 3; ++c) row[std::size_t(3 * x + c)] = char(std::lround(255 * std::min(encoded(p(x, y)[c]), 1.f)));
+    out.write(row.data(), std::streamsize(row.size()));
+  }
+}
+
+struct Off {
+  double mean = 0, most = 0, high = 0, contrast = 1;  // codes of 255; the 99.9th percentile; of neighbours, over the other's
+};
+Off apart(const Picture& a, const Picture& b, int edge = 0) {
+  std::vector<float> all;
+  double ca = 0, cb = 0;
+  Off o;
+  const auto code = [](const Picture& p, int x, int y, int c) { return 255 * std::min(encoded(p(x, y)[c]), 1.f); };
+  for (int y = edge; y < a.height - edge; ++y)
+    for (int x = edge; x < a.width - edge; ++x)
+      for (int c = 0; c < 3; ++c) {
+        const float d = std::fabs(code(a, x, y, c) - code(b, x, y, c));
+        all.push_back(d), o.mean += double(d);
+        if (x + 1 < a.width - edge) ca += std::fabs(double(code(a, x, y, c) - code(a, x + 1, y, c))), cb += std::fabs(double(code(b, x, y, c) - code(b, x + 1, y, c)));
+        if (y + 1 < a.height - edge) ca += std::fabs(double(code(a, x, y, c) - code(a, x, y + 1, c))), cb += std::fabs(double(code(b, x, y, c) - code(b, x, y + 1, c)));
+      }
+  o.mean /= double(all.size()), o.contrast = ca / std::max(cb, 1e-9);
+  const auto at = all.begin() + std::ptrdiff_t(double(all.size()) * .999);
+  std::nth_element(all.begin(), at, all.end());
+  o.high = double(*at), o.most = double(*std::max_element(all.begin(), all.end()));
+  return o;
+}
+
+/// Places of a disc one across, spread evenly.
+std::vector<Vec2> places(int n) {
+  std::vector<Vec2> p;
+  for (int i = 0; i < n; ++i) {
+    const double r = .5 * std::sqrt((i + .5) / n), a = i * 2.399963229728653;
+    p.push_back({float(r * std::cos(a)), float(r * std::sin(a))});
+  }
+  return p;
+}
+
+/// The mean of a layer's sharp frames, over the disc and the instants of its shutter.
+Picture mean_of(Stage& s, const scene::SeenLayer& l, scene::Vec3 background, int W, int H, int discs, int instants) {
+  Picture sum;
+  const auto disc = l.blur > 0 ? places(discs) : std::vector<Vec2>{{0, 0}};
+  const int n = l.seen.size() == 3 ? instants : 1;
+  for (int k = 0; k < n; ++k)
+    for (const Vec2& o : disc) {
+      scene::SeenLayer one = l;
+      Affine2d m = l.seen[l.seen.size() / 2].transform;
+      if (n > 1) {
+        const double t = (k + .5) / n, a = (2 * t - 1) * (t - 1), b = 4 * t * (1 - t), c = t * (2 * t - 1);
+        for (std::size_t i = 0; i < 6; ++i) m[i] = a * l.seen[0].transform[i] + b * l.seen[1].transform[i] + c * l.seen[2].transform[i];
+      }
+      m[4] += double(l.blur) * double(o[0]), m[5] += double(l.blur) * double(o[1]);
+      one.seen = {{m, 1}}, one.blur = 0;
+      const Picture p = s.draw(world({one}, background), W, H);
+      if (sum.at.empty()) sum = p;
+      else
+        for (std::size_t i = 0; i < sum.at.size(); ++i) sum.at[i] += p.at[i];
+    }
+  for (float& v : sum.at) v /= float(n * int(disc.size()));
+  return sum;
+}
+
+int check(int H) {
+  Stage s;
+  const int W = (H * 16 / 9 + 1) / 2 * 2;
+  const float px = 8.f / float(H);
+  const auto ground = drawing(3, 9, 6, px, true), marks = drawing(4, 7, 4, px, false);
+  const scene::Vec3 light{.95f, .93f, .9f};
+  int bad = 0;
+  const auto say = [&](const std::string& what, const Off& o, bool ok) {
+    std::printf("%-58s mean %6.3f  99.9%% %6.2f  most %6.1f  contrast %.3f%s\n", what.c_str(), o.mean, o.high, o.most, o.contrast, ok ? "" : "  <-- OFF");
+    std::fflush(stdout), bad += !ok;
+  };
+  const auto spec = [](const Off& o) { return o.mean <= 2 && o.high <= 6; };
+  const Affine2d home{1, 0, 0, 1, 0, 0};
+  const auto moved = [&](double dx, double dy, double zoom = 1, double turn = 0) {  // px, over the whole shutter
+    std::vector<Affine2d> m;
+    for (const double t : {-.5, 0., .5}) {
+      const double k = std::pow(zoom, t), c = k * std::cos(turn * t), z = k * std::sin(turn * t);
+      m.push_back({c, z, -z, c, dx * t * double(px) + .013, dy * t * double(px) + .007});
+    }
+    return m;
+  };
+  // A sharp one against its draws on the frame's own pixels.
+  for (const Affine2d& m : {home, Affine2d{1, 0, 0, 1, .0113, .0047}, Affine2d{1.3, 0, 0, 1.3, .1, 0}, Affine2d{.96, .2, -.2, .96, 0, 0}})
+    for (const auto& c : {ground, marks}) {
+      const Off o = apart(s.draw(world({standing(c, {m})}, light), W, H), s.draw(world({changing(c, {m})}, light), W, H));
+      say("sharp, kept against drawn", o, o.mean < 1);
+    }
+  for (const double w : {.5, .8, 1., 1.3, 1.7, 2.5, 4., 7., 13., 24., 60.}) {
+    const auto l = standing(marks, {{1, 0, 0, 1, .0113, .0047}}, 20, float(w) * px);
+    const Off o = apart(s.draw(world({l}, light), W, H), mean_of(s, l, light, W, H, w < 8 ? 200 : 700, 1), 0);
+    say("a disc " + std::to_string(w).substr(0, 4) + " px across", o, spec(o));
+  }
+  const auto smear = [&](const std::string& name, const Content& c, std::vector<Affine2d> m, float blur = 0) {
+    const auto l = standing(c, std::move(m), 20, blur * px);
+    const Picture got = s.draw(world({l}, light), W, H);
+    const Off whole = apart(got, s.draw(world({l}, light), W, H, true));
+    say(name + ", against its whole path", whole, spec(whole));
+  };
+  for (const double v : {.3, .7, 1., 1.5, 2.2, 3., 4., 6., 10., 17., 30., 60., 120.}) {
+    smear("a pan of " + std::to_string(v).substr(0, 4) + " px", marks, moved(v, 0));
+    smear("a slanted one", marks, moved(v * .8, v * .6));
+  }
+  smear("a nearly level one of 20 px", marks, moved(20, .7));
+  smear("a zoom of 5%", ground, moved(0, 0, 1.05));
+  smear("a turn of 2 degrees", ground, moved(0, 0, 1, .035));
+  smear("a pan of 25 px of a layer 5 px out of focus", marks, moved(25, 4), 5);
+  smear("a pan of 25 px of a layer 1 px out of focus", marks, moved(25, 4), 1);
+  {
+    const auto l = standing(marks, moved(18, 5));
+    const Off o = apart(s.draw(world({l}, light), W, H, true), mean_of(s, l, light, W, H, 1, 64));
+    say("the whole path of 19 px, against 64 frames", o, spec(o));
+  }
+  std::printf("%d off\n", bad);
+  return bad != 0;
+}
+
+int show(const std::string& name, int H, int frames, const std::string& dir) {
+  Stage s;
+  std::filesystem::create_directories(dir);
+  const int W = (H * 16 / 9 + 1) / 2 * 2;
+  const auto scene = scene_named(name, s, 8.f / float(H));
+  for (int f = 0; f < frames; ++f) {
+    char file[32];
+    std::snprintf(file, sizeof file, "/%s-%03d.ppm", name.c_str(), f);
+    write(s.draw(scene(f), W, H), dir + file);
+  }
+  return 0;
+}
+
+int times(int laps, int H, const std::string& name) {
+  Stage s;
+  const int W = (H * 16 / 9 + 1) / 2 * 2;
+  const auto scene = scene_named(name, s, 8.f / float(H));
+  std::map<std::string, double> best;
+  const auto world = frame_world(scene(10), W, H, s.resources, s.store->cells());
+  std::printf("{\"scene\": \"%s\", \"height\": %d, \"layers\": %u, \"screens\": %.1f, \"parts\": %zu, \"copies\": %zu", name.c_str(), H, world->layers, world->screens,
+              world->read.size(), world->copies.size());
+  s.draw(scene(10), W, H);
+  for (int lap = 0; lap < laps; ++lap) {
+    s.draw(scene(10), W, H, false, true);
+    for (const auto& [pass, us] : s.times) {
+      auto& b = best.try_emplace(pass, 1e30).first->second;
+      b = std::min(b, us);
+    }
+  }
+  for (const auto& [pass, us] : best) std::printf(", \"%s\": %.0f", pass.c_str(), us);
+  std::printf("}\n");
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) try {
+  const std::string what = argc > 1 ? argv[1] : "";
+  if (what == "check") return check(argc > 2 ? std::stoi(argv[2]) : 270);
+  if (what == "show" && argc == 6) return show(argv[2], std::stoi(argv[3]), std::stoi(argv[4]), argv[5]);
+  if (what == "times" && argc == 5) return times(std::stoi(argv[2]), std::stoi(argv[3]), argv[4]);
+  std::fprintf(stderr, "usage: check [HEIGHT] | show SCENE HEIGHT FRAMES DIR | times LAPS HEIGHT SCENE\n");
+  return 2;
+} catch (const std::exception& e) {
+  std::fprintf(stderr, "%s\n", e.what());
+  return 1;
+}

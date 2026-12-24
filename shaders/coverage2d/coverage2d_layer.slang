@@ -102,8 +102,10 @@ float4 layerAt(uint* table, uint64_t* products, uint place_, uint2 pixel) {
     if ((word & 7u) == LAYER_EMPTY) return float4(0.0f);
     return layerIn<true>(place, word, words + (word >> 4), p - float2(tile * uint(LAYER_TILE)));
 }
+#ifndef LAYER_ALONE  // the reads alone, for whoever has no rows of paint
 // With the draw's opacity and tint.
 float4 layerPainted(Row row, float4 v) { return ((row.what() & PICTURE_COLOUR) != 0u ? v : float4(v.w)) * asfloat(row.color); }
 float4 layerShown(uint* table, uint64_t* products, Row row, uint2 pixel) {
     return layerPainted(row, layerAt(table, products, row.at(), pixel));
 }
+#endif

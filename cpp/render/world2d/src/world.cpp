@@ -1,0 +1,407 @@
+#include "palladion/render/world2d/world.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
+#include "../../coverage2d/src/maps.h"
+#include "palladion/scene/encoder.h"
+#include "palladion/scene/pictures.h"
+
+namespace palladion::render::world2d {
+namespace {
+
+using namespace coverage2d::maps;
+using graph::Value;
+constexpr double kNoDisc = .7, kAllDisc = 1.4;  // px across: up to here the picture alone, from here on its copies alone
+constexpr double kLeastDisc = .5;               // of the wanted width: what a copy's own disc has at least
+constexpr std::uint32_t kIdentity = 0;
+
+std::uint32_t bits(double v) { return std::bit_cast<std::uint32_t>(float(std::fabs(v) < 0x1p-60 ? 0 : v)); }
+constexpr Affine2d kStay{1, 0, 0, 1, 0, 0};
+
+/// 2^(n/4).
+double rung(int n) {
+  constexpr double part[4] = {1, 1.189207115002721, 1.4142135623730951, 1.681792830507429};
+  const int k = n & 3;
+  return std::ldexp(part[k], (n - k) / 4);
+}
+
+/// The parts of a picture on a grid of its own that a frame looks at: `tiles` a part each way.
+struct Grid {
+  std::array<std::int32_t, 2> first{};
+  std::array<std::uint32_t, 2> parts{};
+  std::uint32_t at = 0;  // word of the table
+};
+using Range = std::array<std::int64_t, 4>;  // x0, y0, x1, y1, all of them in it
+
+/// The range of parts of `size` cells that hold `box`, or nullopt where it is too far off to be counted.
+std::optional<Range> range_of(const Box& box, double size) {
+  Range r;
+  for (std::size_t i = 0; i < 4; ++i) {
+    if (!(std::fabs(box[i]) < 0x1p40)) return std::nullopt;
+    r[i] = std::int64_t(std::floor(box[i] / size));
+  }
+  return r;
+}
+
+void write_part(std::vector<std::uint32_t>& table, std::uint32_t at, const LayerPlace& p, std::int64_t x, std::int64_t y, std::uint32_t product) {
+  table[at + PART_FIRST] = std::uint32_t(std::int32_t(x)), table[at + PART_FIRST + 1] = std::uint32_t(std::int32_t(y));
+  table[at + PART_ACROSS] = p.across, table[at + PART_ACROSS + 1] = p.down, table[at + PART_PRODUCT] = product;
+}
+
+/// Adds the kept picture's parts in `in` that show anything to `table`, and to `names` those that it hasn't yet.
+Grid parts_in(std::vector<std::uint32_t>& table, std::vector<LayerName>& names, const ir::Hash& content, const Box& box, std::array<float, 2> cells,
+              const Range& in) {
+  const auto shown = coverage2d::layer_parts(box, cells, in);
+  Grid g;
+  g.at = std::uint32_t(table.size());
+  if (shown.empty()) return g;
+  std::array<std::int32_t, 2> last{INT32_MIN, INT32_MIN};
+  g.first = {INT32_MAX, INT32_MAX};
+  for (const auto& p : shown)
+    for (std::size_t i = 0; i < 2; ++i) g.first[i] = std::min(g.first[i], p[i]), last[i] = std::max(last[i], p[i]);
+  for (std::size_t i = 0; i < 2; ++i) g.parts[i] = std::uint32_t(last[i] - g.first[i] + 1);
+  table.resize(g.at + std::size_t(LAYER_PART_WORDS) * g.parts[0] * g.parts[1]);
+  for (const auto& [x, y] : shown) {
+    const LayerName name{content, cells, x, y};
+    const auto have = std::ranges::find(names, name);
+    const std::uint32_t product = std::uint32_t(have - names.begin());
+    if (have == names.end()) names.push_back(name);
+    const LayerPlace p = *coverage2d::layer_place(box, cells, x, y);
+    write_part(table, g.at + LAYER_PART_WORDS * (std::uint32_t(y - g.first[1]) * g.parts[0] + std::uint32_t(x - g.first[0])), p,
+               p.x - std::int64_t(g.first[0]) * LAYER_PART, p.y - std::int64_t(g.first[1]) * LAYER_PART, product);
+  }
+  return g;
+}
+
+/// The one kept picture that a content is, if it is one.
+const scene::Draw2* kept_picture(const scene::OverlayStep& c) {
+  if (c.draws.size() != 1 || !c.groups.empty()) return nullptr;
+  const scene::Draw2& d = *c.draws[0];
+  const scene::PictureUse* use = d.picture.get();
+  if (!use || !use->soft || !(use->kept > 0) || use->tinted || use->inverse || use->soft->alpha || use->soft->sigma != std::array<double, 2>{}) return nullptr;
+  if (d.geometry.kind != scene::GeometryRef::Kind::Whole || d.place != scene::Place::Direct || d.stroke || d.blend != schema::BlendMode::Normal) return nullptr;
+  return d.color[3] * d.opacity == 1 && d.brightness == 1 ? &d : nullptr;
+}
+bool adds(std::span<const scene::Draw2* const> draws) {
+  return std::ranges::any_of(draws, [](const scene::Draw2* d) { return d->blend == schema::BlendMode::Plus; });
+}
+bool adds(const scene::PictureContent& c) {
+  return std::ranges::any_of(c.draws, [](const scene::Draw2& d) { return d.blend == schema::BlendMode::Plus; });
+}
+
+/// A layer's content as a step of the frame: its draws in view of the layer's map.
+std::shared_ptr<const scene::OverlayStep> step_of(const scene::OverlayStep& content, const scene::OverlayHeader& map) {
+  std::vector<scene::Draw2> draws;
+  draws.reserve(content.draws.size());
+  for (const scene::Draw2* d : content.draws) {
+    scene::Draw2& own = draws.emplace_back(*d);
+    if (d->place != scene::Place::Direct) throw std::invalid_argument("world2d: a layer's draw that is not in its node's own space");
+    own.placement = widen(d->transform), own.transform = {}, own.place = scene::Place::InView;
+    if (own.stroke) own.width_in_view = double(own.stroke->width), own.stroke->width = 0;
+  }
+  return scene::own_overlay_step(std::move(draws), content.groups, map);
+}
+
+struct Maker {
+  const int width, height;
+  const double unit;  // px of a unit of the frame
+  const CpuResources& resources;
+  const std::shared_ptr<LayerCells>& cells;
+  FrameWorld& out;
+  std::vector<std::array<std::uint32_t, WORLD_LAYER_WORDS>> records;
+  std::vector<std::uint32_t> parts;  // behind the records
+  struct Reads {                     // of a record's words that count from the parts' first
+    std::size_t record;
+    std::uint32_t word;
+  };
+  std::vector<Reads> moved;
+
+  Affine2d pixels(const scene::OverlayHeader& h) const {
+    return after({unit, 0, 0, -unit, .5 * width, .5 * height}, h.transform);
+  }
+  void part_words(std::uint32_t word, std::uint32_t at) {
+    records.back()[word] = at;
+    moved.push_back({records.size() - 1, word});
+  }
+  std::uint32_t copy(const CopyName& name, const Box& box, const std::shared_ptr<const scene::PictureContent>& content, const LayerPlace& place);
+  void copies(const std::shared_ptr<const scene::PictureContent>& content, const Box& box, const Affine2d& back, std::array<double, 2> scale,
+              double rest, double disc, const Box& looks);
+  void layer(const scene::SeenLayer& l);
+};
+
+std::uint32_t Maker::copy(const CopyName& name, const Box& box, const std::shared_ptr<const scene::PictureContent>& content, const LayerPlace& place) {
+  const auto have = std::ranges::find(out.copies, name, &Copy::name);
+  if (have != out.copies.end()) return std::uint32_t(have - out.copies.begin());
+  Copy& c = out.copies.emplace_back();
+  c.name = name, c.place = place, c.adding = adds(*content);
+  std::array<double, 2> r;
+  for (std::size_t i = 0; i < 2; ++i) r[i] = .5 * double(name.disc[i]) * std::ldexp(double(name.cells[i]), -int(name.halvings));
+  Disc disc = disc_weights(r[0], r[1]);
+  c.reach = disc.reach;
+  if (std::max(disc.reach[0], disc.reach[1]) > COPY_REACH) throw std::logic_error("world2d: a disc wider than its cells allow");
+  // The cells of the picture that it is made from, of the layer's grid.
+  const double wide = std::ldexp(1., int(name.halvings));
+  const Box from{(double(COPY_TILE) * place.x - 1 - disc.reach[0]) * wide, (double(COPY_TILE) * place.y - 1 - disc.reach[1]) * wide,
+                 (double(COPY_TILE) * (place.x + double(place.across)) + 1 + disc.reach[0]) * wide - 1,
+                 (double(COPY_TILE) * (place.y + double(place.down)) + 1 + disc.reach[1]) * wide - 1};
+  const auto in = range_of(from, double(LAYER_PART) * LAYER_TILE);
+  if (!in) throw std::invalid_argument("world2d: a layer too large for its lens");
+  const Grid g = parts_in(c.table, c.from, content->hash, box, name.cells, *in);
+  c.first = g.first, c.parts = g.parts;
+  c.table.insert(c.table.end(), disc.words.begin(), disc.words.end());
+  return std::uint32_t(out.copies.size() - 1);
+}
+
+/// `back`: from the frame's pixels to the content. `scale`: pixels to a unit along its axes. `disc`: px. `looks`: the part of
+/// the plane of pixels that the frame sees while the shutter is open.
+void Maker::copies(const std::shared_ptr<const scene::PictureContent>& content, const Box& box, const Affine2d& back, std::array<double, 2> scale,
+                   double rest, double disc, const Box& looks) {
+  auto& w = records.back();
+  const double d = std::max(disc, kAllDisc), square = d * d;
+  // What cells and their spline spread, 5/12 of their square, is taken from the disc, which must keep most of its own.
+  const double cell = std::min(std::sqrt((.35 * square + 4. / 3) / (20. / 3)), std::max(1., d / 24));
+  std::array<double, 2> wide;  // of a cell of the copy, units
+  CopyName name{content->hash, {}, UINT32_MAX, {}, 0, 0};
+  for (std::size_t i = 0; i < 2; ++i) {
+    // Of the picture's cells: near its own at rest, so that light is averaged and not its code; coarser for a wide disc.
+    const double want = std::min(cell / scale[i], std::clamp(d / scale[i] / 24, .5 / rest, 1 / rest));
+    name.cells[i] = coverage2d::layer_cells(rest, std::exp2(-.5 * std::floor(2 * std::log2(2 * rest * want) + 1e-6)));
+    name.halvings = std::min(name.halvings, std::uint32_t(std::max(0., std::floor(std::log2(cell / scale[i] * double(name.cells[i])) + 1e-6))));
+  }
+  std::array<int, 2> n;
+  double share = 0;
+  for (std::size_t i = 0; i < 2; ++i) {
+    wide[i] = std::ldexp(1 / double(name.cells[i]), int(name.halvings));
+    const double px = wide[i] * scale[i], own = std::max(square + 4. / 3 - 20. / 3 * px * px, kLeastDisc * kLeastDisc * square);
+    const double units = std::sqrt(own) / scale[i];
+    n[i] = int(std::floor(4 * std::log2(units)));
+    const double a = rung(n[i]), b = rung(n[i] + 1);
+    share += .5 * std::clamp((units * units - a * a) / (b * b - a * a), 0., 1.);
+  }
+  const Affine2d to_copy = after({1 / wide[0], 0, 0, -1 / wide[1], 0, 0}, back);
+  const auto in = range_of(widened(mapped(to_copy, looks), 2, 2), double(COPY_PART) * COPY_TILE);
+  const double sharp = disc >= kAllDisc ? 0 : 1 - (disc * disc - kNoDisc * kNoDisc) / (kAllDisc * kAllDisc - kNoDisc * kNoDisc);
+  w[WORLD_SHARE] = bits(sharp);
+  w[WORLD_GRAIN] = bits(sharp > 0 ? 1 : std::max(1., .25 * disc));
+  if (!in) return;
+  for (int k = 0; k < 2; ++k) {
+    const double part = (1 - sharp) * (k ? share : 1 - share);
+    if (!(part > 0)) continue;
+    std::array<Box, 1> reach;
+    for (std::size_t i = 0; i < 2; ++i) name.disc[i] = float(rung(n[i] + k));
+    const Box seen = widened(box, .5 * double(name.disc[0]) + 3 * wide[0], .5 * double(name.disc[1]) + 3 * wide[1]);
+    reach[0] = mapped({1 / wide[0], 0, 0, -1 / wide[1], 0, 0}, seen);
+    // Its tiles, and those of the frame's parts.
+    std::array<std::int64_t, 4> tiles;
+    for (std::size_t i = 0; i < 4; ++i) {
+      if (!(std::fabs(reach[0][i]) < 0x1p30)) throw std::invalid_argument("world2d: a layer too large for its lens");
+      tiles[i] = std::int64_t(i < 2 ? std::floor(reach[0][i] / COPY_TILE) : std::ceil(reach[0][i] / COPY_TILE));
+    }
+    const auto part_at = [](std::int64_t v) { return v >= 0 ? v / COPY_PART : -((-v + COPY_PART - 1) / COPY_PART); };
+    const Range all{std::max((*in)[0], part_at(tiles[0])), std::max((*in)[1], part_at(tiles[1])), std::min((*in)[2], part_at(tiles[2] - 1)),
+                    std::min((*in)[3], part_at(tiles[3] - 1))};
+    if (all[0] > all[2] || all[1] > all[3]) continue;
+    const std::uint32_t across = std::uint32_t(all[2] - all[0] + 1), down = std::uint32_t(all[3] - all[1] + 1), at = std::uint32_t(parts.size());
+    const std::uint32_t word = WORLD_COPY + COPY_WORDS * std::uint32_t(k);
+    parts.resize(at + std::size_t(LAYER_PART_WORDS) * across * down);
+    for (std::int64_t y = all[1]; y <= all[3]; ++y)
+      for (std::int64_t x = all[0]; x <= all[2]; ++x) {
+        const std::int64_t x0 = std::max(tiles[0], x * COPY_PART), y0 = std::max(tiles[1], y * COPY_PART), x1 = std::min(tiles[2], (x + 1) * COPY_PART),
+                           y1 = std::min(tiles[3], (y + 1) * COPY_PART);
+        LayerPlace p;
+        p.x = std::int32_t(x0), p.y = std::int32_t(y0), p.across = p.drawn_across = std::uint32_t(x1 - x0), p.down = p.drawn_down = std::uint32_t(y1 - y0);
+        name.x = std::int32_t(x), name.y = std::int32_t(y);
+        const std::uint32_t product = copy(name, box, content, p);
+        write_part(parts, at + LAYER_PART_WORDS * std::uint32_t((y - all[1]) * across + (x - all[0])), p, x0 - all[0] * COPY_PART, y0 - all[1] * COPY_PART,
+                   product);
+      }
+    auto& r = records.back();
+    for (std::size_t i = 0; i < 4; ++i) r[word + COPY_TURN + i] = bits(to_copy[i]);
+    for (std::size_t i = 0; i < 2; ++i)
+      r[word + COPY_FROM + i] = bits(.5 * (to_copy[i] + to_copy[i + 2]) + to_copy[i + 4] - double(all[i]) * COPY_PART * COPY_TILE);
+    r[word + COPY_ACROSS] = across, r[word + COPY_ACROSS + 1] = down;
+    r[word + COPY_SHARE] = bits(part);
+    r[WORLD_FLAGS] |= std::uint32_t(WORLD_IS_COPY) << k;
+    part_words(word + COPY_PARTS, at);
+  }
+  out.blurred = true;
+}
+
+void Maker::layer(const scene::SeenLayer& l) {
+  if (!l.content || l.seen.empty()) throw std::invalid_argument("world2d: a layer without a content or a place");
+  if (!(l.opacity > 0) || l.content->draws.empty()) return;
+  const scene::Draw2* own = kept_picture(*l.content);
+  const std::size_t mid = l.seen.size() / 2;
+  const Affine2d of_draw = own ? after(widen(own->transform), own->picture->place) : kStay;
+  Affine2d m = after(pixels(l.seen[mid]), of_draw);
+  const auto back = inverse(m);
+  if (!back) return;  // it is seen from its edge
+  if (own && !scene::reads_kept(m)) own = nullptr;
+  std::optional<Box> box;
+  const std::shared_ptr<const scene::PictureContent> content = own ? own->picture->soft->content : nullptr;
+  if (own) {
+    box = cells->box(*content, resources);
+    if (!box) return;
+  }
+
+  auto& w = records.emplace_back();
+  std::uint32_t flags = l.blend == schema::BlendMode::Plus ? WORLD_IS_PLUS : l.blend == schema::BlendMode::Multiply ? WORLD_IS_MULTIPLY : 0;
+  w[WORLD_ALPHA] = bits(l.opacity), w[WORLD_GAIN] = bits(double(l.opacity) * double(l.brightness));
+  w[WORLD_GRAIN] = w[WORLD_SHARE] = bits(1);
+  // Where the middle of the shutter shows what a pixel sees at its ends, less the pixel.
+  double most = 0;
+  Box looks{0, 0, double(width), double(height)};
+  if (l.seen.size() == 3)
+    for (std::size_t k = 0; k < 2; ++k) {
+      const auto then = inverse(after(pixels(l.seen[2 * k]), of_draw));
+      if (!then) return void(records.pop_back());
+      Affine2d d = after(m, *then);
+      const Box to = mapped(d, {0, 0, double(width), double(height)});
+      d[0] -= 1, d[3] -= 1;
+      for (const double x : {.5, width - .5})
+        for (const double y : {.5, height - .5}) most = std::max(most, std::hypot(d[0] * x + d[2] * y + d[4], d[1] * x + d[3] * y + d[5]));
+      const std::uint32_t at = k ? WORLD_ON : WORLD_BACK;
+      for (std::size_t i = 0; i < 4; ++i) w[at + i] = bits(d[i]);
+      for (std::size_t i = 0; i < 2; ++i) w[at + 4 + i] = bits(.5 * (d[i] + d[i + 2]) + d[i + 4]);
+      looks = {std::min(looks[0], to[0]), std::min(looks[1], to[1]), std::max(looks[2], to[2]), std::max(looks[3], to[3])};
+    }
+  if (most > 1e-4) {
+    flags |= WORLD_IS_SMEARED, out.smeared = true;
+    looks = widened(looks, .25 * most, .25 * most);  // past its ends, where the parabola turns between them
+  }
+  const double disc = double(l.blur) * unit;
+
+  if (own) {
+    if (adds(*content)) flags |= WORLD_IS_ADDING;
+    const double rest = double(own->picture->kept) * unit, sx = std::hypot(m[0], m[1]), sy = std::hypot(m[2], m[3]), both = std::sqrt(sx * sy);
+    const bool even = std::fabs(sx - sy) <= 1e-3 * sx;
+    const std::array<double, 2> size{even ? both : sx, even ? both : sy};
+    w[WORLD_FLAGS] = flags;
+    if (disc > kNoDisc) copies(content, *box, *back, size, rest, disc, looks);
+    if (disc < kAllDisc) {
+      // As coverage2d's frame_layers reads one (layer_view.cpp).
+      const std::array<float, 2> k{coverage2d::layer_cells(rest, size[0] / rest), coverage2d::layer_cells(rest, size[1] / rest)};
+      const Affine2d to = after({k[0], 0, 0, -double(k[1]), 0, 0}, *back);
+      constexpr double kPart = LAYER_TILE * LAYER_PART;
+      if (const auto in = range_of(mapped(to, looks), kPart)) {
+        const Grid g = parts_in(parts, out.read, content->hash, *box, k, *in);
+        if (g.parts[0]) {
+          auto& r = records.back();
+          const bool turned = std::min(std::fabs(m[0]), std::fabs(m[1])) > 1e-3 * sx;
+          const std::array<double, 2> wide{std::max(2., double(k[0]) / size[0]), std::max(2., double(k[1]) / size[1])};
+          for (std::size_t i = 0; i < 4; ++i) r[WORLD_PLACE + LAYER_TURN + i] = bits(to[i]);
+          for (std::size_t i = 0; i < 2; ++i) r[WORLD_PLACE + LAYER_FROM + i] = bits(.5 * (to[i] + to[i + 2]) + to[i + 4] - double(g.first[i]) * kPart);
+          const double c = to[0] / wide[0], n = to[1] / wide[0], reach = (.5 * wide[0] + 1.5) * (std::fabs(c) + std::fabs(n));
+          r[LAYER_WIDE] = bits(wide[0]), r[LAYER_PER] = bits(1 / wide[0]), r[LAYER_AXES] = bits(c), r[LAYER_AXES + 1] = bits(n);
+          r[LAYER_REACH] = bits(turned ? reach : wide[1]), r[LAYER_REACH + 1] = bits(turned ? reach : 1 / wide[1]);
+          r[LAYER_ACROSS] = g.parts[0], r[LAYER_ACROSS + 1] = g.parts[1], r[LAYER_TURNED] = turned;
+          r[WORLD_FLAGS] |= WORLD_IS_SHARP;
+          part_words(WORLD_PARTS, g.at);
+          out.turned = out.turned || turned;
+        }
+      }
+    }
+    if (!(records.back()[WORLD_FLAGS] & (WORLD_IS_SHARP | 3 * WORLD_IS_COPY))) return void(records.pop_back());
+    if (std::ranges::none_of(out.contents, [&](const auto& have) { return have->hash == content->hash; })) out.contents.push_back(content);
+    const Box at = mapped(m, *box);
+    const auto side = [](double a, double b, double most_) { return std::max(0., std::min(b, most_) - std::max(a, 0.)); };
+    out.screens += side(at[0], at[2], width) * side(at[1], at[3], height) / (double(width) * height);
+    return;
+  }
+
+  if (adds(l.content->draws)) flags |= WORLD_IS_ADDING;
+  auto step = step_of(*l.content, l.seen[mid]);
+  w[WORLD_FLAGS] = flags | WORLD_IS_OWN | WORLD_IS_SHARP;
+  w[WORLD_OWN + 0] = std::uint32_t(out.steps.size());
+  w[WORLD_OWN + 1] = w[WORLD_OWN + 2] = kIdentity, w[WORLD_OWN + 3] = std::uint32_t(width), w[WORLD_OWN + 4] = std::uint32_t(height);
+  out.steps.push_back(step->hash);
+  auto with = std::make_shared<scene::FrameDescription>(*out.drawn);
+  with->overlay.push_back(std::move(step));
+  out.drawn = std::move(with);
+  out.screens += 1;
+}
+
+}  // namespace
+
+graph::Params copy_params(const CopyName& n) {
+  return {Value::of(n.content), Value::f32s(n.cells), Value::u32(n.halvings), Value::f32s(n.disc), Value::i32(n.x), Value::i32(n.y)};
+}
+CopyName copy_name(std::span<const Value> p) {
+  if (p.size() != 6) throw std::invalid_argument("world2d: a copy's node has six parameters");
+  return {p[0].hash, {p[1].f[0], p[1].f[1]}, p[2].u, {p[3].f[0], p[3].f[1]}, p[4].i, p[5].i};
+}
+
+Disc disc_weights(double rx, double ry) {
+  if (!(rx > 0 && ry > 0 && rx < 1e3 && ry < 1e3)) throw std::invalid_argument("world2d: a disc without a size");
+  Disc out;
+  out.reach = {std::uint32_t(std::floor(rx + .5)), std::uint32_t(std::floor(ry + .5))};
+  const int X = int(out.reach[0]), Y = int(out.reach[1]), rows = 2 * Y + 1;
+  // Of a cell, over strips of it: how much of each strip's length the disc has.
+  constexpr int kStrips = 64;
+  std::vector<double> all(std::size_t(rows) * std::size_t(X + 1));
+  double sum = 0;
+  for (int y = -Y; y <= Y; ++y)
+    for (int s = 0; s < kStrips; ++s) {
+      const double v = (y - .5 + (s + .5) / kStrips) / ry, half = v * v < 1 ? rx * std::sqrt(1 - v * v) : 0;
+      for (int x = 0; x <= X; ++x) {
+        const double part = std::max(0., std::min(half, x + .5) - std::max(-half, x - .5)) / kStrips;
+        all[std::size_t(y + Y) * std::size_t(X + 1) + std::size_t(x)] += part;
+        sum += x ? 2 * part : part;
+      }
+    }
+  const float whole = float(1 / sum);
+  std::vector<float> weights;
+  out.words.resize(std::size_t(rows) * DISC_ROW_WORDS);
+  for (int y = 0; y < rows; ++y) {
+    const double* row = &all[std::size_t(y) * std::size_t(X + 1)];
+    int in = 0;
+    while (in <= X && row[in] > 1 - 1e-9) ++in;
+    int end = X;
+    while (end >= in && !(row[end] > 0)) --end;
+    std::uint32_t* w = &out.words[std::size_t(y) * DISC_ROW_WORDS];
+    w[0] = std::uint32_t(in - 1), w[1] = std::uint32_t(weights.size()), w[2] = std::uint32_t(end - in + 1);
+    for (int x = in; x <= end; ++x) weights.push_back(float(row[x] / sum));
+  }
+  out.words.push_back(std::bit_cast<std::uint32_t>(whole));
+  for (const float w : weights) out.words.push_back(std::bit_cast<std::uint32_t>(w));
+  return out;
+}
+
+const Copy* FrameWorld::copy(const CopyName& name) const {
+  const auto at = std::ranges::find(copies, name, &Copy::name);
+  return at == copies.end() ? nullptr : &*at;
+}
+
+std::shared_ptr<const FrameWorld> frame_world(const std::shared_ptr<const scene::FrameDescription>& frame, int width, int height,
+                                              const CpuResources& resources, const std::shared_ptr<LayerCells>& cells) {
+  if (!frame || frame->world.empty()) return nullptr;
+  if (width <= 0 || height <= 0 || std::max(width, height) > 65535) throw std::invalid_argument("world2d: a frame of no size, or too large");
+  auto out = std::make_shared<FrameWorld>();
+  scene::Encoder e("palladion.world2d.layers.v1");
+  e.count(frame->world);
+  for (const auto& l : frame->world) e.hash(l.hash);
+  out->hash = e.done();
+  out->size = {std::uint32_t(width), std::uint32_t(height)};
+  for (std::size_t i = 0; i < 3; ++i) {
+    const double v = double(frame->view->background[i]);
+    out->background[i] = float(v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4));
+  }
+  out->drawn = frame;
+  Maker make{width, height, double(width) / double(frame->view->frame_size[0]), resources, cells, *out, {}, {}, {}};
+  for (const auto& l : frame->world) make.layer(l);
+  out->layers = std::uint32_t(make.records.size());
+  // The parts' places are counted from the first of them; the products are one list, the pictures first, then the copies.
+  const std::uint32_t first = out->layers * WORLD_LAYER_WORDS;
+  for (const auto& m : make.moved) make.records[m.record][m.word] += first;
+  out->table.reserve(first + make.parts.size());
+  for (const auto& r : make.records) out->table.insert(out->table.end(), r.begin(), r.end());
+  out->table.insert(out->table.end(), make.parts.begin(), make.parts.end());
+  if (out->table.empty()) out->table.push_back(0);
+  return out;
+}
+
+}  // namespace palladion::render::world2d

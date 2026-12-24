@@ -138,7 +138,7 @@ bool converts(Conversion c, Domain in, Domain out) {
     case Conversion::Ingest: return false;  // reads data only
     case Conversion::View3d: return in == Domain::SceneLinear && out == Domain::BackdropTriple;
     case Conversion::Composite:
-      return (in == Domain::BackdropTriple || in == Domain::SrgbEncoded) && out == Domain::DisplayLinear;
+      return (in == Domain::BackdropTriple || in == Domain::SrgbEncoded || in == Domain::DisplayLinear) && out == Domain::DisplayLinear;
     case Conversion::OutputEncode: return in == Domain::DisplayLinear && out == Domain::SrgbEncoded;
     case Conversion::RenderToTexture:
       return (in == Domain::SrgbEncoded || in == Domain::DisplayLinear) && out == Domain::Data;

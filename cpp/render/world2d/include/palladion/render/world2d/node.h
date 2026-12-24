@@ -1,0 +1,37 @@
+// The nodes of the layers in the world (C4; docs/doperpowers/specs/2026-12-24-c4-world-layers-engine-design.md, "The graph";
+// their logical halves are named in palladion/graph/today.h):
+//
+//   engine.lens2d   (content, cells, halvings, disc, part)  <- the parts of the kept picture; a part of its copy as the lens
+//                   blurs it. Shared: nothing of a frame is in its name.
+//   engine.world2d  (the layers' hash, the background, the frame's size)  <- kept parts, copies, pictures drawn for the
+//                   frame; the picture in light, opaque, not cut at white: kPackagePicture, halves.
+//   engine.over2d   <- that picture, the overlay; the picture with the overlay on it, as engine.composite lays one.
+//
+// The frame's data is regions::Producers::world (frame_world). Vulkan alone, as the kept pictures' own node.
+#pragma once
+#include <cstdint>
+
+#include "palladion/graph/registry.h"
+#include "palladion/render/world2d/world.h"
+
+namespace palladion::render::world2d {
+
+inline constexpr char kGroup[] = "world2d";
+inline constexpr char kCopyForm[] = "world2d.copy.v1";
+inline constexpr char kFindPass[] = "world2d.find", kLayPass[] = "world2d.lay", kOverPass[] = "world2d.over";
+inline constexpr char kLensPasses[][16] = {"lens2d.light", "lens2d.sums", "lens2d.gather", "lens2d.tiles"};
+
+/// What the frame's graph reads (graph::build_today).
+graph::WorldInputs world_inputs(const FrameWorld&);
+
+struct Options {
+  /// Test-only: over the shutter every pixel reads its whole path, this many times. 0: as a tile shares it.
+  std::uint32_t exact = 0;
+};
+/// The kinds, their forms and members, and the presets' lines. On a registry with the composite's forms
+/// (regions::register_composite), engine.layer2d's (coverage2d::register_coverage2d) and add_package_picture's.
+void register_world2d(graph::Registry& r, const Options& options = {});
+
+graph::Implementation lens_member();
+
+}  // namespace palladion::render::world2d
