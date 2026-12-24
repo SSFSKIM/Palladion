@@ -21,6 +21,8 @@
 //     raster and its implementation's optional `outputs` (exec.h); `sizes` runs after every answer, once per work a unit
 //     records, so a node under a hit is never sized, its capacities are never looked up unless its `outputs` reads
 //     them, and one that cannot be sized fails the frame only where it is produced.
+//     An instance may be made for chosen products and no picture (InstanceContext::only): it starts from them wherever
+//     this header says from the picture and the roots, and makes no ids.
 // L3. A product the resolver says to read is bound read-only; one it says to publish is produced in a unit of its own
 //     and bound read-only where it is read, or, hosted (Resolution::own_unit), in the frame's unit, which writes it in
 //     the store and reads it there; one it says to keep is a frame-local slot of the host's recording, written
@@ -37,7 +39,9 @@
 // L4. Units and their order. Each product this instance produces and publishes, but one the frame's unit hosts
 //     (Resolution::own_unit), has a recording of its own (a Producer unit) on a frame of its own, holding the
 //     publishing node and every ancestor whose product is neither published nor read; it comes before every unit that
-//     reads the product (units are listed in admission order, producers first). The frame's own work is the last unit.
+//     reads the product (units are listed in admission order, producers first). The frame's own work is the last unit;
+//     in an instance for chosen products alone that work is the products it hosts, and with none hosted it has no such
+//     unit.
 //     Which products the resolver permits (Resolution::own_unit) the frame's unit hosts is chosen once, from the
 //     answers and before anything is sized. A permitted product has a unit of its own by any of these rules, applied
 //     until none finds another; Instance::reports then names the product and the rule:
@@ -321,6 +325,19 @@ struct InstanceContext {
   std::map<CapacityId, std::uint64_t> demands;
   ir::Hash render_epoch;
   const void* frame = nullptr;           // the frame's own data, for sizes, record and CPU work
+  /// Not empty: this instance makes these products for the store, and no picture. They are indices into Plan::products,
+  /// each a product stored Shared, in any order; another index is refused by name. The questions, the matches and the
+  /// works start at them, not at the picture and the roots: no root is made, no surface is needed, and no ids are made.
+  /// Everything else is as in the frame's own instance, so each has the key and the bytes it has there.
+  ///   - The resolver is asked for each, and is not told that a match could elide one (ProductRequest::elidable): what
+  ///     is named here has a reader elsewhere. Answered Read, it is left out, and an instance with none left has no unit.
+  ///     Answered Keep, it is refused by name, since nobody would read it: name fewer, or leave it to its reader.
+  ///   - The frame's unit hosts those that the resolver permits (Resolution::own_unit) by the rules it always goes by
+  ///     (L4), so that a pack of them shares one unit's scratch and has one verdict. One that a rule turns away has a
+  ///     unit of its own, and Instance::reports names the rule.
+  ///   - A product they are made from is asked for like any other; one answered Keep serves this instance alone.
+  /// A retry makes the same products whatever this says (Instance::only).
+  std::vector<std::uint32_t> only;
   /// A neighbour's frame, by its offset from this frame: the data its nodes' sizes, CPU work and record read (its
   /// extent is the preset's, as this frame's is). N4 supplies it (its worker describes the frames of its window; N1's
   /// description is random-access). Null: this frame's data for every node.
@@ -727,6 +744,7 @@ struct Instance {
   /// or never recorded), whose sizes are empty, so a reader finds a unit's works through that unit's `works`.
   std::vector<Work> works;
   std::vector<ProductAnswer> answers;  // per plan product
+  std::vector<std::uint32_t> only;     // InstanceContext::only, as it was made with; a retry's is that of the first attempt
   std::vector<std::uint32_t> chains;   // the plan's matches it took, in the plan's order
   std::vector<std::uint32_t> picks;    // per canonical node: the plan's member picked, in this attempt or an earlier one (0: none)
   /// Per canonical node, what the frame's attempts so far, this one included, settled, which a retry holds to (retry).
