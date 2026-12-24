@@ -1474,12 +1474,28 @@ TEST(OutputReference, TheOtherOutputsTablesAreTheirCurves) {
       const int at = std::clamp(int(std::bit_cast<U>(x) >> 18) - first, 0, count - 1);
       return x * block[kOutputBlockHead + 2 * at] + block[kOutputBlockHead + 2 * at + 1];
     };
+    // The curve's own value. Of light above white, that of the light it was bent to, which is held to the bend's definition
+    // apart: in the deepest dark a curve is so steep that it would show the last bit of the light a brighter channel runs over.
+    const auto exact_value = [&](const float* v) {
+      std::array<double, 3> own{};
+      for (int i = 0; i < 3; ++i) own[std::size_t(i)] = (v[0] * block[3 * i] + v[1] * block[3 * i + 1]) + v[2] * block[3 * i + 2];
+      if (std::max({own[0], own[1], own[2]}) <= 1) return reference::exact_output_value(t, v);
+      const auto light = reference::output_light(t, v);
+      const auto want = reference::exact_shown(own, block[9]);
+      std::array<double, 3> out;
+      for (std::size_t i = 0; i < 3; ++i) {
+        // A screen whose peak is white shows no more, however much more there is.
+        EXPECT_NEAR(std::min(light[i], block[9]), want[i], 1e-6 * std::max(1.0, std::abs(want[i]))) << v[0] << " " << v[1] << " " << v[2];
+        out[i] = reference::curve(t, light[i]);
+      }
+      return out;
+    };
     // Greys, which every matrix but its rounding leaves alone.
     double most = 0, at_most = 0, before = 0;
     for (U b = 0; b <= std::bit_cast<U>(8.0f); b += 1021) {
       const float x = as_float(b), grey[3] = {x, x, x};
       const auto want = reference::output_value(t, grey);
-      const auto exact = reference::exact_output_value(t, grey);
+      const auto exact = exact_value(grey);
       for (int i = 0; i < 3; ++i) {
         ASSERT_EQ(rule(x, x, x, i), want[i]) << x << " channel " << i;
         if (const double by = std::abs(double(want[i]) - exact[i]); by > most) most = by, at_most = x;
@@ -1495,7 +1511,7 @@ TEST(OutputReference, TheOtherOutputsTablesAreTheirCurves) {
         c = std::ldexp(float(s >> 40) / float(1 << 24) * 1.25f - .25f, int(s >> 32 & 31) % 20 - 16);
       }
       const auto want = reference::output_value(t, v);
-      const auto exact = reference::exact_output_value(t, v);
+      const auto exact = exact_value(v);
       for (int i = 0; i < 3; ++i) {
         ASSERT_EQ(rule(v[0], v[1], v[2], i), want[i]);
         if (const double by = std::abs(double(want[i]) - exact[i]); by > most) most = by, at_most = v[i];
