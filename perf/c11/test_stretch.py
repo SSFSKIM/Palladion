@@ -183,11 +183,9 @@ def test_the_page_says_what_the_stills_scored():
     from statistics import mean
     page, d = (stretch.HERE.parent/"stretch.md").read_text(), json.loads((stretch.HERE.parent/"stretch/lit-stills.json").read_text())
     for scene in ("diorama", "gearbox", "classroom"):
-        old, new = ([v for k, v in stills.items() if k.startswith(scene)] for stills in (d["before"]["stills"], d["stills"]))
-        under = lambda v: sum(t["score"] < 9.75 for t in v["tiles"])
-        cells = [f"{mean(v['whole'] for v in old):.2f} → **{mean(v['whole'] for v in new):.2f}**", f"{min(v['worst'] for v in old):.2f} → **{min(v['tiles'][0]['score'] for v in new):.2f}**",
-                 f"{mean(v['under'] for v in old):.0f} → {mean(map(under, new)):.0f}", *(f"{mean(v['parts'][k] for v in old):.2f} → {mean(v['parts'][k] for v in new):.2f}" for k in ("edges", "others"))]
-        assert f"| `{scene}`, {len(new)} | " + " | ".join(cells) + " |" in page
+        v = [v for k, v in d["stills"].items() if k.startswith(scene)]
+        assert (f"| `{scene}`, {len(v)} | **{mean(x['whole'] for x in v):.2f}** | **{min(x['tiles'][0]['score'] for x in v):.2f}** | {mean(sum(t['score'] < 9.75 for t in x['tiles']) for x in v):.0f} | "
+                f"{mean(x['parts']['edges'] for x in v):.2f} | {mean(x['parts']['others'] for x in v):.2f} |") in page
     for scene, j in json.loads((stretch.HERE.parent/"stretch/moving.json").read_text())["stretches"].items():
         seen, paused, changing = j["seen"], j["seen"]["paused"], j["parts"]["changing"]
         assert (f"| `{scene}` | {seen['whole']:.2f} | **{seen['place']:.2f}** | {paused['whole']:.2f}, {paused['place']:.2f} | {changing['whole']:.2f}, {changing['place']:.2f} | "

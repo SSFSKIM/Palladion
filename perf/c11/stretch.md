@@ -5,19 +5,18 @@ picture* ([the 3D picture's design](../../docs/doperpowers/specs/2026-12-24-c12-
 that of a tree: it draws a stretch of neighbouring frames as a finished video has them, blur and light and all, and holds them against
 the exact renderer's pictures of the same frames.
 
-**The light that is being built for 3D is within the floor in two of four scenes, but for thin edges. In the other two polished metal and a dark room are still over it.** Paused frames, sharp, 480 by 270, against the exact ones, before and after
-the light learnt where the sky is hidden. The floor's first value is 9.75:
+**On the fiftieth's lit 3D everything but the edges and polished metal is within the floor.** Paused frames, sharp, 480 by 270, against the exact ones. The floor's first value is 9.75:
 
 | Paused frames | Whole picture | Worst place | Places under 9.75, of 18 | Its edges alone | All but the edges |
 |---|---:|---:|---:|---:|---:|
-| `diorama`, 4 | 9.77 → **9.81** | 9.47 → **9.62** | 6 → 6 | 9.77 → 9.81 | 9.94 → 9.97 |
-| `hub_gear`, 2 | **9.60** | **9.24** | 12 | 9.60 | 9.99 |
-| `gearbox`, 4 | 8.39 → **9.22** | 6.09 → **8.19** | 12 → 10 | 8.48 → 9.26 | 9.02 → 9.73 |
-| `classroom`, 4 | 8.06 → **8.46** | 5.83 → **6.54** | 18 → 18 | 8.48 → 8.76 | 8.74 → 9.13 |
+| `diorama`, 4 | **9.61** | **9.12** | 6 | 9.61 | 9.99 |
+| `gearbox`, 4 | **9.56** | **9.15** | 11 | 9.55 | 9.86 |
+| `classroom`, 4 | **8.47** | **6.77** | 18 | 8.49 | 9.88 |
 
-Means of the frames, and the worst place of any. The branches `c5/surface-light` at 70b9ef0e7 and `c5/sky-key-views` at dfcfb2201, a trial head; neither is on `main`, which draws no shadow from the sky at all.
+Means of the frames, and the worst place of any, on the fiftieth as it closed for new work (4b3ac101a7). On trial heads before it, with other lamps, all but the edges stood at 9.02 and then 9.73 in `gearbox`, and at 8.74 and 9.13 in `classroom`.
+In `classroom` seven pixels of ten lie at an edge, so what is wrong on the chairs' tubes counts as edges.
 
-**In motion the same faults are seen sooner, and one scene flickers.** Two stretches of 24 frames at 60 a second, with blur as a finished video has it, on the same trial head:
+**In motion the same faults are seen sooner, and one scene flickered.** Two stretches of 24 frames at 60 a second, with blur as a finished video has it, on a trial head from before the fiftieth (dfcfb2201), whose metal was further off:
 
 | Frames 300 to 323 | Whole picture | Worst place | the same frames paused | What flickers or crawls, by itself | a perfect picture of 8 bits |
 |---|---:|---:|---:|---:|---:|
@@ -35,26 +34,24 @@ Means of the frames, and the worst place of any. The branches `c5/surface-light`
 
 The first eight frames gave the same figures within 0.3, but for `classroom`'s flicker at its worst place (5.84, and 5.23 over 24). Each stretch has a film to look at: exact and engine above, their difference and its change below. [Record](stretch/moving.json).
 
-**All of this is by the light as it was defined until 2026-12-24.** Since then [what shuts the sky out sends half of it on](../../docs/doperpowers/specs/2026-12-24-3d-light-definition.md), and every exact picture with a sky is drawn again before a build with the new rule is scored.
+**The two stretches are by the light as it was defined until 2026-12-24.** Since then [what shuts the sky out sends half of it on](../../docs/doperpowers/specs/2026-12-24-3d-light-definition.md). The paused frames have the new rule, and the stretches are drawn again by it.
 
 ## The worst places, and who cures them
 
-![Exact, the engine, and their difference eight times as large: classroom 300 above, gearbox 300 below](stretch/lit-stills.png)
+![Exact, the engine, and their difference four times as large: a chair of classroom 199, the lake of diorama 300, the spare gear of gearbox 223](stretch/lit-stills.png)
 
-| Score | Where, in frame 300 | What one sees | Cause | Cured by |
+| Score | Where | What one sees | Cause | Cured by |
 |---:|---|---|---|---|
-| 6.9 to 7.1 | `classroom`, the chairs in front (435 and 357, 225) | highlights that run on down the tubes, broken into dashes, and a second one that isn't there | polished metal takes the mean of what is hidden round about, and not whether the mirrored direction is open | 3d-light, rays along the mirrored direction |
-| 7.9 to 8.0 | `classroom`, the blackboard and its wall (357 and 279, 135) | a brighter rim on the board's right and lower edge, about 5 codes; inside it 1 to 2 | the sky's light is found for coarse blocks | 3d-light |
-| 8.4 to 8.8 | `gearbox`, the ring round the glass, the wheels and the ends of their axles (357, 201 and 279, 135) | grey where the exact picture is black | the same as the chairs | 3d-light, the same rays |
-| 9.2 to 9.4 | `hub_gear`, spokes and teeth | bright spokes a pixel wide come out as dashes | four places in a pixel | study 4 |
-| 9.6 | `diorama`, six places | nothing at normal size; edges when enlarged | four places in a pixel | study 4, for the places that need it |
+| 6.8 to 7.4 | `classroom`, the chairs in front | tubes without their dark rims and stripes, and the metal trays under the desks one flat grey where the exact picture has a dark band across them | polished metal knows how much of the sky is hidden round about, and not whether the mirrored direction is open | 3d-light, rays along the mirrored direction |
+| 9.1 | `diorama`, the lake under its shore (279, 135) | the water in the shade is too red, by 21 codes on average along the far shore, and in blocks along the near one | the same, on water | the same rays |
+| 9.1 to 9.3 | `diorama`, the waterfall (201, 45) | threads thinner than a pixel come out as dots | four places in a pixel | study 4 |
+| 9.15 to 9.3 | `gearbox`, the spare gear and the wheels behind the glass | the gaps between the teeth lit where they are dark | the same as the chairs | the same rays |
 
-What the first cure did: the spare gear on `gearbox`'s desk went from 6.3 to 9.4, its foot's shadow from 7.8 to 9.4, and the board lost its blotches. The causes are read from the difference picture
-and from what 3d-light knows of its code. Every tile's score: [`lit-stills.json`](stretch/lit-stills.json).
+The causes are read from the difference picture and from what 3d-light and C9 know of the code. Every tile's score: [`lit-stills.json`](stretch/lit-stills.json).
 
 **Edges by themselves are at the limit, not over it.** With exact light and nothing else wrong, four places in a pixel leave the worst place of a paused frame at 9.66 to 9.70 (480 by 270; `classroom`, `diorama`, `gearbox`) and 9.75 (`kirchhoff`,
 1920 by 1080); eight places leave 9.80 to 9.89. Bright lines a pixel wide on black are harder: `hub_gear` at 480 by 270, where nothing but edges is wrong, stands at 9.24 and 9.36. At 1080p its spokes are four times as wide. The bright slivers that jump on `gearbox`'s rims while it turns are the hardest case known: 9.65 to 9.87, sharp, at 1080p.
-"Its edges alone" in the first table is lower because metal that is too light is brightest at its edges.
+"Its edges alone" in the first table is lower, because metal that is too light is brightest there.
 
 ## What the finished file takes away
 
