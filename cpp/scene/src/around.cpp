@@ -221,6 +221,7 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
   View v;
   v.frame_size = d.view->frame_size;
   v.steps = d.view->steps;
+  for (CameraStep& c : v.steps) c.vertical_fov = float(2 * std::atan(kRim * std::tan(double(c.vertical_fov) / 2))), c.ortho_height = float(kRim * c.ortho_height);
   b.view(std::move(v));
   for (std::size_t i = 0; i < d.scene3->draws.size(); ++i) {
     if (!still[i]) continue;

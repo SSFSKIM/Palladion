@@ -26,6 +26,11 @@ struct CastPoint {
 static const uint kMoments = 8u;       // of the shutter: rays::kMoments
 static const uint kNodeLamps = 3u;     // the most of one node
 static const uint kPoints = 256u;
+// The heads of a node's two lists: of tiles, of which the dispatches' arguments come first and, from kTurn on, how many of
+// the surfaces that ask for themselves are taken, of either sort; and of those surfaces, for each sort at 0 and at
+// kOwnThrough its dispatch's arguments and their count, the most of `rest` that any pixel names, the room for surfaces and
+// for that, and what was asked, for who measures: the five lists' tiles, and the lamps that surfaces ask for themselves.
+static const uint kTileHead = 32u, kTurn = 24u, kOwnHead = 24u, kOwnThrough = 16u, kOwnCount = 3u, kOwnRest = 4u, kOwnGiven = 6u, kOwnSaid = 8u;
 
 // A node's values, in stream memory; frame.h's Frame. After it, in GLASS, view3d::Takes (let_by.slang): a word for each draw; and
 // from `moves` on, in MOVES, a uint4 whose x is how many things move, for each of them and each moment the three rows that
@@ -50,6 +55,8 @@ struct ShadowFrame {
                     // every ray that nothing opaque ends does
     float3 glassHi;
     uint moves;     // bytes from here to what moves
+    uint sheer;     // whether anything translucent casts
+    uint pad0, pad1, pad2;
     CastLamp lamp[kNodeLamps * kMoments];
     CastPoint point[2][kPoints];  // for a sun, over a disc; for a rectangle
 };
@@ -154,13 +161,21 @@ RayDesc rayOf(float3 from, float3 way, float far) {
     return r;
 }
 // Whether anything opaque stands in a way, and how far off the nearest does: the nearest and not any, so that an edge's
-// width does not hang on how the structure is laid out. Where nobody reads how far (`first`), the first one found ends it.
-bool stopped<let first : bool>(CastScene scene, float3 from, float3 way, float far, uint mask, inout float hit) {
-    const float at = nearest<first>(scene, rayOf(from, way, far), mask);
+// width does not hang on how the structure is laid out. Where no width is asked for, not `near`, any is enough.
+bool stopped<let near : bool>(CastScene scene, float3 from, float3 way, float far, uint mask, inout float hit) {
+    const float at = nearest<!near>(scene, rayOf(from, way, far), mask);
     if (at < 0.0) return false;
     hit = at;
     return true;
 }
+// Whether the o-th of a list that csOwn works through adds a group of 64 threads to its dispatch: a thread for each of the
+// first, which are too few to fill the device, and then one for every four, so that each takes several in turn.
+#ifdef COUNTER
+bool opensGroup(uint o) { return (o & (o < 32768u ? 63u : 255u)) == 0u; }
+#else
+bool opensGroup(uint o) { return (o & 63u) == 0u; }
+#endif
+
 // How much of the light on a way what is translucent lets by, whatever the order; it counts by the farthest that the way
 // meets, or where one of them ends it by the nearest such. Those things, and those with holes, lie in a scene of their own
 // (rays::Scenes). Most ways pass by them all, and asking costs as much as the other scene did: so their box first.
@@ -213,10 +228,10 @@ struct Asked {
 };
 uint momentOf(CastPoint a) { return min(uint(a.moment * float(kMoments)), kMoments - 1u); }
 CastLamp lampAt(ShadowFrame* f, uint lamp, CastPoint a) { return f->lamp[f->turning != 0u ? kNodeLamps * momentOf(a) + lamp : lamp]; }
-// Which of the two scenes a ray asks.
+// Which of the two scenes a ray asks. `near`: its width counts, and not only the light.
 enum Asks { Both, Opaque, Glass };
-// `yes`: only whether the light arrives, and not `width` and `met`.
-void ask<let what : Asks = Asks::Both, let yes : bool = false>(CastScene scene, CastScene glass, ShadowFrame* f, uint lamp, Spot shown, CastPoint a, inout Asked o) {
+// `open`: false where what is opaque is known to end the way.
+void ask<let what : Asks = Asks::Both, let near : bool = true>(CastScene scene, CastScene glass, ShadowFrame* f, uint lamp, Spot shown, CastPoint a, inout Asked o, bool open = true) {
     const CastLamp l = lampAt(f, lamp, a);
 #ifdef MOVES
     const uint mask = 1u << momentOf(a);
@@ -230,11 +245,8 @@ void ask<let what : Asks = Asks::Both, let yes : bool = false>(CastScene scene, 
     if (weight <= 0.0) return;
     const float3 from = at + s.flat * s.off, dir = above(way, s.flat);
     float hit = 0.0, v = 1.0;
-    bool opaque = what != Asks::Glass;
-#ifdef GLASS
-    opaque = opaque && f->solid != 0u;
-#endif
-    if (opaque && stopped<yes>(scene, from, dir, far - s.off, mask, hit)) v = 0.0;
+    if (!open) v = 0.0;
+    else if (what != Asks::Glass && f->solid != 0u && stopped<near>(scene, from, dir, far - s.off, mask, hit)) v = 0.0;
     else if (what != Asks::Opaque) {
         // Of the 64 points of a lamp neighbours are an eighth of its width apart.
         const float2 wide = float2(sqrt(min(dot(s.across, s.across), dot(s.down, s.down))), max(l.halfU, l.halfV) * .25 * (l.kind == kCastSun ? 1.0 : 1.0 / far));
@@ -282,3 +294,36 @@ bool everFaces(ShadowFrame* f, uint lamp, Spot s) {
         if (faces(f->lamp[f->turning != 0u ? kNodeLamps * m + lamp : lamp], spotThen(f, s, m))) return true;
     return false;
 }
+#ifndef GLASS
+// Whether any ray of a surface to a lamp, at any time that the view shows, could come by the box about what is translucent.
+// The way to the lamp's middle stands for all: no other is further from it than the box is made larger by, at the distance
+// of the box's furthest corner.
+bool comesByThen(ShadowFrame* f, CastLamp l, Spot s) {
+    const float3 far = max(abs(f->glassLo - s.at), abs(f->glassHi - s.at));
+    float3 way = -l.away;
+    float most = length(far), wide = length(float2(l.halfU, l.halfV));
+    if (l.kind != kCastSun) {
+        way = l.at - s.at;
+        const float to = length(way);
+        // A ray ends at the lamp.
+        way /= to, most = min(most, to + wide), wide /= max(to - wide, 1e-3 * to);
+    }
+    // One that would go into the triangle goes along it instead (above), which turns it by as much as it went under.
+    const float under = max(wide - dot(way, s.flat), 0.0);
+    const float larger = most * (wide + 2.0 * under) + s.off + length(s.across) + length(s.down);
+    const float3 slope = select(abs(way) < 1e-12, float3(1e-12), way);
+    const float3 a = (f->glassLo - larger - s.at) / slope, b = (f->glassHi + larger - s.at) / slope, near = min(a, b), beyond = max(a, b);
+    return max(max(near.x, near.y), max(near.z, 0.0)) <= min(min(beyond.x, beyond.y), min(beyond.z, most + larger));
+}
+bool comesBy(ShadowFrame* f, uint lamp, Spot s) {
+#ifdef MOVES
+    const bool still = f->turning == 0u && s.mover == 0u;
+#else
+    const bool still = f->turning == 0u;
+#endif
+    if (still) return comesByThen(f, f->lamp[lamp], s);
+    for (uint m = 0; m < kMoments; ++m)
+        if (comesByThen(f, f->lamp[f->turning != 0u ? kNodeLamps * m + lamp : lamp], spotThen(f, s, m))) return true;
+    return false;
+}
+#endif

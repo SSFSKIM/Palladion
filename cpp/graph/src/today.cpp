@@ -160,14 +160,14 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // shutter; the light from all round as the view's own step has it.
   // `taken`: where a pair's first view leaves what its second one takes from.
   using First = std::optional<TodayRoots::FirstView>;
-  const auto arriving = [&](NodeRef seen, std::uint32_t step, bool whole, float opacity = 1, First* taken = nullptr) {
+  const auto arriving = [&](NodeRef seen, std::uint32_t step, bool whole, First* taken = nullptr, std::optional<float> nearest = {}) {
     std::pair<std::vector<Input>, std::vector<Input>> out;
     const TodayRoots::FirstView* first = taken && *taken ? &**taken : nullptr;
     std::vector<NodeRef> shares;
-    if (roots.shares) shares = roots.shares(b, seen, step, whole, opacity, first);
+    if (roots.shares) shares = roots.shares(b, seen, step, whole, nearest.value_or(1), first);
     for (const NodeRef n : shares) out.first.push_back(Input::of(n));
     if (roots.around)
-      if (const auto n = roots.around(b, seen, step, whole && !pair, opacity, first)) out.second.push_back(Input::of(*n));
+      if (const auto n = roots.around(b, seen, step, whole && !pair, nearest.value_or(1), nearest.has_value(), first)) out.second.push_back(Input::of(*n));
     if (taken && !*taken) *taken = {seen, std::move(shares), step};
     return out;
   };
@@ -181,14 +181,14 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     for (const bool glass : {false, true}) {
       float opacity = 0;
       for (const scene::Draw3& d : s3.draws)
-        if (d.translucent && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred) opacity = std::max(opacity, d.material.base_color[3]);
+        if (d.translucent && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred) opacity = std::max(opacity, std::min(d.material.base_color[3], 1.f));
       if (!(opacity > 0)) continue;
       Params of = what;
       of.push_back(Value::u32(glass));
       std::vector<std::vector<Input>> of_view{surfaces};
       if (opened) of_view.push_back(*opened);
       out[0].push_back(Input::of(b.add(kind, std::move(of), std::move(of_view))));
-      const auto [shares, around] = arriving(out[0].back().node, step, whole, opacity, taken ? &(*taken)[glass] : nullptr);
+      const auto [shares, around] = arriving(out[0].back().node, step, whole, taken ? &(*taken)[glass] : nullptr, opacity);
       out[1].insert(out[1].end(), shares.begin(), shares.end());
       out[2].insert(out[2].end(), around.begin(), around.end());
     }
@@ -245,7 +245,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     Fronts taken_fronts;
     bool shaded = false;
     const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr) {
-      auto [shares, around] = arriving(seen, step, true, 1, taken);
+      auto [shares, around] = arriving(seen, step, true, taken);
       shaded = shaded || !shares.empty() || !around.empty();
       return Input::of(b.add("engine.lit3d.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)},
                              {surfaces, {Input::of(seen)}, std::move(shares), std::move(around)}));

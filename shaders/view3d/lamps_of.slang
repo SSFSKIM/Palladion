@@ -22,13 +22,19 @@ struct Lit {
     LampShares shares;
     uint2* aroundRest;      // how much of the light from all round arrives (sky/parts.slang); 0: all of it
     DescriptorHandle<Texture2D<float4>> aroundFirst;
+    uint aroundRoom, pad0, pad1, pad2;  // records of `aroundRest`
 };
+#ifdef VIEW_ALL_ROUND
+// Of a pixel's surface past the room for the others, whose frame is drawn again, nothing is known.
+float4 aroundIn(uint2* rest, uint room, uint index) { return index < room ? aroundOf(rest[index]) : 0.0; }
+#endif
 Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Lit))); }
 // The nearest transparent surfaces and what arrives at them, by a draw's class: 1 for one of glass (kFlagGlass). Lies before
 // the Lit where that has either's bit.
 struct FrontRound {
     uint2* rest;  // 0: all of the light from all round arrives
     DescriptorHandle<Texture2D<float4>> first;
+    uint room, pad;  // records of `rest`
 };
 struct FrontLit {
     Surfaces surfaces[2];
@@ -53,13 +59,12 @@ struct AllArrives : IArriving {
 }
 
 #ifdef VIEW_ALL_ROUND
-// The sky and the fill, of which `part` arrives. The mirrored part of the sky counts the light that bounces more than once
-// between a rough surface's slopes, so that a metal in a white sky is as bright as one in an even light; it is darkened as
-// the whole of the sky is.
+// The sky and the fill, of which `part` arrives. The mirrored part of the sky is darkened as the whole of the sky is.
 float3 allRound(AroundLight* c, Scattering s, Lobe lobe, float4 part) {
     const float3 even = c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z;
-    const float3 mirrored = skyLight(s, lobe, c->overhead.rgb, c->horizon.rgb, c->ground.rgb).mirrored * manyBounces(s, lobe);
-    return s.diffuse * (1.0 - lobe.reflected) * even + mirrored * saturate(part.x + part.y + part.z) + evenLight(s, c->fill.rgb * max(1.0 + dot(c->lean.xyz, s.normal), 0.0)).total() * part.w;
+    const float3 mirrored = skyLight(s, lobe, c->overhead.rgb, c->horizon.rgb, c->ground.rgb).mirrored;
+    const float3 fill = c->fill.rgb * max(1.0 + dot(c->lean.xyz, s.normal), 0.0);
+    return lobe.matte * even + mirrored * saturate(part.x + part.y + part.z) + evenLight(s, lobe, fill).total() * part.w;
 }
 #endif
 
@@ -74,16 +79,16 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 env, float open, A
     const bool round = false;
 #endif
     AroundLight* around = (AroundLight*)(lamps + lit->lamps);
-    Lobe lobe = {};
-    if (round || lampsNeedLobe(lit->kinds)) {
+    Lobe lobe = lobeOf(s);
+    if (round || lampsNeedShape(lit->kinds)) {
         const LobeTableAt table = { (uint4*)(around + (round ? 1 : 0)) };
-        lobe = lobeOf(s, table);
+        shapeLobe(lobe, s, table);
     }
     float3 light = s.emitted;
 #ifdef VIEW_ALL_ROUND
     if (round) light += allRound(around, s, lobe, arriving.around(lit, s.normal.z) * open);
 #endif
-    if (!round) light += evenLight(s, env * open).total();
+    if (!round) light += evenLight(s, lobe, env * open).total();
     for (uint k = 0; k < lit->lamps; ++k) {
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k]);
         if (one.cosine > 0.0) light += one.total() * arriving.share(k);

@@ -6,7 +6,7 @@
 //       no key view was lit, each node's milliseconds, the middle of theirs, and each pass's; and
 //       the middle of what the key views cost, where one was; the mean of all frames; and how many of each kind of
 //       structure and of key views were built in one; and each node by itself, where a frame has several of a kind; and what
-//       asked for a frame again, with how much. UNLIT=1: without shadows, as if the device had no rays.
+//       asked for a frame again, with how much; and what each node of the last frame reported. UNLIT=1: without shadows, as if the device had no rays.
 #include <iostream>
 #include <map>
 #include <numeric>
@@ -36,7 +36,7 @@ TEST(Package, Times) {
   std::vector<std::int64_t> frames;
   for (std::int64_t f = std::stoll(args[1]); f <= std::stoll(args[1].substr(dash + 1)); ++f) frames.push_back(f);
   const auto number = [&](std::size_t k, U otherwise) { return k < args.size() ? U(std::stoul(args[k])) : otherwise; };
-  const std::string group = args.size() > 5 ? args[5] : group_of(kQualities[0]);
+  const std::string group = args.size() > 5 ? args[5] : "";
   source::Parts parts;
   const U steps = number(4, 1);
   parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1;
@@ -44,7 +44,7 @@ TEST(Package, Times) {
     auto& s = *preset.settings;
     s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = steps, s.shutter_angle = steps > 1 ? 180 : s.shutter_angle;
     for (auto& line : preset.class_preferences)
-      if (line->node == kSkyLight || line->node == kSkyNow || line->node == kKeyLight) line->implementations = {group};
+      if (!group.empty() && (line->node == kSkyLight || line->node == kSkyNow || line->node == kKeyLight)) line->implementations = {group};
   }, parts);
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,
@@ -63,6 +63,7 @@ TEST(Package, Times) {
   std::map<std::string, std::vector<double>> nodes, passes, keys, each;  // by frame
   std::vector<double> all, every;
   std::map<std::string, U> why;
+  std::map<std::string, std::vector<U>> said;
   std::size_t known = 0;
   std::map<std::string, U> built;  // what is kept from frame to frame, made in all of them
   for (U k = 0; k < frames.size(); ++k) {
@@ -85,13 +86,14 @@ TEST(Package, Times) {
       const Instantiated made = instantiate(ctx);
       ASSERT_TRUE(made.instance) << made.error;
       std::vector<std::uint8_t> bytes;
+      said.clear();
       std::vector<std::pair<std::string, A>> times;
       bool again = false;
       for (const Unit& u : made.instance->units)
         for (const U w : u.works)
           if (const auto& of = made.instance->works[w].nodes; k && !of.empty())
             if (const std::string& kind = of[0]->kind->id; kind == rays::kMeshRays || kind == rays::kSurfaceRays || kind == rays::kSceneRays || kind == kKeyLight) ++built[kind];
-      ASSERT_NO_FATAL_FAILURE(run(*dev, *made.instance, ctx, capacities, bytes, again, &times, k ? &why : nullptr));
+      ASSERT_NO_FATAL_FAILURE(run(*dev, *made.instance, ctx, capacities, bytes, again, &times, k ? &why : nullptr, &said));
       if (again) continue;
       if (!k) break;  // the first builds what the others find
       std::map<std::string, double> of, one, own;
@@ -124,6 +126,12 @@ TEST(Package, Times) {
   say("nodes", nodes), say("with_a_key_view", keys), say("passes", passes), say("each", each);
   std::printf(",\"again\":{");
   for (bool first = true; const auto& [name, n] : why) std::printf("%s\"%s\":%u", std::exchange(first, false) ? "" : ",", name.c_str(), n);
+  std::printf("},\"said\":{");
+  for (bool first = true; const auto& [name, words] : said) {
+    std::printf("%s\"%s\":[", std::exchange(first, false) ? "" : ",", name.c_str());
+    for (std::size_t w = 0; w < words.size(); ++w) std::printf(w ? ",%u" : "%u", words[w]);
+    std::printf("]");
+  }
   std::printf("}}\n");
 }
 

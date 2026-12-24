@@ -396,6 +396,9 @@ struct Worker::State {
 
   static std::shared_ptr<const FrameDescription> describe_in(State&, std::int64_t frame, const eval::Shutter&, ir::Diagnostics&);
   std::shared_ptr<const FrameDescription> oracle(std::int64_t frame, const eval::Shutter&);
+  /// The first of the frames that are alike with `frame` and follow one another up to it (OpenedScene::runs). What goes by a
+  /// frame's number goes by this one's, so that they stay alike.
+  std::int64_t first_alike(std::int64_t frame, const eval::Shutter& shutter) const;
   /// The light from all round of a frame `d` whose 3D draws are `nodes`' and whose origin is at `at` in the world; null
   /// where a key view cannot be described.
   std::shared_ptr<const Around> around_of(const FrameDescription& d, std::span<const std::uint32_t> nodes,
@@ -774,11 +777,21 @@ std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame
   detail::Writer w(o, views.size(), [&](std::size_t k) -> const Scene* { return views[k].get(); }, times, ctx);
   auto d = w.run(scene);
   if (d && !bare && lit_around(*d->scene3)) {
-    d->around = around_of(*d, w.draw_nodes(), w.draw_boxes(), w.origin(), frame);
+    d->around = around_of(*d, w.draw_nodes(), w.draw_boxes(), w.origin(), first_alike(frame, shutter));
     if (!d->around) return nullptr;
     d->digest = digest_with(d->digest, *d->around);
   }
   return d;
+}
+
+std::int64_t Worker::State::first_alike(std::int64_t frame, const eval::Shutter& shutter) const {
+  std::vector<OpenedScene::Run> runs;
+  for (std::int64_t back = 1;; back *= 16) {
+    const std::int64_t from = std::max<std::int64_t>(0, frame - back);
+    o.varies->runs(from, frame + 1, shutter, runs);
+    if (runs.empty()) return frame;
+    if (from == 0 || runs.back().first > from) return runs.back().first;
+  }
 }
 
 std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d, std::span<const std::uint32_t> nodes,
@@ -961,7 +974,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     if (d && !own.has_errors()) {
       s.drew = w.draw_nodes(), s.boxes = w.draw_boxes(), s.origin = w.origin();
       if (!s.bare && lit_around(*d->scene3)) {
-        d->around = s.around_of(*d, s.drew, s.boxes, s.origin, frame);
+        d->around = s.around_of(*d, s.drew, s.boxes, s.origin, s.first_alike(frame, shutter));
         if (!d->around) own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a view of what stands still about it could not be described");
         else d->digest = digest_with(d->digest, *d->around);
       }

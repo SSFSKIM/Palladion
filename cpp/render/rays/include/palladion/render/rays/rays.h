@@ -118,6 +118,9 @@ struct Casters {
     std::span<const std::uint8_t> only{};
     std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large
   };
+  /// Whether a thing can be in a ray's way at all. What takes less than kFaint of the light is in none: nobody sees that it
+  /// takes any, and one such pane in a room has every ray there ask twice, by kernels that are slower for all.
+  static constexpr float kFaint = 1 / 64.f;
   static bool blocks(const scene::Draw3&, bool blockers);
   /// Null where there are none. `steps`: the preset's shutter steps.
   static std::shared_ptr<const Casters> of(std::shared_ptr<const scene::FrameDescription>, std::uint32_t steps,

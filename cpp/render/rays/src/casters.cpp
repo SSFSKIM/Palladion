@@ -171,6 +171,7 @@ std::vector<std::uint32_t> moment_steps(std::uint32_t steps, std::uint32_t momen
 }
 
 bool Casters::blocks(const scene::Draw3& d, bool blockers) {
+  if (d.translucent && d.material.base_color[3] < kFaint) return false;
   return d.domain == schema::RadiometricDomain::SceneReferred && (d.casts_shadows || (blockers && !d.translucent));
 }
 
@@ -362,8 +363,14 @@ FrameData::FrameData(std::vector<std::shared_ptr<const Casters>> s, std::shared_
       const Casters::Part& p = c->parts[c->structures[at.what & 0xffffff].part];
       if (p.opaque) continue;
       regions::Box local;
-      if (p.mesh) local = meshes_.at(p.meshes)[0].bounds;
-      else local.lo.fill(-kFar), local.hi.fill(kFar);
+      if (p.mesh) {
+        const std::vector<Mesh>& of = meshes_.at(p.meshes);
+        local = of[0].bounds;
+        for (const Mesh& m : of)
+          for (int r = 0; r < 3; ++r) local.lo[r] = std::min(local.lo[r], m.bounds.lo[r]), local.hi[r] = std::max(local.hi[r], m.bounds.hi[r]);
+      } else {
+        local.lo.fill(-kFar), local.hi.fill(kFar);
+      }
       for (int r = 0; r < 3; ++r) {
         const float* m = at.transform + 4 * r;
         double lo = m[3], hi = m[3];

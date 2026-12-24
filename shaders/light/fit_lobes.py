@@ -25,6 +25,8 @@ For a -> 0: x0 = nv, x1 = 0, x2 = 2 nv, x3 = 2. What s multiplies vanishes with 
 A cell holds eight 16-bit numbers: x0..x3 as signed fractions of kLobeRange; then, as unsigned fractions of one,
     e0 = the lobe's whole light, integral of D V cos              (with F = f0 + (1 - f0)(1 - vh)^5 the
     e1 = the same with the weight (1 - vh)^5                       reflected share is f0 (e0 - e1) + e1)
+                                                                   nobody reads these two: fit_shares.py's closed form
+                                                                   gives them to paths without the table as well
     m  = the length of the lobe's mean direction (1 narrow, 2/3 a whole cosine lobe)
     0.
 Columns: sqrt(nv) from 0 to 1. Rows: roughness sqrt(a) from 0 to 1. Cell centres sit on the ends.
