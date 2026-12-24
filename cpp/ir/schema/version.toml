@@ -34,4 +34,4 @@
 #     pictures of numbers (ImageData.numbers, channels). And light from a form and a lamp: Form and its FormPieces, FormLamp,
 #     FormPaint and its FormLights (FormMelt, LampReach, LightGain, LightAt, LightSoftness).
 version = 50
-fingerprint = "e90d8006050f62c304f2c73f09019adb8db1284d0cd4edc2399cb8317956a6de"
+fingerprint = "414e1bffb4c0e8baf1746ea70ebd1d805638e18f016cade1b534c6bc29201e24"
