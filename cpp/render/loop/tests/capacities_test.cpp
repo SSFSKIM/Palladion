@@ -127,5 +127,25 @@ TEST(FixedCapacities, AFrameReadsItsScenesSizes) {
   EXPECT_EQ(c.own("a", 2, kNodes), Size(700));
 }
 
+// A capacity of a node's own (graph::Fragment::node_capacities) is a fact of the node, whichever scene has it and whatever
+// became of the job that found it out: no name, no spare, no history.
+TEST(FixedCapacities, ANodesOwnCapacityIsReadAsItIs) {
+  Capacities c;
+  graph::CapacityId mesh = kNodes;
+  mesh.node.bytes[0] = 1;
+  c.learn("a", 1, mesh, 1000);
+  c.needed("b", 2, mesh, 1500);
+  c.needed("b", 2, mesh, 1200);
+  c.learn("a", 1, kNodes, 1000);
+  EXPECT_EQ(c.size(), 1u);
+  c.forget(1), c.forget(2);
+  for (const char* scene : {"a", "b", "c"}) {
+    FixedCapacities of(c, scene, 3, 12, {});
+    EXPECT_EQ(of.get(mesh), Size(1500)) << scene;
+    EXPECT_FALSE(of.may_shrink()) << scene;
+    EXPECT_FALSE(of.outgrown()) << scene;
+  }
+}
+
 }  // namespace
 }  // namespace palladion::render::loop
