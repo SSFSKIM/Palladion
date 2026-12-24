@@ -1217,7 +1217,8 @@ def _held_recorded(compiler, node, prop: str, item):
         for b, _ in before[i + 1:]:
             if a is not b and not compiler.before(a, b) and not compiler.before(b, a):
                 return None
-    before.sort(key=lambda r: sum(1 for o in before if o[0] is not r[0] and compiler.before(o[0], r[0])))
+    # not `sort`, which empties the list its key reads
+    before = sorted(before, key=lambda r: sum(1 for o in before if o[0] is not r[0] and compiler.before(o[0], r[0])))
     for _, end in before:
         if end is None:
             return None
