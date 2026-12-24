@@ -208,7 +208,7 @@ void register_mirror(Registry& r) {
   k.id = kSkyMirror;
   k.stage = Stage::Data;
   PortDecl seen, round, scene;
-  seen.name = "surfaces", round.name = "around", scene.name = "scene", scene.structure = Structure::Records;
+  seen.name = "seen", round.name = "around", scene.name = "scene", scene.structure = Structure::Records;
   k.inputs = {view->inputs.at(0), seen, round, scene};
   k.params = view->params;
   for (const auto& [name, type] : {std::pair{"light", ParamType::U32}, std::pair{"whole", ParamType::Bool}, std::pair{"through", ParamType::Hash}, std::pair{"reach", ParamType::F32}}) {
