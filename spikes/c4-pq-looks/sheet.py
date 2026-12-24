@@ -33,8 +33,8 @@ def picture(y):
 
 
 def over(y):
-    """Grey where the picture stays within graphics white; above it, by nits: yellow to 400, orange to 700, white beyond."""
-    m = y.max(-1) * WHITE_NITS
+    """Grey where the picture is no brighter than graphics white; above it, by luminance: yellow to 400 nits, orange to 700, white beyond."""
+    m = y @ LUMA * WHITE_NITS
     out = np.repeat((srgb(down(y) @ LUMA) * .45)[..., None], 3, -1)
     for low, c in ((203, (.95, .8, .1)), (400, (.95, .4, .05)), (700, (1, 1, 1))):
         out[m > low] = c
@@ -115,5 +115,5 @@ if __name__ == '__main__':
     colours()
     for s, p in made.items():
         for w, y in p.items():
-            m = y.max(-1) * WHITE_NITS
+            m = y @ LUMA * WHITE_NITS
             print(f'{s:11} {w:7} mean {(y @ LUMA).mean() * WHITE_NITS:5.0f} nits; over 203 in {(m > 203.5).mean() * 100:5.1f}% of the picture, over 400 {(m > 400).mean() * 100:5.2f}%, over 700 {(m > 700).mean() * 100:5.2f}%')

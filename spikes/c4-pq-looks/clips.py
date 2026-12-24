@@ -1,6 +1,6 @@
 """HDR10 clips and sRGB sheets of the looks, from real light.
 
-    python clips.py DIR SCENE [WORKERS]        DIR/clips/SCENE*.mp4 and DIR/clips/stills/*.png
+    python clips.py DIR SCENE [WORKERS [choice]]        DIR/clips/SCENE*.mp4; with `choice` only the first question's
 
 Light is DIR/light/film/SCENE-NNNN.npy (lamps_light.py), or the engine's six partial pictures DIR/raw/SCENE-*.rgba (the patch
 beside this file): the scene's radiance in 16 bits of log2, the ink over it, the drawn light of the 3D pass and the scene's
@@ -21,8 +21,8 @@ from looks import PEAK, TO_2020, WHITE_NITS, linear, pq, show, srgb
 
 W, H, FPS, COUNT = 1920, 1080, 30, 120
 DIR = Path(sys.argv[1])
-SCENES = {  # the left edge of the 960 columns that the side by side shows; ink from another scene's dump
-    'classroom': dict(crop=60), 'diorama': dict(crop=820), 'street': dict(crop=520), 's4_gearbox': dict(crop=460, ink='gearbox')}
+SCENES = {  # the left edge of the 960 columns that the side by side shows; a title in graphics white
+    'classroom': dict(crop=60), 'diorama': dict(crop=820), 'street': dict(crop=520), 's4_gearbox': dict(crop=60, title='4.5 turns in,\n1 turn out')}
 WAYS = {
     'today': ('sRGB film, as on an ordinary screen', lambda x: show('film', x, 1.0)),
     'film': ('film on PQ', lambda x: show('film', x)),
@@ -30,7 +30,7 @@ WAYS = {
     'soft': ('soft on PQ', lambda x: show('soft', x)),
     'vivid-today': ('sRGB vivid', lambda x: show('vivid', x, 1.0)),
     'soft-today': ('sRGB soft', lambda x: show('soft', x, 1.0)),
-    'steady': ('film on PQ, white surfaces as today', lambda x: alternatives.steady('film', x)),
+    'steady': ('film on PQ, only lights open', lambda x: alternatives.steady('film', x)),
     'pale': ('film on PQ, lights as pale as today', lambda x: alternatives.pale('film', x)),
 }
 
@@ -45,17 +45,19 @@ class Frame:
 
     def __init__(self, scene, k):
         file = DIR / f'light/film/{scene}-{k:04d}.npy'
-        self.ink = SCENES[scene].get('ink', None)
+        title = SCENES[scene].get('title')
+        self.ink = title is not None
         if file.exists():
             self.light, self.share, self.drawn = np.load(file).astype(np.float64), 1.0, 0.0
         else:
             code = part(scene, 'radianceHigh', k) * 256 + part(scene, 'radianceLow', k)
             self.light = np.where(code > 0, 2.0 ** (code / 65535 * 32 - 16), 0)
             self.share, self.drawn = part(scene, 'sceneShare', k) / 255, linear(part(scene, 'drawnLight', k) / 255)
-            self.ink = scene
-        if self.ink:
-            at = 0 if self.ink != scene else k
-            self.over, self.alpha = part(self.ink, 'inkColour', at) / 255, part(self.ink, 'inkAlpha', at) / 255
+            self.over, self.alpha, self.ink = part(scene, 'inkColour', k) / 255, part(scene, 'inkAlpha', k) / 255, True
+        if title:
+            im = Image.new('L', (W, H), 0)
+            ImageDraw.Draw(im).multiline_text((60, 330), title, 255, font=ImageFont.load_default(72), spacing=22)
+            self.over = self.alpha = np.asarray(im, np.float64)[..., None] / 255
 
     def picture(self, way):
         """Working-space light, 1 at graphics white."""
@@ -105,12 +107,12 @@ def planes(y):
     return b''.join(np.clip(np.floor(p + .5), 4, 1019).astype('<u2').tobytes() for p in out), float(top.max()), float(top.mean())
 
 
-def cuts(scene):
+def cuts(scene, only=len(sys.argv) > 4):
     """Every clip: its name and its sections, each a way or a pair of ways."""
-    out = {scene: [('today', 'film'), 'today', 'film'], f'{scene}-looks': ['film', 'vivid', 'soft']}
+    out = {} if only else {scene: [('today', 'film'), 'today', 'film'], f'{scene}-looks': ['film', 'vivid', 'soft']}
     if scene in ('diorama', 'classroom'):
         out[f'choice-1-white-{scene}'] = [('film', 'steady'), 'film', 'steady']
-    if scene == 'street':
+    if scene == 'street' and not only:
         out['choice-2-colour-street'] = [('film', 'pale'), 'film', 'pale']
     return out
 
@@ -141,7 +143,7 @@ def encode(ffmpeg, name, files, most, mean):
     p = subprocess.Popen([ffmpeg, '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'yuv420p10le', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-',
                           '-c:v', 'libx265', '-preset', 'medium', '-crf', '12', '-profile:v', 'main10', '-x265-params', x265, '-tag:v', 'hvc1',
                           '-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc', '-color_range', 'tv',
-                          '-chroma_sample_location', 'topleft', '-movflags', '+faststart', str(DIR / f'clips/{name}.mp4')], stdin=subprocess.PIPE)
+                          '-chroma_sample_location', 'topleft', '-movflags', '+faststart+write_colr', str(DIR / f'clips/{name}.mp4')], stdin=subprocess.PIPE)
     for f in files:
         p.stdin.write(f.read_bytes())
     p.stdin.close()
