@@ -196,13 +196,13 @@ void csPlanes(uint3 t : SV_DispatchThreadID) {
 void planes10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 place) {
     const bool mine = t.y < gPlanes.pairs && t.x * 2u < gPlanes.width;
     const uint2 block = uint2(t.x, gPlanes.pair0 + t.y);
-    Rises rises;
+    ChromaRises rises;
     if (mine) {
         const Block22 b = block22(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), video.topLeft(), block);
         rises = keep22(gPlanes.rows, b, place, gPlanes.luma, block);
     }
     GroupMemoryBarrierWithGroupSync();
-    const Place at = { place, int2(block - place), int2(uint2(gPlanes.width, gPlanes.height) / 2u) };
+    const ChromaPlace at = { place, int2(block - place), int2(uint2(gPlanes.width, gPlanes.height) / 2u) };
     if (mine) write22(rises, at, gPlanes.chroma, block);
 }
 [shader("compute")]
