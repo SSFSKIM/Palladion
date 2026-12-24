@@ -364,7 +364,7 @@ void samplesInAir<S : AirSamples>(AirHead* air, float2 place, float4 s, inout S 
         const float first = todo.x ? s.x : todo.y ? s.y : todo.z ? s.z : s.w;
         const bool4 those = todo && abs(s - first) <= 0.02 * abs(first);
         const float4 one = select(those, float4(1), float4(0));
-        samples.seen(dot(uint4(those), uint4(1u, 2u, 4u, 8u)), airSum(air, place, dot(s, one) / dot(one, float4(1))));
+        samples.seen(uint(those.x) | uint(those.y) << 1 | uint(those.z) << 2 | uint(those.w) << 3, airSum(air, place, dot(s, one) / dot(one, float4(1))));
         todo = todo && !those;
     } while (any(todo));
 }
