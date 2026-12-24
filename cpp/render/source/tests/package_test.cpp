@@ -100,7 +100,8 @@ TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins
 }
 
 // What the closed-form fixtures rest on (closedform.cpp): a frame given as a snapshot, with no package, is made as the
-// package's own frame is.
+// package's own frame is. A snapshot holds its 3D draws as the camera sees them and not where the camera stands
+// (Scene3::origin), so what it gives is another description of the same picture, under a key of its own.
 TEST_F(PackageTest, AFrameGivenAsASnapshotIsMadeAsThePackagesIs) {
   auto device = gpu::trace::TraceDevice::running(cls);
   loop::Engine engine(*device, {});
@@ -113,8 +114,12 @@ TEST_F(PackageTest, AFrameGivenAsASnapshotIsMadeAsThePackagesIs) {
                                 own->context->resources, workers->brought);
   ASSERT_TRUE(given->refusal.empty()) << given->refusal;
   EXPECT_EQ(given->name, "a snapshot");
-  EXPECT_EQ(given->frameKey, own->frameKey);
-  EXPECT_EQ(graph::frame_key(*given->graph), graph::frame_key(*own->graph));
+  EXPECT_EQ(scene::to_snapshot(*given->context->description), snapshot);
+  const auto same = maker.make("the package's description", [&](ir::Diagnostics&) { return own->context->description; },
+                               own->context->resources, workers->brought);
+  ASSERT_TRUE(same->refusal.empty()) << same->refusal;
+  EXPECT_EQ(same->frameKey, own->frameKey);
+  EXPECT_EQ(graph::frame_key(*same->graph), graph::frame_key(*own->graph));
   EXPECT_EQ(given->residents, own->residents);
   const auto broken = maker.make("half of one", [&](ir::Diagnostics& d) {
     return scene::describe_snapshot(std::span(snapshot).first(snapshot.size() / 2), d);
