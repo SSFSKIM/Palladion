@@ -162,6 +162,9 @@ def _pair(v: tuple) -> tuple:
     return tuple(map(fold, v))
 
 
+glows_made = False  # whether anything here ever glowed
+
+
 def _draws(strength, share: int) -> int:
     v = fold(strength)
     if share == _WHITE:
@@ -178,6 +181,8 @@ def _node(paint, blend) -> WholePicture:
 # -- making them -------------------------------------------------------------------------------------------------------
 def _made(source, kind: str, spec=None, share: int = 0, like: tuple | None = None, inner: bool = False) -> Cast:
     """A picture of `source` that nobody sees yet, with the numbers `spec` says of it otherwise."""
+    global glows_made
+    glows_made = glows_made or kind == "glow"
     lengths = Tracker(label=kind)
     offset = Tracker(label="offset") if kind == "shadow" else None
     fixed = () if spec is None else _fixed(spec, share)

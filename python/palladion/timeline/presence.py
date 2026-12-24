@@ -1891,14 +1891,15 @@ class PresenceMixin:
         view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
         # its values (a followed centre); its clips are the camera's changes, already among extra_exprs
         mine = [] if view is None else _stated_exprs(view)
-        if self.only is not None:  # those of what the frame reaches (`oneframe.py`)
-            stack = [r.node for r in self.only.reads()]
-        else:
-            reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
-            stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
         from palladion.theme.tokens import Writing
 
         tokens = Writing(self.s._tokens)
+        if self.only is not None:  # those of what the frame reaches (`oneframe.py`)
+            changed = [n for ns in tokens.trackers().values() for n in ns]
+            stack = [r.node for r in self.only.reads(changed)] + changed
+        else:
+            reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
+            stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
         seen, others, trackers = set(), [], []
         while stack:
             n = stack.pop()

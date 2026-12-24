@@ -35,8 +35,10 @@ class OneFrame:
         for name in CHECKS:
             setattr(compiler, name, _left)
 
-    def reads(self) -> list:
-        """The read targets of what the frame reaches (`PresenceMixin.trackers`)."""
+    def reads(self, changed: list) -> list:
+        """The read targets of what the frame reaches (`PresenceMixin.trackers`). `changed`: the trackers of the scene's theme
+        that an animation changes, all needed whole: what names a token is put to them when all is decided (`theme.tokens.settle`),
+        and goes on with them after the animations that the frame is past (`themed.py`)."""
         core = self.compiler.core
         frames, end = interval_frames(core, self.compiler.table_frames, self.compiler.known_frames)
         at = max(min(int(self.at * core.frame_rate), end - 1), 0)  # one of no length has its first frame
@@ -47,6 +49,8 @@ class OneFrame:
             self.reached.need(view, ALL)
         if core.background_of is not None:
             self.reached.need(core.background_of, ALL)
+        for n in changed:
+            self.reached.need(n, ALL)
         self.reached.run()
         return self.reached.targets
 

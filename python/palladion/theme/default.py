@@ -278,10 +278,6 @@ def set_theme(theme: Theme | None = None, **changes) -> Theme:
     begun to play has this one. Without a theme it is the current one with what is named changed:
 
         P.set_theme(font="fonts/Recoleta.otf", background="#101418")"""
-    global _current
-    from palladion.mobject.stepping import guard_score
-
-    guard_score("set_theme")
     if theme is None and changes:
         theme = _current
         if odd := [n for n in changes if n not in _FIELDS and n not in theme.tokens]:
@@ -294,10 +290,22 @@ def set_theme(theme: Theme | None = None, **changes) -> Theme:
                         f"{type(theme).__name__}")
     if changes:
         theme = theme.but(**changes)
-    previous, _current = _current, theme
+    previous = make_current(theme)
     from .tokens import theme_set
 
     theme_set(theme)
+    return previous
+
+
+def make_current(theme: Theme) -> Theme:
+    """`set_theme` for a scene that is being made: no scene that there is takes it."""
+    global _current
+    from palladion.mobject.stepping import guard_score
+
+    guard_score("set_theme")
+    if not isinstance(theme, Theme):
+        raise TypeError(f"a scene's theme is a Theme, not {type(theme).__name__}")
+    previous, _current = _current, theme
     return previous
 
 
