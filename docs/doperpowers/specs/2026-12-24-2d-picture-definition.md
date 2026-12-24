@@ -1,10 +1,10 @@
 # What a 2D picture is, exactly
 
-> The definition that the exact renderer draws ([its plan](../plans/2026-12-24-p1-c9-exact-renderer.md)) and that the engine approximates. The package's schema (`cpp/ir/schema/package.fbs`, `common.fbs`) says what each node and field means and root `I4` how overlays meet the scene; this page adds what stood only in code or in the renderer's own documents. Written by `C9` on 2026-12-24. Status: **proposed**, to be confirmed by `C2-shapes-svg` and `light-transport`. *(choice)* marks what is Palladion's alone.
+> The definition that the exact renderer draws ([its plan](../plans/2026-12-24-p1-c9-exact-renderer.md)) and that the engine approximates. The package's schema (`cpp/ir/schema/package.fbs`, `common.fbs`) says what each node and field means and root `I4` how overlays meet the scene; this page adds what stood only in code or in the renderer's own documents. Written by `C9` on 2026-12-24. Confirmed on 2026-12-24 by `C2-shapes-svg` (order, groups, clips, masks, blending, strokes, points that are not finite) and `light-transport` (paints, images, blurs), whose corrections are in it; the last form of `Plus` over 3D is `C4-frame-output`'s. *(choice)* marks what is Palladion's alone.
 
 ## A pixel
 
-At a point of the frame the drawings below it give one premultiplied colour and alpha, in sRGB-encoded values, by the rules of this page. A pixel's overlay is the mean of that over the pixel's square. Nothing is evaluated at a pixel's centre alone: a gradient, a hard stop in it, a blurred picture's edge and a clip's edge are averaged like any other. Where there is 3D, `I4` also asks the alpha at points. Over the shutter each instant gives its picture, laid on what lies behind in encoded values; the instants are averaged as light.
+At a point of the frame the drawings below it give one premultiplied colour and alpha, in sRGB-encoded values, by the rules of this page. A pixel's overlay is the mean of that over the pixel's square. Nothing is evaluated at a pixel's centre alone: a gradient, a hard stop in it, a blurred picture's edge and a clip's edge are averaged like any other. The one exception is an image that is not `pixelated` (under Paints), whose pixels are already means. Where there is 3D, `I4` also asks the alpha at points. Over the shutter each instant gives its picture, laid on what lies behind in encoded values; the instants are averaged as light. In a frame without 3D that has a layer in the world, `C4`'s design for those layers says instead which instants are taken ("One instant for all that is sharp").
 
 In a frame without 3D the background is the lowest drawing where any draw blends otherwise than normally, so `Multiply` darkens it.
 
@@ -12,8 +12,12 @@ In a frame without 3D the background is the lowest drawing where any draw blends
 
 - Siblings are painted by `ZIndex`, then `PaintRank`, then node order, each with its subtree; a NaN counts as 0. A path's fill comes before its stroke.
 - `Opacity` multiplies down the tree and acts on every draw by itself. A draw's alpha is its paint's, times `FillOpacity` or `StrokeOpacity`, times that product, each held to 0 to 1.
-- *A group shows as one picture* where it has a `LayerOpacity` that can differ from 1, a blend mode, a mask or `isolate`: what is inside is composited alone, on nothing, then multiplied by its clip, its mask and its `LayerOpacity`, then laid on what is below by its blend mode. A clip alone does not isolate: it only narrows each draw inside it. A clip is the fill region of its path, sharp at every point.
+- *A group shows as one picture* where it has a `LayerOpacity` that can differ from 1, a blend mode, a mask or `isolate`: what is inside is composited alone, on nothing, then multiplied by its clip, its mask and its `LayerOpacity`, then laid on what is below by its blend mode. A clip alone does not isolate: it only narrows each draw inside it. A clip is the fill region of its path, sharp at every point. A mask is itself a group: composited alone, on nothing, and read at each point as its alpha, or as the luminance of its premultiplied colour in the space it names. Light without alpha that `Plus` leaves in a group's picture is kept when the group is laid down.
 - *Blending* is the W3C compositing document's formula for the mode, in encoded values. `Plus` adds colour and leaves the alpha below as it is. Every step's sum is held at white.
+
+## Points that are not finite
+
+After a path's numbers are narrowed to 32 bits, a segment with a point that is not finite is left out and the rest is drawn. The pen goes to the left-out segment's end where that is finite, and the next segment starts a new run there; where it is not, the next finite segment only places the pen. A fill closes each run by itself. A `Close` after a gap draws the line back to the subpath's start where that is known, and the first run, which began there, is joined on behind it; after a move that is not finite the start is unknown and a `Close` draws nothing.
 
 ## Strokes
 
@@ -27,16 +31,20 @@ In a frame without 3D the background is the lowest drawing where any draw blends
 ## Paints
 
 - *A gradient* gives every point the colour at its coordinate, mixed between the two stops around it in the stated space (encoded, linear or OKLab), premultiplied or not as it says, then encoded and premultiplied. Coordinates, spread, a radial one's circles and the degenerate cases are the schema's, which are SVG's.
-- *A blurred picture* is the picture of its source by the rules of this page, at every point and not in pixels, spread by the Gaussian of `BlurSigma` in the source's own space, with no cut-off. What is averaged is premultiplied: the encoded values, or the linear light they stand for, encoded again afterwards. The engine's kept picture on a coarse grid is the approximation; its design calls its method the definition, which holds for the engine's own tests.
-- *An image* that is not `pixelated` is read by *(open: which filter between its pixels, and what it is where the image is drawn smaller than its pixels)*.
+- *A blurred picture* is the picture of its source by the rules of this page, at every point and not in pixels, spread by the Gaussian of `BlurSigma` in the source's own space, with no cut-off. What is averaged is premultiplied: the encoded values, or the linear light they stand for, encoded again afterwards. The engine's kept picture on a coarse grid is the approximation; its design calls its method the definition, which holds for the engine's own tests. It is within 2 codes of this from about 1.25 pixels of blur upwards and leaves it below that, by up to 9.5 codes at 1 pixel, 25 at 0.6 and 37 at 0.3 in the worst pixel of a sharp corner.
+- *An image's* pixels are samples at their centres, taken as encoded values times alpha. Past its edges the nearest edge pixel goes on (or the image repeats or mirrors, once a paint can ask it); only the path's outline cuts. `pixelated`: each point has the colour of the pixel it lies in, averaged over the frame's pixel by the general rule.
+- *An image that is not `pixelated`* is, between its pixels, the Catmull-Rom cubic (`a = −1/2`) in x and in y, then held to an alpha within 0 to 1 and a colour within 0 to alpha. The frame's pixel takes it at the pixel's centre where the image is drawn at its own size or larger, so an image on the pixel grid shows its own bytes. Drawn smaller, the pixel takes its mean over a box in the image's pixels, along the axes of the ellipse that the frame's pixel covers there, with sides `√max(0, s² − 1)` for the ellipse's two widths `s`: the footprint less the image pixel's own. The outline's cover multiplies the result as for any paint. The engine reads halved copies that keep more fine detail than a mean does, on purpose.
 - *Tinted and inverse* pictures are the schema's.
 
 ## Lattices
 
 `LatticeLines` is drawn as the schema's text says, from the node's and the view's transforms, and not from the path that `evaluate()` gives, which is what reads are taken on.
 
-## Open
+## Over 3D
 
-1. An image's filter.
-2. A path with points that are not finite: what of it is drawn.
-3. Over 3D, where `Plus` stops: `C4`'s camera design says at the brighter of white and the backdrop. Before which mean this is taken has to be said in `I4`; refused until then.
+As root `I4` says, with its bound where `Plus` leaves more colour than alpha.
+
+## Coming, each defined on its own page before it lands
+
+- Lines whose width varies along them: the union of the circles whose diameter at each point of the centre line is the width there (`2026-12-24-c2-edge-paint-design.md`, and `stroke.h` on `c2/line-widths`). Then the edge paint, on the same page.
+- A paint read at a drawing's place at rest, and light mixed between the lamps' places: "What it means" in sections 1 and 2 of `2026-12-24-c2-rest-and-field-paint-design.md` (`c2/rest-light`).
