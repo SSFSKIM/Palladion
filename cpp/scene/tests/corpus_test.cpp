@@ -2090,7 +2090,45 @@ TEST(SceneCorpus, NodesDrawnBesideOthersInRandomTrees) {
   EXPECT_GT(at_rest, 0u);
 }
 
-/// The same with layers (Node.part, isolate, blend, LayerOpacity), and pictures of some of the nodes, Sources first: a
+/// A picture of a mask, and in it a node from outside: what fades the mask's group and the node alike fades whoever paints
+/// with the picture, and nothing in the picture (package.fbs SoftPicture).
+TEST(SceneCorpus, APictureOfAMaskIsFadedOnceByWhatIsAboveItsGroupAndANodeInIt) {
+  Package s;
+  Spans span{s, {}};
+  const auto p = s.group(), g = s.group(p);
+  s.tween(p, P::Opacity, span(2, 8), constant({1}), constant({0.25}));
+  styled(s, s.path(g, unit_square()));
+  const auto mask = s.group(g), hole = s.path(mask, unit_square()), other = s.path(p, unit_square());
+  s.pkg->composition->nodes[g]->mask_kind = S::MaskKind::Alpha;
+  s.pkg->composition->nodes[mask]->part = S::Part::Mask;
+  styled(s, hole, 0), styled(s, other, 0);
+  s.pkg->composition->nodes[other]->order_by.emplace_back(hole, S::OrderSide::InFront);
+  s.base(other, P::Order, constant({1}));
+  const auto user = s.whole_picture(0, s.soft_picture(mask, {0.1, 0.1}));
+  span.finish(12);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("mask-picture", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  const auto e = eval::SceneEvaluator::create(*built->container, d);
+  ASSERT_TRUE(o && e) << messages(d);
+  Worker w(o);
+  for (std::int64_t f = 0; f < 12; ++f) {
+    const auto desc = w.describe(f, {1}, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const Draw2* use = nullptr;
+    for (const Draw2* x : desc->overlay[0]->draws)
+      if (x->entity == e->entity(user)) use = x;
+    ASSERT_TRUE(use) << f;
+    EXPECT_FLOAT_EQ(use->color[3], float(e->evaluate(f * s.frame).nodes[p][P::Opacity][0])) << f;
+    const PictureContent& c = *use->picture->soft->content;
+    ASSERT_EQ(c.draws.size(), 2u) << f;
+    for (const Draw2& x : c.draws) EXPECT_EQ(x.opacity, 1.0f) << f;
+  }
+}
+
+/// Nodes beside others among layers (Node.part, isolate, blend, LayerOpacity), and pictures of some of the nodes, Sources first: a
 /// picture holds the draws whose places its source holds, in their order and in the layers between, each where it is
 /// from the source and as faded as it is under it; and it shows and fades as its source does where that stands.
 TEST(SceneCorpus, LayersAndPicturesHoldWhatStandsInThem) {
