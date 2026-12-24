@@ -702,7 +702,7 @@ Worker::StateParts Worker::state_parts() const {
                  own->in_frame.size() * (sizeof(eval::Mat4) + 32);
     for (const eval::EvaluatedNode& n : own->nodes)
       if (const eval::EvaluatedPath* p = n.geometry.path.get(); once(p))
-        out.node_paths += sizeof(eval::EvaluatedPath) + p->verbs.capacity() + p->points.capacity() * sizeof(double);
+        out.node_paths += sizeof(eval::EvaluatedPath) + p->verbs.capacity() + (p->points.capacity() + p->widths.capacity()) * sizeof(double);
   }
   const detail::Clock& c = s_->clock;
   out.slots += (c.changed_at.capacity() + c.moved_at.capacity() + c.local_at.capacity()) * sizeof(std::uint64_t) +

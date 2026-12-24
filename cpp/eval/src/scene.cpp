@@ -1106,6 +1106,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       p.geometry = {NodeGeometry::Kind::PathResource, hash, nullptr};
       p.local_bounds = path_data_bounds(*data);
       p.path_data = data;
+      p.widest = widest(*data);
       return true;
     }
     case S::PathSource::ParametricCurve: {
