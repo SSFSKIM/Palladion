@@ -36,6 +36,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
             if (t.front == (d.meta.y != 0u)) normal = -normal;
         }
     }
+    holdMaterial(d);
     if (!f.lit) return float4(roundHalf3(d.base.rgb), 0.0);
     const float3 at = surfacePoint(lit->camera, p, f);
     const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at) : SHADED->step[0].camBack.xyz;

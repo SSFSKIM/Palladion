@@ -44,12 +44,13 @@ float4 triangleColour(uint id, int2 p) {
     DrawRec d = SHADED->draws[chunk.draw];
     const bool display = (d.meta.x & kFlagDisplay) != 0u;
     const bool images = hasImages(d);
-    if (display && d.meta.w == 0u && !images) return float4(roundHalf3(d.base.rgb), 0.0);
+    if (display && d.meta.w == 0u && !images) return float4(roundHalf3(saturate(d.base.rgb)), 0.0);
     const Corners t = cornersOf(id, chunk, d);
     const float3 w = t.shares(float2(p) + 0.5, pictureSize()), at = t.point(w);
     d.base.rgb = surfaceColour(d, d.meta.w == 0u ? 0.0 : dot(d.base.rgb, at) + d.params.y);
     float3 normal = worldNormal(d, t.normal(w)), leant;
     if (images && wearImages(d, SHADED->draws, t, float2(p) + 0.5, pictureSize(), leant)) normal = leant;
+    holdMaterial(d);
     if (display) return float4(roundHalf3(d.base.rgb), 0.0);
     return float4(roundHalf3(sceneRadiance<kLightsDynamic>(d, worldPoint(d, at), normal, t.front)), 1.0);
 }
