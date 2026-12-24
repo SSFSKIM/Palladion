@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 import palladion as P
+from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.paint import node as paint
 from palladion.paint.tests.test_edge import written
@@ -32,17 +33,19 @@ def pictures(scene) -> int:
     return len(written(scene).get(fb.NodeKind.ImagePaint, ()))
 
 
-def clips(shape) -> tuple:
-    return paint.paint_of(shape.node, "fill").node.clips("strength")
+def moved(scene) -> int:
+    """How many of the package's tracks are of a grain."""
+    comp = fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir, 0).Composition()
+    return sum(comp.Tracks(i).Property() == fb.PropertyId.Grain for i in range(comp.TracksLength()))
 
 
 def test_it_animates_with_its_gradient() -> None:
     scene, a = P.Scene(), P.Square().set_fill(P.LinearGradient("#102030", "#f0a070"), 1)
     scene.add(a)
     scene.play(a.animate.set_fill(P.LinearGradient("#f0a070", "#ffffff", "#102030", grain=.8), 1))
-    assert len(clips(a)) == 1 and strength(a) in ((0.0,), 0.0)
+    assert strength(a) in ((0.0,), 0.0)
     scene.play(a.animate.set_fill("#ff0000", 1))
-    assert pictures(scene) == 1
+    assert pictures(scene) == moved(scene) == 1
 
 
 def test_two_without_a_grain_write_none() -> None:
@@ -50,9 +53,8 @@ def test_two_without_a_grain_write_none() -> None:
     scene, b = P.Scene(), P.Square().set_fill(P.LinearGradient("#102030", "#f0a070"), 1)
     scene.add(b)
     scene.play(b.animate.set_fill(P.LinearGradient("#f0a070", "#102030"), 1))
-    assert not clips(b)
     scene.play(P.Transform(b, P.Circle().set_fill(P.LinearGradient("#102030", "#f0a070"), 1)))
-    assert pictures(scene) == 0
+    assert pictures(scene) == moved(scene) == 0
 
 
 def test_its_grain_follows_a_tracker() -> None:
@@ -61,7 +63,7 @@ def test_its_grain_follows_a_tracker() -> None:
     scene.add(a, much)
     scene.play(much.animate.set_value(1))
     scene.play(a.animate.set_fill(P.LinearGradient("#f0a070", "#102030"), 1))
-    assert clips(a) and pictures(scene) == 1
+    assert pictures(scene) == 1 and moved(scene)
 
 
 def test_more_colours_leave_its_grain() -> None:
