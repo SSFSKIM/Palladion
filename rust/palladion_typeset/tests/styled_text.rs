@@ -204,3 +204,30 @@ fn a_line_follows_its_letters_on_every_line_they_stand_on() {
     assert!(near(y(&whole), 0.0) && near(y(&alone), 0.4), "{} {}", y(&whole), y(&alone));
     assert!(refused(&font("squiggle", "0 2"), text).contains("an underline, an overline or a line-through"));
 }
+
+#[test]
+fn a_raised_character_stands_on_the_line_it_is_in() {
+    // the LaTeX faces draw these as their figures, raised or lowered
+    let right = |i: &Item| x(i) + i.advance;
+    for word in ["mc² for all", "H₂O for all", "to ⅐ of all"] {
+        let text = format!("{word}\nis the most famous formula");
+        let left = set("font-family: \"Palladion Text\"; text-align: left", &text);
+        let of = |c: &Content| c.items.iter().filter(|i| (i.source.0 as usize) < word.len()).map(x).collect::<Vec<_>>();
+        for (align, share) in [("right", 1.0), ("center", 0.5)] {
+            let c = set(&format!("font-family: \"Palladion Text\"; text-align: {align}"), &text);
+            let end = left.items.iter().filter(|i| (i.source.0 as usize) < word.len()).map(right).fold(0.0, f32::max);
+            for (a, b) in of(&c).iter().zip(of(&left)) {
+                assert!((a - b - (c.width - end) * share).abs() < 1e-3, "{word} {align}: {a} {b}");
+            }
+        }
+        // one line under the words, at the baseline's place, and up to the letter that follows a space
+        let line = |at: &str| set(&format!("font-family: \"Palladion Text\"; text-decoration: \"underline\" {at}"), word).items.pop().unwrap();
+        let (whole, first) = (line(&format!("0 {}", word.chars().count())), line("0 1"));
+        assert!(near(whole.ink[1], first.ink[1]) && near(whole.ink[3], first.ink[3]), "{word}: {:?} {:?}", whole.ink, first.ink);
+    }
+    // within a run it stands on the run's baseline, and by as many of its em
+    let style = "text-runs: \"font-size: 0.5; baseline-shift: 0.4\" 1 4";
+    let line = |text: &str| set(&format!("font-family: \"Palladion Text\"; {style}; text-decoration: \"underline\" 1 4"), text).items.pop().unwrap();
+    let (raised, plain) = (line("ac²d"), line("acbd"));
+    assert!(near(raised.ink[1], plain.ink[1]) && near(raised.ink[3], plain.ink[3]), "{:?} {:?}", raised.ink, plain.ink);
+}

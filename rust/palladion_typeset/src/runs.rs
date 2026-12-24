@@ -146,24 +146,24 @@ pub(crate) fn bytes(text: &str, chars: &Range<usize>) -> Result<Range<usize>, St
 }
 
 impl Mark {
-    /// The item that draws the line along `letters`, the glyphs of its characters: one outline, with a
+    /// The item that draws the line along `letters`, the glyphs of its characters with their baselines: one outline, with a
     /// piece for each line of the text they stand on, so that a text has as many items on whatever lines
     /// it is set. `None` where no letter is drawn. The line goes on to the letter `next`, where that is on the
     /// same line. `scale` is the em of what it follows, `face` its font.
-    pub(crate) fn item(&self, letters: &[&RawItem], rises: &[f64], next: Option<&RawItem>, face: &Setting, scale: f64) -> Option<RawItem> {
+    pub(crate) fn item(&self, letters: &[(&RawItem, f64)], next: Option<(&RawItem, f64)>, face: &Setting, scale: f64) -> Option<RawItem> {
         let mut lines: Vec<[f64; 3]> = Vec::new(); // baseline, left, right
-        for (g, rise) in letters.iter().zip(rises) {
+        for &(g, y) in letters {
             if g.advance <= 0.0 {
                 continue; // a mark over a letter
             }
-            let (y, x0, x1) = (g.base - rise, g.transform[4], g.transform[4] + g.advance);
+            let (x0, x1) = (g.transform[4], g.transform[4] + g.advance);
             match lines.iter_mut().find(|l| (l[0] - y).abs() < 1e-3) {
                 Some(l) => *l = [l[0], l[1].min(x0), l[2].max(x1)],
                 None => lines.push([y, x0, x1]),
             }
         }
-        if let (Some(n), Some(l)) = (next, lines.last_mut())
-            && (l[0] - n.base).abs() < 1e-3
+        if let (Some((n, y)), Some(l)) = (next, lines.last_mut())
+            && (l[0] - y).abs() < 1e-3
         {
             l[2] = l[2].max(n.transform[4]);
         }
@@ -184,7 +184,7 @@ impl Mark {
                 How::Wavy => wave(&mut path, a, b, y, thick),
             }
         }
-        let first = letters.first()?;
+        let (first, _) = letters.first()?;
         Some(RawItem {
             ink: Ink::Shape(Arc::new(Path::from_kurbo(&path, &Affine::IDENTITY))),
             transform: [1.0, 0.0, 0.0, 1.0, x0, y0],

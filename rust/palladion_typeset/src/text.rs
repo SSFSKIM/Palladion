@@ -6,7 +6,7 @@ use typst::text::TextItem;
 use unicode_normalization::char::decompose_canonical;
 
 use crate::faces::{Align, Family, Setting};
-use crate::frame::{self, Output};
+use crate::frame::{self, Output, RawItem};
 use crate::math::{MAX_SOURCE_BYTES, compile, page_setup};
 use crate::runs::{self, Run};
 use crate::world::{self, EM_PT, MINUS, SANS, TEXT_FAMILY};
@@ -64,10 +64,16 @@ pub(crate) fn script_pieces(kind: Script, base: &'static str) -> Vec<(Option<Scr
     }
 }
 
+/// How far over the line's baseline the run of a script character is set, in the em about it.
+fn raised(kind: Script) -> f64 {
+    let s = world::script_shift();
+    if kind == Script::Super { s.up } else { -s.down }
+}
+
 /// The call that raises or lowers what follows it in markup, up to `]`.
 pub(crate) fn shift_open(kind: Script) -> String {
     let s = world::script_shift();
-    let baseline = if kind == Script::Super { -s.up } else { s.down };
+    let baseline = -raised(kind);
     let f = if kind == Script::Super { "super" } else { "sub" };
     format!("#std.{f}(typographic: false, size: {}em, baseline: {}em)[", s.size, baseline)
 }
@@ -93,11 +99,28 @@ fn literal(s: &str) -> String {
 
 /// A stretch of the document's body and the source it sets: a string literal holding
 /// source text verbatim from `src.0` (`plain`), or one base character of a rewritten
-/// script character whose every glyph carries that character's range `src`.
+/// script character whose every glyph carries that character's range `src`, set `raised` em over the
+/// baseline of what is about it.
 struct Piece {
     doc: std::ops::Range<usize>,
     src: (u32, u32),
     plain: bool,
+    raised: f64,
+}
+
+/// A glyph as the layout stands it, the source it draws, and the baselines of its run and of its line.
+struct Placed {
+    item: RawItem,
+    source: Option<(u32, u32)>,
+    on_run: f64,
+    on_line: f64,
+}
+
+impl Placed {
+    /// The glyph, and the baseline of what a line along it follows: the run the line is within, or the text's line.
+    fn on(&self, run: Option<&Run>) -> (&RawItem, f64) {
+        (&self.item, if run.is_some() { self.on_run } else { self.on_line })
+    }
 }
 
 /// A stretch of a text in one style: its bytes, and the run it is, or `None` where it has the text's own.
@@ -127,11 +150,11 @@ fn stretches<'a>(text: &str, setting: &'a Setting) -> Result<Vec<Stretch<'a>>, T
 fn body(text: &str, stretches: &[Stretch], t: &TextRequest, weight: u16, setting: &Setting) -> (String, Vec<Piece>) {
     let mut out = String::new();
     let mut pieces = Vec::new();
-    let lit = |out: &mut String, pieces: &mut Vec<Piece>, s: &str, src: (u32, u32), plain: bool| {
+    let lit = |out: &mut String, pieces: &mut Vec<Piece>, s: &str, src: (u32, u32), plain: bool, raised: f64| {
         out.push('#');
         let at = out.len();
         out.push_str(&literal(s));
-        pieces.push(Piece { doc: at..out.len(), src, plain });
+        pieces.push(Piece { doc: at..out.len(), src, plain, raised });
     };
     for (bytes, run) in stretches {
         let setting = run.map_or(setting, |r| &r.setting);
@@ -142,14 +165,14 @@ fn body(text: &str, stretches: &[Stretch], t: &TextRequest, weight: u16, setting
         for (i, c) in text[bytes.clone()].char_indices().map(|(i, c)| (bytes.start + i, c)) {
             let Some((kind, base)) = script_char_in(c, setting) else { continue };
             if at < i {
-                lit(&mut out, &mut pieces, &text[at..i], (at as u32, i as u32), true);
+                lit(&mut out, &mut pieces, &text[at..i], (at as u32, i as u32), true, 0.0);
             }
             let src = (i as u32, (i + c.len_utf8()) as u32);
             for (shift, chars) in script_pieces(kind, base) {
                 if let Some(k) = shift {
                     out.push_str(&shift_open(k));
                 }
-                lit(&mut out, &mut pieces, chars, src, false);
+                lit(&mut out, &mut pieces, chars, src, false, shift.map_or(0.0, raised) * run.map_or(1.0, |r| r.size));
                 if shift.is_some() {
                     out.push_str("];");
                 }
@@ -157,7 +180,7 @@ fn body(text: &str, stretches: &[Stretch], t: &TextRequest, weight: u16, setting
             at = i + c.len_utf8();
         }
         if at < bytes.end {
-            lit(&mut out, &mut pieces, &text[at..bytes.end], (at as u32, bytes.end as u32), true);
+            lit(&mut out, &mut pieces, &text[at..bytes.end], (at as u32, bytes.end as u32), true, 0.0);
         }
         if run.is_some() {
             out.push_str("];");
@@ -413,7 +436,8 @@ pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, 
     let spans = crate::math::span_table(&w);
     let by_doc: std::collections::HashMap<_, _> = pieces.iter().map(|p| (p.doc.clone(), p)).collect();
     let mut placed: Vec<_> = raw.into_iter().map(|item| {
-        let source = spans.get(&item.span).and_then(|r| by_doc.get(r)).map(|p| {
+        let piece = spans.get(&item.span).and_then(|r| by_doc.get(r));
+        let source = piece.map(|p| {
             if p.plain {
                 let s = p.src.0 + u32::from(item.span_off);
                 (s, (s + item.text_range.len() as u32).min(p.src.1))
@@ -421,34 +445,32 @@ pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, 
                 p.src
             }
         });
-        (item, source)
+        let at = source.map_or(0, |s| s.0 as usize);
+        let run = stretches.iter().find(|(b, _)| b.contains(&at)).and_then(|(_, r)| *r);
+        let on_run = item.base - piece.map_or(0.0, |p| p.raised);
+        Placed { item, source, on_run, on_line: on_run - run.map_or(0.0, |r| r.rise) }
     }).collect();
     if leftward {
         // in the order it is read, not the one its runs stand in from left to right
-        placed.sort_by_key(|(_, source)| source.map_or(u32::MAX, |s| s.0));
+        placed.sort_by_key(|p| p.source.map_or(u32::MAX, |s| s.0));
     }
-    let rise = |s: &Option<(u32, u32)>| {
-        let at = s.map_or(0, |s| s.0 as usize);
-        stretches.iter().find(|(b, _)| b.contains(&at)).and_then(|(_, r)| *r).map_or(0.0, |r| r.rise)
-    };
     let mut width = (right - left) / EM_PT;
     if let Some(align @ (Align::Center | Align::Right)) = setting.align {
         // from letter to letter: the spaces a line begins or ends with hang over
         let mut lines: Vec<[f64; 3]> = Vec::new();
         let on = |l: &[f64; 3], y: f64| (l[0] - y).abs() < 1e-3;
-        for (item, s) in placed.iter().filter(|(item, _)| item.advance > 0.0) {
-            let (y, a, b) = (item.base - rise(s), item.transform[4], item.transform[4] + item.advance);
+        for p in placed.iter().filter(|p| p.item.advance > 0.0) {
+            let (y, a, b) = (p.on_line, p.item.transform[4], p.item.transform[4] + p.item.advance);
             match lines.iter_mut().find(|l| on(l, y)) {
                 Some(l) => *l = [l[0], l[1].min(a), l[2].max(b)],
                 None => lines.push([y, a, b]),
             }
         }
         width = lines.iter().map(|l| l[2] - l[1]).fold(0.0, f64::max);
-        for (item, s) in &mut placed {
-            let y = item.base - rise(s);
-            if let Some(l) = lines.iter().find(|l| on(l, y)) {
+        for p in &mut placed {
+            if let Some(l) = lines.iter().find(|l| on(l, p.on_line)) {
                 let over = width - (l[2] - l[1]);
-                item.transform[4] += if matches!(align, Align::Right) { over } else { over / 2.0 } - l[1];
+                p.item.transform[4] += if matches!(align, Align::Right) { over } else { over / 2.0 } - l[1];
             }
         }
     }
@@ -458,19 +480,15 @@ pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, 
         let within = |r: &std::ops::Range<usize>| r.start <= bytes.start && bytes.end <= r.end;
         // it follows the run it is within, or the line
         let of = stretches.iter().find(|(b, _)| within(b)).and_then(|(_, r)| *r);
-        let held: Vec<_> = placed.iter().filter_map(|(item, source)| {
-            source.filter(|s| bytes.contains(&(s.0 as usize)))?;
-            Some((item, if of.is_some() { 0.0 } else { rise(source) }))
-        }).collect();
-        let (letters, rises): (Vec<_>, Vec<_>) = held.into_iter().unzip();
+        let letters: Vec<_> = placed.iter().filter(|p| p.source.is_some_and(|s| bytes.contains(&(s.0 as usize)))).map(|p| p.on(of)).collect();
         // a space at its end has a line under it as one within it has, up to the letter that follows
         let on = t.text[bytes.clone()].ends_with(char::is_whitespace);
-        let next = placed.iter().find(|(_, s)| on && s.is_some_and(|s| s.0 as usize >= bytes.end)).map(|(item, _)| item);
+        let next = placed.iter().find(|p| on && p.source.is_some_and(|s| s.0 as usize >= bytes.end)).map(|p| p.on(of));
         let (face, scale) = of.map_or((&setting, 1.0), |r| (&r.setting, r.size));
-        Ok((m.item(&letters, &rises, next, face, scale), (bytes.start as u32, bytes.end as u32)))
+        Ok((m.item(&letters, next, face, scale), (bytes.start as u32, bytes.end as u32)))
     }).collect::<Result<Vec<_>, TsError>>()?;
-    for (item, source) in placed {
-        ts.push(item, NONE, source);
+    for p in placed {
+        ts.push(p.item, NONE, p.source);
     }
     // after every letter, so that a letter has the same number with them and without
     for (item, source) in marks {
