@@ -56,6 +56,8 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
       for (std::uint32_t& o : n.args) o = live.value(o);
       if (n.op == ExprOp::Sampled)
         if (const auto t = graph.tables.find(n.resource); t != graph.tables.end()) sub.tables.insert(*t);
+      if (n.op == ExprOp::Field)
+        if (const auto f = graph.fields.find(n.index); f != graph.fields.end()) sub.fields.insert(*f);
       sub.nodes.push_back(std::move(n));
     }
     own = validate(sub, error);
@@ -87,7 +89,7 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
       return std::nullopt;
     }
     Node c{n.op, n.type, fact.free, from_live[i], static_cast<std::uint32_t>(p.operands_.size()), 0,
-           n.value, n.index, fact.states, kNone, nullptr};
+           n.value, n.index, fact.states, kNone, nullptr, nullptr};
     if (n.op == ExprOp::Sampled) {
       const auto t = graph.tables.find(n.resource);
       if (t == graph.tables.end() || !t->second || t->second->count() < 2) {
@@ -98,6 +100,16 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
       }
       p.tables_.push_back(t->second);
       c.table = t->second.get();
+    }
+    if (n.op == ExprOp::Field) {
+      const auto f = graph.fields.find(n.index);
+      if (f == graph.fields.end() || !f->second) {
+        error = "expression node " + std::to_string(from_live[i]) + " reads a field, Composition.column_reads[" + std::to_string(n.index) +
+                "], which is not bound to one (a bare graph has no resources; a package's graph binds them)";
+        return std::nullopt;
+      }
+      p.fields_.push_back(f->second);
+      c.field = f->second.get();
     }
     for (std::uint32_t o : n.operands()) p.operands_.push_back(live.value(o));
     c.count = static_cast<std::uint32_t>(p.operands_.size()) - c.first;
@@ -168,7 +180,7 @@ Program::Split Program::split() const {
   std::sort(ends.begin(), ends.end());
   for (std::uint32_t j = 0; j < ends.size(); ++j) {
     Node& n = out.line.nodes_[ends[j]];
-    n.op = ExprOp::Read, n.index = j, n.count = 0, n.table = nullptr;
+    n.op = ExprOp::Read, n.index = j, n.count = 0, n.table = nullptr, n.field = nullptr;
   }
   stack = ends;
   while (!stack.empty()) {
@@ -296,7 +308,7 @@ struct Run {
       case ExprOp::LoopState: out = carry(row, f.states[n.index]); return;
       default: break;
     }
-    OpContext ctx{n.value, n.index, -1, n.table};
+    OpContext ctx = n.context();
     if (n.op == ExprOp::Column) {
       out = column(n, row, ctx, f);
       return;
@@ -305,7 +317,7 @@ struct Run {
       out = leaf(n, row, ctx, f);
       return;
     }
-    T x[3];
+    T x[kMostOperands];
     for (std::uint32_t k = 0; k < n.count; ++k) x[k] = slot(p.operands_[n.first + k], f);
     if ((row.flags & kDecision) && decisions != nullptr) ctx.side = decide(n, row, x);
     out = apply(row, x, ctx);
@@ -331,7 +343,7 @@ struct Run {
     if constexpr (std::is_same_v<D, DualD> || std::is_same_v<D, BoundD>) {
       if (occurrence.empty()) occurrence.assign(p.nodes_.size(), 0);
       const DecisionRef ref{n.graph_index, occurrence[&n - p.nodes_.data()]++};
-      double v[3];
+      double v[kMostOperands];
       for (std::uint32_t k = 0; k < n.count; ++k) v[k] = value_of(x[k]);
       const Decision d = row.decide(v);
       int side = -1;
@@ -407,14 +419,14 @@ struct Run {
     } else if constexpr (std::is_same_v<D, IntervalD>) {
       return enclose(row, x, ctx);
     } else if constexpr (std::is_same_v<D, IntervalDualD>) {
-      Interval v[3];
-      for (int k = 0; k < 3; ++k) v[k] = x[k].v;
+      Interval v[kMostOperands];
+      for (int k = 0; k < kMostOperands; ++k) v[k] = x[k].v;
       const Interval r = enclose(row, v, ctx);
       return T{r, row.interval_derivative(x, r, ctx)};
     } else {
-      Dual xd[3];
-      Err xe[3];
-      for (int k = 0; k < 3; ++k) {
+      Dual xd[kMostOperands];
+      Err xe[kMostOperands];
+      for (int k = 0; k < kMostOperands; ++k) {
         xd[k] = x[k].v;
         xe[k] = x[k].e;
       }
@@ -422,7 +434,7 @@ struct Run {
       Err e = row.f32_bound(xd, xe, r, ctx);
       // An operand with no finite bound leaves none here (Select's rule decides its own).
       if (row.op != ExprOp::Select)
-        for (int k = 0; k < 3; ++k) e.unbounded |= xe[k].unbounded;
+        for (int k = 0; k < kMostOperands; ++k) e.unbounded |= xe[k].unbounded;
       return T{r, finish(e, r, computes(row))};
     }
   }
@@ -499,8 +511,8 @@ void Program::evaluate(const Point& pt, std::span<double> out) const {
         case ExprOp::Le: v[i] = v[x[0]] <= v[x[1]] ? 1.0 : 0.0; break;
         case ExprOp::Select: v[i] = v[x[0]] != 0 ? v[x[1]] : v[x[2]]; break;
         default: {
-          const double a[3] = {v[x[0]], n.count > 1 ? v[x[1]] : 0, n.count > 2 ? v[x[2]] : 0};
-          v[i] = op_row(n.op).value(a, OpContext{n.value, n.index, -1, n.table});
+          const double a[kMostOperands] = {v[x[0]], n.count > 1 ? v[x[1]] : 0, n.count > 2 ? v[x[2]] : 0, n.count > 3 ? v[x[3]] : 0};
+          v[i] = op_row(n.op).value(a, n.context());
         }
       }
     }
