@@ -409,7 +409,7 @@ struct Sound {
 
 // What the track is made of, and nothing of where it is used: an edit that moves no narration finds it again.
 std::string sound_key(const Plan& plan, const std::string& file, double loudness) {
-  std::string s = "palladion.sound.v4 " + file + " " + number17(loudness) + " " + std::to_string(plan.length);
+  std::string s = "palladion.sound.v5 " + file + " " + number17(loudness) + " " + std::to_string(plan.length);
   for (std::size_t i = 0; i < plan.stems.size(); ++i)
     s += "\n" + plan.digests[i] + " " + std::to_string(plan.stems[i].start) + " " + std::to_string(plan.stems[i].duration) + " " +
          std::to_string(plan.stems[i].fadeOut) + " " + std::to_string(plan.stems[i].from) + " " +
@@ -608,6 +608,7 @@ bool master(Client& client, const MasterOptions& o) {
   };
   po.preset = o.preset, po.look = o.look, po.sink = o.sink, po.width = o.width, po.height = o.height;
   po.shutter_angle = o.shutter_angle, po.shutter_steps = o.shutter_steps, po.bits = o.bits;
+  po.output_transform = o.output_transform;
   po.cache = o.cache, po.cache_write = o.cache_write;
   po.out = work->path(), po.by_epoch = true;
   if (o.cache) po.store = chunks;
@@ -635,6 +636,7 @@ bool master(Client& client, const MasterOptions& o) {
     q.rate = plan->rate;
     q.sound = track.file, q.soundSamples = track.samples;
     q.output = beside.finished.string();
+    q.output_transform = ir::output_transform_of(o.output_transform).value_or(ir::OutputTransform::Srgb);
     if (!media::assemble(q, &error)) ok = say(error);
     const auto write = [&](const fs::path& file, const std::string& text) {
       return ir::write_file_atomic(file, std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()), error) ||

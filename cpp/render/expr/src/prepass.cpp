@@ -11,6 +11,7 @@
 #include <thread>
 #include <tuple>
 
+#include "palladion/render/expr/columns.h"
 #include "palladion/render/expr/emit.h"
 #include "palladion/render/expr/kernel_bindings.h"
 #include "palladion/render/expr/lowering.h"
@@ -466,8 +467,10 @@ std::shared_ptr<Surface> Prepass::prepare(const eval::Graph& graph, std::span<co
     auto t = compile_tape(*l, error);
     if (!t) return nullptr;
     s->aux = std::move(t->words);
+    put_samples(s->aux, t->headers(), *l);
   } else {
-    for (float c : l->constants) s->aux.push_back(std::bit_cast<std::uint32_t>(c));
+    s->aux = constant_words(*l);
+    put_samples(s->aux, std::uint32_t(l->constants.size()), *l);
     const std::uint32_t fresh = impl_->options.bench.nonce ? ++impl_->bench_serial : 0;
     auto& k = impl_->kernels[{l->structure, s->derivatives, fresh}];
     if (k) {

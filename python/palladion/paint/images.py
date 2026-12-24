@@ -1,0 +1,190 @@
+"""`ImagePaint`: a picture as an author writes it for a colour (C2, C5): paper, cloth, a photograph, a brush's own texture, and
+what a 3D surface is made of.
+
+Like a gradient it is a value: a shape that takes one gets a node of its own for it (`paint/node.py`), and so does a surface
+(`three_d/images.py`). On a shape it lies as the shape stands before the timeline, and from there on it goes with it."""
+
+from __future__ import annotations
+
+import math
+import os
+import tempfile
+from pathlib import Path
+
+import numpy as np
+
+from palladion import expr as X
+from palladion.expr import Expr, call_site
+from palladion.theme.colors import color as _color
+
+from .gradients import SPREADS, Paint, _number, _vector
+
+
+def _positive(v, what: str):
+    v = _number(v, what)
+    if isinstance(v, float) and v <= 0:
+        raise ValueError(f"{what} is more than 0, not {v:g}")
+    return v
+
+
+def _read(image) -> np.ndarray:
+    """The pixels of a file beside the script, by the rule for every file a script names."""
+    from palladion import files
+    from palladion.shader import source
+
+    name = os.fsdecode(image)
+    try:
+        data = files.read(name, files.beside(call_site()[0]))
+    except files.FileUnread as e:
+        raise FileNotFoundError(f"ImagePaint({name!r}): {e}. Put the picture beside the script, or in a directory there") from None
+    if data.lstrip()[:1] == b"<":
+        raise ValueError(f"ImagePaint({name!r}): a picture is a PNG, a JPEG, a WebP and the like; for an SVG file there is `P.SVGMobject`")
+    with tempfile.TemporaryDirectory() as d:  # under its own ending, by which ffmpeg knows some kinds
+        file = Path(d) / f"image{Path(name).suffix}"
+        file.write_bytes(data)
+        return source.decoded(file, f"ImagePaint({name!r})")
+
+
+def _array(image) -> np.ndarray:
+    from palladion.mobject.picture import _pixels
+    from palladion.shader import source
+
+    return source.checked(_pixels(image), "ImagePaint(...)")
+
+
+def _as_ink(pixels: np.ndarray) -> np.ndarray:
+    """The pixels of a picture that is to have one colour: as opaque as they are, or in one that has no transparency as
+    dark."""
+    alpha = pixels[:, :, 3]
+    if (alpha == 255).all():
+        alpha = 255 - np.rint(pixels[:, :, :3] @ np.array([.2126, .7152, .0722])).astype(np.uint8)
+    return np.dstack([np.full((*alpha.shape, 3), 255, np.uint8), alpha])
+
+
+class ImagePaint(Paint):
+    """A picture as a colour: `P.Circle(fill_color=P.ImagePaint("face.jpg"), fill_opacity=1)`. A PNG, JPEG or WebP
+    file beside the script and what else ffmpeg reads, or an array of pixels.
+
+    It covers the shape, in its own proportions, from the middle. `width=3` (or `height=`) makes one picture 3 units wide
+    and repeats it: paper, cloth, a wall. Both of them stretch it, and `repeat=4` is a quarter of the size that covers.
+    `offset=(.5, 0)` slides it by half a picture, along its own width, and `angle=` turns it about its middle; these four may follow a tracker
+    or `X.time()`, and `.animate.set_fill(P.ImagePaint(same, offset=(1, 0)))` moves it.
+
+    `across=` a group lays one picture over all of it: give each shape the same paint. `at=`, a point of the scene, is where
+    its middle lies. `spread` is what lies past its edges: "repeat" for one that has a size, "reflect" (a photograph of
+    paper has no seam then) or "pad", its outermost pixels; or two of them, across and up.
+    `color=` paints in one colour where the picture is opaque, or dark in one without transparency: a brush, a stamp.
+    `pixelated=True` keeps its pixels square.
+
+    **On a 3D surface,** `P.Sphere(color=P.ImagePaint("earth.jpg"))`, it fills the surface's own square of u and v once, upright:
+    round a sphere from pole to pole, round a cylinder's or a cone's side, on each face of a box, over the domain of a
+    `ParametricSurface`, and by the `uvs=` of a `Mesh`. `repeat=4`, or `repeat=(8, 2)`: so many times across and up. It
+    repeats where the surface closes and where `repeat`, a slide or a turn asks for more of it, and else pads. It has no
+    `width`, `at`, `across` or `color` there. `strength`: of a `normal=`, how far it leans the surface; of an `occlusion=`,
+    how much of it counts, up to 1."""
+
+    def __init__(self, image, *, width=None, height=None, repeat=None, offset=(0, 0), angle=0, at=None, across=None,
+                 spread=None, color=None, pixelated: bool = False, strength: float = 1.0):
+        named = isinstance(image, (str, bytes, os.PathLike))
+        self.pixels, self.name = (_read if named else _array)(image), os.fsdecode(image) if named else "an array"
+        self.color = None if color is None else _color(color)
+        if self.color is not None:
+            self.pixels = _as_ink(self.pixels)
+            self.pixels.flags.writeable = False
+        if repeat is not None and (width is not None or height is not None):
+            raise ValueError("width and height, or repeat, say how large a picture is: give one of them")
+        high, wide = self.pixels.shape[:2]
+        self.ratio = wide / high
+        if width is not None or height is not None:
+            w, h = (None if v is None else _positive(v, f"a picture's {n}") for n, v in (("width", width), ("height", height)))
+            self.sized, self.scale = "units", (h * self.ratio if w is None else w, w / self.ratio if h is None else h)
+        elif isinstance(repeat, (tuple, list)):
+            if len(repeat) != 2:
+                raise ValueError(f"repeat is one number or two, across and up, not {repeat!r}")
+            a, b = (_positive(v, "repeat") for v in repeat)
+            self.sized, self.scale = "box", (1 / a, 1 / b)
+        else:
+            n = _positive(1 if repeat is None else repeat, "repeat")
+            self.sized, self.scale = "cover", (1 / n, 1 / self.ratio / n)
+        self.offset, self.angle = _vector(offset, "offset"), _number(angle, "angle")
+        self.at, self.across = None if at is None else tuple(float(v) for v in _vector(at, "at")), across
+        self.said_spread = (spread, spread) if spread is None or isinstance(spread, str) else tuple(spread)
+        if len(self.said_spread) != 2 or not set(self.said_spread) <= {*SPREADS, None}:
+            raise ValueError(f"spread is one of {', '.join(map(repr, SPREADS))}, or two of them, not {spread!r}")
+        # One that covers its shape has no other side to show at its edge.
+        own = "reflect" if self.sized == "cover" and repeat is None else "repeat"
+        self.spread = tuple(s or own for s in self.said_spread)
+        self.pixelated, self.strength = bool(pixelated), float(strength)
+
+    def on_a_shape(self) -> None:
+        """Refuses what only a surface can do with it."""
+        if self.sized == "box" and (isinstance(self.angle, Expr) or self.angle):
+            raise ValueError("repeat=(a, b) stretches a picture to its shape, which cannot turn it too: give width=, or one "
+                             "number for repeat")
+        if self.strength != 1:
+            raise ValueError(f"{self!r} has a strength, which is a surface's normal= or occlusion='s: on a shape, fill_opacity= "
+                             "says how much of it is seen")
+
+    def __repr__(self) -> str:
+        return f"ImagePaint({self.name!r})"
+
+    def _numbers(self) -> list:
+        return [*self.scale, *self.offset, self.angle, *(self.color or ())]
+
+    def __eq__(self, other) -> bool:
+        if not isinstance(other, ImagePaint):
+            return NotImplemented
+        return self is other or not any(isinstance(x, Expr) for p in (self, other) for x in p._numbers()) and \
+            self._numbers() == other._numbers() and self.differs(other) is None
+
+    __hash__ = object.__hash__
+
+    def differs(self, other: ImagePaint) -> str | None:
+        """What keeps a paint from turning into another: all but its numbers is fixed for a scene."""
+        if self.pixels is not other.pixels and not np.array_equal(self.pixels, other.pixels):
+            return "are different pictures"
+        if (self.color is None) != (other.color is None):
+            return "are a picture in its own colours and one in a colour"
+        if self.spread != other.spread or self.pixelated != other.pixelated:
+            return "differ in spread or pixelated, which are fixed for the scene"
+        if (self.sized, self.at, self.across) != (other.sized, other.at, other.across):
+            return ("lie in different places: size both alike, by width and height or by repeat, with one at= and one across=, "
+                    "and move them by offset=")
+        return None
+
+    # A picture is (0, 0) to (1, 1) in its node's space. The node's scale, angle and translation take it to a space whose
+    # origin is the middle of where it lies.
+    def moves(self) -> tuple[tuple, tuple, tuple]:
+        """The translation, angle and scale of its node."""
+        return corner(self.offset, self.angle, self.scale), (self.angle,), (*self.scale, 1.0)
+
+    def moved(self, translation, angle, scale, color) -> ImagePaint:
+        """The same picture, where a node with these numbers has it."""
+        out = object.__new__(ImagePaint)
+        out.__dict__.update(self.__dict__)
+        out.offset = slid(translation, angle, scale)
+        out.angle, out.scale = angle, tuple(scale[:2])
+        out.color = None if self.color is None else color
+        return out
+
+
+def _turn(angle) -> tuple:
+    return (X.cos(angle), X.sin(angle)) if isinstance(angle, Expr) else (math.cos(angle), math.sin(angle))
+
+
+def corner(offset, angle, scale) -> tuple:
+    """Where the lower left corner of a picture is that is turned by `angle` and as large as `scale`, its middle `offset`
+    pictures from the origin along its own sides."""
+    c, s = _turn(angle)
+    x, y = ((o - .5) * n for o, n in zip(offset, scale))
+    return c * x - s * y, s * x + c * y, 0.0
+
+
+def slid(at, angle, scale) -> tuple:
+    """The offset of a picture whose lower left corner is `at`."""
+    c, s = _turn(angle)
+    out = (c * at[0] + s * at[1]) / scale[0] + .5, (c * at[1] - s * at[0]) / scale[1] + .5
+    return out if any(isinstance(v, Expr) for v in out) else tuple(round(v, 12) + 0.0 for v in out)
+
+
+__all__ = ["ImagePaint"]

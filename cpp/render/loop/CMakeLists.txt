@@ -174,7 +174,7 @@ set_tests_properties(pld_loop_sinks_test PROPERTIES TIMEOUT 300)
 
 # The output kinds (S16): engine.out.rgba8, engine.out.nv12 and engine.out.surface, their kernels in shaders/loop. They
 # read the composite's picture form by name (pld_render_context's header) and link no producer.
-pld_library(pld_loop_outputs SOURCES src/outputs.cpp PUBLIC_DEPS pld_graph pld_gpu DEPS pld_loop_shaders pld_render_context)
+pld_library(pld_loop_outputs SOURCES src/outputs.cpp src/output_blocks.cpp PUBLIC_DEPS pld_graph pld_gpu DEPS pld_loop_shaders pld_render_context pld_motion_composite)
 target_compile_options(pld_loop_outputs PRIVATE ${_pld_loop_prefix_map})
 
 # The composite and an output kind in one pass (fused_outputs.h): fused forms over the kinds above and the composite.
@@ -184,6 +184,7 @@ target_compile_options(pld_loop_fused_outputs PRIVATE ${_pld_loop_prefix_map})
 
 # The kinds' independent CPU reference (tests/output_reference.h), in no production library.
 add_library(pld_loop_output_reference STATIC tests/output_reference.cpp)
+target_link_libraries(pld_loop_output_reference PUBLIC pld_ir)
 target_compile_options(pld_loop_output_reference PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
 
 # On the trace device and the CPU: the kinds' registration, their Costs against what they dispatch (the drift tests),
@@ -218,7 +219,7 @@ if(APPLE)
 endif()
 
 # The conversion's identity case, the one test here that links the present path (pld_media, and through it cpp/rhi), as
-# a baseline only ("Beside, not on top"): the kinds' matrix rows held to kVideoTags (gated), and the present Converter's
+# a baseline only ("Beside, not on top"): the kinds' matrix rows held to videoTags (gated), and the present Converter's
 # NV12 against the kinds' bytes on a GPU (reported, not gated).
 pld_test(pld_loop_output_baseline_test SOURCES tests/output_baseline_test.cpp
   DEPS pld_loop_outputs pld_loop_output_reference pld_media LABELS gpu)

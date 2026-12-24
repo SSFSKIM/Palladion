@@ -877,6 +877,8 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::RadialGradient:
     case S::NodeKind::SoftPicture:
     case S::NodeKind::ImagePaint:
+    case S::NodeKind::Shader:
+    case S::NodeKind::ShaderValue:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
       p.geo = Geo::None;
@@ -1702,6 +1704,8 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::GroundColor:
     case S::PropertyId::LayerOpacity:
     case S::PropertyId::BlurSigma:
+    case S::PropertyId::ShaderElement:
+    case S::PropertyId::ShaderReach:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -2010,6 +2014,8 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::GroundColor:
     case S::PropertyId::LayerOpacity:
     case S::PropertyId::BlurSigma:
+    case S::PropertyId::ShaderElement:
+    case S::PropertyId::ShaderReach:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:

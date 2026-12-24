@@ -476,6 +476,7 @@ bool Preparer::run() {
 
   if (const S::Vec3* bg = comp_->background()) e_.background = {bg->x(), bg->y(), bg->z()};
   e_.look = comp_->look();
+  e_.effects = comp_->effects() && comp_->effects()->size() > 0;
   if (const S::Vec2* fs = comp_->frame_size()) e_.frame_size = {fs->x(), fs->y()};
   e_.view_group = comp_->view_group();  // a node, or none (validate_expressions' check_view_group)
   // Curves are flattened to 2^-16 of the frame's height, in frame units (0.033 px at
@@ -710,11 +711,10 @@ bool Preparer::run() {
     for (std::uint32_t i = 0; i < count; ++i) {
       const NodePrep& p = e_.nodes[i];
       if (p.kind == S::NodeKind::Surface || p.card == std::int32_t(i) || p.draws_2d()) e_.snapshot_nodes.push_back(i);
-      for (const auto& use : {p.fill_paint, p.stroke_paint})
-        if (use) {
-          e_.snapshot_nodes.push_back(use->node);
-          e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use->stops.begin(), use->stops.end());
-        }
+      p.each_paint([&](const NodePrep::PaintPrep& use) {
+        e_.snapshot_nodes.push_back(use.node);
+        e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use.stops.begin(), use.stops.end());
+      });
     }
     for (const Ordered& o : e_.ordered)  // where it is painted, and whether what holds that place shows
       e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), o.reach.begin(), o.reach.end());
@@ -785,6 +785,8 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::RadialGradient:
     case S::NodeKind::SoftPicture:
     case S::NodeKind::ImagePaint:
+    case S::NodeKind::Shader:
+    case S::NodeKind::ShaderValue:
       return true;
     case S::NodeKind::Camera:
       p.projection = n.kind_as_Camera()->projection();
@@ -819,7 +821,8 @@ bool Preparer::paints(std::uint32_t i) {
   e_.nodes[i].sourced = comp_->nodes()->Get(i)->part() == S::Part::Source ||
                         (e_.nodes[i].parent >= 0 && e_.nodes[std::size_t(e_.nodes[i].parent)].sourced);
   const S::Path2D* path = comp_->nodes()->Get(i)->kind_as_Path2D();
-  if (!path) return true;
+  const S::Surface* surface = comp_->nodes()->Get(i)->kind_as_Surface();
+  if (!path && !(surface && surface->maps())) return true;
   bool ok = true;
   const auto of = [&](const S::PaintUse* use) -> std::shared_ptr<const NodePrep::PaintPrep> {
     if (!use) return nullptr;
@@ -859,11 +862,18 @@ bool Preparer::paints(std::uint32_t i) {
       out->size = {data->width(), data->height()};
       out->tinted = g->tinted();
       out->pixelated = g->pixelated();
+      out->wrap_u = g->wrap_u(), out->wrap_v = g->wrap_v();
     }
     e_.pictures = e_.pictures || out->soft || out->image;
     return out;
   };
   NodePrep& p = e_.nodes[i];
+  if (surface) {
+    p.cut = float(surface->cut());
+    for (const S::SurfaceMap* m : *surface->maps())
+      if (auto paint = of(m->paint())) p.maps.push_back({m->kind(), std::move(paint), m->uv_set(), m->alpha(), float(m->strength())});
+    return ok;
+  }
   p.fill_paint = of(path->fill_paint());
   p.stroke_paint = of(path->stroke_paint());
   p.whole = path->source_type() == S::PathSource::NONE;
@@ -900,6 +910,24 @@ void Preparer::groups() {
       p.picture = !one_draw || leaves;
     }
     any = any || p.picture || p.part != S::Part::Content;
+    p.fades = p.isolate && p.kind == S::NodeKind::Group;
+  }
+  // Up from each node whose mode asks for it, and into whatever a node that may stand elsewhere can stand in.
+  std::vector<std::int32_t> into;
+  const auto around = [&](const NodePrep& p) {
+    into.push_back(p.parent);
+    if (p.ordered)
+      for (std::uint32_t by : p.ordered->reach) into.push_back(e_.nodes[by].parent);
+  };
+  for (const NodePrep& p : e_.nodes)
+    if (p.blend != S::BlendMode::Normal && p.blend != S::BlendMode::Plus) around(p);
+  while (!into.empty()) {
+    const std::int32_t at = into.back();
+    into.pop_back();
+    if (at < 0 || e_.nodes[std::size_t(at)].mixes) continue;
+    NodePrep& p = e_.nodes[std::size_t(at)];
+    p.mixes = true;
+    if (!p.isolate) around(p);
   }
   if (!any) return;
   for (std::uint32_t i = 0; i < count; ++i)
@@ -1060,6 +1088,16 @@ bool Preparer::geometry(std::uint32_t i) {
           return invalid(name + ": its mesh resource " + why, std::int32_t(i));
         if (mesh->colors() && mesh->colors()->size())
           return unsupported(name + ": a mesh's colours per vertex are not drawn yet", std::int32_t(i));
+        for (std::uint32_t k = 0; s.maps() && k < s.maps()->size(); ++k) {
+          const S::SurfaceMap& m = *s.maps()->Get(k);
+          const auto* uvs = m.uv_set() ? mesh->uvs2() : mesh->uvs();
+          const bool leans = m.kind() == S::SurfaceMapKind::Normal;
+          if (!uvs || !uvs->size() || (leans && (!mesh->tangents() || !mesh->tangents()->size()))) {
+            d_.add(ir::code("SURFACE_MAP_INVALID"), name + ": its mesh has no " + (uvs && uvs->size() ? "tangents" : "coordinates") +
+                                                        " for its " + S::EnumNameSurfaceMapKind(m.kind()) + " image");
+            return false;
+          }
+        }
         const std::size_t vertices = (mesh->positions() ? mesh->positions()->size() : 0) / 3;
         for (std::size_t k = 0; k < vertices; ++k)
           extend(p.local_bounds, mesh->positions()->Get(std::uint32_t(3 * k)),
@@ -1296,8 +1334,13 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
 /// in the order the outputs name them (the SDK's own), and a read's index its place in `leaves`, which has the scene's
 /// (KernelInfo). A frame's key has its bytes, and a frame draws one function whatever else its scene holds: the whole
 /// scene numbers its nodes and reads by all of it, one frame's own package (core/reach.py) by what that frame needs.
-Graph extract(const Graph& graph, std::span<const std::uint32_t> outputs, std::vector<std::uint32_t>& renumbered,
-              std::vector<std::uint32_t>& leaves) {
+///
+/// What reads a table at a place that is the same all over the surface is one number a step: the largest such parts are
+/// Reads of the kernel, and `values` has their nodes in `graph`, a leaf below kReadLeaf its place there. A table read at a
+/// place that differs from point to point is the kernel's own, which names it by its content: `resources` are the package's.
+Graph extract(const Graph& graph, std::span<const NodeFacts> facts, std::span<const std::uint32_t> outputs,
+              std::span<const ir::ResourceSlot> resources, std::vector<std::uint32_t>& renumbered, std::vector<std::uint32_t>& leaves,
+              std::vector<std::uint32_t>& values) {
   NodeMarks placed(graph.nodes.size());  // each with its place in the part
   std::vector<std::uint32_t> stack;
   Graph out;
@@ -1307,6 +1350,16 @@ Graph extract(const Graph& graph, std::span<const std::uint32_t> outputs, std::v
     while (!stack.empty()) {
       const std::uint32_t x = stack.back();
       const ExprNode& from = graph.nodes[x];
+      const NodeFacts& f = facts[x];
+      if (f.sampled && !f.free && f.params == 0 && from.type == ExprType::F64) {
+        stack.pop_back();
+        if (!placed.mark(x)) continue;
+        placed.value(x) = std::uint32_t(out.nodes.size());
+        out.nodes.push_back({.op = ExprOp::Read, .index = std::uint32_t(leaves.size())});
+        leaves.push_back(std::uint32_t(values.size()));
+        values.push_back(x);
+        continue;
+      }
       if (placed.mark(x)) {
         placed.value(x) = kWaits;
         const ExprNode::Operands operands = from.operands();
@@ -1324,6 +1377,12 @@ Graph extract(const Graph& graph, std::span<const std::uint32_t> outputs, std::v
       if (n.op == ExprOp::Read) {
         n.index = std::uint32_t(leaves.size());
         leaves.push_back(kReadLeaf | from.index);
+      }
+      if (n.op == ExprOp::Sampled) {
+        const ir::Hash& content = resources[from.resource].hash;
+        const auto at = std::ranges::find(out.contents, content);
+        n.resource = std::uint32_t(at - out.contents.begin());
+        if (at == out.contents.end()) out.contents.push_back(content);
       }
       out.nodes.push_back(std::move(n));
     }
@@ -1364,9 +1423,13 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   p.surface_varies = varies(outputs);
   p.surface_time = timed(outputs);
 
-  std::vector<std::uint32_t> renumbered;
+  std::vector<std::uint32_t> renumbered, values;
   KernelInfo& k = p.kernel;
-  std::vector<std::uint8_t> bytes = serialize(extract(e_.graph, outputs, renumbered, k.leaves));
+  std::vector<std::uint8_t> bytes = serialize(extract(e_.graph, facts_, outputs, e_.container->resources, renumbered, k.leaves, values));
+  if (!values.empty()) {
+    k.values = compile(values, 0, [&] { return name + "'s surface, the tables it reads"; }, std::int32_t(i));
+    if (!k.values) return false;
+  }
   k.hash = ir::blake3(bytes);
   e_.derived.emplace(k.hash, std::move(bytes));
   std::copy(renumbered.begin(), renumbered.end(), k.outputs.begin());
@@ -2311,22 +2374,26 @@ EvaluatedPaint picture_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPr
   for (std::int32_t m = std::int32_t(use.source); m != use.common; m = e.nodes[std::size_t(m)].parent) {
     const EvaluatedNode& n = scene.node(std::uint32_t(m));
     if (n[S::PropertyId::Visible][0] == 0) return g;
+    if (use.placed) continue;
     opacity *= n[S::PropertyId::Opacity][0];
-    if (!use.placed) fade(std::uint32_t(m));
+    fade(std::uint32_t(m));
   }
   if (use.placed) {  // the source shows and fades where it stands, and the user in the layers it stands in itself
     if (!scene.node(use.source).visible) return g;
-    const auto over = [&](std::uint32_t of) {
-      return layers_over(of, [&](std::uint32_t m) { return e.nodes[m].parent; },
-                         [&](std::uint32_t m) -> std::optional<std::uint32_t> {
-                           const Ordered* o = e.nodes[m].ordered;
-                           const Ordered::Entry* by = o ? o->at(scene.node(m)[S::PropertyId::Order][0]) : nullptr;
-                           return by ? std::optional(by->node) : std::nullopt;
-                         });
+    const auto parent = [&](std::uint32_t m) { return e.nodes[m].parent; };
+    const auto host = [&](std::uint32_t m) -> std::optional<std::uint32_t> {
+      const Ordered* o = e.nodes[m].ordered;
+      const Ordered::Entry* by = o ? o->at(scene.node(m)[S::PropertyId::Order][0]) : nullptr;
+      return by ? std::optional(by->node) : std::nullopt;
     };
-    const std::vector<std::uint32_t> users = over(user);
-    for (const std::uint32_t m : over(use.source))
-      if (std::find(users.begin(), users.end(), m) == users.end()) fade(m);
+    const auto alone = [](const std::vector<std::uint32_t>& over, const std::vector<std::uint32_t>& users, const auto& take) {
+      for (const std::uint32_t m : over)
+        if (std::find(users.begin(), users.end(), m) == users.end()) take(m);
+    };
+    const auto fades = [&](std::uint32_t m) { return e.nodes[m].fades; };
+    alone(layers_over(use.source, parent, host), layers_over(user, parent, host), fade);
+    alone(opacities_over(use.source, parent, host, fades), opacities_over(user, parent, host, fades),
+          [&](std::uint32_t m) { opacity *= scene.node(m)[S::PropertyId::Opacity][0]; });
   }
   g.alpha = (opacity > 0 ? std::min(opacity, 1.0) : 0) * layers;
   if (g.alpha == 0) return g;
@@ -2362,6 +2429,17 @@ EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& 
   EvaluatedPaint g;
   if (use.stops.empty() && !use.image) return g;
   g.place = use.place;
+  if (use.image) {  // T R S of its own, before the place
+    const EvaluatedNode& own = scene.node(use.node);
+    const auto &t = own[S::PropertyId::Translation], &s = own[S::PropertyId::Scale];
+    const double a = own[S::PropertyId::Angle][0];
+    if (t[0] != 0 || t[1] != 0 || s[0] != 1 || s[1] != 1 || a != 0) {
+      const double c = std::cos(a), n = std::sin(a);
+      const std::array<double, 6> m{c * s[0], n * s[0], -n * s[1], c * s[1], t[0], t[1]}, q = g.place;
+      for (std::size_t k = 0; k < 6; k += 2)
+        for (std::size_t r = 0; r < 2; ++r) g.place[k + r] = q[r] * m[k] + q[2 + r] * m[k + 1] + (k == 4 ? q[4 + r] : 0);
+    }
+  }
   if (use.box) {
     auto b = user.paint_box;
     double w = b[2] - b[0], h = b[3] - b[1];
@@ -2381,6 +2459,7 @@ EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& 
     g.size = use.size;
     g.tinted = use.tinted;
     g.pixelated = use.pixelated;
+    g.wrap_u = use.wrap_u, g.wrap_v = use.wrap_v;
     return g;
   }
   double last = 0;
@@ -2428,6 +2507,7 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
   };
   if (const auto& use = e.nodes[i].fill_paint) out->fill = of(*use);
   if (const auto& use = e.nodes[i].stroke_paint) out->stroke = of(*use);
+  for (const NodePrep::MapPrep& m : e.nodes[i].maps) out->maps.push_back(of(*m.paint));
   return out;
 }
 
@@ -2476,6 +2556,10 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
       n.opacity = p.part == S::Part::Clip                      ? 0.0
                   : parent && takes_room(p.part)         ? parent->opacity * n[S::PropertyId::Opacity][0]
                                                                : n[S::PropertyId::Opacity][0];
+      n.within = parent && takes_room(p.part) && !nodes[std::size_t(p.parent)].fades
+                     ? parent->within * n[S::PropertyId::Opacity][0]
+                 : p.part == S::Part::Clip ? 0.0
+                                           : n[S::PropertyId::Opacity][0];
       n.stroke_scale =
           parent ? parent->stroke_scale * n[S::PropertyId::StrokeScale][0] : n[S::PropertyId::StrokeScale][0];
       break;
@@ -2501,6 +2585,7 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
     n.local.fill(nan);
     n.world.fill(nan);
     n.opacity = nan;
+    n.within = nan;
     n.stroke_scale = nan;
     n.bounds.min.fill(nan);
     n.bounds.max.fill(nan);
@@ -2924,9 +3009,18 @@ void SceneEvaluator::release_scratch() const {
 }
 
 std::vector<double> SceneEvaluator::surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const {
-  std::vector<double> out;
-  for (std::uint32_t leaf : impl_->nodes[node].kernel.leaves)
-    out.push_back(leaf == kTimeLeaf ? FrameGrid::seconds(scene.time) : scene.reads[leaf & ~kReadLeaf]);
+  return leaf_values(impl_->nodes[node].kernel, scene.time, scene.reads);
+}
+
+bool SceneEvaluator::fades_as_one(std::uint32_t node) const { return impl_->nodes[node].fades; }
+
+std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads) {
+  const double seconds = FrameGrid::seconds(time);
+  std::vector<double> values(k.values ? k.values->output_count() : 0), out;
+  if (k.values) k.values->evaluate(Point{seconds, {}, reads}, std::span<double>(values));
+  out.reserve(k.leaves.size());
+  for (std::uint32_t leaf : k.leaves)
+    out.push_back(leaf == kTimeLeaf ? seconds : leaf & kReadLeaf ? reads[leaf & ~kReadLeaf] : values[leaf]);
   return out;
 }
 

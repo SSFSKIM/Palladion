@@ -626,6 +626,8 @@ class Lens:
         for node in nodes:
             if node.parent is not None and node.parent.type_name == "MorphPoints":
                 continue  # an invisible point or a copy the bake samples
+            if node.casts is not None or node.parent is not None and node.parent.casts is not None:
+                continue  # an object's shadow, which leaves with the drawing it reads
             check(node, _stated_exprs(node), drawn_by.get(id(node)))
             for clip in node.clips():
                 fields = (clip.start, clip.end, clip.rate, clip.expr, clip.spring)

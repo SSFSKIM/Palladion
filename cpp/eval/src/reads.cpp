@@ -754,8 +754,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       }
     }
   };
-  // A use of the picture of a node that may stand elsewhere, or whose user may: whether the source shows, and the layers
-  // the one is in and the other is not (scene.cpp picture_of), whichever places they take.
+  // A use of the picture of a node that may stand elsewhere, or whose user may: whether the source shows, and what fades
+  // the one and not the other (scene.cpp picture_of), whichever places they take.
   const auto layers = [&](std::size_t s, std::uint32_t user, std::uint32_t source) {
     const auto listed = [&](std::uint32_t m) { return comp->nodes()->Get(m)->order_by(); };
     bool placed = false;
@@ -768,7 +768,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     std::set<std::uint32_t> known(over.begin(), over.end());
     for (std::size_t k = 0; k < over.size(); ++k) {
       const std::uint32_t m = over[k];
-      waits_for(s, prop(m, S::PropertyId::LayerOpacity));
+      waits_for(s, prop(m, S::PropertyId::LayerOpacity)), waits_for(s, prop(m, S::PropertyId::Opacity));
       if (listed(m) && listed(m)->size()) waits_for(s, prop(m, S::PropertyId::Order));
       if (const std::int32_t a = up(m); a >= 0 && known.insert(std::uint32_t(a)).second) over.push_back(std::uint32_t(a));
       if (const auto* by = listed(m))
@@ -810,10 +810,12 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       waits_for(geometry(i), prop(i, S::PropertyId::Choice));
     if (uses_paint(*comp->nodes()->Get(i))) {
       waits_for(gradient(i), geometry(i));
-      const S::Path2D& path = *comp->nodes()->Get(i)->kind_as_Path2D();
-      for (const S::PaintUse* use : {path.fill_paint(), path.stroke_paint()}) {
-        if (!use || use->node() >= count) continue;  // validation refuses it
-        for (S::PropertyId p : kGradientProps) waits_for(gradient(i), prop(use->node(), p));
+      for (const S::PaintUse* use : paint_uses(*comp->nodes()->Get(i))) {
+        if (use->node() >= count) continue;  // validation refuses it
+        if (comp->nodes()->Get(use->node())->kind_as_ImagePaint())
+          for (S::PropertyId p : kImageProps) waits_for(gradient(i), prop(use->node(), p));
+        else
+          for (S::PropertyId p : kGradientProps) waits_for(gradient(i), prop(use->node(), p));
         if (const S::SoftPicture* soft = comp->nodes()->Get(use->node())->kind_as_SoftPicture(); soft && soft->source() < count) {
           const std::size_t s = gradient(i);
           const std::uint32_t source = soft->source();

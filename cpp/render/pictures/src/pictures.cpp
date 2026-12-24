@@ -1,0 +1,188 @@
+#include "palladion/render/pictures/pictures.h"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+#include "palladion/ir/schema.h"
+
+namespace palladion::render::pictures {
+namespace {
+
+using Texel = std::array<float, 4>;
+
+double to_linear(double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); }
+
+/// The light of each byte, and the byte nearest to each light, in the encoded values.
+struct Curve {
+  std::array<float, 256> light;
+  std::array<float, 256> above;  // the light half way to the next byte
+  std::array<std::uint8_t, 4097> first;
+  Curve() {
+    for (int k = 0; k < 256; ++k) light[std::size_t(k)] = float(to_linear(k / 255.0)), above[std::size_t(k)] = k < 255 ? float(to_linear((k + 0.5) / 255.0)) : 2.0f;
+    int b = 0;
+    for (int k = 0; k <= 4096; ++k) {
+      while (above[std::size_t(b)] <= float(k) / 4096.0f) ++b;
+      first[std::size_t(k)] = std::uint8_t(b);
+    }
+  }
+  std::uint8_t encoded(float v) const {
+    v = std::clamp(v, 0.0f, 1.0f);
+    std::uint8_t b = first[std::size_t(v * 4096.0f)];
+    while (above[b] <= v) ++b;
+    return b;
+  }
+};
+const Curve& curve() {
+  static const Curve c;
+  return c;
+}
+
+/// A texel of a normal map as a unit vector, 0 to 1; one that points nowhere is upright.
+Texel unit(const std::uint8_t* p) {
+  const float x = p[0] / 127.5f - 1, y = p[1] / 127.5f - 1, z = p[2] / 127.5f - 1, length = std::sqrt(x * x + y * y + z * z);
+  const float s = length > 0.05f ? 0.5f / length : 0;
+  return {x * s + 0.5f, y * s + 0.5f, s > 0 ? z * s + 0.5f : 1, p[3] * (1.0f / 255.0f)};
+}
+
+/// Which texels one of a copy covers on one side, and how much of each: at most four, as a side at least halves.
+struct Cover {
+  std::uint32_t from = 0, count = 0;
+  std::array<float, 4> share{};
+};
+std::vector<Cover> covers(std::uint32_t of, std::uint32_t to) {
+  std::vector<Cover> all(to);
+  for (std::uint64_t k = 0; k < to; ++k) {
+    // In parts of 1 / to of a texel, so the shares are exact.
+    const std::uint64_t low = k * of, high = low + of;
+    Cover& c = all[k];
+    c.from = std::uint32_t(low / to);
+    for (std::uint64_t t = c.from; t * to < high; ++t) c.share[c.count++] = float(double(std::min((t + 1) * to, high) - std::max(t * to, low)) / double(of));
+  }
+  return all;
+}
+
+template <Kind kind>
+void copies(std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> pixels, std::uint8_t* to) {
+  const Curve& c = curve();
+  std::vector<Texel> had, made, line(width);
+  const auto row = [&](std::uint32_t y, std::uint32_t w) -> const Texel* {
+    if (!had.empty()) return had.data() + std::size_t(y) * w;
+    const std::uint8_t* p = pixels.data() + std::size_t(y) * w * 4;
+    if constexpr (kind == Kind::Normals) {
+      for (std::uint32_t x = 0; x < w; ++x, p += 4) line[x] = unit(p);
+      return line.data();
+    }
+    for (std::uint32_t x = 0; x < w; ++x, p += 4)
+      for (std::size_t k = 0; k < 4; ++k) line[x][k] = kind == Kind::Color && k < 3 ? c.light[p[k]] : float(p[k]) * (1.0f / 255.0f);
+    return line.data();
+  };
+  while (width > 1 || height > 1) {
+    const std::uint32_t w = std::max(1u, width / 2), h = std::max(1u, height / 2);
+    const std::vector<Cover> across = covers(width, w), down = covers(height, h);
+    made.assign(std::size_t(w) * h, {});
+    std::vector<Texel> plain(kind == Kind::Color ? w : 0);
+    for (std::uint32_t y = 0; y < h; ++y) {
+      Texel* out = made.data() + std::size_t(y) * w;
+      std::fill(plain.begin(), plain.end(), Texel{});
+      for (std::uint32_t j = 0; j < down[y].count; ++j) {
+        const Texel* in = row(down[y].from + j, width);
+        for (std::uint32_t x = 0; x < w; ++x) {
+          const Cover& a = across[x];
+          for (std::uint32_t i = 0; i < a.count; ++i) {
+            const Texel& t = in[a.from + i];
+            const float share = a.share[i] * down[y].share[j];
+            if constexpr (kind == Kind::Color) {
+              for (std::size_t k = 0; k < 3; ++k) out[x][k] += t[k] * t[3] * share, plain[x][k] += t[k] * share;
+              out[x][3] += t[3] * share;
+            } else {
+              for (std::size_t k = 0; k < 4; ++k) out[x][k] += t[k] * share;
+            }
+          }
+        }
+      }
+      for (std::uint32_t x = 0; x < w; ++x) {
+        Texel& t = out[x];
+        if constexpr (kind == Kind::Color)
+          for (std::size_t k = 0; k < 3; ++k) t[k] = t[3] > 0 ? t[k] / t[3] : plain[x][k];
+        for (std::size_t k = 0; k < 4; ++k) *to++ = kind == Kind::Color && k < 3 ? c.encoded(t[k]) : std::uint8_t(std::clamp(t[k], 0.0f, 1.0f) * 255.0f + 0.5f);
+      }
+    }
+    std::swap(had, made);
+    width = w, height = h;
+  }
+}
+
+constexpr std::uint32_t kVersion = 1;
+const char* layout_name(Kind k) { return k == Kind::Color ? "picture.color" : k == Kind::Normals ? "picture.normals" : "picture.numbers"; }
+
+class Loader final : public loop::ResidentLoader {
+ public:
+  Loader(Kind kind, ResourceFn resources) : kind_(kind), resources_(std::move(resources)) {}
+  loop::ResidentLayout measure(const ir::Hash& id) const override {
+    const auto bytes = resources_ ? resources_(id) : std::span<const std::uint8_t>{};
+    flatbuffers::Verifier v(bytes.data(), bytes.size());
+    if (bytes.empty() || !v.VerifyBuffer<schema::ImageData>(nullptr)) throw std::runtime_error("picture " + id.hex() + " is no ImageData");
+    const auto& image = *flatbuffers::GetRoot<schema::ImageData>(bytes.data());
+    if (!image.width() || !image.height() || !image.pixels() || image.pixels()->size() != std::uint64_t(image.width()) * image.height() * 4)
+      throw std::runtime_error("picture " + id.hex() + " has not the pixels of its size");
+    if (std::max(image.width(), image.height()) > kMostSide)
+      throw std::runtime_error("picture " + id.hex() + " is " + std::to_string(image.width()) + " x " + std::to_string(image.height()) + "; a texture has at most " + std::to_string(kMostSide) + " a side");
+    loop::ResidentLayout out;
+    out.texture = texture(kind_, image.width(), image.height());
+    out.bytes = gpu::textureBytes(out.texture);
+    return out;
+  }
+  void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> to) const override {
+    if (to.size() != layout.bytes) throw std::invalid_argument("picture " + id.hex() + ": memory of another size");
+    const auto& image = *flatbuffers::GetRoot<schema::ImageData>(resources_(id).data());
+    pictures::write(kind_, image.width(), image.height(), {image.pixels()->data(), image.pixels()->size()}, to);
+  }
+
+ private:
+  static constexpr std::uint32_t kMostSide = 16384;  // what every device of ours has
+  const Kind kind_;
+  const ResourceFn resources_;
+};
+
+}  // namespace
+
+gpu::TextureDesc texture(Kind kind, std::uint32_t width, std::uint32_t height) {
+  gpu::TextureDesc d;
+  d.format = kind == Kind::Color ? gpu::Format::RGBA8UnormSrgb : gpu::Format::RGBA8Unorm;
+  d.width = width, d.height = height;
+  d.levels = std::uint32_t(std::bit_width(std::max(width, height)));
+  d.usage = gpu::kTexSampled | gpu::kTexCopyDst;
+  return d;
+}
+
+void write(Kind kind, std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> pixels, std::span<std::byte> to) {
+  std::memcpy(to.data(), pixels.data(), pixels.size());
+  auto* rest = reinterpret_cast<std::uint8_t*>(to.data()) + pixels.size();
+  if (kind == Kind::Normals) {
+    auto* texel = reinterpret_cast<std::uint8_t*>(to.data());
+    for (std::size_t i = 0; i < pixels.size(); i += 4) {
+      const Texel t = unit(pixels.data() + i);
+      for (std::size_t k = 0; k < 3; ++k) texel[i + k] = std::uint8_t(t[k] * 255.0f + 0.5f);
+    }
+  }
+  if (kind == Kind::Color) copies<Kind::Color>(width, height, pixels, rest);
+  else if (kind == Kind::Normals) copies<Kind::Normals>(width, height, pixels, rest);
+  else copies<Kind::Numbers>(width, height, pixels, rest);
+}
+
+loop::ResidentRequest request(Kind kind, std::vector<ir::Hash> pictures, ResourceFn resources) {
+  loop::ResidentRequest r;
+  r.layout = layout_name(kind);
+  r.version = kVersion;
+  r.contents = std::move(pictures);
+  r.loader = std::make_shared<Loader>(kind, std::move(resources));
+  return r;
+}
+
+}  // namespace palladion::render::pictures

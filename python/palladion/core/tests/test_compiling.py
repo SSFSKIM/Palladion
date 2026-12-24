@@ -16,6 +16,7 @@ from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid,
                             LinearPath, Morph, ParametricCurve, Path, PathSwitch, SampledCurve, Scene, Surface, Text, Tracker)
 from palladion.core import nodes as N
 from palladion.core import timing as T
+from palladion.core.shaders import Shader, ShaderValue
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.timeline.trails import TraceNode
@@ -154,6 +155,8 @@ def one_of(cls: type) -> N.Node:
         N.SoftPicture: lambda: N.SoftPicture(Path(*SQUARE)),
         N.WholePicture: lambda: N.WholePicture(N.SoftPicture(Path(*SQUARE))),
         N.ImagePaint: lambda: N.ImagePaint(np.zeros((2, 3, 4), np.uint8)),
+        ShaderValue: lambda: ShaderValue("tint", 0, 3),
+        Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),
     }
     assert cls in makers, f"{cls.__name__}: add it here, and check compiling() restores what it holds"
     return makers[cls]()

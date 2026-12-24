@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <functional>
 #include <span>
 
 #include "palladion/graph/preset.h"
@@ -113,13 +114,29 @@ std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s) {
   return out;
 }
 
+const char* package_texel_kind(schema::TexelFormat f) {
+  static const char* const ids[] = {"package.texel.half", "package.texel.half2", "package.texel.half4", "package.texel.float", "package.texel.float2",
+                                    "package.texel.float4", "package.texel.uint", "package.texel.uint2", "package.texel.uint4"};
+  return ids[std::size_t(f)];
+}
+
+bool package_values_in_memory(const scene::ShaderCall& c) {
+  return 4 * (c.values.size() + c.values.size() % 2) + 8 * (c.textures.size() + c.samplers.size()) > 80;
+}
+
+Params package_params(const scene::ShaderCall& c) {
+  Params p{Value::of(c.hash), Value::u32(package_values_in_memory(c))};
+  if (c.point == schema::ShaderPoint::DataTexel) p.push_back(Value::u32(c.width)), p.push_back(Value::u32(c.height));
+  return p;
+}
+
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots) {
   GraphBuilder b(registry);
   const scene::View& view = *d.view;
   const scene::Scene3& s3 = *d.scene3;
 
   // The 3D view: one node, or one per step when anything 3D varies inside the shutter.
-  const bool has3d = !s3.draws.empty() || !s3.cards.empty() || scene::lit(s3);
+  const bool has3d = !s3.runs.empty() || !s3.cards.empty() || scene::lit(s3);
   const std::size_t all = has3d ? scene::scene3_steps(d) : 1;
   // A caller that takes two views for a shutter takes one where only light changes in it: under the mean of its steps,
   // which is what their pictures would add up to, or as it is in the middle where a lamp turns or moves. Not under an
@@ -173,11 +190,21 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size), look},
                  {std::move(view_in), std::move(overlay_in)});
   }
-  b.picture(comp);
+  // A texture that a shader makes reads those that others make for it, in the order of its fields.
+  std::function<std::vector<Input>(const scene::ShaderCall&)> made = [&](const scene::ShaderCall& c) {
+    std::vector<Input> all;
+    for (const scene::ShaderCall::Texture& t : c.textures)
+      if (t.made) all.push_back(Input::of(b.add(package_texel_kind(t.made->format), package_params(*t.made), {made(*t.made)})));
+    return all;
+  };
+  NodeRef shown = comp;
+  for (const auto& e : d.effects)
+    shown = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, package_params(*e), {{Input::of(shown)}, made(*e)});
+  b.picture(shown);
   // One node per output asked for, each reading the picture; the cache write roots the rgba8 node, the frames output's
   // when both are asked (one node: equal hashes merge).
-  for (OutputKind o : roots.outputs) b.root(RootKind::Output, b.add(output_kind_id(o), {}, {{Input::of(comp)}}));
-  if (roots.cache_write) b.root(RootKind::CacheWrite, b.add(output_kind_id(OutputKind::Rgba8), {}, {{Input::of(comp)}}));
+  for (OutputKind o : roots.outputs) b.root(RootKind::Output, b.add(output_kind_id(o), {}, {{Input::of(shown)}}));
+  if (roots.cache_write) b.root(RootKind::CacheWrite, b.add(output_kind_id(OutputKind::Rgba8), {}, {{Input::of(shown)}}));
   if (roots.ids) b.root(RootKind::Ids, comp);
   return b.build();
 }

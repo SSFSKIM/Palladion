@@ -1,0 +1,154 @@
+# What cinematic 2D asks of the engine
+
+A study for `C2` in `docs/doperpowers/specs/2026-12-05-phase1-studio-visual-core.md`, made on 2026-12-23 after the owner raised the bar from "Kurzgesagt-class" to "how cinematic 2D animations would need". The owner had just named four kinds of film to hold it up beside: lit and painterly (Klaus), living hand-drawn line (Wolfwalkers, Ghibli), bold graphic action (Spider-Verse, Arcane's 2D effects), refined design in motion.
+
+**Status:** the owner judged the clips on 2026-12-24: three of the four shots reach the bar, the painterly one does not (last section). It is being made again.
+
+## In short
+
+1. **The largest gap is not in the renderer.** With the same drawings and the same motion, flat fills and even strokes come close to the target in three of the four shots. What an author lacks is a way to get drawings in, to bend them, and to time them.
+2. **The lit, painterly look is the exception.** There the renderer is the gap: painted pictures, light laid on the figure in shapes, a room that answers the lamp.
+3. **Painted backgrounds, faces, hands and crowds come from an image model, and everything that acts comes from code.** The whole study used 49 generated pictures for $2.28. Code alone kept the light, the staging and the acting and lost the faces, the hands and the richness.
+4. **It is affordable.** Today's engine draws these frames in 1 to 2 ms of GPU time at 1080p and 3 to 5 ms at 4K on the L4. What is missing adds an estimated 1 to 5 ms at 1080p, most of it the lens.
+
+## What was made
+
+One sequence of about 35 seconds, "how a stick and a shadow measured the Earth", at 1920 x 1080 and 24 frames a second. Everything is in `~/.local/share/palladion-cinematic-2d/` on the MacBook; no picture is in the repository.
+
+| Shot | Look | What it tests |
+|---|---|---|
+| 1. Storm at the lighthouse, 7 s | bold graphic | drawn effects: water, fire, smoke, spray, an impact |
+| 2. The scholar by lamplight, 7.5 s | lit and painterly | acting with the whole body, a key light that moves |
+| 3. Noon in Syene, 8 s | living line and wash | a camera through depth, a crowd, painted and coded figures in one hand |
+| 4. The shadow becomes the diagram, 11 s | refined design | teaching: one continuous change, true geometry (the angle is 7.200 degrees in every frame) |
+
+Shot 2's man was also drawn in the other three looks on the same rig and motion. Shot 3's camera, lens, shutter and finish are `C4`'s, from its prototype.
+
+Each shot exists as the target; as *today* (flat fills in one colour, even strokes, plain opacity, any motion); as *planned* (what this week's work adds: gradients, blend modes, groups, one-width blurs, shadows and glows); as *code* (every painted asset replaced by what code draws); and once without each ingredient. All of it is drawn by a kit in Python (`src/kit.py`), not by the engine.
+
+**The word "today" was checked.** Eight frames were drawn again by the real engine through the SDK: at full size they are hard to tell apart (mean difference 0.3 to 2.6 codes of 255, almost all on one-pixel edges). Two clips held small things the engine cannot do and were corrected. The drawings themselves reach today's engine only by hand-written tracing: no such command is on `main`.
+
+## What a viewer misses, most seen first
+
+By eye, on the moving clips, by whoever made each shot and by me on stills and frame sequences. Nobody but the owner has judged them at playing speed.
+
+| | Ingredient | Where it decides | Hardly seen in |
+|---|---|---|---|
+| 1 | **The drawing itself:** designed silhouettes for waves, fire, figures. Soft particles in their place look like another, cheaper film | 1, 2, 3 | |
+| 2 | **Light laid on the form,** and the room that answers the lamp | 2: without it he is a sticker on a painting, and lifting the lamp means nothing | the other looks do without it |
+| 3 | **Depth and a camera that moves through it,** with focus | 3: without it the child shrinks into a flat crowd | 1, 4 |
+| 4 | **Timing:** holds, rush, parts that start one after another, drag | all four; without it the man rises like a lift, the wave has no threat | stills show none of this |
+| 5 | **Gradients with grain** | 4: they are its light, air and depth | 1 |
+| 6 | **One continuous change** where shapes become other shapes | 4: it is the argument | |
+| 7 | **Drawn views** of a head, exchanged as it turns | 2 | |
+| 8 | **Life at the edges:** a crowd that breathes, birds, awnings | 3 | |
+| 9 | **Washes, paper, painted texture** | 3, 2 | 1, 4 |
+| 10 | **Glow, dust, air** | 2 | 3 |
+| 11 | **Shade edges hard in one place and soft in another** | 2: all soft looks airbrushed, all hard looks like cut paper | |
+| 12 | **Halftone, hatching, plates out of register** | 1 | |
+| 13 | **Line of varying weight** | large figures in 3 | 1, where black shapes do its work; figures far away |
+| 14 | **Motion blur** | the scenery in 3 | 4; it harms drawn figures |
+| 15 | **Drawing on twos against ones; a line redrawn as it stands** | least seen of all | |
+
+Two beliefs did not hold. The varying line and the boiling line, which every account of hand-drawn film puts first, came near the end once the drawing was good. And Klaus's light is not computed from form: its makers tried that and dropped it for shapes drawn by hand, few of them, with edges that are hard and soft in turn (sources in `research/making-of.md`).
+
+## What the engine lacks
+
+Ranked by what a viewer sees. Costs are GPU milliseconds a frame on an L4, 1080p / 4K. **B**: measured by itself on an L4 for this study, without held clocks. **C**: `C4`'s estimate, right within a factor of two. **G**: a guess from published work.
+
+| | Lacking | Belongs to | Cost | What it needs of code written now |
+|---|---|---|---|---|
+| 1 | **Drawings in:** `trace(picture)` into areas and centre lines; parts by name | `C2` import, SDK | build time only | parts readable at build, a little overlap where they abut (both on `C2-shapes-svg`'s branch) |
+| 2 | **Bending a drawing through marks;** drawings exchanged by number; a picture on the same marks | `C2` rigs, evaluator | under 0.1 on the CPU as one matrix product | a path source that is a constant matrix times changing values (`C2-rigs`' request) |
+| 3 | **Painted pictures as layers,** several times the frame's size, mixed by a mask that moves | paints | 40 whole-frame layers 0.3 / 1.8, with the sharper filter 1.3 / 6.4; two pictures and a pool of light 0.1 / 0.9 (B) | the picture paint (on `light-transport`'s branch) and a mask in one scene |
+| 4 | **Depth, camera, focus** | `C4` | average 5 / 20, of which the lens 2 to 3 at 1080p; busiest frame 10 to 15 / 40 to 60 (C) | layers that can be drawn once and read again |
+| 5 | **Light shapes on a part:** a shape whose edge is soft by a width that changes along it, clipped to the part, in the part's own coordinates | paints, rigs | 40 shapes of 64 points, each over 2% of the frame, 0.65 / 3.3 with no tile lists at all (B) | the place at rest for every draw; the width may fall to nothing, which a kept blur cannot hold |
+| 6 | **Times for parts:** a lateness for each part, holds as a list, a clock for figures, effects and camera each | rigs, the language | none | names of kept pictures and motion blur go by the held moment |
+| 7 | **Joining shapes with rounded inner corners** (foam, fire) | shape operations | build time; 650 outlines take 0.75 s a drawing on palladion-cpu | done on `C2-shapes-svg`'s branch as `Union(inner_radius=)` |
+| 8 | **One layer's outline as another's shadow or mask;** a lamp as a thing in the scene | paints, camera | one more read of a kept picture | layer distances (`C4`) |
+| 9 | **Paper, washes that stop short of the line, grain that dissolves an edge** | package paints | halftone and paper over the whole frame 0.05 / 1.2 (B) | pattern paints fixed to the screen or to the object; a short path for a repeating picture over the whole frame |
+| 10 | **Light above white inside a layer** | paints, `C4` | none in time; it fixes the format of kept pictures | decided before that format is |
+| 11 | **Textured lines of varying width** | the 2D function | 300 lines of 150 points 0.15 / 0.6, 1,500 lines 3.3 / 4.7 (B); the lists of which piece touches which tile were made beforehand and are not in it | a stroke that stays one down to the pixel: width along it, place along and across. An outline, made on the processor or on the GPU, loses both |
+| 12 | **Halftone and hatching from a tone** | a layer filter | see 9 | the filter knows both the layer's place and the frame's |
+
+**A cheaper form where the price is high.** The lens is the one dear item, above all at 4K. Three cheaper forms: a layer past 10 pixels of blur drawn at half size; focus that stands still, so that each blurred layer is made once; colours shifted apart instead of blurred, as Spider-Verse and Wolfwalkers do.
+
+**What today's engine pays for these drawings** (the `today` variants, measured on palladion-l4 with `coverage2d`):
+
+| Frames | Shapes, points | GPU ms | Delivered ms | CPU ms, all threads |
+|---|---|---|---|---|
+| Storm, drawing changes every second frame | 316, 165,000 | 1.9 / 4.7 | 2.7 / 6.6 | 22 / 25 |
+| Scholar, redrawn every frame | 887, 47,000 | 1.2 / 3.8 | 1.9 / 5.3 | 10 / 12 |
+| Syene | 1,044, 296,000 | 2.0 / 4.8 | 4.0 / 7.6 | 37 / 37 |
+| Diagram | 77, 21,000 | 1.0 / 3.2 | 1.5 / 4.6 | 4 / 6 |
+
+Changing drawings cost the CPU and the package, not the GPU: two seconds of Syene make a package of 119 MB, because every changed drawing is stored whole. That, rather than drawing speed, is the first thing a longer cinematic scene runs into. C2's rigs work is building the remedy (2026-12-24; its first scene, a head turning through five traced drawings for five seconds, makes a package of 1.3 MB by its author's count, and the Syene shot is still to be measured on it): a bent drawing is one constant matrix with only its marks' places changing per frame, and a held or looped drawing is stored once and chosen by a number per frame. Drawings that are new on every frame are still stored one by one.
+
+Where the 6.2 million points of those two seconds of Syene are:
+
+| | Points |
+|---|---|
+| Looping and swaying layers, every drawing stored whole | 4.8 M |
+| The same, each different shape stored once | 4.2 M |
+| The same, each outline stored once and only its places changing | about 1.2 M |
+| Ground, projected again on every frame because the camera moves | 1.0 M |
+| The ground as two drawings lying on the plane | 0.1 M |
+| Well, drawn again on every frame | 0.4 M |
+
+So storing a loop once saves little in a short shot; bending saves the most, and a flat drawing placed in depth removes the ground's share. Nearly every segment is a straight piece, because the recorder traced pictures: an author's drawing in curves holds far fewer points, and 119 MB is a worst case.
+
+The same scene gave a rule for bending: a drawing must leave out the marks it does not show. In profile the far eye stands behind the near one, and a mark there pulled the near eye wide.
+
+## How much can be drawn once and only read again
+
+| Shot | Only slides, scales or turns | Changes inside |
+|---|---|---|
+| 1 | the tower and rock (a quarter of the frame, all 168 frames), rain and drops one by one | nearly everything else, on twos |
+| 2 | five painted pictures, over the whole frame and all 180 frames, each multiplied by light that changes | the figure on twos (ones while he moves fast), his shadow, glow and dust |
+| 3 | sky, river, houses, stalls, ground: some 50 layers read a frame, about five screens | some 12 new drawings a frame, small ones, in loops of 8 to 25 drawings |
+| 4 | sticks, type, the angle, each wedge | sky and ground, which are one gradient that changes with the camera |
+
+`render-research` measures that a kept layer pays after 8 to 10 frames, so holding a figure for two frames gains nothing there: the gain is in scenery and in loops.
+
+## What only an asset can bring
+
+| | Agents draw it in code | An image model brings it | Neither |
+|---|---|---|---|
+| Good | the great wave, fire, smoke, rain; the light, shadow, lamp and dust; a child who runs, jumps and leans over a well; palms, a well, water; the whole of shot 4 | painted rooms and the same room under another light, in register; standing people; a figure's parts as flat shapes; one head from five sides | |
+| Weak | faces, hands, a crowd of different people, a splash (three designs, all like plants), a tower with character | the same figure in a new pose needs a new picture; 1536 pixels wide, so large plates are enlarged | the ease of a pose, where the eye goes, when to hold: chosen by looking, many times |
+
+So the language must take three things as equals: shapes written in code, drawings traced into shapes, and painted pictures. The third must not be made to look like the first by a filter: that failed here, while tracing the painted lines and inking them with the author's own pen worked.
+
+## What an author would have to say
+
+Names are proposals; `C3` settles them.
+
+- Drawings: `trace("crowd.png", ink=..., wash=...)`, `head.views({0: reading, 1: front, 3: right}, marks=...)`, `drawing("burst").bend(...)`
+- Light: `man.light(lamp, palette=skin)`, `arm.shade(shape)` to overrule it, `room.mix(moonlit, lamplit, by=lamp.pool(3))`, `man.cast(on=shelves, from_=lamp)`
+- Time: `man.on(2, except_=(79, 146))`, `sleeve.follow(arm, late=3)`, `stagger(wedges, ...)`
+- Depth: a depth for each layer and one camera (`docs/doperpowers/specs/2026-12-23-c4-one-camera-design.md`)
+- Surface: `Radial(..., dissolve=.05)`, `Wash("#eabf7e", short_of_line=3)`, `Ink(width=2, pressure=...)`, `screen.paper("cold-pressed")`
+
+## Limits
+
+- Motion was judged on sequences of frames by the makers and by this session, never at playing speed.
+- The makers' first versions with an ingredient left out flattered the target in places; six of shot 3's were corrected. The order in the table is by eye.
+- The counts of what a frame is made of are complete for shots 1, 2 and 4, and for shot 3 only for lines, new drawings and layers.
+- These four shots are development scenes from now on. Whatever is tuned on them is judged on others.
+
+## The owner's answers
+
+On 2026-12-24, by choosing among options. The options' wording is the study's; the owner added no words.
+
+| Asked | Chosen |
+|---|---|
+| Which shots reach the bar | "Storm at the lighthouse", "Noon in Syene", "Shadow to diagram". **Not** "Scholar by lamplight" |
+| Which look is finished first; all four will be built | "Painterly light" |
+| The style of Phase 1's illustrated video, planned as "Kurzgesagt-like" | "Painterly + design": scenes lit and painted, explanations like the diagram shot |
+| Whether the engine gets the camera and finish shown on shots 2 and 3, at about 5 ms a frame at 1080p and 20 ms at 4K on an L4 where a shot uses it | "All four": camera and lens first, then motion blur, then light above white and the finish. Drawn figures stay sharp while scenery blurs, a default the owner did not object to |
+
+**What follows:**
+
+- Shots 1, 3 and 4 are targets. They are development scenes too, so whatever is tuned on them is judged on others.
+- **The look that comes first has no target yet.** Nothing should be tuned to match shot 2. The needs it named (painted pictures as layers, light shapes on a part, bent drawings) stand until a better shot changes them.
+- The likely fault, by this study's own finding: the scholar's light is computed from a rough form of him and roughened with brush marks, which is the way Klaus's makers tried and dropped. Beside a painted room he reads as a cut-out with texture on it. The owner has been asked what they saw.

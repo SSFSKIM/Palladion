@@ -2941,7 +2941,7 @@ def _read_alone(u: _Updater, dt: float, tops: set) -> None:
             raise _inadmissible(1, who, f"it writes {what} through a captured name, not its first parameter")
         if id(w.node) not in family:
             raise _inadmissible(1, who, f"it writes {what}, outside {h!r}'s family")
-        if isinstance(w.node, Tracker) and w.node is not node:
+        if isinstance(w.node, Tracker) and w.node is not node and w.node.parent is not node:  # a shader's fields are its own
             raise _inadmissible(1, who, f"it writes {what}, a tracker that is not its carrier")
     if c2 is not None:
         raise _inadmissible(2, who, c2)

@@ -574,7 +574,7 @@ class Realizer {
       paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), f32(clamp01(a)));
       d->paint.Set(std::move(paint));
       set_blend(*d, prep(i));
-      d->opacity = f32(clamp01(n.opacity));
+      d->opacity = f32(clamp01(n.within));
       d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
       d->stroke = std::make_unique<S::StrokeT>();
       d->stroke->width = f32(w);
@@ -712,7 +712,7 @@ class Realizer {
     const bool clip = prep(i).part == S::Part::Clip;  // its fill region alone, whatever its paint
     if (!clip && !opacity_shows(n.opacity)) return;
     if (prep(i).lattice) return lattice(n, i, out, scene);
-    const float opacity = clip ? 1.0f : f32(clamp01(n.opacity));
+    const float opacity = clip ? 1.0f : f32(clamp01(n.within));
     const bool fills = clip || fill_shows(n[S::PropertyId::FillOpacity][0]);
     const bool strokes = !clip && stroke_shows(stroke_width(n), n[S::PropertyId::StrokeOpacity][0]);
     if (!fills && !strokes) return;
@@ -842,7 +842,8 @@ class Realizer {
           draw(i);
           runs.add(e_.group_of[i], std::uint32_t(step.draws.size() - before));
         });
-        step.groups = runs.made(at, [&](std::uint32_t i) { return at(i).visible; });
+        step.groups = runs.made(at, [&](std::uint32_t i) { return at(i).visible; },
+                                [&](std::uint32_t i) { return at(i).within; });
       }
       if (reference_ && steps() > 1) {
         flatbuffers::FlatBufferBuilder fbb;
@@ -954,8 +955,7 @@ class Realizer {
       std::vector<std::vector<float>> slices;
       for (const EvaluatedScene& sc : steps_.scenes) {  // each step's own time and reads
         std::vector<float> slice;
-        for (std::uint32_t leaf : k.leaves)
-          slice.push_back(f32(leaf == kTimeLeaf ? FrameGrid::seconds(sc.time) : sc.reads[leaf & ~kReadLeaf]));
+        for (double v : leaf_values(k, sc.time, sc.reads)) slice.push_back(f32(v));
         slices.push_back(std::move(slice));
       }
       const bool held = std::all_of(slices.begin(), slices.end(), [&](const std::vector<float>& s) {
@@ -1499,6 +1499,11 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   if (impl_->pictures) {
     diagnostics.add(ir::code("PAINT_UNSUPPORTED"),
                     "a FrameSnapshot holds no SoftPicture and no ImagePaint; the frame program (cpp/scene) describes this package's frames");
+    return std::nullopt;
+  }
+  if (impl_->effects) {
+    diagnostics.add(ir::code("SHADER_INVALID"),
+                    "a FrameSnapshot holds no shader; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
   // A spring or morph without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).

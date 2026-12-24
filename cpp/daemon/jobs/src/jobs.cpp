@@ -171,7 +171,10 @@ std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() 
 // before the device is opened, a renderer is made or anything is written (an old manifest stays).
 // The delegate decides (output_matches_frame), and its render_frames holds callers that do not
 // come through here to the same check. An unknown preset is resolve_builtin's to refuse.
-void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop) {
+void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop, bool video) {
+  if (const ir::OutputTransform output = output_name(s); output != ir::OutputTransform::Srgb && !video)
+    throw JobError("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: " + std::string(ir::name(output)) +
+                   " is for a finished video of 10 bits, by palladion master or chunks; every other picture is sRGB");
   if (const std::string overlay = overlay_name(s); !by_loop && !overlay.empty() && overlay != ipc::kTodaysOverlay)
     throw JobError(std::string(ipc::kOverlayVar) + "=" + overlay.substr(0, 40) + ": the present renderer has one 2D function, " +
                    ipc::kTodaysOverlay + "; another is the frame loop's to draw with");
@@ -203,6 +206,17 @@ void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
   if (view.empty()) throw JobError("no look \"" + look.substr(0, 40) + "\": " + std::string(ir::kLookNames));
   settings.view_transform = view;
 }
+
+ir::OutputTransform output_name(const W::RenderSettings* s) {
+  const std::string output = s && s->output_transform() ? s->output_transform()->str() : "";
+  if (output.empty()) return ir::OutputTransform::Srgb;
+  const std::optional<ir::OutputTransform> t = ir::output_transform_of(output);
+  if (!t) throw JobError("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: no output \"" + output.substr(0, 40) + "\": " +
+                         std::string(ir::kOutputTransformNames));
+  return *t;
+}
+
+void set_output(schema::PresetSettingsT& settings, const W::RenderSettings* s) { settings.output_transform = ir::name(output_name(s)); }
 
 // The request's preset resolved against this device, before any renderer is made for it.
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s) {
@@ -1381,7 +1395,8 @@ JobReply storyboard_job(const JobRequest& q) {
   if (pkg) {
     require_frames(*pkg, "storyboard");
     out = resolve(q, r.out(), "storyboard");
-    board = lint::storyboard(pkg->container(), pkg->evaluator());
+    if (!(r.every() >= 0 && std::isfinite(r.every()))) throw std::invalid_argument("storyboard: `every` is not a number of seconds");
+    board = lint::storyboard(pkg->container(), pkg->evaluator(), r.every());
     write_in_order(q, out, bytes_of(board.markdown));
   }
   const auto oc = outcome(fbb, pkg != nullptr, d);

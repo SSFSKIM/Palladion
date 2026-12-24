@@ -10,6 +10,11 @@ severity = "error"
 summary = "A surface's colour by value cannot be read: no such palette, a colour or a place outside its bounds, values that are not one a vertex, or a range that is not two finite numbers."
 fix = "Give palette= a name the message lists, a list of colours, or a list of (colour, value) pairs in rising order, and color_range=(low, high) as two numbers."
 
+[SURFACE_MAP_INVALID]
+severity = "error"
+summary = "An image on a surface cannot be read: two of a kind, a definition that is no image, one that is tinted or lies in a box, a number outside its bounds, or a mesh that lacks the texture coordinates or the tangents it needs."
+fix = "Give a surface one image each for color, roughness, metalness, normal, occlusion and emission, and a mesh the uvs they lie by; the engine works out a mesh's tangents from those."
+
 [SURFACE_LINES_INVALID]
 severity = "error"
 summary = "The lines on a surface cannot be drawn as stated: the surface is a mesh, no line is asked for, a colour or an opacity is outside 0 to 1, or the width is not above 0."
@@ -29,3 +34,23 @@ fix = "Leave it out. Directional and environment lights are drawn, and surfaces 
 severity = "error"
 summary = "A ready-made solid, or the 3D camera, was given a size, a direction or a value it cannot have: a length of 0 or less, a direction without a length, a line whose ends are one point, or a value that changes where only a number can stand. The message names it as it was written."
 fix = "Give the length, direction or number the message asks for; to change a size that has to be a number, animate the scale of the whole object."
+
+[MODEL_INVALID]
+severity = "error"
+summary = "A model's file cannot be read as glTF 2.0, or is not to be had: it is missing or outside the project, it ends early, or something in it is not what glTF has there. The message names the file and the place in it."
+fix = "Export the model again as glTF 2.0 (.glb), without compression, into the project; one from outside the project is brought in with `palladion-materializer import`."
+
+[MODEL_NOT_DRAWN_YET]
+severity = "error"
+summary = "A model's file holds something that decides how it looks and that no renderer draws yet, so the video would show another thing than the file."
+fix = "Name it in without=, to bring the model without it."
+
+[MODEL_PART_UNKNOWN]
+severity = "error"
+summary = "A model has no part of that name, or several. The message lists the nearest ones."
+fix = "Take a name that `print(model.parts())` lists."
+
+[MODEL_NOT_CARRIED]
+severity = "warning"
+summary = "What a model's file holds and a model does not bring: its cameras and lamps, since the scene has its own, a second scene, what moves a skeleton or a shape, and extensions that are not known."
+fix = "Nothing, where the picture does not need it."

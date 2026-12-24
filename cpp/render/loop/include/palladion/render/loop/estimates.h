@@ -14,11 +14,11 @@ namespace palladion::render::loop {
 
 class Estimates {
  public:
-  // A unit's shape: its plan (Plan::hash), its unit in the plan's instance, and its raster extent (width x height; the
-  // engine's estimateKey says what a unit with no raster takes).
+  // A unit's shape: its plan (Plan::hash), what it makes of that plan, whichever units the instance has beside it, and its
+  // raster extent (width x height). The engine's estimateKey says what the last two are.
   struct Key {
     std::uint64_t plan = 0;
-    std::uint32_t unit = 0;
+    std::uint64_t makes = 0;
     std::uint64_t extent = 0;
     auto operator<=>(const Key&) const = default;
   };
