@@ -22,6 +22,7 @@
 #include "palladion/render/package/node.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/shadows/shadows.h"
+#include "palladion/render/sky/mirror.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
