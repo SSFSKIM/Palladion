@@ -391,6 +391,9 @@ landing is admitted on.
 2. Before landing:
    - merge `main` into the branch and push;
    - get a clean milestone review;
+   - run `tools/gate run landing-frames` and read its two reports: which of 100 frames changed since the landing on `main`,
+     and whether towards the exact picture. A change that no row declares is traced first
+     (`python3 tests/landing/frames.py --before REF|CHECKOUT --after REF|CHECKOUT SCENE` compares any two trees);
    - with a clean worktree at the pushed head, run `tools/gate run premerge --post`. It
      sets the commit statuses `premerge (mac)`, `premerge (l4)` and `premerge (cross)`
      on that exact commit;
