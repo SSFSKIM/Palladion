@@ -250,6 +250,50 @@ void csLists(uint3 gid : SV_GroupID, uint i : SV_GroupIndex) {
     distinct(i, ours, g.lists + slot);
 }
 
+// The same by one thread a list: it is given few motions, and a group of 64 for each is most of what the lists cost.
+uint givenTo(uint slot, uint i, uint n) {  // ~0u: none (no half is that)
+    const uint at = g.given[slot * kGiven + i];
+    if (n <= g.p->fits) return at;
+    if (at == 0u) return ~0u;
+    const uint from = (at - 1u) & 0xfffffu;
+    return g.own[g.which * tileCount() + from / kMost].v[from % kMost];
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csListsSerial(uint3 id : SV_DispatchThreadID) {
+    const uint tile = id.x % tileCount(), whole = id.x / tileCount();
+    if (whole > 1u) return;
+    const uint slot = slotOf(g.which % 2u, g.which / 2u, whole, tile), n = g.counts[slot];
+    const bool asked = g.which % 2u == 0u || (g.kinds[tile] & (kOne | kHeld)) == 0u;
+    if (n < 2u || !asked) {
+        g.lists[slot].n = asked ? n : 0u;
+        g.lists[slot].longest = asked && n != 0u ? length(unpacked(g.given[slot * kGiven])) : 0.0;
+        g.lists[slot].v[0] = g.given[slot * kGiven];
+        return;
+    }
+    const uint count = n > g.p->fits ? kGiven : min(n, kGiven);
+    uint taken[kMost], have = 0u;
+    for (; have < g.p->most;) {
+        // The longest, then each time the one farthest from those taken; of equal ones the largest code.
+        float best = -1.0;
+        uint code = 0u;
+        for (uint i = 0; i < count; ++i) {
+            const uint word = givenTo(slot, i, n);
+            if (word == ~0u) continue;
+            const float2 v = unpacked(word);
+            float value = have == 0u ? length(v) : 1e30;
+            for (uint k = 0; k < have; ++k) value = min(value, between(v, unpacked(taken[k])));
+            if (value > best || (value == best && word > code)) best = value, code = word;
+        }
+        if (have == 0u) g.lists[slot].longest = best;
+        else if (best <= g.p->tolerance) break;
+        taken[have] = code;
+        g.lists[slot].v[have] = code;
+        ++have;
+    }
+    g.lists[slot].n = have;
+}
+
 // ---------------------------------------------------------------- the kinds of tile
 // Whether every surface that a tile's reads can meet has the one motion it lists. A tile that a moving object fills lists
 // that alone, since a neighbour that stands still never reaches it, and yet its reads run past the object.

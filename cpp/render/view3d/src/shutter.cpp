@@ -59,6 +59,8 @@ struct Trial {
   U bands = of("PLD_BANDS");         // or band after band
   bool show = of("PLD_FOLD_SHOW"), split = of("PLD_FOLD_SPLIT"), general = of("PLD_FOLD_GENERAL");
   bool laden = of("PLD_LADEN");       // the general kernels with the overlay's code for all of their tiles
+  bool serial = of("PLD_SERIAL_LISTS");  // csListsSerial, in today's chain too
+  bool unclear = of("PLD_UNCLEARED"); // the first view's textures are not cleared before their tiles are stored
   bool fitted = of("PLD_FITTED");     // a tile's fit for all of its pixels, however far it is off
   bool all = of("PLD_STORE_ALL");     // every pixel of the first view is stored where the raster is read for the motions
   bool unsorted = of("PLD_NO_MASK");  // today's chain, every tile from both views
@@ -135,7 +137,7 @@ std::vector<Placed> order(const Member& m, bool overlays) {
   for (Pass p : {ClearCounts, ClearOver, ClearKinds, ClearQueue, ClearOwn, ClearSecond}) out.push_back({p});
   if (m.fold) out.push_back({ClearWhole}), out.push_back({ClearLight});
   for (U v : {0u, 1u}) {
-    if (v == 1 || m.fold) for (Pass p : {ClearView, ClearViewS}) out.push_back({p, v});
+    if (v == 1 || (m.fold && !trial().unclear)) for (Pass p : {ClearView, ClearViewS}) out.push_back({p, v});
     out.push_back({Raster, v});
     if (m.glass) {
       out.push_back({ClearHeads, v});
@@ -441,8 +443,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
       case MotionOf: {
         if (!v && member.fold && !glassy)
           return compute({own(slot(v, Motions), Read, cs), own(slot(v, Color), Read, cs), own(slot(v, Depth), Read, cs), own(Own, ReadWrite, cs), own(fold(FoldPixels), Write, cs), own(fold(FoldPixelsS), Write, cs)}, 1, 100'000);
-        auto p = compute({own(slot(v, Motions), Read, cs), own(slot(v, Color), Read, cs), own(slot(v, Depth), Read, cs), own(slot(v, Ow), v || member.fold ? ReadWrite : Write, cs), own(slot(v, S), v || member.fold ? ReadWrite : Write, cs),
-                          own(slot(v, Motion), v || member.fold ? ReadWrite : Write, cs), own(slot(v, Near), v || member.fold ? ReadWrite : Write, cs), own(Own, ReadWrite, cs)}, 1, v ? 50'000 : 200'000);
+        auto p = compute({own(slot(v, Motions), Read, cs), own(slot(v, Color), Read, cs), own(slot(v, Depth), Read, cs), own(slot(v, Ow), v || (member.fold && !trial().unclear) ? ReadWrite : Write, cs), own(slot(v, S), v || (member.fold && !trial().unclear) ? ReadWrite : Write, cs),
+                          own(slot(v, Motion), v || (member.fold && !trial().unclear) ? ReadWrite : Write, cs), own(slot(v, Near), v || (member.fold && !trial().unclear) ? ReadWrite : Write, cs), own(Own, ReadWrite, cs)}, 1, v ? 50'000 : 200'000);
         if (v) p.uses.push_back(own(Second, Read, indirect));
         if (!v && member.fold) p.uses.push_back(own(fold(FoldPixels), Write, cs)), p.uses.push_back(own(fold(FoldPixelsS), Write, cs));
         if (glassy)
@@ -983,7 +985,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case Sweep: each([&] { e->dispatch(c.pipelines[CsSweep], &p, sizeof p, (n + 63) / 64); }); break;
     case Clear: each([&] { e->dispatchIndirect(c.pipelines[CsClear], &p, sizeof p, use(SlotRef::own(Over)), 16 * view); }); break;
     case Again: each([&] { e->dispatchIndirect(c.pipelines[CsAgain], &p, sizeof p, use(SlotRef::own(Over)), 16 * view); }); break;
-    case Distinct: each([&] { e->dispatch(c.pipelines[CsLists], &p, sizeof p, n, 2); }); break;
+    case Distinct: each([&] { trial().serial ? e->dispatch(c.pipelines[CsLists], &p, sizeof p, (2 * n + 63) / 64) : e->dispatch(c.pipelines[CsLists], &p, sizeof p, n, 2); }); break;
     case Need:
       p.given = address(SlotRef::own(Second));
       if (member.fold) p.which = U(trial().general) | U(trial().all) << 1 | U(trial().fitted) << 2, p.overlays = address(SlotRef::own(Refs)) + (kViews + 1) * kRef, p.counts = address(SlotRef::own(fold(FoldWhole))), p.varied = address(SlotRef::own(fold(FoldLight)));
@@ -1205,7 +1207,10 @@ Executable executable(const Member& member, U most) {
   again.module = below, opened.module = open;
   x.pipelines.insert(x.pipelines.end(), {again, opened, gpu::ComputePipelineDesc{motion, "csUnder", "shutter.under.motion"},
                                          gpu::ComputePipelineDesc{motion, "csUnderOne", "shutter.under.motion.one"}});
-  for (const char* entry : kKernels) x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, entry, std::string("shutter.") + entry});
+  for (std::string entry : kKernels) {
+    if (entry == "csLists" && trial().serial) entry = "csListsSerial";
+    x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, entry, "shutter." + entry});
+  }
   for (const char* entry : std::span(kKernels).last(CsOne))
     x.pipelines.push_back(gpu::ComputePipelineDesc{lookup_one, entry, std::string("shutter.one.") + entry});
   if (member.glass) {
