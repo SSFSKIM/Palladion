@@ -32,7 +32,7 @@ inline constexpr std::uint32_t kTwoSided = 1;
 double exposure(double ev100);
 
 // `lux` on a surface that faces it. `angle` is the whole width of its disc in radians; 0 is a direction without a
-// width, whose light has the bits of today's.
+// width.
 LampRecord directional(Vec3 toward, Vec3 colour, double lux, double angle, double exposure);
 
 // Shines along its local -Z, evenly bright, with `lumens` in all (over both sides when two-sided). `place` takes its

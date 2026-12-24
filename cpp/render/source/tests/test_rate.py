@@ -53,17 +53,17 @@ class RateTest(unittest.TestCase):
         gone = dict(loop, copy_thread=9, copy_thread_cpu_ns=110_000_000, threads=[t for t in loop["threads"] if t["id"] != 4])
         self.assertEqual(rate.cpu_by_thread(gone)["busiest"], dict(thread="stream", ms_per_frame=.4))
         self.assertAlmostEqual(rate.cpu_by_thread(gone)["stream"], .4)
-        # Today's renderer names nothing, and copies on the job's own thread.
-        today = rate.cpu_by_thread(dict(count=100, copy_cpu_ns=70_000_000, copy_thread=0, threads=threads(job=170, helper=180)))
-        self.assertEqual(today["busiest"], dict(thread="helper", ms_per_frame=1.8))
-        self.assertAlmostEqual(today["all_ms_per_frame"], 2.8)
-        self.assertNotIn("scheduler", today)
+        # The old renderer names nothing, and copies on the job's own thread.
+        old = rate.cpu_by_thread(dict(count=100, copy_cpu_ns=70_000_000, copy_thread=0, threads=threads(job=170, helper=180)))
+        self.assertEqual(old["busiest"], dict(thread="helper", ms_per_frame=1.8))
+        self.assertAlmostEqual(old["all_ms_per_frame"], 2.8)
+        self.assertNotIn("scheduler", old)
         self.assertIsNone(rate.cpu_by_thread(dict(loop, threads=[])))
 
     def test_a_node_is_one_whatever_its_number_in_the_graph(self):
         row = dict(node_ns={"engine.composite#0.x": [0, 0, 5], "engine.composite#1.x": [3, 4, 0], "out#2.y": [1, 1, 1]})
         self.assertEqual(rate.node_ns(row), {"engine.composite.x": [3, 4, 5], "out.y": [1, 1, 1]})
-        self.assertEqual(rate.nodes(row, "node_estimate_ns"), {})  # today's renderer has none
+        self.assertEqual(rate.nodes(row, "node_estimate_ns"), {})  # the old renderer has none
         row["node_estimate_ns"] = {"engine.composite#0.x": [0, 0, 2e6], "engine.composite#1.x": [2e6, 2e6, 0]}
         self.assertEqual(rate.nodes(row, "node_estimate_ns"), {"engine.composite.x": 2})
 
