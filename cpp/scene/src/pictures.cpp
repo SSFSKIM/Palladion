@@ -34,7 +34,7 @@ std::optional<Vec3> one_colour(const PictureContent& c, const std::vector<Seen>&
     if (d.blend != schema::BlendMode::Normal) return std::nullopt;
     if (d.color[3] == 0 || d.opacity == 0) continue;
     if (d.brightness != 1) return std::nullopt;  // what it shows is no colour of its own
-    if (d.paint != PaintKind::Solid && !(d.picture && d.picture->tinted)) return std::nullopt;
+    if ((d.paint != PaintKind::Solid && !(d.picture && d.picture->tinted)) || (d.edge && d.edge->stops)) return std::nullopt;
     const Vec3 colour{d.color[0], d.color[1], d.color[2]};
     if (one && *one != colour) return std::nullopt;
     one = colour;
@@ -65,6 +65,12 @@ std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureC
       f.stops = without(*f.stops);
       same = same && f.stops->hash == d.field->stops->hash;
       d.field = make_field(std::move(f));
+    }
+    if (d.edge && d.edge->stops) {
+      EdgeUse e = *d.edge;
+      e.stops = without(*e.stops);
+      same = same && e.stops->hash == d.edge->stops->hash;
+      d.edge = make_edge(std::move(e));
     }
     if (d.form) {  // light that is added has no alpha
       FormUse f = *d.form;

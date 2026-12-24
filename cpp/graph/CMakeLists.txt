@@ -74,6 +74,8 @@ pld_graph_test(pld_graph_table_test SOURCES tests/table_test.cpp DEPS pld_graph_
 # An own slot a frame has none of (Sizes::absent): each form of a work against a member that never declared the slot, what
 # is refused, and a retry.
 pld_graph_test(pld_graph_absent_test SOURCES tests/absent_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+# A slot asked for by its name (RecordContext::use, address, handle): what it gives and what is refused.
+pld_graph_test(pld_graph_slot_name_test SOURCES tests/slot_name_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
 
 # The tripwire between the two registries (D12): the built-in presets' names and settings against cpp/rhi's, and the
 # present path's preset keys as cpp/rhi resolves them.

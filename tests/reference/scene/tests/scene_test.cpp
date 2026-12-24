@@ -1,0 +1,1192 @@
+// The exact renderer against closed forms and against integrals written out here, whose reflection model shares no code
+// with it; and whether the error it states is the error it has.
+#include <gtest/gtest.h>
+
+#include <functional>
+#include <random>
+#include <set>
+
+#include "frame.h"
+#include "world.h"
+
+namespace palladion::reference::scene {
+namespace {
+
+constexpr int kThreads = 8;
+
+/// What a surface sends towards `v` of the light `in(l)` from every side of its normal +z, by the light definition,
+/// summed over a grid of directions. Written from the page alone.
+struct Paper {
+  Vec color;
+  double metalness, roughness;
+  int rings = 1200, sectors = 1200;
+
+  double lobe(const Vec& v, const Vec& l) const {  // D V n·l
+    const double a = std::max(roughness * roughness, 0.002), a2 = a * a;
+    const Vec h = unit(v + l);
+    const double t = h.z * h.z * (a2 - 1) + 1, d = a2 / (kPi * t * t);
+    const double lambda = l.z * std::sqrt(v.z * v.z * (1 - a2) + a2) + v.z * std::sqrt(l.z * l.z * (1 - a2) + a2);
+    return d * 0.5 / lambda * l.z;
+  }
+  /// Calls f(l, solid angle) over the half sphere.
+  template <class F>
+  void around(F&& f) const {
+    for (int i = 0; i < rings; ++i) {
+      const double q = (i + 0.5) / rings * kPi / 2;
+      const double solid = (std::cos(double(i) / rings * kPi / 2) - std::cos(double(i + 1) / rings * kPi / 2)) * 2 * kPi / sectors;
+      for (int j = 0; j < sectors; ++j) {
+        const double p = (j + 0.5) / sectors * 2 * kPi;
+        f(Vec{std::sin(q) * std::cos(p), std::sin(q) * std::sin(p), std::cos(q)}, solid);
+      }
+    }
+  }
+  struct Answer {  // at one v: what f times n·l is
+    Vec f0, matte, bounce;
+  };
+  Answer answer(const Vec& v) const {
+    double w = 0, edge = 0;
+    around([&](const Vec& l, double solid) {
+      const double s = lobe(v, l) * solid;
+      w += s, edge += s * std::pow(1 - dot(v, unit(v + l)), 5);
+    });
+    const Vec one{1, 1, 1}, f0 = one * (0.04 * (1 - metalness)) + color * metalness, e = f0 * (w - edge) + one * edge;
+    const auto b = [&](double f) { return 1 + f * (1 / w - 1) * std::sqrt(w) / (1 - f * (1 - std::sqrt(w))); };
+    return {f0, color * (1 - metalness) * (one - e), {b(f0.x), b(f0.y), b(f0.z)}};
+  }
+  Vec sent(const Answer& a, const Vec& v, const Vec& l) const {
+    const Vec one{1, 1, 1};
+    const Vec f = a.f0 + (one - a.f0) * std::pow(1 - dot(v, unit(v + l)), 5);
+    return f * a.bounce * lobe(v, l) + a.matte * (l.z / kPi);
+  }
+  Vec under(const Vec& v, const std::function<Vec(const Vec&)>& in) const {
+    const Answer a = answer(v);
+    Vec out;
+    around([&](const Vec& l, double solid) { out += sent(a, v, l) * in(l) * solid; });
+    return out;
+  }
+};
+
+Body quad(const std::string& name, const Vec& middle, const Vec& right, const Vec& up) {
+  auto s = std::make_shared<Shape>();
+  s->points = {middle - right - up, middle + right - up, middle + right + up, middle - right + up};
+  s->triangles = {{0, 1, 2}, {0, 2, 3}};
+  return {.name = name, .shape = s, .double_sided = true};
+}
+Body floor_of(const Paper& p) {
+  Body b = quad("floor", {}, {50, 0, 0}, {0, 50, 0});
+  b.color = p.color, b.metalness = p.metalness, b.roughness = p.roughness;
+  return b;
+}
+/// Looks at the origin along -v from near by, orthographic, and sees `size` metres.
+Camera looking(const Vec& v, double size) {
+  Camera c;
+  const Frame f(v);
+  c.place = {f.x, f.y, f.z, v * 0.05};
+  c.perspective = false, c.height = size;
+  c.ev100 = std::log2(1 / 1.2);  // exposure 1
+  return c;
+}
+
+/// Every pixel of `world` sees one point of one surface, whose light is `expected`: so the pixels are repeats, their mean
+/// tells a bias far under the error of each, and their spread tells whether the error stated is the error there is.
+void expect_everywhere(World world, const Vec& expected, const std::string& what, double slack = 0.01) {
+  world.look = "none";
+  const Stage stage(std::move(world), kThreads);
+  const Picture p = draw(stage, Look("none", ""), {.width = 24, .height = 24, .threads = kThreads});
+  const Vec want = code(expected);
+  for (int k = 0; k < 3; ++k) {
+    ASSERT_LT(want[k], 250) << what << ": too bright to tell";
+    double mean = 0, squares = 0, stated = 0;
+    const std::size_t n = p.samples.size();
+    for (std::size_t i = 0; i < n; ++i) {
+      const double off = double(p.value[i * 3 + std::size_t(k)]) * 255 - want[k], e = std::max(double(p.error[i * 3 + std::size_t(k)]), 1e-5);
+      EXPECT_LT(e, 1) << what;
+      mean += off / double(n), stated += e * e / double(n);
+      squares += off * off / (e * e) / double(n);
+    }
+    const double error = std::sqrt(stated), allowed = slack + 5 * error / std::sqrt(double(n));
+    EXPECT_LT(std::fabs(mean), allowed) << what << ", channel " << k << ": wants " << want[k] << ", off by " << mean << ", states " << error;
+    // Stated against actual, each pixel by its own, where rounding is no part of either: within a quarter.
+    if (error > 0.01) {
+      const double ratio = std::sqrt(squares);
+      EXPECT_GT(ratio, 0.8) << what << ": states more error than there is";
+      EXPECT_LT(ratio, 1.25) << what << ": states less error than there is";
+    }
+  }
+}
+
+Vec slanted(double degrees, double turn = 0.3) {
+  const double q = degrees * kPi / 180;
+  return {std::sin(q) * std::cos(turn), std::sin(q) * std::sin(turn), std::cos(q)};
+}
+const Paper kGloss{{0.8, 0.5, 0.2}, 0.0, 0.45}, kMetal{{0.9, 0.6, 0.3}, 1.0, 0.4}, kMixed{{0.6, 0.6, 0.7}, 0.5, 0.7};
+
+TEST(ExactScene, TheTreeMeetsWhatEveryTriangleMeets) {
+  std::mt19937_64 r(5);
+  std::uniform_real_distribution<double> u(-1, 1);
+  const auto any = [&] { return Vec{u(r), u(r), u(r)}; };
+  std::vector<Triangle> t;
+  for (std::uint32_t i = 0; i < 3000; ++i) {
+    const Vec a = any() * 4, size = any() * 0.4;
+    t.push_back({a, a + any() * size, a + any() * size, 0, i});
+  }
+  for (std::uint32_t i = 3000; i < 3050; ++i) t.push_back({{1, 1, 1}, {2, 1, 1}, {1, 2, 1}, 0, i});  // all at one place
+  const Tree tree(t);
+  std::vector<std::vector<Triangle>> alone;
+  for (const Triangle& x : t) alone.push_back({x});
+  std::vector<Tree> ones;
+  for (auto& x : alone) ones.emplace_back(std::move(x));
+  for (int i = 0; i < 400; ++i) {
+    Ray ray{any() * 5, any()};
+    if (i % 4 == 0) ray.along = i % 8 ? Vec{0, 0, -1} : Vec{1, 0, 0};
+    std::set<std::uint32_t> a, b;
+    tree.walk(ray, 1e300, [&](const Meeting& m, double&) { a.insert(m.triangle->index); });
+    for (const Tree& x : ones) x.walk(ray, 1e300, [&](const Meeting& m, double&) { b.insert(m.triangle->index); });
+    ASSERT_EQ(a, b);
+  }
+}
+
+TEST(ExactScene, NothingPassesBetweenTrianglesThatShareAnEdge) {
+  // A bumpy sheet, looked at exactly along its edges and corners from many places.
+  std::vector<Vec> p;
+  std::mt19937_64 r(7);
+  std::uniform_real_distribution<double> u(0, 1);
+  constexpr int n = 24;
+  for (int y = 0; y <= n; ++y)
+    for (int x = 0; x <= n; ++x) p.push_back({double(x) / n, double(y) / n, 0.1 * u(r)});
+  std::vector<Triangle> t;
+  const auto at = [&](int x, int y) { return p[std::size_t(y * (n + 1) + x)]; };
+  for (int y = 0; y < n; ++y)
+    for (int x = 0; x < n; ++x) t.push_back({at(x, y), at(x + 1, y), at(x + 1, y + 1), 0, 0}), t.push_back({at(x, y), at(x + 1, y + 1), at(x, y + 1), 0, 0});
+  const Tree tree(t);
+  for (int i = 0; i < 20000; ++i) {
+    const int x = 1 + int(u(r) * (n - 2)), y = 1 + int(u(r) * (n - 2));
+    const double s = i % 3 ? u(r) : 0;
+    const Vec aim = at(x, y) * (1 - s) + at(x + 1, y + i % 2) * s, from = aim + Vec{u(r) * 0.4 - 0.2, u(r) * 0.4 - 0.2, 2};  // steeper than the bumps
+    int met = 0;
+    tree.walk({from, aim - from}, 1e300, [&](const Meeting&, double&) { ++met; });
+    ASSERT_GT(met, 0);
+  }
+}
+
+TEST(ExactScene, PointsFillTheSquareEvenly) {
+  // Of 2^k points of any two dimensions of a pair, each strip of an axis holds its share.
+  for (std::uint32_t k = 0; k < 20; ++k) {
+    std::vector<int> a(256), b(256);
+    for (std::uint32_t i = 0; i < 256; ++i) {
+      const Pair p = Point(mix(k), i).pair(k);
+      ++a[std::size_t(p.a * 256)], ++b[std::size_t(p.b * 256)];
+    }
+    for (int i = 0; i < 256; ++i) ASSERT_EQ(a[std::size_t(i)] * b[std::size_t(i)], 1) << k;
+  }
+}
+
+TEST(ExactScene, WhatTheLobeSendsBack) {
+  for (const double r : {0.0, 0.15, 0.32, 0.6, 1.0}) {
+    const Lobe lobe(r);
+    for (const double nv : {1e-4, 0.003, 0.02, 0.11, 0.37, 0.72, 1.0}) {
+      const auto table = lobe.sent(nv), fine = lobe.integrate(nv, 1500, 3000);
+      EXPECT_NEAR(table.all, fine.all, 5e-5) << r << " at " << nv;
+      EXPECT_NEAR(table.edge, fine.edge, 5e-5) << r << " at " << nv;
+    }
+  }
+}
+
+TEST(ExactScene, AWhiteMetalUnderAnEvenSkyIsTheSky) {
+  // F = 1 and B = 1 / W: all that arrives leaves, at every roughness and slant.
+  for (const double r : {0.0, 0.2, 0.5, 1.0})
+    for (const double q : {0.0, 60.0, 88.0}) {
+      World w;
+      w.bodies = {floor_of({{1, 1, 1}, 1, r})};
+      w.sky = {{0.5, 0.5, 0.5}, {0.5, 0.5, 0.5}, {0.5, 0.5, 0.5}};
+      w.camera = looking(slanted(q), 1e-6);
+      expect_everywhere(w, {0.5, 0.5, 0.5}, "roughness " + std::to_string(r) + ", " + std::to_string(q) + " degrees");
+    }
+}
+
+TEST(ExactScene, AWhitePaintUnderAnEvenSky) {
+  // E B + 1 − E: the matte part gets what the first bounce leaves.
+  for (const double q : {10.0, 70.0}) {
+    const Paper p{{1, 1, 1}, 0, 0.5};
+    World w;
+    w.bodies = {floor_of(p)};
+    w.sky = {{0.4, 0.4, 0.4}, {0.4, 0.4, 0.4}, {0.4, 0.4, 0.4}};
+    w.camera = looking(slanted(q), 1e-6);
+    const auto a = p.answer(slanted(q));
+    const double e = 1 - a.matte.x;
+    expect_everywhere(w, Vec{1, 1, 1} * (0.4 * (e * a.bounce.x + 1 - e)), std::to_string(q) + " degrees");
+  }
+}
+
+TEST(ExactScene, ATiltedPlaneUnderTheSky) {
+  const Sky sky{{0.2, 0.4, 0.8}, {0.7, 0.6, 0.5}, {0.1, 0.08, 0.05}};
+  for (const Paper& p : {kGloss, kMetal, kMixed}) {
+    const Vec n = slanted(50, 1.0);
+    const Frame f(n);
+    const Vec v = unit(Vec{0.3, -0.5, 0.6});
+    World w;
+    Body plane = quad("plane", {}, f.x * 50, f.y * 50);
+    plane.color = p.color, plane.metalness = p.metalness, plane.roughness = p.roughness;
+    w.bodies = {plane};
+    w.sky = sky;
+    w.camera = looking(f.out(v), 1e-6);
+    expect_everywhere(w, p.under(v, [&](const Vec& l) { return sky.from(f.out(l)); }), "metalness " + std::to_string(p.metalness), 0.02);
+  }
+}
+
+TEST(ExactScene, ASunWithAWidth) {
+  for (const double across : {0.0, 0.0093, 0.4})
+    for (const Paper& p : {kGloss, kMetal, Paper{{0.7, 0.7, 0.7}, 1, 0.12}}) {
+      const Vec to = slanted(35, kPi + 0.3), v = slanted(38);
+      World w;
+      w.bodies = {floor_of(p)};
+      w.lamps = {{.color = {1, 0.9, 0.7}, .to = to, .lux = p.roughness < 0.2 ? 0.001 : p.metalness > 0 ? 0.05 : 0.8, .across = across}};
+      w.camera = looking(v, 1e-6);
+      // The mean over the disc, by rings of it.
+      Paper fine = p;
+      if (p.roughness < 0.2) fine.rings = 6000;
+      const auto a = fine.answer(v);
+      const Frame disc(to);
+      Vec want;
+      double total = 0;
+      for (int i = 0; i < 400; ++i)
+        for (int j = 0; j < 400; ++j) {
+          const double q = (i + 0.5) / 400 * across / 2, t = (j + 0.5) / 400 * 2 * kPi, weight = across > 0 ? std::sin(q) : 1;
+          const Vec l = disc.out({std::sin(q) * std::cos(t), std::sin(q) * std::sin(t), std::cos(q)});
+          want += p.sent(a, v, l) * weight, total += weight * std::cos(q);
+        }
+      expect_everywhere(w, want * (w.lamps[0].lux / total) * w.lamps[0].color, "across " + std::to_string(across), 0.02);
+    }
+}
+
+TEST(ExactScene, APanelOverAFloor) {
+  for (const double height : {0.05, 0.7, 40.0})
+    for (const Paper& p : {kGloss, kMetal, Paper{{0.7, 0.7, 0.7}, 1, 0.15}}) {
+      const Vec v = slanted(40), middle = Vec{-0.6 * height, -0.1, height};
+      Lamp l{.kind = Lamp::Kind::Panel, .color = {1, 0.8, 0.6}};
+      l.middle = middle, l.right = {1.4, 0, 0}, l.up = {0, 0.9, 0}, l.way = {0, 0, -1};
+      const double area = 1.4 * 0.9;
+      l.lumens = kPi * area * (height > 10 ? 300 : 0.25);
+      World w;
+      w.bodies = {floor_of(p)};
+      w.lamps = {l};
+      w.camera = looking(v, 1e-6);
+      Paper fine = p;
+      if (p.roughness < 0.2) fine.rings = 6000;
+      const auto a = fine.answer(v);
+      Vec want;
+      constexpr int n = 1500;
+      for (int i = 0; i < n; ++i)
+        for (int j = 0; j < n; ++j) {
+          const Vec q = middle + l.right * ((i + 0.5) / n - 0.5) + l.up * ((j + 0.5) / n - 0.5);
+          const double r2 = dot(q, q);
+          const Vec d = q / std::sqrt(r2);
+          want += p.sent(a, v, d) * (d.z / r2 * area / n / n);
+        }
+      expect_everywhere(w, want * (l.lumens / (kPi * area)) * l.color, "height " + std::to_string(height), 0.02);
+    }
+}
+
+TEST(ExactScene, AHalfPlanesPenumbra) {
+  // A sheet that ends over the spot at height 1 hides the part of the disc on its side; the edge moves across the disc.
+  const double across = 0.2, lux = 2;
+  const Paper p{{0.8, 0.8, 0.8}, 0, 0.8};
+  const Vec v = slanted(20);
+  const auto a = p.answer(v);
+  for (const double edge : {-0.08, -0.03, 0.0, 0.05, 0.12}) {
+    World w;
+    Body sheet = quad("sheet", {edge + 50, 0, 1}, {50, 0, 0}, {0, 50, 0});
+    w.bodies = {floor_of(p), sheet};
+    w.lamps = {{.to = {0, 0, 1}, .lux = lux, .across = across}};
+    w.camera = looking(v, 1e-6);
+    Vec want;
+    double total = 0;
+    for (int i = 0; i < 1500; ++i)
+      for (int j = 0; j < 3000; ++j) {
+        const double q = (i + 0.5) / 1500 * across / 2, t = (j + 0.5) / 3000 * 2 * kPi;
+        const Vec l{std::sin(q) * std::cos(t), std::sin(q) * std::sin(t), std::cos(q)};
+        total += std::sin(q) * std::cos(q);
+        if (l.x / l.z < edge) want += p.sent(a, v, l) * std::sin(q);
+      }
+    expect_everywhere(w, want * (lux / total), "edge at " + std::to_string(edge), 0.05);
+  }
+}
+
+TEST(ExactScene, TheFillBesideAWall) {
+  // A wall 0.5 m off gives back s / 2R of what it takes, up to the reach; and it bars the sky.
+  const Paper p{{0.7, 0.6, 0.5}, 0, 0.6};
+  const Vec v = slanted(30, 2.5);
+  World w;
+  w.bodies = {floor_of(p), quad("wall", {0.5, 0, 0}, {0, 1e5, 0}, {0, 0, 1e5})};
+  w.fill = {.radiance = {0.5, 0.5, 0.6}, .reach = 1.2};
+  w.sky = {{0.1, 0.2, 0.3}, {0.1, 0.2, 0.3}, {}};
+  w.camera = looking(v, 1e-6);
+  const Vec want = p.under(v, [&](const Vec& l) {
+    const double s = l.x > 0 ? 0.5 / l.x : 1e300;
+    return (s < 1e299 ? Vec{} : Vec{0.1, 0.2, 0.3}) + w.fill.radiance * (s < 1.2 ? s / 2.4 : 1);
+  });
+  expect_everywhere(w, want, "beside a wall", 0.05);
+}
+
+TEST(ExactScene, ALitSphere) {
+  // 98,000 triangles with the sphere's normals, matte but for the first bounce, against the sum over each pixel's points.
+  const Paper p{{0.8, 0.8, 0.8}, 0, 1};
+  auto shape = std::make_shared<Shape>();
+  Shape& ball = *shape;
+  constexpr std::uint32_t rings = 160, sides = 320;
+  for (std::uint32_t i = 0; i <= rings; ++i)
+    for (std::uint32_t j = 0; j <= sides; ++j) {
+      const double q = double(i) / rings * kPi, t = double(j) / sides * 2 * kPi;
+      ball.points.push_back({std::sin(q) * std::cos(t), std::sin(q) * std::sin(t), std::cos(q)});
+    }
+  ball.normals = ball.points;
+  for (std::uint32_t i = 0; i < rings; ++i)
+    for (std::uint32_t j = 0; j < sides; ++j) {
+      const std::uint32_t a = i * (sides + 1) + j, b = a + sides + 1;
+      ball.triangles.push_back({a, b, b + 1}), ball.triangles.push_back({a, b + 1, a + 1});
+    }
+  World w;
+  w.bodies = {{.name = "ball", .shape = shape, .color = p.color, .roughness = 1}};
+  w.look = "none";
+  const Vec to = unit(Vec{0.5, 0.3, 0.8});
+  w.lamps = {{.to = to, .lux = 3}};
+  w.camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 3}}, .perspective = false, .height = 1.6, .ev100 = std::log2(1 / 1.2)};
+  const Stage stage(w, kThreads);
+  const Picture got = draw(stage, Look("none", ""), {.width = 12, .height = 12, .threads = kThreads});
+  // What depends on the viewer's slant alone, once for each of 200 slants.
+  Paper coarse = p;
+  coarse.rings = 300, coarse.sectors = 300;
+  std::vector<Paper::Answer> answers;
+  for (int i = 0; i <= 200; ++i) answers.push_back(coarse.answer({std::sqrt(1 - std::pow(std::max(i, 1) / 200.0, 2)), 0, std::max(i, 1) / 200.0}));
+  const auto sent = [&](const Vec& v, const Vec& l) {
+    const int i = std::min(199, int(v.z * 200));
+    const double t = v.z * 200 - i;
+    return coarse.sent(answers[std::size_t(i)], v, l).x * (1 - t) + coarse.sent(answers[std::size_t(i + 1)], v, l).x * t;
+  };
+  constexpr int fine = 24;
+  for (int y = 0; y < 12; ++y)
+    for (int x = 0; x < 12; ++x) {
+      double want = 0;
+      for (int k = 0; k < fine * fine; ++k) {
+        const double px = ((x + (k % fine + 0.5) / fine) / 12 * 2 - 1) * 0.8, py = (1 - 2 * (y + (k / fine + 0.5) / fine) / 12) * 0.8;
+        const double r2 = px * px + py * py;
+        if (r2 >= 0.97) {
+          want = -1;  // the outline: its closed form is no such sum
+          break;
+        }
+        const Vec n{px, py, std::sqrt(1 - r2)};
+        const Frame f(n);
+        const Vec v = f.in({0, 0, 1}), l = f.in(to);
+        if (l.z > 0) want += sent(v, l) * 3 / (fine * fine);
+      }
+      const std::size_t i = std::size_t(y * 12 + x) * 3;
+      if (want > 0.01) EXPECT_NEAR(got.value[i] * 255, code(want), 5 * got.error[i] + 0.1) << x << ", " << y;
+    }
+}
+
+/// The code of the single point that a small picture of `w` shows.
+Vec one_code(World w, const std::string& look = "none") {
+  const Stage stage(std::move(w), 1);
+  const Picture p = draw(stage, Look(look, ""), {.width = 1, .height = 1, .least = 16, .most = 256, .threads = 1});
+  return Vec{p.value[0], p.value[1], p.value[2]} * 255;
+}
+void expect_code(const Vec& got, const Vec& linear, const std::string& what, double within = 0.001) {
+  const Vec want = code(linear);
+  for (int k = 0; k < 3; ++k) EXPECT_NEAR(got[k], want[k], within) << what << ", channel " << k;
+}
+Body pane(double z, const Vec& emission, double opacity) {
+  Body b = quad("pane", {0, 0, z}, {50, 0, 0}, {0, 50, 0});
+  b.color = {}, b.emission = emission, b.opacity = opacity;
+  return b;
+}
+
+TEST(ExactScene, AStackOfGlass) {
+  // Lit by nothing but themselves, given in no order: S and W by hand, tone-mapped once, over a display-referred ground.
+  World w;
+  const Vec a{0.9, 0.2, 0.1}, b{0.1, 3, 0.2}, c{0.2, 0.4, 5};
+  w.background = {0.2, 0.1, 0.4};
+  w.bodies = {pane(0.01, a, 0.5), pane(0.03, b, 0.25), pane(0.02, c, 0.4)};
+  w.camera = looking({0, 0, 1}, 1e-6);
+  const Vec light = b * 0.25 + c * (0.75 * 0.4) + a * (0.75 * 0.6 * 0.5);
+  const double weight = 1 - 0.75 * 0.6 * 0.5;
+  expect_code(one_code(w, "vivid"), pbr_neutral(light / weight) * weight + w.background * (1 - weight), "three panes");
+  // A sheet that shows its own colour stands among them, in O and not in S.
+  Body sheet = pane(0.025, {}, 0.5);
+  sheet.color = {0.3, 0.6, 0.9}, sheet.display_referred = true;
+  w.bodies.push_back(sheet);
+  const double scene = 0.25 + 0.75 * 0.5 * 0.4 + 0.75 * 0.5 * 0.6 * 0.5, left = 0.75 * 0.5 * 0.6 * 0.5;
+  expect_code(one_code(w, "vivid"),
+              pbr_neutral((b * 0.25 + c * (0.375 * 0.4) + a * (0.375 * 0.6 * 0.5)) / scene) * scene + sheet.color * 0.375 + w.background * left,
+              "with a display-referred sheet");
+  // Two opaque ones at one depth: the later is on top.
+  w.bodies = {pane(0.01, a * 0.5, 1), pane(0.01, {0.1, 0.2, 0.3}, 1)};
+  expect_code(one_code(w), {0.1, 0.2, 0.3}, "at one depth");
+  // One-sided, seen from behind: not there.
+  w.bodies = {pane(0.01, a, 1)};
+  w.bodies[0].double_sided = false;
+  auto turned = std::make_shared<Shape>(*w.bodies[0].shape);
+  for (auto& t : turned->triangles) std::swap(t[0], t[1]);
+  w.bodies[0].shape = turned;
+  expect_code(one_code(w), w.background, "from behind");
+}
+
+/// One paint on each side of x = 0.
+struct Halves : Sheet {
+  Paint left, right;
+  Halves(Paint l, Paint r) : left(l), right(r) {}
+  Paint at(double x, double) const override { return x < 0 ? left : right; }
+};
+
+TEST(ExactScene, ACardIsPaper) {
+  // Of two encoded colours, the right one half there. Seen at x = ±0.01 from either side, lit by a sun on each.
+  const Vec left{0.8, 0.5, 0.3}, right{0.2, 0.6, 0.9};
+  Card card{.name = "card", .sheet = std::make_shared<Halves>(Paint{left, 1}, Paint{right * 0.5, 0.5}), .box = {-1, -1, 1, 1}};
+  World w;
+  w.background = {0.05, 0.02, 0.1};
+  w.cards = {card};
+  const Vec to = slanted(35), behind = Vec{to.x, to.y, -to.z};
+  w.lamps = {{.to = to, .lux = 1.5}, {.to = behind, .lux = 0.7}};
+  const auto paper = [&](const Vec& encoded, const Vec& v, double lux) {
+    const Paper p{decode(encoded), 0, 1};
+    // The lamp in the frame of the side that is seen, whose +z is towards the viewer.
+    return p.sent(p.answer(v), v, to) * lux;
+  };
+  for (const double side : {1.0, -1.0})
+    for (const double x : {-0.01, 0.01})
+      for (const bool mirrored : {false, true}) {
+        const Vec v = slanted(20);
+        w.camera = looking({v.x, v.y, v.z * side}, 1e-6);
+        w.camera.place.at += Vec{x, 0, 0};
+        w.cards[0].place.x = {mirrored ? -1.0 : 1.0, 0, 0};
+        const bool on_left = (x < 0) != mirrored;
+        const Vec lit = paper(on_left ? left : right, v, side > 0 ? 1.5 : 0.7);
+        expect_code(one_code(w), on_left ? lit : lit * 0.5 + w.background * 0.5, "a card, x " + std::to_string(x) + ", side " + std::to_string(side));
+      }
+  // Unlit, it is its colour as it is; and a pane before it goes over it.
+  w.cards[0].place = {}, w.cards[0].display_referred = true;
+  w.camera = looking({0, 0, 1}, 1e-6);
+  w.camera.place.at += Vec{0.01, 0, 0};
+  w.bodies = {pane(0.02, {0.5, 0.5, 0.5}, 0.25)};
+  w.lamps.clear();
+  expect_code(one_code(w, "vivid"), pbr_neutral({0.5, 0.5, 0.5}) * 0.25 + (decode(right) * 0.5 + w.background * 0.5) * 0.75, "an unlit card under a pane");
+  // Cards at one depth lie in their order.
+  w.bodies.clear();
+  w.cards = {card, card};
+  for (Card& c : w.cards) c.display_referred = true;
+  w.cards[0].sheet = std::make_shared<Halves>(Paint{left, 1}, Paint{left, 1});
+  expect_code(one_code(w), decode(right) * 0.5 + decode(left) * 0.5, "two cards at one depth");
+}
+
+TEST(ExactScene, ACardIsInNoLightsWay) {
+  World w;
+  Body floor = quad("floor", {}, {50, 0, 0}, {0, 50, 0});
+  floor.color = {0.5, 0.4, 0.3}, floor.roughness = 0.8;
+  w.bodies = {floor};
+  w.lamps = {{.to = slanted(35), .lux = 1}};
+  w.fill.radiance = {0.2, 0.2, 0.2}, w.sky.overhead = w.sky.horizon = {0.1, 0.1, 0.1};
+  w.camera = looking({0, 0, 1}, 1e-6);
+  const Vec bare = one_code(w);
+  // Over the camera, and so between the floor and all of them.
+  const Vec white{1, 1, 1};
+  w.cards = {{.name = "card", .sheet = std::make_shared<Halves>(Paint{white, 1}, Paint{white, 1}), .box = {-50, -50, 50, 50}}};
+  w.cards[0].place.at = {0, 0, 0.5};
+  const Vec under = one_code(w);
+  for (int k = 0; k < 3; ++k) EXPECT_NEAR(under[k], bare[k], 0.02);
+}
+
+/// A quad over ±1 whose (u, v) run over 0 to 1, and whose first tangent is +x.
+Body imaged(SurfaceImage image) {
+  Body b = quad("imaged", {}, {1, 0, 0}, {0, 1, 0});
+  auto s = std::make_shared<Shape>(*b.shape);
+  s->uvs[0] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+  s->tangents.assign(4, {2, 0, 0}), s->turns.assign(4, 1);
+  b.shape = s, b.color = {1, 1, 1}, b.images = {std::move(image)};
+  return b;
+}
+std::shared_ptr<const Image> texels(std::uint32_t w, std::uint32_t h, std::vector<std::uint8_t> v) { return std::make_shared<const Image>(Image{w, h, std::move(v)}); }
+Camera above(double u, double v) {  // the point (u, v) of `imaged`
+  Camera c = looking({0, 0, 1}, 1e-7);
+  c.place.at += Vec{2 * u - 1, 2 * v - 1, 0};
+  return c;
+}
+
+TEST(ExactScene, AnImageReadAtAPoint) {
+  using Wrap = SurfaceImage::Wrap;
+  // Two by two: 0 and 100 above, 200 and 255 below, as red; alpha 255, 128, 64, 0.
+  const auto image = texels(2, 2, {0, 0, 0, 255, 100, 0, 0, 128, 200, 0, 0, 64, 255, 0, 0, 0});
+  const auto red = [](double v) { return decode(v / 255); };
+  World w;
+  const auto code_at = [&](SurfaceImage i, double u, double v, double cut = 0) {
+    w.bodies = {imaged(std::move(i))};
+    w.bodies[0].display_referred = true, w.bodies[0].cut = cut;
+    w.camera = above(u, v);
+    return one_code(w);
+  };
+  const SurfaceImage plain{.image = image};
+  // Texels' middles lie at quarters, the first row's at v = 0.75; between them it is linear in light.
+  expect_code(code_at(plain, 0.25, 0.75), {red(0), 0, 0}, "the first texel");
+  expect_code(code_at(plain, 0.75, 0.75), {red(100), 0, 0}, "the second");
+  expect_code(code_at(plain, 0.25, 0.25), {red(200), 0, 0}, "the second row");
+  expect_code(code_at(plain, 0.35, 0.65), {(red(100) * 0.2 + red(0) * 0.8) * 0.8 + (red(200) * 0.8 + red(255) * 0.2) * 0.2, 0, 0}, "between four");
+  // Past the middle of the last column by 0.2 of a texel: the edge, the first column again, or the last one mirrored.
+  SurfaceImage i = plain;
+  expect_code(code_at(i, 0.85, 0.75), {red(100), 0, 0}, "held at the edge");
+  i.wrap_u = Wrap::Repeat;
+  expect_code(code_at(i, 0.85, 0.75), {red(100) * 0.8 + red(0) * 0.2, 0, 0}, "again");
+  i.place = {0.5, 0, 0, 1, 0, 0};
+  expect_code(code_at(i, 0.5 + 0.375, 0.75), {red(100), 0, 0}, "again, half as large");
+  i.wrap_u = Wrap::Reflect;
+  expect_code(code_at(i, 0.5 + 0.375, 0.75), {red(0), 0, 0}, "mirrored, half as large");
+  i = plain, i.nearest = true;
+  expect_code(code_at(i, 0.45, 0.55), {red(0), 0, 0}, "the nearest");
+  expect_code(code_at(i, 0.55, 0.45), {red(255), 0, 0}, "the nearest, the last");
+  // Turned a quarter: the image's u runs up and its v to the left.
+  i = plain, i.place = {0, 1, -1, 0, 1, 0};
+  expect_code(code_at(i, 0.25, 0.75), {red(100), 0, 0}, "turned");
+  // Its alpha only where it says so; a cut keeps what is not under it, whole.
+  w.background = {0, 0.3, 0};
+  i = plain, i.alpha = true;
+  expect_code(code_at(i, 0.75, 0.75), Vec{red(100), 0, 0} * (128 / 255.0) + w.background * (127 / 255.0), "see-through");
+  i.kind = SurfaceImage::Kind::Cut, i.alpha = false;
+  expect_code(code_at(i, 0.75, 0.75, 0.5), {1, 1, 1}, "not cut");
+  expect_code(code_at(i, 0.25, 0.25, 0.5), w.background, "cut");
+}
+
+TEST(ExactScene, AnImageLeansTheNormal) {
+  const auto image = texels(1, 1, {200, 90, 230, 255});
+  const Vec n = unit({200 / 127.5 - 1, 90 / 127.5 - 1, 230 / 127.5 - 1}), to = slanted(40, 1.1);
+  World w;
+  w.surfaces = Surfaces::Matte;
+  w.lamps = {{.to = to, .lux = 3}};
+  w.camera = above(0.3, 0.6);
+  const auto expect_normal = [&](const Vec& normal, const std::string& what) {
+    const double facing = dot(unit(normal), to) / kPi * 3;
+    expect_code(one_code(w), Vec{facing, facing, facing} * 0.5, what);
+  };
+  SurfaceImage i{.kind = SurfaceImage::Kind::Normal, .image = image};
+  w.bodies = {imaged(i)};
+  w.bodies[0].color = {0.5, 0.5, 0.5};
+  expect_normal(n, "as it is");
+  w.bodies[0].images[0].strength = 0.5;
+  expect_normal({n.x / 2, n.y / 2, n.z}, "half as strong");
+  w.bodies[0].images[0].strength = 1;
+  w.bodies[0].images[0].place = {0, 3, -2, 0, 1, 0};
+  expect_normal({-n.y, n.x, n.z}, "turned a quarter, and not scaled");
+  w.bodies[0].images[0].place = {1, 0, 0, 1, 0, 0};
+  w.bodies[0].place.x = {-1, 0, 0};
+  w.camera = above(0.7, 0.6);
+  expect_normal({-n.x, n.y, n.z}, "mirrored");
+  // A formula leans along its own u and v.
+  w.bodies[0] = Body{.name = "formula", .place = {}, .color = {0.5, 0.5, 0.5}, .images = {i}};
+  struct Sheet2 : Formula {
+    At at(double u, double v) const override { return {{v, u, 0}, {0, 0, -1}}; }
+    std::array<Vec, 3> moves(double u, double v) const override { return {Vec{v, u, 0}, {0, 1, 0}, {1, 0, 0}}; }
+  };
+  auto s = std::make_shared<Shape>();
+  s->formula = std::make_shared<Sheet2>(), s->domain = {-1, 1, -1, 1};
+  s->points = {{-1, -1, 0}, {-1, 1, 0}, {1, 1, 0}, {1, -1, 0}}, s->places = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+  s->triangles = {{0, 1, 2}, {0, 2, 3}};
+  w.bodies[0].shape = s, w.bodies[0].double_sided = true;
+  // Seen from behind, whose front's normal is -z: u runs along +y and v along +x, and all of it is turned about.
+  expect_normal(Vec{-n.y, -n.x, n.z}, "a formula's back");
+}
+
+TEST(ExactScene, ImagesOfWhatASurfaceIsMadeOf) {
+  // A roughness and a metalness of one number everywhere are that surface; and an occlusion takes of the sky alone.
+  World w;
+  w.sky.overhead = {0.3, 0.3, 0.3}, w.sky.horizon = {0.1, 0.2, 0.3};
+  w.lamps = {{.to = slanted(35), .lux = 2}};
+  w.camera = looking(slanted(50), 1e-7);
+  const auto picture = [&](std::vector<SurfaceImage> images, double metalness, double roughness) {
+    w.bodies = {imaged({})};
+    w.bodies[0].images = std::move(images), w.bodies[0].color = {0.9, 0.5, 0.3}, w.bodies[0].metalness = metalness, w.bodies[0].roughness = roughness;
+    World copy = w;
+    copy.look = "none";
+    const Stage stage(std::move(copy), kThreads);
+    const Picture p = draw(stage, Look("none", ""), {.width = 1, .height = 1, .least = 4096, .most = 4096, .threads = 1});
+    return Vec{p.value[0], p.value[1], p.value[2]} * 255;
+  };
+  const auto image = texels(1, 1, {0, 153, 51, 255});
+  const Vec want = picture({}, 0.2, 0.6), got = picture({{.kind = SurfaceImage::Kind::MetalRoughness, .image = image}}, 1, 1),
+            over = picture({{.kind = SurfaceImage::Kind::MetalRoughness, .image = image}}, 0.5, 1.2);
+  const Vec more = picture({}, 0.1, 0.72);
+  for (int k = 0; k < 3; ++k) {
+    EXPECT_NEAR(got[k], want[k], 0.01);
+    EXPECT_NEAR(over[k], more[k], 0.01) << "held to its range before the image";
+  }
+  const SurfaceImage dark{.kind = SurfaceImage::Kind::Occlusion, .image = texels(1, 1, {51, 0, 0, 255}), .strength = 0.5};
+  const Vec both = picture({dark}, 0, 0.6), whole = picture({}, 0, 0.6);
+  w.sky = {};
+  const Vec lamp = picture({dark}, 0, 0.6);
+  for (int k = 0; k < 3; ++k) EXPECT_NEAR(decode(both[k] / 255), decode(lamp[k] / 255) + 0.6 * (decode(whole[k] / 255) - decode(lamp[k] / 255)), 1e-4);
+}
+
+TEST(ExactScene, LobesOfEveryWidth) {
+  const Widths widths(kThreads);
+  for (const double r : {0.0, 0.046, 0.0533, 0.0811, 0.1234, 0.31, 0.777, 0.995, 1.0}) {
+    const Lobe one(r), among(r, widths);
+    for (double nv = 1e-4; nv < 1; nv = nv * 1.7 + 1e-3) {
+      EXPECT_NEAR(among.sent(nv).all, one.sent(nv).all, 2e-4) << r << ", " << nv;
+      EXPECT_NEAR(among.sent(nv).edge, one.sent(nv).edge, 2e-4) << r << ", " << nv;
+    }
+  }
+}
+
+TEST(ExactScene, LightThroughGlass) {
+  // A pane between a floor and what lights it takes its opacity's share, once for each surface, and only where it stands
+  // in the way and casts; of the fill it takes less the farther off it stands, and past the reach nothing.
+  Body floor = floor_of({{0.6, 0.6, 0.6}, 0, 1});
+  Body high = quad("high", {0, 0, 3}, {1e5, 0, 0}, {0, 1e5, 0}), low = quad("low", {0, 0, 1e-4}, {1e4, 0, 0}, {0, 1e4, 0});
+  high.opacity = 0.3, low.opacity = 0.4;
+  const auto of = [&](std::vector<Body> bodies, int light) {
+    World w;
+    w.bodies = std::move(bodies);
+    if (light == 0) w.lamps = {{.to = unit({0.1, 0.2, 1}), .lux = 2}};
+    if (light == 1) w.sky = {{0.5, 0.5, 0.5}, {0.5, 0.5, 0.5}, {}};
+    if (light == 2) w.fill = {.radiance = {0.5, 0.5, 0.5}};  // `low` is as good as at no distance
+    w.camera = looking({0, 0, 1}, 1e-6);
+    w.camera.place.at.z = 5e-5;  // under both panes
+    w.look = "none";
+    const Stage stage(w, 1);
+    Vec sum;
+    for (std::uint32_t i = 0; i < 4096; ++i) sum += stage.see(0.5, 0.5, 1, Point(3, i), {}).light / 4096;
+    return sum.x;
+  };
+  for (const int light : {0, 1, 2}) {
+    const double bare = of({floor}, light);
+    ASSERT_GT(bare, 0.1);
+    EXPECT_NEAR(of({floor, low}, light) / bare, 0.6, 1e-3) << light;
+    EXPECT_NEAR(of({floor, high}, light) / bare, light == 2 ? 1 : 0.7, 1e-3) << light;
+    EXPECT_NEAR(of({floor, high, low}, light) / bare, light == 2 ? 0.6 : 0.42, 1e-3) << light;
+    Body still = low;
+    still.casts_shadows = false;
+    EXPECT_NEAR(of({floor, still}, light) / bare, 1, 1e-3) << light;
+    // An opaque one bars the sky whatever it casts, a lamp only where it casts.
+    still.opacity = 1;
+    EXPECT_NEAR(of({floor, still}, light) / bare, light == 0 ? 1 : 0, 1e-3) << light;
+    still.display_referred = true;
+    EXPECT_NEAR(of({floor, still}, light) / bare, 1, 1e-3) << light;
+  }
+}
+
+/// z = k (x² + y²), or its other side: a bowl or a hill, as coarse triangles that lie beside it.
+class Dish : public Formula {
+ public:
+  explicit Dish(double k) : k_(k) {}
+  std::array<Vec, 3> moves(double u, double v) const override { return {Vec{u, v, k_ * (u * u + v * v)}, Vec{1, 0, 2 * k_ * u}, Vec{0, 1, 2 * k_ * v}}; }
+  At at(double u, double v) const override {
+    const auto m = moves(u, v);
+    return {m[0], unit(cross(m[1], m[2]))};
+  }
+
+ private:
+  double k_;
+};
+
+TEST(ExactScene, AFilmThatFadesInEndsAsAnOpaqueThing) {
+  // In the fill's way at half its reach: opacity · (1 − t / 2R) is taken, up to what an opaque one takes.
+  const Paper p{{0.7, 0.7, 0.7}, 0, 1};
+  const Vec v = slanted(25);
+  for (const double opacity : {0.3, 0.8, 1.0}) {
+    World w;
+    Body wall = quad("wall", {0.5, 0, 0}, {0, 1e5, 0}, {0, 0, 1e5});
+    wall.opacity = opacity;
+    w.bodies = {floor_of(p), wall};
+    w.fill = {.radiance = {0.5, 0.5, 0.5}, .reach = 1.2};
+    w.camera = looking(v, 1e-6);
+    const Vec want = p.under(v, [&](const Vec& l) {
+      const double t = l.x > 0 ? 0.5 / l.x : 1e300;
+      return Vec{0.5, 0.5, 0.5} * (t < 1.2 ? 1 - opacity * (1 - t / 2.4) : 1);
+    });
+    expect_everywhere(w, want, "opacity " + std::to_string(opacity), 0.05);
+    // A second one behind it, given first, takes of what the first lets through.
+    Body second = quad("second", {0.8, 0, 0}, {0, 1e5, 0}, {0, 0, 1e5});
+    second.opacity = 0.6;
+    w.bodies = {floor_of(p), second, wall};
+    const Vec both = p.under(v, [&](const Vec& l) {
+      const double t = l.x > 0 ? 0.5 / l.x : 1e300, u = l.x > 0 ? 0.8 / l.x : 1e300;
+      const auto gives = [](double at) { return at < 1.2 ? at / 2.4 : 1; };
+      return Vec{0.5, 0.5, 0.5} * (gives(t) * opacity + (1 - opacity) * (gives(u) * 0.6 + 0.4));
+    });
+    expect_everywhere(w, both, "two, opacity " + std::to_string(opacity), 0.05);
+  }
+}
+
+TEST(ExactScene, AColourPastTheRange) {
+  // Brighter than white and outside sRGB: as stated in the matte part, and held to 0 to 1 in the mirrored part. A veil
+  // over it shows how far under 0 its blue is.
+  const Vec bright{2.5, 1.5, -0.4}, v = slanted(30), to = slanted(40, 1.7);
+  for (const double metal : {0.0, 0.4, 1.0}) {
+    const Paper p{{1, 1, 0}, metal, 0.6};
+    Paper::Answer a = p.answer(v);
+    a.matte = a.matte * Vec{2.5, 1.5, 1};
+    a.matte.z = Paper{{1, 1, 1e-9}, metal, 0.6}.answer(v).matte.z * -0.4e9;  // of what a colour of none leaves to the matte part
+    World w;
+    w.bodies = {floor_of(p)};
+    w.bodies[0].color = bright;
+    w.lamps = {{.to = to, .lux = 0.6}};
+    w.camera = looking(v, 1e-6);
+    const Vec light = p.sent(a, v, to) * 0.6;
+    if (metal == 0) {
+      EXPECT_LT(light.z, -0.02);
+    }
+    Body veil = pane(0.01, {}, 0.5);  // unlit, and in no light's way
+    veil.color = {0.2, 0.2, 0.2}, veil.display_referred = true;
+    w.bodies.push_back(veil);
+    expect_code(one_code(w), Vec{0.1, 0.1, 0.1} + light * 0.5, "metalness " + std::to_string(metal), 0.01);
+    w.bodies.pop_back();
+    w.bodies[0].display_referred = true;
+    expect_code(one_code(w), {1, 1, 0}, "shown as it is");
+  }
+}
+
+TEST(ExactScene, AnAutomaticFill) {
+  // By hand: a sun gives a quarter of its lux, a panel its lumens over the area where it stands among the surfaces, and
+  // from twice their reach what its cosine and distance leave.
+  const Surroundings scene{{0.5, 0.4, 0.3}, 50, {1, 0, 0}, 2};
+  const Vec warm{1, 0.8, 0.5};
+  const auto check = [&](Lamp lamp, double falls, const Vec& way, const std::string& what) {
+    lamp.color = warm;
+    const Fill got = automatic_fill({lamp}, scene, 1.5, 0.5);
+    const Vec sent = warm * scene.sends * falls;
+    const double y = luminance(sent);
+    const Vec want = (Vec{y, y, y} * 0.75 + sent * 0.25) * (1.5 / kPi);
+    EXPECT_LT(largest(got.radiance - want), 1e-12) << what;
+    EXPECT_LT(largest(got.lean - way * 0.5), 1e-12) << what;
+  };
+  check({.to = unit({1, 1, 2}), .lux = 8}, 2, unit({-1, -1, -2}), "a sun");
+  Lamp panel{.kind = Lamp::Kind::Panel, .middle = {1, 0, 1.9}, .way = {0, 0, 1}, .lumens = 100};
+  check(panel, 2, {0, 0, 1}, "among them, turned away");
+  panel.middle = {1, 0, 5}, panel.way = {0, 0.6, -0.8};
+  check(panel, 100 * 0.8 / (4 * kPi * 25), {0, 0.6, -0.8}, "far off");
+  panel.middle = {1, 0, 3};
+  check(panel, 100 * (0.02 + (0.8 / (4 * kPi * 9) - 0.02) * 0.5), {0, 0.6, -0.8}, "between");
+  panel.way = {0, 0.6, 0.8}, panel.two_sided = true, panel.middle = {1, 0, 5};
+  check(panel, 100 * 0.4 / (4 * kPi * 25), {}, "of two sides");
+  panel.two_sided = false;
+  EXPECT_EQ(automatic_fill({panel}, scene, 1, 0.5).radiance, Vec{}) << "far off, from behind";
+}
+
+TEST(ExactScene, ColoursAndOpacitiesOfCorners) {
+  // They multiply the body's, and the opacity only that of a body that is not opaque by itself.
+  World w;
+  w.background = {0.1, 0.1, 0.1};
+  Body b = quad("sheet", {}, {1, 0, 0}, {0, 1, 0});
+  auto s = std::make_shared<Shape>(*b.shape);
+  s->colors = {{0, 0.4, 1}, {1, 0.4, 1}, {1, 0.4, 1}, {0, 0.4, 1}}, s->alphas = {0, 1, 1, 0};
+  b.shape = s, b.color = {0.8, 0.5, 0.6}, b.display_referred = true;
+  w.bodies = {b};
+  w.camera = looking({0, 0, 1}, 1e-7), w.camera.place.at += Vec{0.5, 0.2, 0};  // three quarters of the way
+  const Vec shown{0.6, 0.2, 0.6};
+  expect_code(one_code(w), shown, "opaque");
+  w.bodies[0].opacity = 0.8;
+  expect_code(one_code(w), shown * 0.6 + w.background * 0.4, "see-through");
+}
+
+TEST(ExactScene, WhatASkySendsOn) {
+  const Vec even{0.4, 0.5, 0.3}, up{0.6, 0.5, 0.4}, low{0.2, 0.4, 0.3}, ground{0.02, 0.1, 0.5}, white{1, 1, 1};
+  const auto same = [](const Vec& a, const Vec& b) { EXPECT_LT(largest(a - b) + largest(b - a), 1e-12) << a.x << " " << a.y << " " << a.z; };
+  Sky sky{up, low, ground};
+  Fill fill{.radiance = {0.1, 0.1, 0.1}, .lean = {0, 0, 0.5}};
+  send_on(sky, fill, 0);
+  same(sky.overhead, up), same(fill.radiance, {0.1, 0.1, 0.1}), same(fill.lean, {0, 0, 0.5});
+  send_on(sky, fill, 0.5);
+  const Vec sent{0.105, 0.1375, 0.2125};  // by hand: half of ((overhead + horizon) / 2 + ground) / 2
+  same(sky.overhead, up - sent), same(sky.horizon, low - sent), same(sky.ground, {0, 0, 0.2875});
+  same(fill.radiance, Vec{0.1, 0.1, 0.1} + sent);
+  same(fill.lean, {0, 0, 0.05 / (0.1 + luminance(sent))});
+  // An even sky in the open is what it was; in a closed white box it is the half that it sends on, less what stands near.
+  World w;
+  w.sky = {even, even, even};
+  send_on(w.sky, w.fill, 0.5);
+  w.bodies = {floor_of({white, 1, 0.4})};
+  w.camera = looking(slanted(20), 1e-6);
+  expect_everywhere(w, even, "in the open", 0.03);
+  w.bodies.push_back(quad("lid", {0, 0, 3}, {1e5, 0, 0}, {0, 1e5, 0}));  // so wide that no sky comes in past its edge
+  expect_everywhere(w, even * 0.5, "under a lid past the reach", 0.03);
+  w.bodies[1] = pane(0.6, {}, 1);
+  w.bodies[0].roughness = 0, w.camera = looking({0, 0, 1}, 1e-6);
+  expect_code(one_code(w), even * 0.5 * (0.6 / 2.4), "under a lid at half the reach", 0.2);
+}
+
+TEST(ExactScene, AGlowingRoomInWhatStandsInIt) {
+  // Walls and a ceiling that glow alike, at different distances: a white metal shows them as they are at any width of its
+  // lobe, and any other surface as much of them as it mirrors of an even light. The matte part has the fill alone.
+  const Vec glow{0.4, 0.5, 0.3}, white{1, 1, 1};
+  for (const Paper& p : {Paper{white, 1, 0.02}, Paper{white, 1, 0.4}, Paper{white, 1, 1}, kMetal, kMixed, kGloss})
+    for (const double slant : {15.0, 80.0}) {
+      World w;
+      w.steps = 1;
+      w.bodies = {floor_of(p), pane(3, glow, 1)};
+      const bool filled = slant < 45;
+      for (const double side : {-2.0, 2.0})
+        for (const bool turned : {false, true}) {
+          Body wall = quad("wall", turned ? Vec{0, side, 1.5} : Vec{side, 0, 1.5}, turned ? Vec{2, 0, 0} : Vec{0, 2, 0}, {0, 0, 1.6});
+          wall.color = {}, wall.emission = glow, wall.casts_shadows = false;
+          w.bodies.push_back(wall);
+        }
+      // With a fill the walls show a colour of their own, so that they neither answer it nor stand in its way.
+      if (filled) {
+        for (std::size_t b = 1; b < w.bodies.size(); ++b) w.bodies[b].display_referred = true, w.bodies[b].color = glow;
+        w.fill = {.radiance = {0.3, 0.2, 0.1}};
+      }
+      const Vec v = slanted(slant);
+      w.camera = looking(v, 1e-6);
+      Vec want;
+      if (p.metalness == 1 && p.color.x == 1) want = glow;  // whatever the lobe
+      else {
+        const Paper::Answer all = p.answer(v);
+        Paper::Answer gloss = all;
+        gloss.matte = {};
+        p.around([&](const Vec& l, double solid) { want += p.sent(gloss, v, l) * glow * solid; });
+        want += all.matte * w.fill.radiance;
+      }
+      expect_everywhere(w, want, "in a glowing room, roughness " + std::to_string(p.roughness) + ", slant " + std::to_string(slant), 0.05);
+    }
+}
+
+TEST(ExactScene, ALitWallInAPolishedFloor) {
+  // What the camera sees of the wall from the floor's far side it sees in the floor: the wall under a sun that a post
+  // bars in part, a panel, the sky and the fill, its metal and gloss included.
+  World w;
+  Body floor = floor_of({{1, 1, 1}, 1, 0}), wall = quad("wall", {1, 0, 0}, {0, 40, 0}, {0, 0, 40}), post = quad("post", {0.7, 0.15, 0.5}, {0, 0.1, 0}, {0, 0, 0.5});
+  wall.color = {0.7, 0.5, 0.3}, wall.roughness = 0.5, wall.metalness = 0.3;
+  post.color = {0.2, 0.5, 0.2}, post.roughness = 0.8;
+  w.bodies = {floor, wall, post};
+  w.lamps = {{.to = unit({-1, 0.5, 0.8}), .lux = 1.5, .across = 0.2},
+             {.kind = Lamp::Kind::Panel, .middle = {-1, 1, 2}, .right = {0, 1, 0}, .up = {1, 0, 0}, .way = {0, 0, -1}, .lumens = 4}};
+  w.sky = {{0.2, 0.3, 0.4}, {0.3, 0.3, 0.3}, {0.1, 0.1, 0.1}};
+  w.fill = {.radiance = {0.1, 0.1, 0.1}, .lean = {0.2, 0.1, -0.3}};
+  for (const double y : {-0.2, 0.06, 0.12}) {  // in the light, by the post's edge, behind it
+    const Vec v = unit({-1, 0, 0.45});
+    World seen = w, in_floor = w;
+    in_floor.steps = 1;
+    in_floor.camera = looking(v, 1e-6), in_floor.camera.place.at += Vec{0, y, 0};
+    // The same ray after the floor: from its point along the mirrored way.
+    seen.camera = looking({v.x, v.y, -v.z}, 1e-6);
+    seen.camera.place.at = Vec{0, y, 1e-5};
+    const auto mean = [&](World x) {
+      const Stage stage(std::move(x), kThreads);
+      const Picture p = draw(stage, Look("none", ""), {.width = 12, .height = 12, .tolerance = 0.5, .threads = kThreads});
+      Vec m;
+      for (std::size_t i = 0; i < p.samples.size(); ++i) m += Vec{p.value[i * 3], p.value[i * 3 + 1], p.value[i * 3 + 2]} * (255.0 / double(p.samples.size()));
+      return m;
+    };
+    const Vec got = mean(in_floor), want = mean(seen);
+    EXPECT_GT(want.x, 40) << y;
+    for (int k = 0; k < 3; ++k) EXPECT_NEAR(got[k], want[k], 0.4) << y << ", channel " << k;
+  }
+}
+
+TEST(ExactScene, LayersInAMirror) {
+  // Straight up from a white metal: a pane that glows and casts nothing, a card half there, a ceiling half there that
+  // shows its own colour, and the sky and the fill by what these let through. The exposure is 2, and what is not lit by
+  // the scene is white at 1 after it.
+  const Vec glow{0.2, 0.05, 0.1}, sky{0.1, 0.2, 0.3}, fill{0.05, 0.1, 0.02}, ink{0.6, 0.7, 0.2}, shown{0.5, 0.2, 0.7};
+  World w;
+  w.steps = 1;
+  w.bodies = {floor_of({{1, 1, 1}, 1, 0}), pane(1, glow, 0.4), pane(3, {}, 0.5)};
+  w.bodies[1].metalness = 1, w.bodies[1].roughness = 0, w.bodies[1].casts_shadows = false;  // it mirrors nothing straight back
+  w.bodies[1].double_sided = false;                                                        // and is seen from behind
+  w.bodies[2].color = shown, w.bodies[2].display_referred = true;
+  w.cards = {{.name = "card", .sheet = std::make_shared<Halves>(Paint{ink * 0.5, 0.5}, Paint{ink * 0.5, 0.5}), .box = {-9, -9, 9, 9}, .display_referred = true}};
+  w.cards[0].place.at = {0, 0, 2};
+  w.sky = {sky, sky, {}}, w.fill.radiance = fill;
+  w.camera = looking({0, 0, 1}, 1e-6);
+  w.camera.ev100 -= 1;
+  const Vec behind = shown * 0.5 + (sky + fill) * 0.5 * 2;
+  expect_code(one_code(w), glow * 0.4 * 2 + (decode(ink) * 0.5 + behind * 0.5) * 0.6, "all of them", 0.2);
+  w.cards[0].mirrored = false;
+  expect_code(one_code(w), glow * 0.4 * 2 + behind * 0.6, "a card that is an annotation", 0.2);
+  // Of what a second mirror would show it shows the sky's and the fill's share, as everything did before.
+  w.bodies = {w.bodies[0], pane(1, {}, 1)}, w.cards.clear();
+  w.bodies[1].color = {1, 1, 1}, w.bodies[1].metalness = 1, w.bodies[1].roughness = 0, w.bodies[1].emission = glow;
+  expect_code(one_code(w), (glow + fill * (1 / 2.4)) * 2, "a mirror over a mirror", 0.2);
+  // With more steps it goes on: the floor shows itself in the ceiling, and in that the ceiling's glow once more.
+  for (const auto& [steps, times] : {std::pair{0, 0}, {2, 1}, {3, 2}, {4, 2}}) {
+    w.steps = steps;
+    expect_code(one_code(w), (glow * times + fill * (1 / 2.4)) * 2, std::to_string(steps) + " steps", 0.2);
+  }
+}
+
+TEST(ExactScene, AFormulaIsItselfAndNotItsTriangles) {
+  constexpr int n = 40;
+  for (const double k : {1.0, -1.0}) {
+    auto shape = std::make_shared<Shape>();
+    Shape& dish = *shape;
+    dish.formula = std::make_shared<Dish>(k);
+    for (int j = 0; j <= n; ++j)
+      for (int i = 0; i <= n; ++i) dish.places.push_back({2.0 * i / n - 1, 2.0 * j / n - 1}), dish.points.push_back(dish.formula->moves(dish.places.back()[0], dish.places.back()[1])[0]);
+    for (std::uint32_t j = 0; j < n; ++j)
+      for (std::uint32_t i = 0; i < n; ++i) {
+        const std::uint32_t a = j * (n + 1) + i;
+        dish.triangles.push_back({a, a + 1, a + n + 2}), dish.triangles.push_back({a, a + n + 2, a + n + 1});
+      }
+    World w;
+    w.bodies = {{.name = "dish", .shape = shape, .color = {0.7, 0.7, 0.7}, .roughness = 1, .double_sided = true}};
+    const Vec to = unit({std::cos(0.5), 0, std::sin(0.5)});
+    w.lamps = {{.to = to, .lux = 3}};
+    w.surfaces = Surfaces::Matte;
+    int lit = 0, dark = 0;
+    for (int i = 0; i < 700; ++i) {
+      const Pair p = Point(11, std::uint32_t(i)).pair(0);
+      const double x = 1.6 * p.a - 0.8, y = 1.6 * p.b - 0.8;
+      w.camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {x, y, 3}}, .perspective = false, .height = 1e-9, .ev100 = std::log2(1 / 1.2)};
+      // The sun from the point (x, y): in the plane y it meets z = k (x² + y²) again at x' = tan / k − x.
+      const Vec normal = unit(Vec{-2 * k * x, -2 * k * y, 1});
+      const double facing = dot(normal, to), again = std::tan(0.5) / k - x;
+      const bool barred = k > 0 && again > x && again < 1;
+      // Not where the rim's straight edge counts, nor where the ray leaves and meets the bowl within one of these cells: the
+      // triangles, which lie above the bowl, then miss it. A frame's lie within 0.01 pixel.
+      if (std::fabs(facing) < 1e-3 || (k > 0 && (std::fabs(again - 1) < 0.05 || std::fabs(again - x) < 0.1))) continue;
+      const double want = facing > 0 && !barred ? 0.7 * 3 / kPi * facing : 0;
+      const double got = Stage(w, 1).see(0.5, 0.5, 1, Point(5, 0), {}).light.x;
+      ASSERT_NEAR(got, want, 0.02 * (want + 0.15)) << k << " at " << x << ", " << y;
+      (want > 0 ? lit : dark) += 1;
+    }
+    EXPECT_GT(lit, 100);
+    EXPECT_GT(dark, 20) << k;
+  }
+}
+
+TEST(ExactScene, AnEdgeUnderAnOverlay) {
+  // Root I4's own case: a pixel half white and half black, half under an opaque white sheet. 128 with the sheet over the
+  // white half, 255 with it over the black one. Then a half-open sheet over a third of it, by I4's formula.
+  struct Sheet : Over {
+    double from, to, opacity;
+    Vec color;
+    Sheet(double f, double t, double o, Vec c) : from(f), to(t), opacity(o), color(c) {}
+    Paint mean(int, int) const override { return {color * (opacity * (to - from)), opacity * (to - from)}; }
+    double error(int, int) const override { return 0; }
+    double alpha(double x, double) const override { return x >= from && x < to ? opacity : 0; }
+  };
+  World w;
+  Body half = quad("half", {-50, 0, 0}, {50, 0, 0}, {0, 50, 0});
+  half.color = {}, half.emission = {1, 1, 1};
+  w.bodies = {half};  // its edge runs down the middle of the pixel; its right is the black background
+  w.camera = looking({0, 0, 1}, 1);
+  w.camera.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}};
+  const Stage stage(w, 1);
+  const auto under = [&](const Sheet& sheet) {
+    const Picture p = draw(stage, Look("none", ""), {.width = 1, .height = 1, .least = 1024, .threads = 1, .over = {&sheet}});
+    EXPECT_LT(p.error[0], 0.25);
+    return p.value[0] * 255;
+  };
+  EXPECT_NEAR(under(Sheet(0, 0.5, 1, {1, 1, 1})), 127.5, 0.01);
+  EXPECT_NEAR(under(Sheet(0.5, 1, 1, {1, 1, 1})), 255, 0.01);
+  EXPECT_NEAR(under(Sheet(0, 1, 1, {0.25, 0, 0})), 0.25 * 255, 1e-4);
+  EXPECT_NEAR(under(Sheet(0, 0, 0, {})), 255 * encode(0.5), 0.5);
+  // Over (1/3, 2/3) at 0.6: open white 1/3 + 1/6 · 0.4, open black 1/3 + 1/6 · 0.4, so the backdrop is 1/2 again.
+  EXPECT_NEAR(under(Sheet(1 / 3.0, 2 / 3.0, 0.6, {0.5, 0.5, 0.5})), 255 * (0.1 + 0.8 * encode(0.5)), 0.5);
+  // Over (0, 1/2) at 0.6: open white 0.2, black 0.5.
+  EXPECT_NEAR(under(Sheet(0, 0.5, 0.6, {0.5, 0.5, 0.5})), 255 * (0.15 + 0.7 * encode(0.2 / 0.7)), 0.5);
+}
+
+TEST(ExactScene, AnOverlayThatChangesWithinTheShutter) {
+  // A glow over two instants of four and dark in the others, seen through a flat veil: one class while the veil keeps
+  // still, whatever the glow does; and where the veil changes between instants, each run tone-mapped by itself.
+  struct Veil : Over {
+    double a;
+    explicit Veil(double alpha) : a(alpha) {}
+    Paint mean(int, int) const override { return {Vec{0.2, 0.5, 0.8} * a, a}; }
+    double error(int, int) const override { return 0; }
+    double alpha(double, double) const override { return a; }
+  };
+  std::vector<World> worlds(4);
+  const Vec glow{6, 3, 1}, dim{0.1, 0.2, 0.05};
+  for (std::size_t k = 0; k < 4; ++k) worlds[k].camera = looking({0, 0, 1}, 1e-6), worlds[k].bodies = {pane(0.01, k < 2 ? glow : dim, 1)};
+  const Trees trees(worlds);
+  std::vector<std::unique_ptr<const Stage>> stages;
+  for (const World& w : worlds) stages.push_back(std::make_unique<const Stage>(w, trees, 1));
+  const Veil thin(0.25), thick(0.75), same(0.25);
+  const auto over = [&](const Vec& b, const Veil& v) {
+    const auto one = [&](double o, double x) { return decode(o * v.a + (1 - v.a) * encode(x)); };
+    return Vec{one(0.2, b.x), one(0.5, b.y), one(0.8, b.z)};
+  };
+  const auto got = [&](std::vector<const Over*> o) {
+    const Picture p = draw(stages, Look("vivid", ""), {.width = 1, .height = 1, .threads = 1, .over = std::move(o)});
+    return Vec{p.value[0], p.value[1], p.value[2]} * 255;
+  };
+  expect_code(got({&thin}), over(pbr_neutral((glow + dim) / 2), thin), "still");
+  expect_code(got({&thin, &same, &thin, &same}), over(pbr_neutral((glow + dim) / 2), thin), "alike");
+  expect_code(got({&thin, &thick, &thick, &thick}), over(pbr_neutral(glow), thin) * 0.25 + over(pbr_neutral((glow + dim * 2) / 3), thick) * 0.75, "two runs", 0.01);
+  expect_code(got({&thin, &thick, &thin, &thick}),
+              (over(pbr_neutral(glow), thin) + over(pbr_neutral(glow), thick) + over(pbr_neutral(dim), thin) + over(pbr_neutral(dim), thick)) * 0.25, "four runs", 0.01);
+}
+
+TEST(ExactScene, AThingOutOfFocus) {
+  // A half plane that shows its colour, seen through a lens: at x from its edge, as much of it as a chord cuts of the disc
+  // A K |z - s| / (z s) across. Before and behind the focus, and sharp in it; and the picture moved.
+  constexpr int n = 48;
+  for (const double z : {1.5, 2.0, 5.0})
+    for (const double shift : {0.0, 0.25}) {
+      World w;
+      w.camera.height = 0.005, w.camera.aperture = 0.3, w.camera.focus = 2, w.camera.near = 0.1, w.camera.shift = {shift, 0};
+      w.bodies = {quad("half", {-50, 0, -z}, {50, 0, 0}, {0, 50, 0})};
+      w.bodies[0].display_referred = true, w.bodies[0].color = {1, 1, 1};
+      const Stage stage(w, 1);
+      const Picture p = draw(stage, Look("none", ""), {.width = n, .height = 1, .threads = kThreads});
+      const double radius = 0.3 * 200 * std::fabs(z - 2) / (z * 2) / 2;  // in pixels, 200 of which are a metre at a metre
+      const auto left = [&](double x) {  // of the disc about x that lies left of 0
+        const double t = radius > 0 ? std::clamp(x / radius, -1.0, 1.0) : x < 0 ? -1 : 1;
+        return (std::acos(t) - t * std::sqrt(1 - t * t)) / kPi;
+      };
+      for (int i = 0; i < n; ++i) {
+        double want = 0;
+        for (int k = 0; k < 2000; ++k) want += left(i + (k + 0.5) / 2000 - n / 2.0 - shift) / 2000;
+        EXPECT_NEAR(double(p.value[std::size_t(i) * 3]) * 255, code(Vec{want, want, want}).x, 5 * double(p.error[std::size_t(i) * 3]) + 0.05) << z << ", " << i;
+      }
+    }
+}
+
+TEST(ExactScene, ThePictureIsItsPointsAlone) {
+  // Neither the threads nor the room for sums changes a bit, where some pixels need few points and some very many; nor is
+  // a part of the picture another picture.
+  World w;
+  w.steps = 2, w.look = "none";
+  w.bodies = {floor_of({{0.9, 0.8, 0.7}, 1, 0.15}), quad("wall", {0, 0.5, 0.4}, {0.4, 0, 0}, {0, 0, 0.4}), quad("glow", {0.4, 0, 0.6}, {0.02, 0, 0}, {0, 0.3, 0})};
+  w.bodies[2].emission = {40, 30, 20};
+  w.sky = {{0.2, 0.3, 0.5}, {0.4, 0.4, 0.4}, {}};
+  w.camera = looking(slanted(50, -1.2), 1.5), w.camera.place.at = slanted(50, -1.2) * 3;
+  const Stage stage(std::move(w), kThreads);
+  Ask ask{.width = 12, .height = 12, .tolerance = 0.3, .least = 16, .most = 4096, .threads = kThreads};
+  const Picture all = draw(stage, Look("none", ""), ask);
+  EXPECT_GT(*std::max_element(all.samples.begin(), all.samples.end()), 1024u * kBatches);
+  EXPECT_LT(*std::min_element(all.samples.begin(), all.samples.end()), 1024u * kBatches);
+  ask.threads = 3, ask.room = 1;
+  const Picture again = draw(stage, Look("none", ""), ask);
+  EXPECT_EQ(all.value, again.value);
+  EXPECT_EQ(all.error, again.error);
+  EXPECT_EQ(all.samples, again.samples);
+  ask.only.assign(144, 0);
+  for (const std::size_t i : {40u, 41u, 77u, 143u}) ask.only[i] = 1;
+  const Picture some = draw(stage, Look("none", ""), ask);
+  for (std::size_t i = 0; i < 144; ++i)
+    if (ask.only[i]) EXPECT_EQ(all.value[i * 3], some.value[i * 3]) << i;
+}
+
+TEST(ExactScene, APixelOfPlaces) {
+  // An upright edge at each sixteenth of a pixel: as many of the places as lie left of it, and each place once in a column
+  // of its own among 4, 8, 16 and 64.
+  for (const int n : {4, 8, 16, 64}) {
+    const std::vector<Pair> places = sample_places(n);
+    std::set<int> columns, rows;
+    for (const Pair& p : places) columns.insert(int(p.a * n)), rows.insert(int(p.b * n));
+    EXPECT_EQ(columns.size(), std::size_t(n));
+    EXPECT_EQ(rows.size(), std::size_t(n));
+    World w;
+    w.camera = looking({0, 0, 1}, 1);
+    const double edge = 0.3;
+    w.bodies = {quad("half", {edge - 0.5 - 5, 0, 0}, {5, 0, 0}, {0, 5, 0})};
+    w.bodies[0].display_referred = true, w.bodies[0].color = {1, 1, 1};
+    const Stage stage(w, 1);
+    const Picture p = draw(stage, Look("none", ""), {.width = 1, .height = 1, .places = places, .threads = 1});
+    const double left = double(std::count_if(places.begin(), places.end(), [&](const Pair& q) { return q.a < edge; })) / n;
+    EXPECT_NEAR(double(p.value[0]) * 255, code(Vec{left, left, left}).x, 1e-3) << n;
+    EXPECT_EQ(p.error[0], 0) << n;
+  }
+}
+
+TEST(ExactScene, LightLaidOnStopsAtWhite) {
+  // A glow without alpha over half of the shutter: held at white in its own class, before the classes are averaged.
+  struct Glow : Over {
+    double o, a;
+    Glow(double light, double alpha) : o(light), a(alpha) {}
+    Paint mean(int, int) const override { return {Vec{o, o / 4, 0}, a}; }
+    double error(int, int) const override { return 0; }
+    double alpha(double, double) const override { return a; }
+  };
+  std::vector<World> worlds(2);
+  const double behind = 0.7;
+  for (World& w : worlds) w.camera = looking({0, 0, 1}, 1e-6), w.background = Vec{1, 1, 1} * decode(behind);
+  const Trees trees(worlds);
+  std::vector<std::unique_ptr<const Stage>> stages;
+  for (const World& w : worlds) stages.push_back(std::make_unique<const Stage>(w, trees, 1));
+  const Glow glow(0.8, 0), none(0, 0), solid(1.6, 1);
+  const auto got = [&](const Over& first) {
+    const Picture p = draw(stages, Look("none", ""), {.width = 1, .height = 1, .threads = 1, .over = {&first, &none}});
+    return Vec{p.value[0], p.value[1], p.value[2]} * 255;
+  };
+  const double rest = decode(behind) / 2;
+  expect_code(got(glow), {0.5 + rest, decode(0.9) / 2 + rest, 2 * rest}, "a glow");
+  expect_code(got(solid), {0.5 + rest, decode(0.4) / 2 + rest, rest}, "on what covers all");
+}
+
+TEST(ExactScene, WhatMovesIsMetWhereItIs) {
+  // One scene twice: its bodies placed by transforms (a turn, a stretch, a mirror) and moved between two instants, and the
+  // same corners put there by hand, still. Every point of the picture brings the same light.
+  std::mt19937_64 r(3);
+  std::uniform_real_distribution<double> u(-1, 1);
+  auto blob = std::make_shared<Shape>();
+  for (int i = 0; i < 60; ++i) blob->points.push_back({u(r), u(r), u(r)}), blob->normals.push_back({u(r), u(r), 2});
+  for (std::uint32_t i = 0; i < 60; i += 3) blob->triangles.push_back({i, i + 1, i + 2});
+  const Place places[] = {{{0.8, 0.6, 0}, {-0.6, 0.8, 0}, {0, 0, 1}, {0.4, 0, 1}}, {{0.5, 0, 0}, {0.1, 0.9, 0}, {0, 0, 0.4}, {-1, 0.3, 0.6}}, {{-1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, -1, 0.7}}, {{1, 0, 0}, {0, 1, 0}, {}, {-0.4, -0.6, 0.2}}, {{}, {}, {}, {0, 0, 1}}};  // the last two pressed flat, and to a point
+  World moving, flat;
+  for (const Place& p : places) {
+    const bool one_sided = &p == &places[2];
+    const double roughness = &p == &places[4] ? 0.123 : 0.5;  // the point's, which no other body has
+    moving.bodies.push_back({.shape = blob, .place = p, .color = {0.6, 0.5, 0.4}, .roughness = roughness, .double_sided = !one_sided});
+    auto put = std::make_shared<Shape>(*blob);
+    for (Vec& x : put->points) x = p.point(x);
+    for (Vec& x : put->normals) x = p.normal(x);
+    if (p.determinant() < 0)
+      for (auto& t : put->triangles) std::swap(t[1], t[2]);
+    flat.bodies.push_back({.shape = put, .color = {0.6, 0.5, 0.4}, .roughness = roughness, .double_sided = !one_sided});
+  }
+  for (World* w : {&moving, &flat}) {
+    w->bodies.push_back(floor_of(kGloss));
+    w->lamps = {{.to = unit({0.3, 0.2, 1}), .lux = 2, .across = 0.05}};
+    w->sky = {{0.3, 0.4, 0.5}, {0.5, 0.5, 0.5}, {0.1, 0.1, 0.1}};
+    w->fill = {.radiance = {0.2, 0.2, 0.2}};
+    w->camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 5}}, .height = 1.2};
+    for (std::uint32_t b = 0; b < w->bodies.size(); ++b) w->bodies[b].node = b;
+  }
+  World later = moving;
+  for (int b = 0; b < 5; ++b) later.bodies[std::size_t(b)].place.at.x += 0.1;
+  const World two[] = {moving, later};
+  const Trees trees(two);
+  EXPECT_FALSE(trees.still(moving.bodies[0]));
+  EXPECT_TRUE(trees.still(moving.bodies[5]));
+  const Stage a(moving, trees, 1), b(flat, 1);
+  int differ = 0, lit = 0;
+  for (std::uint32_t i = 0; i < 4000; ++i) {
+    const Point point(9, i);
+    const Pair p = point.pair(0);
+    const Vec x = a.see(p.a, p.b, 1, point, {}).light, y = b.see(p.a, p.b, 1, point, {}).light;
+    lit += largest(x) > 0;
+    differ += largest(x - y) > 1e-6 * (1e-3 + largest(x));
+  }
+  EXPECT_GT(lit, 3000);
+  EXPECT_LE(differ, 8);  // a ray within rounding of an edge may go either way
+}
+
+TEST(ExactScene, TheShutterIsTheMeanBeforeTheLook) {
+  // A pane that glows in one instant of four and is not there in the others.
+  std::vector<World> worlds(4);
+  for (World& w : worlds) w.background = {0.1, 0.1, 0.1}, w.camera = looking({0, 0, 1}, 1e-6);
+  worlds[2].bodies = {pane(0.01, {8, 4, 1}, 1)};
+  const Trees trees(worlds);
+  std::vector<std::unique_ptr<const Stage>> stages;
+  for (const World& w : worlds) stages.push_back(std::make_unique<const Stage>(w, trees, 1));
+  const Picture p = draw(stages, Look("vivid", ""), {.width = 1, .height = 1, .threads = 1});
+  expect_code(Vec{p.value[0], p.value[1], p.value[2]} * 255, Vec{0.075, 0.075, 0.075} + pbr_neutral({8, 4, 1}) * 0.25, "one of four");
+}
+
+TEST(ExactScene, APalette) {
+  Palette p{.stops = {{0.2, {1, 0, 0}}, {0.5, {0, 1, 0}}, {0.5, {0, 0, 1}}, {1, {1, 1, 1}}}, .low = 10, .high = 20};
+  const auto near = [](const Vec& a, const Vec& b) { EXPECT_LT(largest(a - b), 2e-6) << a.x << " " << a.y << " " << a.z; };
+  for (const auto space : {Palette::Space::Encoded, Palette::Space::Linear, Palette::Space::OkLab}) {
+    p.space = space;
+    near(p.color(5, {}), {1, 0, 0}), near(p.color(12, {}), {1, 0, 0}), near(p.color(14.9999999, {}), {0, 1, 0}), near(p.color(15, {}), {0, 0, 1});
+    near(p.color(99, {}), {1, 1, 1});
+  }
+  p.space = Palette::Space::Linear;
+  near(p.color(13.5, {}), {0.5, 0.5, 0});
+  p.space = Palette::Space::Encoded;
+  near(p.color(13.5, {}), decode(Vec{0.5, 0.5, 0}));
+  p.share = 0.25;
+  near(p.color(5, {0.2, 0.4, 0.8}), {0.4, 0.3, 0.6});
+}
+
+}  // namespace
+}  // namespace palladion::reference::scene

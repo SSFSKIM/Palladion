@@ -89,19 +89,22 @@ girl["right elbow"].correct({110*P.DEGREES: sharp_elbow})            # her own d
 ## 5. The same scene at night
 
 ```python
-DAY = P.Theme(ink="#2b1d2f", skin="#f2c3a0", coat="#d8573c", sky=("#8fd0ee", "#fdf3da"), line=3, corner=.12, font="Fraunces")
-NIGHT = DAY.but(skin="#7f7fb0", coat="#6a3357", sky=("#0b1030", "#3b2a5e"))
+DAY = P.Theme(ink="#2b1d2f", skin="#f2c3a0", coat="#d8573c", sky=("#8fd0ee", "#fdf3da"), line=3, corner=.12, font="fonts/Fraunces.ttf",
+              color="ink", stroke_width="line", background="#fdf3da", shadow=P.Shadow(color="ink", opacity=.25))
+NIGHT = DAY.but(skin="#7f7fb0", coat="#6a3357", sky=("#0b1030", "#3b2a5e"), background="#0b1030")
 
 scene = P.Scene(theme=DAY)
 coat = P.Limb(width=(.85, .75, .3), color="coat", stroke_color="ink", stroke_width="line")
-card = P.RoundedRectangle(corner_radius="corner", fill_color=P.LinearGradient("sky"))
+card = P.RoundedRectangle(corner_radius="corner", fill_color=P.LinearGradient("sky"), shadow=True)
 scene.play(scene.animate.set_theme(NIGHT), run_time=4)               # dusk falls over everything that names a token
 ```
 
-- An unknown token stops at its line and names the nearest tokens and colours. A theme can't name a token as a colour is named. `P.token("line") * 2` is for arithmetic.
-- `P.Theme` is the class there is, with more tokens. `set_theme` changes what is made afterwards; `scene.animate.set_theme` what is there.
+- An unknown token stops at its line and names the nearest tokens and colours. A theme can't name a token as a colour is named. `P.token("line") * 2` is for arithmetic, and a token may be a function of the others, `edge=lambda theme: theme["coat"].darker(.3)`.
+- In a scene whose theme has tokens, what is told no colour has the theme's and goes with it.
+- `P.set_theme` changes what is made afterwards; `scene.set_theme` the scene, from its first frame or, after a play, from that line on; `scene.animate.set_theme` takes it there over a time.
+- `boy.recolor({"#e46b40": "coat"}, near=.3)` lets a drawing with plain colours follow the theme, the shades of each colour with it.
 
-`palladion preview scene.py --theme NIGHT` draws the whole scene in the other.
+`python3 scene.py --theme NIGHT` draws the whole scene in the other.
 
 ## 6. Drawn keys that code bends: a splash, and the scholar's head
 

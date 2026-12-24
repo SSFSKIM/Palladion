@@ -448,6 +448,7 @@ P.run(scene)
 
 - **`P.LinearGradient(a, b, ...)`** runs from the top of the shape to its bottom. `direction=P.RIGHT` or `P.UR` turns it. `P.LinearGradient({0: a, .7: b, 1: c})` says where each colour lies, and `(a, .4)` gives a colour an opacity.
 - **`P.RadialGradient(a, b)`** runs from the middle to the sides. `focus=.4*P.UL` moves the brightest place up and left, as on a ball. One that ends in `(a, 0)` is a soft light.
+- **`grain=.5`** breaks up the ways between the colours in grains, as chalk, a dry brush or a print does: `P.RadialGradient("#ffe9c9", "#d86a55", "#5a2445", focus=.4*P.UL, grain=.5)` is a ball shaded by hand. At 0 there are none, at 1 there is nothing between two colours but grains of them. The colours you name stay clean areas, so give one that is to be seen some room, `{.3: a, .4: a, 1: b}`. Another gradient with another grain animates it.
 - **It lies in the shape's own box**, and goes with the shape. For one light over several shapes give each the same gradient `across=` their group. `start=` and `end=`, two points of the scene, or `at=` and `radius=`, place it by hand. Both count where things stand before the first play.
 - **A tracker may stand for any of its numbers**: a colour, its place, its opacity, an end.
 - A linear gradient does not turn into a radial one: lay a second shape over the first and fade it in. Letters take one colour each: `text.set_color_by_gradient(a, b)`.
@@ -671,6 +672,45 @@ P.run(scene)
 - A lit drawing is moved, scaled, turned and copied like any other, and its light goes with it. A copy stands under the same lamp; copied in one group with the lamp, it has a lamp of its own.
 - A part may be lit by itself after its group was, or not at all: `flame.set_light(None)`. A text, an image, a shape with a gradient and one that turns into another have no such light yet.
 
+### Soft edges, washes, grain
+
+Where a fill ends is a painter's choice too: crisp on one side and lost on the other, darker at the rim, broken up in the paper.
+
+```python
+import palladion as P
+
+scene = P.Scene()
+paper = P.FullScreenRectangle(fill_color="#efe3cc", fill_opacity=1, stroke_width=0)
+plain = {"fill_opacity": 1, "stroke_width": 0}
+wall = P.Rectangle(width=11, height=5.6, fill_color="#c8d5cf", **plain).set_edge(1.1, grain=.8)
+table = P.Rectangle(width=12, height=2, fill_color="#d9b48f", **plain).shift(2.3*P.DOWN).set_edge([(P.UP, .05), (P.DOWN, .9)], grain=.8)
+
+pear = P.Union(P.Circle(1.3).shift(.5*P.DOWN), P.Circle(.75).shift(1.1*P.UP), inner_radius=1, fill_color="#d8b345", **plain)
+dark = P.Difference(pear, P.Circle(1.75).shift(.75*P.UR), fill_color="#8a4f2a", fill_opacity=.75, stroke_width=0)
+dark.set_edge([(P.LEFT, .1), (P.UR, 1), (P.DOWN, .5)])               # crisp at the outline, lost towards the light
+blush = P.Ellipse(width=1.1, height=1.5, fill_color="#d9653b", fill_opacity=.6, stroke_width=0).shift(.35*P.DOWN + .3*P.RIGHT)
+blush.set_edge(.9, grain=.5)
+fruit = P.Layer(pear, dark, blush, clip=pear.copy())
+
+foot = P.Dot((-.4, -1.75, 0), fill_opacity=0)
+cast = P.Ellipse(width=4.2, height=.55, fill_color="#5d3b33", fill_opacity=.6, stroke_width=0).move_to((-1.7, -1.8, 0))
+cast.set_edge([(foot, .05), (P.LEFT, .8)])                           # softer the further it falls
+sun = P.Circle(.6, fill_color="#f0c9a0", **plain).move_to((3.6, 1.5, 0))
+sun.set_edge(.5, colors={0: P.WHITE, .45: "#e59a72", .5: ("#e59a72", 0)})   # a wash that dried darker at its rim
+
+scene.add(paper, wall, sun, table, foot, cast, fruit)
+scene.play(dark.edge.soft.animate.set_value(.4), cast.edge.soft.animate.set_value(1.5))
+P.run(scene)
+```
+
+- **`shape.set_edge(.3)`** lets its fill end softly, .3 units wide, half of it inside the outline. Whatever paints it ends so: a colour, a gradient, a picture, a lamp's light. By itself, `set_edge()`, it is a tenth of what it is of.
+- **`[(P.LEFT, 0), (P.DOWN, .3)]`** makes it softer in one place than in another: a direction is in the box of what you say it of, `P.ORIGIN` its middle, and an object is followed. In between it goes from one to the other.
+- **`grain=.6`**, from 0 to 1, breaks up what is soft and leaves what is hard. At 1 nothing of the edge is left but grains.
+- **`colors={0: P.WHITE, .45: "#e59a72"}`** is what the fill is multiplied by across the edge: 0 where it begins inside, .5 the outline, 1 its end. With an opacity, `(colour, 0)`, you say yourself where it ends.
+- `shape.edge.soft` and `.grain` are trackers: `shape.edge.soft.animate.set_value(.5)`. Where you named places, `soft` multiplies them, 1 as you said them. For an edge that gets soft later, say `set_edge(0)` first.
+- A drawing or an artwork takes one edge for all its shapes. A copy shares it until it gets its own, and `set_edge(None)` ends it.
+- A text or an image has none: `.set_blur(.05)`, or a layer's `mask=`, which may be soft. A shape that turns into another has none either: fade from one to the other.
+
 ## A look of your own
 
 Where gradients and blends stop, write the pixel yourself: about twenty lines of [Slang](https://shader-slang.org) in a file beside the script. [`examples/print`](../examples/print/scene.py) turns a landscape into a two-ink print this way.
@@ -714,8 +754,13 @@ scene.play(look.animate.set(amount=.8))
 | put changing numbers in a line of words that stands still | `P.Readout("angle ", P.DecimalNumber(v.value, num_decimal_places=0, value_range=(0, 180)), "°")` |
 | show one changing number | `P.DecimalNumber(v.value, value_range=(0, 100), edge_to_fix=P.RIGHT)`; placed in an area or given to a `Flex`, it keeps the room of its widest value, and its digits stand still as it counts |
 | set text on a background | `P.Text(...).add_background_rectangle()`; for a number `include_background_rectangle=True` |
-| make a table or a matrix | `P.Table(rows, col_labels=[...])`, `.get_rows()`, `.get_cell((2, 1))`; `P.Matrix(rows)`, `.get_entries()`, `.get_columns()`; for a list to reveal by rows, `P.Grid(*cells, columns=2)` |
+| make a table or a matrix | `P.Table(rows, col_labels=[...])`, `.get_rows()`, `.get_cell((2, 1))`, drawn on by `scene.play(table.create())`; `P.Matrix(rows)`, `.get_entries()`, `.get_columns()`; for a list to reveal by rows, `P.Grid(*cells, columns=2)` |
 | set a typeface, a file of your own too | `P.set_theme(font="fonts/Outfit", number_font="fonts/Mono.ttf")` for the scene, `P.Text("…", font="fonts/Recoleta.otf", weight=600)` for one text; a folder holds a family's weights |
+| style words within a text | `P.Text("the whole truth", t2c={"whole": P.YELLOW}, t2w={"truth": P.BOLD})`, or tags: `P.MarkupText('the <b>whole</b> truth, x<sup>2</sup>')`; later `text.select("whole")` is those letters |
+| set several lines | `P.Text("one\ntwo", align="right")`; as lines to act on, `p = P.Paragraph("one", "two", alignment="center")`, `p[1]` |
+| show a program | `code = P.Code("sort.py")`, or `P.Code(code_string="...", language="python")`; `code.line(3)`, `code.select("pivot")`, `code.band(2, 4)` a strip over lines, `code.animate.focus(3)` dims the others |
+| change a program | `new = code.with_code("...")`, `P.ReplacementTransform(code, new)`: what stays moves, the rest fades |
+| type a text | `P.TypeWithCursor(text)` with a bar, `P.UntypeWithCursor(text, typed.cursor)` back; `P.AddTextLetterByLetter(text)`, `P.AddTextWordByWord(text)`; of a program its `code.code_lines` |
 | **Equations** | |
 | take a part | `P.MathTex("a^2", "+", "b^2")[0]`, one part for each string, or for each `{{…}}` in one string (with a space before it); `eq.select_tex("b^2")` anywhere, inside a fraction too |
 | colour, frame, point at a part | `eq[0].set_color(P.RED)`, `P.SurroundingRectangle(eq[0], buff=.1)`, `P.Indicate(eq.select_tex("b^2"))` |
@@ -732,11 +777,15 @@ scene.play(look.animate.set(amount=.8))
 | cut holes, moving ones too | `P.Cutout(plate, hole)` |
 | draw through measured points | `ax.plot_line_graph(xs, ys)` |
 | draw a grid | `P.NumberPlane()` |
+| show a flow | `lines = P.StreamLines(lambda p: ...)`, `scene.play(lines.create())`; running, `lines.start_animation(flow_speed=1.5)` until `scene.play(lines.end_animation())` |
+| show chances as areas | `space = P.SampleSpace()`, `space.divide_horizontally(p.value)`, `space[0].divide_vertically(q.value)`; by a tracker's value the parts and their braces follow it |
+| run a coloured line round a thing | `scene.add(P.AnimatedBoundary(card, colors=[P.BLUE, P.YELLOW]))` |
 | bend a grid | `plane = P.NumberPlane(...).prepare_for_nonlinear_transform()`, `P.ApplyPointwiseFunction(f, plane)`; back: `P.Transform(plane, flat)` with `flat = plane.copy()` made before |
 | fill or stroke with a gradient, light a scene | `fill_color=P.LinearGradient(a, b)`, `P.RadialGradient(a, (a, 0))`, `blend="screen"`: [above](#paint-with-light) |
 | give a shape paper, cloth, a photograph, a brush's texture | `fill_color=P.ImagePaint("paper.png", width=3)`: [above](#paper-cloth-a-photograph-on-a-shape) |
 | lift a thing off the page, let it glow, blur it | `shadow=True`, `glow=True`, `.set_blur(.2)`: [above](#shadows-glows-focus) |
 | light a drawing by a lamp | `drawing.set_light(P.Lamp(candle))`: [above](#light-on-a-drawing) |
+| let a fill end softly, in one place more than in another, or in grain | `shade.set_edge([(P.LEFT, 0), (P.DOWN, .3)], grain=.6)`: [above](#soft-edges-washes-grain) |
 | throw a shadow on the wall or the ground | `P.CastShadow(man, lamp)`, `P.CastShadow(man, ground=y)`: [above](#shadows-glows-focus) |
 | bring in drawn artwork and move its parts | `fox = P.SVGMobject("fox.svg", height=3)`, `fox["arm"]`: [above](#artwork-from-an-svg-file) |
 | take a drawn or painted picture apart and move its parts | `fox = P.trace("fox.png", height=4)`, `fox.select(inside=shape)`: [above](#a-drawn-picture-as-shapes) |
