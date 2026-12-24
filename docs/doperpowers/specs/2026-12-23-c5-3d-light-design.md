@@ -218,7 +218,7 @@ After this step the order follows what authors reach for, not the study's order.
 2. **Reflections by ray**: one mirrored its scene under the road by hand, another its ceiling in a polished floor.
 3. **Water and glass; light kept for a room.** The reading room's author also baked what the tables throw back.
 
-Textures and depth of field are C5-3d-content's. Haze and shafts wait for a scene that asks.
+Textures and depth of field are C5-3d-content's. Haze, glows, clouds and shafts of light are built as densities (`C12`'s [3D picture](2026-12-24-c12-3d-picture-design.md), step 6a), the shadows in lit air with `3d-light`; the owner names shafts of light among what a video must be able to show (2026-12-24).
 
 ### Local lamps: what is wanted, and what is open
 
