@@ -36,7 +36,10 @@ std::span<const CostRow> cost_rows() {
        // Between the four films' steps (2026-12-22, ledger g-dispatch.md):
        // with up to 11,300 points the CPU member spends 0.2 to 0.6 ms on a
        // changed one, which saves less than the front passes ask of the GPU;
-       // from 12,300 it spends 2 ms, and at 45,000 up to 30.
+       // from 12,300 it spends 2 ms, and at 45,000 up to 30. Of a blurred
+       // frame its steps count together (2026-12-24-count-ladder.md): in one
+       // of eight steps the front passes gain from 8 moving names on, which
+       // have 12,000 to 24,000 points in all, and at 32 take 2.2 ms for 5.9.
        12'000}};
   return rows;
 }
