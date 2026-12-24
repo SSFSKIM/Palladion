@@ -45,7 +45,12 @@ EDITS = {"shift": lambda g: g.shift(P.UP + P.RIGHT), "scale": lambda g: g.scale(
          "scale about a point": lambda g: g.scale(.5, about_point=P.ORIGIN), "rotate": lambda g: g.rotate(.5),
          "half a turn": lambda g: g.rotate(P.PI), "flip": lambda g: g.flip(),
          "stretch": lambda g: g.stretch(2, 0), "move_to": lambda g: g.move_to(2 * P.UP), "center": lambda g: g.center(),
-         "to_edge": lambda g: g.to_edge(P.LEFT), "next_to": lambda g: g.next_to(P.Dot(3 * P.RIGHT), P.DOWN)}
+         "to_edge": lambda g: g.to_edge(P.LEFT), "next_to": lambda g: g.next_to(P.Dot(3 * P.RIGHT), P.DOWN),
+         "set_height": lambda g: g.set_height(1.), "set_width": lambda g: g.set_width(4.),
+         "scale_to_fit_height": lambda g: g.scale_to_fit_height(3.), "match_height": lambda g: g.match_height(P.Square(3.)),
+         "match_width": lambda g: g.match_width(P.Square(3.)), "set_y": lambda g: g.set_y(2.),
+         "stretch_to_fit_width": lambda g: g.stretch_to_fit_width(1.), "stretch_to_fit_height": lambda g: g.stretch_to_fit_height(3.),
+         "align_to": lambda g: g.align_to(P.Square(3.), P.UL)}
 
 
 @pytest.mark.parametrize("edit", EDITS)
@@ -83,6 +88,24 @@ def test_it_is_put_where_it_is_said_to_be_once_it_has_another_size(film):
     got = boxes(film(scene), 0)
     x, y = current_theme().frame_x_radius, current_theme().frame_y_radius
     np.testing.assert_allclose([got[:, 2].max(), got[:, 1].min()], [x - .5, .5 - y], atol=1e-4)
+
+
+@pytest.mark.parametrize("edit, across", [
+    ("replace", 0), ("surround", 0), ("replace, stretched", 1), ("replace upwards", 1)])
+@pytest.mark.parametrize("follows", FOLLOWS)
+def test_it_stands_where_what_it_replaces_did(film, follows, edit, across):
+    box = P.Rectangle(width=3., height=1.).shift(P.UL)
+    g = pair(FOLLOWS[follows])
+    {"replace": lambda: g.replace(box), "surround": lambda: g.surround(box, buff=.5),
+     "replace, stretched": lambda: g.replace(box, stretch=True), "replace upwards": lambda: g.replace(box, dim_to_match=1)}[edit]()
+    scene = P.Scene(fps=10)
+    scene.add(g)
+    scene.wait(.2)
+    got = boxes(film(scene), 0)
+    low, high = got[:, :2].min(0), got[:, 2:].max(0)
+    np.testing.assert_allclose((low + high) / 2, [-1, 1], atol=1e-4)
+    if follows != "beside" or across:  # what stands beside another keeps its distance, whatever the size
+        np.testing.assert_allclose((high - low)[across], 3.5 if edit == "surround" else [3., 1.][across], atol=1e-4)
 
 
 def test_it_follows_on(film):

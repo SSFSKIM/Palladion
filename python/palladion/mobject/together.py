@@ -20,7 +20,10 @@ from palladion import expr as X
 from .frame import Turned, _is, add, along_axes, is_live, less, mul
 from .values import fold, is_expr, pack
 
-_AWAY = SimpleNamespace(value=lambda p, cur: tuple(v + 1.0 for v in cur))  # a change of every component, by some amount
+
+def _away(same=()) -> SimpleNamespace:
+    """A change of every component by some amount, but for those that stay the `same`."""
+    return SimpleNamespace(value=lambda p, cur: tuple(v if any(same[i:i + 1]) else v + 1.0 for i, v in enumerate(cur)))
 
 
 def standing(mob, values) -> np.ndarray:
@@ -72,7 +75,9 @@ class Followers:
             turns = isinstance(L, Turned) or L.dtype != object and np.allclose(L @ L.T, np.identity(3))
             props += [] if turns else ["scale"]
             props += [] if along is not None else ["angle"]
-        moves = {id(m.node): (m.node, dict.fromkeys(props, _AWAY)) for m in (*carriers, *moved)}
+        same = [_is(k, 1.0) for k in along or ()]  # a stretch upwards leaves how wide and how far to the right a thing is
+        moves = {id(m.node): (m.node, {p: _away(same if p != "angle" and _upright(m.node) else ()) for p in props})
+                 for m in (*carriers, *moved)}
         tries = [_Moved(moves, lambda node, name: node.current(name), lambda r: [r.node], (), seed) for seed in range(2)]
         for m in carriers:
             if _reads_another(m):
@@ -104,6 +109,15 @@ class Followers:
                  for i, (g, p, x) in enumerate(zip(with_it, about, middle))]
             return None, None, None, pack(np.array(v, dtype=object))
         return func, L, pack(np.array([x if g else p for g, x, p in zip(with_it, middle, about)], dtype=object)), None
+
+
+def _upright(node) -> bool:
+    """Whether its axes are the scene's."""
+    while node is not None:
+        if any(is_expr(v) or v for p in ("rotation", "skew") for v in node.current(p)[:3]) or is_expr(a := node.current("angle")) or a:
+            return False
+        node = node.parent
+    return True
 
 
 def _dot(row, v):
