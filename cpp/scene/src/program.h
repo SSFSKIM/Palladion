@@ -644,6 +644,11 @@ struct OpenedScene::Impl {
   /// Takes the worker's hold (`held`, the one hold() gave it) out of resident_holds, when the
   /// worker ends: a description made from it keeps it.
   void release(const std::weak_ptr<const detail::ResidentHold>& held) const;
+
+  /// The worker that describes the key views' scenes (worker.cpp), made for the first: its evaluated scene is large, and a
+  /// film has few of them. Last here, so it ends while what it gives back its hold to is there.
+  mutable std::mutex key_scenes_mutex;
+  mutable std::shared_ptr<void> key_scenes;
 };
 
 }  // namespace palladion::scene

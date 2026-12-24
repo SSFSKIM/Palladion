@@ -183,7 +183,7 @@ Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash>
                      std::span<const std::shared_ptr<const ShaderCall>> effects = {});
 
 /// H("palladion.scene.around.v1", vec(key view's digest, f32x3 origin), f32 weight, vec(u8 still), f32 reach,
-/// vec(u32 draw, f32x3 lo, f32x3 hi)).
+/// vec(u32 draw, f32x3 lo, f32x3 hi, f32 loose)).
 Hash around_hash(const Around& a, Bytes* preimage = nullptr);
 /// Of a frame with an Around: H("palladion.scene.sections-around.v1", sections_digest, around_hash).
 Hash digest_with(const Hash& sections, const Around& a, Bytes* preimage = nullptr);

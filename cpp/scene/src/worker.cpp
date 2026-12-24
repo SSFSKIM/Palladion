@@ -290,9 +290,7 @@ bool finite(std::span<const float> v) {
 }  // namespace
 
 struct Worker::State {
-  /// The worker that describes the key views' scenes, made for the first; one of those (`bare`) has none itself.
-  std::unique_ptr<State> keys;
-  bool bare = false;
+  bool bare = false;  // it describes the key views' scenes (OpenedScene::Impl::key_scenes), which have none themselves
   std::vector<std::uint32_t> drew;   // of the last frame described: the nodes of its 3D draws
   std::vector<eval::Bounds> boxes;   // what holds each in its own space
   std::array<double, 3> origin{};    // and where its space's origin is in the world
@@ -820,15 +818,19 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
   }
   if (std::ranges::any_of(out->still, [](std::uint8_t x) { return x != 0; })) {
     const auto key_at = [&](std::int64_t frame) {
-      auto held = o.around->find(which, frame);
-      if (held) return held;
+      if (auto held = o.around->find(which, frame)) return held;
+      // One describes for all, and who comes for a scene that is being described waits for it.
+      const std::lock_guard lock(o.key_scenes_mutex);
+      if (auto held = o.around->find(which, frame)) return held;
+      auto keys = std::static_pointer_cast<State>(o.key_scenes);
       if (!keys) {
-        keys = std::make_unique<State>(scene, WorkerOptions{});
+        // Of the scene that holds it, so it does not hold that itself.
+        o.key_scenes = keys = std::make_shared<State>(std::shared_ptr<const OpenedScene>(std::shared_ptr<const OpenedScene>(), scene.get()), WorkerOptions{});
         keys->bare = true;
       }
       ir::Diagnostics none;
       const auto seen = describe_in(*keys, frame, {}, none);
-      if (!seen) return held;
+      if (!seen) return std::shared_ptr<const detail::KeyScene>();
       auto made = std::make_shared<detail::KeyScene>();
       made->seen = detail::only_still(*seen, still_in(*seen->scene3, keys->drew));
       made->origin = keys->origin;
