@@ -222,3 +222,14 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
   | classroom, 4 | 7.9 to 9.4 | 0.9 to 1.5 | 10 to 11 | +1.2 to 1.4 |
 
   The light's head 383ae9ed84 gives the same within 0.02. No shift at edges (under 0.04 pixel). What is left has names: in `classroom` the metal trays under the desks are a flat grey, up to 27 codes too light, where they should show a dark band, and the chairs' tubes lose their dark rims, since what a metal finds open of the sky is kept in eight numbers; the border of the soft sun shadow is notched; in `gearbox` the wheels behind the glass are up to 12 too light at the lower rim. The mirrored rays of the 51st are the cure for the first. `hub_gear` can't be judged by the picture there is: its package was built before the lamps' new defaults.
+- [x] (2026-12-25) **Neighbours in the mirror, two small pictures** (`gearbox` and `classroom` 300, 480 by 270, the 50th's light, old pixel rule, 0.5 code), each followed to the end of its chain. RMS over the frame in codes, and at edges:
+
+  | Against the whole chain | gearbox | classroom |
+  |---|---|---|
+  | Only the sky in the mirror, exact (today's rule) | 10.7, 16.7 | 8.8, 10.9 |
+  | One neighbour, exact | 2.4, 3.8 | 1.7, 2.1 |
+  | Two neighbours, exact | 0.9, 1.4 | 0.5, 0.6 |
+  | The 50th's candidate, which mirrors only the sky | 10.0, 15.5 | 9.2, 11.3 |
+
+  So what a metal mirrors is now the largest thing missing from these pictures, more than all that the engine gets wrong by today's rule in `gearbox` (4.1). The first neighbour brings nearly all of it; after two, what is left lies in 1 to 2% of the pixels.
+- [ ] **Lines and points in space** are on the light page, confirmed by `C12-lines-3d`; `exact-3d` builds them when their record is in a schema.
