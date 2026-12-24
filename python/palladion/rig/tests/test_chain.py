@@ -63,6 +63,25 @@ def test_a_bent_limb_keeps_its_width_and_does_not_fold() -> None:
     assert np.allclose(_held(x, np)[x <= FREE], 1) and (np.diff(x * _held(x, np)) >= 0).all() and (x * _held(x, np)).max() < 1
 
 
+@pytest.mark.parametrize("across", [0, .18])
+def test_a_limb_folded_all_the_way_is_whole_round_its_joint(across) -> None:
+    chain = Chain(ARM, round=.24, across=across)
+    s, r = np.linspace(0, 2, 201), .17
+    sides = [np.c_[s, 0 * s + d] for d in (0, r, -r)]
+    left = []
+    for a in (*np.linspace(165, 179, 15), 179.9, 180, 180.1, *np.linspace(181, 195, 15)):
+        for spin in (0, .7):  # wherever it points: what cancels then doesn't cancel to the last bit
+            c = np.array([[np.cos(spin), np.sin(spin)], [-np.sin(spin), np.cos(spin)]])
+            go = chain.moved(turned(ARM, np.radians(a)) @ c)
+            middle, *both = ((p + chain.weights(p) @ go) @ c.T for p in sides)
+            far = [(p - middle)[100] for p in both]
+            assert max(np.linalg.norm(v) for v in far) > .99 * r, a  # the elbow is there
+            assert max((p[100] - (1, 0)) @ (np.cos(np.radians(a) / 2 - np.pi / 2), np.sin(np.radians(a) / 2 - np.pi / 2)) for p in both) > 0
+        left.append(far[0])
+    steps = np.linalg.norm(np.diff(left, axis=0), axis=1)
+    assert steps.max() < .16 * r and np.linalg.norm(left[17] - left[16]) < .02 * r  # and neither side of it jumps
+
+
 def test_a_bone_drawn_out_makes_the_limb_longer_and_thinner() -> None:
     chain = Chain(ARM, round=.2, volume=1)
     pose = np.array([(0, 0), (1.5, 0), (3, 0)])
