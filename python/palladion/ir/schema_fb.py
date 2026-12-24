@@ -3162,7 +3162,7 @@ class Shader(object):
     def Init(self, buf, pos):
         self._tab = flatbuffers.table.Table(buf, pos)
 
-    # On the wire an effect may be a FrameEffect though its type is an IFrameFilter: the build reads the type.
+    # On the wire an effect may be a FrameEffect though its type is another: the build reads the type.
     # Shader
     def Point(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
@@ -10162,8 +10162,21 @@ class BakedShader(object):
             return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
         return 0
 
+    # Of a type that runs in several passes, each reading what the one before it wrote (IFramePasses, IDataPasses): its own
+    # `passes` and `size`, as SPIR-V that the engine runs itself to plan a frame (cpp/shaderc passes.h). How often it runs
+    # then follows from the source, the values and the size of what is made, and enters a frame key as those three do.
+    # BakedShader
+    def Passes(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def BakedShaderStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(9)
 
 def BakedShaderAddSource(builder, source):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(source), 0)
@@ -10194,6 +10207,9 @@ def BakedShaderAddOperations(builder, operations):
 
 def BakedShaderAddTextureReads(builder, textureReads):
     builder.PrependUint64Slot(7, textureReads, 0)
+
+def BakedShaderAddPasses(builder, passes):
+    builder.PrependStructSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(passes), 0)
 
 def BakedShaderEnd(builder):
     return builder.EndObject()

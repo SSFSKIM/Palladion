@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 import numpy as np
 
 PICTURES = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp", ".gif"}
+read: dict[str, None] = {}  # the first file of each shader this process has read, which the daemon then watches
 LARGEST = 16384  # texels along a side: what every device takes
 
 # A comment, a string, or a line that names another file.
@@ -50,6 +51,7 @@ def closure(path: Path) -> tuple[tuple[str, str], ...]:
     """The file at `path`, then every file it names and those name in turn, by path: pairs of a path as an import
     finds it, from the first file's directory, and the text. A file that is not there is the compiler's to name, at its
     line."""
+    read[str(path)] = None
     root = path.parent
     texts, todo = {}, [PurePosixPath(path.name)]
     while todo:

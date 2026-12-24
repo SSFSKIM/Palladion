@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import struct
 import zlib
 from fractions import Fraction
@@ -11,6 +12,7 @@ import numpy as np
 import pytest
 
 import palladion as pl
+from palladion.core.shaders import source_bytes
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
@@ -241,3 +243,10 @@ def test_a_picture_is_read_from_its_file(tmp_path):
     (tmp_path / "text.png").write_text("no picture")
     with pytest.raises(ValueError, match="is not a picture"):
         smear(photo=str(tmp_path / "text.png"))
+
+
+def test_a_source_has_the_bytes_the_daemon_writes_for_a_file_that_was_saved():
+    """cpp/daemon/jobs/tests/shader_stage_test.cpp has the same sum: another layout of a text is another shader."""
+    files = (("look.slang", "import noise.cells;\n"), ("noise/cells.slang", "// \u00e9\n"))
+    assert hashlib.sha256(source_bytes(files)).hexdigest() == \
+        "bf4aab87885ee8cce308861d0a9f48c4d987b7d9bc0c70abb2048b6a0ad51e1d"

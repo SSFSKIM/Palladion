@@ -202,6 +202,9 @@ struct DeviceOptions {
     // own (timing it orders its queue), and Metal reads no interval. Tests and tools that read the interval turn it on;
     // a rate is measured with it off (the plan's residue 37).
     bool submissionTiming = false;
+    // Vulkan: how many timestamps one command list may write; those past it are not written. More only for a program that
+    // times every dispatch of a frame, which may have hundreds.
+    uint32_t timestampsPerList = 64;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1288,6 +1291,7 @@ struct ComputePipelineDesc {
     std::shared_ptr<const ShaderModule> module;
     std::string entry;
     std::string label;
+    bool ahead = false;  // made before anyone asks: a refusal is no incident, for whoever needs it meets it again
     bool operator==(const ComputePipelineDesc&) const = default;
 };
 enum class BlendFactor : uint8_t { Zero, One, SrcAlpha, OneMinusSrcAlpha };

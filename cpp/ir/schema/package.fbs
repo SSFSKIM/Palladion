@@ -517,9 +517,10 @@ table ImagePaint {
 /// Where the engine calls a shader of the package: each is an interface of the module authors import (palladion.shader,
 /// shaders/package/). A point the reader does not know is refused by name.
 enum ShaderPoint : ubyte {
-  DataTexel = 0,    // IDataTexel: it makes a texture, which other shaders read
+  DataTexel = 0,    // IDataTexel, or IDataPasses in several passes: it makes a texture, which other shaders read
   FrameEffect = 1,  // IFrameEffect: the whole frame, each pixel from its own colour
-  FrameFilter = 2,  // IFrameFilter: the same from the pixels round it too, as far as its reach
+  FrameFilter = 2,  // IFrameFilter: the same from the pixels round it too, as far as its reach; or IFramePasses, from
+                    // all of them, in several passes, which states no reach
 }
 
 /// What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
@@ -558,7 +559,7 @@ table ShaderSampler {
 ///
 /// Its values are those at the frame's own instant, whatever the shutter.
 table Shader {
-  /// On the wire an effect may be a FrameEffect though its type is an IFrameFilter: the build reads the type.
+  /// On the wire an effect may be a FrameEffect though its type is another: the build reads the type.
   point:ShaderPoint (id: 0);
   source:ResourceRef (id: 1);  // a ShaderSource
   type_name:string (id: 2);
@@ -1704,6 +1705,10 @@ table BakedShader {
   /// in additions, and reads of a texture. What a frame's cost is planned with; no pixel depends on it.
   operations:ulong (id: 6);
   texture_reads:ulong (id: 7);
+  /// Of a type that runs in several passes, each reading what the one before it wrote (IFramePasses, IDataPasses): its own
+  /// `passes` and `size`, as SPIR-V that the engine runs itself to plan a frame (cpp/shaderc passes.h). How often it runs
+  /// then follows from the source, the values and the size of what is made, and enters a frame key as those three do.
+  passes:ResourceRef (id: 8);    // a ShaderBinary
 }
 
 /// What compiled the package's shaders. `module` and `compiler` are in every frame key of a frame that a shader draws, as

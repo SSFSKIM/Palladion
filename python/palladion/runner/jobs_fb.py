@@ -324,8 +324,28 @@ class BuildRequest(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # BuildRequest
+    def ShaderFiles(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.String(a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return ""
+
+    # BuildRequest
+    def ShaderFilesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # BuildRequest
+    def ShaderFilesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
 def BuildRequestStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def BuildRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -335,6 +355,12 @@ def BuildRequestAddPackage(builder, package):
 
 def BuildRequestAddThreads(builder, threads):
     builder.PrependUint32Slot(2, threads, 0)
+
+def BuildRequestAddShaderFiles(builder, shaderFiles):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(shaderFiles), 0)
+
+def BuildRequestStartShaderFilesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def BuildRequestEnd(builder):
     return builder.EndObject()

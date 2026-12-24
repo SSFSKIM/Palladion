@@ -122,12 +122,12 @@ const char* package_texel_kind(schema::TexelFormat f) {
   return ids[std::size_t(f)];
 }
 
-bool package_values_in_memory(const scene::ShaderCall& c) {
-  return 4 * (c.values.size() + c.values.size() % 2) + 8 * (c.textures.size() + c.samplers.size()) > 80;
+bool package_values_in_memory(const scene::ShaderCall& c, bool repeats) {
+  return 4 * (c.values.size() + c.values.size() % 2) + 8 * (c.textures.size() + c.samplers.size()) > (repeats ? 64 : 80);
 }
 
-Params package_params(const scene::ShaderCall& c) {
-  Params p{Value::of(c.hash), Value::u32(package_values_in_memory(c))};
+Params package_params(const scene::ShaderCall& c, const ShaderPasses& passes) {
+  Params p{Value::of(c.hash), Value::u32(package_values_in_memory(c, passes.count)), Value::u32(passes.count), Value::u32(passes.sized)};
   if (c.point == schema::ShaderPoint::DataTexel) p.push_back(Value::u32(c.width)), p.push_back(Value::u32(c.height));
   return p;
 }
@@ -148,7 +148,8 @@ bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
 }
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots,
-                        std::span<const LayeredStep> layered, std::span<const Params> pictures, const Params* drawn) {
+                        std::span<const LayeredStep> layered, std::span<const Params> pictures, const Params* drawn,
+                        const PassesOf& passes) {
   GraphBuilder b(registry);
   const scene::View& view = *d.view;
   const scene::Scene3& s3 = *d.scene3;
@@ -307,16 +308,17 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size), look},
                  {std::move(view_in), std::move(overlay_in)});
   }
+  const auto params = [&](const scene::ShaderCall& c) { return package_params(c, passes ? passes(c) : ShaderPasses{}); };
   // A texture that a shader makes reads those that others make for it, in the order of its fields.
   std::function<std::vector<Input>(const scene::ShaderCall&)> made = [&](const scene::ShaderCall& c) {
     std::vector<Input> all;
     for (const scene::ShaderCall::Texture& t : c.textures)
-      if (t.made) all.push_back(Input::of(b.add(package_texel_kind(t.made->format), package_params(*t.made), {made(*t.made)})));
+      if (t.made) all.push_back(Input::of(b.add(package_texel_kind(t.made->format), params(*t.made), {made(*t.made)})));
     return all;
   };
   NodeRef shown = comp;
   for (const auto& e : d.effects)
-    shown = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, package_params(*e), {{Input::of(shown)}, made(*e)});
+    shown = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, params(*e), {{Input::of(shown)}, made(*e)});
   b.picture(shown);
   add_roots(b, shown, roots, comp);
   return b.build();

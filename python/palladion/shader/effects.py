@@ -183,8 +183,8 @@ class _Shader(Mobject):
 
 
 class ShaderTexture(_Shader):
-    """A picture a shader makes, for other shaders to read: `type_name`, an IDataTexel of the Slang file `file`, at each of
-    `size=(width, height)` texels.
+    """A picture a shader makes, for other shaders to read: `type_name`, an IDataTexel (or an IDataPasses,
+    which runs in several passes) of the Slang file `file`, at each of `size=(width, height)` texels.
 
         paper = P.ShaderTexture("look.slang", "Paper", size=(1024, 1024), cell=.02)
         grade = P.ShaderEffect("look.slang", "Grade", amount=0, ink=P.RED, paper=paper)
@@ -203,8 +203,8 @@ class ShaderTexture(_Shader):
 
 
 class ShaderEffect(_Shader):
-    """What a shader of your own does to a finished picture: `type_name`, an IFrameEffect or an IFrameFilter of the Slang
-    file `file`, which is found from the script's directory.
+    """What a shader of your own does to a finished picture: `type_name`, an IFrameEffect, an IFrameFilter or an
+    IFramePasses of the Slang file `file`, which is found from the script's directory.
 
         grade = P.ShaderEffect("look.slang", "Grade", amount=0, ink=P.RED, photo="wall.png")
         scene.camera.add_effects(grade)

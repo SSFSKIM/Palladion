@@ -32,29 +32,52 @@ static_assert(int(S::TexelFormat::Half) == 0 && int(S::TexelFormat::Half4) == 2 
 
 std::atomic<std::uint64_t> g_asked{0};
 
-/// The compiler's answer to a request, kept while it is among the latest asked for.
+/// The compiler's answer to a request, kept while it is among the latest asked for. What is asked twice at once, as the
+/// build of a frame and that of its scene do, is answered once.
 Reply ask(const W::RequestT& q) {
   using Key = std::array<std::uint8_t, 32>;
   static std::mutex m;
-  static std::list<std::pair<Key, Reply>> kept;  // the latest first
+  static std::list<std::pair<Key, std::shared_future<Reply>>> kept;  // the latest first
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::Request::Pack(b, &q));
   const Key key = curve::sha256(std::span(b.GetBufferPointer(), b.GetSize()));
+  std::promise<Reply> mine;
+  std::shared_future<Reply> theirs;
   {
     const std::lock_guard lock(m);
-    for (auto i = kept.begin(); i != kept.end(); ++i)
-      if (i->first == key) {
-        kept.splice(kept.begin(), kept, i);
-        return kept.front().second;
-      }
+    const auto i = std::find_if(kept.begin(), kept.end(), [&](const auto& k) { return k.first == key; });
+    if (i != kept.end()) {
+      kept.splice(kept.begin(), kept, i);
+      theirs = kept.front().second;
+    } else {
+      kept.emplace_front(key, mine.get_future().share());
+      if (kept.size() > 256) kept.pop_back();
+    }
   }
-  Reply r = shaderc::Client::shared().ask(q);
-  g_asked.fetch_add(1, std::memory_order_relaxed);
-  if (r->ended != W::Ended::Well) return r;  // a busy machine's fault, it may be
-  const std::lock_guard lock(m);
-  kept.emplace_front(key, r);
-  if (kept.size() > 256) kept.pop_back();
-  return r;
+  if (theirs.valid()) {
+    try {
+      if (Reply r = theirs.get(); r->ended == W::Ended::Well) return r;
+    } catch (const std::exception&) {
+    }
+    // What failed the other one may have been its moment's fault: this one's failure is to be its own.
+    g_asked.fetch_add(1, std::memory_order_relaxed);
+    return shaderc::Client::shared().ask(q);
+  }
+  const auto forget = [&] {
+    const std::lock_guard lock(m);
+    std::erase_if(kept, [&](const auto& k) { return k.first == key; });
+  };
+  try {
+    Reply r = shaderc::Client::shared().ask(q);
+    g_asked.fetch_add(1, std::memory_order_relaxed);
+    if (r->ended != W::Ended::Well) forget();  // a busy machine's fault, it may be
+    mine.set_value(r);
+    return r;
+  } catch (...) {
+    forget();
+    mine.set_exception(std::current_exception());
+    throw;
+  }
 }
 
 template <class T>
@@ -176,6 +199,12 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
       r.source = std::make_unique<S::ResourceRef>(x.source);
       r.type_name = x.type;
       r.point = S::ShaderPoint(c.point);
+      if (!c.passes.empty()) {
+        S::ShaderBinaryT b;
+        b.entry = "csPackage";
+        b.code = c.passes;
+        r.passes = std::make_unique<S::ResourceRef>(build.add_resource(packed(b)));
+      }
       r.operations = c.operations;
       r.texture_reads = c.texture_reads;
       for (const auto& f : c.fields) {
@@ -229,8 +258,8 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
   const S::ScenePackage& pkg = *container->package();
   const S::Composition& comp = *pkg.composition();
   const double frame_height = comp.frame_size() ? comp.frame_size()->y() : 8, frame_width = comp.frame_size() ? comp.frame_size()->x() : frame_height * 16 / 9;
-  constexpr std::uint32_t kHeight = 360;
-  const std::uint32_t wide = std::clamp(2 * std::uint32_t(std::lround(kHeight * frame_width / frame_height / 2)), 2u, 4096u);
+  // A pixel of a shader with several passes stands on all that they did before, so that its frame is a small one.
+  const auto tried = [&](std::uint32_t height) { return std::pair(std::clamp(2 * std::uint32_t(std::lround(height * frame_width / frame_height / 2)), 2u, 4096u), height); };
 
   const auto row_of = [&](const scene::ShaderCall& c) -> const S::BakedShader& { return *pkg.baked()->shaders()->Get(c.shader); };
   const auto source_of = [&](const scene::ShaderCall& c) {
@@ -251,8 +280,10 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     q->type_line = code.line;
     for (const auto& f : code.fields) q->fields.push_back(std::make_unique<W::FieldT>(*f));
     const bool texel = c.point == S::ShaderPoint::DataTexel;
-    q->width = texel ? c.width : wide;
-    q->height = texel ? c.height : kHeight;
+    q->passes = code.passes;
+    q->operations = code.operations;
+    q->frame_height = frame_height;
+    std::tie(q->width, q->height) = texel ? std::pair(c.width, c.height) : tried(code.passes.empty() ? 360 : 36);
     q->seed = c.seed;
     q->format = std::uint8_t(c.format);
     W::CheckValuesT& given = *q->scene.emplace_back(std::make_unique<W::CheckValuesT>());
@@ -303,8 +334,8 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
       continue;
     }
     for (const auto& m : r->checked->messages) {
-      say(d, ir::code("SHADER_SOURCE"), node, "\"" + x.type + "\" " + m->text, m->file, m->line);
-      ok = false;
+      say(d, m->error ? ir::code("SHADER_SOURCE") : ir::code("SHADER_ADVICE"), node, "\"" + x.type + "\" " + m->text, m->file, m->line);
+      ok = ok && !m->error;
     }
   }
   return ok;

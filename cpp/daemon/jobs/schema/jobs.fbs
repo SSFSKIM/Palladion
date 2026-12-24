@@ -80,6 +80,7 @@ table BuildRequest {
   jobs_schema: string;
   package: string;     // the .pldn to write
   threads: uint;       // bake threads; 0 the hardware's (the bytes never depend on it)
+  shader_files: [string];  // whole paths of the files its shaders were read from, the first of each: watched from now on
 }
 // One build stage's wall time in the daemon (FD3's stages, in order), for the edit loop's phases.
 table StageTime {

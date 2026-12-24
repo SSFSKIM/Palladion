@@ -18,6 +18,7 @@
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/keys.h"
+#include "palladion/ir/shader_source.h"
 #include "scene_fixture.h"
 
 namespace palladion::eval::test {
@@ -64,14 +65,7 @@ inline std::vector<std::uint8_t> image_data(std::uint32_t width, std::uint32_t h
 
 /// A ShaderSource resource: a path and a text for each file.
 inline std::vector<std::uint8_t> shader_source(const std::vector<std::pair<std::string, std::string>>& files) {
-  S::ShaderSourceT s;
-  for (const auto& [path, text] : files) {
-    s.files.push_back(std::make_unique<S::ShaderFileT>());
-    s.files.back()->path = path, s.files.back()->text = text;
-  }
-  flatbuffers::FlatBufferBuilder fbb;
-  fbb.ForceDefaults(true);
-  return finish(fbb, S::ShaderSource::Pack(fbb, &s));
+  return ir::shader_source_bytes(files);
 }
 
 inline std::vector<std::uint8_t> sampled_function(double lo, double hi, std::uint32_t dims,

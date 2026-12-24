@@ -2,14 +2,20 @@
 // fault told at the line that holds it, the shader's or the script's.
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <set>
 #include <string>
+#include <thread>
 
+#include "palladion/curve/shape_key.h"
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/ir/container.h"
+#include "palladion/ir/shader_source.h"
 #include "palladion/shaderc/client.h"
+#include "saved_shaders.h"
 #include "scene_build.h"
 #include "shader_stage.h"
 
@@ -209,6 +215,110 @@ TEST(ShaderStage, AFaultIsToldWhereItIs) {
   Film a = film(with("p.amount), c.a", "log(0.6 - p.amount)), c.a"));
   a.s.shader_of(a.grade);
   holds(refused(std::move(a)), "the logarithm of");
+}
+
+TEST(ShaderStage, WhatTwoBuildsAskAtOnceIsAnsweredOnce) {
+  const std::string text = with("float2(1.0, 0.5)", "float2(0.75, 0.5)");
+  const std::uint64_t before = jobs::detail::ShaderStage::asked();
+  std::string hashes[2];
+  std::vector<std::thread> both;
+  for (std::string& hash : hashes)
+    both.emplace_back([&] {
+      Film f = film(text);
+      ir::Diagnostics d;
+      if (const auto built = build(f, d)) hash = built->package_hash.hex();
+    });
+  for (std::thread& t : both) t.join();
+  EXPECT_FALSE(hashes[0].empty());
+  EXPECT_EQ(hashes[0], hashes[1]);
+  EXPECT_EQ(jobs::detail::ShaderStage::asked(), before + 6);  // three shaders, each compiled and tried
+}
+
+TEST(ShaderStage, ASourceHasTheBytesTheSdkWrites) {
+  // python/palladion/shader/tests/test_effects.py has the same sum.
+  const std::vector<std::pair<std::string, std::string>> files = {{"look.slang", "import noise.cells;\n"}, {"noise/cells.slang", "// \xc3\xa9\n"}};
+  std::string hex;
+  for (const std::uint8_t b : palladion::curve::sha256(ir::shader_source_bytes(files))) hex += "0123456789abcdef"[b >> 4], hex += "0123456789abcdef"[b & 15];
+  EXPECT_EQ(hex, "bf4aab87885ee8cce308861d0a9f48c4d987b7d9bc0c70abb2048b6a0ad51e1d");
+}
+
+TEST(ShaderStage, ASavedShaderIsCompiledBeforeItIsAskedFor) {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::path(::testing::TempDir()) / "pld_saved_shaders", file = dir / "look.slang";
+  fs::create_directories(dir);
+  const auto save = [&](const std::string& text, int second) {
+    std::ofstream(file, std::ios::binary) << text;
+    fs::last_write_time(file, fs::file_time_type::clock::now() + std::chrono::seconds(second));  // as if a while later
+  };
+  const std::string first = with("float2(1.0, 0.5)", "float2(1.0, 0.25)"), second = with("float2(1.0, 0.5)", "float2(1.0, 0.125)");
+  save(first, 0);
+  std::vector<std::string> made;
+  jobs::detail::SavedShaders saved([&](const ir::BuiltPackage& b) { made.push_back(b.package_hash.hex()); });
+  Film f = film(first);
+  ir::Diagnostics d;
+  ASSERT_TRUE(build(f, d)) << said(d);
+  jobs::BuildOptions o;
+  o.allow_undrawn = true;
+  const std::string elsewhere = (dir / "other.slang").string();
+  saved.built("look.pldn", f.s.wire(), o, {elsewhere, file.string()});
+  saved.look();
+  EXPECT_TRUE(made.empty());  // it holds what was built
+  std::string returns;
+  for (const char c : first) returns += c == '\n' ? "\r\n" : std::string(1, c);
+  save(returns, 0);
+  saved.look();
+  EXPECT_TRUE(made.empty());  // the same lines
+  save(second, 1);
+  saved.look();
+  ASSERT_EQ(made.size(), 1u);
+  const std::uint64_t before = jobs::detail::ShaderStage::asked();
+  Film g = film(second);
+  const auto built = build(g, d);
+  ASSERT_TRUE(built) << said(d);
+  EXPECT_EQ(jobs::detail::ShaderStage::asked(), before);  // neither compiled nor tried again
+  EXPECT_EQ(built->package_hash.hex(), made[0]);
+  // One that does not compile makes nothing, and the next is looked at.
+  save(with("c.a);", "c.q);"), 2);
+  saved.look();
+  EXPECT_EQ(made.size(), 1u);
+  save(first, 3);
+  saved.look();
+  EXPECT_EQ(made.size(), 2u);
+  fs::remove(file);
+  saved.look();
+  EXPECT_EQ(made.size(), 2u);
+  fs::remove_all(dir);
+}
+
+TEST(ShaderStage, AShaderOfSeveralPassesStatesNoReach) {
+  const std::string text = with("struct Smear : IFrameFilter {\n    struct Params { float radius; };\n    static float4 eval(Params p, FramePoint at, FrameIn frame, uint seed) {",
+                                "struct Smear : IFramePasses {\n    struct Params { float radius; };\n    static int passes(Params p, int2 extent, float step) { return int(p.radius * 1000.0); }\n"
+                                "    static float4 eval(Params p, FramePoint at, Pass pass, Picture before, Picture frame, uint seed) {");
+  std::string passes = text;
+  passes.replace(passes.find("frame.load(int2(k, 0))"), 22, "before.load(at.pixel + int2(k, 0))");
+  const auto smeared = [&](double radius, bool reach) {
+    Film f = film(passes);
+    f.s.pkg->composition->nodes[f.smear]->properties.clear();
+    if (reach) f.s.base(f.smear, P::ShaderReach, et::constant({0.02}));
+    f.s.pkg->composition->nodes[f.radius]->properties.clear();
+    f.s.base(f.radius, P::ShaderElement, et::constant({radius, 0, 0, 0}));
+    return f;
+  };
+  ir::Diagnostics d;
+  Film f = smeared(0.005, false);
+  const auto built = build(f, d);
+  ASSERT_TRUE(built) << said(d);
+  EXPECT_EQ(said(d), "");
+  const auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+  ASSERT_TRUE(c) << said(d);
+  const S::BakedShader& row = *c->package()->baked()->shaders()->Get(2);
+  EXPECT_EQ(row.point(), At::FrameFilter);
+  EXPECT_TRUE(row.passes());
+  EXPECT_EQ(row.codes()->Get(0)->kernel()->str(), "frame_passes");
+  EXPECT_FALSE(c->package()->baked()->shaders()->Get(1)->passes());
+  const std::string reach = refused(smeared(0.005, true)), many = refused(smeared(5.0, false));
+  EXPECT_NE(reach.find("states a reach, and its type is an IFramePasses"), reach.npos) << reach;
+  EXPECT_NE(many.find("\"Smear\" asks for 5000 passes at 640 x 360; it has 1 to 4096"), many.npos) << many;
 }
 
 }  // namespace

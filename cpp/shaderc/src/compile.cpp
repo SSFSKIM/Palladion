@@ -10,11 +10,11 @@
 #include <filesystem>
 #include <map>
 #include <regex>
-#include <set>
 #include <stdexcept>
 #include <utility>
 
 #include "modules.h"
+#include "palladion/shaderc/passes.h"
 #include "palladion/shaderc/spirv.h"
 #include "wrapper.h"
 
@@ -52,7 +52,7 @@ std::uint32_t line_at(const std::string& s, std::size_t at) { return 1 + std::ui
 
 class Job {
  public:
-  Job(slang::ISession& session, const std::set<std::string>& closed, const wire::CompileT& request, std::string ours = "") : session_(session), closed_(closed), q_(request), ours_(std::move(ours)), out_(std::make_unique<wire::CompiledT>()) {
+  Job(slang::ISession& session, const wire::CompileT& request, std::string ours = "") : session_(session), q_(request), ours_(std::move(ours)), out_(std::make_unique<wire::CompiledT>()) {
     out_->kernel = "";
     main_ = q_.files.empty() ? std::string() : q_.files[0]->path;
     const std::string code = q_.files.empty() ? std::string() : code_of(q_.files[0]->text);
@@ -140,10 +140,14 @@ class Job {
   /// What a shader's text may not say: the code of a target of its own, which is read in the SPIR-V alone.
   bool words() {
     static const std::regex word("\\b(__(target|stage_switch|specialized|intrinsic|require|magic|glsl|spirv|metal|hlsl|wgsl|cuda)[A-Za-z0-9_]*|spirv_asm)\\b");
+    static const std::regex engine("\\bimport\\s+\"?palladion[./]graph\\b");
     bool ok = !q_.files.empty() || say("has no source");
     for (const auto& f : q_.files) {
       if (f->path.starts_with("palladion/")) ok = say("is named as a module of the engine's", f->path);
       const std::string code = code_of(f->text);
+      for (std::sregex_iterator i(f->text.begin(), f->text.end(), engine), end; i != end; ++i)  // its name may be in quotes, which `code` lacks
+        if (const auto at = std::size_t(i->position()); code[at] == 'i')
+          ok = say("imports a module of palladion.graph, the engine's own; a package's shader imports palladion.shader", f->path, line_at(code, at));
       for (std::sregex_iterator i(code.begin(), code.end(), word), end; i != end; ++i)
         ok = say("uses " + i->str() + ", which can make one backend's code another's; a package's shader is one text for both", f->path, line_at(code, std::size_t(i->position())));
     }
@@ -155,11 +159,8 @@ class Job {
     slang::IModule* author = session_.loadModule(main_.c_str(), d.writeRef());
     take(d);
     if (!author) return out_->messages.empty() ? say("does not compile") : false;
-    for (SlangInt32 k = 0; k < author->getDependencyFileCount(); ++k) {
-      if (closed_.count(author->getDependencyFilePath(k))) return say("imports a module of palladion.graph, the engine's own; a package's shader imports palladion.shader");
-    }
     // A module of ours that sees both the author's names and the interfaces.
-    const std::string look = "import palladion.graph.package;\nimport \"" + main_ + "\";\n";
+    const std::string look = "import palladion.shader;\nimport \"" + main_ + "\";\n";
     seen_ = session_.loadModuleFromSourceString((ours_ + "pld_look").c_str(), (ours_ + "pld_look.slang").c_str(), look.c_str(), d.writeRef());
     take(d);
     if (!seen_) return out_->messages.empty() ? say("does not compile") : false;
@@ -174,12 +175,19 @@ class Job {
     }
     const auto is = [&](const char* interface) { return layout_->isSubType(type, layout_->findTypeByName(interface)); };
     if (q_.texel) {
-      if (!is("IDataTexel")) return say(q_.type_name + " is no IDataTexel, which a texture is made by");
       point_ = kDataTexel;
-      return texel();
+      repeats_ = is("IDataPasses"), sized_ = is("IPassSize");
+      if (repeats_ == is("IDataTexel")) return say(q_.type_name + (repeats_ ? " is an IDataTexel and an IDataPasses; it is one of them" : " is no IDataTexel and no IDataPasses, which a texture is made by"));
+      return passes() && texel();
     }
-    point_ = is("IFrameFilter") ? kFrameFilter : kFrameEffect;
-    if (point_ == kFrameEffect && !is("IFrameEffect")) return say(q_.type_name + " is neither an IFrameEffect nor an IFrameFilter, which an effect is");
+    const int of = is("IFrameEffect") + is("IFrameFilter") + (repeats_ = is("IFramePasses"));
+    sized_ = is("IPassSize");
+    point_ = is("IFrameEffect") ? kFrameEffect : kFrameFilter;
+    if (of != 1) return say(q_.type_name + (of ? " is several of IFrameEffect, IFrameFilter and IFramePasses; it is one of them" : " is no IFrameEffect, IFrameFilter or IFramePasses, one of which an effect is"));
+    return passes();
+  }
+  bool passes() {
+    if (sized_ && !repeats_) return say(q_.type_name + " is an IPassSize, and runs once; what has passes is an IFramePasses or an IDataPasses");
     return true;
   }
 
@@ -273,10 +281,13 @@ class Job {
   }
 
   /// The wrapper round the type, linked. Null after its message.
-  ComPtr<slang::IComponentType> linked(bool far) {
-    const std::string text = wrapper({point_, format_, main_, q_.type_name, q_.frame_height}, out_->fields, far);
+  enum class Of { Near, Far, Passes };
+  ComPtr<slang::IComponentType> linked(Of of) {
+    const Kernel kernel{point_, format_, main_, q_.type_name, q_.frame_height, repeats_, sized_};
+    const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields) : wrapper(kernel, out_->fields, of == Of::Far);
+    const std::string name = of == Of::Passes ? "passes" : of == Of::Far ? "far" : "near";
     ComPtr<slang::IBlob> d;
-    slang::IModule* m = session_.loadModuleFromSourceString((ours_ + (far ? "pld_far" : "pld_near")).c_str(), (ours_ + (far ? "far/" : "near/") + kWrapperFile).c_str(), text.c_str(), d.writeRef());
+    slang::IModule* m = session_.loadModuleFromSourceString((ours_ + "pld_" + name).c_str(), (ours_ + name + "/" + kWrapperFile).c_str(), text.c_str(), d.writeRef());
     take(d);
     ComPtr<slang::IEntryPoint> entry;
     if (!m || SLANG_FAILED(m->findEntryPointByName(kEntry, entry.writeRef()))) {
@@ -363,16 +374,19 @@ class Job {
   }
 
   void code() {
-    const Block block = block_of(out_->fields);
-    if (block.far && block.textures > kMostTexturesBesideAnAddress) {
-      say("reads " + std::to_string(block.textures) + " textures; one that has more than " + std::to_string(kMostPushedBytes) + " bytes of Params, a texture or a sampler 8 of them, reads " +
-          std::to_string(kMostTexturesBesideAnAddress) + " at the most");
+    const Block block = block_of(out_->fields, repeats_);
+    if (block.far && block.textures > block.most_textures()) {
+      say("reads " + std::to_string(block.textures) + " textures; one that has more than " + std::to_string(block.most_bytes()) + " bytes of Params, a texture or a sampler 8 of them, reads " +
+          std::to_string(block.most_textures()) + " at the most");
       return;
     }
-    const auto pushed = linked(false);
-    const auto shipping = !block.far ? pushed : linked(true);
-    if (!pushed || !shipping) return;
-    out_->kernel = kernel_name(point_, format_);
+    const auto counting = repeats_ ? linked(Of::Passes) : nullptr;
+    const auto pushed = linked(Of::Near);
+    const auto shipping = !block.far ? pushed : linked(Of::Far);
+    if (!pushed || !shipping || (repeats_ && !counting)) return;
+    out_->kernel = kernel_name(point_, format_, repeats_);
+    std::optional<Beside> counts, counts_plain;
+    if (counting) counts.emplace(*this, counting, kShipped), counts_plain.emplace(*this, counting, kPlain);
     std::optional<Beside> metal;
     if (q_.metal) metal.emplace(*this, shipping, kMetal);
     Beside plain(*this, pushed, kPlain);
@@ -413,10 +427,31 @@ class Job {
         push(false, as_bytes(shipped(*m)));
       }
     }
+    if (counts) count(words_of(counts->get()), words_of(counts_plain->get()), block);
     if (metal) {
       if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
       else push(true, "#pragma METAL fp contract(off)\n" + text);
     }
+  }
+
+  /// The code of `passes` and `size`, held to what a shader's is.
+  void count(const std::vector<std::uint32_t>& words, const std::vector<std::uint32_t>& plain, const Block& block) {
+    Given with{kPassesWords + block.words, kPassesWords + block.words + 2, {}, {}};
+    for (const EngineModule& m : modules()) with.engine_files.emplace_back(m.path);
+    with.held = {{kPassesWidth, Type::Int, true, 1, kLargestExtent}, {kPassesHeight, Type::Int, true, 1, kLargestExtent}, {kPassesIndex, Type::Int, true, 0, kMostPasses}};
+    ranges(with, kPassesWords);
+    Fault why;
+    const auto m = parse(words, why);
+    if (!m) return fault(why);
+    const std::vector<Fault> faults = scan(*m, with);
+    for (const Fault& f : faults) fault(f);
+    if (!faults.empty()) return;
+    const auto loops = parse(plain, why, true);
+    if (!loops) return fault(why);
+    const Work all = work(*loops, with);
+    for (const Fault& f : all.faults) fault(f);
+    const std::string bytes = as_bytes(words);
+    out_->passes.assign(bytes.begin(), bytes.end());
   }
 
   static std::string as_bytes(const std::vector<std::uint32_t>& w) { return std::string(reinterpret_cast<const char*>(w.data()), w.size() * 4); }
@@ -435,23 +470,27 @@ class Job {
   Given given(const Block& b) const {
     Given g{b.handles_from(), b.leaves(), {}, {}};  // with the output and the frame
     for (const EngineModule& m : modules()) g.engine_files.emplace_back(m.path);
-    // The wrapper's words but the seed are pixels.
-    for (std::uint32_t k = 0; k < kWrapperWords; ++k)
-      if (k != 6) g.held.push_back({k, Type::Int, false, 0, Given::kMostExtent});
-    std::uint32_t at = kWrapperWords;
+    // The wrapper's words but the seed are pixels, or passes; and two extents in one word, which are unpacked to 16 bits.
+    for (std::uint32_t k = 0; k < b.wrapper_words(); ++k) {
+      if (k == 6 || (b.repeats && k >= kOwnExtent && k <= kBeforeExtent)) continue;
+      const bool pass = b.repeats && k >= kPassIndex;
+      g.held.push_back({k, Type::Int, pass, k == kPassCount && pass ? 1.0 : 0.0, pass ? double(kMostPasses) : Given::kMostExtent});
+    }
+    ranges(g, b.wrapper_words());
+    return g;
+  }
+  void ranges(Given& g, std::uint32_t at) const {
     for (const auto& f : out_->fields) {
       if (f->type > kBool) continue;
       for (std::uint32_t k = 0; k < std::uint32_t(f->size) * f->elements; ++k, ++at)
         if (f->ranged) g.held.push_back({at, f->type == kFloat ? Type::Float : Type::Int, f->type == kInt, f->type == kFloat ? f->low : std::floor(f->low), f->type == kFloat ? f->high : std::ceil(f->high)});
     }
-    return g;
   }
 
   static constexpr const char* kNoMetal = "does not compile for Metal, and does for Vulkan";
   static constexpr const char* kSlope = "takes a derivative (ddx, Sample), and neighbouring pixels are not together where it runs; what a pixel covers is passed in, for SampleGrad or resolved()";
 
   slang::ISession& session_;
-  const std::set<std::string>& closed_;
   const wire::CompileT& q_;
   const std::string ours_;  // before the names of the modules made here, which the session keeps
   std::unique_ptr<wire::CompiledT> out_;
@@ -461,6 +500,7 @@ class Job {
   slang::ProgramLayout* layout_ = nullptr;
   Point point_ = kDataTexel;
   Format format_ = kHalf4;
+  bool repeats_ = false, sized_ = false;
 };
 
 }  // namespace
@@ -513,12 +553,7 @@ class Compiler::Files final : public ISlangFileSystemExt {
 };
 
 Compiler::Compiler() : files_(std::make_unique<Files>()) {
-  for (const EngineModule& m : modules()) {
-    std::string text(m.text);
-    // Its neighbour by its whole name: "forms" is a name an author may give a file.
-    if (const auto at = text.find("import forms;"); at != text.npos) text.replace(at, 13, "import palladion.graph.forms;");
-    files_->all.emplace(m.path, std::move(text));
-  }
+  for (const EngineModule& m : modules()) files_->all.emplace(m.path, std::string(m.text));
   if (SLANG_FAILED(slang::createGlobalSession(global_.writeRef()))) throw std::runtime_error("the Slang compiler does not start");
   using O = slang::CompilerOptionName;
   const auto on = [](O name, int v) {
@@ -559,11 +594,8 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   if (SLANG_FAILED(global_->createSession(d, session_.writeRef()))) throw std::runtime_error("the Slang compiler makes no session");
   ComPtr<slang::IBlob> why;
   slang::IModule* published = session_->loadModule("palladion/shader", why.writeRef());
-  slang::IModule* engine = published ? session_->loadModule("palladion/graph/package", why.writeRef()) : nullptr;
+  slang::IModule* engine = published ? session_->loadModule("palladion/graph/rounding", why.writeRef()) : nullptr;
   if (!engine) throw std::runtime_error("the engine's shader modules do not compile: " + blob_text(why));
-  // A file by its name and the hash of its text, as the compiler lists what a module is made of.
-  for (SlangInt32 k = 0; k < engine->getDependencyFileCount(); ++k) closed_.insert(engine->getDependencyFilePath(k));
-  for (SlangInt32 k = 0; k < published->getDependencyFileCount(); ++k) closed_.erase(published->getDependencyFilePath(k));
   // One shader through to both targets, so that what the compiler loads when it first needs it is there for every child.
   wire::CompileT warm;
   warm.files.push_back(std::make_unique<wire::FileT>());
@@ -572,7 +604,7 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   warm.type_name = "PldWarm";
   warm.frame_height = 8;
   for (const auto& f : warm.files) files_->all[f->path] = f->text;
-  const auto done = Job(*session_, closed_, warm, "warm/").run();
+  const auto done = Job(*session_, warm, "warm/").run();
   if (done->codes.empty()) throw std::runtime_error("the Slang compiler does not compile: " + (done->messages.empty() ? std::string("no message") : done->messages[0]->text));
 }
 
@@ -580,7 +612,7 @@ Compiler::~Compiler() = default;
 
 std::unique_ptr<wire::CompiledT> Compiler::compile(const wire::CompileT& q) {
   for (const auto& f : q.files) files_->all.emplace(f->path, f->text);  // the engine's own stay
-  return Job(*session_, closed_, q).run();
+  return Job(*session_, q).run();
 }
 
 }  // namespace palladion::shaderc
