@@ -961,7 +961,7 @@ std::shared_ptr<const PictureContent> Writer::make_content(std::uint32_t source,
   struct Within {  // a picture in it is made meanwhile, and gives this one what it has
     std::vector<eval::IncompleteDraw>*&to, *before;
     ~Within() { to = before; }
-  } within{content_loose_, std::exchange(content_loose_, &loose)};
+  } restored{content_loose_, std::exchange(content_loose_, &loose)};
   const auto at = [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); };
   const auto parent = [&](std::uint32_t i) { return prep(i).parent; };
   const eval::Beside beside(e_.ordered, at);
