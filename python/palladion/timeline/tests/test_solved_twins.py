@@ -1,4 +1,4 @@
-"""Solved twins (C3 V3, the solve page): each test of test_owners and test_listpresence whose
+"""Solved twins (C3 V3, the solve page): each test of test_owners whose
 verdict the build's solve changes keeps its assertion, pinned to the windows route
 (`windows_route`: the route a compile with no solver takes, as before the solve was asked);
 its twin here states the solved route's verdict for the same scene (`solved_scenes`). Where
@@ -22,7 +22,6 @@ from palladion.timeline import solve
 from . import listdiff as LD
 from . import test_owners as TO
 from .solved_scenes import SCENES
-from .test_listpresence import _stop_of, _verdicts_of
 
 
 def _solved(monkeypatch, name):
@@ -227,98 +226,11 @@ def test_own0455_with_its_parallels_ordered_by_the_solve_is_refused_by_the_raise
     s.to_wire()
 
 
-# -- the scene-list model's verdicts (test_listpresence) ---------------------------------------
-@pytest.mark.parametrize("name", ["edits_whatever_they_reach", "two_introductions_of_one_shape"])
-def test_the_solve_orders_the_native_edits_and_the_model_decides(beyond_proved, needs_solver, name) -> None:
-    """test_edits_with_no_proven_order_… (the Indicate pinned at 1.5 s falls in the FadeOut's
-    frames, 30 to 60, apart from every other edit) and test_two_introductions_… (one at 1 s,
-    the other at 5 s): ordered by the solve, the model decides."""
-    assert _stop_of(SCENES[name]()[0]) is None
-
-
-def test_the_solve_orders_a_wait_beside_edits_and_the_model_draws_manims_lists(beyond_proved, monkeypatch, needs_solver) -> None:
-    """test_a_wait_beside_edits_…: the Wait pinned at 0.5 s begins before the FadeOut's
-    clean-up at 30, so the Wait's add comes first, and the pinned Manim's lists for that
-    order hold `p` (['p', 'Mobject', 'f']): the model decides and keeps `p` on."""
-    from palladion.mobject.handle import Mobject
-
-    s, h = SCENES["wait_beside_edits_with_a_foreground"]()
-    got: dict = {}
-    monkeypatch.setattr(Mobject, "_plan_updaters", staticmethod(lambda c, _r: got.update(p=c.on_lists(h["p"]))))
-    s.to_wire()
-    assert got["p"].stop is None and [sp.off for sp in got["p"].spans] == [None]
-
-
-def test_the_zero_length_adds_are_decided_by_the_solve_as_manims_one_play(tmp_path, needs_solver) -> None:
-    """test_an_add_of_no_length_beside_…'s four rows on the solved route: the solve puts the
-    `Add` of no length on the frame the animation beside it begins. The
-    two begins are one (`scenelist._CoBegin`, Manim's one play) and the `Add`'s end edits
-    nothing, so the model decides each, with Manim's lists after every play."""
-    stops = {}
-    for case in TO.ROWS["zero"]:
-        path = tmp_path / f"{case['name']}.py"
-        # Isolate the co-begin from the later replacement and selection:
-        # the latter no longer gets to reorder the fade's two subjects.
-        prefix = {**case, "steps": case["steps"][:-2]}
-        path.write_text(TO.Script(prefix).source()[0])
-        stops[case["name"]] = _stop_of(runpy.run_path(str(path))["s"])
-    assert len(stops) == 4 and not any(stops.values()), stops
-    for case in TO.ROWS["zero"]:
-        TO._compiled_as_in_manim(case, tmp_path)
-
-
-def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -> None:
-    """test_where_manim_raises_or_…[own0789]: a member's set-up on the frame a FadeOut ends
-    (the census's half of the one-frame stops a set-up meets)."""
-    v = _verdicts_of(LD.scene_of(LD.cases()["own0789"]))
-    assert v.stop is not None and v.stop.startswith("on one frame the model takes a begin before an end: Succession at "
-                                                    "<own0789>:17 (frame) before FadeOut at <own0789>:18 (end)")
-
-
-# The recorded cases the solve decides where the tree's windows did not (the census's six); a
-# change shows here as a diff. gen0204 left the set with trunk's 544194cd0 (Scene.remove before
-# the timeline takes off by identity at the top level), which decides it on the windows route too.
-# gen0352 joined it when its TransformFromCopy of a source never on screen came to build: the solve
-# draws its record, and the windows route differs as listdiff_windows.json lists.
-# gen0040, own0081 and own0506: the solve also puts a morph after the animation of its source, which
-# the tree leaves beside it and the morph's check refuses.
-NEWLY_DECIDED = {"gen0040", "gen0079", "gen0352", "own0081", "own0120", "own0348", "own0506", "own0577", "own0863",
-                 "own0890"}
-
-
 def test_an_absent_indicate_subject_is_not_introduced_by_the_list_replay(needs_solver):
     from palladion.timeline.presence import NeverOnScreen
 
     with pytest.raises(NeverOnScreen, match="x1"):
         LD.scene_of(LD.cases()["own0065"]).to_wire()
-
-
-@pytest.fixture(scope="module")
-def decided_by_route():
-    """The recorded cases the model decides, on each route: `(solved, windows)`."""
-    def decided():
-        out = set()
-        for n, case in LD.cases().items():
-            try:
-                v = _verdicts_of(LD.scene_of(case))
-            except (Exception, pytest.fail.Exception):  # noqa: BLE001 - refused: decided on neither route
-                continue
-            if v.stop is None:
-                out.add(n)
-        return out
-
-    if solve.tool() is None:
-        return None
-    solved = decided()
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(solve, "tool", lambda: None)
-        windows = decided()
-    return solved, windows
-
-
-def test_the_solve_decides_cases_the_trees_windows_do_not_and_loses_none(decided_by_route, needs_solver) -> None:
-    solved, windows = decided_by_route
-    assert solved - windows == NEWLY_DECIDED and windows <= solved
 
 
 @pytest.mark.parametrize("name", ["own0120", "own0643"])

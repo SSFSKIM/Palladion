@@ -4,14 +4,10 @@ function returning `(scene, handles)`, `handles` the items and objects a twin na
 
 from __future__ import annotations
 
-import runpy
-
-import palladion as P
 import palladion.timeline as TL
 from palladion import (Circle, Dot, FadeIn, FadeOut, FadeTransform, Indicate, ReplacementTransform, Square, Star,
                        Succession, TransformFromCopy, TransformMatchingShapes, Triangle, VGroup)
 from palladion import rate as R
-from palladion.animation import Add
 from palladion.timeline import Hold, Parallel, Sequential, Wait
 
 from . import test_owners as TO
@@ -204,35 +200,3 @@ def use_pinned_to_the_replacements_start():
     rt = ReplacementTransform(p, t)
     out = FadeOut(g)
     return TO.scene(g, timeline=Parallel(rt, out.at(rt.start))), dict(rt=rt, out=out, g=g)
-
-
-# -- the scene-list model's verdicts (test_listpresence) --------------------------------------
-@scenario
-def edits_whatever_they_reach():
-    s = TL.Scene(fps=30)
-    a, b, c = P.Square(), P.Circle(), P.Dot()
-    s.add(c)
-    s.timeline = TL.Parallel(TL.Wait(3), TL.Sequential(P.FadeIn(a), P.FadeOut(b)), P.Indicate(c).at(1.5))
-    s.add(b)
-    return s, dict(a=a, b=b, c=c)
-
-
-@scenario
-def two_introductions_of_one_shape():
-    s = TL.Scene(fps=30)
-    a = P.Square()
-    late, early = P.FadeIn(a, run_time=0.5).at(5.0), P.FadeIn(a, run_time=0.5).at(1.0)
-    s.timeline = TL.Parallel(late, early)
-    return s, dict(a=a, late=late, early=early)
-
-
-@scenario
-def wait_beside_edits_with_a_foreground():
-    s = TL.Scene(fps=30)
-    p, f = P.Square(), P.Circle()
-    s.add_foreground_mobject(f)
-    g = P.VGroup(p, f)
-    s.add(g)
-    wait, out = TL.Wait(3).at(0.5), P.FadeOut(g)
-    s.timeline = TL.Parallel(wait, out)
-    return s, dict(p=p, f=f, g=g)

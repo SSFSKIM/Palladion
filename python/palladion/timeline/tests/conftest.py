@@ -59,14 +59,6 @@ def pld_ir(tmp_path: Path) -> PldIr:
     return PldIr(exe, tmp_path)
 
 
-@pytest.fixture
-def remove_class(monkeypatch) -> type:
-    """V5's `Remove`, or the stand-in in its place (`remove_standin.install`)."""
-    from palladion.timeline.tests import remove_standin
-
-    return remove_standin.install(monkeypatch)
-
-
 def solver_required(monkeypatch, require: bool):
     """`needs_solver`'s body, a generator a test can drive: skips (or, where `require`, fails)
     without a solver; yields the compilers that reached step 3 while the solver was not
@@ -115,15 +107,3 @@ def windows_route(monkeypatch) -> None:
     from palladion.timeline import solve
 
     monkeypatch.setattr(solve, "tool", lambda: None)
-
-
-@pytest.fixture
-def beyond_proved(monkeypatch) -> None:
-    """The scene-list model's mechanics on a group shape outside its proved set (a group
-    nested in a Parallel, or a leaf beside a Parallel's play that does not begin with it), with
-    the fail-closed rule lifted for the test (`listpresence._unproved`):
-    what these tests pin is the model's own machinery there (its order stops, its reads of
-    the solve), which the default never reaches, the shape being the tree's."""
-    from palladion.timeline import listpresence
-
-    monkeypatch.setattr(listpresence, "_unproved", lambda root: None)

@@ -2479,7 +2479,7 @@ def _writable(case) -> bool:
     """A recorded timeline the SDK can write: its adds before its first play (a scene's
     `add` is frame 0's here), or after a play where the record reads the lists right after
     (an `add` or `remove` step then a `lists` step: `Scene.add` or `Scene.remove` between
-    plays, which the SDK writes as an `Add` of no length standing alone or as V5's
+    plays, which the SDK writes as an `Add` of no length standing alone or as
     `Remove`, `Script`), and no `Transform` (refused here) or replacement with its flag set
     off."""
     steps = case["steps"]
@@ -2517,7 +2517,7 @@ class Script:
                       "ShowSubmobjectsOneByOne, Unwrite, Write",
                       "from palladion.morph import ClockwiseTransform, CounterclockwiseTransform"]
         if any(st == "remove" and k > next((i for i, (x, _) in enumerate(c["steps"]) if x == "play"), k)
-               for k, (st, _) in enumerate(c["steps"])):  # V5's, or the tests' stand-in (`remove_standin`)
+               for k, (st, _) in enumerate(c["steps"])):  # `Remove`
             lines.append("from palladion.animation.remove import Remove")
         lines.append(f"s = TL.Scene(fps={self.fps})")
         for n, cls in c["leaves"].items():
@@ -2531,7 +2531,7 @@ class Script:
         for k, (step, arg) in enumerate(c["steps"]):
             if step == "lists":  # the record's read of the lists after `Scene.add` or `Scene.remove` between plays
                 continue
-            if step in ("add", "remove") and k > opened:  # between plays: an `Add` of no length, V5's `Remove`
+            if step in ("add", "remove") and k > opened:  # between plays: an `Add` of no length, or `Remove`
                 lines.append(f"i_{step}{k} = {step.capitalize()}({', '.join(arg)})")
                 at_line[len(lines)] = f"{step}{k}"
                 plays.append(f"i_{step}{k}")
@@ -3014,7 +3014,7 @@ def test_the_ported_kinds_leave_manims_lists_in_the_replay_and_the_compile(tmp_p
     assert len(PORTED["cases"]) >= 220 and plays >= 650 and compiled >= 500, (plays, compiled)
 
 
-def test_the_table_rows_leave_manims_lists_in_the_replay_and_the_compile(tmp_path, remove_class):
+def test_the_table_rows_leave_manims_lists_in_the_replay_and_the_compile(tmp_path):
     """`rows.json` (`scenelist_gen/rows.py`): `.animate` (Manim's `_MethodAnimation`), `Add`
     and the one-subject rows (`Create`, plain `Write`, `ShowPassingFlash`, the `Grow...`
     kinds, `Uncreate`, `DrawBorderThenFill`, `Rotate`, `Wiggle`, `MoveAlongPath`,
@@ -3026,8 +3026,7 @@ def test_the_table_rows_leave_manims_lists_in_the_replay_and_the_compile(tmp_pat
     an `Add` of no length standing alone and the model's verdicts play as `SL.SceneAdd`:
     of an absent object, one already on, a listed group's member, an owner, with a
     foreground, twice in a row; and `Scene.remove` between plays, which the SDK writes as
-    V5's `Remove` (or the tests' stand-in, `remove_standin`) and the verdicts play as
-    `SL.SceneRemove`: C3's acceptance cases (a group not listed holding a listed object,
+    `Remove`: C3's acceptance cases (a group not listed holding a listed object,
     alone or a listed group's member: nothing comes off; a listed group's member: the group
     split), a listed object, an object not on the lists, a listed owner and one not listed,
     several, a foreground object and beside one. The model, guards on and off, leaves the

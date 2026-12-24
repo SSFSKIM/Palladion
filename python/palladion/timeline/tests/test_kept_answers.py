@@ -7,21 +7,16 @@ import dataclasses
 import random
 import warnings
 from fractions import Fraction
-from types import SimpleNamespace
 
 import pytest
 
 import palladion as P
-from palladion.core import Group, Tracker
-from palladion.mobject.handle import Mobject
+from palladion.core import Tracker
 from palladion.timeline import compile as C
-from palladion.timeline import listpresence as LP
 from palladion.timeline import oneframe, solve
 from palladion.timeline import scenelist as SL
 from palladion.timeline.animation import Change
 from palladion.timeline.composition import _inside
-
-from . import listdiff as LD
 
 
 def _plays(fps: int = 10, first=()):
@@ -135,69 +130,6 @@ def test_the_end_check_solves_a_table_that_changed_since(monkeypatch) -> None:
 def _family(sl, m) -> list:
     """Manim's `get_family` of `m`, with nothing kept."""
     return SL._remove_list_redundancies([m, *(y for x in sl.submobjects(m) for y in _family(sl, x))])
-
-
-def _plain_alone(sl, root):
-    """`_Tops.alone` read off the lists as they stand, object by object."""
-    whole, parts = set(), {}
-    for h in [x for m in SL.list_update(sl.mobjects, sl.foreground_mobjects) for x in _family(sl, m)]:
-        n = None if isinstance(h, SL.Made) else getattr(h, "node", None)
-        if n is None:
-            continue
-        top = n
-        while top.parent is not None and top.parent is not root:
-            top = top.parent
-        if top.parent is None and top.type_name == "Scene" and top is not root:
-            continue
-        whole.add(id(top)) if top is n else parts.setdefault(id(top), (h, top))
-    return next((got for tid, got in parts.items() if tid not in whole), None)
-
-
-def test_the_tops_of_the_lists_are_what_a_walk_of_them_says(monkeypatch) -> None:
-    seen, wrong, real = {"asked": 0, "alone": 0, "foreground": 0}, [], LP._Tops.alone
-
-    def of_alone(self):
-        got = real(self)
-        if got != _plain_alone(self.sl, self.root):
-            wrong.append(name)
-        seen["asked"] += 1
-        seen["alone"] += got is not None
-        seen["foreground"] += bool(self.sl.foreground_mobjects)
-        return got
-
-    monkeypatch.setattr(LP._Tops, "alone", of_alone)
-    monkeypatch.setattr(Mobject, "_plan_updaters", staticmethod(lambda c, _: c.s._handles and c.on_lists(c.s._handles[0])))
-    for name, case in LD.cases().items():
-        try:
-            _wire(LD.scene_of(case))
-        except Exception:  # noqa: BLE001 - a case the SDK refuses, asked until then
-            pass
-    name = "parts"
-    parts, dot = [SimpleNamespace(node=Group(), submobjects=[]) for _ in range(3)], P.Dot()
-    text = SimpleNamespace(node=Group(*(h.node for h in parts)), submobjects=parts)  # as a Text's letters are
-    sl = SL.SceneList()
-    tops = LP._Tops(sl, P.Scene(fps=10).core.root)
-    for edit in (lambda: sl.add(dot), lambda: sl.add(parts[1], parts[0]), lambda: sl.add_foreground_mobjects(dot),
-                 lambda: sl.add(text), lambda: setattr(sl, "mobjects", [parts[1], dot, text]), lambda: sl.remove(text)):
-        edit()
-        tops.alone()
-    assert not wrong, wrong[:9]
-    assert seen["asked"] > 1000 and seen["alone"] > 1 and seen["foreground"] > 1, seen
-
-
-def _runs(monkeypatch, **kw) -> int:
-    """How often the scene-list model runs in a compile that asks where a handle is while planning."""
-    runs, real = [], LP._verdicts
-    with monkeypatch.context() as m:
-        m.setattr(LP, "_verdicts", lambda *x, **k: runs.append(1) or real(*x, **k))
-        m.setattr(Mobject, "_plan_updaters", staticmethod(lambda c, _: c.on_lists(c.s._handles[0])))
-        _wire(_plays(first=[P.Dot(P.UP)]), **kw)
-    return len(runs)
-
-
-def test_the_check_of_the_models_answers_is_the_whole_compiles(monkeypatch) -> None:
-    assert _runs(monkeypatch) == 2  # one while planning, and one that holds its answers at the end
-    assert _runs(monkeypatch, at=Fraction(1)) == 1
 
 
 def test_families_kept_across_edits_are_those_read_anew() -> None:

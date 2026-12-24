@@ -17,11 +17,9 @@ import palladion as P
 from palladion import timeline as TL
 from palladion.mobject.handle import Mobject
 from palladion.timeline import compile as C
-from palladion.timeline import listpresence as LP
 from palladion.timeline import scenelist as SL
 from palladion.timeline import solve
 
-from .test_listpresence import _stop_of
 from .test_suspension import Fade, _two_followed
 
 
@@ -107,41 +105,6 @@ def test_an_anchored_parallel_decides_as_its_unanchored_twin(monkeypatch, needs_
         [w] = r[-1].writes
         assert w.owner is None and r[-1].members(e)[1:] == (bb,)
     assert got[-1].members(E)[0] is s_ and want[-1].members(E2)[0] is s2  # the write went to the top level
-
-
-def _pinned_on_end(fade_out_first: bool):
-    s = TL.Scene(fps=30)
-    b = P.Circle()
-    s.add(b)
-    fade_in, fade_out = P.FadeIn(b, run_time=1).at(1.0), P.FadeOut(b, run_time=1)
-    s.timeline = TL.Parallel(*((fade_out, fade_in) if fade_out_first else (fade_in, fade_out)))
-    return s, fade_in, fade_out
-
-
-def _at(item) -> str:
-    return f"{item.site[0]}:{item.site[1]}"
-
-
-@pytest.mark.parametrize("fade_out_first", [False, True])
-def test_a_begin_pinned_on_a_siblings_end_frame_meets_the_one_frame_check(beyond_proved, needs_solver, fade_out_first) -> None:
-    """The adversarial read's tie: `FadeIn(b)` pinned at 1 s begins on the frame `FadeOut(b)`
-    ends, in two branches the tree cannot time (an anchor). Ordered by the solve, P4's
-    one-frame check runs on the solved frames: where the begin is authored first the model
-    stops (Manim's plays give the clean-up first); the other way it decides."""
-    s, fade_in, fade_out = _pinned_on_end(fade_out_first)
-    stop = _stop_of(s)
-    if fade_out_first:
-        assert stop is None
-    else:
-        assert stop == (f"on one frame the model takes a begin before an end: FadeIn at {_at(fade_in)} (begin) before "
-                        f"FadeOut at {_at(fade_out)} (end), where Manim's plays give the clean-up first")
-
-
-@pytest.mark.parametrize("fade_out_first", [False, True])
-def test_on_the_windows_route_the_pinned_begin_has_no_proven_order(beyond_proved, windows_route, fade_out_first) -> None:
-    """The same scenes with no solver: the tree times no Parallel with an anchor, so the
-    two edits have no proven order and the model stops, either way round."""
-    assert (_stop_of(_pinned_on_end(fade_out_first)[0]) or "").startswith("two edits with no proven order")
 
 
 # -- B2: declarations never change default-clock timing -------------------------------------
@@ -240,73 +203,6 @@ def test_b3_the_end_check_asks_nothing_where_no_solve_was_read(monkeypatch, need
 
 
 # -- B6: the edges V5 receives, and solved_frame ---------------------------------------------
-def _lists_and_compiler(monkeypatch, scene, *handles):
-    got: dict = {}
-
-    def plan(compiler, _reached) -> None:
-        for h in handles:
-            got[id(h)] = compiler.on_lists(h)
-
-    monkeypatch.setattr(Mobject, "_plan_updaters", staticmethod(plan))
-    _, comp = _compiled(monkeypatch, scene)
-    return [got[id(h)] for h in handles], comp
-
-
-def _held_merged():
-    """The held-nested shape with the inner `Parallel`'s leaves taking `a` and `b` off: those
-    two leaves are one play, whose parent the solve holds for the end pinned after it."""
-    s = TL.Scene(fps=30)
-    a, b, c, d, x = P.Square(), P.Circle(), P.Dot(), P.Star(), P.Triangle()
-    s.add(a, b)
-    fa, fb = P.FadeOut(a), P.FadeOut(b)
-    inner = TL.Parallel(fa, fb)
-    late = P.FadeIn(x)
-    late.at(5.0)
-    s.timeline = TL.Sequential(TL.Parallel(TL.Sequential(inner, P.FadeIn(c).until(5.0)), P.FadeIn(d)), late)
-    return s, a, inner, fa
-
-
-def test_b6_a_merged_play_held_past_its_leaves_reads_its_off_edge_at_the_leaves_end(beyond_proved, monkeypatch,
-                                                                                     needs_solver) -> None:
-    """`Parallel(FadeOut(a), FadeOut(b))`, all one play, inside the prototype's held group: the
-    solve holds that `Parallel` past its leaves' end (frame 30) to frame 120 for the pin after
-    it. The merged clean-up is reported at the frame the edit ran, the first leaf's end, never
-    at the held Parallel's end."""
-    s, a, inner, fa = _held_merged()
-    [on_a], comp = _lists_and_compiler(monkeypatch, s, a)
-    assert (comp.solved_frame(fa, "end"), comp.solved_frame(inner, "end")) == (30, 120)  # the Parallel is held
-    [span] = on_a.spans
-    assert span.off.item is fa and span.off.at == "end"
-    assert comp.solved_frame(span.off.item, "end") == 30
-
-
-def test_b6_on_the_windows_route_the_merged_clean_up_sits_on_the_parallel(beyond_proved, monkeypatch, windows_route) -> None:
-    """The same scene with no solver: the tree proves no order between the branches (a pin
-    follows them), so the model stops before the clean-up and the span ends STOPPED."""
-    s, a, inner, fa = _held_merged()
-    [on_a], comp = _lists_and_compiler(monkeypatch, s, a)
-    assert comp.order_route == "windows"
-    [span] = on_a.spans
-    assert span.off is LP.STOPPED and str(on_a.stop).startswith("two edits with no proven order")
-
-
-def test_solved_frame_reads_an_on_lists_edge_inside_an_unordered_parallel(beyond_proved, monkeypatch, needs_solver) -> None:
-    """`FadeIn(a)` pinned at 1 s in one branch, `FadeOut(b)` after a 0.5 s wait in the other:
-    the tree orders neither edge against the other, and `solved_frame` reads each on_lists
-    edge's frame (a begin at its item's start, an end at its item's end)."""
-    s = TL.Scene(fps=30)
-    a, b = P.Square(), P.Circle()
-    s.add(b)
-    fi, fo = P.FadeIn(a), P.FadeOut(b)
-    fi.at(1.0)
-    s.timeline = TL.Parallel(fi, TL.Sequential(TL.Wait(0.5), fo))
-    (on_a, on_b), comp = _lists_and_compiler(monkeypatch, s, a, b)
-    [sa], [sb] = on_a.spans, on_b.spans
-    assert (sa.on.item, sa.on.at, sb.off.item, sb.off.at) == (fi, "begin", fo, "end")
-    assert comp.solved_frame(sa.on.item, "start") == 30
-    assert comp.solved_frame(sb.off.item, "end") == 45
-
-
 def test_solved_frame_asks_start_or_end_of_an_item_with_an_interval(monkeypatch, needs_solver) -> None:
     s, (a, b, c, d, x) = _held_nested()
     _, comp = _compiled(monkeypatch, s)
@@ -946,9 +842,6 @@ def test_off_grid_releases_follow_the_solve_even_when_replay_stops(
     cuts = comp.model_frames()
     releases = [ev.data[2].animations[ev.data[3] - 1].item for ev in owners.applied.events if ev.kind == "release"]
     assert [cuts[id(m)][1] for m in releases] == [15, 16]
-    assert (_stop_of(s) or "").startswith(
-        f"the model stops: the build's solve places the events of the play of AnimationGroup "
-        f"at {group.site[0]}:{group.site[1]} out of the play's own order (in that order, on frames: begin 0, ")
     monkeypatch.setattr(solve, "tool", lambda: None)
     windows, comp = _compiled(monkeypatch, _off_grid()[0])
     assert comp.order_route != "solved" and windows == solved
@@ -956,8 +849,7 @@ def test_off_grid_releases_follow_the_solve_even_when_replay_stops(
 
 def test_a_scene_the_solve_places_in_order_never_takes_the_trees_order(monkeypatch, needs_solver) -> None:
     """The reverse control: on the solved route, a scene with no play out of its own order
-    has no Parallel ordered by the tree's windows (the owners' table and presence alike;
-    presence's assertion that they agree runs on every compile)."""
+    has no Parallel ordered by the tree's windows."""
     from palladion.timeline.composition import AnimationGroup, Succession
 
     def on_grid():  # the off-grid shape with Successions of whole frames (.5 s and .4 s)
@@ -972,7 +864,6 @@ def test_a_scene_the_solve_places_in_order_never_takes_the_trees_order(monkeypat
         _, comp = _compiled(monkeypatch, s)
         assert comp.order_route == "solved" and comp.owners.scene_list is not None
         assert comp.owners.scene_list.contradicted == []
-        assert "out of the play's own order" not in (_stop_of(s) or "")
 
 
 # -- the end check classifies the solver's answer as the first read does ---------------------

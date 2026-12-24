@@ -134,7 +134,23 @@ def test_a_fade_of_what_was_never_on_draws_nothing(pld_ir) -> None:
     assert all(row == ["under"] for row in keys(pld_ir, s, range(21)).values())
 
 
+@pytest.mark.parametrize("first, then", [(1, 1), (2.3, .1)], ids=["a_second_each", "the_last_of_one_frame"])
+def test_a_source_replaced_later_in_a_succession_is_drawn_until_then(first, then, pld_ir) -> None:
+    s, x, y, z = _scene("x", "y")
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(y, run_time=first), P.ReplacementTransform(x, z, run_time=then)))
+    assert keys(pld_ir, s, [5]) == {5: ["under", "x", "y"]}
+
+
 # -- the copies a fade and a replacement draw ----------------------------------------------------
+def test_a_fade_into_a_group_draws_its_members_in_their_order_over_the_source(pld_ir) -> None:
+    s = TL.Scene(fps=FPS)
+    a, g = P.Circle(key="a"), P.VGroup(P.Square(), P.Star(), P.Triangle())
+    s.add_foreground_mobject(a)
+    s.timeline = TL.Sequential(P.FadeTransform(a, g, key="f"))
+    got = keys(pld_ir, s, (1, 5, 9))
+    assert all(row == ["a", "f.target.0", "f.target.1", "f.target.2"] for row in got.values()), got
+
+
 @pytest.mark.parametrize("said", [False, True])
 def test_a_fade_copy_takes_its_sources_z_index_and_keeps_its_own(said, pld_ir) -> None:
     """The target comes in over its source at z_index 2; one whose script gave it a z_index of 0 draws below."""
