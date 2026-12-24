@@ -351,6 +351,145 @@ struct Maker {
     return p;
   }
 
+  // ---- the lines of a lattice (package.fbs LatticeLines), from the node's and the view's transforms -----------------
+  // A line's index q = k num / den: a level's lines are num / den apart, one of the two being 1.
+  struct Level {
+    double num = 1, den = 1;
+    double apart() const { return num / den; }
+  };
+  static constexpr double kFinest = 9007199254740992.0;  // 2^53: levels further than this from level 0 don't exist
+
+  // The lines of one family at a level, in the frame grown by an eighth of its height, as open lines of the frame.
+  std::vector<Contour> lattice_lines(std::uint32_t i, const S::LatticeLines& l, const Affine& to_frame, int family, Level level,
+                                     const Level* without, bool zero_alone) const {
+    const auto two = [&](const S::Vec2* v, int k) { return k == 0 ? v->x() : v->y(); };
+    const int other = 1 - family;
+    const double origin = two(l.origin(), family), step = two(l.step(), family);
+    const double fw = c.frame_size()->x(), fh = c.frame_size()->y();
+    const double bx = 0.5 * fw + fh / 8, by = 0.5 * fh + fh / 8;
+    const auto back = inverse(to_frame);
+    if (!back) return {};
+    // The box in the lattice's own units q, along the family and across it.
+    double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
+    for (int k = 0; k < 4; ++k) {
+      const P2 p = on(*back, {k & 1 ? bx : -bx, k & 2 ? by : -by});
+      const double q[2] = {(p.x - l.origin()->x()) / l.step()->x(), (p.y - l.origin()->y()) / l.step()->y()};
+      for (int a = 0; a < 2; ++a) lo[a] = std::min(lo[a], q[a]), hi[a] = std::max(hi[a], q[a]);
+    }
+    const bool endless = l.follows_view();
+    const double dmin = two(l.domain_min(), family), dmax = two(l.domain_max(), family);
+    const double first = double(family == 0 ? l.x_first() : l.y_first()), last = double(family == 0 ? l.x_last() : l.y_last());
+    // A line between the whole ones stands off the domain's ends by more than their own rounding.
+    const double most = std::max({std::fabs(origin), std::fabs(origin + dmin * step), std::fabs(origin + dmax * step)});
+    const double tolerance = 8 * (std::nextafter(most, INFINITY) - most) / step;
+    double k0 = std::ceil(lo[family] / level.apart()), k1 = std::floor(hi[family] / level.apart());
+    if (!endless) {
+      k0 = std::max(k0, std::floor(std::min(first, dmin) / level.apart()) - 1);
+      k1 = std::min(k1, std::ceil(std::max(last, dmax) / level.apart()) + 1);
+    }
+    if (zero_alone) k0 = k1 = 0;
+    if (!(k1 - k0 < 1e5)) refuse(i, "more lines of a lattice than are drawn");
+    std::vector<Contour> out_lines;
+    for (double k = k0; k <= k1; ++k) {
+      const double q = k * level.num / level.den;
+      if (without != nullptr) {  // the main level's lines are drawn with it, one in so many of these
+        const double every = std::round(without->apart() / level.apart());
+        if (std::fmod(k, every) == 0) continue;
+      }
+      if (!endless) {
+        const bool exists = q == std::floor(q) ? q >= first && q <= last : q > dmin + tolerance && q < dmax - tolerance;
+        if (!exists) continue;
+      }
+      double t0 = lo[other], t1 = hi[other];
+      if (!endless) {
+        t0 = std::max(t0, two(l.domain_min(), other));
+        t1 = std::min(t1, two(l.domain_max(), other));
+      }
+      if (!(t0 < t1)) continue;
+      const double along0 = two(l.origin(), other) + t0 * two(l.step(), other), along1 = two(l.origin(), other) + t1 * two(l.step(), other);
+      const double at = origin + q * step;
+      const P2 a = on(to_frame, family == 0 ? P2{at, along0} : P2{along0, at});
+      const P2 b = on(to_frame, family == 0 ? P2{at, along1} : P2{along1, at});
+      // Cut to the box.
+      double u0 = 0, u1 = 1;
+      const P2 d = b - a;
+      const double sides[4][2] = {{-d.x, a.x + bx}, {d.x, bx - a.x}, {-d.y, a.y + by}, {d.y, by - a.y}};
+      bool out_of_it = false;
+      for (const auto& s : sides) {
+        if (s[0] == 0)
+          out_of_it |= s[1] < 0;
+        else if (s[0] < 0)
+          u0 = std::max(u0, s[1] / s[0]);
+        else
+          u1 = std::min(u1, s[1] / s[0]);
+      }
+      if (out_of_it || !(u0 < u1)) continue;
+      out_lines.push_back({on(frame, a + u0 * d), {{1, {on(frame, a + u1 * d)}}}, false});
+    }
+    return out_lines;
+  }
+
+  void lattice(std::uint32_t i, const S::Path2D& p, double alpha, std::uint32_t group, const std::vector<std::uint32_t>& clips) {
+    const S::LatticeLines& l = *p.source_as_LatticeLines();
+    if (of == Of::Card) refuse(i, "a lattice on a card");
+    double z = 1;
+    if (c.view_group() != kNone) {
+      const eval::Mat4& v = scene.nodes[c.view_group()].world;
+      z = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    }
+    if (!(z > 0) || !std::isfinite(z)) return;
+    const Affine to_frame = flat(scene.nodes[i].world);
+    // The width takes every StrokeScale but the view's.
+    double scale = 1;
+    for (std::int32_t k = std::int32_t(i); k >= 0; k = node(std::uint32_t(k)).parent())
+      if (std::uint32_t(k) != c.view_group()) scale *= property(std::uint32_t(k), S::PropertyId::StrokeScale);
+    const double width = property(i, S::PropertyId::StrokeWidth) * scale;
+    const auto draw = [&](std::vector<Contour> lines, double weight) {
+      if (lines.empty() || !(weight > 0) || !(width > 0)) return;
+      Region r;
+      r.stroke = true;
+      r.half_width = 0.5 * width * weight * unit;
+      r.cap = p.cap() == S::LineCap::Round ? Cap::Round : p.cap() == S::LineCap::Square ? Cap::Square : Cap::Butt;
+      r.contours = std::move(lines);
+      const auto& paints = scene.nodes[i].paints;
+      const auto made = paint(i, paints ? paints->stroke : std::nullopt, S::PropertyId::StrokeColor, times(frame, to_frame));
+      if (!made) return;
+      out.regions.push_back(std::move(r));
+      out.draws.push_back({i, std::uint32_t(out.regions.size() - 1), group, *made, alpha * weight, clips});
+    };
+    if (l.part() != S::LatticePart::Grid) {
+      draw(lattice_lines(i, l, to_frame, l.part() == S::LatticePart::XAxis ? 1 : 0, {}, nullptr, true), 1);
+      return;
+    }
+    // The main level: the finest whose lines stand a unit of the frame apart or more, or the coarsest there is.
+    const auto* ratios = l.ratios();
+    const std::int64_t n = ratios ? std::int64_t(ratios->size()) : 0;
+    const auto ratio = [&](std::int64_t level) { return double(ratios->Get(flatbuffers::uoffset_t(((level % n) + n) % n))); };
+    std::int64_t m = 0;
+    Level main;
+    if (n > 0) {
+      const auto finer = [&](std::int64_t at, Level v) -> std::optional<Level> {  // the next finer than level `at`
+        if (at >= 0) v.den *= ratio(at);
+        if (at < 0) v.num /= ratio(at);
+        return v.den <= kFinest ? std::optional(v) : std::nullopt;
+      };
+      while (z * main.apart() < 1) {  // coarser
+        const double num = main.num * ratio(m - 1);
+        if (num > kFinest) break;
+        main.num = num;
+        --m;
+      }
+      for (std::optional<Level> next; (next = finer(m, main)) && z * next->apart() >= 1; ++m) main = *next;
+      if (const auto next = finer(m, main); next && z * main.apart() >= 1) {
+        const double weight = std::log(z * main.apart()) / std::log(ratio(m));
+        draw(lattice_lines(i, l, to_frame, 1, *next, &main, false), weight);
+        draw(lattice_lines(i, l, to_frame, 0, *next, &main, false), weight);
+      }
+    }
+    draw(lattice_lines(i, l, to_frame, 1, main, nullptr, false), 1);
+    draw(lattice_lines(i, l, to_frame, 0, main, nullptr, false), 1);
+  }
+
   bool lit(std::uint32_t i) const { return scene.nodes[i].domain == S::RadiometricDomain::SceneReferred; }
 
   void leaf(std::uint32_t i, std::uint32_t group, const std::vector<std::uint32_t>& clips) {
@@ -363,11 +502,15 @@ struct Maker {
     const double stroke = held(n[S::PropertyId::StrokeOpacity][0]) * opacity;
     const double width = n[S::PropertyId::StrokeWidth][0] * n.stroke_scale;
     const S::Path2D* p = s.kind_as_Path2D();
-    if (!(fill > 0) && !(stroke > 0 && width > 0)) return;
+    const bool lattice_node = p && p->source_type() == S::PathSource::LatticeLines;  // its width is its own affair
+    if (!(fill > 0) && !(stroke > 0 && (width > 0 || lattice_node))) return;
     if (!mine(i)) return;
     if (of == Of::Card ? lit(i) != lit(card) : lit(i))
       refuse(i, of == Of::Card ? "a drawing in another light than its card" : "a drawing on the screen in scene light");
-    if (p && p->source_type() == S::PathSource::LatticeLines) refuse(i, "the lines of a lattice");
+    if (lattice_node) {
+      if (stroke > 0 && n[S::PropertyId::StrokeWidth][0] > 0) lattice(i, *p, stroke, group, clips);
+      return;
+    }
     const Affine m = times(frame, placed(i));
     for (double v : m)
       if (!std::isfinite(v)) refuse(i, "a transform that is not finite");

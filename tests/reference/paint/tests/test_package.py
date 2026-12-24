@@ -55,9 +55,11 @@ def refused(tmp_path, *nodes):
     return drawn(tmp_path, *nodes, status=3)
 
 
-def made(tmp_path, *nodes):
+def made(tmp_path, *nodes, view=None):
     s = Scene(fps=10, background=GROUND, frame_height=H / U)
     s.add(*nodes)
+    if view is not None:
+        s.view_group = view
     s.timeline = s.seq(s.beat(1))
     (tmp_path / "s.wire").write_bytes(s.to_wire())
     built = subprocess.run([PLD_IR, "build", tmp_path / "s.wire", "-o", tmp_path / "s.pldn"], capture_output=True, text=True)
@@ -71,8 +73,8 @@ def ran(*command, status=0):
     return p.stderr if status else p.stdout
 
 
-def drawn(tmp_path, *nodes, status=0):
-    frame = made(tmp_path, *nodes)
+def drawn(tmp_path, *nodes, status=0, view=None):
+    frame = made(tmp_path, *nodes, view=view)
     said = ran(EXACT, *frame, "--threads", "2", "--out", tmp_path / "out", status=status)
     if status:
         return said
@@ -197,6 +199,29 @@ def test_what_is_not_drawn_is_named(tmp_path):
     p.add(soft)
     p.fill_paint = N.PaintUse(soft)
     assert "blurred picture" in refused(tmp_path, p, lamp)
+
+
+def test_the_lines_of_a_lattice_under_a_camera(tmp_path):
+    ink = (1, 1, 1)
+    plane = N.LatticeLines(step=(1., 1.), first=(-2, -9), last=(2, 9), domain_min=(-2., -9.), domain_max=(2., 9.), ratios=(2,))
+    plane.stroke_color, plane.stroke_opacity, plane.stroke_width = ink, 1., .4
+    camera = N.Group(plane)
+    camera.scale, camera.stroke_scale = (2.5, 2.5, 1.), 7.  # the camera's own scale of strokes is no matter to a lattice
+    image = drawn(tmp_path, camera, view=camera)
+    # A unit is 25 pixels, so lines half a unit apart (12.5 pixels) stand a frame unit apart and are the main level; those
+    # between them have the weight log2(2.5 / 2). Row 41 lies between two horizontal lines.
+    w = np.log2(1.25)
+    row = image[41]
+    close(row[80], ink)
+    close(row[81], ink)
+    close(row[82], GROUND)
+    close(row[92], ink)  # the line at 92.5 is 4 wide
+    half = .5 * 4 * w
+    close(row[86], over(ink, w * (min(87, 86.25 + half) - 86)))
+    close(row[85], over(ink, w * (86 - (86.25 - half))))
+    close(row[130], ink)
+    close(row[136], GROUND)  # past the range there are none
+    close(row[142], GROUND)
 
 
 def on_cards(frame, x, y, per_unit=37):
