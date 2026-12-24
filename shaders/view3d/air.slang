@@ -14,11 +14,9 @@ struct AirHead {
     float2 depth;           // the raster's depth at a distance d along the view: x + y / d, or x + y * d
     float2 half_;           // the picture's half sides at distance 1
     uint perspective;
-    uint kinds;             // of the draws' records, two that stand for the air alone: of scene light, and of light as it is shown
-    uint look;              // developed.slang's, by which scene light is developed with a bare background; 0: by none
+    uint own;               // the number that stands for the air's own shown light among the draws
+    uint look;              // developed.slang's, by which scene light is developed where it meets what is shown as it is
     uint pad0;
-    float3 behind; float pad2;     // the light that it develops to the background, or to the nearest that it can,
-    float3 shownBehind; float pad1; // and what it makes of that
 };
 struct AirLayer {
     float3 colour;
@@ -38,40 +36,28 @@ struct AirRow {
 static const uint AIR_TILE = 16u, AIR_KIND = 255u, AIR_COVERS = 1u << 8, AIR_SHOWN = 1u << 9;
 static const uint AIR_BALL = 0u, AIR_HALO = 1u, AIR_HAZE = 2u, AIR_CONE = 3u, AIR_SHAFT = 4u;  // from the cone on: light alone
 
-// What lies in the air up to some depth.
+// What a lit surface is seen through.
 struct Air {
     float3 light;      // C: scene light that it sends,
     float weight;      // and how much of the pixel that light has
     float3 shown;      // C: light as it is shown
     float left;        // D: of scene light
-    float3 leftShown;  // D: of light as it is shown
-    float leftWeight;  // D: of a scene light's part of the pixel
+    float leftWeight;  // D: of its part of the pixel
 };
-Air noAir() {
-    Air a;
-    a.light = float3(0), a.weight = 0.0, a.shown = float3(0), a.left = 1.0, a.leftShown = float3(1), a.leftWeight = 1.0;
-    return a;
-}
-// A surface's shown light, scene light and the latter's part of the pixel, all times its opacity, seen through it.
-void through(Air a, float opacity, inout float3 shown, inout float3 light, inout float weight) {
-    shown = a.leftShown * shown + opacity * a.shown;
-    light = a.left * light + opacity * a.light;
-    weight = a.leftWeight * weight + opacity * a.weight;
-}
 
-// A see-through surface's straight colour seen through it, where a fragment holds light of one kind: its own, and how much
-// of its opacity is left to it; and what the air shows of the other kind, a fragment of its own right behind, with its
+// A see-through lit surface's straight colour seen through the air, where a fragment holds light of one kind: its own, and how
+// much of its opacity is left to it; and the light that the air shows as it is, a fragment of its own right behind, with its
 // opacity where the surface's is `opacity`.
 struct AirFragment {
     float3 colour, other;
     float share, opacity;
 };
-AirFragment throughFragment(Air a, float3 colour, bool display, float opacity) {
+AirFragment throughFragment(Air a, float3 colour, float opacity) {
     AirFragment o;
-    const float mine = display ? 1.0 - a.weight : a.weight + a.leftWeight, theirs = 1.0 - mine;
+    const float mine = a.weight + a.leftWeight, theirs = 1.0 - mine;
     o.share = mine;
-    o.colour = (display ? a.leftShown * colour + a.shown : a.left * colour + a.light) / max(mine, 1e-6);
-    o.other = (display ? a.light : a.shown) / max(theirs, 1e-6);
+    o.colour = (a.left * colour + a.light) / max(mine, 1e-6);
+    o.other = a.shown / max(theirs, 1e-6);
     o.opacity = theirs * 2047.0 < 0.5 ? 0.0 : opacity * theirs / max(1.0 - opacity * mine, 1e-6);
     return o;
 }
@@ -295,38 +281,70 @@ AirSum airSum(AirHead* air, float2 place, float s) {
     o.light *= right, o.plain *= right, o.weight = right * lit, o.left = through;
     return o;
 }
-// What a surface there is seen through.
+// What a lit surface there is seen through.
 Air airOver(AirSum a) {
     Air o;
-    o.light = a.light, o.weight = a.weight, o.shown = a.plain;
-    o.left = a.left, o.leftShown = float3(a.left), o.leftWeight = a.left;
+    o.light = a.light, o.weight = a.weight, o.shown = a.plain, o.left = a.left, o.leftWeight = a.left;
     // Light adds to scene light and dims none of it. Over what is shown as it is, it takes as much of the pixel as it is
     // bright; light that is itself shown lies over it as `screen` does.
     if (any(a.adds > 0.0)) {
         const float rest = exp(-max(a.adds.x, max(a.adds.y, a.adds.z)));
         o.light += a.adds;
         o.weight = 1.0 - (1.0 - o.weight) * rest;
-        o.shown *= rest, o.leftShown *= rest, o.leftWeight *= rest;
+        o.shown *= rest, o.leftWeight *= rest;
     }
     if (any(a.hides < 1.0)) {
         const float rest = min(a.hides.x, min(a.hides.y, a.hides.z));
-        o.shown = 1.0 - (1.0 - o.shown) * a.hides, o.leftShown *= a.hides;
+        o.shown = 1.0 - (1.0 - o.shown) * a.hides;
         o.light *= rest, o.weight *= rest, o.left *= rest, o.leftWeight *= rest;
     }
     return o;
 }
 Air airTo(AirHead* air, float2 place, float s) { return airOver(airSum(air, place, s)); }
-// What is shown of a bare background, whose own light is taken for what the look develops to it: then a glow before it is
-// what the same glow is before a wall of that colour. What the look can't give of the background is carried along, so where
-// the air holds nothing the background is just itself.
-float3 airBare(AirHead* air, AirSum a, float3 background) {
-    float3 o = a.plain;
-    const float3 light = a.light + a.adds;
-    if (any(light > 0.0)) {
-        const float rest = max(a.left + a.weight, 1e-6);  // what no mist covers that is shown as it is
-        o += rest * developed(air->look, (light + a.left * air->behind) / rest) + a.left * (background - air->shownBehind);
-    } else o += a.left * background;
-    return 1.0 - (1.0 - o) * a.hides;
+
+// Where scene light and what is shown as it is share a sample (root I4, the picture at a place of the pixel): `O` of the
+// latter, `S` of the light, whose content covers `W` of the sample and was sent at a cover of `o`; the light is developed as
+// before black and as before white, and what is there says how much of each.
+struct AirMeets {
+    float3 black, white;
+    float open;  // 1 / (1 - W)
+    float3 over(float3 O) { return O + lerp(black, white, saturate(O * open)); }
+};
+AirMeets airMeets(uint look, float3 S, float W, float o) {
+    AirMeets m;
+    m.black = m.white = float3(0), m.open = 1.0 / max(1.0 - W, 1e-6);
+    if (any(S > 0.0)) {
+        m.black = o * developed(look, S / max(o, 1e-6));
+        if (W > 1e-4) m.white = abs(o - W) < 1e-4 ? m.black : W * developed(look, S / W);
+    }
+    return m;
+}
+// What is shown as it is, a bare background, a card, a thing without light, seen through the air. A density's light counts as
+// sent at full cover.
+struct AirOnShown {
+    AirMeets light;
+    float3 plain, hides;
+    float left;
+    float3 over(float3 c) { return 1.0 - (1.0 - light.over(left * c + plain)) * hides; }
+    // Of light that has its opacity in it, and may be more than that.
+    float3 over(float3 c, float opacity) {
+        if (!(opacity > 0.0)) return left * c * hides;
+        return opacity - (opacity - opacity * light.over(left * (c / opacity) + plain)) * hides;
+    }
+};
+AirOnShown airOnShown(AirHead* air, AirSum a) {
+    AirOnShown o;
+    o.light = airMeets(air->look, a.light + a.adds, a.weight, 1.0), o.plain = a.plain, o.hides = a.hides, o.left = a.left;
+    return o;
+}
+// Whether light of both kinds lies before a lit solid, which is then a colour as it is shown.
+bool airMixes(AirSum a) { return 1.0 - a.left - a.weight > 1e-3 && any(a.light + a.adds > 0.0); }
+float airLuminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+float3 airOnLit(AirHead* air, AirSum a, float3 light) {
+    const float3 sent = a.light + a.adds, own = a.left * light;
+    const float W = a.left + a.weight, y = airLuminance(sent), mine = airLuminance(own);
+    const AirMeets m = airMeets(air->look, own + sent, W, (y + W * mine) / max(y + mine, 1e-20));
+    return 1.0 - (1.0 - m.over(a.plain)) * a.hides;
 }
 
 // A pixel's four samples seen through the air. One answer serves those at about one distance `s`, though a mist's own light

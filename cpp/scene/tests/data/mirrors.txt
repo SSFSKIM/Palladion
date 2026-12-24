@@ -37,8 +37,8 @@
 # draw changes.
 # C2 read (schema 56): the box a re-based fill is cut and culled by reaches as far as its soft edge does (RebaseInput::soft,
 # which writer.cpp and view_forms.cpp give); a snapshot refuses an Edge and a gradient's grain by name.
-frame_snapshot.cpp	d9c7991372d3bd5f5209072155c1bc65
-static_path.cpp	56ca6e4f321018e3fa28370f102ba195
+frame_snapshot.cpp	18f2e74e2021e018d426a99752552660
+static_path.cpp	4af5d378e193c3958d16473477ac011e
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.

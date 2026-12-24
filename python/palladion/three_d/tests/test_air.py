@@ -151,6 +151,15 @@ def test_what_glows_shines_in_its_own_colour_unless_a_picture_gives_it_many():
     assert any(is_live(v) for v in plain.node.base("emission")) and not any(is_live(v) for v in painted.node.base("emission"))
 
 
+def test_what_sends_out_light_already_keeps_it():
+    bulb = P.Sphere(color=P.BLACK)
+    bulb.node.emission = (3, 2, 1)  # as a model's material may
+    bulb.set_glow(strength=1)
+    bulb.set_glow(strength=2)
+    packed(bulb)
+    assert [round(float(v), 6) for v in bulb.set_glow(False).node.base("emission")] == [3, 2, 1]
+
+
 def test_a_glow_comes_changes_and_goes():
     ball = P.Sphere(radius=.5)
     packed(ball, play=(ball.animate.set_glow(), ball.animate.set_glow(strength=2, size=1), ball.animate.scale(2),

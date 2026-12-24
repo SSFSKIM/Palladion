@@ -1,7 +1,9 @@
-// What a look makes of light, display-linear: the formulas of cpp/render/view3d/src/developed.cpp, which says where their
-// numbers are from.
+// What a look makes of light, display-linear, for the light in the air where it meets what is shown as it is: that has to be
+// developed before the composite, which develops a pixel's light but once. AgX's numbers are those of
+// cpp/render/frame/colour/agx.ocio, multiplied out (whose they are: colour/NOTICE.md there); the other is
+// shaders/frame/pbr_neutral.slang's.
 #pragma once
-static const uint DEVELOP_NONE = 0u, DEVELOP_NEUTRAL = 1u, DEVELOP_AGX = 2u, DEVELOP_FILM = 3u;
+static const uint DEVELOP_NEUTRAL = 1u, DEVELOP_AGX = 2u, DEVELOP_FILM = 3u;  // air.cpp's air_look
 float3 developed(uint by, float3 c) {
     c = max(c, 0.0);
     if (by == DEVELOP_NEUTRAL) {

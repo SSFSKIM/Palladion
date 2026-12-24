@@ -282,13 +282,16 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
 #ifdef VIEW_AIR
     // As see_through.slang's keepSeen.
     AirHead* air = (AirHead*)(gScene.step + 1);
-    const bool display = displayReferred(key >> 16);
-    const AirFragment a = throughFragment(airTo(air, float2(p) + 0.5, airDistance(air, z)), straight, display, h2f(alpha));
-    const uint other = packOpacity(a.opacity);
-    const float behind = z - abs(z) * 0x1p-20;
-    if (other != 0u) keepFragment(p, uint4((air->kinds + (display ? 0u : 1u)) << 16 | other | m, asuint(behind), packSlopes(behind, dp.slope), packLight(a.other)));
-    alpha = f2h(h2f(alpha) * a.share), straight = a.colour;
-    if (alpha == 0u) return;
+    const AirSum before = airSum(air, float2(p) + 0.5, airDistance(air, z));
+    if (displayReferred(key >> 16)) straight = airOnShown(air, before).over(straight);
+    else {
+        const AirFragment a = throughFragment(airOver(before), straight, h2f(alpha));
+        const uint other = packOpacity(a.opacity);
+        const float behind = z - abs(z) * 0x1p-20;
+        if (other != 0u) keepFragment(p, uint4(air->own << 16 | other | m, asuint(behind), packSlopes(behind, dp.slope), packLight(a.other)));
+        alpha = f2h(h2f(alpha) * a.share), straight = a.colour;
+        if (alpha == 0u) return;
+    }
 #endif
     keepFragment(p, uint4((key & 0xffff0000u) | kCard | m, asuint(z), (key & 0xffffu) | alpha << 16, packLight(straight)));
 }

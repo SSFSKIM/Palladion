@@ -49,4 +49,4 @@
 # 56: a fill's edge: Edge and its EdgePlaces (EdgeSoftness, Grain), Path2D.edge; LinearGradient.grain, RadialGradient.grain.
 # 57: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
 version = 57
-fingerprint = "09dd0ba9e497f7e2d6f2b9578e2fb7f50cc3ce88a439b512fe88730d7ab63ab8"
+fingerprint = "4cbe4c8f2c797c8cd80c033886ae5d41d77ffc60a91dc17ec9c44c91f3fa78f6"

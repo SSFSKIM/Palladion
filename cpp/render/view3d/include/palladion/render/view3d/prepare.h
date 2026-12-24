@@ -186,18 +186,17 @@ struct PreparedView {
   std::span<const abi::Place> places_at(std::uint32_t step) const {
     return step_places ? std::span(places).subspan(std::min<std::size_t>(step, places.size() / step_places - 1) * step_places, step_places) : std::span<const abi::Place>{};
   }
-  // Where the air holds light or mist: the first of two numbers after those of all draws, which stand for it among a
-  // pixel's see-through things, one for scene light and one for light as it is shown (air.slang). Else 0.
-  std::uint32_t air_draws = 0;
-  AirLook air_look;
+  // Where the air holds light or mist: the number after those of all draws, which stands for its shown light among a pixel's
+  // see-through things (air.slang), else 0; and air_look (air.h).
+  std::uint32_t air_draw = 0, air_look = 0;
   std::vector<std::uint32_t> display;  // a bit for each draw, the cards' too, and for the air's
 
-  // Per entry of `steps`: one that is nobody's, so that 0 names none; every card's, and the air's two; every card's depth plane, each visible
+  // Per entry of `steps`: one that is nobody's, so that 0 names none; every card's, and the air's; every card's depth plane, each visible
   // glyph's map, the colours of the surfaces coloured by value, each list once, and the images on surfaces (abi.h,
   // SurfaceImage), kImagesARecord to a record.
   std::uint32_t record_count = 0;
   std::vector<DrawRecord> records;
-  std::uint32_t planes() const { return 1 + draw_count - std::uint32_t(list->meshes.size()) + (air_draws ? 2 : 0); }  // the first card's
+  std::uint32_t planes() const { return 1 + draw_count - std::uint32_t(list->meshes.size()) + (air_draw ? 1 : 0); }  // the first card's
   const DrawRecord& card(std::uint32_t step, std::uint32_t draw) const { return records[std::size_t(step) * record_count + 1 + draw - list->meshes.size()]; }
 
   // The draws with images on them, and the first entry of each. What an entry holds of the image itself, and of where the

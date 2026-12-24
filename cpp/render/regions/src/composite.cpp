@@ -597,7 +597,7 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
     const auto scene_card = [](const scene::Card& card) {
       return card.domain == schema::RadiometricDomain::SceneReferred && card.content && !card.content->draws.empty();
     };
-    if (std::ranges::any_of(d.scene3->runs, scene_draw) || std::ranges::any_of(d.scene3->cards, scene_card))
+    if (d.scene3->lights_air() || std::ranges::any_of(d.scene3->runs, scene_draw) || std::ranges::any_of(d.scene3->cards, scene_card))
       throw std::invalid_argument("unknown view transform: " + std::string(shown));
   }
   // With a held screen overlay every pixel has exactly one run, even with

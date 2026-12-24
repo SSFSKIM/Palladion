@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <numbers>
+#include <set>
 #include <thread>
 
 #include "palladion/gpu/testkit.h"
@@ -29,15 +30,17 @@ struct Cube {
   D3 at;
   double size, turn;
   scene::Vec4 colour;  // display-linear; shown as it is
+  bool lit = false;    // or, where no lamp is, black
 };
+const scene::Vec3 kBackground{.13f, .27f, .41f};
 struct AirShot {
   std::vector<Cube> cubes;  // one with alpha under 1 is glass, whose far sides are not drawn
   std::vector<scene::Density> air;
   bool ortho = false;
   U width = 160, height = 90;
+  scene::Vec3 ground = kBackground;
 };
 constexpr double kEye = 9, kFov = .9, kFar = 100, kOrtho = 8.1;  // so that no cube ends right at a sample
-const scene::Vec3 kBackground{.13f, .27f, .41f};
 
 // The unit shape to the world: scaled by `s` along its axes, turned about y, at `at`.
 scene::Pose placed(D3 at, D3 s, double turn = 0) {
@@ -62,7 +65,7 @@ scene::Pose upward(double y) {  // the third axis up, as a haze's height wants i
 std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, const AirShot& s) {
   scene::DescriptionBuilder b;
   scene::View v;
-  v.background = kBackground;
+  v.background = s.ground;
   v.frame_size = {8.f * float(s.width) / float(s.height), 8.f};
   if (std::ranges::any_of(s.air, [](const auto& a) { return a.domain == kScene; })) v.look = schema::Look::Vivid;
   v.exposure_ev100 = float(-std::log2(1.2));  // a radiance of one is one
@@ -76,7 +79,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     auto m = p.turn;
     for (std::size_t k = 0; k < 3; ++k) m[12 + k] = float(c.at[k]);
     d.model = {m};
-    d.domain = kShown;
+    d.domain = c.lit ? kScene : kShown;
     d.material = {c.colour, 0, 0, {}};
     d.translucent = c.colour[3] < 1;
     b.draw3(d);
@@ -181,8 +184,8 @@ D3 seen(const AirShot& s, double px, double py) {
   double left = 1, lit = 0;  // of the mist: what it lets through, and how much of what it covers with is scene light
   D3 mist_scene{}, mist_shown{};
   std::vector<double> light(s.air.size());
-  D3 O{}, S{};
-  double W = 0, clear = 1, from = 0;  // clear: what the glass so far lets through
+  D3 out{};
+  double clear = 1, from = 0;  // clear: what the glass so far lets through
   for (const Hit& h : hits) {
     const int n = std::max(1, int(std::ceil((h.at - from) / (from < 18 ? .03 : .2))));
     const double step = (h.at - from) / n;
@@ -205,34 +208,23 @@ D3 seen(const AirShot& s, double px, double py) {
       left *= std::exp(-all);
     }
     from = h.at;
-    // Lights add up. Over shown light those of the scene take as much room as they are bright; shown ones lie as `screen`.
-    D3 adds{}, open{1, 1, 1};
+    // Lights add up, shown ones as `screen` does. All that is seen here is shown as it is, so the scene's light is developed
+    // as root I4 has it: by how bright that is, as before black and as before white.
+    D3 S = mist_scene, open{1, 1, 1};
     for (std::size_t k = 0; k < s.air.size(); ++k)
       for (std::size_t c = 0; c < 3; ++c)
         if (s.air[k].covers) continue;
-        else if (s.air[k].domain == kScene) adds[c] += light[k] * s.air[k].color[c];
+        else if (s.air[k].domain == kScene) S[c] += light[k] * s.air[k].color[c];
         else open[c] *= 1 - std::min(light[k] * s.air[k].color[c], 1.);
-    const double room = std::exp(-std::max({adds[0], adds[1], adds[2]})), dark = std::min({open[0], open[1], open[2]});
     const double alpha = h.cube ? h.cube->colour[3] : 1;
-    if (const D3 sent = mist_scene + adds; !h.cube && std::max({sent[0], sent[1], sent[2]}) > 0) {
-      // Before a bare background the light is developed with the light that is developed to it.
-      const D3 ground{linear(kBackground[0]), linear(kBackground[1]), linear(kBackground[2])};
-      const D3 behind = view3d::light_of(view3d::Developer::Neutral, ground), rest = neutral(behind);
-      const double part = left + lit;
-      const D3 now = neutral(1 / part * (sent + left * behind));
-      for (std::size_t c = 0; c < 3; ++c)
-        O[c] += clear * (1 - (1 - (mist_shown[c] + part * now[c] + left * (ground[c] - rest[c]))) * open[c]);
-      continue;
-    }
+    const D3 black = neutral(S), white = lit > 1e-9 ? lit * neutral(1 / lit * S) : D3{};
     for (std::size_t c = 0; c < 3; ++c) {
-      const double own = h.cube ? h.cube->colour[c] : linear(kBackground[c]);
-      O[c] += clear * alpha * (left * room * open[c] * own + 1 - (1 - room * mist_shown[c]) * open[c]);
-      S[c] += clear * alpha * dark * (mist_scene[c] + adds[c]);
+      const double O = left * (h.cube ? h.cube->colour[c] : linear(s.ground[c])) + mist_shown[c], k = std::clamp(O / std::max(1 - lit, 1e-9), 0., 1.);
+      out[c] += clear * alpha * (1 - (1 - (O + (1 - k) * black[c] + k * white[c])) * open[c]);
     }
-    W += clear * alpha * dark * (1 - (1 - lit) * room);
     clear *= 1 - alpha;
   }
-  return W > 1e-9 ? O + W * neutral(1 / W * S) : O;
+  return out;
 }
 
 // The picture in codes of 255, each pixel the mean of its four lines of sight.
@@ -300,7 +292,7 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
   const auto halo = [](auto domain) { return density(Kind::Halo, false, domain, {.5f, .7f, 1}, 1, placed({-1.2, -.6, 1}, {2.5, 2.5, 2.5}), .1f); };
   const auto even = [](auto domain) { return density(Kind::Haze, true, domain, {.6f, .62f, .7f}, .05f, {}); };
   const auto low = [](auto domain) { return density(Kind::Haze, true, domain, {.7f, .5f, .4f}, .25f, upward(-1.5), .8f); };
-  const auto puff = [](auto domain, double x, double z) { return density(Kind::Ball, true, domain, {.8f, .85f, .9f}, 1.6f, placed({x, 0, z}, {1.8, 1.2, 1.4}, -.5)); };
+  const auto puff = [](auto domain, double x, double z, scene::Vec3 colour = {.8f, .85f, .9f}) { return density(Kind::Ball, true, domain, colour, 1.6f, placed({x, 0, z}, {1.8, 1.2, 1.4}, -.5)); };
   // A lamp up at the left that shines down to the right, and a window's light from above.
   const auto cone = [](auto domain, float lamp) {
     auto d = density(Kind::Cone, false, domain, {1, .8f, .5f}, .5f, {}, lamp);
@@ -328,6 +320,7 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
       {"a window's light", {kSolids, {shaft(kShown, .4f), low(kShown)}}},
       {"cones and shafts of scene light in mist, and glass", {lamp(with_glass()), {cone(kScene, .3f), shaft(kScene, .5f), even(kScene), puff(kScene, -.8, 1)}}},
       {"scene light over nothing", {{}, {glow(kScene, 1.2, .6), cone(kScene, .3f), halo(kScene), puff(kScene, -.8, 1)}}},
+      {"smoke and a glow over paper", {with_glass(), {puff(kScene, -.8, 1, {.03f, .03f, .035f}), glow(kScene, 1.2, .6)}, false, 160, 90, {.96f, .94f, .9f}}},
       {"both kinds", {with_glass(), {glow(kScene, 1.2, .6), even(kShown), low(kScene), halo(kShown)}}},
   };
   for (const auto& [name, s] : shots) {
@@ -374,6 +367,31 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
     EXPECT_LE(most, 17);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The light in the air is developed by the view where nothing or a thing without light is behind it, and by the composite where a
+// lit solid is: before a black background it is what it is before a black wall, by every look.
+TEST(AirGpu, LightIsOneBeforeNothingAndBeforeABlackWall) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  const std::vector<scene::Density> air{density(Kind::Halo, false, kScene, {1, .55f, .2f}, 6, placed({-1.6, .3, 1}, {4, 4, 4}), .1f),
+                                        density(Kind::Ball, false, kScene, {.1f, .3f, 1}, 1.5f, placed({2.6, -.4, 1}, {2.4, 2.4, 2.4})),
+                                        density(Kind::Ball, true, kScene, {.3f, .05f, .04f}, 2, placed({1, 1.4, 1}, {2, 1, 1}))};
+  for (const char* look : {"Khronos PBR Neutral", "AgX", "AgX film"}) {
+    std::vector<std::uint8_t> bare, wall;
+    AirShot s{{}, air, false, 160, 90, {0, 0, 0}};
+    ASSERT_NO_FATAL_FAILURE(draw(describe(meshes, s), {.width = s.width, .height = s.height, .transform = look}, bare));
+    s.cubes = {{{0, 0, -60}, 50, 0, {0, 0, 0, 1}, true}};
+    ASSERT_NO_FATAL_FAILURE(draw(describe(meshes, s), {.width = s.width, .height = s.height, .transform = look}, wall));
+    int most = 0;
+    std::set<std::uint8_t> values;
+    for (std::size_t i = 0; i < bare.size(); ++i) most = std::max(most, std::abs(int(bare[i]) - int(wall[i]))), values.insert(bare[i]);
+    std::printf("[air] by %-20s before nothing and before a black wall: %d codes apart at most, %zu values\n", look, most, values.size());
+    EXPECT_LE(most, 2);
+    EXPECT_GT(values.size(), 100u);
+  }
 }
 
 // A lamp far away, a beam and a window's light thinner than a pixel: wherever between the pixels they stand, the picture

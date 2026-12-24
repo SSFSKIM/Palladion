@@ -279,13 +279,16 @@ def _own_colour(src) -> tuple | None:
 
 def tie_glow(h, casts) -> None:
     """Writes how the glow of `h` follows from its numbers and from the solid."""
+    from .images import shines_by_image
+
     src, (middle, half) = h.node, _box(h)
     size = [X.maximum(abs(src.read("scale", k)), .01) for k in range(3)]
-    own, light = _own_colour(src), [0.0, 0.0, 0.0]
+    before = src.__dict__.setdefault("_unglowing", src.base("emission"))  # a model's lamp sends out light as it is
+    own, light = _own_colour(src), list(before)
     for cast in casts:
         if not cast.draws:
             white = X.minimum(X.maximum(cast.lengths.read("value", 1), 0.0), 1.0)
-            light = [v + white * (_HOT[0] * c + _HOT[1]) for v, c in zip(light, own or (0.0, 0.0, 0.0))]
+            light = [v + white * (_HOT[0] * c + _HOT[1]) for v, c in zip(light, own or (0.0, 0.0, 0.0), strict=True)]
             continue
         halo, reach, strength = cast.draws[0], cast.lengths.read("value", 0) * _REACH, X.maximum(cast.lengths.read("value", 1), 0.0)
         halo.translation = middle
@@ -296,4 +299,5 @@ def tie_glow(h, casts) -> None:
             light = [v + X.minimum(strength, 2.0) * _OWN * c for v, c in zip(light, own)]
         if not cast.fixed[0]:  # of no colour of its own
             halo.base_color = tuple(src.read("base_color", k) for k in range(3))
-    src.emission = tuple(light)
+    if not shines_by_image(src):
+        src.emission = tuple(light)

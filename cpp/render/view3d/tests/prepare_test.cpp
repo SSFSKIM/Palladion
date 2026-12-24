@@ -581,7 +581,7 @@ TEST(View3dPrepare, FilmsAreFaintRadiantSurfacesThatHoldStill) {
   EXPECT_FALSE(l.holds(0, {&begins, 1})) << "it is a film no longer";
 }
 
-TEST(View3dPrepare, WhatLiesInTheAirHasTwoNumbersAfterAllDraws) {
+TEST(View3dPrepare, WhatLiesInTheAirHasANumberAfterAllDraws) {
   const auto with = [](schema::RadiometricDomain domain) {
     scene::DescriptionBuilder b;
     b.view(ortho());
@@ -599,14 +599,11 @@ TEST(View3dPrepare, WhatLiesInTheAirHasTwoNumbersAfterAllDraws) {
   const auto light = with(schema::RadiometricDomain::SceneReferred), shown = with(schema::RadiometricDomain::DisplayReferred);
   const auto p = prepare_view(*light, preset(), {});
   EXPECT_EQ(p.draw_count, 1u);
-  EXPECT_EQ(p.air_draws, 1u);
-  EXPECT_EQ(p.display, std::vector<uint32_t>{1u << 2}) << "the second is light as it is shown";
-  ASSERT_EQ(p.record_count, 3u);  // nobody's and the air's
-  for (const uint32_t of : {1u, 2u}) {
-    const uint32_t slot = p.records[of].meta[2];
-    ASSERT_EQ(slot, 1u);  // after the draws'
-    EXPECT_EQ(p.entities.at(slot - 1), 0u);
-  }
+  EXPECT_EQ(p.air_draw, 1u);
+  EXPECT_EQ(p.display, std::vector<uint32_t>{1u << 1}) << "light as it is shown";
+  ASSERT_EQ(p.record_count, 2u);  // nobody's and the air's
+  ASSERT_EQ(p.records[1].meta[2], 1u);  // after the draws'
+  EXPECT_EQ(p.entities.at(0), 0u);
   // Before a film the air would show light of the other kind, which one blend cannot hold.
   EXPECT_TRUE(p.list->films_taken);
   EXPECT_LT(p.list->films, p.list->films_end);
@@ -647,6 +644,31 @@ TEST(View3dPrepare, LinesOnASurfaceAreAnEntryAfterItsImages) {
     EXPECT_EQ(std::vector(l.every, l.every + 2), (std::vector<float>{part ? 2.f : 4.f, 1}));
     EXPECT_EQ(std::vector(l.from, l.from + 2), (std::vector<float>{part ? 1.f : 0.f, .5f}));
     EXPECT_FLOAT_EQ(l.width, float(.02 / 3 * 100));
+  }
+}
+
+// A card that stands still keeps its depth at every step, whatever stands beside it in the records.
+TEST(View3dPrepare, AStillCardKeepsItsDepthThroughTheShutter) {
+  for (const bool air : {false, true}) {
+    scene::DescriptionBuilder b;
+    b.view(ortho());
+    scene::Draw3 mover;
+    mover.mesh.bytes[0] = 7;
+    mover.model = {identity, identity, identity};
+    mover.model[1][12] = 1;
+    b.draw3(mover);
+    b.card({identity}, RadiometricDomain::DisplayReferred, {square()});
+    if (air) b.density({scene::Density::Kind::Ball, false, RadiometricDomain::DisplayReferred, {1, 1, 1}, 1, {}, {{}}, {}});
+    b.overlay_step({});
+    const auto p = prepare_view(*b.finish(), preset(), {});
+    ASSERT_EQ(p.steps3d, 3u);
+    for (uint32_t k = 1; k < 3; ++k)
+      for (uint32_t r = 1; r < p.record_count; ++r) {
+        const auto &first = p.records[r], &now = p.records[k * p.record_count + r];
+        EXPECT_FALSE(std::memcmp(&first, &now, sizeof now)) << "record " << r << " at step " << k << (air ? " beside air" : "");
+      }
+    const auto& plane = p.records[p.records[1].meta[3]].mvp;
+    EXPECT_TRUE(std::ranges::any_of(plane, [](float v) { return v != 0; }));
   }
 }
 
@@ -698,22 +720,4 @@ TEST(View3dPrepare, RefusesAGradientAndABlendModeOnACard) {
 }
 
 }  // namespace
-// Each look's light for a colour is developed to that colour again; of what a look can't give, to what is near.
-TEST(Developed, TheLightOfAColourIsDevelopedToIt) {
-  EXPECT_EQ(developer("ACES 2.1"), Developer::None);
-  for (const char* name : {"Khronos PBR Neutral", "AgX", "AgX film"}) {
-    SCOPED_TRACE(name);
-    const Developer by = developer(name);
-    ASSERT_NE(by, Developer::None);
-    for (const std::array<double, 3> c : {std::array{0., 0., 0.}, {.002, .003, .008}, {.01, .02, .04}, {.2, .2, .2}, {.4, .3, .2}, {.75, .7, .65}}) {
-      const auto back = developed(by, light_of(by, c));
-      for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(back[k], c[k], 2e-4) << c[0] << ' ' << c[1] << ' ' << c[2];
-    }
-    for (const std::array<double, 3> c : {std::array{1., 1., 1.}, {0., 0., 1.}, {1., 0., 0.}})
-      for (const double v : light_of(by, c)) EXPECT_TRUE(std::isfinite(v) && v >= 0 && v < 100) << v;
-  }
-  // AgX's own check: a middle grey comes out as OpenColorIO's processor gives it for the two views.
-  EXPECT_NEAR(developed(Developer::Agx, {.18, .18, .18})[1], developed(Developer::AgxFilm, {.18, .18, .18})[1], 1e-4);
-}
-
 }  // namespace palladion::render::view3d

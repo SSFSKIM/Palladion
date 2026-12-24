@@ -1072,7 +1072,7 @@ void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice)
   const auto tiles = listed_tiles(c.frame, choice);
   if (const Bytes air = air_of(f, c.width, c.height)) {
     const auto picture = air_picture(f, c.width, c.height);
-    put_air(*f.source, picture, k, v.air_draws, v.air_look, behind.first(air));
+    put_air(*f.source, picture, k, v.air_draw, v.air_look, behind.first(air));
     behind = behind.subspan(air), written += air;
     const auto split = air_tiles(*f.source, picture, k, tiles);
     list(split.some), list(split.none);

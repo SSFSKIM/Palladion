@@ -467,7 +467,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       const auto draw = s.draw_count + c;
       auto& r = records[1 + c];
       if (first && card.plane.size() == 1) {
-        r = first[1 + c], records[1 + cards + c] = first[1 + cards + c];
+        r = first[1 + c], records[p.planes() + c] = first[p.planes() + c];
         for (; next < p.glyphs.size() && p.glyphs[next].meta[0] == draw; ++next) records[p.glyphs[next].loc[3]] = first[p.glyphs[next].loc[3]];
         continue;
       }
@@ -500,12 +500,10 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   p.display.resize((p.draw_count + 31) / 32);
   for (uint32_t c = 0; c < cards; ++c)
     if (const uint32_t draw = s.draw_count + c; s.cards[c].domain == schema::RadiometricDomain::DisplayReferred) p.display[draw / 32] |= 1u << (draw % 32);
-  if (!p.air_draws) return;
-  const uint32_t shown = p.air_draws + 1;  // the second of them; and both are nobody's
-  p.display.resize(shown / 32 + 1);
-  p.display[shown / 32] |= 1u << (shown % 32);
-  for (uint32_t k = 0; k < p.steps3d; ++k)
-    for (uint32_t i : {0u, 1u}) p.records[size_t(k) * p.record_count + 1 + cards + i].meta[2] = s.draw_count + uint32_t(p.entities.size()) - 1;
+  if (!p.air_draw) return;
+  p.display.resize(p.air_draw / 32 + 1);
+  p.display[p.air_draw / 32] |= 1u << (p.air_draw % 32);
+  for (uint32_t k = 0; k < p.steps3d; ++k) p.records[size_t(k) * p.record_count + 1 + cards].meta[2] = s.draw_count + uint32_t(p.entities.size()) - 1;  // nobody's
 }
 
 // The steps' mean light, for one picture of a scene in which nothing else changes.
@@ -550,7 +548,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   const auto& s = *desc.scene3;
   if (s.lamps.size() > kMaxLights) throw std::invalid_argument("tier1.lamps: more than 8 lamps");
   // The high 16 bits of a fragment key are the draw; 0xFFFFFFFF means no draw.
-  if (s.draw_count + s.cards.size() + (s.densities.empty() ? 0 : 2) > 65535) throw std::invalid_argument("tier1: more than 65535 mesh and card draws");
+  if (s.draw_count + s.cards.size() + (s.densities.empty() ? 0 : 1) > 65535) throw std::invalid_argument("tier1: more than 65535 mesh and card draws");
   const auto width = settings.output_width, height = settings.output_height;
   if (!width || !height) throw std::invalid_argument("view3d: empty output extent");
   if (!s.cards.empty() && (width > 65536 || height > 65536)) throw std::invalid_argument("view3d: card anchor exceeds 16 bits");
@@ -559,10 +557,10 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   if (p.steps3d > 2 && !s.middle && p.steps3d != settings.shutter_steps) throw std::invalid_argument("view3d: shutter step count mismatch");
   p.lights = uint32_t(s.lamps.size());
   p.draw_count = s.draw_count + uint32_t(s.cards.size());
-  if (!s.densities.empty()) p.air_draws = p.draw_count, p.air_look = AirLook::of(desc, settings.view_transform);
+  if (!s.densities.empty()) p.air_draw = p.draw_count, p.air_look = air_look(desc, settings.view_transform);
   p.list = list ? std::move(list) : std::make_shared<const DrawList>(DrawList::of(s, p.steps3d));
   const auto slots = pack_cards(p, s, resources, shapes, pictured);
-  if (p.air_draws) p.entities.push_back(0);
+  if (p.air_draw) p.entities.push_back(0);
   write_surfaces(p, s, kept);
   write_records(p, s, *desc.view, slots, pictured, width, height, desc.around != nullptr);
   if (p.steps3d > 1 && scene::moving_steps(desc) == 1 && scene::only_dims(s)) add_mean_light(p);

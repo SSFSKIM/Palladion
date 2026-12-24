@@ -132,7 +132,7 @@ void bounds(const Density& a, const Map& m, const Sight& e, Box& box) {
 // A pixel asks along one line of sight, and shows what its whole square sees. So everything is drawn as wide as its own width and
 // a pixel's come to together, by their variances, and as much fainter: its picture holds as much light as before. And what is
 // thinner than a pixel can show, a far lamp, a thin beam, would come and go as it moves: it is drawn no thinner than `kWidth`.
-constexpr double kWidth = 1.5, kCore = .55;  // px: the half width of what falls to nothing, and of a Halo's core
+constexpr double kWidth = 1.6, kCore = .55;  // px: the half width of what falls to nothing, and of a Halo's core
 double seen(double half, double pixel = 8. / 12) { return std::max(std::sqrt(half * half + pixel), kWidth); }  // (1 - x^2)^2.5 has an eighth of its square
 struct Resolved {
   Density a;
@@ -225,15 +225,10 @@ Tiles tiles_of(const Density& a, const Map& m, const Sight& e, const AirPicture&
 }
 }  // namespace
 
-AirLook AirLook::of(const scene::FrameDescription& d, std::string_view asked) {
-  AirLook out;
-  if (!d.scene3->lights_air() || (out.by = developer(ir::shown_by(asked, d.scene3->air_look))) == Developer::None) return out;
-  std::array<double, 3> shown;
-  std::ranges::transform(d.view->background, shown.begin(), [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); });
-  const auto light = light_of(out.by, shown), back = view3d::developed(out.by, light);
-  std::ranges::transform(light, out.behind.begin(), [](double v) { return float(v); });
-  std::ranges::transform(back, out.developed.begin(), [](double v) { return float(v); });
-  return out;
+U air_look(const scene::FrameDescription& d, std::string_view asked) {
+  if (!d.scene3->lights_air()) return 0;
+  const auto look = ir::shown_by(asked, d.scene3->air_look);
+  return look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3;
 }
 
 std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p) {
@@ -242,7 +237,7 @@ std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p) {
   return (sizeof(abi::AirHead) + n * (sizeof(abi::AirLayer) + sizeof(abi::AirRow)) + bit_words(*d.scene3, p) * sizeof(U) + 15) & ~std::uint64_t(15);
 }
 
-void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U records, const AirLook& look, std::span<std::byte> to) {
+void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U own, U look, std::span<std::byte> to) {
   if (!d.scene3 || d.scene3->densities.empty()) return;
   const scene::Scene3& s = *d.scene3;
   if (to.size() < air_bytes(d, p)) throw std::invalid_argument("view3d: no room for the air");
@@ -252,10 +247,9 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U re
   const Sight e = sight(camera, p);
   const auto depth = raster_depth(camera);
   const double half = std::tan(double(camera.vertical_fov) / 2);
-  const auto& [by, behind, made] = look;
   abi::AirHead head{n, U(std::ranges::count_if(order, &Density::covers)), across, down,
                     {float(2. / p.width), float(-2. / p.height)}, {-1, 1}, {depth[0], depth[1]}, {0, 0},
-                    e.perspective, records, U(by), 0, {behind[0], behind[1], behind[2]}, 0, {made[0], made[1], made[2]}, 0};
+                    e.perspective, own, look, 0};
   if (e.perspective) head.half[0] = float(half * p.width / (p.height - 2 * p.margin)), head.half[1] = float(half * p.height / (p.height - 2 * p.margin));
   std::byte* out = to.data();
   std::memcpy(out, &head, sizeof head), out += sizeof head;
