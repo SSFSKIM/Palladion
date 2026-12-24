@@ -44,6 +44,21 @@ It is also where the engine's shading gets the form that later steps need: refle
 9. **The units are true.** Light under a rectangle lamp, the width of a sun's soft edge at a known distance and a grey card at a known exposure agree with their closed forms.
 10. **New scenes decide.** The four scenes choose and tune, so by Phase 1's rule on evidence they close nothing by themselves. Once the step is frozen, scenes that nobody who built it has seen are drawn and held to 1, 2 and 5: at least one interior, one outdoor scene and one object or mathematics scene, made by someone else. One that forces a change of the engine becomes a regression scene, and another takes its place.
 
+### How far from the exact picture, place by place
+
+`benchmark-evidence-audit` scores the frames beside `C9`'s exact ones as a fitted model of people's sight would (ColorVideoVDP; 10 is no difference, 9.75 the first floor at the worst place, a tile of 90 pixels). This table gives the order of work: what is lowest is cured next, before any speed in the same part. Twelve stills of four frames a scene and two of `hub_gear`, 480 x 270, sharp; the line before the sky's cure (70b9ef0e7) and with it (`c5/sky-key-views` dfcfb2201, a trial head).
+
+| Place | Before | Now | Cause | Who |
+|---|---:|---:|---|---|
+| `classroom`, tubes of the front chairs | 5.8 to 6.8 | 6.5 to 7.2 | polished metal: whether the mirrored direction is open changes sharply, eight numbers about the normal give an even grey | rays along the mirrored lobe, being built |
+| `classroom`, board and wall | 6.8 to 7.1 | 7.9 | blotches, cured to 1 or 2 codes; a rim along the frame about 5 codes too bright | the sky's branch |
+| `gearbox`, ring, axles, wheels behind the glass | 7.7 | 8.2 to 8.6 | the same polished metal | rays along the mirrored lobe |
+| `gearbox`, spare gear | 6.1 to 6.5 | 9.4 | cured: the mirrored sky was darkened by what is open about the normal | |
+| `hub_gear`, bright spokes on near-black | | 9.2 to 9.4 | edges; its light alone scores 9.99 | study 4 of the 3D picture |
+| `diorama` | 9.5 | 9.6 | edges; its light alone scores 9.96 | study 4 |
+
+Not in it yet: films with blur, 1080p, and what the exact picture leaves out itself (a mirror shows black where something stands, not that thing).
+
 ## Grounding
 
 - Today `fsOpaque` (`shaders/tier1/tier1_geometry.slang`) shades in the fragment stage: one material by value, up to eight directional lamps, one constant colour of ambient light. It writes a 16-bit float colour, the draw's number and depth at four samples a pixel; compute then resolves the four samples with the sorted transparent lists. The classroom costs 0.41 ms at 1080p and 1.91 ms at 4K on the L4 this way.
