@@ -203,7 +203,7 @@ struct Errors {
 };
 
 // A whole pixel under one: emission, an even environment and the lamp, each channel by the model in float64. A polished
-// surface is left out of the bound on the pixel: there GGX turns the last bits of a float's half vector into percents.
+// surface has a looser bound: there GGX magnifies the last bits of a float's half vector.
 TEST_F(LampsGpu, ADirectionalLampIsTheModelInFloat64) {
   constexpr double emitted[] = {.0625, .03, .2}, around[] = {.3, .4, .55};  // csTotal's
   Random r;
@@ -238,10 +238,14 @@ TEST_F(LampsGpu, ADirectionalLampIsTheModelInFloat64) {
       const auto a = ref::answer(s, toward);
       const double lamp = (a.diffuse + a.mirrored) * twice(single(colour)).*(k == 0 ? &V::x : k == 1 ? &V::y : &V::z) * lux * exposed;
       sum[k] = emitted[k] + around[k] * (s.diffuse * (1 - s.f0) + s.f0) + lamp;
+      if (k == 0) lit += lamp > .1 * sum[k];
     }
+    polished += c.roughness < .2f;
     cases.push_back(c), want.push_back(sum);
   }
   ASSERT_GT(below, 5000);
+  ASSERT_GT(lit, 3000) << "too few pixels that the lamp lights";
+  ASSERT_GT(polished, 3000);
   for (bool exact : {false, true}) {
     auto kernel = pipeline(*d, "csTotal", exact);
     const auto got = run(cases, kernel.get());
@@ -251,16 +255,13 @@ TEST_F(LampsGpu, ADirectionalLampIsTheModelInFloat64) {
         const double off = got[i].total[k] / want[i][k] - 1;
         all.add(off);
         if (cases[i].roughness >= .2f) rough.add(off);
-        if (!exact) lit += k == 0 && want[i][0] > .5, polished += k == 0 && cases[i].roughness < .2f;
       }
     std::printf("[lamps] a directional lamp, %s contraction: rms %.2g, most %.2g of the pixel; polished ones too: rms %.2g, most %.2g\n",
                 exact ? "without" : "with", rough.rms(), rough.most, all.rms(), all.most);
     EXPECT_LT(rough.most, 1e-3);
     EXPECT_LT(all.rms(), 1e-3);
-    EXPECT_LT(all.most, .1);
+    EXPECT_LT(all.most, .01);
   }
-  EXPECT_GT(lit, 3000);
-  EXPECT_GT(polished, 3000);
 }
 
 TEST_F(LampsGpu, ARectangleLightsAMatteSurfaceExactly) {
