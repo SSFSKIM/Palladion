@@ -66,14 +66,30 @@ bool has_3d(const scene::FrameDescription& d) { return d.scene3 && (!d.scene3->r
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
     : scene_(std::move(scene)), worker_(scene_, options) {}
 
+namespace {
+/// Whether the light of `d`, or of what a picture in it shows, is not 1. A tinted picture shows none of its content's.
+bool has_light(const scene::Draw2& d) {
+  if (d.brightness != 1) return true;
+  if (!d.picture || !d.picture->soft || d.picture->tinted || !d.picture->soft->content) return false;
+  const auto& below = d.picture->soft->content->draws;
+  return std::any_of(below.begin(), below.end(), has_light);
+}
+}  // namespace
+
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
   auto out = under(frame, blur, diagnostics);
   if (!out) return out;
   // Until the passes that draw them are here (C4's engine.world2d; the paints' factor).
   const char* what = nullptr;
   if (!out->world.empty()) what = "a layer stands in the world";
-  for (const auto& step : out->overlay)
-    if (std::ranges::any_of(step->draws, [](const scene::Draw2* d) { return d->brightness != 1; })) what = "a drawing has a brightness of its own";
+  const char* light = "a drawing has a brightness of its own";
+  if (scene_->has_brightness()) {
+    for (const auto& step : out->overlay)
+      if (std::ranges::any_of(step->draws, [](const scene::Draw2* d) { return has_light(*d); })) what = light;
+    if (out->scene3)
+      for (const scene::Card& c : out->scene3->cards)
+        if (c.content && std::ranges::any_of(c.content->draws, has_light)) what = light;
+  }
   if (!what) return out;
   diagnostics.add(ir::code("LAYER_UNSUPPORTED"), "frame " + std::to_string(frame) + ": " + what + ", which no pass draws yet");
   return nullptr;

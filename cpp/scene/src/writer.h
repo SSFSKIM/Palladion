@@ -569,8 +569,9 @@ class Writer {
   /// them (stroke_shows on the width with the group's factor). `map`: the draw's scene map, and
   /// `relative` the view map it was narrowed from (view_map, made once by draws()), which the
   /// seams' decisions and a Written draw's scene map read.
+  /// `light`: what the node's Brightness and all above it give; `held`: one above 1 is 1.
   bool painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
-               const std::array<double, 2>* q0);
+               const std::array<double, 2>* q0, double light, bool held = true);
   /// painted() with a SoftPicture: `place` its use's, over the geometry as re-based; `sc`: the scene of the draw.
   void blurred(Draw2& d, const eval::EvaluatedPaint& g, const Affine2d& place, const std::array<double, 4>& color,
                float alpha, const Scene& sc);

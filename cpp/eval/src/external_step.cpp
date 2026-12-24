@@ -340,10 +340,11 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
     const bool box = re.channel == S::ReadChannel::AnchorBox || re.channel == S::ReadChannel::PointsBox;
     bool ok = true;
     ir::Diagnostics why;
-    if (!reaches_no_later_bake(evaluator, re.node, box, why)) {
+    for (const std::uint32_t n : nodes_read(comp, re.node, re.channel, re.frame))
+      ok = reaches_no_later_bake(evaluator, n, box, why) && ok;
+    if (!ok) {
       for (const ir::Diagnostic& x : why.items())
         at_clip(d, *x.code, comp, at, as + read_name(r) + " reaches a bake made after the step stage: " + x.message);
-      ok = false;
     } else if (const auto trail = trails.of(ra)) {
       at_clip(d, ir::code("BAKE_INPUT_UNAVAILABLE"), comp, at,
               as + read_name(r) + " can take the geometry of the StepTrail " + node_name(comp, *trail) +
@@ -427,8 +428,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
       const Memo m = todo.back();
       todo.pop_back();
       if (!seen.insert({m.track, m.clip, int(m.kind)}).second) continue;
-      const ClipGraph::Clip& c = graph.clip(m.track, m.clip);
-      if ((m.kind == Memo::Kind::End ? c.end : c.start) != k) continue;
+      if (graph.instant(m) != k) continue;
       const ClipGraph::Plan p = graph.plan(m);
       if (p.walk)
         for (std::uint32_t pos : *p.walk->steps) {

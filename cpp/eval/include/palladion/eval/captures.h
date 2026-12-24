@@ -252,6 +252,12 @@ class ClipGraph {
   std::int32_t layer_of(std::uint32_t node) const { return layer_of_.empty() ? -1 : layer_of_[node]; }
   const std::vector<Track>& tracks() const { return tracks_; }
   const Clip& clip(std::uint32_t track, std::uint32_t clip) const { return tracks_[track].clips[clip]; }
+  /// The frame a computation is made at, a clip's or a layer's: whoever follows a plan's needs asks here.
+  std::int64_t instant(const Memo& m) const {
+    if (m.of_layer()) return layers_[m.track].entries[m.clip].moment;
+    const Clip& c = clip(m.track, m.clip);
+    return m.kind == Memo::Kind::End ? c.end : c.start;
+  }
   const ReadGraph& steps() const { return steps_; }
   /// The track of a property step (node, property), or -1.
   std::int32_t track_of(std::uint32_t node, schema::PropertyId property) const {
@@ -259,9 +265,9 @@ class ClipGraph {
                ? geometry_track_[node]
                : property_track_[step_index(node, EvalStep::Kind::Property, property)];
   }
-  /// Of StepClip `clip` of `track`: an entry whose layout its step may ask for (every clip on the way counted), whose
-  /// moment lies after the clip's start, and which itself follows a StepClip. The step stage writes samples in the order
-  /// of time, so it cannot make that one.
+  /// Of StepClip `clip` of `track`: an entry whose layout its step may ask for (every clip on the way counted) before the
+  /// entry's moment, and which itself follows a StepClip. The step stage writes samples in the order of time, so it cannot
+  /// make that one.
   std::optional<Memo> later_layout(std::uint32_t track, std::uint32_t clip) const;
   /// The live reads in force on track `t` at `at` under `leave` for `reader`.
   void in_force(std::uint32_t t, const Leave& leave, const Memo* reader, std::vector<Memo>* needs,
@@ -280,12 +286,12 @@ class ClipGraph {
   void layouts_needed(std::span<const std::uint32_t> reads, const Leave& leave, const Memo& reader, std::vector<Memo>& needs) const;
   /// Every entry's layout is made from the scene the frame of its moment shows; what a layout needs of it.
   std::vector<std::uint32_t> layout_steps(const Memo& m) const;
-  /// The frame a computation is made at.
-  std::int64_t instant(const Memo& m) const {
-    if (m.of_layer()) return layers_[m.track].entries[m.clip].moment;
-    const Clip& c = clip(m.track, m.clip);
-    return m.kind == Memo::Kind::End ? c.end : c.start;
-  }
+  /// The entry of a layer that its WorldChoice picks in the state `leave` names, counted from 1, or 0 for plain flat; -1
+  /// where that is no constant.
+  std::int32_t choice_in(std::uint32_t layer, const Leave& leave, const Memo* reader) const;
+  /// Whether at a frame of clip `by` before the moment of `entry` its layout may be needed: by itself in force, or by one
+  /// after it that began as the ones before were seen.
+  bool asked_early(std::uint32_t layer, std::uint32_t entry, const Clip& by) const;
 
   std::vector<Track> tracks_;
   std::vector<Layer> layers_;

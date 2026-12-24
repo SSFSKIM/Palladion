@@ -526,7 +526,8 @@ table RadialGradient {
 /// that is a clip; a user on an in-world card; the interpolation OkLab.
 table SoftPicture {
   source:uint = 4294967295 (id: 0);
-  tinted:bool (id: 1);   // the user's own FillColor or StrokeColor, times the picture's alpha, in place of its colours
+  tinted:bool (id: 1);   // the user's own FillColor or StrokeColor, times the picture's alpha, in place of its colours; its
+                         // light is then the user's Brightness alone, where else the source's multiplies it
   inverse:bool (id: 2);  // of a tinted one: one less that alpha (an inner shadow)
   /// The values whose weighted mean a blur takes: the sRGB-encoded ones, or the linear light they stand for.
   interpolation:Interpolation (id: 3);

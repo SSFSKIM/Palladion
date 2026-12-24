@@ -13,6 +13,22 @@ using P = S::PropertyId;
 
 double held(double v) { return v > 0 ? std::min(v, 1.0) : 0; }
 
+/// Whether the value of `track` in the state `leave` names comes of what `clip` of it captured: the clip runs there, or its
+/// end holds, or one does that started from that.
+bool holds_capture(const SceneEvaluator::Impl& e, const ClipGraph::Leave& leave, std::uint32_t track, std::uint32_t clip) {
+  std::vector<Memo> todo;
+  std::vector<std::uint32_t> reads;
+  e.clip_graph->in_force(track, leave, nullptr, &todo, reads, nullptr);
+  while (!todo.empty()) {
+    const Memo m = todo.back();
+    todo.pop_back();
+    if (m.kind == Memo::Kind::Capture && m.clip == clip) return true;
+    const std::vector<Memo> needs = e.clip_graph->plan(m).needs;  // of its own track: what each clip starts from
+    todo.insert(todo.end(), needs.begin(), needs.end());
+  }
+  return false;
+}
+
 }  // namespace
 
 FrameLayers::FrameLayers(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter, bool whole)
@@ -38,20 +54,30 @@ FrameLayers::FrameLayers(const SceneEvaluator::Impl& e, std::int64_t frame, cons
     world_ = world_ || (way == Way::World && n.visible);
   }
   for (const SceneEvaluator::Impl::PlaceUse& use : e.place_uses) {
+    if (std::none_of(use.users.begin(), use.users.end(), [&](std::uint32_t n) { return sc.nodes[n].visible; })) continue;
     const EvalStep& step = e.clip_graph->steps().order[use.step];
     const S::Read& read = *e.pkg->composition()->reads()->Get(use.read);
-    std::string why;
-    (void)e.place_in(read.node(), read.frame(), StepScene(const_cast<EvaluatedScene&>(sc)), {}, &why);
-    if (why.empty()) continue;
-    if (const std::int32_t t = step.kind == EvalStep::Kind::Property   ? e.clip_graph->track_of(step.node, step.property)
-                               : step.kind == EvalStep::Kind::Geometry ? e.clip_graph->track_of(step.node, P::Geometry)
-                                                                       : -1;
-        t >= 0) {
-      std::vector<std::uint32_t> taken;  // by what is in force; a ClipGraph counts in frames
-      e.clip_graph->in_force(std::uint32_t(t), {frame, false, false, true}, nullptr, nullptr, taken, nullptr);
-      if (std::find(taken.begin(), taken.end(), use.read) == taken.end()) continue;
+    std::string why, when;
+    if (use.track >= 0) {  // as the two stood when its clip captured it
+      if (!holds_capture(e, {frame, false, false, true}, std::uint32_t(use.track), use.clip)) continue;
+      const TrackEval& tr = e.tracks[std::size_t(use.track)];
+      for (const auto& [r, what] : e.captures_of(tr, tr.clips[use.clip]).apart)
+        if (r == use.read) why = what;
+      if (why.empty()) continue;
+      when = " at frame " + std::to_string(e.clip_graph->clip(std::uint32_t(use.track), use.clip).start) + ", where its clip starts";
+    } else {
+      (void)e.place_in(read.node(), read.frame(), StepScene(const_cast<EvaluatedScene&>(sc)), {}, &why);
+      if (why.empty()) continue;
+      if (const std::int32_t t = step.kind == EvalStep::Kind::Property   ? e.clip_graph->track_of(step.node, step.property)
+                                 : step.kind == EvalStep::Kind::Geometry ? e.clip_graph->track_of(step.node, P::Geometry)
+                                                                         : -1;
+          t >= 0) {
+        std::vector<std::uint32_t> taken;  // by what is in force; a ClipGraph counts in frames
+        e.clip_graph->in_force(std::uint32_t(t), {frame, false, false, true}, nullptr, nullptr, taken, nullptr);
+        if (std::find(taken.begin(), taken.end(), use.read) == taken.end()) continue;
+      }
     }
-    fault(step.node, "it asks for the place of node " + std::to_string(read.node()) + " in node " + std::to_string(read.frame()) + ", and of the two " + why +
+    fault(step.node, "it asks for the place of node " + std::to_string(read.node()) + " in node " + std::to_string(read.frame()) + when + ", and of the two " + why +
                          "; two that both stand in the world, both lie flat or are both fixed have one");
   }
   if (world_ && shutter.steps > 1) {
@@ -171,16 +197,18 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
     if (!(p.opacity > 0)) continue;  // of what is too near too
     p.z = float(now->z);
     const EvaluatedNode& eye = sc.nodes[std::size_t(e_.camera)];
-    p.blur = float(lens_disc(*camera(middle_), eye[P::Aperture][0], eye[P::FocusDistance][0], eye[P::NearClip][0], now->z,
-                             e_.frame_size[1]));
-    if (!std::isfinite(p.blur)) {
+    // Said by the values: the disc's width is held to a number whatever they are.
+    if (const double open = eye[P::Aperture][0]; !std::isfinite(open) || (open > 0 && !std::isfinite(eye[P::FocusDistance][0]))) {
       fault(std::uint32_t(e_.camera), "its aperture or its focus_distance is not finite");
       continue;
     }
+    p.blur = float(lens_disc(*camera(middle_), eye[P::Aperture][0], eye[P::FocusDistance][0], eye[P::NearClip][0], now->z,
+                             e_.frame_size[1]));
     p.seen = {now->map};
     std::uint32_t first = choice_[l] - 1;
     const std::vector<LayerPrep::Entry>& entries = e_.layers[l].entries;
-    while (first > 0 && entries[first].as_seen && (entries[first - 1].stands != S::Stands::Flat || entries[first - 1].as_seen)) --first;
+    // Not through a flat one: how large its strokes are to its size goes with the view group's stroke scale.
+    while (first > 0 && entries[first].as_seen && entries[first - 1].stands != S::Stands::Flat) --first;
     p.laid = e_.layout_of(l, first).laid.seen;
     if (entry.blurred && closes_ > opens_) {
       const std::optional<SeenAt> first = seen(l, opens_), last = seen(l, closes_);
