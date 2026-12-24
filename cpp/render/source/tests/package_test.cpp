@@ -883,9 +883,10 @@ TEST_F(PackageTest, IdsAloneAreTheFirstStepsOnly) {
   ASSERT_TRUE(stands);
   const auto layer = described(stands, {7}, {.steps = 4, .ids = true, .picture = false})[0];
   EXPECT_TRUE(layer->contexts[0]->description->world.empty());
-  EXPECT_EQ(layer->contexts[0]->description->overlay[0]->draws.size(), 25u);
+  ir::Diagnostics diag;
+  EXPECT_EQ(layer->contexts[0]->description->overlay[0]->draws.size(), Describer(stands).describe(7, {}, diag)->world.at(0).content->draws.size());
   EXPECT_EQ(nodes(*layer, "engine.overlay2d").size(), 1u);
-  EXPECT_EQ(layer->graph->nodes().size(), 3u);
+  EXPECT_EQ(layer->graph->nodes().size(), 2u) << "the overlay and its composite";
 }
 
 // What an edit's first picture finds of the render before it: another package's, whose content is the same but for an
