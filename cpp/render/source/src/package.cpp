@@ -73,13 +73,13 @@ std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t 
   return worker_.describe(frame, blur.shutter, diagnostics);
 }
 
-// Trial (scratch/3d-rays): PLD_SOLIDS=1 leaves a frame its opaque solids, its camera and its light: no labels, cards, glass.
+// Trial (scratch/3d-rays): PLD_SOLIDS=1 leaves a frame its opaque solids, its camera and its light, which nothing keeps out: no labels, cards, glass.
 static std::shared_ptr<const scene::FrameDescription> solids_alone(std::shared_ptr<const scene::FrameDescription> d) {
   static const bool asked = std::getenv("PLD_SOLIDS") != nullptr;
   if (!asked || !d || !d->scene3 || !d->view) return d;
   scene::DescriptionBuilder b;
   b.view(*d->view);
-  for (const auto& l : d->scene3->lamps) b.lamp(l);
+  for (auto l : d->scene3->lamps) l.casts_shadows = false, b.lamp(std::move(l));
   b.sky(d->scene3->sky), b.fill(d->scene3->fill);
   for (const auto& x : d->scene3->draws) if (!x.translucent) b.draw3(x);
   b.overlay_step({});
