@@ -104,6 +104,10 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
           if (std::size_t(prop->id()) == k)
             if (const auto* ref = prop->value_as_ExprRef())
               time = !ref->outputs() || timed(i * eval::kPropertyCount + k, {ref->outputs()->data(), ref->outputs()->size()});
+      if (p.footage && p.footage->own_clock && k == std::size_t(P::SampleTime)) {  // its slot's: it moves while that lasts
+        const TimeChange moves{p.footage->from, p.footage->until};
+        keep(i * eval::kPropertyCount + k, {&moves, 1});
+      }
       base_time_[i * eval::kPropertyCount + k] = time;
     }
     if (p.source_timed() || (p.surface && p.surface_time)) {

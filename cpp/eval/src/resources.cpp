@@ -262,7 +262,7 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
     } else if (const S::Surface* s = n.kind_as_Surface()) {
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);
     } else if (const S::ImagePaint* image = n.kind_as_ImagePaint()) {
-      check(image->data(), "image", image_data_problem);
+      if (image->footage() == 0xFFFFFFFFu) check(image->data(), "image", image_data_problem);
     } else if (const S::FieldSet* set = n.kind_as_FieldSet()) {
       check(set->data(), "picture", number_data_problem);
       if (ok)

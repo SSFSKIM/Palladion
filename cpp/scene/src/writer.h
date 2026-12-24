@@ -616,6 +616,13 @@ class Writer {
   float exposure_ = 0;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the opening
   bool effects_finite_ = true;
+  std::vector<std::pair<std::uint32_t, Hash>> footage_;  // at the opening too: each Footage node, and its picture there
+  /// The image that `g` paints with: of one that is footage the picture of the frame's opening, whatever the step.
+  const Hash& shown(const eval::EvaluatedPaint& g) const {
+    for (const auto& [node, picture] : footage_)
+      if (node == g.footage) return picture;
+    return g.image;
+  }
   std::optional<eval::LightSteps> light_;  // a frame with a 3D draw or card: its light, step by step
   std::vector<std::optional<EvaluatedScene>> own_full_;  // full_node's, by scene, when the frame lends none
   std::vector<std::uint32_t> chain_;  // exact_values' scratch: a node and its ancestors below the group
