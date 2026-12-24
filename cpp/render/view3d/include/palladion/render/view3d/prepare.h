@@ -209,19 +209,42 @@ struct DrawMotion {
   float end[2][3][4]{};
 };
 static_assert(sizeof(DrawMotion) == 96);
-// One for each of the scene's draws and then of its cards, in px of the frame. `from` and `to` are steps.
-std::vector<DrawMotion> prepare_motion(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
-                                       std::uint32_t at, std::uint32_t from, std::uint32_t to);
+// A view's part of the shutter: `from` and `to` are steps, of the part that step `at` stands for, or in a frame described at
+// two steps the part's ends themselves (scene/moments.h).
+struct ViewPart {
+  std::uint32_t at, from, to;
+};
+// For each view one for each of the scene's draws and then of its cards, in px of the frame.
+std::vector<std::vector<DrawMotion>> prepare_motions(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
+                                                     std::span<const ViewPart> views);
+
+// The poses of a frame described at two instants (scene/moments.h), for one view in the middle of its shutter: where a draw
+// has what that view shows of it, at instants evenly spaced over the shutter from its opening to its close, the middle among
+// them. Between two neighbours the rows go straight. A draw that turns, or whose camera does, has as many as keep each step
+// of its turn under kPoseTurn, an odd number; one that does not has the two ends, which say it exactly; one that holds still
+// before a camera that does has none.
+inline constexpr double kPoseTurn = 4.5 * 3.14159265358979 / 180;
+struct PoseRows {
+  float x[4]{}, y[4]{}, w[4]{}, depth[4]{};  // what is added to (x px, y px, 1, depth), times w, of p = (x px, y px, depth, 1)
+};
+static_assert(sizeof(PoseRows) == 64);
+struct Poses {
+  struct Draw {
+    std::uint32_t first = 0, count = 0;  // draws that share their poses name the same ones
+  };
+  std::vector<Draw> draws;  // the scene's, then its cards
+  std::vector<PoseRows> rows;
+};
+Poses prepare_poses(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
 
 // Where the points of a draw are at the two ends, for one whose points themselves change: shape.slang's Ends, rows of
-// (x px, y px, 1) times w.
+// (x px, y px, 1, depth) times w.
 struct DrawEnds {
   float clip[16]{};  // and where step `at` has them: the draw's matrix to clip, column after column
-  float end[2][3][4]{};
+  float end[2][4][4]{};
 };
-static_assert(sizeof(DrawEnds) == 160);
-std::vector<DrawEnds> prepare_ends(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::span<const std::uint32_t> draws,
-                                   std::uint32_t at, std::uint32_t from, std::uint32_t to);
+static_assert(sizeof(DrawEnds) == 192);
+std::vector<DrawEnds> prepare_ends(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::span<const std::uint32_t> draws, ViewPart);
 
 // The draws' matrices to clip at a step, for work on the CPU.
 class ClipOf {
