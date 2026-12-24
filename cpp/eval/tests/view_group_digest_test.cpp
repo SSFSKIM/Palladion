@@ -17,7 +17,7 @@ TEST(ViewGroup, WithoutAViewGroupTheSnapshotsAreUnchanged) {
   // snapshot's canonical encoding, which holds a presence byte for every member of a Draw2D, the
   // absent scene map's included (ir/hash.h), so every key moves once with the member, as with any
   // member added to the snapshot (trunk's: 0ac0798c5c43f1ea1454bb8a9e2794b38f50e30e134033f6068a531653c8373f);
-  // pinned as of the last member added, a draw's brightness (schema 46). The package's bytes hold the schema version, which moves at the
+  // pinned as of the last member added, a draw's brightness (schema 49). The package's bytes hold the schema version, which moves at the
   // slot: printed, compared by hand.
    // Schema 41 moved both once: a frame without light holds no environment, and the view holds its look.
   Package s;

@@ -61,7 +61,7 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
     r.opaque += !d.translucent;
     r.steps = std::max(r.steps, std::uint32_t(d.model.size()));
     const bool scene = d.domain == schema::RadiometricDomain::SceneReferred;
-    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value();
+    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.images |= !d.maps.empty();
     if (d.kind == Draw3::Kind::Kernel) {
       r.formula = true;
       if (d.kernel.leaf_count) r.steps = std::max(r.steps, std::uint32_t(d.kernel.params.size() / d.kernel.leaf_count));
@@ -255,7 +255,7 @@ void DescriptionBuilder::run3(std::shared_ptr<const Run3> run) {
 void DescriptionBuilder::origin(const Vec3d& at) { origin_ = at; }
 
 void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
-                              std::uint32_t entity) {
+                              std::uint32_t entity, bool still) {
   auto c = std::make_shared<CardContent>();
   c->draws = std::move(content);
   c->hash = card_content_hash(c->draws);
@@ -263,6 +263,7 @@ void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain
   card.plane = std::move(plane);
   card.domain = domain;
   card.content = std::move(c);
+  card.still = still;
   card.entity = entity;
   card.leaf = card_leaf(card);
   scene3_->cards.push_back(std::move(card));
@@ -379,9 +380,10 @@ class Integrity {
       fail(at + ".kept", "of what is not a picture without a blur, or not a size");
     if (!u.soft) {
       if (u.image.is_zero()) fail(at, "neither a blurred picture nor an image");
+      if (u.wrap_u > schema::Spread::MAX || u.wrap_v > schema::Spread::MAX) fail(at, "goes on past its edges in no way there is");
       return;
     }
-    if (!u.image.is_zero() || u.pixelated) fail(at, "a blurred picture with what an image alone has");
+    if (!u.image.is_zero() || u.pixelated || u.wrap_u != schema::Spread::Pad || u.wrap_v != schema::Spread::Pad) fail(at, "a blurred picture with what an image alone has");
     const SoftPicture& p = *u.soft;
     if (p.alpha != u.tinted) fail(at + ".tinted", "is not what the blurred picture was made for");
     for (const double s : p.sigma)
@@ -447,7 +449,7 @@ class Integrity {
     for (const OverlayHeader& m : l.seen)
       if (!std::isfinite(m.stroke_scale) || !std::all_of(m.transform.begin(), m.transform.end(), [](double x) { return std::isfinite(x); }))
         fail(path + ".seen", "holds a number that is not finite");
-    if (!(l.z >= 0.5f && std::isfinite(l.z))) fail(path + ".z", "nearer than half a unit, or not a number");
+    if (!(l.z > 0 && std::isfinite(l.z))) fail(path + ".z", "not a number above 0");
     if (!(l.blur >= 0 && std::isfinite(l.blur))) fail(path + ".blur", "below 0, or not a number");
     if (!(l.opacity > 0 && l.opacity <= 1)) fail(path + ".opacity", "not over 0 and at most 1");
     if (!(l.brightness >= 0 && std::isfinite(l.brightness))) fail(path + ".brightness", "below 0, or not a number");
@@ -571,7 +573,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (r.leaves != made->leaves) in.fail(rj + ".leaves", "are not its draws' hashes, or its pieces not theirs");
       if (r.opaque != made->opaque || r.steps != made->steps || r.meshes != made->meshes || r.casts != made->casts ||
           r.lit != made->lit || r.display != made->display || r.formula != made->formula ||
-          r.coloured != made->coloured || r.reach != made->reach)
+          r.coloured != made->coloured || r.images != made->images || r.reach != made->reach)
         in.fail(rj, "what it says of its draws is not theirs");
     }
     if (t.draw_count != number) in.fail("tier1.draw_count", "is not the draws of its runs");

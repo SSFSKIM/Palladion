@@ -3,8 +3,9 @@
 // frame_snapshot.cpp and C12 N1's writer both make them here.
 //
 // A node that stands beside another (paint_order.h) is in the groups that one's place is in, and in none of those it
-// leaves. The LayerOpacity of the nodes above it that no longer hold it then fades what it and its subtree draw as one:
-// their part in its picture, as Opacity's is in EvaluatedNode::opacity. Each fades it once: not again where it fades a
+// leaves. What fades the pictures of the groups above it that no longer hold it (their LayerOpacity, and the Opacity of
+// one that fades as one, NodePrep::fades) then fades what it and its subtree draw as one: their part in its picture, as
+// Opacity's is in EvaluatedNode::within. Each fades it once: not again where it fades a
 // node that holds its place too (paint_order.h layers_over). Where one of them isolates, so does it: what it holds goes
 // on blending among itself, while they fade and once they have. A node that may be so ordered is always one of
 // Impl::grouped, so the ways up from it are found here alone.
@@ -59,12 +60,13 @@ class GroupRuns {
   }
 
   /// The groups in paint order, an outer one before those inside it. `node(i)`: node i at the step's instant;
-  /// `shown(i)`: whether it and every node above it are visible there. None that has no draw, or no effect there.
-  template <class Node, class Shown>
-  std::vector<schema::DrawGroup> made(Node&& node, Shown&& shown) const {
+  /// `shown(i)`: whether it and every node above it are visible there; `within(i)`: node i's EvaluatedNode::within, in
+  /// the picture that is drawn. None that has no draw, or no effect there.
+  template <class Node, class Shown, class Within>
+  std::vector<schema::DrawGroup> made(Node&& node, Shown&& shown, Within&& within) const {
     std::vector<schema::DrawGroup> out;
     std::vector<std::uint32_t> order;
-    const std::vector<Left> left = leaves(node);
+    const std::vector<Left> left = leaves(node, within);
     for (std::uint32_t g = 0; g < runs_.size(); ++g)  // a clip, or a mask that is no group itself, is none
       if (runs_[g].last != 0 && (e_.nodes[e_.grouped[g]].picture || (!left.empty() && left[g].isolate))) order.push_back(g);
     // Of two over the same draws the outer one is the earlier node; with a node out of its own place, the one that has
@@ -89,11 +91,11 @@ class GroupRuns {
       }
       const bool source = e_.grouped[g] == source_;
       const Left out_of = left.empty() ? Left{} : left[g];  // never of the source
-      const bool isolate = p.isolate || out_of.isolate;
-      const float opacity = source ? 1.0f : float(layer(node(e_.grouped[g])) * out_of.opacity);
+      const float opacity = source ? 1.0f : float(fade(e_.grouped[g], node, within) * out_of.opacity);
       const schema::BlendMode blend = source ? schema::BlendMode::Normal : p.blend;
       const schema::MaskKind mask = masked ? p.mask_kind : schema::MaskKind::None;
       const bool clipped = clip && clip->last != 0;
+      const bool isolate = (p.isolate || out_of.isolate) && (p.mixes || clipped);  // a clip then cuts the picture and not each draw
       if (!clipped && !ir::isolates(isolate, opacity, blend, mask)) continue;
       out.emplace_back(r.first, r.last, mask_first, mask, clipped, isolate, blend, opacity);
     }
@@ -111,9 +113,11 @@ class GroupRuns {
     double opacity = 1;
   };
 
-  static double layer(const EvaluatedNode& n) {
-    const double v = n[schema::PropertyId::LayerOpacity][0];
-    return v > 0 ? (v < 1 ? v : 1) : 0;
+  /// What fades node i's picture, as a group of its own.
+  template <class Node, class Within>
+  double fade(std::uint32_t i, Node&& node, Within&& within) const {
+    const auto unit = [](double v) { return v > 0 ? (v < 1 ? v : 1) : 0; };
+    return unit(node(i)[schema::PropertyId::LayerOpacity][0]) * (e_.nodes[i].fades ? unit(within(i)) : 1);
   }
 
   /// The innermost group that `node`'s place lies in, itself left out.
@@ -124,8 +128,8 @@ class GroupRuns {
   }
 
   /// By group; empty where every node is at its own place.
-  template <class Node>
-  std::vector<Left> leaves(Node&& node) const {
+  template <class Node, class Within>
+  std::vector<Left> leaves(Node&& node, Within&& within) const {
     if (placed_.empty()) return {};
     std::vector<Left> out(runs_.size());
     std::vector<char> there(runs_.size(), 0);  // the groups that hold its place, and those above each of them
@@ -139,7 +143,7 @@ class GroupRuns {
         const std::uint32_t above = e_.grouped[std::size_t(a)];
         if (!e_.nodes[above].isolate) continue;
         out[g].isolate = true;
-        out[g].opacity *= layer(node(above));
+        out[g].opacity *= fade(above, node, within);
       }
       for (std::size_t a : marked) there[a] = 0;
       marked.clear();

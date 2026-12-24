@@ -380,8 +380,8 @@ class Scene:
             stack.extend(getattr(it, "items", ()))
             stack.extend(getattr(it, "animations", ()))
         _take_tree(item)
-        if not self._plays:
-            take([*self._handles, *self._effect_handles()], item)  # what is on screen plays too: an edit after this is the timeline's
+        if not self._plays:  # what is on screen plays too: an edit after this is the timeline's
+            take([*self._handles, *self._effect_handles()], item)
         if self._script is None:
             self._script = ScriptState(self)
         if plain_reads.HOOK[0] is not self._script:  # this scene's script takes over: another's is dropped, named
@@ -1042,6 +1042,7 @@ class Scene:
         or the timeline names and every owner whose node is emitted above one (`_emitted`:
         a part introduced alone hands its whole over, as adding the whole would); then
         refuses a depth an in-world plane would not draw, over the same handles."""
+        from palladion.mobject.effects import tie
         from palladion.mobject.embed import refuse_off_plane
         from palladion.mobject.handle import settling
         from palladion.mobject.membership import reachable
@@ -1091,6 +1092,9 @@ class Scene:
 
             prepare_items(self._timeline_items())
             handles = _emitted(list(self._handles) + self._timeline_handles())  # with what a prepare declared
+            for m in handles:
+                if "_casts" in m.__dict__:
+                    tie(m)
         for m in handles:
             refuse_off_plane(m)
 

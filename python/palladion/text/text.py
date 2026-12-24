@@ -139,7 +139,7 @@ class Text(GlyphTypeset):
 
     def __init__(self, text: str, *, font_size: float = 48, color=WHITE, font: str = "", weight=NORMAL,
                  slant=NORMAL, line_spacing: float = -1, z_index: float = 0, key: str | None = None,
-                 glyph_trim_mode: str = "proportion", **manim):
+                 glyph_trim_mode: str = "proportion", shadow=None, glow=None, blend: str = "normal", **manim):
         style = {name: manim.pop(name) for name in _STYLE & manim.keys()}
         for name in manim:  # Manim's other arguments: refused, by the form here where there is one
             form = f": write {_MANIM_ARGUMENTS[name]}" if name in _MANIM_ARGUMENTS else ""
@@ -163,6 +163,7 @@ class Text(GlyphTypeset):
         if "\n" in text and self._further():
             with settling():
                 self.center()
+        self._first_effects(shadow, glow, blend)
 
     # -- the distance between lines ---------------------------------------------------------
     # The build sets every text's lines at Manim's default distance. Where the author gives another, the

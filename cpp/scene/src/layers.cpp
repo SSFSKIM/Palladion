@@ -76,6 +76,11 @@ LayerTimes::LayerTimes(const OpenedScene::Impl& o) {
     below(below, l.node);
     world.push_back({finder.find_layer(drawn, l.node), finder.size_of_layer(l.node)});
   }
+  if (o.card_roots.empty()) return;
+  std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> shows;
+  for (std::uint32_t n = 0; n < e.nodes.size(); ++n)
+    if (e.nodes[n].card >= 0 && e.nodes[n].draws_2d()) shows[std::uint32_t(e.nodes[n].card)].push_back(n);
+  for (const std::uint32_t root : o.card_roots) cards.push_back(finder.find(shows[root], root));
 }
 
 std::size_t SharedLayers::Hasher::operator()(const Key& k) const {
@@ -136,9 +141,20 @@ bool LayerRule::blends(std::span<const Listed> nodes, const OverlayStep& step, s
   });
 }
 
-std::vector<DrawGroup> LayerRule::groups(const eval::GroupRuns& runs, const Scene& sc, std::int64_t frame) const {
+std::vector<DrawGroup> LayerRule::groups(const eval::GroupRuns& runs, const Scene& sc, std::int64_t frame, std::int32_t alone) const {
+  // What fades a group's picture: in the frame as the node has it; in a content of its own from below `alone` down.
+  const auto within = [&](std::uint32_t i) {
+    if (alone < 0) return sc.node(i).within;
+    double v = 1;
+    for (std::int32_t a = std::int32_t(i); a >= 0 && a != alone && (a == std::int32_t(i) || !e_.nodes[std::size_t(a)].fades); a = e_.nodes[std::size_t(a)].parent) {
+      v = sc.node(std::uint32_t(a))[P::Opacity][0] * v;
+      if (!eval::takes_room(e_.nodes[std::size_t(a)].part)) break;
+    }
+    return v;
+  };
   return listed(runs.made([&](std::uint32_t i) -> const EvaluatedNode& { return sc.node(i); },
-                          [&](std::uint32_t i) { return o_.varies->present_at(i, frame) && sc.node(i).visible; }));
+                          [&](std::uint32_t i) { return o_.varies->present_at(i, frame) && sc.node(i).visible; },
+                          within));
 }
 
 const Stretch& LayerRule::about(const StillTimes& times, Held& held, std::int64_t frame) {
@@ -155,11 +171,14 @@ bool LayerRule::inside(std::int32_t node, std::uint32_t above) const {
 void LayerRule::under(const eval::Shutter& shutter) {
   if (!links_.empty() && shutter == shutter_) return;
   shutter_ = shutter;
-  links_.assign(e_.nodes.size(), {}), sizes_.assign(e_.nodes.size(), {}), world_.assign(times_.world.size(), {});
+  links_.assign(e_.nodes.size(), {}), sizes_.assign(e_.nodes.size(), {});
+  cards_.assign(times_.cards.size(), {}), world_.assign(times_.world.size(), {});
 }
 
+bool LayerRule::still_card(std::size_t k, std::int64_t frame) { return about(times_.cards[k], cards_[k], frame).length() > kReach; }
+
 std::size_t LayerRule::bytes() const {
-  std::size_t out = sizeof *this + (links_.capacity() + sizes_.capacity() + 2 * world_.capacity()) * sizeof(Held);
+  std::size_t out = sizeof *this + (links_.capacity() + sizes_.capacity() + cards_.capacity() + 2 * world_.capacity()) * sizeof(Held);
   for (const auto* runs : {&last_, &now_})
     for (const Run& r : *runs) out += sizeof(Run) + r.key.capacity() * sizeof(std::uint64_t);
   return out;
@@ -224,7 +243,7 @@ std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed>
     if (!e_.grouped.empty()) {
       eval::GroupRuns runs = alone ? eval::GroupRuns(e_, space) : eval::GroupRuns(e_);
       for (const Listed& l : nodes.subspan(from, to - from)) runs.add(e_.group_of[l.node], l.count);
-      groups = this->groups(runs, sc, frame);
+      groups = this->groups(runs, sc, frame, alone ? std::int32_t(space) : -1);
     }
     made->contents.push_back(make_picture_content(std::move(draws), std::move(groups)));
     made->paints.push_back(make_soft_picture(made->contents.back(), {}, S::Interpolation::Encoded, false));

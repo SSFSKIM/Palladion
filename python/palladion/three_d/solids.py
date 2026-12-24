@@ -28,6 +28,7 @@ from palladion.theme.colors import BLUE, WHITE
 
 from . import shapes
 from .coloring import SurfaceHandle, surface_color
+from .images import finish
 from .shapes import Shape
 
 _LIVE_SIDES = 128  # of a round thing whose size is not known when it is made
@@ -94,20 +95,24 @@ class _Closed(SurfaceHandle):
 
 
 class Solid(_Closed):
-    """A mesh drawn moved, turned and stretched: what the solids below are."""
+    """A mesh drawn moved, turned and stretched: what the solids below are. `color`, `roughness` and `metalness` are each one
+    for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`)."""
+
+    _closes = (False, False)
 
     def __init__(self, shape, *, place=(0., 0., 0.), turn=(0., 0., 0., 1.), size=(1., 1., 1.), color=None, default=BLUE,
-                 opacity=None, metalness: float = 0.0, roughness: float = 0.5, casts_shadows: bool = True,
+                 opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, casts_shadows: bool = True,
                  key: str | None = None):
         what = type(self).__name__
-        node = Surface(mesh=shape.mesh, casts_shadows=casts_shadows, key=key, type_name=what.lstrip("_"))
-        surface_color(node, what, color=color, default=default, color_by=None, palette=None, color_range=None)
-        node.metalness, node.roughness = metalness, roughness
+        node = Surface(mesh=shape.mesh, uvs=shape.uvs, casts_shadows=casts_shadows, key=key, type_name=what.lstrip("_"))
+        surface_color(node, what, color=color, default=default, color_by=None, palette=None, color_range=None, closes=shape.closes)
+        finish(node, what, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion, closes=shape.closes)
         if opacity is not None:
             node.opacity = opacity
             _see_through(node, opacity)
         node.translation, node.rotation, node.scale = tuple(place), tuple(turn), tuple(size)
         super().__init__(node)
+        self._closes = shape.closes
 
 
 class Sphere(Solid):

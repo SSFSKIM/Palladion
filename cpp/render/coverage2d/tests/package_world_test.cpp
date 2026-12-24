@@ -62,6 +62,12 @@ TEST(PackageWorld, AKeptLayerShowsWhatTheFrameWouldDraw) {
   w.base(far, P::StrokeScale, constant({1.5}));
   w.square(near, {0.1, 0.3, 0.9}, 0, 0.15), w.square(near, {0.7, 0.7, 0.1}, -0.5, 0);
   w.base(near, P::Opacity, constant({0.7}));
+  // One picture inside it, which its own opacity fades once and the layer's with all the rest.
+  const auto one = w.group(near);
+  w.pkg->composition->nodes[one]->isolate = true;
+  w.base(one, P::Opacity, constant({0.6}));
+  w.square(one, {0.9, 0.2, 0.6}, 0.3, 0);
+  w.pkg->composition->nodes[w.square(one, {0.5, 0.9, 0.4}, 0.6, 0)]->blend = S::BlendMode::Multiply;
   w.base(near, P::Brightness, constant({3}));
   w.square(lone, {1, 1, 1}, 0, 0.1);  // of one colour
   const auto built = build(w);

@@ -145,10 +145,11 @@ Hash draw2_hash(const Draw2& d, Bytes* preimage = nullptr);
 /// H("palladion.scene.draw3.v2", u8 kind, then the mesh's hash, or the kernel's hash,
 ///   vec(u32 output), u32 leaf_count, vec(f32 param), u32 u_samples, u32 v_samples,
 ///   f32x4 domain; then vec(f32x16 turn, f64x3 at), f32x4 base_color, f32 metalness, f32 roughness,
-///   f32x3 emission, u8 translucent, u8 domain, u8 (1 double_sided, 2 casts_shadows, 4 a colour by value) and, of a
-///   colour by value, u8 value, f32 low, f32 high, its stops' hash, f32 share; then zeros until the domain and all of
-///   this fill whole 64-byte blocks, which lets many be hashed side by side). A mesh contributes its
-///   hash alone; the kernel's fields follow only a kernel's hash.
+///   f32x3 emission, u8 translucent, u8 domain, u8 (1 double_sided, 2 casts_shadows, 4 a colour by value, 8 images on
+///   it); of a colour by value, u8 value, f32 low, f32 high, its stops' hash, f32 share; of images, their u64 count, f32
+///   cut and, of each, u8 kind, the image's hash, u8 wrap_u, u8 wrap_v, u8 uv_set, u8 pixelated, u8 alpha, f32 strength,
+///   f32x6 to_image; then zeros until the domain and all of this fill whole 64-byte blocks, which lets many be hashed
+///   side by side). A mesh contributes its hash alone; the kernel's fields follow only a kernel's hash.
 Hash draw3_hash(const Draw3& d, Bytes* preimage = nullptr);
 /// The length of that preimage, and the preimage itself at `out`.
 std::size_t draw3_length(const Draw3& d);
@@ -160,7 +161,7 @@ Hash run3_hash(std::span<const Hash> draws, Bytes* preimage = nullptr);
 /// L2("palladion.scene.card-content.v3", Q(its records in paint order)).
 Hash card_content_hash(std::span<const Draw2> draws, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.card.v1", vec(f32x16 plane), u8 domain, content), the content's hash as
+/// H("palladion.scene.card.v1", vec(f32x16 plane), u8 domain, content), and u8 1 where it is `still`; the content's hash as
 /// stored.
 Hash card_leaf(const Card& c, Bytes* preimage = nullptr);
 

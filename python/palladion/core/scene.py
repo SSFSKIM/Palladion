@@ -17,6 +17,7 @@ import sys
 import unicodedata
 import weakref
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from fractions import Fraction
 from typing import NamedTuple
 from pathlib import Path as FsPath
@@ -31,8 +32,9 @@ from palladion.ir.builder import builder
 from palladion.ir.diagnostics import DiagnosticError
 
 from . import lighting
+from . import meshes
 from . import nodes as N
-from . import shaders
+from . import shaders, tables
 from . import timing as T
 from .invocation import scene_script
 
@@ -408,6 +410,11 @@ class Scene:
         pose = N.LayoutPose(node, during, self._pose_rate(rate, "a re-choice's"), (), site)
         self._layout_poses.append(pose)
         return pose
+
+    def stand_in(self, groups: Mapping[int, N.Node]) -> None:
+        """The layout poses of an item go to the group that now stands in its container for it, by the item's id."""
+        self._layout_poses = [replace(p, sets=tuple((groups.get(id(n), n), *rest) for n, *rest in p.sets))
+                              for p in self._layout_poses]
 
     @staticmethod
     def _pose_rate(rate: Callable | None, what: str):
@@ -1130,19 +1137,44 @@ class _Emitter:
                 fb.ParametricSurfaceAddVSamples(b, n.samples[1])
                 st, src = fb.SurfaceSource.ParametricSurface, fb.ParametricSurfaceEnd(b)
             else:
-                shared = tuple(map(id, n.mesh))  # of arrays that the scene's nodes keep alive
+                # What images lie by, where there are some: the same mesh without any keeps its bytes.
+                by_normal = [m for m in n.maps if m.kind == "normal"]
+                skin = (n.uvs, n.uvs2, n.tangents if by_normal else None) if n.maps else (None, None, None)
+                made = bool(by_normal and n.tangents is None and (n.uvs, n.uvs2)[by_normal[0].uv_set] is not None)
+                # of arrays that the scene's nodes keep alive
+                shared = (*map(id, n.mesh), *(a is not None and id(a) for a in skin), made and by_normal[0].uv_set + 1)
                 r = self._mesh_index.get(shared)
                 if r is None:
                     positions, indices, normals = n.mesh
+                    if made:
+                        positions, indices, normals, *skin = meshes.with_tangents(n.mesh, skin, by_normal[0].uv_set)
                     fields = [(fb.MeshDataAddPositions, positions), (fb.MeshDataAddIndices, indices)]
                     if normals.size:  # none: no field, so a flat mesh's bytes are what they were before it
                         fields.append((fb.MeshDataAddNormals, normals))
+                    fields += [(add, a) for add, a in zip((fb.MeshDataAddUvs, fb.MeshDataAddUvs2, fb.MeshDataAddTangents), skin,
+                                                          strict=True) if a is not None]
                     r = self._mesh_index[shared] = self.resource(self._flat_resource(fb.MeshDataStart, fields,
                                                                                      fb.MeshDataEnd))
                 fb.MeshResourceStart(b)
                 fb.MeshResourceAddData(b, fb.CreateResourceRef(b, r))
                 st, src = fb.SurfaceSource.MeshResource, fb.MeshResourceEnd(b)
             by = self.color_by(n.color_by) if n.color_by is not None else None
+            maps = None
+            if n.maps:
+                each = []
+                for m in sorted(n.maps, key=lambda m: N.SURFACE_MAPS[m.kind]):
+                    use = self.paint_use(n, m.paint)
+                    fb.SurfaceMapStart(b)
+                    fb.SurfaceMapAddKind(b, N.SURFACE_MAPS[m.kind])
+                    fb.SurfaceMapAddPaint(b, use)
+                    fb.SurfaceMapAddUvSet(b, m.uv_set)
+                    fb.SurfaceMapAddStrength(b, m.strength)
+                    fb.SurfaceMapAddAlpha(b, m.alpha)
+                    each.append(fb.SurfaceMapEnd(b))
+                fb.SurfaceStartMapsVector(b, len(each))
+                for m in reversed(each):
+                    b.PrependUOffsetTRelative(m)
+                maps = b.EndVector()
             lines = None
             if n.lines is not None:
                 fb.SurfaceLinesStart(b)
@@ -1162,6 +1194,10 @@ class _Emitter:
                 fb.SurfaceAddLines(b, lines)
             if not n.casts_shadows:
                 fb.SurfaceAddCastsShadows(b, False)
+            if maps is not None:
+                fb.SurfaceAddMaps(b, maps)
+                if n.cut:
+                    fb.SurfaceAddCut(b, n.cut)
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Camera):
             fb.CameraStart(b)
@@ -1189,6 +1225,8 @@ class _Emitter:
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
         if isinstance(n, (shaders.Shader, shaders.ShaderValue)):
             return shaders.write(self, n)
+        if isinstance(n, tables.Table):
+            return tables.write(self, n)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
@@ -1354,6 +1392,8 @@ class _Emitter:
         fb.ImagePaintAddData(b, fb.CreateResourceRef(b, r))
         fb.ImagePaintAddPixelated(b, n.pixelated)
         fb.ImagePaintAddTinted(b, n.tinted)
+        fb.ImagePaintAddWrapU(b, n.wrap[0])
+        fb.ImagePaintAddWrapV(b, n.wrap[1])
         return n.KIND, fb.ImagePaintEnd(b)
 
     def layout_table(self, table: str, members: dict) -> int:
@@ -1828,6 +1868,16 @@ class _Emitter:
             if r.frame is not None:
                 fb.ReadAddFrame(b, self.node_index[id(r.frame)])
             reads.append(fb.ReadEnd(b))
+        column_reads = []
+        for c in self.graph.columns:
+            if id(c.table) not in self.node_index:
+                raise SceneInvalid(self._absent(f"a value of a table, {c!r},", c.table), c.table.site)
+            fb.ColumnReadStart(b)
+            fb.ColumnReadAddTable(b, self.node_index[id(c.table)])
+            fb.ColumnReadAddColumn(b, c.column)
+            fb.ColumnReadAddComponent(b, c.component)
+            column_reads.append(fb.ColumnReadEnd(b))
+        column_reads = self.vector(fb.CompositionStartColumnReadsVector, column_reads) if column_reads else None
         view_group = None
         if s._view_group is not None:
             if id(s._view_group) not in self.node_index:
@@ -1859,6 +1909,8 @@ class _Emitter:
         if clips_vec is not None:
             fb.CompositionAddNarrations(b, clips_vec)
         fb.CompositionAddReads(b, reads_vec)
+        if column_reads is not None:
+            fb.CompositionAddColumnReads(b, column_reads)
         if poses_vec is not None:
             fb.CompositionAddLayoutPoses(b, poses_vec)
         if generated_vec is not None:

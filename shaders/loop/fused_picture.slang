@@ -83,6 +83,18 @@ struct Composed : IPicture {
     float3 valueAt(uint2 xy) { return finalValue(composedAt(xy)); }
     float3 encodedAt(uint2 xy) { return encodedValue(composedAt(xy)); }
 };
+// The same for the outputs beside sRGB. What one is made by lies behind the composite's tables, whose fourth word, which
+// nothing else reads, says where.
+OutputBlock outputBlock() {
+    const OutputBlock o = { g.tables, asuint(g.tables[3]) };
+    return o;
+}
+struct ComposedWide : IPicture {
+    OutputBlock output;
+    float3 linearAt(uint2 xy) { return composedAt(xy); }
+    float3 valueAt(uint2 xy) { return float3(0); }  // no conversion to 10 bits asks for it
+    float3 encodedAt(uint2 xy) { return outputValue(output, composedAt(xy)); }
+};
 #ifdef FUSED_SHADED
 // Shading waits for memory again and again, and its cost differs from pixel to pixel: a thread for each pixel of a square
 // does it, where a thread for each block of the output would shade the block's texels one after another. The group keeps
@@ -90,6 +102,7 @@ struct Composed : IPicture {
 // SQUARE is in px, fused_outputs.h's kShadedSquare. In squares of 8, which are four times as many groups with memory to
 // share and a barrier, a kernel that shades nothing took 1.03 ms of an L4 for a 4K picture, and so 0.67.
 static const uint SQUARE = 16u;
+static const int EIGHT_BITS = 0, TEN_BITS = 1, WIDE_OUTPUT = 2;
 groupshared float3 groupPicture[SQUARE * SQUARE];
 struct ShadedPicture : IPicture {
     uint2 origin;
@@ -103,11 +116,12 @@ struct ShadedPicture : IPicture {
 };
 // The square of a group, counted from the chunk's first row; `at` is the thread's place in it. No output reads past the
 // picture's own last column and row.
-ShadedPicture shadedSquare<let TEN : bool>(uint2 group, uint2 at) {
+ShadedPicture shadedSquare<let AS : int>(uint2 group, uint2 at) {
     const uint2 origin = uint2(SQUARE * group.x, 2u * low(g.chunk) + SQUARE * group.y), xy = origin + at;
     if (all(xy < source()) && xy.y < 2u * (low(g.chunk) + high(g.chunk))) {
         const float3 lin = composedAt(xy);
-        groupPicture[SQUARE * at.y + at.x] = TEN ? encodedValue(lin) : finalValue(lin);
+        if (AS == WIDE_OUTPUT) groupPicture[SQUARE * at.y + at.x] = outputValue(outputBlock(), lin);
+        else groupPicture[SQUARE * at.y + at.x] = AS == TEN_BITS ? encodedValue(lin) : finalValue(lin);
     }
     GroupMemoryBarrierWithGroupSync();
     const ShadedPicture picture = { origin };
@@ -128,4 +142,10 @@ bool flatAt(uint2 xy, out float3 linear) {
     }
     linear = closeRun(float4(g.tables[0], g.tables[1], g.tables[2], 0), float4(0, 0, 0, 1), unpackOverlay(all));
     return true;
+}
+// The same for a block at xy whose chroma, where it is `sited` at the top left, reads the column and the row before it.
+bool flatAbout(uint2 xy, bool sited, out float3 linear) {
+    linear = float3(0);
+    if (sited && any(xy % OVERLAY_TILE == 0u)) return false;
+    return flatAt(xy, linear);
 }

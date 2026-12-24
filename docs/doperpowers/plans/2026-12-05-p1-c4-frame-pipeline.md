@@ -6,7 +6,7 @@
 
 **Aim** (the owner, 2026-12-23): a virtual camera and a finishing stage good enough for cinematic 2D and 3D. In the owner's order: one camera for everything; motion blur without ghosts; HDR as a better picture; bloom, halation, grain and grading over the whole frame, with clean edges where 2D meets glowing 3D. The Phase 1 list is the minimum. Where a rule caps the picture, the owner sees both versions with their cost and chooses.
 
-The camera has [its own page](../specs/2026-12-23-c4-one-camera-design.md), agreed with `C3`, `C5`, `render-research` and `cinematic-2d`.
+The camera has [its own page](../specs/2026-12-23-c4-one-camera-design.md), agreed with `C3`, `C5`, `render-research` and `cinematic-2d`, and [another](../specs/2026-12-24-c4-world-layers-engine-design.md) says how the engine draws it.
 
 ## What is there
 
@@ -15,7 +15,7 @@ The camera has [its own page](../specs/2026-12-23-c4-one-camera-design.md), agre
 | Overlays mix in sRGB-encoded values, light is averaged linearly, the tone map runs once per class of steps | **holds** | `shaders/regions/compose_step.slang`; the loop's composite equals today's renderer word for word (`composite_gpu_test`, job group `n4-motion`), and today's renderer passes the closed-form fixtures (`reference`) |
 | Views within one code of OpenColorIO | **holds, on today's renderer** | `frame_gpu_test`, `EachOpenColorIOViewIsWithinOneCode…`, both backends. The test goes when `N7` removes that renderer |
 | An sRGB colour is the same bytes on sRGB output, under every look | **holds** | the output kinds equal the CPU reference exactly on both GPUs (`output_gpu_test`); looks: `package_test`. `PlanarInWorld`: only through today's renderer |
-| Rec.709, Display P3, PQ | **missing** | both renderers refuse them by name (`FRAME_OUTPUT_TRANSFORM_UNAVAILABLE`) |
+| Rec.709, Display P3, PQ | **built** on `c4/video-outputs`, for the forty-ninth | `output-check` reads the finished file back; PQ of a frame with 3D light is refused by name until `M5` |
 | Looks on PQ | **missing** | – |
 | Default video transform and its tags from the standards | **holds, reason not written down** | the file says what its samples are: BT.709 primaries and matrix, sRGB transfer (H.273 code 13), limited range, chroma at the centre. `encode-check` reads them back. See "The default stays" |
 | Mastering data | **missing** | belongs to PQ alone |
@@ -34,7 +34,7 @@ The camera has [its own page](../specs/2026-12-23-c4-one-camera-design.md), agre
 
 ## Colour on other outputs
 
-**One working space for every output** *(a change to `I4`, proposed; the rest of this section rests on it).* `I4` has sources converted into the output's primaries first and mixes translucent overlays there. Then a half-transparent shape has another colour in the P3 file than in the sRGB one: over pairs of ordinary colours the median difference is ΔE2000 2.3 for P3 and 3.4 for BT.2020, and the largest 18 and 21 (Manim's palette: median 0.7 and 1.1, largest 8 and 9). Instead the picture stays in linear light over sRGB's primaries, graphics white at 1, and not clamped: a colour outside sRGB has a component below 0, a highlight one above 1. The output's one step at the end converts primaries, applies the transfer curve and makes the samples. So a mix looks the same in every file, no pass before the output changes, and coverage kept for one output serves another. Lost: nothing today, since every authored colour is sRGB. A P3 image or colour, when an author can write one, enters as components outside 0 to 1.
+**One working space for every output** (in `I4` since 2026-12-24; the rest of this section rests on it). `I4` had sources converted into the output's primaries first and mixed translucent overlays there. Then a half-transparent shape had another colour in the P3 file than in the sRGB one: over pairs of ordinary colours the median difference is ΔE2000 2.3 for P3 and 3.4 for BT.2020, and the largest 18 and 21 (Manim's palette: median 0.7 and 1.1, largest 8 and 9). Instead the picture stays in linear light over sRGB's primaries, graphics white at 1, and not clamped: a colour outside sRGB has a component below 0, a highlight one above 1. The output's one step at the end converts primaries, applies the transfer curve and makes the samples. So a mix looks the same in every file, no pass before the output changes, and coverage kept for one output serves another. Lost: nothing today, since every authored colour is sRGB. A P3 image or colour, when an author can write one, enters as components outside 0 to 1.
 
 **The outputs** (`settings.output_transform`, already in the preset's key; no schema change):
 
@@ -47,7 +47,7 @@ The camera has [its own page](../specs/2026-12-23-c4-one-camera-design.md), agre
 
 - All but sRGB are **10-bit video only**: `engine.out.surface10`. An 8-bit video, a still or a sheet of another output is refused by name, and a sheet of such a film is drawn in sRGB.
 - One kernel for all three. It reads a 3×3 matrix and a table of straight segments, the form the 10-bit sRGB curve has now, so an output is data and not a pipeline. sRGB keeps its own path in the kernel.
-- *Advisory:* the table goes where the one-pass outputs already keep the views' tables. Chroma at the top left reads 15 pixels where the centre reads 8; whether PQ is then fused or stored is decided by its time on an L4.
+- PQ's chroma at the top left reads more pixels than the centre's. On an L4 one pass over a 3D view is then 11% slower than the stored picture (4K: 3.26 and 2.93 ms) and for 2D alone much faster (0.72 and 1.27), so it stays one pass there. On the Mac, in two planes, it took 1.5 to 1.9 times the stored form, which it therefore takes.
 - The BT.709 file's curve is a choice: with the camera curve of BT.709 in place of BT.1886 the same samples would be shown lighter on a reference display. `Rec.709` is for whoever is told to deliver that; the default is not it.
 
 **The default stays** sRGB samples tagged as such. The tag is a standard code point and states exactly what the samples are, so whoever follows it shows the authored colour. YouTube's upload page says that it converts this transfer to BT.709's (read 2026-12-23).
@@ -84,7 +84,7 @@ For layers it is rule 7 of the camera's page: a layer is added up over as many i
 
 For `M0`'s judgement to count as evidence of the built engine, one more shot, not seen before `M2`, `M3` and `M6` are frozen, is drawn by the engine itself.
 
-`M0` and `M1` run now. `M2` waits for the owner's word on the shot; `M4` does not, and goes beside it.
+`M0` and `M1` are done, `M4` is in its last checks. The owner chose all of `M2` and `M3` on 2026-12-24, in this order.
 
 ## Not built, and why
 
@@ -97,3 +97,6 @@ For `M0`'s judgement to count as evidence of the built engine, one more shot, no
 
 - 2026-12-23: the list above, from the code and the gate's jobs. The aim raised by the owner; the camera's page agreed after three drafts; `M0`'s prototype draws stand-ins (layers, a leaning floor, a traced well, shutter, lens, finish); `M1` under way on `c4/fixtures-on-loop`. Nothing is built in the engine.
 - 2026-12-23, later: `M0` drawn from `cinematic-2d`'s layers, whole and with each part left out; what it showed is in the camera's page, the source in `spikes/c4-camera`. It goes to the owner in `cinematic-2d`'s set, with the question whether to build all four. `M1` is done but for its run on Metal, which waits for the mini; an independent review found nothing to fix.
+- 2026-12-24: the owner chose all four. `M1` is taken for the forty-ninth landing (0 of 29 fixtures fail on the L4; Metal at the merged head is in the queue). The working space, layers in the world and the order of the finish are in root `I4`. `M2`'s engine design is proposed and out for reading.
+- 2026-12-24: `M4` is built, measured and offered for the forty-ninth: sRGB takes the time it took (4K fused 2.387 and 2.386 ms on an L4), `Rec.709` and `Display P3` about 0.1 ms less, `PQ` 0.9 more over a 3D view. Metal at the merged head is in the queue. `M2`'s record in the package is settled and its first step under way.
+- 2026-12-24, later: `M1` passes on both GPUs and across them; `M1` and `M4` are merged into the forty-ninth. `M5`'s curves are written and checked outside the engine (branch `c4/pq-looks`, `spikes/c4-pq-looks`): the looks take a peak as a parameter and equal today's at peak 1 (`film` within 0.024 of an 8-bit code); on `PQ` a white surface in the key light stands at 171 nits in `film`, 193 in `vivid` and 159 in `soft`, all under the text's 203. Two choices of taste are with the owner. The same parameter gives bloom its light above white from 3D (`M3`). Under way for `M2`: the evaluator, the GPU passes, the author's words.

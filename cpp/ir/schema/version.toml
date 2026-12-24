@@ -24,11 +24,16 @@
 # 44: Composition.sounds (SoundClip): sound effects placed at events of the timeline.
 # 45: shaders the package brings with it: Shader and ShaderValue with ShaderElement and ShaderReach, their source and code
 #     as resources, Composition.effects, Baked.shaders and Baked.shader_build.
-# 46: Skew, the three numbers that make a node's transform any linear map, and a place in the paint order beside a named
-#     node (Node.order_by, OrderBy, Order).
-# 48: an outline that is a sum of constant columns times values (LinearPath, LinearTerm, LinearData), one source of
-#     several by the node's Choice (PathSwitch, PathAlternate), and the pieces a curve was cut into (PathVerbs.pieces).
-# 49: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
-#     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's world and Draw2D.brightness.
+# 46: ExprGraph.tables: a surface's kernel names the tables that it reads along the surface. SampledFunction.corners.
+# 47: images on surfaces: Surface.maps (SurfaceMap, SurfaceMapKind) and cut, a mesh's second u, v and its tangents, what
+#     lies past an ImagePaint's edges, and an ImagePaint's own Translation, Angle and Scale.
+# 48: a table of rows, many of one kind under one record: Table with Column and TableSamples, their numbers as resources
+#     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
+# 49: Skew, the three numbers that make a node's transform any linear map; a place in the paint order beside a named node
+#     (Node.order_by, OrderBy, Order); an outline that is a sum of constant columns times values (LinearPath, LinearTerm,
+#     LinearData), one source of several by the node's Choice (PathSwitch, PathAlternate), and the pieces a curve was cut
+#     into (PathVerbs.pieces); and layers in the world (WorldLayer, Stands, LayerShutter, Node.world,
+#     Camera.frame_distance; WorldChoice, Distance, Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen,
+#     PlaceIn), and a snapshot's world and Draw2D.brightness.
 version = 49
-fingerprint = "797b49a11f82fa0b3d1659d32e78c8388096d6ff689de5fcf7a1390cbe4e1543"
+fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"

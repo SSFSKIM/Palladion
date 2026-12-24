@@ -19,6 +19,7 @@ That last point is affordable for a measured reason. On the four reference films
 - [x] (2026-12-23) `B`'s study on the CPU (`perf/tools/softeffects/README.md`, #777). The method holds on 1,314 blurs of real files. It changed how a kept picture is read, where the narrow method begins, which width decides, and settled the average of several colours.
 - [x] (2026-12-23) `G`: groups, clips, masks and group blends in the reference, on the CPU and in kernels of their own on both backends. The front passes fold and draw them too, so a step with groups no longer goes to the CPU for its size (`g-dispatch.md`, *Groups in the front passes*). What building it changed in section 1 is marked there.
 - [x] (2026-12-23) `B`: blurred pictures and images as paint, on the CPU and in the kernels, their words in the resident store (#876). The four pictures of acceptance 1 take 2.31, 2.66, 1.39 and 1.96 ms of the L4 at 1080p, and 5.65, 7.15, 3.65 and 4.92 ms at 4K. About half is colouring. What was tried to make that cheaper is at the end of section 3.
+- [x] (2026-12-24) The passes before colouring made cheaper (`c2/fold-occupancy`): the same four take 2.00, 2.38, 1.26 and 1.68 ms at 1080p, and 4.56, 5.93, 2.91 and 4.01 ms at 4K.
 
 ## Acceptance
 
@@ -166,6 +167,8 @@ A paint maps a pixel's centre to a coordinate, and the coordinate to a colour.
 
 **Tried and dropped: a tile's smooth draws together** (branch `c2/smooth-runs`). Draws that cover a tile and hardly bend over it were drawn at 4 × 4 of its pixels as one run, and every pixel took the cubic through those: a third of the landscape's draws at 4K and 67 to 76% of the others', each within 2⁻¹² of what it is. Colouring at 4K went from 4.34 to 3.75 ms for the cell, 1.79 to 1.45 for the lesson, 2.08 to 1.85 for `Anime_Girl.svg` and 2.96 to 2.87 for the landscape, and at 1080p a first form gained nothing. That is a tenth of a frame at best, for a second way to draw every paint, which the CPU has to follow bit by bit. Mixing in binary32 instead of 2⁻²⁴ gave 6% of colouring on two pictures and lost 11% on one. Letting one lane of a subgroup read a draw's row for the others took 50 to 85% longer, since a broadcast costs more than the read. So colouring falls with the number of draws that reach a pixel, not with cheaper draws: kept layers are the way to less.
 
+**What the passes before colouring cost, and what is left there.** One lane folds a tile and waits for its loads, so what counts is how many tiles a core of the GPU works on at once, and the memory that a group shares among its lanes decides that. With room for the most entries a tile may have (512), a core of the L4 held two. Tiles of up to 64 entries now go in groups of an eighth of the memory, and the few others follow in a pass of their own: folding fell from 1.16, 1.47, 0.84 and 1.05 ms at 4K to 0.33, 0.41, 0.24 and 0.32. Coverage is cut the same way at 24 segments a path and tile, and the pixels that an edge touches have a pass where each has a lane: from 0.61, 0.46, 0.29 and 0.76 ms to 0.31, 0.27, 0.18 and 0.43. A lane a tile with arrays of its own folds two scenes in half that time again and `Anime_Girl.svg` in twice, because a GPU keeps such arrays in memory. *Not done yet:* every draw has a record for each tile of its bounding box, so a sky that fills a 4K frame writes and reads 32,400 of them although each says the same. Records for the tiles with edges alone, and a run for the rest of a row, would take about 0.2 ms off a 4K picture of such scenes.
+
 Values are kept at more than 8 bits up to the output, so whether a dark gradient shows bands is decided there: a dither and 10-bit output are measured beside this work (`C12` design, 4.14, item 2).
 
 ### 4. A blend mode belongs to a draw or to a group **[binding — the draw's record, and what an overlay can hold over 3D]**
@@ -213,7 +216,7 @@ Refused by name, each with the place where it attaches:
 - **Turbulence** (`feTurbulence`): SVG defines it exactly, and the grain here is not it.
 - **A filter on a clip's own shapes.** A filtered group inside a clipped one is in the first version.
 - **`screen` and `multiply` over 3D,** until the overlay stores three passes and the resolve has a rule for them; every other blend mode over 3D, unless a pass with the scene's samples applies it.
-- **Grain, the conic gradient, and patterns** (a picture paint with repeat, once an author's images are in).
+- **Grain, the conic gradient, and patterns** of drawn things. An image repeats and is mirrored since `P.ImagePaint` (2026-12-24).
 - **The blend modes** not named in section 4 (`color-dodge`, `color-burn`, `hard-light`, `difference`, `exclusion`, and the four of hue and saturation): each is one more line when a scene asks.
 
 ## Children

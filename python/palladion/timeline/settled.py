@@ -13,6 +13,7 @@ import copy
 from palladion import expr as X
 from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
+from palladion.mobject.effects import restate
 from palladion.mobject.handle import settling
 from palladion.mobject.frame import add, linear_of, matmul3, mul
 from palladion.mobject.membership import owner_of, reachable, scene_affine, scene_linear
@@ -215,6 +216,7 @@ class Cut:
                 item._path_moves, item._as_built = False, None
             chain = getattr(item, "target", None)
 
+        self.casts = []
         family = reachable([*item._handles(), *([t] if (t := vars(item).get("tracker")) is not None else ())])
         self.handles = {id(h.node): h for h in _contributors(family) if h.node is not None}
         inner = {id(n): h for h in self.handles.values() for n in nodes_of(h.node)}
@@ -223,10 +225,13 @@ class Cut:
                 h = v._real
                 if h.node is not None:
                     self.handles[id(h.node)] = h
+                self.casts += [(h, *said) for said in v.__dict__.get("_says", ())]
                 for prop in v.__dict__.get("_undrawn_paint", ()):
                     record, key = undrawn_field(v, prop)
                     yield h, prop, tuple(map(self._number, _components(record[key]))), True
         for change in item.changes():
+            if change.node.casts is not None or change.node.parent is not None and change.node.parent.casts is not None:
+                continue  # of a shadow, a glow or a blur: said again of the state (`publish`)
             if id(change.node) in inner:  # a colour of a shape's gradient
                 if resumes_binding(change.node, change.prop):
                     continue  # it follows a value, which comes back at the end
@@ -255,5 +260,7 @@ class Cut:
         with settling(), plain_reads.Off():
             for h, prop, result, style in self.writes:
                 self.state.settle_field(self.item, h, prop, result, style, self.reason)
+            for h, kind, given, changes in self.casts:
+                restate(self.state.touch(h), kind, given, changes)
             for placed in vars(self.item).get("_placed_in", ())[-1:]:  # what `place_in` leaves an object knowing
                 placed.settle(self.state, self.item.mobjects[0])

@@ -460,6 +460,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
     if (step.kind == Kind::Paint ||
         (step.kind == Kind::Property && (step.property == P::Visible || step.property == P::LayerOpacity)))
       need[j] = present_[n];
+    if (p.fades && opacity_of[j] >= 0) join(need[std::size_t(opacity_of[j])], present_[n]);  // its group's
     if (p.draws_2d()) join(need[opacity_of[j] >= 0 ? std::size_t(opacity_of[j]) : j], present_[n]);
   }
 
@@ -533,13 +534,15 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
       case Kind::Content: break;  // the graph's waits, above
       case Kind::Gradient:
         if (p.in_paint_box()) at(geometry_step[n]);
-        for (const auto& use : {p.fill_paint, p.stroke_paint}) {
-          if (!use) continue;
+        p.each_paint([&](const eval::NodePrep::PaintPrep& use) {
           const auto of = [&](std::uint32_t node, P q) { at(prop_step[std::size_t(node) * K + std::size_t(q)]); };
-          for (P q : eval::kGradientProps) of(use->node, q);
-          for (std::uint32_t stop : use->stops)
+          for (P q : eval::kGradientProps)
+            if (!use.image) of(use.node, q);
+          for (P q : eval::kImageProps)
+            if (use.image) of(use.node, q);
+          for (std::uint32_t stop : use.stops)
             for (P q : eval::kStopProps) of(stop, q);
-        }
+        });
         break;
     }
   };

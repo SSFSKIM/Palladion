@@ -29,6 +29,7 @@ enum NalType : uint8_t {
     kAud = 35,
     kEos = 36,
     kEob = 37,
+    kPrefixSei = 39,
     kSuffixSei = 40,
 };
 inline uint8_t nalType(uint8_t firstByte) { return firstByte >> 1 & 0x3F; }

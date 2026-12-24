@@ -157,9 +157,26 @@ TEST(SceneWorld, TheLensAndTheNearFade) {
   w.s.base(w.camera, P::FocusDistance, constant({10}));
   const auto d = described(opened(w, 2), 0);
   if (!d) return;
-  ASSERT_EQ(d->world.size(), 3u) << "what is nearer than half a unit shows nothing";
+  ASSERT_EQ(d->world.size(), 3u) << "what is nearer than a fortieth of the frame's distance shows nothing";
   EXPECT_FLOAT_EQ(d->world[0].blur, float(0.1 * 20 * 30 / (40 * 10)));
   EXPECT_EQ(d->world[1].blur, 0);
+  EXPECT_FLOAT_EQ(d->world[2].opacity, 0.5f);
+}
+
+TEST(SceneWorld, ACloseSceneShowsItsLayers) {
+  // The frame's own distance is 1, and so the fade ends at a fortieth of a unit.
+  World w;
+  w.node(w.camera).kind.AsCamera()->frame_distance = 1;
+  const auto sharp = w.layer(0.4), near = w.layer(0.0375), far = w.layer(0.8), behind = w.layer(0.02);
+  for (const std::uint32_t l : {sharp, near, far, behind}) w.square(l);
+  w.s.base(w.camera, P::Aperture, constant({0.01}));
+  w.s.base(w.camera, P::FocusDistance, constant({0.4}));
+  const auto d = described(opened(w, 2), 0);
+  if (!d) return;
+  ASSERT_EQ(d->world.size(), 3u);
+  EXPECT_FLOAT_EQ(d->world[0].blur, float(0.01 * 20 * 0.4 / (0.8 * 0.4)));
+  EXPECT_EQ(d->world[1].blur, 0);
+  EXPECT_EQ(d->world[1].opacity, 1);
   EXPECT_FLOAT_EQ(d->world[2].opacity, 0.5f);
 }
 
@@ -360,6 +377,11 @@ TEST(SceneWorld, AnyTreeWithLayersIsTheEvaluatorsOwn) {
           if (!still) moving(groups.back());
           if (pick(3) == 0 && !still) s.tween(groups.back(), P::LayerOpacity, any(), constant({1}), constant({real(0, 1)}));
           if (pick(3) == 0) s.pkg->composition->nodes[w.square(groups.back(), 0, 0.7)]->part = S::Part::Clip;
+          if (pick(2)) {  // its opacity, and what reaches it from above, is its picture's
+            w.node(groups.back()).isolate = true;
+            if (pick(2)) s.base(groups.back(), P::Opacity, constant({real(0.2, 1)}));
+            if (pick(2)) w.node(w.square(groups.back(), 0, 0.5)).blend = S::BlendMode::Multiply;
+          }
           continue;
         }
         const auto d = w.square(parent, pick(2) ? 0.1 : 0);

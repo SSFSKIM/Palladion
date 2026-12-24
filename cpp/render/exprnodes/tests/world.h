@@ -24,6 +24,7 @@
 #include "palladion/graph/plan.h"
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
+#include "palladion/ir/schema.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
@@ -181,7 +182,17 @@ struct SurfaceCase {
 struct Resources {
   std::map<ir::Hash, std::vector<std::uint8_t>> bytes;
   ir::Hash add(const eval::Graph& g) {
-    std::vector<std::uint8_t> b = eval::serialize(g);
+    eval::Graph kernel = g;  // its tables among the resources, and named by content
+    for (const auto& [index, t] : g.tables) {
+      flatbuffers::FlatBufferBuilder fbb;
+      fbb.ForceDefaults(true);
+      fbb.Finish(schema::CreateSampledFunctionDirect(fbb, t->domain_min, t->domain_max, t->dims, &t->values, t->corners));
+      std::vector<std::uint8_t> table(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+      if (kernel.contents.size() <= index) kernel.contents.resize(index + 1);
+      kernel.contents[index] = ir::blake3(table);
+      bytes.emplace(kernel.contents[index], std::move(table));
+    }
+    std::vector<std::uint8_t> b = eval::serialize(kernel);
     const ir::Hash h = ir::blake3(b);
     bytes.emplace(h, std::move(b));
     return h;
