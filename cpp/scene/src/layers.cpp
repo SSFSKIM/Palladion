@@ -237,7 +237,7 @@ LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step
   return out;
 }
 
-std::array<double, 4> LayerRule::box(std::uint32_t node, const Affine2d& m, const Scene& sc, double grown) const {
+std::array<double, 4> LayerRule::covered(std::uint32_t node, const Affine2d& m, const Scene& sc, double grown) const {
   const EvaluatedNode& n = sc.node(node);
   if (!e_.nodes[node].whole || !n.paints || !n.paints->fill) return box_of(n.local_bounds, m, grown);
   const eval::EvaluatedPaint& blurred = *n.paints->fill;
@@ -246,7 +246,7 @@ std::array<double, 4> LayerRule::box(std::uint32_t node, const Affine2d& m, cons
     const eval::NodePrep& p = e_.nodes[x];
     if (x != blurred.source && p.part != S::Part::Content) return;
     if (p.draws_2d()) {
-      const auto own = box(x, eval::affine2(relative(sc, x, blurred.source)), sc, sc.node(x)[P::StrokeWidth][0] / 2);
+      const auto own = covered(x, eval::affine2(relative(sc, x, blurred.source)), sc, sc.node(x)[P::StrokeWidth][0] / 2);
       for (std::size_t k = 0; k < 2; ++k) all.min[k] = std::min(all.min[k], own[k]), all.max[k] = std::max(all.max[k], own[k + 2]);
     }
     for (const std::uint32_t c : p.children) self(self, c);
@@ -283,7 +283,7 @@ std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed>
     const Affine2d& m = places.back();
     for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
       const double width = d->stroke ? (widths.in_view ? d->width_in_view : double(d->stroke->width)) / size : 0;
-      const auto box = boxes.emplace_back(box(l.node, m, sc, width / 2));
+      const auto box = boxes.emplace_back(covered(l.node, m, sc, width / 2));
       const double area = std::max(0., box[2] - box[0]) * std::max(0., box[3] - box[1]);
       all = {std::min(all[0], box[0]), std::min(all[1], box[1]), std::max(all[2], box[2]), std::max(all[3], box[3])};
       const auto& path = d->geometry.path;
