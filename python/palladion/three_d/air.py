@@ -215,8 +215,13 @@ class Haze(InTheAir):
 
 
 # -- the glow of a solid (`P.Glow`, mobject/effects.py) --------------------------------------------------------------------
-# It is a halo stretched over the solid's own box and as much further as the glow's size says, a child of the solid's node: so
-# it moves, turns, fades and comes and goes with it. Where the glow makes the solid white, the solid sends out light itself.
+# It is a halo stretched over the solid's own box and further, a child of the solid's node: so it moves, turns, fades and comes
+# and goes with it. Its light is as bright at the solid's outline as its strength says, not in the middle, which the solid
+# hides. What glows sends out light itself: some of its own colour, and white as far as the glow makes it white.
+_CORE = .15
+_REACH = 1.5  # how much further than the glow's size its last, faint light lies
+_RIM = .5     # the light at the outline, of the glow's colour
+_OWN = .5     # the light of the solid, of its own colour
 _BRIGHT = 3.0  # the light of a solid that its glow turns all white
 
 
@@ -249,7 +254,7 @@ def glow_of(source, spec, share: int, fixed: tuple):
     if share == _WHITE:
         source.add(lengths)
         return Cast("glow", (), lengths, None, share, fixed)
-    halo = Density(kind="halo", core=.15, type_name="Glow")
+    halo = Density(kind="halo", core=_CORE, type_name="Glow")
     halo.casts = "glow"
     source.add(halo, lengths)
     cast = Cast("glow", (halo,), lengths, None, share, fixed)
@@ -258,18 +263,36 @@ def glow_of(source, spec, share: int, fixed: tuple):
     return cast
 
 
+def _through(rho):
+    """What a line of sight that passes a halo's middle at `rho` of its radius gets of its light, times a constant."""
+    h, p = X.sqrt(1 - rho * rho), X.sqrt(rho * rho + _CORE * _CORE)
+    return X.arctan2(h, p) / p - h / (1 + _CORE * _CORE)
+
+
+def _own_colour(src) -> tuple | None:
+    """The one colour of a solid; None where a picture or a palette gives it many."""
+    from .images import worn
+
+    return None if src.color_by is not None or worn(src, "color") is not None else tuple(src.read("base_color", k) for k in range(3))
+
+
 def tie_glow(h, casts) -> None:
     """Writes how the glow of `h` follows from its numbers and from the solid."""
     src, (middle, half) = h.node, _box(h)
     size = [X.maximum(abs(src.read("scale", k)), .01) for k in range(3)]
+    own, light = _own_colour(src), [0.0, 0.0, 0.0]
     for cast in casts:
         if not cast.draws:
             white = X.minimum(X.maximum(cast.lengths.read("value", 1), 0.0), 1.0) * _BRIGHT
-            src.emission = (white, white, white)
+            light = [v + white for v in light]
             continue
-        halo = cast.draws[0]
+        halo, reach, strength = cast.draws[0], cast.lengths.read("value", 0) * _REACH, X.maximum(cast.lengths.read("value", 1), 0.0)
         halo.translation = middle
-        halo.scale = tuple(v + cast.lengths.read("value", 0) / s for v, s in zip(half, size))
-        halo.strength = X.maximum(cast.lengths.read("value", 1), 0.0)
+        halo.scale = tuple(v + reach / s for v, s in zip(half, size))
+        k = sorted(range(3), key=lambda k: half[k])[1]  # its outline: of a stick across it, of a plate along it
+        halo.strength = strength * _RIM * _through(0.0) / _through(X.minimum(half[k] * size[k] / (half[k] * size[k] + reach), .95))
+        if own is not None:
+            light = [v + X.minimum(strength, 2.0) * _OWN * c for v, c in zip(light, own)]
         if not cast.fixed[0]:  # of no colour of its own
             halo.base_color = tuple(src.read("base_color", k) for k in range(3))
+    src.emission = tuple(light)

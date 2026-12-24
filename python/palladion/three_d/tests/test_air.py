@@ -10,7 +10,7 @@ from palladion.core import Density
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject.frame import quaternion_matrix
+from palladion.mobject.frame import is_live, quaternion_matrix
 from palladion.theme.colors import srgb_to_linear
 
 BACKGROUND = "#203040"
@@ -143,6 +143,12 @@ def test_a_solid_glows_round_its_own_size():
     assert halo_of(ball.copy()) is not halo
     dark = P.Sphere(glow=True).set_glow(False)
     assert not any(isinstance(n, Density) for n in dark.node.children) and not packed(dark)
+
+
+def test_what_glows_shines_in_its_own_colour_unless_a_picture_gives_it_many():
+    plain, painted = P.Sphere(glow=True), P.Sphere(color=P.ImagePaint(np.full((2, 2, 3), 90, np.uint8)), glow=True)
+    packed(plain, painted)
+    assert any(is_live(v) for v in plain.node.base("emission")) and not any(is_live(v) for v in painted.node.base("emission"))
 
 
 def test_a_glow_comes_changes_and_goes():
