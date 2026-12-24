@@ -453,7 +453,8 @@ TEST(TraceDevice, MakesPipelinesFromAToolBuiltModuleAndChecksItsPushedBlock) {
             return b.build();
         }());
         ASSERT_TRUE(f);
-        uint8_t push[kPushBytes] = {};
+        uint8_t push[kPushBytes];
+        std::ranges::fill(push, uint8_t(1));  // no pointer is null, and the device reads through none
         const auto dispatch = [&](uint32_t bytes) {
             Builder b;
             const uint32_t s = b.scratch(256);
