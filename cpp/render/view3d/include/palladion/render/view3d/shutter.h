@@ -128,6 +128,8 @@ float depth_range(const scene::View&, std::uint32_t step);
 /// what both views hide is looked up too; false only where a test or a timing asks what that is worth.
 /// `cards`: with what draws frames whose cards are read as pictures (after the 2D function's layers).
 void register_shutter(graph::Registry&, std::uint32_t fits = 64, bool under = true, bool cards = false);
+/// The most pixels past the picture's edges that a view of a moving shutter reaches.
+std::uint32_t most_margin(std::uint32_t height);
 /// The four other kinds and engine.surfaces.under.wide; after register_shutter, register_surfaces and
 /// register_lit. The same `fits`.
 void register_shutter_lookup(graph::Registry&, std::uint32_t fits = 64);

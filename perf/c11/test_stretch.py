@@ -137,7 +137,16 @@ def test_a_finished_files_frames_stand_beside_the_drawn_ones_of_the_same_number(
     grey[:, 8:20, 10:30] = 200
     for k, picture in enumerate(grey):
         stretch.write_png(tmp_path/f"all/{k}.png", picture)
-    (tools/"palladion").write_text(f'#!/bin/sh\n[ "$1" = frame ] || exit 0\nwhile [ "$1" != --frame ]; do shift; done\ncp {tmp_path}/all/$2.png "$4"\n')
+    # From frame 10 on there is 3D, and its picture is right only with the blur.
+    (tools/"palladion").write_text(f"""#!/bin/sh
+[ "$1" = frame ] || exit 0
+while [ "$1" != --frame ]; do shift; done
+at=$2; to=$4; shift 5
+[ $at -lt 10 ] && has=false || has=true
+[ $has = false ] && [ "$1" = --shutter-angle ] && at=0
+[ $has = true ] && [ "$1" != --shutter-angle ] && at=0
+cp {tmp_path}/all/$at.png "$to"; echo "{{\\"tier1\\": $has}}"
+""")
     (tools/"palladion").chmod(0o755)
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-framerate", "60", "-i", tmp_path/"all/%d.png", "-vf", "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd,format=yuv420p10le",
                     "-c:v", "ffv1", tmp_path/"movie.mkv"], check=True)
