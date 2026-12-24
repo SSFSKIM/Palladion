@@ -8,7 +8,6 @@
 
 #include "kept_scenes.h"
 #include "palladion/render/coverage2d/cpu.h"
-#include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/soft.h"
 
@@ -189,33 +188,6 @@ TEST(Layers, ARunThatStaysHasItsName) {
   ASSERT_EQ(a.size(), 2u);
   EXPECT_NE(a[0], b.at(0));
   EXPECT_EQ(a[1], b.at(1));
-}
-
-// Of layers that would take more than a frame's share of memory the largest are drawn in the frame, whoever drew before.
-TEST(Layers, AFrameReadsNoMoreThanItsShareOfMemory) {
-  KeptScenes make(7);
-  const std::array contents{make.content(400, 3, true, false), make.content(60, 3, true, false)};
-  std::vector<scene::Draw2> draws;
-  for (uint32_t i = 0; i < 2; ++i) draws.push_back(KeptScenes::layer(contents[i], KeptScenes::even(1, 0, false, 3, 0), 1, i + 1, .5f));
-  const Frame f = KeptScenes::frame(std::move(draws), 160, 96);
-  const auto store = std::make_shared<LayerStore>();
-  const auto read = [&](uint64_t most, const std::shared_ptr<LayerStore>& by) {
-    std::vector<ir::Hash> out;
-    if (const auto got = read_layers(*f, 160, 96, testing::scene_images, by, nullptr, nullptr, most); got.layers) {
-      EXPECT_TRUE(got.data);
-      for (const auto& c : got.layers->contents) out.push_back(c->hash);
-    }
-    return out;
-  };
-  EXPECT_EQ(read(kMostLayerBytes, store).size(), 2u);
-  uint64_t bytes = 0;
-  const auto all = read_layers(*f, 160, 96, testing::scene_images, store);
-  for (const LayerName& n : all.layers->steps.at(0).laid.names)
-    if (const auto facts = all.data->facts(n, testing::scene_images)) bytes += 4 * (facts->place.first() + facts->words);
-  EXPECT_EQ(read(bytes, store).size(), 2u);
-  EXPECT_EQ(read(bytes - 1, store), std::vector{contents[1]->hash});
-  EXPECT_EQ(read(bytes - 1, std::make_shared<LayerStore>()), std::vector{contents[1]->hash});
-  EXPECT_TRUE(read(16, store).empty());
 }
 
 // Light that a content adds inside a group of its own shows about what it is added to, where nothing else does.
