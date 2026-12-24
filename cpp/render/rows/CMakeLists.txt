@@ -9,4 +9,4 @@ add_executable(pld_rows_gpu_test tests/rows_gpu_test.cpp)
 target_compile_options(pld_rows_gpu_test PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 target_include_directories(pld_rows_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests"
                                                      "${CMAKE_SOURCE_DIR}/cpp/render/exprnodes/tests")
-target_link_libraries(pld_rows_gpu_test PRIVATE pld_rows pld_gpu_testkit pld_eval_testing pld_motion_composite GTest::gtest_main pld_gpu_test_guard)
+target_link_libraries(pld_rows_gpu_test PRIVATE pld_rows pld_ir_build pld_gpu_testkit pld_eval_testing pld_motion_composite GTest::gtest_main pld_gpu_test_guard)
