@@ -38,7 +38,7 @@ def test_an_edge_goes_with_its_shape() -> None:
     got, K = written(scene), fb.NodeKind
     assert len(got[K.Edge]) == 4 and K.EdgePlace not in got and len(got[K.ImagePaint]) == 1
     assert leaf.node.edge is None and scene.to_wire() == scene.to_wire()  # what is written is not the script's
-    with pytest.raises(AttributeError, match="has no edge of its own"):
+    with pytest.raises(ValueError, match="has no edge of its own"):
         plain.edge  # noqa: B018
 
 
@@ -56,7 +56,7 @@ def test_it_grows_with_its_shape() -> None:
     big = P.Circle(1, fill_opacity=1).set_edge([(P.LEFT, .1), (P.RIGHT, .3)]).scale(2).shift(P.UP)
     edge, node = made(big), big.node
     size, up = float(node.base("scale")[0]), node.base("translation")[:2]
-    wide = next(float(a.value) for a in edge.base("soft").args if a.value is not None)  # of the tracker's own number
+    wide = float(edge.base("soft").args[-1].value)  # of the tracker's own number
     assert np.isclose(wide * size, 2)
     assert np.allclose(np.multiply(edge.children[1].base("translation")[:2], size) + up, (2, 1))
 

@@ -19,7 +19,6 @@ from palladion.expr import Expr
 from palladion.mobject.effects import _number, _one_color
 from palladion.mobject.handle import Mobject
 from palladion.mobject.tracker import ValueTracker
-from palladion.mobject.values import fold
 
 from . import node as _paint
 
@@ -88,11 +87,12 @@ def edged(h, soft, grain, colors) -> SoftEdge | None:
             if by_direction:
                 raise
     if soft is True:
-        soft = .15 if box is None else .4 * min(v for v in box[:2] if v > 0)
-    said = SoftEdge(ValueTracker(1.0 if places else _number("how soft an edge is", soft)), ValueTracker(_number("an edge's grain", grain)),
+        soft = .15 if box is None else .2 * min(v for v in box[:2] if v > 0)
+    grain = _number("an edge's grain", grain)
+    if not isinstance(grain, Expr) and grain > 1:
+        raise ValueError(f"an edge's grain is from 0, none, to 1, all of it, not {grain:g}")
+    said = SoftEdge(ValueTracker(1.0 if places else _number("how soft an edge is", soft)), ValueTracker(grain),
                     {"places": places, "colors": _colors(colors)})
-    if not isinstance(fold(said.grain.get_value()), Expr) and float(said.grain.get_value()) > 1:
-        raise ValueError(f"an edge's grain is from 0, none, to 1, all of it, not {float(said.grain.get_value()):g}")
     for node, place in mine:
         node.edged = Edged(said, place, getattr(node, "points", None), box)
     _ANY = True
@@ -161,7 +161,7 @@ def grains() -> np.ndarray:
     """The picture a grain is taken from: clumps of two sizes, as many of each brightness, going on past its sides."""
     rng = np.random.Generator(np.random.PCG64(20))
     out = np.zeros((_SIDE, _SIDE))
-    for much, times in ((1.0, 1), (.55, 6)):
+    for much, times in ((1.0, 1), (.45, 4)):
         z = rng.random((_SIDE, _SIDE)) - .5
         for _ in range(times):  # each a small blur round the corner
             for axis in (0, 1):
@@ -197,12 +197,21 @@ def _made(node) -> None:
         for at, color, opacity in said.said["colors"]:
             stops.add(s := GradientStop())
             s.offset, s.fill_color, s.opacity = at, color, opacity
-    if isinstance(said.grain.value, Expr) or said.grain.value > 0:
-        node.add(grain := ImagePaint(grains(), wrap=("repeat", "repeat"), type_name="EdgeGrain"))
-        side = _SIDE * _PIXEL
-        out.grain, out.strength = PaintUse(grain, _paint._through(inner, (side, 0.0, 0.0, side, 0.0, 0.0)), "user"), said.grain.value
+    out.strength = said.grain.value
     node.add(out)
     node.edge = out
+
+
+def _grained(node) -> None:
+    """Gives the edge its grain's picture, if it ever has a grain."""
+    grain, edge = node.edged.said.grain.node, node.edge
+    v = grain.base("value")
+    if not grain.clips("value") and not isinstance(v[0], Expr) and v[0] == 0:
+        edge.strength = 0.0
+        return
+    side, inner = _SIDE * _PIXEL, _paint._inverse(node.edged.now(node))
+    node.add(picture := ImagePaint(grains(), wrap=("repeat", "repeat"), type_name="EdgeGrain"))
+    edge.grain = PaintUse(picture, _paint._through(inner, (side, 0.0, 0.0, side, 0.0, 0.0)), "user")
 
 
 def _nodes(*roots) -> list:
@@ -225,7 +234,7 @@ def place(core, compiler) -> None:
 
 
 def settle(core) -> None:
-    """Makes the edges of what came with the compile."""
+    """Makes the edges of what came with the compile, and the grain of all."""
     if not _ANY:
         return
     nodes = _nodes(core.root)
@@ -234,5 +243,7 @@ def settle(core) -> None:
         if isinstance(node, Morph) and any(id(n) in some for n in (node.source, node.target)):
             raise SceneInvalid("a shape with a soft edge does not turn into another yet: fade from one to the other, `P.FadeOut(a)` and "
                                "`P.FadeIn(b)`, or take the edge off, `a.set_edge(None)`", node.site)
-        if id(node) in some and node.edge is None:
-            _made(node)
+        if id(node) in some:
+            if node.edge is None:
+                _made(node)
+            _grained(node)

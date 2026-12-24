@@ -1,6 +1,6 @@
-# A paint that knows its shape's edge, and lines whose width varies (C2): a proposal
+# Soft edges, and lines whose width varies (C2)
 
-2026-12-24, `C2-shapes-svg`. Status: agreed with `palladion-architecture-design` (it replaces the varying line alone, and `C2-shapes-svg` builds it, its part of the kernels included). The trial is done, in numpy and in kernels timed by themselves; nothing is in the engine.
+2026-12-24, `C2-shapes-svg`. Status: agreed with `palladion-architecture-design`. Lines of varying width and the soft edge are built; pictures along a line are not. The soft edge came out simpler than the proposal this page was: what changed and why is in "What the proposal had".
 
 ## Why
 
@@ -27,124 +27,95 @@ A line of varying weight alone ranks 13th of 15, so it is not worth an engine st
 - `fox.png`, a new one: flat with even lines; the same with lines of varying width; with washes that stop short of the line, dry darker where their edge is crisp and break up in the paper's grain where it is soft, and a dry brush. The varying width alone turns a diagram's line into a drawn one, which is more than its rank says.
 - `wide-nearest.png`, `wide-gaussian.png`: shapes softer than they are wide. They changed the formula (below).
 
-## One idea
+## A soft edge
 
-**A path carries a number at each of its points, and a paint may read the edge.**
+**An edge belongs to a fill, whatever the fill is painted with.** `Path2D.edge` names an `Edge`: how wide it is, places where it is wider or narrower, colours across it, a grain. A colour, a gradient, a picture, a mix of light or a form under a lamp all end by it in the same way. It is no paint of its own, so nothing has to be said twice and a new paint has soft edges from its first day.
 
-1. *Numbers on points.* Beside its x and y each point of a path, control points included, has two more numbers: a width, and its distance along the path at rest. They are coordinates of the curve like the other two: whatever cuts, bends, mixes or chooses paths (trim, dash, warp, morph, `C2-rigs`' drawings bent by marks, `P.Drawings`) either treats them as it treats x and y or leaves them as they are, so a width stays where it was drawn on the shape and a brush does not crawl when the line bends. A path without them has width 1 everywhere, as today, and carries nothing.
-2. *An edge paint.* For a pixel it finds how deep in the edge it lies: `t`, which is -1/2 where the softness begins inside, 0 on the outline and 1/2 where it ends outside; and how far along the outline the nearest place is, `s`. Its colour is a list of stops at `t`, or a picture at (`s`, `t`).
-3. *Grain moves the place where the stops are read*, by a picture's value less a half, most in the middle of the edge and not at all where the edge is hard. So a soft edge is made of grains and not of a blur, whatever its stops. The picture lies on the page (paper's tooth) or runs along the edge (a brush's hairs); both were tried on the scholar and both serve.
+What each look is then:
 
-What each look is then, with no further machinery:
-
-| Look | Edge paint |
+| Look | Edge |
 |---|---|
-| Light or shade, soft here and hard there | one colour, opaque at -1/2 and clear at 1/2, over the widths; clipped to the part by the `Layer` that exists |
-| The warm band at the turn of light | a colour that is there only between -.2 and .6 |
-| Rim light | clear further in than `w`; the widths make it uneven |
-| Wash, darker at its edge | the wash, and over it a line of varying width that is gone where the wash's edge is soft; one that stops short of the line has its stops moved inward |
-| Edge that breaks up in grain | `grain=` |
-| Brush, pencil, dry ink along a line | a picture at (`s`, `t`) on a stroke |
+| Light or shade, soft here and hard there | places: a direction, or an object that is followed |
+| Penumbra, a shadow softer the further it falls | the same |
+| Wash, darker at its rim | colours across the edge, multiplied into the fill |
+| Rim light, the warm band where light turns | the same, clear further in |
+| Edge that breaks up in the paper or the brush | grain |
 
-## What an author writes
+### What an author writes
 
 ```python
-shade = P.Difference(face, P.Circle(1.1).shift(.4*P.UR), fill_color="#7a3b2e", fill_opacity=.5, stroke_width=0)
-shade.set_edge(soft={P.LEFT: 0, P.DOWN: .3})             # hard on the left, soft by .3 units at the bottom
-shade.set_edge(grain=P.ImagePaint("art/paper.png", width=3))   # and what is soft breaks up in the paper's grain
-head = P.Layer(face, shade, clip=face)
-scene.play(shade.animate.shift(.2*P.LEFT).set_edge(soft=.1))
-
-stroke = P.Arc(1, stroke_width={0: 0, .2: 9, 1: 2})      # a pen that presses and lifts
-stroke.set_stroke(color=P.ImagePaint("art/brush.png", along=True, width=3))
-wash = P.Circle(2, fill_color=P.EdgeGradient({-1: "#eabf7e", -.1: "#cf9a55", 0: ("#cf9a55", 0)}, width=.2))
-brow = P.trace("head.png").select(inside=place)          # its lines come with the widths they were drawn with
+shade.set_edge(.3)                                       # .3 units wide, half of it inside
+shade.set_edge([(P.LEFT, 0), (P.DOWN, .3)])              # hard on the left, soft at the bottom
+shade.set_edge([(lamp, 0), (hem, .4)], grain=.7)         # by objects, which it follows; broken up
+wash.set_edge(.5, colors={0: P.WHITE, .45: "#c9a27a", .5: ("#c9a27a", 0)})
+scene.play(shade.edge.soft.animate.set_value(.5))
 ```
 
-- A width that varies goes wherever a width goes, written as a dict from a place to a number. A place is a share of the length from 0 to 1, or a point: the nearest place on the outline. Between two places it changes smoothly along the outline.
-- `soft` counts in the scene's units and grows with the shape. `stroke_width` keeps its unit and grows with nothing, as today.
-- They animate like any other number, and between two dicts of the same places.
+- Said of a group or an artwork, it is one edge for all its shapes, by directions in the box of the whole.
+- A width counts in the scene's units where it is said, and grows with the shape from then on.
+- Said by itself, `set_edge()`, it is a tenth of the smaller side.
+- Colours without opacities go out as a plain edge does; with one opacity said, all are as said.
 
-## How the renderer draws it
+### What a pixel shows
 
-**Lines of varying width: on the CPU, in the stroker alone.** The 2D function's strokes are outlines made on the CPU (`cpp/curve/src/stroke.cpp`) and filled by the non-zero rule. With widths that outline is the envelope of circles along the line; everything after it stays as it is, on the GPU too, and a line that keeps its width runs the code it runs today. The path's hash takes the widths, so keys and kept outlines are right without a rule.
+The outline's inside is seen through a round kernel of finite reach, `(1 - r^2)^2`, whose diameter is the softness, but never less than a pixel's own width. For an outline of straight pieces the share that lies inside is, at every pixel exactly,
 
-**The softness: a blur whose width varies, exact at every pixel.** The first form tried was the usual one, distance to the nearest edge over the width there. It is right while the softness is less than the shape is wide. Beyond that it draws the shape's skeleton as bright ridges and mitres its corners, which no soft shadow has (`wide-nearest.png`), and light laid on thin forms is just that case.
+    share = | winding - sum over the pieces nearer than R of +-term |
+    term  = 1/(2 pi) (the angle under which the piece, cut to the disc, is seen + h p * the integral of (-3 + 3 q - q^2) along it)
 
-What replaces it is the amount of a Gaussian, centred on the pixel, that falls inside the outline. For an outline of straight pieces that amount is its winding number less one term for each piece nearer than four standard deviations, and the term is a known function (Owen's T, four evaluations of an exponential at each end). So:
+with `p = 1/R^2`, `h` the distance to the piece's line and `q` the squared distance over `R^2`: one arc tangent and a small polynomial a piece. The page's trial had a Gaussian and Owen's T, sampled in a pass of its own and read back by a spline.
 
-- with one width it equals a Gaussian blur of the shape (star, L and flower at the smaller widths: within .001 to .02 of a blur computed on pixels, where the difference is mostly that blur's own sampling);
-- with width 0 it is the hard edge, and it goes from one to the other along the outline without a seam;
-- it is worked out where it is read: nothing to make again when the shape bends, no passes, no margins, no picture kept;
-- far pieces add nothing, so a cell needs only the near ones.
+- Nothing is made beforehand or kept: no pass, no margin, no picture. What bends costs what stands still costs.
+- With one width it is that blur of the shape. With width 0 it is a hard edge, and it goes from one to the other along the outline without a seam. Shapes thinner than their softness fade as they should, with no ridge along their middle.
+- **The width at a pixel is a mean over the places**, each weighed by 1 / its distance squared. So the outline carries no numbers: any path has such an edge, also one that morphs, comes from operations or has forty contours, and a place may be an object that moves.
+- With colours, `t` is the depth at which a straight edge would show the same share: -1/2 where the edge begins inside, 0 on the outline, 1/2 at its end. So a colour lies equally deep on every shape.
+- **Grain** moves `t` by the grain's value less a half, `t' = (t + s (g - 1/2)) / max(1 - s, the least that a pixel resolves)`, where `s` is the strength times how much wider the edge is than a pixel. At strength 1 the edge is grains alone, as many as the share was; a hard edge has none; and where a figure is so small that a grain is less than a pixel, the edge is soft again. The SDK's own grain has as many pixels of each value, which is what keeps the mean.
+- Where the path has a drawing at rest (`Path2D.rest`), the grain lies on that, so paper does not slide on an arm that bends.
 
-`t` is then the depth at which a straight edge would show the same amount, so stops, seams and grain mean the same on every shape. The width at a pixel is the mean of the outline's near it, each piece weighed by nearness up to twice the nearest distance, which has no jump where two places are equally near.
+Contours that lie the other way round, or inside what is filled already, are turned or left out first, so that the inside is winding 1. Contours that cross each other stay as they are: the edge about the crossing is slightly wrong, and a figure eight shows a thin gap there. `P.Union` mends it.
 
-**By cells, in two steps.** What is drawn is the shape grown by its reach. For each cell of 16 by 16 pixels that the reach touches, the CPU lists the pieces that count for some pixel in it, and nothing else is read.
+### In the kernels
 
-1. *A pass of its own* works out the share at samples: every pixel of a cell where the edge is hard, and every 2, 4, 8 or 16 pixels where it is soft, at most one sigma of the cell's least width apart.
-2. *The paint kernel* reads them: a sample as it is, or a Catmull-Rom spline over 4 by 4 of them.
+A draw with an edge covers the rectangle that the edge reaches, and is a rare paint: only tiles with one run that code. `PAINT_MORE` names the edge's record and the record names what stood there, so every paint is as it was. The record: 24 words, two for each cell of 16 to 256 pixels, the lists, the pieces near enough (four words each: two ends) and the places (four words). `cpp/render/coverage2d/src/edge.cpp` makes it, `edge_read.cpp` reads it on the CPU and `shaders/coverage2d/coverage2d_soft_edge.slang` in the kernels, bit for bit alike.
 
-The spline is off by less than one code of 255 from the share worked out at every pixel (one shape; half of the pixels by .03, 99 of 100 by .5). One case must be handled: a sample that lies exactly on the outline is not a piece to skip but half inside, so its distance from the piece's line is held at 1e-5 px or more, on the side that the winding's test gives it.
+Times on an L4: not measured yet.
 
-Times on the L4, in ms, eight runs in one submission, the least of 25 (2026-12-24, Slang on Vulkan, outside the engine). Every shape is a lobed ellipse of 64 straight pieces whose softness goes from 0 to half its size:
+A fill far enough zoomed in to be re-based is cut at the frame's margin; the cut's own sides are edges too, so with an edge the margin is as much wider as the edge reaches (`RebaseInput::soft`).
 
-| Frame | Shapes, each of the frame | Every piece at every pixel, nearest edge | By cells, nearest edge | By cells, Gaussian at every pixel | **By samples, Gaussian** (samples + reads) |
-|---|---|---|---|---|---|
-| 1080p | 40, 2% | .64 | .08 | 1.13 | **.41** (.36 + .05) |
-| 1080p | 100, 2% | 1.98 | .88 | 2.80 | **.99** (.91 + .10) |
-| 1080p | 30, 15% | 2.83 | .20 | 3.78 | **1.12** (.95 + .16) |
-| 4K | 40, 2% | 2.92 | .53 | 3.23 | **1.46** (.82 + .70) |
-| 4K | 100, 2% | 6.66 | .85 | 8.62 | **3.00** (2.03 + 1.05) |
-| 4K | 30, 15% | 11.90 | .83 | 14.16 | **2.76** (1.91 + 1.09) |
+Not yet: an edge on a text, on a clip (a mask is soft), on an in-world card, and on a shape while it turns into another. Refused by name.
 
-So a figure's few dozen light shapes cost about half a millisecond at 1080p. The samples hold still as long as the shape does, so a later version can keep them from frame to frame.
+Later, if frames ask for it: keep the record of a shape that stands still from frame to frame; draw the solid inside of a large shape by the plain path and only its rim by this one.
 
-It is a rare paint, in the kernels that only tiles with one run, as pictures are (`docs/doperpowers/specs/2026-12-23-c2-paints-groups-effects-design.md`, "A paint that few draws use must not slow the others").
+## Lines of varying width
 
-One condition: the outline must not cross itself, or the terms are summed for the wrong inside. The shape operations already give such outlines (`P.Difference` and its kin), and the CPU can pass any other through them.
+A path's points carry a width each, as a share of the stroke's: `PathD.numbers`, `PathData.widths`. They are coordinates of the curve like x and y. Whatever cuts, bends or chooses paths (trim, dash, warp, a rig) treats them as it treats x and y or leaves them as they are, so a width stays where it was drawn. A path without them has width 1 everywhere, as before, and carries nothing.
 
-Considered and not chosen:
+The stroker alone knows them, on the CPU: the outline is the envelope of circles along the line, and everything after it stays as it is, on the GPU too. Checked against the circles themselves on 300 random paths. `P.trace` measures them and writes `data-widths`, which the importer reads. `C2-rigs` takes them through outlines whose points move. A morph of such a line is refused until the morph carries numbers.
 
-- *A blur of varying width made on pixels.* Made again for every bend, never exactly hard, and it knows no place along the edge.
-- *Strips of gradient along the outline.* They overlap in tight corners and leave wedges at blunt ones.
-- *A distance field kept as a picture.* Good for what holds still, and the edge paint can be kept in a layer as any draw is (`render-research`). Figures bend on most frames.
+Next: `stroke_width={0: 0, .2: 9, 1: 2}` in the SDK, a pen that presses and lifts, by shares of the length.
 
 ## Light between two places of a lamp
 
 A light shape that changes into another, with no curves in common, is not an outline: `C2-rigs` found that a mix of the *distances* to the two borders shows one light that travels (`docs/doperpowers/ledgers/2026-12-24-c2-light-between.md`). It is the same paint with another way to `t`, settled with `light-transport`, `C2-rigs`, `cinematic-2d` and `palladion-architecture-design` (2026-12-24):
 
 - `t = (sum(w_k * d_k) + offset) / softness`: any number of distances, each a channel of a picture with a weight that moves in time, and an offset that lets the light swell and shrink. `light-transport` writes it, record and kernels, as a third form of the kept picture.
-- What stands behind `t` is one function for both ways: the stops, in encoded values, and the grain. Whoever gets there first writes it.
+- What stands behind `t` is one function for both ways: the stops, in encoded values, and the grain. `edgeColour` in the paint kernels is that function.
 - `C2-rigs` makes the pictures of distances, and this work writes the author's side.
 
-## The record both kinds share
+## Next: pictures along a line
 
-The edge paint and `render-research`'s textured lines read the same *piece of a path*, listed by cell, so that neither is built twice (`palladion-architecture-design`, 2026-12-24). A piece is straight and stands alone, so a later GPU pass can make the lists without changing the paint:
+A brush, a pencil, dry ink: a picture read at how far along the line a pixel lies and how far across. `render-research`'s textured lines need the same piece of a path, listed by cell, so it is built once (`palladion-architecture-design`, 2026-12-24):
 
 | Words | What |
 |---|---|
 | 0-3 | f32: its two ends in frame pixels, y down |
-| 4 | the width at each end, two half floats: a line's half width, or an edge's softness |
+| 4 | the half width at each end, two half floats |
 | 5, 6 | f32: the distance along at each end, measured on the path at rest |
 | 7 | the line it belongs to, unique in the step; a line that crosses itself takes the maximum of its pieces and not their sum |
 
-Pieces that share an end bit for bit share its numbers too, so both give the same value on the line between them. A list's entry has the first piece, their count, the line, and the winding at the cell's middle, which outlines alone use.
+Pieces that share an end bit for bit share its numbers too. The half floats are rounded to nearest even by one named function, since `f32tof16` may round either way by driver; cutting a curve into pieces depends only on the curve, its widths and the tolerance; a list has no order. The distance along of a trimmed path is that of the whole path, so a brush does not crawl while a line is drawn on.
 
-So that the CPU and a GPU pass can fill the same words (agreed with `render-research`):
-
-- the half floats are rounded to nearest even by one named function, since `f32tof16` may round either way by driver;
-- cutting a curve into pieces depends only on the curve, its widths and the tolerance, in single IEEE operations;
-- a list has no order. The Gaussian's share and the mean width are therefore sums of integers, and of two pieces equally near the one earlier in its line is the nearest.
-
-## What it asks of others
-
-- **The shape of the record in the package:** numbers on `PathData`'s points (and on what makes paths: a morph's two sides, the drawings bent by marks), an edge paint as a node, and a picture's `along`. The schema's number is given at the merge.
-- `C3` (agreed, 2026-12-24): in `cpp/curve`, `path`, `trim`, `dash`, `warp`, `stroke` and `flatten` carry the two numbers; a path without them keeps today's bits. `morph.{h,cpp}` stays as it is, since a change of shape becomes a `LinearPath`, whose sum gets the two as columns. One function splits a curve with its numbers, for trim and for C3's pairing alike. The distance along of a trimmed path is that of the whole path, so a brush does not crawl while a line is drawn on. The evaluator's side starts when `c3/core` is in.
-- `C2-rigs`: the matrix of a bent drawing also makes the widths, or keeps them.
-- `render-research`: agrees the record above; makes the lists on the GPU when lines that change in every frame need it.
-- `light-transport`: a draw's place at rest, which the grain reads so that paper does not slide on a bending arm. Until it is there the grain follows the draw's own space.
-- `C5-3d-light`, `C2-rigs`: `man.light(lamp)` lays such shapes; this gives them the brush.
+The soft edge's pieces are the first four of these words and need no more.
 
 ## Built in the same kernels: brighter than white
 
@@ -155,10 +126,9 @@ So that the CPU and a GPU pass can fill the same words (agreed with `render-rese
 - a blurred picture's cells hold shares of the brightest part, and the draw carries the factor; a shadow takes none;
 - the author writes `brightness=3` or `.set_brightness(3)`. The property, its inheritance (a product down the tree) and the refusal outside a layer with a distance are `C4`'s.
 
-## Order
+## What the proposal had
 
-1. **Lines of varying width,** from `P.trace`'s measured widths to the frame. CPU only. The geometry is done (`c2/line-widths`, 2026-12-24): `PathD.numbers` holds any of width, softness and distance along for each point; trim, dash and warp carry them; `StrokeStyle.widths` strokes them. A line is the union of a round pen's circles, checked against the circles themselves on 300 random paths. Schema 49 has them on `PathData` and `InlinePath`; the evaluator takes them through trim, dash and warp to the frame, and `P.trace` measures them and writes `data-widths`, which the importer reads. A morph of such a line is refused until the morph carries numbers. Next: `stroke_width={share: number}` in the SDK, once `c3/core` is in.
-2. **The edge paint** in both executors, `set_edge`, `EdgeGradient`, grain.
-3. **Pictures along a line.**
-
-1 and 2 do not wait for each other once the numbers are on the points.
+- **Softness as a number at each point of the outline**, beside the width. Places in the plane do the same with no numbers to carry through trims, morphs and operations, on every path, and can follow an object.
+- **A Gaussian by Owen's T**, worked out at samples in a pass of its own and read back by a spline. The kernel of finite reach is exact at each pixel with less work than reading 4 by 4 samples, and there is no pass, no sample grid and no margin to get right.
+- **An edge paint**, a paint beside gradients and pictures. As a part of the fill it goes with all of them.
+- *A blur of varying width made on pixels*: made again for every bend, never exactly hard. *Strips of gradient along the outline*: they overlap in tight corners. *Distance to the nearest edge*: past a shape's own width it draws the shape's skeleton as bright ridges (`wide-nearest.png`).

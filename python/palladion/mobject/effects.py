@@ -681,7 +681,7 @@ class EffectsMixin:
 
     def set_edge(self, soft=True, *, grain=0.0, colors=None):
         """Lets its fill end softly at its outline, `soft` units wide, half of it inside: `shade.set_edge(.3)`; by itself, a
-        fifth of what it is of. `soft` may be pairs of a place and a number, `[(P.LEFT, 0), (P.DOWN, .3)]`: a direction in the box of the shape, or of the group
+        tenth of what it is of. `soft` may be pairs of a place and a number, `[(P.LEFT, 0), (P.DOWN, .3)]`: a direction in the box of the shape, or of the group
         this is said of, or an object, which is followed. `grain`, from 0 to 1, breaks the edge up. `colors` is what the fill
         is multiplied by across it, 0 where the edge begins inside, .5 the outline and 1 its end:
         `{0: P.WHITE, .4: "#d9b48f"}`, each a colour or a pair of it and its opacity. `set_edge(None)` ends it. What
@@ -702,7 +702,7 @@ class EffectsMixin:
         """The edge `set_edge` gave it."""
         edge = self.__dict__.get("_edge")
         if edge is None:
-            raise AttributeError(f"{self!r} has no edge of its own: `set_edge(.3)` gives it one")
+            raise ValueError(f"{self!r} has no edge of its own: `set_edge(.3)` gives it one")
         return edge
 
     def _set_casts(self, kind: str, given, changes: dict):
