@@ -38,6 +38,7 @@ const char* kUsage =
     "  --seed N              another seed gives an independent picture (1)\n"
     "  --samples-times N     N times the points a pixel was found to need (1; a power of two)\n"
     "  --most N              the most points of a pixel (1048576)\n"
+    "  --least N             the fewest points of a pixel in a round (1024)\n"
     "  --only FILE           one byte a pixel, non-zero: draw it; the others are written as NaN\n"
     "  --shutter N|exact     the engine's N steps, or every instant (none: the opening alone)\n"
     "  --angle DEGREES       how much of the frame the shutter is open (360)\n"
@@ -52,6 +53,9 @@ const char* kUsage =
     "  --fill-whole          see-through layers take their whole opacity of the fill, as engines did until 2026-12-24\n"
     "  --places N            a pixel is the mean of 4 (a rotated grid), 8, 16 or 64 places in it, the light at each exact,\n"
     "                        in place of its whole square: what a renderer with so many samples draws at best at edges\n"
+    "  --motion N            draws nothing: how far the corners of what is in the picture move over each of N frames,\n"
+    "                        in pixels, whether or not something hides them\n"
+    "  --unchecked           does not draw again with twice the instants or finer formulas: step_change stays empty\n"
     "  --card-paths          each drawing of a card lit by itself, as engines did until c12/card-pictures\n"
     "  --threads N           (half of the processors)\n"
     "  --leave-out A,B       kinds of content to draw the frame without, named in the record:\n";
@@ -65,8 +69,8 @@ std::string joined(const std::vector<std::string>& v) {
 int run(int argc, char** argv) {
   std::string file, out, look, only;
   std::int64_t frame = -1;
-  bool linear = false, exact = false, held = false;
-  int steps = 0, angle = 360, instants = 64;
+  bool unchecked = false, linear = false, exact = false, held = false;
+  int steps = 0, angle = 360, instants = 64, motion = 0;
   std::string surface;
   scene::Ask ask{.threads = int(std::max(1u, std::thread::hardware_concurrency() / 2))};
   scene::Choices choices;
@@ -86,6 +90,8 @@ int run(int argc, char** argv) {
     else if (a == "--seed") ask.seed = std::stoull(next());
     else if (a == "--samples-times") ask.times = std::uint32_t(std::stoul(next()));
     else if (a == "--most") most = std::uint32_t(std::stoul(next()));
+    else if (a == "--least") ask.least = std::max(16u, std::uint32_t(std::stoul(next())) / scene::kBatches);
+    else if (a == "--unchecked") unchecked = true;
     else if (a == "--only") only = next();
     else if (a == "--threads") ask.threads = std::stoi(next());
     else if (a == "--fill-reach") choices.fill_reach = std::stod(next());
@@ -105,6 +111,7 @@ int run(int argc, char** argv) {
       if (surface != "matte" && surface != "mirror") throw std::invalid_argument("--surface takes matte or mirror");
     } else if (a == "--fill-whole") choices.fill_whole = true;
     else if (a == "--places") ask.places = scene::sample_places(std::stoi(next()));
+    else if (a == "--motion") motion = std::stoi(next());
     else if (a == "--card-paths") choices.card_paths = true;
     else if (a == "--leave-out") {
       std::stringstream s(next());
@@ -115,7 +122,7 @@ int run(int argc, char** argv) {
     } else if (a.starts_with("--") || !file.empty()) throw std::invalid_argument("does not take " + a);
     else file = a;
   }
-  if (file.empty() || out.empty() || frame < 0 || ask.width < 1 || ask.height < 1 || angle < 1 || angle > 360 || instants < 1)
+  if (file.empty() || (out.empty() && !motion) || frame < 0 || ask.width < 1 || ask.height < 1 || angle < 1 || angle > 360 || instants < 1)
     throw std::invalid_argument("needs a package, --frame, --size and --out");
   ask.most = std::max(ask.least, most / scene::kBatches);
 
@@ -132,6 +139,35 @@ int run(int argc, char** argv) {
   if (frame >= evaluator->duration()) throw std::invalid_argument("the scene has " + std::to_string(evaluator->duration()) + " frames");
 
   choices.width = ask.width, choices.height = ask.height, choices.threads = ask.threads;
+  if (motion) {
+    scene::Reader reader(package->container(), *evaluator, choices);
+    scene::World before = reader.at(evaluator->grid().frame_start(frame)).world;
+    for (std::int64_t f = frame; f < frame + motion && f + 1 < evaluator->duration(); ++f) {
+      scene::World after = reader.at(evaluator->grid().frame_start(f + 1)).world;
+      const auto seen = [&](const scene::Camera& c, const scene::Vec& p) -> std::optional<std::array<double, 2>> {
+        const scene::Vec to = p - c.place.at;
+        const double depth = -dot(to, c.place.z), size = c.height * (c.perspective ? depth : 1);
+        if (!(depth > c.near)) return {};
+        return std::array{(dot(to, c.place.x) / size + 0.5 * ask.width / ask.height) * ask.height, (0.5 - dot(to, c.place.y) / size) * ask.height};
+      };
+      std::vector<double> all;
+      std::map<std::string, double> by;
+      for (const scene::Body& a : before.bodies)
+        for (const scene::Body& b : after.bodies)
+          if (a.node == b.node && a.shape->points.size() == b.shape->points.size())
+            for (std::size_t k = 0; k < a.shape->points.size(); k += 1 + a.shape->points.size() / 2000) {
+              const auto p = seen(before.camera, a.place.point(a.shape->points[k])), q = seen(after.camera, b.place.point(b.shape->points[k]));
+              if (!p || !q || (*p)[0] < 0 || (*p)[1] < 0 || (*p)[0] > ask.width || (*p)[1] > ask.height) continue;
+              all.push_back(std::hypot((*p)[0] - (*q)[0], (*p)[1] - (*q)[1])), by[a.name] = std::max(by[a.name], all.back());
+            }
+      std::sort(all.begin(), all.end());
+      const auto share = [&](double s) { return all.empty() ? 0 : all[std::size_t(s * double(all.size() - 1))]; };
+      std::printf("frame %lld: half of them over %.2f, a tenth over %.2f, most %.2f; %zu of %zu bodies over 0.1\n", (long long)f, share(0.5), share(0.9), share(1),
+                  std::size_t(std::count_if(by.begin(), by.end(), [](const auto& m) { return m.second > 0.1; })), by.size());
+      before = std::move(after);
+    }
+    return 0;
+  }
   // The instants: the engine's steps, or for the exact shutter the middles of so many equal parts of it.
   const std::int64_t opens = evaluator->grid().frame_start(frame);
   const auto times_of = [&](int many) -> std::vector<std::int64_t> {
@@ -233,8 +269,8 @@ int run(int argc, char** argv) {
     if (n) c.rms = std::sqrt(c.rms / double(n)), c.noise = std::sqrt(c.noise / double(n));
     changes.push_back(c);
   };
-  if (exact) again("instants", instants * 2, choices);
-  if (reading.formulas && !choices.grid) {
+  if (exact && !unchecked) again("instants", instants * 2, choices);
+  if (reading.formulas && !choices.grid && !unchecked) {
     scene::Choices finer = choices;
     finer.finer *= 2;
     again("formula", instants, finer);
@@ -275,6 +311,7 @@ int run(int argc, char** argv) {
   j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole);
   if (ask.places.empty()) j.kv("pixel", "whole");
   else j.kv("pixel", std::to_string(ask.places.size()) + " places");
+  j.kv("least", int(ask.least) * scene::kBatches);
   j.kv("seed", (unsigned long long)ask.seed).kv("tolerance", ask.tolerance).kv("samples_times", int(ask.times));
   j.key("samples").obj().kv("min", drawn ? int(fewest) : 0).kv("mean", drawn ? points / double(drawn) : 0).kv("max", int(highest)).end();
   j.kv("pixels", drawn).kv("pixels_above_tolerance", above).kv("pixels_not_finite", broken);
