@@ -20,9 +20,9 @@ void csReadBack(uint3 id : SV_DispatchThreadID) {
     if (id.x >= g.width || id.y >= g.height) return;
     const int3 p = int3(int2(id.xy), 0);
     const uint at = id.y * g.width + id.x;
-    const uint4 h = f32tof16(g.from.Load(p));
-    g.light[2 * at] = h.x | h.y << 16;
-    g.light[2 * at + 1] = h.z | h.w << 16;
+    const float4 v = g.from.Load(p);  // f32tof16 of four would ask the device for halves of its own
+    g.light[2 * at] = packHalf2x16(v.xy);
+    g.light[2 * at + 1] = packHalf2x16(v.zw);
     g.a[at] = bytes(g.openA.Load(p));
     g.b[at] = bytes(g.openB.Load(p));
 }
