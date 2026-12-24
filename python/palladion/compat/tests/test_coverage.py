@@ -226,6 +226,7 @@ CALLS = {
     "class:DecimalNumber.set_value": _structured(lambda m: m(0)),
     "class:BraceLabel.change_label": _measured(lambda m: m("y")),
     "class:Brace.get_text": _measured(lambda m: m("x")),
+    "class:Table.create": _structured(lambda m: m()),  # its labels are written letter by letter
     "class:Vector.coordinate_label": _measured(lambda m: m()),
     "class:DecimalNumber.increment_value": _structured(lambda m: m(0)),
     # V7's coordinate systems
