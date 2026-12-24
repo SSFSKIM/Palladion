@@ -28,7 +28,7 @@ def test_mathtex_is_one_equation_with_manims_em_and_paint() -> None:
 
 
 def test_text_is_one_text_node_with_manims_em() -> None:
-    t = Text("hello", font_size=36, font="Inter", weight=BOLD, slant=ITALIC, key="t").node
+    t = Text("hello", font_size=36, font="Palladion Text", weight=BOLD, slant=ITALIC, key="t").node
     assert isinstance(t, CoreText) and t.key == "t" and t.source == "hello"
     assert t.style.font_size == pytest.approx(0.5) and t.style.weight == 700 and t.style.italic
     with pytest.raises(ValueError):

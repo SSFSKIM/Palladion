@@ -56,8 +56,13 @@ PathD to_path_d(const Path& path) {
   return out;
 }
 
-Spline Spline::of(const PathD& path) {
+Spline Spline::of(const PathD& path, std::span<const std::uint32_t> pieces) {
   Spline s;
+  std::size_t cut = 0;     // the next of `pieces`
+  std::uint32_t left = 0;  // what the current one still has to come
+  auto whole = [&](bool at) {
+    if (!pieces.empty() && left != 0 && at) throw std::invalid_argument("path pieces run over the end of a subpath");
+  };
   if (path.points.size() % 2) throw std::invalid_argument("path: an odd count of coordinates");
   const std::size_t npoints = path.points.size() / 2;
   std::size_t k = 0;  // next point
@@ -77,6 +82,7 @@ Spline Spline::of(const PathD& path) {
       throw std::invalid_argument("path verb " + std::to_string(i) + " precedes the first move");
     const std::size_t n = std::size_t(verb_points(v));
     if (k + n > npoints) throw std::invalid_argument("path has fewer points than its verbs need");
+    whole(v == Verb::Move || v == Verb::Close);
     if (v == Verb::Move) {
       const auto p = point(k);
       sx = cx = p[0];
@@ -93,6 +99,7 @@ Spline Spline::of(const PathD& path) {
           c.p = {cx, cy, sx, sy};
           c.subpath = std::uint32_t(s.subpaths_.size() - 1);
           c.closing = true;
+          if (!pieces.empty()) s.uncut_.push_back(std::uint32_t(s.curves_.size()));
           s.curves_.push_back(c);
           ++s.subpaths_.back().count;
         }
@@ -117,12 +124,21 @@ Spline Spline::of(const PathD& path) {
       cx = c.p[2 * c.degree];
       cy = c.p[2 * c.degree + 1];
       s.last_ = {cx, cy};
+      if (!pieces.empty()) {
+        if (left == 0) {
+          if (cut == pieces.size() || pieces[cut] == 0) throw std::invalid_argument("path pieces do not add up to its segments");
+          left = pieces[cut++];
+          s.uncut_.push_back(std::uint32_t(s.curves_.size()));
+        }
+        --left;
+      }
       s.curves_.push_back(c);
       ++s.subpaths_.back().count;
     }
     k += n;
   }
   if (k != npoints) throw std::invalid_argument("path has more points than its verbs use");
+  if (left != 0 || cut != pieces.size()) throw std::invalid_argument("path pieces do not add up to its segments");
   if (path.carries || !path.numbers.empty()) s.carry(path);
   return s;
 }
@@ -162,14 +178,19 @@ void Spline::carry(const PathD& path) {
 }
 
 CurvePos Spline::at_proportion(double a) const {
-  const double n = double(curves_.size());
+  const double n = double(uncut_.empty() ? curves_.size() : uncut_.size());
   if (a >= 1) return {std::uint32_t(curves_.size() - 1), 1.0};
   if (!(a > 0)) return {0, 0.0};  // NaN too
   // integer_interpolate(0, N, a): int(interpolate(0, N, a)) and ((N - 0) * a) % 1, where
   // interpolate(0, N, a) = (1 - a) * 0 + a * N = a * N.
   const double v = a * n;
   const double index = std::floor(v);
-  return {std::uint32_t(index), v - index};  // Python's % 1 of a positive float
+  if (uncut_.empty()) return {std::uint32_t(index), v - index};  // Python's % 1 of a positive float
+  const std::size_t i = std::size_t(index);
+  const std::uint32_t first = uncut_[i], end = i + 1 < uncut_.size() ? uncut_[i + 1] : std::uint32_t(curves_.size());
+  const double u = (v - index) * double(end - first);
+  const double piece = std::min(std::floor(u), double(end - first - 1));
+  return {first + std::uint32_t(piece), u - piece};
 }
 
 Curve partial(const Curve& c, double a, double b) {

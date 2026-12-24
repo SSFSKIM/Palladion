@@ -81,6 +81,29 @@
 
 namespace palladion::eval {
 
+/// Calls `visit(expression)` for every ExprGraph node that the points of a path are computed from: a Path2D's source,
+/// each of a PathSwitch's alternates (`path` then a PathAlternate). kNone where a ParametricCurve has no z.
+template <class Path, class F>
+void each_point_root(const Path& path, F&& visit) {
+  const auto ref = [&](const schema::ExprRef* r) {
+    if (r && r->outputs())
+      for (std::uint32_t o : *r->outputs()) visit(o);
+  };
+  if (const auto* c = path.source_as_ParametricCurve()) {
+    visit(c->x());
+    visit(c->y());
+    visit(c->z());
+  } else if (const auto* e = path.source_as_ExprPath()) {
+    ref(e->points());
+  } else if (const auto* l = path.source_as_LinearPath()) {
+    if (l->terms())
+      for (const auto* t : *l->terms()) ref(t->values());
+  } else if (const auto* s = path.source_as_PathSwitch()) {
+    if (s->alternates())
+      for (const auto* a : *s->alternates()) each_point_root(*a, visit);
+  }
+}
+
 /// Read.frame's default: the world (no frame).
 inline constexpr std::uint32_t kWorldFrame = 0xFFFFFFFFu;
 
@@ -286,7 +309,8 @@ inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader
 inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
          k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint ||
-          k == schema::NodeKind::FieldPaint || k == schema::NodeKind::FieldSet || k == schema::NodeKind::Table || is_shader(k) || is_form(k);
+          k == schema::NodeKind::FieldPaint || k == schema::NodeKind::FieldSet || k == schema::NodeKind::Table || k == schema::NodeKind::RestMesh ||
+         is_shader(k) || is_form(k);
 }
 /// Whether a node counts in its parent's box and layout (package.fbs Part).
 inline bool takes_room(schema::Part part) { return part == schema::Part::Content || part == schema::Part::Source; }
@@ -311,23 +335,30 @@ inline std::pair<double, double> paint_key(schema::Part part, double z, double r
   if (part == schema::Part::Mask) return {inf, inf};
   return {std::isnan(z) ? 0.0 : z, std::isnan(rank) ? 0.0 : rank};
 }
-/// Whether a node paints with a definition (package.fbs PaintUse).
-inline bool uses_paint(const schema::Node& n) {
-  if (const schema::Surface* s = n.kind_as_Surface()) return s->maps() && s->maps()->size();
-  const schema::Path2D* path = n.kind_as_Path2D();
-  return path && (path->fill_paint() || path->stroke_paint());
+/// Calls `visit` with a path, which is drawn, and with each alternate it may draw in place of its own (package.fbs
+/// PathAlternate), all of which have a rest, a fill_paint and a stroke_paint.
+template <class F>
+void each_drawing(const schema::Path2D& path, F&& visit) {
+  visit(path);
+  const auto* s = path.source_as_PathSwitch();
+  if (s && s->alternates())
+    for (const schema::PathAlternate* a : *s->alternates()) visit(*a);
 }
-/// Those uses.
+/// The uses of definitions a node paints with (package.fbs PaintUse).
 inline std::vector<const schema::PaintUse*> paint_uses(const schema::Node& n) {
   std::vector<const schema::PaintUse*> out;
   if (const schema::Path2D* path = n.kind_as_Path2D())
-    for (const schema::PaintUse* use : {path->fill_paint(), path->stroke_paint()})
-      if (use) out.push_back(use);
+    each_drawing(*path, [&](const auto& drawing) {
+      for (const schema::PaintUse* use : {drawing.fill_paint(), drawing.stroke_paint()})
+        if (use) out.push_back(use);
+    });
   if (const schema::Surface* s = n.kind_as_Surface(); s && s->maps())
     for (const schema::SurfaceMap* m : *s->maps())
       if (m->paint()) out.push_back(m->paint());
   return out;
 }
+/// Whether it has one.
+inline bool uses_paint(const schema::Node& n) { return !paint_uses(n).empty(); }
 /// The StopList of a gradient, a FieldPaint or a FormLight; 0xFFFFFFFF for none, and for any other node.
 inline std::uint32_t stops_of(const schema::Node& n) {
   if (const auto* g = n.kind_as_LinearGradient()) return g->stops();
@@ -413,10 +444,13 @@ struct LocalPath {
   std::span<const std::uint8_t> verbs;
   std::span<const double> points;
   std::span<const double> solid = {};  // a surface's points instead: x, y and z of each
+  /// A curve sampled in cubics (plot.h CurveForm): neither its handles nor where one cubic ends and the
+  /// next begins are its author's, so its box, of either kind, is of the line itself.
+  bool traced = false;
 };
 
 /// The box of node `node`'s subtree in `scene` (the header): over every control
-/// point, or only the anchors (the on-curve points), each carried through its node's
+/// point, or only the anchors (the on-curve points), or of a `traced` path its line, each carried through its node's
 /// world transform, or through `in_frame(m)` when it is given (R(m) of a read in a
 /// frame); min x, y, z then max x, y, z, and zeros when the subtree has no point.
 /// `children` lists each node's children; `path(i)` gives node i's path, or nothing

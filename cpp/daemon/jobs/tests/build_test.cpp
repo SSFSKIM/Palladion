@@ -646,6 +646,51 @@ TEST(BlobStage, ACorruptBlobOfTheRightSizeStopsTheBuild) {
   EXPECT_TRUE(jobs::build_package(p.wire(), ok, {.threads = 0, .blob_root = s.root})) << et::messages(ok);
 }
 
+// A text in an author's font names the file by its digest, and the typeset stage takes it from the
+// store: what is wrong with it is said at the text's line, with the file's name.
+TEST(BlobStage, ATextsFontFileComesFromTheStore) {
+  std::string font;
+  {
+    std::ifstream in(PLD_TEST_FONTS "/Outfit-subset.ttf", std::ios::binary);
+    font.assign(std::istreambuf_iterator<char>(in), {});
+  }
+  ASSERT_GT(font.size(), 1000u);
+  const auto scene = [&](const Digest& digest) {
+    et::Package p;
+    S::TextT t;
+    t.source = "AVA 01";
+    t.style = std::make_unique<S::TextStyleT>();
+    t.style->font_size = 1;
+    t.style->weight = 400;
+    t.style->font_family = "font-family: \"Mine.ttf\" sha256:" + palladion::curve::to_hex(digest) + " 0; line-height: 1.5";
+    S::NodeKindUnion k;
+    k.Set(std::move(t));
+    p.add(std::move(k), 0, "Text");
+    p.t().root = p.seq({p.frames(1)});
+    name_blob(p, digest, 0, "font");
+    return p;
+  };
+  const auto refused = [&](const Digest& digest, const std::filesystem::path& root, const char* code, const char* why) {
+    ir::Diagnostics d;
+    EXPECT_FALSE(jobs::build_package(scene(digest).wire(), d, {.threads = 0, .blob_root = root}));
+    EXPECT_TRUE(d.contains(code)) << et::messages(d);
+    EXPECT_NE(et::messages(d).find("Mine.ttf"), std::string::npos) << et::messages(d);
+    EXPECT_NE(et::messages(d).find(why), std::string::npos) << et::messages(d);
+  };
+  Store s;
+  const Digest id = digest_of(font);
+  refused(id, s.root, "LOCK_BLOB_MISSING", "is not in the blob store");
+  refused(id, {}, "LOCK_BLOB_MISSING", "no blob store");
+  s.put(id, "other bytes");
+  refused(id, s.root, "LOCK_BLOB_MISMATCH", "than its digest says");
+  const std::string junk = "no font at all";
+  s.put(digest_of(junk), junk);
+  refused(digest_of(junk), s.root, "TYPESET_INVALID", "no TrueType or OpenType font");
+  s.put(id, font);
+  ir::Diagnostics ok;
+  EXPECT_TRUE(jobs::build_package(scene(id).wire(), ok, {.threads = 0, .blob_root = s.root})) << et::messages(ok);
+}
+
 // C6-D8's memo of blob digests. The tests move the memo's clock on (an hour, unless they say)
 // instead of waiting for the files they write to be a second old; moving it empties the memo,
 // so each test starts with none. A miss a test expects needs a key that differs: another inode,

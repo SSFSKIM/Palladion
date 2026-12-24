@@ -136,8 +136,8 @@ def test_a_path_is_not_plain_in_a_baked_call(monkeypatch) -> None:
 
 def test_a_class_that_reads_its_own_way_is_asked() -> None:
     class Wide(P.Square):
-        def _anchor_array(self):
-            return super()._anchor_array() * 3
+        def _boundary_groups(self, *args):
+            return [(a * 3, off) for a, off in super()._boundary_groups(*args)]
 
     assert P.Square().get_right()[0] == 1.0 and Wide().get_right()[0] == 3.0
 

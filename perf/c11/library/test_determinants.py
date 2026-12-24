@@ -4,33 +4,16 @@ import subprocess
 import pytest
 
 from perf.c11 import suite
-from perf.c11.panel import motion_pair
-
-
-@pytest.mark.parametrize("name", ["area_scale", "row_swap"])
-def test_native_cut_uses_its_own_input_but_the_same_movie_and_edit(name, tmp_path):
-    native = name + "_native"
-    first, = suite.catalog([name])["shots"]
-    second, = suite.catalog([native])["shots"]
-    assert first["edit_sha256"] != second["edit_sha256"]
-    assert first["edit"] == second["edit"]
-    assert motion_pair.reference(first) == motion_pair.reference(second)
-    with pytest.raises(ValueError):
-        suite.catalog([name, native])
-    script = suite.stage(second, tmp_path)
-    original = script.read_bytes()
-    suite.edit(second, script)
-    assert script.read_bytes() != original
 
 
 # Old release play starts and lengths, not rounded sentence times.
 PLAYS = {
-    "area_scale_native": {
+    "area_scale": {
         "plane": (0, 42), "shapes": (42, 72), "tile": (83, 113),
         "map": (113, 233), "square": (233, 257), "circle": (374, 416),
         "determinant": (505, 541), "clear": (595, 622),
     },
-    "row_swap_native": {
+    "row_swap": {
         "rename": (0, 36), "pulse": (36, 72), "formula": (127, 157),
         "reject": (157, 175), "erase": (221, 245), "slots": (245, 293),
         "first": (398, 440), "identity": (493, 568), "one": (568, 598),
@@ -74,7 +57,7 @@ def test_solved_cues_and_paint_order(name):
             return visible
 
         white = (255, 255, 255)
-        if name == "row_swap_native":
+        if name == "row_swap":
             # The white arc is over the fill on both sides of the reversal.
             for frame, fill in [(1189, (255, 212, 59)), (1190, (255, 212, 59)), (1377, (255, 107, 107))]:
                 order = layers(frame)

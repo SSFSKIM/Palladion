@@ -33,7 +33,7 @@ void draw2_parts(Encoder& e, const Draw2& d) {
       e.f32s(d.transform);
       break;
   }
-  e.u8(std::uint8_t(d.fill_rule));
+  e.u8(rule_byte(d));
   e.present(d.stroke.has_value());
   if (d.stroke) {
     if (d.place == Place::InView)

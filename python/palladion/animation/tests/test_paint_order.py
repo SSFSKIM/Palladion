@@ -122,22 +122,23 @@ def test_a_copy_of_a_leaf_comes_on_above_an_earlier_copys_result(pld_ir, tmp_pat
 TMS_NAMES = {"k.morph.0": "q", "k.morph.1": "Dot?"}  # Manim repeats q against u and v (a dot keys as a circle)
 
 
-def test_matched_pieces_come_on_at_the_top(pld_ir, tmp_path) -> None:
+def test_matched_pieces_lie_in_their_sources_place(pld_ir, tmp_path) -> None:
+    """What replaces something takes its place (the core's design page, rule 4), where Manim adds the pieces on top."""
     h = keyed(p=Square, q=Dot, c=Triangle, u=Circle, v=Dot)
     s = scene_of(VGroup(h["p"], h["q"]), h["c"])
     s.timeline = Sequential(TransformMatchingShapes(VGroup(h["p"], h["q"]), VGroup(h["u"], h["v"]), key="k"))
-    check(pld_ir, s, tmp_path, [(0, 1, ["c", "q", "p"]), (2, 28, ["c", "q", "Dot?", "p"]), (29, 29, ["c", "q", "Dot?"]),
-                                (30, 30, ["c", "u", "v"])], TMS_NAMES)
+    check(pld_ir, s, tmp_path, [(0, 1, ["p", "q", "c"]), (2, 28, ["p", "q", "Dot?", "c"]), (29, 29, ["q", "Dot?", "c"]),
+                                (30, 30, ["u", "v", "c"])], TMS_NAMES)
 
 
-def test_matched_pieces_come_on_above_what_a_fade_in_brought_on(pld_ir, tmp_path) -> None:
+def test_matched_pieces_lie_under_what_a_fade_in_brought_on(pld_ir, tmp_path) -> None:
     h = keyed(p=Square, q=Dot, c=Triangle, u=Circle, v=Dot)
     g = VGroup(h["p"], h["q"])
     s = scene_of(g)
     s.timeline = Sequential(FadeIn(h["c"]), TransformMatchingShapes(g, VGroup(h["u"], h["v"]), key="k"))
-    check(pld_ir, s, tmp_path, [(0, 1, ["p", "q"]), (2, 29, ["p", "q", "c"]), (30, 31, ["c", "q", "p"]),
-                                (32, 58, ["c", "q", "Dot?", "p"]), (59, 59, ["c", "q", "Dot?"]),
-                                (60, 60, ["c", "u", "v"])], TMS_NAMES)
+    check(pld_ir, s, tmp_path, [(0, 1, ["p", "q"]), (2, 29, ["p", "q", "c"]), (30, 31, ["p", "q", "c"]),
+                                (32, 58, ["p", "q", "Dot?", "c"]), (59, 59, ["q", "Dot?", "c"]),
+                                (60, 60, ["u", "v", "c"])], TMS_NAMES)
 
 
 # A fade of several subjects alongside a new arrival.
@@ -214,34 +215,33 @@ def test_a_selection_preserves_foreground_and_background(pld_ir, tmp_path) -> No
 # -- a copy whose target is off screen (presence's slot cycle) -----------------------------
 
 def test_a_copy_of_a_source_a_matching_transform_used_up_comes_on_at_the_top(pld_ir, tmp_path) -> None:
-    """B: the fade of `a` places a node again, and the copy and `b` take each other's slot."""
+    """B: `d` has `a`'s place, and the copy and `b` take each other's slot."""
     h = keyed(a=Square, c=Triangle, d=Star, b=Circle)
     s = scene_of(h["a"], h["c"])
     s.timeline = Sequential(TransformMatchingShapes(h["a"], h["d"], key="j"), TransformFromCopy(h["a"], h["b"], key="k"))
-    check(pld_ir, s, tmp_path, [(0, 1, ["c", "a"]), (2, 28, ["c", "a", "Star?"]), (29, 29, ["c", "Star?"]),
-                                (30, 60, ["c", "d", "b"])], {"k.morph": "b"})
+    check(pld_ir, s, tmp_path, [(0, 1, ["a", "c"]), (2, 28, ["a", "Star?", "c"]), (29, 29, ["Star?", "c"]),
+                                (30, 60, ["d", "c", "b"])], {"k.morph": "b"})
 
 
-def test_matched_pieces_come_on_above_an_earlier_copys_result(pld_ir, tmp_path) -> None:
-    """C: no node is placed twice, and the copy and `t1` go above all that comes on later."""
+def test_matched_pieces_lie_under_an_earlier_copys_result(pld_ir, tmp_path) -> None:
+    """C: the copy and `t1` lie above what stands in `x0`'s place."""
     h = keyed(x0=Square, x3=Triangle, t1=Dot, t3=Square)
     g0, t2 = VGroup(h["x0"]), VGroup(h["t3"])
     s = scene_of(h["x0"], g0)
     s.timeline = Sequential(TransformFromCopy(h["x3"], h["t1"], key="j"), TransformMatchingShapes(g0, t2, key="k"),
                             FadeIn(h["x3"]))
-    check(pld_ir, s, tmp_path, [(0, 29, ["x0", "t1"]), (30, 59, ["t1", "x0"]), (60, 61, ["t1", "t3"]),
-                                (62, 90, ["t1", "t3", "x3"])], {"j.morph": "t1", "k.morph": "x0"})
+    check(pld_ir, s, tmp_path, [(0, 29, ["x0", "t1"]), (30, 59, ["x0", "t1"]), (60, 61, ["t3", "t1"]),
+                                (62, 90, ["t3", "t1", "x3"])], {"j.morph": "t1", "k.morph": "x0"})
 
 
-def test_a_copy_beside_a_group_comes_on_above_its_members(pld_ir, tmp_path) -> None:
-    """D: the matching transform's fade of `p` places a node again; the copy takes rank 0."""
+def test_a_copy_beside_a_group_stays_above_what_takes_its_place(pld_ir, tmp_path) -> None:
     h = keyed(p=Square, q=Dot, x=Star, c=Triangle, u=Circle, v=Dot)
     g = VGroup(h["p"], h["q"])
     s = scene_of(g)
     s.timeline = Sequential(TransformFromCopy(h["x"], h["c"], key="j"),
                             TransformMatchingShapes(g, VGroup(h["u"], h["v"]), key="k"), FadeIn(h["x"]))
-    check(pld_ir, s, tmp_path, [(0, 29, ["p", "q", "c"]), (30, 31, ["c", "q", "p"]), (32, 58, ["c", "q", "Dot?", "p"]),
-                                (59, 59, ["c", "q", "Dot?"]), (60, 61, ["c", "u", "v"]), (62, 90, ["c", "u", "v", "x"])],
+    check(pld_ir, s, tmp_path, [(0, 29, ["p", "q", "c"]), (30, 31, ["p", "q", "c"]), (32, 58, ["p", "q", "Dot?", "c"]),
+                                (59, 59, ["q", "Dot?", "c"]), (60, 61, ["u", "v", "c"]), (62, 90, ["u", "v", "c", "x"])],
           {"j.morph": "c", **TMS_NAMES})
 
 

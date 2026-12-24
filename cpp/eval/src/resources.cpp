@@ -10,6 +10,7 @@
 #include "palladion/eval/expr_graph.h"
 
 #include "palladion/eval/expr_path.h"
+#include "palladion/eval/linear_path.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 
@@ -225,6 +226,26 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
         if (auto why = expr_path_refusal(*e, count, resource); !why.empty())
           refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
                  " (node " + std::to_string(i) + "): " + why);
+      const auto linear = [&](const S::LinearPath* l, const std::string& which) {
+        if (!l) return;
+        if (auto why = linear_path_refusal(*l, count, resource); !why.empty())
+          refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
+                 " (node " + std::to_string(i) + ")" + which + ": " + why);
+      };
+      linear(path->source_as_LinearPath(), "");
+      if (const auto* s = path->source_as_PathSwitch(); s && s->alternates())
+        for (std::uint32_t k = 0; k < s->alternates()->size(); ++k) {
+          const S::PathAlternate& a = *s->alternates()->Get(k);
+          const std::string which = "'s alternate " + std::to_string(k + 1);
+          linear(a.source_as_LinearPath(), which);
+          if (const auto* e = a.source_as_ExprPath())
+            if (auto why = expr_path_refusal(*e, count, resource); !why.empty())
+              refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
+                     " (node " + std::to_string(i) + ")" + which + ": " + why);
+          if (const auto* r = a.source_as_PathResource()) check(r->data(), "alternate path", path_data_problem);
+          if (const auto* c = a.source_as_SampledCurve())
+            check(c->data(), "alternate sampled function", sampled_function_problem);
+        }
       if (const auto* c = path->source_as_SampledCurve()) check(c->data(), "sampled function", sampled_function_problem);
       if (const auto* c = path->source_as_PathChoice(); c && c->alternates()) {  // a redraw slot's (C3's redraw floor)
         if (alternate_ok.empty()) alternate_ok.assign(count, 0);
@@ -261,6 +282,9 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       if (image && image->data() && image->data()->index() < count)  // else the image itself, or the paint, is refused
         if (const std::string p = strokes_problem(resource(image->data()->index())); !p.empty())
           refuse("FormPaint (node " + std::to_string(i) + "): its strokes' image " + p);
+    } else if (const S::RestMesh* net = n.kind_as_RestMesh()) {
+      if (auto why = rest_mesh_refusal(*net, count, resource); !why.empty())
+        refuse((n.type_name() ? n.type_name()->str() : "RestMesh") + (n.key() ? "[" + n.key()->str() + "]" : "") + " (node " + std::to_string(i) + "): " + why);
     } else if (const S::Table* table = n.kind_as_Table()) {
       if (const std::string why = table_data_problem(*table, {resource, count}); !why.empty()) {
         ir::Diagnostic& d = diagnostics.add(ir::code("TABLE_INVALID"), (n.type_name() ? n.type_name()->str() : "Table") +
