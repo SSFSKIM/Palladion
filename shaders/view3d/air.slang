@@ -33,10 +33,6 @@ struct AirRow {
 };
 static const uint AIR_TILE = 16u, AIR_KIND = 255u, AIR_COVERS = 1u << 8, AIR_SHOWN = 1u << 9;
 static const uint AIR_BALL = 0u, AIR_HALO = 1u, AIR_HAZE = 2u;
-// The most layers that cover which a pixel takes; more of them than that are left out.
-#ifndef AIR_MOST
-#define AIR_MOST 8
-#endif
 
 // What lies in the air up to some depth.
 struct Air {
@@ -137,73 +133,55 @@ bool airRun(AirLayer l, AirRow r, float2 q, float far, float2 half_, out AirRun 
     return true;
 }
 
-// The air at a pixel, up to the distance s along the view.
+// The air at a pixel, up to the distance s along the view. Each layer there asks, at two places of what is seen of it, how
+// much of what covers lies before it; together those that cover take exactly what all of them take. Nothing is kept from one
+// to the next, so any number may lie in a tile.
 Air airTo(AirHead* air, uint2 pixel, float s, uint moment = 0u) {
     Air o = noAir();
-    const uint layers = air->layers, moments = air->moments, words = (layers + 31u) / 32u;
+    const uint layers = air->layers, covering = air->covering, moments = air->moments, words = (layers + 31u) / 32u;
     AirLayer* layer = (AirLayer*)(air + 1);
-    AirRow* row = (AirRow*)(layer + layers);
-    uint* bits = (uint*)(row + layers * moments) + words * (pixel.y / AIR_TILE * air->across + pixel.x / AIR_TILE);
+    AirRow* row = (AirRow*)(layer + layers) + moment;
+    uint* bits = (uint*)((AirRow*)(layer + layers) + layers * moments) + words * (pixel.y / AIR_TILE * air->across + pixel.x / AIR_TILE);
     const float2 q = (float2(pixel) + 0.5) * air->scale + air->first, half_ = air->half_;
-
-    AirRun covers[AIR_MOST];
-    float thick[AIR_MOST], start[AIR_MOST];  // the optical depth of each up to s, and its run at the eye
-    float3 colour[AIR_MOST];
-    uint shown = 0u, n = 0u;
-    float all = 0.0;
-    float3 adds = float3(0), hides = float3(1);
-    [ForceUnroll] for (uint i = 0; i < AIR_MOST; ++i) thick[i] = 0.0, start[i] = 0.0, colour[i] = float3(0);
+    const uint coverWords = (covering + 31u) / 32u;
+    float all = 0.0, sum = 0.0, lit = 0.0;  // of what covers: its optical depth, and its shares, of which `lit` are scene light's
+    float3 light = float3(0), plain = float3(0), adds = float3(0), hides = float3(1);
     for (uint w = 0; w < words; ++w)
         for (uint left = bits[w]; left != 0u; left &= left - 1u) {
             const uint k = 32u * w + firstbitlow(left);
             const AirLayer l = layer[k];
             AirRun r;
-            if (!airRun(l, row[k * moments + moment], q, s, half_, r)) continue;
-            const float from = r.run(0.0), amount = r.run(s) - from;
+            if (!airRun(l, row[k * moments], q, s, half_, r)) continue;
+            const bool covers = (l.kind & AIR_COVERS) != 0u, shown = (l.kind & AIR_SHOWN) != 0u;
+            const float amount = min(r.run(s) - r.run(0.0), covers ? 80.0 : 1e30);
             if (!(amount > 0.0)) continue;
-            if ((l.kind & AIR_COVERS) != 0u) {
-                if (n == AIR_MOST) continue;
-                [ForceUnroll] for (uint i = 0; i < AIR_MOST; ++i)
-                    if (i == n) covers[i] = r, thick[i] = min(amount, 80.0), start[i] = from, colour[i] = l.colour;
-                if ((l.kind & AIR_SHOWN) != 0u) shown |= 1u << n;
-                all += min(amount, 80.0), ++n;
-                continue;
+            const float gone = 1.0 - exp(-amount);
+            const float2 at = covers ? float2(r.reach(0.0, -log(1.0 - 0.2113249 * gone)), r.reach(0.0, -log(1.0 - 0.7886751 * gone)))
+                                     : float2(r.reach(0.0, 0.2113249 * amount), r.reach(0.0, 0.7886751 * amount));
+            float2 before = float2(0);
+            for (uint v = 0; v < coverWords; ++v) {
+                uint others = bits[v];
+                if (32u * (v + 1u) > covering) others &= (1u << (covering & 31u)) - 1u;
+                if (v == w) others &= ~(left & (~left + 1u));
+                for (; others != 0u; others &= others - 1u) {
+                    const uint j = 32u * v + firstbitlow(others);
+                    AirRun c;
+                    if (!airRun(layer[j], row[j * moments], q, s, half_, c)) continue;
+                    const float from = c.run(0.0);
+                    before += clamp(float2(c.run(at.x), c.run(at.y)) - from, 0.0, c.run(s) - from);
+                }
             }
-            // Light: dimmed by what covers before it, asked at two places of what is seen of it.
-            float seen = 1.0;
-            if (n != 0u) {
-                float2 before = float2(0);
-                const float2 at = float2(r.reach(0.0, 0.2113249 * amount), r.reach(0.0, 0.7886751 * amount));
-                [ForceUnroll] for (uint i = 0; i < AIR_MOST; ++i)
-                    if (i < n) before += clamp(float2(covers[i].run(at.x), covers[i].run(at.y)) - start[i], 0.0, thick[i]);
-                seen = 0.5 * (exp(-before.x) + exp(-before.y));
-            }
-            const float3 more = amount * seen * l.colour;
-            if ((l.kind & AIR_SHOWN) != 0u) hides *= 1.0 - saturate(more);
-            else adds += more;
+            const float seen = 0.5 * (exp(-before.x) + exp(-before.y));
+            if (covers) {
+                const float share = gone * seen;
+                all += amount, sum += share;
+                if (shown) plain += share * l.colour;
+                else light += share * l.colour, lit += share;
+            } else if (shown) hides *= 1.0 - saturate(amount * seen * l.colour);
+            else adds += amount * seen * l.colour;
         }
-    if (n != 0u) {
-        // What covers: each asks the others the same, and together they take exactly what all of them take.
-        const float through = exp(-all);
-        float sum = 0.0;
-        float3 light = float3(0), plain = float3(0);
-        float lit = 0.0;
-        [ForceUnroll] for (uint i = 0; i < AIR_MOST; ++i) {
-            if (i >= n) break;
-            const float gone = 1.0 - exp(-thick[i]);
-            float share = gone;
-            if (n != 1u) {
-                const float2 at = float2(covers[i].reach(0.0, -log(1.0 - 0.2113249 * gone)), covers[i].reach(0.0, -log(1.0 - 0.7886751 * gone)));
-                float2 before = float2(0);
-                [ForceUnroll] for (uint j = 0; j < AIR_MOST; ++j)
-                    if (j < n && j != i) before += clamp(float2(covers[j].run(at.x), covers[j].run(at.y)) - start[j], 0.0, thick[j]);
-                share *= 0.5 * (exp(-before.x) + exp(-before.y));
-            }
-            sum += share;
-            if ((shown >> i & 1u) != 0u) plain += share * colour[i];
-            else light += share * colour[i], lit += share;
-        }
-        const float right = (1.0 - through) / max(sum, 1e-20);
+    if (all > 0.0) {
+        const float through = exp(-all), right = (1.0 - through) / max(sum, 1e-20);
         o.light = right * light, o.weight = right * lit, o.shown = right * plain;
         o.left = through, o.leftShown = float3(through), o.leftWeight = through;
     }
