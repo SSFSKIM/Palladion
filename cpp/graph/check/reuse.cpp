@@ -133,6 +133,7 @@ bool Flight::instantiate() {
   ctx_.capacities = subject_.capacities;
   ctx_.frame = subject_.data;
   ctx_.frame_at = subject_.data_at;
+  ctx_.contexts = subject_.contexts;
   ctx_.render_epoch = bench_.render_epoch;
   ctx_.reuse_scratch = bench_.reuse_scratch;
   ctx_.lifetime_fill = bench_.lifetime_fill;

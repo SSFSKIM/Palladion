@@ -91,6 +91,12 @@ struct PortDecl {
   /// Reads products of other frames, each element at a stated offset in frames (never zero, B19). A frame outside the
   /// scene's own frame range has no product: the element is then absent, whatever range a job asks for.
   bool other_frames = false;
+  /// Reads whole pictures, of any context of the frame (graph.h). What it reads has shared storage whatever its own kind
+  /// says (plan.h, Storage): the resolver is asked, and frames that read an equal one draw it once. No fused form reaches
+  /// through the port, and no region is granted through it: a work takes its data from its last link's frame and
+  /// context. It reads no ids (two contexts may number their entities differently), declares `All`, and is no port that
+  /// reads other frames.
+  bool other_contexts = false;
   /// The elements whose ids the kind reads, where its own ids are demanded. The walk that demands ids follows only
   /// these from a node (plan.h), and an implementation is bound the ids of these alone: a fragment naming another
   /// element's ids is refused when it is lowered, and on the Step axis an undeclared element's ids are bound to nothing.
@@ -133,7 +139,8 @@ enum class SceneForm : std::uint8_t { None, Spreading, Radiance, Sum };
 enum class EntityRule : std::uint8_t { Keep, Remap };
 
 /// `Frame`: nodes of equal hash in one frame are one node. `Shared`: its product may also be read by other frames
-/// (4.6's shared-derived class).
+/// (4.6's shared-derived class). Either way the bytes are a function of the hash alone: of the frame's data that made
+/// them, whichever frame's or context's it is, nothing may show that the hash does not cover.
 enum class Reuse : std::uint8_t { Frame, Shared };
 
 struct NodeKind {

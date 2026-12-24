@@ -25,8 +25,15 @@ struct SurfaceImage {
     DescriptorHandle<SamplerState> sampler;
 };
 
+// Every module that shades is made twice (bind.py, with_images; cpp's images_step.h), and the one without VIEW_IMAGES is for
+// what has none: asking each surface made frames without an image 7 to 10 % slower on an L4.
+#ifdef VIEW_IMAGES
 bool hasImages(DrawRec d) { return (d.meta.x >> 2 & kImageKinds) != 0u; }
 bool isCut(DrawRec d) { return (d.meta.x >> 2 & kCutKind) != 0u; }
+#else
+bool hasImages(DrawRec d) { return false; }
+bool isCut(DrawRec d) { return false; }
+#endif
 
 float2 cornerUv(ImageHead h, uint* vertices, uint i, uint set) {
     if (h.across != 0u) return float2(i % h.across, i / h.across) / float2(h.across - 1u, h.down - 1u);
@@ -39,7 +46,11 @@ float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
         const uint x = i % h.across;
         const uint a = x > 0u ? i - 1u : i, b = x + 1u < h.across ? i + 1u : i;
         const float3 way = words3(vertices + 6u * b) - words3(vertices + 6u * a);
-        return float4(way / max(length(way), 1e-30), 1.0);
+        // A range given backwards turns the image and not the normal, which is by the formula's own parameters.
+        const uint y = i / h.across, c = y > 0u ? i - h.across : i, d = y + 1u < h.down ? i + h.across : i;
+        const float3 other = words3(vertices + 6u * d) - words3(vertices + 6u * c);
+        const float side = dot(cross(words3(vertices + 6u * i + 3u), way), other) < 0.0 ? -1.0 : 1.0;
+        return float4(way / max(length(way), 1e-30), side);
     }
     uint* at = vertices + h.tangent + 4u * i;
     return float4(asfloat(at[0]), asfloat(at[1]), asfloat(at[2]), asfloat(at[3]));

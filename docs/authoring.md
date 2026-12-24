@@ -474,7 +474,7 @@ P.run(scene)
 - **Every part is an object.** `fox["arm"]` is the element with that id, else the layer or group with that name in the drawing program. `fox.select(".fur")`, `"#arm path"` and `"g.leg > circle"` give a group of all that fit; `fox.select(inside=shape)` what lies in a place. `fox[0]` is its first shape, as in Manim. A `<g>` is a `P.Layer`, a shape a path: move, turn, recolour, fade, copy them.
 - **What the file hides is there and not shown**, so other mouths and hands can wait in it: fade one out and another in.
 - Its middle is at the origin. `height=` or `width=` sizes it. `fill_color=` and the other colours paint the whole file.
-- Gradients, clips, masks, shadows, blurs and images are the file's. What could not be carried is said once, by element and line; `strict=True` stops there.
+- Gradients, clips, masks, shadows, blurs and images are the file's. SVG has no stroke whose width changes along it; a path may say one itself, `data-widths="0 .5 1 .2"`, a share of `stroke-width` for each point of its `d`, control points included. What could not be carried is said once, by element and line; `strict=True` stops there.
 - `P.Transform` of one part into another is not there yet. Fade between two parts.
 
 ### A picture from a file
@@ -509,7 +509,7 @@ P.run(scene)
 ```
 
 - `P.trace` turns a picture somebody drew, painted or had an image model make into an artwork of parts, as `P.SVGMobject` gives one. It suits flat and inked art; a photograph stays a `P.ImageMobject`. It lies where `P.ImageMobject` of the picture would.
-- **Areas are closed shapes, drawn lines are strokes** along their middle. An area has its colour's name as its class (`".tan"`) and a number within it (`"tan-3"`). `fox.select(".beside-tan-3")` are the lines along that area. An area goes on beneath what lies in it and a little beneath what lies beside it, so a part that moves some way leaves no hole.
+- **Areas are closed shapes, drawn lines are strokes** along their middle, as wide in each place as the pen drew them: `set_stroke(width=...)` makes a line wider or thinner and leaves its swelling. (Such a line can be drawn on, moved, bent and dashed; a `P.Transform` of it is refused for now.) An area has its colour's name as its class (`".tan"`) and a number within it (`"tan-3"`). `fox.select(".beside-tan-3")` are the lines along that area. An area goes on beneath what lies in it and a little beneath what lies beside it, so a part that moves some way leaves no hole.
 - **`select(inside=shape)`** takes the parts that lie in a place, on any artwork: an ear, a hand.
 - `fox.at_pixel(x, y)` is where a pixel of the picture is in the scene, wherever the fox has gone: a place read off the picture is a point to turn about.
 - **The drawing is a file beside the picture**, `fox-painted.png.trace.svg`. Open it in a drawing program to put a point right or name a part: an edited file is used as it is and never written over. Remove it to trace anew. `svg=False` writes none; two tracings of one picture need a file each, `svg="fox-coarse.svg"`.
@@ -660,7 +660,7 @@ Whole films to read: [a narrated proof](../examples/circle_area/scene.py), [a ta
 
 ## A longer film is a list of scenes
 
-One scene for one idea, up to a minute or two; a film joins its scenes with cuts. Each is a function that returns its scene, so shots come from the data as everything else does:
+One scene for one idea, up to a minute or two; a film joins its scenes with cuts, or lets one pass into the next. Each is a function that returns its scene, so shots come from the data as everything else does:
 
 ```python
 import functools
@@ -697,8 +697,9 @@ Now try `COUNTS = (1, 2, 12, 365)`: another shot, and the others stay as they we
 
 - **Work on one scene:** `python3 interest.py --scene growth4 --storyboard`, or `palladion preview interest.py --scene growth4 --at 1.5`. After an edit only that scene is built and drawn again. Without `--scene` the script makes the whole film: `--encode` its video with its sound, `--sheet` a picture of every shot.
 - **A scene in a file of its own** is `P.Shot("shots/area.py")`. `until=41.5` ends its picture there while its last sentence runs on under the next shot; `picture_from=.8` lets its voice begin under the one before.
+- **A passage in place of a cut** stands between two shots in the list: `P.Film(question, P.Dissolve(.5), growth, P.FadeThrough("#000", 1), ending)`. In a dissolve the end of the one and the start of the other are seen at once, both moving, and the film gets shorter by it. A fade through a colour goes down over the one's end and comes up over the other's start, half its time each, and the length stays; first or last in the list it opens or closes the film. The sound of a generated clip fades with its picture; the voices, the effects and the music don't: leave a pause as long as a dissolve, or the two shots' lines meet there, which is refused. A cut is the rule and a passage says something, a new part or a lapse of time.
 - **Music under the whole film:** `P.Film(..., music=P.Music("theme.mp3", gain_db=-18, fade_out=2))`. It starts and ends where you say, in seconds of the film or at a shot, `P.Music("theme.mp3", start=ask.start + 1)` with `ask = P.Shot(question)`, and goes on under the cuts.
-- **What must be seen across the change belongs in one scene:** a morph, a cross-fade, an object that travels on. Scenes know nothing of each other. What they share, colours, data, a function that draws the same axes, stands above them in the file or in a module, and an object that both put in the same place seems to stay through the cut. Give such axes a typed range, as here, or each scene takes its own.
+- **What must be seen across the change belongs in one scene:** a morph, an object that travels on. Scenes know nothing of each other. What they share, colours, data, a function that draws the same axes, stands above them in the file or in a module, and an object that both put in the same place seems to stay through the cut. Give such axes a typed range, as here, or each scene takes its own.
 
 ## Review the whole film
 

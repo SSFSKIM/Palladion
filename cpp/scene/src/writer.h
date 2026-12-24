@@ -214,6 +214,8 @@ struct Clock {
 /// The geometry memo's key of the step's path at instant t (worker.cpp), its live reads taken first by the caller.
 ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::EvalStep& step, std::int64_t t);
 
+class LayerRule;
+
 /// What the worker lends one frame's writer.
 struct FrameContext {
   std::int64_t frame = 0;          // for a defect's message
@@ -246,7 +248,11 @@ struct FrameContext {
   /// Under the self-check: the full evaluation at each scene's instant, which every exact world made on
   /// demand is compared with bit for bit (D19); empty, each is evaluated when needed.
   std::span<const EvaluatedScene> full;
+  LayerRule* layers = nullptr;  // layered() will be asked for
 };
+
+/// The groups as a step holds them.
+std::vector<DrawGroup> listed(const std::vector<S::DrawGroup>& groups);
 
 /// Moves the frame's scene to shutter step k's instant and returns it (M3d): the writer calls it for
 /// k = 0, 1, ... in order, and reads a step's scene only until it asks for the next one, so the worker
@@ -266,6 +272,8 @@ class Writer {
   /// ctx.resident (a worker's detail::ResidentHold; the opened scene alone for the oracle, which
   /// reads no generation).
   std::shared_ptr<FrameDescription> run(std::shared_ptr<const void> pin);
+  /// run()'s frame `d` with its kept layers in place of their draws (layers.h); null where it has none.
+  std::shared_ptr<const FrameDescription> layered(const std::shared_ptr<const FrameDescription>& d) const;
   /// The curves a draw of run() read while they were incomplete: (node, Flicks), in the order the
   /// snapshot names them.
   const std::vector<std::pair<std::uint32_t, std::int64_t>>& unresolved() const { return unresolved_; }
@@ -455,6 +463,8 @@ class Writer {
   std::vector<DrawGroup> groups_of(std::span<const Kept::Piece> pieces, const Scene& sc) const;
   /// The oracle's overlay of scene k (FrameContext::oracle).
   std::shared_ptr<const OverlayStep> oracle_step(std::size_t k);
+  /// layered_'s step k, from steps_'s.
+  void layer(std::size_t k);
   /// Overlay step k (a held resident overlay's one step at k = 0), into steps_.
   void overlay_at(std::size_t k);
   /// The frame's overlay steps from steps_, collapsed to one where they are all equal.
@@ -508,6 +518,7 @@ class Writer {
   std::vector<eval::EvaluatedPath::Refusal> refusals_;  // parallel to unresolved_
   // The frame's sections, taken step by step (run()).
   std::vector<std::shared_ptr<const OverlayStep>> steps_;
+  std::vector<std::shared_ptr<const OverlayStep>> layered_;  // with FrameContext::layers, per step: the same with layers, or null
   std::size_t overlay_first_ = 0;  // unresolved_ before the overlay's first step
   bool overlay_held_ = false;      // a resident overlay with no header: one step
   std::shared_ptr<Scene3> scene3_;  // null while nothing 3D shows
@@ -527,6 +538,7 @@ class Writer {
   struct Placed {  // a card's transform per step
     std::uint32_t node = 0;
     std::vector<Mat4> per_step;
+    bool still = false;  // Card::still, with FrameContext::layers
   };
   std::vector<Placed> cards3_;  // parallel to scene3_'s cards
   std::vector<CameraStep> camera_steps_;

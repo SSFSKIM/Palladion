@@ -10,16 +10,23 @@ foreach(name opaque build card_build build_metal card_build_metal resolve
              tail_32 tail_128 tail_512 tail_4096 tail_parallel32 tail_parallel128 coded motion under open shape
              glass_build glass_card_build glass_lists glass_tail_32 glass_tail_128 glass_tail_512 glass_tail_4096
              ids shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128
-             lit opaque_lit)
+             lit opaque_lit shade_cards card_ids)
   list(APPEND _modules "${_gen}/view_${name}.slang")
 endforeach()
-list(APPEND _modules "${_gen}/find_surfaces.slang")
+# bind.py's SHADES, but for the two that are exact.
+foreach(name opaque coded under glass_build shade_cards lit opaque_lit shaded_lists
+             count_build count_build_metal requested_build requested_build_metal
+             shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128)
+  list(APPEND _modules "${_gen}/view_${name}_images.slang")
+endforeach()
+list(APPEND _modules "${_gen}/find_surfaces.slang" "${_gen}/sort_cards.slang")
 foreach(name opaque build card_build resolve card card_map depth list scene geometry abuf)
   list(APPEND _sources "${_old}/tier1_${name}.slang")
 endforeach()
 list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang")
 # Contraction off: a form that reads the raster in this module's place (view3d/raster_outputs.h) gives the same bits.
-set(_exact "${_gen}/view_opaque_resolve.slang" "${_gen}/view_opaque_shade.slang" "${_gen}/view_shade.slang")
+set(_exact "${_gen}/view_opaque_resolve.slang" "${_gen}/view_opaque_shade.slang" "${_gen}/view_shade.slang"
+           "${_gen}/view_opaque_shade_images.slang" "${_gen}/view_shade_images.slang")
 set(_poison "${_gen}/view_poison.slang")
 set(_poison_shade "${_gen}/view_poison_shade.slang")
 # What the kernels of pld_view3d_fused_shaders include: named, or a build that changes it compiles them only the next time.
@@ -32,6 +39,8 @@ add_custom_command(OUTPUT ${_modules} ${_exact} "${_poison}" "${_poison_shade}"
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang lists.slang samples.slang resolve_pixel.slang
           tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang corners.slang images.slang surfaces.slang find_surfaces.slang lit.slang motion.slang draw_code.slang
+          card_picture.slang flat_walk.slang card_tiles.slang sort_cards.slang ../coverage2d/coverage2d_layer.slang
+          ../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h
           open.slang glass_pixel.slang shape.slang ../regions/distinct.slang ../regions/overlay_record.slang VERBATIM)
 # Match the production compiler's contraction policy; no graph fusion of these modules but the opaque raster, which a
 # form may run as it is (graph::FusedForm).
@@ -41,7 +50,7 @@ pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::vie
 # The composite and an output kind in one pass over a view's triangle numbers (shaders/loop, raster_*): the same shading.
 get_directory_property(_views_gen DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/regions" DEFINITION _gen)
 pld_gpu_shader_library(pld_view3d_fused_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT
-  SOURCES shaded_bytes.slang shaded_planes.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${_views_gen}" "${_gen}")
+  SOURCES shaded_bytes.slang shaded_planes.slang shaded_bytes_images.slang shaded_planes_images.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${_views_gen}" "${_gen}")
 add_dependencies(pld_view3d_fused_shaders pld_motion_shaders pld_view3d_shaders)
 
 pld_gpu_shader_library(pld_view3d_control_shaders NAMESPACE palladion::render::view3d::check

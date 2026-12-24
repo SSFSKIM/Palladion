@@ -7,6 +7,9 @@
 pld_gpu_shader_library(pld_loop_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT
   SOURCES outputs.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph")
 
+# Two finished pictures, or one and a colour, mixed: engine.mix, of a film's passages (loop/mix.h).
+pld_gpu_shader_library(pld_loop_mix_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT SOURCES mix.slang)
+
 # The composite and an output kind in one pass, from a stored view or from the raster of one that is not (raster_*), over the composite's own arithmetic and view transforms
 # (shaders/regions; views.slang is generated there).
 get_directory_property(_pld_regions_gen DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/regions" DEFINITION _gen)

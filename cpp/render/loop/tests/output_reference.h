@@ -69,6 +69,14 @@ struct Picture {
   const float* at(std::uint32_t x, std::uint32_t y) const { return &rgba[(std::size_t(y) * width + x) * 4]; }
 };
 
+/// sRGB's encoding in binary64, carried on above 1 by its own formula and mirrored below 0, and its inverse.
+double extended_srgb(double linear);
+double extended_linear(double encoded);
+/// engine.mix's picture (loop/mix.h): `first` and `second` encoded, the second weighing weight / of, decoded and rounded
+/// to binary32. Null: `colour`, encoded, at every texel. Alpha 1.
+Picture mix(const Picture* first, const Picture* second, std::uint32_t width, std::uint32_t height, const float colour[3],
+            std::uint32_t weight, std::uint32_t of);
+
 /// The 8-bit sRGB code of one display-linear channel.
 std::uint8_t srgb_code(float linear);
 

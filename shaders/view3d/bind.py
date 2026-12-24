@@ -7,6 +7,12 @@ from pathlib import Path
 import sys
 
 
+# The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
+SHADES = ["opaque", "coded", "under", "glass_build", "shade", "shade_cards", "opaque_shade", "lit", "opaque_lit", "shaded_lists",
+          *(f"{form}build{end}" for form in ("count_", "requested_") for end in ("", "_metal")),
+          *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
+
+
 def replace(text, old, new):
     if text.count(old) != 1:
         raise ValueError(f"expected one Tier 1 binding: {old!r}")
@@ -220,6 +226,17 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     emit("view_shade", ids + "#define VIEW_RESOLVE\n" + shallow)
     emit("view_shaded_lists", ids + "#define VIEW_RESOLVE\n" + lists)
     emit("view_opaque_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
+    # The same where some of the surfaces are opaque tiles of cards' pictures, and what draws those and the others.
+    emit("view_shade_cards", ids + "#define VIEW_CARDS\n#define VIEW_RESOLVE\n" + shallow)
+    layout = here / "../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"
+    emit("layer_layout", layout.read_text())
+    emit("coverage2d_layer", replace((here / "../coverage2d/coverage2d_layer.slang").read_text(),
+                                     '"../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"', '"layer_layout.slang"'))
+    emit("card_picture", (here / "card_picture.slang").read_text())
+    emit("flat_walk", (here / "flat_walk.slang").read_text())
+    emit("sort_cards", (here / "sort_cards.slang").read_text())
+    tiles = (here / "card_tiles.slang").read_text()
+    emit("view_card_ids", tiles)
     # The same two over a view's surfaces and lamps' light (lit.slang).
     emit("view_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n" + shallow)
     emit("view_opaque_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
@@ -242,6 +259,9 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     emit("view_glass_tail_32", "#define VIEW_GLASS\n" + fours)
     emit("view_glass_tail_128", "#define VIEW_GLASS\n" + middle)
     emit("view_glass_lists", "#define VIEW_GLASS\n#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
+    # What shades, once more for the surfaces with images (images.slang).
+    for name in SHADES:
+        (out / f"view_{name}_images.slang").write_text("#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())
 
 
 if __name__ == "__main__":
