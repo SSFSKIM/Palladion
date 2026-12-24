@@ -8,6 +8,7 @@
 #include <tuple>
 #include <utility>
 
+#include "palladion/eval/shaders.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/shaders.h"
 #include "palladion/shaderc/passes.h"
@@ -23,6 +24,7 @@ class PassRules {
     if (row.fields())
       for (const schema::ShaderField* f : *row.fields())
         if (f->type() <= schema::ShaderFieldType::Bool) numbers += std::uint32_t(f->size()) * f->elements();
+        else if (const std::uint32_t axes = eval::grid_axes(f->type())) numbers += scene::field_words(axes);
     shaderc::Fault why;
     rule_ = shaderc::PassRule::open(words, numbers, {}, why);
     if (!rule_) throw std::runtime_error("the package's rule for the passes of \"" + name + "\" " + why.what + "; build it again");

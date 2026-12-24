@@ -3,12 +3,15 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <map>
 #include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
 
+#include "fields.h"
+#include "palladion/eval/shaders.h"
 #include "palladion/graph/graph.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/pictures/pictures.h"
@@ -34,6 +37,14 @@ std::vector<std::string> texel_forms() {
 
 void require(bool ok, const std::string& error) {
   if (!ok) throw std::logic_error("package shaders: " + error);
+}
+
+/// The handles that are in memory with the values, where those are (cpp/shaderc/src/wrapper.h).
+std::size_t held_handles(const Shader& s) {
+  std::size_t n = 0;
+  if (s.row->fields())
+    for (const S::ShaderField* f : *s.row->fields()) n += f->type() == S::ShaderFieldType::Sampler ? 1 : eval::grid_axes(f->type()) ? scene::kFieldTextures : 0;
+  return n;
 }
 
 ParamDecl param(const char* name, ParamType t) {
@@ -213,7 +224,7 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     s.slots.assign(c.fragment.slots.size(), 0);
     s.extents.assign(c.fragment.slots.size(), {0, 0});
     const std::size_t scratch = params[kInMemory].u ? 1 : 0;
-    if (scratch) s.slots[0] = 4 * call.words.size() + 8 * std::max<std::size_t>(call.samplers.size(), 1);
+    if (scratch) s.slots[0] = 4 * call.words.size() + 8 * std::max<std::size_t>(held_handles(shader), 1);
     for (std::size_t k = scratch; call.passes && k < s.extents.size(); ++k) s.extents[k] = call.passes->each[k - scratch];
   } catch (const std::exception& e) {
     s.error = e.what();
@@ -222,10 +233,20 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
 }
 
 void cpu(const CpuContext& c) {
-  const FrameData::Call& call = call_of(data_of(c.frame), *c.nodes.front());
+  const FrameData& d = data_of(c.frame);
+  const FrameData::Call& call = call_of(d, *c.nodes.front());
   std::byte* to = c.stream[0].data();
   std::memcpy(to, call.words.data(), call.words.size() * 4);
-  if (!call.samplers.empty()) std::memcpy(to + call.words.size() * 4, call.samplers.data(), call.samplers.size() * 8);
+  to += call.words.size() * 4;
+  std::size_t texture = 0, sampler = 0;
+  if (const auto* fields = d.package().shaders()[call.shader].row->fields())
+    for (const S::ShaderField* f : *fields) {
+      const auto put = [&](std::uint64_t handle) { std::memcpy(to, &handle, 8), to += 8; };
+      if (f->type() == S::ShaderFieldType::Sampler) put(call.samplers[sampler++]);
+      else if (eval::grid_axes(f->type()))
+        for (std::uint32_t k = 0; k < scene::kFieldTextures; ++k) put(d.residents()->handle(std::uint32_t(call.images[texture++])));
+      else if (!eval::holds_numbers(f->type())) ++texture;  // pushed
+    }
 }
 
 void record(RecordContext& c, const Impl& im) {
@@ -279,6 +300,9 @@ void record(RecordContext& c, const Impl& im) {
       } else if (f->type() == S::ShaderFieldType::Texture || f->type() == S::ShaderFieldType::TextureUint) {
         const std::int64_t place = call.images[texture++];
         put(place < 0 ? e->handle(c.uses[made++][0]) : held[std::size_t(place)]);
+      } else if (eval::grid_axes(f->type())) {
+        for (std::uint32_t k = 0; k < scene::kFieldTextures; ++k, ++texture)
+          if (!in_memory) put(held[std::size_t(call.images[texture])]);
       }
     }
   put(e->handle(c.uses[output][0]));
@@ -385,34 +409,53 @@ void each_call(const scene::FrameDescription& d, F&& f) {
   for (const auto& c : scene::material_calls(*d.scene3)) visit(visit, c);
   for (const auto& c : d.effects) visit(visit, c);
 }
-/// The pictures of a call, each with whether its field holds colours.
+/// The textures of a call that its fields hold, each with whether its field holds colours.
 template <class F>
 void each_picture(const scene::ShaderCall& c, const S::BakedShader& row, F&& f) {
   std::size_t t = 0;
   if (!row.fields()) return;
   for (const S::ShaderField* x : *row.fields())
     if (x->type() == S::ShaderFieldType::Texture || x->type() == S::ShaderFieldType::TextureUint) f(c.textures[t++], x->color());
+    else if (eval::grid_axes(x->type()))
+      for (std::uint32_t k = 0; k < scene::kFieldTextures; ++k) f(c.textures[t++], false);
 }
-/// The frame's pictures by kind, sorted, so that frames which read the same ones read one set.
-std::array<std::vector<ir::Hash>, 2> pictures_of(const scene::FrameDescription& d, const Package& package) {
+/// What the package holds of the textures a frame's shaders read, by kind, sorted, so that frames which read the same ones
+/// read one set.
+struct Held {
+  std::vector<ir::Hash> colors, numbers;
+  std::vector<std::shared_ptr<const scene::FieldSample>> samples;
+
+  /// Where one is among them all.
+  std::size_t place(const scene::ShaderCall::Texture& t, bool color) const {
+    if (t.sample) return colors.size() + numbers.size() + std::size_t(std::ranges::lower_bound(samples, t.sample->hash, {}, &scene::FieldSample::hash) - samples.begin());
+    const auto& all = color ? colors : numbers;
+    return std::size_t(std::ranges::lower_bound(all, t.image) - all.begin()) + (color ? 0 : colors.size());
+  }
+};
+Held held_of(const scene::FrameDescription& d, const Package& package) {
   std::array<std::set<ir::Hash>, 2> all;
+  std::map<ir::Hash, std::shared_ptr<const scene::FieldSample>> samples;
   each_call(d, [&](const std::shared_ptr<const scene::ShaderCall>& c) {
     const std::int64_t at = package.find(*c);
     if (at < 0) return;
     each_picture(*c, *package.shaders()[std::size_t(at)].row, [&](const scene::ShaderCall::Texture& t, bool color) {
-      if (!t.made) all[color ? 0 : 1].insert(t.image);
+      if (t.sample) samples.emplace(t.sample->hash, t.sample);
+      else if (!t.made) all[color ? 0 : 1].insert(t.image);
     });
   });
-  return {std::vector<ir::Hash>(all[0].begin(), all[0].end()), std::vector<ir::Hash>(all[1].begin(), all[1].end())};
+  Held out{{all[0].begin(), all[0].end()}, {all[1].begin(), all[1].end()}, {}};
+  for (auto& [_, s] : samples) out.samples.push_back(std::move(s));
+  return out;
 }
 
 }  // namespace
 
 std::vector<loop::ResidentRequest> pictures(const scene::FrameDescription& d, const Package& package, const ResourceFn& resources) {
-  auto [colors, numbers] = pictures_of(d, package);
+  auto [colors, numbers, samples] = held_of(d, package);
   std::vector<loop::ResidentRequest> all;
   if (!colors.empty()) all.push_back(pictures::request(pictures::Kind::Color, std::move(colors), resources));
   if (!numbers.empty()) all.push_back(pictures::request(pictures::Kind::Numbers, std::move(numbers), resources));
+  if (!samples.empty()) all.push_back(field_samples(samples, resources));
   return all;
 }
 
@@ -420,7 +463,7 @@ FrameData::FrameData(const scene::FrameDescription& d, std::shared_ptr<const Pac
                      std::size_t first, const loop::ResidentStore& store, std::array<std::uint32_t, 2> output)
     : package_(std::move(package)), residents_(std::move(residents)), frame_height_(d.view->frame_size[1]) {
   if (!package_) throw std::invalid_argument("a frame of a package's shaders needs the package's");
-  const auto [colors, numbers] = pictures_of(d, *package_);
+  const Held held = held_of(d, *package_);
   each_call(d, [&](const std::shared_ptr<const scene::ShaderCall>& c) {
     const std::int64_t at = package_->find(*c);
     if (at < 0) throw std::invalid_argument("the package holds no code of a shader its frame calls (program " + c->program.hex() + ")");
@@ -433,10 +476,8 @@ FrameData::FrameData(const scene::FrameDescription& d, std::shared_ptr<const Pac
     call.passes = package_->passes(*c, output[0], output[1], frame_height_);
     each_picture(*c, row, [&](const scene::ShaderCall::Texture& t, bool color) {
       if (t.made) return call.images.push_back(-1);
-      const auto& all = color ? colors : numbers;
-      const std::size_t k = std::size_t(std::lower_bound(all.begin(), all.end(), t.image) - all.begin()) + (color ? 0 : colors.size());
       if (!residents_) throw std::invalid_argument("a frame's pictures were not asked for");
-      call.images.push_back(residents_->place(first + k));
+      call.images.push_back(residents_->place(first + held.place(t, color)));
     });
     for (const auto& s : c->samplers) call.samplers.push_back(store.sampler({gpu::Wrap(s.u), gpu::Wrap(s.v), !s.smooth}));
     calls_.emplace(c->hash, std::move(call));

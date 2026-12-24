@@ -72,15 +72,11 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, open, arriving)), 1.0);
 }
 
-// The raster's depth of a surface.
-float rasterDepth(Lit* lit, Surface f) { return lit->depth.x + (lit->camera->perspective != 0.0 ? lit->depth.y / f.depth : lit->depth.y * f.depth); }
-
 // Of a pixel whose four samples see one surface, or nothing: what litSamples gives of each. False for another pixel.
-bool litWhole(Shaded* shaded, int2 p, float3 background, out float4 colour, out uint draw, out float depth) {
+bool litWhole(Shaded* shaded, int2 p, float3 background, out float4 colour, out uint draw) {
     Lit* lit = litOf(shaded);
     colour = float4(background, 0.0);
     draw = 0u;
-    depth = 0.0;
     const Surfaces surfaces = lit->surfaces;
     const uint2 k = surfaces.k.Load(int3(p, 0));
     if (k.y >> 28 == 0u) return true;
@@ -92,17 +88,15 @@ bool litWhole(Shaded* shaded, int2 p, float3 background, out float4 colour, out 
     f.lit = (s.x >> 29 & 1u) != 0u, f.triangle = s.y, f.index = kFirstSurface;
     colour = surfaceLight(lit, f, p);
     draw = drawOf(shaded, f.triangle) + 1u;
-    depth = rasterDepth(lit, f);
     return true;
 }
 
-// The colours of a pixel's four samples; `background`, which is display-linear, where nothing opaque is. And of the
-// surface that the first of them sees, the draw, one more than its number, and the raster's depth: 0 where there is none.
-void litSamples(Shaded* shaded, int2 p, float3 background, out float4 colour[4], out uint draw, out float depth) {
+// The colours of a pixel's four samples; `background`, which is display-linear, where nothing opaque is. And the
+// draw that the first of them sees, one more than its number: 0 where there is none.
+void litSamples(Shaded* shaded, int2 p, float3 background, out float4 colour[4], out uint draw) {
     Lit* lit = litOf(shaded);
     [ForceUnroll] for (uint s = 0; s < 4; ++s) colour[s] = float4(background, 0.0);
     draw = 0u;
-    depth = 0.0;
     const Surfaces surfaces = lit->surfaces;
     const uint count = surfaceCount(surfaces, p);
     for (uint k = 0; k < count; ++k) {
@@ -110,9 +104,6 @@ void litSamples(Shaded* shaded, int2 p, float3 background, out float4 colour[4],
         const float4 c = surfaceLight(lit, f, p);
         [ForceUnroll] for (uint s = 0; s < 4; ++s)
             if ((f.samples >> s & 1u) != 0u) colour[s] = c;
-        if ((f.samples & 1u) != 0u) {
-            draw = drawOf(shaded, f.triangle) + 1u;
-            depth = rasterDepth(lit, f);
-        }
+        if ((f.samples & 1u) != 0u) draw = drawOf(shaded, f.triangle) + 1u;
     }
 }

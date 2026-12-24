@@ -7,7 +7,6 @@
 #ifdef VIEW_IDS
 #ifdef VIEW_LIT
 #include "lit.slang"
-static float litDepth;  // of the pixel in hand
 #endif
 uint4 sampleWords(float4 colour) {
     const bool lit = colour.a > 0.5;
@@ -19,7 +18,7 @@ void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
     float4 c[4];
 #ifdef VIEW_LIT
     uint draw;
-    litSamples(gRes.shaded, p, gScene.step[0].background.rgb, c, draw, litDepth);
+    litSamples(gRes.shaded, p, gScene.step[0].background.rgb, c, draw);
     front = draw != 0u ? (draw - 1u) << 16 : kNoDraw;
 #else
     uint id[4];
@@ -69,11 +68,6 @@ void storeEnd(int2 p, float4 ow, float3 sm, uint edge, uint front, bool again) {
     gRes.outEdge.Store(p, edge);
     if (gRes.entities != nullptr && !(again && front == kNoDraw))
         ENTITY.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
-#ifdef VIEW_LIT
-    if (!again) gRes.outDepth.Store(p, litDepth);
-#else
-    if (!again) gRes.outDepth.Store(p, loadMS(gRes.opaqueDepth, p, 0));
-#endif
 }
 
 // The products of a pixel whose four samples end as `words`; `again` where it has stored its opaque samples before.

@@ -87,14 +87,13 @@ struct Resolve {
 #else
     DescriptorHandle<Texture2DMS<uint>> opaqueDraw;  // VIEW_IDS: the triangles' numbers
 #endif
-    DescriptorHandle<Texture2DMS<float>> opaqueDepth;
     DescriptorHandle<Kept<float4>> outOW;
     DescriptorHandle<Kept<float4>> outS;
     DescriptorHandle<Kept<uint>> outEdge;
 #ifndef VIEW_IDS
     DescriptorHandle<WTexture2D<uint>> outEntity;
 #endif
-    DescriptorHandle<WTexture2D<float>> outDepth;
+    DescriptorHandle<Texture2DMS<float>> opaqueDepth;  // where cards are read as pictures (flat_walk.slang)
 };
 #endif
 [[vk::push_constant]] ConstantBuffer<Resolve> gScene;
