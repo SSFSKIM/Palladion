@@ -252,8 +252,9 @@ class Rig(Posed):
         """A face is in the figure's poses: `{"face": {"happy": 1, "turn": .2}}`, and its features by their own names, `{"mouth": "oh"}`."""
         c, own = self._controls, face._controls
         if taken := {name, *own.drawings, *own.pairs} & {*c.drawings, *c.pairs, *c.whole, *self._places, *self.skeleton.chains}:
-            raise ValueError(f"the figure has {sorted(taken)[0]!r} already: a pose would not say which it means" +
-                             ("; give the face another name, `add(..., name=...)`" if name in taken else ""))
+            what = name if name in taken else sorted(taken)[0]
+            raise ValueError(f"the figure has {what!r} already: a pose would not say which it means" +
+                             ("; give this one another name, `add(..., name=...)`" if name in taken and len(taken) == 1 else ""))
         whole, = own.whole
         c.drawings |= own.drawings
         c.pairs |= own.pairs
