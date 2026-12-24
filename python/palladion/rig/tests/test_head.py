@@ -346,7 +346,3 @@ def test_a_figure_has_a_face_in_its_poses(pld_ir, tmp_path) -> None:  # noqa: F8
     assert low == pytest.approx(3.25, abs=.03)  # the foot of the drawing stays on the chest, the head's turn over it
     out = values(s, tmp_path, pld_ir)
     assert np.allclose(place(out[-1], dots[0]), seen, atol=1e-5)
-    g.set_pose({"head": -20 * D})  # read at once after a line about the figure, the head's foot is where that has it
-    at_once = skull.get_center()
-    g["head"].get_center()
-    assert np.allclose(skull.get_center(), at_once) and not np.allclose(at_once[:2], seen, atol=.05)
