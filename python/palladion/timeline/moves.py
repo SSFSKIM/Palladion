@@ -61,6 +61,7 @@ class Edit:
         self.begins, self.ends = (first + w * (last - first) for w in window)
         self.nodes, self.values, self.adds = {}, {}, set()
         self.stops = {}  # id(node) -> the writer whose moves of it stand still from this one's start
+        self.step = 0  # of an instant: how many of its frame's the script plays before it, one after another
         self._own, self._templates, self._kinds = None, {}, {}
 
     def takes(self, node, prop, fn, adds=False) -> None:
@@ -157,7 +158,7 @@ def in_order(edits) -> list:
     """The edits as they are taken: by where they begin, and of those that begin together an instant first, a part's
     before that of what holds it, else as written."""
     def begins(e):
-        return e.begins, not e.instant
+        return e.begins, not e.instant, e.step
 
     left, out = sorted(edits, key=lambda e: (*begins(e), e.index)), []
     while left:
@@ -445,6 +446,7 @@ class Moves:
         self.written = {}  # (id(node), property) -> [(item, change, interval, clip, fn)]
         self.instants = {}  # id(interval) -> those of the frame's instants it is one with: they move one node in no order
         self.trackers = []  # what `_Held` writes
+        self.order = None  # which of two the script puts first, made when it is asked
 
     def record(self, compiler, c, interval, clip, fn) -> None:
         self.written.setdefault((id(c.node), c.prop), []).append((compiler.current, c, interval, clip, fn))
@@ -523,12 +525,8 @@ class Moves:
                 return [capture(e, n.read_world(12 + i, captured=True, frame=n.parent)) for i in range(3)]
             return [capture(e, n.read("translation", i, captured=True)) for i in range(3)]
 
-        for e in run:
-            if e.instant:  # none of these finds what another does
-                there = {id(x.interval) for x in run if x.instant and x.first == e.first}
-                for x in [*there]:
-                    there |= self.instants.get(x, set())
-                self.instants.update(dict.fromkeys(there, there))
+        for frame in sorted({e.first for e in run if e.instant}):
+            self._at_once(compiler, [e for e in run if e.instant and e.first == frame])
         made = Together(node, run, SimpleNamespace(start=start, capture=capture, place=place, box=lambda e, r, linear: capture(
             e, posed.box(e, r, linear)), done=lambda e: over(e).read(_ONE) > 0.), (first, last))
         for e in run:
@@ -564,6 +562,24 @@ class Moves:
                 (mine[0].item, by, None, None)] + [r for r in records[at:] if id(r[0]) not in gone]
 
 
+    def _at_once(self, compiler, instants) -> None:
+        """Instants of one frame find the state before all of them, and are taken as the script has them."""
+        there = {id(e.interval) for e in instants}
+        for x in [*there]:
+            there |= self.instants.get(x, set())
+        self.instants.update(dict.fromkeys(there, there))
+        if len(instants) > 1:
+            from .order import Order
+
+            self.order = self.order or Order(compiler.root_item, compiler.core)
+            left = instants
+            while left:
+                now = [e for e in left if not any(self.order.before(x.item, e.item) for x in left if x.item is not e.item)] or left
+                left = [e for e in left if e not in now]
+                for e in left:
+                    e.step += 1
+
+
 def _frames(compiler, item, interval, solved) -> tuple | None:
     """The frames an interval runs over; None where neither the solve nor the timeline alone says."""
     from . import solve
@@ -587,7 +603,7 @@ def _meet(a, b) -> bool:
 def _runs(edits, in_turn) -> list:
     """The moves of one node in groups with no moment between them in which none goes on."""
     out = []
-    for e in sorted(edits, key=lambda e: (e.first, e.last)):
+    for e in sorted(edits, key=lambda e: (e.first, e.last, e.index)):
         joined = [run for run in out[-1:] if any(_meet(x, e) and not in_turn(x.item, e.item) for x in run)]
         if joined:
             joined[0].append(e)

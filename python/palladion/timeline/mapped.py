@@ -26,7 +26,7 @@ from functools import cmp_to_key
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import LINEAR, PLACING
+from palladion.core.properties import LINEAR, PLACING, linear_part
 from palladion.core import nodes as N
 from palladion.core.nodes import Node, Tracker
 from palladion.ir.diagnostics import DiagnosticError
@@ -142,16 +142,14 @@ class _Moved:
             return np.identity(4), np.identity(4)
         key = id(node), id(frame)
         if key not in self.worlds:
-            from .compile import _linear
-
             slot = 0.
             if isinstance(node.parent, N._Container):
                 slot = [self.some((id(node), "slot", i)) for i in range(3)]
             out = []
             for k, above in enumerate(self.world(node.parent, frame)):
-                t, q, a, sc = (self.prop(node, p)[k] for p in ("translation", "rotation", "angle", "scale"))
+                t, q, a, *rest = (self.prop(node, p)[k] for p in PLACING)
                 m = np.identity(4)
-                m[:3, :3], m[:3, 3] = _linear(q, a, sc), t + slot
+                m[:3, :3], m[:3, 3] = linear_part(q, a[0], *rest), t + slot
                 out.append(above @ m)
             self.worlds[key] = tuple(out)
         return self.worlds[key]
@@ -722,7 +720,8 @@ class _Before:
         core = self.compiler.core
         given_way = set()  # the clips of a later frame's instants that another of that frame follows
         for n in _subtree(top):
-            steps = [c for c in n.clips() if c.interval is not None and self.cuts.instant(c.interval)]
+            steps = [c for c in n.clips() if c.interval is not None and self.cuts.instant(c.interval)
+                     and not self._late(c.interval)]
             given_way |= {id(c) for c in steps if any(
                 d.prop is c.prop and self.cuts.follows(d.interval, c.interval) for d in steps)}
         copy = top.copy(keep_clip=lambda c: c.prop is not Node.visible and id(c) not in given_way and not self._late(
