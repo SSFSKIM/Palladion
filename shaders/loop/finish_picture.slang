@@ -129,8 +129,7 @@ float3 seen(Finish f, float3 e) {
 
 // The light a pixel is finished to, display-linear in sRGB's primaries.
 float3 finishedLight(Finish f, uint2 xy) {
-    const float3 light = f.picture.Load(int3(int2(xy), 0)).rgb;
-    float3 x = float3(glowChannel(light.x), glowChannel(light.y), glowChannel(light.z));  // as the outputs take it
+    float3 x = glowNumbers(f.picture.Load(int3(int2(xy), 0)).rgb);  // as the outputs take it
     if ((f.flags & FINISH_LIGHT) != 0u) {
         if ((f.flags & FINISH_SPREAD) != 0u) {
             // The light that is spread is missing where it came from: what the picture itself has above the level, never more than
