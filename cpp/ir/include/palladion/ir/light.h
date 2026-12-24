@@ -23,7 +23,8 @@ struct LampValue {
 };
 
 /// A sky's picture at one step (package.fbs Light.picture): its radiance is the picture's value times `color`, and `turn`,
-/// column-major, takes a direction of the node's own space to the world's.
+/// column-major, takes a direction of the node's own space to the world's. A turn of 0: no picture is there at that step. One
+/// that the camera sees and that gives no light is there, and black.
 struct PictureValue {
   std::array<float, 3> color{};
   std::array<float, 9> turn{};

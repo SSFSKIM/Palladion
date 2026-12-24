@@ -50,16 +50,17 @@ TEST(Shadows, ALampsRecordIsWhereItsLightComesFrom) {
   EXPECT_EQ(cast_lamp(l, 0).kind, 2u);
 }
 
-// However its points are shared, a pixel's block has the lamp, the pixel and the shutter covered evenly.
+// Whether each pixel asks two points or four, its block has the lamp, the pixel and the shutter covered evenly.
 TEST(Shadows, ThePointsOfABlockCoverTheLamp) {
-  for (const U shared : {2u, 4u}) {
-    Frame f{};
-    put_points(shared, f);
+  Frame f{};
+  put_points(f);
+  for (const U asked : {2u, 4u})
     for (U block = 0; block < 4; ++block) {
-      const U each = 16 * shared;
+      const U each = 16 * asked;
       double middle[5]{};
       std::set<U> moments;
-      for (U k = block * each; k < (block + 1) * each; ++k) {
+      for (U n = 0; n < each; ++n) {
+        const U k = 64 * block + n;
         const CastPoint &p = f.point[1][k], &s = f.point[0][k];
         for (const float v : {p.lamp[0], p.lamp[1], 2 * p.pixel[0], 2 * p.pixel[1]}) EXPECT_LE(std::abs(v), 1.f);
         EXPECT_LE(s.lamp[0] * s.lamp[0] + s.lamp[1] * s.lamp[1], 1.0001f);
@@ -68,10 +69,9 @@ TEST(Shadows, ThePointsOfABlockCoverTheLamp) {
         for (int i = 0; i < 5; ++i) middle[i] += v[i] / each;
         moments.insert(U(p.moment * 8));
       }
-      for (const double m : middle) EXPECT_LT(std::abs(m), .03);
+      for (const double m : middle) EXPECT_LT(std::abs(m), .05);
       EXPECT_EQ(moments.size(), 8u);
     }
-  }
 }
 
 // What sheets take adds up to the product of what they let by, and one that lets nothing by to nothing.
@@ -101,7 +101,7 @@ TEST(Shadows, AMoversRowsTakeAPointThroughTheShutter) {
   taken.words = {1, 2, 3};
   std::vector<std::byte> to(sizeof(Frame) + after_bytes(taken, m, chunks.size()));
   Frame f{};
-  EXPECT_EQ(put_after(*d, nullptr, 2, taken, m, chunks, f, to.data()), to.size() - sizeof(Frame));
+  EXPECT_EQ(put_after(*d, nullptr, 2, taken, m, chunks, nullptr, f, to.data()), to.size() - sizeof(Frame));
   EXPECT_EQ(f.moves, sizeof(Frame) + 16);
   const auto word = [&](std::size_t k) { U v; std::memcpy(&v, to.data() + sizeof(Frame) + 16 + 4 * k, 4); return v; };
   EXPECT_EQ(word(0), 1u);

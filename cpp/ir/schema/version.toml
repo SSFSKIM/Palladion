@@ -42,7 +42,10 @@
 #     BlendMode.Atop. A SoftPicture's own Translation, Angle and Scale.
 # 52: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
 # 53: a fill's lean (snapshot.fbs FillLight.lean) and a 3D draw that lets light through wherever it is (Draw.glass).
-# 54: copies of what a node's children draw, one for each row of a table: Copies.
-# 55: a picture as the sky: Light.picture, unseen and caps, and pictures of linear light in 16-bit floats (ImageData.halves).
-version = 55
-fingerprint = "0c83e994a50e8ddc7a83da62d71bfdd63461cf7712b6421f96635f89588de050"
+# 54: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
+#     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
+#     world and Draw2D.brightness.
+# 55: copies of what a node's children draw, one for each row of a table: Copies.
+# 56: a picture as the sky: Light.picture, unseen and caps, and pictures of linear light in 16-bit floats (ImageData.halves).
+version = 56
+fingerprint = "1c8b87790f4679fe2cc00924609f7f6a7a336fdf3abfd6216f34babeb3c78500"

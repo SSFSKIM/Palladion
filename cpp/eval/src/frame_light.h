@@ -1,6 +1,7 @@
 // A frame's light, taken a shutter step at a time from the evaluated scene: the one place that both writers of a frame
 // (frame_snapshot.cpp, cpp/scene's writer) make it.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -50,6 +51,10 @@ inline constexpr double kFillHue = .25;
 /// it, and light falls on those that face the lamps, so that the light that is sent on goes back. In a closed room under one
 /// sun it would be some 4/3; at a half a room has its form, and no side of a thing goes black.
 inline constexpr double kFillLean = .5;
+
+/// What stands in the way of the light from all round sends some of it on: this much, of its own colour. So this much of a sky
+/// or an environment is a fill, which near things darken and a room does not shut out, and the rest is as open as the sky is.
+inline constexpr double kSkySentOn = .5;
 
 inline double luminance(const std::array<double, 3>& v) { return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; }
 
@@ -123,7 +128,7 @@ class LightSteps {
       steps.push_back(v);
     }
     ir::PictureValue seen;
-    std::array<double, 3> even{}, horizon{}, ground{}, fill{}, lean{};  // even: all round, or overhead under a Sky
+    std::array<double, 3> even{}, horizon{}, ground{}, fill{}, lean{}, automatic{};  // even: all round, or overhead under a Sky
     for (const std::uint32_t i : around_) {
       const EvaluatedNode& n = node(i);
       if (!n.visible) continue;
@@ -131,7 +136,7 @@ class LightSteps {
       const double scale = n[P::Illuminance][0];
       if (p.picture) {
         for (std::size_t k = 0; k < 3; ++k) seen.color[k] = float(n[P::LightColor][k] * scale);
-        if (seen.color == std::array<float, 3>{}) continue;
+        if (!p.picture->seen && seen.color == std::array<float, 3>{}) continue;  // one that is seen is black there, and no background
         const auto turn = turn_of(world(i));
         for (std::size_t k = 0; k < 9; ++k) seen.turn[k] = turn ? float((*turn)[k]) : std::numeric_limits<float>::quiet_NaN();  // refused with the frame
         continue;
@@ -145,7 +150,7 @@ class LightSteps {
         std::array<double, 3> falls{};
         for (std::size_t k = 0; k < 3; ++k) falls[k] = suns[k] / 4 + (p.surfaces.area > 0 ? panels[k] / p.surfaces.area : 0);
         const auto sent = sent_on(p.surfaces.color, falls);
-        for (std::size_t k = 0; k < 3; ++k) fill[k] = fill[k] + sent[k] * scale / std::numbers::pi;
+        for (std::size_t k = 0; k < 3; ++k) automatic[k] = sent[k] * scale / std::numbers::pi, fill[k] = fill[k] + automatic[k];
         // The lamps' mean way, each by the light that it gives; shorter where they disagree.
         double all = 0;
         std::array<double, 3> way{};
@@ -163,6 +168,16 @@ class LightSteps {
         else add(horizon, P::LightColor), add(ground, P::LightColor);
       }
     }
+    // Its mean over all ways: the upper half's is halfway between the horizon and overhead.
+    std::array<double, 3> sent{};
+    for (std::size_t k = 0; k < 3; ++k) {
+      sent[k] = kSkySentOn * ((even[k] + horizon[k]) / 2 + ground[k]) / 2;
+      for (auto* part : {&even, &horizon, &ground}) (*part)[k] = std::max((*part)[k] - sent[k], 0.0);
+      fill[k] = fill[k] + sent[k];
+    }
+    // Only an automatic fill leans.
+    if (const double all = luminance(fill), of = luminance(automatic); of > 0 && of < all)
+      for (double& v : lean) v *= of / all;
     const auto f32 = [](const std::array<double, 3>& v) { return std::array<float, 3>{float(v[0]), float(v[1]), float(v[2])}; };
     sky_.push_back({f32(even), f32(horizon), f32(ground)});
     fill_.push_back({f32(fill), f32(lean)});

@@ -96,7 +96,7 @@ struct Overlay {
   std::vector<uint32_t> entity;
 };
 // A pixel of it: a colour, and what is let through at the four positions of its 3D samples.
-Y5 pack(const C4& colour, const std::array<float, 4>& through);
+Y5 pack(const C4& colour, const std::array<float, 4>& through, bool above = false);  // `above`: Paints::above
 Y5 pack_units(const std::array<float, 4>& colour, const std::array<float, 4>& through);  // 0 to 1
 // All 256 pixels of a tile with no edged entry and no gradient. The entries may
 // hold levels.
