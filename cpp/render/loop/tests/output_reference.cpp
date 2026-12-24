@@ -270,6 +270,13 @@ std::vector<std::uint8_t> nv12(const Picture& p) {
 }
 
 float brightness(OutputTransform t, const std::array<float, 3>& rgb) {
+  if (t == OutputTransform::Srgb) {
+    const auto light = [](float v) {
+      const float c = std::clamp(v, 0.0f, 1.0f);
+      return c * (c * (c * 0.446091011f + 0.514395401f) + 0.0514991772f);
+    };
+    return srgb_value((light(rgb[0]) * 0.2126f + light(rgb[1]) * 0.7152f) + light(rgb[2]) * 0.0722f);
+  }
   constexpr int kSteps = 256;
   using Lights = std::array<float, kSteps + 1>;
   static const auto make = [](OutputTransform t) {
@@ -277,17 +284,14 @@ float brightness(OutputTransform t, const std::array<float, 3>& rgb) {
     for (int i = 0; i <= kSteps; ++i) out[std::size_t(i)] = float(light_of(t, double(i) / kSteps));
     return out;
   };
-  static const std::array<Lights, 4> all{make(OutputTransform::Srgb), make(OutputTransform::Rec709), make(OutputTransform::DisplayP3),
-                                         make(OutputTransform::Pq)};
-  const Lights& lights_of = all[t == OutputTransform::Srgb ? 0 : t == OutputTransform::Rec709 ? 1 : t == OutputTransform::DisplayP3 ? 2 : 3];
+  static const std::array<Lights, 3> all{make(OutputTransform::Rec709), make(OutputTransform::DisplayP3), make(OutputTransform::Pq)};
+  const Lights& lights_of = all[t == OutputTransform::Rec709 ? 0 : t == OutputTransform::DisplayP3 ? 1 : 2];
   const auto light = [&](float v) {
     const float at = std::clamp(v, 0.0f, 1.0f) * float(kSteps);
     const int i = std::min(int(at), kSteps - 1);
     const float a = lights_of[std::size_t(i)], b = lights_of[std::size_t(i) + 1];
     return a + (b - a) * (at - float(i));
   };
-  if (t == OutputTransform::Srgb)
-    return srgb_value((light(rgb[0]) * 0.2126f + light(rgb[1]) * 0.7152f) + light(rgb[2]) * 0.0722f);
   const auto weight = lights(definition(t).primaries)[1];
   return curve_value(t, (light(rgb[0]) * float(weight[0]) + light(rgb[1]) * float(weight[1])) + light(rgb[2]) * float(weight[2]));
 }
@@ -343,9 +347,7 @@ std::vector<std::uint16_t> p010(const Picture& p, OutputTransform output) {
       const float off_b = (own.b + ((side.b * a + above.b * b) + both.b * c)) - is.b;
       float more = 0;
       if (off_r != 0 || off_b != 0) {
-        const Rgb seen{v.r + off_r, v.g - (off_r * red + off_b * blue), v.b + off_b};
-        const float want = brightness(output, {v.r, v.g, v.b});
-        for (int k = 0; k < 2; ++k) more += want - brightness(output, {seen.r + more, seen.g + more, seen.b + more});
+        more = brightness(output, {v.r, v.g, v.b}) - brightness(output, {v.r + off_r, v.g - (off_r * red + off_b * blue), v.b + off_b});
       }
       const float code = ((v.r * y_row.r + v.g * y_row.g) + v.b * y_row.b) + y_row.offset + more * 876.0f;
       out[std::size_t(y) * w + x] = std::uint16_t(std::uint16_t(std::clamp(std::floor(code + 0.5f), 64.0f, 940.0f)) << 6);

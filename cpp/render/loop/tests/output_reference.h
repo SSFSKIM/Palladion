@@ -37,12 +37,13 @@
 //             the block's other pixel in the row to this one, and own less the block before, the one nearer to 0 in each
 //             component, or 0 where they differ in sign (or where there is no block before). above likewise in the
 //             column; both is side + above where its block isn't in the square and the picture.
-//             off = s - c(v); the pixel is then seen as v + (off.r, -(off.r Kr/Kg + off.b Kb/Kg), off.b), and with luma
-//             raised by m, m more in each channel. brightness(x) is the encoding, by its chords, of ((R x.r + G x.g) + B x.b),
-//             the light of each channel limited to [0, 1] by 256 chords of equal length of the encoding's inverse, a + (b -
-//             a) f, and R G B the light of the display's primaries (BT.709's luma weights for sRGB).
-//             m = 0, then twice m += brightness(v) - brightness(seen + m); luma is floor(((the row of v) + 876 m) + 0.5) limited
-//             to 64..940. Where off is 0 so is m.
+//             off = s - c(v); the pixel is then seen as v + (off.r, -(off.r Kr/Kg + off.b Kb/Kg), off.b).
+//             brightness(x) is the encoding, by its chords, of ((R l.r + G l.g) + B l.b), R G B the light of the display's
+//             primaries (BT.709's luma weights for sRGB) and l the light of each channel limited to [0, 1]: for sRGB by the
+//             cubic c (c (c 0.446091011 + 0.514395401) + 0.0514991772), and beside it by 256 chords of equal length of the
+//             encoding's inverse, a + (b - a) f.
+//             m = brightness(v) - brightness(seen), 0 where off is; luma is floor(((the row of v) + 876 m) + 0.5) limited to
+//             64..940.
 //   Beside sRGB  P010 of another output (ir::OutputTransform). A texel's display-linear value, each channel taken as at most
 //           65504 of either sign (NaN 0), is brought to the output's primaries (H.273, table 2; D65 in each) by the matrix
 //           through CIE XYZ, from binary64 rounded to binary32 and applied as ((r a + g b) + b c), then encoded by chords as

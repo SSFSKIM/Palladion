@@ -1541,6 +1541,14 @@ TEST(OutputReference, WhiteAndPeakOfEveryOutput) {
 
 // ---- Luma that allows for 4:2:0's chroma --------------------------------------------------------------------------
 
+// The brightness of R'G'B', the encoding of its light. sRGB's by its definition, since the rule's own takes a cubic for it.
+double bright(ir::OutputTransform t, const std::array<float, 3>& v) {
+  if (t != ir::OutputTransform::Srgb) return reference::brightness(t, v);
+  const auto light = [](double c) { return c = std::clamp(c, 0., 1.), c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); };
+  const double l = .2126 * light(v[0]) + .7152 * light(v[1]) + .0722 * light(v[2]);
+  return l <= .0031308 ? 12.92 * l : 1.055 * std::pow(l, 1 / 2.4) - .055;
+}
+
 // A finished picture as a player shows it, chroma spread bilinearly: the brightness of each pixel, in codes.
 std::vector<float> shown(const std::vector<std::uint16_t>& samples, U w, U h, ir::OutputTransform t) {
   const VideoRows m = video_rows(10, t);
@@ -1560,7 +1568,7 @@ std::vector<float> shown(const std::vector<std::uint16_t>& samples, U w, U h, ir
         c[k] = (1 - wy) * ((1 - wx) * chroma(x / 2, y / 2, k) + wx * chroma(nx, y / 2, k)) +
                wy * ((1 - wx) * chroma(x / 2, ny, k) + wx * chroma(nx, ny, k));
       const double luma = ((samples[std::size_t(y) * w + x] >> 6) - 64) / 876., b = luma + 2 * (1 - kb) * c[0], r = luma + 2 * (1 - kr) * c[1];
-      out.push_back(876 * reference::brightness(t, {float(r), float((luma - kr * r - kb * b) / kg), float(b)}));
+      out.push_back(float(876 * bright(t, {float(r), float((luma - kr * r - kb * b) / kg), float(b)})));
     }
   return out;
 }
@@ -1602,7 +1610,7 @@ TEST(OutputReference, LumaAllowsForTheChromaAboutIt) {
                                            ? std::array{reference::srgb_value(lin[0]), reference::srgb_value(lin[1]), reference::srgb_value(lin[2])}
                                            : reference::output_value(t, lin);
         plain[i] = std::uint16_t(std::uint16_t(std::floor(((v[0] * m.y[0] + v[1] * m.y[1]) + v[2] * m.y[2]) + m.y[3] + .5f)) << 6);
-        want.push_back(876 * reference::brightness(t, v));
+        want.push_back(float(876 * bright(t, v)));
       }
       if (grey) {
         ASSERT_EQ(samples, plain) << ir::name(t) << " " << k;
