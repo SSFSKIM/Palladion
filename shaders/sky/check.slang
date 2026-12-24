@@ -12,6 +12,52 @@ float4 many(uint n, uint2 px, uint k) {  // evenly over four dimensions, set asi
     const uint4 step = uint4(0xdb4f0b91u, 0xbbe05633u, 0xa0f2ec75u, 0x89e18285u);  // of the sequence R4
     return frac(aside + float4((step * (n + 1u)) >> 8) / 16777216.0);
 }
+// What gets by along a way, of the sky and of a fill, by the rule as it is written and in plain numbers: nothing of `ask` is
+// in it. A thing leaves t / 2R of a fill where it stands t off, within the reach R, and all of it past that. What of each
+// thing is seen from the surface, past those before it and as far as it is opaque itself, comes with what it leaves.
+#ifdef GLASS
+// The part that all before `end` let through; and the nearest at which an image lets nothing through.
+float seenAt(float3 from, float3 way, float end, inout float blocks) {
+    float seen = 1.0;
+    RayQuery<RAY_FLAG_CULL_OPAQUE> q;
+    q.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, end));
+    while (q.Proceed()) {
+        if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE || q.CandidateTriangleRayT() >= end) continue;
+        const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), q.CandidateTriangleRayT());
+        if (take >= kTakesAll) blocks = min(blocks, q.CandidateTriangleRayT());
+        else seen *= exp2(-float(take) / 1048576.0);
+    }
+    return seen;
+}
+#endif
+float2 gets(float3 from, float3 way) {
+    const float reach = g.frame->reach;
+    float far = 1e9;
+#ifdef GLASS
+    RayQuery<RAY_FLAG_CULL_NON_OPAQUE> solid;
+#else
+    RayQuery<RAY_FLAG_FORCE_OPAQUE> solid;
+#endif
+    solid.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, 1e6));
+    solid.Proceed();
+    if (solid.CommittedStatus() == COMMITTED_TRIANGLE_HIT) far = solid.CommittedRayT();
+    float seen = 1.0, lost = 0.0;
+#ifdef GLASS
+    seenAt(from, way, min(far, 1e6), far);
+    float none = 1e9;
+    seen = seenAt(from, way, min(far, 1e6), none);
+    RayQuery<RAY_FLAG_CULL_OPAQUE> thin;
+    thin.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, min(far, reach)));
+    while (thin.Proceed()) {
+        if (thin.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
+        const float t = thin.CandidateTriangleRayT();
+        const uint take = takes(thin.CandidateInstanceID() + thin.CandidateGeometryIndex(), thin.CandidatePrimitiveIndex(), thin.CandidateTriangleBarycentrics(), thin.CandidateObjectToWorld3x4(), t);
+        if (t < min(far, reach) && take != 0u) lost += seenAt(from, way, t, none) * (1.0 - exp2(-float(take) / 1048576.0)) * (1.0 - t / (2.0 * reach));
+    }
+#endif
+    if (far < reach) lost += seen * (1.0 - far / (2.0 * reach));
+    return float2(far < 1e9 ? 0.0 : seen, 1.0 - lost);
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csExact(uint3 id : SV_DispatchThreadID) {
@@ -25,22 +71,23 @@ void csExact(uint3 id : SV_DispatchThreadID) {
         float4 a = 0.0, b = 0.0;
         if (first != 0u) a = asfloat(g.work[workAt(p, s.index)]), b = asfloat(g.work[betweenAt(p, s.index)]);
         if (s.lit) {
-            Rays o = {};
             const Spot spot = spotOf(id.xy, s);
-            const float3x3 axes = framed(s.normal);
+            const float3x3 axes = framed(spot.normal);
             for (uint n = 0; n < 64u; ++n) {
                 const float4 u = many(first * 64u + n, id.xy, k);
-                SkyPoint one = {};
                 const float r = sqrt(u.x), t = 6.28318531 * u.y;
-                one.way = float3(r * cos(t), r * sin(t), sqrt(max(1.0 - u.x, 0.0)));
-                one.x = u.z - .5, one.y = u.w - .5;
-                ask(Ask::Fresh, false, spot, axes, one, o);
+                const float3 way = mul(float3(r * cos(t), r * sin(t), sqrt(max(1.0 - u.x, 0.0))), axes);
+                if (dot(way, spot.flat) <= 0.0) continue;  // of no way under the triangle's own plane is anything said
+                const float2 aside = (u.zw - .5) * spot.wide;
+                const float2 got = gets(spot.at + spot.across * aside.x + spot.down * aside.y + spot.flat * spot.off, way);
+                const float3 band = bands(way.z);
+                a += float4(band * got.x, got.y), b += float4(band, 1.0);
             }
-            a += float4(o.sum.out, o.sum.free), b += float4(o.sum.asked, o.sum.whole);
         }
         g.work[workAt(p, s.index)] = asuint(a), g.work[betweenAt(p, s.index)] = asuint(b);
         if (first != last) continue;
-        const float4 light = s.lit ? float4(openSky(s.normal.z) * saturate(a.xyz / max(b.xyz, 1e-6)), saturate(a.w / max(b.w, 1e-6))) : 0.0;
+        const float few = 1e-4;  // a light that no way above the plane goes to follows the others
+        const float4 light = s.lit ? float4(openSky(s.normal.z) * saturate((a.xyz + few * (a.x + a.y + a.z)) / max(b.xyz + few * (b.x + b.y + b.z), 1e-9)), saturate(a.w / max(b.w, 1e-6))) : 0.0;
         if (s.index == kFirstSurface) setLight(p, light);
         else g.rest[s.index] = packAround(light);
     }

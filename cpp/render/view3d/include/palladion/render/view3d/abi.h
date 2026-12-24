@@ -130,6 +130,15 @@ struct SurfaceImage {
   std::uint64_t image, sampler;  // handles
 };
 static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48);
+// shaders/rays/let_by.slang: an image that lets light through its surface, for a kernel that asks rays.
+struct RayImage {
+  SurfaceImage image;
+  std::uint64_t mesh;         // its range's address; 0 for a formula
+  std::uint32_t uv, indices;  // in words from there; of a formula, whether its triangles wind the other way about
+  std::uint32_t across, down, more;
+  float opacity;
+};
+static_assert(sizeof(RayImage) == 80);
 
 // resolve.slang: entities is zero without an ID output. report points to the edge
 // pool header (16 bytes, capacity in words), then max layers and truncated walk.

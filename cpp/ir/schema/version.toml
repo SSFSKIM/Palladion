@@ -30,7 +30,7 @@
 # 48: a table of rows, many of one kind under one record: Table with Column and TableSamples, their numbers as resources
 #     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
 # 49: a stroke's width at each point of a path (PathData.widths, InlinePath.widths).
-# 50: a snapshot's draw says whether it is glass (Tier1Draw.glass).
+# 50: a fill's lean (snapshot.fbs FillLight.lean) and a 3D draw that lets light through wherever it is (Draw.glass).
 # 51: copies of what a node's children draw, one for each row of a table: Copies.
 version = 51
-fingerprint = "f565a250ce3c1178e8fa0ae3b9321e71f517194e40deae143bb1d0607bf7bf44"
+fingerprint = "5a2768844535256b820188f54932f12dc03074d9148e61944c1ab5669e8b1d3e"

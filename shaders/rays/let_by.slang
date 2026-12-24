@@ -1,0 +1,61 @@
+// What a ray loses at a triangle that is not opaque: by its draw, what the glass takes, or what the images on it say at the
+// place that the ray meets (view3d/takes.h has the words and the records). For every kernel that asks rays of the scene.
+#pragma once
+#include "../view3d/surface_image.slang"
+
+// In whole numbers, whose sum is the same in any order: half the light; and all of it, which blocks as a wall does.
+static const uint kTakes = 1u << 20, kTakesAll = 1u << 30;
+float lets(uint took) { return took == 0u ? 1.0 : exp2(-float(took) / float(kTakes)); }
+
+// An image that lets light through its surface; view3d/abi.h's RayImage. By a Cut a place is a hole or it is none; an image
+// whose alpha counts thins it.
+struct RayImage {
+    SurfaceImage image;
+    uint* mesh;       // six words a vertex, a position first; 0 for a surface given as a formula
+    uint uv;          // from there to the image's u and v, in words, two a vertex
+    uint indices;     // and to the indices; of a formula 1 where its triangles wind the other way about (expr/abi.h, I)
+    uint across, down;  // of a formula, the samples of its grid
+    uint more;        // whether another image of the same surface follows
+    float opacity;
+};
+
+// A draw's word: with the upper bit, where its images are, in sixteens of a byte from `base`; else what it takes.
+bool imaged(uint word) { return (word >> 31) != 0u; }
+// `corner`: how much the triangle's second and third corner count at the place; `placed`: from the mesh to the scene.
+// `wide`: how far the rays that share an answer are apart there. As far as it is less than a texel each asks the image
+// itself; past that, what the image says of its smaller copies, or a mesh of leaves far off would be noise.
+uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3x4 placed, float wide) {
+    float share = 1.0;
+    for (RayImage* h = (RayImage*)(base + 16u * uint64_t(word & 0x7fffffffu));; ++h) {
+        const SurfaceImage m = h->image;
+        float2 a, b, c;
+        float finer = 0.0;  // texels to a metre
+        if (uint64_t(h->mesh) == 0u) {
+            const uint cell = triangle >> 1, first = cell / (h->across - 1u) * h->across + cell % (h->across - 1u);
+            uint second = first + 1u, third = first + h->across + 1u;
+            if ((triangle & 1u) != 0u) second = third, third = first + h->across;
+            if (h->indices != 0u) { const uint other = second; second = third, third = other; }
+            const float2 sides = 1.0 / float2(h->across - 1u, h->down - 1u);
+            a = float2(first % h->across, first / h->across) * sides;
+            b = float2(second % h->across, second / h->across) * sides - a;
+            c = float2(third % h->across, third / h->across) * sides - a;
+        } else {
+            uint* at = h->mesh + h->indices + 3u * triangle;
+            const uint3 i = uint3(at[0], at[1], at[2]);
+            float2* uv = (float2*)(h->mesh + h->uv);
+            a = uv[i.x], b = uv[i.y] - a, c = uv[i.z] - a;
+            float* v = (float*)h->mesh;
+            const float3 o = float3(v[6u * i.x], v[6u * i.x + 1u], v[6u * i.x + 2u]);
+            const float3 p = mul(placed, float4(float3(v[6u * i.y], v[6u * i.y + 1u], v[6u * i.y + 2u]) - o, 0.0));
+            const float3 q = mul(placed, float4(float3(v[6u * i.z], v[6u * i.z + 1u], v[6u * i.z + 2u]) - o, 0.0));
+            const float2 s = float2(dot(m.u.xy, b), dot(m.v.xy, b)), t = float2(dot(m.u.xy, c), dot(m.v.xy, c)), n = texelsOf(m);
+            const float area = length(cross(p, q));
+            if (area > 0.0) finer = sqrt(abs(s.x * t.y - s.y * t.x) * n.x * n.y / area);
+        }
+        const float level = log2(max(wide * finer, 1.0));
+        const float4 over = nonuniform(m.image).SampleLevel(nonuniform(m.sampler), imageAt(m, a + b * corner.x + c * corner.y), level);
+        share *= h->opacity * ((m.bits & 2u) != 0u ? over.a : lerp(over.r >= m.strength ? 1.0 : 0.0, over.g, saturate(level)));
+        if (h->more == 0u) break;
+    }
+    return share > 0.998 ? kTakesAll : uint(-log2(1.0 - max(share, 0.0)) * float(kTakes) + 0.5);
+}

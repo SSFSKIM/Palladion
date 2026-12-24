@@ -141,6 +141,7 @@ uint4 tileCard(uint gi, int2 p, float4 xa, float4 xb, float4 ya, float4 yb, floa
 uint2 opaqueHeader<let NL : int>(float3 world, float3 nrm, float value, uint draw, bool front) {
     Look d = lookOf(draw);
     d.base.rgb = surfaceColour(d, value);
+    holdMaterial(d);
     float3 c = (d.meta.x & kFlagDisplay) != 0 ? d.base.rgb : sceneRadiance<NL>(d, world, nrm, front);
     return uint2(packHalf2(c.r, c.g), f2h(c.b) | ((draw + 1u) << 16));
 }

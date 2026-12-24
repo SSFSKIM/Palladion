@@ -23,7 +23,7 @@ struct FrontArrives : IArriving {
     float share(uint lamp) { return found ? lampArrives(front->shares[side], sPixel, at, lamp) : 1.0; }
     float4 around(Lit* lit, float up) {
         if (!found || uint64_t(front->around[side].rest) == 0u) return float4(openSky(up), 1.0);
-        const float4 part = at.index == kFirstSurface ? front->around[side].first.Load(int3(sPixel, 0)) : aroundOf(front->around[side].rest[at.index]);
+        const float4 part = at.index == kFirstSurface ? front->around[side].first.Load(int3(sPixel, 0)) : aroundIn(front->around[side].rest, front->around[side].room, at.index);
         return leans ? leantSky(part, at.normal.z, up) : part;
     }
 }

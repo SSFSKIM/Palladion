@@ -13,7 +13,7 @@ struct Arriving : IArriving {
 #ifdef VIEW_AROUND
     float4 around(Lit* lit, float up) {
         if (uint64_t(lit->aroundRest) == 0u) return float4(openSky(up), 1.0);
-        const float4 part = at.index == kFirstSurface ? lit->aroundFirst.Load(int3(p, 0)) : aroundOf(lit->aroundRest[at.index]);
+        const float4 part = at.index == kFirstSurface ? lit->aroundFirst.Load(int3(p, 0)) : aroundIn(lit->aroundRest, lit->aroundRoom, at.index);
         return leans ? leantSky(part, at.normal.z, up) : part;
     }
 #endif
@@ -37,6 +37,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
             if (t.front == place.mirrored) normal = -normal;
         }
     }
+    holdMaterial(d);
     if (!f.lit) return float4(roundHalf3(d.base.rgb), 0.0);
     const float3 at = surfacePoint(lit->camera, p, f);
     const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at) : SHADED->step[0].camBack.xyz;

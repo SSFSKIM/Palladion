@@ -312,6 +312,27 @@ TEST(Fusion, ACacheWriteRootsTheOutputAndKeepsNoPicture) {
   }
 }
 
+// Read through a port of whole pictures (PortDecl::other_contexts), a product of a kind that shares nothing is asked of
+// the store, and no form takes it from its reader. Through any other port both plans are as they were.
+TEST(Fusion, NeverThroughAPortThatReadsWholePictures) {
+  for (bool apart : {false, true}) {
+    World w;
+    NodeKind over = *w.r.kind("t.offset");
+    over.id = "t.over";
+    over.inputs[0].other_contexts = apart;
+    ASSERT_TRUE(w.r.add_kind(over));
+    std::string e;
+    ASSERT_TRUE(w.r.add_implementation(impl("t.over", "t.over", "", w.r.implementation("t.offset", "t.offset")->forms, generic), &e)) << e;
+    for (DeviceClass c : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) ASSERT_TRUE(w.r.prefer("t.over", c, {"t.over"}, &e)) << e;
+    fused(w.r, "t.fuse.tint_over", {{"t.tint", "t.tint", 0}, {"t.over", "t.over", 0}});
+    const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.over", amount(0.5f)}}), w.preset(), w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    EXPECT_EQ(std::ranges::count(chain_ids(*p.plan), "t.fuse.tint_over"), apart ? 0 : 1);
+    const PlanNode& tinted = p.plan->nodes[node_of(p, "t.tint")];
+    EXPECT_EQ(p.plan->products[*tinted.main].storage, apart ? Storage::Shared : Storage::Local);
+  }
+}
+
 /// fill -> tint (at "tinted") -> offset -> t.temporal, which reads "tinted" at -1 when `other`: the previous frame's tint,
 /// a node of this graph at frame -1 (with its own fill), of colour `prev` (equal to this frame's in a still scene).
 Graph read_by_other_frame(const RegistrySnapshot& r, bool other, float prev = 0.7f) {
@@ -1752,6 +1773,7 @@ TEST(Registry, TheContentHashCoversAKindsWholeDeclaration) {
       {"a list port", [](NodeKind& k) { k.inputs[0].list = true; }},
       {"an optional port", [](NodeKind& k) { k.inputs[0].optional = true; }},
       {"a port that reads other frames", [](NodeKind& k) { k.inputs[0].other_frames = k.inputs[0].optional = true; }},
+      {"a port that reads whole pictures", [](NodeKind& k) { k.inputs[0].other_contexts = true; }},
       {"which elements' ids a port reads", [](NodeKind& k) { k.inputs[0].ids_reads = IdsRead::First; }},
       {"a shape parameter", [](NodeKind& k) { k.params[0].shape = true; }},
       {"a parameter's name", [](NodeKind& k) { k.params[0].name = "gain2"; }},

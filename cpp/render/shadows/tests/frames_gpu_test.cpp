@@ -63,34 +63,35 @@ TEST(ShadowFrames, TheSameBytesBehindGlassWhoeverDraws) {
   std::vector<std::int64_t> all;
   for (std::int64_t f = 0; f < 24; ++f) all.push_back(f);
   std::vector<ir::Hash> want;
-  const auto draw = [&](const char* how, gpu::DeviceOptions options, const std::vector<std::int64_t>& frames, std::uint32_t threads, std::uint32_t window, std::uint32_t steps) {
+  const auto draw = [&](const char* how, gpu::DeviceOptions options, const std::vector<std::int64_t>& frames, std::uint32_t threads, std::uint32_t window, std::uint32_t steps, bool film) {
+    std::fprintf(stderr, "[shadows] %s, %u steps%s\n", how, steps, film ? ", looked up in two views" : "");
     options.rays = true;
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
-    const auto made = sky::test::make_frames(*dev, workers, frames, {640, 360, steps, sky::group_of(sky::kQualities[0]), threads, window, {}});
+    const auto made = sky::test::make_frames(*dev, workers, frames, {640, 360, steps, sky::group_of(sky::kQualities[0]), threads, window, film, {}});
     ASSERT_EQ(made.failure, "") << how;
     EXPECT_TRUE(tk::noErrors(*dev));
     if (want.empty()) want = made.bytes;
     std::string other;
     for (std::size_t k = 0; k < frames.size(); ++k)
       if (made.bytes[k] != want[std::size_t(frames[k])]) other += " " + std::to_string(frames[k]);
-    EXPECT_EQ(other, "") << how << ", " << steps << " steps";
+    EXPECT_EQ(other, "") << how << ", " << steps << (film ? " steps looked up in two views" : " steps");
   };
-  for (const std::uint32_t steps : {1u, 8u}) {
+  for (const auto& [steps, film] : {std::pair{1u, false}, {8u, false}, {8u, true}}) {
     want.clear();
     const gpu::DeviceOptions plain = tk::options();
-    ASSERT_NO_FATAL_FAILURE(draw("in order", plain, all, 0, 0, steps));
+    ASSERT_NO_FATAL_FAILURE(draw("in order", plain, all, 0, 0, steps, film));
     if (IsSkipped()) return;
     EXPECT_EQ(std::set<ir::Hash>(want.begin(), want.end()).size(), all.size());
-    ASSERT_NO_FATAL_FAILURE(draw("one at a time", plain, all, 1, 1, steps));
-    ASSERT_NO_FATAL_FAILURE(draw("backwards", plain, {all.rbegin(), all.rend()}, 0, 0, steps));
-    ASSERT_NO_FATAL_FAILURE(draw("a range", plain, {all.begin() + 7, all.begin() + 15}, 0, 0, steps));
-    ASSERT_NO_FATAL_FAILURE(draw("alone", plain, {11}, 0, 0, steps));
+    ASSERT_NO_FATAL_FAILURE(draw("one at a time", plain, all, 1, 1, steps, film));
+    ASSERT_NO_FATAL_FAILURE(draw("backwards", plain, {all.rbegin(), all.rend()}, 0, 0, steps, film));
+    ASSERT_NO_FATAL_FAILURE(draw("a range", plain, {all.begin() + 7, all.begin() + 15}, 0, 0, steps, film));
+    ASSERT_NO_FATAL_FAILURE(draw("alone", plain, {11}, 0, 0, steps, film));
     gpu::DeviceOptions other = plain;
     other.budgets.derived = 64 << 10;  // no structure is kept, nor made smaller for the next frame
-    ASSERT_NO_FATAL_FAILURE(draw("nothing kept", other, all, 0, 0, steps));
+    ASSERT_NO_FATAL_FAILURE(draw("nothing kept", other, all, 0, 0, steps, film));
     other = plain, other.poison = true, other.poisonPattern = 0x7f7fffffu;
-    ASSERT_NO_FATAL_FAILURE(draw("poisoned", other, all, 0, 0, steps));
+    ASSERT_NO_FATAL_FAILURE(draw("poisoned", other, all, 0, 0, steps, film));
   }
 }
 

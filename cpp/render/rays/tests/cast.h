@@ -21,7 +21,6 @@
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/exprnodes/frame_data.h"
-#include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/exprnodes/layout.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/rays/rays.h"
@@ -139,7 +138,7 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
     const auto& scene = *regions::FrameContext::from(c.frame).description->scene3;
     s.slots = {std::max<A>(ask->rays.size() * sizeof(Ray), 48), std::max<A>(A(scene.draw_count) * 4, 4),
                std::max<A>(ask->rays.size() * sizeof(Hit), 4)};
-    for (const exprnodes::Group& g : exprnodes::groups_of(scene))
+    for (const exprnodes::Group& g : exprnodes::groups_of(*regions::FrameContext::from(c.frame).description->scene3))
       if (s.slots.size() < c.fragment.slots.size()) s.slots.push_back(g.bytes);
     return s;
   };

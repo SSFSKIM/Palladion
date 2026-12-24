@@ -508,8 +508,14 @@ void light_uniforms(const S::Tier1Section& t, std::uint32_t step, double exposur
   const auto floats = [](const S::Vec3f& v) { return std::array{v.x(), v.y(), v.z()}; };
   ir::SkyValue around;
   if (const S::SkyLight* sky = t.sky()) around = {floats(now(*sky)->overhead()), floats(now(*sky)->horizon()), floats(now(*sky)->ground())};
-  const auto open = ir::OpenLight::of(around, t.fill() ? floats(*now(*t.fill())) : std::array<float, 3>{});
-  for (std::size_t c = 0; c < 3; ++c) u.env[c] = float(open.level[c] * exposure), u.lightDir[c][3] = float(open.slope[c] * exposure);
+  ir::FillValue fill;
+  if (const S::FillLight* f = t.fill()) {
+    const std::uint32_t at = f->steps() && f->steps()->size() ? f->steps()->Get(step) : 0;
+    fill = {floats(*f->values()->Get(at)), f->lean() ? floats(*f->lean()->Get(at)) : std::array<float, 3>{}};
+  }
+  const auto open = ir::OpenLight::of(around, fill);
+  for (std::size_t c = 0; c < 3; ++c) u.env[c] = float(open.level[c] * exposure);
+  for (std::size_t k = 0; k < 9; ++k) (k < kMaxLights ? u.lightDir[k][3] : u.env[3]) = float(open.slope[k / 3][k % 3] * exposure);
   const std::uint32_t lights = t.lamps() ? t.lamps()->size() : 0;
   for (std::uint32_t l = 0; l < lights; ++l) {
     const S::LampValue* L = now(*t.lamps()->Get(l));

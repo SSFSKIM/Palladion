@@ -25,14 +25,18 @@ regions::ResourceFn resources() {
 struct Box {
   std::array<float, 3> at, half;
   bool moves = false;
+  float opacity = 1;
+  bool lit = true;       // else it is a picture's, which no light falls on
+  bool endless = false;  // the frame knows no box about it
 };
 const Box kFloor{{0, 0, -.5f}, {60, 60, .5f}};
 scene::Draw3 draw_of(const Box& b) {
   scene::Draw3 w;
   w.mesh = meshes().cube;
   w.model = {scene::Mat4{b.half[0], 0, 0, 0, 0, b.half[1], 0, 0, 0, 0, b.half[2], 0, b.at[0], b.at[1], b.at[2], 1}};
-  w.domain = schema::RadiometricDomain::SceneReferred;
-  w.material.base_color = {.5f, .5f, .5f, 1};
+  w.domain = b.lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
+  w.material.base_color = {.5f, .5f, .5f, b.opacity};
+  w.translucent = b.opacity < 1, w.casts_shadows = true;
   return w;
 }
 /// Seen from straight above, from `high` over the floor, `tall` metres of it.
@@ -60,8 +64,9 @@ std::shared_ptr<const scene::FrameDescription> frame(const std::vector<Box>& box
   auto a = std::make_shared<scene::Around>();
   a->reach = 1.2f, a->weight = weight;
   for (std::uint32_t i = 0; i < boxes.size(); ++i) {
-    a->still.push_back(!boxes[i].moves);
-    if (boxes[i].moves) a->moving.push_back({i, {-1, -1, -1}, {1, 1, 1}, loose});
+    a->still.push_back(!boxes[i].moves && boxes[i].lit);
+    const float end = boxes[i].endless ? INFINITY : 1;
+    if (boxes[i].moves) a->moving.push_back({i, {-end, -end, -end}, {end, end, end}, loose});
   }
   if (std::ranges::any_of(a->still, [](auto s) { return s != 0; }))
     for (const scene::View& v : keys) a->keys.push_back({seen(v, false), {}});
@@ -168,13 +173,14 @@ TEST(SkyGpu, WhatStandsInTheWayDarkensAsMuchAsItCovers) {
       float weight;
       int moves;  // 0 nothing, 1 the things and not the floor, 2 all
       float loose = 1;
+      bool endless = false;
     };
     for (const How& h : {How{"one key view", {eye}, 0, 0}, How{"two from elsewhere", {from(c.high, c.tall, -.1f * aside), from(c.high, c.tall, .15f * aside)}, .3f, 0},
-                         How{"half unseen", {from(c.high, c.tall, 3 * aside)}, 0, 0}, How{"moving", {eye}, 0, 1}, How{"about to rest", {eye}, 0, 1, 1 / 30.f},
+                         How{"half unseen", {from(c.high, c.tall, 3 * aside)}, 0, 0}, How{"moving", {eye}, 0, 1}, How{"about to rest", {eye}, 0, 1, 1 / 30.f}, How{"without an end", {eye}, 0, 1, 1, true},
                          How{"all moving", {}, 0, 2}}) {
       std::vector<Box> boxes{kFloor};
       boxes[0].moves = h.moves == 2;
-      for (Box b : c.things) b.moves = h.moves > 0, boxes.push_back(b);
+      for (Box b : c.things) b.moves = h.moves > 0, b.endless = h.endless, boxes.push_back(b);
       std::vector<Arrives> got;
       ASSERT_NO_FATAL_FAILURE(w(frame(boxes, eye, h.keys, h.weight, h.loose), resources(), got));
       const Off o = off(w, got, c.things, c.tall, c.high);
@@ -228,6 +234,136 @@ TEST(SkyGpu, TheSameBytesWhateverCameBefore) {
     }
     EXPECT_EQ(other, 0u) << "pixels of frame " << k << ", by " << most << " at most";
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Panes in a room that no sky gets into: each side of one takes its part, whatever their order in the scene, and one past
+// the ceiling takes none. More of them than a ray keeps by it.
+TEST(SkyGpu, PanesTakeTheirPartInAnyOrderAndNoneBehindAWall) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  w.width = 320, w.height = 180;
+  const auto pane = [](float z, float opacity, bool moves) { return Box{{0, 0, z}, {55, 55, .01f}, moves, opacity}; };
+  for (const int moves : {0, 1, 2}) {  // none, the panes, the ceiling
+    const auto shown = [&](const std::vector<int>& order, std::vector<Arrives>& got) {
+      const Box things[]{{{0, 0, 1.05f}, {60, 60, .05f}, moves == 2}, pane(.2f, .1f, moves == 1), pane(.4f, .2f, moves == 1), pane(.6f, .3f, moves == 1),
+                         pane(1.3f, .5f, moves == 1), pane(1.5f, .7f, moves == 1)};
+      std::vector<Box> boxes{kFloor};
+      for (const int k : order) boxes.push_back(things[k]);
+      w(frame(boxes, from(.1f, 1), {from(.1f, 1)}), resources(), got);
+    };
+    std::vector<Arrives> bare, all, turned, without;
+    ASSERT_NO_FATAL_FAILURE(shown({0}, bare));
+    ASSERT_NO_FATAL_FAILURE(shown({0, 1, 2, 3, 4, 5}, all));
+    ASSERT_NO_FATAL_FAILURE(shown({5, 3, 0, 4, 2, 1}, turned));
+    ASSERT_NO_FATAL_FAILURE(shown({2, 3, 1, 0}, without));
+    // Of a fill, a thing leaves t / 2R where it stands t off, within the reach R, and that comes as much as the thing is
+    // seen past those before it. The sides of a pane are two.
+    double want = 0;
+    constexpr int kWays = 100000;
+    for (int i = 0; i < kWays; ++i) {
+      const double up = std::sqrt((i + .5) / kWays), ceiling = 1 / up;
+      double free = 0, seen = 1;
+      for (const auto& [z, opacity] : {std::pair{.2, .1}, {.4, .2}, {.6, .3}})
+        for (const double side : {z - .01, z + .01})
+          if (side < up * std::min(ceiling, 1.2)) free += seen * opacity * side / up / 2.4, seen *= 1 - opacity;
+      want += (free + seen * (ceiling < 1.2 ? ceiling / 2.4 : 1)) / kWays;
+    }
+    U other = 0, behind = 0;
+    double most = 0;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+      other += all[i] != turned[i];
+      // Where the ceiling moves, a key view has the panes without it, and rays of the frame take back what they let by.
+      for (int k = 0; k < 4; ++k) behind += std::abs(all[i][k] - without[i][k]) > (moves == 2 ? 2e-3 : 0);
+      most = std::max(most, std::abs(all[i][3] - want));
+      ASSERT_LT(all[i][0] + all[i][1], moves == 2 ? 1e-3 : 1e-9) << "pixel " << i << ", " << moves;
+    }
+    EXPECT_GT(bare[0][3], all[0][3] + .1) << moves;
+    EXPECT_LT(most, .03) << moves << ", of " << want;
+    EXPECT_EQ(other, 0u) << "pixels, by the panes' order, " << moves;
+    EXPECT_EQ(behind, 0u) << "pixels, by what is past the ceiling, " << moves;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A thing that fades in takes as much when it is all but opaque as when it is.
+TEST(SkyGpu, AFadeEndsWhereItIsOpaque) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  for (const bool moves : {false, true}) {
+    const auto shown = [&](float opacity, std::vector<Arrives>& got) {
+      w(frame({kFloor, {{0, 0, .4f}, {55, 55, .01f}, moves, opacity}}, from(.35f, .5f), {from(.35f, .5f)}), resources(), got);
+    };
+    std::vector<Arrives> almost, opaque;
+    ASSERT_NO_FATAL_FAILURE(shown(.9999f, almost));
+    ASSERT_NO_FATAL_FAILURE(shown(1, opaque));
+    double most = 0;
+    for (std::size_t i = 0; i < opaque.size(); ++i)
+      for (int k = 0; k < 4; ++k) most = std::max<double>(most, std::abs(almost[i][k] - opaque[i][k]));
+    EXPECT_LT(most, 2e-3) << moves;
+    EXPECT_GT(opaque[0][3], .1);
+  }
+}
+
+// A moving tile, and a picture's, flush in a still floor by a wall: neither side of the seam takes from the other what does
+// not hold for it.
+TEST(SkyGpu, ATileFlushInAFloorLeavesNoSeam) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  for (const int wall : {0, 1})      // it stands, or moves
+    for (const int tile : {0, 1, 2}) {  // as the floor, moving, a picture's
+      const Box stands{{0, 1.6f, 1}, {50, .5f, 1}, wall == 1};
+      std::vector<Box> boxes{{{-30, 0, -.5f}, {30, 60, .5f}}, {{30, 0, -.5f}, {30, 60, .5f}, tile == 1, 1, tile != 2}, stands};
+      std::vector<Arrives> got;
+      ASSERT_NO_FATAL_FAILURE(w(frame(boxes, from(10, 3), {from(10, 3)}), resources(), got));
+      double most = 0;
+      for (U y = 40; y < w.height; y += 5)  // clear of the wall itself
+        for (U x = w.width / 2 - 12; x < w.width / 2 + (tile == 2 ? 0 : 12); ++x) {
+          const double pixel = 3. / w.height;
+          const Arrives e = summed({(x + .5 - w.width / 2.) * pixel, (w.height / 2. - y - .5) * pixel, 0}, [&](V p, V way) { return nearest({stands}, p, way); });
+          for (const int k : {0, 1, 3}) most = std::max<double>(most, std::abs(got[std::size_t(y) * w.width + x][k] - e[k]));
+        }
+      EXPECT_LT(most, .06) << "wall " << wall << ", tile " << tile;
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A pane that lies a pixel over the floor has the light of its own place, not of the floor under it.
+TEST(SkyGpu, APaneOnAFloorIsNotTheFloor) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  w.front = true;
+  const float pixel = 3.f / float(w.height);
+  std::vector<Arrives> got;
+  ASSERT_NO_FATAL_FAILURE(w(frame({kFloor, {{0, 0, pixel / 2}, {1, 1, pixel / 4}, false, .9f}}, from(10, 3), {from(10, 3)}), resources(), got));
+  const Arrives& middle = got[std::size_t(w.height / 2) * w.width + w.width / 2];
+  EXPECT_NEAR(middle[0], 2. / 3, .02);
+  EXPECT_NEAR(middle[3], 1, .01);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A block of 8 mm on a table of 5 cm is as dark at its foot as one of 40 cm in a room.
+TEST(SkyGpu, ASmallSceneIsShadedAsALargeOne) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  const auto shown = [&](float scale, std::vector<Arrives>& got) {
+    std::vector<Box> boxes{kFloor, {{0, 0, .2f}, {.4f, .4f, .2f}}};
+    for (Box& b : boxes)
+      for (int k = 0; k < 3; ++k) b.at[k] *= scale, b.half[k] *= scale;
+    auto view = from(10 * scale, 2.5f * scale);
+    view.steps[0].near *= scale;
+    w(frame(boxes, view, {view}), resources(), got);
+  };
+  std::vector<Arrives> large, small;
+  ASSERT_NO_FATAL_FAILURE(shown(1, large));
+  ASSERT_NO_FATAL_FAILURE(shown(.02f, small));
+  double mean = 0, most = 0;
+  for (std::size_t i = 0; i < large.size(); ++i) {
+    const double by = std::abs(double(large[i][0]) - small[i][0]) + std::abs(double(large[i][1]) - small[i][1]);
+    mean += by / double(large.size()), most = std::max(most, by);
+  }
+  std::printf("[sky] a scene of 5 cm beside one of 2.5 m: %.5f apart, at most %.3f\n", mean, most);
+  EXPECT_LT(mean, 3e-4);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

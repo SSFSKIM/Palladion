@@ -142,6 +142,8 @@ struct FrameData final {
   std::uint32_t card_id(std::uint32_t card) const { return ((set->ids.chunks + card) << set->ids.bits) + 1; }
   // The images' part of a step's records that only the CPU work of a frame's attempt can write (residency.h, handle).
   void put_images(std::span<std::byte> records) const;
+  // Likewise the records of a draw's images that let light through, for a kernel that asks rays (takes.h, Takes::put).
+  void put_ray_images(std::uint32_t draw, std::byte* to) const;
   // The chunks of DrawList's parts. They are numbered whether or not the frame's graph has a node that looks for them, so
   // one that has it later finds the numbers as they are.
   ChunkRange opaque() const { return range(0, 1); }

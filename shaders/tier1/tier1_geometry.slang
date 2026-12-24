@@ -3,6 +3,7 @@
 // from the same code in both.
 #pragma once
 #include "tier1_scene.slang"
+#include "palladion/mirrored.slang"
 
 float4 mulCols(float4 c[4], float3 p, float w) { return c[0] * p.x + c[1] * p.y + c[2] * p.z + c[3] * w; }
 
@@ -52,10 +53,12 @@ float smithV(float nv, float nl, float a) {
     return 0.5 / max(gv + gl, 1e-7);
 }
 
-// The light from all round at a surface whose normal's z is `up`, with nothing in its way.
+// The light from all round at a surface of this normal, with nothing in its way.
 [ForceInline]
-float3 openLight(float up) {
-    return gScene.step.env.rgb + up * float3(gScene.step.lightDir[0].w, gScene.step.lightDir[1].w, gScene.step.lightDir[2].w);
+float3 openLight(float3 n) {
+    return max(gScene.step.env.rgb + n.x * float3(gScene.step.lightDir[0].w, gScene.step.lightDir[1].w, gScene.step.lightDir[2].w)
+                                   + n.y * float3(gScene.step.lightDir[3].w, gScene.step.lightDir[4].w, gScene.step.lightDir[5].w)
+                                   + n.z * float3(gScene.step.lightDir[6].w, gScene.step.lightDir[7].w, gScene.step.env.w), 0.0);
 }
 
 // The light count a shading entry point is compiled for: NL lights straight-line, or kLightsDynamic
@@ -67,9 +70,9 @@ float3 openLight(float up) {
 static const int kLightsDynamic = -1;
 static const int kLightsSpecialised = 2;
 
-// One directional light's term added to L.
+// One directional light's term added to L. `matte` and `bounces`: matteShare and manyBounces, of the surface.
 [ForceInline]
-void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, float3 f0, float3 cDiff) {
+void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, float3 f0, float3 matte, float3 bounces) {
     float3 l = gScene.step.lightDir[k].xyz;
     float nl = dot(n, l);
     if (!(nl <= 0.0)) {
@@ -77,7 +80,7 @@ void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, flo
         float nh = saturate(dot(n, h));
         float vh = saturate(dot(v, h));
         float3 F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-        float3 brdf = (1.0 - F) * cDiff / kPi + F * (ggxD(nh, a) * smithV(nv, nl, a));
+        float3 brdf = bothParts(matteOfLamp(matte), withBounces(F * (ggxD(nh, a) * smithV(nv, nl, a)), bounces));
         L += brdf * gScene.step.lightE[k].rgb * nl;
     }
 }
@@ -92,13 +95,16 @@ float3 sceneRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front)
     float r = d.emission.w;
     float a = max(r * r, 0.002);
     float3 cDiff = d.base.rgb * (1.0 - metal);
-    float3 f0 = lerp(float3(0.04), d.base.rgb, metal);
-    float nv = max(dot(n, v), 1e-4);
-    float3 L = d.emission.rgb + openLight(n.z) * (1.0 - d.params.z) * (cDiff * (1.0 - f0) + f0);
+    float3 f0 = mirroredStraight(d.base.rgb, metal);
+    float nv = viewCosine(n, v);
+    MirrorShares shares = mirrorShares(nv, a);
+    float3 once = mirroredOnce(shares, f0), bounces = manyBounces(shares, f0);
+    float3 matte = matteShare(cDiff, once);
+    float3 L = d.emission.rgb + openLight(n) * (1.0 - d.params.z) * bothParts(matte, withBounces(once, bounces));
     if (NL == kLightsDynamic) {
-        for (uint k = 0; k < gScene.step.band.y; ++k) addLight(L, k, n, v, nv, a, f0, cDiff);
+        for (uint k = 0; k < gScene.step.band.y; ++k) addLight(L, k, n, v, nv, a, f0, matte, bounces);
     } else {
-        [ForceUnroll] for (int k = 0; k < NL; ++k) addLight(L, uint(k), n, v, nv, a, f0, cDiff);
+        [ForceUnroll] for (int k = 0; k < NL; ++k) addLight(L, uint(k), n, v, nv, a, f0, matte, bounces);
     }
     return L;
 }
@@ -117,12 +123,22 @@ float3 surfaceColour(Look d, float place) {
     return lerp(colourEntry(d.meta.w, i), colourEntry(d.meta.w, i + 1u), at - float(i));
 }
 
+// A material's finished numbers at a point, once every image is multiplied in: what a tween or a formula carries past its
+// range is held there. Every path that shades a surface asks this before it reads them.
+[ForceInline]
+void holdMaterial(inout Look d) {
+    d.base = saturate(d.base);
+    d.params.x = saturate(d.params.x);
+    d.emission = float4(max(d.emission.rgb, 0.0), saturate(d.emission.w));
+}
+
 // A fragment's premultiplied colour: display-linear for DisplayReferred, else pre-exposed radiance.
 [ForceInline]
 float4 shade<let NL : int>(VSOut i, bool front) {
     Look d = lookOf(i.draw);
-    float alpha = d.base.a;
     d.base.rgb = surfaceColour(d, i.value);
+    holdMaterial(d);
+    float alpha = d.base.a;
     if ((d.meta.x & kFlagDisplay) != 0) return float4(d.base.rgb * alpha, alpha);
     return float4(sceneRadiance<NL>(d, i.world, i.nrm, front) * alpha, alpha);
 }

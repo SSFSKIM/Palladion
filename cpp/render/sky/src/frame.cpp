@@ -64,6 +64,8 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
     Box world;
     float felt;
   };
+  // Of what has no end nobody can say that it is far.
+  constexpr float kEverywhere = 1e12f;
   std::vector<Thing> things;
   Box all;
   for (const scene::Around::Box& b : d.around->moving) {
@@ -80,7 +82,8 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
       for (int k = 0; k < 3; ++k) aside[k] += std::abs(h[k]);
     D3 lo, hi;
     for (int k = 0; k < 3; ++k) lo[k] = t.middle[k] - aside[k], hi[k] = t.middle[k] + aside[k];
-    if (!std::isfinite(dot(lo, lo) + dot(hi, hi))) continue;  // nowhere: it is in nothing's way either
+    if (!std::isfinite(dot(lo, lo) + dot(hi, hi)) || dot(aside, aside) > double(kEverywhere) * kEverywhere)
+      return {upright({{-kEverywhere, -kEverywhere, -kEverywhere}, {kEverywhere, kEverywhere, kEverywhere}}, t.felt)};
     t.world.take(lo), t.world.take(hi), all.take(lo), all.take(hi);
     things.push_back(t);
   }
@@ -131,16 +134,32 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
 }
 
 KeyPlace key_place(const scene::KeyView& key, std::uint32_t width, std::uint32_t height) {
-  KeyPlace out{};
-  out.camera = view3d::surface_camera(key.seen->view->steps.at(0), width, height);
+  KeyPlace out = place_of(view3d::surface_camera(key.seen->view->steps.at(0), width, height));
   for (int k = 0; k < 3; ++k) out.from[k] = float(double(out.camera.origin[k]) - key.origin[k]);
+  return out;
+}
+KeyPlace place_of(const view3d::SurfaceCamera& camera) {
+  KeyPlace out{};
+  out.camera = camera;
+  std::ranges::copy(camera.origin, out.from);
   // A point is origin + ahead d + across x + down y, the last two times d in perspective: the inverse of the three.
   const D3 a = of(out.camera.across), b = of(out.camera.down), c = of(out.camera.ahead);
   const D3 x = cross(b, c), y = cross(c, a), z = cross(a, b);
   const double whole = dot(a, x);
-  if (!(std::abs(whole) > 0)) throw std::invalid_argument("sky: a key view's camera has no extent");
+  if (!(std::abs(whole) > 0)) throw std::invalid_argument("sky: a view's camera has no extent");
   for (int k = 0; k < 3; ++k) out.x[k] = float(x[k] / whole), out.y[k] = float(y[k] / whole), out.ahead[k] = float(z[k] / whole);
   return out;
+}
+
+view3d::SurfaceCamera every(std::uint32_t by, view3d::SurfaceCamera c, std::uint32_t width, std::uint32_t height) {
+  // A pixel p + .5 is another's by p + .5.
+  const float aside = float(by - 1) / 2;
+  for (int k = 0; k < 3; ++k) {
+    (c.perspective != 0 ? c.ahead : c.origin)[k] -= aside * (c.across[k] + c.down[k]);
+    c.across[k] *= float(by), c.down[k] *= float(by);
+  }
+  c.pixel *= float(by), c.width = width, c.height = height;
+  return c;
 }
 
 void put_points(Frame& f) {
@@ -159,17 +178,8 @@ void put_points(Frame& f) {
   }
 }
 
-std::vector<float> lets_through(const scene::Scene3& s) {
-  const auto glass = [](const scene::Draw3& d) { return d.translucent && rays::Casters::blocks(d, true); };
-  bool some = false;
-  std::vector<float> out;
-  out.reserve(s.draw_count);
-  s.each_draw([&](std::uint32_t, const scene::Draw3& d) {
-    some |= glass(d);
-    out.push_back(glass(d) ? 1 - std::clamp(d.material.base_color[3], 0.f, 1.f) : 1);
-  });
-  if (!some) out.clear();
-  return out;
+view3d::Takes taken_by(const scene::Scene3& s) {
+  return view3d::takes_of(s, [](const scene::Draw3& d) { return rays::Casters::blocks(d, true); });
 }
 
 }  // namespace palladion::render::sky

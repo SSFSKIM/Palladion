@@ -9,7 +9,6 @@
 #include <utility>
 
 #include "palladion/eval/scene.h"
-#include "palladion/graph/key.h"
 #include "palladion/graph/preset.h"
 #include "palladion/ir/output_transform.h"
 #include "palladion/render/coverage2d/frame_data.h"
@@ -29,6 +28,7 @@
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
+#include "planned.h"
 
 namespace palladion::render::source {
 
@@ -261,6 +261,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   auto roots = roots_;
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
+  // Of all the scenes for rays, so that they cut what stands together in the same way and share its structures.
+  const auto mesh_bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
   rays::Scenes casters;
   std::optional<shadows::CastScenes> scenes;
   // A registry without a kind draws the lamps without their shadows and the light from all round with nothing in its way,
@@ -269,17 +271,18 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (description->around && registry_->kind(sky::kSkyLight)) {
     roots.lit = true;
     try {
-      lit = sky::Lit::of(description, preset);
+      lit = sky::Lit::of(description, preset, mesh_bytes);
     } catch (const std::invalid_argument& e) {
       return refuse(e.what());
     }
-    roots.around = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity) { return lit->add(b, surfaces, step, whole, opacity); };
+    roots.around = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest,
+                       const graph::TodayRoots::FirstView* first) { return lit->add(b, surfaces, step, whole, opacity, nearest, first); };
   }
   if (registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3))) {
     roots.lit = true;
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
-      choice.bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
+      choice.bytes = mesh_bytes;
       casters = rays::Scenes::of(description, settings.shutter_steps, choice);
     }
     if (casters.opaque || casters.translucent)
@@ -289,21 +292,6 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, *scenes, opacity);
         return shadows::add_shares(b, *description, surfaces, *scenes, step, whole, opacity);
       };
-  }
-  coverage2d::FrameReads kept;  // null: no step reads any
-  std::vector<graph::LayeredStep> read;
-  std::shared_ptr<const view3d::CardPictures> pictures;
-  std::vector<graph::Params> card_parts;
-  std::optional<graph::Params> drawn;
-  try {
-    if (layers_) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers_, paths_, soft_);
-    if (kept.layers) read = coverage2d::layered_steps(*kept.layers);
-    if (roots.cards && layers_ && !roots.lit && !roots.ids && !preset.group(coverage2d::kCardsKind).empty())
-      pictures = view3d::card_pictures(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_);
-    if (pictures) std::ranges::transform(pictures->layers.names, std::back_inserter(card_parts), coverage2d::layer_params);
-    if (pictures && pictures->drawn) drawn = pictures->drawn->params();
-  } catch (const std::exception& e) {
-    return refuse(std::string("frame preparation failed: ") + e.what());
   }
   regions::Producers data;
   const auto failed = [&](const std::exception& e) {
@@ -319,6 +307,21 @@ std::shared_ptr<loop::Described> FrameMaker::make(
                     !dynamic_cast<const std::runtime_error*>(&e);
     return refuse("frame preparation failed: " + why);
   };
+  coverage2d::FrameReads kept;  // null: no step reads any
+  std::vector<graph::LayeredStep> read;
+  std::shared_ptr<const view3d::CardPictures> pictures;
+  std::vector<graph::Params> card_parts;
+  std::optional<graph::Params> drawn;
+  try {
+    if (layers_) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers_, paths_, soft_);
+    if (kept.layers) read = coverage2d::layered_steps(*kept.layers);
+    if (roots.cards && layers_ && !roots.lit && !roots.ids && !preset.group(coverage2d::kCardsKind).empty())
+      pictures = view3d::card_pictures(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_);
+    if (pictures) std::ranges::transform(pictures->layers.names, std::back_inserter(card_parts), coverage2d::layer_params);
+    if (pictures && pictures->drawn) drawn = pictures->drawn->params();
+  } catch (const std::exception& e) {
+    return refuse(std::string("frame preparation failed: ") + e.what());
+  }
   // Its shaders' pictures are asked for with its meshes, and after them what the tables of its copies hold.
   const auto& shaders = brought.shaders;
   std::vector<loop::ResidentRequest> also;
@@ -362,22 +365,16 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   roots.copies = [&](graph::GraphBuilder& b) {
     return view3d::add_copies(b, *description, settings.output_width, settings.output_height, margin);
   };
-  graph::BuildResult built;
   try {
-    built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr);
+    if (const std::string why = plan_into(*result, graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr), *plans_,
+                                          preset, *registry_);
+        !why.empty())
+      return refuse(why);
   } catch (const std::invalid_argument& e) {
     return refuse(e.what());
   }
-  if (!built.graph) {
-    std::string why = "graph construction failed";
-    for (const auto& error : built.errors) why += "\n" + error.to_string();
-    return refuse(why);
-  }
-  auto shaped = plans_->get(*built.graph, preset, *registry_);
-  result->fault = !shaped.plan;  // every refusal of the lowering is a defect (graph/plan.h, Lowered)
-  if (!shaped.plan) return refuse("graph lowering failed: " + shaped.error);
 
-  const auto& nodes = built.graph->nodes();
+  const auto& nodes = result->graph->nodes();
   const bool in_3d = std::ranges::any_of(
       nodes, [](const auto& n) { return view3d::reads_view(n.kind->id); });
   const auto light = in_3d ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
@@ -425,20 +422,14 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_);
     const std::array both{first, data.coverage ? data.coverage->residents() : nullptr};
     result->residents = store_->join(both);
-    if (lit) result->others = lit->contexts(*built.graph, data.view, resources, brought.formulas, data.rows, *key_views_);
+    if (lit) result->others = lit->contexts(*result->graph, data.view, resources, brought.formulas, data.rows, *key_views_);
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
-    result->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
-                                                                   std::move(data), bounds, true);
+    result->contexts = {std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
+                                                                     std::move(data), bounds, true)};
   } catch (const std::exception& e) {
     return failed(e);
   }
-  result->graph = std::make_shared<const graph::Graph>(std::move(*built.graph));
-  result->canonical = std::move(shaped.canonical);
-  result->plan = std::move(shaped.plan);
-  // The loop's 64-bit record join field, never used for cache identity.
-  const auto key = graph::frame_key(*result->graph);
-  for (unsigned i = 0; i < 8; ++i) result->frameKey |= std::uint64_t(key.bytes[i]) << (8 * i);
   return result;
 }
 

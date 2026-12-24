@@ -293,6 +293,8 @@ struct Draw3 {
   bool glass = false;          // of a translucent one: it is never opaque in the whole scene, not only fading now
   std::uint32_t entity = 0;
 };
+/// Whether an image cuts holes into it: whether a ray passes is then asked where it meets the surface.
+inline bool has_holes(const Draw3& d) { return !d.maps.empty() && d.maps.back().kind == schema::SurfaceMapKind::Cut; }
 
 /// A stretch of a list's leaves, with the pieces of the list (hashes.h, C) that lie whole in it where they are made
 /// once for many lists: of leaves [begin, end), which are none where no piece was made.
@@ -375,6 +377,7 @@ struct View {
 };
 
 using ir::LampValue;
+using ir::FillValue;
 using ir::SkyValue;
 using ir::Within;
 
@@ -402,7 +405,7 @@ struct Light {
 struct Scene3 {
   std::vector<Lamp> lamps;
   Within<SkyValue> sky;  // dark where there is none, as the fill
-  Within<Vec3> fill;
+  Within<FillValue> fill;
   /// The view-relative world's origin in the world: the camera's place at the frame's instant. The view, the
   /// lamps and the cards are in that world as they are; a draw is seen from here (seen_from). Zero in a
   /// frame without a draw.
@@ -619,7 +622,7 @@ class DescriptionBuilder {
   void sky(Within<SkyValue> s);
   /// A sky that holds still and is `e` on all sides.
   void environment(const Vec3& e);
-  void fill(Within<Vec3> f);
+  void fill(Within<FillValue> f);
   /// The next draw, in one run with those before it since the last run3().
   void draw3(Draw3 d);
   void run3(std::shared_ptr<const Run3> run);

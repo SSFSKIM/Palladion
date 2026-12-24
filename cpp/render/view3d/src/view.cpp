@@ -376,7 +376,7 @@ void FrameData::put_images(std::span<std::byte> records) const {
 
 bool reads_view(std::string_view kind) {
   return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
-         kind == kShutterMotion || kind == kShutterLookup || kind == kShutterGlass ||
+         kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterGlass ||
          kind == kFrontSurfaces || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
          kind.starts_with(kKeySurfaces);
 }
@@ -697,7 +697,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
   f.passes[Tail].cost = Cost{fixed, {}, {{"peak page work ps", Price::fs(1'000)}}};
   f.passes[Opaque].cost = raster_cost(apple, "opaque");
   f.passes[Build].cost = raster_cost(apple, "transparent");
-  f.judged = {{"view pools", {Slot::Readback}}};
+  f.judged = {{lit ? "lit view pools" : "view pools", {Slot::Readback}}};
   if (lists) {
     f.capacities = {"nodes", "edges", "tail32", "tail128", "tail512", "tail4096", "lists"};
   } else {
@@ -747,9 +747,9 @@ constexpr U kListRole = 6;  // the short lists' place in Fragment::capacities
 
 // One edge record at most per pixel. The graph may ask for the layout
 // before there is any view work; no CPU preparation or resident read here.
-Bytes edge_records(const SizeContext& c, bool lists) {
+Bytes edge_records(const SizeContext& c, bool lists, bool lit) {
   const Bytes pixels = Bytes(c.width) * c.height;
-  return std::min(pixels, c.learned[lists ? 1 : 0].value_or(std::max<Bytes>(1, pixels / 16)));
+  return std::min(pixels, c.learned[lists ? 1 : 0].value_or(lit ? first_edges(pixels) : std::max<Bytes>(1, pixels / 16)));
 }
 
 const Count& count_of(const Sizes& s, std::string_view name) { return *std::ranges::find(s.counts, name, &Count::name); }
@@ -943,7 +943,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   if (s.error.empty()) s.error = lit ? lit_step::refusal(c, f) : lit_step::needed(f);
   if (!s.error.empty()) return s;
   const Bytes pixels = Bytes(c.width) * c.height;
-  const Bytes edges = edge_records(c, lists);
+  const Bytes edges = edge_records(c, lists, lit);
   // Capacities are in records at the graph boundary and words at the GPU boundary.
   const Bytes nodes = lists ? c.learned[0].value_or(pixels) : 0;
   if (lists && nodes == kUnmeetableDemand) {
@@ -1535,7 +1535,11 @@ static void draw(RecordContext& c, const Pipelines& pipelines, U k, bool keep_de
   const auto& f = frame(c.frame);
   gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = keep_depth}};
   std::ranges::copy(std::span(f.view3d.steps[k].background).first(3), targets[0].clear);
-  if (under) targets[0].load = true, targets[1].clearDepth = 1;
+  if (under) {
+    targets[1].clearDepth = 1;
+    if (under->nearest != kAll) targets[0].load = true;
+    else targets[0].clear[3] = 1;  // some draw's code: over a sample of none everything transparent would be kept
+  }
   auto* e = c.list.render(c.pass, targets, area);
   if (!e) return;
   if (under) {
@@ -1548,7 +1552,7 @@ static void draw(RecordContext& c, const Pipelines& pipelines, U k, bool keep_de
   abi::Raster push{};
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
-  if (under) push.opaque_depth = e->handle(under->nearest);
+  if (under && under->nearest != kAll) push.opaque_depth = e->handle(under->nearest);
   if (draw_chunks(c, *e, pipelines, push, f, {f.opaque()}, Copied::Solid, kStepUses, k)) e->end();
 }
 
@@ -1655,29 +1659,30 @@ void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit, bool 
   e->end();
 }
 
-static void draw(RecordContext& c, const raster_step::Pipelines& pipelines, std::initializer_list<ChunkRange> chunks, gpu::Pipeline* open, bool keep_depth = false) {
+static void draw(RecordContext& c, const raster_step::Pipelines& pipelines, std::initializer_list<ChunkRange> chunks, gpu::Pipeline* open, bool keep_depth, bool under) {
   const auto& f = frame(c.frame);
   gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = keep_depth}};
   if (open) targets[1].clearDepth = 1;  // the nearest there is: nothing is drawn but where a tile is opened
+  if (open && keep_depth) targets[0].clear[0] = 1;  // and some triangle's number: what is transparent is kept over a sample of none
   auto* e = c.list.render(c.pass, targets, {});
   if (!e) return;
-  const std::size_t own = c.uses.size() - 2;  // of record_under's two
   if (open) {
-    const raster_step::OpenPush push{{}, c.width, c.height, 0, 0, e->address(c.uses[own][0]) + kOpenWords * sizeof(U)};
-    e->drawIndirect(open, &push, sizeof push, c.uses[own][0], 0);
+    const U tiles = c.uses[c.uses.size() - (under ? 2 : 1)][0];
+    const raster_step::OpenPush push{{}, c.width, c.height, 0, 0, e->address(tiles) + kOpenWords * sizeof(U)};
+    e->drawIndirect(open, &push, sizeof push, tiles, 0);
   }
   if (auto* counts = regions::CounterScope::current()) counts->view_raster_pixels += Bytes(c.width) * c.height;
   abi::Raster push{};
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
-  if (open) push.opaque_depth = e->handle(c.uses[own + 1][0]);
+  if (under) push.opaque_depth = e->handle(c.uses.back()[0]);
   if (draw_chunks(c, *e, pipelines, push, f, chunks, Copied::Solid, kStepUses, c.nodes.front()->params[2].u)) e->end();
 }
 
-void record(RecordContext& c, const raster_step::Pipelines& pipelines, ChunkRange over, bool keep_depth) {
-  draw(c, pipelines, {frame(c.frame).opaque(), over}, nullptr, keep_depth);
+void record(RecordContext& c, const raster_step::Pipelines& pipelines, ChunkRange over, bool keep_depth, gpu::Pipeline* open) {
+  draw(c, pipelines, {frame(c.frame).opaque(), over}, open, keep_depth, false);
 }
-void record_under(RecordContext& c, const raster_step::Pipelines& pipelines, gpu::Pipeline* open) { draw(c, pipelines, {frame(c.frame).opaque()}, open); }
+void record_under(RecordContext& c, const raster_step::Pipelines& pipelines, gpu::Pipeline* open) { draw(c, pipelines, {frame(c.frame).opaque()}, open, false, true); }
 
 }  // namespace id_step
 
@@ -1992,8 +1997,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       f.recyclable = storage == ViewStorage::Recyclable;
       return f;
     };
-    exec.outputs = [lists](const SizeContext& c) {
-      return std::vector<std::vector<Bytes>>{{0, 0, 0, 0, edge_records(c, lists) * 64}, {0}};
+    exec.outputs = [lists, lit](const SizeContext& c) {
+      return std::vector<std::vector<Bytes>>{{0, 0, 0, 0, edge_records(c, lists, lit) * 64}, {0}};
     };
     exec.sizes = [metal, lists, lit, tiles](const SizeContext& c) { return sizes(c, metal, lists, lit, tiles); };
     exec.cpu = [lists, lit, tiles](const CpuContext& c) { prepare_step(c, lists, lit, tiles); };

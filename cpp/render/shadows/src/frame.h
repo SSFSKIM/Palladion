@@ -8,6 +8,7 @@
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/view3d/prepare.h"
+#include "palladion/render/view3d/takes.h"
 
 namespace palladion::render::shadows {
 
@@ -30,11 +31,10 @@ struct Frame {
   std::uint32_t apart;  // rays that ask it apart from what is opaque, or 0
   float glass_hi[3];
   std::uint32_t moves;  // bytes from here to put_after's second part
-  std::uint32_t board, pad[3];
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };
-static_assert(sizeof(Frame) == 64 + 80 + 64 * 24 + 32 * 512);
+static_assert(sizeof(Frame) == 64 + 64 + 64 * 24 + 32 * 512);
 
 /// A lamp as it stands at a shutter step.
 CastLamp cast_lamp(const scene::Lamp&, std::size_t step);
@@ -49,22 +49,22 @@ void put_lamps(const scene::FrameDescription&, const Asked&, Frame&);
 void put_points(std::uint32_t shared, Frame&);
 /// Where what is translucent lies: of a frame's casters, by the CPU's data of them.
 void put_glass(const rays::FrameData*, Frame&);
-/// By draw, what a translucent caster takes of the light that goes through a side of it: 1 << 20 for each half, 1 << 30 for
-/// all. Of any other draw 0; empty where none is.
-std::vector<std::uint32_t> taken_by(const scene::Scene3&);
-std::uint32_t takes(float opacity);
+/// What the casters that light goes through take of it.
+view3d::Takes taken_by(const scene::Scene3&);
 
 /// What of a view at `step` moves in the shutter, where it is asked about over all of it.
 struct Movers {
   bool any = false;                  // a thing that casts or is lit: a ray is of one moment then
-  std::vector<std::uint32_t> draws;  // those whose surfaces move with a transform
+  std::vector<std::uint32_t> draws;   // those whose surfaces move with a transform
+  std::vector<std::uint32_t> shapes;  // those that change their shape: none of the others, though they may move as well
 };
 Movers movers(const scene::FrameDescription&, std::uint32_t step);
 /// What follows Frame, as trace.slang has it: `taken` (taken_by's, or empty), and where `m.any` how each mover moves and
-/// whose each of view3d::chunk_draws' chunks is. put_after sets Frame::moves and gives the bytes, a multiple of 16.
-std::size_t after_bytes(std::size_t taken, const Movers& m, std::size_t chunks);
-std::size_t put_after(const scene::FrameDescription&, std::uint32_t step, std::span<const std::uint32_t> taken, const Movers& m,
-                      std::span<const std::uint32_t> chunks, Frame&, std::byte* to);
+/// whose each of view3d::chunk_draws' chunks is. put_after sets Frame::moves, writes past the Frame that will be at `base`,
+/// and gives the bytes, a multiple of 16. The view's data is read for `taken`'s images alone.
+std::size_t after_bytes(const view3d::Takes& taken, const Movers& m, std::size_t chunks);
+std::size_t put_after(const scene::FrameDescription&, const view3d::FrameData*, std::uint32_t step, const view3d::Takes& taken, const Movers& m,
+                      std::span<const std::uint32_t> chunks, Frame&, std::byte* base);
 
 /// from_first.slang's: where the first view of a shutter had what the second shows. Then, where some draw moves between
 /// their steps, twelve floats a draw, and view3d::chunk_draws.
@@ -75,6 +75,8 @@ struct Was {
 };
 static_assert(sizeof(Was) == 48 + 64 + 16);
 bool moved(const scene::Scene3&, std::uint32_t step, std::uint32_t from);
+/// Those twelve: three rows a draw that take a point of its from where it is at `step` to where it is at `from`.
+void put_carries(const scene::Scene3&, std::uint32_t step, std::uint32_t from, std::byte* to);
 void put_was(const view3d::SurfaceCamera& first, const scene::Scene3&, std::uint32_t step, std::uint32_t from,
              std::span<const std::uint32_t> chunks, std::byte* to);
 

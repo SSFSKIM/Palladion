@@ -398,6 +398,9 @@ struct Worker::State {
 
   static std::shared_ptr<const FrameDescription> describe_in(State&, std::int64_t frame, const eval::Shutter&, ir::Diagnostics&, bool layers = false);
   std::shared_ptr<const FrameDescription> oracle(std::int64_t frame, const eval::Shutter&);
+  /// The first of the frames that are alike with `frame` and follow one another up to it (OpenedScene::runs). What goes by a
+  /// frame's number goes by this one's, so that they stay alike.
+  std::int64_t first_alike(std::int64_t frame, const eval::Shutter& shutter) const;
   /// The light from all round of a frame `d` whose 3D draws are `drawn` and whose origin is at `at` in the world; null
   /// where a key view cannot be described.
   std::shared_ptr<const Around> around_of(const FrameDescription& d, std::span<const detail::Drawn3> drawn,
@@ -778,11 +781,21 @@ std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame
   detail::Writer w(o, views.size(), [&](std::size_t k) -> const Scene* { return views[k].get(); }, times, ctx);
   auto d = w.run(scene);
   if (d && !bare && lit_around(*d->scene3)) {
-    d->around = around_of(*d, w.drawn(), w.origin(), frame);
+    d->around = around_of(*d, w.drawn(), w.origin(), first_alike(frame, shutter));
     if (!d->around) return nullptr;
     d->digest = digest_with(d->digest, *d->around);
   }
   return d;
+}
+
+std::int64_t Worker::State::first_alike(std::int64_t frame, const eval::Shutter& shutter) const {
+  std::vector<OpenedScene::Run> runs;
+  for (std::int64_t back = 1;; back *= 16) {
+    const std::int64_t from = std::max<std::int64_t>(0, frame - back);
+    o.varies->runs(from, frame + 1, shutter, runs);
+    if (runs.empty()) return frame;
+    if (from == 0 || runs.back().first > from) return runs.back().first;
+  }
 }
 
 std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d, std::span<const detail::Drawn3> drawn,
@@ -819,7 +832,7 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
         keys->bare = true;
       }
       ir::Diagnostics none;
-      const auto seen = describe_in(*keys, frame, {}, none);
+      const auto seen = describe_in(*keys, frame, {}, none, false);
       if (!seen) return held;
       auto made = std::make_shared<detail::KeyScene>();
       made->seen = detail::only_still(*seen, still_in(*seen->scene3, keys->drew));
@@ -960,7 +973,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
         for (const LampValue& v : l.value.values)
           ok = ok && ir::finite_light(v) && (l.kind != schema::LightKind::Rectangle || ir::square_panel(v.place));
       for (const SkyValue& v : d->scene3->sky.values) ok = ok && ir::finite_light(v);
-      for (const Vec3& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
+      for (const FillValue& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
       ok = ok && w.effects_finite() && w.overlay_finite();  // every overlay record's, checked where it was written
       if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field
         own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a gradient or a picture as paint (its place, its blur or what it shows) is not finite, or a shader's value or reach is no number");
@@ -974,7 +987,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     if (d && !own.has_errors()) {
       s.drew = w.drawn(), s.origin = w.origin();
       if (!s.bare && lit_around(*d->scene3)) {
-        d->around = s.around_of(*d, s.drew, s.origin, frame);
+        d->around = s.around_of(*d, s.drew, s.origin, s.first_alike(frame, shutter));
         if (!d->around) own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a view of what stands still about it could not be described");
         else d->digest = digest_with(d->digest, *d->around);
       }

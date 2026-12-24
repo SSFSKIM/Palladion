@@ -7,7 +7,7 @@ comes under its name when it ends. This process makes no scene. It removes an ea
 puts the music in the blob store and writes the new one, which the pictures and the video are then made
 from; a film that can't be built leaves none.
 
-    <stem>.film.json    the packages in order, which frames of each are shown, and the music
+    <stem>.film.json    the packages in order, which frames of each are shown, the passages between them, and the music
     <stem>.sheet.png    pictures of every shot (--sheet), 24 a page: `<stem>.sheet.2.png` and on
     <stem>.frame.png    the frame at a time of the film (--at)
     <stem>.mp4          the finished video (--encode): every shot, joined, with the speech and the music in one
@@ -38,13 +38,13 @@ from palladion.client.verify import VerifyError
 from palladion.copies import Builder, Run
 from palladion.core import invocation
 from palladion.core.timing import FLICKS_PER_SECOND, frame_flicks, to_flicks
-from palladion.film import Film, Music, Shot, ShotPoint
+from palladion.film import Dissolve, Film, Music, Passage, Shot, ShotPoint
 from palladion.runner import EXIT_DAEMON, EXIT_ERROR, EXIT_OK, EXIT_UNBOUND, EXIT_USAGE, Runner
 
 from . import ahead as guess
 from . import sheet
 
-FORMAT = "palladion.film/1"
+FORMAT = "palladion.film/2"
 SAMPLES = 48_000  # a second of the mix: where music begins in its file
 INSIDE = R.FILM_SHOT  # in the environment of a film's scenes: a film there is refused
 
@@ -160,14 +160,98 @@ def frame_of(seconds, rate: Fraction) -> int:
     return (2 * to_flicks(seconds) + frame - 1) // (2 * frame)
 
 
-def cuts(film: Film, built: list[Built]) -> tuple[list[tuple[int, int]], list[str]]:
-    """The frames each shot shows, `(first, end)`, and what is wrong with them, a line for each."""
-    shown, wrong, start, first_built = [], [], 0, built[0]
+@dataclass(frozen=True)
+class Mix:
+    """One frame of a passage: two finished pictures, `weight` of the second over the rest of the first."""
 
-    def refuse(place: str, shot: Shot, what: str) -> None:
-        wrong.append(f"{shot.site[0]}:{shot.site[1]}: {place}: {what}")
+    shot: int  # its index in the film
+    frame: int  # of its scene
+    over: tuple[int, int] | str  # as those two; or a colour, "#rrggbb"
+    weight: Fraction
 
-    for shot, place, b in zip(film.shots, film.places, built):
+
+@dataclass(frozen=True)
+class Span:
+    """A passage's place in the film, in frames."""
+
+    after: int  # the shot before it, by its index; -1 at the film's start
+    passage: Passage
+    before: int  # its frames of that shot's end, and of the next one's start: of a dissolve the same ones
+    behind: int
+    at: int  # the film's frame that shows its first
+
+    @property
+    def frames(self) -> int:
+        return self.before if isinstance(self.passage, Dissolve) else self.before + self.behind
+
+
+class Reel:
+    """Which frames a film shows, and where: the shots `[first, end)` of each `shown`, and the passages between them."""
+
+    def __init__(self, film: Film, shown: list[tuple[int, int]], rate: Fraction):
+        self.shown, self.rate = shown, rate
+        lengths = {after: self._sides(p, after, len(shown)) for after, p in film.passages}
+        self.starts, start = [], 0  # the film's frame that shows each shot's first
+        for i, (first, end) in enumerate(shown):
+            self.starts.append(start)
+            start += end - first
+            if isinstance(dict(film.passages).get(i), Dissolve):
+                start -= lengths[i][0]
+        self.total = start
+        self.passages = []
+        for after, p in film.passages:
+            before, behind = lengths[after]
+            cut = self.starts[after + 1] if after + 1 < len(shown) else self.total
+            self.passages.append(Span(after, p, before, behind, cut if isinstance(p, Dissolve) else cut - before))
+
+    def _sides(self, p: Passage, after: int, shots: int) -> tuple[int, int]:
+        n = frame_of(p.run_time, self.rate)
+        if isinstance(p, Dissolve):
+            return n, n
+        return (0, n) if after < 0 else (n, 0) if after == shots - 1 else (n - n // 2, n // 2)
+
+    def alone(self, shot: int) -> tuple[int, int]:
+        """The frames of its scene, `[first, end)`, that show nothing but this shot."""
+        first, end = self.shown[shot]
+        return (first + sum(s.behind for s in self.passages if s.after == shot - 1),
+                end - sum(s.before for s in self.passages if s.after == shot))
+
+    def mix(self, s: Span, k: int) -> Mix:
+        """Frame `k` of a passage, from 0. As the engine has it (cpp/daemon/cli/src/film.cpp, Film::mixed)."""
+        one, two = s.after, s.after + 1
+        if isinstance(s.passage, Dissolve):
+            return Mix(one, self.shown[one][1] - s.before + k, (two, self.shown[two][0] + k), Fraction(k + 1, s.frames + 1))
+        if k < s.before:
+            return Mix(one, self.shown[one][1] - s.before + k, s.passage.color, Fraction(k + 1, s.before))
+        # One frame is the colour alone: the last on the one side, or the first where there is only the other.
+        k -= s.before
+        return Mix(two, self.shown[two][0] + k, s.passage.color, Fraction(s.behind - k, s.behind + (s.before > 0)))
+
+    def at(self, frame: int) -> tuple[int, int] | Mix:
+        """What a frame of the film shows: a shot and the frame of its scene, or a passage's mix."""
+        for s in self.passages:
+            if s.at <= frame < s.at + s.frames:
+                return self.mix(s, frame - s.at)
+        i = max(i for i, start in enumerate(self.starts) if start <= frame)
+        return i, self.shown[i][0] + frame - self.starts[i]
+
+
+def _between(film: Film, after: int, p: Passage) -> str:
+    """A passage as messages name it."""
+    one = film.places[after] if after >= 0 else None
+    two = film.places[after + 1] if after + 1 < len(film.places) else None
+    return f"{p!r} " + (f"between {one} and {two}" if one and two else f"before {two}" if two else f"after {one}")
+
+
+def cuts(film: Film, built: list[Built]) -> tuple[Reel, list[str]]:
+    """Which frames the film shows, and what is wrong with them, a line for each."""
+    shown, wrong, early, start, first_built = [], [], [], 0, built[0]
+    dissolves = {after: frame_of(p.run_time, first_built.rate) for after, p in film.passages if isinstance(p, Dissolve)}
+
+    def refuse(place: str, shot: Shot, what: str, to: list[str] = wrong) -> None:
+        to.append(f"{shot.site[0]}:{shot.site[1]}: {place}: {what}")
+
+    for i, (shot, place, b) in enumerate(zip(film.shots, film.places, built)):
         length = f"{float(b.frames / b.rate):g} s"
         if b.rate != first_built.rate:
             refuse(place, shot, f"it runs at {b.rate} frames a second and {film.places[0]}, the film's first shot, at "
@@ -189,17 +273,47 @@ def cuts(film: Film, built: list[Built]) -> tuple[list[tuple[int, int]], list[st
             for key, at in b.speech if not wrong else ():
                 if start - first + at < 0:
                     refuse(place, shot, f"picture_from={shot.picture_from}: its speech {key!r} would start "
-                                        f"{float((first - at - start) / b.rate):.3g} s before the film does")
-            start += end - first
-    return shown, wrong
+                                        f"{float((first - at - start) / b.rate):.3g} s before the film does", early)
+            start += end - first - dissolves.get(i, 0)
+    reel = Reel(film, shown, first_built.rate)
+    unfit = [] if wrong else _passages_that_fit(film, reel)
+    return reel, unfit or wrong + early  # a passage that is too long would have speech start too early, too
 
 
-def music_rows(film: Film, shown: list[tuple[int, int]], rate: Fraction) -> tuple[list[dict], list[str]]:
+def _passages_that_fit(film: Film, reel: Reel) -> list[str]:
+    """What is wrong with a film's passages, a line for each."""
+    wrong, held = [], {}
+
+    def seconds(frames: int) -> str:
+        return f"{float(frames / reel.rate):.6g} s"
+
+    for s in reel.passages:
+        p, name = s.passage, _between(film, s.after, s.passage)
+        sides = [(i, n) for i, n in ((s.after, s.before), (s.after + 1, s.behind)) if 0 <= i < len(film.shots)]
+        what = None
+        if not all(n for _, n in sides):
+            what = f"at {reel.rate} frames a second it has " + (
+                "no frame" if not s.frames else "one frame, and it takes one of each shot at least")
+        for i, n in sides if what is None else ():
+            first, end = reel.shown[i]
+            if n >= end - first:
+                what = (f"{seconds(n)} of it lie over {film.places[i]}, which shows {seconds(end - first)}: a passage is "
+                        "shorter than a shot's picture")
+                break
+            held[i] = held.get(i, 0) + n
+            if held[i] >= end - first:
+                what = (f"it meets the one at the start of {film.places[i]}, which shows {seconds(end - first)}: the two take "
+                        f"{seconds(held[i])} of it")
+                break
+        if what:
+            wrong.append(f"{p.site[0]}:{p.site[1]}: {name}: {what}")
+    return wrong
+
+
+def music_rows(film: Film, reel: Reel) -> tuple[list[dict], list[str]]:
     """The film file's `music`, but for what the files hold (`blob`), and what is wrong with it, a line for each."""
-    rows, wrong, starts, total = [], [], {}, 0
-    for shot, (first, end) in zip(film.shots, shown):
-        starts[id(shot)] = total, total + end - first
-        total += end - first
+    rows, wrong, rate, total = [], [], reel.rate, reel.total
+    starts = {id(shot): (at, at + end - first) for shot, at, (first, end) in zip(film.shots, reel.starts, reel.shown)}
 
     def seconds(frame: int) -> str:
         return f"{float(frame / rate):g} s"
@@ -254,13 +368,19 @@ def _music_blobs(music: tuple[Music, ...], script: Path, store) -> tuple[list[st
     return found, wrong
 
 
-def film_file(film: Film, built: list[Built], shown: list[tuple[int, int]], music: list[dict], out: Path) -> dict:
-    rate = built[0].rate
+def _passage_rows(reel: Reel) -> list[dict]:
+    return [{"after": s.after, "kind": "dissolve", "frames": s.frames} if isinstance(s.passage, Dissolve) else
+            {"after": s.after, "kind": "through", "color": s.passage.color, "frames": [s.before, s.behind]}
+            for s in reel.passages]
+
+
+def film_file(film: Film, built: list[Built], reel: Reel, music: list[dict], out: Path) -> dict:
+    rate = reel.rate
     return {"format": FORMAT, "rate": [rate.numerator, rate.denominator],
             "shots": [{"name": place, "package": Path(os.path.relpath(b.package, out)).as_posix(),
                        "package_hash": b.package_hash, "first": first, "end": end}
-                      for place, b, (first, end) in zip(film.places, built, shown)],
-            "music": music}
+                      for place, b, (first, end) in zip(film.places, built, reel.shown)],
+            "passages": _passage_rows(reel), "music": music}
 
 
 def _refused(flags: argparse.Namespace) -> str | None:
@@ -335,7 +455,7 @@ class _Plan:
     wrong: list[str] = field(default_factory=list)  # a line for each
     refused: bool = False  # by its cuts
     error: str | None = None  # the materializer's
-    shown: list[tuple[int, int]] = field(default_factory=list)
+    reel: Reel | None = None
     text: str = ""  # the film file's
     blobs: str | None = None  # the store
     rehearsed: list[str] = field(default_factory=list)  # the places whose speech is silence
@@ -343,15 +463,15 @@ class _Plan:
 
 def _plan(film: Film, flags: argparse.Namespace, script: Path, out: Path, built: list[Built]) -> _Plan:
     p = _Plan()
-    p.shown, p.wrong = cuts(film, built)
+    p.reel, p.wrong = cuts(film, built)
     p.refused = bool(p.wrong)
     if not p.wrong:
-        music, p.wrong = music_rows(film, p.shown, built[0].rate)
+        music, p.wrong = music_rows(film, p.reel)
         p.blobs, one_store = _store(film, flags, built)
         p.wrong += [one_store] if one_store else []
         if film.music and not p.wrong:
             p.status, p.wrong, p.error = _find_music(film, p.blobs, script, music)
-        p.text = json.dumps(film_file(film, built, p.shown, music, out), indent=1) + "\n"
+        p.text = json.dumps(film_file(film, built, p.reel, music, out), indent=1) + "\n"
     p.rehearsed = [place for b, place in zip(built, film.places) if b.rehearsed]
     p.status = worst([p.status, EXIT_ERROR if p.wrong else EXIT_OK])
     return p
@@ -501,8 +621,10 @@ def _film(film: Film, flags: argparse.Namespace, runner: Runner, script: Path, f
         if plan.refused:
             runner.report["cuts_refused"] = plan.wrong
         else:
-            for entry, (first, end) in zip(runner.report["shots"], plan.shown):
+            for entry, (first, end) in zip(runner.report["shots"], plan.reel.shown):
                 entry.update(first=first, end=end)
+            if plan.reel.passages:
+                runner.report["passages"] = [{**row, "at": s.at} for row, s in zip(_passage_rows(plan.reel), plan.reel.passages)]
         if plan.error:
             runner.report["requests_error"] = plan.error
         for line in plan.wrong:
@@ -557,12 +679,12 @@ def _pictures(film: Film, flags: argparse.Namespace, runner: Runner, built: list
               size: tuple[int, int], file: Path, held: R.Held | None) -> int:
     """The frame of `--at`, the sheet of `--sheet` and the video of `--encode`, which `held` has begun: the run's
     status."""
-    ok, shown = True, plan.shown
+    ok, reel = True, plan.reel
     try:
         if flags.at is not None:
-            ok = _frame(film, flags, runner, built, shown, size)
+            ok = _frame(film, flags, runner, built, reel, size)
         if flags.sheet or flags.all:
-            ok = _sheet(film, flags, runner, built, shown, size) and ok
+            ok = _sheet(film, flags, runner, built, reel, size) and ok
         if flags.encode or flags.all:
             if plan.rehearsed:
                 runner.report["rehearsal"] = plan.rehearsed
@@ -586,32 +708,55 @@ def _pictures(film: Film, flags: argparse.Namespace, runner: Runner, built: list
     return EXIT_OK if ok else EXIT_ERROR
 
 
-def place_at(at: Fraction, shown: list[tuple[int, int]], rate: Fraction) -> tuple[int, int, bool]:
-    """The shot on screen `at` seconds into the film and the frame of its scene; whether the film is
-    over by then, and this its last frame."""
-    frame = int(at * rate)
-    for i, (first, end) in enumerate(shown):
-        if frame < end - first:
-            return i, first + frame, False
-        frame -= end - first
-    return len(shown) - 1, shown[-1][1] - 1, True
+def place_at(at: Fraction, reel: Reel) -> tuple[tuple[int, int] | Mix, bool]:
+    """What is on screen `at` seconds into the film (`Reel.at`); whether the film is over by then, and this its last
+    frame."""
+    frame = int(at * reel.rate)
+    return reel.at(min(frame, reel.total - 1)), frame >= reel.total
 
 
-def _frame(film: Film, flags, runner: Runner, built: list[Built], shown: list[tuple[int, int]], size) -> bool:
-    rate = built[0].rate
-    i, frame, over = place_at(flags.at, shown, rate)
-    b, name = built[i], film.shots[i].name
-    end = sum(e - f for f, e in shown) / rate
+def _mixed(built: list[Built], m: Mix) -> R.Mixed:
+    """What the daemon is asked for a passage's frame by."""
+    def picture(shot: int, frame: int) -> tuple[Path, str, int]:
+        return built[shot].package, built[shot].package_hash, frame
+
+    return R.Mixed(picture(m.shot, m.frame), int(m.over[1:], 16) if isinstance(m.over, str) else picture(*m.over), m.weight)
+
+
+def _frame(film: Film, flags, runner: Runner, built: list[Built], reel: Reel, size) -> bool:
+    rate = reel.rate
+    what, over = place_at(flags.at, reel)
+    end = reel.total / rate
     if over and flags.at > end:
         _say(f"--at {float(flags.at):g} is past the film's end ({float(end):g} s): this is its last frame")
-    _say(f"{float(flags.at):g} s of the film is --scene {name} --at {sheet.frame_at_or_after(frame, rate)}")
+
+    def scene(shot: int, frame: int) -> str:
+        return f"--scene {film.shots[shot].name} --at {sheet.frame_at_or_after(frame, rate)}"
+
+    out, seconds = runner.out / f"{runner.stem}.frame.png", f"{float(flags.at):g} s of the film is "
+    if isinstance(what, Mix):
+        colour = isinstance(what.over, str)
+        _say(f"{seconds}{scene(what.shot, what.frame)}, and {what.weight} of "
+             f"{what.over if colour else scene(*what.over)} over it")
+        runner.report["at"] = {"seconds": float(flags.at), "name": film.places[what.shot], "frame": what.frame,
+                               "over": what.over if colour else {"name": film.places[what.over[0]], "frame": what.over[1]},
+                               "weight": [what.weight.numerator, what.weight.denominator]}
+        used = [built[what.shot]] if colour else [built[what.shot], built[what.over[0]]]
+        if len(stores := {b.blobs for b in used if b.blobs}) > 1:
+            _say(f"those two read their blobs from {' and '.join(sorted(stores))}: a film has one store (--blob-root)")
+            return False
+        runner.blob_root = Path(next(iter(stores))) if stores else runner.blob_root
+        return runner.mixed_frame(_mixed(built, what), out, flags.preset, size, flags.at,
+                                  cache=not flags.no_cache)
+    i, frame = what
+    b = built[i]
+    _say(seconds + scene(i, frame))
     runner.report["at"] = {"seconds": float(flags.at), "name": film.places[i], "frame": frame}
     alone = Runner(out=runner.out, stem=runner.stem, project=runner.project, shutter=runner.shutter,
                    look=runner.look, package_hash=b.package_hash, blob_root=Path(b.blobs) if b.blobs else None)
     alone.report["jobs"].append(b.job)
     try:
-        return alone.frame(b.package, runner.out / f"{runner.stem}.frame.png", flags.preset, size, frame / rate,
-                           cache=not flags.no_cache)
+        return alone.frame(b.package, out, flags.preset, size, frame / rate, cache=not flags.no_cache)
     finally:
         runner.report["jobs"] += alone.report["jobs"][1:]
         runner.report["client"] += alone.report["client"]
@@ -619,15 +764,22 @@ def _frame(film: Film, flags, runner: Runner, built: list[Built], shown: list[tu
             alone.client.close()
 
 
-def _sheet(film: Film, flags, runner: Runner, built: list[Built], shown: list[tuple[int, int]], size) -> bool:
+def _sheet(film: Film, flags, runner: Runner, built: list[Built], reel: Reel, size) -> bool:
     later = re.compile(re.escape(runner.stem) + r"\.sheet\.[0-9]+\.png(\.json)?")
     for old in list(runner.out.glob("*")):  # a shorter film would leave its last pages behind
         if later.fullmatch(old.name) and old.is_file():
             old.unlink()
     ok, cell = True, 1
-    shots = [(s.name, first, end) for s, (first, end) in zip(film.shots, shown)]
-    for n, page in enumerate(sheet.pages(shots, built[0].rate), start=1):
-        parts = [(built[i].package, built[i].package_hash, frames, labels) for i, frames, labels in page]
+    names = [s.name for s in film.shots]
+    middles = {s.after: reel.mix(s, s.frames // 2) for s in reel.passages}
+    shots = [(name, *reel.alone(i)) for i, name in enumerate(names)]
+    for n, page in enumerate(sheet.pages(shots, reel.rate, middles), start=1):
+        parts = []
+        for of, frames, labels in page:
+            if isinstance(of, Mix):
+                parts.append((_mixed(built, of), sheet.mixed_label(names, of, reel.rate)))
+            else:
+                parts.append((built[of].package, built[of].package_hash, frames, labels))
         out = runner.out / f"{runner.stem}.sheet{f'.{n}' if n > 1 else ''}.png"
         ok = runner.sheet_of_parts(parts, out, flags.preset, size, cache=not flags.no_cache, first_cell=cell) and ok
         cell += sum(len(frames) for _, frames, _ in page)
