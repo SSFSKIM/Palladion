@@ -18,11 +18,11 @@ inline PressureShot deep_colour(std::uint32_t w, std::uint32_t h) {
   auto shot = pressure(w, h, 64, 1);
   scene::DescriptionBuilder b;
   b.view(*shot.frame->view);
-  for (auto draw : shot.frame->scene3->draws) {
+  for (auto draw : shot.frame->scene3->runs.front().run->draws) {
     const auto z = (draw.entity - 1) * 17 % 64;
     auto& m = draw.model.front();
-    m[0] = m[5] = .125f;
-    m[14] = z / 1024.f;
+    m.turn[0] = m.turn[5] = .125f;
+    m.at[2] = z / 1024.f;
     auto& c = draw.material.base_color;
     c = {0, 0, 0, 1.f / 32};
     c[z < 32 ? 0 : z < 56 ? 1 : 2] = 1;

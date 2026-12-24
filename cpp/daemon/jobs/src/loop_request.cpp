@@ -98,8 +98,8 @@ void rest(LoopGpu& g) {
     if (!empty(g)) continue;
     g.last_request = {};
     std::fprintf(stderr, "palladiond: no request for %lld s: the frame loop gives its idle device memory back, and keeps %.1f MB "
-                         "of outlines and paths\n", (long long)(kIdle / 1s),
-                 double(g.overlay.outlines->bytes() + g.overlay.paths->bytes()) / 1e6);
+                         "of outlines, paths and pictures\n", (long long)(kIdle / 1s),
+                 double(g.overlay.bytes()) / 1e6);
   }
 }
 
@@ -409,6 +409,7 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       set_shutter(*p.settings, settings);
       if (how.only_3d) eval::choose_shutter(*p.settings, flat ? 1 : 0, kFilmAngle);
       set_look(*p.settings, settings);
+      set_output(*p.settings, settings);
     });
   } catch (const std::runtime_error& e) {
     throw LoopRefusal("preset " + named + ": " + e.what());

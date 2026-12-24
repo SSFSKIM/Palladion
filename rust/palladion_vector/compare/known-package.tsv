@@ -1,17 +1,11 @@
 # Files whose picture as a package (src/svg/nodes.rs) differs from the original's, and why.
 commons/Anime_Girl.svg	Fine edges that many shapes share: resvg covers them one after another, the renderer exactly. Side by side they look the same.
 commons/Asterias_rubens__dissection.svg	Fine edges that many shapes share: resvg covers them one after another, the renderer exactly. Side by side they look the same.
-commons/Bodily_effects_of_cannabis_bn.svg	Holds an image or noise, which the CPU does not draw yet.
-commons/Climate_change_numbered.svg	Holds an image or noise, which the CPU does not draw yet.
+commons/Climate_change_numbered.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
 commons/Compass_rose_Cantino.svg	Fine edges that many shapes share: resvg covers them one after another, the renderer exactly. Side by side they look the same.
-commons/Easter_Island_map-en.svg	Holds an image or noise, which the CPU does not draw yet.
 commons/Hawaii_Island_topographic_map-fr.svg	Fine edges that many shapes share: resvg covers them one after another, the renderer exactly. Side by side they look the same.
-commons/Human_tooth_diagram-en.svg	Holds an image or noise, which the CPU does not draw yet.
-commons/Mamiya_645_Super_system.svg	Holds an image or noise, which the CPU does not draw yet.
-commons/Mercury__planet_.svg	Holds an image or noise, which the CPU does not draw yet.
-commons/Prokaryote_cell-fa.svg	Holds an image or noise, which the CPU does not draw yet.
-commons/Saltwater_Limpet_Diagram-en.svg	Holds an image or noise, which the CPU does not draw yet.
-commons/Subduction-en.svg	Holds an image or noise, which the CPU does not draw yet.
+commons/Mercury__planet_.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
+commons/Saltwater_Limpet_Diagram-en.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
 fluentui-emoji/assets_Couch_and_lamp_Color_couch_and_lamp_color.svg	Edges of a clip and a filter in one place, which resvg draws jagged.
 suite/filters/feBlend/mode=screen.svg	A filter blends in linear light, and the renderer in encoded values.
 suite/filters/feBlend/with-subregion-on-input-1.svg	A filter blends in linear light, and the renderer in encoded values.
@@ -19,72 +13,32 @@ suite/filters/feBlend/with-subregion-on-input-2.svg	A filter blends in linear li
 suite/filters/feColorMatrix/type=saturate-with-a-large-coefficient.svg	A gradient through a matrix that makes every step hard, which takes more stops than it gets.
 suite/filters/feColorMatrix/type=saturate-with-negative-coefficient.svg	As above, by less.
 suite/filters/feComposite/with-subregion-on-input-1.svg	A filter merges its layers in linear light, and the renderer in encoded values.
-suite/filters/feImage/embedded-png.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feImage/preserveAspectRatio=none.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feImage/with-subregion-1.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feImage/with-subregion-2.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feImage/with-subregion-3.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feImage/with-subregion-4.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feImage/with-subregion-5.svg	Holds an image or noise, which the CPU does not draw yet.
+suite/filters/feImage/preserveAspectRatio=none.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
+suite/filters/feImage/with-subregion-1.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
+suite/filters/feImage/with-subregion-2.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
+suite/filters/feImage/with-subregion-3.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
+suite/filters/feImage/with-subregion-4.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
+suite/filters/feImage/with-subregion-5.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
 suite/filters/feMerge/color-interpolation-filters=linearRGB.svg	A filter merges its layers in linear light, and the renderer in encoded values.
 suite/filters/feMerge/complex-transform.svg	A filter merges its layers in linear light, and the renderer in encoded values.
-suite/filters/feTurbulence/baseFrequency=-0.05.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feTurbulence/baseFrequency=0.01.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feTurbulence/baseFrequency=0.05--0.01.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feTurbulence/baseFrequency=0.05-0.01.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feTurbulence/baseFrequency=0.05-0.05.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feTurbulence/baseFrequency=0.05-0.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feTurbulence/color-interpolation-filters=sRGB.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feTurbulence/complex-transform.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feTurbulence/no-attributes.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feTurbulence/numOctaves=-1.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feTurbulence/numOctaves=0.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feTurbulence/numOctaves=5.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feTurbulence/primitiveUnits=objectBoundingBox.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feTurbulence/seed=-20.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feTurbulence/seed=1.5.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feTurbulence/seed=20.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feTurbulence/stitchTiles=stitch.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feTurbulence/type=fractalNoise.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/filters/feTurbulence/type=invalid.svg	Holds an image or noise, which the CPU does not draw yet.
 suite/filters/filter/multiple-primitives-4.svg	A filter merges its layers in linear light, and the renderer in encoded values.
 suite/filters/filter/on-the-root-svg.svg	A blur that the edge of the picture cuts.
-suite/masking/clip/simple-case.svg	Holds an image or noise, which the CPU does not draw yet.
 suite/masking/mask/color-interpolation=linearRGB.svg	The renderer takes a mask's luminance in encoded values.
-suite/masking/mask/with-grayscale-image.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/masking/mask/with-image.svg	Holds an image or noise, which the CPU does not draw yet.
 suite/paint-servers/radialGradient/fr=0.5.svg	Two equal circles, which the suite itself calls undefined.
-suite/painting/image-rendering/high-quality.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/painting/image-rendering/on-feImage.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/painting/image-rendering/optimizeSpeed.svg	Holds an image or noise, which the CPU does not draw yet.
 suite/painting/mix-blend-mode/plus-lighter.svg	The renderer adds light, and no alpha where nothing lies below.
 suite/painting/stroke-dasharray/n-0.svg	Dashes that end in a corner: which of them the corner belongs to.
 suite/painting/stroke-linejoin/miter-clip.svg	The join has no counterpart, and is drawn as a miter.
 suite/painting/stroke/control-points-clamping-1.svg	A control point next to a corner: resvg bevels the turn, the renderer rounds it.
 suite/painting/stroke/line-as-curve-1.svg	The curve turns in its last ten-thousandth of a unit; the renderer ends its stroke at a right angle to that.
 suite/painting/stroke/line-as-curve-2.svg	The curve turns in its last ten-thousandth of a unit; the renderer ends its stroke at a right angle to that.
-suite/structure/image/embedded-16bit-png.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/embedded-gif.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/embedded-jpeg-as-image-jpeg.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/embedded-jpeg-as-image-jpg.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/embedded-jpeg-luma.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/embedded-jpeg-without-mime.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/embedded-png-luma.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/embedded-png.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/embedded-webp.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/image-with-float-size-scaling.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/nested-embedded-png.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/no-height-non-square.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/preserveAspectRatio=none.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/preserveAspectRatio=xMaxYMax-meet.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/preserveAspectRatio=xMaxYMax-slice.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/preserveAspectRatio=xMidYMid-meet.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/preserveAspectRatio=xMidYMid-slice.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/preserveAspectRatio=xMinYMin-meet.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/preserveAspectRatio=xMinYMin-slice.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/image/with-transform.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/symbol/with-size-on-use-and-relative-units.svg	Holds an image or noise, which the CPU does not draw yet.
-suite/structure/transform-origin/on-image.svg	Holds an image or noise, which the CPU does not draw yet.
+suite/structure/image/no-height-non-square.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
+suite/structure/image/preserveAspectRatio=none.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
+suite/structure/image/preserveAspectRatio=xMaxYMax-meet.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
+suite/structure/image/preserveAspectRatio=xMaxYMax-slice.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
+suite/structure/image/preserveAspectRatio=xMidYMid-meet.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
+suite/structure/image/preserveAspectRatio=xMidYMid-slice.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
+suite/structure/image/preserveAspectRatio=xMinYMin-meet.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
+suite/structure/image/preserveAspectRatio=xMinYMin-slice.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
 suite/text/color-font/compound-emojis.svg	An emoji of two that no font has whole: resvg draws the flag of it, the import none.
 suite/text/text/glyph-splitting.svg	A character its font lacks: resvg sets the whole text in the next font, or stops at the first character none has (vendor/usvg/PATCHES.md, 7).
 suite/text/textPath/writing-mode=tb.svg	As above.

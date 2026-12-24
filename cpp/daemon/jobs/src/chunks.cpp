@@ -69,7 +69,7 @@ std::string at(const ChunkAsk& a, const ChunkPackage& p) {
 void require_drawable(const ChunkAsk& a, bool by_loop) {
   for (const ChunkPackage& p : a.packages) {
     try {
-      detail::require_drawable(a.settings, p.facts.frame_size, by_loop);
+      detail::require_drawable(a.settings, p.facts.frame_size, by_loop, by_loop);
     } catch (const JobError& e) {
       throw JobError(at(a, p) + e.what());
     }
@@ -85,6 +85,22 @@ void tell_refusal(const std::string& why) {
   std::fprintf(stderr, "palladiond: FRAME_LOOP_REFUSED: the present renderer draws this video: %s\n", why.c_str());
 }
 
+// What a video of another output than sRGB cannot be asked with, by name. It has 10 bits and is the frame loop's or nobody's.
+void require_output(const ChunkAsk& a, const std::string& by, bool cache_write) {
+  const ir::OutputTransform output = output_name(a.settings);
+  if (output == ir::OutputTransform::Srgb) return;
+  const auto refuse = [&](const std::string& why) {
+    throw JobError(std::string(a.job) + ": FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: a video in " + std::string(ir::name(output)) + " " + why);
+  };
+  if (a.sink != "hardware") refuse("comes from the hardware sink; the lossless one writes sRGB of 8 bits");
+  if (a.bits == 8) refuse("has samples of 10 bits, not 8");
+  if (by == kPresent) refuse("is the frame loop's to draw; the present renderer draws sRGB alone");
+  if (cache_write) refuse("fills no frame cache, which holds the present renderer's sRGB pictures");
+  if (output != ir::OutputTransform::Pq) return;
+  for (const ChunkPackage& p : a.packages)
+    if (p.facts.light) refuse("cannot show the 3D light of " + p.file.path.string() + ": " + std::string(ir::kNoPqSceneLight));
+}
+
 // `stand_in`: whether the present renderer is asked where the loop refuses; else there is no path then.
 Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bool stand_in) {
   const std::string by = asked ? asked->str() : "";
@@ -92,6 +108,8 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
     throw JobError(std::string(a.job) + ": renderer " + by.substr(0, 40) + " is not \"loop\" or \"present\"");
   if (a.bits != 0 && a.bits != 8 && a.bits != 10)
     throw JobError(std::string(a.job) + ": a video has samples of 8 or 10 bits, not " + std::to_string(a.bits));
+  require_output(a, by, cache_write);
+  if (output_name(a.settings) != ir::OutputTransform::Srgb) a.bits = 10;
   const bool deep = a.bits == 10, chosen_here = a.bits == 0;
   if (deep && a.sink != "hardware") throw JobError(std::string(a.job) + ": only the hardware sink writes samples of 10 bits");
   if (deep && by == kPresent)

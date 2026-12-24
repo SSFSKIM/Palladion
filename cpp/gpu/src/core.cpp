@@ -1106,7 +1106,10 @@ struct Arena {
 struct Place {
     MemKind kind = MemKind::Scratch;
     uint64_t bytes = 0, align = kAlign;
-    uint32_t key = 0;  // a stream region's: placed only where the frame's region of the key does not hold the bytes
+    // A stream region of the frame's, under its key: placed only where the frame's region of the key does not hold the
+    // bytes. Not a slot written as it is recorded, which is of the same kind and placed anew for each recording.
+    bool region = false;
+    uint32_t key = 0;
 };
 
 // Why FrameImpl::allocBlock placed nothing: the frame's reservation had no room (a growth answers it: a Frame ticket);
@@ -1601,6 +1604,7 @@ public:
     uint64_t address(uint32_t use) const override;
     uint64_t handle(uint32_t use) const override;
     Location location(uint32_t use) const override;
+    std::span<std::byte> stream(uint32_t use) const override;
     void dispatch(Pipeline*, const void*, uint32_t pushBytes, uint32_t, uint32_t, uint32_t) override;
     void dispatchIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
     void draw(Pipeline*, const void*, uint32_t pushBytes, uint32_t, uint32_t) override;
@@ -2064,12 +2068,13 @@ public:
     // Under the lock.
     SubmissionState& newSubmission(std::shared_ptr<SubmissionRec> rec);
     void serveGrowths(Deferred& d);
-    // Whether record places a frame-local slot in new memory of the frame's: not a Stream slot (bound to its stream
-    // region) nor a carried one (the frame keeps it).
-    static bool placed(const SlotDecl& sd) {
-        return sd.own == Ownership::FrameLocal && !(sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream) &&
-               !sd.carried;
+    // Whether a slot binds to the frame's stream region of its key: a Stream slot, but one written as it is recorded.
+    static bool regional(const SlotDecl& sd) {
+        return sd.own == Ownership::FrameLocal && sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream && !sd.recorded;
     }
+    // Whether record places a frame-local slot in new memory of the frame's: not one bound to a stream region, nor a
+    // carried one (the frame keeps it).
+    static bool placed(const SlotDecl& sd) { return sd.own == Ownership::FrameLocal && !regional(sd) && !sd.carried; }
     // The first frame-local texture of the graph that this device does not make (msaaRefusal), and why; `why` left empty
     // when it makes them all. A product's component or a surface's plane was checked where it was made, as it is (a slot
     // may bind a plane for part of its usage).
@@ -4352,7 +4357,7 @@ FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint6
         const uint64_t size = alignUpSat(p.bytes);
         if (size == 0) continue;
         const Block* moved = nullptr;  // the region a stream slot outgrew
-        if (p.kind == MemKind::Stream) {
+        if (p.region) {
             const auto it = streams.find(p.key);
             if (it != streams.end() && it->second->bytes >= p.bytes) continue;  // bound where it is (Frame::stream)
             if (it != streams.end()) moved = it->second;
@@ -5298,6 +5303,17 @@ uint64_t PassImpl::address(uint32_t use) const {
     const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
     if (r.graph->slots[slot].kind != SlotKind::Bytes) return 0;
     return r.slots[slot].address;
+}
+
+std::span<std::byte> PassImpl::stream(uint32_t use) const {
+    RecordingImpl& r = *list->rec;
+    const PassDecl& pd = r.graph->passes[pass];
+    if (!open || !r.live() || use >= pd.useCount) return {};
+    const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
+    const SlotDecl& sd = r.graph->slots[slot];
+    std::byte* cpu = r.slots[slot].cpu;
+    if (!sd.recorded || !cpu) return {};
+    return {cpu, sd.bytes};
 }
 
 uint64_t PassImpl::handle(uint32_t use) const {
@@ -7371,7 +7387,9 @@ Place DeviceImpl::placeOf(const SlotDecl& sd) {
         const TextureFootprint fp = memoryless ? TextureFootprint{0, 1} : backend_->footprint(sd.texture);
         p.bytes = fp.bytes, p.align = fp.align;
     } else {
-        p.kind = sd.memory == Memory::Readback ? MemKind::Readback : MemKind::Scratch;
+        p.kind = sd.memory == Memory::Readback ? MemKind::Readback
+                 : sd.memory == Memory::Stream ? MemKind::Stream
+                                               : MemKind::Scratch;
         p.bytes = sd.bytes, p.align = kAlign;
     }
     return p;
@@ -7380,8 +7398,7 @@ Place DeviceImpl::placeOf(const SlotDecl& sd) {
 std::vector<Place> DeviceImpl::placesOf(const PassGraph& g) {
     std::vector<Place> out;
     for (const SlotDecl& sd : g.slots)
-        if (sd.own == Ownership::FrameLocal && sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream)
-            out.push_back({MemKind::Stream, sd.bytes, kAlign, sd.key});
+        if (regional(sd)) out.push_back({MemKind::Stream, sd.bytes, kAlign, true, sd.key});
     for (const SlotDecl& sd : g.slots)
         if (placed(sd)) out.push_back(placeOf(sd));
     return out;
@@ -7659,7 +7676,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     const SlotDecl& sd = g.slots[s];
                     if (sd.own != Ownership::FrameLocal) continue;
                     SlotBind& sb = r->slots[s];
-                    if (sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream) {
+                    if (regional(sd)) {
                         auto it = fr.streams.find(sd.key);
                         if (it != fr.streams.end() && it->second->bytes >= sd.bytes) sb.block = it->second;
                         else r->setPending(s, true);
@@ -7839,7 +7856,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                             seed.obligations = k.obligations;
                             seed.writerSeen = !k.lastWriter ||
                                               k.lastWriter.verdict() != Verdict::Pending;
-                        } else if (opts_.poison && sb.cpu && !(sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream)) {
+                        } else if (opts_.poison && sb.cpu && !regional(sd)) {
                             poisonFill(sb.cpu, sb.block->bytes);
                         }
                     }

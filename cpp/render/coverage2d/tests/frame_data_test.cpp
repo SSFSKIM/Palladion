@@ -3,9 +3,14 @@
 #include <gtest/gtest.h>
 
 #include <future>
+#include <map>
+#include <set>
 
+#include "palladion/render/coverage2d/soft.h"
+#include "palladion/render/loop/residency.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/worker.h"
+#include "palladion/scene/pictures.h"
 
 namespace palladion::render::coverage2d {
 namespace {
@@ -125,5 +130,107 @@ TEST(CoverageFrameData, ManyAskersOneBuild) {
     }));
   for (size_t i = 0; i < asked.size(); ++i) EXPECT_EQ(asked[i].get(), data->find(f->overlay[i % 2]->hash));
 }
+// A store without a device: what is asked for is written into host memory.
+struct HostStore final : loop::ResidentStore {
+  struct Set final : loop::ResidentSet {
+    std::vector<loop::ResidentKey> keys;
+    std::vector<loop::ResidentLayout> layouts;
+    std::vector<std::vector<std::byte>> bytes;
+    size_t size() const override { return keys.size(); }
+    uint32_t place(size_t i) const override { return uint32_t(i); }
+    const loop::ResidentKey& key(uint32_t p) const override { return keys.at(p); }
+    const loop::ResidentLayout& layout(uint32_t p) const override { return layouts.at(p); }
+    std::vector<gpu::Pin> pin(const graph::RecordContext&) const override { return {}; }
+    uint64_t handle(uint32_t) const override { return 0; }
+  };
+  std::shared_ptr<const loop::ResidentSet> request(std::span<const loop::ResidentRequest> all) override {
+    const loop::ResidentRequest& r = all[0];
+    auto set = std::make_shared<Set>();
+    for (const ir::Hash& name : r.contents) {
+      set->keys.push_back({name, r.layout, r.version, r.usage});
+      set->layouts.push_back(r.loader->measure(name));
+      auto& to = set->bytes.emplace_back(set->layouts.back().bytes, std::byte(0xaa));
+      r.loader->write(name, set->layouts.back(), to);
+    }
+    return set;
+  }
+  uint64_t sampler(const gpu::SamplerDesc&) const override { return 0; }
+};
+
+TEST(CoverageFrameData, KeepsThePicturesThatStand) {
+  // Fifty glows, the first of which is another in each frame that `turn` says.
+  const auto glows = [&](int turn) {
+    std::vector<Draw2> draws;
+    for (int i = 0; i < 50; ++i) {
+      Draw2 content = triangle(float(i), 1), d;
+      content.color = {1, 1, 1, i ? 1.f : .5f + .01f * float(turn)};
+      d.geometry = GeometryRef::whole(), d.transform = {1, 0, 0, 1, 0, 0};
+      d.color = {.2f, .3f, .4f, 1}, d.opacity = 1, d.entity = uint32_t(i + 1);
+      paint_with(d, make_soft_picture(make_picture_content({content}), {3., 3.}, schema::Interpolation::Encoded, true), {.5, 0, 0, .5, 0, 0}, Vec4{.2f, .3f, .4f, 1}, 1, false);
+      draws.push_back(std::move(d));
+    }
+    return frame({std::move(draws)});
+  };
+  HostStore store;
+  PictureHistory history;
+  const KeepPictures keep{store, history, 128, 96, {}};
+  std::vector<size_t> own;
+  std::set<ir::Hash> before;
+  for (const int turn : {0, 1, 2, 2}) {
+    const auto f = glows(turn);
+    const auto data = FrameData::make(f, nullptr, nullptr, nullptr, LightSteps::Gpu, nullptr, &keep);
+    const auto ctx = context(f, data);
+    const FrontData* front = data->front(f->overlay[0]->hash, ctx);
+    ASSERT_TRUE(front && front->upload) << front->upload.refusal;
+    const auto& table = front->upload.paints;
+    ASSERT_EQ(table.places.size(), 50u);
+    const auto& set = dynamic_cast<const HostStore::Set&>(*data->residents());
+    std::set<ir::Hash> now;
+    for (const auto& k : set.keys) now.insert(k.content);
+    size_t new_ones = 0;
+    for (const auto& n : now) new_ones += !before.contains(n);
+    if (turn) EXPECT_LE(new_ones, 1u);  // the others' runs are as they were
+    before = std::move(now);
+    EXPECT_LT(set.size(), 12u);
+    own.push_back(table.own_words);
+    // Wherever a picture lies, its address leads to its words.
+    std::vector<uint64_t> ranges;
+    for (const auto& b : set.bytes) ranges.push_back(uint64_t(b.data()));
+    std::vector<uint32_t> stream(table.picture_words());
+    table.put_pictures(reinterpret_cast<std::byte*>(stream.data()));
+    for (size_t i = 0; i < table.places.size(); ++i) {
+      const auto at = table.addresses(i, uint64_t(stream.data() + table.places.size() * PICTURE_WORDS), ranges);
+      for (size_t k = 0; k < at.size(); ++k) {
+        ASSERT_EQ(at[k] != 0, table.reads[i][k] != 0);
+        if (!at[k]) continue;
+        const auto words = table.sources[table.reads[i][k] - 1].of->make();
+        ASSERT_EQ(std::memcmp(reinterpret_cast<const void*>(at[k]), words->data(), words->size() * 4), 0) << i;
+      }
+    }
+  }
+  {  // with less room than they need some go with the frame
+    PictureHistory fresh;
+    const KeepPictures less{store, fresh, 128, 96, {}, 40000};
+    const auto f = glows(0);
+    const auto data = FrameData::make(f, nullptr, nullptr, nullptr, LightSteps::Gpu, nullptr, &less);
+    const auto ctx = context(f, data);
+    const FrontData* front = data->front(f->overlay[0]->hash, ctx);
+    ASSERT_TRUE(front && front->upload) << front->upload.refusal;
+    EXPECT_GT(front->upload.paints.own_words, 0u);
+    uint64_t taken = 0;
+    ASSERT_TRUE(data->residents());
+    for (uint32_t i = 0; i < data->residents()->size(); ++i) {
+      taken += data->residents()->layout(i).bytes;
+      EXPECT_GT(data->residents()->layout(i).writeNs, 0u);
+    }
+    EXPECT_GT(taken, 0u);
+    EXPECT_LE(taken, 40000u);
+  }
+  EXPECT_EQ(own[0], 0u);
+  EXPECT_GT(own[1], 0u);
+  EXPECT_EQ(own[1], own[2]);
+  EXPECT_EQ(own[3], 0u);
+}
+
 }  // namespace
 }  // namespace palladion::render::coverage2d

@@ -398,6 +398,9 @@ def test_the_video_is_the_masters(bench, master, monkeypatch, capsys):
     status, err = said("--encode", "--sink", "readback", "--bits", "8")
     a = json.loads(calls.read_text())
     assert status == 0 and a[a.index("--sink") + 1] == "readback" and a[a.index("--bits") + 1] == "8" and a[4] == str(out / "both.mkv") and "earlier" not in err
+    status, err = said("--encode", "--output-transform", "Display P3")
+    a = json.loads(calls.read_text())
+    assert status == 0 and a[a.index("--output-transform") + 1] == "Display P3" and "--bits" not in a
     monkeypatch.setattr(runner.Runner, "sheet_of_parts", lambda *a, **kw: False)
     status, err = said("--encode", "--sheet")
     assert status == 1 and "earlier" not in err  # the sheet failed, and the video is this run's
@@ -491,7 +494,7 @@ def test_the_video_is_begun_before_the_scenes_that_did_not_change_have_run(bench
     assert (status, ran, ahead["used"]) == (0, [f"held {h}"], True)
     assert json.loads((out / "film.film.json").read_text())["passages"] == [{"after": 0, "kind": "dissolve", "frames": 6}]
     # What is begun is what would be asked for later.
-    flags = ["--size", "640x360", "--look", "soft", "--shutter-angle", "180", "--bits", "10", "--cache-write", "--blob-root", str(root / "b")]
+    flags = ["--size", "640x360", "--look", "soft", "--shutter-angle", "180", "--bits", "10", "--output-transform", "PQ", "--cache-write", "--blob-root", str(root / "b")]
     asked = []
     for left in (True, False):
         for note in out.glob("*/.loaded.json") if left else ():
@@ -499,7 +502,7 @@ def test_the_video_is_begun_before_the_scenes_that_did_not_change_have_run(bench
         assert run(cut, flags)[0] == 0
         asked.append(json.loads(master.read_text()))
     plain, held = asked
-    assert held.pop() == "--hold" and held.pop(1) != plain.pop(1) == str(out / "film.film.json") and held == plain and "10" in plain
+    assert held.pop() == "--hold" and held.pop(1) != plain.pop(1) == str(out / "film.film.json") and held == plain and {"10", "PQ"} <= set(plain)
     # A refusal of the film's own is said once, after the scenes.
     status, ran, ahead, err, h = run(P.Film(P.Shot(str(root / "a.py"), until=5), *film.shots[1:]))
     assert (status, ran, ahead, h) == (1, [], None, None) and err.count("the scene ends at 1 s") == 1

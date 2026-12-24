@@ -67,6 +67,10 @@ pld_graph_test(pld_graph_recycle_test SOURCES tests/recycle_test.cpp DEPS pld_gr
 # of the passes that what is left undefined shows in no reader that tests, and in one that does not under the fill.
 pld_graph_test(pld_graph_defined_test SOURCES tests/defined_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
 
+# A table a pass writes as it is recorded (PassTemplate::table): its rows over chunks and lists, in a fused form, a shadow
+# production, a producer's unit and a retry, and what is refused.
+pld_graph_test(pld_graph_table_test SOURCES tests/table_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+
 # The tripwire between the two registries (D12): the built-in presets' names and settings against cpp/rhi's, and the
 # present path's preset keys as cpp/rhi resolves them.
 pld_graph_test(pld_graph_builtin_presets_test SOURCES tests/builtin_presets_test.cpp DEPS pld_graph pld_rhi_preset)

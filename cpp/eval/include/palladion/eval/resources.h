@@ -23,7 +23,7 @@ std::string mesh_data_problem(std::span<const std::uint8_t> bytes);
 /// An image: at least a pixel, and four bytes for each.
 std::string image_data_problem(std::span<const std::uint8_t> bytes);
 /// A sampled function as a Sampled expression reads it (C3 B2), stricter than a
-/// SampledCurve's: any dims >= 1, at least 2 samples, a finite domain with min < max
+/// SampledCurve's: any dims >= 1, 2 to 2^24 samples (a surface finds its place in f32), a finite domain with min < max
 /// and a finite width, every sample finite and every difference of neighbouring samples
 /// of a component finite (so the value rule's arithmetic never overflows to NaN).
 std::string sampled_expression_problem(std::span<const std::uint8_t> bytes);
@@ -32,9 +32,7 @@ std::optional<SampledTable> sampled_table(std::span<const std::uint8_t> bytes);
 
 /// Every Sampled expression node of `package`: its resource by
 /// sampled_expression_problem (each resource checked once) and its component below
-/// the table's dims (PACKAGE_INVALID naming the expression node), and none reached
-/// from a ParametricSurface's x, y or z, which K8's pre-pass evaluates on the GPU
-/// (EXPR_SAMPLED_IN_KERNEL naming the surface and the expression node). The build runs
+/// the table's dims (PACKAGE_INVALID naming the expression node). The build runs
 /// it (check_geometry_resources) and so does loading a built package. `resource(i)` is
 /// resource i's bytes, for i below `count`.
 bool check_sampled_expressions(const schema::ScenePackage& package, std::uint32_t count,

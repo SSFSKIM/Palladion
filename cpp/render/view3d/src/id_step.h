@@ -37,6 +37,6 @@ std::vector<graph::UseTemplate> uses(const graph::NodeShape& view);
 /// As raster_step's, whose `fits` and `counts` hold here too. The context's first node is the view's.
 graph::Sizes sizes(const graph::SizeContext&);
 void upload(const graph::CpuContext&);
-void record(graph::RecordContext&, gpu::Pipeline*);
+void record(graph::RecordContext&, const raster_step::Pipelines&);
 
 }  // namespace palladion::render::view3d::id_step
