@@ -11,7 +11,7 @@ pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp DEPS pld_view3d_
 pld_test(pld_view3d_lights_test SOURCES tests/lights_test.cpp DEPS pld_view3d_prepare pld_render_tier1)
 target_include_directories(pld_view3d_lights_test PRIVATE ../tier1/src)
 
-pld_library(pld_view3d SOURCES src/view.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/surfaces.cpp src/lit.cpp src/takes.cpp src/card_pictures.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node
+pld_library(pld_view3d SOURCES src/view.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/surfaces.cpp src/lit.cpp src/images_step.cpp src/takes.cpp src/card_pictures.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node
   DEPS pld_view3d_shaders pld_view3d_exact_shaders pld_shutter_shaders pld_light pld_render_pictures)
 pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_perf_w3d pld_gpu_trace)
 
@@ -42,7 +42,7 @@ endforeach()
 set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test PROPERTIES TIMEOUT 600)
 if(APPLE)  # Metal reads its validation switches when the process starts
   set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test pld_view3d_surfaces_gpu_test
-    pld_view3d_lit_gpu_test PROPERTIES ENVIRONMENT
+    pld_view3d_lit_gpu_test pld_view3d_cards_gpu_test pld_view3d_images_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
 

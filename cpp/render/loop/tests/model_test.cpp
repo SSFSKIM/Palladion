@@ -208,6 +208,7 @@ void coverageBudget(WorldConfig& w) {
       {"resident/undescribed/room", {100'000, 0}},
       {"revoked-under-a-lease", {0, 1'000}},
       {"shared-claim-two-classes/takeover", {0, 1'000}},
+      {"start/tight", {0, 1'000}},
       {"two-rejections-in-a-pack", {0, 1'000}},
       {"winner-on-producer-waiting-on-claim", {0, 3'000}},
       {"winner-on-two-neighbours", {0, 3'000}},
@@ -5724,6 +5725,171 @@ TEST(OpenStream, Worlds) {
 }
 TEST(OpenStream, DryIsNotDone) {
   expectRed(openFromNothing(), Mutation::DryStreamEnds, "progress: job 1 finished with a stream open");
+}
+
+// ---- A shot that begins inside a stream (StreamSpec::starts) ----------------------------------------------------------
+
+// Three positions in one window, and the second begins a shot: the third is described and no more until it is clean.
+WorldConfig startIn(const std::string& name, std::uint64_t room, std::uint32_t positions = 3, std::uint32_t window = 3) {
+  WorldConfig w = world("start/" + name, room);
+  w.jobs.push_back(job(1, positions, 1, 0, window));
+  w.jobs[0].spec.streams[0].starts = {1};
+  return w;
+}
+// What a start is for: it meets a size too small, and its retry is the one that shows the size.
+WorldConfig startOverflows() {
+  WorldConfig w = startIn("overflow", 4);
+  w.jobs[0].positions[1].frame.overflow = true;
+  w.jobs[0].positions[1].frame.demand = 2;
+  return w;
+}
+// The retry finds no room beside the frame before it, so the start goes cold; and all wait for memory in turn.
+WorldConfig startTight() {
+  WorldConfig w = startIn("tight", 2);
+  w.jobs[0].positions[1].frame.overflow = true;
+  w.jobs[0].positions[1].frame.demand = 2;
+  return w;
+}
+// It is thrown out at any point, by a revocation, a cancel of its attempt or a refusal before it records.
+WorldConfig startLost(const std::string& how) {
+  WorldConfig w = startIn(how, 1);
+  if (how == "revoked") w.revokes = 1;
+  else if (how == "cancelled") w.cancels = 1;
+  else w.jobs[0].positions[1].refuseBeforeRecordOnce = true;
+  return w;
+}
+// Its set and the next one's do not fit together, nor beside the first's.
+WorldConfig startLoads() {
+  WorldConfig w = startIn("loads", 3);
+  w.core.residentLimit = 6;
+  for (std::uint32_t p = 0; p < 3; ++p) w.jobs[0].positions[p].ranges = {{RangeId(10 + p), 4}};
+  return w;
+}
+// The third begins another shot: it goes ahead beside the second, and the fourth waits for the third alone.
+WorldConfig startTwice() {
+  WorldConfig w = startIn("twice", 2, 4, 3);
+  w.jobs[0].spec.streams[0].starts = {1, 2};
+  return w;
+}
+// Told of with the positions of a stream that grows.
+WorldConfig startGrows() {
+  WorldConfig w = openStream("start", 1, 3, 3);
+  w.jobs[0].spec.window = 3;
+  w.jobs[0].laterStarts = {1};
+  w.jobs[0].positions[1].frame.overflow = true;
+  w.jobs[0].positions[1].frame.demand = 2;
+  return w;
+}
+// Frames of 3 against a T_q of 4, so that one runs and the others wait: the third, which begins a shot, passes the second.
+WorldConfig startPasses() {
+  WorldConfig w = startIn("passes", 4);
+  w.jobs[0].spec.streams[0].starts = {2};
+  for (PositionPlan& p : w.jobs[0].positions) p.frame.estimate = 3;
+  return w;
+}
+// An author's picture comes at any point, and takes the memory.
+WorldConfig startUnderEdit() {
+  WorldConfig w = startIn("edit", 1);
+  w.jobs.push_back(editJob(2, 1, 1, true));
+  return w;
+}
+// Light frames, each of 1, fill T_q and take each other's place, and the start counts as all of T_q: alone; with one
+// submission more allowed ahead; and beside an edit, when that is not. From where the start and two older ones are recorded
+// and T_q is full, the edit submitted and not over.
+WorldConfig startHeavy(const std::string& what) {
+  const bool ahead = what == "ahead", edit = what == "edit";
+  const std::uint32_t full = ahead ? 3 : 2;
+  WorldConfig w = startIn("heavy/" + what, 8, full + 3, full + 3);
+  w.core.tq = full;
+  w.core.mastersAhead = ahead || edit;
+  w.jobs[0].spec.streams[0].starts = {full + 2};
+  for (PositionPlan& p : w.jobs[0].positions) p.frame.estimate = 1;
+  w.jobs[0].positions.back().frame.estimate = full;
+  if (edit) {
+    w.core.editQuietNs = 100'000;  // steps; only the action ends it
+    w.jobs.push_back(editJob(2, 1, 1, true));
+  }
+  return w;
+}
+// Two streams share the backlog: another job's light frames, which come first, may not keep the start out either.
+WorldConfig startHeavyOfTwo() {
+  WorldConfig w = startIn("heavy/two-jobs", 8, 2, 2);
+  w.core.tq = 2;
+  w.jobs.insert(w.jobs.begin(), job(2, 3, 1, 0, 3));
+  for (JobPlan& j : w.jobs)
+    for (PositionPlan& p : j.positions) p.frame.estimate = 1;
+  w.jobs[1].positions[1].frame.estimate = 2;
+  return w;
+}
+std::vector<Action> toStartHeavy(const WorldConfig& w, std::uint32_t outstanding, std::uint32_t recorded) {
+  const bool edit = w.jobs.back().late;
+  const auto full = [&](const World& x, const Core& core) {
+    std::uint32_t running = 0, ready = 0;
+    for (const auto& s : x.subs) running += s.master && !s.final;
+    for (const JobPlan& j : w.jobs)
+      for (std::uint32_t p = 0; p < core.positions(j.spec.id, 0); ++p)
+        ready += j.spec.cls == Class::Master && core.current(j.spec.id, 0, p) && core.phase(core.current(j.spec.id, 0, p)) == Phase::Recorded;
+    return running == outstanding && ready == recorded;
+  };
+  const Pick pick = [&](const World& x, const Core& core, const std::vector<Action>& acts) {
+    const bool come = full(x, core);
+    std::size_t i = 0;
+    while (i < acts.size() && (acts[i].kind == Action::Kind::Deliver || acts[i].kind == Action::Kind::Finalize || acts[i].kind == Action::Kind::EndQuiet ||
+                               (acts[i].kind == Action::Kind::AddJob && !come)))
+      ++i;
+    return i;
+  };
+  const auto prefix = steer(w, pick, [&](const World& x, const Core& core) {
+    return full(x, core) && (!edit || std::ranges::any_of(x.subs, [](const auto& s) { return !s.master; }));
+  });
+  EXPECT_TRUE(prefix) << w.name;
+  return prefix.value_or(std::vector<Action>{});
+}
+std::vector<std::pair<WorldConfig, std::vector<Action>>> heavyStarts() {
+  std::vector<std::pair<WorldConfig, std::vector<Action>>> out;
+  for (const WorldConfig& w : {startHeavy("alone"), startHeavy("ahead"), startHeavy("edit"), startHeavyOfTwo()})
+    out.emplace_back(w, toStartHeavy(w, std::uint32_t(w.core.tq), 3));  // light frames of 1 run, as many as T_q holds
+  return out;
+}
+TEST(Start, LightFramesDoNotKeepItWaiting) {
+  for (const auto& [w, prefix] : heavyStarts()) {
+    SCOPED_TRACE(w.name);
+    const Result r = run(w, prefix);
+    EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{w.jobs.size() > 1 ? "none;none;" : "none;"});
+    EXPECT_GT(r.witness.startsRefused, 0u);
+    EXPECT_GT(r.witness.startsAhead, 0u);
+  }
+}
+TEST(Start, RefusedIsPassed) {
+  for (const auto& [w, prefix] : heavyStarts()) expectRed(w, Mutation::StartRefusedIsPassed, "start: position", prefix);
+}
+TEST(Start, Worlds) {
+  using Ends = std::set<std::string>;
+  struct Case {
+    WorldConfig w;
+    bool lost = false, ahead = false;
+    Ends ends = {"none;"};
+  };
+  for (const Case& c : {Case{startOverflows()}, Case{startTight(), true}, Case{startLost("revoked"), true}, Case{startLost("cancelled"), true},
+                        Case{startLost("refused"), true}, Case{startLoads()}, Case{startTwice()}, Case{startGrows()},
+                        Case{startPasses(), false, true}, Case{startUnderEdit(), true, false, {"none;none;"}}}) {
+    SCOPED_TRACE(c.w.name);
+    const Result r = run(c.w);
+    EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, c.ends);
+    if (!c.ahead) EXPECT_GT(r.witness.behindStarts, 0u);
+    if (c.lost) EXPECT_GT(r.witness.startsLost, 0u);
+    if (c.ahead) EXPECT_GT(r.witness.startsAhead, 0u);
+  }
+}
+TEST(Start, Mutants) {
+  expectRed(startOverflows(), Mutation::StartOpensAtOnce, "start: position 2 is made before");
+  expectRed(startOverflows(), Mutation::StartOpensAtSubmit, "start: position 2 is made before");
+  expectRed(startGrows(), Mutation::ExtendDropsStarts, "start: position 2 is made before");
+  expectRed(startPasses(), Mutation::StartWaitsItsTurn, "start: position 1 is submitted before");
 }
 
 }  // namespace

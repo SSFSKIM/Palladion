@@ -105,6 +105,17 @@ class GpuTimes {
     gap_ = gaps[gaps.size() / 2], longGap_ = gaps[gaps.size() * 9 / 10];
   }
   std::uint64_t busy() const { return busy_; }
+  // After finish(): of the time from one frame's first submission to a later one's end, what no submission ran in, and the
+  // longest stretch of it.
+  std::pair<std::uint64_t, std::uint64_t> idle(std::uint32_t from, std::uint32_t to) const {
+    std::uint64_t end = frames_.at(from).first, all = 0, longest = 0;
+    for (const auto& [a, b] : spans_) {
+      if (a >= frames_.at(to).second) break;
+      if (a > end) all += a - end, longest = std::max(longest, a - end);
+      end = std::max(end, b);
+    }
+    return {all, longest};
+  }
   std::string json() const {
     return ",\"gpu_gap_ns\":{\"median\":" + std::to_string(gap_) + ",\"p90\":" + std::to_string(longGap_) +
            "},\"frame_gpu_ns\":" + std::to_string(frame_);

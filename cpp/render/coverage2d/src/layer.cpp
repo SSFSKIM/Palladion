@@ -195,10 +195,12 @@ void ensure_layer_form(graph::Registry& r) {
 FrameReads read_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources, const std::shared_ptr<LayerStore>& store,
                        std::shared_ptr<bin::PathStore> paths, std::shared_ptr<SoftStore> soft, uint64_t most) {
   std::vector<ir::Hash> drawn;
+  std::shared_ptr<const LayerData> data;  // the first pass's: the others read fewer of its contents, laid out by then
   for (;;) {
     FrameReads out{frame_layers(frame, width, height, resources, store->cells(), true, drawn), nullptr};
     if (!out.layers) return out;
-    out.data = LayerData::make(out.layers->contents, store, paths, soft);
+    if (!data) data = LayerData::make(out.layers->contents, store, paths, soft);
+    out.data = data;
     std::vector<LayerName> names;  // once each: a product that two nodes read is held once
     const auto add = [&](const StepLayers& s) {
       for (const LayerName& n : s.names)
