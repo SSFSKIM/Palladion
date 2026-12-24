@@ -178,7 +178,7 @@ class PassTimes {
     for (const auto& [name, frames] : spent_) {
       std::string k;
       for (std::size_t i = 0; i < name.size(); ++i) {
-        if (name[i] == '#') { while (i + 1 < name.size() && std::isdigit(static_cast<unsigned char>(name[i + 1]))) ++i; continue; }
+        if (name[i] == '#' && !std::getenv("NODES")) { while (i + 1 < name.size() && std::isdigit(static_cast<unsigned char>(name[i + 1]))) ++i; continue; }
         k += name[i];
       }
       for (const auto& [pos, x] : frames) by[k].first += double(x.ns), ++by[k].second;
