@@ -39,6 +39,9 @@ table RenderSettings {
   shutter_steps: uint;  // plain steps, 1 to 8
   // The look of scene light (palladion/ir/look.h: "film", "vivid", "soft"), over each package's own; empty for those.
   look: string;
+  // The video's output (palladion/ir/output_transform.h: "sRGB", "Rec.709", "Display P3", "PQ"); empty is sRGB. The others
+  // are for the chunk jobs' hardware sink alone, in samples of 10 bits, by the frame loop; every other job refuses them.
+  output_transform: string;
 }
 
 // What every reply carries: whether the job did what it was asked, and the diagnostics (C1
