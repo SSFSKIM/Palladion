@@ -1,4 +1,5 @@
 // An overlay described at two moments, at as many as its motion asks for (moments.h).
+#include <flatbuffers/flatbuffers.h>
 #include <gtest/gtest.h>
 
 #include <cmath>

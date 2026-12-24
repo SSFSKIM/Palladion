@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include <flatbuffers/flatbuffers.h>
+
 #include "palladion/scene/compose.h"
 #include "palladion/scene/hashes.h"
 
