@@ -1,5 +1,6 @@
 #include "palladion/render/view3d/view.h"
 
+#include <cstdlib>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -707,7 +708,11 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
       push.indices = pin.address + mesh.index_offset;
     }
     const U indices = f.index_count(draw);
-    e.draw(pipeline, &push, sizeof push, indices);
+    // Trial (scratch/old-bytes): the raster's own culling (1 the front faces, 2 the back ones, as Vulkan has them).
+    // PLD_CULL=2 also culls what is declared two-sided: a wrong picture, whose time bounds what knowing closed meshes brings.
+    static const int cull = std::getenv("PLD_CULL") ? std::atoi(std::getenv("PLD_CULL")) : 0;
+    const bool one_side = cull == 2 || (cull && !v.double_sided[draw]);
+    e.draw(pipeline, &push, sizeof push, indices, 1u | (one_side ? v.mirrored(k, draw) ? 1u << 30 : 2u << 30 : 0u));
     count_draw(indices);
   }
   return true;
@@ -1064,7 +1069,7 @@ std::vector<UseTemplate> uses(const NodeShape& view) {
 
 gpu::RenderPipelineDesc pipeline(std::string label) {
   auto p = raster_step::pipeline(std::move(label));
-  p.module = shaders::view_ids(), p.vertex = "vsId", p.fragment = "fsId";
+  p.module = shaders::view_ids(), p.vertex = "vsId", p.fragment = std::getenv("PLD_CULL") ? "fsIdPlain" : "fsId";
   p.colors = {{gpu::Format::R32Uint}};
   return p;
 }

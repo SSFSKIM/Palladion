@@ -2602,8 +2602,12 @@ void Engine::execPool(const Effect& e) {
         // and its fresh frame waits at admission until it has them all. So this costs a position one of its retries.
         Builders& own = builders();
         const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);  // S12: around prepare, which runs the unit's CPU work
+        const auto begun = std::chrono::steady_clock::now();
         try {
           ok = PlacementCalls(e).prepare(*inst, e.unit, *frame, ctx, &err);  // N3 forwards the policy to stream
+          const auto wrote = std::chrono::steady_clock::now() - begun;
+          std::lock_guard pl(placeM_);
+          recordTimes_.writeNs += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(wrote).count());
         } catch (...) {
           ok = false;
           err = thrown("a node's CPU work");
@@ -2792,6 +2796,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
               if (surfaceWhy.empty()) c.surfaces.push_back(std::move(s));
             }
         if (sink && sink->readsBytes() && ds.plan && !options_.outputSlots) bytesRoot(*ds.plan, sink->bytesLayout(), &bytesWhy);
+        if (options_.onContext) options_.onContext(c);
         it = atts_.emplace(e.att, std::move(rt)).first;
       }
     }

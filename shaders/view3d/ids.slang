@@ -16,6 +16,9 @@ IdOut vsId(uint vid : SV_VertexID) {
     o.id = gScene.firstId + vid / 3u;
     return o;
 }
+// Trial (scratch/old-bytes): without a discard, for a raster that leaves the culled faces out itself.
+[shader("fragment")]
+uint fsIdPlain(IdOut i) : SV_Target0 { return i.id; }
 [shader("fragment")]
 uint fsId(IdOut i, bool front : SV_IsFrontFace) : SV_Target0 {
     if (culled(gScene.draw, front)) discard;

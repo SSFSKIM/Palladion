@@ -67,7 +67,7 @@
 namespace palladion::gpu::detail {
 namespace {
 
-constexpr uint32_t kQueriesPerList = 64;  // timestamps a list may write
+constexpr uint32_t kQueriesPerList = 8192;  // timestamps a list may write
 
 // A driver call refused for want of memory (device or host): physical, as the core reports it (noteRefusal).
 bool outOfMemory(VkResult r) { return r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY; }
@@ -534,6 +534,7 @@ public:
     bool rendering = false, nativeOpen = false, ended = false;
     bool tableBound[2] = {false, false};
     VkPipeline bound = VK_NULL_HANDLE;
+    uint32_t culls = 0;  // trial: which faces the raster leaves out
     std::vector<std::pair<uint32_t, uint32_t>> timestamps;  // (pass, query)
     uint32_t queries = 0;
     uint32_t sizesAsked = 0;                            // of set.sizes
@@ -2057,6 +2058,23 @@ VkShaderModule VkBackend::timedModule(const ShaderModule& m) {
     return sm;
 }
 
+namespace unseen {
+struct Names { std::mutex m; std::map<VkPipeline, std::string> of; };
+Names& names() { static Names n; return n; }
+const auto began = std::chrono::steady_clock::now();
+double at() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count(); }
+void made(VkPipeline p, const std::string& label, double from) {
+    Names& n = names(); std::lock_guard l(n.m); n.of[p] = label;
+    std::fprintf(stderr, "UNSEEN made %.1f %.1f %s\n", from, at() - from, label.c_str());
+}
+void used(VkPipeline p) {
+    static std::mutex m; static std::set<VkPipeline> seen;
+    { std::lock_guard l(m); if (!seen.insert(p).second) return; }
+    Names& n = names(); std::lock_guard l(n.m);
+    std::fprintf(stderr, "UNSEEN used %.1f %s\n", at(), n.of[p].c_str());
+}
+}  // namespace unseen
+
 void VkBackend::countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb) {
     const uint64_t ns = nowNs() - t0;
     const bool valid = fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT;
@@ -2089,7 +2107,9 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     ci.layout = layout;
     VkPipeline p = VK_NULL_HANDLE;
     const uint64_t t0 = nowNs();
+    const double unseenFrom = unseen::at();
     const VkResult r = vkCreateComputePipelines(dev, cache, 1, &ci, nullptr, &p);
+    unseen::made(p, "c:" + d.label + ":" + d.entry, unseenFrom);
     countBuild(t0, fb);
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {
@@ -2158,9 +2178,9 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     cb.attachmentCount = uint32_t(blends.size());
     cb.pAttachments = blends.data();
-    const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE};  // trial
     VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-    dy.dynamicStateCount = 2;
+    dy.dynamicStateCount = 3;
     dy.pDynamicStates = dyn;
     VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
     ri.colorAttachmentCount = uint32_t(formats.size());
@@ -2185,7 +2205,9 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     ci.layout = layout;
     VkPipeline p = VK_NULL_HANDLE;
     const uint64_t t0 = nowNs();
+    const double unseenFrom = unseen::at();
     const VkResult r = vkCreateGraphicsPipelines(dev, cache, 1, &ci, nullptr, &p);
+    unseen::made(p, "r:" + d.label + ":" + d.vertex + "+" + d.fragment, unseenFrom);
     countBuild(t0, fb);
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {
@@ -2274,6 +2296,7 @@ void VkList::barriers(std::span<const Command> cmds) {
         if (c.kind == Command::Barrier) b.recordBarrier(set.cb, c.barrier);
 }
 
+namespace unseen { void used(VkPipeline); }
 void VkList::bind(VkPipe& p, const void* push, uint32_t bytes) {
     const VkPipelineBindPoint bp = p.compute ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS;
     if (!tableBound[p.compute ? 0 : 1]) {
@@ -2281,6 +2304,7 @@ void VkList::bind(VkPipe& p, const void* push, uint32_t bytes) {
         tableBound[p.compute ? 0 : 1] = true;
     }
     if (bound != p.pipe) {
+        unseen::used(p.pipe);
         vkCmdBindPipeline(set.cb, bp, p.pipe);
         bound = p.pipe;
     }
@@ -2339,6 +2363,7 @@ void VkList::open(const PassOpen& po) {
             VkRect2D sc{{0, 0}, {w, h}};
             if (po.area.width) sc = {{int32_t(po.area.x), int32_t(po.area.y)}, {po.area.width, po.area.height}};
             vkCmdSetScissor(cb, 0, 1, &sc);
+            vkCmdSetCullMode(cb, VK_CULL_MODE_NONE), culls = 0;  // trial
             bound = VK_NULL_HANDLE;
             break;
         }
@@ -2436,7 +2461,9 @@ void VkList::dispatchIndirect(Pipeline& p, const void* push, uint32_t bytes, con
 }
 void VkList::draw(Pipeline& p, const void* push, uint32_t bytes, uint32_t vertices, uint32_t instances) {
     bind(static_cast<VkPipe&>(p), push, bytes);
-    vkCmdDraw(set.cb, vertices, instances, 0, 0);
+    // Trial (scratch/old-bytes): the two highest bits of the count say which faces the raster leaves out.
+    if (const uint32_t cull = instances >> 30; cull != culls) vkCmdSetCullMode(set.cb, VkCullModeFlags(culls = cull));
+    vkCmdDraw(set.cb, vertices, instances & 0x3fffffffu, 0, 0);
 }
 void VkList::drawIndirect(Pipeline& p, const void* push, uint32_t bytes, const SlotView& a, uint64_t offset) {
     bind(static_cast<VkPipe&>(p), push, bytes);

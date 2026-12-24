@@ -2839,6 +2839,10 @@ void choose_shutter(S::PresetSettingsT& settings, std::uint32_t steps, std::uint
 
 std::int64_t step_time(const FrameGrid& grid, std::int64_t frame, const Shutter& shutter, std::uint32_t step) {
   const std::int64_t start = grid.frame_start(frame), length = grid.frame_start(frame + 1) - start;
+  // Trial (scratch/old-bytes): PLD_CENTRE puts a step in the middle of its part of the shutter.
+  static const bool centre = std::getenv("PLD_CENTRE") != nullptr;
+  if (centre && shutter.steps > 1)
+    return start + std::int64_t(__int128(2 * std::int64_t(step) + 1) * shutter.angle * length / (__int128(720) * shutter.steps));
   return start + std::int64_t(__int128(step) * shutter.angle * length / (__int128(360) * shutter.steps));
 }
 
