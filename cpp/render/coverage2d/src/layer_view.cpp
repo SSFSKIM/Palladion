@@ -160,25 +160,41 @@ struct LayerCells::Impl {
   std::map<ir::Hash, Box> boxes, before;
   std::map<Name, std::shared_ptr<Made>> made;
   SoftStore soft;
+
+  Box box(const ir::Hash& name, const auto& make) {
+    constexpr size_t kMost = 4096;
+    const auto keep = [&](Box box) {  // a copy: what it was found in may go here
+      if (boxes.size() >= kMost) before = std::exchange(boxes, {});
+      boxes.insert_or_assign(name, box);
+      return box;
+    };
+    {
+      std::lock_guard lock(mutex);
+      if (const auto it = boxes.find(name); it != boxes.end()) return it->second;
+      if (const auto it = before.find(name); it != before.end()) return keep(it->second);
+    }
+    const Box made = make();
+    std::lock_guard lock(mutex);
+    return keep(made);
+  }
 };
 LayerCells::LayerCells(size_t bytes) : impl_(std::make_unique<Impl>()) { impl_->limit = bytes; }
 LayerCells::~LayerCells() = default;
 
 std::optional<std::array<double, 4>> LayerCells::box(const scene::PictureContent& content, const CpuResources& resources) {
-  constexpr size_t kMost = 4096;
-  const auto keep = [&](Impl::Box box) {  // a copy: what it was found in may go here
-    if (impl_->boxes.size() >= kMost) impl_->before = std::exchange(impl_->boxes, {});
-    impl_->boxes.insert_or_assign(content.hash, box);
-    return box;
-  };
-  {
-    std::lock_guard lock(impl_->mutex);
-    if (const auto it = impl_->boxes.find(content.hash); it != impl_->boxes.end()) return it->second;
-    if (const auto it = impl_->before.find(content.hash); it != impl_->before.end()) return keep(it->second);
-  }
-  const auto made = content_box(content, resources);
-  std::lock_guard lock(impl_->mutex);
-  return keep(made);
+  return impl_->box(content.hash, [&] { return content_box(content, resources); });
+}
+
+std::optional<std::array<double, 4>> LayerCells::box(const scene::OverlayStep& content, const CpuResources& resources) {
+  return impl_->box(content.hash, [&] {
+    scene::PictureContent own;
+    own.draws.reserve(content.draws.size()), own.groups = content.groups;
+    for (const scene::Draw2* d : content.draws) {
+      if (d->place != scene::Place::Direct) throw std::invalid_argument("coverage2d: a layer's draw that is not in the layer's own space");
+      own.draws.push_back(*d);
+    }
+    return content_box(own, resources);
+  });
 }
 
 std::shared_ptr<const LayerWords> LayerCells::words(const LayerName& name, const std::shared_ptr<const scene::PictureContent>& content, const CpuResources& resources) {

@@ -517,6 +517,9 @@ TEST(CoverageNode, TheLayersThatChangeAreDrawnTogether) {
     EXPECT_EQ(got.error, "");
     return std::pair{drawn, got.member};
   };
+  LayerCells cells;
+  EXPECT_EQ(cells.box(*plain, coverage2d::testing::scene_images), (std::array<double, 4>{-9, -9, 9, 9}));
+  EXPECT_EQ(cells.box(*step({}), coverage2d::testing::scene_images), std::nullopt);
   EXPECT_EQ(run({{plain, 160, 96, 1}, {plain, 40, 500, 2}, {plain, 17, 16, 1}}).second, "coverage2d.layers");
   const auto [mixed, member] = run({{plain, 160, 96, 1}, {adds, 33, 16, 1}, {plain, 16, 16, 1}});
   EXPECT_EQ(member, "coverage2d.layers.groups");
