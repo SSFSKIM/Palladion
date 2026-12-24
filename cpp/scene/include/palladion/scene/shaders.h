@@ -12,7 +12,7 @@
 
 namespace palladion::scene {
 
-/// Every different call the scene's effects make, of themselves and of the shaders whose textures they read (which a call
+/// Every different call the scene's effects and its surfaces' materials make, of themselves and of the shaders whose textures they read (which a call
 /// also holds), at frames spread over it: its first, its last and the middle, and five between where those differ. In the
 /// order they are met. SHADER_FIELD, and nothing, where a frame gives a shader what is no finite number.
 std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics);

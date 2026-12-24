@@ -16,12 +16,19 @@ timeout = 15
 # Every closed-form fixture of the registry through the frame loop with the 2D function that ships (coverage2d), and each
 # view transform of the build against OpenColorIO's CPU processor (cpp/render/source/tests/closedform.cpp): colour within
 # one code of the float64 expectation, exact pixels exact, entities equal, and the frame with production's fused forms the
-# same bytes as the one without any. Validated: Metal on the mini, Vulkan on the L4. `reference` (k6.toml) runs the same
+# same bytes as the one without any. Then all of them again with the 2D function that PALLADION_2D=tier0 still selects, whose
+# picture nothing else judges. Validated: Metal on the mini, Vulkan on the L4. `reference` (k6.toml) runs the same
 # fixtures on the present renderer until that goes.
 name = "loop-closedform"
 hosts = ["mac", "l4"]
 needs = ["build"]
-run = 'MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert build/release/bin/pld-loop-closedform --out "$PALLADION_ARTIFACTS/loop-closedform"'
+run = '''
+export MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert
+rc=0
+build/release/bin/pld-loop-closedform --out "$PALLADION_ARTIFACTS/loop-closedform" || rc=$?
+echo "== PALLADION_2D=tier0"
+PALLADION_2D=tier0 build/release/bin/pld-loop-closedform --out "$PALLADION_ARTIFACTS/loop-closedform-tier0" || rc=$?
+exit $rc'''
 groups = ["premerge"]
 timeout = 10
 

@@ -192,7 +192,9 @@ uint flatsJoin(int2 p, uint cell, uint links) {
         // Light that was added to it, beyond its alpha, needs some alpha to be a colour of.
         const float4 v = flatLight(f);
         const uint alpha = f2h(max(v.a, max(v.r, max(v.g, v.b)) / 4096.0));
-        *(uint4*)to = uint4(f.draw << 16 | kCard | f.samples, asuint(f.z.x), alpha << 16, packLight(v.rgb / max(h2f(alpha), 1e-7)));
+        uint fine, light;
+        packCardLight(v.rgb / max(h2f(alpha), 1e-7), fine, light);
+        *(uint4*)to = uint4(f.draw << 16 | fine | kCard | f.samples, asuint(f.z.x), alpha << 16, light);
         ++n;
     }
     gRes.heads[cell] = head;

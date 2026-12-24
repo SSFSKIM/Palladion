@@ -22,8 +22,11 @@
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/package/node.h"
 #include "palladion/render/rays/rays.h"
+#include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
+#include "palladion/render/materials/materials.h"
 #include "palladion/render/sky/sky.h"
+#include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/shutter.h"
@@ -55,8 +58,8 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
       if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
 }
 
-void register_two_views(graph::Registry& r, bool under, bool cards) {
-  view3d::register_shutter(r, 64, under, cards);
+void register_two_views(graph::Registry& r, const view3d::ShutterOptions& with) {
+  view3d::register_shutter(r, with);
   if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r);
 }
 
@@ -68,6 +71,8 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   exprnodes::register_kind(r);
   exprnodes::register_tape(r);
   package::register_kinds(r);
+  rows::register_kind(r);
+  view3d::register_copies_kind(r), view3d::register_copies(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
   view3d::register_view3d(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable
@@ -86,7 +91,8 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     regions::register_composite(r, parts.reads);
     if (cls != gpu::DeviceClass::AppleTile) regions::register_composite_views(r, parts.reads);
   }
-  if (parts.two_views) register_two_views(r, parts.under, parts.cards);
+  const view3d::ShutterOptions shutter{.under = parts.under, .cards = parts.cards};
+  if (parts.two_views) register_two_views(r, shutter);
   register_overlay(r, parts.overlay, parts.layers, parts.cards);
   if (parts.outputs) {
     parts.outputs(r);
@@ -95,6 +101,8 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     loop::register_fused_outputs(r);
     view3d::register_raster_outputs(r);
   }
+  if (parts.two_views) view3d::register_shutter_codes(r, shutter);
+  if (parts.rows) rows::add_rows(r, parts.rows);
   loop::register_mix(r);  // for whom it mixes nothing too: a film's shot and its passages then share what is stored
   return r.freeze();
 }
@@ -109,7 +117,14 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::Registry
 std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::RegistrySnapshot& base,
                                                            std::shared_ptr<const package::Package> shaders) {
   graph::Registry r(base);
-  package::add_shaders(r, std::move(shaders));
+  package::add_shaders(r, shaders);
+  materials::add_materials(r, std::move(shaders));
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_rows(const graph::RegistrySnapshot& base, std::shared_ptr<const rows::Package> tables) {
+  graph::Registry r(base);
+  rows::add_rows(r, std::move(tables));
   return r.freeze();
 }
 
@@ -128,7 +143,8 @@ std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySn
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
   const auto kinds = r.implemented_kinds();
-  register_two_views(r, true, std::ranges::find(kinds, coverage2d::kCardsKind) != kinds.end());
+  const view3d::ShutterOptions with{.cards = std::ranges::find(kinds, coverage2d::kCardsKind) != kinds.end()};
+  register_two_views(r, with), view3d::register_shutter_codes(r, with);
   return r.freeze();
 }
 

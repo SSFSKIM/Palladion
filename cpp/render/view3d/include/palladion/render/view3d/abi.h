@@ -32,10 +32,10 @@ struct Raster {
   std::uint32_t first, bits;
   std::uint64_t glyphs, curves, words;
   std::uint64_t heads, counter, nodes;
-  std::uint64_t shaded;  // of a build whose fragments light what is transparent
+  std::uint64_t shaded, others;  // the first of a build whose fragments light what is transparent
   std::uint64_t opaque_depth, opaque_draw;
 };
-static_assert(sizeof(Raster) == 120);
+static_assert(sizeof(Raster) == 128);
 
 // shade.slang: what a view's triangles are drawn and shaded from. The same at every step.
 struct Chunk {
@@ -51,10 +51,50 @@ struct Mesh {
 };
 static_assert(sizeof(Mesh) == 16);
 struct Shaded {  // then a Mesh each, and after them a Run each
-  std::uint64_t step, draws, runs, chunks, more;  // `more`: the chunks after the first `count`
-  std::uint32_t bits, count, pictures, pad;       // `pictures`: how many of them are cards', whose CardPictures follow
+  std::uint64_t step, draws, runs, chunks, more, copies;  // `more`: the chunks after the first `count`; `copies`: those after them
+  std::uint32_t bits, count, pictures, pad;               // `pictures`: how many are of `more`, cards', whose CardPictures follow
 };
-static_assert(sizeof(Shaded) == 56);
+static_assert(sizeof(Shaded) == 64);
+// copies.slang.
+struct CopyDraw {
+  std::uint64_t which, matrices, values;
+  std::uint32_t which_stride, matrix_stride;  // words
+  std::uint32_t rows, child;
+  std::uint32_t first_unit, units, kind;
+  std::uint32_t first_step;
+  Chunk chunk;  // with all of its triangles
+  std::uint32_t chunks;
+  std::uint32_t own[4];  // words in `values` of the first row's colour, metalness, roughness and emission; UINT32_MAX: `look`'s
+  Look look;             // which every copy has but for these
+};
+static_assert(sizeof(CopyDraw) == 168);
+struct CopyStep {
+  float clip[4][4];  // by columns
+  float box[3][4];
+  Place place;
+  float below[3][4];
+};
+static_assert(sizeof(CopyStep) == 224);
+struct CopyHead {
+  std::uint32_t draws, steps, units, bits;
+  std::uint32_t places, looks_at;
+  std::uint32_t size[2];
+  std::uint32_t first_unit[5], first_chunk[5];
+  float reach[2];
+  std::uint32_t chunks_at, places_at, pad[2];
+};
+static_assert(sizeof(CopyHead) == 96);
+// copied.slang: where to read where copies stand at some steps.
+struct CopiedPlaces {
+  std::uint32_t first, bits, chunks, now, then[8];
+  float origin_high[3], origin_low[3];
+  std::uint32_t pad[2];
+};
+static_assert(sizeof(CopiedPlaces) == 80);
+struct CopiesPush {
+  std::uint64_t draws, head, scratch, out;
+  std::uint32_t base, end;
+};
 inline constexpr std::uint32_t kCardChunk = UINT32_MAX;  // Chunk::mesh of a card's picture, whose CardPicture is `indices`
 // card_picture.slang: after the cards' chunks, one for each card read as a picture, and then the words of their places.
 struct CardPicture {
