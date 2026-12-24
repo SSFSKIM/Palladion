@@ -41,7 +41,7 @@ def _provider(kind: str):
 @pytest.mark.parametrize("cls_name", ["ReplacementTransform", "TransformFromCopy"])
 @pytest.mark.parametrize("kind", ["equation", "text", "number", "group with an equation"])
 def test_a_morph_of_a_typeset_subject_pairs_its_glyphs(cls_name, kind) -> None:
-    """Every morph node's ends are leaves (glyphs, or paths), never the equation's or
+    """Every pair's ends are leaves (glyphs, or paths), never the equation's or
     the text's own node, on both sides."""
     import palladion
     from palladion.core import Equation, Glyph, Text
