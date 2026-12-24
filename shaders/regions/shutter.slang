@@ -1033,8 +1033,8 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         bool varies = false;
         for (uint k = 1; k < overlays(); ++k) varies = varies || any(overlayOf(k, out, extent.x) != raw);
         if (varies) {
-            if (again) shadeOver<kind, true>(tile, xy);
-            else list(g.varied, xy);
+            if (!again) list(g.varied, xy);
+            else if (kind != AMONG_CARDS) shadeOver<kind, true>(tile, xy);  // for those csHiddenOverCards
             return;
         }
     } else if (g.overlay != nullptr) raw = overlayRecord(g.overlay, (uint4*)g.over, out, extent.x);
@@ -1196,6 +1196,15 @@ void csOverGlass(uint3 id : SV_DispatchThreadID) { shadeListed<GLASS, false>(g.v
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csHiddenCards(uint3 id : SV_DispatchThreadID) { shadeListed<AMONG_CARDS, true>(g.counts, id.x); }
+// In a frame of several overlays every such pixel is made as one where they differ, which gives the same where they don't.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void csHiddenOverCards(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= g.counts[3]) return;
+    const uint at = g.counts[kHiddenHead + id.x];
+    const uint2 xy = uint2(at & 0xffffu, at >> 16u);
+    shadeOver<AMONG_CARDS, true>(xy.y / kTile * g.p->tiles.x + xy.x / kTile, xy);
+}
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csOverCards(uint3 id : SV_DispatchThreadID) { shadeListed<AMONG_CARDS, false>(g.varied, id.x); }

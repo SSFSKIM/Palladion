@@ -170,7 +170,7 @@ enum Pipeline : U { DrawView, CsMotion, CsMotionOne, DrawUnder, DrawOpen, CsUnde
 // The last pipeline of either member.
 U overlays_pipeline(bool glass) { return glass ? GlassStep + glass_step::kPipelines : U(CsMotionGlass); }
 // After that one and those of what has cut-outs, where a frame's cards are read as pictures.
-enum CardPipeline : U { CsCards = moment_step::kPipelines, CsCovered, CsAmong, CsHiddenCards, CsOverCards, kOneCards = CsOverCards + 1 - CsCovered };
+enum CardPipeline : U { CsCards = moment_step::kPipelines, CsCovered, CsAmong, CsHiddenCards, CsHiddenOverCards, CsOverCards, kOneCards = CsOverCards + 1 - CsCovered };
 constexpr const char* kKernels[] = {"csRefs", "csSweep", "csClear", "csAgain", "csLists", "csKinds", "csStill", "csPlain", "csGeneral", "csGlass", "csHidden", "csHiddenGlass", "csOver", "csOverGlass"};
 
 U tiles(U pixels) { return (pixels + kTile - 1) / kTile; }
@@ -1014,7 +1014,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
       p.picture = e->handle(use(SlotRef::output()));
       if (under) p.counts = address(SlotRef::own(Hidden));
       if (pass == ShadeHidden) {
-        e->dispatchIndirect(pictures ? card_pipeline(CsHiddenCards) : c.pipelines[(glassy ? CsHiddenGlass : CsHidden) + (one ? CsOne : 0)], &p, sizeof p, use(SlotRef::own(Hidden)), 0);
+        e->dispatchIndirect(pictures ? card_pipeline(overlays > 1 ? CsHiddenOverCards : CsHiddenCards) : c.pipelines[(glassy ? CsHiddenGlass : CsHidden) + (one ? CsOne : 0)], &p, sizeof p, use(SlotRef::own(Hidden)), 0);
         break;
       }
       if (under) p.given = address(SlotRef::own(Opened));
@@ -1173,7 +1173,7 @@ void register_shutter(Registry& r, U most, bool under, bool cards) {
       std::ranges::copy(moment_step::pipelines(), std::back_inserter(x.pipelines));
       x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, "csCards", "shutter.csCards"});
       for (const auto& [module, name] : {std::pair{lookup, "shutter."}, {lookup_one, "shutter.one."}})
-        for (const char* entry : {"csCovered", "csAmong", "csHiddenCards", "csOverCards"}) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string(name) + entry});
+        for (const char* entry : {"csCovered", "csAmong", "csHiddenCards", "csHiddenOverCards", "csOverCards"}) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string(name) + entry});
     }
     x.plan = [member](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, member); };
     x.sizes = [member](const SizeContext& c) { return sizes(c, member); };
