@@ -380,8 +380,8 @@ class Scene:
             stack.extend(getattr(it, "items", ()))
             stack.extend(getattr(it, "animations", ()))
         _take_tree(item)
-        if not self._plays:
-            take(list(self._handles), item)  # what is on screen plays too: an edit after this is the timeline's
+        if not self._plays:  # what is on screen plays too: an edit after this is the timeline's
+            take([*self._handles, *self._effect_handles()], item)
         if self._script is None:
             self._script = ScriptState(self)
         if plain_reads.HOOK[0] is not self._script:  # this scene's script takes over: another's is dropped, named
@@ -616,6 +616,9 @@ class Scene:
         if _IN_CALL and (call := _stepping.CALL.get()) is not None:
             call.refuse_scene_edit(method, mobjects)
         _guard_score(f"Scene.{method}")
+        from palladion.shader.effects import refuse_as_object
+
+        refuse_as_object(f"scene.{method}", mobjects)
         if not self._plays or plain_reads._OFF:
             return False
         self._require_active_script(method)
@@ -676,6 +679,10 @@ class Scene:
         self._beside = None
         self._placed = settle(self._handles, root=self.core.root, placed=self._placed, also=self._timeline_handles(),
                               what=what, reached=reached)
+
+    def _effect_handles(self) -> list:
+        """The effects of the camera, on or not at the script's line, and the textures they read."""
+        return [h for at in self.__dict__.get("_effects", {}).values() for h in at.effect._with_textures()]
 
     def _timeline_handles(self) -> list:
         """What the timeline's items animate, and the groups given to animation groups
@@ -1035,6 +1042,7 @@ class Scene:
         or the timeline names and every owner whose node is emitted above one (`_emitted`:
         a part introduced alone hands its whole over, as adding the whole would); then
         refuses a depth an in-world plane would not draw, over the same handles."""
+        from palladion.mobject.effects import tie
         from palladion.mobject.embed import refuse_off_plane
         from palladion.mobject.handle import settling
         from palladion.mobject.membership import reachable
@@ -1079,6 +1087,9 @@ class Scene:
 
             prepare_items(self._timeline_items())
             handles = _emitted(list(self._handles) + self._timeline_handles())  # with what a prepare declared
+            for m in handles:
+                if "_casts" in m.__dict__:
+                    tie(m)
         for m in handles:
             refuse_off_plane(m)
 

@@ -31,9 +31,11 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include "palladion/curve/shape_key.h"
+#include "palladion/daemon/core/font_files.h"
 #include "palladion/daemon/core/item_outline.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion_typeset.h"
+#include "shader_stage.h"
 #include "typeset_call.h"
 
 namespace palladion::daemon::jobs {
@@ -480,7 +482,7 @@ std::uint64_t typeset_calls() { return g_typeset_calls.load(std::memory_order_re
 
 std::uint64_t typeset_calls_on_this_thread() { return t_typeset_calls; }
 
-bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
+bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics, const std::filesystem::path& blobs) {
   std::vector<Job> jobs;
   {
     const S::ScenePackage& pkg = build.view();
@@ -511,6 +513,15 @@ bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
     }
     if (!(j.size > 0) || !std::isfinite(j.size)) {
       note(diagnostics, ir::code("TYPESET_INVALID"), j, "font_size must be a positive number of frame units");
+      ok = false;
+      continue;
+    }
+    if (FontFault fault; !give_font_files(j.font, blobs, fault)) {
+      note(diagnostics,
+           fault.kind == FontFault::Kind::Missing    ? ir::code("LOCK_BLOB_MISSING")
+           : fault.kind == FontFault::Kind::Mismatch ? ir::code("LOCK_BLOB_MISMATCH")
+                                                     : ir::code("TYPESET_INVALID"),
+           j, std::move(fault.message));
       ok = false;
       continue;
     }
@@ -825,16 +836,21 @@ std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire
   };
   std::optional<ir::PackageBuild> build = timed("from_wire", [&] { return ir::PackageBuild::from_wire(wire, d); });
   if (!build) return std::nullopt;
+  build->allow_undrawn = options.allow_undrawn;
   if (!timed("validate", [&] { return ir::validate_stage(*build, d); })) return std::nullopt;
-  if (!timed("typeset", [&] { return typeset_stage(*build, d); })) return std::nullopt;
+  detail::ShaderStage shaders(*build);  // compiled beside the stages below, which read nothing of it
+  if (!timed("typeset", [&] { return typeset_stage(*build, d, options.blob_root); })) return std::nullopt;
   if (!timed("glyph", [&] { return glyph_stage(*build, d); })) return std::nullopt;
   if (!timed("solve", [&] { return ir::solve_stage(*build, d); })) return std::nullopt;
   if (!timed("resolve", [&] { return ir::resolve_stage(*build, d); })) return std::nullopt;
   if (!timed("layout", [&] { return layout_stage(*build, d); })) return std::nullopt;
   if (!timed("bake", [&] { return ir::bake_stage(*build, d, options.threads); })) return std::nullopt;
+  if (!timed("shaders", [&] { return shaders.write(*build, d); })) return std::nullopt;
   if (!timed("blob", [&] { return blob_stage(*build, options.blob_root, d); })) return std::nullopt;
   if (!timed("entity", [&] { return ir::entity_stage(*build, d); })) return std::nullopt;
-  return timed("finish", [&] { return build->finish(d); });
+  std::optional<ir::BuiltPackage> built = timed("finish", [&] { return build->finish(d); });
+  if (built && !timed("shader check", [&] { return shaders.check(*built, d); })) return std::nullopt;
+  return built;
 }
 
 }  // namespace palladion::daemon::jobs

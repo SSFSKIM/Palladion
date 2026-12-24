@@ -70,8 +70,10 @@ void producer(Registry& r, const char* kind, const char* form, const char* entry
   for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
 }
 
-// With the surface kinds' two planes, or the linear ones; the overlay as motion.overlay.v1, or as v2.
-std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool tiled) {
+// With the surface kinds' two planes, or the linear ones, and engine.out.surface10 as `form` has it; the overlay as
+// motion.overlay.v1, or as v2.
+std::shared_ptr<const RegistrySnapshot> registry(FusedOutput form, bool tiled) {
+  const bool one_plane = linear(form);
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
@@ -87,14 +89,17 @@ std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool tiled) {
   };
   add(output_implementation_of(OutputKind::Rgba8));
   add(output_implementation_of(OutputKind::Nv12));
-  for (OutputKind k : {OutputKind::Surface, OutputKind::Surface10}) add(one_plane ? linear_check(k) : planes_check(k));
+  const auto surface = [&](OutputKind k) {
+    const bool beside = k == OutputKind::Surface10 && wide(form);
+    return one_plane ? linear_check(k, beside) : planes_check(k, beside);
+  };
+  for (OutputKind k : {OutputKind::Surface, OutputKind::Surface10}) add(surface(k));
   for (FusedOutput o : kFusedOutputs) {
-    if (one_plane ? planar(o) : linear(o)) continue;
+    if ((one_plane ? planar(o) : linear(o)) || (bits_of(o) == 10 && wide(o) != wide(form))) continue;
     FusedForm f = fused_output(o);
     f.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
     if (planar(o)) f.exec = captured(std::move(f.exec), f.id, bits_of(o), 1);
-    if (linear(o)) f.chain.back().group = linear_check(kind_of(o)).id;
-    if (planar(o)) f.chain.back().group = planes_check(kind_of(o)).id;
+    if (linear(o) || planar(o)) f.chain.back().group = surface(kind_of(o)).id;
     EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
   }
   producer(r, "engine.view3d", kY10, "csView", [](RecordContext& c, gpu::PassEncoder* e) {
@@ -122,6 +127,8 @@ std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool tiled) {
 struct Inputs {
   bool view, overlay;
   const char* transform;
+  const char* output = "sRGB";
+  float background = 0;  // grey, sRGB-encoded
 };
 
 std::shared_ptr<const scene::FrameDescription> describe(const Inputs& in, U width, U height) {
@@ -137,6 +144,12 @@ std::shared_ptr<const scene::FrameDescription> describe(const Inputs& in, U widt
     m.model.push_back(identity);
     b.draw3(m);
   }
+  if (in.background > 0) {
+    scene::View v;
+    v.background = {in.background, in.background, in.background};
+    v.frame_size = {float(width), float(height)};
+    b.view(v);
+  }
   if (in.overlay) b.overlay_step({scene::Draw2{}});
   return b.finish();
 }
@@ -151,6 +164,7 @@ void frame(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg,
   p->settings->output_height = height;
   p->settings->shutter_steps = 1;
   p->settings->view_transform = in.transform;
+  p->settings->output_transform = in.output;
   const auto tune = [&](const char* name, A value) {
     std::erase_if(p->tuning->entries, [&](const auto& e) { return e->name == name; });
     auto t = std::make_unique<schema::TuningEntryT>();
@@ -242,14 +256,18 @@ TEST(FusedOutputsGpu, EveryFormWritesTheChainsBytes) {
   constexpr Inputs inputs[] = {{true, true, "AgX"}, {true, false, "AgX"}, {false, true, "AgX"}, {false, false, "AgX"},
                                {true, true, "test:reinhard-w4"}};
   for (FusedOutput form : kFusedOutputs) {
-    const auto reg = registry(linear(form), false), tiled = registry(linear(form), true);
+    const auto reg = registry(form, false), tiled = registry(form, true);
     std::string why;
     const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why), tiled_pl = Pipelines::warm(*tiled, *dev, nullptr, &why);
     ASSERT_TRUE(pl && tiled_pl) << why;
-    for (const Inputs& in : inputs)
+    std::vector<const char*> outputs{"sRGB"};
+    if (wide(form)) outputs = {"Rec.709", "Display P3"};
+    if (form == FusedOutput::LinearWide) outputs.push_back("PQ");  // the chain's in two planes
+    for (const char* output : outputs) for (Inputs in : inputs)
       for (const auto& [width, height] : extents)
         for (A ns : {0, 20'000}) {
-          SCOPED_TRACE(std::string(name(form)) + (in.view ? " view" : "") + (in.overlay ? " overlay " : " ") + in.transform + " " +
+          in.output = output;
+          SCOPED_TRACE(std::string(name(form)) + " " + output + (in.view ? " view" : "") + (in.overlay ? " overlay " : " ") + in.transform + " " +
                        std::to_string(width) + "x" + std::to_string(height) + " dispatch_ns " + std::to_string(ns));
           std::vector<std::uint8_t> chain, fused;
           U chunks = 0;
@@ -272,6 +290,54 @@ TEST(FusedOutputsGpu, EveryFormWritesTheChainsBytes) {
             EXPECT_GT(std::set<std::uint8_t>(chain.begin(), chain.end()).size(), 16u);
           }
         }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A drawing that adds light over what is brighter than white leaves it as bright, where an output shows more than white.
+TEST(FusedOutputsGpu, AddedLightStopsAtTheBrighterOfWhiteAndWhatIsUnderIt) {
+  PLD_GPU_OPEN(dev, tk::options());
+  // Whether the fixture's overlay adds light to a pixel and covers none of it (shaders/loop/check.slang, inkAt).
+  const auto only_light = [](U x, U y, U width) {
+    const auto pcg = [](U v) {
+      const U state = v * 747796405u + 2891336453u, word = ((state >> ((state >> 28) + 4)) ^ state) * 277803737u;
+      return (word >> 22) ^ word;
+    };
+    const U tile = pcg(y / 16 * 977 + x / 16), i = tile % 4 == 2 ? tile : y * width + x;
+    return tile % 4 != 1 && pcg(i ^ 0x9e3779b9u) % 3 == 0 && pcg(i ^ 0x2545f491u) % 4 == 0;
+  };
+  constexpr U kWidth = 128, kHeight = 72;
+  for (const auto& [form, output, white] : {std::tuple{FusedOutput::LinearWide, "PQ", 573u}, {FusedOutput::Linear10, "sRGB", 940u}}) {
+    SCOPED_TRACE(output);
+    const auto reg = registry(form, false);
+    std::string why;
+    const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+    ASSERT_TRUE(pl) << why;
+    for (const bool fused : {false, true}) {
+      const auto luma = [&, form = form, output = output](bool overlay, std::vector<std::uint16_t>& codes) {
+        std::vector<std::uint8_t> bytes;
+        U chunks = 0;
+        frame(*dev, reg, pl, form, {false, overlay, "AgX", output, 1.4f}, kWidth, kHeight, 0, fused, bytes, chunks);
+        bytes = tight(bytes, form, kWidth, kHeight);
+        codes.resize(kWidth * kHeight);
+        ASSERT_GE(bytes.size(), codes.size() * 2);
+        std::memcpy(codes.data(), bytes.data(), codes.size() * 2);
+        for (std::uint16_t& c : codes) c >>= 6;
+      };
+      std::vector<std::uint16_t> under, over;
+      ASSERT_NO_FATAL_FAILURE(luma(false, under));
+      ASSERT_NO_FATAL_FAILURE(luma(true, over));
+      EXPECT_EQ(std::set<std::uint16_t>(under.begin(), under.end()).size(), 1u);
+      if (output == std::string("PQ")) EXPECT_GT(under[0], white + 50);
+      else EXPECT_EQ(under[0], white);
+      U lit = 0, wrong = 0;
+      for (U i = 0; i < over.size(); ++i) {
+        ASSERT_LE(over[i], under[i]) << i;
+        if (only_light(i % kWidth, i / kWidth, kWidth)) ++lit, wrong += over[i] != under[i];
+      }
+      EXPECT_GT(lit, 300u);
+      EXPECT_EQ(wrong, 0u) << "of " << lit;
+    }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

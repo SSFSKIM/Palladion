@@ -1,0 +1,83 @@
+# The exact renderer: whole scenes, 2D and 3D
+
+> Leaf plan of `C9` ([Phase 1 spec](../specs/2026-12-05-phase1-studio-visual-core.md), "The exact renderer"). What binds it is root `I4`, reference strategy 9 (the owner, 2026-12-24). Led by `C9-reference-hardening`. Status: started 2026-12-24.
+
+## What it is for
+
+A change to the engine is right when its picture is the picture the scene and the documents define. Until now that could be shown for flat shapes, for closed forms and for a few hand-made references. This renderer draws the defined picture itself, slowly, for any frame of any package, says how far off it may still be, and gives the size of each approximation the engine makes. What it cannot draw it refuses by name, and that kind of visual is unproven until it can.
+
+## The four questions
+
+**1. Where the values come from.** From the package and from `cpp/eval` at any instant: `SceneEvaluator::evaluate(flicks)`, which gives every node's transform, properties, opacity, paths and gradients in binary64, before anything is realized for a view. The renderer links `pld_ir` and `pld_eval`. It takes nothing from `cpp/scene`, `cpp/render`, `cpp/rhi`, `cpp/gpu` or `shaders`, and not the `FrameSnapshot` or a frame's description, which are part of what is judged. `pld_eval` links `cpp/curve`, whose flattening and stroking the engine draws with: the renderer includes none of its headers and expands strokes itself. A test reads the link line and the includes and fails on any of these.
+- *A formula surface is the formula.* It is met as triangles whose corners and normals come from the formula itself in binary64, cut until the surface departs from them by less than 0.02 pixel. The package's `u_samples` by `v_samples` is how finely the engine draws it, an approximation. A switch draws that grid instead, so that a difference can be put down to it.
+- A mesh is its triangles, with its normals mixed between corners.
+- *Not everything drawn is in `evaluate()`.* These it takes from elsewhere:
+
+| | From |
+|---|---|
+| Paint order, clips and masks, isolation, blend modes, joins, caps, fill rules; an automatic colour range (`Baked.color_ranges`); a trail's points | the package |
+| An automatic fill's colour, the sum of several environments | computed here, by the light's definition page |
+| The drawn lines of a `LatticeLines` | computed here from the schema's definition; refused by name until then. `evaluate()` gives another path for it, the one that reads are taken on |
+| A traced curve | the evaluator's chords, within 2^-16 of the frame's height (0.016 pixel at 1080 lines), a bound that is stated and that drawing again cannot halve |
+
+**2. What a pixel is.** The square of the pixel, evenly weighted, and `I4`'s resolve with the number of samples and of shutter steps let go to infinity. For the 3D of one class of instants, `O`, `W` and `S` are means over that square of the display-referred light, of what is left for the scene, and of the scene's radiance; the pixel is `O + W · TM(S / W)`, so light is averaged before it is tone-mapped. Under an overlay the means are weighted by what the overlay leaves open at each point of the square (`b` at that point), and the overlay itself is the mean over the square of the exact composite, in sRGB-encoded values. Every surface is shaded at every point that a ray meets. 
+- *Over the shutter* every value of the scene is taken at its instant: the camera, places, shapes, lamps, materials and opacities alike, and lamp, receiver, blocker and camera at the same one. An interval of positive length on which everything that the overlay shows at a pixel keeps the same evaluated values is one class. At every other instant the class is that instant, tone-mapped by itself. A frame without blur, or of one step, is its opening instant.
+- The engine holds the background, the exposure, materials and a card's drawings as they are at the opening. That is an approximation: a white unlit surface that fades in over a second is off by up to 3.5 codes. A switch holds them here too, so that its part of a difference is known. The verdicts are taken with that switch on, against the same approximation, and its size is stated once beside them; it is a fault only where such a value jumps within a frame or drives something that also moves.
+
+The result is kept in the working space as floats; 8-bit codes are made from it to compare.
+- The engine's four samples, its one shading for each surface in a pixel, its table for a lobe, its shared rays, its key views and its two views for a shutter are approximations. This renderer gives their size. That a number is not zero is no fault.
+- The size of the picture is part of the question, since some of these depend on it. The engine is asked for the same size.
+
+**3. How it states its error.** The samples of a pixel fall into 16 independent batches, each a randomised low-discrepancy set. The final code is made from all of them, and its standard error from leaving out one batch at a time, through the tone map and the encoding, so that it is an error of the final 8-bit picture, for each pixel and channel. A pixel takes more samples while its own error or a neighbour's is over a quarter of the tolerance: 0.25 code, unless a run states another. A pixel still above it when its budget ends is marked and takes no part in a verdict.
+- *The number is not chosen by the samples that are kept.* A first round sets how many a pixel needs, and is thrown away. No pixel has fewer than 256, and lamps and the mirrored lobe are both sampled, since batches that all miss a thin wire or a glint agree on the wrong value.
+- *Before a difference is reported* its pixels are drawn again with another seed and four times the samples.
+- *What is left out is told.* Every table gives the share of pixels above their error and a picture of where they lie. They count as unproven, and with more than 1% of the picture's pixels among them no verdict is given.
+- Where a class is a single instant, a mean of tone-mapped values is wrong by an amount that no spread between batches shows. There the rays for each instant are doubled until the picture stops moving, and the last change is stated beside the standard error.
+- What more samples do not reduce (the triangles of a formula, the chords of a curve, the steps of an integral) is found by drawing again with half the step, and is stated beside it.
+- The stated error is itself checked: on the closed forms, and between two runs with other seeds, the differences must spread as the stated error says.
+
+**4. The outside path tracer: pbrt-v4**, built in binary64. Its rough metal is GGX with the height-correlated Smith term, as ours is; Mitsuba's is the uncorrelated one. It gets the same triangles, grey materials and direct light alone, and judges what both define: what is seen and shadowed, a rectangle lamp, a sky, a sun with a width, one bounce off a rough metal and off a matte surface. The comparison is made once for each of these and again when that part changes. It is no job of the gate. What pbrt cannot check (the bounces between slopes, the share of the matte part, the fill, bent normals) are choices of ours, marked so on the definition page: for these, agreement shows that the engine draws the choice, and energy is their own check.
+
+## Parts, and who builds them
+
+No author has built any part of the engine's renderer. The authors read this plan, the definition pages ([light](../specs/2026-12-24-3d-light-definition.md); 2D's follows before its first verdict) and the other documents, never `shaders/`, `cpp/render/`, `cpp/scene/` or `cpp/curve/`; where a definition is missing they ask `C9`, who asks its owner, and the text is mended first. What was read in the engine to write the definitions below was read by `C9` and confirmed by the owner of each.
+
+| | Part | Who |
+|---|---|---|
+| Lead | The definitions; the comparison with the engine and its tables; pbrt; the first set; the store of finished pictures | `C9-reference-hardening` |
+| 3D | `tests/reference/scene/`: rays, surfaces, lamps, the pixel and its error, looks; then see-through surfaces; cards and text in the world; the shutter; the lens | `exact-3d`, a new session |
+| 2D | `tests/reference/paint/`: strokes, gradients, groups, clips, masks, blend modes, soft effects and images, by exact area; then layers in the world and the drawn-light look | `exact-2d`, a new session |
+
+The two parts meet in one interface, which the 2D part offers and the 3D part calls: for an overlay at an instant, its premultiplied encoded colour and alpha over a pixel's square, and its alpha at a point of it; the intervals of the shutter on which these are constant; and for a drawing on a card, whose shapes mix as flat ones do, its premultiplied encoded colour and alpha at a point of the card's plane. Until it is there, a frame with both is refused. A layer in the world is another interface, a finished picture after its shutter and lens, since `I4` spreads a layer before it is laid on what is behind it.
+
+One program, `pld-exact-frame <package> --frame N --size WxH [--shutter STEPS|exact --angle A] [--look NAME] --out DIR`, writes the picture, its error and a record of what was asked, by which version, at what cost.
+
+**Order in 3D** (by what waits for a judge):
+1. Opaque meshes and formula surfaces with every kind of lamp, the sun, the sky and the fill, and their shadows.
+2. See-through surfaces in their true order.
+3. Cards and text in the world with their own drawings, and labels over the 3D view.
+4. The shutter by many instants, with overlays held to their instant and place in the pixel as `I4` says; then the lens.
+
+**Order in 2D:** strokes, gradients and blend modes; groups, clips and masks; blurred pictures and images; layers in the world.
+
+A later kind of visual (textures, holes cut by an image, package shaders, many local lamps, lines on a surface) lands with its part here.
+
+## Pictures and tables
+
+- *Which frames.* Three of each scene, at fractions of its length taken from the SHA-256 of the scene's name, so that nobody chooses them. The first set is the thirteen shots of `perf/c11/unseen/1` and the 3D scenes of `examples/`.
+- *How large.* 480 by 270 for light and see-through layers, 1920 by 1080 where edges and text are the question.
+- *Kept once.* A picture is named by the hash of its package, frame, size, shutter, look, error and the renderer's version, which rises with any change of a definition. The files stay on the build machine; the record (names, errors, times) is in the repository.
+- *The table,* for each scene and kind of visual: the engine's mean, RMS, 99.9th percentile and largest difference in codes and in OKLab, over the pixels whose own error is small enough, and a picture of where they are. Differences go to `palladion-e4` and to the lead who owns that visual, with a copy to the advisor.
+- *Cost.* Processors alone, on `palladion-cpu`. A pixel needs from a hundred to some ten thousand rays; at an estimated million rays a second for each core, a quarter-size frame takes from seconds to a few minutes.
+
+## Accepted when
+
+1. On the closed forms (a furnace, whose total is the page's own `E B + 1 - E` for white, lit sphere, a rectangle over a floor, a half plane's penumbra under a sun with a width, a tilted plane under the sky, a stack of glass, an edge under an overlay) it is within its stated error, and that error is honest by the test of question 3.
+2. pbrt agrees with it on what both define, within both errors.
+3. Each part comes with its list of what is covered, its error on the first set, and the table of the engine against it.
+4. It refuses by name everything else, with a test for each kind of node, field and value that a package can hold and it does not draw.
+
+## Progress
+
+- [x] (2026-12-24) The design, read once by an independent reviewer: nine findings, all taken into the text (what a class is over the shutter, values held at the opening, errors that the batches cannot show, what `evaluate()` does not give, `plus` and cards at the interface, the fill and normals in the light's definition, what pbrt cannot check, a definition page for 2D). `3d-light` confirmed the light's page and corrected four lines.
+- [x] (2026-12-24) pbrt-v4 (b606ad993) built in binary64 on `palladion-cpu`.

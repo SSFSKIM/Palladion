@@ -877,6 +877,8 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::RadialGradient:
     case S::NodeKind::SoftPicture:
     case S::NodeKind::ImagePaint:
+    case S::NodeKind::Shader:
+    case S::NodeKind::ShaderValue:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
       p.geo = Geo::None;
@@ -1373,6 +1375,7 @@ const SceneEvaluator* RangeEvaluator::Impl::evaluator(ir::Diagnostics& d) const 
     // one is refused (clip_memo, bakes_available), and one that reaches none is answered.
     EvaluatorOptions o;
     o.defer_missing_bakes = true;
+    o.curves_in_lines = true;
     ++work.scenes;
     scene = SceneEvaluator::create(*container, why, o);
     if (!scene) scene_failure = why.items();
@@ -1702,6 +1705,8 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::GroundColor:
     case S::PropertyId::LayerOpacity:
     case S::PropertyId::BlurSigma:
+    case S::PropertyId::ShaderElement:
+    case S::PropertyId::ShaderReach:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -2010,6 +2015,8 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::GroundColor:
     case S::PropertyId::LayerOpacity:
     case S::PropertyId::BlurSigma:
+    case S::PropertyId::ShaderElement:
+    case S::PropertyId::ShaderReach:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:

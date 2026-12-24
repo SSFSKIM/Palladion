@@ -53,7 +53,7 @@ inline double half_stroke(const eval::EvaluatedNode& n) {
   return eval::stroke_shows(width, n[schema::PropertyId::StrokeOpacity][0]) ? width / 2 : 0;
 }
 
-/// The scene at an instant as a viewer has it: each node's opacity with the LayerOpacity of the groups it shows in.
+/// The scene at an instant as a viewer has it: each node's opacity with all that fades the groups it shows in.
 eval::EvaluatedScene seen_at(const eval::SceneEvaluator& evaluator, const schema::Composition& c, std::int64_t flicks);
 
 /// Flattens resources once each. One per thread.
@@ -98,6 +98,8 @@ std::vector<Point> ink_points(const Contour& letter, const Outline& text);
 /// Whether the ink of contour `a` of text `A` meets that of contour `b` of text `B`: they cross, or
 /// one lies in the other's fill.
 bool ink_meets(const Contour& a, const Outline& A, const Contour& b, const Outline& B);
+/// Whether some of the lines of `shape` comes within `reach` of `p`.
+bool passes(const Outline& shape, const Point& p, double reach);
 /// Whether a line along `path`, `half` its width, passes through a letter of `text`: into the middle
 /// three fifths of its box, and there over its ink, or from the counter there over the ink around it.
 /// A line that grazes a serif does not, nor one that stays in the counter.

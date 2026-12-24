@@ -14,6 +14,7 @@
 #include "palladion/graph/graph.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/regions/counters.h"
+#include "palladion/render/pictures/pictures.h"
 #include "palladion/render/regions/worker.h"
 #include "id_step.h"
 #include "lit_step.h"
@@ -30,7 +31,7 @@
 namespace palladion::render::view3d {
 
 FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s,
-                     const ResourceFn& resources, loop::ResidentStore& store)
+                     const ResourceFn& resources, loop::ResidentStore& store, std::vector<loop::ResidentRequest> also)
     : source(std::move(d)), width(s.output_width), height(s.output_height), steps(s.shutter_steps),
       view3d([&] {
         if (!source || !source->view || !source->scene3) throw std::invalid_argument("view3d: missing frame");
@@ -50,26 +51,75 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
         if (auto* shapes = lease.shapes()) return prepare_view(*source, s, resources, *shapes);
         return prepare_view(*source, s, resources);
       }()) {
-  const auto& draws = source->scene3->draws;
-  meshes_.resize(draws.size());
+  const scene::Scene3& scene = *source->scene3;
+  meshes_.resize(scene.draw_count);
   std::vector<ir::Hash> named;
-  named.reserve(draws.size());
-  for (std::size_t i = 0; i < draws.size(); ++i)
-    if (draws[i].kind == scene::Draw3::Kind::Mesh) named.push_back(view3d.meshes[i]);
+  for (const auto& placed : scene.runs) named.insert(named.end(), placed.run->meshes.begin(), placed.run->meshes.end());
+  std::ranges::sort(named);
+  named.erase(std::ranges::unique(named).begin(), named.end());
+  first_also_ = named.size();
+  using pictures::Kind;
+  constexpr std::array kinds{Kind::Color, Kind::Numbers, Kind::Normals};
+  const auto kind_of = [](schema::SurfaceMapKind k) {
+    using M = schema::SurfaceMapKind;
+    return k == M::Color || k == M::Emission ? Kind::Color : k == M::Normal ? Kind::Normals : Kind::Numbers;
+  };
+  std::array<std::vector<ir::Hash>, kinds.size()> shown;
+  for (const auto& on : view3d.images)
+    for (const scene::SurfaceMap& m : scene.draw(on.draw).maps) shown[std::size_t(std::ranges::find(kinds, kind_of(m.kind)) - kinds.begin())].push_back(m.image);
+  std::array<std::size_t, kinds.size()> from{};
+  std::size_t asked = named.size();
+  for (const auto& r : also) asked += r.contents.size();
+  for (std::size_t k = 0; k < kinds.size(); ++k) {
+    std::ranges::sort(shown[k]);
+    shown[k].erase(std::ranges::unique(shown[k]).begin(), shown[k].end());
+    from[k] = asked, asked += shown[k].size();
+    if (!shown[k].empty()) also.push_back(pictures::request(kinds[k], shown[k], resources));
+  }
+  if (named.empty() && !also.empty()) residents_ = store.request(also);
   if (!named.empty()) {
-    std::ranges::sort(named);
-    named.erase(std::ranges::unique(named).begin(), named.end());
-    residents_ = resident_meshes(store, named, resources);
-    for (std::size_t i = 0; i < draws.size(); ++i) {
-      if (draws[i].kind != scene::Draw3::Kind::Mesh) continue;
+    residents_ = resident_meshes(store, named, resources, std::move(also));
+    scene.each_draw([&](std::uint32_t i, const scene::Draw3& draw) {
+      if (draw.kind != scene::Draw3::Kind::Mesh) return;
       const std::uint32_t place = residents_->place(std::ranges::lower_bound(named, view3d.meshes[i]) - named.begin());
       meshes_[i] = {packed_mesh(residents_->layout(place)), place};
+    });
+  }
+  for (const auto& on : view3d.images) {
+    abi::ImageHead head{};
+    if (scene.draw(on.draw).kind == scene::Draw3::Kind::Mesh) {
+      const PackedMesh::Skin& skin = meshes_[on.draw].skin;
+      head.uv[0] = skin.uv, head.uv[1] = skin.uv2, head.tangent = skin.tangent;
+    } else {
+      head.across = scene.draw(on.draw).kernel.u_samples, head.down = scene.draw(on.draw).kernel.v_samples;
+    }
+    heads_.emplace_back(on.first, head);
+    std::uint32_t entry = on.first;
+    for (const scene::SurfaceMap& m : scene.draw(on.draw).maps) {
+      const std::size_t k = std::size_t(std::ranges::find(kinds, kind_of(m.kind)) - kinds.begin());
+      const std::uint32_t place = residents_->place(from[k] + std::size_t(std::ranges::lower_bound(shown[k], m.image) - shown[k].begin()));
+      const gpu::TextureDesc& t = residents_->layout(place).texture;
+      const auto wrap = [](schema::Spread s) {
+        return s == schema::Spread::Repeat ? gpu::Wrap::Repeat : s == schema::Spread::Reflect ? gpu::Wrap::Mirror : gpu::Wrap::Clamp;
+      };
+      images_.push_back({++entry, place, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u) | (t.width - 1) << 2 | (t.height - 1) << 16,
+                         store.sampler({wrap(m.wrap_u), wrap(m.wrap_v), m.pixelated})});
     }
   }
   std::vector<std::pair<std::uint32_t, std::uint32_t>> triangles;
   triangles.reserve(view3d.opaque.size());
   for (const std::uint32_t draw : view3d.opaque) triangles.emplace_back(draw, index_count(draw) / 3);
-  ids_ = number_triangles(triangles, draws.size());
+  ids_ = number_triangles(triangles, scene.draw_count);
+}
+
+void FrameData::put_images(std::span<std::byte> records) const {
+  for (const auto& [entry, head] : heads_) std::memcpy(records.data() + std::size_t(entry) * sizeof head, &head, sizeof head);
+  for (const Image& m : images_) {
+    auto* to = records.data() + std::size_t(m.entry) * sizeof(abi::SurfaceImage);
+    const std::uint64_t handles[2] = {residents_->handle(m.place), m.sampler};
+    std::memcpy(to + offsetof(abi::SurfaceImage, bits), &m.bits, sizeof m.bits);
+    std::memcpy(to + offsetof(abi::SurfaceImage, image), handles, sizeof handles);
+  }
 }
 
 bool reads_view(std::string_view kind) {
@@ -130,17 +180,21 @@ regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
   const std::size_t limit = std::max<std::size_t>(64, std::size_t(data->width) * data->height / 32768);
   const bool camera = data->source->view->steps.size() > 1;
   if (camera && view.draw_count > limit) return [](std::size_t, regions::Region&) { return false; };
-  std::size_t tight = 0;  // draws below it follow their silhouettes
-  for (std::size_t moving = 0; tight < view.draw_count; ++tight) {
-    const auto& poses = tight < scene.draws.size() ? scene.draws[tight].model : scene.cards[tight - scene.draws.size()].plane;
-    if (poses.size() > 1 && ++moving > limit) break;
-  }
+  const std::size_t tight = [&]() -> std::size_t {  // draws below it follow their silhouettes
+    std::size_t moving = 0;
+    for (const auto& [run, first] : scene.runs)
+      for (std::size_t k = 0; run->steps > 1 && k < run->draws.size(); ++k)
+        if (run->draws[k].model.size() > 1 && ++moving > limit) return first + k;
+    for (std::size_t k = 0; k < scene.cards.size(); ++k)
+      if (scene.cards[k].plane.size() > 1 && ++moving > limit) return scene.draw_count + k;
+    return view.draw_count;
+  }();
   return [data = std::move(data), cards = std::move(cards), tight](std::size_t draw, regions::Region& out) {
     const auto& view = data->view3d;
     const std::size_t meshes = view.meshes.size();
     if (draw >= view.draw_count) return false;
     // Where a formula puts its surface is known on the GPU alone.
-    if (draw < meshes && data->source->scene3->draws[draw].kind != scene::Draw3::Kind::Mesh) return false;
+    if (draw < meshes && data->source->scene3->draw(std::uint32_t(draw)).kind != scene::Draw3::Kind::Mesh) return false;
     const auto& box = draw < meshes ? data->mesh(draw).bounds : cards[draw - meshes];
     if (draw >= meshes && box.lo[0] > box.hi[0]) return true;  // no glyph is drawn
     std::array<scene::Mat4, 16> clips;
@@ -256,7 +310,8 @@ constexpr U kGroupTickets = 64 * 2;  // the words of one group's tickets for sho
 
 // The products of the surfaces given as a formula follow a drawing pass's own uses, each product once.
 constexpr U kSurfacePort = 0, kOpaqueUses = 5, kBuildUses = 11, kStepUses = 4;
-void use_surfaces(PassTemplate& pass, const NodeShape& view, U stage = gpu::kStageVertex) {
+// Where a fragment stage draws them it reads the corners too, for the images on them.
+void use_surfaces(PassTemplate& pass, const NodeShape& view, U stage) {
   const auto& surfaces = view.inputs.at(kSurfacePort);
   for (U e = 0; e < surfaces.size(); ++e)
     if (surfaces[e].first_same == e)
@@ -327,7 +382,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     draw.erase(draw.begin() + 2);  // its colour
     f.passes[Build].uses.push_back(own(Shaded, Read, fr));
   }
-  for (const auto pass : {Opaque, Build}) use_surfaces(f.passes[pass], nodes.front());
+  for (const auto pass : {Opaque, Build}) use_surfaces(f.passes[pass], nodes.front(), vf);
   if (nodes.front().ids) {
     auto& uses = f.passes[Resolve].uses;
     uses.push_back(own(Entities, Read, cs));
@@ -883,7 +938,7 @@ PassTemplate pass(gpu::DeviceClass c, const NodeShape& view) {
                  {{SlotRef::own(0), Read, vf}, {SlotRef::own(1), Read, vf},
                   {SlotRef::own(kColor), Write, gpu::kStageColorTarget}, {SlotRef::own(3), Write, gpu::kStageDepthTarget}}, {}, {}};
   p.cost = raster_cost(c == gpu::DeviceClass::AppleTile, "opaque");
-  use_surfaces(p, view);
+  use_surfaces(p, view, vf);
   return p;
 }
 
@@ -949,7 +1004,7 @@ void upload(const void* context, U k, const Target& t, std::span<std::byte> unif
   const auto& v = f.view3d;
   std::memcpy(uniforms.data(), &v.steps[k], sizeof(StepUniforms));
   const auto records = std::as_bytes(std::span(v.records).subspan(std::size_t(k) * v.record_count, v.record_count));
-  if (!records.empty()) std::memcpy(to.data(), records.data(), records.size());
+  if (!records.empty()) std::memcpy(to.data(), records.data(), records.size()), f.put_images(to);
   if (t.width != f.width || t.height != f.height) {
     // The viewport is the target's: the frame's box in it, `margin` px in from the upper left.
     const float across = float(double(f.width) / t.width), down = float(double(f.height) / t.height);
@@ -1158,7 +1213,7 @@ PassTemplate build(gpu::DeviceClass c, const NodeShape& view, const Own& o) {
                   use(o.depth, Read, fr), use(o.color, Read, fr), use(o(Heads), ReadWrite, fr), use(o(Pools), ReadWrite, fr),
                   use(o(Nodes), Write, fr), use(o(Extent), Write, gpu::kStageDepthTarget)}, {}, {}};
   p.cost = raster_cost(c == gpu::DeviceClass::AppleTile, "transparent");
-  use_surfaces(p, view);
+  use_surfaces(p, view, vf);
   return p;
 }
 PassTemplate arguments(const Own& o) {

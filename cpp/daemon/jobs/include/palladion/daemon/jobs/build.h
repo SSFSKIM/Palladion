@@ -9,8 +9,10 @@
 //   solve_stage, resolve_stage                         K1
 //   layout_stage                                       here: Y6's layout at key poses
 //   bake_stage                                         K1
+//   the shaders (src/shader_stage.h)                   here: C12 N6's compile, beside all of the above
 //   blob_stage                                         here: C6's blob store
 //   entity_stage, finish                               K1
+//   the shaders' check                                 here: each run on what the finished scene gives it
 #pragma once
 #include <chrono>
 #include <cstdint>
@@ -42,9 +44,10 @@ std::uint64_t typeset_calls_on_this_thread();
 /// returned, so equal outlines are one resource), its transform from outline units to frame
 /// units (the library's times the font size), its key (source range and the ordinal of
 /// eval::item_keys) and its flags. A request the library refuses is a TYPESET_* error naming
-/// the node and its source line, with the library's message. The one writer of
-/// `baked.typeset`.
-bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
+/// the node and its source line, with the library's message. The font files that a text's style
+/// names come from the blob store at `blobs` (font_files.h); one that isn't there is a LOCK_BLOB_*
+/// error at the node's line. The one writer of `baked.typeset`.
+bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics, const std::filesystem::path& blobs = {});
 
 /// Binds every declared Glyph to its item (C3 AD9): per Text or Equation with Glyph children,
 /// the children's keys in node order, each child's own key then its alternates', against its
@@ -126,6 +129,7 @@ struct BuildOptions {
   /// When set, each stage that ran, in order, with its wall time in seconds ("finish" last):
   /// the edit loop's build phases, by owner (K9.c).
   std::vector<std::pair<std::string, double>>* stage_seconds = nullptr;
+  bool allow_undrawn = false;  // tests only: ir::PackageBuild::allow_undrawn
 };
 
 /// Every stage, in FD3's order, from the wire to the package.

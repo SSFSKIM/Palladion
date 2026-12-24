@@ -1,0 +1,207 @@
+// The shaders of a scene in its frames' descriptions (package.fbs Shader, description.h ShaderCall; C12 N6): what a frame
+// calls each with, when it leaves one out, and what makes two frames differ.
+#include <gtest/gtest.h>
+
+#include <bit>
+#include <cmath>
+#include <map>
+#include <set>
+#include <string>
+
+#include "corpus.h"
+#include "palladion/eval/shaders.h"
+#include "palladion/scene/hashes.h"
+
+namespace palladion::scene::test {
+namespace {
+
+using At = S::ShaderPoint;
+using T = S::ShaderFieldType;
+using eval::test::shader_field;
+
+float number(std::uint32_t bits) { return std::bit_cast<float>(bits); }
+
+std::map<std::string, std::vector<S::ShaderFieldT>> types() {
+  S::ShaderFieldT amount = shader_field("amount", T::Float);
+  amount.range = std::make_unique<S::Vec2>(0, 1);
+  std::map<std::string, std::vector<S::ShaderFieldT>> out;
+  out["Paper"] = {shader_field("cells", T::Int)};
+  out["Tint"] = {shader_field("turn", T::Float, 2, 2), amount, shader_field("paper", T::Texture), shader_field("photo", T::Texture), shader_field("on", T::Bool)};
+  out["Blur"] = {shader_field("radius", T::Float)};
+  return out;
+}
+
+/// Over 40 frames, before a square that moves for the first 5: a paper whose cells grow over 6 to 12, a tint of the whole
+/// frame that reads it, animated past its range over 14 to 20; and a blur whose reach follows its radius, there from
+/// frame 24 on.
+struct Film {
+  Package s;
+  std::uint32_t paper, tint, blur, amount, radius;
+};
+Film film(const std::string& text = "tint") {
+  Film f;
+  Package& s = f.s;
+  Spans span{s, {}};
+  const auto square = s.path(0, unit_square());
+  styled(s, square);
+  s.tween(square, P::Translation, span(0, 5), constant({0, 0, 0}), constant({1, 0, 0}));
+  f.paper = s.shader(At::DataTexel, "Paper", "paper");
+  s.tween(s.shader_value(f.paper, "cells", {4}), P::ShaderElement, span(6, 6), constant({4, 0, 0, 0}), constant({6, 0, 0, 0}));
+  f.tint = s.shader(At::FrameEffect, "Tint", text);
+  s.shader_value(f.tint, "on", {2});
+  f.amount = s.shader_value(f.tint, "amount", {0.5});
+  s.tween(f.amount, P::ShaderElement, span(14, 6), constant({0.5, 0, 0, 0}), constant({2, 0, 0, 0}));
+  s.shader_value(f.tint, "turn", {3, 4}, 1);
+  s.shader_value(f.tint, "turn", {1, 2}, 0);
+  s.shader_texture(f.tint, "photo", eval::test::image_data(1, 1, {1, 2, 3, 255}));
+  s.shader_texture(f.tint, "paper", {}, f.paper);
+  f.blur = s.shader(At::FrameFilter, "Blur", "blur");
+  f.radius = s.shader_value(f.blur, "radius", {0});
+  s.tween(f.radius, P::ShaderElement, span(24, 6), constant({0, 0, 0, 0}), constant({0.3, 0, 0, 0}));
+  const E radius = read(s, f.radius, C::Property, 0, P::ShaderElement);
+  s.base(f.blur, P::ShaderReach, expr({(radius * 3.0).id}));
+  s.base(f.blur, P::Visible, expr({select(lt(s.b.constant(0.0), radius), s.b.constant(1.0), s.b.constant(0.0)).id}));
+  s.pkg->composition->effects = {f.tint, f.blur};
+  span.finish(40);
+  return f;
+}
+
+std::unique_ptr<eval::test::Built> built(Film& f, const std::string& module_text = "module shader;", const std::string& compiler = "1") {
+  return eval::test::build(f.s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, types(), module_text, compiler); }, true);
+}
+
+std::vector<std::shared_ptr<const FrameDescription>> frames(const eval::test::Built& b, std::int64_t count = 40, std::uint32_t steps = 1) {
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b.file, d);
+  EXPECT_TRUE(o) << messages(d);
+  std::vector<std::shared_ptr<const FrameDescription>> out;
+  if (!o) return out;
+  Worker w(o);
+  for (std::int64_t f = 0; f < count; ++f) {
+    out.push_back(w.describe(f, {steps}, d));
+    EXPECT_TRUE(out.back()) << messages(d);
+    if (out.back()) EXPECT_EQ(messages(validate_description(*out.back(), steps)), "") << "frame " << f;
+  }
+  return out;
+}
+
+TEST(SceneShaders, AFrameHoldsEachEffectsValuesInTheOrderOfItsFields) {
+  Film f = film();
+  const auto b = built(f);
+  ASSERT_TRUE(b);
+  expect_same("shaders", *b);
+  const auto at = frames(*b);
+  ASSERT_EQ(at.size(), 40u);
+  const ShaderCall& tint = *at[0]->effects.at(0);
+  EXPECT_EQ(at[0]->effects.size(), 1u);  // the blur is at radius 0
+  EXPECT_EQ(tint.point, At::FrameEffect);
+  ASSERT_EQ(tint.values.size(), 6u);
+  for (std::size_t k = 0; k < 4; ++k) EXPECT_EQ(number(tint.values[k]), float(k + 1));
+  EXPECT_EQ(number(tint.values[4]), 0.5f);
+  EXPECT_EQ(tint.values[5], 1u);
+  ASSERT_EQ(tint.textures.size(), 2u);
+  ASSERT_TRUE(tint.textures[0].made);
+  EXPECT_EQ(tint.textures[0].made->values, (std::vector<std::uint32_t>{4}));
+  EXPECT_EQ(tint.textures[0].made->width, 64u);
+  EXPECT_FALSE(tint.textures[1].image.is_zero());
+  EXPECT_EQ(number(at[30]->effects.at(0)->values[4]), 1.0f);  // held to its range
+  const ShaderCall& blur = *at[30]->effects.at(1);
+  EXPECT_NEAR(blur.reach, 0.9, 1e-6);
+  EXPECT_EQ(blur.reach_unit, S::ReachUnit::Frame);
+}
+
+TEST(SceneShaders, FramesDifferWhereWhatTheyCallDoes) {
+  Film f = film();
+  const auto b = built(f);
+  ASSERT_TRUE(b);
+  const auto at = frames(*b);
+  ASSERT_EQ(at.size(), 40u);
+  std::set<ir::Hash> papers;
+  for (const auto& d : at) papers.insert(d->effects.at(0)->textures[0].made->hash);
+  EXPECT_EQ(papers.size(), 3u);  // 4, 5 and 6 cells: a tween of a whole number makes no other picture between
+  EXPECT_EQ(at[5]->digest, at[6]->digest);
+  EXPECT_NE(at[15]->digest, at[14]->digest);
+  EXPECT_EQ(at[21]->digest, at[23]->digest);
+  EXPECT_NE(at[26]->digest, at[23]->digest);
+  EXPECT_EQ(at[31]->digest, at[39]->digest);
+  // An animated value moves no seed.
+  EXPECT_EQ(at[0]->effects[0]->seed, at[39]->effects[0]->seed);
+  // Its values are those of the frame's instant, whatever the shutter.
+  const auto shut = frames(*b, 40, 4);
+  for (std::size_t k = 0; k < at.size(); ++k) EXPECT_EQ(shut[k]->effects[0]->hash, at[k]->effects[0]->hash) << k;
+}
+
+TEST(SceneShaders, TheKeyTakesTheSourceTheModuleAndTheCompilerAndTheSeedTheSourceAlone) {
+  Film a = film(), b = film("tint, edited"), c = film(), d = film();
+  const auto pa = built(a), pb = built(b), pc = built(c, "module shader; // a point more"), pd = built(d, "module shader;", "2");
+  ASSERT_TRUE(pa && pb && pc && pd);
+  const auto call = [](const eval::test::Built& p) { return *frames(p, 1).at(0)->effects.at(0); };
+  const ShaderCall x = call(*pa), edited = call(*pb), module_ = call(*pc), compiler = call(*pd);
+  EXPECT_NE(x.hash, edited.hash);
+  EXPECT_NE(x.seed, edited.seed);
+  EXPECT_NE(x.hash, module_.hash);
+  EXPECT_EQ(x.seed, module_.seed);
+  EXPECT_NE(x.hash, compiler.hash);
+  EXPECT_EQ(x.seed, compiler.seed);
+}
+
+TEST(SceneShaders, AValueThatIsNoNumberRefusesItsFrame) {
+  Film f = film();
+  const E t = f.s.b.time();
+  const auto spare = f.s.shader_value(f.blur, "spare", {0});
+  f.s.pkg->composition->nodes[spare]->properties.clear();
+  f.s.base(spare, P::ShaderElement, expr({(1.0 / (t - t)).id, t.id, t.id, t.id}));
+  auto with = types();
+  with["Blur"].push_back(shader_field("spare", T::Float));
+  const auto b = eval::test::build(f.s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, with); }, true);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  EXPECT_TRUE(w.describe(0, {1}, d)) << messages(d);  // the blur is not called there
+  EXPECT_FALSE(w.describe(30, {1}, d));
+  EXPECT_NE(messages(d).find("a shader's value or reach is no number"), std::string::npos) << messages(d);
+}
+
+/// Every part of a call is in its hash, but what says where its code is.
+TEST(SceneShaders, EachPartOfACallIsInItsHash) {
+  ShaderCall made;
+  made.point = At::DataTexel, made.width = 8, made.height = 8;
+  seal(made);
+  ShaderCall c;
+  c.program.bytes[0] = 1;
+  c.point = At::FrameFilter;
+  c.values = {1, 2};
+  c.textures = {{Hash{}, std::make_shared<const ShaderCall>(made)}};
+  c.samplers = {{}};
+  c.reach = 2;
+  const Hash is = shader_call_hash(c);
+  const std::pair<const char*, void (*)(ShaderCall&)> edits[] = {
+      {"point", [](ShaderCall& x) { x.point = At::FrameEffect; }},
+      {"program", [](ShaderCall& x) { x.program.bytes[0] = 2; }},
+      {"a value", [](ShaderCall& x) { x.values[1] = 3; }},
+      {"the count of values", [](ShaderCall& x) { x.values.push_back(0); }},
+      {"a texture", [](ShaderCall& x) { x.textures[0] = {x.textures[0].made->hash, nullptr}; }},
+      {"a sampler", [](ShaderCall& x) { x.samplers[0].smooth = false; }},
+      {"a wrap", [](ShaderCall& x) { x.samplers[0].v = S::TextureWrap::Mirror; }},
+      {"the reach", [](ShaderCall& x) { x.reach = 3; }},
+      {"its unit", [](ShaderCall& x) { x.reach_unit = S::ReachUnit::Pixel; }},
+  };
+  std::set<Hash> all{is};
+  for (const auto& [name, edit] : edits) {
+    ShaderCall x = c;
+    edit(x);
+    EXPECT_TRUE(all.insert(shader_call_hash(x)).second) << name;
+  }
+  for (const auto edit : {+[](ShaderCall& x) { x.format = S::TexelFormat::Half4; }, +[](ShaderCall& x) { x.width = 9; }, +[](ShaderCall& x) { x.height = 9; }}) {
+    ShaderCall x = made;
+    edit(x);
+    EXPECT_NE(shader_call_hash(x), made.hash);
+  }
+  c.shader = 7, c.seed = 9;
+  EXPECT_EQ(shader_call_hash(c), is);
+}
+
+}  // namespace
+}  // namespace palladion::scene::test

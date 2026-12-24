@@ -138,6 +138,10 @@ MeasureInput measure_input(const wire::MeasureItem& item);
 // the kinds it takes.
 std::optional<MeasureValue> refused_kind(const MeasureInput& in);
 
+// Gives the library the font files that `in` names, from the blob store at `blobs` (font_files.h), before it
+// is measured: nullopt, or the answer to an item one of whose files is not to be had, naming it.
+std::optional<MeasureValue> refused_font(const MeasureInput& in, const std::filesystem::path& blobs);
+
 // A wire::MeasureReply of `values`, in order, each result built as the job builds it; when
 // `structured` (some item of the request asked for its structure), refused with the job's
 // JobError at the item where it passes what one message can carry, as the job refuses it

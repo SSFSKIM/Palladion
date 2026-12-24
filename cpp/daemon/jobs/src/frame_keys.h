@@ -4,14 +4,17 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
 #include <vector>
 
+#include "palladion/eval/loose_curves.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/exprnodes/package.h"
+#include "palladion/render/source/package.h"
 #include "palladion/scene/frame_program.h"
 #include "render_job.h"
 
@@ -40,11 +43,17 @@ struct Shown {
   ir::Hash key;
   bool has_3d = false;  // it draws in the 3D pass
 };
-Shown shown_by(const scene::FrameDescription&);
+Shown shown_by(const scene::OpenedScene&, const scene::FrameDescription&);
 
-// Each of `frames`, on as many threads as help. Nothing, with the reason, when one has no description.
+// Each of `frames`, on as many threads as help. Nothing, with the reason, when one has no description. The curves they draw
+// unresolved go to `loose`.
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>&,
-                                                  std::span<const std::int64_t> frames, const render::source::Blur&, ir::Diagnostics&);
+                                                  std::span<const std::int64_t> frames, const render::source::Blur&, ir::Diagnostics&,
+                                                  eval::LooseCurves& loose);
+void add_loose(const scene::FrameDescription&, std::int64_t frame, eval::LooseCurves& to);
+// What is said of them, once for each curve (PLOT_APPROXIMATE), over the frames of [first, end).
+void report_loose(const dl::PackageFrames&, const eval::LooseCurves&, ir::Diagnostics&, std::int64_t first = 0,
+                  std::int64_t end = std::numeric_limits<std::int64_t>::max());
 
 // What a video asks of its packages before one of their frames is drawn. A plan leaves it here for the chunks that follow
 // it and for the next plan.
@@ -53,6 +62,7 @@ struct PackageFacts {
   std::array<double, 2> frame_size = {};
   std::array<std::int64_t, 2> rate = {};  // as the package has it (rate_of)
   std::vector<std::int64_t> beats = {};   // the frames where one starts or ends
+  bool light = false;                     // it has 3D that light falls on or that gives light, in some frame or none
   std::string loop_only = {};             // what it holds that only the frame loop draws (loop_only below); "": nothing
   bool draws_3d = false;
 };
@@ -68,7 +78,8 @@ std::string loop_only(const schema::ScenePackage&);
 
 struct PlannedFrames {
   std::vector<ir::Hash> keys;  // of every frame (Shown::key)
-  std::shared_ptr<const render::exprnodes::Package> formulas;  // render/source's formulas_of
+  eval::LooseCurves loose;          // the curves they draw unresolved
+  render::source::Brought brought;  // render/source's brought_by
 };
 using PackagePlan = std::shared_ptr<const PlannedFrames>;
 // Remembered for some five hours of frames: they follow from the package and the shutter as it is drawn, so a master run

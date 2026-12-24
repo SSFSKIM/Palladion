@@ -503,6 +503,18 @@ std::string Client::log_tail() const {
   return t;
 }
 
+std::string Client::lost_the_gpu() const {
+  static constexpr std::string_view kDrawsWith = "palladiond: drawing with the package's shaders ";
+  std::stringstream all(log_tail());
+  std::string with, lost;
+  for (std::string line; std::getline(all, line);) {
+    if (line.find(": serving build ") != line.npos) with.clear(), lost.clear();
+    if (line.starts_with(kDrawsWith)) with = " while it drew with the shaders " + line.substr(kDrawsWith.size());
+    if (line.starts_with("[gpu] device lost: ")) lost = line;
+  }
+  return lost.empty() ? "" : "; it lost the GPU" + with + " (" + lost + ")";
+}
+
 void Client::check_runtime_dir(bool create) {
   const fs::path dir = socket_.parent_path();
   if (create) {
@@ -1028,10 +1040,11 @@ Reply Client::call(const std::string& job, std::span<const std::uint8_t> payload
       continue;
     }
     died_running.push_back(dead);
+    const std::string gone = lost_the_gpu();
     const bool replayable = std::find(replayable_.begin(), replayable_.end(), job) != replayable_.end();
     if (died_running.size() == 1 && o_.replay && replayable) {
       report("palladiond pid " + std::to_string(dead) + " went away while running job " + job +
-             ", which may have executed; the job is replayable, so running it again");
+             ", which may have executed; the job is replayable, so running it again" + gone);
       continue;
     }
     connect();  // the daemon others need; its start is reported
@@ -1040,7 +1053,7 @@ Reply Client::call(const std::string& job, std::span<const std::uint8_t> payload
                             : !o_.replay ? "this client does not replay jobs"
                                          : "the job is not replayable";
     throw DaemonError(K::DaemonDied, "palladiond pid " + std::to_string(dead) + " went away while running job " +
-                                         job + "; not run again: " + why + "; see " + log_path().string());
+                                         job + gone + "; not run again: " + why + "; see " + log_path().string());
   }
 }
 

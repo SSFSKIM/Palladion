@@ -149,11 +149,11 @@ constexpr uint32_t defaultReclaimIdleMs(DeviceClass) { return 600'000; }
 struct DeviceOptions {
     SyncMode sync = SyncMode::Derived;
     Mutation mutation = Mutation::None;
-    // Poison: every frame-local slot that is neither carried nor Stream, and every surface plane, is filled with
-    // `poisonPattern` at binding, a product's component as a producer first binds its memory, and on every class a
-    // target Write that discards clears to the pattern instead. A test that runs twice with two patterns and gets the
-    // same bytes has shown that nothing read what it did not write (rule 3's claim), and that no pass leaned on a
-    // discarded target keeping its contents. Not covered:
+    // Poison: every frame-local slot that is neither carried nor one of the frame's stream regions, and every surface
+    // plane, is filled with `poisonPattern` at binding, a product's component as a producer first binds its memory, and
+    // on every class a target Write that discards clears to the pattern instead. A test that runs twice with two
+    // patterns and gets the same bytes has shown that nothing read what it did not write (rule 3's claim), and that no
+    // pass leaned on a discarded target keeping its contents. Not covered:
     //  - a producer after a failed one on the same memory. It is given no fill, since what an earlier segment settled
     //    stays, so what the failed one wrote can hide what it leaves out.
     //  - a texture, frame-local or a product's component. It has no CPU view, so no fill reaches it, only the clear of a
@@ -601,6 +601,15 @@ public:
     virtual ~Budget() = default;
     virtual const std::string& name() const = 0;
     virtual uint64_t limit() const = 0;
+    // What new requests are held to now. For the device's frame budget, the smaller of its limit and what the system's
+    // budget leaves new frames (Release, "The system's budget"): on a card that others fill it is below the limit, and an
+    // owner that reckons with the limit alone finds room where an admission answers Wait. For every other budget, and
+    // for a child of the frame budget, its own limit. From any thread, with no lock and no driver call. Beside a changed
+    // limit it changes only as the system's budget is read: as the device opens, at each reclaim step, and once a second
+    // while it is lowered. A rise is a marked change, which calls the admissions that wait under the frame budget; a fall
+    // calls nobody (Reclaimed::frameBound tells it to who reclaims). It is an estimate's, not a limit: it counts the
+    // memory of the GPU's own heap alone, and a frame larger than it is admitted once no other frame holds any.
+    virtual uint64_t bound() const { return limit(); }
     virtual uint64_t used() const = 0;
     // Changes the limit, under the device's lock, from any thread (an owner's call). Raising it is a real return: every
     // waiter under the root whose retry now gets further is answered, as a release answers it. Lowering it revokes
@@ -677,6 +686,10 @@ public:
     virtual std::byte* cpu() = 0;
     virtual Location location() const = 0;
     virtual TableIndex index() const = 0;  // a table entry's index once published (kNoTableIndex before, or for bytes)
+    // A texture's DescriptorHandle, as Pin::handle gives it, from its allocation on (0 for bytes and where refused). For
+    // an owner that writes a recording's stream before it records: what reads the handle there reads it under a pin the
+    // same recording takes.
+    virtual uint64_t handle() const = 0;
     // A mapped write is complete: Allocated -> Published.
     virtual bool publish() = 0;
     // The owner is done with it: no new pin; its memory goes when the last pin is released.
@@ -933,8 +946,8 @@ struct SurfaceAnswer {
 // keeps a part of the heap out of its budget.
 // Passed, a step frees everything idle of that heap, and from then new frames are held to what is left of it beside the
 // other frames', until the frame budget's limit fits again.
-// The bound, a share's or what is left, counts that heap's memory alone, on a discrete GPU neither staging nor readback
-// memory. While it is lowered the device's reclaim thread reads the budget once a second; on a device
+// The bound, a share's or what is left (Budget::bound), counts that heap's memory alone, on a discrete GPU neither
+// staging nor readback memory. While it is lowered the device's reclaim thread reads the budget once a second; on a device
 // without one, each Device::reclaim its owner calls does. The bound is an
 // estimate's, so it refuses nothing for good: a frame larger than it waits until no other frame has memory of that
 // heap, and an admitted frame's growth goes by the limit. The budget's rise is a marked change (below).
@@ -1125,9 +1138,10 @@ public:
     // A Stream slot binds to the region of its key in every graph of the frame, with no kept and no carried, and a
     // recording that names it holds it until its last submitted segment completes. A region no recording holds may move
     // when it grows; one a recording holds stays where it is for that recording, and a larger request gives a new
-    // region. Refused (empty bytes): Wait, its ticket the obstacle met (Frame when the frame's reservation cannot hold
-    // it: grow first; Budget or Growth for a new chunk's extra credit; Bound, Gate or Device for its memory), or Never
-    // (the frame released, or memory the device can never give).
+    // region. The caller writes it only while no submitted segment that reads it is unfinished: the layer makes no call
+    // wait, and what such a segment then reads is undefined. Refused (empty bytes): Wait, its ticket the obstacle met
+    // (Frame when the frame's reservation cannot hold it: grow first; Budget or Growth for a new chunk's extra credit;
+    // Bound, Gate or Device for its memory), or Never (the frame released, or memory the device can never give).
     struct StreamAnswer {
         std::span<std::byte> bytes;  // empty exactly when refused
         Refusal refused;
@@ -1149,7 +1163,8 @@ public:
     // frame-local slots. First the regions of its Stream slots, in the graph's order, as Frame::stream(key, the slot's
     // bytes) places each: none for a slot whose key has a region of at least its bytes on the frame. A region that is
     // outgrown gives its range back once the new one is placed, unless a recording holds it: then it stays. Then the
-    // other slots, as record places them; a carried slot takes none. Each is placed in its kind's usable chunks, first fit,
+    // other slots, one written as it is recorded (SlotDecl::recorded) among them, as record places them; a carried slot
+    // takes none. Each is placed in its kind's usable chunks, first fit,
     // at its placement alignment, among the free ranges the frame's placements leave, else in a new chunk, at the
     // reservation the figure itself would give the frame (a new chunk takes its size class where the reservation holds
     // it, else its block's size: the figure is one at which that placement needs no more). 0 when the graph and its
@@ -1486,6 +1501,10 @@ public:
     // DescriptorHandle<RaytracingAccelerationStructure> takes it (Rays).
     virtual uint64_t handle(uint32_t use) const = 0;
     virtual Location location(uint32_t use) const = 0;
+    // The CPU's view of the whole of a slot written as it is recorded (SlotDecl::recorded) that a use names, to write
+    // until the pass ends, and not to read (it may be uncached). Passes recorded at once on several lists write parts of
+    // their own. Empty for any other slot, for a refused one, and once the recording has stopped.
+    virtual std::span<std::byte> stream(uint32_t use) const = 0;
     // Compute passes. A dispatch of zero groups records nothing; one past DeviceFacts::limits.maxDispatch in any
     // dimension refuses the recording (an indirect one's counts are the GPU's, and its writer keeps them in bounds).
     virtual void dispatch(Pipeline*, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y = 1, uint32_t z = 1) = 0;
@@ -2008,6 +2027,7 @@ struct Reclaimed {
     uint64_t keptBytes = 0;     // ranges' and products' memory kept for reuse, released (a kept image owns none)
     uint64_t retiredBytes = 0;  // memory on the retire list (let go on a frame's path or held by the backend) released
     uint64_t speculativeBytes = 0;  // released: memory a refused or undone call made and never published
+    uint64_t frameBound = 0;  // the frame budget's bound() as the step left it, the system's budget just read; 0: not allowed
     // `freed()`: the non-speculative bytes of device memory whose release this reclaim step completed on the calling
     // thread, whoever started the free. Examples are a free this call started that the backend released at once, a
     // free a serial held that this step found due and released, and a free an earlier call sent to the retire list
@@ -2181,7 +2201,8 @@ public:
                                                     ResidentUsage usage) = 0;
     virtual std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label,
                                                            Lineage retryOf = {}) = 0;
-    // Mapped staging memory for a range's copy (counted against the resident budget until the copy completes).
+    // Mapped staging memory for a range's copy (counted against the resident budget until the copy completes). A
+    // texture's: its levels from the largest, each its layers, rows from the top without padding (textureBytes).
     virtual std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&, Lineage retryOf = {}) = 0;
     // Submits the queued copies alone and returns the serial that covers them (a mark() when none is queued): an owner
     // with no frame to ride, and a close, call it.
@@ -2244,6 +2265,8 @@ public:
     // What a shader turns a TableIndex into a handle with (shaders/gpu/palladion/gpu/table.slang, tableHandle): on
     // Metal the address of the device's table of resource ids; on Vulkan 0, the index being the descriptor index.
     virtual uint64_t tableAddress() const = 0;
+    // The DescriptorHandle<SamplerState> of a sampler (SamplerDesc), for as long as the device is open.
+    virtual uint64_t samplerHandle(const SamplerDesc&) const = 0;
     // Validation as the backend set it up (ValidationState).
     virtual ValidationState validationState() const = 0;
 };

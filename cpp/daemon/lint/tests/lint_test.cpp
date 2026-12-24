@@ -476,9 +476,9 @@ TEST(Lint, AnAxissNamePastTheEdgeIsNoNumeral) {
 
 TEST(Lint, ALabelThatDipsPastTheEdgeAndComesBackIsCut) {
   // From inside to `far`, and back or gone; the ink is 1.8 wide and the frame ends at 7.11.
-  auto dips = [](double far, bool back) {
+  auto dips = [](double far, bool back, int going = 30) {
     et::Package p;
-    const std::uint32_t t = text(p, 5, 0), out = p.frames(30), home = p.frames(30), after = p.frames(60);
+    const std::uint32_t t = text(p, 5, 0), out = p.frames(going), home = p.frames(going), after = p.frames(60);
     p.t().root = p.seq({p.frames(30), out, home, after});
     p.tween(t, P::Translation, out, constant({5, 0, 0}), constant({far, 0, 0}));
     p.tween(t, P::Translation, home, constant({far, 0, 0}), constant({back ? 5.0 : 2 * far - 5, 0, 0}));
@@ -487,6 +487,41 @@ TEST(Lint, ALabelThatDipsPastTheEdgeAndComesBackIsCut) {
   EXPECT_EQ(dips(7, true), "TEXT_PAST_FRAME");
   EXPECT_EQ(dips(7, false), "");
   EXPECT_EQ(dips(6.2, true), "");
+  EXPECT_EQ(dips(6.35, true, 100), "");                 // under half of its last letter
+  EXPECT_EQ(dips(6.45, true, 100), "TEXT_PAST_FRAME");  // most of it, and little of the text
+}
+
+TEST(Lint, NumbersAlongALineThatRunsOutOfTheFrameAreNoLoss) {
+  const auto labels = [](const std::vector<double>& places, const std::string& says, bool grouped = true, double end = 40,
+                         const char* in = "VGroup") {
+    et::Package p;
+    p.t().root = p.seq({p.frames(60)});
+    line(p, -5, -0.5, end, -0.5);
+    const std::uint32_t row = p.group(), other = p.group();
+    p.pkg->composition->nodes[row]->type_name = in;
+    std::vector<et::HandEquation> all;
+    for (const double x : places) {
+      all.push_back(et::three_items(p, false));
+      S::NodeT& n = *p.pkg->composition->nodes[all.back().node];
+      n.kind.AsEquation()->source = says;
+      n.parent = std::int32_t(grouped || x < 7 ? row : other);
+      n.provenance = et::at_line(77);
+      p.base(all.back().node, P::Translation, constant({x, 0, 0}));
+      p.base(all.back().node, P::Scale, constant({0.2, 0.2, 1}));
+    }
+    auto built = et::build_typeset(p, [&](ir::PackageBuild& pb) { for (const auto& h : all) h.typeset(pb); });
+    if (!built) return std::string("does not build");
+    auto e = et::evaluator(*built);
+    ir::Diagnostics d;
+    lint::lint(*built->container, *e, d);
+    return codes(d);
+  };
+  EXPECT_EQ(labels({-4, 0, 4, 20, 30}, "123"), "");
+  EXPECT_EQ(labels({0, 4, 20}, "123"), "OFF_FRAME");           // two are no row
+  EXPECT_EQ(labels({-4, 0, 4, 20}, "abc"), "OFF_FRAME");       // a word is lost
+  EXPECT_EQ(labels({-4, 0, 4, 20}, "123", false), "OFF_FRAME");  // another group's
+  EXPECT_EQ(labels({-4, 0, 4, 20}, "123", true, 5), "OFF_FRAME");  // the line ends in the frame
+  EXPECT_EQ(labels({-4, 0, 4, 20}, "123", true, 40, "Table"), "OFF_FRAME");
 }
 
 TEST(Lint, ATextThatFadesOrGrowsAsItGoesIsNotCut) {
@@ -739,6 +774,24 @@ TEST(Lint, AGradientThatMovesIsMotion) {
   EXPECT_EQ(codes(sky(false)), "DEAD_AIR");
 }
 
+TEST(Lint, AnImageThatSlidesOnASurfaceIsMotion) {
+  const auto belt = [](bool moves) {
+    return quiet(9, [&](et::Package& p) {
+      p.camera();
+      const std::uint32_t mesh = p.surface(0, p.b.param(0), p.b.param(1), p.b.param(0)), image = p.image_paint(et::image_data(2, 1, std::vector<std::uint8_t>(8, 200)));
+      auto map = std::make_unique<S::SurfaceMapT>();
+      map->paint = std::make_unique<S::PaintUseT>();
+      map->paint->node = image;
+      p.pkg->composition->nodes[mesh]->kind.AsSurface()->maps.push_back(std::move(map));
+      const std::uint32_t all = p.frames(10 * kSecond), rest = p.elastic(0);
+      p.t().intervals[p.t().root]->children.push_back(p.seq({all, rest}));
+      p.tween(image, P::Translation, all, constant({0, 0, 0}), constant({moves ? 5.0 : 0.0, 0, 0}));
+    });
+  };
+  EXPECT_EQ(codes(belt(true)), "");
+  EXPECT_EQ(codes(belt(false)), "DEAD_AIR");
+}
+
 TEST(Lint, ATextInAGroupFadedAsOneTouchesNothing) {
   const auto under = [](double outer, double inner) {
     et::Package p;
@@ -911,6 +964,20 @@ TEST(Moments, APictureStandingStillIsLookedAtOnce) {
   EXPECT_EQ(settled(p), (std::vector<std::int64_t>{480 * kSecond - 1}));
 }
 
+TEST(Moments, AnEmptyPictureIsLookedAtWhereItLasts) {
+  for (const int length : {30, 120}) {
+    et::Package p;  // one leaves, and the next comes after a while of nothing
+    const std::uint32_t a = shape(p, 0, 0, 1, 1), b = shape(p, 0, 0, 2, 2);
+    const std::uint32_t first = p.frames(120), none = p.frames(length), second = p.frames(120);
+    p.t().root = p.seq({first, none, second});
+    p.tween(a, P::Visible, none, constant({0}), constant({0}));
+    p.tween(a, P::Visible, second, constant({0}), constant({0}));
+    p.base(b, P::Visible, constant({0}));
+    p.tween(b, P::Visible, second, constant({1}), constant({1}));
+    EXPECT_EQ(settled(p), length < 60 ? (std::vector<std::int64_t>{114, 269}) : (std::vector<std::int64_t>{114, 234, 359}));
+  }
+}
+
 TEST(Moments, WhatAPanelCoversIsSeenBeforeIt) {
   et::Package p;
   text(p, 0, 0);
@@ -1022,6 +1089,78 @@ TEST(Moments, LongMotionIsLookedAtOnTheWay) {
   ASSERT_GE(f.size(), 3u);
   EXPECT_LE(f.size(), 5u);
   EXPECT_EQ(f.back(), 20 * kSecond - 1);
+}
+
+// ---------------------------------------------------------------- curves no sampling resolves
+
+palladion::eval::E waves(et::Package& p) { return sin(p.b.param(0) * 0x1p21); }
+
+TEST(Lint, ACurveNotResolvedIsOneFindingWithItsRunsOfFrames) {
+  // Drawn, hidden, and drawn again: as the film says it when it is rendered, before it is.
+  et::Package p;
+  const std::uint32_t a = p.frames(30), b = p.frames(12), c = p.frames(30);
+  p.t().root = p.seq({a, b, c});
+  const std::uint32_t plot = p.curve(0, p.b.param(0), waves(p), 0, 1);
+  paint(p, plot, 0, 1);
+  line_of(p, plot, 41);
+  p.tween(plot, P::Opacity, b, constant({0}), constant({0}));
+  p.tween(plot, P::Opacity, c, constant({1}), constant({1}));
+  const ir::Diagnostics d = lint_of(p);
+  ASSERT_EQ(codes(d), "PLOT_APPROXIMATE") << et::messages(d);
+  EXPECT_NE(d.items()[0].message.find("frames 0 to 29, 42 to 71"), std::string::npos) << et::messages(d);
+  EXPECT_EQ(d.items()[0].line, 41u);
+  EXPECT_FALSE(d.has_errors());
+}
+
+TEST(Lint, ACurveThatOnlyLendsItsBoxIsNamedToo) {
+  // The curve is never drawn; a square stands at the right side of its box.
+  for (const bool reads : {true, false}) {
+    et::Package p;
+    const std::uint32_t plot = p.curve(0, p.b.param(0), waves(p), 0, 1);
+    paint(p, plot, 0, 1);
+    p.base(plot, P::Opacity, constant({0}));
+    const std::uint32_t beside = shape(p, 0, 0, 1, 1);
+    if (reads) {
+      const auto side = p.b.read(read(p, plot, S::ReadChannel::PointsBox));
+      p.tween(beside, P::Translation, p.frames(1), et::expr({side.id, side.id, p.b.constant(0).id}),
+              et::expr({side.id, side.id, p.b.constant(0).id}));
+    }
+    const ir::Diagnostics d = held(p);
+    EXPECT_EQ(codes(d).find("PLOT_APPROXIMATE") != std::string::npos, reads) << et::messages(d);
+    if (reads) EXPECT_NE(et::messages(d).find("its box is read"), std::string::npos) << et::messages(d);
+  }
+}
+
+TEST(Lint, ACurveWithNoPointIsNamedWhereItIsShown) {
+  et::Package p;
+  const std::uint32_t before = p.frames(20), after = p.frames(20);
+  p.t().root = p.seq({before, after});
+  const std::uint32_t plot = p.curve(0, p.b.param(0), et::no_finite_point(p.b.param(0)), 0, 1);
+  paint(p, plot, 0, 1);
+  line_of(p, plot, 41);
+  p.base(plot, P::Opacity, constant({0}));
+  p.tween(plot, P::Opacity, after, constant({1}), constant({1}));
+  const ir::Diagnostics d = lint_of(p);
+  ASSERT_EQ(codes(d), "PLOT_EMPTY") << et::messages(d);
+  EXPECT_NE(d.items()[0].message.find("frames 20 to 39"), std::string::npos) << et::messages(d);
+  EXPECT_EQ(d.items()[0].line, 41u);
+  EXPECT_FALSE(d.has_errors());
+}
+
+TEST(Lint, ACurveThatCannotBeDrawnIsAnErrorAtItsFirstFrame) {
+  et::Package p;
+  const std::uint32_t before = p.frames(20), after = p.frames(20);
+  p.t().root = p.seq({before, after});
+  const std::uint32_t plot = p.curve(0, p.b.param(0), p.b.param(0), 0, 1);
+  p.overdash(plot);
+  paint(p, plot, 0, 1);
+  p.base(plot, P::Opacity, constant({0}));
+  p.tween(plot, P::Opacity, after, constant({1}), constant({1}));
+  const ir::Diagnostics d = lint_of(p);
+  ASSERT_NE(codes(d).find("PLOT_UNRESOLVED"), std::string::npos) << et::messages(d);
+  EXPECT_EQ(codes(d).find("PLOT_UNRESOLVED"), codes(d).rfind("PLOT_UNRESOLVED")) << et::messages(d);
+  EXPECT_NE(et::messages(d).find("frame 20, node " + std::to_string(plot)), std::string::npos) << et::messages(d);
+  EXPECT_TRUE(d.has_errors());
 }
 
 TEST(Lint, LayoutDumpNamesEntitiesAndBounds) {

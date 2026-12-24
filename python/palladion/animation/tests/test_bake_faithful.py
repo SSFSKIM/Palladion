@@ -21,6 +21,7 @@ from palladion import Add, AddUpdater, Dot, RemoveUpdater, ResumeUpdating, Suspe
 from palladion.animation import bake
 from palladion.animation.do import Do
 from palladion.animation.updaters import UpdaterRefused
+from palladion.core import UNPLACED
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme import constants as C
 from palladion.timeline import Scene, Sequential, Wait
@@ -937,8 +938,7 @@ def test_an_authors_class_with_a_class_keyword_steps_as_itself():
         seen.append(type(m))
         m.set_x(2.0)
 
-    source = _Fixed({("k", p): v for p, v in (("translation", (0.0, 0.0, 0.0)), ("rotation", (0.0, 0.0, 0.0, 1.0)),
-                                              ("angle", (0.0,)), ("scale", (1.0, 1.0, 1.0)))})
+    source = _Fixed({("k", p): v for p, v in UNPLACED.items()})
     writes = bake.Builder(source).call(k, [(step, None)], 0)
     assert seen == [Kinded] and type(k) is Kinded
     assert writes[(id(k.node), "translation")][1][0] == 2.0
@@ -958,9 +958,7 @@ def test_a_builder_call_inside_a_step_is_refused_and_leaves_the_call_whole():
             seen.append(str(e))
         m.set_x(2.0)
 
-    source = _Fixed({(k, p): v for k in ("d", "o") for p, v in (("translation", (0.0, 0.0, 0.0)),
-                                                                ("rotation", (0.0, 0.0, 0.0, 1.0)),
-                                                                ("angle", (0.0,)), ("scale", (1.0, 1.0, 1.0)))})
+    source = _Fixed({(k, p): v for k in ("d", "o") for p, v in UNPLACED.items()})
     writes = bake.Builder(source).call(d, [(outer, None)], 0)
     assert seen and "while another runs" in seen[0]
     assert writes[(id(d.node), "translation")][1][0] == 2.0

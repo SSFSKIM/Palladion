@@ -719,6 +719,7 @@ struct Tap {
     std::uint64_t address(std::uint32_t use) const override { return in->address(use); }
     std::uint64_t handle(std::uint32_t use) const override { return in->handle(use); }
     gpu::Location location(std::uint32_t use) const override { return in->location(use); }
+    std::span<std::byte> stream(std::uint32_t use) const override { return in->stream(use); }
     void dispatch(gpu::Pipeline* p, const void* push, std::uint32_t n, std::uint32_t x, std::uint32_t y, std::uint32_t z) override {
       put("dispatch " + std::to_string(std::uintptr_t(p)) + " " + bytes(push, n) + " " + std::to_string(x) + " " +
           std::to_string(y) + " " + std::to_string(z));
@@ -3527,6 +3528,7 @@ class CountingDevice : public gpu::Device {
   std::atomic<std::uint64_t> created = 0;
   std::uint64_t pad = 0;  // added to need's textures per texture slot: a backend that pads (the trace device does not)
   gpu::DeviceClass deviceClass() const override { return d_->deviceClass(); }
+  std::uint64_t samplerHandle(const gpu::SamplerDesc& s) const override { return d_->samplerHandle(s); }
   const gpu::DeviceFacts& facts() const override { return d_->facts(); }
   const gpu::DeviceOptions& options() const override { return d_->options(); }
   gpu::Budget& residentBudget() override { return d_->residentBudget(); }

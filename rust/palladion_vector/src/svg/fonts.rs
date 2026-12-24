@@ -1,5 +1,7 @@
 //! Which face a text of an SVG file is set in. The comparisons of pictures (`compare/`) set text with this file
 //! too, on resvg's own copy of the types.
+use std::sync::Arc;
+
 use super::usvg;
 use usvg::fontdb::{Database, Family, ID, Query, Source, Style, Weight};
 use usvg::{Font, FontData, FontFamily, FontKey, FontResolver};
@@ -89,6 +91,8 @@ impl Class {
     }
 }
 
+pub type File = Arc<dyn AsRef<[u8]> + Send + Sync>;
+
 /// The faces text is set in.
 ///
 /// A text takes the first of its families that is here, or that has one here whose letters are as wide; a generic
@@ -103,8 +107,12 @@ pub struct Faces {
 
 impl Faces {
     pub fn new(files: impl IntoIterator<Item = Vec<u8>>) -> Self {
+        Faces::of(files.into_iter().map(|f| Arc::new(f) as File))
+    }
+
+    pub fn of(files: impl IntoIterator<Item = File>) -> Self {
         let mut db = Database::new();
-        files.into_iter().for_each(|f| db.load_font_data(f));
+        files.into_iter().for_each(|f| { db.load_font_source(Source::Binary(f)); });
         let ids = db.faces().map(|f| f.id).collect();
         Faces { db, ids }
     }

@@ -81,8 +81,16 @@ std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile& file) 
   return opened(package, d);
 }
 
-Shown shown_by(const scene::FrameDescription& d) {
-  return {scene::sections_digest(d), render::source::has_3d(d)};
+Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d) {
+  ir::Hash key = scene::sections_digest(d);
+  // What the engine that built the package wrote round its shaders (package.fbs, ShaderBuild): the picture does not say it.
+  if (!d.effects.empty()) {
+    const auto* generator = scene.container().package()->baked()->shader_build()->generator()->bytes();
+    std::vector<std::uint8_t> both(key.bytes.begin(), key.bytes.end());
+    both.insert(both.end(), generator->begin(), generator->end());
+    key = ir::blake3(both);
+  }
+  return {key, render::source::has_3d(d)};
 }
 
 // Shared out among threads in blocks, since a shot's frames cost many times another's; a worker describes a frame by what
@@ -90,7 +98,7 @@ Shown shown_by(const scene::FrameDescription& d) {
 // frames. A sheet's lie far apart: each is a block of its own.
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>& scene,
                                                   std::span<const std::int64_t> frames, const render::source::Blur& blur,
-                                                  ir::Diagnostics& d) {
+                                                  ir::Diagnostics& d, eval::LooseCurves& loose) {
   const std::size_t threads = std::max(1u, std::thread::hardware_concurrency());
   const bool apart = !frames.empty() && std::size_t(frames.back() - frames.front()) >= 2 * frames.size();
   const std::size_t block = apart ? 1 : std::clamp<std::size_t>(frames.size() / (4 * threads), 8, 128);
@@ -98,6 +106,7 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
   const std::size_t n = std::clamp<std::size_t>((frames.size() + block - 1) / block, 1, threads);
   std::vector<std::exception_ptr> thrown(n);
   std::vector<ir::Diagnostics> said(n);
+  std::vector<eval::LooseCurves> drawn(n);
   std::atomic<std::size_t> next{0};
   std::atomic<bool> failed{false};
   // Of frames that need not all be under it, the shutter proves what the frame's start alone would.
@@ -107,12 +116,15 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
       render::source::Describer worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20});
       for (std::size_t first; !failed && (first = next.fetch_add(block)) < frames.size();)
         for (std::size_t i = first; i < std::min(first + block, frames.size()) && !failed; ++i) {
-          if (i > first && scene->holds_between(frames[i - 1], frames[i], shutter))
+          if (i > first && scene->holds_between(frames[i - 1], frames[i], shutter)) {
             out[i] = out[i - 1];
-          else if (const auto description = worker.describe(frames[i], blur, said[t]))
-            out[i] = shown_by(*description);
-          else
+            drawn[t].add_as(frames[i], frames[i - 1]);
+          } else if (const auto description = worker.describe(frames[i], blur, said[t])) {
+            out[i] = shown_by(*scene, *description);
+            add_loose(*description, frames[i], drawn[t]);
+          } else {
             failed = true;
+          }
         }
     } catch (...) {
       thrown[t] = std::current_exception();
@@ -125,10 +137,23 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
   for (std::thread& t : others) t.join();
   for (const std::exception_ptr& e : thrown)
     if (e) std::rethrow_exception(e);
-  if (!failed) return out;
+  if (!failed) {
+    for (const eval::LooseCurves& x : drawn) loose.add(x);
+    return out;
+  }
   for (const ir::Diagnostics& x : said)
-    for (const ir::Diagnostic& i : x.items()) d.add(*i.code, i.message);
+    for (const ir::Diagnostic& i : x.items())
+      if (i.severity() == ir::Severity::Error) d.add(*i.code, {}) = i;
   return std::nullopt;
+}
+
+void add_loose(const scene::FrameDescription& description, std::int64_t frame, eval::LooseCurves& to) {
+  for (const eval::IncompleteDraw& x : description.loose) to.add(frame, x.node, x.loose);
+}
+
+void report_loose(const dl::PackageFrames& package, const eval::LooseCurves& loose, ir::Diagnostics& d, std::int64_t first,
+                  std::int64_t end) {
+  if (!loose.empty()) loose.report(*package.container().package()->composition(), package.evaluator().grid(), d, first, end);
 }
 
 namespace {
@@ -151,7 +176,7 @@ struct Plans {
     ir::Hash package;
     render::source::Blur blur;
     PackagePlan plan;
-    std::size_t frames() const { return plan->keys.size() + kFormulaFrames * plan->formulas->surfaces().size(); }
+    std::size_t frames() const { return plan->keys.size() + kFormulaFrames * plan->brought.formulas->surfaces().size(); }
   };
   std::mutex m;
   std::vector<Kept> kept;  // the last used first
@@ -173,11 +198,11 @@ PackagePlan plan_of(const ir::Hash& package, const std::function<std::shared_ptr
   const std::shared_ptr<const scene::OpenedScene> scene = open();
   std::vector<std::int64_t> frames(std::size_t(scene->duration()));
   std::iota(frames.begin(), frames.end(), std::int64_t(0));
-  const std::optional<std::vector<Shown>> shown = describe_frames(scene, frames, blur, d);
-  if (!shown) return nullptr;
   auto plan = std::make_shared<PlannedFrames>();
+  const std::optional<std::vector<Shown>> shown = describe_frames(scene, frames, blur, d, plan->loose);
+  if (!shown) return nullptr;
   for (const Shown& s : *shown) plan->keys.push_back(s.key);
-  plan->formulas = render::source::formulas_of(scene);
+  plan->brought = render::source::brought_by(scene);
   Plans& p = plans();
   std::lock_guard lock(p.m);
   if (PackagePlan other = p.find(package, blur)) return other;
@@ -202,6 +227,22 @@ std::vector<std::int64_t> beats_of(const schema::ScenePackage& p) {
   return out;
 }
 
+// By the nodes alone: a Surface that states no other domain is in light, and so is a plane in the world that states it.
+bool light_of(const schema::ScenePackage& p) {
+  const auto* nodes = p.composition() ? p.composition()->nodes() : nullptr;
+  if (!nodes) return false;
+  using enum schema::RadiometricDomain;
+  std::vector<schema::RadiometricDomain> domain;  // through the parents, which come first
+  for (const schema::Node* n : *nodes) {
+    const bool inherits = n->domain() == Inherit && n->parent() >= 0 && std::size_t(n->parent()) < domain.size();
+    domain.push_back(inherits ? domain[std::size_t(n->parent())] : n->domain());
+    if (n->kind_type() == schema::NodeKind::Surface ? domain.back() != DisplayReferred
+                                                    : n->embedding() == schema::Embedding::PlanarInWorld && domain.back() == SceneReferred)
+      return true;
+  }
+  return false;
+}
+
 }  // namespace
 
 std::string loop_only(const schema::ScenePackage& package) {
@@ -222,10 +263,13 @@ std::string loop_only(const schema::ScenePackage& package) {
     if (n.part() != schema::Part::Content || n.isolate()) return it(i, " is of a group that shows as one picture");
     if (const auto* p = n.kind_as_Path2D(); p && (p->fill_paint() || p->stroke_paint()))
       return it(i, " is painted by a gradient or a picture");
+    if (const auto* s = n.kind_as_Surface(); s && s->maps() && s->maps()->size()) return it(i, " has an image on it");
     if (n.properties())
       for (const schema::Property* p : *n.properties())
         if (p->id() == schema::PropertyId::LayerOpacity && !is_one(*p)) return it(i, fades);
   }
+  if (nodes && package.composition()->effects() && package.composition()->effects()->size())
+    return it(package.composition()->effects()->Get(0), " is a shader done to the frame");
   if (const auto* tracks = nodes ? package.composition()->tracks() : nullptr)
     for (const schema::Track* t : *tracks)
       if (t->property() == schema::PropertyId::LayerOpacity && t->node() < nodes->size()) return it(t->node(), fades);
@@ -234,8 +278,8 @@ std::string loop_only(const schema::ScenePackage& package) {
 
 PackageFacts facts_of(const dl::PackageFrames& package) {
   const schema::ScenePackage& scene = *package.container().package();
-  const PackageFacts out{package.frame_count(), package.frame_size(),          rate_of(package), beats_of(scene),
-                         loop_only(scene),      package.evaluator().draws_3d()};
+  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package),  beats_of(scene),
+                         light_of(scene),       loop_only(scene),     package.evaluator().draws_3d()};
   const ir::Hash hash = package.container().package_hash;
   Facts& f = facts();
   std::lock_guard lock(f.m);

@@ -53,9 +53,10 @@ struct DrawRecord {
   float base[4];
   float emission[4];
   float params[4];
-  std::uint32_t meta[4];  // flags, mirrored, first entity slot, depth plane record (cards)
+  std::uint32_t meta[4];  // flags, the kinds of images from bit 2 on and from bit 8 on their first entry; mirrored, first entity slot, depth plane record (cards)
 };
 static_assert(sizeof(DrawRecord) == 240);
+inline constexpr std::uint32_t kImagesARecord = 5;
 
 struct CardGlyph {
   float xf[4];    // path to plane: a, b, c, d
@@ -73,11 +74,18 @@ struct PreparedView {
   // One a step; and one more, with the mean of the steps' light, where nothing but light changes and it only dims
   // (scene::only_dims): engine.view3d's step selector then takes steps3d as well.
   std::vector<StepUniforms> steps;
-  // Per entry of `steps`: every mesh and card draw, every card's depth plane, each visible glyph's map, then the colours of the
-  // surfaces coloured by value, each list once.
+  // Per entry of `steps`: every mesh and card draw, every card's depth plane, each visible glyph's map, the colours of the
+  // surfaces coloured by value, each list once, and the images on surfaces (abi.h, SurfaceImage), kImagesARecord to a record.
   std::uint32_t record_count = 0;
   std::vector<std::uint32_t> colours;  // per 3D draw, its list's first record, or 0
   std::vector<DrawRecord> records;
+
+  // The draws with images on them, and the first entry of each. What an entry holds of the image itself, and of where the
+  // corners' coordinates lie, only what reads the frame's content on the device knows: FrameData::put_images.
+  struct Images {
+    std::uint32_t draw, first;
+  };
+  std::vector<Images> images;
 
   // Geometry and entity indices never depend on sorting, batching or skipping empty outlines.
   std::vector<ir::Hash> meshes;                // one per 3D draw, including repeated hashes; none (zero) for a surface

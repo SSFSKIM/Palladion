@@ -183,14 +183,19 @@ struct TrackEval {
 struct KernelInfo {
   ir::Hash hash;
   std::array<std::uint32_t, 3> outputs{};  // x, y, z in the kernel's graph
-  /// The kernel's Time and Read leaves in node order: kTimeLeaf, or kReadLeaf | the
-  /// read's index in the scene (C3 AD6); in the kernel its index is its place here.
+  /// The kernel's Time and Read leaves in node order: kTimeLeaf, kReadLeaf | the
+  /// read's index in the scene (C3 AD6), or the output of `values` it is; in the kernel a
+  /// Read's index is its place here.
   std::vector<std::uint32_t> leaves;
+  /// What the surface reads of tables at one place for all of it, which its kernel has as Reads.
+  std::shared_ptr<const Program> values;  // null where there is none
   std::uint32_t u_samples = 0, v_samples = 0;
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
 };
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;
 inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
+/// The values of the kernel's leaves at the instant `time` with the scene's `reads` there.
+std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads);
 
 class FormulaTable;  // formulas.h
 
@@ -205,6 +210,9 @@ struct SourcePrep {
   // gives (scene.cpp). One that does not vary with time keeps its samplings, one
   // per tolerance, in `samplings`.
   std::shared_ptr<const Program> curve;
+  // What it reads of an instant and the curve at those values (Program::split): sampled from the values
+  // alone, so an instant with the same ones has the same curve, whatever else its expressions reach.
+  std::shared_ptr<const Program::Split> curve_split;
   bool curve_varies = false;
   bool curve_time = false;  // it reads time, itself or through a read (K1.e)
   const S::ParametricCurve* curve_source = nullptr;  // authored parameter range and open gaps
@@ -220,26 +228,22 @@ struct SourcePrep {
     std::map<int, Sampling> by_exponent;  // tolerance 2^exponent
   };
   std::shared_ptr<Samplings> samplings;
-  // One that varies by what it reads alone (no Time leaf of its own; time through a
-  // read arrives as the read's value) keeps its latest sampling with the values it
-  // was sampled from: the values of `curve_reads` (the Read leaves its expressions
-  // reach, those that make it vary) and the tolerance exponent.
+  // One that varies keeps its latest sampling with the values it was sampled from: those its
+  // expressions read of the instant (curve_split) and the tolerance exponent.
   // Those are all sample_curve reads: the world transform reaches it only through
   // the tolerance exponent (anything else of the world that sampling comes to read
   // goes in the key, or the curve takes no slot). An instant whose values are the
   // same bits takes it again; any other samples and replaces it. The slot holds the
   // sampling only: what run_geometry does with it after (morph, warp, trim, dash,
   // bounds) runs at every use, and the snapshot cuts it to the view at every draw
-  // (drawn_path), never here. A node keeps one entry. The lock covers the lookup and
+  // (drawn_path), never here. A source keeps one entry. The lock covers the lookup and
   // the store, never the sampling, so instants on several threads sample in parallel;
   // with different values they may replace each other's entry (time only: each gets
   // its own values' sampling).
-  // "No Time leaf" is validate's has_time over the whole expression (reads as leaves).
-  std::vector<std::uint32_t> curve_reads;
   struct LastSampling {
     std::mutex mutex;
     int exponent = 0;
-    std::vector<double> values;  // curve_reads' values
+    std::vector<double> values;  // the instant's
     Sampling sampling;           // no path until the first
   };
   std::shared_ptr<LastSampling> last;
@@ -429,9 +433,26 @@ struct NodePrep : SourcePrep {
     S::Spread spread = S::Spread::Pad;
     S::Interpolation interpolation = S::Interpolation::Encoded;
     std::array<double, 6> place{1, 0, 0, 1, 0, 0};
+    S::Spread wrap_u = S::Spread::Pad, wrap_v = S::Spread::Pad;  // an ImagePaint's
   };
   std::shared_ptr<const PaintPrep> fill_paint, stroke_paint;
-  bool uses_paint() const { return fill_paint || stroke_paint; }
+  /// A Surface's images (package.fbs SurfaceMap), by kind.
+  struct MapPrep {
+    S::SurfaceMapKind kind = S::SurfaceMapKind::Color;
+    std::shared_ptr<const PaintPrep> paint;
+    std::uint8_t uv_set = 0;
+    bool alpha = false;
+    float strength = 1;
+  };
+  std::vector<MapPrep> maps;
+  float cut = 0;
+  bool uses_paint() const { return fill_paint || stroke_paint || !maps.empty(); }
+  template <class F>
+  void each_paint(F&& f) const {
+    if (fill_paint) f(*fill_paint);
+    if (stroke_paint) f(*stroke_paint);
+    for (const MapPrep& m : maps) f(*m.paint);
+  }
   /// A SoftPicture names it; it is a Source or lies under one, so no frame paints it; it is a path without a source,
   /// filled with a whole SoftPicture.
   bool pictured = false, sourced = false, whole = false;
@@ -445,6 +466,10 @@ struct NodePrep : SourcePrep {
   S::Part part = S::Part::Content;
   S::MaskKind mask_kind = S::MaskKind::Alpha;
   bool picture = false, isolate = false;
+  /// A Group that isolates: its Opacity, and what reaches it from above, fades its picture and not each draw of it.
+  /// `mixes`: something under it, in no other group that isolates, blends in a mode that isolating it changes: any but
+  /// Normal, and Plus, which covers nothing, so its light adds to what lies below the group as well.
+  bool fades = false, mixes = false;
   std::int32_t clip = -1, mask = -1;
   S::BlendMode draw_blend() const { return picture ? S::BlendMode::Normal : blend; }
 
@@ -475,14 +500,13 @@ struct NodePrep : SourcePrep {
 /// properties of what it uses. `any(node, ids)`: whether one of these properties of that node does.
 template <class Any>
 bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
-  for (const auto& use : {p.fill_paint, p.stroke_paint}) {
-    if (!use) continue;
-    if (use->box && geometry) return true;
-    if (any(use->node, std::span<const S::PropertyId>(kGradientProps))) return true;
-    for (std::uint32_t s : use->stops)
-      if (any(s, std::span<const S::PropertyId>(kStopProps))) return true;
-  }
-  return false;
+  bool follows = false;
+  p.each_paint([&](const NodePrep::PaintPrep& use) {
+    follows = follows || (use.box && geometry) ||
+              any(use.node, use.image ? std::span<const S::PropertyId>(kImageProps) : std::span<const S::PropertyId>(kGradientProps));
+    for (std::uint32_t s : use.stops) follows = follows || any(s, std::span<const S::PropertyId>(kStopProps));
+  });
+  return follows;
 }
 
 /// Whether where `o`'s node stands lets it show: every node its picks lead to, one after the other, under parents that
@@ -746,6 +770,7 @@ struct SceneEvaluator::Impl {
   // reads the samples the stage has written of it (ClipEval::store), never one not yet
   // written. Only the stage appends to them, a whole order group at a time, on one thread.
   bool step_stage = false;
+  bool curves_in_lines = false;  // EvaluatorOptions::curves_in_lines
   struct StepSamples {
     std::vector<double> values;  // samples 0.. written so far, `components` each
   };
@@ -817,6 +842,9 @@ struct SceneEvaluator::Impl {
   }
   /// A node paints with a SoftPicture or an ImagePaint, which no FrameSnapshot holds.
   bool pictures = false;
+  /// The scene has effects (Composition.effects), which none holds either.
+  bool effects = false;
+  bool has_snapshots() const { return !pictures && !effects; }
   // Scenes the computations of captures.h run their steps in, reused: a free one
   // has every node blank and no read taken.
   struct Scratch {
@@ -1151,7 +1179,7 @@ struct RebaseInput {
   Bounds bounds;
   /// The source's doubles: exactly one of `path` (a drawn path) and `data` (a resource's PathData,
   /// read in place and copied only past the cull) is non-null; both null answers Plain, and so does
-  /// a path that is not complete (PLOT_UNRESOLVED), so the plain form records it unresolved.
+  /// a path that is not drawable, so the plain form records it.
   const EvaluatedPath* path = nullptr;
   const S::PathData* data = nullptr;
   /// A clipped plot's seams (clip_curve's `seams`, kept by the writer with the cut `path` is): the

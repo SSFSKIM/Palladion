@@ -115,7 +115,7 @@ struct Frags {
 // A draw at a pixel.
 struct WalkPaint {
   C4 color;
-  float keep;
+  std::array<float, 4> keep;
   uint32_t blend, entity;
 };
 
@@ -216,7 +216,7 @@ class PixelWalk {
     Level& at = levels_.back();
     if (bits & 1) at.entity = p.entity;
     for (size_t j = 0; j < 4; ++j) {
-      if ((bits >> j) & 1) at.keep[j] *= p.keep;
+      if ((bits >> j) & 1) at.keep[j] *= p.keep[j];
     }
   }
 

@@ -13,6 +13,7 @@
 
 #include "plane_proxy.h"
 #include "palladion/perf/w3d.h"
+#include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/stop_colours.h"
@@ -49,7 +50,7 @@ TEST(View3dPrepare, W3dKeepsBothCoplanarDrawsAndReusesTheLabelOutlines) {
     ASSERT_EQ(p.draw_count, 22u);
     ASSERT_EQ(p.double_sided.size(), p.draw_count);
     for (uint32_t i = 0; i < p.meshes.size(); ++i) {
-      EXPECT_EQ(p.meshes[i], s.draws[i].mesh);
+      EXPECT_EQ(p.meshes[i], s.draw(i).mesh);
       EXPECT_FALSE(reads.contains(p.meshes[i]));
       EXPECT_EQ(p.entities[i], i + 1);
       EXPECT_EQ(bool(p.double_sided[i]), i >= 5);
@@ -147,7 +148,7 @@ TEST(View3dPrepare, AColourByValueStaysOnTheSurfaceWhateverItsModel) {
                                            schema::Interpolation::Linear, false);
   scene::Draw3 d;
   d.domain = RadiometricDomain::SceneReferred;
-  d.model = {identity, {0, 2, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 3, -4, 5, 1}};
+  d.model = {identity, scene::Mat4{0, 2, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 3, -4, 5, 1}};
   d.material.base_color = {0, 0, 0, 1};
   d.color_by = scene::ValueColor{schema::SurfaceValue::Z, -2, 6, stops};
   b.draw3(d);
@@ -189,8 +190,8 @@ TEST(View3dPrepare, WindingIncludesTheViewAndTheMovingModel) {
   scene::Draw3 d;
   d.domain = RadiometricDomain::SceneReferred;
   d.model = {identity, identity};
-  d.model[1][0] = -2;
-  d.model[1][4] = 1;  // shear: the normal matrix must be the inverse *transpose*
+  d.model[1].turn[0] = -2;
+  d.model[1].turn[4] = 1;  // shear: the normal matrix must be the inverse *transpose*
   d.material = {{1, 0, 0, 1}, 0.25f, 0.75f, {0, 0, 3}};
   b.draw3(d);
   b.overlay_step({});
@@ -255,7 +256,8 @@ TEST(View3dPrepare, ALampsStepsAreItsOwnAndTheirMeanFollowsWhereItOnlyDims) {
     aside[12] = 1;
     scene::Draw3 d;
     d.domain = RadiometricDomain::SceneReferred;
-    d.model = moves ? std::vector{identity, aside, identity, aside} : std::vector{identity};
+    d.model = {identity};
+    if (moves) d.model = {identity, aside, identity, aside};
     b.draw3(d);
     b.overlay_step({});
     const auto desc = b.finish();
@@ -444,6 +446,51 @@ TEST(View3dPrepare, SurfacesKeepTheirDrawIndicesAndStepCounts) {
   EXPECT_EQ(p.surfaces[0].vertices(0), 0u);
   EXPECT_EQ(p.surfaces[1].vertices(1), p.surfaces[0].layout.bytes() + p.surfaces[1].layout.draw_offset(1));
   EXPECT_EQ(p.surfaces[1].triangles(1), p.surfaces[0].layout.bytes() + p.surfaces[1].layout.index_offset(1));
+}
+
+// The images follow every other record, a head and an entry for each, and a draw without one has a record as before.
+TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
+  using enum schema::SurfaceMapKind;
+  scene::Draw3 d;
+  d.model = {identity};
+  d.mesh.bytes[0] = 7;
+  const auto with = [&](std::vector<schema::SurfaceMapKind> kinds) {
+    scene::Draw3 o = d;
+    for (const auto kind : kinds) {
+      scene::SurfaceMap m;
+      m.kind = kind, m.image.bytes[0] = std::uint8_t(kind) + 1;
+      m.to_image = {1, 2, 3, 4, 5, 6};
+      m.strength = .5f, m.uv_set = kind == Occlusion, m.alpha = kind == Color;
+      o.maps.push_back(m);
+    }
+    return o;
+  };
+  const auto of = [&](std::vector<scene::Draw3> draws) {
+    scene::DescriptionBuilder b;
+    b.view(ortho());
+    for (auto& o : draws) b.draw3(o);
+    return prepare_view(*b.finish(), preset(), {});
+  };
+  const auto none = of({d, d, d}), p = of({with({Color, Normal, Occlusion}), d, with({MetalRoughness})});
+  EXPECT_TRUE(none.images.empty());
+  EXPECT_EQ(none.record_count, 3u);
+  ASSERT_EQ(p.images.size(), 2u);
+  EXPECT_EQ(p.record_count, 5u);  // six entries
+  EXPECT_EQ(p.images[0].draw, 0u);
+  EXPECT_EQ(p.images[0].first, 3 * kImagesARecord);
+  EXPECT_EQ(p.images[1].draw, 2u);
+  EXPECT_EQ(p.images[1].first, 3 * kImagesARecord + 4);
+  EXPECT_EQ(std::memcmp(&p.records[1], &none.records[1], sizeof(DrawRecord)), 0);
+  EXPECT_EQ(p.records[0].meta[0] >> 2, (1u << 0 | 1u << 2 | 1u << 3) | p.images[0].first << 6);
+  EXPECT_EQ(p.records[2].meta[0] >> 2, 1u << 1 | p.images[1].first << 6);
+  abi::SurfaceImage e[4];
+  std::memcpy(e, reinterpret_cast<const std::byte*>(p.records.data()) + p.images[0].first * sizeof e[0], sizeof e);
+  EXPECT_EQ(std::vector(e[1].u, e[1].u + 3), (std::vector<float>{1, 3, 5}));
+  EXPECT_EQ(std::vector(e[1].v, e[1].v + 3), (std::vector<float>{2, 4, 6}));
+  EXPECT_EQ(e[1].bits, 2u);
+  EXPECT_EQ(e[2].bits, 0u);
+  EXPECT_EQ(e[3].bits, 1u);
+  EXPECT_EQ(e[3].strength, .5f);
 }
 
 TEST(View3dPrepare, RefusesLeavesOfAnotherShutterAndMissingCardResources) {

@@ -32,6 +32,15 @@ def test_lines_stand_as_far_apart_as_manim_sets_them(spacing):
     assert t.height - plain.height == pytest.approx(3 * (line - .975) * 30 / 72, abs=1e-3)
 
 
+@pytest.mark.parametrize("spacing", [-1, 0, 1, 2.5])
+def test_the_font_size_is_the_types_however_far_apart_its_lines_stand(spacing):
+    """It read 66.5 where the lines were set apart by moving letters."""
+    t = P.Text("nab\nnab\nnab", font_size=48, line_spacing=spacing)
+    assert t.font_size == pytest.approx(48) and len(t) == 9 and t.font_size == pytest.approx(48)
+    t.font_size = 24
+    assert t.font_size == pytest.approx(24) and t.node.scale[1] == pytest.approx(.5)
+
+
 def test_a_text_that_says_nothing_or_has_one_line_stays_one_path():
     assert not P.Text("nab\nnab").glyphs_declared and not P.Text("nab", line_spacing=2).glyphs_declared
     assert P.Text("nab", line_spacing=2).height == P.Text("nab").height
@@ -70,17 +79,22 @@ def test_an_area_breaks_the_text_and_keeps_its_lines_apart():
     assert "\n" not in t.text and t.height == pytest.approx(P.Text(WORDS).height, abs=1e-6)
 
 
-def test_a_container_that_breaks_the_text_by_its_own_width_refuses_the_distance_by_name():
+def test_a_container_that_breaks_the_text_by_its_own_width_keeps_the_distance():
+    """The build sets those lines, and it is told how far apart: as an area that breaks the same text."""
     def column(text, **more):
+        t = P.Text(text, line_spacing=1.4)
         s = P.Scene()
-        s.add(P.Flex(P.Text(text, line_spacing=1), direction="column", **more))
+        s.add(P.Flex(t, direction="column", **more))
         s.to_wire()
+        return t
 
-    column("nab\nnab")
-    column("nab", width=5)
-    for text in (WORDS, "nab\nnab"):
-        with pytest.raises(ValueError, match=r"line_spacing=1 is not kept there: place it in an area"):
-            column(text, width=5)
+    lines = column("nab\nnab", width=5)
+    assert lines.height == pytest.approx(P.Text("nab\nnab", line_spacing=1.4).height, abs=1e-6)
+    wrapped, area = column(WORDS, width=3.2), P.Text(WORDS, line_spacing=1.4)
+    P.Grid(width=3.2, height=99, areas=["a"]).area("a").place(area)
+    assert area.text.count("\n") >= 2
+    assert (wrapped.width, wrapped.height) == pytest.approx((area.width, area.height), abs=1e-4)
+    assert wrapped.height > 1.2 * P.Text(area.text).height
 
 
 def test_a_text_takes_its_layer_and_its_outline_where_it_is_made():

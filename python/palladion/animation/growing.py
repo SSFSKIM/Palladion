@@ -65,6 +65,7 @@ class GrowFromPoint(Recorded):
         if not by_parts:
             self._start(target)
         if self.point_color is not None:
+            target._keeps_pictures = True  # as `Indicate`'s
             target.set_color(self.point_color)
 
     def _set_up(self) -> dict:
@@ -183,10 +184,14 @@ class GrowArrow(GrowFromPoint):
             if _moves(arrow) else {}
 
     def _plan(self, compiler) -> None:
-        """Whether the arrow's updating is suspended while it grows, by this or by a group it is in: then it
-        grows as it stood when the play started."""
-        asked = [vars(x).get("suspend_mobject_updating") for x in (self, *compiler._ancestors(self))]
-        self.__dict__["_held"] = any(asked)
+        """Whether how far each part is from the arrow's start is taken as the play starts: where the arrow's
+        updating is suspended, by this or by a group it is in, so that it grows as it stood then; and in a group
+        where its place alone follows a value, which leaves that as it is, for a lagged group refuses a live read."""
+        from palladion.timeline.composition import AnimationGroup
+
+        groups = compiler._ancestors(self)
+        self.__dict__["_held"] = any(vars(x).get("suspend_mobject_updating") for x in (self, *groups)) \
+            or any(isinstance(x, AnimationGroup) for x in groups) and not _bends(self.mobjects[0])
         super()._plan(compiler)
 
     def changes(self) -> list[Change]:
@@ -216,8 +221,14 @@ class GrowArrow(GrowFromPoint):
 
 def _moves(arrow) -> bool:
     """Whether the points or the place of a part of `arrow` follow a value."""
-    return any(is_expr(fold(c)) for m in arrow.family_members_with_points() if m.node is not None
-               for c in (*m.node.base("translation"), *(np.ravel(m._local_points(False)) if m.expression_points else ())))
+    return _bends(arrow) or any(is_expr(fold(c)) for m in arrow.family_members_with_points() if m.node is not None
+                                for c in m.node.base("translation"))
+
+
+def _bends(arrow) -> bool:
+    """Whether the points of a part of `arrow` follow a value."""
+    return any(is_expr(fold(c)) for m in arrow.family_members_with_points() if m.node is not None and m.expression_points
+               for c in np.ravel(m._local_points(False)))
 
 
 def _first_point(arrow):

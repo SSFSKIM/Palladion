@@ -17,6 +17,7 @@ import sys
 import unicodedata
 import weakref
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from fractions import Fraction
 from typing import NamedTuple
 from pathlib import Path as FsPath
@@ -31,12 +32,15 @@ from palladion.ir.builder import builder
 from palladion.ir.diagnostics import DiagnosticError
 
 from . import lighting
+from . import meshes
 from . import nodes as N
+from . import shaders
 from . import timing as T
 from .invocation import scene_script
 
 SDK = "palladion-sdk/0"
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
+_FILE = re.compile("sha256:([0-9a-f]{64})")  # a font file in a text's style
 _NONE = 0xFFFFFFFF  # GeneratedClip.first and last without a picture
 
 
@@ -136,6 +140,7 @@ class Scene:
         self._sounds: list[tuple] = []  # digest, interval, at_end, offset, delay, gain_db, name (`sound`)
         self._layout_poses: list[N.LayoutPose] = []
         self._view_group: N.Node | None = None
+        self.effects: list[shaders.Shader] = []  # done to the whole picture, in this order
         if _register:  # a private measurement wire is never a script to report or materialize
             _made.append(weakref.ref(self, _made.remove))
 
@@ -169,8 +174,8 @@ class Scene:
     @property
     def blobs(self) -> tuple[Blob, ...]:
         """The external blobs the scene names, one each, in the order of the package's
-        blob table (by digest, as `to_wire` writes it). A copy: changing it changes
-        nothing in the scene."""
+        blob table (by digest, as `to_wire` writes it, which adds the font files its texts
+        name, role "font"). A copy: changing it changes nothing in the scene."""
         return tuple(Blob(d.hex(), *self._blobs[d]) for d in sorted(self._blobs))
 
     def narration(self, sha256: str, *, size: int, duration_flicks: int, key: str | None = None, text: str = "",
@@ -407,6 +412,11 @@ class Scene:
         self._layout_poses.append(pose)
         return pose
 
+    def stand_in(self, groups: Mapping[int, N.Node]) -> None:
+        """The layout poses of an item go to the group that now stands in its container for it, by the item's id."""
+        self._layout_poses = [replace(p, sets=tuple((groups.get(id(n), n), *rest) for n, *rest in p.sets))
+                              for p in self._layout_poses]
+
     @staticmethod
     def _pose_rate(rate: Callable | None, what: str):
         if rate is None:
@@ -448,7 +458,7 @@ class Scene:
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
-                 "_blobs", "_narrations", "_generated", "_sounds", "_layout_poses", "_view_group",
+                 "_blobs", "_narrations", "_generated", "_sounds", "_layout_poses", "_view_group", "effects",
                  "_default_lamps", "_fills")
     _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
 
@@ -886,6 +896,7 @@ class _Emitter:
         self._resource_index: dict[bytes, int] = {}
         self._mesh_index: dict[tuple, int] = {}
         self._strings: dict[str, int] = {}
+        self._fonts: set[bytes] = set()  # the digests of the font files the styles name
         # Equal tables are written once and shared (a buffer may be a DAG): most
         # nodes repeat the same constants, provenance lines and property lists.
         self._shared: dict[tuple, int] = {}
@@ -1128,19 +1139,44 @@ class _Emitter:
                 fb.ParametricSurfaceAddVSamples(b, n.samples[1])
                 st, src = fb.SurfaceSource.ParametricSurface, fb.ParametricSurfaceEnd(b)
             else:
-                shared = tuple(map(id, n.mesh))  # of arrays that the scene's nodes keep alive
+                # What images lie by, where there are some: the same mesh without any keeps its bytes.
+                by_normal = [m for m in n.maps if m.kind == "normal"]
+                skin = (n.uvs, n.uvs2, n.tangents if by_normal else None) if n.maps else (None, None, None)
+                made = bool(by_normal and n.tangents is None and (n.uvs, n.uvs2)[by_normal[0].uv_set] is not None)
+                # of arrays that the scene's nodes keep alive
+                shared = (*map(id, n.mesh), *(a is not None and id(a) for a in skin), made and by_normal[0].uv_set + 1)
                 r = self._mesh_index.get(shared)
                 if r is None:
                     positions, indices, normals = n.mesh
+                    if made:
+                        positions, indices, normals, *skin = meshes.with_tangents(n.mesh, skin, by_normal[0].uv_set)
                     fields = [(fb.MeshDataAddPositions, positions), (fb.MeshDataAddIndices, indices)]
                     if normals.size:  # none: no field, so a flat mesh's bytes are what they were before it
                         fields.append((fb.MeshDataAddNormals, normals))
+                    fields += [(add, a) for add, a in zip((fb.MeshDataAddUvs, fb.MeshDataAddUvs2, fb.MeshDataAddTangents), skin,
+                                                          strict=True) if a is not None]
                     r = self._mesh_index[shared] = self.resource(self._flat_resource(fb.MeshDataStart, fields,
                                                                                      fb.MeshDataEnd))
                 fb.MeshResourceStart(b)
                 fb.MeshResourceAddData(b, fb.CreateResourceRef(b, r))
                 st, src = fb.SurfaceSource.MeshResource, fb.MeshResourceEnd(b)
             by = self.color_by(n.color_by) if n.color_by is not None else None
+            maps = None
+            if n.maps:
+                each = []
+                for m in sorted(n.maps, key=lambda m: N.SURFACE_MAPS[m.kind]):
+                    use = self.paint_use(n, m.paint)
+                    fb.SurfaceMapStart(b)
+                    fb.SurfaceMapAddKind(b, N.SURFACE_MAPS[m.kind])
+                    fb.SurfaceMapAddPaint(b, use)
+                    fb.SurfaceMapAddUvSet(b, m.uv_set)
+                    fb.SurfaceMapAddStrength(b, m.strength)
+                    fb.SurfaceMapAddAlpha(b, m.alpha)
+                    each.append(fb.SurfaceMapEnd(b))
+                fb.SurfaceStartMapsVector(b, len(each))
+                for m in reversed(each):
+                    b.PrependUOffsetTRelative(m)
+                maps = b.EndVector()
             lines = None
             if n.lines is not None:
                 fb.SurfaceLinesStart(b)
@@ -1160,6 +1196,8 @@ class _Emitter:
                 fb.SurfaceAddLines(b, lines)
             if not n.casts_shadows:
                 fb.SurfaceAddCastsShadows(b, False)
+            if maps is not None:
+                fb.SurfaceAddMaps(b, maps)
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Camera):
             fb.CameraStart(b)
@@ -1183,6 +1221,8 @@ class _Emitter:
             if n.trim_mode != fb.TrimMode.Proportion:
                 fb.GlyphAddTrimMode(b, n.trim_mode)
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
+        if isinstance(n, (shaders.Shader, shaders.ShaderValue)):
+            return shaders.write(self, n)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
@@ -1348,6 +1388,8 @@ class _Emitter:
         fb.ImagePaintAddData(b, fb.CreateResourceRef(b, r))
         fb.ImagePaintAddPixelated(b, n.pixelated)
         fb.ImagePaintAddTinted(b, n.tinted)
+        fb.ImagePaintAddWrapU(b, n.wrap[0])
+        fb.ImagePaintAddWrapV(b, n.wrap[1])
         return n.KIND, fb.ImagePaintEnd(b)
 
     def layout_table(self, table: str, members: dict) -> int:
@@ -1422,6 +1464,7 @@ class _Emitter:
     def style(self, st: N.TextStyle) -> int:
         b = self.b
         family = self.string(st.font_family)
+        self._fonts.update(map(bytes.fromhex, _FILE.findall(st.font_family)))
         fb.TextStyleStart(b)
         fb.TextStyleAddFontFamily(b, family)
         fb.TextStyleAddFontSize(b, float(st.font_size))
@@ -1702,7 +1745,8 @@ class _Emitter:
             fb.CueAddTime(b, c.time)
             cue_offsets.append(fb.CueEnd(b))
 
-        digests = sorted(s._blobs)
+        named = self._blob_table()
+        digests = sorted(named)
         clip_offsets = []
         for digest, iv, duration, key, text, words, cue_grade in s._narrations:
             if id(iv) not in self.interval_index:
@@ -1804,6 +1848,13 @@ class _Emitter:
             if id(s._view_group) not in self.node_index:
                 raise SceneInvalid(self._absent("the view group", s._view_group), s._view_group.site)
             view_group = self.node_index[id(s._view_group)]
+        effects = []
+        for e in s.effects:
+            if id(e) in self.node_index:
+                effects.append(self.node_index[id(e)])
+            elif only is None:
+                raise SceneInvalid(self._absent("an effect of the picture", e), e.site)
+        effects_vec = b.CreateNumpyVector(np.asarray(effects, np.uint32)) if effects else None
         reads_vec = self.vector(fb.CompositionStartReadsVector, reads)
         nodes_vec = self.vector(fb.CompositionStartNodesVector, node_offsets)
         tracks_vec = self.vector(fb.CompositionStartTracksVector, track_offsets)
@@ -1829,6 +1880,8 @@ class _Emitter:
             fb.CompositionAddGenerated(b, generated_vec)
         if sounds_vec is not None:
             fb.CompositionAddSounds(b, sounds_vec)
+        if effects_vec is not None:
+            fb.CompositionAddEffects(b, effects_vec)
         if s._view_group is not None:  # none: no field, as before the member
             fb.CompositionAddViewGroup(b, view_group)
         if s.look not in (None, "film"):  # which a wire that states none reads as
@@ -1844,8 +1897,8 @@ class _Emitter:
             fb.ResourceEntryAddSize(b, len(r))
             entries.append(fb.ResourceEntryEnd(b))
         blobs = []
-        for digest in sorted(s._blobs):
-            size, role = s._blobs[digest]
+        for digest in digests:
+            size, role = named[digest]
             r_off = self.string(role) if role else None
             fb.BlobStart(b)
             fb.BlobAddDigest(b, fb.CreateBlobDigest(b, fb.BlobHashAlgorithm.Sha256, digest))
@@ -1870,6 +1923,14 @@ class _Emitter:
         fb.ScenePackageAddBuildInfo(b, info)
         b.Finish(fb.ScenePackageEnd(b), file_identifier=b"PLIR")
         return container.write_wire(bytes(b.Output()), self.resources)
+
+    def _blob_table(self) -> dict[bytes, tuple[int, str]]:
+        """The scene's blobs and its texts' font files, which are bytes the package reads like any other."""
+        if not self._fonts:
+            return self.s._blobs
+        from palladion import files
+
+        return {**{d: (files.size(d.hex()), "font") for d in self._fonts}, **self.s._blobs}
 
     def track(self, node: int, pid: int, clips: list[N.Clip]) -> int:
         b = self.b

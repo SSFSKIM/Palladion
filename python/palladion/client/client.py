@@ -31,12 +31,16 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import flatbuffers
 
 from . import protocol
 from . import wire_fb as w
 from .protocol import ProtocolError
+
+if TYPE_CHECKING:
+    from . import vector  # imports numpy, which most uses of a client don't need
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -509,7 +513,7 @@ class Math:
 @dataclass(frozen=True)
 class Text:
     source: str
-    font: str = ""          # a bundled family; empty is the default text family
+    font: str = ""          # a linked family, or an author's files by digest (palladion_typeset.h, Fonts); empty is the default
     weight: int = 0         # CSS weight 100-900; 0 is 400
     italic: bool = False
     wrap_width: float = 0.0  # em; 0 sets the text on one line
@@ -739,6 +743,7 @@ def decode_measure(payload: bytes) -> list[Measurement]:
 # (Welcome, Queued, Started, Result: a few KiB), so a peer still sending past it is not
 # answering the stop.
 _LAST_READ = 64 << 10
+_DRAWS_WITH = "palladiond: drawing with the package's shaders "  # cpp/daemon/jobs/src/loop_request.cpp
 
 
 def _above_stdio(fd: int) -> int:
@@ -987,6 +992,19 @@ class Client:
             return self._log_path().read_text(errors="replace")[-2000:].strip()
         except OSError:
             return "(no log)"
+
+    def _lost_the_gpu(self) -> str:
+        """Where the daemon that just went away wrote that its GPU was lost: that, and the shaders of the
+        author's that it drew with, which may have asked too much of it."""
+        drew = lost = ""
+        for line in self._log_tail().splitlines():
+            if ": serving build " in line:
+                drew = lost = ""
+            if line.startswith(_DRAWS_WITH):
+                drew = f" while it drew with the shaders {line[len(_DRAWS_WITH):]}"
+            if line.startswith("[gpu] device lost: "):
+                lost = line
+        return f"; it lost the GPU{drew} ({lost})" if lost else ""
 
     def _handshake(self, sock: socket.socket) -> bool | None:
         """True when connected; False when the daemon vanished mid-handshake; None when
@@ -1240,10 +1258,11 @@ class Client:
                                 "sending it again")
                     continue
                 died_running.append(dead)
+                lost = self._lost_the_gpu()
                 if (len(died_running) == 1 and self.replay and job in self.replayable and not e.withdrawn
                         and not e.turned):
                     self.report(f"palladiond pid {dead} went away while running job {job}, which may have executed; "
-                                "the job is replayable, so running it again")
+                                f"the job is replayable, so running it again{lost}")
                     continue
                 self.connect()  # the daemon others need; its start is reported
                 if len(died_running) > 1:
@@ -1256,7 +1275,7 @@ class Client:
                     why = "this client does not replay jobs"
                 else:
                     why = "the job is not replayable"
-                raise DaemonDied(f"palladiond pid {dead} went away while running job {job}; not run again: {why}; "
+                raise DaemonDied(f"palladiond pid {dead} went away while running job {job}{lost}; not run again: {why}; "
                                  f"see {self._log_path()}") from None
 
     def _await(self, job: str, request: int, deadline: float | None, queue_timeout: float | None,
@@ -1672,6 +1691,39 @@ class Client:
         if self.roots.cache is None:
             raise ValueError("measure needs a cache root: Client(roots=Roots.for_project(...))")
         return decode_measure(self.call("measure", encode_measure(items), deadline=deadline).payload)
+
+    def import_svg(self, file: bytes, *, width: float | None = None, height: float | None = None,
+                   deadline: float | None = 150.0) -> vector.SvgPicture:
+        """The parts of an SVG file (its bytes; compressed or not), as nodes to make objects of. What it draws
+        is made as wide as `width` or as high as `height`, in scene units, and 2 high with neither, as
+        Manim's SVGMobject. JobFailed whose message begins with "SVG_UNREADABLE: " where the file can't be
+        read, or draws nothing that has the size asked for."""
+        from . import vector
+
+        return vector.decode_import(self.call("import_svg", vector.encode_import(width, height), (file,),
+                                              deadline=deadline).resources)
+
+    def trace_picture(self, file: bytes, labels: bytes | None = None, *, deadline: float | None = 150.0, **how) -> bytes:
+        """A picture file (PNG, JPEG, WebP or GIF; its bytes) as an SVG file: its areas closed, its lines as strokes
+        along their middle. `labels` is another picture of its size, and `how` what `vector.encode_trace` takes. JobFailed
+        whose message begins with "PICTURE_UNREADABLE: " where there is nothing to trace."""
+        from . import vector
+
+        given = (file,) if labels is None else (file, labels)
+        return vector.decode_trace(self.call("trace_picture", vector.encode_trace(**how), given, deadline=deadline).resources)
+
+    def shape(self, op: str, paths: Sequence[vector.Path], *, distance: float = 0.0, join: str = "round",
+              miter_limit: float = 4.0, radii: float | Sequence[float] = (),
+              deadline: float | None = 150.0) -> vector.Shape:
+        """An operation on filled paths, with exact curves. `op` is "union", "intersection", "difference" (the
+        first without the others) or "exclusion" of any number of them; or, of one, "outset" by
+        `distance` (inward below 0), with `join` "round", "bevel" or "miter" at the corners that open; or
+        "round", its corners by `radii`: one for all, or one for each of `Shape.corners` in their order.
+        JobFailed whose message begins with "SHAPE_OP_FAILED: " where no result holds up against the paths."""
+        from . import vector
+
+        payload = vector.encode_shape(op, paths, distance=distance, join=join, miter_limit=miter_limit, radii=radii)
+        return vector.decode_shape(self.call("shape", payload, deadline=deadline).resources)
 
     def shutdown(self) -> None:
         """Stops the daemon after the jobs queued ahead of this request. A daemon that

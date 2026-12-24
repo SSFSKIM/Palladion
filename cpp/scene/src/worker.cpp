@@ -76,7 +76,8 @@ namespace detail {
 /// Everything a memoized geometry step reads (its sources' input list, D7): the node (its
 /// constants: the curve's, ExprPath's or LinearPath's program (a switch's drawn alternate's: its Choice says which), the curve's parameter range and declared cuts,
 /// the morph's bake, the path operations and their source, a glyph's items); every value its
-/// live reads took, in the step's order; the instant if its expressions read time themselves;
+/// live reads took, in the step's order, and the instant if its expressions read time themselves,
+/// or, of a curve, the values its expressions make of the two (SourcePrep::curve_split);
 /// a glyph's or a switch's Choice; a morph's progress; a trim's and dash's TrimStart, TrimEnd and DashOffset;
 /// a curve's tolerance exponent. A warp, a box read in a frame and every other source are run as
 /// they are (D3; open.cpp sets which nodes come here).
@@ -86,13 +87,22 @@ ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::E
   const eval::NodePrep& p = o.e->nodes[i];
   const eval::EvaluatedNode& n = node(sc, i);
   const eval::SourcePrep& source = p.drawn(n);
-  const std::span<const std::uint32_t> reads = o.e->reads_taken(step, sc);
-  const bool time = p.switches ? source.own_time : o.varies->geometry_time(i);
   Encoder h("palladion.scene.memo.geometry.v1");
-  h.u32(i).u64(reads.size());
-  for (std::uint32_t r : reads) h.u64(bits(sc.reads[r]));
-  h.u8(time ? 1 : 0);
-  if (time) h.u64(std::uint64_t(t));
+  h.u32(i).u8(source.curve_split ? 1 : 0);
+  if (source.curve_split) {
+    const eval::Program& instant = source.curve_split->instant;
+    std::vector<double> values(instant.output_count());
+    instant.evaluate(eval::Point{eval::FrameGrid::seconds(t), {}, sc.reads}, std::span<double>(values));
+    h.u64(values.size());
+    for (double v : values) h.u64(bits(v));
+  } else {
+    const std::span<const std::uint32_t> reads = o.e->reads_taken(step, sc);
+    const bool time = p.switches ? source.own_time : o.varies->geometry_time(i);
+    h.u64(reads.size());
+    for (std::uint32_t r : reads) h.u64(bits(sc.reads[r]));
+    h.u8(time ? 1 : 0);
+    if (time) h.u64(std::uint64_t(t));
+  }
   if (p.chooses) h.u64(bits(n[P::Choice][0]));
   if (p.morph) h.u64(bits(n[P::MorphProgress][0]));
   if (p.ops.any) h.u64(bits(n[P::TrimStart][0])).u64(bits(n[P::TrimEnd][0])).u64(bits(n[P::DashOffset][0]));
@@ -137,7 +147,8 @@ std::string effect_difference(const eval::EvaluatedNode& a, const eval::Evaluate
     return "geometry";
   if (a.geometry.path && a.geometry.path != b.geometry.path &&
       (a.geometry.path->verbs != b.geometry.path->verbs || a.geometry.path->complete != b.geometry.path->complete ||
-       (!a.geometry.path->complete && a.geometry.path->refusal != b.geometry.path->refusal) ||
+       (!a.geometry.path->complete &&
+        (a.geometry.path->refusal != b.geometry.path->refusal || a.geometry.path->loose != b.geometry.path->loose)) ||
        a.geometry.path->points.size() != b.geometry.path->points.size() ||
        std::memcmp(a.geometry.path->points.data(), b.geometry.path->points.data(),
                    a.geometry.path->points.size() * sizeof(double)) != 0))
@@ -214,7 +225,7 @@ bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optiona
          a->interpolation == b->interpolation && a->premultiplied == b->premultiplied && bits(a->place, b->place) &&
          bits(a->from, b->from) && bits(a->to, b->to) && a->source == b->source && bits(a->sigma, b->sigma) &&
          std::bit_cast<std::uint64_t>(a->alpha) == std::bit_cast<std::uint64_t>(b->alpha) && a->tinted == b->tinted &&
-         a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size;
+         a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size && a->wrap_u == b->wrap_u && a->wrap_v == b->wrap_v;
 }
 
 /// The first difference between a scene a worker ran steps in (`a`) and the scene evaluated in
@@ -244,11 +255,12 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
         return at + "property " + std::to_string(k);
     if (!transform_stale && ((!exempt && !bits(x.world, y.world)) || !bits(x.local, y.local))) return at + "transform";
     if ((!paint_stale && x.visible != y.visible) ||
-        (!opacity_stale && (!same(x.opacity, y.opacity) || (!exempt && !same(x.stroke_scale, y.stroke_scale)))))
+        (!opacity_stale && (!same(x.opacity, y.opacity) || !same(x.within, y.within) || (!exempt && !same(x.stroke_scale, y.stroke_scale)))))
       return at + "paint";
     if (!stale.gradient[i]) {
       if (!x.paints != !y.paints) return at + "paints";
-      if (x.paints && !(same_paint(x.paints->fill, y.paints->fill) && same_paint(x.paints->stroke, y.paints->stroke)))
+      if (x.paints && !(same_paint(x.paints->fill, y.paints->fill) && same_paint(x.paints->stroke, y.paints->stroke) &&
+                         std::ranges::equal(x.paints->maps, y.paints->maps, [](const auto& p, const auto& q) { return same_paint(p, q); })))
         return at + "gradient";
     }
     if (geometry_stale) continue;
@@ -267,7 +279,8 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
     if (x.geometry.path && x.geometry.path != y.geometry.path &&
         (x.geometry.path->verbs != y.geometry.path->verbs || !bits(x.geometry.path->points, y.geometry.path->points) ||
          x.geometry.path->complete != y.geometry.path->complete ||
-         (!x.geometry.path->complete && x.geometry.path->refusal != y.geometry.path->refusal)))
+         (!x.geometry.path->complete &&
+          (x.geometry.path->refusal != y.geometry.path->refusal || x.geometry.path->loose != y.geometry.path->loose))))
       return at + "points";
   }
   if (a.reads.size() != b.reads.size()) return "read count";
@@ -342,8 +355,8 @@ struct Worker::State {
   // reference, on this hold's own lines, and its description keeps it.
   std::weak_ptr<const detail::ResidentHold> hold;
   std::uint64_t epoch = ~std::uint64_t(0);
-  /// D20: this worker's blocks; its last frame's, whose records its next frame may keep (Writer::keep), held until
-  /// that frame is written; and that frame's serial.
+  /// D20: this worker's blocks; its last frame's, whose 2D records its next frame may keep (Writer::keep), held until
+  /// that frame is written, and null where it wrote none; and that frame's serial.
   std::shared_ptr<FrameBlocks> blocks = std::make_shared<FrameBlocks>();
   std::shared_ptr<FrameBlock> last_block;
   std::uint64_t block_serial = 0;
@@ -723,6 +736,7 @@ Worker::StateParts Worker::state_parts() const {
                x.transform_carried.capacity() + x.paint_carried.capacity() + x.paint_vo.capacity() + x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
                (s_->rerun.capacity() + s_->fresh.capacity()) * sizeof(std::uint32_t) +
                s_->hops.capacity() * sizeof(State::Hop);
+  if (const auto h = s_->hold.lock()) out.fixed += h->held3.capacity() * sizeof(detail::Stretch3);
   for (const State::Hop& h : s_->hops) out.fixed += h.run.capacity() * sizeof(std::uint32_t);  // every hop kept, planned or not
   out.owned_nodes = s_->o.owned.size();
   out.draw_slots = s_->o.draw_slots;
@@ -812,6 +826,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     ctx.frame = frame;
     ctx.steps = shutter.steps;
     ctx.resident = hold->generation.get();
+    ctx.held3 = hold->held3;
     ctx.resident_view = &resident;
     ctx.kept = kept;
     ctx.memos = &s.memos;
@@ -829,24 +844,30 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     ctx.pictures = s.pictures;
     ctx.inline_guess = &s.inline_guess;
     detail::Writer w(o, m, step, times, ctx);
-    // The frame's block is the worker's until its next frame, whatever comes of this one: its records may be in it.
+    // The frame's block is the worker's until its next frame, whatever comes of this one, where records are in it.
     struct Last {
       std::shared_ptr<FrameBlock>&last, &made;
-      ~Last() { last = std::move(made); }
-    } last{s.last_block, ctx.block};
+      const std::uint64_t &records, before = records;
+      ~Last() { last = records == before ? nullptr : std::move(made); }
+    } last{s.last_block, ctx.block, s.counts.records_made};
     auto d = w.run(std::move(hold));
-    for (std::size_t u = 0; u < w.unresolved().size(); ++u) {
-      const auto& [node, time] = w.unresolved()[u];
-      const eval::PathRefusal why = eval::path_refusal(w.refusals()[u], time);
-      own.add(why.code, "frame " + std::to_string(frame) + ", node " + std::to_string(node) + ": " + why.text);
-    }
+    eval::settle_incomplete(w.unresolved(), frame, *o.e->pkg->composition(), ev.grid(), own);
     if (d) {
+      for (const eval::IncompleteDraw& x : w.unresolved()) {
+        const auto of = std::ranges::find(d->loose, x.node, &eval::IncompleteDraw::node);
+        if (of == d->loose.end()) d->loose.push_back(x);
+        else if (x.loose.bound > of->loose.bound) *of = x;
+      }
       // Every transform and every light finite, every panel's sides at right angles (validate_snapshot's rules); where one is not, the snapshot's own
       // check names it, with its message.
       bool ok = true;
       for (const CameraStep& c : d->view->steps) ok = ok && finite(c.view_from_world);
-      for (const Draw3& x : d->scene3->draws)
-        for (const Mat4& m4 : x.model) ok = ok && finite(m4);
+      double far = 0;  // the origin's largest coordinate: within float32 of every place in a run, which then is finite
+      for (const double x : d->scene3->origin) far = std::max(far, std::fabs(x));
+      for (const Scene3::Placed& p : d->scene3->runs)
+        if (!(p.run->reach + far < 0x1p126))
+          for (const Draw3& x : p.run->draws)
+            for (const Pose& place : x.model) ok = ok && finite(seen_from(place, d->scene3->origin));
       for (const Card& c : d->scene3->cards) {
         for (const Mat4& m4 : c.plane) ok = ok && finite(m4);
         for (const Draw2& x : c.content->draws) ok = ok && finite(x.transform);
@@ -856,9 +877,9 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
           ok = ok && ir::finite_light(v) && (l.kind != schema::LightKind::Rectangle || ir::square_panel(v.place));
       for (const SkyValue& v : d->scene3->sky.values) ok = ok && ir::finite_light(v);
       for (const Vec3& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
-      ok = ok && w.overlay_finite();  // every overlay record's, checked where it was written
-      if (!ok && o.e->pictures) {  // no snapshot holds them, to name the field
-        own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a gradient or a picture as paint (its place, its blur or what it shows) is not finite");
+      ok = ok && w.effects_finite() && w.overlay_finite();  // every overlay record's, checked where it was written
+      if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field
+        own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a gradient or a picture as paint (its place, its blur or what it shows) is not finite, or a shader's value or reach is no number");
       } else if (!ok) {
         const std::vector<std::uint8_t> bytes = to_snapshot(*d);
         const ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter.steps, ir::producer_snapshot_checks());
@@ -870,15 +891,15 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
   }
   if (ir::self_check()) {
     // The oracle (D4): the opened scene's own evaluator, its bytes and its refusal.
-    // A package with pictures has no snapshots: the description's oracle alone.
-    const bool pictures = o.e->pictures;
+    // A package with pictures or shaders has no snapshots: the description's oracle alone.
+    const bool alone = !o.e->has_snapshots();
     ir::Diagnostics want_d;
-    const auto want = pictures ? std::nullopt : ev.snapshot(frame, shutter, want_d);
-    if (!pictures && (!want != !out || messages(want_d) != messages(own)))
+    const auto want = alone ? std::nullopt : ev.snapshot(frame, shutter, want_d);
+    if (!alone && (!want != !out || messages(want_d) != messages(own)))
       defect(frame, shutter.steps,
              std::string("refused ") + (out ? "by the snapshot only" : (want ? "by N1 only" : "by both, differently")) +
                  "\nN1:\n" + messages(own) + "snapshot:\n" + messages(want_d));
-    if (out && (want || pictures)) {
+    if (out && (want || alone)) {
       if (want) {
         // Against production: byte for byte, or after composing where a draw is in view (D18).
         const detail::Comparison c = detail::compare_with_production(*out, *want, shutter.steps, o.view_depth);
@@ -893,7 +914,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
       if (const std::string d = detail::compare_with_oracle(*out, *oracle); !d.empty()) defect(frame, shutter.steps, d);
     }
   }
-  for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, x.message);
+  for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, {}) = x;
   return out;
 }
 

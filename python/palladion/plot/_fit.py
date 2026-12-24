@@ -96,9 +96,9 @@ def _show(*terms) -> str:
     return "(" + ", ".join(map(_num, terms)) + ")"
 
 
-def words(label, font_size: float, **style) -> Mobject:
+def words(label, font_size: float, font=None, **style) -> Mobject:
     """A label the author gave, for an axis whose numbers have `font_size`: an object as it
-    is, words as `Text`, and a string with a `$` or a backslash as `Tex`, both in `style`."""
+    is, words as `Text` in `font`, and a string with a `$` or a backslash as `Tex`, both in `style`."""
     if isinstance(label, Mobject):
         return label
     if not isinstance(label, str):
@@ -109,7 +109,7 @@ def words(label, font_size: float, **style) -> Mobject:
         return Tex(label, font_size=font_size, **style)
     from palladion.text import Text
 
-    return Text(label, font_size=WORDS * font_size, **style)
+    return Text(label, font_size=WORDS * font_size, font="" if font is None else font, **style)
 
 
 def of_axes(says: str, ranges, lengths, configs, excluded, area, names, numbers, units=("", ""),
@@ -155,7 +155,7 @@ def of_axes(says: str, ranges, lengths, configs, excluded, area, names, numbers,
         p.cross, p.shared, p.least = p.crossed(at), place, least
         while place is not None and p.step < place.step * (1 - 1e-9) and p.coarser():
             pass
-    made = [None if n is None else words(n, config.get("font_size", 36))
+    made = [None if n is None else words(n, config.get("font_size", 36), config.get("font"))
             for n, config in zip(_pair(names, "names", says), configs)]
     if equal:
         for p in plans:
@@ -354,6 +354,8 @@ class Plan:
     def _label(self, v: float, how) -> _Label:
         """The number `v`, made as the axis's number line would, beside a line that is only
         measured on: it will stand the same way beside the finished one."""
+        from .numbers import resize
+
         if self._probe is None:
             from .number_line import NumberLine
 
@@ -365,12 +367,12 @@ class Plan:
         if self.named or self.write is not None:
             given = self.write(v) if self.write is not None else next(m for k, m in self.numbers.items() if float(k) == v)
             color = (self.config.get("decimal_number_config") or {}).get("color")
-            mob = line._dressed(words(given, line.font_size, **({} if color is None else {"color": color})))
+            mob = line._dressed(words(given, line.font_size, line.font, **({} if color is None else {"color": color})))
             text = repr(given) if isinstance(given, str) else f"at {text}"
         elif self.scaling.custom_labels:
             at = float(self.scaling.inverse_function(v))
-            mob, = self.scaling.get_custom_labels([v], unit_decimal_places=_places([at], 1.0))
-            mob.font_size = line.font_size
+            mob, = line._scaled([v], unit_decimal_places=_places([at], 1.0))
+            resize(mob, line.font_size)
             line._dressed(mob, True)
         elif power is not None:
             tex = "0" if v == 0 else rf"{Decimal(repr(v)).scaleb(-power):.{digits}f}\times 10^{{{power}}}{self.unit}"

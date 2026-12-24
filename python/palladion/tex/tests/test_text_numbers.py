@@ -145,7 +145,7 @@ def test_what_is_not_a_text_is_refused_by_name():
         with pytest.raises(ValueError, match=r"its unit is words in that face.*not TeX"):
             P.DecimalNumber(1, unit=unit, font="Noto Serif")
     assert P.DecimalNumber(5, unit=" $", font="Noto Serif").width > P.DecimalNumber(5, font="Noto Serif").width
-    with pytest.raises(ValueError, match='no bundled font family "Arial"'):
+    with pytest.raises(ValueError, match='no font family "Arial" here'):
         P.DecimalNumber(1, font="Arial")
     with pytest.raises(NotImplementedError, match="or a text's with mob_class=Text"):
         P.DecimalNumber(1, mob_class=P.Tex)
