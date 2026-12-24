@@ -1,4 +1,4 @@
-# How fast Palladion makes a finished video, and how good it looks
+# How fast Palladion makes a finished video, how good it looks, and what it can show
 
 C11's record: what was timed and compared, on which scenes, and how far it carries.
 
@@ -28,6 +28,10 @@ the exact picture ([C9's comparison](../../docs/doperpowers/plans/2026-12-24-p1-
 authors' shots and an example), and in [every one of 264 pictures](renderer-quality.md) the present renderer is nearer to it than the one before.
 3D is held against exact pictures since 2026-12-24, [as a viewer sees it](stretch.md): what `main` draws has no shadow from the sky and is
 plainly off where something hides it; with the light that is being built, two of four scenes differ at thin edges only and two still in polished metal.
+
+**What it can show.** Thirteen new authors wanted eight things that the library didn't have on the forty-seventh, first of all lamps that cast shadows, then
+gradients ([their notes](unseen/1/notes.md)). A figure holds for the picture that its shots hold: the four 3D shots above bake their light into thousands of
+coloured meshes, so 256 s is no figure for lit 3D. [Each aim names its level](../../docs/doperpowers/specs/2026-12-11-below-package-design.md), and from the second set on each figure does.
 
 ## How far to trust it
 
