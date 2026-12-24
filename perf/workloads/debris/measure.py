@@ -6,7 +6,7 @@
 Every row is one measurement of one field. The machine's lock is held (`tools/measure --quiet-gpu`) for one row at a
 time (--minutes N: for as many as begin within N), so that other sessions' runs come between them, and the packages are
 made before it is asked for. A row that met another program's work on
-the CPU (over half a processor), or on the GPU, is taken again and never recorded. DIR/rows.jsonl keeps the rows; a
+the CPU (over half a processor; `passes` takes any), or on the GPU, is taken again and never recorded. DIR/rows.jsonl keeps the rows; a
 second start goes on where the first ended, and a file DIR/stop ends the first after its row. --table prints what is there as Markdown. Needs the release build of
 palladion, palladiond, pld-ir, pld-scene, pld-frame-stages and the SDK's compiled parts.
 

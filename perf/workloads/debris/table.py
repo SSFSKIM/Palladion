@@ -40,7 +40,7 @@ def table(rows: list[dict]) -> str:
     out += lines(["field", "steps", "CPU, 1 thread", "of it moving the objects", "CPU, 2 threads", "CPU, all threads", "wall, 2 threads", "wall, all threads"],
                  [[s, k, *(of(s, "describe", steps=k, key=x) for x in ("cpu_ms_1", "advance_ms", "cpu_ms_2", "cpu_ms_16", "wall_ms_2", "wall_ms_16"))]
                   for s in specs for k in ("1", "8") if (s, "describe", None, k) in got])
-    raster = lambda k: k.endswith(".opaque") and "resolve" not in k  # noqa: E731
+    raster = lambda k: k.endswith(".opaque") and "resolve" not in k or ".shutter.view0" in k or ".shutter.view1" in k  # noqa: E731
     out += ["", "### A frame in the loop, ms", ""]
     out += lines(["field", "size", "steps", "a frame", "described before", "pool's CPU", "write", "place + encode", "GPU", "of it raster", "GPU MHz", "frames' GPU MB", "meshes' GPU MB"],
                  [[s, z, k, of(s, "rate", z, k, key="frame_ms"), of(s, "held", z, k, key="frame_ms"), of(s, "rate", z, k, key="cpu_ms", sub=lambda n: n == "pool"),
