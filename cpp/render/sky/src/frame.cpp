@@ -64,6 +64,8 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
     Box world;
     float felt;
   };
+  // Of what has no end nobody can say that it is far.
+  constexpr float kEverywhere = 1e12f;
   std::vector<Thing> things;
   Box all;
   for (const scene::Around::Box& b : d.around->moving) {
@@ -80,7 +82,8 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
       for (int k = 0; k < 3; ++k) aside[k] += std::abs(h[k]);
     D3 lo, hi;
     for (int k = 0; k < 3; ++k) lo[k] = t.middle[k] - aside[k], hi[k] = t.middle[k] + aside[k];
-    if (!std::isfinite(dot(lo, lo) + dot(hi, hi))) continue;  // nowhere: it is in nothing's way either
+    if (!std::isfinite(dot(lo, lo) + dot(hi, hi)) || dot(aside, aside) > double(kEverywhere) * kEverywhere)
+      return {upright({{-kEverywhere, -kEverywhere, -kEverywhere}, {kEverywhere, kEverywhere, kEverywhere}}, t.felt)};
     t.world.take(lo), t.world.take(hi), all.take(lo), all.take(hi);
     things.push_back(t);
   }

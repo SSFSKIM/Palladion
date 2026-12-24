@@ -13,7 +13,7 @@
 // from as well, each thing from where it was in the first. So a frame's light is a function of the frame, whoever draws it and whatever is still kept.
 //
 //   const Lit lit = Lit::of(description, preset, bytes);  // throws std::invalid_argument for one that cannot be drawn
-//   roots.around = [&](GraphBuilder& b, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, const FirstView* first) { return lit.add(b, surfaces, step, whole, opacity, first); };
+//   roots.around = [&](GraphBuilder& b, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest, const FirstView* first) { return lit.add(b, surfaces, step, whole, opacity, nearest, first); };
 //   ... build the graph, make the frame's data, then
 //   described.others = lit.contexts(graph, view, resources, formulas, kept);
 //
@@ -86,9 +86,10 @@ class Lit {
   /// Of a frame with an Around. `bytes`: Casting's.
   static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&, const std::function<std::size_t(const ir::Hash&)>& bytes);
   /// The node of a view over `surfaces`, an engine.surfaces or one of the like; none where nothing is in any light's way.
-  /// `opacity`: the most of any of these surfaces: a thin veil asks fewer rays.
+  /// `opacity`: the most of any of these surfaces: a thin veil asks fewer rays. `nearest`: they are a view's nearest see-through
+  /// ones, which no key view shows: they take nothing from one.
   /// `first`: the view of the same frame whose kSkyNow is to be taken from, for the second of a blurred one.
-  std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1,
+  std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1, bool nearest = false,
                                     const graph::TodayRoots::FirstView* first = nullptr);
   /// The data of the nodes that are not made from the frame's own (loop::Described::others), once the graph is built.
   /// `formulas`: the scene's, for the key views' own surfaces. `kept`: the key views' data by what they are of, for frames near one another to share.

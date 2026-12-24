@@ -52,6 +52,7 @@ struct Lit {
   Surfaces surfaces;
   LampShares shares;
   Bytes around_rest = 0, around_first = 0;  // an address, a handle; 0: all of it arrives
+  U around_room = 0, pad[3]{};              // records of the first
 };
 static_assert(sizeof(Lit) == kLitWords * sizeof(Bytes));
 struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces)
@@ -59,6 +60,7 @@ struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces
   LampShares shares[2];
   struct {
     Bytes rest = 0, first = 0;
+    U room = 0, pad = 0;
   } around[2];
 };
 static_assert(sizeof(FrontLit) == kFrontWords * sizeof(Bytes));
@@ -157,21 +159,22 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   const auto surfaces = [&](U port, U k) {
     return Surfaces{e.address(use(port, k, SurfacesRest)), e.handle(use(port, k, SurfacesK)), e.handle(use(port, k, SurfacesS)), e.handle(use(port, k, SurfacesMore))};
   };
+  const auto bytes_of = [&](U at) { return c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + at].slot].bytes; };
+  const auto room = [&](U port, U k) { return U(bytes_of(use(port, k, AroundRest)) / 8); };
   const auto shares = [&](U port, U first, U nodes) {  // no more than `refusal` lets by
     LampShares out;
     out.room = nodes ? std::numeric_limits<U>::max() : 0;
     if (nodes) out.where = shares_where(*f.source->scene3);
     for (U k = 0; k < nodes; ++k) {
       const U rest = use(port, first + k, LampSharesRest);
-      const auto& slot = c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + rest].slot];
-      out.room = U(std::min<Bytes>(out.room, slot.bytes / 4));
+      out.room = U(std::min<Bytes>(out.room, bytes_of(rest) / 4));
       out.part[k] = {e.address(rest), e.handle(use(port, first + k, LampSharesLight))};
     }
     return out;
   };
   if (!in.at(Seen).empty()) lit.surfaces = surfaces(Seen, 0);
   lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
-  if (!in.at(AllRound).empty()) lit.around_rest = e.address(use(AllRound, 0, AroundRest)), lit.around_first = e.handle(use(AllRound, 0, AroundLightPart));
+  if (!in.at(AllRound).empty()) lit.around_rest = e.address(use(AllRound, 0, AroundRest)), lit.around_first = e.handle(use(AllRound, 0, AroundLightPart)), lit.around_room = room(AllRound, 0);
   std::vector<Bytes> words(head_words(*c.nodes.front()));
   if (const U fronts = in.size() > Front ? U(in[Front].size()) : 0) {
     FrontLit front;
@@ -182,7 +185,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
       lit.kinds |= kFront << glass;
       front.surfaces[glass] = surfaces(Front, k);
       front.shares[glass] = shares(FrontShares, k * each, each);
-      if (!in.at(FrontAround).empty()) front.around[glass] = {e.address(use(FrontAround, k, AroundRest)), e.handle(use(FrontAround, k, AroundLightPart))};
+      if (!in.at(FrontAround).empty()) front.around[glass] = {e.address(use(FrontAround, k, AroundRest)), e.handle(use(FrontAround, k, AroundLightPart)), room(FrontAround, k)};
     }
     std::memcpy(words.data(), &front, sizeof front);
   }
