@@ -9,6 +9,7 @@
 #include "../../../../cpp/eval/tests/scene_build.h"
 #include "palladion/eval/world_layers.h"
 #include "palladion/reference/flat_frame.h"
+#include "leaning.h"
 #include "standing.h"
 
 namespace palladion::reference {
@@ -86,6 +87,77 @@ TEST(Layers, TheirMapsAreTheEvaluators) {
     EXPECT_NEAR(mine->stroke, theirs.map.stroke, 1e-9 * theirs.map.stroke) << k;
   }
   EXPECT_GT(looked, 2500);
+}
+
+// A plane's: what the layout's own camera sees is the layout; one in plan that doesn't turn is the upright card while the
+// camera only moves; and a point of it goes where a point of the world does.
+TEST(Planes, TheirMaps) {
+  std::mt19937_64 r(11);
+  const auto in = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(r); };
+  int looked = 0;
+  for (int k = 0; k < 4000; ++k) {
+    const bool turned = k % 2 != 0;
+    const Pose then = pose(r, true, nullptr), now = pose(r, turned, &then);
+    standing::PlaneLayout l;
+    l.eye = then.mine;
+    l.anchor = {in(-5, 5), in(-3, 3)};
+    l.distance = in(2, 40);
+    const auto& f = l.eye.frame;
+    l.seen = {f[0], f[2], f[4], f[1], f[3], f[5], 0, 0, 1};
+    if (k % 3 == 0) l.seen[6] = in(-0.02, 0.02), l.seen[7] = in(-0.02, 0.02);
+    const P2 p{in(-7, 7), in(-4, 4)};
+    const auto close = [&](P2 a, P2 b, double size, const char* what) { EXPECT_LT(std::hypot(a.x - b.x, a.y - b.y), size) << k << " " << what; };
+
+    // In plan.
+    auto m = standing::onto_plane(l, standing::Drawn::InPlan, l);
+    ASSERT_TRUE(m);
+    const double distance = in(2, 40);
+    if (!turned && k % 3 != 0) {
+      standing::Layers::Layout card;
+      card.stands = S::Stands::World;
+      card.anchor = l.anchor, card.eye = l.eye, card.distance = l.distance, card.seen = {f, 1, 0};
+      const auto seen = standing::Layers::seen_by(card, now.mine, distance);
+      if (seen && seen->z > 0.5) {
+        const auto& a = seen->map;
+        const Nine h = product(standing::plane_seen(l, now.mine, distance, {0, 0, 0, 1}), *m);
+        close(on(h, p), {a[0] * p.x + a[2] * p.y + a[4], a[1] * p.x + a[3] * p.y + a[5]}, 1e-8 * (1 + std::fabs(a[0]) + std::fabs(a[1])) * 10, "the card");
+        EXPECT_NEAR(at(row_of(h, 2), p), seen->z, 1e-9 * seen->z);
+        ++looked;
+      }
+    }
+
+    // As seen, on a plane that turns any way, by its own layout's camera and then by another.
+    std::array<double, 4> q{in(-1, 1), in(-1, 1), in(-1, 1), in(-1, 1)};
+    const double n = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    for (double& v : q) v /= n;
+    l.turn = q;
+    m = standing::onto_plane(l, standing::Drawn::AsSeen, l);
+    ASSERT_TRUE(m);
+    const Nine there = standing::plane_seen(l, l.eye, l.distance, q);
+    if (at(row_of(*m, 2), p) > 1e-3 && at(row_of(l.seen, 2), p) > 0) {
+      close(on(product(there, *m), p), on(l.seen, p), 1e-7, "the layout");
+      EXPECT_GT(at(row_of(there, 2), on(*m, p)), 0) << k;
+    }
+    // The same point of the plane by hand: the anchor, and the two axes that the quaternion's matrix has.
+    const auto [x, y, z, w] = q;
+    const standing::V3 u{1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)}, v{2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)};
+    const P2 c = l.eye.across(), a = on(l.seen, l.anchor);
+    const double co = l.eye.turn.x, si = l.eye.turn.y, d = distance;
+    const P2 uv{in(-3, 3), in(-3, 3)};
+    standing::V3 local{c.x + (co * a.x + si * a.y - l.eye.shift.x) * l.distance / l.eye.lens, c.y + (co * a.y - si * a.x - l.eye.shift.y) * l.distance / l.eye.lens, -(l.eye.forward() + d)};
+    standing::V3 world{};
+    for (std::size_t i = 0; i < 3; ++i) local[i] += uv.x * u[i] + uv.y * v[i];
+    for (std::size_t i = 0; i < 3; ++i) world[i] = l.eye.at[i] + local[0] * l.eye.right[i] + local[1] * l.eye.up[i] - local[2] * l.eye.ahead[i] - now.mine.at[i];
+    const auto dot3 = [](const standing::V3& s, const standing::V3& t) { return s[0] * t[0] + s[1] * t[1] + s[2] * t[2]; };
+    const auto& e = now.mine;
+    const double ahead = dot3(world, e.ahead) - e.forward();
+    if (std::fabs(ahead) < 0.1) continue;
+    const double px = e.lens * (dot3(world, e.right) - e.across().x) / ahead + e.shift.x, py = e.lens * (dot3(world, e.up) - e.across().y) / ahead + e.shift.y;
+    const Nine h = standing::plane_seen(l, e, d, q);
+    close(on(h, uv), {e.turn.x * px - e.turn.y * py, e.turn.y * px + e.turn.x * py}, 1e-9 * (1 + std::fabs(px) + std::fabs(py)) * 100, "a point of the world");
+    EXPECT_NEAR(at(row_of(h, 2), uv), ahead, 1e-9 * (1 + std::fabs(ahead)));
+  }
+  EXPECT_GT(looked, 500);
 }
 
 // ---- frames -------------------------------------------------------------------------------------------------------

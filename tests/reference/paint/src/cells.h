@@ -76,6 +76,9 @@ class Cells {
   const std::shared_ptr<const Ready> ready;
 
  private:
+  // Past what no code tells the integrals over cells on the frame come no nearer: they are many to a pixel.
+  double enough_at(int level) const { return through_ ? std::max(enough_, 5e-6 / integral_tolerance(level)) : enough_; }
+  Rgba split(const Window& of, int level, int i, int j, int depth, double& left) const;
   P2 size_;
   double near_;
   Means means_;

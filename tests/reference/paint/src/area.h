@@ -189,8 +189,6 @@ inline const Rule& rule(int n) {
   return rules[std::size_t(n)];
 }
 
-using reference::operator+;
-using reference::operator*;
 inline Rgba operator+(const Rgba& a, const Rgba& b) { return {a.r + b.r, a.g + b.g, a.b + b.b, a.a + b.a}; }
 inline Rgba operator*(double k, const Rgba& a) { return {k * a.r, k * a.g, k * a.b, k * a.a}; }
 inline double apart(const Rgba& a, const Rgba& b) {
@@ -333,7 +331,8 @@ struct Window {
   int width, height;
   P2 corner{0, 0}, cell_size{1, 1};
   Means means = Means::Encoded;
-  double enough = 1;   // of what an integral may be off by, the part it may be here
+  double enough = 1;   // of what an integral may be off by, the part it may be here; on a plane 20 times it where a cell
+                       // has whole periods in it, as its errors there fall out by chance over a pixel's many
   bool pixels = true;  // the cells are the picture's own pixels
   // Of a drawing on a plane (slant.h) the cells lie on the frame: from there to the picture's coordinates and back.
   struct Through {
@@ -506,7 +505,7 @@ struct Window {
     }
     for (auto in : w.lines) {
       if (through != nullptr) {
-        const Row r = Row{in.a, in.b, -in.c} * through->back;
+        const Row r = product(Row{in.a, in.b, -in.c}, through->back);
         in = {r[0], r[1], -r[2]};
       }
       const mix::Shader::Line l{in.a * cell_size.x, in.b * cell_size.y, in.c - in.a * corner.x - in.b * corner.y};
@@ -526,6 +525,15 @@ struct Window {
       const auto order = [](P2 a, P2 b) { return a.y < b.y || (a.y == b.y && a.x < b.x); };
       const auto [a, b] = std::minmax_element(on.begin(), on.end(), order);
       w.cell.push_back({a->x, a->y, b->x, b->y, 0, kSeam});
+    }
+    // Many of them cut a cell into the square of their number. Where a plane lies far off that is every cell, and a pixel is
+    // the mean of many: there points among them do.
+    constexpr std::ptrdiff_t kMany = 24;
+    const auto seam_cut = [](const Cut& c) { return c.region == kSeam; };
+    if (through != nullptr && std::count_if(w.cell.begin(), w.cell.end(), seam_cut) > kMany) {
+      std::erase_if(w.cell, seam_cut);
+      for (std::uint32_t d : w.candidates)
+        if (!shaders[d].constant() && std::none_of(w.detail.begin(), w.detail.end(), [&](const auto& k) { return k.first == d; })) w.detail.emplace_back(d, 2);
     }
   }
   void arcs(Work& w, int i, int j, P2 o, P2 u, P2 v, double a0, double a1, double tolerance, int depth) const {
@@ -583,6 +591,10 @@ struct Window {
                       std::clamp(b.x, double(i), i + 1.0), std::clamp(b.y, double(j), j + 1.0), 0, kSeam});
   }
 
+  // How finely a blurred picture is made that lies within the cells of another: at 64 cells to its sigma it is off by
+  // 0.003 codes at most, and a finer one would take the time of all its cells for each halving of the other's.
+  static constexpr int kFineInside = 3;
+
   // The integral over a trapezoid that the same draws cover, where some are images of squares: over each part of it that
   // is in one square of each.
   template <class Mix>
@@ -593,7 +605,7 @@ struct Window {
     };
     std::vector<Lines> lines;
     const auto in_cells = [&](Row r) {  // of the picture's coordinates
-      if (through != nullptr) r = r * through->back;
+      if (through != nullptr) r = product(r, through->back);
       return Row{r[0] * cell_size.x, r[1] * cell_size.y, r[2] + r[0] * corner.x + r[1] * corner.y};
     };
     bool flat = true;  // each of the draws has one colour in a part
@@ -675,7 +687,7 @@ struct Window {
     const double left = i, right = i + 1;
     const auto mix = [&](double x, double y) {
       const P2 p = place(x, y);
-      const Rgba v = w.mixer(w.covering, p.x, p.y, ground, level);
+      const Rgba v = w.mixer(w.covering, p.x, p.y, ground, pixels ? level : std::min(level, kFineInside));
       return meant(v, means);
     };
     w.ys.assign({double(j), double(j + 1)});
@@ -741,7 +753,7 @@ struct Window {
             const bool squares = known && std::any_of(w.covering.begin(), w.covering.end(), [&](std::uint32_t d) { return shaders[d].squares(); });
             sum = sum + (constant(w.covering) ? t.area() * mix(0, 0)
                          : squares            ? by_squares(w, t, level, mix, periods)
-                                              : integral(t, level, mix, periods, points(level), enough));
+                                              : integral(t, level, mix, periods, points(level), periods > 0 && through != nullptr ? 20 * enough : enough));
           }
           if (k == sides.size()) break;
           if (sides[k].cut->region != kSeam) w.wind[sides[k].cut->region] += sides[k].cut->dir;

@@ -19,14 +19,14 @@ inline P2 on(const Nine& m, P2 p) {
   const double w = at(row_of(m, 2), p);
   return {at(row_of(m, 0), p) / w, at(row_of(m, 1), p) / w};
 }
-inline Nine operator*(const Nine& p, const Nine& q) {
+inline Nine product(const Nine& p, const Nine& q) {
   Nine out{};
   for (std::size_t i = 0; i < 3; ++i)
     for (std::size_t j = 0; j < 3; ++j)
       for (std::size_t k = 0; k < 3; ++k) out[3 * i + j] += p[3 * i + k] * q[3 * k + j];
   return out;
 }
-inline Row operator*(const Row& r, const Nine& m) {
+inline Row product(const Row& r, const Nine& m) {
   Row out{};
   for (std::size_t j = 0; j < 3; ++j)
     for (std::size_t k = 0; k < 3; ++k) out[j] += r[k] * m[3 * k + j];

@@ -24,7 +24,7 @@ void Cells::draw(Tile& tile, int level, std::int64_t cx, std::int64_t cy, int si
   window.cell_size = cell(level);
   window.corner = {double(cx) * window.cell_size.x, double(cy) * window.cell_size.y};
   window.means = means_;
-  window.enough = enough_;
+  window.enough = enough_at(level);
   window.pixels = false;
   window.through = through_.get();
   auto made = std::make_unique<Window::Level>();
@@ -41,7 +41,6 @@ void Cells::draw(Tile& tile, int level, std::int64_t cx, std::int64_t cy, int si
     made->outlines[r].index(side);
   }
   window.levels[level] = std::move(made);
-  const auto unsure = [](int) { throw Refused("stripes or a blur too fine to be sure of, in a blurred picture"); };
   Window::Work work(window);
   if (alike(level, window.corner, window.corner + P2{side * window.cell_size.x, side * window.cell_size.y})) {
     window.width = 1;
@@ -49,11 +48,62 @@ void Cells::draw(Tile& tile, int level, std::int64_t cx, std::int64_t cy, int si
     return;
   }
   tile.v.resize(std::size_t(side) * std::size_t(side));
-  for (int j = 0; j < side; ++j) window.row(work, level, j, false, nullptr, &tile.v[std::size_t(j) * std::size_t(side)], unsure);
+  std::vector<std::pair<int, int>> unsure;
+  for (int j = 0; j < side; ++j)
+    window.row(work, level, j, false, nullptr, &tile.v[std::size_t(j) * std::size_t(side)], [&](int i) { unsure.push_back({i, j}); });
+  for (const auto& [i, j] : unsure) {
+    double left = 0;  // of it, what is still not sure
+    tile.v[std::size_t(j) * std::size_t(side) + std::size_t(i)] = split(window, level, i, j, 1, left);
+    if (left > 0.02) throw Refused("stripes or a blur too fine to be sure of, in a blurred picture");
+  }
   if (std::all_of(tile.v.begin(), tile.v.end(), [&](const Rgba& c) { return c == tile.v.front(); })) {
     tile.same = tile.v.front();
     tile.v = {};
   }
+}
+
+// A cell in which there is detail too fine for a few points, as the mean of 16 smaller ones, and so on for those.
+Rgba Cells::split(const Window& of, int level, int i, int j, int depth, double& left) const {
+  constexpr int parts = 4, most = 4;
+  OverlayOptions options;
+  options.threads = 1;
+  Window window(ready, options);
+  window.width = window.height = parts;
+  window.cell_size = {of.cell_size.x / parts, of.cell_size.y / parts};
+  window.corner = of.corner + P2{i * of.cell_size.x, j * of.cell_size.y};
+  window.means = means_;
+  window.enough = enough_at(level) * (1 << (2 * std::min(depth, 3)));
+  window.pixels = false;
+  window.through = through_.get();
+  auto made = std::make_unique<Window::Level>();
+  const auto& outlines = of.level(level).outlines;
+  made->outlines.resize(outlines.size());
+  for (std::size_t r = 0; r < outlines.size(); ++r) {
+    for (const std::uint32_t k : outlines[r].row(j)) {
+      Edge q = outlines[r].edges[k];
+      q = {(q.xa - i) * parts, (q.ya - j) * parts, (q.xb - i) * parts, (q.yb - j) * parts, q.dir};
+      if (q.yb <= 0 || q.ya >= parts || std::min(q.xa, q.xb) >= parts || !(q.ya < q.yb)) continue;
+      made->outlines[r].edges.push_back(q);
+    }
+    made->outlines[r].index(parts);
+  }
+  window.levels[level] = std::move(made);
+  std::array<Rgba, parts * parts> v;
+  std::vector<std::pair<int, int>> unsure;
+  Window::Work work(window);
+  for (int y = 0; y < parts; ++y) window.row(work, level, y, false, nullptr, &v[std::size_t(y * parts)], [&](int x) { unsure.push_back({x, y}); });
+  for (const auto& [x, y] : unsure) {
+    if (depth == most) {
+      left += 1.0 / (parts * parts);
+      continue;
+    }
+    double under = 0;
+    v[std::size_t(y * parts + x)] = split(window, level, x, y, depth + 1, under);
+    left += under / (parts * parts);
+  }
+  Rgba sum;
+  for (const Rgba& c : v) sum = sum + (1.0 / (parts * parts)) * c;
+  return sum;
 }
 
 std::pair<P2, P2> Cells::bounds() const {

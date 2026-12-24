@@ -134,7 +134,7 @@ Slant::Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int
     // The parts of the shutter that one moment's frame serves: in each no size in sight, nor distance, is far from its.
     constexpr int most = 64;
     const auto alike = [&](const Stance& from, const Stance& to) {
-      const Nine m = to.to * from.back;
+      const Nine m = product(to.to, from.back);
       for (P2 p : grid) {
         if (!in_sight(from, p)) continue;
         const P2 u = on(from.back, p);
@@ -170,8 +170,8 @@ Slant::Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int
     }
     part->stance = *stance;
     auto through = std::make_shared<area::Window::Through>();
-    through->forth = stance->to * plane.drawing;
-    through->back = *to_picture * stance->back;
+    through->forth = product(stance->to, plane.drawing);
+    through->back = product(*to_picture, stance->back);
     // How large the picture is on the frame at most, where it is in sight.
     double large = 0;
     for (P2 p : grid)
@@ -187,9 +187,9 @@ Slant::Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int
     };
     static std::atomic<std::int64_t> serial{0};
     part->serial = ++serial;
-    // At a quarter of a pixel, level 2, a chord lies as near its curve as a flat drawing's.
+    // At a quarter of a pixel, level 2, a chord lies as near its curve as a flat drawing's, and an integral is as near.
     part->cells = std::make_unique<area::Cells>(picture, P2{1, 1}, 16 * area::chord_tolerance(0), plus ? area::Means::LayerWithPlus : area::Means::Layer,
-                                                0.25, through, lay, 1.5 * large);
+                                                4, through, lay, 1.5 * large);
     parts_.push_back(std::move(part));
   }
   if (std::all_of(parts_.begin(), parts_.end(), [](const auto& p) { return p == nullptr; })) parts_.clear();
@@ -206,7 +206,7 @@ Rgba Slant::mean(const Stance& now, double s, int i, int j, int cells, int point
   if (about < 2) n = std::max(n, 1 << level);  // points as near as the cells: of what is sharp and still each is read once
   if (level > 8) throw Refused("a layer on a plane that takes smaller cells than there are");
   const double size = 1.0 / (1 << level);
-  const Nine to = part->stance.to * now.back;              // this moment's frame to the part's
+  const Nine to = product(part->stance.to, now.back);              // this moment's frame to the part's
   const auto from = inverse(to);
   if (!from) return {};
   const double turned = [&] {  // the determinant's size, for the mean's weights: any factor will do, as long as it is one
@@ -244,7 +244,7 @@ Rgba Slant::mean(const Stance& now, double s, int i, int j, int cells, int point
       spot.centre = (1 / size) * there;
       if (!(std::fabs(spot.centre.x) < 1e12 && std::fabs(spot.centre.y) < 1e12)) continue;
       // The part's cells, from `centre`, to this moment's frame, from `q`.
-      Nine back = shifted({-q.x, -q.y}) * *from * shifted(there) * Nine{size, 0, 0, 0, size, 0, 0, 0, 1};
+      Nine back = product(product(shifted({-q.x, -q.y}), *from), product(shifted(there), {size, 0, 0, 0, size, 0, 0, 0, 1}));
       if (back[8] < 0)
         for (double& v : back) v = -v;
       const Row x = row_of(back, 0), y = row_of(back, 1), one = row_of(back, 2);
