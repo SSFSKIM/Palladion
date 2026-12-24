@@ -815,8 +815,21 @@ void Preparer::layers() {
   for (const LayerPrep& l : e_.layers) {
     take(l.node, K::Transform, {P::WorldChoice, P::Distance, P::LayerOpacity});
     take(l.node, K::Paint);  // with it the StrokeScale of all above
-    for (std::int32_t m = std::int32_t(l.node); m >= 0; m = e_.nodes[std::size_t(m)].parent)
-      take(std::uint32_t(m), K::Property, {P::ZIndex, P::PaintRank});
+  }
+  // Where each lies among the others (frame_layers.cpp): the keys of it, of those above it, and of what one of them may
+  // stand beside.
+  std::vector<std::uint32_t> places;
+  for (const LayerPrep& l : e_.layers) places.push_back(l.node);
+  std::vector<char> known(e_.nodes.size(), 0);
+  while (!places.empty()) {
+    const std::uint32_t m = places.back();
+    places.pop_back();
+    if (std::exchange(known[m], 1)) continue;
+    take(m, K::Property, {P::ZIndex, P::PaintRank});
+    if (e_.nodes[m].parent >= 0) places.push_back(std::uint32_t(e_.nodes[m].parent));
+    if (!e_.nodes[m].ordered) continue;
+    take(m, K::Property, {P::Order});
+    for (const Ordered::Entry& e : e_.nodes[m].ordered->by) places.push_back(e.node), take(e.node, K::Paint);
   }
   std::sort(e_.layer_steps.begin(), e_.layer_steps.end());
   e_.layer_steps.erase(std::unique(e_.layer_steps.begin(), e_.layer_steps.end()), e_.layer_steps.end());
