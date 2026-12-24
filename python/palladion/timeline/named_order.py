@@ -244,11 +244,9 @@ class NamedOrder:
                 if (self._over(n, best) < 0) is o.said.behind:
                     best = n
         except _Varies:
-            raise DiagnosticError(
-                "MANIM_FORM_UNSUPPORTED",
-                f"{o.said.written()}: which of the parts of {_spoken(o.said.by)} lies "
-                f"{'lowest' if o.said.behind else 'highest'} goes by a z_index that follows a value. Name the part it is to "
-                "lie beside", *o.said.site[:2]) from None
+            raise _refusal(o.said, o.node, f"which of the parts of y, {_spoken(o.said.by)}, lies "
+                           f"{'lowest' if o.said.behind else 'highest'} goes by a z_index that follows a value.",
+                           "Name the part it is to lie beside.") from None
         return best
 
     # -- which of two is drawn over the other ------------------------------------------------------
@@ -418,16 +416,17 @@ class NamedOrder:
         over b, and later b over a: `core.nodes.Node.beside`). Where there is one, the film is taken in stretches that have
         none, and in each what lies beside a node of the circle lies beside a mark in its stead: a group that draws nothing,
         next to it, and beside whatever it lies beside in that stretch."""
-        def hosts(when) -> dict:
+        def hosts(when, its=its) -> dict:
             return {id(o.node): (o.node, [h for h in map(o.at, when) if h is not None]) for o in its}
 
         edges = {k: edge for o in its for k, edge, _ in o.steps}
         moments = sorted(edges)
-        if not (loops := _circles(every := hosts(moments))):
+        if not (loops := _circles(hosts(moments))):
             return
         of, stretch, since = {id(o.node): o for o in its}, {}, 0
+        of_loops = [o for o in its if id(o.node) in loops]
         for i, k in enumerate(moments):
-            since = i if _circles(hosts(moments[since:i + 1])) else since
+            since = i if _circles(hosts(moments[since:i + 1], of_loops)) else since
             stretch[k] = since
         marks: dict = {}
 

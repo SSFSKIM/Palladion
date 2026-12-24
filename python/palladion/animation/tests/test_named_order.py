@@ -2,6 +2,7 @@
 page, 2026-12-23), as an author sees it: what the engine draws at a frame, from the back to the front."""
 
 import json
+import math
 import os
 import random
 import shutil
@@ -521,6 +522,20 @@ class Picture:
         up = self.home[n]
         return (not up or self.on(up) and self.stands(up)) and (n not in self.by or self.stands(self.by[n][0]))
 
+    def pictures(self, n) -> list:
+        """The layers whose pictures `n` is drawn in."""
+        if n in self.by:
+            return self.pictures(self.by[n][0])
+        return [self.home[n], *self.pictures(self.home[n])] if self.home[n] else []
+
+    def fades(self, n) -> set:
+        """What fades with `n`: it and its own layers, and the layers it is drawn in, with theirs."""
+        out, left = set(), [n, *self.pictures(n)]
+        while left:
+            out.add(m := left.pop())
+            left += [self.home[m]] if self.home[m] else []
+        return out
+
     def top(self, n):
         """The one of the scene's own in whose place `n`, one of them too, is drawn."""
         while True:
@@ -635,7 +650,7 @@ def test_random_films_against_the_rules(seed, film):
     now.home.update((k, "") for k in tops)
     s = P.Scene(fps=10)
     named = [k for k in its]  # what the script may name: what was replaced is gone
-    events, items, script, busy, frame = [], [], [], {}, 0
+    events, items, busy, frame, fading = [], [], {}, 0, []  # `fading`: (what, from, to, its opacity there and then)
 
     def said(n, at, before=False):
         x = rng.choice(named)
@@ -673,12 +688,15 @@ def test_random_films_against_the_rules(seed, film):
         if x not in here:
             here.add(x)
             fades = rng.random() < .5
-            unseen |= {frame} if fades else set()
-            items.append((P.FadeIn(its[x], run_time=long / 10) if fades else P.Add(its[x])).at(frame / 10))
+            if fades:
+                unseen.add(frame)
+                fading.append((x, frame, long, 0, 1))
+            items.append((P.FadeIn(its[x], run_time=long / 10, rate_func=P.linear) if fades else P.Add(its[x])).at(frame / 10))
             events.append((frame, 1, n, "comes", x))
         elif x in GROUPS or rng.random() < .5:
             here.discard(x)
-            items.append(P.FadeOut(its[x], run_time=long / 10).at(frame / 10))
+            items.append(P.FadeOut(its[x], run_time=long / 10, rate_func=P.linear).at(frame / 10))
+            fading.append((x, frame, long, 1, 0))
             events.append((frame + long, 0, n, "leaves", x))
         else:
             new = f"{x}{n}"
@@ -701,7 +719,8 @@ def test_random_films_against_the_rules(seed, film):
                 getattr(now, e[3])(*e[4:])
             left = [e for e in left if e[0] > f]
             now.begin()
-            want.append(now.picture())
+            alpha = {x: a + (b - a) * (f - start) / long for x, start, long, a, b in fading if start <= f < start + long}
+            want.append([(x, round(math.prod(alpha.get(n, 1) for n in now.fades(x)), 4)) for x in now.picture()])
     except Refused:
         with pytest.raises(DiagnosticError, match="ORDER_INVALID"):
             s.to_wire()
@@ -710,8 +729,8 @@ def test_random_films_against_the_rules(seed, film):
         warnings.simplefilter("ignore")
         got = film(s)
     for f in (frames := [f for f in range(end) if f not in unseen]):
-        assert got(f) == " ".join(want[f]), f"{f} {script}"
+        assert [(k, round(o, 4)) for k, o in got.at(f)] == want[f], f"{f} {script}"
     f = rng.choice(frames)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        assert film(s, at=Fraction(f, 10))(f) == " ".join(want[f]), f"{f} alone {script}"
+        assert [(k, round(o, 4)) for k, o in film(s, at=Fraction(f, 10)).at(f)] == want[f], f"{f} alone {script}"
