@@ -64,11 +64,6 @@ LayerTimes::LayerTimes(const OpenedScene::Impl& o) {
     links.push_back(finder.find({&n, 1}, up < 0 ? eval::kWorldFrame : std::uint32_t(up), e.view_group));
     sizes.push_back(finder.size(n));
   }
-  if (o.card_roots.empty()) return;
-  std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> shows;
-  for (std::uint32_t n = 0; n < e.nodes.size(); ++n)
-    if (e.nodes[n].card >= 0 && e.nodes[n].draws_2d()) shows[std::uint32_t(e.nodes[n].card)].push_back(n);
-  for (const std::uint32_t root : o.card_roots) cards.push_back(finder.find(shows[root], root));
 }
 
 std::size_t SharedLayers::Hasher::operator()(const Key& k) const {
@@ -130,10 +125,10 @@ void LayerRule::under(const eval::Shutter& shutter) {
   if (!links_.empty() && shutter == shutter_) return;
   shutter_ = shutter;
   links_.assign(e_.nodes.size(), {}), sizes_.assign(e_.nodes.size(), {});
-  cards_.assign(times_.cards.size(), {});
+  cards_.assign(o_.card_roots.size(), {});
 }
 
-bool LayerRule::still_card(std::size_t k, std::int64_t frame) { return about(times_.cards[k], cards_[k], frame).length() > kReach; }
+bool LayerRule::still_card(std::size_t k, std::int64_t frame) { return about((*o_.card_times)[k], cards_[k], frame).length() > kReach; }
 
 std::size_t LayerRule::bytes() const {
   std::size_t out = sizeof *this + (links_.capacity() + sizes_.capacity() + cards_.capacity()) * sizeof(Held);

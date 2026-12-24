@@ -445,6 +445,50 @@ TEST_F(FilmTest, AMixOfOnePictureAloneIsThatPicture) {
   EXPECT_EQ(whole->contexts.size(), 1u);
 }
 
+// Given piece by piece, while the pieces before are described, it is the film that comes in one: the same positions of the
+// same frames. What is refused leaves it as it was.
+TEST_F(FilmTest, AFilmMayGrowWhileItIsDrawn) {
+  const Scene one = shot_scene(3, 5, 5, 2), two = shot_scene(1, 8, 2, 3);
+  ASSERT_TRUE(one && two);
+  with = mixing();
+  const Shot a = shot("a", one, 0, 3), b = shot("a", one, 3, 8), from = shot("a", one, 0, 0), to = shot("b", two, 0, 0), c = shot("b", two, 2, 10);
+  const std::vector<Mix> mix{{Mix::Frame{2, 8}, Mix::Frame{3, 0}, {}, 1, 3}, {Mix::Frame{2, 9}, Mix::Frame{3, 1}, {}, 2, 3}};
+  FilmSource whole({a, b, from, to, c}, with, {{4, mix}});
+  FilmSource film(with);
+  EXPECT_EQ(film.positions(), 0u);
+  EXPECT_FALSE(film.describe(0, 0)->refusal.empty());
+  std::atomic<bool> over{false};
+  std::vector<std::thread> drawing;
+  for (int t = 0; t < 3; ++t)
+    drawing.emplace_back([&] {
+      while (!over)
+        for (std::uint32_t pos = 0; pos < film.positions(); ++pos) EXPECT_EQ(film.describe(0, pos)->refusal, "");
+    });
+  std::uint32_t had = film.append({a});
+  EXPECT_EQ(had, alone(a)->positions());
+  const auto refused = [&](std::vector<Shot> shots, std::vector<Passage> passages) {
+    EXPECT_THROW(film.append(std::move(shots), std::move(passages)), std::invalid_argument);
+    EXPECT_EQ(film.positions(), had);
+  };
+  refused({b}, {{1, {{Mix::Frame{0, 8}, std::nullopt, {}, 1, 2}}}});  // a picture of a shot that was there
+  refused({b}, {{0, {{Mix::Frame{1, 8}, std::nullopt, {}, 1, 2}}}});  // a place before one
+  refused({b, from}, {});                                             // a shot of no frames that nothing shows
+  had = film.append({b});
+  EXPECT_EQ(film.append({from, to}, {{4, mix}}), had + 2);
+  had = film.append({c});
+  over = true;
+  for (std::thread& t : drawing) t.join();
+  ASSERT_EQ(had, whole.positions());
+  EXPECT_EQ(film.positions(), had);
+  for (std::uint32_t pos = 0; pos < had; ++pos) {
+    EXPECT_EQ(film.frames(0, pos), whole.frames(0, pos)) << pos;
+    EXPECT_EQ(film.shot_at(pos), whole.shot_at(pos)) << pos;
+    const auto grown = film.describe(0, pos), is = whole.describe(0, pos);
+    EXPECT_EQ(grown->name, is->name);
+    EXPECT_EQ(graph::frame_key(*grown->graph), graph::frame_key(*is->graph)) << pos;
+  }
+}
+
 // Where a stream that shows the film meets something in 3D that it didn't show so before (StreamSpec::starts).
 TEST_F(FilmTest, AShotIn3DStartsWhereItIsFirstShown) {
   const Scene solid = shot_scene(3, 5, 5), flat = flat_shot(13, 14);
@@ -459,6 +503,13 @@ TEST_F(FilmTest, AShotIn3DStartsWhereItIsFirstShown) {
   using At = std::vector<std::uint32_t>;
   EXPECT_EQ(shows({a, b, two, a}, {}), (At{4, 12}));  // the stream's own first position is none
   EXPECT_EQ(shows({two, two}, {}), At{});
+  // Pieces of one scene are one shot, whether they come together or one by one.
+  a.scene = b.scene = 7;
+  EXPECT_EQ(shows({a, b, two, a}, {}), (At{12}));
+  FilmSource grown(mixing());
+  for (const Shot& s : {a, b, two, a}) grown.append({s});
+  EXPECT_EQ(grown.starts(), (At{12}));
+  a.scene = b.scene = {};
   const auto frame = [](std::uint32_t shot, std::int64_t f) { return Mix::Frame{shot, f}; };
   const Passage dissolve{1, {{frame(0, 4), frame(1, 0), {}, 1, 3}, {frame(0, 4), frame(1, 1), {}, 2, 3}}};
   EXPECT_EQ(shows({two, a}, {dissolve}), (At{4, 6}));

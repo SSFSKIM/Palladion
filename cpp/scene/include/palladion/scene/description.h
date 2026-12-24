@@ -532,6 +532,9 @@ struct Scene3 {
   std::vector<Placed> runs;
   std::uint32_t draw_count = 0;
   std::vector<Card> cards;
+  /// Of three steps the second lies in the middle of the shutter, between the two moments that the frame is described at
+  /// (moments.h, with_middle).
+  bool middle = false;
   Hash hash;
 
   void add(std::shared_ptr<const Run3> run) {
@@ -773,6 +776,8 @@ class DescriptionBuilder {
 
 /// Sets a call's hash from its values.
 void seal(ShaderCall& c);
+/// The digest from the sections' hashes.
+void seal(FrameDescription& d);
 
 /// An overlay step over `draws` (pointers into `blocks`) with `header`, and its hashes.
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
