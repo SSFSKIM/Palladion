@@ -269,6 +269,13 @@ class Engine::Capacities final : public graph::CapacityTable {
     const auto it = t_.find(id);
     return it == t_.end() ? std::nullopt : it->second.past_guess(std::ranges::max(it->second.needed));
   }
+  // What a node's own capacity takes (Fragment::node_capacities): not an estimate from other frames, so it has no spare
+  // and no history. Forgotten, it costs the node one more retry.
+  std::optional<std::uint64_t> fact(const graph::CapacityId& id) const {
+    std::lock_guard l(m_);
+    const auto it = facts_.find(id);
+    return it == facts_.end() ? std::nullopt : std::optional(it->second);
+  }
   // What this request's own frames needed alone.
   std::optional<std::uint64_t> own(const graph::CapacityId& id) const {
     std::lock_guard l(m_);
@@ -278,6 +285,7 @@ class Engine::Capacities final : public graph::CapacityTable {
   // What a frame's size did not hold.
   void learn(const graph::CapacityId& id, std::uint64_t demand) override {
     std::lock_guard l(m_);
+    if (!id.node.is_zero()) return fact(id, demand);
     Needs& n = t_[id];
     n.past = std::min(n.past, demand);  // a size read here is no less than the guess, so this is above it as well
     n.need(demand);
@@ -285,6 +293,7 @@ class Engine::Capacities final : public graph::CapacityTable {
   // What one that held its size needed.
   void needed(const graph::CapacityId& id, std::uint64_t demand) {
     std::lock_guard l(m_);
+    if (!id.node.is_zero()) return fact(id, demand);
     t_[id].need(demand);
   }
   void requestEnded(bool keep) {
@@ -308,8 +317,15 @@ class Engine::Capacities final : public graph::CapacityTable {
       return most >= past ? std::optional(most) : std::nullopt;
     }
   };
+  void fact(const graph::CapacityId& id, std::uint64_t demand) {
+    if (facts_.size() >= kMostFacts && !facts_.contains(id)) facts_.clear();
+    std::uint64_t& f = facts_[id];
+    f = std::max(f, demand);
+  }
+  static constexpr std::size_t kMostFacts = 1 << 16;
   mutable std::mutex m_;
   std::map<graph::CapacityId, Needs> t_;
+  std::map<graph::CapacityId, std::uint64_t> facts_;  // by node
 };
 
 // How much of what the table holds a position asks for (FixedCapacities).
@@ -327,6 +343,7 @@ class Engine::FixedCapacities final : public graph::CapacityTable {
   FixedCapacities(Capacities& of, std::uint32_t spare, Sized at) : of_(of), spare_(spare), at_(at) {}
   std::optional<std::uint64_t> get(const graph::CapacityId& id) const override {
     auto it = read_.find(id);
+    if (!id.node.is_zero()) return it != read_.end() ? it->second : read_.emplace(id, of_.fact(id)).first->second;
     if (it == read_.end()) {
       const auto own = of_.own(id), all = at_.own ? own : of_.get(id);
       older_ |= all != own;
@@ -557,11 +574,14 @@ struct Engine::StreamRt {
   std::thread th;      // changed under eM_: joined once its job is let go of. The rest stays: the core's index names it
 };
 
+static std::uint64_t componentBytes(const gpu::ComponentDesc& c) {
+  return c.kind == gpu::SlotKind::Texture ? gpu::textureBytes(c.texture) : c.bytes;
+}
 // What a product of these components charges the derived budget, as Core::productAccepted counts it.
 static std::uint64_t productCharge(const std::vector<gpu::ComponentDesc>& components) {
   std::uint64_t total = 0;
   for (const gpu::ComponentDesc& c : components)
-    total += ((c.kind == gpu::SlotKind::Bytes ? c.bytes : gpu::textureBytes(c.texture)) + 255) & ~std::uint64_t(255);
+    total += (componentBytes(c) + 255) & ~std::uint64_t(255);
   return total;
 }
 
@@ -577,7 +597,7 @@ class Engine::Resolver final : public graph::Resolver {
       const gpu::ComponentDesc& a = p.component(i);
       const gpu::ComponentDesc& b = r.components[i];
       if (a.kind != b.kind || a.bytes != b.bytes) return false;
-      if (a.kind != gpu::SlotKind::Bytes && !(a.texture == b.texture)) return false;
+      if (a.kind == gpu::SlotKind::Texture && !(a.texture == b.texture)) return false;
     }
     return true;
   }
@@ -663,8 +683,17 @@ class Engine::Resolver final : public graph::Resolver {
     if (const auto c = claims.find(k); c != claims.end()) {
       const auto it = e_.products_.find({k, c->second.gen});
       if (it != e_.products_.end()) {
+        const bool named = std::ranges::equal(it->second.names, r.names, [](const auto& a, const auto& b) { return a.lock() == b; });
+        const ClaimState at = c->second.state;
+        if (!named && !renewing && at != ClaimState::Failed && at != ClaimState::Abandoned) {
+          // What its structures name has been made again, so nobody can read it any more: left for a new one, or where
+          // an attempt still holds it, made privately here.
+          if (!e_.core_.evictProduct(k, c->second.gen)) return graph::Resolution{};
+          left = std::move(e_.products_.extract(it).mapped().product);
+          return std::nullopt;
+        }
         offer.stored = c->second.gen;
-        offer.sameLayout = sameLayout(*it->second.product, it->second.split, r);
+        offer.sameLayout = named && sameLayout(*it->second.product, it->second.split, r);
       }
     }
     auto s = e_.core_.productAsk(att_, walk, k, offer);
@@ -689,19 +718,19 @@ class Engine::Resolver final : public graph::Resolver {
                                 : "the derived budget refused product '" + r.label + "': " + p->refusal();
       }
       if (!s.saveLineage) e_.productLineage_.erase(k);
-      if (s.pin) e_.products_[{k, s.gen}] = {std::move(p), r.split, productCharge(r.components), 0};
+      if (s.pin)
+        e_.products_[{k, s.gen}] = {std::move(p), r.split, productCharge(r.components), 0, {r.names.begin(), r.names.end()}};
     }
     const auto reply = [&](graph::Resolution answer) {
       if (e_.productProbe_) e_.productProbe_->after(k, s.gen, answer, walk, waitOn);
       return answer;
     };
     if (!s.pin) return reply({});
-    auto& [p, split, charge, used] = e_.products_.at({k, s.gen});
+    auto& [p, split, charge, used, names] = e_.products_.at({k, s.gen});
     used = ++e_.useClock_;
     std::vector<std::uint64_t> bytes;
     for (std::size_t i = 0; i < p->components(); ++i) {
-      const auto& c = p->component(i);
-      bytes.push_back(c.kind == gpu::SlotKind::Bytes ? c.bytes : gpu::textureBytes(c.texture));
+      bytes.push_back(componentBytes(p->component(i)));
     }
     e_.core_.productAccepted(walk, k, s, bytes);
     if (s.answer == Resolved::Publish) {
@@ -3004,6 +3033,8 @@ bool Engine::remakeForRecord(const Effect& e, Event& r) {
         f.request.key = answer.key;
         f.request.label = answer.product->label();
         f.request.split = it->second.split;
+        for (const auto& n : it->second.names)
+          if (auto p = n.lock()) f.request.names.push_back(std::move(p));
         for (std::size_t i = 0; i < answer.product->components(); ++i)
           f.request.components.push_back(answer.product->component(i));
         for (std::uint32_t u = 0; u < fresh->units.size(); ++u) {

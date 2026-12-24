@@ -1613,6 +1613,7 @@ public:
     void bump(const BumpPool&) override;
     void buildBottom(std::span<const BottomBuild>) override;
     void buildTop(const TopBuild&) override;
+    void references(std::span<const StructurePlace>, uint32_t use, uint64_t offset) override;
     void compactedSizes(std::span<const StructurePlace>, uint32_t use, uint64_t offset) override;
     void compact(const StructurePlace& from, const StructurePlace& into) override;
     void* native() override;
@@ -5748,13 +5749,15 @@ void PassImpl::buildTop(const TopBuild& b) {
     const RayFacts& rays = r.dev->facts_.rays;
     const auto slotOf = [&](uint32_t use) { return g.uses[pd.firstUse + use].slot; };
     TopView v;
-    v.desc = b.desc, v.instances = b.instances;
+    const bool written = b.count;  // the records are the graph's own
+    v.desc = b.desc, v.instances = b.instances, v.count = written ? b.count : uint32_t(b.instances.size());
     std::string why;
     StructureSizes z;
     if (!b.desc || !b.desc->top) why = "it has no description of a top-level structure";
     else if (z = r.dev->structureSizes(*b.desc); !z.refusal.empty()) why = z.refusal;
-    else if (b.instances.size() > b.desc->instances)
-        why = std::to_string(b.instances.size()) + " instances where its description allows " + std::to_string(b.desc->instances);
+    else if (written && !b.instances.empty()) why = "it is given both instances and a count of records written before";
+    else if (v.count > b.desc->instances)
+        why = std::to_string(v.count) + " instances where its description allows " + std::to_string(b.desc->instances);
     else if (b.into >= pd.useCount) why = "the structure names no use of the pass";
     if (why.empty()) why = structureAt({b.into, 0, g.slots[slotOf(b.into)].bytes}, true, "the structure", v.into);
     if (why.empty() && v.into.bytes < z.structure)
@@ -5762,33 +5765,36 @@ void PassImpl::buildTop(const TopBuild& b) {
     v.into.top = true;
     if (why.empty()) why = bytesAt(b.scratch, b.scratchOffset, rays.scratchAlign, z.build, "its scratch", true, v.scratch);
     if (why.empty())
-        why = bytesAt(b.records, b.recordsOffset, 16, b.instances.size() * uint64_t(rays.instanceBytes),
+        why = bytesAt(b.records, b.recordsOffset, 16, v.count * uint64_t(rays.instanceBytes),
                       "its instances' records", false, v.records);
-    if (why.empty()) {
+    if (why.empty() && !written) {
         const SlotDecl& sd = g.slots[slotOf(b.records)];
         const SlotBind& sb = r.slots[slotOf(b.records)];
         if (sd.own != Ownership::FrameLocal || sd.memory != Memory::Stream || !sb.cpu)
             why = "its instances' records are not in a Stream slot";
+        else if (!sd.recorded)
+            why = "its instances' records are written as it is recorded, into a slot that is not (SlotDecl::recorded)";
         else v.recordsCpu = sb.cpu + b.recordsOffset;
     }
     const bool product = why.empty() && g.slots[slotOf(b.into)].own == Ownership::SharedDerived;
-    std::vector<StructureView> structures(b.instances.size());
+    const size_t names = written ? b.named.size() : b.instances.size();
+    if (why.empty() && written && !names) why = "it is given records and no structure they name";
+    std::vector<StructureView> structures(names);
     std::set<uint32_t> slotsNamed;
     std::vector<const SlotDecl*> usesNamed(pd.useCount);  // each checked whole where first named, then by its place alone
     std::vector<SlotView> views(pd.useCount);
-    for (size_t i = 0; i < b.instances.size() && why.empty(); ++i) {
-        const Instance& in = b.instances[i];
-        if (in.index >> 24) {
-            why = "instance " + std::to_string(i) + "'s index is " + std::to_string(in.index) + ", past 24 bits";
+    for (size_t i = 0; i < names && why.empty(); ++i) {
+        if (!written && b.instances[i].index >> 24) {
+            why = "instance " + std::to_string(i) + "'s index is " + std::to_string(b.instances[i].index) + ", past 24 bits";
             break;
         }
-        const StructurePlace& at = in.structure;
+        const StructurePlace& at = written ? b.named[i] : b.instances[i].structure;
         if (const SlotDecl* sd = at.use < pd.useCount ? usesNamed[at.use] : nullptr;
             sd && at.offset % rays.structureAlign == 0 && at.bytes && at.offset <= sd->bytes && at.bytes <= sd->bytes - at.offset) {
             structures[i] = {views[at.use], at.offset, at.bytes, false};
             continue;
         }
-        why = structureAt(at, false, "instance #'s structure", structures[i], int64_t(i));
+        why = structureAt(at, false, written ? "named structure #" : "instance #'s structure", structures[i], int64_t(i));
         if (why.empty()) usesNamed[at.use] = &g.slots[slotOf(at.use)], views[at.use] = structures[i].slot;
     }
     for (uint32_t u = 0; u < pd.useCount && why.empty(); ++u)
@@ -5814,6 +5820,32 @@ void PassImpl::buildTop(const TopBuild& b) {
     (void)takeRefusal();
     list->nat->buildTop(v);
     settleBuild("buildTop");
+}
+
+void PassImpl::references(std::span<const StructurePlace> from, uint32_t use, uint64_t offset) {
+    RoleScope role_(Role::Recording);
+    if (!building("references")) return;
+    RecordingImpl& r = *list->rec;
+    const PassDecl& pd = r.graph->passes[pass];
+    std::vector<StructureView> out(from.size());
+    std::string why;
+    for (size_t i = 0; i < from.size() && why.empty(); ++i)
+        why = structureAt(from[i], false, "structure #", out[i], int64_t(i));
+    BuildBytes to;
+    if (why.empty()) why = bytesAt(use, offset, 8, from.size() * 8, "their references", false, to);
+    std::byte* cpu = nullptr;
+    if (why.empty()) {
+        const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
+        if (r.graph->slots[slot].memory != Memory::Stream || !r.slots[slot].cpu) why = "their references are not in a Stream slot";
+        else if (!r.graph->slots[slot].recorded)
+            why = "their references are written as it is recorded, into a slot that is not (SlotDecl::recorded)";
+        else cpu = r.slots[slot].cpu + offset;
+    }
+    if (!why.empty()) return refuseBuild("references", why);
+    if (out.empty() || !list->nat) return;
+    (void)takeRefusal();
+    list->nat->references(out, cpu);
+    settleBuild("references");
 }
 
 void PassImpl::compactedSizes(std::span<const StructurePlace> from, uint32_t use, uint64_t offset) {

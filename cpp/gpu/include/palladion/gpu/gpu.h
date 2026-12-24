@@ -1551,6 +1551,10 @@ public:
     // structure's object is RefusalKind::Physical and counts none.
     virtual void buildBottom(std::span<const BottomBuild>) = 0;
     virtual void buildTop(const TopBuild&) = 0;
+    // What an InstanceRecord names each of `from` by, bottom-level structures the pass Reads: 8 bytes each, in order,
+    // from `offset` (a multiple of 8) of `use`, a Read of a Stream slot written as it is recorded (SlotDecl::recorded),
+    // before this call returns.
+    virtual void references(std::span<const StructurePlace> from, uint32_t use, uint64_t offset) = 0;
     // The bytes each of `from`, built with StructureDesc::compact, takes once compacted: a uint64 each, in order, from
     // `offset` (a multiple of 8) of `use`, a Write of a byte slot at kStageCopy (a Readback slot, normally). At most
     // kCompactedSizesPerList in one list.
@@ -1680,7 +1684,8 @@ struct IndexSource {
 //    or named by an instance; a ReadWrite where they are refitted in place;
 //  - a build's scratch: a Write of a frame-local Scratch slot;
 //  - vertices, indices and transforms: a Read of a byte slot (none in Readback memory or an encoder's surface), or the pass is flagged kPassBuildPinned and names pins;
-//  - instance records: a Read of a Stream slot, which buildTop fills;
+//  - instance records: a Read of a Stream slot written as it is recorded (SlotDecl::recorded), which buildTop fills, or
+//    of any slot that passes of the graph filled (InstanceRecord);
 //  - compacted sizes: a Write of a byte slot at kStageCopy; every other use is at kStageStructure.
 // A Compute pass that asks rays Reads the top-level structure's slot at kStageCompute and, beside it, every slot that
 // holds a bottom-level structure the top-level one names: the query reads those too, and nothing but the declaration
@@ -1789,16 +1794,36 @@ struct Instance {
     Opacity opacity = Opacity::AsBuilt;
     StructurePlace structure;  // a bottom-level one, of an earlier pass or graph: a Read use of this pass
 };
+// An instance as the device's build reads it (RayFacts::instanceBytes), for a graph whose own passes write the records:
+// some thousands of instances are sooner written by a kernel than one by one here. On Vulkan it is
+// VkAccelerationStructureInstanceKHR.
+struct InstanceRecord {
+    float transform[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};  // Instance::transform
+    uint32_t index = 0;      // Instance::index, and the mask in its upper 8 bits
+    uint32_t flags = 0;      // in its upper 8 bits: instanceFlags
+    uint64_t structure = 0;  // what PassEncoder::references writes
+};
+static_assert(sizeof(InstanceRecord) == 64);
+// The upper 8 bits of an InstanceRecord's `flags`: both sides of a triangle are always hit.
+constexpr uint32_t instanceFlags(Instance::Opacity o) {
+    return 1u | (o == Instance::Opacity::Opaque ? 4u : 0u) | (o == Instance::Opacity::NonOpaque ? 8u : 0u);
+}
 struct TopBuild {
     const StructureDesc* desc = nullptr;
     uint32_t into = 0;  // a use: the whole slot is its own
     uint32_t scratch = 0;
     uint64_t scratchOffset = 0;
-    // Where the layer writes the instances' records, before this call returns: a Stream slot, DeviceFacts::rays
+    // Where the layer writes the instances' records, before this call returns: a Stream slot written as it is recorded
+    // (SlotDecl::recorded; any other is the frame's, which another recording's passes may be reading), DeviceFacts::rays
     // .instanceBytes each from an offset that is a multiple of 16.
     uint32_t records = 0;
     uint64_t recordsOffset = 0;
     std::span<const Instance> instances;  // at most desc->instances; none is a structure no ray meets
+    // In place of `instances`: `count` InstanceRecords that an earlier pass of the graph wrote, in any memory a pass may
+    // read, whose structures are all among `named`. The layer sees no record: one that names another is the caller's
+    // breach, with no defined result.
+    uint32_t count = 0;
+    std::span<const StructurePlace> named;  // each a Read use of this pass
 };
 
 // The event of one completed segment, inside Recording::onSegment. A segment's verdict is given when its hook returns,
