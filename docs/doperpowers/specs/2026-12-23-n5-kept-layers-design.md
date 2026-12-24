@@ -185,6 +185,18 @@ An author's preview has 0.1 s. A scene that is being edited finds few of its par
 
 About 15 ms of the 1080p picture are the GPU's. **Later:** leave out what an opaque draw hides; and scratch that several nodes take in turn (690 to 830 MB a picture at 1080p).
 
+## Which preset keeps layers (2026-12-24)
+
+The preset decides, and nothing of the job.
+
+| preset | layers | why |
+|---|---|---|
+| `master-1080p` | on, once the rows of whole files say that none is slower | a video is as fast or faster, and takes 0.7 GB for its frames; a still of it goes through `engine.parts2d` and has the film's bytes |
+| `master-4k` | off | a video is slower (6.1 s for 5.0) and takes 6 to 8 GB. On when the frame loop makes parts ahead of the frames, or under a bound on what a frame may make with which no shot is slower |
+| `preview` | off | a picture drawn without layers takes 7 to 10 ms for 19 to 24, an engine's first at 4K 25 for 125, and it is the exact drawing. Its difference from the film, 5 codes in 0.08% of the pixels, is none that an author sees |
+
+**The rows that decide,** as delivered files on an L4 at held clocks, seconds and the most memory taken, with layers and without: `orbits`, a pan over many layers with figures drawn anew, and two scenes of which the rule keeps little or nothing (`illustration`, `raindrop`). None may be slower beyond the scatter of its runs.
+
 ## Layers that change: `engine.layers2d` (2026-12-24)
 
 A layer in the world (`2026-12-24-c4-world-layers-engine-design.md`) that changes in this frame can't be kept, yet the lens and the world's pass need it as a picture of its own. One node draws them all:
@@ -196,7 +208,29 @@ A layer in the world (`2026-12-24-c4-world-layers-engine-design.md`) that change
 - **Members:** the front passes for solid pictures, the same for pictures with groups or paints (one such sends all through it), and the CPU's records where the front passes refuse a picture or the device has none (Metal). No picture is ever left out: what none can draw refuses the frame by name.
 - **Shown** by `CoverageCompose.TheLayersPicturesAreTheCpus`: 202 pictures of the test scenes, seven to a node, 655 kept parts, on an NVIDIA L4: no word differs from the CPU's, by the front passes and by the records.
 
-Not there yet: which entity each cell shows (a second product, wanted by picks), its use in a frame (`C4`), its time in one, and pixel memory by what is stored: it is 16 bytes a cell of the picture's whole size, 33 MB for a full frame at 1080p, so a caller should trim.
+**What it costs** on an L4 at held clocks, GPU time, layers of an illustrated scene (gradients, blurs, groups), 2026-12-24:
+
+| | in one node | a node each |
+|---|---|---|
+| 1 of 640 x 1080 | 0.25 ms | 0.24 ms |
+| 8 of 640 x 1080 | 1.12 ms | 2.42 ms |
+| 25 of 640 x 1080 | 1.98 ms | 8.65 ms |
+| 1 of 1920 x 1080 | 0.49 ms | 0.49 ms |
+| 8 of 1920 x 1080 | 1.25 ms | 2.55 ms |
+
+Of the 25, coverage and the levels of groups take 0.7 ms each. The host lists them in 0.1 ms.
+
+### Colours above white
+
+The lens and the world's pass add light, so a small lamp must reach them as bright as it is, and a glow added to a lit wall must not stop at white. A flat overlay still does, to the byte.
+
+- **A second unit, not a second arithmetic.** The kernels hold colours as whole numbers up to 2^24, one being white. Where a colour of a picture may pass white (`scene::may_pass_white`: something is added, or a brightness is above 1), all of the node's pictures hold their colours in units of 64 times white, and their alphas as before. Normal, Plus, Atop, Darken, Lighten, coverage, fades and the means over a pixel are the same sums in any unit, so they are the same code. The colours are multiplied back where a pixel is written.
+- **What it costs in exactness:** 2^-18 of white, which a half float cannot hold above 1/128. **The most it holds** is 64 in encoded values, about 20,000 times white.
+- **What knows the unit:** Screen, Multiply, Overlay and SoftLight, under names of their own (`BLEND_ABOVE`), and a mask by luminance, which lets through all at most. Above white a formula takes what of each colour lies up to white, and the rest is added (the camera page's "Blend modes above white").
+- **A draw's `brightness`** is `encode(b)` on its encoded premultiplied colour, from 0 to 1 in every overlay. It lies in the colour of a solid and in the tint of a picture, an image, a field and a form; a gradient has a word for it behind its place, which only the kernel for rare paints reads.
+- **Not yet:** sums inside a blurred picture stop at white before they are blurred. Its cells are whole numbers of 16 bits, in light, and light 64 times white would leave them too few steps for the darks; they need half floats. The same holds for kept parts, so a content that may pass white isn't kept.
+
+Not there yet: which entity each cell shows (a second product, wanted by picks), its use in a frame (`C4`), and pixel memory by what is stored: it is 16 bytes a cell of the picture's whole size, 33 MB for a full frame at 1080p, so a caller should trim.
 
 ## Open, and what settles it
 

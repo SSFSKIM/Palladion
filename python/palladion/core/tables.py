@@ -17,6 +17,7 @@ from .nodes import Node
 
 KINDS = {"number": fb.ColumnKind.Number, "place": fb.ColumnKind.Place, "turn": fb.ColumnKind.Turn, "color": fb.ColumnKind.Color,
          "light": fb.ColumnKind.Light, "whole": fb.ColumnKind.Whole}
+made = False  # whether this process has made a Table: until then no expression has a Column leaf to look for
 ROW, NUMBER = 0xFFFFFFFE, 0xFFFFFFFF  # in place of a component: the row itself, the author's number of it
 
 
@@ -95,6 +96,8 @@ class Table(Node):
     READS = True
 
     def __init__(self, rows: int, *, numbers=None, step: int = 0, along=None, **kw):
+        global made
+        made = True
         super().__init__(**kw)
         self.rows, self.step = int(rows), int(step)
         self.numbers = None if numbers is None else _rows(numbers, "a table's numbers")
@@ -201,6 +204,49 @@ class Table(Node):
         self.columns = tuple(moved(c) for c in self.columns)
 
 
+class Copies(Node):
+    """What its children draw, once for each row of `table` that is there (package.fbs Copies). `place`, `turn`, `size`,
+    `shown` and `which`: the names of the table's columns that say where a copy stands, how it is turned, how large it is,
+    whether it is there and which child it is; None, no column does. A surface below it may have a base_color, metalness,
+    roughness and emission of the copy's row (`table.read(name)`)."""
+
+    KIND = fb.NodeKind.Copies
+    NAMES = ("table",)
+    COLUMNS = ("place", "turn", "size", "shown", "which")
+
+    def __init__(self, table: Table, *children: Node, place: str | None = None, turn: str | None = None, size: str | None = None,
+                 shown: str | None = None, which: str | None = None, **kw):
+        super().__init__(*children, **kw)
+        self.table = table
+        self.by = dict(zip(self.COLUMNS, (place, turn, size, shown, which), strict=True))
+
+
+def tables_in(exprs) -> list[Table]:
+    """The tables of the distinct Column leaves under `exprs`."""
+    seen, stack, out = set(), list(exprs), []
+    while stack:
+        e = stack.pop()
+        if id(e) not in seen and e.has_time:
+            seen.add(id(e))
+            if e.op == Op.Column:
+                out.append(e.owner.table)
+            stack.extend(e.args)
+    return out
+
+
+def _write_copies(emitter, n: Copies) -> tuple[int, int]:
+    names = [c.name for c in n.table.columns]
+    if missing := [name for name in n.by.values() if name is not None and name not in names]:
+        raise ValueError(f"the table has no column {missing[0]!r}: it has {', '.join(names) or 'none'}")
+    b = emitter.b
+    fb.CopiesStart(b)
+    fb.CopiesAddTable(b, emitter.node_index[id(n.table)])
+    for add, name in zip((fb.CopiesAddPlace, fb.CopiesAddTurn, fb.CopiesAddSize, fb.CopiesAddShown, fb.CopiesAddWhich), n.by.values(), strict=True):
+        if name is not None:
+            add(b, names.index(name))
+    return n.KIND, fb.CopiesEnd(b)
+
+
 def _row_list(emitter, a: np.ndarray) -> int:
     return emitter.resource(emitter._flat_resource(fb.RowListStart, [(fb.RowListAddRows, a)], fb.RowListEnd))
 
@@ -252,8 +298,10 @@ def columns_and_samples(emitter, n: Table) -> tuple[list, list]:
     return columns, samples
 
 
-def write(emitter, n: Table) -> tuple[int, int]:
-    """The kind of a Table, by the scene's emitter."""
+def write(emitter, n: Table | Copies) -> tuple[int, int]:
+    """The kind of a Table or of a Copies, by the scene's emitter."""
+    if isinstance(n, Copies):
+        return _write_copies(emitter, n)
     b = emitter.b
     columns, samples = columns_and_samples(emitter, n)
     columns = emitter.vector(fb.TableStartColumnsVector, columns)

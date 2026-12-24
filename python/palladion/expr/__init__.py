@@ -166,6 +166,8 @@ class Expr(_NODES.Node):
             return f"sampled({self.owner!r}, {args[0] if args else '…'}, {self.index})"
         if self.op == Op.Column:
             return f"{self.owner!r} at {args[0] if args else '…'}"
+        if self.op == Op.Field:
+            return f"{self.owner!r} at ({', '.join(args)})"
         if self.op == Op.Loop:
             m = min(len(self.args) // 2, len(args))
             return f"Loop({self.index}, init=({', '.join(args[:m])}), update=({', '.join(args[m:])}))"
@@ -855,7 +857,7 @@ _LOOP_LEAVES = (Op.LoopIndex, Op.LoopState)
 _KIND = {Type.F64: "number", Type.Bool: "boolean", Type.Tuple: "tuple"}
 
 
-def replace_leaves(roots, leaf: Callable) -> tuple[Expr, ...]:
+def replace_leaves(roots, leaf: Callable, known: dict | None = None) -> tuple[Expr, ...]:
     """`roots` (expressions or numbers; a number is lifted) with their leaves replaced, as
     a tuple in the roots' order.
 
@@ -879,10 +881,12 @@ def replace_leaves(roots, leaf: Callable) -> tuple[Expr, ...]:
     function that builds it inside the enclosing loop's body). Outside every loop body
     (a root, a loop's initial value) such a replacement is accepted only when its
     variables belong to loops whose bodies are being traced here, as `loop()` accepts
-    them; else ValueError."""
+    them; else ValueError.
+
+    `known`: whole expressions with what takes the place of each, by id, as they stand."""
     roots = [lift(r) for r in roots]
     got: dict[int, Expr] = {}  # a replaced leaf's replacement
-    done: dict[int, Expr] = {}  # each node's result, the same wherever it is read
+    done: dict[int, Expr] = dict(known or {})  # each node's result, the same wherever it is read
     loops: list[Expr] = []
     # One post-order walk over the whole graph, loop bodies included: leaves are met in
     # leaves()'s order, and each node is rebuilt once from its arguments' results.
@@ -1131,6 +1135,8 @@ class _Eval:
             v = self.value(e.args[1], frame) if c != 0 else self.value(e.args[2], frame)
         elif e.op == Op.LoopResult:
             v = self.loop(e.args[0], frame)[e.index]
+        elif e.op == Op.Field:
+            v = _f(e.owner.table.worked_out(e.owner, [self.value(a, frame) for a in e.args]))
         elif e.op == Op.Sampled:
             v = _sampled_value(e.owner, e.index, self.value(e.args[0], frame))
         else:
@@ -1208,10 +1214,11 @@ class Graph(_NODES.Graph):
         index = {id(e): i for i, e in enumerate(self.nodes)}
         read_index = {Op.Read: {r: i for i, r in enumerate(self.reads)},
                       Op.Column: {c: i for i, c in enumerate(self.columns)}}
+        read_index[Op.Field] = read_index[Op.Column]
         offs = []
         for e in self.nodes:
             ops = [index[id(x)] for x in e.args]
-            variadic = e.op == Op.Loop
+            variadic = e.op in (Op.Loop, Op.Field)
             args = b.CreateNumpyVector(np.asarray(ops, dtype=np.uint32)) if variadic else None
             slots = [self.NONE] * 3 if variadic else ops + [self.NONE] * (3 - len(ops))
             fb.ExprNodeStart(b)

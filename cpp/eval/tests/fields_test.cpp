@@ -183,7 +183,7 @@ TEST(Fields, WhatDoesNotHoldTogetherIsRefusedByName) {
     s.grid_column(f, "a", 1, four()).name = "heat";
     c.change(s, f);
     ir::Diagnostics d;
-    EXPECT_FALSE(ir::build_package(s.wire(), d, {.allow_undrawn = true})) << c.what;
+    EXPECT_FALSE(ir::build_package(s.wire(), d)) << c.what;
     EXPECT_NE(messages(d).find(c.what), std::string::npos) << c.what << ": " << messages(d);
   }
 }

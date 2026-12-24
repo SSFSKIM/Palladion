@@ -55,7 +55,10 @@
 //     point precedes first (so the segments a retry would carry come
 //     before a segment that can be judged to have overflowed), then (with stream_steps) ready unjudged Step accumulations, then
 //     on apple_tile the current encoder kind, then program order (canonical node order, production before shadow,
-//     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken. In a
+//     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken. Works
+//     abreast (Fragment::abreast: of one implementation, none waiting on another, their scratch together within
+//     `abreast_bytes`) stand at the first one's place and are taken template by template, all of them once all that any
+//     of them waits on is done: one judged work here, and one segment. In a
 //     recycled group (Recycling) no pass of a product's work is taken before every use of the batch before its own has
 //     been (a batch: the products its reader's passes read together), and a reader in a run of one is emitted a step at
 //     a time (each template's bands before the next's), so the rule never meets the band order; a unit that cannot be
@@ -863,6 +866,11 @@ bool prepare(const Instance& instance, std::uint32_t unit, gpu::Frame& frame, co
 /// themselves use, each run once with a list that records nothing (one that throws there throws again when it records).
 /// Empty for a set that was complete.
 std::vector<gpu::Pipeline*> unmade(const Instance& instance, const gpu::Device& device);
+/// What the record callbacks of the instance would be refused for what they ask of their context (RecordContext::use),
+/// each with its pass's name, and what they throw: each is run once with a list that records nothing, so it needs no GPU,
+/// no admitted frame and no pipeline that is made. For a test that takes a kind over all its shapes; `record` refuses the
+/// same by itself. What the layer checks of a call (a dispatch's arguments, an attachment) isn't among it.
+std::vector<std::string> record_refusals(const Instance& instance, const gpu::Device& device);
 
 /// Records list `list` of the unit's recording: each pass by its implementation's record callback (or opened as
 /// declared), each hand-off and timestamp by the lowering. In the layer's threading model it is the Recording role:

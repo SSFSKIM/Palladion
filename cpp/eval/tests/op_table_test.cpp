@@ -56,7 +56,7 @@ TEST(OpTable, RulesAgreeOnValues) {
   const double specials[] = {0.0, -0.0, 1.0, -1.0, 0.5, 2.0, -2.5, 3.0, 1e300, -1e-300, INFINITY, -INFINITY, NAN, 1.5707963267948966};
   std::uniform_real_distribution<double> wide(-10, 10);
   for (const OpRow& row : op_table()) {
-    if (row.flags & (kLeaf | kLoop)) continue;
+    if (row.flags & (kLeaf | kLoop | kOfGrid)) continue;  // Field: field_leaf_test's own
     for (int trial = 0; trial < 2000; ++trial) {
       double x[3];
       for (int k = 0; k < 3; ++k) {

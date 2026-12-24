@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "palladion/eval/tables.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/leaf4.h"
 
@@ -43,11 +44,13 @@ void draw2_parts(Encoder& e, const Draw2& d) {
     e.u8(std::uint8_t(d.stroke->join)).u8(std::uint8_t(d.stroke->cap)).f32(d.stroke->miter_limit);
   }
   e.u8(paint_byte(d)).f32s(d.color).f32(d.opacity);
+  if (d.brightness != 1) e.f32(d.brightness);
   if (d.gradient) {
     const Gradient& g = *d.gradient;
-    e.hash(g.stops ? g.stops->hash : Hash{}).u8(std::uint8_t(g.spread));
+    e.hash(g.stops ? g.stops->hash : Hash{}).u8(spread_byte(g));
     e.raw(g.place.data(), sizeof g.place).raw(g.from.data(), sizeof g.from).raw(g.to.data(), sizeof g.to);
     e.raw(&g.from_radius, sizeof g.from_radius).raw(&g.to_radius, sizeof g.to_radius);
+    if (g.grain.strength != 0) e.hash(g.grain.hash);
   }
   if (d.picture) {
     const PictureUse& u = *d.picture;
@@ -56,6 +59,7 @@ void draw2_parts(Encoder& e, const Draw2& d) {
   }
   if (d.field) e.hash(d.field->hash);
   if (d.form) e.hash(d.form->hash);
+  if (d.edge) e.hash(d.edge->hash);
   if (d.rest) e.hash(d.rest->hash);
 }
 
@@ -106,9 +110,11 @@ Hash stop_list_hash(const StopList& l, Bytes* preimage) {
 std::size_t draw3_length(const Draw3& d) {
   std::size_t n = 8 + kDraw3Domain.size() + 1 + 32 + 8 + sizeof(Pose) * d.model.size() + 36 + 3;
   if (d.kind != Draw3::Kind::Mesh) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16;
-  if (d.color_by) n += 1 + 8 + 32 + 4;
+  if (d.color_by) n += 1 + 8 + 32 + 4 + (d.color_by->value == schema::SurfaceValue::Formula ? 4 : 0);
+  if (d.lines) n += 8 + 16 + 4 + 8;
   if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
   if (d.shader) n += 32;
+  if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + 16 : 0);
   return (n + 63) / 64 * 64;
 }
 
@@ -133,10 +139,13 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   vec(d.model);
   const Material& m = d.material;
   put(m.base_color), put(m.metalness), put(m.roughness), put(m.emission);
-  byte(d.translucent), byte(unsigned(d.domain));
-  byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u) | (d.shader ? 32u : 0u));
-  if (const auto& c = d.color_by)
+  byte(d.translucent), byte(unsigned(d.domain) | (d.shader ? 2u : 0u));
+  byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u) |
+       (d.lines ? 32u : 0u) | (d.vertex_colors ? 64u : 0u) | (d.copied ? 128u : 0u));
+  if (const auto& c = d.color_by) {
     byte(unsigned(c->value)), put(c->low), put(c->high), put(c->stops ? c->stops->hash : Hash{}), put(c->share);
+    if (c->value == schema::SurfaceValue::Formula) put(c->output);
+  }
   if (!d.maps.empty()) {
     put(std::uint64_t(d.maps.size())), put(d.cut);
     for (const SurfaceMap& i : d.maps) {
@@ -144,7 +153,12 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
       byte(i.pixelated), byte(i.alpha), put(i.strength), put(i.to_image);
     }
   }
+  if (const auto& l = d.lines) put(l->u), put(l->v), put(l->color), put(l->width), put(l->part);
   if (d.shader) put(d.shader->hash);
+  if (const auto& c = d.copied) {
+    put(c->places->hash), put(c->child), vec(c->below), byte(c->looks ? 1 : 0);
+    if (c->looks) put(c->looks->hash), put(c->own);
+  }
   std::memset(q, 0, draw3_length(d) - std::size_t(q - out));
 }
 
@@ -300,14 +314,28 @@ Hash list_root(std::string_view domain, std::uint64_t leaves, std::span<const Ha
   return e.done();
 }
 
+Hash seen_layer_hash(const SeenLayer& l, Bytes* preimage) {
+  Encoder e(kSeenLayerDomain, preimage);
+  e.hash(l.content ? l.content->hash : Hash{}).count(l.seen);
+  for (const OverlayHeader& m : l.seen) e.raw(m.transform.data(), sizeof m.transform).raw(&m.stroke_scale, sizeof(double));
+  e.f32(l.z).f32(l.blur).f32(l.opacity).f32(l.brightness).u8(std::uint8_t(l.blend));
+  return e.done();
+}
+
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps, Bytes* preimage,
-                     schema::Look look, std::span<const std::shared_ptr<const ShaderCall>> effects) {
+                     schema::Look look, std::span<const std::shared_ptr<const ShaderCall>> effects,
+                     std::span<const SeenLayer> world) {
   Encoder e(kSectionsDomain, preimage);
   e.hash(view).hash(scene3).count(overlay_steps).hashes(overlay_steps);
-  if (look != schema::Look::Film || !effects.empty()) e.u8(std::uint8_t(look));
-  if (!effects.empty()) {
+  const bool more = !effects.empty() || !world.empty();
+  if (look != schema::Look::Film || more) e.u8(std::uint8_t(look));
+  if (more) {
     e.count(effects);
     for (const auto& c : effects) e.hash(c ? c->hash : Hash{});
+  }
+  if (!world.empty()) {
+    e.count(world);
+    for (const SeenLayer& l : world) e.hash(l.hash);
   }
   return e.done();
 }

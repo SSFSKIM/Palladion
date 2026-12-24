@@ -407,7 +407,7 @@ struct Played {
     rocks(falls, kMoved);
     rocks(shown, kShown);
     span.finish(kFrames);
-    built = build(s, {}, true);
+    built = build(s);
     if (!built) return;
     ir::Diagnostics d;
     scene = OpenedScene::open(built->file, d);
@@ -464,7 +464,7 @@ TEST(SceneTimeChanges, ASurfaceThatReadsTheTimeIsEachFramesOwn) {
     s.surface(0, u + 2.0 * k, v + 2.0, u * select(lt(t, s.b.constant((3 + k) / 60.0)), zero, one));
   }
   span.finish(16);
-  const auto built = build(s, {}, true);
+  const auto built = build(s);
   ASSERT_TRUE(built);
   expect_same("surfaces that read the time", *built);
   ir::Diagnostics d;
@@ -495,7 +495,7 @@ TEST(SceneTimeChanges, ASurfaceThatATablePlaysIsSharedWhereItStands) {
     for (int k = 0; k < 6; ++k)
       s.surface(0, u + 2.0 * k, w, besides ? u * height + up : u * w * (k % 2 ? height : height * (up + 1.0)));
     span.finish(16);
-    const auto built = build(s, {}, true);
+    const auto built = build(s);
     ASSERT_TRUE(built);
     expect_same(besides ? "surfaces played from a table, the time besides" : "surfaces played from a table", *built);
     ir::Diagnostics d;
@@ -531,7 +531,7 @@ TEST(SceneTimeChanges, ACurveThatTurnsAtAFramesInstantIsProductions) {
     }
   }
   span.finish(16);
-  const auto built = build(s, {}, true);
+  const auto built = build(s);
   ASSERT_TRUE(built);
   expect_same("curves that turn at a frame", *built);
 }

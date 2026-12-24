@@ -801,9 +801,7 @@ TEST(Keys, WhoWroteTheKernelsIsInTheKeysOfWhatTheyDraw) {
       s.pkg->composition->nodes[mesh]->kind.AsSurface()->shader = stone;
     }
     ir::Diagnostics d;
-    palladion::daemon::jobs::BuildOptions o;
-    o.allow_undrawn = true;
-    auto built = palladion::daemon::jobs::build_package(s.wire(), d, o);
+    auto built = palladion::daemon::jobs::build_package(s.wire(), d);
     if (!built) return ADD_FAILURE() << et::messages(d), false;
     const auto scene = palladion::scene::OpenedScene::open(std::move(built->file), d);
     if (!scene) return ADD_FAILURE() << et::messages(d), false;
@@ -837,10 +835,22 @@ TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
   EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).isolate = true; }), "");
   EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::LayerOpacity, et::constant({0.5})); }), "");
   EXPECT_EQ(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::LayerOpacity, et::constant({1})); }), "");
+  EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::Brightness, et::constant({0.5})); }).find("has a brightness"), std::string::npos);
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).world.push_back(std::make_unique<S::WorldLayerT>()); }), "");
   EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.paint_with(i, false, 0); }).find("is painted by"), std::string::npos);
   EXPECT_EQ(what([](et::Package& p, std::uint32_t) { p.mesh(0); }), "");
   EXPECT_NE(what([&](et::Package& p, std::uint32_t) { node(p, p.mesh(0)).kind.AsSurface()->shader = 0; }).find("wears a shader"),
             std::string::npos);
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).kind.Set(S::CopiesT{}); }).find("('it') draws copies"), std::string::npos);
+  EXPECT_NE(what([](et::Package& p, std::uint32_t) { p.light(0, S::LightKind::Rectangle); }).find("is a rectangle that shines"), std::string::npos);
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t) {
+              node(p, p.mesh(0)).kind.AsSurface()->lines = std::make_unique<S::SurfaceLinesT>();
+            }).find("has lines drawn on it"), std::string::npos);
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t) {
+              auto by = std::make_unique<S::ColorByT>();
+              by->value = S::SurfaceValue::Vertex;
+              node(p, p.mesh(0)).kind.AsSurface()->color_by = std::move(by);
+            }).find("a number of its own"), std::string::npos);
 }
 
 // Shadows are the loop's where its device traces rays, and nobody's elsewhere: a Mac draws the scene as it did.
@@ -880,6 +890,15 @@ TEST(LoopOnly, ALampThatCastsIsTheLoopsWhereItsDeviceTracesRays) {
     const auto round = [&](et::Package& p, S::LightT& l) { l.casts_shadows = false, p.light(0, kind); };
     EXPECT_NE(the_loops_alone(facts(round), device(true)).find("is light from all round"), std::string::npos);
     EXPECT_EQ(the_loops_alone(facts(round), device(false)), "");
+    if (kind == S::LightKind::Fill) continue;
+    // Which nothing darkens where it casts no shadows, but beside a fill.
+    for (const bool filled : {false, true}) {
+      const auto open = [&](et::Package& p, S::LightT& l) {
+        l.casts_shadows = false, p.pkg->composition->nodes[p.light(0, kind)]->kind.AsLight()->casts_shadows = false;
+        if (filled) p.light(0, S::LightKind::Fill);
+      };
+      EXPECT_EQ(the_loops_alone(facts(open), device(true)).empty(), !filled);
+    }
   }
   // What the loop alone draws anywhere stays its.
   const auto blends = [](et::Package& p, S::LightT&) { p.pkg->composition->nodes.back()->blend = S::BlendMode::Multiply; };

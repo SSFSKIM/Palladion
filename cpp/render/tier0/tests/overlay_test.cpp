@@ -264,4 +264,11 @@ TEST(Overlay, RefusesWhatTier0CannotDrawNamingTheDraw) {
     s.step().base = std::make_unique<S::Vec3f>(0.5f, 0.5f, 0.5f);
     refused(s, "overlay.steps[0]: lies on a base");
   }
+  {
+    SnapshotScene s(16, 9);
+    s.step();
+    s.f.world = std::make_unique<S::WorldSectionT>();
+    s.f.world->layers.push_back(std::make_unique<S::SeenLayerT>());
+    refused(s, "world: holds layers in the world, which only the frame loop draws");
+  }
 }

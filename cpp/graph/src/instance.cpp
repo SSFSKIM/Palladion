@@ -2744,18 +2744,82 @@ class Build {
     }
     return {};
   }
-  /// A use's slot by its template's name for it: an own slot by role, an output or an input by port.
-  static std::string slot_ref_name(const Fragment& f, const SlotRef& r) {
-    std::string s;
-    switch (r.space) {
-      case SlotRef::Space::Own:
-        return "own slot " + std::to_string(r.index) + (r.index < f.slots.size() ? " '" + f.slots[r.index].role + "'" : "");
-      case SlotRef::Space::Input: s = "input " + std::to_string(r.index); break;
-      case SlotRef::Space::Output: s = r.index == std::uint32_t(Port::Ids) ? "its ids output" : "its main output"; break;
+  /// The works of the unit that L4 orders abreast (Fragment::abreast), each with the first of its row. A row is works of
+  /// one implementation, none of which waits on another through any chain of `succ`, the passes' dependencies, and
+  /// whose own scratch comes to at most `abreast_bytes`. Its works start together: the first passes of each are made to
+  /// wait on all that any of them waits on, so once one is taken nothing else is waited for until the last is done. That
+  /// makes no circle, since a pass a row waits on waits on none of the row: a work that waits on itself through another,
+  /// as the dependencies of an earlier row can make one do, is in no row.
+  std::map<std::uint32_t, std::uint32_t> set_abreast(const Unit& u, const Asm& a, const std::vector<std::uint32_t>& work_of_pass,
+                                                     std::vector<std::vector<std::size_t>>& succ, std::vector<std::uint32_t>& indeg) const {
+    std::map<std::uint32_t, std::uint32_t> first_of;
+    const std::uint64_t room = ctx_.plan->context.tuning_value("abreast_bytes");
+    if (!room) return first_of;
+    std::map<std::string, std::vector<std::uint32_t>> alike;  // implementation -> its works not in a row yet
+    for (std::uint32_t w : u.works) {
+      const Work& W = I_.works[w];
+      // A row is one segment, and judges with capacities of each node's own could report more than one holds
+      // (kMaxCapacitiesPerSegment).
+      if (W.fragment->abreast && !W.fragment->node_capacities && !run_of(u, w)) alike[W.implementation].push_back(w);
     }
-    if (r.link) s = "link " + std::to_string(r.link) + "'s " + s;
-    if (r.component != SlotRef::kAll) s += " (component " + std::to_string(r.component) + ")";
-    return s;
+    const auto scratch = [&](std::uint32_t w) {
+      std::uint64_t bytes = 0;
+      for (auto it = a.own.lower_bound({w, 0}); it != a.own.end() && it->first.first == w; ++it)
+        if (const gpu::SlotDecl& d = a.slots[it->second]; d.memory == gpu::Memory::Scratch)
+          bytes += d.kind == gpu::SlotKind::Texture ? gpu::textureBytes(d.texture) : d.bytes;
+      return bytes;
+    };
+    const std::size_t n = succ.size();
+    // The works with a pass that waits on one of w's; w itself where another work is between.
+    const auto waiting_on = [&](std::uint32_t w) {
+      std::vector<std::uint8_t> seen(n, 0);
+      std::vector<std::size_t> todo;
+      std::set<std::uint32_t> works;
+      for (std::size_t i = 0; i < n; ++i)
+        if (work_of_pass[i] == w) todo.push_back(i);
+      while (!todo.empty()) {
+        const std::size_t i = todo.back();
+        todo.pop_back();
+        for (std::size_t j : succ[i]) {
+          if (work_of_pass[i] != w || work_of_pass[j] != w) works.insert(work_of_pass[j]);
+          if (!seen[j]) seen[j] = 1, todo.push_back(j);
+        }
+      }
+      return works;
+    };
+    for (auto& [implementation, left] : alike)
+      while (left.size() > 1) {
+        std::map<std::uint32_t, std::set<std::uint32_t>> row;  // its works -> those that wait on each
+        std::vector<std::uint32_t> later;
+        std::uint64_t bytes = 0;
+        for (std::uint32_t w : left) {
+          const std::uint64_t own = scratch(w);
+          std::set<std::uint32_t> waits = waiting_on(w);
+          if (waits.count(w)) continue;
+          const bool joins = row.empty() || (bytes + own <= room && std::ranges::none_of(row, [&](const auto& other) {
+            return other.second.count(w) || waits.count(other.first);
+          }));
+          if (joins) bytes += own, row.emplace(w, std::move(waits));
+          else later.push_back(w);
+        }
+        left = std::move(later);
+        if (row.size() < 2) continue;
+        for (const auto& [w, waits] : row) first_of[w] = row.begin()->first;
+        std::vector<std::uint8_t> begins(n, 1);  // of a pass of the row: it waits on none of the row
+        std::vector<std::size_t> waited;         // the passes outside it that it waits on
+        for (std::size_t i = 0; i < n; ++i) {
+          const bool in = row.count(work_of_pass[i]);
+          bool on = false;
+          for (std::size_t j : succ[i])
+            if (row.count(work_of_pass[j])) (in ? void(begins[j] = 0) : void(on = true));
+          if (on) waited.push_back(i);
+        }
+        for (std::size_t j = 0; j < n; ++j)
+          if (begins[j] && row.count(work_of_pass[j]))
+            for (std::size_t i : waited)
+              if (std::ranges::find(succ[i], j) == succ[i].end()) succ[i].push_back(j), ++indeg[j];
+      }
+    return first_of;
   }
 
   std::string assemble(Unit& u, std::uint32_t unit_id) {
@@ -3193,6 +3257,7 @@ class Build {
     // L4's order.
     const std::size_t n = prog.size();
     std::vector<std::size_t> order;
+    std::map<std::uint32_t, std::uint32_t> abreast;  // a work ordered abreast of others (Fragment::abreast) -> the first of them
     if (timed_) {
       for (std::size_t i = 0; i < n; ++i) order.push_back(i);
     } else {
@@ -3224,6 +3289,22 @@ class Build {
           late[j] |= late[p];
         }
       }
+      abreast = set_abreast(u, a, work_of_pass, succ, indeg);
+      // A pass's place in program order, where works abreast stand at the first one's: the first pass of each, then the
+      // second of each.
+      std::vector<std::size_t> place_of(n), pass_at(n);
+      {
+        std::map<std::uint32_t, std::size_t> begin;
+        for (std::size_t i = n; i-- > 0;)
+          if (const auto it = abreast.find(work_of_pass[i]); it != abreast.end()) begin[it->second] = i;
+        const auto key = [&](std::size_t i) {
+          const auto it = abreast.find(work_of_pass[i]);
+          return it == abreast.end() ? std::tuple(i, 0u, i) : std::tuple(begin.at(it->second), prog[i].site.tmpl, i);
+        };
+        for (std::size_t i = 0; i < n; ++i) pass_at[i] = i;
+        if (!abreast.empty()) std::ranges::sort(pass_at, {}, key);
+        for (std::size_t k = 0; k < n; ++k) place_of[pass_at[k]] = k;
+      }
       // Within each precedence class, consume a ready step before starting
       // more producers. The accumulator's ReadWrite edges serialize the sum.
       if (P.context.tuning_value("stream_steps")) {
@@ -3241,7 +3322,7 @@ class Build {
       const bool apple = cls_ == gpu::DeviceClass::AppleTile;
       // A judged work, once started, finishes writing its judged readbacks before another judged work's pass is taken,
       // so that each judged point's readbacks are written inside its own segment (L5.readback): the encoder preference
-      // and program order may interleave two works, never two judged points.
+      // and program order may interleave two works, never two judged points. Works abreast are one here, and one segment.
       std::vector<std::int64_t> judged_work(n, -1);
       std::vector<std::uint8_t> writes_readback(n, 0);
       std::map<std::uint32_t, std::uint32_t> readback_writes;  // judged work -> its passes that write a readback
@@ -3253,8 +3334,9 @@ class Build {
             if (std::find(j.readbacks.begin(), j.readbacks.end(), key.second) != j.readbacks.end()) readbacks.insert(slot);
         }
         for (std::size_t i = 0; i < n; ++i) {
-          const std::uint32_t w = work_of_pass[i];
+          std::uint32_t w = work_of_pass[i];
           if (!is_judged(I_.works[w])) continue;
+          if (const auto it = abreast.find(w); it != abreast.end()) w = it->second;
           judged_work[i] = w;
           for (const gpu::UseDecl& use : prog[i].uses)
             if (writes(use.access) && readbacks.count(use.slot)) writes_readback[i] = 1;
@@ -3363,19 +3445,19 @@ class Build {
         const auto eligible = [&](std::size_t i) {
           return allowed(i) && (open < 0 || judged_work[i] < 0 || judged_work[i] == open);
         };
-        std::set<std::pair<std::uint8_t, std::size_t>> ready[2];
+        std::set<std::pair<std::uint8_t, std::size_t>> ready[2];  // by precedence, then place
         const auto head = [&](int k) -> std::optional<std::pair<std::uint8_t, std::size_t>> {
           for (const auto& x : ready[k])
-            if (eligible(x.second)) return x;
+            if (eligible(pass_at[x.second])) return x;
           return std::nullopt;
         };
         const auto first = [&](int k) -> std::optional<std::pair<std::uint8_t, std::size_t>> {
           for (const auto& x : ready[k])
-            if (allowed(x.second)) return x;
+            if (allowed(pass_at[x.second])) return x;
           return std::nullopt;
         };
         for (std::size_t i = 0; i < n; ++i)
-          if (!indeg[i]) ready[apple ? encoder(i) : 0].insert({late[i], i});
+          if (!indeg[i]) ready[apple ? encoder(i) : 0].insert({late[i], place_of[i]});
         int last_enc = -1;
         while (order.size() < n) {
           std::optional<std::pair<std::uint8_t, std::size_t>> h0 = head(0), h1 = apple ? head(1) : std::nullopt;
@@ -3394,7 +3476,7 @@ class Build {
             pick = h0 ? 0 : 1;
           }
           const auto chosen = pick == 0 ? *h0 : *h1;
-          const std::size_t i = chosen.second;
+          const std::size_t i = pass_at[chosen.second];
           ready[pick].erase(chosen);
           order.push_back(i);
           last_enc = apple ? encoder(i) : 0;
@@ -3405,16 +3487,17 @@ class Build {
           }
           for (std::uint32_t t : touches[i]) --pending[t];
           for (std::size_t s : succ[i])
-            if (!--indeg[s]) ready[apple ? encoder(s) : 0].insert({late[s], s});
+            if (!--indeg[s]) ready[apple ? encoder(s) : 0].insert({late[s], place_of[s]});
         }
         return true;
       };
       // No order may keep the rule for every group: two groups whose batches wait on each other. The groups that hold
       // several products at a time decline first, by name, so none takes the recycling of one that goes one at a time;
       // then every one the rule gates. A group that is one batch gates nothing, and stays. So the third attempt has no
-      // gate, and it cannot stall: each dependency is on a pass earlier in `prog` (the edges above), so while any pass is
-      // left the first of them is ready.
+      // gate, and it cannot stall: the dependencies make no circle (those of `prog` are on passes earlier in it, and
+      // set_abreast), so while any pass is left one of them is ready.
       for (std::uint32_t most = 2; !take(); --most) {
+        if (!most) return refuse(Refusal::Kind::Defect, Refusal::kUnknown, "the unit's passes wait on one another in a circle");
         std::set<std::size_t> held;
         for (const auto& [slot, at] : member)
           if (const Recycle::Group& gr = rc.groups[at.first]; gr.batch.back() > 0 && gr.held() >= most) held.insert(at.first);
@@ -3626,6 +3709,12 @@ class Build {
         if (!is_judged(work, j)) continue;
         std::int64_t at = -1;
         for (std::uint32_t r : j.readbacks) at = std::max(at, last_write[a.own.at({w, r})]);
+        if (const auto it = abreast.find(w); it != abreast.end())  // one segment for all of them
+          for (const auto& [other, lead] : abreast)
+            if (lead == it->second)
+              for (const JudgedPoint& k : I_.works[other].fragment->judged)
+                if (is_judged(I_.works[other], k))
+                  for (std::uint32_t r : k.readbacks) at = std::max(at, last_write[a.own.at({other, r})]);
         if (hosts || (seg_bound && at >= *seg_bound)) continue;
         std::size_t start = std::size_t(at + 1);
         // A surface goes to its encoder with what wrote it: a hand-off is no work, and alone it would be a submission more.
@@ -4945,18 +5034,22 @@ RecordContext context_of(const Unit& u, std::uint32_t p, const Work& work, std::
           work.fragment->passes[site.tmpl], site.tmpl,     site.repetition, site.count, site.uses,
           work.nodes,     work.sizes,     work.width,      work.height, work.frame,
           rec ? RecordingReach(*rec) : RecordingReach::none_needed(),
-          site.region,    site.chunk,     site.needed,     site.row};
+          site.region,    site.chunk,     site.needed,     site.row,    work.fragment};
 }
 
-/// Adds the stand-ins among `pipelines` that the pass uses to `seen`.
-void see_pass(const Unit& u, std::uint32_t p, const Work& work, std::span<gpu::Pipeline* const> pipelines,
-              const gpu::Device& device, std::vector<gpu::Pipeline*>& seen) {
+/// Adds the stand-ins among `pipelines` that the pass uses to `seen`. Returns what its callback was refused, or that it threw.
+std::string see_pass(const Unit& u, std::uint32_t p, const Work& work, std::span<gpu::Pipeline* const> pipelines,
+                     const gpu::Device& device, std::vector<gpu::Pipeline*>& seen) {
   SeeingList list(seen);
   RecordContext rc = context_of(u, p, work, pipelines, list, device, nullptr);
   try {
     work.exec->record(rc);
-  } catch (...) {  // and again when it records, where it is told
+  } catch (const std::exception& e) {
+    return std::string("it throws: ") + e.what();
+  } catch (...) {
+    return "it throws";
   }
+  return rc.refusal();
 }
 
 }  // namespace
@@ -4967,9 +5060,25 @@ std::vector<gpu::Pipeline*> unmade(const Instance& inst, const gpu::Device& devi
     for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
       if (u.passes[p].kind != PassSite::Kind::Work) continue;
       const Work& work = inst.works[u.passes[p].work];
-      if (work.unmade && work.exec->record) see_pass(u, p, work, work.pipelines, device, seen);
+      // What is refused here is refused again, and told, when it records.
+      if (work.unmade && work.exec->record) (void)see_pass(u, p, work, work.pipelines, device, seen);
     }
   return seen;
+}
+
+std::vector<std::string> record_refusals(const Instance& inst, const gpu::Device& device) {
+  std::vector<std::string> out;
+  std::vector<gpu::Pipeline*> seen;
+  for (const Unit& u : inst.units)
+    for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
+      if (u.passes[p].kind != PassSite::Kind::Work) continue;
+      const Work& work = inst.works[u.passes[p].work];
+      if (!work.exec->record) continue;
+      const std::string why = !work.warmed ? "its implementation is not in the instance's warmed pipelines"
+                                           : see_pass(u, p, work, work.pipelines, device, seen);
+      if (!why.empty()) out.push_back(pass_name(u, p) + ": " + why);
+    }
+  return out;
 }
 
 bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::Recording& rec, const gpu::Device& device,
@@ -5036,7 +5145,7 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
         now = work.pipelines;
         if (!Pipelines::fill(now)) {
           std::vector<gpu::Pipeline*> used;
-          see_pass(u, p, work, now, device, used);
+          (void)see_pass(u, p, work, now, device, used);
           if (const std::string refused = inst.pipelines->await(used); !refused.empty()) return fail(pass_name(u, p) + ": " + refused);
           Pipelines::fill(now);
           for (gpu::Pipeline*& x : now)

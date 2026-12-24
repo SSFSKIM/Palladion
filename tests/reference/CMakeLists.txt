@@ -65,5 +65,6 @@ add_test(NAME pld_reference_fixtures
 set_tests_properties(pld_reference_fixtures PROPERTIES LABELS reference
   ENVIRONMENT "PLD_BIN=${_pld_ref_bin}")
 
-# The exact renderer's 2D part (docs/doperpowers/plans/2026-12-24-p1-c9-exact-renderer.md).
+# The exact renderer (C9): 2D by exact area, and whole scenes.
 add_subdirectory(paint)
+add_subdirectory(scene)

@@ -5,11 +5,13 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from palladion import expr as X
 from palladion.core import Scene, Shader
 from palladion.core.fields import Axis, SampledField
 from palladion.core.tables import Table
 from palladion.core.tests.test_paints import kind_of, nodes_of
 from palladion.core.tests.test_tables import build
+from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.ir import schema_fb as fb
 
 STEP = 705_600_000 // 24
@@ -72,3 +74,20 @@ def test_a_shader_that_reads_one_takes_it_into_the_scene() -> None:
     f = gas()
     e = Shader((("a.slang", "x"),), "E", textures={"heat": f.column("heat")})
     assert e.makers() == [f]
+
+
+def test_a_formula_reads_a_column_at_a_place_and_a_moment():
+    f = SampledField(Axis(5, 0.0, 1.0), step=FLICKS_PER_SECOND)
+    f.sampled("a", 1)
+    f.sample({"a": [[10.0 * t + x for x in range(5)] for t in range(3)]}, count=3)
+    column = f.column("a")
+    assert float(column.at(2.5, moment=1.5)) == 17.5
+    assert float(column.at(99, moment=99)) == 24.0
+    e = column.at(X.param(0))
+    assert e.op == X.Op.Field and e.args[0] is X.param(0) and e.args[1].owner.node is f and e.has_time
+    assert not column.at(X.param(0), moment=1).has_time
+    with pytest.raises(ValueError, match="one for each axis"):
+        column.at(1, 2)
+    g = X.Graph()
+    g.index(e), g.index(column.at(1, moment=2))
+    assert len(g.columns) == 1 and len(g.reads) == 1

@@ -32,10 +32,10 @@ struct Raster {
   std::uint32_t first, bits;
   std::uint64_t glyphs, curves, words;
   std::uint64_t heads, counter, nodes;
-  std::uint64_t shaded;  // of a build whose fragments light what is transparent
+  std::uint64_t shaded, others;  // the first of a build whose fragments light what is transparent
   std::uint64_t opaque_depth, opaque_draw;
 };
-static_assert(sizeof(Raster) == 120);
+static_assert(sizeof(Raster) == 128);
 
 // shade.slang: what a view's triangles are drawn and shaded from. The same at every step.
 struct Chunk {
@@ -51,10 +51,50 @@ struct Mesh {
 };
 static_assert(sizeof(Mesh) == 16);
 struct Shaded {  // then a Mesh each, and after them a Run each
-  std::uint64_t step, draws, runs, chunks, more;  // `more`: the chunks after the first `count`
-  std::uint32_t bits, count, pictures, pad;       // `pictures`: how many of them are cards', whose CardPictures follow
+  std::uint64_t step, draws, runs, chunks, more, copies;  // `more`: the chunks after the first `count`; `copies`: those after them
+  std::uint32_t bits, count, pictures, pad;               // `pictures`: how many are of `more`, cards', whose CardPictures follow
 };
-static_assert(sizeof(Shaded) == 56);
+static_assert(sizeof(Shaded) == 64);
+// copies.slang.
+struct CopyDraw {
+  std::uint64_t which, matrices, values;
+  std::uint32_t which_stride, matrix_stride;  // words
+  std::uint32_t rows, child;
+  std::uint32_t first_unit, units, kind;
+  std::uint32_t first_step;
+  Chunk chunk;  // with all of its triangles
+  std::uint32_t chunks;
+  std::uint32_t own[4];  // words in `values` of the first row's colour, metalness, roughness and emission; UINT32_MAX: `look`'s
+  Look look;             // which every copy has but for these
+};
+static_assert(sizeof(CopyDraw) == 168);
+struct CopyStep {
+  float clip[4][4];  // by columns
+  float box[3][4];
+  Place place;
+  float below[3][4];
+};
+static_assert(sizeof(CopyStep) == 224);
+struct CopyHead {
+  std::uint32_t draws, steps, units, bits;
+  std::uint32_t places, looks_at;
+  std::uint32_t size[2];
+  std::uint32_t first_unit[5], first_chunk[5];
+  float reach[2];
+  std::uint32_t chunks_at, places_at, pad[2];
+};
+static_assert(sizeof(CopyHead) == 96);
+// copied.slang: where to read where copies stand at some steps.
+struct CopiedPlaces {
+  std::uint32_t first, bits, chunks, now, then[8];
+  float origin_high[3], origin_low[3];
+  std::uint32_t pad[2];
+};
+static_assert(sizeof(CopiedPlaces) == 80);
+struct CopiesPush {
+  std::uint64_t draws, head, scratch, out;
+  std::uint32_t base, end;
+};
 inline constexpr std::uint32_t kCardChunk = UINT32_MAX;  // Chunk::mesh of a card's picture, whose CardPicture is `indices`
 // card_picture.slang: after the cards' chunks, one for each card read as a picture, and then the words of their places.
 struct CardPicture {
@@ -63,7 +103,8 @@ struct CardPicture {
   std::uint32_t place;     // words from the first CardPicture
   std::uint32_t products;  // of the addresses after Shaded, the first picture's
   float across[4], from[2];  // cells to pixels
-  std::uint32_t rest, pad;  // of the addresses after Shaded, those that follow the pictures': an indirect draw's four words, the bins, their words
+  std::uint32_t rest;      // of the addresses after Shaded, those that follow the pictures': an indirect draw's four words, the bins, their words
+  float depth;             // everywhere on it
 };
 static_assert(sizeof(CardPicture) == 64);
 // sort_cards.slang: some tiles of one part of one card's picture.
@@ -89,14 +130,24 @@ inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 struct ImageHead {
   std::uint32_t uv[2], tangent;  // in words from the draw's vertices
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
-  std::uint32_t pad[7];
+  std::uint32_t lines;           // whether SurfaceLines come after the images
+  std::uint32_t color;           // as uv: linear r, g, b and opacity at each corner, or 0
+  std::uint32_t value, stride;   // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
+  float scale, shift;            // which make its place in the colours of it
+  std::uint32_t pad;
 };
 struct SurfaceImage {
   float u[3], strength, v[3];
   std::uint32_t bits;
   std::uint64_t image, sampler;  // handles
 };
-static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48);
+struct SurfaceLines {  // after the images'
+  float color[3], opacity;  // in linear light
+  float every[2], from[2];  // a line where every * (u, v from 0 to 1) + from is a whole number; 0 and a half for none
+  float width;              // px
+  std::uint32_t pad[3];
+};
+static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48 && sizeof(SurfaceLines) == 48);
 // shaders/rays/let_by.slang: an image that lets light through its surface, for a kernel that asks rays.
 struct RayImage {
   SurfaceImage image;
@@ -112,6 +163,7 @@ static_assert(sizeof(RayImage) == 80);
 // All row ranges of one view share that header and address the full-width image.
 // pixels.slang names the same number.
 inline constexpr std::uint32_t kTilesPerRow = 64;
+inline constexpr std::uint32_t kNear = 4;  // fragments.slang's
 // The side in pixels of a group of csPixels and csTilePixels.
 inline constexpr std::uint32_t kPixelsSide = 8;
 // first_row: csResolve's first row, with its first group of eight columns in the high half;

@@ -294,6 +294,8 @@ std::string slurp(const std::string& path) {
 
 TEST(Hooks, ALostCompletionSignalEndsInTheWatchdog) {
     if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
+    if (const char* g = std::getenv("PALLADION_GPU_GUARD"); g && std::string(g) == "1")
+        GTEST_SKIP() << "the guard mode's bound is ten times as long";
     const std::string log = scratchDir() + "/watchdog-child.log";
     const auto t0 = Clock::now();
     const int status = runChild("Child.LoseCompletionSignal", "lose", log, std::chrono::seconds(60), {"PALLADION_MARKS=1"});

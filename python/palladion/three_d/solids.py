@@ -34,10 +34,10 @@ _LIVE_SIDES = 128  # of a round thing whose size is not known when it is made
 _SHORT = 1e-6  # of a line between two moving points, which may meet
 
 
-def _refuse(message: str):
+def _refuse(message: str, site=None):
     from palladion.ir.diagnostics import DiagnosticError
 
-    file, line = call_site()
+    file, line = (call_site() if site is None else site)[:2]
     raise DiagnosticError("SOLID_INVALID", message, file, line)
 
 
