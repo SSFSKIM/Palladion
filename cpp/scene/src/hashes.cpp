@@ -119,6 +119,13 @@ Hash draw3_leaf(const Draw3& d, Bytes* preimage) {
   e.u8(d.translucent ? 1 : 0).u8(std::uint8_t(d.domain)).u8(std::uint8_t((d.double_sided ? 1 : 0) | (shadowless ? 2 : 0) | (d.glass ? 4 : 0)));
   if (const auto& c = d.color_by)  // absent: the bytes from before it
     e.u8(std::uint8_t(c->value)).f32(c->low).f32(c->high).hash(c->stops ? c->stops->hash : Hash{}).f32(c->share);
+  if (!d.maps.empty()) {  // none: the bytes from before them. No SurfaceValue is 255
+    e.u8(255).count(d.maps).f32(d.cut);
+    for (const SurfaceMap& m : d.maps) {
+      e.u8(std::uint8_t(m.kind)).hash(m.image).u8(std::uint8_t(m.wrap_u)).u8(std::uint8_t(m.wrap_v)).u8(m.uv_set);
+      e.present(m.pixelated).present(m.alpha).f32(m.strength).raw(m.to_image.data(), sizeof(Affine2));
+    }
+  }
   return e.done();
 }
 

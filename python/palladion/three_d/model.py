@@ -9,7 +9,8 @@ from pathlib import Path
 import numpy as np
 
 from palladion import files
-from palladion.core import Group, Surface
+from palladion.core import Group, ImagePaint, PaintUse, Surface
+from palladion.core.nodes import SurfaceMap
 from palladion.expr import call_site
 from palladion.mobject.owner import Owner
 from palladion.theme import constants as C
@@ -19,7 +20,7 @@ from .motion import ModelMotion
 from .solids import _Closed
 
 # What `without=` may name: what a file can have and is not drawn yet.
-_LACKS = ("textures", "vertex colors", "points", "lines", "unlit materials", "specular-glossiness materials", "specular",
+_LACKS = ("textures", "KTX2 textures", "a third set of texture coordinates", "vertex colors", "points", "lines", "unlit materials", "specular-glossiness materials", "specular",
           *(x.replace("_", " ") for x in gltf._LAYERS))
 _HELD = {"skeletons": "held as the file is saved", "morph targets": "held as the file is saved",
          "hidden parts": "which `.set_opacity(1)` shows"}
@@ -145,11 +146,22 @@ class ModelPart(_Named, Owner):
 
 def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurface:
     m = piece.material
-    node = Surface(mesh=piece.mesh, double_sided=m.double_sided, key=key, type_name="ModelSurface")
+    uvs, uvs2, tangents = piece.skin
+    node = Surface(mesh=piece.mesh, uvs=uvs, uvs2=uvs2, tangents=tangents, double_sided=m.double_sided, key=key, type_name="ModelSurface")
     node.base_color, node.opacity, node.metalness, node.roughness = (
         m.color, 0.0 if hidden else m.opacity, m.metalness, m.roughness)
     if any(m.emission):
         node.emission = m.emission
+    laid: dict = {}
+    for image in m.images:  # one definition for the images that are one picture in one place
+        same = id(image.pixels), image.place, image.wrap, image.pixelated
+        if same not in laid:
+            laid[same] = ImagePaint(image.pixels, pixelated=image.pixelated, wrap=image.wrap)
+            node.add(laid[same])
+        node.maps += (SurfaceMap(image.kind, PaintUse(laid[same], image.place), image.uv_set, image.strength, image.alpha),)
+        if image.kind == "color" and m.cut:
+            node.maps += (SurfaceMap("cut", PaintUse(laid[same], image.place), image.uv_set),)
+            node.cut = m.cut
     made = ModelSurface(node)
     made._name, made.material, made._hidden = name, m.name or None, hidden
     return made
@@ -197,8 +209,9 @@ class Model(ModelPart):
     `print(robot.parts())` lists them. It stands as in the file, the file's own origin at the scene's, its up along z and
     its front towards -y; `height=` (or `width=`, `depth=`, along x and y) makes it that large.
 
-    What a file holds and is not drawn yet stops the build; `without=("textures",)` brings the model without it, each
-    material in its plain colour, with no metal and no light of its own where an image says how much. Its cameras and
+    What a file holds and is not drawn yet stops the build, and names what to write to bring the model without it.
+    `without=("textures",)` brings each material in its plain colour, with no metal and no light of its own where an image
+    says how much. Its cameras and
     lamps are not brought: the scene has its own.
 
     `scene.play(robot.motion("walk"))` plays an animation of the file; `print(robot.motions())` lists them."""

@@ -1,4 +1,5 @@
 // Which frames the forms that read a view's raster take, and that their recordings hold, on the trace device.
+#include "palladion/render/pictures/pictures.h"
 #include "raster_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -44,6 +45,23 @@ TEST_P(RasterOutputs, AnOpaqueFrameOfOneStepIsOneWork) {
     EXPECT_EQ(ran({.empty = true}, {.form = o}), (Ran{raster(o)}));
     EXPECT_EQ(ran({.formula = true}, {.form = o}), (Ran{exprnodes::kTapeImplementation, raster(o)}));
     EXPECT_EQ(ran({}, {.form = o, .width = 1366, .height = 11, .dispatch_ns = 20'000}), (Ran{raster(o)}));
+  }
+}
+
+// A frame's shaders have their pictures from the set that its view reads: between the meshes and the surfaces' images.
+TEST_P(RasterOutputs, WhatIsAskedForBesideTheViewIsFoundBeforeTheImagesOnSurfaces) {
+  const ResourceFn resources = [&](const ir::Hash& h) { return meshes(h); };
+  std::optional<ResolvedPreset> preset;
+  std::shared_ptr<const schema::PresetSettingsT> settings;
+  ASSERT_NO_FATAL_FAILURE(preset_of(trace->device(), *registry(false), {}, {}, preset, &settings));
+  for (const auto& [name, of] : {std::pair{"meshes and images", Scene{.formula = true, .images = true}}, {"images alone", Scene{.empty = true, .formula = true, .images = true}}, {"meshes alone", Scene{}}}) {
+    SCOPED_TRACE(name);
+    const auto also = pictures::request(pictures::Kind::Numbers, {meshes.pattern}, resources);
+    const FrameData f(describe(meshes, of, settings->output_width, settings->output_height), *settings, resources, store, {also});
+    const auto& all = *f.residents();
+    const auto& key = all.key(all.place(f.first_also()));
+    EXPECT_EQ(key.content, meshes.pattern);
+    EXPECT_EQ(key.layout, also.layout);
   }
 }
 

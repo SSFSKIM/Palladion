@@ -32,7 +32,7 @@ std::uint64_t mix(std::uint64_t h, const eval::EvaluatedPaint& g) {
     for (double v : values) h = mix(h, v);
   };
   all(g.color), all(g.place), all(g.from), all(g.to), all(g.sigma);
-  h = mix(mix(h, g.alpha), std::uint64_t(g.tinted) | std::uint64_t(g.inverse) << 1 | std::uint64_t(g.pixelated) << 2);
+  h = mix(mix(h, g.alpha), std::uint64_t(g.tinted) | std::uint64_t(g.inverse) << 1 | std::uint64_t(g.pixelated) << 2 | std::uint64_t(g.wrap_u) << 8 | std::uint64_t(g.wrap_v) << 16);
   for (const std::uint8_t b : g.image.bytes) h = mix(h, std::uint64_t(b));
   for (const auto& stop : g.stops) h = mix(h, stop.place), all(stop.color);
   return h;
@@ -55,8 +55,10 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
   for (P p : solid ? std::initializer_list<P>{P::BaseColor, P::ColorByShare, P::Emission, P::Metalness, P::Roughness}
                    : std::initializer_list<P>{P::FillColor, P::FillOpacity, P::StrokeColor, P::StrokeOpacity})
     for (double v : n[p]) h = mix(h, v);
-  if (n.paints)
+  if (n.paints) {
     for (const auto* g : {&n.paints->fill, &n.paints->stroke}) h = *g ? mix(h, **g) : mix(h, std::uint64_t(0));
+    for (const eval::EvaluatedPaint& image : n.paints->maps) h = mix(h, image);
+  }
   if (n.geometry.path) {
     for (double v : n.geometry.path->points) h = mix(h, v);
   } else {

@@ -632,6 +632,32 @@ TEST(SceneHashes, GlassIsAnotherDrawThanWhatFades) {
   EXPECT_NE(draw3_leaf(d), draw3_leaf(glass));
 }
 
+/// Every field of an image on a surface makes another draw, and a draw without one is as it was.
+TEST(SceneHashes, AnImageOnASurfaceIsHashedWhole) {
+  World w;
+  Draw3 d = w.m;
+  SurfaceMap m;
+  m.image = filled(7), m.to_image = {1, 0, 0, -1, 0, 1};
+  d.maps = {m};
+  std::set<Hash> seen{draw3_leaf(w.m), draw3_leaf(d)};
+  const auto another = [&](auto change) {
+    Draw3 x = d;
+    change(x, x.maps[0]);
+    EXPECT_TRUE(seen.insert(draw3_leaf(x)).second);
+  };
+  another([](Draw3&, SurfaceMap& s) { s.kind = S::SurfaceMapKind::Emission; });
+  another([](Draw3&, SurfaceMap& s) { s.image = filled(8); });
+  another([](Draw3&, SurfaceMap& s) { s.to_image[4] = .5f; });
+  another([](Draw3&, SurfaceMap& s) { s.wrap_u = S::Spread::Repeat; });
+  another([](Draw3&, SurfaceMap& s) { s.wrap_v = S::Spread::Repeat; });
+  another([](Draw3&, SurfaceMap& s) { s.pixelated = true; });
+  another([](Draw3&, SurfaceMap& s) { s.alpha = true; });
+  another([](Draw3&, SurfaceMap& s) { s.uv_set = 1; });
+  another([](Draw3&, SurfaceMap& s) { s.strength = .5f; });
+  another([](Draw3& x, SurfaceMap&) { x.cut = .5f; });
+  another([](Draw3& x, SurfaceMap& s) { x.maps.push_back(s); });
+}
+
 TEST(SceneHashes, GoldenBytesOfEveryKind) {
   const World w;
   const auto got = computed(w, nullptr);
