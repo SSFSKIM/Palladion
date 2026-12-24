@@ -105,6 +105,24 @@ Drawn drawn(const void* frame, std::span<const Node* const> nodes) {
   return {data, hash, *s};
 }
 
+uint64_t pixel_bytes(const StepData& step) {
+  return std::max<uint64_t>(1, step.lists.stored_tiles()) * regions::kOverlayTile * regions::kOverlayTile * 16;
+}
+// Room for the tiles that are stored and no more, where a blurred frame has an overlay for each step of its shutter: eight
+// whole ones were a fifth of its memory. One overlay has room for all, since counting the stored tiles takes drawing the
+// step, and this is asked before it is known whether the picture is kept from an earlier frame.
+bool one_overlay(const regions::FrameContext& ctx) { return ctx.description->overlay.size() < 2; }
+std::vector<std::vector<uint64_t>> outputs_records(const SizeContext& c) {
+  uint64_t pixels = regions::overlay_pixel_bytes(c.width, c.height);
+  try {
+    const regions::FrameContext& ctx = regions::FrameContext::from(c.frame);
+    if (!one_overlay(ctx))
+      if (const StepData* step = frame_data(ctx).build(step_of(c.nodes), ctx); step && step->error.empty()) pixels = pixel_bytes(*step);
+  } catch (const std::exception&) {  // `sizes` says why
+  }
+  return {{pixels, regions::overlay_tile_bytes(c.width, c.height)}, {}};
+}
+
 template <class Fill>
 Sizes sizes(const SizeContext& c, Fill&& fill) {
   Sizes s;
@@ -119,7 +137,7 @@ Sizes sizes(const SizeContext& c, Fill&& fill) {
     if (s.error.empty() && step->lists.paints.places.size() > kMostPlaces) s.error = "coverage2d: more than " + std::to_string(kMostPlaces) + " pictures in a step";
     if (!s.error.empty()) return s;
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
-    uint64_t largest = regions::overlay_pixel_bytes(c.width, c.height);
+    uint64_t largest = one_overlay(ctx) ? regions::overlay_pixel_bytes(c.width, c.height) : pixel_bytes(*step);
     for (const uint64_t n : s.slots) largest = std::max(largest, n);
     if (largest > limit)
       s.error = "coverage2d: a buffer of " + std::to_string(largest) + " bytes; the device binds at most " + std::to_string(limit);
@@ -504,6 +522,7 @@ void register_coverage2d(Registry& r, const Options& o) {
   }
   i.exec.plan = [o](auto shapes, const PlanContext& pc) { return plan_records(shapes, pc, o); };
   i.exec.sizes = [o](const SizeContext& c) { return sizes_records(c, o); };
+  i.exec.outputs = outputs_records;
   i.exec.cpu = cpu_records;
   i.exec.record = [o](RecordContext& c) { record_records(c, o); };
   if (!r.add_implementation(i, &error)) throw std::logic_error(error);

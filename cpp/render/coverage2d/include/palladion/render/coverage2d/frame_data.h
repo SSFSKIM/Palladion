@@ -52,7 +52,7 @@ struct FrontData {
   bin::Upload upload;
 };
 
-// Who draws a step of fewer path points than CostRow::front_from, where the
+// Who draws the steps of a frame of fewer path points than CostRow::front_from, where the
 // front passes could. The pixels are the same. Cpu: where the frame's 3D view
 // is what the GPU is busy with.
 enum class LightSteps : uint8_t { Cpu, Gpu };
@@ -117,6 +117,7 @@ class FrameData {
   const FrameLayers::Step* cut(const ir::Hash& step) const;
   // bin::drawn_points of a step; 0 for one the frame does not have.
   uint64_t points(const ir::Hash& step, const regions::FrameContext& context) const;
+  uint64_t points(const regions::FrameContext& context) const;  // of all of its steps, equal ones once
   // The finished pixels of a built step, for the member that needs no GPU
   // coverage. Made on the first call. Null: not built, or built with an error.
   const Overlay* finished(const ir::Hash& step) const;
@@ -148,7 +149,8 @@ class FrameData {
   std::shared_ptr<const loop::ResidentSet> residents_;
   ResidentPlaces resident_;
   LightSteps light_ = LightSteps::Cpu;
-  mutable std::once_flag once_;
+  mutable std::once_flag once_, points_once_;
+  mutable uint64_t points_ = 0;
   mutable std::unique_ptr<const CpuFrame> drawn_;  // needs the context's extent
   std::vector<std::unique_ptr<Slot>> slots_;
   std::shared_ptr<const DrawnLayers> pictures_;
