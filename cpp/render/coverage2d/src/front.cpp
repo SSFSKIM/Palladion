@@ -67,7 +67,7 @@ struct Operand {
 enum Kernel : U { BinDraws, BinPrep, BinCurves, BinCount, BinRows, BinScan, BinPlace, Records, FineOne, FineBatch, FineAny, FlatIds, kKernels,
                   // The further ones of steps that fold.
                   FoldTiles = kKernels, FoldDeep, CoverDraws, CoverPixels, CoverDeep, LayTiles, Edged, EdgedComplex, Few, FewComplex, Many, ManyComplex, PicturePlaces, kAllKernels,
-                  PackLayer = kAllKernels };  // a layer's node's, its last pipeline
+                  PackLayer = kAllKernels, GatherReport };  // a layer's node's and that of several pictures, their last pipelines
 struct Stage {
   const char* name;
   Kernel kernel;
@@ -147,6 +147,7 @@ Cost price(Kernel k, gpu::DeviceClass device_class) {
     case CoverDraws:
     case CoverPixels:
     case CoverDeep: return cost(8'000, 0, {{kFrontTiles, 5'000}, {kSegments, 3'000}});
+    case GatherReport: return cost(4'000, 0, {});
     case PackLayer: return cost(8'000, 0, {{kFrontTiles, 10'000}});
     case LayTiles: return cost(8'000, 0, {{kFrontTiles, 10'000}});
     case Edged: {
@@ -232,7 +233,9 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   PassTemplate p;
   p.name = kReportPass;
   p.kind = gpu::PassKind::Copy;
-  p.uses = {{SlotRef::own(Report), gpu::Access::Read, gpu::kStageCopy}, {SlotRef::own(Found), gpu::Access::Write, gpu::kStageCopy}};
+  if (what == What::Pictures) p.kind = gpu::PassKind::Compute, p.cost = price(GatherReport, pc.device_class);
+  const U stage = what == What::Pictures ? gpu::kStageCompute : gpu::kStageCopy;
+  p.uses = {{SlotRef::own(Report), gpu::Access::Read, stage}, {SlotRef::own(Found), gpu::Access::Write, stage}};
   f.passes.push_back(std::move(p));
   f.judged = {{"front passes", {Found}}};
   if (layer) plan_pack(f, pc, folds);
@@ -617,8 +620,13 @@ void record(RecordContext& c, const Options& o) {
   }
   const auto all = drawings(c.frame, c.nodes, c.sizes, c.width, c.height);
   if (c.tmpl.name == kReportPass) {
-    for (const Drawing& d : all) c.list.copy(c.pass, d.at[Report], d.at[Found], 4 * K_WORDS);
-    return;
+    gpu::PassEncoder* e = c.open();
+    if (!e) return;
+    for (const Drawing& d : all) {
+      const uint64_t push[2] = {e->address(c.uses[0][0]) + d.at[Report], e->address(c.uses[1][0]) + d.at[Found]};
+      e->dispatch(c.pipelines[d.upload.folds ? U(kAllKernels) : U(kKernels)], push, sizeof push, 1);
+    }
+    return e->end();
   }
   if (c.tmpl.name == kPackStart || c.tmpl.name == kPackReport) {
     c.list.copy(c.pass, 0, 0, 4 * LAYER_REPORT_WORDS * all.size());
@@ -810,6 +818,10 @@ Implementation front(Implementation i, const Options& o, bool folds, What what) 
   if (layer) {
     i.exec.modules.push_back(bin::shaders::coverage2d_pack());
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{bin::shaders::coverage2d_pack(), "packLayer", "coverage2d.packLayer"});
+  }
+  if (what == What::Pictures) {
+    i.exec.modules.push_back(bin::shaders::coverage2d_gather());
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{bin::shaders::coverage2d_gather(), "gatherReport", "coverage2d.gatherReport"});
   }
   i.exec.plan = [o, folds, what](auto shapes, const PlanContext& pc) { return plan(shapes, pc, o, folds, what); };
   if (what == What::Cards) i.exec.fits = fits_cards, i.exec.sizes = card_sizes, i.exec.outputs = card_outputs;
