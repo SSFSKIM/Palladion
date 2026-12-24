@@ -13,10 +13,9 @@ import pytest
 
 from palladion import expr as E
 from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, LatticeLines, Light,
-                            Morph, ParametricCurve, Path, SampledCurve, Scene, Surface, Text, Tracker)
+                            Morph, ParametricCurve, Path, SampledCurve, Scene, Surface, Table, Text, Tracker)
 from palladion.core import nodes as N
 from palladion.core import timing as T
-from palladion.core.tables import Table
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.timeline.trails import TraceNode

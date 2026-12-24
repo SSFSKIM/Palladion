@@ -5732,9 +5732,9 @@ def TableSamplesEnd(builder):
 # draws nothing, has no box, no place in the paint order, and no transform, opacity or visibility above it reaches it.
 # Several users may name one, and each says what the columns are to it.
 #
-# At s seconds along the samples, k is the last at or before s; before the first it is the first and after the last the
-# last. The rows that are there are k's, and a row that is in k + 1 too has the two values mixed by the column's kind; one
-# that is not keeps k's until the moment of k + 1, when it is gone. In a table without a Sampled column every row is there.
+# At s seconds along the samples, to the nearest flick, k is the last at or before s; before the first it is the first and
+# after the last the last. The rows that are there are k's, and a row that is in k + 1 too has the two values mixed by the
+# column's kind; one that is not keeps k's until the moment of k + 1, when it is gone. Without samples every row is there.
 class Table(object):
     __slots__ = ['_tab']
 

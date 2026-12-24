@@ -1793,7 +1793,7 @@ class _Emitter:
             fb.ColumnReadAddColumn(b, c.column)
             fb.ColumnReadAddComponent(b, c.component)
             column_reads.append(fb.ColumnReadEnd(b))
-        column_reads = self.vector(fb.CompositionStartColumnReadsVector, column_reads)
+        column_reads = self.vector(fb.CompositionStartColumnReadsVector, column_reads) if column_reads else None
         view_group = None
         if s._view_group is not None:
             if id(s._view_group) not in self.node_index:
@@ -1825,7 +1825,8 @@ class _Emitter:
         if clips_vec is not None:
             fb.CompositionAddNarrations(b, clips_vec)
         fb.CompositionAddReads(b, reads_vec)
-        fb.CompositionAddColumnReads(b, column_reads)
+        if column_reads is not None:
+            fb.CompositionAddColumnReads(b, column_reads)
         if poses_vec is not None:
             fb.CompositionAddLayoutPoses(b, poses_vec)
         if generated_vec is not None:

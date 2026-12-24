@@ -41,8 +41,8 @@ TEST(LoweringTable, EveryOperationHasACompleteRow) {
       EXPECT_TRUE(op.op == ExprOp::LoopState || op.op == ExprOp::LoopResult || row->spirv_form == SpirvForm::CpuOnly)
           << op.name;
     }
-    // A CPU-only op is exactly one that reads a resource the graph binds.
-    EXPECT_EQ(row->spirv_form == SpirvForm::CpuOnly, (op.flags & pe::kResource) != 0) << op.name;
+    // A CPU-only op is exactly one that reads a resource the graph binds, or a table of rows.
+    EXPECT_EQ(row->spirv_form == SpirvForm::CpuOnly, (op.flags & (pe::kResource | pe::kOfRow)) != 0) << op.name;
   }
   EXPECT_EQ(lowering_table().size(), ops.size()) << "a lowering row for an op the operation table does not have";
 }

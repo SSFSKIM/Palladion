@@ -150,7 +150,7 @@ TEST(Tables, ARateMakesTheWaySmooth) {
   for (const double at : {0., .2, .5, .9, 1.}) {
     const double seconds = at * h;
     near(o.value(t, 0, 0, at, 2), {6 * seconds, y(seconds)}, 1e-9);
-    near(o.value(t, 2, 0, at, 4), q(seconds, 1), 1e-6);
+    near(o.value(t, 2, 0, at, 4), q(seconds, at == 1 ? -1 : 1), 1e-6);  // a sample is as it was given, either sign
   }
 }
 

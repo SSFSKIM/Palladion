@@ -10,9 +10,10 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from palladion import expr as X
-from palladion.core.nodes import Node
 from palladion.expr import Expr, Op, Type, lift
 from palladion.ir import schema_fb as fb
+
+from .nodes import Node
 
 KINDS = {"number": fb.ColumnKind.Number, "place": fb.ColumnKind.Place, "turn": fb.ColumnKind.Turn, "color": fb.ColumnKind.Color,
          "light": fb.ColumnKind.Light, "whole": fb.ColumnKind.Whole}

@@ -45,7 +45,7 @@ def test_a_table_is_written_and_built(tmp_path) -> None:
     s.beat(1)
     wind = Tracker()
     wind.value = (.5, 0)
-    t = flock(wind.now.value[0])
+    t = flock(wind.read("value"))
     s.add(t, wind)
     comp = package(s).Composition()
     at = next(i for i, n in enumerate(nodes_of(s)) if n.KindType() == fb.NodeKind.Table)
@@ -70,7 +70,7 @@ def test_what_the_arrays_hold_is_the_builds_to_refuse(tmp_path) -> None:
     t = Table(2)
     t.constant("size", [1, np.inf])
     s.add(t)
-    assert "TABLE_INVALID" in (said := build(s, tmp_path)) and '"size" holds a value that is not finite' in said
+    assert "TABLE_INVALID" in (said := build(s, tmp_path)) and "holds a value that is not finite, value 1" in said
 
 
 def test_arrays_of_another_shape_are_refused_as_they_are_given() -> None:
@@ -115,7 +115,7 @@ def test_a_table_that_is_not_on_the_scene_is_named() -> None:
 
 def test_a_frame_needs_what_a_tables_formulas_read() -> None:
     wind, other, away = Tracker(), Tracker(), Table(1)
-    away.formula("push", wind.now.value[0])
+    away.formula("push", wind.read("value"))
     t = Table(1)
     t.formula("place", away.read("push", row=0))
     hidden = Group(wind, away, other)
