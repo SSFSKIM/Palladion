@@ -25,7 +25,8 @@
 
 struct Push {
     ShadowFrame* frame;
-    uint* tiles;   // three lists of tiles: their dispatches' arguments, in 16 words, and then the lists one after another
+    uint* tiles;   // three lists of tiles: their dispatches' arguments, in 16 words, and then the lists one after another. Of
+                   // a second view the words alone
     uint* own;     // the surfaces that ask for themselves. kOwnHead words first: arguments, count, the most of `rest` that any
                    // pixel names, from kOwnGiven the room for each of these two, and from kOwnSaid what was asked, for who
                    // measures; then two words a surface
@@ -52,6 +53,7 @@ float3 edgeAt(int2 b) { return DescriptorHandle<Texture2D<float4>>(g.edge).Load(
 void setEdge(int2 b, float3 v) { DescriptorHandle<RWTexture2D<float4>>(g.edge).Store(b, float4(v, 0.0)); }
 
 static const uint kTileHead = 16u, kOwnHead = 16u;
+static const uint kTurn = 12u;  // in the lists' head: how many of those that ask for themselves are taken
 static const uint kNeed = 0u, kEdge = 1u, kNear = 2u;  // the lists of tiles, their arguments 4 words each
 static const uint kOwnCount = 3u, kOwnRest = 4u, kOwnGiven = 6u;
 static const uint kOwnSaid = 8u;  // tiles near a shadow's edge, at one, and there the filter's; surfaces' lamps asked, and of those slits
@@ -425,7 +427,7 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
         InterlockedAdd(g.own[kOwnSaid + 3u], (asks.x ? 1u : 0u) + (asks.y ? 1u : 0u) + (asks.z ? 1u : 0u));
         if (any(sliver)) InterlockedAdd(g.own[kOwnSaid + 4u], 1u);
         if (o >= g.frame->list) continue;
-        if ((o & 63u) == 0u) InterlockedAdd(g.own[0], 1u);
+        if (opensGroup(o)) InterlockedAdd(g.own[0], 1u);
         g.own[kOwnHead + 2u * o] = id.x | id.y << 16;
         g.own[kOwnHead + 2u * o + 1u] = k | (asks.x ? 4u : 0u) | (asks.y ? 8u : 0u) | (asks.z ? 16u : 0u) | (row ? 1u : column ? 2u : 3u) << 5 | (any(sliver) ? kSliver : 0u);
     }
@@ -441,46 +443,66 @@ bool settledBy(uint asked, Asked o, float before, bool apart) {
 }
 
 // Those that share on hold four sets of points between them, the others all the same one: others would leave a pattern.
+//
+// Some surfaces are done after four rays of one lamp and some after 64 of three. A thread takes the next of the list as it
+// ends with one, so that none waits for the slowest of those beside it, and asks one ray a turn.
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csOwn(uint3 id : SV_DispatchThreadID) {
+void csOwn() {
     ShadowFrame* f = g.frame;
-    if (id.x >= min(g.own[kOwnCount], f->list)) return;
-    const uint at = g.own[kOwnHead + 2u * id.x], what = g.own[kOwnHead + 2u * id.x + 1u];
-    const uint2 px = uint2(at & 0xffffu, at >> 16);
-    const int2 p = int2(px);
-    const uint goes = what >> 5 & 3u, asks = (what & kSliver) != 0u ? min(4u * f->own, 64u) : f->own, set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
-    const Surface s = surfaceIn(pixelAt(p), p, what & 3u);
-    if (!s.lit) return;
-    const Spot spot = spotOf(f, px, s);
-    float3 light = lightOf(ownLight(p, s.index));
-    const bool few = (what & kSliver) == 0u;  // of a slit the first rays agree and are wrong
-    for (uint j = 0; j < f->lamps; ++j) {
-        if ((what >> (2u + j) & 1u) == 0u || !everFaces(f, j, spot)) continue;
-        Asked o = {};
-        const uint table = f->lamp[j].kind == kCastSun ? 0u : 1u;
-#ifdef GLASS
-        if (f->apart != 0u) {
-            Asked by = {};
-            for (uint t = 0; t < asks; ++t) {
-                if (few && settledBy(t, o, light[j], true)) break;
-                ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, pointAt(f, table, (16u * set + t) & (64u * f->rays - 1u), spot), o);
-            }
-            for (uint t = 0; t < f->apart; ++t) ask<Asks::Glass>(g.scene, g.glass, f, j, spot, pointAt(f, table, (16u * set + t) & (64u * f->rays - 1u), spot), by);
-            if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
-        } else
-#endif
-        for (uint t = 0; t < asks; ++t) {
-            if (few && settledBy(t, o, light[j], false)) break;
-            ask(g.scene, g.glass, f, j, spot, pointAt(f, table, (16u * set + t) & (64u * f->rays - 1u), spot), o);
+    const uint many = min(g.own[kOwnCount], f->list);
+    int2 p = 0;
+    uint index = 0u, what = 0u, set = 0u, asks = 0u;
+    uint left = 0u, j = 0u, asked = 0u;  // its lamps still to ask, the one asked now, and that one's rays so far
+    Spot spot = {};
+    float3 light = 0.0;
+    Asked o = {}, by = {};
+    for (;;) {
+        if (left == 0u) {
+            uint next;
+            InterlockedAdd(g.tiles[kTurn], 1u, next);
+            if (next >= many) break;
+            const uint at = g.own[kOwnHead + 2u * next];
+            what = g.own[kOwnHead + 2u * next + 1u];
+            const uint2 px = uint2(at & 0xffffu, at >> 16);
+            p = int2(px);
+            const Surface s = surfaceIn(pixelAt(p), p, what & 3u);
+            if (!s.lit) continue;
+            index = s.index, spot = spotOf(f, px, s), light = lightOf(ownLight(p, s.index));
+            const uint goes = what >> 5 & 3u;
+            asks = (what & kSliver) != 0u ? min(4u * f->own, 64u) : f->own, set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
+            for (uint k = 0; k < f->lamps; ++k) if ((what >> (2u + k) & 1u) != 0u && everFaces(f, k, spot)) left |= 1u << k;
+            j = firstbitlow(left), asked = 0u, o = {}, by = {};
         }
-        light[j] = o.sent > 0.0 ? o.arrived / o.sent : 1.0;
+        if (left != 0u) {
+            const CastPoint a = pointAt(f, f->lamp[j].kind == kCastSun ? 0u : 1u, (16u * set + (asked < asks ? asked : asked - asks)) & (64u * f->rays - 1u), spot);
+            uint all = asks;
+#ifdef GLASS
+            if (f->apart != 0u) {  // the glass's part by a few rays, after the others
+                if (asked < asks) ask<Asks::Opaque, false>(g.scene, g.glass, f, j, spot, a, o);
+                else ask<Asks::Glass>(g.scene, g.glass, f, j, spot, a, by);
+                all += f->apart;
+            } else
+#endif
+            ask<Asks::Both, false>(g.scene, g.glass, f, j, spot, a, o);
+            ++asked;
+            // Of a slit the first rays agree and are wrong.
+            if ((what & kSliver) == 0u && settledBy(asked, o, light[j], all != asks)) asked = asks;
+            if (asked == asks && o.arrived == 0.0) asked = all;  // nothing for the glass to take from
+            if (asked < all) continue;
+            if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
+            light[j] = o.sent > 0.0 ? o.arrived / o.sent : 1.0;
+            left &= left - 1u, j = firstbitlow(left), asked = 0u, o = {}, by = {};
+            if (left != 0u) continue;
+        }
+        if (g.spare == nullptr) {  // a second view's (from_first.slang)
+            keepLight(p, index, packLight(light));
+            continue;
+        }
+        keepLight(p, index, packLight(light, what >> 5 & 3u));
+        if (index == kFirstSurface) write(g.width, p, what >> 2 & 7u);
+        else if (roomFor(index)) g.spare[2u * index + 1u] = what >> 2 & 7u;
     }
-    if (g.spare == nullptr) return keepLight(p, s.index, packLight(light));  // a second view's (from_first.slang)
-    keepLight(p, s.index, packLight(light, goes));
-    const uint asked = what >> 2 & 7u;
-    if (s.index == kFirstSurface) write(g.width, p, asked);
-    else if (roomFor(s.index)) g.spare[2u * s.index + 1u] = asked;
 }
 // The lamps that a surface goes on to share along this way: where one lamp's edge is narrow and another's is wide, it asks
 // the first for itself, and the other's few rays are nothing without the neighbours'.

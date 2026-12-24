@@ -154,15 +154,19 @@ RayDesc rayOf(float3 from, float3 way, float far) {
     return r;
 }
 // Whether anything opaque stands in a way, and how far off the nearest does: the nearest and not any, so that an edge's
-// width does not hang on how the structure is laid out.
-bool stopped(CastScene scene, float3 from, float3 way, float far, uint mask, inout float hit) {
+// width does not hang on how the structure is laid out. Where no width is asked for, not `near`, any is enough.
+bool stopped<let near : bool>(CastScene scene, float3 from, float3 way, float far, uint mask, inout float hit) {
     RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
-    q.TraceRayInline(scene, RAY_FLAG_NONE, mask, rayOf(from, way, far));
+    q.TraceRayInline(scene, near ? RAY_FLAG_NONE : RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, mask, rayOf(from, way, far));
     q.Proceed();
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return false;
     hit = q.CommittedRayT();
     return true;
 }
+// Whether the o-th of a list that csOwn works through adds a group of 64 threads to its dispatch: a thread for each of the
+// first, which are too few to fill the device, and then one for every four, so that each takes several in turn.
+bool opensGroup(uint o) { return (o & (o < 32768u ? 63u : 255u)) == 0u; }
+
 // How much of the light on a way what is translucent lets by, whatever the order; it counts by the farthest that the way
 // meets, or where one of them ends it by the nearest such. Those things, and those with holes, lie in a scene of their own
 // (rays::Scenes). Most ways pass by them all, and asking costs as much as the other scene did: so their box first.
@@ -215,9 +219,9 @@ struct Asked {
 };
 uint momentOf(CastPoint a) { return min(uint(a.moment * float(kMoments)), kMoments - 1u); }
 CastLamp lampAt(ShadowFrame* f, uint lamp, CastPoint a) { return f->lamp[f->turning != 0u ? kNodeLamps * momentOf(a) + lamp : lamp]; }
-// Which of the two scenes a ray asks.
+// Which of the two scenes a ray asks. `near`: its width counts, and not only the light.
 enum Asks { Both, Opaque, Glass };
-void ask<let what : Asks = Asks::Both>(CastScene scene, CastScene glass, ShadowFrame* f, uint lamp, Spot shown, CastPoint a, inout Asked o) {
+void ask<let what : Asks = Asks::Both, let near : bool = true>(CastScene scene, CastScene glass, ShadowFrame* f, uint lamp, Spot shown, CastPoint a, inout Asked o) {
     const CastLamp l = lampAt(f, lamp, a);
 #ifdef MOVES
     const uint mask = 1u << momentOf(a);
@@ -235,7 +239,7 @@ void ask<let what : Asks = Asks::Both>(CastScene scene, CastScene glass, ShadowF
 #ifdef GLASS
     opaque = opaque && f->solid != 0u;
 #endif
-    if (opaque && stopped(scene, from, dir, far - s.off, mask, hit)) v = 0.0;
+    if (opaque && stopped<near>(scene, from, dir, far - s.off, mask, hit)) v = 0.0;
     else if (what != Asks::Opaque) {
         // Of the 64 points of a lamp neighbours are an eighth of its width apart.
         const float2 wide = float2(sqrt(min(dot(s.across, s.across), dot(s.down, s.down))), max(l.halfU, l.halfV) * .25 * (l.kind == kCastSun ? 1.0 : 1.0 / far));
