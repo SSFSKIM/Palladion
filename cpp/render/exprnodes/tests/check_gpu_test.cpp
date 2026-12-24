@@ -122,16 +122,18 @@ std::shared_ptr<const eval::Graph> graph_of(Entry& e, const ir::Hash& h) {
   return e.graphs[h] = g;
 }
 
-/// What the draw's streams must be, evaluated once for both evaluators; null, and the test failed, where it cannot be.
+/// What the draw's streams must be; null, and the test failed, where it cannot be. Kept for the other evaluator where the
+/// entry's picked frames are few (a scene's every frame would take gigabytes).
 std::shared_ptr<const Reference> reference_of(Entry& e, std::uint32_t frame, std::uint32_t draw) {
-  auto& held = e.references[{frame, draw}];
-  if (held) return held;
+  if (const auto it = e.references.find({frame, draw}); it != e.references.end()) return it->second;
   const scene::Kernel& k = e.frames[frame]->scene3->draw(draw).kernel;
   const auto g = graph_of(e, k.kernel);
   std::string why = "its graph does not read";
+  std::shared_ptr<const Reference> held;
   if (g)
     if (auto r = Reference::of(*g, k, why)) held = std::make_shared<const Reference>(std::move(*r));
   if (!held) ADD_FAILURE() << e.name << " frame " << frame << " draw " << draw << ": no reference: " << why;
+  if (held && e.pick.size() <= 16) e.references[{frame, draw}] = held;
   return held;
 }
 
