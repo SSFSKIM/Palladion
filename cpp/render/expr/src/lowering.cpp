@@ -84,9 +84,12 @@ constexpr LowerRow kRows[] = {
      "less 1 where b was added. Not GLSL's mod or Metal's fmod (x - y floor or trunc(x / y), no sign step); "
      "the CPU value is fmod's (exact for operands of one sign) and this is not: within ea + k eb + u (2|a| + (3k + 1)|b|), a period "
      "more near a multiple, unbounded past a quotient of 2^22 (the operation table's f32 rule)"},
-    {ExprOp::Sampled, "Sampled", T::None, F::CpuOnly, 0, "none",
-     "a sampled function reads a package resource and is evaluated on the CPU only: the build refuses it in a "
-     "parametric surface (EXPR_SAMPLED_IN_KERNEL), and lower() refuses it in any graph it is given"},
+    {ExprOp::Sampled, "Sampled", op_tape(ExprOp::Sampled), F::Composite, 0, "aux[at + i], floor, *, +, ?:",
+     "a column of a table (columns.h): s = (a - min) scale held to [0, n - 1], i = min(floor(s), n - 2), f = s - i, "
+     "v[i] + f (v[i+1] - v[i]), v[i+1] where f is 1, NaN where a is not finite. The tangent is not that line's: "
+     "the slopes at its two samples, each the mean of the segments beside it, mixed by f, so that a surface over a "
+     "smooth function's samples is lit as smooth, as a mesh of them is; the first and last segment's own at the ends, 0 outside. "
+     "A table with corners has its segment's own slope"},
 };
 
 }  // namespace
@@ -256,12 +259,24 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
     a.live[x] = 1;
     for (std::uint32_t o : nodes[x].operands()) stack.push_back(o);
   }
-  for (std::uint32_t i = 0; i < nodes.size(); ++i)
-    if (a.live[i] && find_lowering(static_cast<std::uint32_t>(nodes[i].op))->spirv_form == SpirvForm::CpuOnly) {
-      error = "expression node " + std::to_string(i) + " is a " + std::string(eval::op_row(nodes[i].op).name) +
-              " node, which only the CPU evaluates";
+  out.column_of.assign(nodes.size(), kNone);
+  for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+    if (!a.live[i] || nodes[i].op != ExprOp::Sampled) continue;
+    const auto t = graph.tables.find(nodes[i].resource);
+    if (t == graph.tables.end() || !t->second || t->second->count() < 2) {
+      error = "expression node " + std::to_string(i) + " reads a table that its kernel does not have";
       return std::nullopt;
     }
+    if (t->second->count() > (1u << 24)) {  // f32 holds each place among them
+      error = "expression node " + std::to_string(i) + " reads a table of " + std::to_string(t->second->count()) + " samples along a surface; the most is 2^24";
+      return std::nullopt;
+    }
+    Column c{t->second, nodes[i].index, static_cast<std::uint32_t>(out.columns.size())};
+    for (std::uint32_t k = 0; k < c.domain; ++k)
+      if (out.columns[k].table == c.table) c.domain = k;
+    out.column_of[i] = static_cast<std::uint32_t>(out.columns.size());
+    out.columns.push_back(std::move(c));
+  }
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
     if (a.live[i] && nodes[i].op == ExprOp::Param && nodes[i].index >= params) {
       error = "expression node " + std::to_string(i) + " reads Param " + std::to_string(nodes[i].index) +
@@ -319,7 +334,7 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
   // hash-consed does not enter it.
   constexpr std::uint32_t kConstUse = 0xFFFFFFFEu;
   std::vector<std::uint8_t> b;
-  const std::string_view tag = "palladion.expr.structure.v2";
+  const std::string_view tag = "palladion.expr.structure.v3";
   b.insert(b.end(), tag.begin(), tag.end());
   put32(b, params);
   std::vector<std::uint32_t> dense(nodes.size(), kNone);
@@ -343,7 +358,8 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
     operand(i, 0, n.a);
     operand(i, 1, n.b);
     operand(i, 2, n.c);
-    put32(b, leaf(n) ? out.leaf_slot[i] : n.index);
+    // A Sampled node's table and component are its column's; which others read the same table shares their position.
+    put32(b, leaf(n) ? out.leaf_slot[i] : n.op == ExprOp::Sampled ? out.columns[out.column_of[i]].domain : n.index);
     put32(b, static_cast<std::uint32_t>(n.args.size()));
     for (std::uint32_t j = 0; j < n.args.size(); ++j) operand(i, 3 + j, n.args[j]);
   }

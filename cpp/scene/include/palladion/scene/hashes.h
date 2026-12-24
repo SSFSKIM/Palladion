@@ -187,9 +187,9 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage = nullpt
 Hash overlay_list_hash(std::span<const Draw2* const> draws, Bytes* preimage = nullptr);
 /// H("palladion.scene.overlay-step.v3", opt(f64x6 group transform, f64 group stroke scale),
 ///   list): the step's hash over its header and its list's hash.
-/// `base` and `groups` (OverlayStep) add to the bytes only where they are present.
+/// `base`, `groups` and `over_scene` (OverlayStep) add to the bytes only where they are present.
 Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& list, Bytes* preimage = nullptr,
-                       const std::optional<Vec3>& base = std::nullopt, std::span<const DrawGroup> groups = {});
+                       const std::optional<Vec3>& base = std::nullopt, std::span<const DrawGroup> groups = {}, bool over_scene = false);
 
 /// H("palladion.scene.shader-program.v1", source, u64-counted type name, module, u64-counted compiler): what decides the
 /// pixels of a shader's code. `source` is its ShaderSource resource's hash, `module` that of palladion.shader as it was

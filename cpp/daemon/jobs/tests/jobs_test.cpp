@@ -90,6 +90,55 @@ TEST(Jobs, TenBitVideoIsRefusedWhereNothingWritesIt) {
   expect_refused([&] { plan("hardware", 12, ""); }, "8 or 10 bits, not 12");
 }
 
+// Another output than sRGB is a finished video's, of 10 bits, by the frame loop: whatever else is asked for is refused by
+// name before a device is opened, and nothing falls back to sRGB.
+TEST(Jobs, AnotherOutputThanSrgbIsRefusedWhereNothingMakesIt) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn", out = daemon.dir / "render", lit = daemon.dir / "lit.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  const auto settings = [](flatbuffers::FlatBufferBuilder& b, const char* output) {
+    return W::CreateRenderSettingsDirect(b, "preview", 0, 0, nullptr, 0, 0, nullptr, output);
+  };
+  const auto plan = [&](const char* output, const char* sink, std::uint8_t bits, const char* renderer, bool cache_write = false,
+                        const fs::path* file = nullptr, const std::string* id = nullptr) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), (file ? *file : pkg).c_str(), (id ? *id : hash).c_str(), settings(b, output), sink,
+                                             renderer, cache_write, 0, 0, bits));
+    daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+  };
+  for (const std::string output : {"Rec.709", "Display P3", "PQ"}) {
+    SCOPED_TRACE(output);
+    const char* o = output.c_str();
+    const std::string video = "FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: a video in " + output + " ";
+    expect_refused([&] { plan(o, "hardware", 8, ""); }, video + "has samples of 10 bits, not 8");
+    expect_refused([&] { plan(o, "readback", 0, ""); }, video + "comes from the hardware sink");
+    expect_refused([&] { plan(o, "hardware", 0, "present"); }, video + "is the frame loop's to draw");
+    expect_refused([&] { plan(o, "hardware", 0, "", true); }, video + "fills no frame cache");
+    const std::string other = "FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: " + output + " is for a finished video";
+    flatbuffers::FlatBufferBuilder r;
+    r.Finish(W::CreateRenderRequestDirect(r, schema_id(), pkg.c_str(), settings(r, o), out.c_str(), nullptr, true, false, hash.c_str()));
+    expect_refused([&] { daemon.call<W::RenderReply>("render", r); }, other);
+    flatbuffers::FlatBufferBuilder s;
+    s.Finish(W::CreateSheetRequestDirect(s, schema_id(), pkg.c_str(), settings(s, o), out.c_str(), 12, 4, 480, hash.c_str()));
+    expect_refused([&] { daemon.call<W::SheetReply>("sheet", s); }, other);
+    flatbuffers::FlatBufferBuilder f;
+    f.Finish(W::CreateFrameRequestDirect(f, schema_id(), pkg.c_str(), hash.c_str(), settings(f, o), 0, out.c_str()));
+    expect_refused([&] { daemon.call<W::FrameReply>("frame", f); }, other);
+  }
+  expect_refused([&] { plan("HLG", "hardware", 0, ""); }, "no output \"HLG\"");
+  // The looks that take 3D light to a screen end at sRGB's white.
+  et::Package p;
+  p.t().root = p.frames(6);
+  p.camera();
+  p.mesh(0);
+  ir::Diagnostics d;
+  auto built = ir::build_package(p.wire(), d);
+  ASSERT_TRUE(built) << et::messages(d);
+  const std::string id = write_package(lit, built->file);
+  expect_refused([&] { plan("PQ", "hardware", 0, "", false, &lit, &id); }, "a video in PQ cannot show the 3D light of ");
+  EXPECT_FALSE(fs::exists(out));
+}
+
 // Nor does the present renderer draw with a 2D function that only the loop has.
 TEST(Jobs, ThePresentRendererRefusesAnother2DFunction) {
   Daemon daemon;

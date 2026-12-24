@@ -477,6 +477,41 @@ TEST(SceneTimeChanges, ASurfaceThatReadsTheTimeIsEachFramesOwn) {
   for (std::int64_t f = 16; f-- > 0;) EXPECT_TRUE(digests.contains(back.describe(f, {1}, d)->digest)) << "frame " << f;
 }
 
+/// What a surface's formula reads of a table at one place for all of it is in its record as a value, which holds where the
+/// table does: such surfaces are shared, alone or with a ramp in the same value, and one with the time besides is not.
+TEST(SceneTimeChanges, ASurfaceThatATablePlaysIsSharedWhereItStands) {
+  for (const bool besides : {false, true}) {
+    Package s;
+    Spans span{s, {}};
+    const auto camera = s.camera();
+    s.tween(camera, P::Translation, span(0, 16), constant({0.1, -0.2, 9}), constant({1.3, 0.7, 7.9}));
+    s.light();
+    std::vector<double> v;
+    for (int f = 0; f <= 16; ++f) v.push_back(1.0 + std::clamp(f - 6, 0, 4) / 3.0);
+    auto bytes = eval::test::sampled_function(0, 16 / 60.0, 1, v);
+    const auto table = std::make_shared<const eval::SampledTable>(*eval::sampled_table(bytes));
+    const E u = s.b.param(0), w = s.b.param(1), t = s.b.time();
+    const E height = s.b.sampled(table, s.resource(std::move(bytes)), t), up = ramp(t, 6 / 60.0, 2 / 60.0);
+    for (int k = 0; k < 6; ++k)
+      s.surface(0, u + 2.0 * k, w, besides ? u * height + up : u * w * (k % 2 ? height : height * (up + 1.0)));
+    span.finish(16);
+    const auto built = build(s, {}, true);
+    ASSERT_TRUE(built);
+    expect_same(besides ? "surfaces played from a table, the time besides" : "surfaces played from a table", *built);
+    ir::Diagnostics d;
+    const auto scene = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(scene) << messages(d);
+    Worker one(scene), other(scene);
+    for (const auto& [f, g] : {std::pair{1, 5}, {11, 15}}) {
+      const auto a = one.describe(f, {1}, d), b = other.describe(g, {1}, d);
+      ASSERT_EQ(a->scene3->runs.size(), 1u);
+      EXPECT_EQ(a->scene3->runs[0].run->serial != 0, !besides);
+      EXPECT_EQ(a->scene3->runs[0].run == b->scene3->runs[0].run, !besides);
+    }
+    EXPECT_EQ(one.describe(8, {1}, d)->scene3->runs[0].run->serial, 0u) << "on its way";
+  }
+}
+
 /// A curve is sampled from what its formula encloses as well as from its values, and a comparison of a clock that rounds
 /// encloses both its answers at an instant where the two are equal. Curves that turn at a frame's own instant.
 TEST(SceneTimeChanges, ACurveThatTurnsAtAFramesInstantIsProductions) {

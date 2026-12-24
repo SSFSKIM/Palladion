@@ -1137,7 +1137,43 @@ Interval i_sampled(const Interval* x, const OpContext& n) {
   if (const auto k = knot_near(t, a.hi, false)) add(*k);
   return inherit(r, {a});
 }
-Err b_sampled(const Dual*, const Err*, const Dual&, const OpContext&) { return unbounded(); }
+/// K8's f32 form at an argument off by ea: the place among the samples is off by ea, the rounding of the domain's minimum
+/// and of the difference, and three roundings of the quotient, which the steepest segment within that reach turns into
+/// value; the samples are rounded to f32 and the line's three operations at their size. Its tangent is the slopes at the
+/// two samples beside the place, each the mean of the segments beside it, mixed (lowering.cpp's row): off by at most what
+/// the slopes of the segments within reach, and one more on each side, differ from this one's, and the roundings.
+Err b_sampled(const Dual* x, const Err* e, const Dual& r, const OpContext& n) {
+  const Dual& A = x[0];
+  if (!bound_table(n) || !std::isfinite(A.v) || !std::isfinite(e[0].v)) return unbounded();
+  const SampledTable& t = *n.table;
+  const double off = std::fabs(A.v - t.domain_min), reach = e[0].v + kU * (std::fabs(t.domain_min) + 4 * off);
+  const std::uint32_t last = t.count() - 2;
+  std::uint32_t k0 = segment_of(t, A.v - reach), k1 = segment_of(t, A.v + reach);
+  double steep = 0, size = 0;
+  for (std::uint32_t k = k0; k <= k1; ++k) {
+    steep = std::max(steep, std::fabs(segment_slope(t, k, n.index)));
+    size = std::max({size, std::fabs(sample_at(t, k, n.index)), std::fabs(sample_at(t, k + 1, n.index))});
+  }
+  const double scale = double(t.count() - 1) / (t.domain_max - t.domain_min);
+  constexpr double kF32Max = 0x1.fffffep127;
+  if (2 * size > kF32Max || scale > kF32Max || off * scale > kF32Max || std::fabs(t.domain_min) > kF32Max) return unbounded();
+  const double here = slope_at(t, n.index, A.v);
+  // Past an end the slope is 0 or, within a few roundings of the end, that end's segment's.
+  const double margin = 8 * reach + 0x1p-19 * (t.domain_max - t.domain_min + std::fabs(A.v));
+  const bool outside = A.v < t.domain_min - margin || A.v > t.domain_max + margin;
+  const bool ends = A.v <= t.domain_min + margin || A.v >= t.domain_max - margin;
+  double lo = ends ? std::min(here, 0.0) : here, hi = ends ? std::max(here, 0.0) : here;
+  k0 -= k0 > 0, k1 += k1 < last;
+  for (std::uint32_t k = k0; k <= k1; ++k) lo = std::min(lo, segment_slope(t, k, n.index)), hi = std::max(hi, segment_slope(t, k, n.index));
+  const double slope = outside ? 0 : std::max(hi - here, here - lo) + 4 * kU * (2 * size * scale + std::max(std::fabs(lo), std::fabs(hi)));
+  Err o;
+  o.v = steep * reach + 6 * kU * size;
+  for (int i = 0; i < kTangents; ++i) {
+    const double err = tmul(std::fabs(here) + slope, e[0].d[i]) + tmul(slope, std::fabs(A.d[i]));
+    o.d[i] = err + kU * (std::fabs(r.d[i]) + err);
+  }
+  return o;
+}
 
 // NumPy's minimum and maximum: NaN propagates; at equal values -0 is the smaller
 // (fixed here; NumPy's own choice for zeros differs by host).

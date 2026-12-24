@@ -111,10 +111,12 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
           }
         } else if (const auto* sf = node->kind_as_Surface()) {
           if (const auto* ps = sf->source_as_ParametricSurface()) {
-            // Its record holds the time itself and no value of the formula (Writer::kernel_slice), for the GPU to work out
-            // in binary32, whose clamps and comparisons turn at other instants: each frame's record is its own.
+            // What a record holds of the formula are the values of what reads a table (KernelInfo::values). Where the time is
+            // in it besides, that is for the GPU to work out in binary32, whose clamps and comparisons turn at other
+            // instants, and each frame's record is its own.
             const std::uint32_t xyz[3] = {ps->x(), ps->y(), ps->z()};
-            time = own.of(xyz);
+            const auto& leaves = p.kernel.leaves;
+            time = std::find(leaves.begin(), leaves.end(), eval::kTimeLeaf) != leaves.end() ? own.of(xyz) : timed(geometry_at(i), xyz);
           }
         }
       }

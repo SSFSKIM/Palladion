@@ -24,6 +24,7 @@
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/node.h"
+#include "palladion/render/loop/residency.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/scene/hashes.h"
@@ -216,7 +217,7 @@ struct NodeFrame {
   NodeFrame(gpu::Device& dev, std::shared_ptr<const graph::RegistrySnapshot> reg, Frame frame,
             regions::ResourceFn paths, Size size = {}, uint32_t steps = 1, const Tuning& tuning = {},
             graph::Chooser* chooser = nullptr, std::shared_ptr<const graph::Pipelines> warmed = {}, bool with_ids = true,
-            LightSteps light = LightSteps::Cpu)
+            LightSteps light = LightSteps::Cpu, loop::ResidentStore* store = nullptr)
       : device(dev), d(std::move(frame)), pipelines(std::move(warmed)), ids(with_ids) {
     if (!pipelines) pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
     if (!pipelines) return;
@@ -237,7 +238,10 @@ struct NodeFrame {
     settings = *p->settings;
     preset = graph::resolve_preset(*p, *reg, device.deviceClass(), device.facts(), &error);
     if (!preset) return;
-    data = FrameData::make(d, nullptr, nullptr, nullptr, light);
+    PictureHistory history;
+    std::optional<KeepPictures> keep;
+    if (store) keep.emplace(*store, history, int(size.width), int(size.height), paths);
+    data = FrameData::make(d, nullptr, nullptr, nullptr, light, nullptr, keep ? &*keep : nullptr);
     regions::Producers producers;
     if (preset->group(kKind) == kGroup) producers.coverage = data;
     else producers.overlay = overlay2d::FrameData::make(*d);
