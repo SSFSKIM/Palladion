@@ -46,11 +46,14 @@ Placed placed(const scene::FrameDescription& d, U card, U step, U width, U heigh
           (m[12] / w * .5 + .5) * width, (.5 - m[13] / w * .5) * height};
   return p;
 }
-// The place at a moment that lies between two steps, or half of one after the last.
-Affine between(std::span<const Placed> steps, double at) {
-  const std::size_t from = std::min(std::size_t(at), steps.size() < 2 ? 0 : steps.size() - 2), to = std::min(from + 1, steps.size() - 1);
+// The place at a moment of the shutter, 0 to 1. Step s stands at (s + 1/2) / steps; before the first and after the last it
+// goes on as between the two there.
+Affine at_moment(std::span<const Placed> steps, double moment) {
+  if (steps.size() < 2) return steps[0].to;
+  const double at = moment * double(steps.size()) - .5;
+  const std::size_t from = std::min(std::size_t(std::max(at, 0.)), steps.size() - 2);
   Affine out;
-  for (std::size_t k = 0; k < 6; ++k) out[k] = std::lerp(steps[from].to[k], steps[to].to[k], at - double(from));
+  for (std::size_t k = 0; k < 6; ++k) out[k] = std::lerp(steps[from].to[k], steps[from + 1].to[k], at - double(from));
   return out;
 }
 // Puts cards in the order of a step, the nearest first; of those in one plane, or about one, the later before the earlier.
@@ -220,7 +223,7 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
     }
     const Affine& to = at[c][seen_at[0]].to;
     std::vector<Affine> moments;
-    for (U k = 0; shutter && k < CardPictures::kMoments; ++k) moments.push_back(between(at[c], (k + .5) / CardPictures::kMoments * steps));
+    for (U k = 0; shutter && k < CardPictures::kMoments; ++k) moments.push_back(at_moment(at[c], (k + .5) / CardPictures::kMoments));
     const bool moves = std::ranges::any_of(moments, [&](const Affine& m) { return m != to; });
     const auto reach = std::ranges::all_of(at[c], &Placed::seen) ? reach_of(to, moments, width, height) : std::nullopt;
     if (!reach) continue;

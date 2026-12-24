@@ -128,17 +128,20 @@ def test_the_evaluated_scene_is_printed_in_doubles(tmp_path: Path) -> None:
     points = [num(v) for v in bumps["geometry"]["points"]]
     assert len(points) == 2 * 81 and points[:2] == [-2.0, -4.0] and points[-2:] == [2.0, 1.0]
     assert bumps["geometry"]["verbs"] == ["MoveTo"] + ["LineTo"] * 80  # the schema's PathVerb names
-    # In doubles: the wave's points are 0.5 sin(t), which no float32 holds.
-    xy = [num(v) for v in wave["geometry"]["points"]]
-    ys = [(x, y) for x, y in zip(xy[::2], xy[1::2]) if 0.1 < x < 3.0]
+    # In doubles: the wave's cubics end on 0.5 sin(t), which no float32 holds.
+    def ends(geometry: dict) -> list[tuple[float, float]]:
+        assert geometry["verbs"] == ["MoveTo"] + ["CubicTo"] * (len(geometry["verbs"]) - 1)
+        xy = [num(v) for v in geometry["points"]]
+        return list(zip(xy[::6], xy[1::6]))
+
+    ys = [(x, y) for x, y in ends(wave["geometry"]) if 0.1 < x < 3.0]
     assert ys and all(y == pytest.approx(0.5 * math.sin(x), abs=1e-15) for x, y in ys)
     assert any(struct.unpack("f", struct.pack("f", y))[0] != y for _, y in ys)
     # A range of frames, and another amplitude, which moves what it draws.
     assert evaluated(a, "--frames", "20:21") == [frames[20]]
     _, same, moved = nodes_of(evaluated(build(tmp_path, "b", 0.75), "--frames", "20:21")[0])
     assert same == bumps
-    scaled = [num(v) for v in moved["geometry"]["points"]]
-    assert all(y == pytest.approx(0.75 * math.sin(x), abs=1e-15) for x, y in zip(scaled[::2], scaled[1::2]))
+    assert all(y == pytest.approx(0.75 * math.sin(x), abs=1e-15) for x, y in ends(moved["geometry"]))
 
 
 def test_evaluate_refuses_malformed_arguments_and_frames_out_of_range(tmp_path: Path) -> None:

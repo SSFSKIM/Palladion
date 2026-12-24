@@ -11,6 +11,7 @@ from palladion import expr as X
 from palladion.core import Group
 from palladion.expr import call_site
 from palladion.mobject import Mobject
+from palladion.mobject.frame import Hull, add, mul
 from palladion.mobject.owner import Owner
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, is_expr, point
@@ -23,7 +24,6 @@ from . import shapes
 from .curve import Curve3D
 from .camera import Camera
 from .facing import Eye, Facing, beside, seen_way, starts, turned_side
-from .placing import Hull, add, mul
 from .solids import Solids, _Rod, _Tip
 from .surface import ParametricSurface
 

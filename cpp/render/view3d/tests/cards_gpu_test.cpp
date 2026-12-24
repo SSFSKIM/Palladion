@@ -101,7 +101,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
   v.frame_size = {8.f * float(s.width) / float(s.height), 8.f};
   const float yc = float(std::cos(s.yaw)), ys = float(std::sin(s.yaw));
   for (U k = s.instant < 0 ? 0 : U(s.instant); k < (s.instant < 0 ? s.dolly ? s.steps : 1 : U(s.instant) + 1); ++k)
-    v.steps.push_back({{yc, 0, ys, 0, 0, 1, 0, 0, -ys, 0, yc, 0, 0, 0, -9 + .25f * (s.dolly ? float(k) / float(s.steps) : 0.f), 1}, s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective, .9f, 8.f, .1f, 100.f});
+    v.steps.push_back({{yc, 0, ys, 0, 0, 1, 0, 0, -ys, 0, yc, 0, 0, 0, -9 + .25f * (s.dolly ? (float(k) + .5f) / float(s.steps) : 0.f), 1}, s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective, .9f, 8.f, .1f, 100.f});
   // A place in front of the camera, in the scene.
   const auto faced = [&](float c, float q, float flip, float x, float y, float z) {
     return scene::Mat4{flip * c * yc, flip * q, -flip * c * ys, 0, -q * yc, c, q * ys, 0, ys, 0, yc, 0, x * yc + z * ys, y, z * yc - x * ys, 1};
@@ -124,7 +124,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
       scene::Draw3 d;
       d.mesh = meshes.cube;
       for (U i = s.instant < 0 ? 0 : U(s.instant); i < (s.instant < 0 ? s.steps : U(s.instant) + 1); ++i)
-        d.model.push_back(scene::Mat4{half, 0, 0, 0, 0, half, 0, 0, 0, 0, .05f, 0, x + unit * (1 - z / 9) * float(i) / float(s.steps), y, z, 1});
+        d.model.push_back(scene::Mat4{half, 0, 0, 0, 0, half, 0, 0, 0, 0, .05f, 0, x + unit * (1 - z / 9) * (float(i) + .5f) / float(s.steps), y, z, 1});
       d.domain = schema::RadiometricDomain::DisplayReferred;
       d.material = {colour, 0, .45f, {}};
       b.draw3(d);
@@ -133,7 +133,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     plate(1.2f, -.4f, -.6f, 1.1f, {.95f, .5f, .1f, 1});
     for (U k : {2u, 0u}) {
       std::vector<scene::Mat4> plane;
-      for (U i = s.instant < 0 ? 0 : U(s.instant); i < (s.instant < 0 ? s.steps : U(s.instant) + 1); ++i) plane.push_back(faced(1, 0, 1, (k ? 0 : 1.2f) + unit * float(i) / float(s.steps), 0, k ? 0 : .3f));
+      for (U i = s.instant < 0 ? 0 : U(s.instant); i < (s.instant < 0 ? s.steps : U(s.instant) + 1); ++i) plane.push_back(faced(1, 0, 1, (k ? 0 : 1.2f) + unit * (float(i) + .5f) / float(s.steps), 0, k ? 0 : .3f));
       b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, content(k), 700 + k, true);
     }
   }
@@ -155,7 +155,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     const float unit = s.way * (9 - z) * .966f / float(s.height), at = 1.7f * float(k);  // a px there, .966 = 2 tan(.45)
     const bool goes = s.way > 0 && k % 3;
     for (U i = s.instant < 0 ? 0 : U(s.instant); i < (s.instant < 0 ? goes ? s.steps : 1 : U(s.instant) + 1); ++i) {
-      const float t = goes ? float(i) / float(s.steps) : 0;
+      const float t = goes ? (float(i) + .5f) / float(s.steps) : 0;
       plane.push_back(faced(c, q, flip, x + t * unit * std::cos(at), y + t * unit * std::sin(at), z));
     }
     b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, content(k), 100 + k,
@@ -195,14 +195,14 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     case Shot::Away:  // they go, and never come into view
       for (const bool still : {false, true}) {
         std::vector<scene::Mat4> plane;
-        for (U i = s.instant < 0 ? 0 : U(s.instant); i < (s.instant < 0 ? s.steps : U(s.instant) + 1); ++i) plane.push_back(faced(1, 0, 1, 60 + 2 * float(i) / float(s.steps), 0, 0));
+        for (U i = s.instant < 0 ? 0 : U(s.instant); i < (s.instant < 0 ? s.steps : U(s.instant) + 1); ++i) plane.push_back(faced(1, 0, 1, 60 + 2 * (float(i) + .5f) / float(s.steps), 0, 0));
         b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, content(still ? 4 : 0), 503, still);
       }
       break;
     case Shot::Turning: {  // a kept one of two scales that starts to turn: only while it is upright can it be read as a picture
       std::vector<scene::Mat4> plane;
       for (U i = s.instant < 0 ? 0 : U(s.instant); i < (s.instant < 0 ? s.steps : U(s.instant) + 1); ++i) {
-        const float t = std::max(0.f, float(i) / float(s.steps) - .5f), c = std::cos(.3f * t), q = std::sin(.3f * t);
+        const float t = std::max(0.f, (float(i) + .5f) / float(s.steps) - .5f), c = std::cos(.3f * t), q = std::sin(.3f * t);
         plane.push_back({1.6f * c, 1.6f * q, 0, 0, -.7f * q, .7f * c, 0, 0, 0, 0, 1, 0, 0, 0, .5f, 1});
       }
       b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, content(3), 502, true);

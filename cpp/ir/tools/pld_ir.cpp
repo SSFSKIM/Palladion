@@ -73,6 +73,7 @@
 #include <vector>
 
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/loose_curves.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
@@ -323,8 +324,9 @@ int frames(std::string_view cmd, int argc, char** argv) {
   for (std::int64_t f = a; f < b; ++f) order.push_back(f);
   if (reverse) std::reverse(order.begin(), order.end());
   std::vector<std::string> lines(order.size());
+  ev::LooseCurves loose;
   for (std::int64_t f : order) {
-    auto snapshot = evaluator->snapshot(f, shutter, diagnostics);
+    auto snapshot = evaluator->snapshot(f, shutter, diagnostics, &loose);
     if (!snapshot) return report(diagnostics) | 1;
     const auto& root = *flatbuffers::GetRoot<palladion::schema::FrameSnapshot>(snapshot->data());
     const ir::SectionHashes s = ir::section_hashes(root);
@@ -334,6 +336,7 @@ int frames(std::string_view cmd, int argc, char** argv) {
                                 ir::blake3(*snapshot).hex() + "\"}";
   }
   for (const std::string& line : lines) std::printf("%s\n", line.c_str());
+  loose.report(*c->package()->composition(), evaluator->grid(), diagnostics);
   return report(diagnostics);
 }
 
