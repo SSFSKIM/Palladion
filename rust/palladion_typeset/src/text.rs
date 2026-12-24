@@ -1,7 +1,8 @@
 //! Plain text: set in a linked family or an author's own faces, optionally wrapped to a width;
 //! provenance is each glyph's byte range in the request's text.
 use kurbo::Affine;
-use typst::layout::{Frame, FrameItem, Point};
+use typst::layout::{Abs, Em, Frame, FrameItem, Point};
+use typst::text::TextItem;
 use unicode_normalization::char::decompose_canonical;
 
 use crate::faces::{Align, Family, Setting};
@@ -343,8 +344,17 @@ pub(crate) fn wrap_slack(w: f32) -> f32 {
     (w.abs() * 2e-7).max(1e-4)
 }
 
-/// First baseline (page y, pt), and the left and right ends of what the lines reach.
-fn metrics(f: &Frame, at: Point, first: &mut Option<f64>, left: &mut f64, right: &mut f64) {
+/// How wide a run is up to its last letter: the spaces a line ends with hang over. A run of spaces
+/// alone reaches its beginning, where the letters before it end.
+fn lettered(t: &TextItem) -> Abs {
+    let spaces = t.glyphs.iter().rev().take_while(|g| t.text[g.range()].chars().all(char::is_whitespace));
+    let over: Em = spaces.map(|g| g.x_advance).sum();
+    if over == Em::zero() { t.width() } else { t.width() - over.at(t.size) }
+}
+
+/// First baseline (page y, pt), the left and right ends of what the letters of the lines reach, and
+/// the right end with the spaces after them.
+fn metrics(f: &Frame, at: Point, first: &mut Option<f64>, left: &mut f64, right: &mut [f64; 2]) {
     for (p, it) in f.items() {
         let pos = at + *p;
         match it {
@@ -353,7 +363,7 @@ fn metrics(f: &Frame, at: Point, first: &mut Option<f64>, left: &mut f64, right:
                 let y = pos.y.to_pt();
                 *first = Some(first.map_or(y, |b: f64| b.min(y)));
                 *left = left.min(pos.x.to_pt());
-                *right = right.max((pos.x + t.width()).to_pt());
+                *right = [right[0].max((pos.x + lettered(t)).to_pt()), right[1].max((pos.x + t.width()).to_pt())];
             }
             _ => {}
         }
@@ -374,8 +384,10 @@ pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, 
     let doc = compile(&w)?;
     let page = &doc.pages()[0].frame;
     let mut first = None;
-    let (mut left, mut right) = (f64::INFINITY, 0.0f64);
+    let (mut left, mut right) = (f64::INFINITY, [0.0; 2]);
     metrics(page, Point::zero(), &mut first, &mut left, &mut right);
+    // spaces alone are as wide as they are
+    let right = if t.text.trim().is_empty() { right[1] } else { right[0] };
     // lines that stand to one another are as wide together as the longest, however wide the room is
     let left = if setting.align.is_some() && left.is_finite() { left } else { 0.0 };
     // The highest run is not on the first line's baseline where it is a raised script, or a mark

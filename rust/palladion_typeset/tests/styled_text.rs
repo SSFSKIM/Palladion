@@ -145,6 +145,12 @@ fn the_spaces_a_line_begins_or_ends_with_hang_over_it() {
     }
     let left = set(&format!("{NOTO}; text-align: left"), "  ab\nabcdef");
     assert!(x(&left.items[0]) > 0.4, "an indentation is kept at the left");
+    for font in [NOTO.into(), format!("{NOTO}; text-align: left"), format!("{NOTO}; text-runs: \"font-weight: 700\" 1 3")] {
+        let width = |text: &str| set(&font, text).width;
+        assert_eq!(width("abc de  \nab"), width("abc de\nab"), "{font}");
+        assert_eq!(width("ab\nabc de   "), width("ab\nabc de"), "{font}");
+        assert!(width("   ") > 0.5 && width("a  b") > width("a b"), "{font}");
+    }
 }
 
 #[test]

@@ -82,6 +82,22 @@ def test_parts_braces_and_labels_go_with_a_probability(film):
         assert [(dot[:, 1].min() + dot[:, 1].max()) / 2, dot[:, 0].max()] == pytest.approx([(low + 2) / 2, brace[:, 0].min() - .1], abs=1e-5)
 
 
+def test_the_braces_of_a_turned_space_go_with_a_probability(film):
+    s, p, turn = P.Scene(fps=10), P.ValueTracker(.25), .4
+    space = P.SampleSpace(height=4, width=4).rotate(turn).divide_horizontally(p.value)
+    braces, labels = space.get_side_braces_and_labels([P.Dot(radius=.05, key="label"), P.Dot()])
+    braces[0].node.key = "brace"
+    s.add(space, braces, labels)
+    s.play(p.animate.set_value(.75), run_time=.4)
+    s.wait(.1)
+    ev = film(s)
+    back = np.array([[np.cos(turn), np.sin(turn)], [-np.sin(turn), np.cos(turn)]])
+    for frame, low in (0, 1), (4, -1):
+        brace, dot = (ev.points(k, frame)[:, :2] @ back.T for k in ("brace", "label"))
+        assert [brace[:, 1].min(), brace[:, 1].max(), brace[:, 0].max()] == pytest.approx([low, 2, -2.1], abs=1e-5)
+        assert (dot[:, 1].min() + dot[:, 1].max()) / 2 == pytest.approx((low + 2) / 2, abs=1e-4) and dot[:, 0].max() < brace[:, 0].min()
+
+
 def test_two_values_that_are_1_together_leave_no_rest():
     p = P.ValueTracker(.3)
     space = P.SampleSpace()
@@ -99,6 +115,10 @@ def test_labels_and_a_title_stand_where_they_do_in_manim(film):
     assert bottom[1][1].get_x() == pytest.approx(.5) and bottom[1][1].get_top()[1] < -1.6
     title = P.SampleSpace(width=2).add_title("All that can ever happen").title
     assert title.width == pytest.approx(2) and title.get_bottom()[1] == pytest.approx(1.75)
+    p = P.ValueTracker(.5)
+    space = P.SampleSpace(width=2).divide_horizontally(p.value)
+    space.get_side_braces_and_labels(["a", "b"])
+    assert space.add_braces_and_labels().add_title("All that can ever happen").title.width == pytest.approx(2)
 
 
 def test_it_is_divided_at_a_line_after_a_play(film):

@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.expr import Expr
-from palladion.geometry import Brace, Rectangle
+from palladion.geometry import Brace, Polygon, Rectangle
 from palladion.mobject import VGroup
 from palladion.mobject.frame import add, mul
 from palladion.mobject.handle import is_view
@@ -27,8 +28,12 @@ class SampleSpace(Rectangle):
         space.add_braces_and_labels(), space[0].add_braces_and_labels()
 
     A probability can be the value of a tracker (`divide_horizontally(p.value)`): the parts, what they are divided into, their braces
-    and labels go with it. To change parts that hold numbers, `scene.play(P.Transform(space.horizontal_parts,
-    space.get_horizontal_division(.6)))`.
+    and labels go with it. Parts, braces and labels that were made of numbers stay as they were made, as a `Brace` does. To change them,
+    make the new parts and their braces, and transform the old into the new:
+
+        old = P.VGroup(space.horizontal_parts, space.get_side_braces_and_labels(["a", "b"]))      # both on screen
+        parts = space.get_horizontal_division(.6)
+        scene.play(P.Transform(old, P.VGroup(parts, space.get_subdivision_braces_and_labels(parts, ["a", "b"], P.LEFT))))
 
     `space[i]` is a part, a `SampleSpace` itself; `space.horizontal_parts` and `space.vertical_parts` hold them, and hold the braces
     and labels made last, `parts.braces` and `parts.labels`. A space that is turned is cut along its own sides."""
@@ -41,14 +46,17 @@ class SampleSpace(Rectangle):
 
     # -- its name
     def add_title(self, title="Sample space", buff: float = MED_SMALL_BUFF) -> SampleSpace:
-        """Writes `title`, words or an object, above it, no wider than it."""
+        """Writes `title`, words or an object, above it and what is on it, no wider than its rectangle."""
         mob = title
         if isinstance(title, str):
             from palladion.tex import Tex
 
             mob = Tex(title, key=self.child_key("title"))
-        if mob.width > self.width:
-            mob.width = self.width
+        lone = Polygon(*self.get_vertices()[:4])
+        if isinstance(fit := lone.width / mob.width, Expr):
+            mob.scale(X.minimum(1.0, fit))
+        elif fit < 1:
+            mob.scale(fit)
         self.title = mob.next_to(self, UP, buff=buff)
         return self.add(mob)
 
