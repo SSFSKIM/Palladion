@@ -90,5 +90,101 @@ TEST(Shutter, TheMarginHoldsWhatComesIn) {
   EXPECT_EQ(margin(12), 128u) << "never more than the widest";
 }
 
+// Every pass of the shutter's members, and of the composite's, is recorded over the shapes that a frame gives them, and none
+// of them asks for a slot that its pass doesn't name or that the frame has none of (RecordContext::use): such a pass fails
+// a frame by the refusal, and would else have pushed a null pointer.
+struct Fold final : Chooser {
+  std::string member;
+  U choose(std::string_view kind, std::string_view, std::span<const std::string> members) override {
+    if (kind != "engine.composite") return 0;
+    const auto it = std::ranges::find(members, member);
+    return it == members.end() ? 0 : U(it - members.begin());  // one that doesn't take this shutter leaves the default
+  }
+};
+struct Overlays {
+  const char* name;
+  bool still, moving, tiled;
+};
+constexpr Overlays kOverlayShapes[] = {{"no overlay", false, false, false},     {"a flat overlay", true, false, false},
+                                       {"a tiled overlay", true, false, true},  {"an overlay a step, flat", false, true, false},
+                                       {"an overlay a step, tiled", false, true, true}};
+
+/// Instantiates the frame, asks every callback, and adds each pass that ran as "implementation: pass".
+void ask_all(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, const std::shared_ptr<const Pipelines>& pl, const Meshes& meshes,
+             TestStore& store, const Shutter& s, Ask ask, const char* fold, std::set<std::string>& passes) {
+  Frame f;
+  const auto desc = shutter_frame(meshes, s, ask.width, ask.height);
+  ask.two_views = ask.two_views && shutter_draws(*desc, ask.width, ask.height);
+  ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, ask, f));
+  Fold chooser;
+  if (fold) {
+    chooser.member = fold;
+    f.ctx.chooser = &chooser;
+    f.inst = instantiate(f.ctx);
+    ASSERT_TRUE(f.inst.instance) << f.inst.error;
+  }
+  EXPECT_EQ(record_refusals(*f.inst.instance, d), std::vector<std::string>{});
+  for (const Unit& u : f.inst.instance->units)
+    for (const PassSite& p : u.passes)
+      if (p.kind == PassSite::Kind::Work) {
+        const Work& w = f.inst.instance->works[p.work];
+        passes.insert(w.implementation + ": " + w.fragment->passes[p.tmpl].name);
+      }
+}
+
+TEST(Slots, NoPassOfTheShutterAsksForOneThatItDoesNotNameOrHave) {
+  const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  const Meshes meshes;
+  std::set<std::string> passes;
+  const std::pair<const char*, Shutter> scenes[] = {
+      {"opaque", {}},           {"display-referred", {.display = true}}, {"valued", {.valued = true}},     {"glass", {.glass = true}}, {"display glass", {.display_glass = true}},
+      {"cards", {.cards = true}}, {"shapes", {.shapes = true}},           {"a covered shape", {.covered_shape = true}}, {"shapes, glass and cards", {.glass = true, .cards = true, .shapes = true}}};
+  for (const bool under : {true, false})
+    for (const Overlays& o : kOverlayShapes) {
+      if (o.moving && !under) continue;  // that one takes a single overlay
+      const auto reg = registry(false, true, o.tiled, 64, under);
+      std::string why;
+      const auto pl = Pipelines::warm(*reg, *d, nullptr, &why);
+      ASSERT_TRUE(pl) << why;
+      for (const auto& [name, scene] : scenes)
+        for (const U steps : {4u, 8u, 16u}) {
+          if (o.moving && steps > 8) continue;  // it takes eight at the most
+          SCOPED_TRACE(std::string(name) + ", " + o.name + ", " + std::to_string(steps) + " steps" + (under ? "" : ", no hidden layer"));
+          TestStore store(*d);
+          Shutter s = scene;
+          s.steps = steps, s.overlay = o.still, s.moving_overlay = o.moving;
+          s.glass |= s.display_glass;
+          ASSERT_NO_FATAL_FAILURE(ask_all(*d, reg, pl, meshes, store, s, {.width = 320, .height = 180, .steps = steps, .two_views = true}, nullptr, passes));
+        }
+    }
+  for (const char* pass : {"shutter.lookup.opaque: shutter.overlays", "shutter.lookup: shutter.overlays"}) EXPECT_TRUE(passes.contains(pass)) << pass;
+}
+
+TEST(Slots, NoPassOfTheCompositeAsksForOneThatItDoesNotNameOrHave) {
+  const Meshes meshes;
+  for (const auto cls : kClasses) {
+    const auto d = gpu::trace::TraceDevice::running(cls);
+    std::set<std::string> passes;
+    for (const Overlays& o : kOverlayShapes) {
+      const auto reg = registry(false, true, o.tiled);
+      std::string why;
+      const auto pl = Pipelines::warm(*reg, *d, nullptr, &why);
+      ASSERT_TRUE(pl) << why;
+      for (const char* fold : {"motion.composite", "motion.composite.views8", "motion.composite.views4"})
+        for (const bool moves : {true, false})
+          for (const bool ids : {false, true})
+            for (const U steps : {1u, 2u, 4u, 6u, 8u, 16u}) {
+              SCOPED_TRACE(std::string(fold) + (moves ? ", a view a step, " : ", a still view, ") + o.name + ", " + std::to_string(steps) + " steps" + (ids ? ", ids" : ""));
+              TestStore store(*d);
+              ASSERT_NO_FATAL_FAILURE(ask_all(*d, reg, pl, meshes, store, {.steps = steps, .way = moves ? 1.f : 0.f, .overlay = o.still, .moving_overlay = o.moving},
+                                              {.width = 320, .height = 180, .steps = steps, .fused = false, .ids = ids}, fold, passes));
+            }
+    }
+    for (const char* pass : {"motion.composite: compose.0", "motion.composite: compose.15", "motion.composite.views8: steps.8", "motion.composite.views8: compose.8",
+                             "motion.composite.views4: steps.12", "motion.composite.views4: compose.12"})
+      EXPECT_TRUE(passes.contains(pass)) << pass;
+  }
+}
+
 }  // namespace
 }  // namespace palladion::render::view3d::raster_test
