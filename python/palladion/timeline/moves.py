@@ -134,6 +134,7 @@ class Edit:
         self.step = 0  # of an instant: how many of its frame's the script plays before it, one after another
         self.back, self.until = {}, {}  # id(node) -> of one that was leaving: the entrance over which what it did goes
         # back; the frame on which a later leaving takes the node off, where all of it does at once
+        self.then = {}  # id(node) -> that entrance or leaving
         self.left_out = set()  # (id(node), property) of an entrance's own way in, where its object is still there
         self._own, self._templates, self._kinds = None, {}, {}
 
@@ -816,7 +817,7 @@ class Moves:
                 when = returns.when(later)
                 found[later] = its = Edit(later, compiler._timed(later), when.first, when.last, window=when.window,
                                           index=compiler.listed(later))
-            its.nodes[id(node)] = node
+            its.nodes[id(node)], e.then[id(node)] = node, its
             if getattr(later, "remover", False):
                 e.until[id(node)] = its.last
             else:
@@ -902,8 +903,8 @@ class Moves:
             if not parts:
                 return r
             if (key := (id(e), id(r.node))) not in seen:
-                seen[key] = posed.copy_with(r.node, {id(m): one.pose(before, When(True, e.first)) for m in parts
-                                                     for one, _, before in [without(e, m, kept)]})
+                seen[key] = posed.copy_with(e, r.node, {id(m): one.pose(before, When(True, e.first)) for m in parts
+                                                        for one, _, before in [without(e, m, kept)]})
             copy, within = seen[key]
             return replace(r, node=copy, frame=within.get(id(r.frame), r.frame))
 
@@ -966,6 +967,8 @@ class Moves:
             start=start, capture=capture, place=place, box=box,
             begun=lambda e: over(e).read(_ONE) > 0.), (first, last))
         final = made.pose()
+        for e, prop in ((e, prop) for e in run for i, prop in e.alone if i == id(node) and i in e.then):
+            self._called_off(compiler, node, e, prop, spans)
         for prop in _PLACE:
             mine = [e for e in made.edits if (id(node), prop) in e.values.keys() - e.alone.keys()]
             self._leave_out(compiler, node, prop, run)
@@ -979,6 +982,7 @@ class Moves:
                 if key not in spans:
                     spans[key] = compiler._span([(e.item, e.interval) for e in sorted(run, key=lambda e: e.first)],
                                                 compiler._frames(need=False))
+                    compiler.stand_for(spans[key], max(run, key=lambda e: e.last).item)
                 during = spans[key]
             here = {id(e): i for i, e in enumerate(made.found[prop]) if isinstance(e, X.Expr)}
             for clip in clips(node, prop):
@@ -995,14 +999,51 @@ class Moves:
             compiler.written[id(node), prop] = [r for r in records[:at] if id(r[0]) not in gone] + [
                 (mine[0].item, by, None, None)] + [r for r in records[at:] if id(r[0]) not in gone]
 
+    def _called_off(self, compiler, node, e, prop, spans) -> None:
+        """Writes anew what `e`, which took `node` away until something else came first (`Edit.then`), does to a `prop` that
+        follows a value: it rides on that value, and is gone when the other is over."""
+        its, (w,) = e.then[id(node)], [w for w in self.of[id(node)] if w.change.prop == prop and (
+            w.item, w.interval, w.change.by or (w.item,), w.change.window) == (e.item, e.interval, e.by, e.window)]
+        if w.alone != "MAP" and w.clip is None or prop == "rotation":
+            self._refuse_alone(compiler, e, its, id(node), prop)
+        if (key := (id(e.interval), id(its.interval))) not in spans:
+            spans[key] = compiler._span([(x.item, x.interval) for x in (e, its)], compiler._frames(need=False))
+            compiler.stand_for(spans[key], its.item)
+        none = SimpleNamespace(capture=None, box=None, place=None, start=lambda n, p: ())
+        progress = Together(node, [e], none, (e.first, max(e.last, its.last)))._progress(e, NOW)
+
+        def now(p, cur):
+            along, = X.replace_leaves((progress,), lambda x: p if x.op == X.Op.Param else None)
+            return e.values[id(node), prop](along, *cur)
+
+        maps = compiler.maps
+        if w.alone == "MAP":
+            maps.over(w.change, w.interval, spans[key], now)
+            return
+        delta = None
+
+        def fn(p, *cur):
+            nonlocal delta
+            delta = tuple(v - x for v, x in zip(now(p, cur), cur, strict=True))
+            return tuple(b + d for b, d in zip(_components(node.base(prop)), delta, strict=True))
+
+        node.drop_clip(w.clip)
+        clip = compiler._exprs(node.progress(prop, fn, during=spans[key], release=True, site=e.item.site))
+        if prop == "translation":  # `fn` leaves delta where it is traced
+            maps.offsets[:] = [o for o in maps.offsets if o[1] is not w.clip] + [(node, clip, clip.expr and delta)]
+
     def _leave_out(self, compiler, node, prop, run) -> None:
         """Takes off the clips by which an entrance would come in from where its object isn't."""
         without = {(id(e.item), e.by) for e in run if (id(node), prop) in e.left_out}
         if not without:
             return
         for w in self.of[id(node)]:
-            if w.change.prop == prop and w.clip is not None and (id(w.item), w.change.by or (w.item,)) in without:
-                node.drop_clip(w.clip)
+            if w.change.prop == prop and (id(w.item), w.change.by or (w.item,)) in without:
+                if w.clip is not None:
+                    node.drop_clip(w.clip)
+                elif w.alone == "MAP":
+                    compiler.maps.leave_out(w.change, w.interval)
+                    compiler.bound[id(node), prop] -= 1
         records = compiler.written[id(node), prop]
         compiler.written[id(node), prop] = [r for r in records if (id(r[0]), r[1]) not in without]
 
@@ -1100,7 +1141,7 @@ class _Posed:
     moment but mapped once more, for a move to a place to know the box its object will have there."""
 
     def __init__(self, compiler):
-        self.compiler, self.made = compiler, {}
+        self.compiler, self.made, self.until = compiler, {}, {}
 
     def box(self, e, r, linear):
         """The read `r` of a box, with its node mapped by `linear`, a map of the coordinates that node is placed in."""
@@ -1113,23 +1154,33 @@ class _Posed:
         if (id(node), turn) not in self.made:
             letter = isinstance(node, Glyph)  # which has its place only in its text, beside every other letter of it
             top = node.parent if letter else node
-            whole = letter and self.made.get((id(top), turn, "letters")) or self._copy(top)[0]
+            whole = letter and self.made.get((id(top), turn, "letters")) or self._copy(e, top)[0]
             if letter:
                 self.made[id(top), turn, "letters"] = whole
             copy = whole.children[next(i for i, n in enumerate(top.children) if n is node)] if letter else whole
             edit_live(copy, linear, _components(copy.base("translation")))
             self.made[id(node), turn] = copy
-        return X.read(replace(r, node=self.made[id(node), turn]))
+        copy = self.made[id(node), turn]
+        self._read_by(e, copy)
+        return X.read(replace(r, node=copy))
 
-    def copy_with(self, node, poses) -> tuple:
+    def _read_by(self, e, copy) -> None:
+        """`e` finds `copy` as it starts, and what only it and those before it read may go with what they move."""
+        while copy.parent is not self.compiler.core.root:
+            copy = copy.parent
+        if self.until.get(id(copy), -1) < e.last:
+            self.until[id(copy)] = e.last
+            self.compiler.__dict__.setdefault("_kept_for", {}).update((id(n), e.item) for n in _subtree(copy))
+
+    def copy_with(self, e, node, poses) -> tuple:
         """`_copy`, with those of its nodes that are in `poses` by id as that says."""
-        copy, within = self._copy(node)
+        copy, within = self._copy(e, node)
         for old, new in zip(_subtree(node), _subtree(copy), strict=True):
             for prop, value in poses.get(id(old), {}).items():
                 setattr(new, prop, value if len(value) > 1 else value[0])
         return copy, within
 
-    def _copy(self, node) -> tuple:
+    def _copy(self, e, node) -> tuple:
         """A copy of `node`, in groups that stand as what holds it does, and those by the ids of what they stand for."""
         root = self.compiler.core.root
         copy = out = node.copy(keep_clip=lambda c: c.prop is not Node.visible and c.prop.name not in _PLACE)
@@ -1142,6 +1193,7 @@ class _Posed:
             out, above = held.add(out), above.parent
         out.visible = False
         root.add(out)
+        self._read_by(e, copy)
         return copy, within
 
     @staticmethod

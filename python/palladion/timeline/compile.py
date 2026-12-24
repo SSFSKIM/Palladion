@@ -1937,6 +1937,14 @@ class Compiler(PresenceMixin):
                     (frames[0][0], max(f[1] for f in frames))
         return during
 
+    def stand_for(self, interval, item) -> None:
+        """Has what asks whose clip one over `interval` is, and what that comes before, told of an item that lasts as long,
+        as `item` else: no place in the tree orders it, so its solved frames do."""
+        stands = object.__new__(type(item))
+        vars(stands).update(vars(item), _at=None, _until=None)
+        self.places[id(stands)], self.intervals[id(stands)] = _Place(None, 0), interval
+        self.item_of[id(interval)] = stands
+
     def _pivot_mode(self, c: Change, interval, mode: _Write) -> _Write:
         """A pivot correction is part of the scale or turn, not a move in its own
         right. A composed translation cannot be split if only some edits run."""
@@ -1998,7 +2006,7 @@ class Compiler(PresenceMixin):
             if not release and c.prop in TRANSFORM:
                 self.moves.record(self, c, interval, clip, lambda p, *cur: tuple(c.value(p, cur)))
             elif c.prop in TRANSFORM:
-                self.moves.record(self, c, interval, None, lambda p, *cur: tuple(c.value(p, cur)), mode.name)
+                self.moves.record(self, c, interval, clip, lambda p, *cur: tuple(c.value(p, cur)), mode.name)
             record = self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate, c.prop),
                                         begin=_tween_at(FROM_CURRENT if start is None else start, end, rate, c.prop, 0.0))
             if c.prop not in TRANSFORM:
