@@ -40,6 +40,16 @@ def test_the_outline_keeps_all_that_is_painted_and_little_else() -> None:
     assert held[a > 0].all() and held.sum() < 1.9 * (a > 0).sum() and sum(map(len, rings)) < 60
 
 
+def test_what_is_painted_up_to_the_frame_is_kept_up_to_it() -> None:
+    y, x = np.mgrid[:640, :480]
+    for on in (np.hypot(x - 309, y - 320) < 320, np.hypot(x - 20, y - 320) < 170, np.abs(x * 1.3 - y + 90) < 40, x < 130 + 60 * np.sin(y / 28),
+               np.abs(np.hypot(x - 240, y - 240) - 235) < 13):  # the first comes to it over a few squares only
+        rings = outline(np.where(on, 255, 0))
+        held = inside(rings, np.column_stack([(x.ravel() + .5) / 480, 1 - (y.ravel() + .5) / 640])).reshape(on.shape)
+        assert held[on].all() and held.sum() < 1.9 * on.sum() and sum(map(len, rings)) < 60
+        assert min(r.min() for r in rings) >= 0 and max(r.max() for r in rings) <= 1  # past the picture its outermost pixels go on
+
+
 def test_a_full_picture_keeps_its_frame_and_a_ring_its_hole() -> None:
     assert outline(np.full((40, 60), 255)) is None and outline(np.zeros((40, 60))) is None
     y, x = np.mgrid[:200, :200]
@@ -100,3 +110,10 @@ def test_drawings_from_files_stand_in_a_row_by_the_numbers_in_their_names(tmp_pa
         P.Drawings(tmp_path / "splish-*.png")
     with pytest.raises(TypeError, match="height"):
         P.Drawings([P.Circle(), P.Square()], height=2)
+
+
+def test_painted_drawings_that_change_places_keep_their_frames() -> None:
+    a, b = (P.ImageMobject(np.roll(leaning(), k, 1), height=2) for k in (0, 20))
+    corner = a.at_pixel(0, 0)
+    two = P.Drawings([a, b])
+    assert "picture" in two.apart and a.height == b.height == pytest.approx(2) and np.allclose(a.at_pixel(0, 0), corner)

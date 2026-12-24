@@ -126,6 +126,7 @@ class Face(Posed):
         self._ahead = ahead
         self._bind()
         self._draw_features()
+        self._on_skin = self._way(1.0, None, None)  # how a drawing on the head itself is bent, there or not: light on the features goes by it
         if art:
             self.add(*art)
         self._members_changed()
@@ -431,10 +432,7 @@ class Face(Posed):
     def _lies(self, how) -> tuple:
         """A face is one body, hair and all, and its features lie on the head's own way of bending."""
         whose, k = how
-        if whose != "art":
-            k = self._way(1.0, None, None)
-            self._settle()
-        return "face", k
+        return "face", k if whose == "art" else self._on_skin
 
     def _swells(self, path) -> bool:
         """Eyes, brows and a mouth are painted on the head."""

@@ -61,17 +61,21 @@ class Controls:
             except (KeyError, TypeError, ValueError) as e:
                 raise type(e)(f"the expression {expression!r}: {e.args[0]}") from None
 
-    def pose(self, says: Mapping[str, object] | None = None, **more) -> "Pose":
+    def pose(self, says: Mapping[str, object] | None = None, figure=None, /, **more) -> "Pose":
         """`{"right elbow": angle}` turns what hangs from a joint. A chain's name bends the chain by that angle in all, each of
         its bones by as much, and turns nothing that hangs beside it. `{"back": {"stretch": .7}}` makes its bones that long.
         `{"right hand": "fist"}` is a drawing, `{"mouth": {"oh": .6}}` some way to one from the first; `{"face": "happy"}` is
         an expression and `{"face": {"happy": .5, "surprised": .3}}` some way to two. `{"right hand": {"at": (2, 1)}}` is where a hand, a
-        foot or a mark is (`places`). What comes later in the dict goes over what came before."""
-        return Pose(self.told({**({self.alone: says} if isinstance(says, str) and self.alone else says or {}), **more}, _number), self)
+        foot or a mark is (`places`). What comes later in the dict goes over what came before. `figure`: whose pose it is; its own points
+        are meant by their names, and so by a copy's pose for the copy's."""
+        return Pose(self.told({**({self.alone: says} if isinstance(says, str) and self.alone else says or {}), **more}, _number, figure), self, figure)
 
-    def told(self, says: Mapping[str, object], number: Callable) -> dict:
+    def told(self, says: Mapping[str, object], number: Callable, figure=None) -> dict:
         """Each control's value in what `pose` takes. `number(name, v)` gives a number as it is kept, or refuses it: a pose's are plain, and
         what a figure is told may be a value to follow (`follows`)."""
+        def own(point) -> bool:
+            return point.rig is figure if figure is not None else point.rig._controls is self
+
         out: dict = {}
         if self.alone in self.whole:
             mine = {n: v for n, v in says.items() if n != self.alone}
@@ -104,7 +108,7 @@ class Controls:
             if isinstance(v, _Mapping) and "at" in v:
                 if name in self.skeleton.chains or name not in self.marks and name not in self.skeleton.rest:
                     raise ValueError(f"{name!r}: `at` is where a hand, a foot or a mark is, one of {_list([*self.skeleton.ends, *self.marks])}")
-                out.update(_place(name, v["at"], v.get("by")))
+                out.update(_place(name, v["at"], v.get("by"), own))
                 v = {k: x for k, x in v.items() if k not in ("at", "by")}
                 if not v:
                     continue
@@ -235,12 +239,12 @@ class Controls:
 
 class Pose(_Mapping):
     """Some controls' values, `{(joint, "turn" | "swing" | "stretch") or (part, ("drawing", name)): number}`. Never changed:
-    every method gives another pose."""
+    every method gives another pose. `figure`: whose own points it means by their names."""
 
-    __slots__ = ("_says", "of")
+    __slots__ = ("_says", "of", "figure")
 
-    def __init__(self, says: Mapping, of: Controls):
-        self._says, self.of = dict(says), of
+    def __init__(self, says: Mapping, of: Controls, figure=None):
+        self._says, self.of, self.figure = dict(says), of, figure
 
     def __getitem__(self, control):
         return self._says[control]
@@ -258,10 +262,10 @@ class Pose(_Mapping):
 
     def __or__(self, other) -> "Pose":
         """What `other` says, and this where it says nothing. `other` may be a plain dict, as `pose` takes it."""
-        other = other if isinstance(other, Pose) else self.of.pose(other)
+        other = other if isinstance(other, Pose) else self.of.pose(other, self.figure)
         self._same(other)
         placed = {c[0] for c in other._says if c[1] == "reach"}  # where a hand is, is said as a whole
-        return Pose({**{c: v for c, v in self._says.items() if not (c[0] in placed and is_place(c[1]))}, **other._says}, self.of)
+        return Pose({**{c: v for c, v in self._says.items() if not (c[0] in placed and is_place(c[1]))}, **other._says}, self.of, self.figure)
 
     def _same(self, other: "Pose") -> None:
         if other.of is not self.of:
@@ -272,7 +276,7 @@ class Pose(_Mapping):
         keep: set = set()
         for n in names:
             keep |= set(self.of.named(n))
-        return Pose({c: v for c, v in self._says.items() if c[0] in keep}, self.of)
+        return Pose({c: v for c, v in self._says.items() if c[0] in keep}, self.of, self.figure)
 
     def mirrored(self) -> "Pose":
         """Left for right: the same gesture on the other side, and what is in the middle turned the other way. A figure seen from
@@ -291,7 +295,7 @@ class Pose(_Mapping):
                 what = what[0], swapped(what[1], "turn")
             other_way = what == "x" or what[0] == "by x" or to == name and what in ("turn", "swing") or what[0] == "number" and what[1] in ("turn", "tilt", "look x")
             out[to, what] = -v if other_way and not self.of.skeleton.profile else v
-        return Pose(out, self.of)
+        return Pose(out, self.of, self.figure)
 
     def __repr__(self) -> str:
         def one(c, v):
@@ -311,7 +315,7 @@ def mix(a: Pose, b: Pose, share: float) -> Pose:
         lone = is_place(c[1]) and c[1] != "reach" and not (p.get((c[0], "reach")) and c[1][0] == "on")
         return p.get(c, other.get(c) if lone else at(c))
 
-    return Pose({c: (1 - share) * told(a, b, c) + share * told(b, a, c) for c in {**a._says, **b._says}}, a.of)
+    return Pose({c: (1 - share) * told(a, b, c) + share * told(b, a, c) for c in {**a._says, **b._says}}, a.of, a.figure)
 
 
 def _told(v) -> dict:

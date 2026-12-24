@@ -26,7 +26,7 @@ from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point, fold
 from palladion.timeline.stepped import Stepped
 
-from .bend import TOLERANCE, Bendable, Marks, _piece, bendables, cubics
+from .bend import TOLERANCE, Bendable, Marks, _piece, bendables, cubics, widths_cut
 from .chain import Chain
 from .drawings import DrawnKeys, along, largest
 from .parts import Bent, bend, bent_by, dots, map_of, outline_of, outlines, part_called
@@ -95,7 +95,8 @@ class Drawings(Posed):
         self._keys = None if places is None else DrawnKeys(places, unseen=unseen)
         if self._keys is None and (loose or unseen):
             raise ValueError("loose, unseen: they are of the drawings' marks; give `marks=`")
-        self._paths: list = []  # what bends: the path, its drawing, its outline as drawn, and the map from its coordinates
+        #: What bends: the path, its drawing, its outline as drawn, the map from its coordinates, and its stroke's widths as drawn.
+        self._paths: list = []
         self._late: list = []  # sets of marks that come after: their names, the spring, the weights as they have them
         self._mixed: list = []  # of drawings that blend: how far each path's points go to each of the others
         #: The limb of a figure that they are drawn along (`_on_limb`): how it bends, by what values, some poses, and the joint they turn with.
@@ -131,7 +132,7 @@ class Drawings(Posed):
                 for h in outlines(d):
                     verbs, pts = outline_of(h)
                     M, t = map_of(h, self)
-                    self._paths.append((h, n, verbs, pts @ M.T + t, M, t))
+                    self._paths.append((h, n, verbs, pts @ M.T + t, M, t, h.node.widths))
             for m in self._keys.marks:
                 self._places[m] = Mark(self, m, self._place(m)[0])
             self._controls.marks = self._keys.marks
@@ -212,9 +213,16 @@ class Drawings(Posed):
 
     def pose(self, says: Mapping | str | None = None, **more) -> Pose:
         """A way of standing, a value to name, mix and go to: `"fist"`, `{"oh": .6}`, `{"turn": .8, "nose": (.1, 0)}`."""
-        return self._controls.pose(says, **more)
+        return super().pose(says, **more)
 
     # -- what follows from that ------------------------------------------------------------
+    def _settle(self) -> None:
+        """Along a limb they stand as the figure does, so what was said of that comes first."""
+        limb = self._itself._limb
+        if limb is not None and (figure := limb[3].rig) is not None:
+            figure._settle()
+        super()._settle()
+
     def _write_out(self) -> None:
         read = lambda t, i=0: t.node.read("value", i)  # noqa: E731
         w, first = self._weights, self.names[0]
@@ -258,8 +266,11 @@ class Drawings(Posed):
         for d in self.names:
             mine, sheet = [p for p in self._paths if p[1] == d], self._sheet(d)
             shapes = bendables([(verbs, pts) for _, _, verbs, pts, *_ in mine], sheet.way, moves=sheet.poses, tolerance=min(TOLERANCE, size / 21600))
-            for (h, _, _, _, M, t), shape in zip(mine, shapes):
-                bend(h, Bent(self, d, M, t), shape, shape.weights, sheet.values, put=setattr if h._bent is None else write)
+            for (h, _, verbs, pts, M, t, widths), shape in zip(mine, shapes):
+                again = h._bent is not None
+                bend(h, Bent(self, d, M, t), shape, shape.weights, sheet.values, put=write if again else setattr)
+                if again and widths is not None:
+                    write(h.node, "widths", widths_cut(verbs, pts, widths, shape.pieces))
 
     def _loose_sets(self, loose: Mapping) -> list:
         out = []
@@ -308,7 +319,7 @@ class Drawings(Posed):
             return 2 * len(columns) - 2
 
         if self._keys is None:
-            points = np.concatenate([h._pts[:, :2] @ M.T + t for h, _, _, _, M, t in self._paths])
+            points = np.concatenate([h._pts[:, :2] @ M.T + t for h, _, _, _, M, t, _ in self._paths])
             some, hands = spread(points), []
             marks = Marks({str(i): points[i] for i in some}, loose=.01)
             whole = [[way(goes[some], 0, n)] for n in self.names[1:] if np.any(goes := np.concatenate([m[n] for m in self._mixed]))]
@@ -419,12 +430,12 @@ class Drawings(Posed):
         for n, hs in paths.items():
             shapes[n] = []
             for h in hs:
+                if any(getattr(h.node, p, None) is not None for p in ("fill_paint", "stroke_paint")):  # first: a picture's outline is its frame no more
+                    return f"{h!r} in {n!r} is painted with a gradient or a picture"
                 try:
                     verbs, pts = outline_of(h)
                 except TypeError:
                     return f"{h!r} in {n!r} is no plain path"
-                if h.node.fill_paint is not None or h.node.stroke_paint is not None:
-                    return f"{h!r} in {n!r} is painted with a gradient or a picture"
                 M, t = map_of(h, None)
                 shapes[n].append(cubics(verbs, pts @ M.T + t))
         for k in range(len(paths[first])):
@@ -457,7 +468,7 @@ class Drawings(Posed):
                 columns.append(go)
                 values += [(w, 0.0), (0.0, w)]
         shape = Bendable(verbs, outline[first], np.ones(sum(map(len, curves[first])), np.uint32), np.zeros((0, 0)))
-        self._paths.append((h, first, None, None, M, t))
+        self._paths.append((h, first, None, None, M, t, None))
         bend(h, Bent(self, k, M, t), shape, np.concatenate(columns, axis=1), values)
 
     def _mix_paint(self, h, paths: list) -> None:

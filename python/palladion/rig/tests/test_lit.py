@@ -17,7 +17,7 @@ from palladion.rig.reads import now
 from palladion.rig.sheet import lying
 
 from .test_figure import girl
-from .test_head import face
+from .test_head import PLACES, face
 
 
 def paints(h) -> list:
@@ -129,6 +129,14 @@ def test_gradients_and_pictures_lie_on_what_bends_as_it_was_drawn() -> None:
     assert whole.node.fill_paint.unit == "box" and nets_of(g) == []
 
 
+def evaluated(scene, k: int, pld_ir, tmp, **at) -> dict:  # noqa: F811
+    """Frame `k` of a scene, or of its wire of one frame, as the engine evaluates it."""
+    (tmp / "k.wire").write_bytes(scene.to_wire(**at))
+    subprocess.run([pld_ir, "build", str(tmp / "k.wire"), "-o", str(tmp / "k.pldn")], check=True, capture_output=True)
+    out = subprocess.run([pld_ir, "evaluate", str(tmp / "k.pldn"), "--frames", f"{k}:{k + 1}"], check=True, capture_output=True, text=True).stdout
+    return json.loads(out)["nodes"]
+
+
 def test_one_frame_of_a_lit_figure_is_the_films(pld_ir, tmp_path) -> None:  # noqa: F811
     g = girl()
     lamp = P.Lamp((2, 3), front=1)
@@ -140,12 +148,33 @@ def test_one_frame_of_a_lit_figure_is_the_films(pld_ir, tmp_path) -> None:  # no
     s.add(g, twin, lamp)
     s.play(g.animate.set_pose({"left elbow": 1.2}), twin.animate.set_pose({"right knee": -.6}), lamp.animate.shift(3 * P.LEFT))
 
-    def frame(k, **at) -> dict:
-        (tmp_path / "k.wire").write_bytes(s.to_wire(**at))
-        subprocess.run([pld_ir, "build", str(tmp_path / "k.wire"), "-o", str(tmp_path / "k.pldn")], check=True, capture_output=True)
-        out = subprocess.run([pld_ir, "evaluate", str(tmp_path / "k.pldn"), "--frames", f"{k}:{k + 1}"], check=True, capture_output=True, text=True).stdout
-        return json.loads(out)["nodes"]
-
     for k in (0, 7):
-        whole, one = frame(k), frame(k, at=Fraction(k, 10))
+        whole, one = evaluated(s, k, pld_ir, tmp_path), evaluated(s, k, pld_ir, tmp_path, at=Fraction(k, 10))
         assert len(one) > 30 and all(n["geometry"] == whole[i]["geometry"] and n["world"] == whole[i]["world"] for i, n in one.items())
+
+
+def test_the_features_of_a_lit_face_have_a_net_whatever_is_drawn_of_the_head(pld_ir, tmp_path) -> None:  # noqa: F811
+    """No drawing of it, one that lies farther out, and one that doesn't show: the features' light goes by how the head is turned."""
+    bare = lambda: P.Face(**PLACES, round=((0, 0), 2, 2.6))  # noqa: E731
+    hidden = face()
+    hidden[1].visible = False
+    for f in (bare(), bare().add(P.Circle(1, color=P.RED, fill_opacity=1), over=1.05), hidden):
+        s = P.Scene(fps=10)
+        s.add(f.set_light(P.Lamp((2, 2))))
+        s.play(f.animate.set("happy", turn=.3, nod=.1), run_time=.5)
+        assert as_written(lambda: nets_of(f), scene=s) and s.to_wire() == s.to_wire()
+        for k in (0, 3):
+            whole, one = ({(str(n["geometry"]), str(n["world"])) for n in evaluated(s, k, pld_ir, tmp_path, **at).values()} for at in ({}, {"at": Fraction(k, 10)}))
+            assert len(one) > 10 and one <= whole
+
+
+def test_copies_of_a_figure_share_the_nets_it_was_drawn_on(monkeypatch) -> None:
+    made, net = [], sheet.net
+    monkeypatch.setattr(sheet, "net", lambda *a, **k: (made.append(1), net(*a, **k))[1])
+    for written_first in (False, True):
+        g = girl().set_light(P.Lamp((2, 3)))
+        made.clear()
+        if written_first:
+            as_written(lambda: None, g)
+        its = as_written(lambda: nets_of(g), g, *[g.copy().shift(k * P.RIGHT) for k in range(4)])
+        assert len(made) == len({id(n) for n in its}) == 5  # two arms, two legs and the body

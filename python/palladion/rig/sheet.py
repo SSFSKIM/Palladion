@@ -11,7 +11,7 @@ from typing import Callable, Hashable, NamedTuple, Sequence
 
 import numpy as np
 
-from palladion.core import ImagePaint, LinearGradient, PaintUse, RadialGradient, RestMesh
+from palladion.core import ImagePaint, LinearGradient, PaintUse, RadialGradient, RestMesh, Tracker
 from palladion.core.linear import AT_REST, outline_columns
 from palladion.paint.node import _through, outline_box
 
@@ -63,6 +63,21 @@ class Seen:
 
 
 ANY = [False]  # whether a figure has ever bent a path here
+
+
+class Nets:
+    """The nets under a figure, each with the outlines it was made for. The figure and its copies share it: a copy's outlines are
+    the figure's own until something bends them anew."""
+
+    def __init__(self):
+        self._of: dict = {}
+
+    def under(self, name, outlines: Sequence[np.ndarray], make: Callable[[], Net]) -> Net:
+        """The net under these outlines, bent in the way `name`; `make` gives the first."""
+        key = name, *map(id, outlines)
+        if key not in self._of:
+            self._of[key] = make(), tuple(outlines)  # kept, or another could come to have the id of one of them
+        return self._of[key][0]
 
 
 @dataclass
@@ -128,13 +143,30 @@ def at_rest(core, node, made: dict) -> RestMesh | None:
             made[id(by)] = _nets(by)
         n, sheet = made[id(by)][name]
         core.root.add(rest := on_node(n, sheet.values, bent.M, bent.t))  # its place counts nowhere
+        _bring(core, rest)
         made[key] = rest
     return made[key]
 
 
+def _bring(core, rest: RestMesh) -> None:
+    """Puts on the scene the values that a net goes by and nothing drawn there does: how a head is turned of which only the features
+    are drawn, or show at the one frame that is written."""
+    from palladion.timeline.presence import _reads_in_scene
+
+    there, todo = {id(n) for n in core.root.children}, [rest]
+    while todo:
+        for t in {id(r.node): r.node for r in _reads_in_scene(todo.pop(), ())}.values():
+            if isinstance(t, Tracker) and id(t) not in there and t.parent in (None, core.root):
+                if t.parent is None:
+                    core.root.add(t)
+                else:  # the frame alone had left it out
+                    core.root.children.append(t)
+                there.add(id(t))
+                todo.append(t)
+
+
 def _nets(by) -> dict:
-    """The nets under what a figure bends, one for each of its ways, in numbers, with these ways. It keeps them, and its copies them
-    too, while the outlines stay."""
+    """The nets under what a figure bends, one for each of its ways, in numbers, with these ways."""
     by._settle()
     paths, out = {}, {}
     for h in by.get_family():
@@ -142,11 +174,8 @@ def _nets(by) -> dict:
             paths.setdefault(by._lies(bent.how)[1], []).append(h)
     for name, them in paths.items():
         sheet, outlines = by._sheet(name), [h.node.terms[0][0] for h in them]
-        kept = by._nets.get(name)
-        if kept is None or len(kept[0]) != len(outlines) or any(a is not b for a, b in zip(kept[0], outlines)):
-            lines = [(h.node.verbs, p @ h._bent.M.T + h._bent.t) for h, p in zip(them, outlines)]
-            kept = by._nets[name] = outlines, net(lines, sheet.way, moves=sheet.poses, over=sheet.over)
-        out[name] = kept[1], sheet
+        lines = ((h.node.verbs, p @ h._bent.M.T + h._bent.t) for h, p in zip(them, outlines))  # for a new net alone
+        out[name] = by._nets.under(name, outlines, lambda: net(list(lines), sheet.way, moves=sheet.poses, over=sheet.over)), sheet
     return out
 
 
@@ -181,7 +210,8 @@ def on_node(n: Net, values, M: np.ndarray, t: np.ndarray) -> RestMesh:
     places = (n.places - t) @ Mi.T
     if not np.array_equal(Mi, np.identity(2)):
         values = [(Mi[0, 0] * x + Mi[0, 1] * y, Mi[1, 0] * x + Mi[1, 1] * y) for x, y in values]
-    return RestMesh(places, n.triangles, [(outline_columns(places), AT_REST), (n.weights.astype(np.float32), list(values))])
+    bent = [(n.weights.astype(np.float32), list(values))] if len(values) else []
+    return RestMesh(places, n.triangles, [(outline_columns(places), AT_REST), *bent])
 
 
 def spread(points: np.ndarray, most: int = 48) -> np.ndarray:
@@ -200,4 +230,4 @@ def in_reach(marks: Marks) -> list[np.ndarray]:
     return [np.eye(len(marks))[k][:, None] * (np.array(way) * marks.spread / 4) for k in range(len(marks)) for way in ((1, 0), (0, 1))]
 
 
-__all__ = ["Lying", "Sheet", "Ways", "at_rest", "in_reach", "lying", "settle", "spread"]
+__all__ = ["Lying", "Nets", "Sheet", "Ways", "at_rest", "in_reach", "lying", "settle", "spread"]

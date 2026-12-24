@@ -1,5 +1,6 @@
 """Where a hand, a foot or a mark is, as poses say it: `{"right hand": {"at": (2, 1)}}` a place of the scene, `{"at": "left hip"}` a point
-of the figure itself, `{"at": cup.live.get_center()}` what moves by itself, `{"at": None}` where its limb has it; `by=` a way beside it.
+of the figure itself, `{"at": boy["right hand"]}` one of another figure, on which it stays, `{"at": cup.live.get_center()}` what moves by
+itself, `{"at": None}` where its limb has it; `by=` a way beside it.
 
 In a pose these are controls like a joint's turn: "reach", how much it is at a place; "at x" and "at y", the place of the scene; and for
 each point it is on, `Follow`ed or named, how much it is on that (`("on", point)`) and how far beside it (`("by x", point)`). A control
@@ -7,7 +8,7 @@ that shows nothing, the place while the hand is on a hip, has no way to go: it i
 
 from __future__ import annotations
 
-from typing import Mapping
+from typing import Callable, Mapping
 
 import numpy as np
 
@@ -30,8 +31,9 @@ def is_place(what) -> bool:
     return what in ("reach", "at x", "at y") or isinstance(what, tuple) and what[0] in ("on", "by x", "by y")
 
 
-def told(name: str, at, by) -> dict:
-    """The controls that a pose's `{"at": at, "by": by}` says of `name`."""
+def told(name: str, at, by, own: Callable) -> dict:
+    """The controls that a pose's `{"at": at, "by": by}` says of `name`; `own(point)`: whether a point is the posed figure's, which its poses
+    know by its name."""
     from palladion.expr import Expr
     from palladion.mobject.handle import Mobject
     from palladion.mobject.values import as_point, fold
@@ -48,8 +50,10 @@ def told(name: str, at, by) -> dict:
         return {(name, "reach"): 0.0}
     dx, dy = (0.0, 0.0) if by is None else plain(by, "by")
     if not isinstance(at, str):
-        at = at.name if isinstance(at, Place) else [fold(k) for k in (at.get_center() if isinstance(at, Mobject) else as_point(at, "at"))[:2]]
+        if isinstance(at, Place):
+            at = at.name if own(at) else at.live.get_center()
         if not isinstance(at, str):
+            at = [fold(k) for k in (at.get_center() if isinstance(at, Mobject) else as_point(at, "at"))[:2]]
             if not any(isinstance(k, Expr) for k in at):
                 return {(name, "reach"): 1.0, (name, "at x"): float(at[0]) + dx, (name, "at y"): float(at[1]) + dy}
             at = Follow(*at)
