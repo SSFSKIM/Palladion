@@ -156,7 +156,7 @@ std::shared_ptr<const OverlayStep> changed(std::shared_ptr<const OverlayStep> st
   s->blocks.push_back(std::move(step));
   return s;
 }
-bool has_scene(const FrameDescription& d) { return d.scene3 && !(d.scene3->runs.empty() && d.scene3->cards.empty()); }
+bool has_scene(const FrameDescription& d) { return d.scene3 && d.scene3->shows(); }
 bool shows_blurs(const OverlayStep& s) {
   return std::ranges::any_of(s.draws, [](const Draw2* d) { return d && d->picture && d->picture->soft; });
 }
@@ -201,6 +201,7 @@ std::size_t moving_steps(const FrameDescription& d) {
   if (d.scene3) {
     for (const Scene3::Placed& p : d.scene3->runs) n = std::max<std::size_t>(n, p.run->steps);
     for (const Card& c : d.scene3->cards) n = std::max(n, c.plane.size());
+    for (const Density& a : d.scene3->densities) n = std::max(n, a.pose.size());
   }
   return n;
 }
@@ -285,6 +286,7 @@ void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain
   scene3_->cards.push_back(std::move(card));
 }
 
+void DescriptionBuilder::density(Density d) { scene3_->densities.push_back(std::move(d)); }
 void DescriptionBuilder::world_layer(SeenLayer l) { world_.push_back(make_seen_layer(std::move(l))); }
 
 void DescriptionBuilder::world_layer(SeenLayer l, std::vector<Draw2> content, std::vector<DrawGroup> groups) {
@@ -310,7 +312,8 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   auto d = std::make_shared<FrameDescription>();
   if (!view_) view(View{});
   close_run();
-  if (!scene3_->runs.empty()) scene3_->origin = origin_;
+  if (!scene3_->runs.empty() || !scene3_->densities.empty()) scene3_->origin = origin_;
+  if (scene3_->develops()) scene3_->air_look = view_->look;
   scene3_->hash = scene3_hash(*scene3_);
   d->view = std::move(view_);
   d->scene3 = std::move(scene3_);
@@ -723,7 +726,20 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         in.fail(rj, "what it says of its draws is not theirs");
     }
     if (t.draw_count != number) in.fail("tier1.draw_count", "is not the draws of its runs");
-    if (t.runs.empty() && t.origin != Vec3d{}) in.fail("tier1.origin", "of a frame without a draw");
+    if (t.runs.empty() && t.densities.empty() && t.origin != Vec3d{}) in.fail("tier1.origin", "of a frame without a draw");
+    if (t.air_look != (t.develops() ? d.view->look : schema::Look::Film)) in.fail("tier1.air_look", "is not the view's look");
+    for (std::size_t k = 0; k < t.densities.size(); ++k) {
+      const Density& a = t.densities[k];
+      const std::string at = "tier1.densities[" + std::to_string(k) + "]";
+      if (a.kind > Density::Kind::Shaft) in.fail(at + ".kind", "is no kind of density");
+      if (a.kind == Density::Kind::Halo && !(a.shape[0] > 0)) in.fail(at + ".shape", "a halo without a core");
+      if (a.kind >= Density::Kind::Cone && !(a.shape[0] > 0 && a.shape[0] <= 1)) in.fail(at + ".shape", "a cone's or a shaft's is over 0 and up to 1");
+      if (a.kind >= Density::Kind::Cone && a.covers) in.fail(at + ".covers", "a cone and a shaft are light");
+      if (a.pose.empty()) in.fail(at + ".pose", "absent");
+      if (!(a.amount >= 0) || !std::isfinite(a.amount)) in.fail(at + ".amount", "is no amount");
+      for (const float v : {a.color[0], a.color[1], a.color[2]})
+        if (!(v >= 0) || !std::isfinite(v)) in.fail(at + ".color", "is no light");
+    }
     for (std::size_t k = 0; k < t.lamps.size(); ++k)  // which a snapshot has no place for
       for (const LampValue& v : t.lamps[k].value.values)
         if (t.lamps[k].kind != schema::LightKind::Rectangle && v.place != Mat4{})
@@ -831,6 +847,15 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     };
     for (auto& step : bare.overlay) plain(step);
     for (SeenLayer& l : bare.world) plain(l.content);
+    if (!d.scene3->densities.empty()) {  // nor has it densities: an empty card in the place of each
+      auto scene = std::make_shared<Scene3>(*d.scene3);
+      for (const Density& a : d.scene3->densities) {
+        Card& c = scene->cards.emplace_back();
+        for (const Pose& p : a.pose) c.plane.push_back(seen_from(p, d.scene3->origin));
+        c.domain = a.domain, c.content = std::make_shared<const CardContent>(), c.entity = a.entity;
+      }
+      bare.scene3 = std::move(scene);
+    }
     ir::Diagnostics snap = ir::validate_snapshot(to_snapshot(bare), shutter_steps, ir::SnapshotChecks::Full);
     std::swap(out, snap);
   }
