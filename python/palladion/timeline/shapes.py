@@ -34,6 +34,7 @@ from functools import reduce
 from palladion import expr as X
 from palladion.core import Group, PathSwitch, Tracker
 from palladion.core import nodes as N
+from palladion.core.properties import PLACING
 from palladion.core import timing as T
 from palladion.expr import Expr
 from palladion.ir.diagnostics import DiagnosticError
@@ -361,7 +362,7 @@ class Shapes:
             pair.choice = N.draw(pair.node, pair.captured)
             self._place(pair)
         self._room(shape)
-        if by._moves and not by.lag_ratio:
+        if by._moves:
             shape.nodes = tuple(m.node for m in c.lens.at(item, handle).tree._carriers())
         self.all.append(shape)
         if stays and shape.carrier is not None:
@@ -622,48 +623,93 @@ class Shapes:
 
     # -- the way ---------------------------------------------------------------------------------
     def _way(self, shape: Shape) -> None:
+        """The move of the object from the source's place to the target's: on top of its other moves, and holding the way
+        of an earlier change of it where that has come."""
         from palladion.mobject.lowering import _solve, member_frame
 
-        item = shape.item
-        if not shape.nodes:
-            return
-        sides = [{id(n): (e.handle, n) for p in shape.pairs if not ((e := getattr(p, role)).faded or e.point)
-                  and (n := leaf_of(e)) is not None} for role in ("source", "target")]
-        if not all(sides):
-            return
-        known = [self._middle_known(side.values(), item) for side in sides]
-        if all(m is not None for m in known):
-            apart = held = tuple(float(b - a) for a, b in zip(*known, strict=True))
-            if max(map(abs, apart)) < NOWHERE:
-                return
-        else:
-            apart, held = (tuple(b - a for a, b in zip(*(
-                m or self._middle(side.values(), item, captured) for m, side in zip(known, sides)), strict=True))
-                for captured in (False, True))
-        role, sign = ("target", 1.0) if shape.stays else ("source", -1.0)
-        for pair in shape.pairs:
-            d = pair.captured
-            setattr(d, role, replace(getattr(d, role), move=tuple(sign * x for x in apart)))
-        what, x, y = type(item).__name__, *held
+        item, c = shape.item, self.compiler
+        apart, stands = self._apart(shape) if shape.nodes and not shape.by.lag_ratio else (None, False)
+        what = type(item).__name__
+        # What begins at this instant reads where the object stands: `b` is put in the other one's place first.
+        beside = () if apart is None or shape.stays else [w for n in shape.nodes for w in self._beginning(n, item)]
+        if beside and not stands:
+            raise ShapeOrder(
+                "MANIM_FORM_UNSUPPORTED",
+                f"{_said(beside[0])} begins with {_said(item)}, and moves {shape.by.target_mobject!r} from where it finds "
+                "it: in the place of the other one, which only the build knows here. Start one of the two later",
+                *item.site[:2])
+        for pair in shape.pairs if beside else ():
+            pair.captured.source = replace(pair.captured.source, move=())
         for node in shape.nodes:
-            if shape.stays and "translation" in self.compiler.followed(node, item):
-                continue  # it stands where its value puts it, and changes there
-            frame = member_frame(node, True, what, shape.by.mobject)
-            along = (x, y, 0.0) if frame is None else _solve(frame[0], (x, y, 0.0))
-            across = None if not shape.by._path_arc() else (-y, x, 0.0) if frame is None else _solve(frame[0], (-y, x, 0.0))
+            earlier = None
+            for s in self.all:
+                if node in s.nodes and self.began(s.item, item) and (earlier is None or self.began(earlier, s.item)):
+                    earlier = s.item
+            along = across = None
+            if apart is not None and not (shape.stays and "translation" in c.followed(node, item)):
+                x, y = apart  # one that a value places stands where that puts it, and changes there
+                frame = member_frame(node, True, what, shape.by.mobject)
+                along = (x, y, 0.0) if frame is None else _solve(frame[0], (x, y, 0.0))
+                if shape.by._path_arc():
+                    across = (-y, x, 0.0) if frame is None else _solve(frame[0], (-y, x, 0.0))
 
             def value(p, cur, along=along, across=across):
+                if along is None:
+                    return cur
                 u0, v0, u1, v1 = shape.shares(p, 0)
                 u, v = (u1, v1) if shape.stays else (-u0, -v0)
                 out = tuple(c + u * a for c, a in zip(cur, along))
                 return out if across is None else tuple(c + v * a for c, a in zip(out, across))
 
-            # it goes on top of the other moves of the object, and holds the way of an earlier change where that has come
-            earlier = None
-            for s in self.all:
-                if node in s.nodes and self.began(s.item, item) and (earlier is None or self.began(earlier, s.item)):
-                    earlier = s.item
-            self._put(shape, node, "translation", value, None if shape.stays else lambda cur: cur, adds=True, stops=earlier)
+            finish = None if shape.stays else lambda cur: cur
+            if along is not None and beside:
+                c.change(Change(node, "translation", lambda p, cur, v=along: tuple(x - y for x, y in zip(cur, v)), adds=True),
+                         self._instant(shape))
+                at, finish = value, None
+
+                def value(p, cur, at=at, v=along):
+                    return tuple(x + y for x, y in zip(at(p, cur), v))
+            if along is not None or earlier is not None and not self.over(earlier, item):
+                self._put(shape, node, "translation", value, finish, adds=True, stops=earlier)
+
+    def _beginning(self, node, item) -> tuple:
+        """The other animations that begin with `item` and move `node`, or what holds it."""
+        c = self.compiler
+        its = {id(w): w for n in _above(node) for prop in PLACING for w in c.writers(n, prop) if w is not item}.values()
+        return tuple(w for w in its if (got := c._solved_pair(self._interval(w), self._interval(item))) is not None
+                     and got[0][0] == got[1][0])
+
+    def _instant(self, shape: Shape):
+        """The instant at which `shape` begins."""
+        c, whole = self.compiler, shape.clock.interval
+        at = c.core.beat(0, label="change of shape", site=shape.item.site)
+        c.core.constrain(whole.start, at.start, lo=0, hi=0, label="change of shape", site=shape.item.site)
+        c.item_of[id(at)] = shape.item
+        if (got := c._solved_pair(whole, whole)) is not None:
+            c.__dict__.setdefault("_span_frames", {})[id(at)] = (got[0][0], got[0][0])
+        return at
+
+    def _apart(self, shape: Shape) -> tuple | None:
+        """`(how far the middle of the target lies from the source's as the change begins, taken off the outlines, or None
+        where that is nowhere; whether the target's is known here)`."""
+        sides = [{id(n): (e.handle, n) for p in shape.pairs if not ((e := getattr(p, role)).faded or e.point)
+                  and (n := leaf_of(e)) is not None} for role in ("source", "target")]
+        if not all(sides):
+            return None, False
+        known = [self._middle_known(side.values(), shape.item) for side in sides]
+        if all(m is not None for m in known):
+            apart = held = tuple(float(b - a) for a, b in zip(*known, strict=True))
+            if max(map(abs, apart)) < NOWHERE:
+                return None, True
+        else:
+            apart, held = (tuple(b - a for a, b in zip(*(
+                m or self._middle(side.values(), shape.item, captured) for m, side in zip(known, sides)), strict=True))
+                for captured in (False, True))
+        role, sign = ("target", 1.0) if shape.stays else ("source", -1.0)
+        for pair in shape.pairs:
+            d = pair.captured
+            setattr(d, role, replace(getattr(d, role), move=tuple(sign * x for x in apart)))
+        return held, known[1] is not None
 
     def _middle(self, leaves, item, captured: bool) -> tuple:
         out = []
@@ -681,16 +727,16 @@ class Shapes:
         for h, node in leaves:
             if node.clips("geometry") or self.drawing(node, item) != self.own(node) or self.own(node) is None:
                 return None
-            n = node
+            n, beside = node, self._beginning(node, item)
             while n is not None and n is not c.core.root and n.type_name != "Scene":
-                for prop in _PLACE:
+                for prop in PLACING:
                     if not hasattr(type(n), prop):
                         continue
                     base = n.base(prop)
                     base = base if isinstance(base, tuple) else (base,)
                     if any(isinstance(x, Expr) for x in base):
                         return None
-                    if n.clips(prop) and c.held(n, prop, at=item) != tuple(map(float, base)):
+                    if n.clips(prop) and c.held(n, prop, at=item, alongside=beside) != tuple(map(float, base)):
                         return None
                 n = n.parent
             try:
@@ -789,10 +835,8 @@ class Shapes:
         if number is not None:
             setattr(node, prop, number if len(number) > 1 else number[0])
             return
-        c = self.compiler
-        step = c.core.beat(0, label="change of shape", site=shape.item.site)
+        step = self._instant(shape)
         self._begins.add(id(step))
-        c.core.constrain(shape.clock.interval.start, step.start, lo=0, hi=0, label="change of shape", site=shape.item.site)
         node.progress(prop, lambda p, *cur: value, during=step, site=shape.item.site)
 
     def _drawn(self, end, prop: str, k: int, item) -> tuple:
@@ -902,9 +946,6 @@ class Shapes:
                     if not s.stays:
                         steps.append((_Event(0.0, iv, "end", s.item, k + 1), node, node.base(prop)))
                     c._write_said(node, prop, steps)
-
-
-_PLACE = ("translation", "rotation", "angle", "scale")
 
 
 def _subtree(node) -> list:
