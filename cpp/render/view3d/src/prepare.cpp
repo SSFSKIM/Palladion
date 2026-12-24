@@ -11,6 +11,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -379,6 +380,8 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       a.overhead[c] = float(double(sky.overhead[c]) * exposure), a.horizon[c] = float(double(sky.horizon[c]) * exposure);
       a.ground[c] = float(double(sky.ground[c]) * exposure), a.fill[c] = float(double(fill.color[c]) * exposure), a.lean[c] = fill.lean[c];
     }
+    const auto said = [](const char* name, float otherwise) { const char* v = std::getenv(name); return v ? float(std::atof(v)) : otherwise; };  // a trial's
+    a.fill[3] = said("FILL_K", .9f), a.lean[3] = said("FILL_MIX", 0), a.overhead[3] = said("MEAN_R", 0), a.horizon[3] = said("MEAN_G", 0), a.ground[3] = said("MEAN_B", 0);
     p.around.push_back(a);
   }
   const uint32_t cards = uint32_t(s.cards.size());
