@@ -37,5 +37,7 @@
 #     Light mixed between the places of a lamp: FieldPaint and its FieldSets (FieldOffset, FieldSoftness, FieldWeight), and
 #     pictures of numbers (ImageData.numbers, channels). And light from a form and a lamp: Form and its FormPieces, FormLamp,
 #     FormPaint and its FormLights (FormMelt, LampReach, LightGain, LightAt, LightSoftness).
+#     Paints that lie on a drawing at rest: RestMesh with its RestPlaces, PaintUnit.Rest, Path2D.rest, and an alternate's
+#     own rest and paints.
 version = 50
 fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"

@@ -117,6 +117,13 @@ table LinearData {
   narrow:[float] (id: 3);
 }
 
+/// A drawing at rest as a net of triangles (package.fbs RestMesh): finite places, and three corners for each triangle. Of
+/// two triangles that lie over one another now, the later counts.
+table RestPlaces {
+  places:[float] (id: 0);    // x, y a corner
+  triangles:[uint] (id: 1);
+}
+
 /// A Morph's bake (package.fbs MorphBake, C3 AD8): the source and target aligned to
 /// one verb list, x and y interleaved in the morph node's parent space, and each
 /// endpoint's style as fill colour (3, sRGB-encoded), fill opacity, stroke colour
