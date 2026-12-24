@@ -179,27 +179,28 @@ def test_construct_plays_once_at_the_hand_over_and_is_refused_beside_a_timeline(
     assert e.value.code == "CONSTRUCT_NOT_RUN"
 
 
-def test_a_list_edit_after_a_play_names_the_play_that_makes_it_which_builds(pld_ir):
-    s = Scene(fps=10)
-    a, b = Square(), Circle()
-    s.play(FadeIn(a))
-    _refused(lambda: s.add(b), "SCENE_EDIT_AFTER_PLAY", f"s.play(Add({b!r}))")
-    _refused(lambda: s.remove(a), "SCENE_EDIT_AFTER_PLAY", f"s.play(FadeOut({a!r}, run_time=0))")
-    s.play(Add(b))
-    s.play(FadeOut(a, run_time=0))
-    s.wait(0.5)
-    _built(pld_ir, s)
+def test_a_line_after_a_play_is_the_play_of_no_length_that_makes_it(pld_ir, tmp_path):
+    from palladion.animation.tests.golden import Evaluated
 
+    def film(name, line):
+        s = Scene(fps=10)
+        a, b, c = (Square(key=k) for k in "abc")
+        s.add(a, b)
+        s.wait(.2)
+        line(s, a, b, c)
+        s.wait(.2)
+        return a, Evaluated(pld_ir.exe, s, tmp_path, name)
 
-def test_a_base_edit_after_a_play_names_its_zero_length_play_which_builds(pld_ir):
-    s = Scene(fps=10)
-    sq = Square()
-    s.play(FadeIn(sq))
-    _refused(lambda: sq.shift(RIGHT), "BASE_EDIT_AFTER_TIMELINE", "s.play(mob.animate(run_time=0).shift(")
-    s.play(sq.animate(run_time=0).shift(RIGHT))
-    assert np.allclose(sq.get_center(), (1.0, 0.0, 0.0))
-    s.wait(0.5)
-    _built(pld_ir, s)
+    for k, (line, play) in enumerate((
+            (lambda s, a, b, c: a.shift(RIGHT), lambda s, a, b, c: s.play(a.animate(run_time=0).shift(RIGHT))),
+            (lambda s, a, b, c: s.add(c), lambda s, a, b, c: s.play(Add(c))),
+            (lambda s, a, b, c: s.remove(a), lambda s, a, b, c: s.play(FadeOut(a, run_time=0))))):
+        (_, one), (_, other) = film(f"line{k}", line), film(f"play{k}", play)
+        for f in range(4):
+            assert one.drawn(f) == other.drawn(f)
+            for key in one.drawn(f):
+                np.testing.assert_allclose(one.points(key, f), other.points(key, f))
+        assert (one.drawn(1), one.points("a", 1).tolist()) != (one.drawn(2), one.points("a", 2).tolist() if k < 2 else [])
 
 
 def test_a_read_of_what_an_updater_moves_is_named_and_its_remedy_builds(pld_ir):
@@ -208,10 +209,9 @@ def test_a_read_of_what_an_updater_moves_is_named_and_its_remedy_builds(pld_ir):
     d.add_updater(lambda m, dt: m.shift(RIGHT * dt))
     s.add(sq, d)
     s.play(sq.animate.shift(UP))
-    _refused(lambda: d.get_center(), "PLAY_READ_UNKNOWN", f"s.play(other.animate(run_time=0).next_to({d!r}, UP))",
-             f"{d!r}.live.")
-    s.play(Add(other))
-    s.play(other.animate(run_time=0).next_to(d, UP))
+    _refused(lambda: d.get_center(), "PLAY_READ_UNKNOWN", f"`other.next_to({d!r}, UP)`", "`scene.add(other)`", f"{d!r}.live.")
+    s.add(other)
+    other.next_to(d, UP)
     _built(pld_ir, s)
 
 
@@ -463,21 +463,19 @@ def test_a_play_of_another_made_scene_names_the_dropped_script_at_that_play():
     assert np.allclose(a.get_center(), (0.0, 0.0, 0.0))  # the first scene's state answers nothing now
 
 
-def test_a_clear_after_a_play_states_the_rule_over_what_is_on_screen_there_and_following_it_builds(pld_ir):
-    """After `add(a)` and a play that puts `b` on, `clear()` would take both off: the refusal
-    states the rule (every object on screen at that line), never the scene's first list (a
-    alone), and the play it describes, naming both, builds."""
+def test_a_clear_after_a_play_takes_off_what_the_plays_put_on_too(pld_ir, tmp_path):
+    from palladion.animation.tests.golden import Evaluated
+
     s = Scene(fps=10)
-    a, b = Square(), Circle()
+    a, b = Square(key="a"), Circle(key="b")
     s.add(a)
-    s.play(FadeIn(b))
-    e = _refused(lambda: s.clear(), "SCENE_EDIT_AFTER_PLAY",
-                 "takes off everything on screen at this line, what the plays before it put on included",
-                 "s.play(FadeOut(<each object on screen here>, run_time=0))")
-    assert f"FadeOut({a!r}" not in str(e)
-    s.play(FadeOut(a, b, run_time=0))
-    s.wait(0.5)
-    _built(pld_ir, s)
+    s.play(FadeIn(b, run_time=.2))
+    s.clear()
+    s.wait(.2)
+    s.add(b)
+    s.wait(.2)
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    assert [set(ev.drawn(f)) for f in (1, 2, 4)] == [{"a", "b"}, set(), {"b"}]
 
 
 def test_serializing_a_play_score_ends_authoring_before_a_stale_pose_can_enter_it():
