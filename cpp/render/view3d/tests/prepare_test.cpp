@@ -165,6 +165,10 @@ TEST(View3dPrepare, AColourByValueStaysOnTheSurfaceWhateverItsModel) {
   ASSERT_FALSE(scene::validate_description(*desc, 2).has_errors());
   const auto p = prepare_view(*desc, preset(), {});
   ASSERT_EQ(p.record_count, 1 + 64u);  // one list, held once
+  // Its chunks say so (a raster interpolates the value only then), and to no other the images that they stand beside.
+  for (uint32_t i = 0; i < 3; ++i) EXPECT_EQ((p.list->flags[i] & kFlagColoured) != 0, i < 2) << i;
+  EXPECT_EQ(p.list->images(0), DrawList::Images::None);
+  EXPECT_FALSE(p.looks[0].meta[0] & kFlagColoured) << "a look has its first image's entry there";
   for (uint32_t k = 0; k < 2; ++k) {
     const DrawRecord r[] = {record_of(p, k, 0), record_of(p, k, 1), record_of(p, k, 2)};
     const auto* table = p.records.data() + k * p.record_count + 1;
