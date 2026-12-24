@@ -46,6 +46,7 @@
 #     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
 #     world and Draw2D.brightness.
 # 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
-# 56: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
-version = 56
+# 56: a fill's edge: Edge and its EdgePlaces (EdgeSoftness, Grain), Path2D.edge; LinearGradient.grain, RadialGradient.grain.
+# 57: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
+version = 57
 fingerprint = "09dd0ba9e497f7e2d6f2b9578e2fb7f50cc3ce88a439b512fe88730d7ab63ab8"

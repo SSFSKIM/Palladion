@@ -1135,9 +1135,11 @@ class _Gradient(_Paint):
     """Its colours are its StopList child's, or those of `stops`, another's. `ends`: x, y and radius of coordinate 0
     and of coordinate 1."""
 
-    NAMES = ("stops",)
+    NAMES = ("stops", "grain")
     start = Prop(P.GradientFrom, 3)
     end = Prop(P.GradientTo, 3)
+    strength = Prop(P.Grain, 1)
+    grain: PaintUse | None = None  # of an ImagePaint that breaks up the ways between its colours, as far as `strength`
 
     def __init__(self, *children: Node, stops: StopList | None = None, spread: str = "pad", mix: str = "oklab",
                  premultiplied: bool = False, **kw):
@@ -1268,6 +1270,27 @@ class FormLight(Node):
         self.lamp, self.ends, self.cut, self.rim, self.grain, self.add_, self.mix = lamp, ends, cut, rim, grain, add, MIXES[mix]
 
 
+class Edge(_Paint):
+    """How a path's fill ends at its outline (package.fbs Edge): `soft` wide, by its EdgePlace children, its colours those of its
+    StopList child. `grain`: the use of an ImagePaint that breaks it up, as far as `strength`."""
+
+    KIND = fb.NodeKind.Edge
+    NAMES = ("grain",)
+    soft = Prop(P.EdgeSoftness, 1)
+    strength = Prop(P.Grain, 1)
+
+    def __init__(self, *children: Node, grain: PaintUse | None = None, ends: tuple[float, float] = (-.5, .5), mix: str = "srgb", **kw):
+        super().__init__(*children, **kw)
+        self.grain, self.ends, self.mix = grain, ends, MIXES[mix]
+
+
+class EdgePlace(Node):
+    """A place of the Edge it lies under: its translation, in the coordinates of the path, and `soft`, a share of the edge's."""
+
+    KIND = fb.NodeKind.EdgePlace
+    soft = Prop(P.EdgeSoftness, 1)
+
+
 class _Path2D(_Shape):
     """What every Path2D source shares: the stroke's join, cap and miter limit, the
     visible range (TrimStart, TrimEnd, measured by `trim_mode`), a dash pattern,
@@ -1277,10 +1300,11 @@ class _Path2D(_Shape):
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
     dash_offset = Prop(P.DashOffset, 1)
-    NAMES = ("fill_paint", "stroke_paint")
+    NAMES = ("fill_paint", "stroke_paint", "edge")
     # What paints it in place of its fill_color and its stroke_color.
     fill_paint: PaintUse | None = None
     stroke_paint: PaintUse | None = None
+    edge: Edge | None = None  # of its fill
 
     def __init__(self, *children: Node, fill_rule: str = "nonzero", join: str = "miter", cap: str = "butt",
                  miter_limit: float = 4.0, trim_mode: str = "proportion", dash: Dash | None = None, **kw):
