@@ -127,6 +127,7 @@ int main(int argc, char** argv) try {
   std::string why;
   gpu::DeviceOptions options;
   options.validation = false;
+  options.rays = true;  // where it has them, for lamps that cast
   const char* asked = std::getenv("PALLADION_GPU_ADAPTER");
   options.adapter = asked && *asked ? asked : "llvmpipe";  // equal bytes are the claim, not a rate
   auto device = gpu::Device::create(options, &why);
