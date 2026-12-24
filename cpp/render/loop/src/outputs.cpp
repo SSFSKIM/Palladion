@@ -363,7 +363,9 @@ abi::Rows abi::video_rows_block(std::uint32_t bits, ir::OutputTransform output) 
 //     fallback codes each texel twice). These are provisional active-clock estimates, not idle wake-up bounds.
 // One dispatch a chunk (Cost::dispatches 1): record makes exactly one.
 //       linear   pack32's work into device memory instead of Readback: charged as pack32.
-//       10 bits  in either surface form 84 ps a texel at most on an L4 as a mean, and SHARPENED.
+//       10 bits  in either surface form 84 ps a texel at most on an L4 while chroma was a mean. Sharpened (samples10.slang) it takes
+//                up to 36 ps more (kirchhoff at both sizes, 240 frames, medians of three). apple_tile: the same scaled as
+//                the wide samples' figures are, 2.1 times, doubled.
 //       wide     an output beside sRGB, each texel of which takes a matrix and a table from memory. vulkan_core: nine rounds on
 //                an L4 with its clocks asked for at 2040/6251 MHz, the worst round's median 0.153 / 0.651 ms, so 78 ps
 //                a texel; PQ, whose texels are counted as often as they are coded, 41 ps. apple_tile: 164 ps at most on
@@ -380,11 +382,11 @@ Cost cost_of(Out k, gpu::DeviceClass c) {
     case Out::Rgba8: pixel_fs = apple ? 300'000 : 310'000; break;
     case Out::Nv12:
     case Out::Linear: pixel_fs = apple ? 500'000 : 140'000; break;
-    case Out::Linear10: pixel_fs = 160'000; break;
+    case Out::Linear10: pixel_fs = 140'000; break;
     case Out::LinearWide: pixel_fs = 120'000; break;
     case Out::Planes: pixel_fs = apple ? 300'000 : 140'000; break;
-    case Out::Planes10: pixel_fs = apple ? 400'000 : 160'000; break;
-    case Out::PlanesWide: pixel_fs = apple ? 430'000 : 120'000; break;
+    case Out::Planes10: pixel_fs = apple ? 450'000 : 140'000; break;
+    case Out::PlanesWide: pixel_fs = apple ? 480'000 : 120'000; break;
   }
   Cost cost;
   cost.fixed = fs(apple ? 6'500 * kNs : 8'000 * kNs);
