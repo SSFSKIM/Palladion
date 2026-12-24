@@ -281,7 +281,7 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
     }
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .steps = 16, .two_views = true}, paths));
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .steps = 16, .two_views = true, .cards = Ask::Cards::Pictures}, pictures));
-    EXPECT_TRUE(draw.ran.contains("shutter.lookup"));
+    EXPECT_EQ(draw.ran.contains("shutter.lookup"), s.what != Shot::Away);
     EXPECT_EQ(draw.ran.contains("coverage2d.layer"), s.which != Shot::Drawn && s.what != Shot::Away);
     EXPECT_EQ(draw.ran.contains("coverage2d.cards"), s.which != Shot::Kept && s.what != Shot::Away);
     const Off today = off(paths, exact[0], s.width), now = off(pictures, exact[1], s.width), two = off(pictures, paths, s.width);
