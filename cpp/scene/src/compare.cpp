@@ -5,6 +5,7 @@
 #include <bit>
 #include <cstdint>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -190,8 +191,23 @@ Comparison compare_with_production(const FrameDescription& got, std::span<const 
           p.stroke->width = q.stroke->width;
       }
     }
-    if (pack_step(patched) != pack_step(y))
+    if (pack_step(patched) != pack_step(y)) {
       out.difference = "shutter step " + std::to_string(s) + ": the composed draws differ from the snapshot's";
+      for (std::size_t j = 0; j < y.draws.size(); ++j) {
+        const S::Draw2DT &p = *patched.draws[j], &q = *y.draws[j];
+        const auto alone = [](const S::Draw2DT& d) {
+          S::OverlayStepT step;
+          step.draws.push_back(std::make_unique<S::Draw2DT>(d));
+          return pack_step(step);
+        };
+        if (alone(p) == alone(q)) continue;
+        char what[160];
+        std::snprintf(what, sizeof what, ": draw %zu, entity %u for %u, opacity %.9g for %.9g, brightness %.9g for %.9g", j, p.entity, q.entity,
+                      double(p.opacity), double(q.opacity), double(p.brightness.value_or(1)), double(q.brightness.value_or(1)));
+        out.difference += what;
+        break;
+      }
+    }
   }
   if (!out.difference.empty()) return out;
   a->overlay->steps.clear();
@@ -217,6 +233,19 @@ std::string compare_with_oracle(const FrameDescription& got, const FrameDescript
       if (a[j]->entity != b[j]->entity)
         return "overlay step " + std::to_string(s) + ", draw " + std::to_string(j) + ": entity " +
                std::to_string(a[j]->entity) + " against the oracle's " + std::to_string(b[j]->entity);
+  }
+  if (got.world.size() != oracle.world.size()) return "the layers in the world differ in count from its oracle's";
+  for (std::size_t l = 0; l < got.world.size(); ++l) {
+    const SeenLayer &a = got.world[l], &b = oracle.world[l];
+    const std::string at = "layer " + std::to_string(l) + " in the world";
+    if (a.entity != b.entity) return at + ": entity " + std::to_string(a.entity) + " against the oracle's " + std::to_string(b.entity);
+    if (!a.content || !b.content) continue;  // the digest has it
+    const auto &x = a.content->draws, &y = b.content->draws;
+    if (x.size() != y.size()) return at + ": the draws differ in count";
+    for (std::size_t j = 0; j < x.size(); ++j)
+      if (x[j]->entity != y[j]->entity)
+        return at + ", draw " + std::to_string(j) + ": entity " + std::to_string(x[j]->entity) + " against the oracle's " +
+               std::to_string(y[j]->entity);
   }
   const auto& c = got.scene3->cards;
   const auto& d = oracle.scene3->cards;

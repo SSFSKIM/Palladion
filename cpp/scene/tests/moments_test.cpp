@@ -150,6 +150,18 @@ TEST(SceneMoments, AFadeStaysVisibleAndWithinItsRange) {
   EXPECT_EQ(moments(*two({square(0, 0.5f)}, {square(0, 0.51f)})).size(), 1u);
 }
 
+TEST(SceneMoments, ABrightnessGoesOnAsAFadeDoes) {
+  const auto lit = [](float brightness) {
+    Draw2 d = square(0);
+    d.brightness = brightness;
+    return d;
+  };
+  const auto in = moments(*two({lit(0.25f)}, {lit(0.75f)}));
+  ASSERT_EQ(in.size(), 8u);
+  for (std::size_t m = 0; m < 8; ++m) EXPECT_FLOAT_EQ(in[m]->draws[0]->brightness, float((double(m) + .5) / 8));
+  EXPECT_EQ(moments(*two({lit(0.1f)}, {lit(1)}))[7]->draws[0]->brightness, 1) << "no flat draw passes white";
+}
+
 TEST(Between, TurnsAndGrowsAboutAnOriginThatGoesStraight) {
   const auto place = [](double t) {
     const double a = 4.7 * t, size = 1 + .4 * t, c = std::cos(a) * size, n = std::sin(a) * size;
