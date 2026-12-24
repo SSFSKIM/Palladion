@@ -60,6 +60,32 @@ In the one view, a pixel looks for the thing that each moment shows it. What is 
 
 The same work once stood in the lookup between two views, which now goes (commit 961dcbeec0: the air at moments, how often a tile asks, `SHUTTER_AIR` in `shaders/regions/shutter.slang`): within 0.55 to 1.3 of 255 RMS of 64 steps, about what the lookup itself was off by without air.
 
+## Bodies that are marched: clouds, gas, an author's shader in space
+
+*Drafted 2026-12-25, nothing built.* What a formula can't sum (a cloud that holds up in a film, the gas of an explosion, a function of the author's) is walked through in steps, by a kernel of its own and before the view is resolved. The whole question is what that kernel leaves behind for those who ask.
+
+**It leaves the way the body fills up along each line of sight, and not one sum with one distance.** For each pixel, of half the picture's size unless the author says otherwise:
+
+- how much of what lies behind the body covers in the end, `1 − D`;
+- for each of eight equal shares of that: the distance at which the share is reached, and the light sent up to there. Four halves a share.
+
+Then `D(s)` and `C(s)` are known at any distance, by a search among eight and a mix, and a marched body answers what a haze answers: to a solid's four samples, to panes, cards and labels, and to other layers that lie in it. So:
+
+- **Nothing jumps** when a pane, a plane or another cloud passes through a body. With one distance for the whole, it stands before the body in one frame and behind it in the next.
+- **No edges have to be laid back.** The kernel knows nothing of the solids, its answer has soft outlines, and each sample of the full picture asks it with its own depth. Half size costs no halo round a solid thing.
+- **One walk serves all ends,** so an author's function needs no form with several.
+- **What rests needs no second walk:** the answer depends on the body, the camera and the lamps alone.
+
+What it costs: the part of a body behind a wall is walked for nothing. A list of tiles that a solid shuts out, from the raster's depth, can leave that out later. Between two shares the light runs straight, which is off where a sharp bright front lies in one share; so the shares are of what covers, which is finest where most is to be seen. Memory: 41 MB at 1080p for all bodies together that one kernel walks; bodies that overlap are walked by one.
+
+**Blur:** one walk in the middle of the shutter. A moment asks where the body was at the pixel then, by the distance at which half of its cover is reached and by the ways of its node and of the camera.
+
+**A cloud** has three layers of form, each finer than the last: the author's balls, or a heap grown from a size and a seed, laid into a grid of its own when its shape changes; a tileable noise in space that eats billows into it; and a finer one that frays the edges and fades with distance, so that nothing crawls. **Its light:** the sun through a grid of how much cloud lies on the way, by one sweep; light scattered many times by the sum of a few ever flatter and ever deeper reaching terms, checked against paths traced to the end; the sky from above and the ground from below by how open a place is that way. The same grid says how much of the sun reaches what stands under the cloud.
+
+**Judged against photographs,** in motion, by three cases: a heap cloud before a blue sky with the sun behind it, its rim bright and its belly dark; a storm from above at the day's edge; a camera that flies through a thin layer. The closed form of many soft balls stays for far and small clouds, if it is told from the marched one only up close.
+
+**A gas** is the same walk with the numbers of a sampled field in place of the balls, and a rule from numbers to light that is the author's own, free and steep: in the explosion light as the fourth power of the density gave threads where a proportional one gave fog, and its finest detail is a formula multiplied into the stored numbers.
+
 ## In Python
 
 Settled with C3 and C5 so far: `strength` for what adds, `opacity` for what covers, `glow=True` as an object's own word as in 2D, `P.Halo` for light round a bare point, `unlit=True` for a colour as given.
@@ -89,7 +115,7 @@ self.play(self.camera.animate.move_to((0, 0, 40)))
 1. The sharp frame: ball, halo and haze, seen through by solids, glass and cards, also in a frame with shadows (`engine.lit3d`).
 2. Blur, in every step of the shutter; then in its one view, on `c12/one-view`. The cards at moments follow `C12-cards`' branch.
 3. The package's node, its evaluation, the SDK.
-4. Cone, beam, shaft. Clouds: groups, noise, shade toward the lamp on cells of 8 x 8.
+4. Cone, beam, shaft. *Done 2026-12-25, with 1 to 3 but for the one view.* Then the place for marched bodies, and clouds in it.
 5. Bands in dark gradients on 8-bit outputs (with C4); nothing crawls in motion.
 6. Metal. Then glass balls and ellipsoids; the air's grid, for things that shade a shaft, with 3d-light.
 
@@ -109,5 +135,6 @@ From `science-animation`'s shots, 2026-12-25. Times are an L40S's; an L4 takes t
 
 - Every form, alone and together, before and behind solids, glass and cards, is within 4 of 255 of many small steps at any pixel and 0.4 RMS, on both GPUs.
 - A frame without air has the bytes and the time it had.
-- A glow over the whole picture costs at most 0.05 ms sharp and 0.3 blurred at 1080p on an L4.
+- A glow over the whole picture costs at most 0.05 ms sharp and 0.3 blurred at 1080p on an L4. (2026-12-25: the first layer .31, each further one .05; a lamp .12; a frame has .68 without. What the first one pays is the long way that its tiles take, four samples read and four pictures written. *Later, expected −.25:* where a frame has neither glass nor blur, the finish asks the air itself.)
+- A solid's edge, a pane and a card that pass slowly through a marched body show no jump from frame to frame.
 - The four scenes above, written by an author who has read only the guide, look right without tuning.
