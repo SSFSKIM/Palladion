@@ -394,7 +394,8 @@ uint64_t parts::write_products(const RecordContext& c, const gpu::PassEncoder& e
     const size_t names = reads->made.size(), others = row.bytes.size() / 8 - names, first = c.uses.size() - others - reads->makers.size();
     for (size_t k = 0; k < others + names; ++k) {
       const auto [maker, begin] = k < others ? std::pair<uint32_t, uint64_t>{0, 0} : reads->made[k - others];
-      const uint64_t at = e.address(c.uses[k < others ? first + k : first + others + maker][0]) + begin;
+      // Of a layer that the frame reads nothing of there may be no maker.
+      const uint64_t at = k >= others && reads->makers.empty() ? 0 : e.address(c.uses[k < others ? first + k : first + others + maker][0]) + begin;
       std::memcpy(row.bytes.data() + 8 * k, &at, 8);
     }
     return row.address;
