@@ -1,11 +1,9 @@
 """Moves of one object that overlap in time (`timeline/moves.py`).
 
-Each figure is a tree of triangles moved by random animations that overlap, some of no length: shifts, sizes, turns,
-moves to a place, beside one and along a path, wholes whose members start one after another, accents and entrances. Where
-every corner is at every frame is worked out apart from the SDK, with matrices: the moves that last in the order they start
-(a part's before that of what holds it), then those that don't, each a map of the pose that those before it give at that
-frame. A read after the play is held against the last frame, and a figure that goes by a value which stands still against
-the same one of numbers."""
+Each figure is a tree of triangles moved by random animations that overlap, some of no length: shifts, sizes and turns
+about the middle, a point or an edge, moves to a place, beside one and along a path, some of which size or turn too, wholes
+whose members start one after another, accents and entrances. Where every corner is at every frame is worked out apart from
+the SDK, on the points (`Script`). A read after the play is held against the last frame."""
 
 from __future__ import annotations
 
@@ -53,16 +51,24 @@ def _drawn(pld_ir, s, tmp_path):
     return corners
 
 
-# -- the oracle --------------------------------------------------------------------------------------------------
+# -- the oracle: the rule on points ------------------------------------------------------------------------------
 def _smooth(p):
     s = 1 / (1 + np.exp(5.))
     return min(max((1 / (1 + np.exp(-10 * (min(max(p, 0.), 1.) - .5))) - s) / (1 - 2 * s), 0), 1)
 
 
-def _map(linear=np.eye(2), place=(0, 0)):
+RATES = {"smooth": _smooth, "linear": lambda p: p, "back": lambda p: _smooth(2 * p if p < .5 else 2 - 2 * p)}
+
+
+def _affine(linear=np.eye(2), about=(0, 0), way=(0, 0)):
+    """`x -> linear (x - about) + about + way`."""
     out = np.eye(3)
-    out[:2, :2], out[:2, 2] = linear, place
+    out[:2, :2], out[:2, 2] = linear, np.asarray(about) - linear @ np.asarray(about) + way
     return out
+
+
+def _to(m, points):
+    return np.asarray(points) @ m[:2, :2].T + m[:2, 2]
 
 
 def _turn(a):
@@ -73,19 +79,38 @@ def _box(points):
     return points.min(0), points.max(0)
 
 
-RETURNS = ("accent", "entrance")
+def _anchor(points, edge):
+    """The middle of the box of `points`, or of its side or corner towards `edge`."""
+    low, high = _box(points)
+    return (low + high) / 2 + np.asarray(edge) * (high - low) / 2
 
 
-class Oracle:
-    """`moves`: dicts of `parts`, `start` (when it finds its object; an instant is over as another starts there, and none
-    of one frame finds what another does: `found`), `begin`, `end`, `kind`, `value`, `about`, `lag`."""
+class ByItsOwnWay(Exception):
+    """Members of a whole have each gone a way of their own: nothing says how the whole has."""
+
+
+class Script:
+    """Where every object's points are, by the rule in the words the authors have it in. Moves count in the order they
+    start; each acts on the points as the earlier ones have them at that moment, and a move to a place puts the middle or a
+    side of its object there. What still runs from before then goes on turning and sizing about the middle where its object
+    now stands, and takes that the rest of its way. What leaves its object as it was comes on top of all that, and is seen by
+    nothing else.
+
+    A move: `parts`; `kind` "way" (by `value`), "map" (`value(share)` a matrix, about the middle, the point `about` or the
+    side `edge`), "place" (the middle or `edge` to `value`, with `size` and `turn` on the way), "along" (the middle on a line
+    of two points) or "width"; `start`, the frame that finds the object; `begin` and `end`; `rate`; `lag`; `back`, whether it
+    leaves its object as it was; `from_end`, for a way that ends where the object was."""
 
     def __init__(self, points):
-        self.points, self.moves, self.base = points, [], {k: np.eye(3) for k in points}
+        self.points, self.moves = points, []
 
+    def add(self, **m):
+        self.moves.append({"about": None, "edge": (0, 0), "rate": "smooth", "lag": 0, "back": False, "size": 1., "turn": 0., **m})
+
+    # the order
     def order(self):
         def when(m):
-            return m["kind"] in RETURNS, m["begin"], m["begin"] < m["end"]
+            return m["back"], np.ceil(m["begin"] - .5 - 1e-9), m["begin"] < m["end"]
 
         left, out = sorted(self.moves, key=when), []
         while left:
@@ -94,147 +119,212 @@ class Oracle:
             left.remove(out[-1])
         return out
 
-    def corners(self, part, frame):
-        pose = self.pose(part, self.order(), frame)
-        return self.points[part] @ pose[:2, :2].T + pose[:2, 2]
+    def known(self, part, t) -> bool:
+        """Whether the rule says where `part` is at `t`: how a move that turns its object and takes it to a place goes there
+        while another does too is no part of it, only where it ends. What starts or ends meanwhile finds it on that way."""
+        for m in (m for m in self.moves if m["kind"] == "place" and m["turn"] and t > m["start"]):
+            others = [j for j in self.moves if j is not m and not j["back"] and j["start"] < m["end"] and j["end"] > m["start"]]
+            if others and part in m["parts"] and t < m["end"] or len(others) > 1 and any(
+                    m["start"] < u < m["end"] for j in others for u in (j["start"], j["end"])):
+                return False
+        return True
 
-    def pose(self, part, moves, frame, before=np.inf):
-        out = self.base[part]
+    def corners(self, part, t):
+        return _to(self.body({part}, self.order(), t), self.points[part])
+
+    # how a body, all that `whole` names as one, has been moved
+    def body(self, whole, moves, t, seen=None):
+        out = np.eye(3)
         for i, m in enumerate(moves):
-            if part in m["parts"] and frame >= m["start"] and m["found"] < before:
-                out = self.after(part, m, [j for j in moves[:i] if part in j["parts"]], out, frame, before)
+            if whole <= set(m["parts"]) and t >= m["start"] and (seen is None or seen(m)):
+                if m["lag"] and len(whole) > 1:
+                    raise ByItsOwnWay
+                late = [j for j in moves[:i] if whole <= set(j["parts"]) and j["end"] > m["end"] and (seen is None or seen(j))]
+                if m["kind"] in ("place", "along") and t > m["end"] and late:
+                    out = self.goes_on(late, moves[:i], m, whole, t, seen)
+                else:
+                    out = self.map(m, whole, moves[:i], t, seen) @ out
         return out
+
+    def goes_on(self, late, before, m, whole, t, seen):
+        end = m["end"]
+        out = self.body(whole, [*before, m], end, seen)
+        middles = [(set(j["parts"]), _to(self.body(set(j["parts"]), [*before, m], end) @ np.linalg.inv(self.had(j)), self.middle(j)))
+                   for j in late]
+        for i, j in enumerate(late):
+            earlier, own = before[:before.index(j)], set(j["parts"])
+            turns = [self.map(j, whole, earlier, u, seen)[:2, :2] for u in (t, end)]
+            at = [_to(self.body(own, js, u) @ np.linalg.inv(self.had(j)), self.middle(j)) for u in (t, end)
+                       for js in ([*earlier, j], earlier)]
+            rest = _affine(turns[0] @ np.linalg.inv(turns[1]), middles[i][1], (at[0] - at[1]) - (at[2] - at[3]))
+            out = rest @ out
+            middles = [(s, _to(rest, c) if s <= own else c) for s, c in middles]
+        return out
+
+    # what a move found, of what lasts
+    @staticmethod
+    def before(m):
+        """Whether `j` had moved what `m` found: an instant is over as another move starts there, and none of one frame
+        finds what another does."""
+        return lambda j: not j["back"] and (j["start"] < m["start"] or j["start"] == m["start"] and j["begin"] == j["end"] < m["end"])
+
+    def found(self, m):
+        return np.concatenate([_to(self.body({k}, self.order(), m["start"], self.before(m)), self.points[k]) for k in m["parts"]])
+
+    def had(self, m):
+        return self.body(set(m["parts"]), self.order(), m["start"], self.before(m))
+
+    def middle(self, m):
+        return _anchor(self.found(m), (0, 0))
+
+    def gone(self, m, before, t):
+        """The points of what `m` found and their middle, once the moves of that whole have taken them on until `t`."""
+        try:
+            way = self.body(set(m["parts"]), before, t) @ np.linalg.inv(self.had(m))
+            return _to(way, self.found(m)), _to(way, self.middle(m))
+        except ByItsOwnWay:
+            out = []
+            for k in m["parts"]:  # each as far as it has come
+                found = _to(self.body({k}, self.order(), m["start"], self.before(m)), self.points[k])
+                had, now = (self.body({k}, [j for j in js if set(m["parts"]) <= set(j["parts"])], u, seen) for js, u, seen in (
+                    (self.order(), m["start"], self.before(m)), (before, t, None)))
+                out.append(_to(now @ np.linalg.inv(had), found))
+            return np.concatenate(out), _anchor(np.concatenate(out), (0, 0))
+
+    def map(self, m, whole, before, t, seen):
+        share, kind, value = self.share(m, whole, t), m["kind"], m["value"]
+        if kind == "way":
+            return _affine(way=np.array(value) * (share - (1 if m["back"] and m["rate"] != "back" else 0)))
+        if kind == "map" and m["about"] is not None:
+            return _affine(value(share), m["about"])
+        _, middle = self.gone(m, before, t)
+        if kind == "map" and m["edge"] == (0, 0):
+            return _affine(value(share), middle)
+        # by its box: as it is at the end of the move (now, where that leaves its object as it was), about the middle
+        points, then = self.gone(m, before, t if m["back"] else m["end"])
+        box = points - then + middle
+        if kind == "map":
+            return _affine(value(share), _anchor(box, m["edge"]))
+        if kind == "width":
+            return _affine((1 + share * (value / np.ptp(box[:, 0]) - 1)) * np.eye(2), _anchor(box, (0, 0)))
+        centre = _anchor(box, (0, 0))
+        if kind == "along":
+            return _affine(way=np.array(value[0]) + share * (np.array(value[1]) - value[0]) - centre)
+        there = _affine(m["size"] * _turn(m["turn"]), centre)
+        there[:2, 2] += np.array(value) - _anchor(_to(there, box), m["edge"])
+        if m["turn"]:  # one turn, about the point that stays where it is
+            return _affine(_turn(share * m["turn"]), np.linalg.solve(np.eye(2) - there[:2, :2], there[:2, 2]))
+        return np.eye(3) + share * (there - np.eye(3))
 
     @staticmethod
-    def share(m, part, frame):
-        p = min(max((frame - m["begin"]) / (m["end"] - m["begin"]), 0.), 1.) if m["begin"] < m["end"] else 1.
-        if m["kind"] == "accent":
-            return _smooth(2 * p if p < .5 else 2 - 2 * p)
+    def share(m, whole, t):
+        p = min(max((t - m["begin"]) / (m["end"] - m["begin"]), 0.), 1.) if m["begin"] < m["end"] else 1.
         if m["lag"]:
-            p = p * ((len(m["parts"]) - 1) * m["lag"] + 1) - m["parts"].index(part) * m["lag"]
-        return _smooth(p)
-
-    def after(self, part, m, earlier, pose, frame, before):
-        start, seen, kind, value = m["start"], m["found"], m["kind"], m["value"]
-        share = self.share(m, part, frame)
-        if kind in ("shift", "entrance"):
-            return _map(place=np.array(value) * (share if kind == "shift" else share - 1)) @ pose
-        found = {k: self.points[k] @ w[:2, :2].T + w[:2, 2] for k in m["parts"]
-                 for w in [self.pose(k, self.order(), start, seen)]}
-        whole, had = ([j for j in js if set(m["parts"]) <= set(j["parts"])] for js in (earlier, self.order()))
-
-        def way(k, at):
-            return self.pose(k, whole, at, before) @ np.linalg.inv(self.pose(k, had, start, seen))
-
-        def box(at):
-            """The box of what it found, and where the middle of that is, once the whole has gone on until `at`."""
-            if len(found) > 1 and any(j["lag"] for j in whole + had):  # each member by itself
-                low, high = _box(np.concatenate([p + way(k, at)[:2, 2] for k, p in found.items()]))
-                return low, high, (low + high) / 2
-            goes, points = way(part, at), np.concatenate([*found.values()])
-            return *_box(points @ goes[:2, :2].T + goes[:2, 2]), (goes @ [*np.mean(_box(points), 0), 1])[:2]
-
-        now, (low, high, end) = box(frame)[2], box(m["end"])  # its box is the one it has where it gets there
-        if kind in ("scale", "accent", "turn", "width"):
-            by = value / (high - low)[0] if kind == "width" else value
-            linear = _turn(value * share) if kind == "turn" else np.eye(2) * (1 + share * (by - 1))
-            about = m["about"] or now + ((low + high) / 2 - end if kind == "width" else 0)
-            return _map(linear, about - linear @ about) @ pose
-
-        def placed(pose, now):
-            if kind == "along":
-                goal, share_ = np.array(value[0]) + share * (np.array(value[1]) - value[0]), 1
-            else:
-                goal, share_ = np.array(value) + (0 if kind == "to" else (high - low) / 2 * [1, 0] + [.25, 0]), share
-            return _map(place=share_ * (goal - (low + high) / 2 + end - now)) @ pose
-
-        if frame <= m["end"] or all(j["end"] <= m["end"] for j in earlier):
-            return placed(pose, now)
-        out, then = pose.copy(), self.pose(part, earlier, m["end"], before)
-        out[:2, 2] += placed(then, end)[:2, 2] - then[:2, 2]  # what an earlier one has left, on top of where this one ended
-        return out
+            p = min(max(p * ((len(m["parts"]) - 1) * m["lag"] + 1) - m["parts"].index(min(whole)) * m["lag"], 0.), 1.)
+        return RATES[m["rate"]](p)
 
 
 def _figure(rng, scene, by=None):
     """`by`: a value of 1 that one property of each part goes by."""
     objects, points = {}, {}
     for k in "abc":
-        at = np.array([rng.uniform(-3, 3), rng.uniform(-2, 2)])
-        objects[k], points[k] = _part(k, at), CORNERS + at
+        at, drawn = np.array([rng.uniform(-3, 3), rng.uniform(-2, 2)]), rng.choice([(0, 0), (1, -.6), (-.5, -.4)])
+        points[k] = CORNERS + drawn + at  # the point it is placed by isn't its middle
+        objects[k] = P.Polygon(*[[*c, 0] for c in CORNERS + drawn], key=k, color=P.RED, fill_opacity=1).shift([*at, 0])
         if by is not None:
-            goes = rng.choice(["place", "turn", "size", None])
+            goes, middle = rng.choice(["place", "turn", "size", None]), np.mean(_box(points[k]), 0)
             if goes == "place":
-                objects[k].move_to((at[0] * by, at[1] * by, 0.))
+                objects[k].move_to((middle[0] * by, middle[1] * by, 0.))
             elif goes is not None:
                 getattr(objects[k], "rotate" if goes == "turn" else "scale")(.7 * by)
+                points[k] = _to(_affine(_turn(.7) if goes == "turn" else .7 * np.eye(2), middle), points[k])
     pair = P.VGroup(objects["a"], objects["b"])
     whole = P.VGroup(pair, objects["c"])
     scene.add(whole)
-    return Oracle(points), [(objects["a"], "a"), (objects["b"], "b"), (pair, "ab"), (whole, "abc")]
+    return Script(points), [(objects["a"], "a"), (objects["b"], "b"), (pair, "ab"), (whole, "abc")]
 
 
-def _move(rng, oracle, targets, first, length, kinds, **when):
+EDGES = [(-1, 0), (1, 0), (0, -1), (1, 1)]
+
+
+def _move(rng, script, targets, first, length, kinds, **when):
+    """A random move of the SDK, and the same in the words of `Script`."""
     h, parts = rng.choice(targets)
-    kind = rng.choice(kinds)
+    kind, timed = rng.choice(kinds), {"run_time": length / FPS}
+    goal, edge = (rng.uniform(-3, 3), rng.uniform(-2, 2)), rng.choice(EDGES)
     lag = rng.choice([.5, 1.]) if kind == "lagged" and len(parts) > 1 else 0
-    kind = "shift" if kind == "lagged" else kind
-    value = {"scale": rng.choice([.5, 1.5, 2.]), "turn": rng.choice([np.pi / 2, 1., -2.]), "accent": 1.2, "width": 3.}.get(
-        kind, (rng.uniform(-3, 3), rng.uniform(-2, 2)))
-    if kind == "along":
-        value = value, (rng.uniform(-3, 3), rng.uniform(-2, 2))
-    about = rng.choice([None, (1., .5)]) if kind in ("scale", "turn") else None
-    oracle.moves.append({"parts": parts, "kind": kind, "value": value, "about": about, "lag": lag, **{
-        "start": first, "found": first - .5 * (not length), "begin": first, "end": first + length, **when}})
-    point = {} if about is None else {"about_point": np.array([*about, 0.])}
-    timed = {"run_time": length / FPS}
+    size, angle = rng.choice([.5, 1.5, 2.]), rng.choice([np.pi / 2, 1., -2.])
+    point = rng.choice([{}, {"about_point": np.array([1., .5, 0])}, {"about_edge": np.array([*edge, 0.])}])
+    where = {"about": (1., .5)} if "about_point" in point else {"edge": edge} if point else {}
     chain = h.animate(**timed, **({"lag_ratio": lag} if lag else {}))
-    return {"shift": lambda: chain.shift([*value, 0]), "scale": lambda: chain.scale(value, **point),
-            "turn": lambda: P.Rotate(h, value, **timed, **point), "width": lambda: chain.set_width(value),
-            "to": lambda: chain.move_to([*value, 0]), "beside": lambda: chain.next_to([*value, 0], P.RIGHT),
-            "along": lambda: P.MoveAlongPath(h, P.Line(*([*v, 0] for v in value)), rate_func=P.smooth, **timed),
-            "accent": lambda: P.Indicate(h, **timed),
-            "entrance": lambda: P.FadeIn(h, shift=np.array([*value, 0.]), rate_func=P.smooth, **timed)}[kind]()
+    back = h.animate(**timed, rate_func=P.there_and_back)
+    at, ways = np.array([*goal, 0.]), np.array([*edge, 0.])
+    even, turned = (lambda r, k=size: (1 + r * (k - 1)) * np.eye(2)), lambda r, a=angle: _turn(r * a)
+    said, make = {
+        "shift": ({"kind": "way", "value": goal}, lambda: chain.shift(at)),
+        "lagged": ({"kind": "way", "value": goal, "lag": lag}, lambda: chain.shift(at)),
+        "scale": ({"kind": "map", "value": even, **where}, lambda: chain.scale(size, **point)),
+        "turn": ({"kind": "map", "value": turned, **where}, lambda: chain.rotate(angle, **point) if "edge" in where else
+                 P.Rotate(h, angle, **timed, **point)),  # Manim's Rotate turns about the middle whatever edge it is given
+        "turning": ({"kind": "map", "value": lambda r: _turn(r * 5), "rate": "linear"}, lambda: P.Rotating(h, angle=5., **timed)),
+        "to": ({"kind": "place", "value": goal}, lambda: chain.move_to(at)),
+        "beside": ({"kind": "place", "value": np.add(goal, .25 * np.array(edge)), "edge": tuple(-e for e in edge)}, lambda: chain.next_to(at, ways)),
+        "sized to": ({"kind": "place", "value": goal, "size": size}, lambda: chain.scale(size).move_to(at)),
+        "turned to": ({"kind": "place", "value": goal, "turn": angle}, lambda: chain.rotate(angle).move_to(at)),
+        "width": ({"kind": "width", "value": 3.}, lambda: chain.set_width(3.)),
+        "along": ({"kind": "along", "value": (goal, edge)}, lambda: P.MoveAlongPath(h, P.Line(at, ways), rate_func=P.smooth, **timed)),
+        "accent": ({"kind": "map", "value": lambda r: even(r, 1.2), "rate": "back", "back": True}, lambda: P.Indicate(h, **timed)),
+        "there and back": ({"kind": "map", "value": even, "rate": "back", "back": True, **where}, lambda: back.scale(size, **point)),
+        "way and back": ({"kind": "way", "value": goal, "rate": "back", "back": True}, lambda: back.shift(at)),
+        "entrance": ({"kind": "way", "value": goal, "back": True}, lambda: P.FadeIn(h, shift=at, rate_func=P.smooth, **timed)),
+        "grows": ({"kind": "map", "value": lambda r: r * np.eye(2), "edge": edge, "back": True}, lambda: P.GrowFromEdge(h, ways, **timed)),
+    }[kind]
+    script.add(parts=parts, name=kind, paints=kind in PAINTS, **said, **{"start": first, "begin": first, "end": first + length, **when})
+    return make()
 
 
-KINDS = ["shift", "scale", "turn", "to", "beside"]
-ALL = [*KINDS, "width", "along", "lagged", "accent"]
+KINDS = ["shift", "scale", "turn", "to", "beside", "sized to"]
+BACK = ["accent", "there and back", "way and back", "entrance", "grows"]
+ALL = [*KINDS, "turned to", "width", "along", "lagged", "turning", *BACK]
+PAINTS = {"accent", "entrance"}  # two of these on one object are refused for their paint
+REFUSED = ("each by a way of its own", "is known only as the film plays")
 
 
-@pytest.mark.parametrize("seed", range(24))
+def _held(corners, script, first, last):
+    for frame in range(first, last):
+        for k in filter(lambda k: script.known(k, frame), "abc"):
+            np.testing.assert_allclose(corners(k, frame), script.corners(k, frame), atol=1e-6, err_msg=f"{k} {frame}")
+
+
+@pytest.mark.parametrize("seed", range(32))
 def test_moves_that_overlap_are_taken_one_on_another(pld_ir, tmp_path, seed):
     rng, s = random.Random(seed), P.Scene(fps=FPS)
-    oracle, targets = _figure(rng, s)
+    script, targets = _figure(rng, s)
     plays, first = [], 0
     for _ in range(2):  # the second from where the first left it
-        now = Oracle(oracle.points)
-        now.base = {k: oracle.pose(k, oracle.order(), np.inf) for k in "abc"} if plays else now.base
+        now = Script({k: script.corners(k, 1e9) for k in "abc"} if plays else script.points)
         items = []
         for _ in range(4):
             late = rng.choice([0, 3, 5])
-            item = _move(rng, now, targets, first + late, rng.choice([5, 10] if seed < 12 else [0, 0, 5, 10]), KINDS)
+            item = _move(rng, now, targets, first + late, rng.choice([5, 10] if seed % 2 else [0, 0, 5, 10, 15]), KINDS)
             items.append(P.Sequential(P.Wait(late / FPS), item) if late else item)
         s.play(P.Parallel(*items))
         plays.append((now, first, first := max(m["end"] for m in now.moves)))
-        oracle = now
+        script = now
     corners = _drawn(pld_ir.exe, s, tmp_path)
-    for now, start, end in plays:
-        for frame in range(start, end):
-            for k in "abc":
-                np.testing.assert_allclose(corners(k, frame), now.corners(k, frame), atol=1e-6, err_msg=f"{k} {frame}")
+    for play in plays:
+        _held(corners, *play)
 
 
-@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("seed", range(8))
 def test_members_of_one_group_that_overlap_are_taken_so_too(pld_ir, tmp_path, seed):
     rng, s = random.Random(seed), P.Scene(fps=FPS)
-    oracle, targets = _figure(rng, s)
-    lag, items = [0, .3, .6, .5][seed], []
+    script, targets = _figure(rng, s)
+    lag, items = [0, .3, .6, .5, .15, .25, .45, 1.][seed], []
     for i in range(3):
-        items.append(_move(rng, oracle, targets, 0, 10, KINDS, begin=i * lag * 10, end=i * lag * 10 + 10))
+        items.append(_move(rng, script, targets, 0, 10, KINDS, begin=i * lag * 10, end=i * lag * 10 + 10))
     s.play(P.LaggedStart(*items, lag_ratio=lag))
-    corners = _drawn(pld_ir.exe, s, tmp_path)
-    for frame in range(0, round(20 * lag + 10), 2):
-        for k in "abc":
-            np.testing.assert_allclose(corners(k, frame), oracle.corners(k, frame), atol=1e-6, err_msg=f"{k} {frame}")
+    _held(_drawn(pld_ir.exe, s, tmp_path), script, 0, round(20 * lag + 10))
 
 
 def _read(h):
@@ -246,65 +336,59 @@ def _read(h):
         return None
 
 
-@pytest.mark.parametrize("seed", range(24))
+def _some(rng, script, targets, late, lengths, n=3):
+    """`n` random moves of every kind, which start at `late` frames."""
+    items = []
+    for _ in range(n):
+        first = rng.choice(late)
+        painted = any(m.get("paints") for m in script.moves)
+        item = _move(rng, script, targets, first, rng.choice(lengths), [k for k in ALL if not (painted and k in PAINTS)])
+        items.append(P.Sequential(P.Wait(first / FPS), item) if first else item)
+    return items
+
+
+@pytest.mark.parametrize("seed", range(60))
 def test_moves_of_every_kind_and_a_read_after_them(pld_ir, tmp_path, seed):
     rng, s = random.Random(seed), P.Scene(fps=FPS)
-    oracle, targets = _figure(rng, s)
-    together, lengths = seed % 2 == 0, [10] if seed % 4 == 0 else [5, 8, 10]
-    items = []
-    for i in range(3):
-        late = 0 if together else rng.choice([0, 3, 5])
-        kinds = [*ALL, "entrance"] if i == 0 else ALL  # two that fade one object are refused for their paint
-        item = _move(rng, oracle, targets, late, rng.choice(lengths), kinds)
-        items.append(P.Sequential(P.Wait(late / FPS), item) if late else item)
-    s.play(P.Parallel(*items))
+    script, targets = _figure(rng, s)
+    together, lengths = seed % 3 == 0, [10] if seed % 6 == 0 else [5, 8, 10, 14]
+    s.play(P.Parallel(*_some(rng, script, targets, [0] if together else [0, 3, 5], lengths)))
     read = {parts: _read(h) for h, parts in targets[:2]}
     if together and len(lengths) == 1:
         assert all(r is not None for r in read.values())
     s.wait(.1)
     try:
-        corners, last = _drawn(pld_ir.exe, s, tmp_path), max(m["end"] for m in oracle.moves)
-    except DiagnosticError as e:
-        assert "each by a way of its own" in str(e) and any(m["lag"] for m in oracle.moves)
+        corners, last = _drawn(pld_ir.exe, s, tmp_path), max(m["end"] for m in script.moves)
+        _held(corners, script, 0, last + 1)
+    except (DiagnosticError, ByItsOwnWay) as e:
+        assert isinstance(e, ByItsOwnWay) or any(why in str(e) for why in REFUSED), e
         return
-    for k in "abc":
-        for frame in range(last + 1):
-            np.testing.assert_allclose(corners(k, frame), oracle.corners(k, frame), atol=1e-6, err_msg=f"{k} {frame}")
-        if read.get(k) is not None:
+    for k in "ab":
+        if read[k] is not None:
             np.testing.assert_allclose(read[k], corners(k, last), atol=1e-6)
 
 
-def test_a_figure_of_values_moves_as_one_of_their_numbers_or_is_refused(pld_ir, tmp_path):
-    def film(seed, live):
+def test_a_figure_of_values_moves_as_the_rule_has_its_numbers_or_is_refused(pld_ir, tmp_path):
+    taken = 0
+    for seed in range(40):
+        plain_reads.HOOK[0] = None
         rng, s = random.Random(seed), P.Scene(fps=FPS)
-        oracle, targets = _figure(rng, s, P.ValueTracker(1.).value if live else 1.)
-        items = []
-        for _ in range(2):
-            late = rng.choice([0, 0, 4])
-            item = _move(rng, oracle, targets, late, rng.choice([6, 10]), ALL)
-            items.append(P.Sequential(P.Wait(late / FPS), item) if late else item)
-        s.play(P.Parallel(*items))
+        script, targets = _figure(rng, s, P.ValueTracker(1.).value)
+        s.play(P.Parallel(*_some(rng, script, targets, [0, 0, 4], [6, 10], 2)))
         read = {parts: _read(h) for h, parts in targets[:2]}
         s.wait(.1)
-        (folder := tmp_path / f"{seed}-{live}").mkdir()
-        return _drawn(pld_ir.exe, s, folder), read, max(m["end"] for m in oracle.moves)
-
-    taken = 0
-    for seed in range(16):
-        numbers, _, last = film(seed, False)
-        plain_reads.HOOK[0] = None
+        (folder := tmp_path / str(seed)).mkdir()
         try:
-            values, read, _ = film(seed, True)
+            corners, last = _drawn(pld_ir.exe, s, folder), max(m["end"] for m in script.moves)
         except DiagnosticError as e:
-            assert e.code == "PROPERTY_CONFLICT" and "follows a value" in str(e)
+            assert e.code == "PROPERTY_CONFLICT" and "follows a value" in str(e) or any(why in str(e) for why in REFUSED), e
             continue
         taken += 1
-        for k in "abc":
-            for frame in range(last + 1):
-                np.testing.assert_allclose(values(k, frame), numbers(k, frame), atol=1e-6, err_msg=f"{seed} {k} {frame}")
-            if read.get(k) is not None:
-                np.testing.assert_allclose(read[k], values(k, last), atol=1e-6)
-    assert taken > 8
+        _held(corners, script, 0, last + 1)
+        for k in "ab":
+            if read[k] is not None:
+                np.testing.assert_allclose(read[k], corners(k, last), atol=1e-6)
+    assert taken > 20
 
 
 # -- what another animation says of its own moves (`Change.adds`, `Change.stops`) -------------------------------------
