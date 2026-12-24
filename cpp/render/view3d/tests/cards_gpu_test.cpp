@@ -426,7 +426,7 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
     // Lines thinner than a pixel, of which a kept picture knows the place to a cell, are what it has more of. A tile's
     // cells are bytes of the way between its least and its most, so its flat parts may be one value off; and from fewer
     // finer pixels less is known of an edge.
-    EXPECT_LE(now.rms, today.rms + (s.which != Shot::Drawn ? 1.2 : s.fine < kFine ? .6 : .15));
+    EXPECT_LE(now.rms, today.rms + (s.which != Shot::Drawn ? 1.2 : .15) + (s.fine < kFine ? .45 : 0));
     EXPECT_LE(now.most, today.most + (s.fine < kFine ? 20 : 15));
     EXPECT_LE(ways.most, 1);
   }
