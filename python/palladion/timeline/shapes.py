@@ -36,7 +36,7 @@ from palladion.core import Group, PathSwitch, Tracker
 from palladion.core import nodes as N
 from palladion.core.properties import PLACING
 from palladion.core import timing as T
-from palladion.expr import Expr
+from palladion.expr import Expr, reads_in
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.handle import Mobject
 from palladion.paint import node as gradients
@@ -172,6 +172,7 @@ class Shapes:
         self._gone: dict[int, tuple] = {}  # id of a leaf that becomes nothing -> (its choice then, the first leaf)
         self._moved: list[tuple] = []  # (the item, the node, the property) of what moves or fades something after a change
         self._reached: dict[tuple, frozenset] = {}
+        self.round: set[int] = set()  # the intervals of those whose ends go by what they change (`_comes_round`)
         self._begins: set[int] = set()  # the instants at which a child takes the paint it begins with
         self._order: dict[tuple, bool] = {}
         self._aside: dict[int, bool] = {}  # id(a replacement) -> whether its target is in sight (`beside`)
@@ -781,7 +782,8 @@ class Shapes:
         item, c = shape.item, self.compiler
         apart, stands = (None, False) if not shape.nodes or shape.by.lag_ratio or self._brief(shape) else self._apart(shape)
         what = type(item).__name__
-        # What begins at this instant reads where the object stands: `b` is put in the other one's place first.
+        # What begins at this instant reads where the object stands, and so does what follows a part of it: `b` is put in
+        # the other one's place first.
         beside = () if apart is None or shape.drawer == "source" else [w for n in shape.nodes for w in self._beginning(n, item)]
         if beside and not stands:
             raise ShapeOrder(
@@ -789,31 +791,44 @@ class Shapes:
                 f"{_said(beside[0])} begins with {_said(item)}, and moves {shape.by.target_mobject!r} from where it finds "
                 "it: in the place of the other one, which only the build knows here. Start one of the two later",
                 *item.site[:2])
-        for pair in shape.pairs if beside else ():
-            pair.captured.source = replace(pair.captured.source, move=())
+        if apart is not None and self._comes_round(shape):
+            self.round.add(id(shape.clock.interval))
+        carried = {} if apart is None or shape.drawer == "source" else self._carried(shape)
+        jumps = bool(beside or carried)
+        taken_there = id(shape.clock.interval) in self.round  # from where it stood before it is put there
+        for pair in shape.pairs if jumps else ():
+            with_it = next((carried[id(n)] for n in _above(pair.node) if id(n) in carried), (False, False))
+            pair.captured.source = replace(pair.captured.source, move=tuple(
+                0.0 if there else v for v, there in zip(pair.captured.source.move if taken_there else (), with_it)))
         for node in shape.nodes:
             earlier = None
             for s in self.all:
                 if node in s.nodes and self.began(s.item, item) and (earlier is None or self.began(earlier, s.item)):
                     earlier = s.item
             along = across = None
+            stood = (None, None, None)
             if apart is not None and not (shape.drawer == "source" and "translation" in c.followed(node, item)):
                 x, y = apart  # one that a value places stands where that puts it, and changes there
+                with_it = carried.get(id(node), (False, False))  # what it follows takes it along, from where that is drawn
+                x, y = (0.0 if there else v for v, there in zip((x, y), with_it))
+                if any(with_it):
+                    stood = tuple(node.read("translation", k, captured=True) if there else None
+                                  for k, there in enumerate((*with_it, False)))
                 frame = member_frame(node, True, what, shape.by.mobject)
                 along = (x, y, 0.0) if frame is None else _solve(frame[0], (x, y, 0.0))
                 if shape.by._path_arc():
                     across = (-y, x, 0.0) if frame is None else _solve(frame[0], (-y, x, 0.0))
 
-            def value(p, cur, along=along, across=across):
+            def value(p, cur, along=along, across=across, stood=stood):
                 if along is None:
                     return cur
                 u0, v0, u1, v1 = shape.shares(p, 0)
                 u, v = (u1, v1) if shape.drawer == "source" else (-u0, -v0)
-                out = tuple(c + u * a for c, a in zip(cur, along))
+                out = tuple(c + u * a if at is None else c - u * (at - c) for c, a, at in zip(cur, along, stood))
                 return out if across is None else tuple(c + v * a for c, a in zip(out, across))
 
             finish = None if shape.stays else lambda cur: cur
-            if along is not None and beside:
+            if along is not None and jumps and stood[:2] == (None, None):
                 c.change(Change(node, "translation", lambda p, cur, v=along: tuple(x - y for x, y in zip(cur, v)), adds=True),
                          self._instant(shape))
                 at, finish = value, None
@@ -822,6 +837,46 @@ class Shapes:
                     return tuple(x + y for x, y in zip(at(p, cur), v))
             if along is not None or earlier is not None and not self.over(earlier, item):
                 self._put(shape, node, "translation", value, finish, adds=True, stops=earlier)
+
+    @staticmethod
+    def _carried(shape: Shape) -> dict:
+        """`id(node) -> (whether x, whether y)` goes the way already, by something else of the object that it follows."""
+        from .mapped import _apart, _Moved
+
+        its = [n for n in shape.nodes if any(isinstance(x, Expr) for x in n.base("translation"))]
+        if not its or len(shape.nodes) < 2:
+            return {}
+        moves = {id(n): (n, {"translation": Change(n, "translation", lambda p, cur: tuple(x + 1.0 for x in cur))})
+                 for n in shape.nodes}
+        tries = [_Moved(moves, lambda n, prop: n.base(prop), (), seed) for seed in range(4)]
+        out = {id(n): [any(k) for k in zip(*(_apart(*t.both(n.base("translation"), but=n))[:2] for t in tries))] for n in its}
+        return {k: with_it for k, with_it in out.items() if any(with_it)}
+
+    def _comes_round(self, shape: Shape) -> bool:
+        """Whether a part of an end is placed by what this change moves or redraws: the build takes both ends as they
+        stood before it (`mapped._Before`)."""
+        mine, seen = {id(n) for n in shape.nodes} | {id(p.node) for p in shape.pairs}, set()
+
+        def placed(n) -> bool:
+            return any(follows(m, prop) for m in _above(n) for prop in PLACING if hasattr(type(m), prop))
+
+        def follows(n, prop) -> bool:
+            if (key := (id(n), prop)) in seen:
+                return False
+            seen.add(key)
+            base = n.base(prop)
+            for r in reads_in([x for x in (base if isinstance(base, tuple) else (base,)) if isinstance(x, Expr)]):
+                if r.captured:
+                    continue
+                if id(r.node) in mine or r.channel == "property" and follows(r.node, r.node.property_names()[r.property]):
+                    return True
+                if r.channel != "property" and (any(id(m) in mine for m in _above(r.node)) or placed(r.node)
+                                                or r.channel != "world" and any(
+                                                    id(m) in mine or placed(m) for m in _subtree(r.node))):
+                    return True
+            return False
+
+        return any(placed(n) for n in self._captures(shape))
 
     def _brief(self, shape: Shape) -> bool:
         """Whether `shape` takes no time: there is no way then, only the outline it leaves."""

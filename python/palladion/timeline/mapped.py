@@ -971,8 +971,10 @@ class Maps:
                                      for iv in core._intervals):
             compiler._frames(need=False)  # what starts at a cue can leave a step of about a frame none
         cuts = _Cuts(compiler)
-        outlines = {} if "shapes" not in compiler.__dict__ else compiler.shapes.captured()
-        for iv, edits, clips in self._in_order(compiler, cuts):
+        outlines, around = {}, ()  # and the changes of shape whose ends go by what they change
+        if (shapes := compiler.__dict__.get("shapes")) is not None:
+            outlines, around = shapes.captured(), shapes.round
+        for iv, edits, clips in self._in_order(compiler, cuts, around):
             moves, made = {}, []
             for _, c, writer, fn, mode in edits:
                 n = getattr(type(c.node), c.prop).components
@@ -985,7 +987,7 @@ class Maps:
                     inputs = [(c.node, c.prop, i) for i in range(n)]
                 given = [X.lift(_components(base(n, p))[i]) for n, p, i in inputs]
                 made.append((c.node, c.prop, tuple(map(X.lift, expr)), given, mode == "SET"))
-            if cuts.instant(iv):
+            if cuts.instant(iv) or id(iv) in around:
                 live = {(id(c.node), c.prop) for x, es in self.edits.values()
                         if x is iv or cuts.follows(x, iv) for _, c, *_ in es}
                 before = _Before(compiler, cuts, now, iv, live)
@@ -1024,13 +1026,13 @@ class Maps:
                 if by is not None and id(by) in c.places and c.before(by, here):
                     before.take(clip)
 
-    def _in_order(self, compiler, cuts) -> list:
+    def _in_order(self, compiler, cuts, around=()) -> list:
         """`(interval, edits, clips)` in time: the live places edited over each interval, and the
         clips of an instant, each with its node. Of two at one frame an instant is first, else as
         listed; those that overlap move different bindings (`_check_order`)."""
         out = {k: (iv, edits, []) for k, (iv, edits) in self.edits.items()}
         solved = compiler.__dict__.get("_solved")  # None where the tree alone puts them in order
-        if compiler.brief or (solved and any(a == b for a, b in solved.intervals)):
+        if compiler.brief or around or (solved and any(a == b for a, b in solved.intervals)):
             tops = {id(n): n for n in (compiler.core.root, *compiler.moves.trackers)}
             # and what presence has yet to place (a new shape)
             for node, _ in compiler.touched.values():
@@ -1039,7 +1041,8 @@ class Maps:
                 tops.setdefault(id(node), node)
             for node in (n for top in tops.values() for n in _subtree(top)):
                 for c in node.clips():
-                    if c.prop is not Node.visible and c.interval is not None and cuts.instant(c.interval):
+                    if c.prop is not Node.visible and c.interval is not None \
+                            and (id(c.interval) in around or cuts.instant(c.interval)):
                         out.setdefault(id(c.interval), (c.interval, [], []))[2].append((node, c))
         if len(out) < 2:
             return list(out.values())
