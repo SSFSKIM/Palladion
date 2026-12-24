@@ -64,9 +64,13 @@ inline void register_exact(graph::Registry& r, std::uint32_t rays) {
     const auto handle = [&](U u) { return e->handle(c.uses[u].at(0)); };
     ExactPush p{};
     p.frame = address(Values), p.k = handle(K), p.s = handle(S), p.more = handle(More), p.others = address(Others), p.scene = handle(Scene), p.work = address(Work);
-    p.turn = c.template_index | (turns - 1) << 16;
     if (c.template_index + 1 == turns) p.light = handle(Light), p.a = handle(OpenA), p.b = handle(OpenB), p.rest = address(Rest);
-    e->dispatch(c.pipelines[c.nodes[0]->params[0].hash != ir::Hash{}], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+    // Some rows at a time: a dispatch that takes a second takes the card from everyone.
+    const U rows = std::max((1u << 22) / (128 * std::max(c.width, 1u)), 8u) / 8 * 8;
+    for (U row = 0; row < c.height; row += rows) {
+      p.turn = c.template_index | (turns - 1) << 16 | std::uint64_t(row) << 32;
+      e->dispatch(c.pipelines[c.nodes[0]->params[0].hash != ir::Hash{}], &p, sizeof p, (c.width + 7) / 8, (std::min(rows, c.height - row) + 7) / 8);
+    }
     e->end();
   };
   std::string error;

@@ -1,6 +1,6 @@
 //! targets spirv
 // The light from all round of every surface by many rays of its own, for the tests and for pictures to compare with: a
-// dispatch asks 64 more of each, and for its Opens 64 of its own, evenly over the half sphere. Which one it is, is in `edge`;
+// pass asks 64 more of each, and for its Opens 64 of its own, evenly over the half sphere. Which one it is, is in `edge`;
 // the sums are in `work`, four a surface.
 #include "around.slang"
 float4 many(uint n, uint2 px, uint k) {  // evenly over four dimensions, set aside anew in each surface
@@ -63,8 +63,9 @@ float2 gets(float3 from, float3 way) {
 [numthreads(8, 8, 1)]
 void csExact(uint3 id : SV_DispatchThreadID) {
     const uint turn = uint(uint64_t(g.edge)), first = turn & 0xffffu, last = turn >> 16;
-    if (any(id.xy >= size())) return;
-    const int2 p = int2(id.xy);
+    const uint2 px = uint2(id.x, id.y + uint(uint64_t(g.edge) >> 32));  // from the row where this dispatch begins
+    if (any(px >= size())) return;
+    const int2 p = int2(px);
     const Pixel x = pixelAt(p);
     if (first == last && x.count == 0u) setLight(p, 0.0);
     for (uint k = 0; k < x.count; ++k) {
@@ -74,10 +75,10 @@ void csExact(uint3 id : SV_DispatchThreadID) {
         const uint at = workAt(p, s.index), then = betweenAt(p, s.index);
         if (first != 0u) a = asfloat(g.work[at]), b = asfloat(g.work[then]), opens.a = asfloat(g.work[besides() + at]), opens.b = asfloat(g.work[besides() + then]);
         if (s.lit) {
-            const Spot spot = spotOf(id.xy, s);
+            const Spot spot = spotOf(px, s);
             const float3x3 axes = openFrame(spot.normal);
             for (uint n = 0; n < 64u; ++n) {
-                const float4 u = many(first * 64u + n, id.xy, k);
+                const float4 u = many(first * 64u + n, px, k);
                 const float r = sqrt(u.x), t = 6.28318531 * u.y;
                 const float3 way = mul(float3(r * cos(t), r * sin(t), sqrt(max(1.0 - u.x, 0.0))), axes);
                 if (dot(way, spot.flat) <= 0.0) continue;  // of no way under the triangle's own plane is anything said
@@ -87,7 +88,7 @@ void csExact(uint3 id : SV_DispatchThreadID) {
                 a += float4(band * got.x, got.y), b += float4(band, 1.0);
             }
             for (uint n = 0; n < 64u; ++n) {
-                const float4 u = many(first * 64u + n, id.xy, k + 8u);
+                const float4 u = many(first * 64u + n, px, k + 8u);
                 const float r = sqrt(1.0 - u.x * u.x), t = 6.28318531 * u.y;
                 const float3 about = float3(r * cos(t), r * sin(t), u.x), way = mul(about, axes);
                 float open = (a.x + a.y + a.z) / max(b.x + b.y + b.z, 1.0);  // under the plane as elsewhere
