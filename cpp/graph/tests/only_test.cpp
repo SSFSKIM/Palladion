@@ -121,6 +121,19 @@ Products sorted(Products v) {
   return v;
 }
 
+/// Overflows the judged segment of `node`'s pool once.
+void overflow(Runner& run, const Instance& in, std::uint32_t node) {
+  run.before = [&run, &in, node, once = true](std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec) mutable {
+    for (const JudgedSegment& j : in.units[ui].judged) {
+      if (!once || j.segment != seg || in.works[j.work].node != node) continue;
+      once = false;
+      gpu::BumpCounterWords over;
+      over.used = 1024, over.capacity = 256;
+      run.words(rec, j.readbacks[0], over);
+    }
+  };
+}
+
 // ---- What it makes ----------------------------------------------------------------------------------------------------
 
 // Three products and what they are made from, in one unit with one verdict: under the keys the frame's own instance asks
@@ -513,15 +526,26 @@ TEST(Only, AnUntrustedOneThatNothingReadsLeavesThePackWhole) {
   EXPECT_TRUE(all_completed(ran(f, *first.instance, run)));
   run.release();
   f.res.trusted = [&](const ProductRequest& r) { return r.key != f.key(f.c); };
+  const auto handles = [&] { return f.res.find(f.key(f.c)).use_count(); };
+  const long before = handles();
   const Instantiated in = f.make({f.b, f.c, f.d});
   ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_EQ(handles(), before) << "the store may let it go";
+  EXPECT_FALSE(in.instance->answers[f.c].product);
   ASSERT_EQ(in.instance->units.size(), 1u);
   EXPECT_EQ(in.instance->units[0].kind, Unit::Kind::Frame);
   EXPECT_EQ(in.instance->units[0].products, sorted({f.a, f.b, f.d, f.e}));
   EXPECT_TRUE(in.instance->reports.empty());
   for (std::uint32_t q = 0; q < in.instance->answers.size(); ++q) EXPECT_EQ(in.instance->answers[q].left_out, q == f.c) << q;
   EXPECT_NE(in.instance->print().find("product " + std::to_string(f.c) + " read left-out"), std::string::npos);
-  EXPECT_TRUE(all_completed(ran(f, *in.instance, run)));
+  overflow(run, *in.instance, f.p.plan->products[f.b].node);
+  const std::vector<UnitOutcome> out = ran(f, *in.instance, run);
+  EXPECT_FALSE(all_completed(out));
+  const Instantiated rt = f.again(*in.instance, out);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  EXPECT_EQ(handles(), before);
+  EXPECT_EQ(rt.instance->units.at(0).products, in.instance->units[0].products);
+  EXPECT_TRUE(all_completed(ran(f, *rt.instance, run)));
   run.release();
   // The frame reads it.
   f.ctx.surfaces = f.w.td->surfaces(gpu::Format::RGBA8Unorm, f.w.width, f.w.height, 1);
@@ -531,19 +555,6 @@ TEST(Only, AnUntrustedOneThatNothingReadsLeavesThePackWhole) {
 }
 
 // ---- A retry ----------------------------------------------------------------------------------------------------------------
-
-/// Overflows the judged segment of `node`'s pool once.
-void overflow(Runner& run, const Instance& in, std::uint32_t node) {
-  run.before = [&run, &in, node, once = true](std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec) mutable {
-    for (const JudgedSegment& j : in.units[ui].judged) {
-      if (!once || j.segment != seg || in.works[j.work].node != node) continue;
-      once = false;
-      gpu::BumpCounterWords over;
-      over.used = 1024, over.capacity = 256;
-      run.words(rec, j.readbacks[0], over);
-    }
-  };
-}
 
 // One of a pack overflows: the unit is rejected whole, and the retry makes the pack again with the demand, whatever the
 // caller's list says by then.

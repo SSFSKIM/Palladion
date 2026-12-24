@@ -759,7 +759,8 @@ struct ProductAnswer {
   /// Answered Read, and no unit of the instance reads it: it was named (InstanceContext::only), or structures that name it
   /// were and dropped out. The frame's own instance has none. It bears on no other product's place (L4), so the caller
   /// must not wait for its trust while products this instance publishes are open: of two instances that each leave out
-  /// what the other is making, each would wait for the other.
+  /// what the other is making, each would wait for the other. `product` is empty: the instance holds nothing of it, so
+  /// the store may let it go.
   bool left_out = false;
   bool offset_read = false;  // a port with an offset reaches it (ProductRequest::offset_read)
   ir::Hash key;

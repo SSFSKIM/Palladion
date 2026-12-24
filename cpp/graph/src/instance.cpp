@@ -2091,6 +2091,8 @@ class Build {
                           ? ", which its answer says none does (ProductAnswer::left_out)"
                           : ", which is not trusted yet, and the frame's unit hosts others"));
       }
+    for (ProductAnswer& a : I_.answers)
+      if (a.left_out) a.product.reset();  // the store may drop it
     return {};
   }
 
