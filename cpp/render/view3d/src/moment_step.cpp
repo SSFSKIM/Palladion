@@ -84,8 +84,8 @@ void upload(const CardPictures& p, const Shape&, std::span<std::byte> to) {
 }
 
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules() { return {shaders::addresses(), shaders::card_moments()}; }
-std::vector<graph::ExecPipeline> pipelines() {
-  std::vector<graph::ExecPipeline> out{id_step::addresses_pipeline()};
+std::vector<gpu::ComputePipelineDesc> pipelines() {
+  std::vector<gpu::ComputePipelineDesc> out{id_step::addresses_pipeline()};
   for (const auto& [entry, label] : {std::pair{"csCardBins", "cards.bins"}, {"csCardRanks", "cards.ranks"}, {"csCardRanksUnder", "cards.ranks.under"}, {"csCardLight", "cards.light"}})
     out.push_back(gpu::ComputePipelineDesc{shaders::card_moments(), entry, std::string("shutter.") + label});
   return out;

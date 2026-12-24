@@ -40,7 +40,7 @@ void sizes(const CardPictures&, const Shape&, U base, graph::Sizes&);
 void upload(const CardPictures&, const Shape&, std::span<std::byte> to);
 
 enum Pipeline : U { WriteAddresses, SortBins, RankPixels, RankUnder, AskLight, kPipelines };
-std::vector<graph::ExecPipeline> pipelines();
+std::vector<gpu::ComputePipelineDesc> pipelines();
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules();
 
 inline constexpr U kMostSorts = 4096;  // dispatches of the pass that fills the bins: one for each part in view

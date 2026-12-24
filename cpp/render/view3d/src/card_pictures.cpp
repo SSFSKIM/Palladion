@@ -151,7 +151,6 @@ CardPictures::Card read_kept(std::shared_ptr<const coverage2d::LayerView> view, 
   o.view = std::move(view);
   return o;
 }
-}  // namespace
 
 // What a card's box is at a step, between which depths: the greatest is the nearest.
 std::array<double, 2> depths_of(const std::array<double, 16>& m, const std::array<double, 4>& box) {
