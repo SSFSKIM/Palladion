@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <limits>
 
+#include "palladion/eval/property_set.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -35,19 +36,13 @@ namespace {
 using Kind = EvalStep::Kind;
 using StaticPlan = SceneEvaluator::Impl::StaticPlan;
 
-static_assert(kPropertyCount <= 64, "NodeVaries holds a property per bit");
-
 /// The steps of one node that vary over the interval, as the pass reaches them.
 struct NodeVaries {
-  std::uint64_t properties = 0;  // by PropertyId bit
+  PropertySet properties;
   bool transform = false, paint = false, geometry = false;
   bool shows = false;  // of its paint, whether it is visible
-  bool has(S::PropertyId p) const { return properties >> std::uint32_t(p) & 1u; }
-  bool any(std::span<const S::PropertyId> ids) const {
-    for (S::PropertyId p : ids)
-      if (has(p)) return true;
-    return false;
-  }
+  bool has(S::PropertyId p) const { return properties.has(p); }
+  bool any(const PropertySet& of) const { return properties.any(of); }
 };
 
 // A Glyph's Choice also picks its outline, which its geometry step reads whether or not its
@@ -55,6 +50,7 @@ struct NodeVaries {
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                             S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
                                             S::PropertyId::Geometry, S::PropertyId::Choice};
+constexpr PropertySet kTransformSet(kTransformProps), kPaintSet(kPaintProps), kGeometrySet(kGeometryProps);
 
 /// A closed interval of Flicks: a frame's first to last shutter step, or all time.
 struct Span {
@@ -147,12 +143,12 @@ bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::vect
       // A morph's style steps also follow its progress (the header).
       if (p.morph && is_morph_style(step.property))
         out = out || v.has(S::PropertyId::MorphProgress);
-      if (out) v.properties |= std::uint64_t(1) << std::uint32_t(step.property);
+      if (out) v.properties.add(step.property);
       return out;
     case Kind::Transform:
       // A Glyph's Choice: the chosen item's placement is in its transform (reads.h); on any other kind but a
       // redraw slot it is refused at build.
-      out = out || v.any(kTransformProps) || v.has(S::PropertyId::Choice) || (parent && parent->transform);
+      out = out || v.any(kTransformSet) || v.has(S::PropertyId::Choice) || (parent && parent->transform);
       v.transform = out;
       return out;
     case Kind::Paint:
@@ -161,7 +157,7 @@ bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::vect
                                   e.nodes, *p.ordered,
                                   [&](std::uint32_t i) { return varies[i].has(S::PropertyId::Order); },
                                   [&](std::uint32_t i) { return varies[i].shows; }));
-      out = v.shows || v.any(kPaintProps) || (parent && parent->paint);
+      out = v.shows || v.any(kPaintSet) || (parent && parent->paint);
       v.paint = out;
       return out;
     case Kind::Geometry:
@@ -172,7 +168,7 @@ bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::vect
       // and any other node's points hold while it moves, its world bounds following its
       // transform step (run_step). So a moving parent (a 2D camera's view group) reruns no
       // geometry but a curve's.
-      out = out || (v.transform && p.samples_curve()) || v.any(kGeometryProps);
+      out = out || (v.transform && p.samples_curve()) || v.any(kGeometrySet);
       v.geometry = out;
       return out;
     case Kind::Gradient:

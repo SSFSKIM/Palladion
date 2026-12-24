@@ -346,5 +346,36 @@ TEST(SceneLayers, AnyTreeIsLaidAsWithoutThem) {
   EXPECT_GT(some, frames / 3) << "of " << frames;
 }
 
+// Trees whose nodes stand beside one another for a while: a frame where one does is drawn as it is, and the rest keep
+// their layers.
+TEST(SceneLayers, WhatStandsBesideAnotherIsDrawnAsWithoutThem) {
+  std::size_t some = 0, beside = 0;
+  for (std::uint32_t seed = 0; seed < (kSanitized ? 6u : 40u); ++seed) {
+    OrderScene o = order_scene(5000 + seed, 10 + seed % 20, 50, seed % 3 == 0, false, seed % 2 == 0);
+    Package& s = *o.package;  // it slides as a whole, and covers the frame
+    const auto all = s.frames(o.frames);
+    s.t().intervals[s.t().root]->children.push_back(all);
+    s.tween(0, P::Translation, all, constant({0, 0, 0}), constant({1, 0.5, 0}));
+    s.base(0, P::Scale, constant({9, 5, 1}));
+    Told t;
+    t.built = build(s);
+    ASSERT_TRUE(t.built) << seed;
+    ir::Diagnostics d;
+    t.scene = OpenedScene::open(t.built->file, d);
+    ASSERT_TRUE(t.scene) << messages(d);
+    const auto got = frames_of(t, "seed " + std::to_string(seed), seed % 4 == 3 ? 2 : 1);
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_EQ(got.size(), std::size_t(o.frames)) << seed;
+    for (std::size_t f = 0; f < got.size(); ++f) {
+      bool any = false;
+      for (std::uint32_t i = 0; i < o.nodes.size(); ++i) any = any || o.beside(i, f);
+      if (any) EXPECT_TRUE(got[f].empty()) << "seed " << seed << " frame " << f;
+      some += !got[f].empty(), beside += any;
+    }
+  }
+  EXPECT_GT(some, 50u);
+  EXPECT_GT(beside, 200u);
+}
+
 }  // namespace
 }  // namespace palladion::scene::test
