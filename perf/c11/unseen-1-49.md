@@ -103,7 +103,7 @@ One more video of each, watched every fifth of a second. *Processors at work* co
 
 ## How it was read
 
-[Record](unseen/1/reading-49.json) and [the same without blur](unseen/1/reading-49-sharp.json), 2026-12-24, on `palladion-l4-spot2`, to itself: `9b512e70e` of the landing with the reading's tools. What came after it
+[Record](unseen/1/reading-49.json) and [the same without blur](unseen/1/reading-49-sharp.json), 2026-12-24, on `palladion-l4-spot2`, to itself: `9b512e70e` of the landing ([#941](https://github.com/SSFSKIM/Palladion/pull/941), `6e0d36680`) with the reading's tools. What came after it
 until the landing closed is in tests and build files only. A figure is the mean of two readings, or of the two undisturbed ones of three; a first video during which others kept a processor or more busy is told apart in the record and left out. The GPU's compiled programs are kept
 from one daemon to the next, as a user's cache keeps them; the forty-eighth's reading compiled them anew, which cost its first videos up to a second. [The curves, before](unseen/1/reading-curves-before.json)
 and [after](unseen/1/reading-curves-after.json).
