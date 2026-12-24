@@ -65,6 +65,7 @@ Hash128 shapeOf(const PassGraph& g) {
         w.word(p.firstUse);
         w.word(p.useCount);
         w.word(p.flags);
+        w.word(p.tileWidth | p.tileHeight << 16);
     }
     w.word(uint32_t(g.lists.size()));
     for (const ListDecl& l : g.lists) {
@@ -78,6 +79,8 @@ Hash128 shapeOf(const PassGraph& g) {
     }
     return w.finish();
 }
+
+bool tileSizeStated(uint32_t width, uint32_t height) { return (width == 16 || width == 32) && height == 16; }
 
 bool nativeIsRender(const PassGraph& g, uint32_t pass) {
     const PassDecl& p = g.passes[pass];
@@ -198,7 +201,7 @@ private:
 
     void perPass() {
         constexpr uint32_t kRenderStages =
-            kStageVertex | kStageFragment | kStageColorTarget | kStageDepthTarget | kStageIndirect;
+            kStageVertex | kStageFragment | kStageColorTarget | kStageDepthTarget | kStageIndirect | kStageTile;
         constexpr uint32_t kTargets = kStageColorTarget | kStageDepthTarget;
         for (uint32_t p = 0; p < g_.passes.size() && err_.empty(); ++p) {
             const PassDecl& d = g_.passes[p];
@@ -211,6 +214,7 @@ private:
                         return;
                     }
             // Rule 8.
+            bool tiles = false;
             for (uint32_t i = 0; i < d.useCount; ++i) {
                 const UseDecl& x = u[i];
                 const SlotDecl& s = g_.slots[x.slot];
@@ -222,8 +226,9 @@ private:
                     continue;
                 }
                 if (x.stages == 0) return void(fail(8, where + " names no stage"));
-                if ((x.stages & kStageTile) && d.kind != PassKind::Native)
-                    return void(fail(8, where + ": the tile stage is a native pass's only"));
+                if ((x.stages & kStageTile) && d.kind != PassKind::Native && d.kind != PassKind::Render)
+                    return void(fail(8, where + ": the tile stage is a render or a native pass's only"));
+                tiles |= (x.stages & kStageTile) != 0;
                 if ((x.stages & kTargets) && s.kind != SlotKind::Texture)
                     return void(fail(8, where + ": a target stage needs a texture slot"));
                 if ((x.stages & kStageIndirect) && (x.access != Access::Read || s.kind != SlotKind::Bytes))
@@ -248,6 +253,13 @@ private:
                     default: break;
                 }
                 if (x.stages & ~allowed) return void(fail(8, where + " names a stage its pass's kind does not have"));
+            }
+            const std::string tile = std::to_string(d.tileWidth) + " x " + std::to_string(d.tileHeight);
+            if (tiles && d.kind == PassKind::Render) {
+                if (!tileSizeStated(d.tileWidth, d.tileHeight))
+                    return void(fail(8, pass(p) + " has a tile stage and tiles of " + tile + ": 16 x 16 or 32 x 16"));
+            } else if (d.tileWidth || d.tileHeight) {
+                return void(fail(8, pass(p) + " gives tiles of " + tile + ", which only a Render pass with a tile stage has"));
             }
             if ((d.flags & kPassIndexPinned) && d.kind != PassKind::Render)
                 return void(fail(8, pass(p) + " is flagged kPassIndexPinned: only a Render pass draws indexed"));
