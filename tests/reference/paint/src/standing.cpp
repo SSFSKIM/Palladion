@@ -26,7 +26,7 @@ Affine about(P2 r, double scale, P2 from, P2 to) {
   return {scale * r.x, scale * r.y, -scale * r.y, scale * r.x, to.x - back.x, to.y - back.y};
 }
 
-// What an entry says of a plane, until the schema has it (ids 5 to 7 of its record, and PropertyId.PlaneTurn): nothing.
+// What an entry says of a plane.
 struct OnPlane {
   Drawn drawn = Drawn::Upright;
   std::optional<std::uint32_t> on;
@@ -223,7 +223,7 @@ const Layers::Layout& Layers::layout(std::uint32_t node, std::uint32_t entry) co
   l.turn = turn_of(scene.nodes[node]);
   if (l.drawn != Drawn::Upright && l.stands != S::Stands::World) throw Refused(name(node) + ": on a plane, and not in the world");
   l.eye = eye(scene, l.stands == S::Stands::World);
-  if (l.stands == S::Stands::World) l.distance = positive(distance(scene));
+  if (l.stands == S::Stands::World && !on_plane_of(e).lies) l.distance = positive(distance(scene));  // what lies has no own
   const Seen plain{l.eye.frame, l.eye.stroke, 0};
   if (l.as_seen && entry > 0) {
     const Layout& before = layout(node, entry - 1);
@@ -302,7 +302,16 @@ std::optional<Nine> Layers::onto_plane(std::uint32_t node, std::uint32_t entry, 
   const eval::EvaluatedScene& then = moment(l.moment);
   const auto [was, first] = plane_of(node, entry, choice_at(then));
   if (was != top || first > last) throw Refused(name(node) + ": lies on another than the one on which it was laid");
-  auto m = standing::onto_plane(for_plane(l), l.drawn, for_plane(layout(top, first)), then.nodes[top][S::PropertyId::Distance][0], turn_of(then.nodes[top]));
+  std::optional<Nine> m;
+  if (l.drawn == Drawn::InPlan) {
+    // Where it is seen in the frame then, as the layout has that place, and there where the ground's own plan has it.
+    const std::uint32_t under = *on_plane_of(record(node, entry)).on, its = chosen(under, then) - 1;
+    if (on_plane_of(record(under, its)).drawn != Drawn::InPlan) throw Refused(name(node) + ": lies in plan on what is drawn as seen");
+    const auto plan = onto_plane(under, its, choice_at(then)), back = inverse(nine(l.eye.frame));
+    if (plan && back) m = product(product(*plan, *back), whole(l.seen));
+  } else {
+    m = standing::onto_plane(for_plane(l), l.drawn, for_plane(layout(top, first)), then.nodes[top][S::PropertyId::Distance][0], turn_of(then.nodes[top]));
+  }
   // Where that one was laid out again, its places go where they are seen on the new plane at that moment.
   for (std::uint32_t e = first + 1; m && e <= last; ++e) {
     const Layout& next = layout(top, e);

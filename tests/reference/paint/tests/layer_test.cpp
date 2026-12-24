@@ -138,18 +138,12 @@ TEST(Planes, TheirMaps) {
       close(on(product(there, *m), p), on(l.seen, p), 1e-7, "the layout");
       EXPECT_GT(at(row_of(there, 2), on(*m, p)), 0) << k;
     }
-    // What lies on it, laid out by the other camera when the plane had moved: in plan its place of the anchor's is the
-    // plane's own, and a step from there as long as it is drawn; as seen it is where that camera draws it.
+    // What lies on it as seen, laid out by the other camera when the plane had moved: it is where that camera draws it.
     standing::PlaneLayout on_it;
     on_it.eye = now.mine;
     on_it.anchor = {99, 99};  // which serves nothing here
     const auto& g = on_it.eye.frame;
     on_it.seen = {g[0], g[2], g[4], g[1], g[3], g[5], 0, 0, 1};
-    m = standing::onto_plane(on_it, standing::Drawn::InPlan, l, distance, {0, 0, 0, 1});
-    ASSERT_TRUE(m);
-    close(on(*m, l.anchor), {0, 0}, 1e-9, "the anchor");
-    const P2 step = on(*m, l.anchor + P2{1, 0}), size = on_it.eye.zoom * l.distance / l.eye.lens * P2{1, 0};
-    close(step, size, 1e-9 * (1 + size.x), "a step");
     const standing::Turn other{q[1], q[2], -q[0], q[3]};
     m = standing::onto_plane(on_it, standing::Drawn::AsSeen, l, distance, other);
     if (m && at(row_of(*m, 2), p) > 1e-3) close(on(product(standing::plane_seen(l, on_it.eye, distance, other), *m), p), on(on_it.seen, p), 1e-6, "what lies on it");
@@ -213,8 +207,41 @@ struct Film {
     if (light != 1) s.base(p, P::Brightness, constant({light}));
     return p;
   }
+  /// An interval from frame `from` on, `length` frames long or of no length: a property that goes through it there jumps.
+  std::uint32_t after(std::int64_t from, std::int64_t length = 0) {
+    const auto i = length ? s.frames(length) : s.elastic(0);
+    more.push_back(from ? s.seq({s.frames(from), i}) : i);
+    return i;
+  }
+  std::vector<std::uint32_t> more;
+  /// Of a group: one more way to stand in the world, on a plane, laid out at the start or at the start of `at`.
+  S::WorldLayerT& plane(std::uint32_t g, S::LayerPlane as, P2 anchor = {}, std::optional<std::uint32_t> at = {}, bool as_seen = false) {
+    auto& all = s.pkg->composition->nodes[g]->world;
+    all.push_back(std::make_unique<S::WorldLayerT>());
+    S::WorldLayerT& e = *all.back();
+    e.plane = as, e.as_seen = as_seen;
+    e.anchor = std::make_unique<S::Vec2>(anchor.x, anchor.y);
+    e.laid_out_at = std::make_unique<S::TimeAnchor>(at ? start(*at) : scene_start());
+    return e;
+  }
+  std::uint32_t on_plane(S::LayerPlane as, double distance, P2 anchor, std::array<double, 4> turn) {
+    const auto g = s.group(view);
+    plane(g, as, anchor);
+    s.base(g, P::WorldChoice, constant({1}));
+    s.base(g, P::Distance, constant({distance}));
+    s.base(g, P::PlaneTurn, constant({turn[0], turn[1], turn[2], turn[3]}));
+    return g;
+  }
+  std::uint32_t lies(std::uint32_t on, S::LayerPlane as, std::optional<std::uint32_t> at = {}) {
+    const auto g = s.group(view);
+    s.base(g, P::WorldChoice, constant({1}));
+    S::WorldLayerT& e = plane(g, as, {50, 50}, at);  // an anchor that serves nothing
+    e.on = on, e.on_as = S::OnLayer::Lies;
+    return g;
+  }
   FlatFrame draw(std::int64_t frame, eval::Shutter shutter = {}) {
-    s.t().root = s.par({whole});
+    more.push_back(whole);
+    s.t().root = s.par(more);
     const auto built = build(s);
     if (!built) return {};
     ir::Diagnostics d;
@@ -305,6 +332,172 @@ TEST(Layers, SmearedOverTheShutterOrSeenInItsMiddle) {
     EXPECT_NEAR(row.first, 2 * kUnit, 0.02);
     EXPECT_NEAR(row.second, 160 - 4.25 * kUnit, 0.02);
     // Its edge goes 0.5 units, 11.25 pixels.
+    int between = 0;
+    for (int i = 0; i < 320; ++i) between += at.rgb[std::size_t(90 * 320 + i) * 3] > 0.05F && at.rgb[std::size_t(90 * 320 + i) * 3] < 0.99F;
+    EXPECT_EQ(between > 15, shutter == S::LayerShutter::Blurred) << between;
+  }
+}
+
+// ---- on planes ----------------------------------------------------------------------------------------------------
+
+/// The film's camera by hand, level along -z, with a view group that is scaled and moved.
+struct Hand {
+  standing::V3 at{0, 0, 20};
+  double zoom = 1;
+  P2 move{};
+  double forward() const { return 20 * (1 - 1 / zoom); }
+  P2 seen(const standing::V3& p) const {
+    const double z = at[2] - p[2] - forward();
+    return {20 * (p[0] - at[0] + move.x / zoom) / z, 20 * (p[1] - at[1] + move.y / zoom) / z};
+  }
+  /// Where the ray through a place of the frame meets the plane through `o` with the normal `n`.
+  standing::V3 meets(P2 q, const standing::V3& o, const standing::V3& n) const {
+    const standing::V3 eye{at[0] - move.x / zoom, at[1] - move.y / zoom, at[2] - forward()}, ray{q.x / 20, q.y / 20, -1};
+    double to = 0, by = 0;
+    for (std::size_t k = 0; k < 3; ++k) to += n[k] * (o[k] - eye[k]), by += n[k] * ray[k];
+    return {eye[0] + to / by * ray[0], eye[1] + to / by * ray[1], eye[2] + to / by * ray[2]};
+  }
+};
+std::array<P2, 4> corners(P2 about, double wide, double high) {
+  return {about + P2{-wide, -high}, about + P2{wide, -high}, about + P2{wide, high}, about + P2{-wide, high}};
+}
+/// The light of one colour in the frame is the white four-sided shape with its corners there: its area and its middle.
+template <class Place>
+void shows(const FlatFrame& f, std::size_t color, const std::array<P2, 4>& drawn, const Hand& eye, const Place& place, const char* what) {
+  std::array<P2, 4> at;
+  for (std::size_t k = 0; k < 4; ++k) {
+    const P2 q = eye.seen(place(drawn[k]));
+    at[k] = {160 + kUnit * q.x, 90 - kUnit * q.y};
+    ASSERT_TRUE(at[k].x > 0 && at[k].x < 320 && at[k].y > 0 && at[k].y < 180) << what << ": the test's own shape leaves the frame at " << at[k].x << " " << at[k].y;
+  }
+  double area = 0, x = 0, y = 0;
+  for (std::size_t k = 0; k < 4; ++k) {
+    const P2 a = at[k], b = at[(k + 1) % 4];
+    const double c = (a.x * b.y - b.x * a.y) / 2;
+    area += c, x += c * (a.x + b.x) / 3, y += c * (a.y + b.y) / 3;
+  }
+  double sum = 0, sx = 0, sy = 0;
+  for (int j = 0; j < f.height; ++j)
+    for (int i = 0; i < f.width; ++i) {
+      const double v = decoded(double(f.rgb[std::size_t(j * f.width + i) * 3 + color]));
+      sum += v, sx += v * (i + 0.5), sy += v * (j + 0.5);
+    }
+  EXPECT_NEAR(sum, std::fabs(area), 2e-4 * std::fabs(area)) << what;
+  EXPECT_NEAR(sx / sum, x / area, 0.005) << what;
+  EXPECT_NEAR(sy / sum, y / area, 0.005) << what;
+}
+constexpr std::array<double, 3> kRed{1, 0, 0}, kGreen{0, 1, 0}, kBlue{0, 0, 1};
+std::array<double, 4> about_x(double angle) { return {std::sin(angle / 2), 0, 0, std::cos(angle / 2)}; }
+std::array<double, 4> about_y(double angle) { return {0, std::sin(angle / 2), 0, std::cos(angle / 2)}; }
+const auto kInPlan = S::LayerPlane::InPlan, kAsSeen = S::LayerPlane::AsSeen;
+// A floor 1.5 below the eye, laid out 10 before it: in plan half a unit for one that is drawn, its up away from us.
+constexpr P2 kFoot{0, -3};
+standing::V3 on_floor(P2 p) { return {p.x / 2, -1.5, 10 - (p.y + 3) / 2}; }
+
+TEST(LayersOnPlanes, AFloorAPaintedOneAndADoor) {
+  for (const int frame : {0, 10}) {
+    Film f;
+    f.box(f.on_plane(kInPlan, 10, kFoot, about_x(-M_PI / 2)), 1, 0, 1.5, 2, 1, kRed);
+    f.box(f.on_plane(kAsSeen, 10, kFoot, about_x(-M_PI / 2)), -2.5, -2.5, 1, 0.5, 1, kGreen);
+    const auto door = f.on_plane(kInPlan, 8, {-1, 2}, about_y(0));
+    f.box(door, 1, 2, 2, 1, 1, kBlue);
+    f.s.tween(door, P::PlaneTurn, f.whole, constant({0, 0, 0, 1}), constant({0, std::sin(0.6), 0, std::cos(0.6)}));  // by 1.2 in all
+    f.s.tween(f.camera, P::Translation, f.whole, constant({0, 0, 20}), constant({1, 0.5, 18}));
+    const FlatFrame at = f.draw(frame);
+    Hand eye;
+    if (frame) eye.at = {0.5, 0.25, 19};
+    shows(at, 0, corners({1, 0}, 1.5, 2), eye, on_floor, "in plan");
+    shows(at, 1, corners({-2.5, -2.5}, 1, 0.5), eye, [](P2 p) { return Hand{}.meets(p, {0, -1.5, 0}, {0, 1, 0}); }, "as seen");
+    const double turn = frame ? 0.6 : 0;
+    shows(at, 2, corners({1, 2}, 2, 1), eye, [&](P2 p) {
+      const double along = (p.x + 1) * 0.4;  // from the hinge, away from us
+      return standing::V3{-0.4 + along * std::cos(turn), p.y * 0.4, 12 - along * std::sin(turn)};
+    }, "a door");
+  }
+}
+
+TEST(LayersOnPlanes, WhatLiesOnAFloorThatShowsNothing) {
+  Film f;
+  const auto floor = f.on_plane(kInPlan, 10, kFoot, about_x(-M_PI / 2));
+  f.s.base(floor, P::Opacity, constant({0}));
+  f.box(floor, 0, 0, 9, 9);
+  const auto late = f.after(8, 1);
+  f.box(f.lies(floor, kInPlan), -1, 0, 1, 1, 1, kRed);
+  f.box(f.lies(floor, kInPlan, late), 2, 0, 1, 1, 1, kGreen);
+  f.box(f.lies(floor, kAsSeen, late), 0.5, -1.6, 0.5, 0.2, 1, kBlue);
+  // The frame grows and moves, as the camera goes on: a place of the plan is one whenever something was laid there.
+  f.s.tween(f.view, P::Scale, f.whole, constant({1, 1, 1}), constant({1.5, 1.5, 1}));
+  f.s.tween(f.view, P::Translation, f.whole, constant({0, 0, 0}), constant({-1, 0.5, 0}));
+  f.s.tween(f.camera, P::Translation, f.whole, constant({0, 0, 20}), constant({1, 0.5, 18}));
+  const auto eye = [](double t) { return Hand{{t, 0.5 * t, 20 - 2 * t}, 1 + 0.5 * t, {-t, 0.5 * t}}; };
+  const FlatFrame at = f.draw(10);
+  shows(at, 0, corners({-1, 0}, 1, 1), eye(0.5), on_floor, "laid out with it");
+  shows(at, 1, corners({2, 0}, 1, 1), eye(0.5), on_floor, "laid out later");
+  shows(at, 2, corners({0.5, -1.6}, 0.5, 0.2), eye(0.5), [&](P2 p) {
+    const Hand then = eye(0.4);
+    return then.meets(then.zoom * p + then.move, {0, -1.5, 0}, {0, 1, 0});
+  }, "as seen");
+}
+
+TEST(LayersOnPlanes, AFloorLaidOutAgainTakesAlongWhatLiesOnIt) {
+  for (const int frame : {5, 8, 16}) {
+    Film f;
+    const auto floor = f.on_plane(kInPlan, 10, kFoot, about_x(-M_PI / 2)), cover = f.lies(floor, kInPlan), patch = f.lies(cover, kAsSeen);
+    f.box(floor, -2.5, 0, 1, 2, 1, kRed);
+    f.box(cover, 0.5, 0, 1, 2, 1, kGreen);
+    f.box(patch, 2, -2, 0.5, 0.5, 1, kBlue);
+    // From frame 8 on it is a ramp, 12 before the camera of then, with its drawings as they were seen.
+    const auto again = f.after(8);
+    f.plane(floor, kAsSeen, kFoot, again, true);
+    f.s.tween(floor, P::WorldChoice, again, constant({1}), constant({2}));
+    f.s.tween(floor, P::Distance, again, constant({10}), constant({12}));
+    const auto was = about_x(-M_PI / 2), is = about_x(-1);
+    f.s.tween(floor, P::PlaneTurn, again, constant({was[0], was[1], was[2], was[3]}), constant({is[0], is[1], is[2], is[3]}));
+    f.s.tween(f.camera, P::Translation, f.whole, constant({0, 0, 20}), constant({1, 0.5, 18}));
+    const auto eye = [](double t) { return Hand{{t, 0.5 * t, 20 - 2 * t}}; };
+    const FlatFrame at = f.draw(frame);
+    const auto now = [&](const standing::V3& p) {
+      if (frame < 8) return p;
+      const Hand then = eye(0.4);
+      const P2 foot = then.seen(on_floor(kFoot));
+      return then.meets(then.seen(p), {then.at[0] + foot.x * 0.6, then.at[1] + foot.y * 0.6, then.at[2] - 12}, {0, std::cos(1.0), std::sin(1.0)});
+    };
+    shows(at, 0, corners({-2.5, 0}, 1, 2), eye(frame / 20.0), [&](P2 p) { return now(on_floor(p)); }, "its own drawing");
+    shows(at, 1, corners({0.5, 0}, 1, 2), eye(frame / 20.0), [&](P2 p) { return now(on_floor(p)); }, "a cover");
+    shows(at, 2, corners({2, -2}, 0.5, 0.5), eye(frame / 20.0), [&](P2 p) { return now(Hand{}.meets(p, {0, -1.5, 0}, {0, 1, 0})); }, "a patch on the cover");
+  }
+}
+
+TEST(LayersOnPlanes, WhoStandsOnTheFloorIsWholeBeforeIt) {
+  for (const bool stands : {false, true}) {
+    Film f;
+    const auto floor = f.on_plane(kInPlan, 10, kFoot, about_x(-M_PI / 2));
+    f.box(floor, 0, 0, 20, 40, 1, kGreen);
+    const auto cover = f.lies(floor, kInPlan), boy = f.layer(10);
+    f.box(boy, 0, -2.5, 1, 1, 1, kRed);
+    f.box(cover, 0, 0, 0.5, 40, 1, kBlue);
+    if (stands) f.s.pkg->composition->nodes[boy]->world[0]->on = cover;  // on that one's ground
+    const FlatFrame at = f.draw(0);
+    const auto pixel = [&](double x, double y, std::size_t c) { return double(at.rgb[std::size_t(int(90 - kUnit * y) * 320 + int(160 + kUnit * x)) * 3 + c]); };
+    // Above the line where he stands he is before the floor, and below it only as one that stands on it.
+    EXPECT_NEAR(pixel(0.8, -2.5, 0), 1, 1e-6);
+    EXPECT_NEAR(pixel(0.8, -3.3, 0), stands ? 1 : 0, 1e-6);
+    EXPECT_NEAR(pixel(0.8, -3.3, 1), stands ? 0 : 1, 1e-6);
+    EXPECT_NEAR(pixel(0, -3.3, 2), stands ? 0 : 1, 1e-6) << "the cover, which lies on the floor whatever the distance";
+    EXPECT_NEAR(pixel(2, -3.3, 1), 1, 1e-6);
+  }
+}
+
+TEST(LayersOnPlanes, WhatLiesIsAsSharpAsItsGround) {
+  for (const auto shutter : {S::LayerShutter::Blurred, S::LayerShutter::Sharp}) {
+    Film f;
+    const auto wall = f.on_plane(kInPlan, 10, {0, 0}, about_x(0)), sign = f.lies(wall, kInPlan);
+    f.box(sign, 0, 0, 1, 1);
+    f.s.pkg->composition->nodes[wall]->world[0]->shutter = shutter;
+    f.s.pkg->composition->nodes[sign]->world[0]->shutter = shutter == S::LayerShutter::Sharp ? S::LayerShutter::Blurred : S::LayerShutter::Sharp;
+    f.s.tween(f.camera, P::Translation, f.whole, constant({0, 0, 20}), constant({10, 0, 20}));
+    const FlatFrame at = f.draw(4, {16, 180});
+    EXPECT_NEAR(along(at, 90, 0, 320).second, 160 - 4.25 * kUnit, 0.02);
     int between = 0;
     for (int i = 0; i < 320; ++i) between += at.rgb[std::size_t(90 * 320 + i) * 3] > 0.05F && at.rgb[std::size_t(90 * 320 + i) * 3] < 0.99F;
     EXPECT_EQ(between > 15, shutter == S::LayerShutter::Blurred) << between;
