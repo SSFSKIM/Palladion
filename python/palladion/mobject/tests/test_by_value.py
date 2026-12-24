@@ -320,3 +320,32 @@ def still(x):
     s.add(key(x, "y"))
     s.wait(.1)
     return s
+
+
+@pytest.mark.parametrize("chain, steps", [
+    (lambda a: a.rotate(.5).scale(1.2), (.5, 1.2, 0)), (lambda a: a.rotate(-1.).scale(2, about_edge=P.LEFT), (-1., 2, -1)),
+], ids=["about its middle", "about its edge"])
+def test_a_turn_and_then_a_size_in_one_animation_of_a_path_whose_points_are_values(pld_ir, tmp_path, chain, steps):
+    """The size is about the box of the turned points as the animation starts, and the points go on following."""
+    k, (angle, size, side) = P.ValueTracker(2.), steps
+    x, s = P.Polygon((0, 0, 0), (k.value, 0, 0), (0, 1, 0), key="x"), P.Scene(fps=10)
+    s.add(x)
+    s.play(k.animate.set_value(1.), run_time=.2)
+    s.play(chain(x.animate), run_time=.2)
+    s.play(k.animate.set_value(3.), run_time=.2)
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+    def corners(v):
+        return np.array([(0, 0), (v, 0), (0, 1)], dtype=float)
+
+    turn = np.array([[np.cos(angle), np.sin(angle)], [-np.sin(angle), np.cos(angle)]])
+    P0 = corners(1.)
+    c = (P0.min(0) + P0.max(0)) / 2
+    P1 = (P0 - c) @ turn + c
+    about = (P1.min(0) + P1.max(0)) / 2
+    if side:
+        about[0] = P1[:, 0].min()
+    for frame, v in ((4, 1.), (len(ev.frames) - 1, 3.)):
+        want = size * ((corners(v) - c) @ turn + c - about) + about
+        np.testing.assert_allclose(ev.points("x", frame)[::4, :2], want, atol=1e-6)
