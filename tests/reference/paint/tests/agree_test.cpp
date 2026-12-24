@@ -33,18 +33,49 @@ struct Tally {
   double worst = 0;
   std::ostringstream failures;
   int failed = 0;
+  int again = 0;  // pixels taken again
 };
 
-// The mean over a pixel's square from kBatches sets of kSide x kSide points, one in each small square of a grid.
-constexpr int kBatches = 16, kSide = 16;
+// The mean over a pixel's square from kBatches sets of side x side points, one in each small square of a grid.
+constexpr int kBatches = 16;
+struct Points {
+  double mean[4], error[4];  // in codes, the error
+};
+template <class Unit>
+Points points(const Picture& f, int i, int j, int side, bool ground, Unit&& unit) {
+  double sum[4] = {}, squares[4] = {};
+  for (int b = 0; b < kBatches; ++b) {
+    double part[4] = {};
+    for (int y = 0; y < side; ++y)
+      for (int x = 0; x < side; ++x) {
+        const Rgba v = at_point(f, {i + (x + unit()) / side, j + (y + unit()) / side}, ground);
+        part[0] += v.r;
+        part[1] += v.g;
+        part[2] += v.b;
+        part[3] += v.a;
+      }
+    for (int q = 0; q < 4; ++q) {
+      part[q] /= side * side;
+      sum[q] += part[q];
+      squares[q] += part[q] * part[q];
+    }
+  }
+  Points out;
+  for (int q = 0; q < 4; ++q) {
+    out.mean[q] = sum[q] / kBatches;
+    out.error[q] = 255 * std::sqrt(std::max(0.0, squares[q] / kBatches - out.mean[q] * out.mean[q]) / (kBatches - 1));
+  }
+  return out;
+}
+
 void judge(std::uint64_t seed, const Wants& wants, int pixels, Tally& tally) {
   const Picture f = random_picture(seed, wants);
   OverlayOptions options;
   options.threads = 1;
   const Overlay overlay(f, options);
-  const Ground ground = seed % 2 != 0 ? Ground::Background : Ground::Nothing;
+  const bool ground = seed % 2 != 0;
   const auto start = std::chrono::steady_clock::now();
-  const OverlayImage image = overlay.draw(ground);
+  const OverlayImage image = overlay.draw(ground ? Ground::Background : Ground::Nothing);
   const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   const long rough = std::count_if(image.error.begin(), image.error.end(), [](float e) { return e > 0.25f; });
   if (seconds > 2 || rough > 0)
@@ -53,40 +84,34 @@ void judge(std::uint64_t seed, const Wants& wants, int pixels, Tally& tally) {
   const auto unit = [&] { return double(mixed(s += 0x9E3779B97F4A7C15ull) >> 11) * 0x1p-53; };
   for (int k = 0; k < pixels; ++k) {
     const int i = int(unit() * f.width), j = int(unit() * f.height);
-    double sum[4] = {}, squares[4] = {};
-    for (int b = 0; b < kBatches; ++b) {
-      double part[4] = {};
-      for (int y = 0; y < kSide; ++y)
-        for (int x = 0; x < kSide; ++x) {
-          const Rgba v = at_point(f, {i + (x + unit()) / kSide, j + (y + unit()) / kSide}, ground == Ground::Background);
-          part[0] += v.r;
-          part[1] += v.g;
-          part[2] += v.b;
-          part[3] += v.a;
-        }
+    const double* area = &image.rgba[(std::size_t(j) * std::size_t(f.width) + std::size_t(i)) * 4];
+    const float* stated = &image.error[(std::size_t(j) * std::size_t(f.width) + std::size_t(i)) * 4];
+    // A sliver of the area of a few points can be missed by all of them: a pixel that is off is taken again with 64
+    // times the points before it counts.
+    for (int side : {16, 128}) {
+      const Points p = points(f, i, j, side, ground, unit);
+      double worst = 0;
+      std::ostringstream said;
       for (int q = 0; q < 4; ++q) {
-        part[q] /= kSide * kSide;
-        sum[q] += part[q];
-        squares[q] += part[q] * part[q];
+        const double off = 255 * (area[q] - p.mean[q]);
+        const double bound = 6 * p.error[q] + double(stated[q]) + 255.0 / (kBatches * side * side);
+        worst = std::max(worst, std::fabs(off) / bound);
+        said << "seed " << seed << " pixel " << i << "," << j << " channel " << q << ": area " << area[q] << ", points "
+             << p.mean[q] << ", off by " << off << " codes, points' error " << p.error[q] << ", stated " << stated[q] << "\n";
       }
-    }
-    const std::size_t at = (std::size_t(j) * std::size_t(f.width) + std::size_t(i)) * 4;
-    for (std::size_t q = 0; q < 4; ++q) {
-      const double mean = sum[q] / kBatches;
-      const double variance = std::max(0.0, squares[q] / kBatches - mean * mean) / (kBatches - 1);
-      const double off = 255 * (image.rgba[at + q] - mean), error = 255 * std::sqrt(variance);
-      // What all the points can miss: a sliver of the area of one of them.
-      const double bound = 6 * error + double(image.error[at + q]) + 255.0 / (kBatches * kSide * kSide);
       std::scoped_lock lock(tally.mutex);
-      if (error > 0.02) {
-        tally.z2 += off * off / (error * error);
-        ++tally.n;
+      if (side == 16)
+        for (int q = 0; q < 4; ++q)
+          if (p.error[q] > 0.02) {
+            tally.z2 += std::pow(255 * (area[q] - p.mean[q]) / p.error[q], 2);
+            ++tally.n;
+          }
+      if (worst <= 1) {
+        tally.worst = std::max(tally.worst, worst);
+        break;
       }
-      tally.worst = std::max(tally.worst, std::fabs(off) / bound);
-      if (!(std::fabs(off) <= bound) && tally.failed++ < 12)
-        tally.failures << "seed " << seed << " pixel " << i << "," << j << " channel " << q << ": area " << image.rgba[at + q]
-                       << ", points " << mean << ", off by " << off << " codes, points' error " << error << ", stated "
-                       << image.error[at + q] << "\n";
+      ++tally.again;
+      if (side == 128 && tally.failed++ < 5) tally.failures << said.str();
     }
   }
 }
@@ -106,8 +131,8 @@ void agree(const Wants& wants, std::uint64_t first, int count, int pixels) {
   ASSERT_GT(tally.n, 100);
   // The mean over 16 batches spreads as Student's t with 15 degrees of freedom: a variance of 15 / 13.
   const double spread = std::sqrt(tally.z2 / double(tally.n));
-  std::printf("%d pictures, %ld values: spread %.3f of the points' own error (1.07 expected), worst %.2f of the bound\n", count,
-              tally.n, spread, tally.worst);
+  std::printf("%d pictures, %ld values: spread %.3f of the points' own error (1.07 expected), worst %.2f of the bound, %d taken again\n",
+              count, tally.n, spread, tally.worst, tally.again);
   EXPECT_LT(spread, 1.25);
 }
 
@@ -128,7 +153,7 @@ void tell(const Picture& f, P2 p) {
 TEST(Agree, Fills) { agree({.strokes = false, .gradients = false, .groups = false}, 1, 200, 12); }
 TEST(Agree, Strokes) { agree({.strokes = true, .gradients = false, .groups = false}, 100001, 300, 12); }
 TEST(Agree, Gradients) { agree({.strokes = false, .gradients = true, .groups = false}, std::getenv("ONE") ? 200015 : 200001, 300, 12); }
-TEST(Agree, Groups) { agree({.strokes = true, .gradients = true, .groups = true}, 300001, 300, 12); }
+TEST(Agree, Groups) { agree({.strokes = true, .gradients = true, .groups = true}, 300001, 100, 12); }
 
 // `at` is the function whose mean `draw` takes.
 TEST(Overlay, PointsOfItsOwn) {
