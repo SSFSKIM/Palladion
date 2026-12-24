@@ -42,7 +42,7 @@ endforeach()
 set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test PROPERTIES TIMEOUT 600)
 if(APPLE)  # Metal reads its validation switches when the process starts
   set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test pld_view3d_surfaces_gpu_test
-    pld_view3d_lit_gpu_test PROPERTIES ENVIRONMENT
+    pld_view3d_lit_gpu_test pld_view3d_cards_gpu_test pld_view3d_images_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
 

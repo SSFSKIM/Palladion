@@ -62,6 +62,19 @@ inline std::vector<std::uint8_t> image_data(std::uint32_t width, std::uint32_t h
   return finish(fbb, S::CreateImageDataDirect(fbb, width, height, &pixels));
 }
 
+/// An ImageData of numbers, `channels` a pixel.
+inline std::vector<std::uint8_t> number_data(std::uint32_t width, std::uint32_t height, std::uint8_t channels, const std::vector<std::uint16_t>& numbers) {
+  flatbuffers::FlatBufferBuilder fbb;
+  return finish(fbb, S::CreateImageDataDirect(fbb, width, height, nullptr, &numbers, channels));
+}
+/// How far each place of `size` is from the line x = `at`, over `width` cells: 0 and 65535 stand for -100 and 100.
+inline std::vector<std::uint8_t> line_data(std::uint32_t width, double size, double at) {
+  std::vector<std::uint16_t> v;
+  for (int y = 0; y < 4; ++y)
+    for (std::uint32_t x = 0; x < width; ++x) v.push_back(std::uint16_t(std::lround(((x + 0.5) * size / width - at + 100) / 200 * 65535)));
+  return number_data(width, 4, 1, v);
+}
+
 /// A ShaderSource resource: a path and a text for each file.
 inline std::vector<std::uint8_t> shader_source(const std::vector<std::pair<std::string, std::string>>& files) {
   S::ShaderSourceT s;
@@ -187,6 +200,64 @@ struct Package : Scene {
     S::NodeKindUnion k;
     k.Set(std::move(p));
     return add(std::move(k), parent, "ImagePaint");
+  }
+  /// A FieldPaint of `stops`, `size` wide and high, and a FieldSet of it (package.fbs).
+  std::uint32_t field_paint(std::uint32_t stops, std::array<double, 2> size, std::uint32_t parent = 0) {
+    S::FieldPaintT p;
+    p.stops = stops;
+    p.width = size[0], p.height = size[1];
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    return add(std::move(k), parent, "FieldPaint");
+  }
+  std::uint32_t field_set(std::uint32_t field, std::vector<std::uint8_t> numbers, std::array<double, 2> ends, double weight = 1) {
+    S::FieldSetT p;
+    p.data = std::make_unique<S::ResourceRef>(ref(std::move(numbers)));
+    p.distance_low = ends[0], p.distance_high = ends[1];
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    const std::uint32_t i = add(std::move(k), field, "FieldSet");
+    base(i, S::PropertyId::FieldWeight, constant({weight}));
+    return i;
+  }
+  /// A Form of `pieces` whose marks are `values`, four numbers each; a lamp at (x, y, z), or a direction; a FormPaint of a
+  /// form; and a light of it from `lamp` by `stops` (package.fbs).
+  std::uint32_t form(std::vector<std::uint32_t> values, const std::vector<S::FormPieceT>& pieces, std::uint32_t parent = 0) {
+    S::FormT f;
+    f.values = std::make_unique<S::ExprRefT>();
+    f.values->outputs = std::move(values);
+    for (const S::FormPieceT& p : pieces) f.pieces.push_back(std::make_unique<S::FormPieceT>(p));
+    S::NodeKindUnion k;
+    k.Set(std::move(f));
+    return add(std::move(k), parent, "Form");
+  }
+  std::uint32_t form_lamp(std::array<double, 3> at, std::uint32_t parent = 0, S::FormLampKind kind = S::FormLampKind::Near) {
+    S::FormLampT l;
+    l.kind = kind;
+    S::NodeKindUnion k;
+    k.Set(std::move(l));
+    const std::uint32_t i = add(std::move(k), parent, "FormLamp");
+    base(i, S::PropertyId::Translation, constant({at[0], at[1], at[2]}));
+    return i;
+  }
+  std::uint32_t form_paint(std::uint32_t form, std::array<double, 3> color, std::uint32_t parent = 0) {
+    S::FormPaintT p;
+    p.form = form;
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    const std::uint32_t i = add(std::move(k), parent, "FormPaint");
+    base(i, S::PropertyId::FillColor, constant({color[0], color[1], color[2]}));
+    return i;
+  }
+  std::uint32_t form_light(std::uint32_t paint, std::uint32_t lamp, std::uint32_t stops, double at = 0, double softness = 0) {
+    S::FormLightT l;
+    l.lamp = lamp, l.stops = stops;
+    S::NodeKindUnion k;
+    k.Set(std::move(l));
+    const std::uint32_t i = add(std::move(k), paint, "FormLight");
+    base(i, S::PropertyId::LightAt, constant({at}));
+    base(i, S::PropertyId::LightSoftness, constant({softness}));
+    return i;
   }
   /// A path without a source, filled with a whole SoftPicture.
   std::uint32_t whole_picture(std::uint32_t parent, std::uint32_t picture, double alpha = 1) {

@@ -29,8 +29,13 @@
 #     lies past an ImagePaint's edges, and an ImagePaint's own Translation, Angle and Scale.
 # 48: a table of rows, many of one kind under one record: Table with Column and TableSamples, their numbers as resources
 #     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
-# 49: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
+# 49: a stroke's width at each point of a path (PathData.widths, InlinePath.widths).
+# 50: light mixed between the places of a lamp: FieldPaint and its FieldSets (FieldOffset, FieldSoftness, FieldWeight), and
+#     pictures of numbers (ImageData.numbers, channels). And light from a form and a lamp: Form and its FormPieces, FormLamp,
+#     FormPaint and its FormLights (FormMelt, LampReach, LightGain, LightAt, LightSoftness).
+#     BlendMode.Atop.
+# 51: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
 #     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
 #     world and Draw2D.brightness.
-version = 49
-fingerprint = "79afaba36797870e5d0d3afdb3c8f68654bcd69c1ad375b7bdf7b6dd0488186e"
+version = 51
+fingerprint = "a0f4f503165dd9811868dc64d93c330c3f9fec5e99244d58cd8baf77f0abfbf8"

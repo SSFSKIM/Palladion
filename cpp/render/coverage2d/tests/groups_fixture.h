@@ -47,6 +47,11 @@ inline Wide judge_blend(uint32_t mode, const Wide& d, const Wide& s) {
     r[3] = d[3];
     return r;
   }
+  if (mode == BLEND_ATOP) {
+    for (size_t k = 0; k < 3; ++k) r[k] = s[k] * d[3] + d[k] * (1 - s[3]);
+    r[3] = d[3];
+    return r;
+  }
   // t is as ab B(cb, cs), of premultiplied colours s and d. Added light has more
   // colour than alpha: paint.h says what the modes make of it.
   const double as = s[3], ab = d[3];
@@ -304,7 +309,7 @@ inline Scene random_scene(uint32_t seed) {
   const bool any = n(2);
   const auto mode = [&]() -> uint32_t {
     if (n(3)) return BLEND_NORMAL;
-    return any ? uint32_t(n(8)) : n(2) ? BLEND_SCREEN : BLEND_MULTIPLY;
+    return any ? uint32_t(n(9)) : std::array{BLEND_SCREEN, BLEND_MULTIPLY, BLEND_ATOP}[size_t(n(3))];
   };
   int left = 3 + n(9);
   const auto fill = [&](auto&& self, int depth) -> void {
