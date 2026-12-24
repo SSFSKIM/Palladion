@@ -295,6 +295,25 @@ struct Package : Scene {
     base(i, S::PropertyId::LightSoftness, constant({softness}));
     return i;
   }
+  /// An Edge as wide as `softness`, or as wide at each of `places` (x, y, a share of it); `path` has it (package.fbs).
+  std::uint32_t edge(double softness, const std::vector<std::array<double, 3>>& places = {}, std::uint32_t parent = 0) {
+    S::NodeKindUnion k;
+    k.Set(S::EdgeT{});
+    const std::uint32_t e = add(std::move(k), parent, "Edge");
+    base(e, S::PropertyId::EdgeSoftness, constant({softness}));
+    for (const auto& p : places) {
+      S::NodeKindUnion one;
+      one.Set(S::EdgePlaceT{});
+      const std::uint32_t i = add(std::move(one), e, "EdgePlace");
+      base(i, S::PropertyId::Translation, constant({p[0], p[1], 0}));
+      base(i, S::PropertyId::EdgeSoftness, constant({p[2]}));
+    }
+    return e;
+  }
+  S::EdgeT& edge_with(std::uint32_t path, std::uint32_t e) {
+    pkg->composition->nodes[path]->kind.AsPath2D()->edge = e;
+    return *pkg->composition->nodes[e]->kind.AsEdge();
+  }
   /// A path without a source, filled with a whole SoftPicture.
   std::uint32_t whole_picture(std::uint32_t parent, std::uint32_t picture, double alpha = 1) {
     S::NodeKindUnion k;

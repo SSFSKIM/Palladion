@@ -46,8 +46,10 @@
 #     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
 #     world and Draw2D.brightness.
 # 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
-# 56: a surface's material by a shader: ShaderPoint.SurfaceMaterial and Surface.shader.
-# 57: numbers on a grid: SampledField with its FieldAxis, SampleTime, a shader's field that reads one (ShaderTexture.column,
+# 56: a fill's edge: Edge and its EdgePlaces (EdgeSoftness, Grain), Path2D.edge; LinearGradient.grain, RadialGradient.grain.
+# 57: a surface's material by a shader: ShaderPoint.SurfaceMaterial and Surface.shader.
+# 58: numbers on a grid: SampledField with its FieldAxis, SampleTime, a shader's field that reads one (ShaderTexture.column,
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
-version = 57
+#     A formula reads one (ExprOp.Field).
+version = 58
 fingerprint = "FILL"

@@ -286,7 +286,7 @@ void read_targets(const schema::Composition& comp, const schema::Read& read,
 /// A step's index in node-major order: per node, its properties by id, then its
 /// transform, paint and geometry (`property` counts for Kind::Property only).
 /// What a node's Gradient step reads of the gradient it uses, and of each stop of that one's list.
-inline constexpr schema::PropertyId kGradientProps[] = {schema::PropertyId::GradientFrom, schema::PropertyId::GradientTo};
+inline constexpr schema::PropertyId kGradientProps[] = {schema::PropertyId::GradientFrom, schema::PropertyId::GradientTo, schema::PropertyId::Grain};
 /// An ImagePaint's and a SoftPicture's, which move it before a use's place.
 inline constexpr schema::PropertyId kImageProps[] = {schema::PropertyId::Translation, schema::PropertyId::Angle, schema::PropertyId::Scale};
 inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffset, schema::PropertyId::FillColor,
@@ -299,6 +299,9 @@ inline constexpr schema::PropertyId kFormPaintProps[] = {schema::PropertyId::Fil
 inline constexpr schema::PropertyId kFormProps[] = {schema::PropertyId::FormMelt};
 inline constexpr schema::PropertyId kLightProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LightAt, schema::PropertyId::LightSoftness};
 inline constexpr schema::PropertyId kLampProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LampReach};
+/// The same of an Edge and of each EdgePlace under it.
+inline constexpr schema::PropertyId kEdgeProps[] = {schema::PropertyId::EdgeSoftness, schema::PropertyId::Grain};
+inline constexpr schema::PropertyId kEdgePlaceProps[] = {schema::PropertyId::Translation, schema::PropertyId::EdgeSoftness};
 /// Light from a form (package.fbs Form, FormLamp, FormPaint, FormLight).
 inline bool is_form(schema::NodeKind k) {
   return k == schema::NodeKind::Form || k == schema::NodeKind::FormLamp || k == schema::NodeKind::FormPaint || k == schema::NodeKind::FormLight;
@@ -312,7 +315,7 @@ inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader
 inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
          k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint ||
-          k == schema::NodeKind::FieldPaint || k == schema::NodeKind::FieldSet || k == schema::NodeKind::Table || k == schema::NodeKind::RestMesh ||
+          k == schema::NodeKind::FieldPaint || k == schema::NodeKind::FieldSet || k == schema::NodeKind::Table || k == schema::NodeKind::RestMesh || k == schema::NodeKind::Edge || k == schema::NodeKind::EdgePlace ||
          is_shader(k) || is_form(k);
 }
 /// Whether a node stands before the camera in ways of its own (package.fbs Node.world): a layer.
@@ -385,14 +388,20 @@ inline std::uint32_t material_of(const schema::Node& n) {
   const schema::Surface* s = n.kind_as_Surface();
   return s ? s->shader() : 0xFFFFFFFFu;
 }
-/// Whether it has one, or a shader's material.
-inline bool uses_paint(const schema::Node& n) { return material_of(n) != 0xFFFFFFFFu || !paint_uses(n).empty(); }
-/// The StopList of a gradient, a FieldPaint or a FormLight; 0xFFFFFFFF for none, and for any other node.
+/// The Edge of a path's fill; 0xFFFFFFFF for none, and for any other node.
+inline std::uint32_t edge_of(const schema::Node& n) {
+  const schema::Path2D* path = n.kind_as_Path2D();
+  return path ? path->edge() : 0xFFFFFFFFu;
+}
+/// Whether it has a definition to paint with, an edge, or a shader's material.
+inline bool uses_paint(const schema::Node& n) { return edge_of(n) != 0xFFFFFFFFu || material_of(n) != 0xFFFFFFFFu || !paint_uses(n).empty(); }
+/// The StopList of a gradient, a FieldPaint, a FormLight or an Edge; 0xFFFFFFFF for none, and for any other node.
 inline std::uint32_t stops_of(const schema::Node& n) {
   if (const auto* g = n.kind_as_LinearGradient()) return g->stops();
   if (const auto* g = n.kind_as_RadialGradient()) return g->stops();
   if (const auto* f = n.kind_as_FieldPaint()) return f->stops();
   if (const auto* f = n.kind_as_FormLight()) return f->stops();
+  if (const auto* e = n.kind_as_Edge()) return e->stops();
   return 0xFFFFFFFFu;
 }
 

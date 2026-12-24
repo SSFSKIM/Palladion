@@ -100,12 +100,13 @@ std::size_t encode_draw2(const Draw2& d, std::uint8_t* out) {
     const Gradient& g = *d.gradient;
     const Hash stops = g.stops ? g.stops->hash : Hash{};
     put(stops.bytes.data(), 32);
-    *q++ = std::uint8_t(g.spread);
+    *q++ = spread_byte(g);
     put(g.place.data(), 48);
     put(g.from.data(), 16);
     put(g.to.data(), 16);
     put(&g.from_radius, 8);
     put(&g.to_radius, 8);
+    if (g.grain.strength != 0) put(g.grain.hash.bytes.data(), 32);
   }
   if (d.picture) {
     put((d.picture->soft ? d.picture->soft->hash : d.picture->image).bytes.data(), 32);
@@ -115,6 +116,7 @@ std::size_t encode_draw2(const Draw2& d, std::uint8_t* out) {
   }
   if (d.field) put(d.field->hash.bytes.data(), 32);
   if (d.form) put(d.form->hash.bytes.data(), 32);
+  if (d.edge) put(d.edge->hash.bytes.data(), 32);
   if (d.rest) put(d.rest->hash.bytes.data(), 32);
   return std::size_t(q - out);
 }

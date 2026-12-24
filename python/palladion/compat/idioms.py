@@ -63,7 +63,7 @@ def _written(r: Row) -> str:
         return f"`{r.name}`"
     if r.receiver.startswith("subclass:"):
         return f"a subclass of {r.receiver[len('subclass:'):]} defining `{r.name}`"
-    spoken = _SPOKEN.get(r.receiver, r.receiver)
+    spoken = _SPOKEN.get(r.receiver) or r.receiver.removeprefix("class:").lower()
     return f"`{spoken}.{r.name}`" if r.access != "call" else f"`{spoken}.{r.name}(...)`"
 
 
