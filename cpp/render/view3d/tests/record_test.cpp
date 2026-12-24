@@ -239,7 +239,7 @@ struct Pools {
   U failed = UINT32_MAX, nodes = 0, edges = 0, tickets = 0;
   U carried = 3;  // the views a stored retry carries (check_replay's carried_views)
   U after = 0;    // bytes, after the records
-  U chunks = 0;   // the last of them
+  U chunks = 0, copied = 0;  // the last of them
 
   void inject(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance,
               const PreparedView& view, bool replay) {
@@ -271,7 +271,7 @@ struct Pools {
           std::memcpy(report.data(), initial.data(), sizeof report);
         } else if (role == "step" || role == "draws") {
           StepUniforms uniforms = view.steps[k];
-          uniforms.chunks = chunks, uniforms.more = U((view.record_count * sizeof(DrawRecord) + after) / sizeof(U));
+          uniforms.chunks = chunks, uniforms.copied = copied, uniforms.more = U((view.record_count * sizeof(DrawRecord) + after) / sizeof(U));
           const auto expected = role == "step"
               ? std::as_bytes(std::span(&uniforms, 1))
               : std::as_bytes(std::span(view.records).subspan(std::size_t(k) * view.record_count, view.record_count));
@@ -1775,7 +1775,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       const U display = U(view.record_count * sizeof(DrawRecord) + view.display.size() * sizeof(U));
       pools.after = (display + 15) / 16 * 16 - U(view.record_count * sizeof(DrawRecord)) + view.step_places * U(sizeof(abi::Place)) +
                     U(view.looks.size() * sizeof(abi::Look) + data.triangle_ids().chunks * sizeof(abi::Chunk));
-      pools.chunks = data.triangle_ids().chunks;
+      pools.chunks = data.triangle_ids().chunks, pools.copied = data.chunk_count();
       EXPECT_TRUE(data.kept.empty());
     }
     for (bool replay : {false, true}) {
