@@ -157,6 +157,14 @@ class TimePoint(_Anchor):
         return self._said(f"{type(self.item).__name__}.{self.which}")
 
 
+def told(point) -> None:
+    """Notes on the item that `point` names that something other than an item of the timeline asks when it is, so that
+    a frame's own timeline has it as the whole one has (`later.py`)."""
+    item = getattr(point, "item", None) or getattr(point, "narration", None)
+    if item is not None:
+        item.__dict__["_told"] = True
+
+
 def _seconds(v, what: str):
     if isinstance(v, bool) or not isinstance(v, (int, float, Fraction)):
         raise TypeError(f"{what}: seconds, not {type(v).__name__}")
@@ -310,7 +318,8 @@ class Item:
     def _said(self) -> list:
         """What it says of its objects that is no value of progress, from the moment it starts:
         `(what, object, value)`, where `what` is "z_index", "visible", "order" ("front", "back", "last": in
-        front if it is on screen already, or `("under", another)` and `("over", another)`) or "foreground" (whether it is in it)."""
+        front if it is on screen already, or `("under", another)` and `("over", another)`) or "foreground" (whether it is in
+        it; None takes it off as `scene.remove` does: a member that is in it by itself stays)."""
         return self.__dict__.get("_says", ())
 
     def _members_needed(self) -> list:

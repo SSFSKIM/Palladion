@@ -25,6 +25,11 @@ struct Placed {
   double depth = 0;  // everywhere on it
   bool parallel = false, seen = false;  // to the picture; between the near and the far plane
 };
+Affine to_pixels(const std::array<double, 16>& m, U width, U height) {
+  const double w = m[15];
+  return {m[0] / w * .5 * width, m[1] / w * -.5 * height, m[4] / w * .5 * width, m[5] / w * -.5 * height,
+          (m[12] / w * .5 + .5) * width, (.5 - m[13] / w * .5) * height};
+}
 Placed placed(const scene::FrameDescription& d, U card, U step, U width, U height) {
   const auto m = card_clip(d, card, width, height, step);
   const double w = m[15];
@@ -42,14 +47,14 @@ Placed placed(const scene::FrameDescription& d, U card, U step, U width, U heigh
   p.parallel = true;
   p.depth = m[14] / w;
   p.seen = w > 0 && p.depth >= 0 && p.depth <= 1 && m[0] * m[5] != m[1] * m[4];
-  p.to = {m[0] / w * .5 * width, m[1] / w * -.5 * height, m[4] / w * .5 * width, m[5] / w * -.5 * height,
-          (m[12] / w * .5 + .5) * width, (.5 - m[13] / w * .5) * height};
+  p.to = to_pixels(m, width, height);
   return p;
 }
 // The place at a moment of the shutter, 0 to 1. Step s stands at (s + 1/2) / steps; before the first and after the last it
-// goes on as between the two there.
-Affine at_moment(std::span<const Placed> steps, double moment) {
+// goes on as between the two there. A frame described at two moments says itself where the card is at any other.
+Affine at_moment(const scene::FrameDescription& d, U card, std::span<const Placed> steps, double moment, U width, U height) {
   if (steps.size() < 2) return steps[0].to;
+  if (steps.size() == 2) return to_pixels(card_clip_at(d, card, width, height, 16 * moment), width, height);
   const double at = moment * double(steps.size()) - .5;
   const std::size_t from = std::min(std::size_t(std::max(at, 0.)), steps.size() - 2);
   Affine out;
@@ -229,7 +234,7 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
     }
     const Affine& to = at[c][seen_at[0]].to;
     std::vector<Affine> moments;  // and then the shutter's first and its last, as moment_cards.slang goes on to them
-    for (U k = 0; shutter && k < CardPictures::kMoments; ++k) moments.push_back(at_moment(at[c], (k + .5) / CardPictures::kMoments));
+    for (U k = 0; shutter && k < CardPictures::kMoments; ++k) moments.push_back(at_moment(d, c, at[c], (k + .5) / CardPictures::kMoments, width, height));
     if (shutter)
       for (const auto& [end, before] : {std::pair<std::size_t, std::size_t>{0, 1}, {CardPictures::kMoments - 1, CardPictures::kMoments - 2}}) {
         Affine m;
