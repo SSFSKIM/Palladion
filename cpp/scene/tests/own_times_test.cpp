@@ -256,7 +256,7 @@ TEST(SceneOwnTimes, AFormulaSeesWhatStandsAtItsOwnInstant) {
   const auto o = opened(s, span, 48);
   ASSERT_TRUE(o.scene);
   expect_same("formulas of many times", *o.built);
-  EXPECT_EQ(o.scene->formula_counts().formulas, 4u) << "all but the one that follows what is held";
+  EXPECT_EQ(o.scene->formula_counts().formulas, 3u) << "all but the two that follow a thing at another time";
 }
 
 TEST(SceneOwnTimes, UnderAMovingCameraAHeldThingRunsNothing) {

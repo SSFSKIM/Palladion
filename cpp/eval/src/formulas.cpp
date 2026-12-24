@@ -5,8 +5,6 @@
 #include <tuple>
 #include <utility>
 
-#include "own_time.h"
-
 namespace palladion::eval {
 
 using P = S::PropertyId;
@@ -60,7 +58,11 @@ Formulas::Formulas(const SceneEvaluator::Impl& e, std::span<const EvaluatedNode>
     for (std::uint32_t r : step.reads) {
       const auto& x = e.read_entries[r];
       if (x.channel != S::ReadChannel::Property) all = false;
-      else if (source_[r] != kNone && part_[source_[r]] && !(simple[source_[r]] && TimeDomains::holds(e, domain(x.node), d))) all = false;
+      else if (source_[r] == kNone) continue;
+      // `part` 0 of a node with time of its own: not at the times the scene shows of it, which are all that the scene
+      // sees. A reader with another time may see it at one more.
+      else if (const std::uint32_t c = domain(x.node); c != d && c != 0) all = all && d == 0 && !part_[source_[r]];
+      else if (part_[source_[r]] && !simple[source_[r]]) all = false;
     }
     if (!all) continue;
     if (step.kind == EvalStep::Kind::Property)
