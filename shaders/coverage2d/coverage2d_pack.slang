@@ -74,7 +74,7 @@ bool stripped(int2 p, out uint2 cell) {
     uint* strip = all + STRIPS_WORDS;
     cell = uint2(0u);
     if (away >= asfloat(strip[STRIP_NEAR + 1])) return false;
-    for (uint k = 1u; k < all[STRIPS_COUNT] && away < asfloat(strip[STRIP_NEAR]); ++k) strip += STRIP_WORDS;
+    for (uint k = 1u; k < all[STRIPS_COUNT] && away < asfloat(strip[STRIP_NEAR]); ++k) strip = strip + STRIP_WORDS;
     const int n = int(strip[STRIP_CELLS]);
     const float v = float(n) * first - float(int(strip[STRIP_U + 1])), whole = floor(v), part = v - whole;
     const int2 from = int2(a - int(strip[STRIP_U]), int(whole));
