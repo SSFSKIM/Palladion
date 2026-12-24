@@ -31,9 +31,9 @@ from dataclasses import dataclass, fields, replace
 from typing import NamedTuple
 
 from palladion import expr as X
-from palladion.core import ExprPath, Group, PaintUse, SoftPicture, Tracker, WholePicture
+from palladion.core import Density, ExprPath, Group, PaintUse, SoftPicture, Tracker, WholePicture
 from palladion.ir import schema_fb as fb
-from palladion.theme.colors import ManimColor
+from palladion.theme.colors import ManimColor, srgb_to_linear
 
 from . import stepping as _stepping
 from .stepping import CALL
@@ -43,7 +43,7 @@ _IN_CALL = False  # this module's hint that a stepped bake's call is active (`st
 _stepping.register(globals())
 _WHOLE = {int(p.pid): name for name in ("opacity", "layer_opacity", "z_index", "paint_rank", "paint_order") for p in [getattr(Group, name)]}
 _SOLID = frozenset((fb.NodeKind.Surface, fb.NodeKind.SubdivMesh, fb.NodeKind.VolumeField, fb.NodeKind.PointSplatCloud,
-                    fb.NodeKind.ImplicitExpr, fb.NodeKind.Sliced4D, fb.NodeKind.Camera, fb.NodeKind.Light,
+                    fb.NodeKind.ImplicitExpr, fb.NodeKind.Sliced4D, fb.NodeKind.Camera, fb.NodeKind.Light, fb.NodeKind.Density,
                     fb.NodeKind.Tracker))
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
 _LEAST = .02  # of an object's own size: under it a blur gets smaller with it, for a picture has some size
@@ -101,11 +101,12 @@ class Shadow:
 @dataclass(frozen=True)
 class Glow:
     """Light round what an object draws, in its own colours or in `color`. `size` is how far it spreads, in units of the
-    scene; `strength` how bright it is; `white`, from 0 to 1, how nearly white the object itself turns, as a neon tube's
-    middle does, while its light keeps the colour; `mix="linear"` spreads bright colours further."""
+    scene, and .148 where nobody says it, or for a solid as wide as the solid is; `strength` how bright it is; `white`, from 0
+    to 1, how nearly white the object itself turns, as a neon tube's middle does, while its light keeps the colour;
+    `mix="linear"` spreads bright colours further, of what is drawn in 2D."""
 
     color: object = None
-    size: object = .148
+    size: object = None
     strength: object = 1.0
     white: object = 0.0
     mix: str = "srgb"
@@ -114,7 +115,8 @@ class Glow:
         put = lambda name, v: object.__setattr__(self, name, v)  # noqa: E731
         if self.color is not None:
             put("color", _one_color("a glow", self.color))
-        put("size", _number("a glow's size", self.size))
+        if self.size is not None:
+            put("size", _number("a glow's size", self.size))
         put("strength", _number("a glow's strength", self.strength))
         if not is_expr(self.strength) and self.strength * GLOWS[1][1] > _DRAWS:
             raise ValueError(f"a glow's strength is up to {_DRAWS / GLOWS[1][1]:.1f}, not {self.strength:g}")
@@ -127,6 +129,7 @@ class Glow:
 
 # The owner's choices (2026-12-23 and 24). A glow is two pictures: how wide each is, as a share of the glow's size, and how bright.
 GLOWS = ((.25, .75 * 2.1), (1.0, 1.15 * 2.1))
+_SIZE = .148
 _WHITE = 2  # the place after those: the object's own shape in white, over it
 # A shadow is a wide one, and a narrow one that holds the object to what it lies on.
 SHADOWS = (Shadow(), Shadow(opacity=.25, blur=.044, offset=(0.0, -.037)))
@@ -171,6 +174,10 @@ def _node(paint, blend) -> WholePicture:
 # -- making them -------------------------------------------------------------------------------------------------------
 def _made(source, kind: str, spec=None, share: int = 0, like: tuple | None = None, inner: bool = False) -> Cast:
     """A picture of `source` that nobody sees yet, with the numbers `spec` says of it otherwise."""
+    if source.KIND == fb.NodeKind.Surface:
+        from palladion.three_d.air import glow_of
+
+        return glow_of(source, spec, share, _fixed(spec, share))
     lengths = Tracker(label=kind)
     offset = Tracker(label="offset") if kind == "shadow" else None
     fixed = () if spec is None else _fixed(spec, share)
@@ -220,7 +227,8 @@ def _values(cast: Cast, spec, names=None) -> list:
         return [(cast.lengths, "value", (0.0, spec.white))] if said("white") else []
     out = []
     if said("color") and spec.color is not None:
-        out.append((cast.draws[0], "fill_color", tuple(spec.color)[:3]))
+        out.append((cast.draws[0], "base_color", srgb_to_linear(tuple(spec.color)[:3])) if isinstance(cast.draws[0], Density) else
+                   (cast.draws[0], "fill_color", tuple(spec.color)[:3]))
     if cast.kind == "shadow":
         if said("opacity", "strength"):
             v = fold(spec.opacity * spec.strength)
@@ -242,6 +250,10 @@ def tie(h) -> None:
     casts = h.__dict__.get("_casts")
     if not casts or h.node is None:
         return
+    if h.node.KIND == fb.NodeKind.Surface:
+        from palladion.three_d.air import tie_glow
+
+        return tie_glow(h, casts.get("glow", ()))
     src, blur = h.node, casts.get("blur")
     for kind in casts:
         if casts[kind]:
@@ -393,7 +405,7 @@ def gather(scene) -> None:
         at = {id(c): c for c in up.children}
         cast: dict[int, list] = {}  # by the node it is of
         for c in up.children:
-            if c.casts is not None and c.fill_paint is not None and isinstance(c.fill_paint.node, SoftPicture):
+            if c.casts is not None and isinstance(getattr(getattr(c, "fill_paint", None), "node", None), SoftPicture):
                 src = c.fill_paint.node.source
                 if id(src) in at and src.group_part in (fb.Part.Content, fb.Part.Mask):
                     cast.setdefault(id(src), []).append(c)
@@ -499,6 +511,12 @@ def _list(h) -> None:
     from .membership import follow
 
     casts = h.__dict__["_casts"]
+    if h.node.KIND == fb.NodeKind.Surface:  # its glow is its node's child
+        kept = {id(n) for c in _all(casts) for n in (*c.draws, c.lengths)}
+        for n in [n for n in h.node.children if getattr(n, "casts", None) == "glow" and id(n) not in kept]:
+            h.node.children.remove(n)
+            n.parent = None
+        return
     mine = {id(n) for n in h.__dict__.get("_cast_nodes", ())}
     beneath = [n for n in h.__dict__.get("_laid_under", ()) if id(n) not in mine]
     over = [n for n in h.__dict__.get("_laid_over", ()) if id(n) not in mine]
@@ -586,7 +604,11 @@ def _refuse(h, kind: str) -> None:
         raise ValueError(f"{h!r} has no picture of its own to {'blur' if kind == 'blur' else 'give a ' + kind}: put its members "
                          f"in a `P.Layer(...)`, which has one, or say it of each member")
     if h.node.KIND in _SOLID:
-        raise NotImplementedError(f"{h!r}: a {kind} is of what is drawn in 2D")
+        if kind != "glow" or h.node.KIND != fb.NodeKind.Surface:
+            raise NotImplementedError(f"{h!r}: a {kind} is of what is drawn in 2D")
+        from palladion.three_d.air import refuse_glow
+
+        return refuse_glow(h)
     if h.node.group_part == fb.Part.Clip:
         _refuse_clip(h, kind)
     _refuse_apart(h, kind)
@@ -723,6 +745,12 @@ class EffectsMixin:
         return self
 
 
+def _own_size(h) -> float:
+    from palladion.three_d.air import half_sizes
+
+    return 2 * max(half_sizes(h))
+
+
 def _put(ends: list) -> None:
     for n, prop, v in ends:
         setattr(n, prop, v if len(v) > 1 else v[0])
@@ -749,12 +777,16 @@ def say(h, kind: str, given, changes: dict, later: bool, whole: bool = False) ->
         out, new, said_now = [(cast.lengths, "value", (value, 0.0))], cast, value
     else:
         now, like_these = said.get(kind, ((), ()))
+        solid = h.node.KIND == fb.NodeKind.Surface
         specs, like_these = _specs(kind, given, changes, now, like_these)
+        if kind == "glow":
+            specs = tuple(replace(s, size=_own_size(h) if solid else _SIZE) if s.size is None else s for s in specs)
         have, new = list(casts.get(kind, ())), []
         whole = whole or given is not None or not now or not changes  # else what is not said stays as an animation left it
         white = next((s for s in specs if kind == "glow" and (is_expr(s.white) or s.white)), specs[0] if specs else None)
         for spec in specs:
-            for share in (0,) if kind == "shadow" else (0, 1, _WHITE) if spec is white else (0, 1):  # an object is white once
+            wide = (0,) if kind == "shadow" else (1,) if solid else (0, 1)
+            for share in (*wide, _WHITE) if kind == "glow" and spec is white else wide:  # an object is white once
                 like = next((c for c in have if c.fixed == _fixed(spec, share) and c.share == share), None)
                 if share == _WHITE and like is None and not is_expr(spec.white) and spec.white == 0:
                     continue
@@ -767,7 +799,7 @@ def say(h, kind: str, given, changes: dict, later: bool, whole: bool = False) ->
                     like = _made(h.node, kind, spec, share)
                 else:
                     have.remove(like)
-                if kind == "glow":
+                if kind == "glow" and not solid:
                     like = _enough(like, _draws(spec.strength, share))
                     if not later:
                         like = like._replace(draws=like.draws[:_draws(spec.strength, share)])

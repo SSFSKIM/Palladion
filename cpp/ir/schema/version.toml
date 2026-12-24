@@ -52,6 +52,7 @@
 # 59: numbers on a grid: SampledField with its FieldAxis, SampleTime, a shader's field that reads one (ShaderTexture.column,
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
 #     A formula reads one (ExprOp.Field).
-# 60: what a film claims, and on what grounds: Composition.claims (Claim, ClaimSource, ClaimSubject, Grounds).
-version = 60
-fingerprint = "688f7567c2ba69c12d23badc6d15b46952f79f1811eea1570fb304bcc6c3b91b"
+# 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
+# 61: what a film claims, and on what grounds: Composition.claims (Claim, ClaimSource, ClaimSubject, Grounds).
+version = 61
+fingerprint = "5c01e6f5ed8507844ad946f8977fdbe1ae0b0fc6f400638c99f79791aa0c311d"

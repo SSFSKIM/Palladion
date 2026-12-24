@@ -1,0 +1,143 @@
+# Light and mist in the air
+
+> **Parent:** `C12`'s [3D picture](2026-12-24-c12-3d-picture-design.md), step 6a. Measured beforehand in [study 3](../ledgers/2026-12-24-3d-picture-study-3-round-layers.md). Owner: `C12-densities`. Status: being built, 2026-12-24; the sharp frame first.
+
+## What it is for
+
+A lamp glows in fog, hills pale into the sky, the sun falls through a window into a dusty room, a camera passes clouds. Authors build this today from dozens to hundreds of see-through triangles. It looks poor, and it is the dearest thing in our frames: 63 ms for one glow of twelve shells, where a formula takes 0.03.
+
+Afterwards an author places such a thing in a line, with numbers one can guess, and it looks right at the first try. It meets solids, glass, cards, labels and other things in the air correctly, also in motion, and holds still when it should. Tiles without any pay nothing.
+
+## The one idea that everything rests on
+
+**A surface seen through air is `D(s) · light + α · C(s)`.** `s` is its depth, `C(s)` the light that the air sends from the eye up to there, `D(s)` what it lets through. `α`, the surface's opacity, stays as it is. Do this to every surface of a pixel, the solid one included, and any stack of them in any order is exact: what the air sends between two surfaces is a difference of two `C`, and the sum over the stack cancels to exactly that. It holds for each colour channel by itself.
+
+So nothing in the air has a place in the order of surfaces. No walk cuts a ray, no list sorts air among glass, no kernel is made for the two together. Whoever has a surface's light and depth calls one function. Against small steps, with three panes among one to six crossing densities: 0.02 to 0.2 of 255 RMS up to optical depth 1.5, 0.7 at 5.
+
+**Two kinds, which differ in what they do to what lies behind:**
+- **Mist covers.** What is behind it fades into its colour. Haze, clouds, smoke. An author gives it an `opacity`.
+- **Light adds.** It dims no scene light behind it. Glows, halos, cones, shafts. An author gives it a `strength`, 1 being its colour as given, in a line of sight through its middle.
+
+**Which light** (root `I4`): each is scene light, which goes through the look, or shown light, whose colour is what one sees. Shown light lies over what is behind as `screen` does, so two glows never clip.
+
+**Where scene light meets what is shown as it is** (a bare background, a card, a thing without light) the root's "picture at a place of the pixel" holds: with `O` what is shown there, `S` the light that the air sends, `W` what its scene-lit mist covers and `o` what the shown mist before that light lets through (1 without one), one sees `O + (1 − k) · o · look(S / o) + k · W · look(S / W)`, `k = O / (1 − W)` between 0 and 1. Before black it is the light as the look develops it, before white only what mist takes away shows, and so a dark smoke covers a white page. Where the air holds nothing, that is the background itself, to the byte. The view does this itself, surface by surface, since the composite develops a pixel's light but once and doesn't know at which cover it was sent; `shaders/view3d/developed.slang` has the looks' formulas, and ACES, which has none, is taken for the default look there. A lit solid stays light until the composite, but where a shown mist and scene light both lie before it, or a shown light that takes more of one colour than of another: one number for its share of the pixel can say neither. A see-through lit surface keeps its light as well, and there scene light before a shown mist has a part of the pixel, `1 - exp(-m)`, `m` its brightest channel. So a view with scene light in its air is another under another look (`Scene3::air_look`).
+
+When the composite takes four parts from the backdrop, `(O, W, S, C)`, the view hands them on and develops nothing; then light in the air is averaged over the shutter and the lens too, as light.
+
+## The forms
+
+Each has a space of its own in which it is simple, and an ordinary 3D transform puts it into the world. So everything an author can do to a 3D thing works: move, scale, turn, fade, follow a value.
+
+| Kind | Within its space | Its sum along a ray |
+|---|---|---|
+| Ball | `(1 - r²)²` in the unit ball | a polynomial |
+| Halo | `1 / (r² + a²)` times `((1 − r²) / (1 + a²))³`: a tight core and a long weak skirt that ends with no edge to see, since the picture's encoding stretches the dark: what falls to nothing slower than the power 2.4 shows a rim | an arctangent and a polynomial: the factor is what is left of the first when three terms of its series at the rim are taken off |
+| Haze | even, or thinning upwards from a height | linear, or an exponential |
+| Cone, beam, shaft | study 3's | three places, or by pieces |
+| Cloud | many balls of one colour with noise on their outlines | the balls' |
+
+How much shows is stated for a line of sight through the middle, whatever the size and stretch. A haze is stated by the distance at which half of a thing is gone.
+
+**Several at one place.** Each asks, at two places of what is seen of it, how much mist lies before it. Light asks the mist alone, since light dims nothing. So lamps in a haze cost one question each, however many they are.
+
+## How it is made
+
+- *In the frame's description* (`scene::Density` in `Scene3`): kind, light or mist, domain, colour, amount, and where it is at each shutter step. No `FrameSnapshot` holds one.
+- *By the processor, for each frame* (`air.cpp`): a record of 32 bytes for each; a row of 64 for each and each moment, the line of sight in its own space as a function of the distance; and for each tile of 16 x 16 pixels one bit for each. All of it stands behind the view's own uniforms, so no pass, no node and no list that can overflow. A cloud of thousands of balls, or one whose places the GPU works out (`engine.rows`), will want the bits from a pass; that can replace this behind the same bytes.
+- *In the shaders* (`air.slang`): `airSum(air, place, distance)`. Its callers are the pixel's opaque samples, flat cards, and the raster of see-through surfaces. Each module that asks has a twin without the question (`images_step::with_air`), and the twins' pipelines stand one behind the other. A frame without air uses the plain ones alone. In one with air, a view's resolve runs both, each over its own list of tiles of 8 x 8, which the processor writes.
+- *Where the air shows light as it is before a see-through lit surface,* a fragment, which holds one kind, splits in two: the surface with less opacity, and right behind it the air's light. Together they are exact.
+
+### Under motion blur
+
+Until the shutter's one view stands (the 3D picture's design, section 4), a frame with something in its air takes a view for every step of the shutter, each seen through the air as it is at that step. That is exact, and dear.
+
+In the one view, a pixel looks for the thing that each moment shows it. What is stored of things is their own light, without the air. The air is asked afterwards, for the distance at which the thing was found and for that moment:
+
+- **Moments in a row that find one thing are asked together**, at the middle of their time, as often as what lies there passes by its own width while they last. An even haze before a thing that keeps its distance asks once.
+- **Each of a pixel's samples has its own distance** at an edge. A pixel that is half a dark cube and half a bright sky far behind it would be given one distance for both, and an outline would show round every solid thing in a haze.
+- **A tile whose air changes is never copied** from the sharp picture. One bit for each tile says so.
+- Cards at moments ask directly: each is drawn at each moment anyway.
+
+The same work once stood in the lookup between two views, which now goes (commit 961dcbeec0: the air at moments, how often a tile asks, `SHUTTER_AIR` in `shaders/regions/shutter.slang`): within 0.55 to 1.3 of 255 RMS of 64 steps, about what the lookup itself was off by without air.
+
+## Bodies that are marched: clouds, gas, an author's shader in space
+
+*Settled 2026-12-25 with `C12-package-shaders`, the schema's owner and `Palladion-advisor`; nothing built yet.* What a formula can't sum (a cloud that holds up in a film, the gas of an explosion, [a function of the author's](2026-12-25-shader-in-space.md)) is walked through in steps, by a kernel of its own and before the view is resolved. The whole question is what that kernel leaves behind for those who ask.
+
+**It leaves the way the body fills up along each line of sight, and not one sum with one distance.** For each pixel, eight places along the ray, at equal shares of *cover and light together*, each counted as a part of its own end value, so that a body that only shines has places too. For each place: the distance, the cover so far, and the light so far. Then `D(s)` and `C(s)` are known at any distance, by a search among eight and a mix, and a marched body answers what a haze answers: to a solid's four samples, to panes, cards and labels, and to other layers that lie in it. So:
+
+- **Nothing jumps** when a pane, a plane or another cloud passes through a body. With one distance for the whole, it stands before the body in one frame and behind it in the next.
+- **No edges have to be laid back.** The kernel knows nothing of the solids, its answer has soft outlines, and each sample of the full picture asks it with its own depth. Half size costs no halo round a solid thing.
+- **One walk serves all ends,** so an author's function needs no form with several, and no `at`.
+- **What rests needs no second walk:** the answer depends on the body, the camera and the lamps alone.
+
+*How the eight are found.* The end value is known only at the end, so the walk keeps more places than eight as it goes (12, 16 or 24, to be measured: registers) and merges the least of the neighbours. The marching helper does that for authors too, by a variable of its module's own. Where nobody reported, a closed formula, the kernel asks for the whole first, then for eight pieces, then halves the piece that adds the most.
+
+*Sets.* All clouds of the engine are one walk and one set. Each body of an author's has its own set, and the reading joins them by distance, as it joins the air's layers.
+
+*Size.* An author's body is drawn at full size unless `detail=` says less, since a thread or a hard edge doesn't survive half; clouds at half. As halves the eight cost 82 MB at 1080p at full size and 21 at half, for each frame in flight, four times that at 4K. To be measured, whether the picture shows it: light with a shared exponent (8 bytes a place instead of 12 with cover and distance), distances between the body's near and far end in fewer bits, storage for the tiles of the box alone.
+
+*Two cases to try before the form is fixed:* a thin bright sheet in a wide haze, and a gap between two sheets with a pane in it, through which no light may run.
+
+What it costs: the part of a body behind a wall is walked for nothing. A list of tiles that a solid shuts out, from the raster's depth, can leave that out later.
+
+**Blur:** one walk in the middle of the shutter. A moment asks where the body was at the pixel then, each share by its own distance, so that a near cloud goes by faster than a far one behind it, by the ways of its node and of the camera. An author asks for more moments where something inside the function moves fast.
+
+**A cloud** has three layers of form, each finer than the last: the author's balls, or a heap grown from a size and a seed, laid into a grid of its own when its shape changes; a tileable noise in space that eats billows into it; and a finer one that frays the edges and fades with distance, so that nothing crawls. **Its light:** the sun through a grid of how much cloud lies on the way, by one sweep; light scattered many times by the sum of a few ever flatter and ever deeper reaching terms, checked against paths traced to the end; the sky from above and the ground from below by how open a place is that way. The same grid says how much of the sun reaches what stands under the cloud.
+
+**Judged against photographs,** in motion, by three cases: a heap cloud before a blue sky with the sun behind it, its rim bright and its belly dark; a storm from above at the day's edge; a camera that flies through a thin layer. The closed form of many soft balls stays for far and small clouds, if it is told from the marched one only up close.
+
+**A gas** is the same walk with the numbers of a sampled field in place of the balls, and a rule from numbers to light that is the author's own, free and steep: in the explosion light as the fourth power of the density gave threads where a proportional one gave fog, and its finest detail is a formula multiplied into the stored numbers.
+
+## In Python
+
+Settled with C3 and C5 so far: `strength` for what adds, `opacity` for what covers, `glow=True` as an object's own word as in 2D, `P.Halo` for light round a bare point, `unlit=True` for a colour as given.
+
+A foggy street:
+```python
+for x in range(-20, 21, 8):
+    self.add(P.Light(at=(x, 4, 5), glow=True, beam=True))
+self.add(P.Haze(half_at=40, color="#2a3040"))
+```
+A planet with its atmosphere:
+```python
+planet = P.Sphere(ORIGIN, 2, glow=P.Glow(color=P.BLUE, size=.4))
+```
+Light through a church window:
+```python
+self.add(P.LightShaft(window, direction=(1, 0, -1), length=12, color="#ffd9a0", strength=.4))
+```
+Clouds that a camera passes:
+```python
+cloud = P.Cloud(points, radius=radii, detail=.5)
+self.play(self.camera.animate.move_to((0, 0, 40)))
+```
+
+## Order of building
+
+1. The sharp frame: ball, halo and haze, seen through by solids, glass and cards, also in a frame with shadows (`engine.lit3d`).
+2. Blur, in every step of the shutter; then in its one view, on `c12/one-view`. The cards at moments follow `C12-cards`' branch.
+3. The package's node, its evaluation, the SDK.
+4. Cone, beam, shaft. *Done 2026-12-25, with 1 to 3 but for the one view.* Then the place for marched bodies, and clouds in it.
+5. Bands in dark gradients on 8-bit outputs (with C4); nothing crawls in motion.
+6. Metal. Then glass balls and ellipsoids; the air's grid, for things that shade a shaft, with 3d-light.
+
+## Asked for by the science films
+
+From `science-animation`'s shots, 2026-12-25. Times are an L40S's; an L4 takes three to five times as long.
+
+- **Balls of a molecule** (before the clouds): 4,516 atoms over 55 px across, 574 residues at 55 to 35, 160 balls at 35 to 25, 64 at 25 to 15; closer in, 16 balls and a skin never pass. Coarser sets come out 2 to 13% too bright, which one number for each corrects; a hard swap shows, one spread over four frames doesn't. Leaving out what is hidden matters more than fewer balls: of 4,552 placed, 385 are seen. By rays against boxes with the hit by formula .23 to .5 ms, mesh-shader squares with the depth by formula .5 to .7.
+- **Lines of light, stars and the aurora** are `C12-lines-3d`'s (2026-12-25).
+- **Gas from a grid** of 512: mixed once a frame into one of 256, and one reading a step, 4 ms at 1080p; 8 bits are enough, and a grid of 128 shows.
+
+## An author's own
+
+`2026-12-25-shader-in-space.md`: a package's shader says what a ray meets between two distances. To the air it is one more kind of layer, whose light, share let through and place its own kernel has put down for the pixel; `C12-package-shaders` builds that. A solid by a formula, which that page leaves room for, and the balls of a molecule are to share one kernel. The light that an atmosphere has only where the sun reaches it waits for this too, or for a halo that knows where its light comes from.
+
+## Accepted when
+
+- Every form, alone and together, before and behind solids, glass and cards, is within 4 of 255 of many small steps at any pixel and 0.4 RMS, on both GPUs.
+- A frame without air has the bytes and the time it had.
+- A glow over the whole picture costs at most 0.05 ms sharp and 0.3 blurred at 1080p on an L4. (2026-12-25: the first layer .31, each further one .05; a lamp .12; a frame has .68 without. What the first one pays is the long way that its tiles take, four samples read and four pictures written. *Later, expected −.25:* where a frame has neither glass nor blur, the finish asks the air itself.)
+- A solid's edge, a pane and a card that pass slowly through a marched body show no jump from frame to frame.
+- The four scenes above, written by an author who has read only the guide, look right without tuning.

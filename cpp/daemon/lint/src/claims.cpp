@@ -123,9 +123,12 @@ std::vector<std::string> spoken_figures(const Speech& speech) {
   return out;
 }
 
-// Whether the pictures tell if a node shows: a path, a text or a surface, not a lamp or a tracker.
+// What is drawn in space: a surface, light or mist in the air.
+bool solid(S::NodeKind k) { return k == S::NodeKind::Surface || k == S::NodeKind::Density; }
+
+// Whether the pictures tell if a node shows: a path, a text or what is in space, not a lamp or a tracker.
 bool judged(S::NodeKind k) {
-  return k == S::NodeKind::Path2D || k == S::NodeKind::Text || k == S::NodeKind::Equation || k == S::NodeKind::Glyph || k == S::NodeKind::Surface;
+  return solid(k) || k == S::NodeKind::Path2D || k == S::NodeKind::Text || k == S::NodeKind::Equation || k == S::NodeKind::Glyph;
 }
 
 }  // namespace
@@ -141,7 +144,7 @@ std::vector<char> drawn_nodes(const Elements& e, const eval::EvaluatedScene& s, 
     const eval::EvaluatedNode& n = s.nodes[i];
     const S::NodeKind kind = e.nodes[i]->kind_type();
     if (e.unpainted[i] || !judged(kind) || !n.visible || !eval::opacity_shows(n.opacity)) continue;
-    if (kind != S::NodeKind::Surface) {
+    if (!solid(kind)) {
       if (!(n[P::TrimStart][0] < n[P::TrimEnd][0]) ||  // not begun to be drawn
           !(eval::fill_shows(n[P::FillOpacity][0]) || eval::stroke_shows(eval::stroke_width(n), n[P::StrokeOpacity][0])))
         continue;
