@@ -409,7 +409,7 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
         std::string file = std::string(to) + "/blur-" + name + "." + what + ".ppm";
         std::ranges::replace(file, ' ', '-');
         if (FILE* f = std::fopen(file.c_str(), "wb")) {
-          std::fprintf(f, "P6 %u %u 255\n", s.width, s.height);
+          std::fprintf(f, "P6 %u %u 255\n", s.width, U(bytes->size() / 4 / s.width));
           for (std::size_t i = 0; i < bytes->size(); i += 4) std::fwrite(bytes->data() + i, 1, 3, f);
           std::fclose(f);
         }
@@ -420,6 +420,25 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
     EXPECT_LE(now.most, today.most + 20);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+/// The mean light, encoded, of what Paved and Lines show where a pixel holds several of their stones or lines, by the
+/// share of the ground that each of their colours has.
+std::array<double, 3> far_colour(Shot::Case what) {
+  std::array<double, 3> to;
+  for (U c = 0; c < 3; ++c) {
+    double light = 0;
+    if (what == Shot::Paved) {
+      const double stones = .976 * .976;
+      light = (1 - stones) * linear_of(std::array{.2, .19, .18}[c]);
+      for (U k = 0; k < 4; ++k) light += stones / 4 * linear_of(std::array{.86, .82, .74}[c] - .04 * k);
+    } else {  // nine thin ones and a wide one in 5 m, each way, over the background
+      const double one = (9 * .024 + .06) / 5, lines = 1 - (1 - one) * (1 - one);
+      light = lines * linear_of(std::array{.95, .9, .8}[c]) + (1 - lines) * linear_of(std::array{.13, .27, .41}[c]);
+    }
+    to[c] = 255 * encoded_of(light);
+  }
+  return to;
 }
 
 TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
@@ -465,8 +484,20 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
     EXPECT_EQ(draw.ran.contains("coverage2d.layer"), s.which != Shot::Drawn);
     EXPECT_EQ(draw.ran.contains("coverage2d.cards"), leans || (s.which != Shot::Kept && !s.turned));
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .cards = Ask::Cards::PicturesUnordered}, unordered));
+    const bool ground = s.what == Shot::Paved || s.what == Shot::Lines;
+    if (ground) {  // 18 to 30 m away; there the finer frame below is off itself, and nearer it is right
+      for (U c = 0; c < 3; ++c) {
+        double light = 0, by_paths = 0;
+        for (U i = 60 * s.width; i < 63 * s.width; ++i) light += linear_of(pictures[i * 4 + c] / 255.), by_paths += linear_of(paths[i * 4 + c] / 255.);
+        const double got = 255 * encoded_of(light / (3 * s.width)), want = far_colour(s.what)[c];
+        std::printf("[cards] %-20s far off: %.1f, the paths %.1f, the colour there %.1f\n", name, got, 255 * encoded_of(by_paths / (3 * s.width)), want);
+        EXPECT_NEAR(got, want, 1.5);
+      }
+      for (auto* v : {&paths, &pictures, &unordered}) v->erase(v->begin(), v->begin() + std::ptrdiff_t(75 * s.width * 4));
+      fine.erase(fine.begin(), fine.begin() + std::ptrdiff_t(75 * s.fine * s.width * s.fine * 4));
+    }
     std::vector<Exact> exact(paths.size());
-    for (U y = 0; y < s.height; ++y)
+    for (U y = 0; y < exact.size() / 4 / s.width; ++y)
       for (U x = 0; x < s.width; ++x)
         for (U c = 0; c < 3; ++c) {
           double light = 0, sum = 0;
@@ -489,7 +520,7 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
         std::string file = std::string(to) + "/" + name + "." + what + ".ppm";
         std::ranges::replace(file, ' ', '-');
         if (FILE* f = std::fopen(file.c_str(), "wb")) {
-          std::fprintf(f, "P6 %u %u 255\n", s.width, s.height);
+          std::fprintf(f, "P6 %u %u 255\n", s.width, U(bytes->size() / 4 / s.width));
           for (std::size_t i = 0; i < bytes->size(); i += 4) std::fwrite(bytes->data() + i, 1, 3, f);
           std::fclose(f);
         }
