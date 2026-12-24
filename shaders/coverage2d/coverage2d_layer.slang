@@ -33,7 +33,7 @@ float4 layerHeld(float4 c0, float4 c1, float4 c2, float4 c3, float4 c4, float t)
     const float slope = min(8.0f * abs(both), 1.0f) * (0.25f * (t * t - t));
     const float edge = both >= 0.0f ? clamp(1.0f - 4.0f * moves, 0.0f, 1.0f) : 0.0f;
     // Of the line between the two beside it alone: so it is none at both ends, where the next cell's begins.
-    const float share = clamp(1.0f - way, 0.0f, 1.0f), rise = max(t - share, 0.0f) - (1.0f - share) * t;
+    const float rest = clamp(way, 0.0f, 1.0f), rise = max(t - (1.0f - rest), 0.0f) - rest * t;  // no 1 - clamp(1 - way): a driver folds it
     return d * (slope + edge * (rise - slope));
 }
 // What a pixel's two sides cut off a line of eight cells, the first of them two before its first, other than by their shares.

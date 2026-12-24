@@ -50,7 +50,7 @@ Four held_to(const Four* c, float t) {
   const float slope = std::min(8.f * std::fabs(both), 1.f) * (.25f * (t * t - t));
   const float edge = both >= 0.f ? std::clamp(1.f - 4.f * moves, 0.f, 1.f) : 0.f;
   // Of the line between the two beside it alone: so it is none at both ends, where the next cell's begins.
-  const float share = std::clamp(1.f - way, 0.f, 1.f), rise = std::max(t - share, 0.f) - (1.f - share) * t;
+  const float rest = std::clamp(way, 0.f, 1.f), rise = std::max(t - (1.f - rest), 0.f) - rest * t;  // no 1 - clamp(1 - way): a driver folds it
   Four out;
   for (size_t i = 0; i < 4; ++i) out[i] = d[i] * (slope + edge * (rise - slope));
   return out;
