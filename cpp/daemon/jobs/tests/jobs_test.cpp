@@ -563,12 +563,12 @@ TEST(Jobs, APlanTheDaemonRemembersSaysTheCurvesItCouldNotResolve) {
     ir::Diagnostics d;
     const PackagePlan plan = again ? planned(file.hash, sharp) : plan_of(file, sharp, d);
     ASSERT_TRUE(plan) << again;
-    EXPECT_FALSE(plan->loose.empty());
-    report_loose(file, plan->loose, d, 2, 5);
+    EXPECT_FALSE(plan->loose().empty());
+    report_loose(file, plan->loose(), d, 2, 5);
     ASSERT_EQ(d.items().size(), 1u) << again;
     EXPECT_EQ(d.items()[0].code->code, "PLOT_APPROXIMATE");
     EXPECT_NE(d.items()[0].message.find("frames 2 to 4"), std::string::npos) << d.items()[0].message;
-    report_loose(file, plan->loose, d, 5, 5);  // no frame of it
+    report_loose(file, plan->loose(), d, 5, 5);  // no frame of it
     EXPECT_EQ(d.items().size(), 1u);
   }
 }
