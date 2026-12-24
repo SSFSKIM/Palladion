@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <map>
+#include <iterator>
 #include <mutex>
 #include <thread>
 
@@ -461,8 +462,11 @@ struct Overlay::Impl {
     return sum;
   }
 
-  // Row j at a level, of the pixels that `wanted` names (null: all of them).
-  void row(Work& w, int k, int j, bool ground, const std::uint8_t* wanted, Rgba* out) const {
+  // Row j at a level, pixel by pixel: `cell(i, edges)` with w.cell, w.wind and w.candidates made for pixel i, `edges`
+  // whether an edge runs in it. Left out are pixels that `wanted` doesn't name (null: none), and one that is covered
+  // like the pixel before it, neither having an edge, where `like_before(i)` takes it.
+  template <class Like, class Cell>
+  void walk(Work& w, int k, int j, const std::uint8_t* wanted, Like&& like_before, Cell&& cell) const {
     cut_row(level(k), j, w.cuts);
     w.carries.clear();
     std::size_t next = 0;
@@ -478,44 +482,90 @@ struct Overlay::Impl {
     };
     for (; next < w.cuts.size() && w.cuts[next].column < 0; ++next) carry(w.cuts[next].cut);
     settle();
-    bool same = false;  // the pixel before had no edge, and one colour all over
-    Rgba flat;
+    bool still = false;  // since a pixel that was made, no edge
     for (int i = 0; i < picture.width; ++i) {
       const std::size_t first = next;
       while (next < w.cuts.size() && w.cuts[next].column == i) ++next;
       const bool edges = next > first;
-      if (wanted == nullptr || wanted[i] != 0) {
-        if (!edges && same) {
-          out[i] = flat;
-        } else {
-          w.cell.clear();
-          w.wind.clear();
-          for (std::size_t c = first; c < next; ++c) {
-            w.cell.push_back(w.cuts[c].cut);
-            w.wind[w.cuts[c].cut.region] = 0;
-          }
-          for (const Carry& c : w.carries) {
-            w.wind[c.region] = 0;
-            int n = 0;
-            for (std::size_t s = 0; s + 1 < c.steps.size(); ++s) {
-              n += c.steps[s].second;
-              if (n != 0) w.cell.push_back({double(i), c.steps[s].first, double(i), c.steps[s + 1].first, n, c.region});
-            }
-          }
-          find_candidates(w);
-          const bool plain = constant(w.candidates);
-          if (!plain) add_seams(w, i, j, k);
-          out[i] = pixel(w, i, j, k, ground);
-          same = !edges && plain;
-          flat = out[i];
+      if ((wanted == nullptr || wanted[i] != 0) && (edges || !still || !like_before(i))) {
+        w.cell.clear();
+        w.wind.clear();
+        for (std::size_t c = first; c < next; ++c) {
+          w.cell.push_back(w.cuts[c].cut);
+          w.wind[w.cuts[c].cut.region] = 0;
         }
+        for (const Carry& c : w.carries) {
+          w.wind[c.region] = 0;
+          int n = 0;
+          for (std::size_t s = 0; s + 1 < c.steps.size(); ++s) {
+            n += c.steps[s].second;
+            if (n != 0) w.cell.push_back({double(i), c.steps[s].first, double(i), c.steps[s + 1].first, n, c.region});
+          }
+        }
+        find_candidates(w);
+        cell(i, edges);
+        still = !edges;
       }
       if (edges) {
-        same = false;
+        still = false;
         for (std::size_t c = first; c < next; ++c) carry(w.cuts[c].cut);
         settle();
       }
     }
+  }
+
+  void row(Work& w, int k, int j, bool ground, const std::uint8_t* wanted, Rgba* out) const {
+    bool plain = false;
+    Rgba flat;
+    walk(
+        w, k, j, wanted,
+        [&](int i) {
+          if (plain) out[i] = flat;
+          return plain;
+        },
+        [&](int i, bool edges) {
+          plain = constant(w.candidates);
+          if (!plain) add_seams(w, i, j, k);
+          out[i] = flat = pixel(w, i, j, k, ground);
+          plain = plain && !edges;
+        });
+  }
+
+  // For points: each row as runs of pixels covered alike, and pixels with edges.
+  struct Run {
+    int first = 0;                         // it goes on to the next one's
+    std::vector<std::uint32_t> draws;      // that cover all of it; of a pixel with edges, that may cover a point
+    std::vector<Cut> cell;                 // of a pixel with edges
+  };
+  mutable std::once_flag indexed;
+  mutable std::vector<std::vector<Run>> rows;
+  const std::vector<Run>& runs(int j) const {
+    std::call_once(indexed, [&] {
+      level(1);
+      std::vector<std::vector<Run>> made(static_cast<std::size_t>(picture.height));
+      parallel_for(picture.height, options.threads, [&](int y) {
+        Work w(*this);
+        auto& out = made[std::size_t(y)];
+        walk(w, 1, y, nullptr, [](int) { return true; }, [&](int i, bool edges) {
+          if (edges) {
+            out.push_back({i, w.candidates, w.cell});
+            return;
+          }
+          for (auto& [r, n] : w.wind) n = 0;
+          for (const Cut& c : w.cell) w.wind[c.region] = c.dir;
+          find_covering(w);
+          out.push_back({i, w.covering, {}});
+        });
+      });
+      rows = std::move(made);
+    });
+    return rows[std::size_t(j)];
+  }
+  // The run that a pixel lies in; null outside the picture.
+  const Run* run(int i, int j) const {
+    if (i < 0 || j < 0 || i >= picture.width || j >= picture.height) return nullptr;
+    const auto& r = runs(j);
+    return &*std::prev(std::upper_bound(r.begin(), r.end(), i, [](int v, const Run& q) { return v < q.first; }));
   }
 };
 
@@ -581,35 +631,37 @@ OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
 
 Rgba Overlay::at(double x, double y) const {
   const Impl& m = *impl_;
-  const auto& level = m.level(1);
-  const int j = int(std::floor(y));
-  Impl::Work w(m);
-  for (std::uint32_t r = 0; r < level.outlines.size(); ++r) {
-    int n = 0;
-    const Outline& o = level.outlines[r];
-    for (std::uint32_t k : o.row(j)) {
-      const Edge& e = o.edges[k];
-      if (e.ya <= y && y < e.yb && x_at(e, y) <= x) n += e.dir;
-    }
-    if (n != 0) w.wind[r] = n;
+  const double i = std::floor(x), j = std::floor(y);
+  if (!(i >= 0 && j >= 0 && i < m.picture.width && j < m.picture.height)) return {};
+  const Impl::Run& run = *m.run(int(i), int(j));
+  if (run.draws.empty()) return {};
+  mix::Mixer mixer(m.picture, m.shaders);
+  if (run.cell.empty()) return mixer(run.draws, x, y, false);
+  // How often each region winds about the point: what lies to its left.
+  std::vector<std::pair<std::uint32_t, int>> wind;
+  for (const Cut& c : run.cell) {
+    if (!(c.y0 <= y && y < c.y1) || (c.x0 > x && c.x1 > x)) continue;
+    if (c.x0 + (y - c.y0) * ((c.x1 - c.x0) / (c.y1 - c.y0)) > x) continue;
+    const auto it = std::find_if(wind.begin(), wind.end(), [&](const auto& w) { return w.first == c.region; });
+    if (it == wind.end())
+      wind.emplace_back(c.region, c.dir);
+    else
+      it->second += c.dir;
   }
-  m.find_candidates(w);
-  m.find_covering(w);
-  return w.mixer(w.covering, x, y, false);
+  const auto in = [&](std::uint32_t r) {
+    return std::any_of(wind.begin(), wind.end(), [&](const auto& w) { return w.first == r && m.filled(r, w.second); });
+  };
+  std::vector<std::uint32_t> covering;
+  for (std::uint32_t d : run.draws) {
+    const Draw& draw = m.picture.draws[d];
+    if (in(draw.region) && std::all_of(draw.clips.begin(), draw.clips.end(), in)) covering.push_back(d);
+  }
+  return covering.empty() ? Rgba{} : mixer(covering, x, y, false);
 }
 
 bool Overlay::nothing(int x, int y) const {
-  const Impl& m = *impl_;
-  const auto& level = m.level(1);
-  std::vector<ColumnCut> cuts;
-  m.cut_row(level, y, cuts);
-  std::map<std::uint32_t, int> wind;
-  for (const ColumnCut& c : cuts) {
-    if (c.column == x) return false;
-    // With no cut in the pixel a region winds alike all down its left side: at the row's top.
-    if (c.column < x && c.cut.y0 <= y && c.cut.y1 > y) wind[c.cut.region] += c.cut.dir;
-  }
-  return std::all_of(wind.begin(), wind.end(), [](const auto& e) { return e.second == 0; });
+  const Impl::Run* run = impl_->run(x, y);
+  return run == nullptr || run->draws.empty();
 }
 
 }  // namespace palladion::reference

@@ -45,13 +45,13 @@ class Overlay {
   /// The whole frame, or the pixels that `only` names (a byte each, not zero); the others are left at zero.
   OverlayImage draw(Ground ground, const std::uint8_t* only = nullptr) const;
 
-  /// The composite at a point of the frame on nothing, and its alpha alone. Thread-safe; for many points
-  /// in one pixel. A curve is met as the chords of the finest level that `draw` uses at first (within
+  /// The composite at a point of the frame on nothing, and its alpha alone; nothing outside the frame.
+  /// Thread-safe, and quick after the first call, which finds every pixel's edges. A curve is met as the chords of the finest level that `draw` uses at first (within
   /// 0.0005 pixel of it).
   Rgba at(double x, double y) const;
   double alpha(double x, double y) const { return at(x, y).a; }
 
-  /// Whether no region has an edge or cover in pixel (x, y): the overlay is nothing all over it.
+  /// Whether no draw reaches pixel (x, y): the overlay is nothing all over it.
   bool nothing(int x, int y) const;
 
  private:

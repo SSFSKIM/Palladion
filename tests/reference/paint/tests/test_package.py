@@ -55,20 +55,28 @@ def refused(tmp_path, *nodes):
     return drawn(tmp_path, *nodes, status=3)
 
 
-def drawn(tmp_path, *nodes, status=0):
+def made(tmp_path, *nodes):
     s = Scene(fps=10, background=GROUND, frame_height=H / U)
     s.add(*nodes)
     s.timeline = s.seq(s.beat(1))
     (tmp_path / "s.wire").write_bytes(s.to_wire())
     built = subprocess.run([PLD_IR, "build", tmp_path / "s.wire", "-o", tmp_path / "s.pldn"], capture_output=True, text=True)
     assert built.returncode == 0, built.stdout + built.stderr
-    common = [tmp_path / "s.pldn", "--frame", "0", "--size", f"{W}x{H}"]
-    p = subprocess.run([EXACT, *common, "--threads", "2", "--out", tmp_path / "out"], capture_output=True, text=True)
+    return [tmp_path / "s.pldn", "--frame", "0", "--size", f"{W}x{H}"]
+
+
+def ran(*command, status=0):
+    p = subprocess.run([str(c) for c in command], capture_output=True, text=True)
     assert p.returncode == status, p.stdout + p.stderr
+    return p.stderr if status else p.stdout
+
+
+def drawn(tmp_path, *nodes, status=0):
+    frame = made(tmp_path, *nodes)
+    said = ran(EXACT, *frame, "--threads", "2", "--out", tmp_path / "out", status=status)
     if status:
-        return p.stderr
-    judged = subprocess.run([JUDGE, *common, "--pixels", "40", "--threads", "2"], capture_output=True, text=True)
-    assert judged.returncode == 0, judged.stdout + judged.stderr
+        return said
+    ran(JUDGE, *frame, "--pixels", "40", "--threads", "2")
     assert json.loads((tmp_path / "out/record.json").read_text())["values_over_tolerance"] == 0
     return np.fromfile(tmp_path / "out/picture.f32", dtype="<f4").reshape(H, W, 3)
 
@@ -189,3 +197,47 @@ def test_what_is_not_drawn_is_named(tmp_path):
     p.add(soft)
     p.fill_paint = N.PaintUse(soft)
     assert "blurred picture" in refused(tmp_path, p, lamp)
+
+
+def on_cards(frame, x, y, per_unit=37):
+    """Each card at a point of its plane: whether it is lit, and its premultiplied colour and alpha there."""
+    out = []
+    for text in ran(JUDGE, *frame, "--cards", per_unit, "--local", f"{x},{y}").splitlines():
+        assert "definition" not in text, text
+        _, kind, *numbers = text.split()
+        out.append((kind == "lit", [float(v) for v in numbers]))
+    return out
+
+
+def test_a_card_is_a_picture_in_its_own_plane(tmp_path):
+    ink = box(1, -1, 3, 1, (1, 0, 0), .5)
+    ink.translation = (.5, 0., 0.)
+    rule = line([(-3, 0), (0, 0)], (0, 0, 1), .2)
+    rule.scale = (1., 9., 1.)
+    paper = N.Group(box(-4, -2, 4, 2, (1, 1, 1)), ink, rule, embedding="planar_in_world", domain="scene")
+    paper.translation, paper.scale, paper.opacity = (7., 8., 9.), (2., 2., 2.), .5
+    title = box(0, 0, 1, 1, (0, 1, 0))
+    sign = N.Group(box(0, 0, 2, 1, (0, 1, 1)), embedding="planar_in_world")
+    frame = made(tmp_path, paper, sign, title, N.Camera())
+    # Opacity acts on each draw; the paper's own place and scale are its `world`, not its picture's.
+    (lit, got), (other, _) = on_cards(frame, 2, 0)
+    assert lit and not other
+    close(got, [.25 + .75 * .5, .75 * .5, .75 * .5, .25 + .75 * .5])
+    (_, inside), _ = on_cards(frame, -2, .09)
+    (_, outside), _ = on_cards(frame, -2, .11)
+    close(inside, [.25, .25, .75, .75])
+    close(outside, [.5] * 4)
+    (_, beside), (_, shade) = on_cards(frame, .5, 2.5)[0], on_cards(frame, .5, .5)[1]
+    close(beside, [0.] * 4)
+    close(shade, [0, 1, 1, 1])
+    # On the screen there is the title alone, and a flat frame is refused.
+    close([float(v) for v in ran(JUDGE, *frame, "--screen", "84.5,40.5").split()], [0, 1, 0, 1])
+    close([float(v) for v in ran(JUDGE, *frame, "--screen", "84.5,50.5").split()], [0.] * 4)
+    assert "3D" in ran(EXACT, *frame, "--out", tmp_path / "out", status=3)
+
+
+def test_what_leaves_its_card_is_named(tmp_path):
+    leaves = box(-1, -1, 1, 1)
+    leaves.translation = (0., 0., .5)
+    frame = made(tmp_path, N.Group(leaves, embedding="planar_in_world"), N.Camera())
+    assert "off its card's plane" in ran(JUDGE, *frame, "--cards", 10, "--local", "0,0", status=3)

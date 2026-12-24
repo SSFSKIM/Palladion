@@ -2,6 +2,8 @@
 //
 //   pld-exact-judge PACKAGE --frame N --size WxH [--pixels N] [--seed S] [--threads N]
 //   pld-exact-judge PACKAGE --frame N --size WxH --tell X,Y    (what covers the middle of that pixel)
+//   pld-exact-judge PACKAGE --frame N --size WxH --screen X,Y  (the overlay of a frame with 3D, at a point)
+//   pld-exact-judge PACKAGE --frame N --cards PPU --local X,Y  (each card at a point of its own plane)
 //
 // Takes N pixels, most of them where something changes from one pixel to the next, and for each the mean of
 // 16 batches of 256 points. Exit status 1 where one is further off than the two errors allow.
@@ -56,13 +58,17 @@ int main(int argc, char** argv) {
     long long frame = -1;
     int width = 0, height = 0, pixels = 400, threads = std::max(1, int(std::thread::hardware_concurrency()) / 4);
     unsigned seed = 1;
-    std::string tell;
+    std::string tell, screen, local;
+    double per_unit = 0;
     while (a.more()) {
       const std::string k = a.next("argument");
       if (k == "--frame") frame = std::stoll(a.next(k));
       else if (k == "--size") std::tie(width, height) = cli::parse_size(a.next(k));
       else if (k == "--pixels") pixels = std::stoi(a.next(k));
       else if (k == "--tell") tell = a.next(k);
+      else if (k == "--screen") screen = a.next(k);
+      else if (k == "--local") local = a.next(k);
+      else if (k == "--cards") per_unit = std::stod(a.next(k));
       else if (k == "--seed") seed = unsigned(std::stoul(a.next(k)));
       else if (k == "--threads") threads = std::stoi(a.next(k));
       else package = k;
@@ -70,8 +76,35 @@ int main(int argc, char** argv) {
     ir::Diagnostics said;
     const auto opened = eval::OpenedPackage::open(read_file(package), said);
     const eval::SceneEvaluator* evaluator = opened ? opened->evaluator(said) : nullptr;
-    if (evaluator == nullptr) throw std::runtime_error("the package does not open");
-    const Picture f = picture_of(opened->container(), *evaluator, evaluator->evaluate(evaluator->grid().frame_start(frame)), width, height);
+    if (evaluator == nullptr) {
+      for (const auto& d : said.items()) std::cerr << d.to_json() << "\n";
+      return 2;
+    }
+    const auto scene = evaluator->evaluate(evaluator->grid().frame_start(frame));
+    const auto point = [](const std::string& v) {
+      const std::size_t comma = v.find(',');
+      return P2{std::stod(v.substr(0, comma)), std::stod(v.substr(comma + 1))};
+    };
+    const auto say = [&](const Overlay& o, P2 p) {
+      const Rgba v = o.at(p.x, p.y), w = at_point(o.picture(), p, false);
+      std::printf("%.6f %.6f %.6f %.6f", v.r, v.g, v.b, v.a);
+      const double off = std::max({std::fabs(v.r - w.r), std::fabs(v.g - w.g), std::fabs(v.b - w.b), std::fabs(v.a - w.a)});
+      std::printf(off < 1e-6 ? "\n" : " (points of the definition: %.6f %.6f %.6f %.6f)\n", w.r, w.g, w.b, w.a);
+    };
+    if (!screen.empty()) {
+      say(Overlay(screen_picture(opened->container(), *evaluator, scene, width, height)), point(screen));
+      return 0;
+    }
+    if (per_unit > 0) {
+      for (Card& c : cards(opened->container(), *evaluator, scene, per_unit)) {
+        const P2 q = point(local);
+        std::printf("%u %s ", c.node, c.display_referred ? "display" : "lit");
+        const P2 p{c.origin.x + per_unit * q.x, c.origin.y - per_unit * q.y};
+        say(Overlay(std::move(c.picture)), p);
+      }
+      return 0;
+    }
+    const Picture f = picture_of(opened->container(), *evaluator, scene, width, height);
     if (!tell.empty()) {
       const std::size_t comma = tell.find(',');
       const P2 p{std::stod(tell.substr(0, comma)) + 0.5, std::stod(tell.substr(comma + 1)) + 0.5};

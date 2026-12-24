@@ -19,3 +19,10 @@ add_executable(pld-exact-judge tools/pld_exact_judge.cpp)
 target_compile_options(pld-exact-judge PRIVATE -Wall -Wextra)
 target_link_libraries(pld-exact-judge PRIVATE pld_reference_paint_scene pld_reference_paint_points pld_reference)
 set_target_properties(pld-exact-judge PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# Packages made by the SDK, their pixels worked out by hand; and what the sources include.
+add_test(NAME pld_reference_paint_packages
+  COMMAND "${PLD_PYTHON3}" -m pytest -q "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+set_tests_properties(pld_reference_paint_packages PROPERTIES LABELS reference
+  ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/python;PALLADION_BUILD=${CMAKE_BINARY_DIR}")

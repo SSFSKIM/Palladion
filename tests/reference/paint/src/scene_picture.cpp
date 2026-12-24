@@ -123,6 +123,9 @@ std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Point
   return out;
 }
 
+enum class Of { Flat, Screen, Card };
+constexpr std::uint32_t kNone = 0xFFFFFFFFu;
+
 struct Maker {
   const ir::Container& package;
   const eval::SceneEvaluator& evaluator;
@@ -133,6 +136,8 @@ struct Maker {
   double unit = 1;     // pixels a frame unit
   std::vector<std::vector<std::uint32_t>> children;
   std::vector<std::uint32_t> roots;
+  Of of = Of::Flat;
+  std::uint32_t card = kNone;  // of a Card: its node
 
   const S::Node& node(std::uint32_t i) const { return *c.nodes()->Get(i); }
   std::string name(std::uint32_t i) const {
@@ -142,6 +147,39 @@ struct Maker {
     return s;
   }
   [[noreturn]] void refuse(std::uint32_t i, const std::string& what) const { throw Refused(name(i) + ": " + what); }
+
+  // The card that a node lies on: itself or its nearest ancestor that says it is in the world's plane.
+  std::uint32_t card_of(std::uint32_t i) const {
+    for (std::int32_t p = std::int32_t(i); p >= 0; p = node(std::uint32_t(p)).parent())
+      if (node(std::uint32_t(p)).embedding() == S::Embedding::PlanarInWorld) return std::uint32_t(p);
+    return kNone;
+  }
+  // Whether the picture being made holds the node's own drawing.
+  bool mine(std::uint32_t i) const {
+    const S::Embedding e = scene.nodes[i].embedding;
+    if (of == Of::Card) return e == S::Embedding::PlanarInWorld && card_of(i) == card;
+    if (e == S::Embedding::Screen) return true;
+    if (of == Of::Flat) refuse(i, "a drawing in the world: 3D");
+    return false;
+  }
+  // The product of the transforms from below `above` down to the node; nothing where it isn't under it.
+  std::optional<eval::Mat4> below(std::uint32_t above, std::uint32_t i) const {
+    eval::Mat4 m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    for (std::uint32_t k = i; k != above; k = std::uint32_t(node(k).parent())) {
+      m = product(scene.nodes[k].local, m);
+      if (node(k).parent() < 0) return std::nullopt;
+    }
+    return m;
+  }
+  // The node's transform into the picture's units: the frame's, or the card's own.
+  Affine placed(std::uint32_t i) const {
+    if (of != Of::Card) return flat(scene.nodes[i].world);
+    const eval::Mat4 m = below(card, i).value();
+    const double size = std::max({std::fabs(m[0]), std::fabs(m[1]), std::fabs(m[4]), std::fabs(m[5])});
+    if (std::fabs(m[2]) > 1e-9 * size || std::fabs(m[6]) > 1e-9 * size || std::fabs(m[14]) > 1e-9)
+      refuse(i, "a drawing off its card's plane");
+    return flat(m);
+  }
 
   double property(std::uint32_t i, S::PropertyId id) const { return scene.nodes[i][id][0]; }
 
@@ -231,16 +269,12 @@ struct Maker {
     return std::uint32_t(out.regions.size() - 1);
   }
 
-  // The node's transform into scene units: the scene is what lies under the view group, or the world.
+  // The node's transform into scene units, in which a path's ends are compared: what lies under the view group, the
+  // world, or a card's own.
   Affine into_scene(std::uint32_t i) const {
-    const std::uint32_t view = c.view_group();
-    if (view == 0xFFFFFFFFu) return flat(scene.nodes[i].world);
-    eval::Mat4 m = scene.nodes[i].local;
-    for (std::int32_t p = node(i).parent();; p = node(std::uint32_t(p)).parent()) {
-      if (p < 0) return flat(scene.nodes[i].world);  // not under it
-      if (std::uint32_t(p) == view) return flat(m);
-      m = product(scene.nodes[std::size_t(p)].local, m);
-    }
+    if (of != Of::Card && c.view_group() != kNone)
+      if (const auto m = below(c.view_group(), i)) return flat(*m);
+    return placed(i);
   }
 
   std::uint32_t stroke_region(std::uint32_t i, const std::vector<Run>& runs, const Affine& m, double width) {
@@ -317,12 +351,12 @@ struct Maker {
     return p;
   }
 
+  bool lit(std::uint32_t i) const { return scene.nodes[i].domain == S::RadiometricDomain::SceneReferred; }
+
   void leaf(std::uint32_t i, std::uint32_t group, const std::vector<std::uint32_t>& clips) {
     const eval::EvaluatedNode& n = scene.nodes[i];
     const S::Node& s = node(i);
     if (n.geometry.kind == eval::NodeGeometry::Kind::None) return;
-    if (n.embedding != S::Embedding::Screen) refuse(i, "a drawing in the world");
-    if (n.domain == S::RadiometricDomain::SceneReferred) refuse(i, "a drawing in scene light");
     const auto held = [](double v) { return std::isnan(v) ? 0.0 : std::clamp(v, 0.0, 1.0); };
     const double opacity = held(n.opacity);
     const double fill = held(n[S::PropertyId::FillOpacity][0]) * opacity;
@@ -330,8 +364,11 @@ struct Maker {
     const double width = n[S::PropertyId::StrokeWidth][0] * n.stroke_scale;
     const S::Path2D* p = s.kind_as_Path2D();
     if (!(fill > 0) && !(stroke > 0 && width > 0)) return;
+    if (!mine(i)) return;
+    if (of == Of::Card ? lit(i) != lit(card) : lit(i))
+      refuse(i, of == Of::Card ? "a drawing in another light than its card" : "a drawing on the screen in scene light");
     if (p && p->source_type() == S::PathSource::LatticeLines) refuse(i, "the lines of a lattice");
-    const Affine m = times(frame, flat(n.world));
+    const Affine m = times(frame, placed(i));
     for (double v : m)
       if (!std::isfinite(v)) refuse(i, "a transform that is not finite");
     const std::vector<Run> runs = path(i);
@@ -384,6 +421,9 @@ struct Maker {
       case S::NodeKind::RadialGradient:
       case S::NodeKind::SoftPicture:
       case S::NodeKind::ImagePaint: return;
+      case S::NodeKind::Surface:
+        if (of == Of::Flat && n.opacity > 0) refuse(i, "a surface: 3D");
+        return;
       default:
         if (n.opacity > 0) refuse(i, std::string("a ") + S::EnumNameNodeKind(s.kind_type()));
         return;
@@ -401,10 +441,11 @@ struct Maker {
       const S::Path2D* p = node(*clip).kind_as_Path2D();
       if (!p) refuse(*clip, "a clip that is no path");
       if (p->source_type() == S::PathSource::LatticeLines) refuse(*clip, "a lattice as a clip");
-      const Affine m = times(frame, flat(scene.nodes[*clip].world));
+      const Affine m = times(frame, placed(*clip));
       clips.push_back(fill_region(path(*clip), m, p->fill_rule() == S::FillRule::EvenOdd));
     }
     const std::size_t before = out.draws.size();
+    const std::uint32_t outer = group;
     if (s.blend() != S::BlendMode::Normal || s.isolate() || mask || !solid_layer(i)) {
       Group g;
       g.parent = group;
@@ -418,6 +459,9 @@ struct Maker {
     leaf(i, group, clips);
     sort(content);
     for (std::uint32_t k : content) subtree(k, group, clips);
+    if (of == Of::Screen && outer == 0 && group != 0 && out.draws.size() > before && s.blend() != S::BlendMode::Normal &&
+        s.blend() != S::BlendMode::Plus)
+      refuse(i, std::string("blends as ") + S::EnumNameBlendMode(s.blend()) + " with the 3D below it");
     if (mask && out.draws.size() > before) {
       Group g;
       g.parent = group;
@@ -430,14 +474,7 @@ struct Maker {
     }
   }
 
-  void make(int width, int height) {
-    out.width = width;
-    out.height = height;
-    const double fw = c.frame_size()->x(), fh = c.frame_size()->y();
-    unit = height / fh;
-    if (!(std::fabs(width / fw - unit) <= 1e-6 * unit))
-      throw Refused("a size of another shape than the scene's frame, " + std::to_string(fw) + " by " + std::to_string(fh));
-    frame = {width / fw, 0, 0, -unit, 0.5 * width, 0.5 * height};
+  void begin() {
     out.background = {c.background()->x(), c.background()->y(), c.background()->z()};
     for (double& v : out.background) v = std::clamp(v, 0.0, 1.0);
     if (c.generated() && c.generated()->size() > 0) throw Refused("a generated clip");
@@ -451,17 +488,118 @@ struct Maker {
         roots.push_back(i);
     }
     sort(roots);
+  }
+
+  void make(int width, int height) {
+    begin();
+    out.width = width;
+    out.height = height;
+    const double fw = c.frame_size()->x(), fh = c.frame_size()->y();
+    unit = height / fh;
+    if (!(std::fabs(width / fw - unit) <= 1e-6 * unit))
+      throw Refused("a size of another shape than the scene's frame, " + std::to_string(fw) + " by " + std::to_string(fh));
+    frame = {width / fw, 0, 0, -unit, 0.5 * width, 0.5 * height};
     for (std::uint32_t i : roots) subtree(i, 0, {});
   }
+
+  // The box of what region r can cover.
+  static std::array<double, 4> box_of(const Region& r) {
+    std::array<double, 4> b{INFINITY, INFINITY, -INFINITY, -INFINITY};
+    const auto take = [&](P2 p) {
+      b = {std::min(b[0], p.x), std::min(b[1], p.y), std::max(b[2], p.x), std::max(b[3], p.y)};
+    };
+    for (const Contour& k : r.contours) {
+      take(k.start);
+      for (const Segment& s : k.segments)
+        for (int q = 0; q < s.degree; ++q) take(s.p[std::size_t(q)]);
+    }
+    // A miter reaches limit / 2 widths from its corner, a square cap's corner 0.71.
+    const double grow = r.stroke ? r.half_width * std::max(1.5, r.join == Join::Miter ? r.miter_limit : 0) : 0;
+    return {b[0] - grow, b[1] - grow, b[2] + grow, b[3] + grow};
+  }
+
+  // The card of node i, or nothing where it shows nothing.
+  std::optional<Card> make_card(std::uint32_t i, double pixels_per_unit) {
+    if (!scene.nodes[i].visible) return std::nullopt;
+    of = Of::Card;
+    card = i;
+    unit = pixels_per_unit;
+    frame = {unit, 0, 0, -unit, 0, 0};
+    begin();
+    subtree(i, 0, {});
+    if (out.draws.empty()) return std::nullopt;
+    if (node(i).blend() != S::BlendMode::Normal) refuse(i, "a card with a blend mode");
+    for (std::int32_t p = node(i).parent(); p >= 0; p = node(std::uint32_t(p)).parent()) {
+      const std::uint32_t k = std::uint32_t(p);
+      const bool acts = std::any_of(children[k].begin(), children[k].end(), [&](std::uint32_t q) {
+        return (node(q).part() == S::Part::Clip || node(q).part() == S::Part::Mask) && scene.nodes[q].visible;
+      });
+      if (acts || node(k).blend() != S::BlendMode::Normal || property(k, S::PropertyId::LayerOpacity) != 1)
+        refuse(i, "a card in a group that shows as one (" + name(k) + ")");
+    }
+    // Each draw reaches as far as its shape; the whole is moved so that it starts at the picture's corner.
+    std::array<double, 4> b{INFINITY, INFINITY, -INFINITY, -INFINITY};
+    for (const Draw& d : out.draws) {
+      const auto r = box_of(out.regions[d.region]);
+      b = {std::min(b[0], r[0]), std::min(b[1], r[1]), std::max(b[2], r[2]), std::max(b[3], r[3])};
+    }
+    if (!(b[0] <= b[2])) return std::nullopt;
+    if (!(b[2] - b[0] < 1e5 && b[3] - b[1] < 1e5)) refuse(i, "a card too large for its scale");
+    const P2 by{std::ceil(-b[0]) + 1, std::ceil(-b[1]) + 1};
+    for (Region& r : out.regions)
+      for (Contour& k : r.contours) {
+        k.start = k.start + by;
+        for (Segment& s : k.segments)
+          for (P2& q : s.p) q = q + by;
+      }
+    for (Draw& d : out.draws) {
+      auto& g = d.paint.to_gradient;
+      g[4] -= g[0] * by.x + g[2] * by.y;
+      g[5] -= g[1] * by.x + g[3] * by.y;
+    }
+    Card made;
+    made.node = i;
+    made.display_referred = !lit(i);
+    made.world = scene.nodes[i].world;
+    made.pixels_per_unit = unit;
+    made.origin = by;
+    made.box = {b[0] + by.x, b[1] + by.y, b[2] + by.x, b[3] + by.y};
+    out.width = int(std::ceil(made.box[2])) + 1;
+    out.height = int(std::ceil(made.box[3])) + 1;
+    made.picture = std::move(out);
+    return made;
+  }
 };
+
+Maker maker(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene) {
+  return {package, evaluator, scene, *package.package()->composition(), {}, {}, 1, {}, {}, Of::Flat, kNone};
+}
 
 }  // namespace
 
 Picture picture_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
                    int width, int height) {
-  Maker m{package, evaluator, scene, *package.package()->composition(), {}, {}, 1, {}, {}};
+  Maker m = maker(package, evaluator, scene);
   m.make(width, height);
   return std::move(m.out);
+}
+
+Picture screen_picture(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
+                       int width, int height) {
+  Maker m = maker(package, evaluator, scene);
+  m.of = Of::Screen;
+  m.make(width, height);
+  return std::move(m.out);
+}
+
+std::vector<Card> cards(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
+                        double pixels_per_unit) {
+  std::vector<Card> out;
+  const auto& nodes = *package.package()->composition()->nodes();
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (nodes.Get(i)->embedding() == S::Embedding::PlanarInWorld)
+      if (auto made = maker(package, evaluator, scene).make_card(i, pixels_per_unit)) out.push_back(std::move(*made));
+  return out;
 }
 
 }  // namespace palladion::reference
