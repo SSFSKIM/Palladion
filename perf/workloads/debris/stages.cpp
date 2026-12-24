@@ -162,8 +162,8 @@ void holds(const scene::FrameDescription& d, Row& row) {
     if (step) overlay = std::max(overlay, double(step->draws.size()));
   std::size_t draws = 0, cards = 0, lamps = 0;
   if (d.scene3) {
-    draws = d.scene3->draws.size(), cards = d.scene3->cards.size(), lamps = d.scene3->lamps.size();
-    for (const auto& x : d.scene3->draws) glass += x.translucent, formulas += x.kind != scene::Draw3::Kind::Mesh;
+    draws = d.scene3->draw_count, cards = d.scene3->cards.size(), lamps = d.scene3->lamps.size();
+    d.scene3->each_draw([&](U, const scene::Draw3& x) { glass += x.translucent, formulas += x.kind != scene::Draw3::Kind::Mesh; });
     for (const auto& c : d.scene3->cards) content += double(c.content->draws.size());
   }
   row.add("holds_2d", overlay), row.add("holds_3d", double(draws)), row.add("holds_glass", glass), row.add("holds_formulas", formulas);
@@ -250,14 +250,16 @@ void cpu(const Given& g, const Scene& scene, Row& row) {
     if (roots.two_views) (void)view3d::ShutterData(data);
     const auto t5 = Clock::now();
     scene::Scene3 again = *d->scene3;
+    again.runs.clear(), again.draw_count = 0;
     const auto t6 = Clock::now();
-    for (auto& x : again.draws) scene::seal(x);
+    for (const auto& p : d->scene3->runs) again.add(p.run->serial ? p.run : scene::make_run3(p.run->draws));  // those that are the frame's own
     const auto t7 = Clock::now();
     require(scene::scene3_hash(again) == d->scene3->hash, "the section's hash differs");
     const auto t8 = Clock::now();
-    described = double(d->scene3->draws.size());
-    description_mb = double(d->scene3->draws.size() * sizeof(scene::Draw3)) / 1e6;
-    for (const auto& x : d->scene3->draws) description_mb += double(x.model.capacity() * sizeof(scene::Mat4)) / 1e6;
+    described = double(d->scene3->draw_count), description_mb = 0;
+    for (const auto& p : d->scene3->runs)
+      if (!p.run->serial)
+        for (const auto& x : p.run->draws) description_mb += double(sizeof(x) + x.model.size() * sizeof(x.model[0])) / 1e6;
     if (!i) {  // the first frame moves everything, and is no later one's cost
       row.add("first_describe_ms", ms(t1 - t0)), worker_mb = double(worker.state_bytes()) / 1e6;
       continue;
