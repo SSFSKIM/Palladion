@@ -33,6 +33,15 @@ def test_an_error_that_stands_still_changes_nothing_and_the_standards_own_is_tak
     assert flicker["difference"]["rms"] == 1 and flicker["change"]["rms"] == 2
 
 
+def test_a_view_that_is_swapped_shows_as_a_tiles_step():
+    exact, zero = panned(0, 0), np.zeros((N, H, W, 3))
+    engine = exact.copy()
+    engine[5:, :80, 100:] += 3
+    got = stretch.numbers(exact, zero, engine)["step"]
+    assert got["to_frame"] == 5 and got["at"] == [147, 45] and .5 < got["oklab"] < 1.5
+    assert stretch.numbers(exact, zero, exact+3)["step"]["oklab"] == 0
+
+
 def test_a_value_whose_error_nobody_knows_counts_nowhere():
     exact = panned(0, 0)
     error = np.zeros(exact.shape)
@@ -83,17 +92,26 @@ def test_a_stretch_is_judged_and_shown(tmp_path, monkeypatch):
     standard(tmp_path/"gearbox", exact)
     (drawn/"delivered").mkdir(parents=True)
     (drawn/"values.jsonl").write_text('{"frame": 300}\n')
-    (drawn/"drawn.json").write_text(json.dumps(dict(scene="gearbox", first=300, count=N, forms=dict(delivered={}))))
+    (drawn/"drawn.json").write_text(json.dumps(dict(scene="gearbox", first=300, count=N, fps=60, forms=dict(delivered={}))))
     for f, p in enumerate(exact, 300):
         stretch.write_png(drawn/"delivered"/f"{f}.png", (p+1).round().astype("u1"))
-    monkeypatch.setattr(stretch, "visible", lambda exact, engine: dict(whole=9.5, place=9.))
+    seen = dict(whole=9.5, place=9., paused=dict(whole=9.4, place=8.))
+    monkeypatch.setattr(stretch, "visible", lambda exact, engine, fps, dark=False: seen)
+    monkeypatch.setattr(stretch, "viewer", lambda fps: lambda a, b: 9.9 if np.array_equal(a, b) else 9.1)
     result = stretch.judge(tmp_path/"gearbox", drawn)
     row = result["judged"]["delivered"]
     assert row["difference"]["rms"] == pytest.approx(1, abs=.08) and result["unlike"] == {}
-    assert "| `gearbox`, 8 frames | delivered | 9.50 | 9.00 |" in stretch.table([result])
+    assert "| `gearbox`, 8 from 300 | delivered | **9.50, 9.00** | 9.50, 9.00 | 9.40, 8.00 | 9.10, " in stretch.table([result])
     probe = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=width,height,nb_read_frames", "-of", "csv=p=0", drawn/"gearbox-delivered.mp4"],
                            check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
     assert probe == f"{4*W},{4*H},{8*N}"
+    again = stretch.compare(tmp_path/"gearbox", drawn/"delivered", 60, tmp_path/"compared")  # the same from folders alone
+    for k in ("difference", "change", "step", "parts"):
+        assert again["judged"]["delivered"][k] == row[k]
+    (tmp_path/"one").mkdir()
+    (drawn/"delivered/303.png").rename(tmp_path/"one/303.png")
+    still = stretch.compare(tmp_path/"gearbox", tmp_path/"one", 60, tmp_path/"still")
+    assert still["judged"]["one"]["change"] is None and "| – | " in stretch.table([still])
     (tmp_path/"gearbox/303/record.json").unlink()
     with pytest.raises(SystemExit, match="has only"):
         stretch.judge(tmp_path/"gearbox", drawn, partly=True)
