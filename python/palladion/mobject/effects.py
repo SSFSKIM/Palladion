@@ -41,7 +41,7 @@ from .values import fold, is_expr
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
-_WHOLE = {int(p.pid): name for name in ("opacity", "layer_opacity", "z_index", "paint_rank", "paint_order") for p in [getattr(Group, name)]}
+_WHOLE = {int(p.pid): name for name in ("opacity", "layer_opacity", "z_index", "paint_rank", "paint_order", "brightness") for p in [getattr(Group, name)]}
 _SOLID = frozenset((fb.NodeKind.Surface, fb.NodeKind.SubdivMesh, fb.NodeKind.VolumeField, fb.NodeKind.PointSplatCloud,
                     fb.NodeKind.ImplicitExpr, fb.NodeKind.Sliced4D, fb.NodeKind.Camera, fb.NodeKind.Light,
                     fb.NodeKind.Tracker))
@@ -622,10 +622,12 @@ def cuts(h) -> None:
 class EffectsMixin:
     """What every object says of its shadow, its glow and its blur. In `.animate` each says what it becomes."""
 
-    def _first_effects(self, shadow, glow, blend="normal") -> None:
+    def _first_effects(self, shadow, glow, blend="normal", brightness=1) -> None:
         """What a constructor is given of them."""
         if blend != "normal":
             self.set_blend(blend)
+        if is_expr(fold(brightness)) or brightness != 1:
+            self.set_brightness(brightness)
         if shadow is not None and shadow is not False:
             self.set_shadow(shadow)
         if glow is not None and glow is not False:
