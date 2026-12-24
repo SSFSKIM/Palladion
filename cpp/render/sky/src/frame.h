@@ -7,6 +7,7 @@
 #include "palladion/graph/exec.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/prepare.h"
+#include "palladion/render/view3d/takes.h"
 
 namespace palladion::render::sky {
 
