@@ -605,13 +605,18 @@ class Shapes:
     def _shared(self) -> None:
         """What an animation writes on a leaf that has a part with no partner it writes on that too, where it acts on what
         that belongs to."""
+        from palladion.mobject.animate import fills
+
         c, taken = self.compiler, self._written
         self._written = []
         for its in self._parts.values():
             for pair in its:  # as many colours in a gradient as the leaf's
                 if len(pair.leaves) == 1 and gradients.takes_gradients(pair.leaves[0]):
                     gradients.alike(pair.node, pair.leaves[0])
+        fill = {(id(item), id(leaf)) for item, _, leaf, prop, _ in taken if prop == "fill_opacity"}
+        filled: dict[int, bool] = {}  # pair id -> whether it has a fill, for what gives an opacity to what has one
         for item, again, leaf, prop, node in taken:
+            view = self._view(item, leaf) if prop in ("fill_opacity", "stroke_opacity") else {}
             for pair in self._parts[id(leaf)]:
                 if item is pair.shape.item or self.began(item, pair.shape.item) or not self._holds(item, pair.node):
                     continue
@@ -622,9 +627,23 @@ class Shapes:
                 elif node is not leaf:
                     on = dict(zip(map(id, gradients.nodes_of(leaf)), gradients.nodes_of(on), strict=True))[id(node)]
                 c.current = item
+                has = filled.get(id(pair), pair.target.handle is None or fills(pair.target.handle))
+                if view.get("_as_filled"):
+                    if prop == "stroke_opacity" and has and (id(item), id(leaf)) not in fill:
+                        again(on, "fill_opacity")
+                    elif prop == "fill_opacity" and not has:
+                        continue
+                elif prop == "fill_opacity" and "_unfilled" in view:
+                    filled[id(pair)] = not view["_unfilled"]
                 again(on)
         self._stay_behind()
         c.current = None
+
+    @staticmethod
+    def _view(item, leaf) -> dict:
+        """What the chain `item` plays, if it does, records of the object that `leaf` draws."""
+        views = getattr(getattr(getattr(item, "target", item), "_views", None), "views", {})
+        return next((vars(v) for v in views.values() if any(n is leaf for n in (v._real.node, *v._real._paint_nodes()))), {})
 
     # -- a part of an object that is acted on alone
     def _reach(self, h, item=None) -> frozenset:

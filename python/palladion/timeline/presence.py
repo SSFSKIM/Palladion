@@ -28,7 +28,7 @@ from functools import cmp_to_key
 
 from palladion.core import Node
 from palladion.core import timing as T
-from palladion.core.nodes import outline_exprs
+from palladion.core.nodes import Group, outline_exprs
 from palladion.ir.diagnostics import DiagnosticError
 
 from .animation import Animation, Item, Parallel, Sequential, played
@@ -917,13 +917,20 @@ class PresenceMixin:
             while n.parent is not None:
                 n = n.parent
             acted.add(id(n))
+        keys, apart = {x.key for x in self.core.root.children}, set()  # what a key names among the scene's own stays that
         for end in self.shapes.ends():
             n = end
-            while n.parent is not None and n.parent is not self.core.root:
+            while n.parent is not None and n.parent is not self.core.root and id(n.parent) not in apart:
                 n = n.parent
             if n.parent is None and n is not self.core.root and n.type_name != "Scene" \
                     and (id(n) not in acted or id(end) in into):
-                self.core.root.add(n)
+                if n.key is not None and n.key in keys:
+                    self.core.root.add(own := Group(type_name="End"))
+                    apart.add(id(own))
+                    own.add(n)
+                else:
+                    self.core.root.add(n)
+                    keys.add(n.key)
                 n.visible = 0.0
                 self.__dict__.setdefault("_kept_off", set()).add(id(n))
             if id(n) in self.__dict__.get("_kept_off", ()):
