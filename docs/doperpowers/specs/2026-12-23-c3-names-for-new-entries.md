@@ -142,6 +142,21 @@ waves = P.ShaderVolume("waves.slang", size=(18, 8, 3), unlit=True, moments=8, de
 
 Of every shader's constructor only its own parameters are taken; any other keyword is a value of the shader's, and one named as a parameter goes into `values={...}`.
 
+**Footage** (2026-12-25, for C7, which builds it; [the page](2026-12-25-footage.md)).
+
+```python
+lake = P.VideoMobject("lake.mp4", width=14)                       # begins when it comes on screen, with its sound
+bird = P.VideoMobject("bird.mov", trim=(2, 5.5), speed=.5, loop=True, sound=False)
+wall = P.Box(4, .1, 2.2, color=P.VideoPaint("lake.mp4"))
+scene.play(lake.animate.set(speed=0))                             # held; speed=1 goes on from there
+scene.play(shot)                                                  # what scene.video gave: fills the frame while it plays
+scene.add(P.VideoMobject(shot, width=4))                          # or stands there
+```
+
+What the author writes decides, and never what else is in the scene. `duration` is readable; `time=` is the second of the file it shows, by any value.
+
+**What a film claims** (agreed with C8 on 2026-12-25; being built; [the page](2026-12-25-what-a-film-claims.md)). `source=` (a name, a `P.Source`, a list) and `unit=` where numbers and pictures come in; `scene.claim(sentence, "measured" | "computed" | "interpolated" | "staged" | "not established" | "left out", source=, model=, about=, value=, valid_for=, outside=, changed=, checked=)`; `scene.sources()` for the credits.
+
 **The finish of the picture** (words agreed with C4 on 2026-12-24; being built by C4). They are the camera's, plain or animated, and the same words serve a whole film where `look` is given:
 
 ```python
