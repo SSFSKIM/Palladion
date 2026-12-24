@@ -149,7 +149,7 @@ bool SceneEvaluator::Impl::prepare_domains(
   }
   // What is seen from where. Two scenes, domain b's and that of one around it, c, both at b's time, differ in the nodes of
   // the domains between them alone, and of what is in those; and any scene in which b stands at that time holds what is
-  // b's own.
+  // b's own, but that a domain further in, as which the scene is seen, stands in it at the scene's time (further_in).
   const auto held_between = [&](std::uint32_t from, std::uint32_t d) {  // a shown_frame below `from`, down to d
     for (; d != from; d = domains[d].parent)
       if (domains[d].shown) return true;
@@ -167,10 +167,21 @@ bool SceneEvaluator::Impl::prepare_domains(
     });
     return here ? kHere : c;
   };
+  std::vector<char> holds_one(domains.size(), 0);  // whether a domain is further in
+  for (std::uint32_t d = 1; d < domains.size(); ++d) holds_one[domains[d].parent] = 1;
+  const auto further_in = [&](std::uint32_t b, auto&& each) {
+    bool out = false;
+    if (holds_one[b]) each([&](std::uint32_t node) { out = out || (domain_of[node] != b && made.holds(b, domain_of[node])); });
+    return out;
+  };
   for (const EvalStep& step : order) {
     const std::uint32_t b = domain_of[step.node];
-    if (b == 0) continue;
     for (const std::uint32_t r : step.reads) {
+      if (further_in(b, [&](auto&& take) { each_moving(*this, read_entries[r], take); })) {
+        if (domains[b].further_in.empty()) domains[b].further_in.assign(read_entries.size(), 0);
+        domains[b].further_in[r] = 1;
+      }
+      if (b == 0) continue;
       const std::uint32_t c = seen(b, [&](auto&& take) { each_moving(*this, read_entries[r], take); });
       if (c == kHere) continue;
       if (domains[b].seen_from.empty()) domains[b].seen_from.assign(read_entries.size(), kHere);
@@ -180,20 +191,22 @@ bool SceneEvaluator::Impl::prepare_domains(
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     NodePrep& p = nodes[i];
     const std::uint32_t b = domain_of[i];
-    if (b == 0) continue;
     const auto set = [&](std::shared_ptr<const NodePrep::PaintPrep>& use) {
       if (!use) return;
-      const std::uint32_t c = seen(b, [&](auto&& take) {
+      const auto each = [&](auto&& take) {
         constexpr P blur[] = {P::BlurSigma};
         if (!still(*this, use->node, use->image ? std::span<const P>(kImageProps)
                                      : use->soft ? std::span<const P>(blur) : std::span<const P>(kGradientProps)))
           take(use->node);
         for (const std::uint32_t s : use->stops)
           if (!still(*this, s, kStopProps)) take(s);
-      });
-      if (c == kHere) return;
+      };
+      const std::uint32_t c = b == 0 ? kHere : seen(b, each);
+      const bool in = further_in(b, each);
+      if (c == kHere && !in) return;
       auto own = std::make_shared<NodePrep::PaintPrep>(*use);
       own->seen_from = c;
+      own->further_in = in;
       use = std::move(own);
     };
     set(p.fill_paint);
@@ -215,6 +228,10 @@ void SceneEvaluator::Impl::stand_at(EvaluatedScene& scene, std::int64_t t, const
     for (std::size_t k = 1; k < domains.size(); ++k)
       if (!domains[k].seen_from.empty()) scene.domains[k].reads.assign(read_entries.size(), 0.0);
   }
+  if (d != 0)  // what those around it read of it, or of others in them, is not what it sees
+    for (std::uint32_t k = d; k != 0;)
+      if (k = domains[k].parent; !domains[k].further_in.empty() && scene.domains[k].reads.empty())
+        scene.domains[k].reads.assign(read_entries.size(), 0.0);
   for (DomainState& s : scene.domains) {
     s.made = false;
     s.has_read.assign(s.reads.size(), 0);
@@ -234,6 +251,14 @@ void SceneEvaluator::Impl::follow(EvaluatedScene& later, const EvaluatedScene& f
   later.in_frame.clear();
   stand_at(later, t, {}, first.domain);
   for (std::size_t d = 0; d < domains.size(); ++d) later.domains[d].reads = first.domains[d].reads;
+}
+
+std::uint32_t SceneEvaluator::Impl::taken_from(const StepScene& scene, std::uint32_t seen_from, bool further_in) const {
+  EvaluatedScene& state = scene.state;
+  const std::uint32_t b = scene.reader;
+  if (seen_from == kHere && further_in && TimeDomains::holds(*this, b, state.domain)) return b;
+  if (seen_from == state.domain && domain(state, b).same_instant(state.domains[seen_from])) return kHere;
+  return seen_from;
 }
 
 const DomainState& SceneEvaluator::Impl::domain(EvaluatedScene& scene, std::uint32_t d) const {

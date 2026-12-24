@@ -2119,18 +2119,17 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, cons
   constexpr double nan = std::numeric_limits<double>::quiet_NaN();
   // What a domain sees of the scene outside it, at its own time: this scene's where that is the scene's (own_time.h).
   EvaluatedScene& state = scene.state;
-  const std::vector<std::uint32_t>* seen_from =
-      scene.reader == state.domain || domains[scene.reader].seen_from.empty() ? nullptr : &domains[scene.reader].seen_from;
+  const TimeDomain* its = scene.reader == state.domain ? nullptr : &domains[scene.reader];
   for (std::uint32_t r : reads) {
     if (scene.has_read[r]) continue;
-    if (const std::uint32_t c = seen_from ? (*seen_from)[r] : kHere; c != kHere) {
-      const DomainState& at = domain(state, scene.reader);
-      if (c != state.domain || !at.same_instant(state.domains[c])) {
-        scene.reads[r] = state.views->read(c, at, r);
+    if (its)
+      if (const std::uint32_t c = taken_from(scene, its->seen_from.empty() ? kHere : its->seen_from[r],
+                                             !its->further_in.empty() && its->further_in[r]);
+          c != kHere) {
+        scene.reads[r] = state.views->read(c, domain(state, scene.reader), r);
         scene.has_read[r] = 1;
         continue;
       }
-    }
     const ReadEntry& e = read_entries[r];
     // Every read of a group takes its component now, a live one for a live read, a
     // capture for a capture (a frame takes no capture).
@@ -2571,9 +2570,8 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
   };
   const auto of = [&](const NodePrep::PaintPrep& use) {
     EvaluatedScene& state = scene.state;
-    if (use.seen_from == kHere || scene.reader == state.domain) return from(use, scene);
-    const DomainState& at = e.domain(state, scene.reader);
-    if (use.seen_from == state.domain && at.same_instant(state.domains[use.seen_from])) return from(use, scene);
+    const std::uint32_t c = scene.reader == state.domain ? kHere : e.taken_from(scene, use.seen_from, use.further_in);
+    if (c == kHere) return from(use, scene);
     std::vector<std::uint32_t> steps;
     const auto wants = [&](std::uint32_t node, std::span<const S::PropertyId> ids) {
       for (S::PropertyId p : ids) steps.push_back(e.clip_graph->steps().position[step_index(node, EvalStep::Kind::Property, p)]);
@@ -2582,7 +2580,7 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
     wants(use.node, use.image ? std::span<const S::PropertyId>(kImageProps)
                     : use.soft ? std::span<const S::PropertyId>(blur) : std::span<const S::PropertyId>(kGradientProps));
     for (const std::uint32_t s : use.stops) wants(s, kStopProps);
-    return from(use, StepScene(state.views->scene(use.seen_from, at, steps)));
+    return from(use, StepScene(state.views->scene(c, e.domain(state, scene.reader), steps)));
   };
   if (const auto& use = e.nodes[i].fill_paint) out->fill = of(*use);
   if (const auto& use = e.nodes[i].stroke_paint) out->stroke = of(*use);

@@ -217,6 +217,9 @@ struct TimeDomain {
   /// Per read, of those its nodes take: kHere where any scene in which this domain stands at the reader's time holds the
   /// value; else the outermost domain from which the read looks as it does from here. Empty where every one is kHere.
   std::vector<std::uint32_t> seen_from;
+  /// Per read, of those its nodes take, whether something of it stands in a domain further in. A scene that such a one
+  /// sees has that at the time it is seen at from in there, and not where this domain finds it. Empty where none does.
+  std::vector<char> further_in;
 };
 inline constexpr std::uint32_t kHere = 0xFFFFFFFFu;
 
@@ -458,6 +461,7 @@ struct NodePrep : SourcePrep {
     std::array<double, 6> place{1, 0, 0, 1, 0, 0};
     S::Spread wrap_u = S::Spread::Pad, wrap_v = S::Spread::Pad;  // an ImagePaint's
     std::uint32_t seen_from = kHere;   // TimeDomain::seen_from, of the definition and its stops
+    bool further_in = false;           // and TimeDomain::further_in
   };
   std::shared_ptr<const PaintPrep> fill_paint, stroke_paint;
   /// A Surface's images (package.fbs SurfaceMap), by kind.
@@ -1006,6 +1010,9 @@ struct SceneEvaluator::Impl {
   void settle(EvaluatedScene& scene) const {
     for (std::uint32_t d = 0; d < scene.domains.size(); ++d) domain(scene, d);
   }
+  /// The domain from which a reader in `scene` takes what its domain has as `seen_from` and `further_in`: kHere where the
+  /// scene itself holds it.
+  std::uint32_t taken_from(const StepScene& scene, std::uint32_t seen_from, bool further_in) const;
   /// Where domain `d` stands in a scene that domain `from` sees at `at`.
   DomainState carried(const DomainState& at, std::uint32_t from, std::uint32_t d, DomainViews& views) const;
   /// Per domain, what of its own time the scene's own time from `t0` to `t1` shows. Empty without domains.

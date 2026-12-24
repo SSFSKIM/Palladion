@@ -1,0 +1,951 @@
+// Time of its own for a node (package.fbs Node.shown_frame, Node.own_time; own_time.h) on packages built through the
+// build's stages. What is held shows one picture and has one key; a node is evaluated at its domain's time, its reads
+// and what its clips take once at the reader's and the clip's; what is baked frame by frame is baked as if nothing were
+// held. Random scenes are compared with a second evaluator, written here from the schema's words, and scenes of every
+// kind of node with the same scene without the two expressions, at the time they give.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <numbers>
+#include <random>
+#include <sstream>
+#include <thread>
+
+#include "../src/scene_impl.h"
+#include "palladion/eval/reads.h"
+#include "palladion/ir/snapshot.h"
+#include "scene_build.h"
+
+namespace palladion::eval::test {
+namespace {
+
+using P = S::PropertyId;
+using C = S::ReadChannel;
+
+std::unique_ptr<S::ExprRefT> of(E e) {
+  auto r = std::make_unique<S::ExprRefT>();
+  r->outputs = {e.id};
+  return r;
+}
+void own_time(Package& s, std::uint32_t node, E seconds) { s.pkg->composition->nodes[node]->own_time = of(seconds); }
+void shown_frame(Package& s, std::uint32_t node, E frame) { s.pkg->composition->nodes[node]->shown_frame = of(frame); }
+/// Held for `n` frames: n floor(k / n).
+void hold(Package& s, std::uint32_t node, double n) { shown_frame(s, node, floor(s.b.param(0) / n) * n); }
+
+E read(Package& s, std::uint32_t node, C channel, std::uint32_t component, P property = P::Translation, bool captured = false,
+       std::uint32_t frame = 0xFFFFFFFFu) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = node, r->channel = channel, r->property = property, r->component = component, r->captured = captured;
+  r->frame = frame;
+  s.pkg->composition->reads.push_back(std::move(r));
+  return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+E value_of(Package& s, std::uint32_t tracker) { return read(s, tracker, C::Property, 0, P::Value); }
+
+std::uint32_t tracker(Package& s, std::uint32_t parent = 0) {
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  return s.add(std::move(k), parent, "Tracker");
+}
+/// A tracker whose value is the time, in seconds, that its reader reads it at.
+std::uint32_t clock(Package& s, std::uint32_t parent = 0) {
+  const auto t = tracker(s, parent);
+  s.base(t, P::Value, expr({s.b.time().id, s.b.constant(0).id}));
+  return t;
+}
+/// From `from`, once it is taken, to `to` as it goes, evenly over `iv`; Param 1.. the current value.
+void go(Package& s, std::uint32_t node, P property, std::uint32_t iv, const std::vector<std::pair<E, E>>& ways) {
+  S::ProgressClipT pc;
+  pc.value = std::make_unique<S::ExprRefT>();
+  for (const auto& [from, to] : ways) pc.value->outputs.push_back((from + (to - from) * s.b.param(0)).id);
+  S::ClipContentUnion u;
+  u.Set(std::move(pc));
+  s.clip(node, property, iv, std::move(u));
+}
+/// A square whose x is `x`.
+std::uint32_t square(Package& s, std::uint32_t parent, E x) {
+  const auto n = s.path(parent, unit_square());
+  s.base(n, P::Translation, expr({x.id, s.b.constant(0).id, s.b.constant(0).id}));
+  return n;
+}
+
+ir::Diagnostics refused(Package& s) {
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(s.wire(), d));
+  return d;
+}
+
+bool same_bits(double a, double b) { return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); }
+
+/// What a node has of its own: everything but what comes to it from above.
+void expect_same_own(const EvaluatedNode& a, const EvaluatedNode& b, const std::string& where) {
+  for (const PropertyInfo& info : properties())
+    for (std::uint32_t c = 0; c < info.components; ++c)
+      ASSERT_TRUE(same_bits(a[info.id][c], b[info.id][c]))
+          << where << ": " << info.name << "." << c << " " << a[info.id][c] << " and " << b[info.id][c];
+  for (int k = 0; k < 16; ++k) ASSERT_TRUE(same_bits(a.local[k], b.local[k])) << where << ": local " << k;
+  ASSERT_EQ(a.geometry.kind, b.geometry.kind) << where;
+  ASSERT_EQ(a.geometry.resource, b.geometry.resource) << where;
+  ASSERT_EQ(a.geometry.first, b.geometry.first) << where;
+  ASSERT_EQ(a.geometry.last, b.geometry.last) << where;
+  ASSERT_EQ(bool(a.geometry.path), bool(b.geometry.path)) << where;
+  if (a.geometry.path) {
+    ASSERT_EQ(a.geometry.path->verbs, b.geometry.path->verbs) << where;
+    ASSERT_EQ(a.geometry.path->points, b.geometry.path->points) << where;
+  }
+}
+
+/// A copy of the package without the times of `nodes`' own.
+void strip(Package& s, std::span<const std::uint32_t> nodes) {
+  for (const std::uint32_t n : nodes) {
+    s.pkg->composition->nodes[n]->shown_frame.reset();
+    s.pkg->composition->nodes[n]->own_time.reset();
+  }
+}
+
+// ------------------------------------------------------------------ what is shown
+
+TEST(OwnTime, AThingOnTwosShowsOnePictureOnBothFramesAndHasOneKey) {
+  Package s(24);
+  const auto held = s.group();
+  hold(s, held, 2);
+  const auto x = square(s, held, s.b.time() * 3.0);
+  s.t().root = s.frames(12);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::int64_t f = 0; f < 12; ++f) {
+    const EvaluatedScene sc = e->evaluate(f * s.frame);
+    const std::int64_t shown = f / 2 * 2 * s.frame;
+    EXPECT_EQ(e->time_of(x, sc), shown) << f;
+    EXPECT_EQ(e->time_of(0, sc), f * s.frame) << f;
+    EXPECT_DOUBLE_EQ(sc.nodes[x].world[12], 3 * FrameGrid::seconds(shown)) << f;
+    // Every shutter step the same, wherever it opens: the frame needs one.
+    for (const std::uint32_t steps : {1u, 4u}) {
+      if (f % 2) EXPECT_EQ(key_of(*e, f, steps), key_of(*e, f - 1, steps)) << f;
+      else if (f) EXPECT_NE(key_of(*e, f, steps), key_of(*e, f - 1, steps)) << f;
+    }
+    EXPECT_EQ(root(snapshot_of(*e, f, 4)).overlay()->steps()->size(), 1u);
+  }
+}
+
+TEST(OwnTime, AShutterBlursWhatMovesTheHeldThingAndNotTheThing) {
+  // Two squares on twos, one in a group that moves on every step. The held square's own x stands through a frame; what
+  // carries it moves on.
+  Package s(24);
+  const auto body = s.group();
+  s.base(body, P::Translation, expr({s.b.constant(0).id, s.b.time().id, s.b.constant(0).id}));
+  const auto held = s.group(body);
+  hold(s, held, 2);
+  const auto x = square(s, held, s.b.time() * 3.0);
+  s.t().root = s.frames(6);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::int64_t f = 0; f < 6; ++f)
+    for (const std::int64_t t : e->step_times(f, {4, 360})) {
+      const EvaluatedScene sc = e->evaluate(t);
+      EXPECT_DOUBLE_EQ(sc.nodes[x].world[12], 3 * FrameGrid::seconds(f / 2 * 2 * s.frame));
+      EXPECT_DOUBLE_EQ(sc.nodes[x].world[13], FrameGrid::seconds(t));
+    }
+  EXPECT_EQ(root(snapshot_of(*e, 3, 4)).overlay()->steps()->size(), 4u);
+}
+
+TEST(OwnTime, ADelayRunsBeforeTheStartAndPastTheEnd) {
+  Package s(24);
+  const auto iv = s.frames(6);
+  s.t().root = s.seq({iv, s.frames(6)});
+  std::vector<std::uint32_t> squares;
+  const std::vector<std::function<double(double)>> maps = {
+      [](double t) { return t - 0.2; }, [](double t) { return t * 3 + 1; }, [](double t) { return 0.25 - t; },
+      [](double) { return 0.125; }, [](double) { return -5.0; }};
+  const std::vector<std::function<E(E)>> exprs = {
+      [](E t) { return t - 0.2; }, [](E t) { return t * 3.0 + 1.0; }, [](E t) { return 0.25 - t; },
+      [&](E) { return s.b.constant(0.125); }, [&](E) { return s.b.constant(-5); }};
+  for (const auto& m : exprs) {
+    const auto n = square(s, 0, s.b.time() + 7.0);
+    own_time(s, n, m(s.b.time()));
+    s.base(n, P::StrokeWidth, constant({0}));
+    s.tween(n, P::StrokeWidth, iv, constant({0}), constant({6}));
+    squares.push_back(n);
+  }
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::int64_t f = 0; f < 12; ++f) {
+    const EvaluatedScene sc = e->evaluate(f * s.frame);
+    for (std::size_t k = 0; k < maps.size(); ++k) {
+      const double t = maps[k](FrameGrid::seconds(f * s.frame));
+      EXPECT_NEAR(sc.nodes[squares[k]].world[12], t + 7, 1e-8) << f << " " << k;
+      EXPECT_NEAR(sc.nodes[squares[k]][P::StrokeWidth][0], 6 * std::clamp(t * 4, 0.0, 1.0), 1e-7) << f << " " << k;
+      // As its own node sees it.
+      expect_same_own(e->evaluate_as(squares[k], e->time_of(squares[k], sc)).nodes[squares[k]], sc.nodes[squares[k]], "as");
+    }
+  }
+  // Two that stand still in time have one picture in every frame.
+  EXPECT_TRUE(root(snapshot_of(*e, 3)).overlay()->steps()->size() == 1);
+}
+
+TEST(OwnTime, OfDomainsInOneAnotherTheInnermostHoldCountsAndTheOwnTimesGoThroughOneAnother) {
+  Package s(24);
+  const auto body = s.group();
+  hold(s, body, 4);
+  own_time(s, body, s.b.time() - 0.5);
+  const auto face = s.group(body);
+  hold(s, face, 1);
+  const auto late = s.group(body);
+  own_time(s, late, s.b.time() * 2.0);
+  const auto inside = s.group(late);
+  hold(s, inside, 3);
+  own_time(s, inside, s.b.time() + 1.0);
+  std::vector<std::uint32_t> clocks;
+  for (const auto g : {body, face, late, inside}) clocks.push_back(clock(s, g));
+  s.t().root = s.frames(30);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const double F = FrameGrid::seconds(s.frame);
+  for (std::int64_t f = 0; f < 30; ++f)
+    for (const std::int64_t t : e->step_times(f, {2, 360})) {
+      const EvaluatedScene sc = e->evaluate(t);
+      const auto at = [&](int k) { return sc.nodes[clocks[std::size_t(k)]][P::Value][0]; };
+      EXPECT_NEAR(at(0), double(f / 4 * 4) * F - 0.5, 1e-8);
+      EXPECT_NEAR(at(1), double(f) * F - 0.5, 1e-8);  // on ones in a body on fours, as late as the body
+      EXPECT_NEAR(at(2), (double(f / 4 * 4) * F - 0.5) * 2, 1e-8);
+      EXPECT_NEAR(at(3), (double(f / 3 * 3) * F - 0.5) * 2 + 1, 1e-8);
+    }
+}
+
+TEST(OwnTime, ATimeByATrackerIsReadAroundTheNode) {
+  // The number of frames held, and the delay, are trackers that go on their own way; the hold's is read at the frame's start.
+  Package s(24);
+  const auto n = tracker(s);
+  s.base(n, P::Value, expr({select(lt(s.b.time(), s.b.constant(0.5)), s.b.constant(3), s.b.constant(2)).id, s.b.constant(0).id}));
+  const auto a = s.group();
+  shown_frame(s, a, floor(s.b.param(0) / value_of(s, n)) * value_of(s, n));
+  own_time(s, a, s.b.time() - value_of(s, n) * 0.1);
+  const auto x = square(s, a, s.b.time());
+  s.t().root = s.frames(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const double F = FrameGrid::seconds(s.frame);
+  for (std::int64_t f = 0; f < 24; ++f) {
+    const std::int64_t by = f < 12 ? 3 : 2, shown = f / by * by;
+    const double delay = shown < 12 ? 0.3 : 0.2;  // read at the frame shown, the time around `own_time`
+    EXPECT_NEAR(e->evaluate(f * s.frame).nodes[x].world[12], double(shown) * F - delay, 1e-8) << f;
+  }
+}
+
+// ------------------------------------------------------------------ what is read
+
+TEST(OwnTime, AReadGoesByTheReadersTime) {
+  // One clock outside, read from outside, from a delayed node, and from outside by way of the delayed node; one clock
+  // inside, read from inside and from outside.
+  Package s(24);
+  const auto out = clock(s);
+  const auto a = s.group();
+  own_time(s, a, s.b.time() - 1.0);
+  const auto in = clock(s, a);
+  const auto in_out = square(s, a, value_of(s, out));    // held: sees what is outside as it was then
+  const auto in_in = square(s, a, value_of(s, in));      // one inside another at the same time
+  const auto out_in = square(s, 0, value_of(s, in));     // from outside: what is drawn
+  const auto out_out = square(s, 0, value_of(s, out));
+  const auto b = s.group();
+  own_time(s, b, s.b.time() * 2.0);
+  const auto b_a = square(s, b, value_of(s, in));        // from another domain: its time is taken on by the first's
+  const auto round = square(s, 0, value_of(s, in));
+  const auto back = square(s, a, read(s, round, C::Property, 0));  // out and in again: each read by its own rule
+  s.t().root = s.frames(48);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::int64_t f = 0; f < 48; f += 5) {
+    const EvaluatedScene sc = e->evaluate(f * s.frame);
+    const double t = FrameGrid::seconds(f * s.frame);
+    const auto x = [&](std::uint32_t n) { return sc.nodes[n][P::Translation][0]; };
+    EXPECT_NEAR(x(in_out), t - 1, 1e-8);
+    EXPECT_NEAR(x(in_in), t - 1, 1e-8);
+    EXPECT_NEAR(x(out_in), t - 1, 1e-8);
+    EXPECT_NEAR(x(out_out), t, 1e-8);
+    EXPECT_NEAR(x(b_a), 2 * t - 1, 1e-8);
+    EXPECT_NEAR(x(back), t - 2, 1e-8);
+  }
+}
+
+TEST(OwnTime, PlacesAndBoxesAreReadAcrossADomainWithWhatIsAboveThem) {
+  // A hand in a walking body, both moving; a label outside stands on the hand as drawn, a prop inside reads a post outside.
+  Package s(24);
+  const auto camera_like = s.group();
+  s.base(camera_like, P::Translation, expr({(s.b.time() * 10.0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto body = s.group(camera_like);
+  hold(s, body, 2);
+  s.base(body, P::Translation, expr({(s.b.time() * 100.0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto hand = square(s, body, s.b.time() * 1000.0);
+  const auto inside = square(s, body, read(s, hand, C::World, 12));
+  const auto within = square(s, body, read(s, hand, C::World, 12, P::Translation, false, body));  // in the body's space
+  const auto label = square(s, 0, read(s, hand, C::World, 12));
+  const auto box = square(s, 0, read(s, body, C::PointsBox, 3));  // its highest x
+  s.t().root = s.frames(12);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::int64_t f = 0; f < 12; ++f) {
+    const EvaluatedScene sc = e->evaluate(f * s.frame);
+    const double t = FrameGrid::seconds(f * s.frame), h = FrameGrid::seconds(f / 2 * 2 * s.frame);
+    EXPECT_NEAR(sc.nodes[hand].world[12], 10 * t + 1100 * h, 1e-9) << f;  // carried by what moves on every frame
+    EXPECT_NEAR(sc.nodes[label][P::Translation][0], 10 * t + 1100 * h, 1e-9) << f;
+    EXPECT_NEAR(sc.nodes[inside][P::Translation][0], 1110 * h, 1e-9) << f;  // as it all was at the time shown
+    EXPECT_NEAR(sc.nodes[within][P::Translation][0], 1000 * h, 1e-9) << f;
+    double right = -1e9;
+    for (const auto n : {hand, inside, within}) right = std::max(right, sc.nodes[n].world[12] + 1);
+    EXPECT_NEAR(sc.nodes[box][P::Translation][0], right, 1e-9) << f;
+  }
+}
+
+TEST(OwnTime, OneDefinitionPaintsAThingOnOnesAndAThingOnTwos) {
+  Package s(24);
+  const auto stops = s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}});
+  const auto g = s.gradient<S::LinearGradientT>(stops, {-1, 0, 0}, {1, 0, 0});
+  auto& props = s.pkg->composition->nodes[g]->properties;
+  for (auto& p : props)
+    if (p->id == P::GradientFrom) p->value = expr({s.b.time().id, s.b.constant(0).id, s.b.constant(0).id});
+  auto& red = s.pkg->composition->nodes[stops + 1]->properties;
+  for (auto& p : red)
+    if (p->id == P::StopOffset) p->value = expr({(s.b.time() * 0.5).id});
+  const auto on_ones = s.path(0, unit_square()), on_twos = s.path(0, unit_square());
+  hold(s, on_twos, 2);
+  for (const auto n : {on_ones, on_twos}) s.paint_with(n, true, g), s.base(n, P::FillOpacity, constant({1}));
+  s.t().root = s.frames(12);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::int64_t f = 0; f < 12; ++f) {
+    const EvaluatedScene sc = e->evaluate(f * s.frame);
+    const double t = FrameGrid::seconds(f * s.frame), h = FrameGrid::seconds(f / 2 * 2 * s.frame);
+    ASSERT_TRUE(sc.nodes[on_ones].paints && sc.nodes[on_twos].paints);
+    EXPECT_DOUBLE_EQ(sc.nodes[on_ones].paints->fill->from[0], t);
+    EXPECT_DOUBLE_EQ(sc.nodes[on_twos].paints->fill->from[0], h);
+    EXPECT_DOUBLE_EQ(sc.nodes[on_ones].paints->fill->stops[0].place, t / 2);
+    EXPECT_DOUBLE_EQ(sc.nodes[on_twos].paints->fill->stops[0].place, h / 2);
+  }
+}
+
+TEST(OwnTime, PresenceOrderClipsAndFadesGoByTheThingsOwnTime) {
+  // Six frames late: a square that is there from frame 4 on, that a clip cuts whose edge moves, and which goes in front
+  // of its neighbour at frame 8.
+  Package s(24);
+  const auto late = s.group();
+  own_time(s, late, s.b.time() - 0.25);
+  const auto group = s.group(late);
+  const auto x = s.path(group, unit_square());
+  s.path(group, unit_square());
+  const auto cut = square(s, group, s.b.time());
+  s.pkg->composition->nodes[cut]->part = S::Part::Clip;
+  s.base(group, P::Opacity, expr({(s.b.time() * 0.5).id}));
+  const auto rest = s.frames(26), front = s.frames(22);
+  s.t().root = s.par({s.seq({s.frames(4), rest}), s.seq({s.frames(8), front})});
+  s.base(x, P::Visible, constant({0}));
+  s.expr_clip(x, P::Visible, rest, {s.b.constant(1).id});
+  s.expr_clip(x, P::ZIndex, front, {s.b.constant(3).id});
+  s.base(x, P::FillColor, constant({1, 0, 0}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const std::uint32_t one[1] = {late};
+  strip(s, one);
+  auto plain = build(s);
+  ASSERT_TRUE(plain);
+  auto e = evaluator(*built), on_time = evaluator(*plain);
+  ASSERT_TRUE(e && on_time);
+  for (std::int64_t f = 6; f < 30; ++f) EXPECT_EQ(key_of(*e, f), key_of(*on_time, f - 6)) << f;  // the same picture
+  EXPECT_NE(key_of(*e, 9), key_of(*e, 10));
+  EXPECT_NE(key_of(*e, 13), key_of(*e, 14));
+}
+
+TEST(OwnTime, AThingGoesInFrontOfAnotherAsThatOneIsDrawn) {
+  // `moving`, on fours, is painted in front of a named square that comes and goes on every frame.
+  Package s(24);
+  const auto named = square(s, 0, s.b.constant(0));
+  const auto far = square(s, 0, s.b.constant(0));
+  const auto held = s.group();
+  hold(s, held, 4);
+  const auto moving = square(s, held, s.b.time());
+  s.pkg->composition->nodes[held]->order_by.emplace_back(named, S::OrderSide::InFront);
+  s.base(held, P::Order, constant({1}));
+  s.base(named, P::ZIndex, expr({select(lt(s.b.time(), s.b.constant(0.2)), s.b.constant(0), s.b.constant(5)).id}));
+  s.base(far, P::ZIndex, constant({2}));
+  s.t().root = s.frames(12);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::int64_t f = 0; f < 12; ++f) {
+    const auto bytes = snapshot_of(*e, f);
+    const auto* draws = root(bytes).overlay()->steps()->Get(0)->draws();
+    ASSERT_EQ(draws->size(), 3u);
+    // The named square's place is as drawn, on ones, and the held one stands right after it.
+    std::vector<std::uint32_t> order;
+    for (const auto* d : *draws) order.push_back(d->entity());
+    const auto place = [&](std::uint32_t n) { return std::ranges::find(order, e->entity(n)) - order.begin(); };
+    EXPECT_EQ(place(moving), place(named) + 1) << f;
+    EXPECT_EQ(place(named), f >= 5 ? 1 : 0) << f;
+  }
+}
+
+// ------------------------------------------------------------------ what a clip takes once
+
+TEST(OwnTime, WhatAClipTakesOnceIsTakenAtTheClipsOwnInstant) {
+  // A captured read both ways across a domain that is a second late, at a clip that spans frames 12 to 24 of its node's time.
+  Package s(24);
+  const auto out = clock(s);
+  const auto late = s.group();
+  own_time(s, late, s.b.time() - 1.0);
+  const auto in = clock(s, late);
+  const auto iv = s.frames(12);
+  s.t().root = s.seq({s.frames(12), iv, s.frames(48)});
+  const auto takes = [&](std::uint32_t parent, std::uint32_t source) {
+    const auto n = s.path(parent, unit_square());
+    s.base(n, P::StrokeWidth, constant({0}));
+    go(s, n, P::StrokeWidth, iv, {{read(s, source, C::Property, 0, P::Value, true), value_of(s, source)}});
+    return n;
+  };
+  const auto in_out = takes(late, out), in_in = takes(late, in), out_in = takes(0, in);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto width = [&](std::uint32_t n, std::int64_t f) { return e->evaluate(f * s.frame).nodes[n][P::StrokeWidth][0]; };
+  // Inside: taken where its own clock and the one outside show 0.5 and 1, whenever that is drawn.
+  EXPECT_NEAR(width(in_out, 36), 0.5, 1e-8);
+  EXPECT_NEAR(width(in_in, 36), 0.5, 1e-8);
+  EXPECT_NEAR(width(in_out, 48), 1, 1e-8);
+  EXPECT_NEAR(width(in_out, 60), 1, 1e-8);  // its end value, held
+  EXPECT_NEAR(width(in_in, 60), 1, 1e-8);
+  EXPECT_NEAR(width(in_out, 24), 0, 1e-8);  // before its clip
+  // Outside: what is drawn of the clock inside at 0.5 and 1 of the scene.
+  EXPECT_NEAR(width(out_in, 12), -0.5, 1e-8);
+  EXPECT_NEAR(width(out_in, 24), 0, 1e-8);
+  EXPECT_NEAR(width(out_in, 60), 0, 1e-8);
+  // Asked by themselves, and from threads at once, they are the same.
+  auto again = evaluator(*built);
+  ASSERT_TRUE(again);
+  std::vector<std::thread> threads;
+  std::vector<std::vector<std::uint8_t>> frames(72);
+  for (int k = 0; k < 8; ++k)
+    threads.emplace_back([&, k] {
+      for (std::int64_t f = 71 - k; f >= 0; f -= 8) frames[std::size_t(f)] = snapshot_of(*again, f);
+    });
+  for (std::thread& t : threads) t.join();
+  for (std::int64_t f = 0; f < 72; ++f) EXPECT_EQ(frames[std::size_t(f)], snapshot_of(*e, f)) << f;
+}
+
+// ------------------------------------------------------------------ what is baked
+
+/// The samples of the clips on `node`'s Value, each clip's one after another.
+std::vector<double> baked(const Built& b, std::uint32_t node) {
+  const S::ScenePackage& pkg = *b.container->package();
+  std::vector<double> out;
+  for (const S::BakedTrack* row : *pkg.baked()->tracks()) {
+    if (pkg.composition()->tracks()->Get(row->track())->node() != node) continue;
+    const auto* data = flatbuffers::GetRoot<S::BakedTrackData>(b.container->resource(row->data()->index()).data());
+    out.insert(out.end(), data->values()->begin(), data->values()->end());
+  }
+  return out;
+}
+
+TEST(OwnTime, ASpringAndAStepUnderAHeldNodeDoNotFeelTheHold) {
+  // The same scene held, late, and free has the same samples of both; only what a frame shows of them differs. The step
+  // reads a clock and a spring beside it, and a clock outside.
+  const auto make = [&](std::function<void(Package&, std::uint32_t)> time, std::array<std::uint32_t, 3>& nodes) {
+    Package s(24);
+    const auto out = clock(s);
+    const auto g = s.group();
+    const auto spring = tracker(s, g), step = tracker(s, g);
+    nodes = {g, spring, step};
+    time(s, g);
+    const auto iv = s.frames(24);
+    s.t().root = s.seq({iv, s.frames(24)});
+    s.base(spring, P::Value, constant({0, 0}));
+    s.spring(spring, P::Value, iv, constant({1, 0}), 80, 6);
+    s.base(step, P::Value, constant({0, 0}));
+    const E dt = s.b.param(4);
+    s.step(step, P::Value, iv, {(s.b.param(1) + dt * (value_of(s, spring) - s.b.param(1)) * 9.0 + value_of(s, out) * 0.01).id,
+                                s.b.param(2).id});
+    return s.wire();
+  };
+  std::array<std::uint32_t, 3> n{};
+  const auto built_of = [&](const std::vector<std::uint8_t>& wire) {
+    ir::Diagnostics d;
+    auto b = ir::build_package(wire, d);
+    EXPECT_TRUE(b) << messages(d);
+    auto out = std::make_unique<Built>();
+    out->file = std::move(b->file);
+    out->container = ir::parse_container(out->file, ir::Verify::Full, d);
+    return out;
+  };
+  const auto free = built_of(make([](Package&, std::uint32_t) {}, n));
+  const auto held = built_of(make([](Package& s, std::uint32_t g) { hold(s, g, 3); }, n));
+  const auto late = built_of(make([](Package& s, std::uint32_t g) { own_time(s, g, s.b.time() * 0.5 - 0.1); }, n));
+  auto e = evaluator(*free), h = evaluator(*held), l = evaluator(*late);
+  ASSERT_TRUE(e && h && l);
+  for (const auto k : {n[1], n[2]}) {
+    ASSERT_FALSE(baked(*free, k).empty());
+    EXPECT_EQ(baked(*held, k), baked(*free, k));
+    EXPECT_EQ(baked(*late, k), baked(*free, k));
+  }
+  for (std::int64_t f = 0; f < 48; ++f) {
+    const EvaluatedScene as = h->evaluate(f * h->grid().frame_start(1));
+    const EvaluatedScene was = e->evaluate(f / 3 * 3 * h->grid().frame_start(1));
+    const EvaluatedScene slow = l->evaluate(f * h->grid().frame_start(1));
+    const EvaluatedScene there = e->evaluate(l->time_of(n[2], slow));
+    for (const auto k : {n[1], n[2]}) {
+      EXPECT_EQ(as.nodes[k][P::Value][0], was.nodes[k][P::Value][0]) << f;
+      EXPECT_EQ(slow.nodes[k][P::Value][0], there.nodes[k][P::Value][0]) << f;
+    }
+  }
+}
+
+TEST(OwnTime, StepsInsideAndOutsideAHeldNodeReadOneAnother) {
+  // A follower outside steps after a leader that is on fours: it sees the leader as drawn. A thing inside steps after a
+  // stepped value outside: it sees every frame of it. And two that read each other, one of them held.
+  Package s(24);
+  const auto held = s.group();
+  hold(s, held, 4);
+  const auto lead = tracker(s, held), after = tracker(s), inside = tracker(s, held), a = tracker(s), b = tracker(s, held);
+  for (const auto t : {lead, after, inside, a, b}) s.base(t, P::Value, constant({0, 0}));
+  const auto iv = s.frames(20);
+  s.t().root = s.seq({iv, s.frames(4)});
+  const auto step = [&](std::uint32_t t, E v, std::uint32_t order) { s.step(t, P::Value, iv, {v.id, s.b.param(2).id}, order); };
+  step(lead, s.b.param(1) + 1.0, 0);
+  step(after, value_of(s, lead) * 10.0, 1);
+  step(inside, value_of(s, after) + 0.5, 2);
+  step(a, value_of(s, b) + 1.0, 3);
+  step(b, value_of(s, a) * 2.0, 4);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto at = [&](std::uint32_t t) { return baked(*built, t); };
+  const auto L = at(lead), O = at(after), I = at(inside), A = at(a), B = at(b);
+  ASSERT_EQ(L.size(), 42u);
+  for (std::size_t j = 1; j <= 20; ++j) {
+    EXPECT_EQ(L[2 * j], double(j));
+    // As drawn at that frame: the frame its hold shows; at the clip's end, just before it, the frame before.
+    const std::size_t k = j == 20 ? 19 : j;
+    EXPECT_EQ(O[2 * j], 10 * L[2 * (k / 4 * 4)]) << j;
+    EXPECT_EQ(I[2 * j], O[2 * j] + 0.5) << j;
+    // Each other's: a's is worked out first, so it takes b as drawn then, where that is known already.
+    EXPECT_EQ(B[2 * j], A[2 * j] * 2) << j;
+  }
+}
+
+// ------------------------------------------------------------------ every kind of node, against the same without a hold
+
+TEST(OwnTime, EveryKindOfNodeIsAsInTheSceneWithoutItsOwnTime) {
+  Package s(24);
+  const auto out = clock(s);
+  const auto g = s.group();
+  const auto in = clock(s, g);
+  const auto first = s.frames(10), second = s.frames(10), whole = s.frames(30);
+  s.t().root = s.par({whole, s.seq({s.frames(5), first, second})});
+  std::vector<std::uint32_t> kinds;
+  const auto keep = [&](std::uint32_t n) {
+    s.base(n, P::StrokeOpacity, constant({1}));
+    s.base(n, P::StrokeWidth, constant({0.05}));
+    kinds.push_back(n);
+    return n;
+  };
+  const E v = s.b.param(0);
+  keep(s.curve(g, v, sin(v * 3.0 + s.b.time()), 0, 2));                                 // of the time
+  const auto trimmed = keep(s.curve(g, v, sin(v * 3.0 + value_of(s, out)), 0, 2));      // of a read
+  s.tween(trimmed, P::TrimEnd, first, constant({0}), constant({1}));
+  using V = S::PathVerb;
+  keep(s.expr_path(g, path_verbs(std::vector<V>{V::MoveTo, V::LineTo}),
+                   {value_of(s, in), s.b.constant(0), s.b.time() * 2.0, s.b.constant(1)}));
+  const auto from = s.path(g, unit_square()), to = s.path(g, path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {0, 0, 2, 0, 1, 3}));
+  s.base(to, P::Translation, expr({s.b.time().id, s.b.constant(0).id, s.b.constant(0).id}));
+  S::MorphT m;
+  m.source = from, m.target = to, m.interval = second;
+  S::PathSourceUnion morph;
+  morph.Set(std::move(m));
+  const auto turned = keep(s.path2d(g, std::move(morph), "Morph"));
+  s.tween(turned, P::MorphProgress, second, constant({0}), constant({1}));
+  const auto holder = tracker(s, g);
+  s.base(holder, P::Value, constant({0.25, -0.5}));
+  s.step(holder, P::Value, whole, {(s.b.param(1) + s.b.param(4)).id, (s.b.param(2) * 0.5 + value_of(s, out)).id});
+  S::StepTrailT st;
+  for (std::uint32_t t = 0; t < s.pkg->composition->tracks.size(); ++t)
+    if (s.pkg->composition->tracks[t]->node == holder) st.track = t;
+  S::PathSourceUnion trail;
+  trail.Set(std::move(st));
+  keep(s.path2d(g, std::move(trail), "TracedPath"));
+  const auto spun = keep(s.path(g, unit_square()));
+  s.spring(spun, P::Angle, first, constant({2}), 60, 5);
+  s.tween(spun, P::StrokeColor, second, from_current(), constant({1, 0, 0}));
+  const auto stops = s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}});
+  const auto painted = s.gradient<S::LinearGradientT>(stops, {-1, 0, 0}, {1, 0, 0});
+  s.tween(painted, P::GradientTo, second, constant({1, 0, 0}), constant({4, 0, 0}));
+  s.paint_with(spun, true, painted);
+  s.base(spun, P::FillOpacity, constant({1}));
+  s.base(g, P::Translation, expr({s.b.time().id, value_of(s, out).id, s.b.constant(0).id}));
+  kinds.push_back(g);
+
+  auto plain = build(s);
+  ASSERT_TRUE(plain);
+  auto want = evaluator(*plain);
+  ASSERT_TRUE(want);
+  const E t = s.b.time();
+  const std::vector<std::pair<std::string, std::function<void()>>> times = {
+      {"on threes", [&] { hold(s, g, 3); }},
+      {"late", [&] { own_time(s, g, t - 0.2); }},
+      {"slow", [&] { own_time(s, g, t * 0.37); }},
+      {"backwards", [&] { own_time(s, g, 1.0 - t); }},
+      {"round and round, on twos", [&] { hold(s, g, 2), own_time(s, g, t - floor(t / 0.4) * 0.4); }}};
+  for (const auto& [name, set] : times) {
+    const std::uint32_t only[1] = {g};
+    strip(s, only);
+    set();
+    auto built = build(s);
+    ASSERT_TRUE(built) << name;
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    for (std::int64_t f = 0; f < 30; ++f)
+      for (const std::int64_t at : e->step_times(f, {2, 360})) {
+        const EvaluatedScene sc = e->evaluate(at), was = want->evaluate(e->time_of(g, sc));
+        for (const std::uint32_t n : kinds)
+          expect_same_own(sc.nodes[n], was.nodes[n], name + ", frame " + std::to_string(f) + ", node " + std::to_string(n));
+        ASSERT_TRUE(sc.nodes[spun].paints);
+        EXPECT_EQ(sc.nodes[spun].paints->fill->to, was.nodes[spun].paints->fill->to);
+        if (HasFatalFailure()) return;
+      }
+  }
+}
+
+// ------------------------------------------------------------------ random scenes, against a second evaluator
+
+/// A scene of points along a line, evaluated twice: by the engine, and here from the schema's words alone, recursively and
+/// with nothing kept but the steps' samples.
+struct Toy {
+  enum class State { Shown, Limit, Steps };  // S3, S1, S2 (scene.h)
+  struct At {
+    std::int64_t t = 0;
+    State state = State::Shown;
+  };
+  struct Read {
+    std::uint32_t node = 0;
+    bool world = false;
+  };
+  struct Node {
+    std::int32_t parent = -1;
+    // x = a + b * time + c * read, or a clip of it over [from, to) frames
+    double a = 0, b = 0, c = 0;
+    std::optional<Read> read;
+    enum class Clip { None, Tween, Step } clip = Clip::None;
+    std::int64_t from = 0, to = 0;
+    std::optional<Read> start, end;  // a Tween's: captured, live; a Step's `end`
+    double gain = 0;
+    // time of its own
+    std::optional<double> hold;
+    std::optional<std::array<double, 3>> own;  // p * time + q + r * read
+    std::uint32_t own_read = 0;
+  };
+  std::vector<Node> nodes;
+  std::int64_t frame = 0;
+  std::vector<std::vector<double>> samples;
+  bool ahead = false;  // a step needed a sample past the frame that is being made
+
+  bool opens(std::uint32_t n) const { return nodes[n].hold || nodes[n].own; }
+  std::int32_t domain(std::int32_t n) const {
+    while (n >= 0 && !opens(std::uint32_t(n))) n = nodes[std::size_t(n)].parent;
+    return n;
+  }
+  static double seconds(std::int64_t t) { return double(t) / double(kFlicksPerSecond); }
+
+  double value_own(std::uint32_t d, std::int64_t t) {
+    const Node& n = nodes[d];
+    const double r = (*n.own)[2] == 0 ? 0 : value(n.own_read, carried(n.parent, std::int32_t(n.own_read), {t}));
+    return (*n.own)[0] * seconds(t) + (*n.own)[1] + (*n.own)[2] * r;
+  }
+  std::int64_t own(std::uint32_t d, std::int64_t t) { return std::llround(value_own(d, t) * double(kFlicksPerSecond)); }
+  At through(std::uint32_t d, At in) {
+    if (!nodes[d].own) return in;
+    const std::int64_t t = own(d, in.t);
+    if (in.state == State::Shown) return {t};
+    if (in.state == State::Steps) return {t, t == in.t ? State::Steps : State::Shown};
+    const std::int64_t w = own(d, in.t - 1);
+    if (std::abs(t - w) > kFlicksPerSecond / 1000) return {w + 1, State::Limit};
+    return {t, t <= w ? State::Shown : State::Limit};
+  }
+  /// The instant at which a reader in `from`'s domain, at `at`, sees node `to`.
+  At carried(std::int32_t from, std::int32_t to, At at) {
+    std::vector<std::uint32_t> chain;
+    std::vector<std::int32_t> around{-1};
+    for (std::int32_t d = domain(from); d >= 0; d = domain(nodes[std::size_t(d)].parent)) around.push_back(d);
+    for (std::int32_t d = domain(to); std::ranges::find(around, d) == around.end(); d = domain(nodes[std::size_t(d)].parent))
+      chain.insert(chain.begin(), std::uint32_t(d));
+    std::ptrdiff_t held = -1;
+    for (std::size_t k = 0; k < chain.size(); ++k)
+      if (nodes[chain[k]].hold) held = std::ptrdiff_t(k);
+    if (held >= 0) {
+      std::int64_t f = std::int64_t(std::floor(double(at.t) / double(frame)));
+      if (at.state == State::Limit && f * frame == at.t) --f;
+      const double by = *nodes[chain[std::size_t(held)]].hold;
+      const std::int64_t t = std::int64_t(std::floor(double(f) / by) * by) * frame;
+      at = {t, at.state == State::Steps && t == at.t ? State::Steps : State::Shown};
+    }
+    for (const std::uint32_t d : chain) at = through(d, at);
+    return at;
+  }
+
+  double read_at(const Read& r, std::uint32_t reader, At at) {
+    if (!r.world) return value(r.node, carried(std::int32_t(reader), std::int32_t(r.node), at));
+    double x = 0;
+    for (std::int32_t n = std::int32_t(r.node); n >= 0; n = nodes[std::size_t(n)].parent)
+      x += value(std::uint32_t(n), carried(std::int32_t(reader), n, at));
+    return x;
+  }
+  double base(std::uint32_t i, At at) {
+    const Node& n = nodes[i];
+    return n.a + n.b * seconds(at.t) + (n.read ? n.c * read_at(*n.read, i, at) : 0);
+  }
+  double value(std::uint32_t i, At at) {
+    const Node& n = nodes[i];
+    const std::int64_t t0 = n.from * frame, t1 = n.to * frame;
+    if (n.clip == Node::Clip::None || at.t < t0 || (at.t == t0 && at.state != State::Shown)) return base(i, at);
+    const bool over = at.t >= t1;
+    if (n.clip == Node::Clip::Tween) {
+      const double from = n.start ? read_at(*n.start, i, {t0, State::Steps}) : base(i, {t0, State::Steps});
+      const double to = n.a + n.gain * read_at(*n.end, i, over ? At{t1, State::Limit} : at);
+      return from + (to - from) * (over ? 1.0 : double(at.t - t0) / double(t1 - t0));
+    }
+    // Between two samples a step's are mixed, as its track plays them.
+    const auto& v = samples[i];
+    const std::int64_t into = over ? t1 - t0 : at.t - t0, k = into / frame;
+    const double part = double(into - k * frame) / double(frame);
+    const std::size_t last = std::size_t(k) + (part > 0 ? 1 : 0);
+    if (last >= v.size()) return ahead = true, 0;
+    return part > 0 ? v[std::size_t(k)] + (v[std::size_t(k) + 1] - v[std::size_t(k)]) * part : v[std::size_t(k)];
+  }
+  /// Its nodes, for a message.
+  std::string text() const {
+    std::ostringstream out;
+    const auto of = [](const Read& r) { return (r.world ? "world of " : "x of ") + std::to_string(r.node); };
+    for (std::size_t i = 1; i < nodes.size(); ++i) {
+      const Node& n = nodes[i];
+      out << "\n  " << i << " in " << n.parent << ": " << n.a << " + " << n.b << " t";
+      if (n.read) out << " + " << n.c << " " << of(*n.read);
+      if (n.clip != Node::Clip::None) {
+        out << (n.clip == Node::Clip::Step ? "; steps " : "; goes ") << n.from << " to " << n.to << " by " << n.gain << " "
+            << of(*n.end);
+        if (n.start) out << " from " << of(*n.start);
+      }
+      if (n.hold) out << "; held " << *n.hold;
+      if (n.own) out << "; at " << (*n.own)[0] << " t + " << (*n.own)[1] << " + " << (*n.own)[2] << " x of " << n.own_read;
+    }
+    return out.str();
+  }
+  /// The samples, frame by frame and in a frame in node order, every read of an earlier one.
+  void bake() {
+    samples.assign(nodes.size(), {});
+    const auto stepped = [&](std::uint32_t i) { return nodes[i].clip == Node::Clip::Step; };
+    // A node whose steps need another's that isn't made yet waits for it; what is left waits for itself.
+    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+      if (!stepped(i)) continue;
+      const Node& n = nodes[i];
+      const std::int64_t t0 = n.from * frame;
+      samples[i].push_back(base(i, {t0, State::Steps}));
+      for (std::int64_t j = 1; j <= n.to - n.from; ++j) {
+        const At at{t0 + j * frame, n.from + j == n.to ? State::Limit : State::Shown};
+        samples[i].push_back(samples[i].back() * 0.5 + n.gain * read_at(*n.end, i, at));
+      }
+    }
+  }
+};
+
+TEST(OwnTime, RandomScenesAreAsASecondEvaluatorFindsThem) {
+  int compared = 0, domains = 0;
+  for (std::uint32_t seed = 0; seed < 400; ++seed) {
+    std::mt19937_64 rng(seed);
+    const auto below = [&](std::uint64_t n) { return std::uint32_t(rng() % n); };
+    const auto pick = [&](std::initializer_list<double> v) { return v.begin()[below(v.size())]; };
+    Toy toy;
+    constexpr std::int64_t kFrames = 24;
+    Package s(24);
+    toy.frame = s.frame;
+    toy.nodes.emplace_back();  // the root
+    std::vector<std::uint32_t> spans{s.frames(kFrames)};
+    const std::uint32_t count = 4 + below(9);
+    for (std::uint32_t i = 1; i < count; ++i) {
+      Toy::Node n;
+      n.parent = std::int32_t(below(i));
+      n.a = pick({0, 1, -2, 0.5}), n.b = pick({0, 1, -3});
+      const auto a_read = [&] { return Toy::Read{below(i), below(2) == 0}; };
+      if (below(2)) n.read = a_read(), n.c = pick({1, -0.5});
+      switch (below(4)) {
+        case 0: n.clip = Toy::Node::Clip::Tween; break;
+        case 1: n.clip = Toy::Node::Clip::Step; break;
+        default: break;
+      }
+      if (n.clip != Toy::Node::Clip::None) {
+        n.from = below(16), n.to = n.from + 1 + below(8);
+        n.end = a_read(), n.gain = pick({1, 0.25});
+        if (n.clip == Toy::Node::Clip::Tween && below(2)) n.start = a_read();
+      }
+      if (below(3) == 0) n.hold = double(1 + below(4));
+      if (below(3) == 0) {
+        n.own = {pick({1, 0.5, 2, -1}), pick({0, 0.25, -0.125}), 0};
+        if (below(3) == 0) (*n.own)[2] = 0.125, n.own_read = below(i);
+      }
+      domains += n.hold || n.own;
+      toy.nodes.push_back(n);
+    }
+    // The same as a package.
+    for (std::uint32_t i = 1; i < count; ++i) s.path(std::uint32_t(toy.nodes[i].parent), unit_square());
+    const auto leaf = [&](const Toy::Read& r, bool captured = false) {
+      return read(s, r.node, r.world ? C::World : C::Property, r.world ? 12 : 0, P::Translation, captured);
+    };
+    const auto x = [&](E e) { return expr({e.id, s.b.constant(0).id, s.b.constant(0).id}); };
+    for (std::uint32_t i = 1; i < count; ++i) {
+      const Toy::Node& n = toy.nodes[i];
+      E v = s.b.constant(n.a) + s.b.time() * n.b;
+      if (n.read) v = v + leaf(*n.read) * n.c;
+      s.base(i, P::Translation, x(v));
+      if (n.clip != Toy::Node::Clip::None) {
+        const auto iv = s.frames(n.to - n.from);
+        spans.push_back(n.from ? s.seq({s.frames(n.from), iv}) : iv);
+        const E gain = leaf(*n.end) * n.gain;
+        if (n.clip == Toy::Node::Clip::Tween)
+          go(s, i, P::Translation, iv, {{n.start ? leaf(*n.start, true) : s.b.param(1), s.b.constant(n.a) + gain},
+                                        {s.b.param(2), s.b.param(2)}, {s.b.param(3), s.b.param(3)}});
+        else
+          s.step(i, P::Translation, iv, {(s.b.param(1) * 0.5 + gain).id, s.b.param(2).id, s.b.param(3).id}, i);
+      }
+      if (n.hold) hold(s, i, *n.hold);
+      if (n.own) {
+        E t = s.b.time() * (*n.own)[0] + (*n.own)[1];
+        if ((*n.own)[2] != 0) t = t + read(s, n.own_read, C::Property, 0) * (*n.own)[2];
+        own_time(s, i, t);
+      }
+    }
+    s.t().root = s.par(spans);
+    ir::Diagnostics d;
+    const auto wire = s.wire();
+    auto made = ir::build_package(wire, d);
+    toy.bake();
+    if (!made) {
+      // A step that asks for a frame of another that is not worked out yet.
+      EXPECT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << seed << ": " << messages(d);
+      continue;
+    }
+    if (toy.ahead) continue;
+    Built built;
+    built.file = std::move(made->file);
+    built.container = ir::parse_container(built.file, ir::Verify::Full, d);
+    ASSERT_TRUE(built.container) << messages(d);
+    auto e = evaluator(built);
+    ASSERT_TRUE(e);
+    ++compared;
+    // The samples first: what a frame shows is made of them.
+    const auto* rows = built.container->package()->baked()->tracks();
+    for (std::uint32_t k = 0; rows && k < rows->size(); ++k) {
+      const S::BakedTrack* row = rows->Get(k);
+      const std::uint32_t n = built.container->package()->composition()->tracks()->Get(row->track())->node();
+      const auto& v = *flatbuffers::GetRoot<S::BakedTrackData>(built.container->resource(row->data()->index()).data())->values();
+      ASSERT_EQ(v.size(), toy.samples[n].size() * 3);
+      for (std::size_t j = 0; j < toy.samples[n].size(); ++j)
+        ASSERT_NEAR(v[std::uint32_t(j * 3)], toy.samples[n][j], 1e-9 * (1 + std::fabs(toy.samples[n][j])))
+            << "seed " << seed << " node " << n << " sample " << j << toy.text();
+    }
+    for (std::int64_t f = 0; f < kFrames; ++f)
+      for (const std::int64_t t : e->step_times(f, {2, 360})) {
+        const EvaluatedScene sc = e->evaluate(t);
+        for (std::uint32_t i = 1; i < count; ++i) {
+          const Toy::At at = toy.carried(0, std::int32_t(i), {t});
+          ASSERT_EQ(e->time_of(i, sc), at.t) << "seed " << seed << " frame " << f << " node " << i;
+          const double want = toy.value(i, at), got = sc.nodes[i][P::Translation][0];
+          ASSERT_NEAR(got, want, 1e-9 * (1 + std::fabs(want))) << "seed " << seed << " frame " << f << " node " << i << toy.text();
+        }
+      }
+  }
+  std::printf("own time: %d random scenes compared, %d domains\n", compared, domains);
+  EXPECT_GT(compared, 250);
+}
+
+// ------------------------------------------------------------------ what is refused
+
+TEST(OwnTime, ATimeThatDependsOnItselfIsRefusedAtItsNode) {
+  Package s(24);
+  s.t().root = s.frames(12);
+  const auto a = s.group();
+  const auto in = clock(s, a);
+  own_time(s, a, value_of(s, in) * 0.5);
+  const auto d = refused(s);
+  ASSERT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+  EXPECT_NE(messages(d).find("keeps time of its own by a value of Tracker (node 2)"), std::string::npos) << messages(d);
+
+  // By way of a node outside, and through the time around it.
+  Package t(24);
+  t.t().root = t.frames(12);
+  const auto g = t.group(), inner = t.group(g);
+  const auto c = clock(t, inner);
+  const auto by = tracker(t);
+  t.base(by, P::Value, expr({value_of(t, c).id, t.b.constant(0).id}));
+  own_time(t, g, value_of(t, by));
+  EXPECT_TRUE(refused(t).contains("EXPR_READ_CYCLE"));
+
+  // A value of its parent's, or of a sibling's that keeps the same time as the parent, is none.
+  Package u(24);
+  u.t().root = u.frames(12);
+  const auto p = u.group();
+  const auto beside = clock(u, p);
+  const auto q = u.group(p);
+  own_time(u, p, u.b.time() - 0.5);
+  own_time(u, q, value_of(u, beside) * 2.0);
+  EXPECT_TRUE(build(u));
+}
+
+TEST(OwnTime, ATimeThatIsNoneIsRefusedWithItsFrame) {
+  Package s(24);
+  s.t().root = s.frames(12);
+  const auto a = s.group();
+  own_time(s, a, 1.0 / (s.b.time() - 0.25));  // frame 6
+  square(s, a, s.b.time());
+  const auto d = refused(s);
+  ASSERT_TRUE(d.contains("OWN_TIME_INVALID")) << messages(d);
+  EXPECT_NE(messages(d).find("frame 6"), std::string::npos) << messages(d);
+  Package far(24);
+  far.t().root = far.frames(12);
+  const auto b = far.group();
+  shown_frame(far, b, far.b.param(0) * 1e12);
+  EXPECT_TRUE(refused(far).contains("OWN_TIME_INVALID"));
+}
+
+TEST(OwnTime, APictureOfAThingOutsideThatChangesIsRefusedAndOneThatStandsIsNot) {
+  for (const bool moves : {false, true}) {
+    Package s(24);
+    s.t().root = s.frames(12);
+    const auto source = s.path(0, unit_square());
+    s.base(source, P::FillOpacity, constant({1}));
+    if (moves) s.base(source, P::Translation, expr({s.b.time().id, s.b.constant(0).id, s.b.constant(0).id}));
+    const auto soft = s.soft_picture(source, {0.2, 0.2});
+    const auto a = s.group();
+    hold(s, a, 2);
+    s.whole_picture(a, soft);
+    ir::Diagnostics d;
+    EXPECT_EQ(bool(ir::build_package(s.wire(), d, {.allow_undrawn = true})), !moves) << messages(d);
+    EXPECT_EQ(d.contains("OWN_TIME_UNSUPPORTED"), moves) << messages(d);
+  }
+}
+
+}  // namespace
+}  // namespace palladion::eval::test
