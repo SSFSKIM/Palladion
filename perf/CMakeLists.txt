@@ -30,3 +30,9 @@ target_link_libraries(pld-frame-stages PRIVATE pld_package_source pld_exprnodes 
   pld_loop_sinks pld_coverage2d_node pld_view3d pld_gpu_trace Vulkan::Vulkan ${CMAKE_DL_LIBS})
 target_compile_options(pld-frame-stages PRIVATE -Wall -Wextra)
 set_target_properties(pld-frame-stages PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin" ENABLE_EXPORTS ON)
+# The edges study (spikes/3d-edges): it reads what a view's raster draws and uses nothing of the engine.
+find_package(OpenColorIO CONFIG REQUIRED)
+add_executable(pld-edges EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/spikes/3d-edges/edges.cpp")
+target_link_libraries(pld-edges PRIVATE OpenColorIO::OpenColorIO)
+target_compile_options(pld-edges PRIVATE -Wall -Wextra -O3 -march=x86-64-v4)
+set_target_properties(pld-edges PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

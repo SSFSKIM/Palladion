@@ -15,6 +15,14 @@ Until 2026-12-24 the renderer that is being replaced was also the reference: a n
 
 "Codes" are steps of 0 to 255 in the shown picture, root mean square over the whole frame unless said otherwise. All pictures were made on software Vulkan with one frame or four a scene, so they say what changes and not what it costs on a GPU.
 
+**What was decided** (Palladion-advisor, 2026-12-24):
+
+- **1, taken:** the closed step, by render-delivery. A tile's and a strip's border of one block is part of it, since a kept strip's edge must follow its neighbour's.
+- **2, taken:** centred moments for everything but the frame's opening itself, by incremental-animation, with `C3` for `step_time`. Labels over 3D get theirs together with the description at the shutter's opening and close alone.
+- **3, after the second view is drawn in tiles** (incremental-animation), which takes most of the lookup away first.
+- **4, when the exact renderer draws 3D** (`C9`): then it is known how much of the error is edges. It is the largest known distance of finished 3D from the exact picture, so it is not dropped.
+- **5 and 6, on a timing of the switches,** which their finder runs. 6 is taken if it costs under 0.1 ms at 1080p.
+
 ## 1. Luma that allows for the coarse colour of 4:2:0
 
 - **What is held back.** `shaders/media/convert.slang` (`csBuffer`) and `shaders/loop/output_codes.slang` take luma from the pixel alone and colour from the mean of four pixels. The second says "summed as csBuffer sums it": it was ported to give the old converter's bytes. A player then puts the blurred colour on the sharp luma, and beside a coloured edge the pixel comes out too dark or too light. Thin coloured lines and small coloured text lose the most.
