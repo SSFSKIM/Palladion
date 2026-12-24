@@ -1,0 +1,431 @@
+"""Up to how many things of one kind a frame stays cheap, and which clock climbs first (docs/doperpowers/specs/2026-12-11-below-package-design.md, B21).
+
+    tools/env python3 perf/workloads/counts/ladder.py --out DIR            the standard ladder: every kind, sharp and with a film's blur
+    tools/env python3 perf/workloads/counts/ladder.py --out DIR --quick    three counts a kind, sharp
+    tools/env python3 perf/workloads/counts/ladder.py --out DIR --long     with the counts above the standard ones
+    tools/env python3 perf/workloads/counts/ladder.py --out DIR --table    what is there, as Markdown: a summary, then a table a kind
+
+`--kinds`, `--ways` and `--steps` take a part. For each kind of thing (scenes.py, and debris/scene.py's solid objects) the
+count goes up in steps, all of them moving and all but one standing, and each step is timed by clocks that are apart:
+
+    author   the script and the build, as `python3 scene.py --build` has them, and the package's size
+    frame    pld-frame-stages (perf/workloads/debris/stages.cpp): opening the package; on one thread, describing a frame and
+             making of that what the loop draws; the frame loop without an encoder, with the threads' time and the GPU's, and
+             again with every frame described beforehand; the GPU's time by pass
+    video    `palladion master` as a user runs it, by a daemon that is up: from the package to the finished file
+
+A ladder ends at the first step whose frame takes over --stop milliseconds, or whose script takes over 20 s. The machine's
+lock is held (`tools/measure --quiet-gpu`) for --minutes at a time. DIR/rows.jsonl keeps the rows as they come; a second
+start goes on where the first ended. A step whose frames don't hold as many things as its row says, or whose picture is
+empty, is no measurement: it is reported and the exit status is 1.
+
+Needs the release build of palladion, palladiond and pld-frame-stages, and the SDK's compiled parts.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import select
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+sys.path[:0] = [str(HERE.parent / "debris"), str(HERE)]
+BIN = ROOT / "build/release/bin"
+FRAMES, FIRST = 120, 10  # of a shot, and the first that is timed
+AUTHOR_STOP = 20.0       # seconds of a script, past which no longer one is tried
+
+# Milliseconds a frame may take, from the owner's aims by subject (the design, 5): 18,000 frames of an illustrated film in
+# 30 s, and of 3D with light and motion blur in 60 s.
+BUDGET = {"1": 30 / 18, "film": 60 / 18}
+
+
+@dataclass(frozen=True)
+class Shot:
+    kind: str
+    count: int
+    way: str  # moving | still
+
+    @property
+    def name(self) -> str:
+        return f"{self.kind}-{self.count}-{self.way}"
+
+    def script(self) -> list[str]:
+        if self.kind == "objects":
+            return [str(HERE.parent / "debris/scene.py"), f"copies:{self.count},moving={'1' if self.way == 'moving' else 'one'},seconds={FRAMES // 30}"]
+        return [str(HERE / "scenes.py"), f"{self.kind}:{self.count}" + (":still" if self.way == "still" else "")]
+
+
+def kinds() -> dict:
+    from scenes import KINDS, Kind
+
+    # Debris's field: every count has the same 1.28 million triangles over the same share of the picture.
+    return {**KINDS, "objects": Kind(None, (1000, 4000, 16000), (64000,), True, "holds_3d", what="solid object")}
+
+
+def plan(a) -> list[tuple[Shot, tuple[str, ...]]]:
+    """The shots in the order they are taken, each with the shutters it is drawn under."""
+    out = []
+    for name, k in kinds().items():
+        if a.kinds and name not in a.kinds:
+            continue
+        counts = k.counts + (k.more if a.long else ())
+        if a.quick and len(counts) > 3:
+            counts = (counts[0], counts[len(counts) // 2], counts[-1])
+        for way in a.ways:
+            for n in counts:
+                out.append((Shot(name, n, way), tuple(s for s in a.steps if s == "1" or k.space)))
+    return out
+
+
+# ---- the clocks -------------------------------------------------------------------------------------------------------
+
+class Stages:
+    """pld-frame-stages serve: one device for all rows. One that does not answer in time is ended, and the next row has another."""
+
+    def __init__(self, out: Path):
+        self.env = {**os.environ, "PALLADION_STAGES_PIPELINES": str(out / "cache/stages")}
+        (out / "cache/stages").mkdir(parents=True, exist_ok=True)
+        self.log = open(out / "stages.log", "a")
+        self.program: subprocess.Popen | None = None
+
+    def ask(self, *line, seconds: float = 90) -> dict:
+        if self.program is None or self.program.poll() is not None:
+            self.program = subprocess.Popen([BIN / "pld-frame-stages", "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, env=self.env)
+        self.program.stdin.write((" ".join(map(str, line)) + "\n").encode())
+        self.program.stdin.flush()
+        said, until = b"", time.monotonic() + seconds
+        while not said.endswith(b"\n"):
+            left = until - time.monotonic()
+            if left <= 0 or not select.select([self.program.stdout], [], [], left)[0]:
+                self.end()
+                return {"failed": f"no answer in {seconds:.0f} s"}
+            got = os.read(self.program.stdout.fileno(), 1 << 16)
+            if not got:
+                self.end()
+                return {"failed": "pld-frame-stages ended: see stages.log"}
+            said += got
+        return json.loads(said)
+
+    def end(self):
+        if self.program:
+            self.program.kill()
+            self.program.wait()
+            self.program = None
+
+    def close(self):
+        if self.program:
+            self.program.stdin.close()
+            try:
+                self.program.wait(60)
+            except subprocess.TimeoutExpired:
+                self.end()
+
+
+def author(shot: Shot, out: Path, env: dict) -> dict:
+    """What an author waits for before there is a package, and the package."""
+    at = out / "packages" / shot.name
+    t = time.perf_counter()
+    try:
+        p = subprocess.run([sys.executable, *shot.script(), "--build", "--out", str(at)], env=env, capture_output=True, text=True, timeout=180)
+    except subprocess.TimeoutExpired:
+        return {"failed": "the script took over 180 s"}
+    wall = time.perf_counter() - t
+    made = list(at.glob("*.pldn"))
+    if p.returncode or not made:
+        why = [x for x in p.stderr.splitlines() if "error" in x.lower()] or p.stderr.splitlines() or [f"exit {p.returncode}"]
+        return {"failed": re.sub(r"^\S+scenes?\.py:\d+: ", "", why[0])[:300]}
+    report = json.loads((at / "report.json").read_text())
+    made[0].rename(at.with_suffix(".pldn"))
+    return {"wall_s": wall, "script_s": report["builder"]["script_seconds"], "build_s": sum(j["seconds"] for j in report["jobs"] if j["job"] == "build"),
+            "package_mb": at.with_suffix(".pldn").stat().st_size / 1e6}
+
+
+def covered(package: Path, env: dict) -> float:
+    """The share of a picture that is not its commonest colour: 0 says that nothing is drawn."""
+    import numpy as np
+
+    with tempfile.TemporaryDirectory() as tmp:
+        p = subprocess.run([BIN / "palladion", "render", package, "--frames", "60", "--size", "480x270", "--no-cache", "--out", tmp], env=env, capture_output=True, text=True)
+        files = list((Path(tmp) / "frames").glob("*.rgba"))
+        if p.returncode or not files:
+            return -1.0
+        pixels = np.fromfile(files[0], np.uint32)
+    _, n = np.unique(pixels, return_counts=True)
+    return float(1 - n.max() / n.sum())
+
+
+def video(package: Path, steps: str, out: Path, env: dict) -> dict:
+    file = out / "video.mp4"
+    t = time.perf_counter()
+    try:
+        p = subprocess.run([BIN / "palladion", "master", package, "--preset", "master-1080p", *(["--shutter-steps", "1"] if steps == "1" else []), "--no-cache",
+                            "--json", "--out", file], env=env, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        return {"failed": "no video in 120 s"}
+    wall = time.perf_counter() - t
+    if p.returncode:
+        return {"failed": (p.stderr.strip().splitlines() or [f"exit {p.returncode}"])[-1][:300]}
+    e = json.loads(p.stdout)["encode"]
+    return {"wall_s": wall, "plan_s": e["plan_seconds"], "job_s": e["job_seconds"], "frames": e["frames"], "drawn": e["rendered"],
+            "renderer": e.get("renderer"), "refused": e.get("loop_refused"), "file_mb": file.stat().st_size / 1e6}
+
+
+def frame(stages: Stages, package: Path, steps: str) -> dict:
+    got = stages.ask("ladder", package, FIRST, FRAMES - FIRST - 1, 1920, 1080, steps)
+    threads = got.pop("threads", None)
+    for k in ("driver_allocations", "driver_frees", "driver_bytes"):
+        got.pop(k, None)
+    if threads:  # processor time by thread's name, ms a frame
+        spent: dict[str, float] = {}
+        for t in threads:
+            name = re.sub(r"[ 0-9]+$", "", t["name"])
+            spent[name] = spent.get(name, 0) + t["ran_ns"] / 1e6 / got["frames"]
+        got["cpu_ms"] = {k: round(v, 4) for k, v in sorted(spent.items(), key=lambda i: -i[1])[:6]}
+    return got
+
+
+# ---- all of them, under the lock ---------------------------------------------------------------------------------------
+
+def key(r: dict) -> tuple:
+    return r["row"], r["kind"], r["count"], r["way"], r.get("steps", "")
+
+
+def ended(rows: dict, shot: Shot, steps: str, below: list[int], stop: float) -> bool:
+    """Whether a step below this one was already too slow, or was refused."""
+    for n in below:
+        made = rows.get(("author", shot.kind, n, shot.way, ""), {})
+        drawn = rows.get(("frame", shot.kind, n, shot.way, steps), {}) if steps else {}
+        if made.get("script_s", 0) > AUTHOR_STOP or "failed" in made or "failed" in drawn or drawn.get("frame_ms", 0) > stop:
+            return True
+    return False
+
+
+def inner(a) -> int:
+    from measure import Daemon
+
+    out, until = a.out, time.monotonic() + 60 * a.minutes
+    rows = read(out)
+    shots = plan(a)
+    below = lambda s: [t.count for t, _ in shots if (t.kind, t.way) == (s.kind, s.way) and t.count < s.count]  # noqa: E731
+    file = (out / "rows.jsonl").open("a")
+
+    def keep(row: str, shot: Shot, got: dict, **more):
+        said = {"row": row, "kind": shot.kind, "count": shot.count, "way": shot.way, **more, "load": round(os.getloadavg()[0], 1), "at": time.strftime("%FT%TZ", time.gmtime()), **got}
+        rows[key(said)] = said
+        file.write(json.dumps(said) + "\n")
+        file.flush()
+        numbers = " ".join(f"{k}={v:.4g}" for k, v in got.items() if isinstance(v, float) and k in ("script_s", "package_mb", "covered", "describe_ms", "make_ms", "frame_ms", "gpu_ms", "wall_s"))
+        print(f"{row} {shot.name} {more.get('steps', '')}: {got.get('failed') or numbers}", flush=True)
+
+    with Daemon(out) as d:
+        env = {**d.env, "PALLADION_DAEMON_IDLE_EXIT": "300"}
+        # The packages first, some at a time, the small ones first: a script that takes long has no larger one after it.
+        for n in sorted({s.count for s, _ in shots}):
+            left = [s for s, _ in shots if s.count == n and ("author", *key_of(s)) not in rows and not ended(rows, s, "", below(s), a.stop)]
+            with ThreadPoolExecutor(4) as pool:
+                for s, got in zip(left, pool.map(lambda s: author(s, out, env), left)):
+                    keep("author", s, got)
+            if time.monotonic() > until:
+                return 0
+        stages = Stages(out)
+        video(out / "packages/shapes-64-moving.pldn", "1", out, env)  # the pipelines and the encoder are up, as in a day's work
+        for shot, all_steps in shots:
+            package = out / "packages" / f"{shot.name}.pldn"
+            for steps in all_steps:
+                if not package.exists() or ended(rows, shot, steps, below(shot), a.stop):
+                    continue
+                if ("frame", *key_of(shot), steps) not in rows:
+                    got = frame(stages, package, steps)
+                    if steps == all_steps[0]:
+                        got["covered"] = covered(package, env)
+                    keep("frame", shot, got, steps=steps)
+                if ("video", *key_of(shot), steps) not in rows:
+                    keep("video", shot, video(package, steps, out, env), steps=steps)
+                if time.monotonic() > until or (out / "stop").exists():
+                    stages.close()
+                    return 0
+        stages.close()
+    (out / "whole").touch()
+    return 0
+
+
+def key_of(s: Shot) -> tuple:
+    return s.kind, s.count, s.way
+
+
+def read(out: Path) -> dict:
+    file = out / "rows.jsonl"
+    return {key(r): r for r in map(json.loads, file.read_text().splitlines())} if file.exists() else {}
+
+
+# ---- what the rows say ------------------------------------------------------------------------------------------------
+
+CLOCKS = {"describe": "describing", "make": "graph and inputs", "record": "recording", "gpu": "the GPU", "file": "the encoder and file"}
+
+
+def clocks(f: dict, v: dict | None) -> dict[str, float]:
+    """What a frame of the video would take, in milliseconds, if each clock were the only one: the processors' work is
+    shared by the loop's threads."""
+    pool = f["pool"]
+    # The loop makes a frame's input again as it writes it, so `make` is on the thread that describes and `write`, `place`
+    # and `encode` on those that record.
+    return {"describe": f["describe_ms"] / pool, "make": f["make_ms"] / pool, "record": (f["write_ms"] + f["place_ms"] + f["encode_ms"]) / pool, "gpu": f["gpu_ms"]}
+
+
+def wrong(r: dict) -> str:
+    """Why a frame row is no measurement of what it says."""
+    k = kinds()[r["kind"]]
+    if "failed" in r:
+        return ""
+    if r.get("covered", 1) == 0:
+        return "its picture is empty"
+    if k.holds and round(r[k.holds] / k.each) != r["count"] + (r["way"] == "still" and k.holds in ("holds_2d",) and not k.space):
+        return f"a frame holds {r[k.holds] / k.each:g} of them"
+    return ""
+
+
+def text(v, digits: int = 2) -> str:
+    if v is None:
+        return "–"
+    if isinstance(v, str):
+        return v
+    return f"{v:,.0f}" if abs(v) >= 100 else f"{v:.{digits}g}" if abs(v) < 10 else f"{v:.0f}"
+
+
+def lines(head: list[str], body: list[list]) -> list[str]:
+    return ["| " + " | ".join(head) + " |", "|" + "---|" * len(head), *("| " + " | ".join(map(text, b)) + " |" for b in body)]
+
+
+def crossing(steps: list[tuple[int, float]], limit: float) -> str:
+    """Up to which count a cost stays under a limit, between two steps by a straight line in the logarithms."""
+    from math import exp, log
+
+    if not steps:
+        return "–"
+    if steps[0][1] > limit:
+        return f"over at {steps[0][0]:,}"
+    for (a, u), (b, w) in zip(steps, steps[1:]):
+        if w > limit:
+            at = exp(log(a) + (log(limit) - log(max(u, 1e-6))) / (log(w) - log(max(u, 1e-6))) * (log(b) - log(a)))
+            digits = 10 ** max(0, len(str(int(at))) - 2)
+            return f"{int(at / digits) * digits:,}"
+    return f"{steps[-1][0]:,} or more"
+
+
+def table(out: Path) -> str:
+    rows, all_kinds = read(out), kinds()
+    summary, tables, bad = [], [], []
+    for kind, k in all_kinds.items():
+        counts = sorted({r["count"] for r in rows.values() if r["kind"] == kind})
+        if not counts:
+            continue
+        tables += ["", f"### {kind}", "", f"{k.make.__doc__.strip().splitlines()[0] if k.make else 'Rocks of one mesh each (perf/workloads/debris): 1.28 million triangles in all, whatever their count.'}", ""]
+        made = [rows.get(("author", kind, n, "moving", "")) or rows.get(("author", kind, n, "still", "")) for n in counts]
+        opened = [next((r["open_ms"] for (row, a, b, *_), r in rows.items() if (row, a, b) == ("frame", kind, n) and "open_ms" in r), None) for n in counts]
+        tables += lines(["count", "script, s", "build, s", "package, MB", "open, ms", "picture covered"],
+                        [[f"{n:,}", *((a.get("failed"), None, None) if "failed" in a else (a["script_s"], a["build_s"], a["package_mb"])), o,
+                          next((f"{r['covered']:.0%}" for w in ("moving", "still") for s in ("1", "film") if (r := rows.get(("frame", kind, n, w, s), {})).get("covered", -1) >= 0), None)]
+                         for n, a, o in zip(counts, made, opened) if a])
+        body = []
+        for way in ("moving", "still"):
+            for steps in ("1", "film"):
+                rungs = []
+                for n in counts:
+                    f, v = rows.get(("frame", kind, n, way, steps)), rows.get(("video", kind, n, way, steps))
+                    if not f:
+                        continue
+                    if why := wrong(f):
+                        bad.append(f"{kind} {n} {way} {steps}: {why}")
+                    if "failed" in f:
+                        body.append([f"{n:,}", way, "sharp" if steps == "1" else "blur", f"not drawn: {f['failed'][:160]}"] + [None] * 9)
+                        rungs.append((n, None, v))
+                        continue
+                    top = sorted(f.get("pass_us", {}).items(), key=lambda i: -i[1][0])[:2]
+                    all_us = sum(x[0] for x in f.get("pass_us", {}).values()) or 1
+                    whole = None if not v or "failed" in v else v["wall_s"] * 1000 / v["frames"]
+                    body.append([f"{n:,}", way, "sharp" if steps == "1" else "blur", f["describe_ms"], f["make_ms"], f["write_ms"], f["place_ms"] + f["encode_ms"],
+                                 f.get("cpu_ms", {}).get("pool"), f["gpu_ms"], f["frame_ms"], f["held_frame_ms"], whole,
+                                 ", ".join(f"`{name}` {us[0] / all_us:.0%}" for name, us in top)
+                                 + ("" if not v or v.get("renderer") in (None, "loop") else f"; the video by the {v['renderer']} renderer")])
+                    rungs.append((n, f, v))
+                summary += judge(kind, k, way, steps, rungs)
+        tables += ["", *lines(["count", "", "", "describe", "make", "write", "record", "threads", "GPU", "a frame", "described before", "video", "the largest passes"], body)]
+    head = ["Milliseconds a frame at 1080p. Budgets: " + f"{BUDGET['1']:.2g} ms a frame sharp, {BUDGET['film']:.2g} with a film's blur.", ""]
+    head += lines(["kind", "", "", "within the budget up to", "twice its smallest at", "what limits it there", "a thing more costs, µs: describe", "make", "record", "GPU"], summary)
+    if bad:
+        head += ["", "**Not measurements:** " + "; ".join(bad)]
+    return "\n".join(head + tables), bool(bad)
+
+
+def judge(kind: str, k, way: str, steps: str, rungs: list) -> list[list]:
+    """The summary's row of one ladder."""
+    if not rungs:
+        return []
+    good = [(n, f, v) for n, f, v in rungs if f]
+    label = [kind, way, "sharp" if steps == "1" else "blur"]
+    refused = next((n for n, f, _ in rungs if not f), None)
+    if not good:
+        return [label + [f"not drawn at {refused:,}"] + [None] * 6]
+    cost = [(n, f["frame_ms"]) for n, f, _ in good]
+    within = crossing(cost, BUDGET[steps])
+    if refused and within.endswith("more"):
+        within = f"{good[-1][0]:,}; not drawn at {refused:,}"
+    double = crossing(cost, 2 * cost[0][1])
+    # At the first step over the budget, or else the last one: the largest clock, and whether it explains the frame.
+    at = next((g for g in good if g[1]["frame_ms"] > BUDGET[steps]), good[-1])
+    each = clocks(at[1], at[2])
+    first = max(each, key=each.get)
+    why = f"{CLOCKS[first]}, {text(each[first])} of {text(at[1]['frame_ms'])} ms at {at[0]:,}"
+    if each[first] < .6 * at[1]["frame_ms"]:
+        why = f"no one clock: {why}"
+    slope = [None] * 4
+    if len(good) > 1:
+        (a, f, _), (b, g, _) = good[-2:]
+        slope = [1000 * (sum(g[c] for c in cs) - sum(f[c] for c in cs)) / (b - a) for cs in (("describe_ms",), ("make_ms",), ("write_ms", "place_ms", "encode_ms"), ("gpu_ms",))]
+    return [label + [within, double, why, *slope]]
+
+
+def main() -> int:
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("--out", type=Path, required=True)
+    a.add_argument("--kinds", nargs="+", default=[])
+    a.add_argument("--ways", nargs="+", default=["moving", "still"], choices=("moving", "still"))
+    a.add_argument("--steps", nargs="+", default=["1", "film"], choices=("1", "film"), help="1: sharp; film: what a finished video has of itself")
+    a.add_argument("--quick", action="store_true", help="three counts a kind, sharp")
+    a.add_argument("--long", action="store_true", help="the larger counts too")
+    a.add_argument("--stop", type=float, default=12, help="a ladder ends past a frame of so many milliseconds")
+    a.add_argument("--minutes", type=float, default=12, help="how long the machine is held at once")
+    a.add_argument("--table", action="store_true")
+    a.add_argument("--inner", action="store_true", help=argparse.SUPPRESS)
+    o = a.parse_args()
+    o.out = o.out.resolve()
+    if o.quick:
+        o.steps = ["1"]
+    if o.inner:
+        return inner(o)
+    if not o.table:
+        o.out.mkdir(parents=True, exist_ok=True)
+        (o.out / "whole").unlink(missing_ok=True)
+        begun = time.monotonic()
+        while not (o.out / "whole").exists() and not (o.out / "stop").exists():
+            rc = subprocess.run([str(ROOT / "tools/measure"), "--quiet-gpu", sys.executable, __file__, *sys.argv[1:], "--inner"]).returncode
+            if rc:
+                return rc
+        print(f"took {time.monotonic() - begun:.0f} s, with the waits for the machine", file=sys.stderr)
+    said, bad = table(o.out)
+    print(said)
+    return int(bad)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

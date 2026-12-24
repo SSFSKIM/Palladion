@@ -130,16 +130,16 @@ def curves(n: int, moving: bool):
 
 # ================================================================ things in space
 
-def room(n_lamps: bool = True, look_at=(0, 0, 0), distance=16.0, elevation=12):
+def room(lit: bool = True, elevation: float = 12):
     s = P.Scene(fps=FPS, background=NIGHT)
-    s.camera.set(look_at=look_at, distance=distance, azimuth=-90 * P.DEGREES, elevation=elevation * P.DEGREES, fov=36 * P.DEGREES)
-    if n_lamps:
+    s.camera.set(look_at=(0, 0, 0), distance=16, azimuth=-90 * P.DEGREES, elevation=elevation * P.DEGREES, fov=36 * P.DEGREES)
+    if lit:
         sun = Light(kind="directional", color="#fff2dc", key="sun")
         sun.rotation = (.36, .28, 0., math.sqrt(1 - .36**2 - .28**2))
         sun.illuminance = 3.2
         sky = Light(kind="environment", color="#8fb0e8", key="sky")
         sky.illuminance = .5
-        s.add(sun, sky)
+        s.add(P.Mobject(sun), P.Mobject(sky))
     return s
 
 
@@ -164,21 +164,22 @@ def one_ball(s):
 
 
 def cards(n: int, moving: bool):
-    """Drawn cards that hang in a hall: each a plate with a translucent glow, a small chart and a word, eight paths and
-    four letters."""
+    """Drawn cards that hang in a hall: each a plate with a translucent glow, a small chart and a word: seven shapes
+    and four letters."""
     s = room(elevation=0)
     places, high = in_view(n)
     start, pace = phases(n)
     size = .8 * math.sqrt(1 / n)  # of the picture's height, so that all of them cover about two thirds of it
     for i, (x, y, z) in enumerate(places.tolist()):
         c = COLOURS[i % len(COLOURS)]
-        plate = P.RoundedRectangle(corner_radius=.12, width=1.5, height=1., fill_color="#1d2740", fill_opacity=1, stroke_color=c, stroke_width=3)
+        rim = P.RoundedRectangle(corner_radius=.13, width=1.5, height=1., fill_color=c, fill_opacity=1, stroke_width=0)
+        plate = P.RoundedRectangle(corner_radius=.11, width=1.46, height=.96, fill_color="#1d2740", fill_opacity=1, stroke_width=0)
         glow = P.Circle(radius=.36, fill_color=c, fill_opacity=.28, stroke_width=0).move_to((-.3, .08, 0))
         halo = P.Circle(radius=.24, fill_color=c, fill_opacity=.35, stroke_width=0).move_to((-.3, .08, 0))
         bars = [P.Rectangle(width=.13, height=h, fill_color=c, fill_opacity=1, stroke_width=0).move_to((.18 + .17 * k, -.2 + h / 2, 0))
                 for k, h in enumerate((.22, .4, .3))]
         word = P.Text(f"no {i % 90 + 10}", font_size=15, color=INK).move_to((0, -.36, 0))
-        card = P.InWorld(plate, glow, halo, *bars, word)
+        card = P.InWorld(rim, plate, glow, halo, *bars, word)
         card.node.translation = (x, y, z)
         # A card lies in x and y as it is made: it is stood up, to face the camera, and swings about the vertical.
         a = swung(moving, start[i], pace[i])
@@ -268,7 +269,7 @@ def suns(n: int, moving: bool):
         sin, cos = (X.sin(a), X.cos(a)) if moving else (math.sin(a), math.cos(a))
         lamp.rotation = (cos * math.sin(down / 2), sin * math.sin(down / 2), sin * math.cos(down / 2), cos * math.cos(down / 2))
         lamp.illuminance = 4.0 / n
-        s.add(lamp)
+        s.add(P.Mobject(lamp))
     if not moving:
         one_ball(s)
     return s
@@ -284,7 +285,7 @@ def panels(n: int, moving: bool):
         lamp = Light(kind="rectangle", size=(6 / across, 3 / across), color=COLOURS[i % len(COLOURS)], key=f"panel{i}")
         lamp.translation = (-9 + 18 * (i % across + .5) / across, -3 + 11 * (i // across + .5) / math.ceil(n / across), 3.4)
         lamp.power = (1 + swing(True, start[i], pace[i], .5) if moving else 1.0) * 5000.0 / n
-        s.add(lamp)
+        s.add(P.Mobject(lamp))
     if not moving:
         one_ball(s)
     return s
@@ -349,4 +350,4 @@ def scene_of(spec: str, seconds: float = SECONDS):
 
 
 if __name__ == "__main__":
-    P.run(scene_of(sys.argv[1]), argv=sys.argv[2:], script=__file__)
+    P.run(scene_of(sys.argv.pop(1)))  # the rest is the runner's, which reads it while the scene is made
