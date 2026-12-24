@@ -38,10 +38,10 @@ int main(int argc, char** argv) try {
     if (!f || diag.has_errors()) throw std::runtime_error("cannot describe frame " + std::to_string(frame));
     render::tier0::OverlayLists lists;
     std::vector<std::vector<LastMap>> maps;
-    testing::tier0_lists(*f, W, H, resources, .05f, lists);
-    testing::n5_lists(*f, W, H, resources, .05f, lists, maps);
+    testing::tier0_lists(*f, W, H, resources, kCurveTolerance, lists);
+    testing::n5_lists(*f, W, H, resources, kCurveTolerance, lists, maps);
     Output drawn;
-    model.render(lists.steps.at(0), drawn, {}, .05f, maps.at(0));
+    model.render(lists.steps.at(0), drawn, {}, kCurveTolerance, maps.at(0));
     const std::span<const Y5> step(drawn.pixels);
     const auto codes = encode_rgba8(composite(uint32_t(W), uint32_t(H), {&step, 1}, f->view->background));
     for (const int64_t p : pixels) {

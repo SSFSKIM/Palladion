@@ -38,13 +38,13 @@ void measure(const std::string& dir, const Pair& pair, int laps, bool guarded, s
   // but for the one definition of a stroke's outline and of the last map.
   auto expected = [&](const std::shared_ptr<const scene::FrameDescription>& f) {
     t0::OverlayLists lists;
-    testing::tier0_lists(*f, kWidth, kHeight, resources, .05f, lists);
+    testing::tier0_lists(*f, kWidth, kHeight, resources, kCurveTolerance, lists);
     std::vector<std::vector<LastMap>> maps;
-    outline_points = testing::n5_lists(*f, kWidth, kHeight, resources, .05f, lists, maps);
+    outline_points = testing::n5_lists(*f, kWidth, kHeight, resources, kCurveTolerance, lists, maps);
     Output ref;
-    oracle.render(lists.steps.at(0), ref, {}, .05f, maps.at(0));
+    oracle.render(lists.steps.at(0), ref, {}, kCurveTolerance, maps.at(0));
     for (auto [keys, by] : {std::pair{Keys::Write, &exec}, {Keys::Skip, &exec}, {Keys::Write, &fresh}}) {
-      CpuFrame frame(f, kWidth, kHeight, resources, .05f, keys);
+      CpuFrame frame(f, kWidth, kHeight, resources, kCurveTolerance, keys);
       const auto& step = frame.sizes(0, *by);
       const bool keyed = keys == Keys::Write;
       require(step.keyed() == keyed && step.view().index.size() == ref.index.size(), "wrong mode or tile count");
@@ -85,10 +85,10 @@ void measure(const std::string& dir, const Pair& pair, int laps, bool guarded, s
       CpuExecutor by(1, keep ? std::make_shared<OutlineStore>() : nullptr);
       // Twice, so that reuse has seen every draw of it in two steps.
       for (int i = 0; i < (reuse ? 2 : 1); ++i) {
-        CpuFrame last(before, kWidth, kHeight, resources, .05f, keys, reuse);
+        CpuFrame last(before, kWidth, kHeight, resources, kCurveTolerance, keys, reuse);
         last.sizes(0, by);
       }
-      CpuFrame frame(now, kWidth, kHeight, resources, .05f, keys, reuse);
+      CpuFrame frame(now, kWidth, kHeight, resources, kCurveTolerance, keys, reuse);
       const auto start = Clock::now();
       const auto& step = frame.sizes(0, by, profile);
       const auto ns = elapsed(start);
