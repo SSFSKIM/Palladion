@@ -17,6 +17,7 @@
 
 #include "palladion/ir/container.h"
 #include "palladion/scene/frame_program.h"
+#include "palladion/scene/rest.h"
 #include "program.h"
 #include "shaders.h"
 #include "writer.h"
@@ -340,6 +341,13 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   if (e.pictures) o.picture_slot.assign(count, -1);
   for (std::uint32_t i = 0; e.pictures && i < count; ++i)
     if (e.nodes[i].pictured) o.picture_slot[i] = std::int32_t(o.picture_slots++);
+  for (const eval::NodePrep& p : e.nodes) {
+    if (!p.net || o.nets.contains(p.net)) continue;
+    const auto& xy = *p.net->places();
+    std::vector<Vec2> places(xy.size() / 2);
+    for (std::uint32_t k = 0; k < places.size(); ++k) places[k] = {xy.Get(2 * k), xy.Get(2 * k + 1)};
+    o.nets.emplace(p.net, make_rest_net(std::move(places), {p.net->triangles()->begin(), p.net->triangles()->end()}));
+  }
   o.scene_map_at.assign(count, -1);
   bool overlay_resident = o.order_static;
   for (std::uint32_t i = 0; i < count; ++i) {

@@ -99,9 +99,17 @@ std::optional<std::array<double, 4>> picture_box(const scene::Draw2& draw, const
 // picture shows nothing, or no part of it is in the frame, the paint is clear. `layer`: of a kept one, where it is read
 // from its layer (frame_layers).
 Paint paint_picture(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
-                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points = false, std::shared_ptr<const LayerView> layer = nullptr);
+                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points = false, const PlacedNet* net = nullptr,
+                    std::shared_ptr<const LayerView> layer = nullptr);
 // The same of a kept one whose layer shows in the frame.
 Paint paint_layer(const scene::Draw2& draw, std::shared_ptr<const LayerView> layer, std::vector<PlacedPicture>& pictures);
+// A draw painted by a field. One that no pixel of the frame sees reads none of its sets.
+Paint paint_field(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
+                  SoftStore& store, std::vector<PlacedPicture>& pictures, const PlacedNet* net = nullptr);
+
+// Any draw's paint, of whatever kind, at rest or not. `layer`: as paint_picture's.
+Paint paint_draw(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
+                 SoftStore& store, Placed& to, bool points = false, std::shared_ptr<const LayerView> layer = nullptr);
 
 // The pictures that a step's draws are painted by, in their order; those of a draw that can't be drawn left out,
 // and of one that reads a kept layer.

@@ -553,7 +553,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
         break;
       case Kind::Content: break;  // the graph's waits, above
       case Kind::Gradient:
-        if (p.in_paint_box()) at(geometry_step[n]);
+        if (p.in_paint_box() || p.repaints()) at(geometry_step[n]);
         p.each_paint([&](const eval::NodePrep::PaintPrep& use) {
           const auto of = [&](std::uint32_t node, P q) { at(prop_step[std::size_t(node) * K + std::size_t(q)]); };
           for (P q : eval::kGradientProps)

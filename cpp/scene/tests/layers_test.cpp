@@ -163,6 +163,31 @@ TEST(SceneLayers, WhatSlidesTogetherIsOnePictureAndRestsDrawn) {
   EXPECT_EQ(pictures.size(), 1u) << "one picture for the whole move";
 }
 
+// A frame's records go with the frame, and a kept picture stays: it holds what its draws are painted with.
+TEST(SceneLayers, ItHoldsThePaintsOfItsDraws) {
+  Package s;
+  Spans span{s, {}};
+  const auto hills = s.group();
+  const auto zero = s.b.constant(0), one = s.b.constant(1);
+  const auto field = s.field_paint(s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}, 0}}), {1, 1});
+  s.field_set(field, eval::test::line_data(8, 4, 1), {-1, 1});
+  s.paint_with(sheet(s, hills), true, field);
+  s.paint_with(sheet(s, hills), true, s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {0, 0, 1}));
+  sheet(s, hills);
+  s.tween(hills, P::Translation, span(5, 30), constant({0, 0, 0}), constant({3, 1, 0}));
+  const Told t = told(s, span, 40);
+  std::size_t fields = 0, forms = 0;
+  Worker w(t.scene);
+  for (const Draw2* d : described(w, 10, true)->overlay[0]->draws)
+    if (kept(*d))
+      for (const Draw2& c : d->picture->soft->content->draws) {
+        fields += bool(c.field), forms += bool(c.form);
+        EXPECT_FALSE(holds_nothing(c.field) || holds_nothing(c.form));
+      }
+  EXPECT_EQ(fields, 1u);
+  EXPECT_EQ(forms, 1u);
+}
+
 TEST(SceneLayers, WhatChangesInsideStaysDrawnAndPartsTheRest) {
   Package s;
   Spans span{s, {}};
