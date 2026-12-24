@@ -1989,7 +1989,7 @@ struct HostRig {
   std::mutex m;
   std::map<JobId, std::vector<Made>> made;
   std::atomic<bool> overflow{false};
-  std::size_t together = 0;  // of the plan's products, those whose form is (graph::Form::together): the last ones
+  std::size_t together = 0;  // of the plan's products, those whose form is (graph::Form::together): the first ones
   Rig r;
   explicit HostRig(bool publishAll = true) {
     r.reopen([this, publishAll](EngineOptions& o) {
@@ -2016,7 +2016,7 @@ struct HostRig {
     EngineJob j = jobAt(r, id, cls, 64, 1, 1, sink);
     j.renderEpoch = ir::blake3({reinterpret_cast<const std::uint8_t*>(&epoch), sizeof epoch});
     const auto& all = r.plan->products;
-    for (std::size_t q = all.size() - std::min(together, all.size()); q < all.size(); ++q)
+    for (std::size_t q = 0; q < std::min(together, all.size()); ++q)
       const_cast<graph::Form*>(j.registry->form(all[q].form))->together = true;
     r.engine->add(std::move(j));
   }
