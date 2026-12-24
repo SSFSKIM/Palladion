@@ -1503,7 +1503,7 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
                 << ", chunks=" << chunks << ", longest=" << longest << ", max_ps=" << most << "\n";
   }
   EXPECT_EQ(extents.size(), vulkan ? 1u : unit.judged.size())
-      << "Vulkan should not allocate a separate discarded extent for each view";
+      << "on Vulkan the steps draw one after another over the same depth";
 }
 
 TEST(View3dRecord, SerialCapacityAdmitsAfterIdleScratchChangesClass) {
