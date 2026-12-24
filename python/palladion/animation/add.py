@@ -76,7 +76,8 @@ def listed(method: str, *mobjects):
             "add_foreground_mobject": [("order", "last"), ("foreground", True)]}[method]
     item = Add(*mobjects)
     item._subjects_given = tuple(mobjects)
-    item._says = [(what, item.mobject, value) for what, value in said]
+    # The foreground lists each by itself.
+    item._says = [(what, h, value) for what, value in said for h in (mobjects if what == "foreground" else [item.mobject])]
     return item
 
 

@@ -431,6 +431,18 @@ def test_a_member_in_the_foreground_by_itself_stays_there_when_its_group_goes_to
     assert shown(film(s)) == "bcda"
 
 
+def test_several_sent_to_the_back_leave_the_foreground(film):
+    a, b, c = map(sq, "abc")
+    s = scene(c, a)
+    s.add_foreground_mobjects(a, b)
+    s.wait(.1)
+    s.bring_to_back(a, c)
+    assert s.foreground_mobjects == [b]
+    s.wait(.1)
+    ev = film(s)
+    assert shown(ev, 1) == "cab" and shown(ev) == "acb"
+
+
 def test_what_joins_the_foreground_from_off_the_stage_lies_on_top(film):
     a, b, f = map(sq, "abf")
     s = scene(a, b)
