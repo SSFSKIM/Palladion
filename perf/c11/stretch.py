@@ -35,6 +35,12 @@ ALONG = 24  # tiles where the eye goes along too: of a large picture those that 
 
 
 # ---------------------------------------------------------------- the pictures of a tree
+def sent_on(tree):
+    """The share of what shuts a sky out that is sent on, by which this tree lights a scene: 0 before the definition had one."""
+    said = re.search(r"kSkySentOn = ([0-9.]+)", light.read_text()) if (light := tree/"cpp/eval/src/frame_light.h").exists() else None
+    return float(said[1]) if said else 0.
+
+
 def draw(tree, scene, first, count, size, out, forms):
     from palladion.ir import container, schema_fb as fb
     out.mkdir(parents=True)
@@ -45,7 +51,7 @@ def draw(tree, scene, first, count, size, out, forms):
     whole = container.read(package.read_bytes())
     rate = fb.ScenePackage.GetRootAs(whole.ir, 0).FrameRate()
     record = dict(scene=scene, first=first, count=count, fps=rate.Num()/rate.Den(), size=size, commit=(tree/".pld-sync-commit").read_text().strip() if (tree/".pld-sync-commit").exists() else None,
-                  package=whole.package_hash.hex(), forms={})
+                  package=whole.package_hash.hex(), sky_sent_on=sent_on(tree), forms={})
     with tempfile.TemporaryDirectory(prefix="c11-stretch-", dir="/tmp", ignore_cleanup_errors=True) as root:
         env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_DAEMON=str(tools/"palladiond"))
         try:
@@ -315,6 +321,8 @@ def judge(standard, drawn, partly=False):
         raise SystemExit(f"{standard} has only {frames}")
     pictures, errors, records = zip(*(read_exact(standard/str(f)) for f in frames))
     exact, error, record = np.stack(pictures), np.stack(errors), records[0]
+    if (theirs := record.get("sky_sent_on", 0)) != (ours := said.get("sky_sent_on", 0)):
+        raise SystemExit(f"lit by two definitions: of the light that something shuts out the exact pictures send {theirs} on, the tree's {ours}")
     result = dict(said, frames=len(frames), exact={k: record.get(k) for k in ("package", "renderer", "shutter", "angle", "tolerance", "light")},
                   unlike=unlike(standard/"values.jsonl.zst", drawn/"values.jsonl"), judged={})
     for name in said["forms"]:

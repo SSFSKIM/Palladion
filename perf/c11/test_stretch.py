@@ -112,9 +112,20 @@ def test_a_stretch_is_judged_and_shown(tmp_path, monkeypatch):
     (drawn/"delivered/303.png").rename(tmp_path/"one/303.png")
     still = stretch.compare(tmp_path/"gearbox", tmp_path/"one", 60, tmp_path/"still")
     assert still["judged"]["one"]["change"] is None and "| – | " in stretch.table([still])
+    said = json.loads((drawn/"drawn.json").read_text())
+    (drawn/"drawn.json").write_text(json.dumps(dict(said, sky_sent_on=.5)))
+    with pytest.raises(SystemExit, match="two definitions"):
+        stretch.judge(tmp_path/"gearbox", drawn)
     (tmp_path/"gearbox/303/record.json").unlink()
     with pytest.raises(SystemExit, match="has only"):
         stretch.judge(tmp_path/"gearbox", drawn, partly=True)
+
+
+def test_a_trees_light_is_read_from_its_own_code(tmp_path):
+    assert stretch.sent_on(tmp_path) == 0
+    (tmp_path/"cpp/eval/src").mkdir(parents=True)
+    (tmp_path/"cpp/eval/src/frame_light.h").write_text("inline constexpr double kSkySentOn = .5;\n")
+    assert stretch.sent_on(tmp_path) == .5
 
 
 def test_a_finished_files_frames_stand_beside_the_drawn_ones_of_the_same_number(tmp_path):
