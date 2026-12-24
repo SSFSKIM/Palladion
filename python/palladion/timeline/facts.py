@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from palladion.core import timing as T
+from palladion.ir.diagnostics import DiagnosticError
 
 WHOLE = 0.0, 1.0  # a leaf's part of the time of the group whose clock it is on
 _LISTED = "foreground", None  # the order of what is in front, by which each change of it is taken in turn
@@ -76,8 +77,6 @@ def own_z(h):
 
 def refuse_join(layout, x, item) -> None:
     """`item` gives `layout` the object `x`, which the film shows before that at a place of its own."""
-    from palladion.ir.diagnostics import DiagnosticError
-
     raise DiagnosticError(
         "MANIM_FORM_UNSUPPORTED", f"{x!r} joins {layout!r} here, and the scene shows it before that, at a place of its "
         "own. A layout holds an item for the whole film, so it would stand in its slot from the first frame. Give the "
@@ -163,7 +162,6 @@ class Facts:
         if not self.unknown or (both := self.unknown.get((fact, id(h)))) is None:
             return
         from palladion.expr import call_site
-        from palladion.ir.diagnostics import DiagnosticError
 
         from .script_state import CODE, _where, _written
 
@@ -416,7 +414,10 @@ def _lasts(order, item) -> bool | None:
 
     if order is None:
         return None
-    kind, lo, *_ = item.length
+    try:
+        kind, lo, *_ = item.length
+    except DiagnosticError:  # as long as an equation that is not compiled has glyphs
+        return None
     if T.to_flicks(lo) == 0:
         return False if kind == "fixed" else None
     group = order.places.get(id(item), (None,))[0]

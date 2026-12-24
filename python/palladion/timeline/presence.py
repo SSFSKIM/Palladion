@@ -1374,8 +1374,9 @@ class PresenceMixin:
                             else min(by) if p.move[0] == "under" else max(by) + 1)
                     elif prior is not None and p.move is None:
                         stands[id(n)] = stands.get(id(p.source), {id(p.source)}) | {id(n)}
-                        listed = [(x, its | {id(n)} if id(p.source) in its else its) for x, its in listed]
-                        fg |= {id(n)} if id(p.source) in fg else set()
+                        if p.owner is None and id(p.source) in fg:  # else it is in front as what draws it is
+                            listed = [(x, its | {id(n)} if id(p.source) in its else its) for x, its in listed]
+                            fg |= {id(n)}
                         ceded.add(id(p.source))
                         put(p, stack.index(tail(prior)) + 1)
                         last[prior] = p
