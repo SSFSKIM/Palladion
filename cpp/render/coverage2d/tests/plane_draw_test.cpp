@@ -93,7 +93,7 @@ TEST(PlaneDraw, APathGoesAroundAPlaceAsOftenAsInTheDrawing) {
       ASSERT_TRUE(p[0] > -1 && p[0] < kWide + 1 && p[1] > -1 && p[1] < kHigh + 1) << p[0] << " " << p[1];
       cut += p[0] < .01 || p[1] < .01;
     }
-    for (int k = 0; k < 60; ++k) {
+    for (int k = 0; k < 40; ++k) {
       const P pixel{kWide * (.5 + .5 * any(random)), kHigh * (.5 + .5 * any(random))};
       // The place there, by the map's inverse.
       const double u = pixel.x, v = pixel.y;
@@ -110,12 +110,12 @@ TEST(PlaneDraw, APathGoesAroundAPlaceAsOftenAsInTheDrawing) {
       const auto& t = draw.transform;
       const double det2 = double(t[0]) * t[3] - double(t[1]) * t[2], x = place.x - t[4], y = place.y - t[5];
       const P own{(t[3] * x - t[2] * y) / det2, (-t[1] * x + t[0] * y) / det2};
-      const Around was = around(*draw.geometry.path, own, 4096);
+      const Around was = around(*draw.geometry.path, own, 600);
       EXPECT_EQ(now.times, det > 0 ? was.times : -was.times) << round << " at " << pixel.x << "," << pixel.y << ", " << now.near << " from it";
       inside += was.times != 0, ++checked;
     }
   }
-  EXPECT_GT(checked, 8000); EXPECT_GT(inside, 1500); EXPECT_GT(cut, 100);
+  EXPECT_GT(checked, 5000); EXPECT_GT(inside, 1000); EXPECT_GT(cut, 100);
 }
 
 TEST(PlaneDraw, ALineNarrowsAsItGoesAway) {

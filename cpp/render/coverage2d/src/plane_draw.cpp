@@ -126,11 +126,16 @@ struct Projector {
       from = end, here = there;
     }
     std::swap(loop, cut);
+    close();
   }
-  void finish(std::span<const uint32_t> cuts) {
+  void close() {
     if (loop.pieces.empty()) return;
     const At end = loop.pieces.back().end();
     if (end.x != loop.start.x || end.y != loop.start.y) loop.pieces.push_back({1, {loop.start}});
+  }
+  void finish(std::span<const uint32_t> cuts) {
+    if (loop.pieces.empty()) return;
+    close();
     for (const uint32_t k : cuts)
       if (side(keep[k]); loop.pieces.empty()) return;
     out.verbs.push_back(uint8_t(curve::Verb::Move));
