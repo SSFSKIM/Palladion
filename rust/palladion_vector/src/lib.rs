@@ -4,3 +4,4 @@
 //! which is `PathData`'s layout (cpp/ir/schema/resources.fbs).
 pub mod shape;
 pub mod svg;
+pub mod trace;

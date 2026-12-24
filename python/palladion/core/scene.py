@@ -17,6 +17,7 @@ import sys
 import unicodedata
 import weakref
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from fractions import Fraction
 from typing import NamedTuple
 from pathlib import Path as FsPath
@@ -409,6 +410,11 @@ class Scene:
         pose = N.LayoutPose(node, during, self._pose_rate(rate, "a re-choice's"), (), site)
         self._layout_poses.append(pose)
         return pose
+
+    def stand_in(self, groups: Mapping[int, N.Node]) -> None:
+        """The layout poses of an item go to the group that now stands in its container for it, by the item's id."""
+        self._layout_poses = [replace(p, sets=tuple((groups.get(id(n), n), *rest) for n, *rest in p.sets))
+                              for p in self._layout_poses]
 
     @staticmethod
     def _pose_rate(rate: Callable | None, what: str):

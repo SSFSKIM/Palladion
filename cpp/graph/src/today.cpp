@@ -136,7 +136,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const scene::Scene3& s3 = *d.scene3;
 
   // The 3D view: one node, or one per step when anything 3D varies inside the shutter.
-  const bool has3d = !s3.draws.empty() || !s3.cards.empty() || scene::lit(s3);
+  const bool has3d = !s3.runs.empty() || !s3.cards.empty() || scene::lit(s3);
   const std::size_t all = has3d ? scene::scene3_steps(d) : 1;
   // A caller that takes two views for a shutter takes one where only light changes in it: under the mean of its steps,
   // which is what their pictures would add up to, or as it is in the middle where a lamp turns or moves. Not under an

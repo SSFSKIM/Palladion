@@ -403,7 +403,7 @@ def _copied_value(v):
     """`v` with its containers and arrays new, nested ones included; anything else
     (an Expr, a number, a frozen style, a node it names) shared."""
     if isinstance(v, np.ndarray):
-        return v.copy() if v.flags.writeable else v  # a shared mesh's arrays stay shared
+        return v.copy() if v.flags.writeable else v  # one nobody writes (a picture's pixels) is shared
     if isinstance(v, list):
         return [_copied_value(x) for x in v]
     if isinstance(v, dict):
@@ -443,6 +443,11 @@ class Node:
     mask_kind = fb.MaskKind.Alpha
     # The attributes that name other nodes by a PaintUse or by themselves; a copy names the copies of those it copied.
     NAMES: tuple[str, ...] = ()
+    # Whether what brings its owner on leaves it off until something brings it on by itself (what an imported picture
+    # hides). Its `visible` is 0 till then: the timeline's presence reads that as presence and not as the author's mask.
+    waits = False
+    # Of a picture of another object laid beside it (`mobject/effects.py`): "shadow", "glow" or "blur".
+    casts: str | None = None
 
     def __init__(self, *children: Node, key: str | None = None, type_name: str | None = None,
                  label: str = "", embedding: str = "inherit", domain: str = "inherit"):
@@ -752,6 +757,15 @@ class Node:
             return tuple(self._clips)
         p = self._prop(prop)
         return tuple(c for c in self._clips if c.prop is p)
+
+    def give(self, other: Node, names) -> None:
+        """Moves what the node holds of the properties `names`, their base and their clips, to `other`."""
+        for name in names:
+            prop = self._prop(name)
+            if prop.pid in self._props:
+                other._props[prop.pid] = self._props.pop(prop.pid)
+            other._clips += self.clips(name)
+            self._clips = [c for c in self._clips if c.prop is not prop]
 
     def drop_clip(self, clip: Clip) -> None:
         """Takes off `clip`, one of the node's own."""

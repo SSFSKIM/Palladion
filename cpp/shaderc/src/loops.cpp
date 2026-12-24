@@ -821,7 +821,7 @@ class Loops {
       case OpSRem:
       case OpSMod:
       case OpFRem:
-      case OpFMod: return {4 * n, 0};
+      case OpFMod: return {16 * n, 0};  // 4 on an L4, 24 on an M2 Pro
       case OpExtInst:
         switch (o[1]) {
           case GLSLstd450Length:
@@ -888,7 +888,7 @@ class Loops {
       std::snprintf(s, sizeof s, "takes up to %.2g operations at one pixel, with each loop at its limit, and may take %.0g; lower the limits of the loops round this line", all, Work::kMost);
       out_.faults.push_back({place, s});
     } else {
-      std::snprintf(s, sizeof s, "takes up to %.2g operations at one pixel, with each loop at its limit: a frame may take seconds. Most are here; limits no higher than the loops need keep it from that", all);
+      std::snprintf(s, sizeof s, "takes up to %.2g operations at one pixel, with each loop at its limit: a frame may take seconds, and a Mac may refuse a wide one. Most are here; limits no higher than the loops need keep it from that", all);
       out_.advice.push_back({place, s});
     }
   }
