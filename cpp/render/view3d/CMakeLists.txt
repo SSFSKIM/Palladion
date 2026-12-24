@@ -34,9 +34,11 @@ pld_test(pld_view3d_surfaces_gpu_test SOURCES tests/surfaces_gpu_test.cpp DEPS $
 pld_test(pld_view3d_lit_gpu_test SOURCES tests/lit_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)
 # Cards read as pictures (card_pictures.h), against the same drawn from their paths and against a frame of many more pixels.
 pld_test(pld_view3d_cards_gpu_test SOURCES tests/cards_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
+# Light and mist in the air, against small steps on the processor.
+pld_test(pld_view3d_air_gpu_test SOURCES tests/air_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
 # Images on surfaces, by every path that shades one.
 pld_test(pld_view3d_images_gpu_test SOURCES tests/images_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
-foreach(test pld_view3d_cards_gpu_test pld_view3d_images_gpu_test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
+foreach(test pld_view3d_cards_gpu_test pld_view3d_air_gpu_test pld_view3d_images_gpu_test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
   target_include_directories(${test} PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
 endforeach()
 set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test PROPERTIES TIMEOUT 600)

@@ -1,0 +1,310 @@
+// Light and mist in the air (air.slang) on a GPU: solids, glass and cards seen through them, against the same scenes on the
+// processor, where each of a pixel's four lines of sight goes through what lies in the air in many small steps.
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+
+#include "palladion/gpu/testkit.h"
+#include "palladion/render/view3d/air.h"
+#include "raster_frames.h"
+
+namespace palladion::render::view3d::raster_test {
+namespace {
+namespace tk = gpu::testkit;
+using D3 = std::array<double, 3>;
+using Kind = scene::Density::Kind;
+constexpr auto kShown = schema::RadiometricDomain::DisplayReferred, kScene = schema::RadiometricDomain::SceneReferred;
+
+D3 operator+(D3 a, D3 b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
+D3 operator*(double s, D3 a) { return {s * a[0], s * a[1], s * a[2]}; }
+double dot(D3 a, D3 b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+struct Cube {
+  D3 at;
+  double size, turn;
+  scene::Vec4 colour;  // display-linear; shown as it is
+};
+struct AirShot {
+  std::vector<Cube> cubes;  // one with alpha under 1 is glass, whose far sides are not drawn
+  std::vector<scene::Density> air;
+  bool ortho = false;
+  U width = 160, height = 90;
+};
+constexpr double kEye = 9, kFov = .9, kFar = 100, kOrtho = 8;
+const scene::Vec3 kBackground{.13f, .27f, .41f};
+
+// The unit shape to the world: scaled by `s` along its axes, turned about y, at `at`.
+scene::Pose placed(D3 at, D3 s, double turn = 0) {
+  const float c = float(std::cos(turn)), q = float(std::sin(turn));
+  scene::Pose p;
+  p.turn = {float(s[0]) * c, 0, -float(s[0]) * q, 0, 0, float(s[1]), 0, 0, float(s[2]) * q, 0, float(s[2]) * c, 0, 0, 0, 0, 1};
+  p.at = {at[0], at[1], at[2]};
+  return p;
+}
+scene::Density density(Kind kind, bool covers, schema::RadiometricDomain domain, scene::Vec3 colour, float amount, scene::Pose pose, float a = 0) {
+  scene::Density d;
+  d.kind = kind, d.covers = covers, d.domain = domain, d.color = colour, d.amount = amount, d.shape = {a, 0}, d.pose = {pose};
+  return d;
+}
+scene::Pose upward(double y) {  // the third axis up, as a haze's height wants it
+  scene::Pose p;
+  p.turn = {1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1};
+  p.at = {0, y, 0};
+  return p;
+}
+
+std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, const AirShot& s) {
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.background = kBackground;
+  v.frame_size = {8.f * float(s.width) / float(s.height), 8.f};
+  v.look = schema::Look::Vivid;
+  v.exposure_ev100 = float(-std::log2(1.2));  // a radiance of one is one
+  v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -float(kEye), 1}, s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective,
+                     float(kFov), float(kOrtho), .1f, float(kFar)});
+  b.view(v);
+  for (const Cube& c : s.cubes) {
+    scene::Draw3 d;
+    d.mesh = meshes.cube;
+    const auto p = placed(c.at, {c.size, c.size, c.size}, c.turn);
+    auto m = p.turn;
+    for (std::size_t k = 0; k < 3; ++k) m[12 + k] = float(c.at[k]);
+    d.model = {m};
+    d.domain = kShown;
+    d.material = {c.colour, 0, .5f, {}};
+    d.translucent = c.colour[3] < 1;
+    b.draw3(d);
+  }
+  for (const auto& a : s.air) b.density(a);
+  return b.finish();
+}
+
+// ---- the same on the processor ----
+struct Line {
+  D3 from, along;  // for a unit of distance along the view
+  D3 at(double s) const { return from + s * along; }
+};
+// Where a line enters a cube, or infinity.
+double enters(const Cube& c, const Line& l) {
+  const double q = std::cos(c.turn), w = std::sin(c.turn);
+  const auto into = [&](D3 v) { return D3{(q * v[0] - w * v[2]) / c.size, v[1] / c.size, (w * v[0] + q * v[2]) / c.size}; };
+  const D3 p = into(l.from + -1. * c.at), d = into(l.along);
+  double lo = 0, hi = INFINITY;
+  for (std::size_t k = 0; k < 3; ++k) {
+    double a = (-1 - p[k]) / d[k], b = (1 - p[k]) / d[k];
+    if (a > b) std::swap(a, b);
+    lo = std::max(lo, a), hi = std::min(hi, b);
+  }
+  return lo < hi ? lo : INFINITY;
+}
+double thickness(const scene::Density& d, D3 x) {
+  const auto& p = d.pose[0];
+  const D3 v = x + D3{-p.at[0], -p.at[1], -p.at[2]};
+  D3 u;  // its axes are at right angles
+  for (std::size_t k = 0; k < 3; ++k) {
+    const D3 axis{p.turn[4 * k], p.turn[4 * k + 1], p.turn[4 * k + 2]};
+    u[k] = dot(axis, v) / dot(axis, axis);
+  }
+  if (d.kind == Kind::Haze) return d.shape[0] > 0 ? std::exp(-std::max(u[2] / d.shape[0], 0.)) : 1;
+  const double r2 = dot(u, u), a2 = double(d.shape[0]) * d.shape[0];
+  if (r2 >= 1) return 0;
+  return d.kind == Kind::Ball ? (1 - r2) * (1 - r2) : 1 / (r2 + a2) - 1 / (1 + a2);
+}
+double srgb(double l) { return l <= .0031308 ? 12.92 * l : 1.055 * std::pow(l, 1 / 2.4) - .055; }
+double linear(double e) { return e <= .04045 ? e / 12.92 : std::pow((e + .055) / 1.055, 2.4); }
+D3 neutral(D3 c) {  // Khronos PBR Neutral, by its specification
+  const double x = std::min({c[0], c[1], c[2]}), off = x < .08 ? x - 6.25 * x * x : .04;
+  for (double& v : c) v -= off;
+  const double start = .8 - .04, peak = std::max({c[0], c[1], c[2]});
+  if (peak < start) return c;
+  const double d = 1 - start, now = 1 - d * d / (peak + d - start), g = 1 - 1 / (.15 * (peak - now) + 1);
+  for (double& v : c) v = v * now / peak * (1 - g) + now * g;
+  return c;
+}
+D3 seen(const AirShot& s, double px, double py) {
+  const double qx = 2 * px / s.width - 1, qy = 1 - 2 * py / s.height, wide = double(s.width) / s.height;
+  const double half = s.ortho ? kOrtho / 2 : std::tan(kFov / 2);
+  const Line l = s.ortho ? Line{{qx * half * wide, qy * half, kEye}, {0, 0, -1}} : Line{{0, 0, kEye}, {qx * half * wide, qy * half, -1}};
+  struct Hit {
+    double at;
+    const Cube* cube;
+  };
+  std::vector<Hit> hits;
+  double end = kFar;
+  const Cube* solid = nullptr;
+  for (const Cube& c : s.cubes)
+    if (const double at = enters(c, l); c.colour[3] == 1 && at < end) end = at, solid = &c;
+  for (const Cube& c : s.cubes)
+    if (const double at = enters(c, l); c.colour[3] < 1 && at < end) hits.push_back({at, &c});
+  std::ranges::sort(hits, {}, &Hit::at);
+  hits.push_back({end, solid});
+  const double longer = std::sqrt(dot(l.along, l.along));
+  // Mist by small steps up to each surface; and of each light what has come through the mist by then.
+  std::vector<double> gain(s.air.size());
+  for (std::size_t k = 0; k < s.air.size(); ++k) {
+    const auto& a = s.air[k];
+    // As much a unit of its own length as makes `amount` through its middle; a haze's is for a metre.
+    double middle = 0;
+    for (int i = 0; i < 4000 && a.kind != Kind::Haze; ++i) {
+      const double u = (i + .5) / 2000 - 1, a2 = double(a.shape[0]) * a.shape[0];
+      middle += (a.kind == Kind::Ball ? (1 - u * u) * (1 - u * u) : 1 / (u * u + a2) - 1 / (1 + a2)) / 2000;
+    }
+    double own = longer;
+    if (a.kind != Kind::Haze) {
+      D3 u;
+      for (std::size_t j = 0; j < 3; ++j) {
+        const D3 axis{a.pose[0].turn[4 * j], a.pose[0].turn[4 * j + 1], a.pose[0].turn[4 * j + 2]};
+        u[j] = dot(axis, l.along) / dot(axis, axis);
+      }
+      own = std::sqrt(dot(u, u));
+    }
+    gain[k] = a.amount * own / (a.kind == Kind::Haze ? 1 : middle);
+  }
+  double left = 1, lit = 0;  // of the mist: what it lets through, and how much of what it covers with is scene light
+  D3 mist_scene{}, mist_shown{};
+  std::vector<double> light(s.air.size());
+  D3 O{}, S{};
+  double W = 0, clear = 1, from = 0;  // clear: what the glass so far lets through
+  for (const Hit& h : hits) {
+    const int n = std::max(1, int(std::ceil((h.at - from) / (from < 18 ? .02 : .2))));
+    const double step = (h.at - from) / n;
+    for (int i = 0; i < n; ++i) {
+      const D3 x = l.at(from + (i + .5) * step);
+      double all = 0;
+      std::array<double, 16> t{};
+      for (std::size_t k = 0; k < s.air.size(); ++k) {
+        t[k] = gain[k] * step * thickness(s.air[k], x);
+        if (s.air[k].covers) all += t[k];
+      }
+      const double gone = all > 0 ? left * (1 - std::exp(-all)) / all : 0;
+      for (std::size_t k = 0; k < s.air.size(); ++k) {
+        const auto& a = s.air[k];
+        const D3 c{a.color[0], a.color[1], a.color[2]};
+        if (!a.covers) light[k] += left * std::exp(-all / 2) * t[k];
+        else if (a.domain == kScene) mist_scene = mist_scene + (gone * t[k]) * c, lit += gone * t[k];
+        else mist_shown = mist_shown + (gone * t[k]) * c;
+      }
+      left *= std::exp(-all);
+    }
+    from = h.at;
+    // Lights add up. Over shown light those of the scene take as much room as they are bright; shown ones lie as `screen`.
+    D3 adds{}, open{1, 1, 1};
+    for (std::size_t k = 0; k < s.air.size(); ++k)
+      for (std::size_t c = 0; c < 3; ++c)
+        if (s.air[k].covers) continue;
+        else if (s.air[k].domain == kScene) adds[c] += light[k] * s.air[k].color[c];
+        else open[c] *= 1 - std::min(light[k] * s.air[k].color[c], 1.);
+    const double room = std::exp(-std::max({adds[0], adds[1], adds[2]})), dark = std::min({open[0], open[1], open[2]});
+    const double alpha = h.cube ? h.cube->colour[3] : 1;
+    for (std::size_t c = 0; c < 3; ++c) {
+      const double own = h.cube ? h.cube->colour[c] : linear(kBackground[c]);
+      O[c] += clear * alpha * (left * room * open[c] * own + 1 - (1 - room * mist_shown[c]) * open[c]);
+      S[c] += clear * alpha * dark * (mist_scene[c] + adds[c]);
+    }
+    W += clear * alpha * dark * (1 - (1 - lit) * room);
+    clear *= 1 - alpha;
+  }
+  return W > 1e-9 ? O + W * neutral(1 / W * S) : O;
+}
+
+struct Drawer {
+  gpu::Device& d;
+  const Meshes& meshes;
+  TestStore store;
+  std::shared_ptr<const RegistrySnapshot> reg = registry(false);
+  std::shared_ptr<const Pipelines> pl;
+  Drawer(gpu::Device& device, const Meshes& m) : d(device), meshes(m), store(device) {
+    std::string why;
+    pl = Pipelines::warm(*reg, d, nullptr, &why);
+    EXPECT_TRUE(pl) << why;
+  }
+  void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, const Ask& ask, std::vector<std::uint8_t>& out) {
+    Frame known;
+    for (U attempts = 1;; ++attempts) {
+      ASSERT_LE(attempts, 4u);
+      Frame f;
+      f.capacities = known.capacities;
+      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, ask, f));
+      std::vector<std::pair<std::string, A>> demands;
+      out.clear();
+      ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out, nullptr, &demands));
+      if (demands.empty()) return ASSERT_EQ(out.size(), std::size_t(ask.width) * ask.height * 4);
+      known.capacities = f.capacities;
+    }
+  }
+};
+
+const std::vector<Cube> kSolids{{{-2.2, .6, 0}, .9, .4, {.8f, .3f, .1f, 1}}, {{2.4, -.6, .8}, 1, 1.1, {.05f, .4f, .2f, 1}}, {{.1, -2.6, -1}, 1.4, .2, {.02f, .02f, .03f, 1}}};
+std::vector<Cube> with_glass() {
+  auto out = kSolids;
+  out.push_back({{.5, .3, 2}, .8, .3, {.3f, .5f, .9f, .4f}});
+  out.push_back({{-1.6, -.2, 3}, .5, .8, {.9f, .8f, .2f, .6f}});
+  return out;
+}
+
+TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  const auto glow = [](auto domain, double x, double z) { return density(Kind::Ball, false, domain, {1, .6f, .2f}, .9f, placed({x, .4, z}, {2.2, 1.6, 2.2}, .3)); };
+  const auto halo = [](auto domain) { return density(Kind::Halo, false, domain, {.5f, .7f, 1}, 1, placed({-1.2, -.6, 1}, {2.5, 2.5, 2.5}), .1f); };
+  const auto even = [](auto domain) { return density(Kind::Haze, true, domain, {.6f, .62f, .7f}, .05f, {}); };
+  const auto low = [](auto domain) { return density(Kind::Haze, true, domain, {.7f, .5f, .4f}, .25f, upward(-1.5), .8f); };
+  const auto puff = [](auto domain, double x, double z) { return density(Kind::Ball, true, domain, {.8f, .85f, .9f}, 1.6f, placed({x, 0, z}, {1.8, 1.2, 1.4}, -.5)); };
+  const std::vector<std::pair<const char*, AirShot>> shots{
+      {"a glow among solids", {kSolids, {glow(kShown, 1.2, .6)}}},
+      {"over nothing", {{}, {glow(kShown, 1.2, .6), halo(kShown)}}},
+      {"mist", {kSolids, {even(kShown), low(kShown), puff(kShown, -.8, 1), puff(kShown, .4, .3)}}},
+      {"mist and glass", {with_glass(), {even(kShown), low(kShown), puff(kShown, -.8, 1), puff(kShown, .4, 1.5)}}},
+      {"lights in mist, and glass", {with_glass(), {glow(kShown, 1.2, .6), even(kShown), halo(kShown), puff(kShown, -.8, 1)}}},
+      {"parallel lines of sight", {with_glass(), {low(kShown), halo(kShown), puff(kShown, 1.6, 1)}, true}},
+      {"the eye in a cloud", {with_glass(), {density(Kind::Ball, true, kShown, {.7f, .7f, .7f}, 1.5f, placed({.5, 0, kEye - 1}, {4, 4, 4})), glow(kShown, 0, kEye - .5)}}},
+      {"scene light", {with_glass(), {glow(kScene, 1.2, .6), even(kScene), halo(kScene), puff(kScene, -.8, 1)}}},
+      {"both kinds", {with_glass(), {glow(kScene, 1.2, .6), even(kShown), low(kScene), halo(kShown)}}},
+  };
+  for (const auto& [name, s] : shots) {
+    SCOPED_TRACE(name);
+    const auto desc = describe(meshes, s);
+    EXPECT_TRUE(scene::validate_description(*desc, 1).empty());
+    std::vector<std::uint8_t> got;
+    const auto from = std::chrono::steady_clock::now();
+    ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .transform = "Khronos PBR Neutral"}, got));
+    double sum = 0, most = 0;
+    std::size_t far = 0;
+    U mx = 0, my = 0;
+    std::vector<std::uint8_t> want(got.size(), 255);
+    for (U y = 0; y < s.height; ++y)
+      for (U x = 0; x < s.width; ++x) {
+        D3 c{};
+        for (const auto& [dx, dy] : {std::pair{.375, .125}, {.875, .375}, {.125, .625}, {.625, .875}}) c = c + .25 * seen(s, x + dx, y + dy);
+        for (std::size_t k = 0; k < 3; ++k) {
+          const std::size_t i = (std::size_t(y) * s.width + x) * 4 + k;
+          const double code = 255 * srgb(std::clamp(c[k], 0., 1.)), by = std::max(std::fabs(got[i] - code) - .5, 0.);
+          want[i] = std::uint8_t(std::lround(code));
+          sum += by * by, far += by > 2;
+          if (by > most) most = by, mx = x, my = y;
+        }
+      }
+    const double rms = std::sqrt(sum / (.75 * double(got.size())));
+    std::printf("[air] %-28s of 255, beyond rounding: rms %.3f, most %.1f at %u,%u, %zu over 2; %.1f s\n", name, rms, most, mx, my, far,
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count());
+    if (const char* to = std::getenv("PLD_AIR_OUT"))
+      for (const auto& [what, bytes] : {std::pair{"drawn", &got}, {"wanted", &want}}) {
+        std::string file = std::string(name) + "." + what + ".ppm";
+        std::ranges::replace(file, ' ', '-');
+        if (FILE* f = std::fopen((std::string(to) + "/" + file).c_str(), "wb")) {
+          std::fprintf(f, "P6 %u %u 255\n", s.width, s.height);
+          for (std::size_t i = 0; i < bytes->size(); i += 4) std::fwrite(bytes->data() + i, 1, 3, f);
+          std::fclose(f);
+        }
+      }
+    EXPECT_LE(rms, .4);
+    EXPECT_LE(most, 4);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+}  // namespace
+}  // namespace palladion::render::view3d::raster_test

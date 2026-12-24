@@ -1,0 +1,86 @@
+# Light and mist in the air
+
+> **Parent:** `C12`'s [3D picture](2026-12-24-c12-3d-picture-design.md), step 6a. Measured beforehand in [study 3](../ledgers/2026-12-24-3d-picture-study-3-round-layers.md). Owner: `C12-densities`. Status: being built, 2026-12-24; the sharp frame first.
+
+## What it is for
+
+A lamp glows in fog, hills pale into the sky, the sun falls through a window into a dusty room, a camera passes clouds. Authors build this today from dozens to hundreds of see-through triangles. It looks poor, and it is the dearest thing in our frames: 63 ms for one glow of twelve shells, where a formula takes 0.03.
+
+Afterwards an author places such a thing in a line, with numbers one can guess, and it looks right at the first try. It meets solids, glass, cards, labels and other things in the air correctly, also in motion, and holds still when it should. Tiles without any pay nothing.
+
+## The one idea that everything rests on
+
+**A surface seen through air is `D(s) · light + α · C(s)`.** `s` is its depth, `C(s)` the light that the air sends from the eye up to there, `D(s)` what it lets through. `α`, the surface's opacity, stays as it is. Do this to every surface of a pixel, the solid one included, and any stack of them in any order is exact: what the air sends between two surfaces is a difference of two `C`, and the sum over the stack cancels to exactly that. It holds for each colour channel by itself.
+
+So nothing in the air has a place in the order of surfaces. No walk cuts a ray, no list sorts air among glass, no kernel is made for the two together. Whoever has a surface's light and depth calls one function. Against small steps, with three panes among one to six crossing densities: 0.02 to 0.2 of 255 RMS up to optical depth 1.5, 0.7 at 5.
+
+**Two kinds, which differ in what they do to what lies behind:**
+- **Mist covers.** What is behind it fades into its colour. Haze, clouds, smoke. An author gives it an `opacity`.
+- **Light adds.** It dims no scene light behind it. Glows, halos, cones, shafts. An author gives it a `strength`, 1 being its colour as given, in a line of sight through its middle.
+
+**Which light** (root `I4`): each is scene light, which goes through the look, or shown light, whose colour is what one sees. Scene light needs a part of the pixel to count over anything shown (a card, the bare background). Mist has the part that it covers. Light has `1 - exp(-m)`, `m` its brightest channel: almost none where it is faint, all where it is as bright as a lamp. Shown light lies over what is behind as `screen` does, so two glows never clip.
+
+*To be judged by eye on real frames:* whether a glow of scene light looks the same before a black wall and before a black background.
+
+## The forms
+
+Each has a space of its own in which it is simple, and an ordinary 3D transform puts it into the world. So everything an author can do to a 3D thing works: move, scale, turn, fade, follow a value.
+
+| Kind | Within its space | Its sum along a ray |
+|---|---|---|
+| Ball | `(1 - r²)²` in the unit ball | a polynomial |
+| Halo | `1 / (r² + a²)` less its value at the rim: a hot middle, wide skirts | an arctangent |
+| Haze | even, or thinning upwards from a height | linear, or an exponential |
+| Cone, beam, shaft | study 3's | three places, or by pieces |
+| Cloud | many balls of one colour with noise on their outlines | the balls' |
+
+How much shows is stated for a line of sight through the middle, whatever the size and stretch. A haze is stated by the distance at which half of a thing is gone.
+
+**Several at one place.** Each asks, at two places of what is seen of it, how much mist lies before it. Light asks the mist alone, since light dims nothing. So lamps in a haze cost one question each, however many they are.
+
+## How it is made
+
+- *In the frame's description* (`scene::Density` in `Scene3`): kind, light or mist, domain, colour, amount, and where it is at each shutter step. No `FrameSnapshot` holds one.
+- *By the processor, for each frame* (`air.cpp`): a record of 32 bytes for each; a row of 64 for each and each moment, the line of sight in its own space as a function of the distance; and for each tile of 16 x 16 pixels one bit for each. All of it stands behind the view's own uniforms, so no pass, no node and no list that can overflow. A cloud of thousands of balls, or one whose places the GPU works out (`engine.rows`), will want the bits from a pass; that can replace this behind the same bytes.
+- *In the shaders* (`air.slang`): `airTo(air, pixel, distance, moment)`. Its callers are the pixel's opaque samples, flat cards, and the raster of see-through surfaces, each in pipelines of their own that a frame without air never makes.
+- *Where the air shows light of the other kind than a see-through surface's own,* a fragment, which holds one kind, splits in two: the surface with less opacity, and right behind it the air's light. Together they are exact.
+
+## In Python
+
+Settled with C3 and C5 so far: `strength` for what adds, `opacity` for what covers, `glow=True` as an object's own word as in 2D, `P.Halo` for light round a bare point, `unlit=True` for a colour as given.
+
+A foggy street:
+```python
+for x in range(-20, 21, 8):
+    self.add(P.Light(at=(x, 4, 5), glow=True, beam=True))
+self.add(P.Haze(half_at=40, color="#2a3040"))
+```
+A planet with its atmosphere:
+```python
+planet = P.Sphere(ORIGIN, 2, glow=P.Glow(color=P.BLUE, size=.4))
+```
+Light through a church window:
+```python
+self.add(P.LightShaft(window, direction=(1, 0, -1), length=12, color="#ffd9a0", strength=.4))
+```
+Clouds that a camera passes:
+```python
+cloud = P.Cloud(points, radius=radii, detail=.5)
+self.play(self.camera.animate.move_to((0, 0, 40)))
+```
+
+## Order of building
+
+1. The sharp frame: ball, halo and haze, seen through by solids, glass and cards. Kernels for the tiles that have air, apart from the others.
+2. The package's node, its evaluation, the SDK.
+3. Blur, in `engine.shutter` at the moments: the solid that a moment finds, the view's glass layer, and the cards.
+4. Cone, beam, shaft. Clouds: groups, noise, shade toward the lamp on cells of 8 x 8.
+5. Bands in dark gradients on 8-bit outputs (with C4); nothing crawls in motion.
+6. Metal. Then glass balls and ellipsoids; the air's grid, for things that shade a shaft, with 3d-light.
+
+## Accepted when
+
+- Every form, alone and together, before and behind solids, glass and cards, is within 4 of 255 of many small steps at any pixel and 0.4 RMS, on both GPUs.
+- A frame without air has the bytes and the time it had.
+- A glow over the whole picture costs at most 0.05 ms sharp and 0.3 blurred at 1080p on an L4.
+- The four scenes above, written by an author who has read only the guide, look right without tuning.
