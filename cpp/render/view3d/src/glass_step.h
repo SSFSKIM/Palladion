@@ -43,7 +43,8 @@ std::vector<ExecPipeline> pipelines();
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules();
 
 void record_clear(graph::RecordContext&), record_initialize(graph::RecordContext&), record_report(graph::RecordContext&);
-void record_build(graph::RecordContext&, std::span<gpu::Pipeline* const>, U view, U step, const raster_step::Target&);
+/// `meshes`: of pipelines()' first, `cards` the second.
+void record_build(graph::RecordContext&, const raster_step::Pipelines& meshes, gpu::Pipeline* cards, U view, U step, const raster_step::Target&);
 void record_arguments(graph::RecordContext&, std::span<gpu::Pipeline* const>, U view);
 /// Says to an encoder that its kernel, which routes the pixels, takes tickets of the view's queues.
 void declare_queues(gpu::PassEncoder&, U use, U view, const graph::Sizes&);
