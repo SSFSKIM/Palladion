@@ -1278,11 +1278,11 @@ TEST(Roots, ANodeAskedForIdsIsAskedOfTheResolverAndItsIdsAreFrameLocal) {
 // ---- Which elements' ids a node reads ------------------------------------------------------------------------
 
 /// The hash of a plan's print without what a plan lowered before them did not print: the tuning fields `band_bytes`
-/// (L8) and `dispatch_ns`, and each pass's estimate and cut axis (Cost, CutAxis), printed at the end of its line. With
+/// (L8), `dispatch_ns` and `abreast_bytes`, and each pass's estimate and cut axis (Cost, CutAxis), printed at the end of its line. With
 /// no regional implementation registered and no bound on vulkan_core, nothing else of a plan changes with them.
 std::string hash_before_band_bytes(const Plan& p) {
   std::string s = p.print();
-  for (const char* field : {" band_bytes=", " dispatch_ns="}) {
+  for (const char* field : {" band_bytes=", " dispatch_ns=", " abreast_bytes="}) {
     const std::size_t at = s.find(field);
     if (at != std::string::npos) s.erase(at, s.find_first_of(" \n", at + 1) - at);
   }
@@ -1293,8 +1293,8 @@ std::string hash_before_band_bytes(const Plan& p) {
 
 /// The shape's hash and the plan's hash of each graph whose kinds read every element's ids, or whose ports read one
 /// element each: pinned at the commit before a kind could declare which elements' ids it reads. A compatibility test,
-/// which passes there as here (the plan's hash taken without band_bytes, dispatch_ns and the estimates, which came
-/// later).
+/// which passes there as here (the plan's hash taken without band_bytes, dispatch_ns, abreast_bytes and the
+/// estimates, which came later).
 /// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved. Re-pinned when
 /// engine.overlay2d gained its list of kept layers: the same for the overlay.
 TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
