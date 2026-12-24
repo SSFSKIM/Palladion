@@ -367,13 +367,14 @@ def words(st: Structure, source: str) -> list[tuple[int, int | None]]:
     """A text's or a paragraph's words: each one's first item, and the byte of the space
     before it (None for the first of a line the author or the typesetter began)."""
     src = source.encode()
+    items = _words_of(st)
     formula: dict[int, int] = {}
     for f, n in enumerate(st.syntax):
         if n.kind == FORMULA:
             formula.update({k: f for k in st.subtree(f)})
     out: list[tuple[int, int | None]] = []
     last = None
-    for i, item in enumerate(st.items):
+    for i, item in enumerate(items):
         if item.source is None:
             continue
         if last is None:
@@ -389,10 +390,15 @@ def words(st: Structure, source: str) -> list[tuple[int, int | None]]:
     return out
 
 
+def _words_of(st: Structure) -> tuple:
+    """The items its lines are made of: a text's letters, without the lines under and through some, which follow them."""
+    return st.items if st.syntax else tuple(it for it in st.items if not it.rule)
+
+
 def wrap(st: Structure, found: list[tuple[int, int | None]], width: float) -> list[int]:
     """The words (their indices in `found`) that start a line when each line takes the
     words that fit in `width`; a word longer than that has a line of its own."""
-    ends = [i for i, _ in found[1:]] + [len(st.items)]
+    ends = [i for i, _ in found[1:]] + [len(_words_of(st))]
     starts, x = [], None
     for k, ((first, space), end) in enumerate(zip(found, ends, strict=True)):
         box = _union(st, range(first, end))

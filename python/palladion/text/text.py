@@ -15,8 +15,12 @@ node per typeset item at once, from the structure the provider gives for the tex
 typesetter's items in the typesetter's order, which is Manim's own rule: ligatures are
 on, so a member is a shaped glyph and not a character, and whitespace is no member
 (`Text("a b")` has 2). `t.chars` is a lazy collection of the same glyphs, as Manim's
-`chars` is a group of its submobjects. A text has no syntax tree: no selection by term;
-selection by substring and the options that style ranges of letters are C2's.
+`chars` is a group of its submobjects. A text has no syntax tree: no selection by term.
+`t.select("words")` is the letters of those words.
+
+**Parts of it** in a weight, slant, face or colour of their own (`t2w`, `t2s`, `t2f`, `t2c`, `t2g`), and how its
+lines stand to one another (`align`), are `palladion.text.ranges`: one node with one font string, so a text with a
+bold word breaks into lines as any text does. A part is characters of the string.
 
 **A wrapped text** (agreed with V8). The build sets a text again at its solved width where
 a layout width can reach it (`palladion.layout.reach.width_reaches`, the layout stage's own
@@ -47,6 +51,8 @@ given.
 from __future__ import annotations
 
 import warnings
+from dataclasses import replace
+from functools import partial
 
 from palladion.core import Text as CoreText
 from palladion.core import TextStyle
@@ -54,10 +60,12 @@ from palladion.expr import call_site
 from palladion.glyphs.parts import GlyphSelection, Ref, TypesetGlyph, copy_ran
 from palladion.glyphs.typeset import GlyphTypeset
 from palladion.mobject.style import apply_style
-from palladion.theme.colors import WHITE
+from palladion.theme.colors import WHITE, Color
 from palladion.theme.default import current_theme
-from palladion.theme.fonts import font_of, weight_number
+from palladion.theme.fonts import Font, font_of, weight_number
 from palladion.theme.text import NORMAL, SLANTS
+
+from .ranges import ALIGNMENTS, Bytes, Cut, Paint, Parts, Style, declarations, spans
 
 EM_PER_FONT_SIZE = 1 / 72
 # Manim counts `line_spacing` in a size of `font_size / 4.8` points where an em is `font_size / 3.6`
@@ -107,48 +115,104 @@ def _where(site) -> str:
 
 
 # Arguments of Manim's `Text` that this one does not take, and what to write instead.
-_PART = "the part after the text is made: `text = Text(...)`, then `text.chars[i:j].{}`, i and j counting letters without spaces"
 _MANIM_ARGUMENTS = {
-    "gradient": "`Text(...).set_color_by_gradient(a, b)`",
-    "t2g": _PART.format("set_color_by_gradient(a, b)"), "text2gradient": _PART.format("set_color_by_gradient(a, b)"),
-    "t2c": _PART.format("set_color(...)"), "text2color": _PART.format("set_color(...)"),
+    "alignment": 'align="center" (left, center or right: how the lines stand to one another)',
+    "justify": 'align="left"; no text is stretched to fill its lines here',
+    "height": "`Text(...).set(height=...)`, or font_size=", "width": "`Text(...).set(width=...)`, or font_size=",
+    "should_center": "`Text(...).move_to(point)`; a text is made centred",
+    "opacity": "fill_opacity=",
 }
+_LONG = {"text2color": "t2c", "text2font": "t2f", "text2gradient": "t2g", "text2slant": "t2s", "text2weight": "t2w"}
+_NO_LIGATURES = dict.fromkeys(("liga", "clig", "calt", "dlig"), 0)
 
 
 class Text(GlyphTypeset):
-    """Words in one face, one colour and as many lines as they have line ends.
+    """Words, on as many lines as they have line ends.
 
-        P.Text("Twelve days\\nin the ice", weight=P.BOLD, line_spacing=.6)
+        P.Text("Twelve days\\nin the ice", weight=P.BOLD, line_spacing=.6, align="center")
         P.Text("Twelve days", font="fonts/Recoleta.otf")   # a font file beside the script
+        P.Text("a cold, cold night", t2w={"cold": P.BOLD}, t2c={"cold,": P.BLUE, "[-5:]": P.YELLOW})
 
     `font` is "serif", "sans-serif" or "monospace", a font file, a folder of one typeface's files, or
     `P.Font(...)`; `P.set_theme(font=...)` gives every text one. `weight` is a name or, of a variable font,
     any number: P.BOLD is 700. `line_spacing` is Manim's: how much further than the type's size the next line stands, of that
-    size; .3 where it is left out. For reveals, glyph_trim_mode measures progress by curve count
+    size; .3 where it is left out. `align` says how the lines stand to one another: "left", "center" or "right".
+
+    `t2c`, `t2w`, `t2s`, `t2f` and `t2g` give parts of the text a colour, a weight, a slant, a font or a gradient: by
+    their words, wherever they stand in it, or by their characters, spaces counted, as a slice. `gradient=` runs over the whole text.
+    `text.select("cold")` is those letters afterwards, to move, indicate or colour; `text[0]` is the first letter.
+    `P.MarkupText` writes the same as tags, with sizes, underlines and scripts.
+
+    For reveals, glyph_trim_mode measures progress by curve count
     ("proportion") or distance along each letter ("arc_length")."""
 
     _KIND = "text"
+    _TYPE_NAME = "Text"
     _GLYPH = TextGlyph
     _NOUN = "text"
     _A_NOUN = "a text"
     _KEEP_ALL = ("and a text draws all of its letters or none (C3 AD9): to hide one, set_opacity(0) on it; to leave it "
                  "out of what a later animation acts on, use a VGroup of the letters wanted")
 
-    def __init__(self, text: str, *, font_size: float = 48, color=WHITE, font="", weight=NORMAL,
-                 slant=NORMAL, line_spacing: float = -1, z_index: float = 0, key: str | None = None,
-                 glyph_trim_mode: str = "proportion", **manim):
+    def __init__(self, text: str, *, font_size: float = 48, color=WHITE, font="", weight=NORMAL, slant=NORMAL,
+                 line_spacing: float = -1, align: str | None = None, t2c=None, t2w=None, t2s=None, t2f=None, t2g=None,
+                 gradient=None, disable_ligatures: bool = False, tab_width: int = 4, z_index: float = 0,
+                 key: str | None = None, glyph_trim_mode: str = "proportion", **manim):
+        for name in _LONG.keys() & manim.keys():
+            asked = {"t2c": t2c, "t2w": t2w, "t2s": t2s, "t2f": t2f, "t2g": t2g}[_LONG[name]]
+            if asked is not None:
+                raise TypeError(f"{type(self).__name__}: {name}= and {_LONG[name]}= are the same: give one")
+        t2c, t2w, t2s = manim.pop("text2color", t2c), manim.pop("text2weight", t2w), manim.pop("text2slant", t2s)
+        t2f, t2g = manim.pop("text2font", t2f), manim.pop("text2gradient", t2g)
+        text = _expanded(text, tab_width)
+        styles, paints = [], []
+        if gradient is not None:
+            paints.append(Paint(0, len(text), gradient=_gradient("gradient", gradient)))
+        said = (
+            ("t2f", t2f, lambda v: (lambda s, f=_face_of(v, disable_ligatures): s._replace(font=f))),
+            ("t2w", t2w, lambda v: (lambda s, w=weight_number(v): s._replace(weight=w))),
+            ("t2s", t2s, lambda v: (lambda s, k=_slant(v): s._replace(slant=k))))
+        for name, given, change in said:
+            for words, value in _pairs(name, given):
+                do = change(value)
+                styles += [(a, b, do) for a, b in spans(words, text)]
+        for words, colors in _pairs("t2g", t2g):
+            paints += [Paint(a, b, gradient=_gradient("t2g", colors)) for a, b in spans(words, text)]
+        for words, one in _pairs("t2c", t2c):
+            paints += [Paint(a, b, color=one) for a, b in spans(words, text)]
+        self._make(text, styles, paints, font_size=font_size, color=color, font=font, weight=weight, slant=slant,
+                   line_spacing=line_spacing, align=align, disable_ligatures=disable_ligatures, z_index=z_index,
+                   key=key, glyph_trim_mode=glyph_trim_mode, manim=manim)
+
+    def _make(self, text: str, styles=(), paints=(), marks=(), *, font_size, color, font, weight, slant, line_spacing,
+              align, disable_ligatures, z_index, key, glyph_trim_mode, manim) -> None:
+        """Its node, and what its parts say (`palladion.text.ranges`)."""
+        noun = type(self).__name__
         style = {name: manim.pop(name) for name in _STYLE & manim.keys()}
         for name in manim:  # Manim's other arguments: refused, by the form here where there is one
             form = f": write {_MANIM_ARGUMENTS[name]}" if name in _MANIM_ARGUMENTS else ""
-            raise TypeError(f"Text takes no {name}={form}")
+            raise TypeError(f"{noun} takes no {name}={form}")
         if not isinstance(line_spacing, (int, float)) or line_spacing != -1 and not line_spacing > -1:
             raise ValueError("line_spacing is how much further than the type's size the next line stands, of that size: "
                              f".3 is as Manim sets it, 1 two sizes from line to line, not {line_spacing!r}")
-        node = CoreText(text, style=text_style(font_size, font, weight, slant, line_spacing), key=key, type_name="Text")
+        if align is not None and not (isinstance(align, str) and align in ALIGNMENTS):
+            raise ValueError(f'{noun}(align={align!r}): how its lines stand to one another is "left", "center" or "right"'
+                             + (": no line is stretched to fill its width" if isinstance(align, str) and align.startswith("just") else ""))
+        if disable_ligatures:
+            font = _face_of(font, True)
+        face = text_style(font_size, font, weight, slant, line_spacing)
+        own, said = face.font_family, None
+        if styles or paints or marks or align is not None:
+            said = Parts(text, Style(_face_of(font, False), weight_number(weight), slant), styles, paints, marks)
+            runs, lacks = said.runs(font_size)
+            for lack in lacks:
+                warnings.warn_explicit(FontWeightWarning(lack), FontWeightWarning, *call_site())
+            face = replace(face, font_family=declarations(own, align, runs, said.marks))
+        node = CoreText(text, style=face, key=key, type_name=self._TYPE_NAME)
         self._init_glyph_typeset(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0),
                                  glyph_trim_mode=glyph_trim_mode)
         self.text, self._font_size = text, font_size
-        self._parts = []
+        self._parts = self._own_parts()
         self._selections_hear = True
         self._self_ref = Ref(self)
         if style:
@@ -156,6 +220,42 @@ class Text(GlyphTypeset):
         if z_index:
             self.z_index = z_index
         self.line_spacing = line_spacing
+        if said is not None and said.painted and self._has_source_glyphs():
+            src, items = Bytes(text), self._ask_structure().items
+            if apart := said.ligatures(items, src):  # a glyph over letters of two colours is set as two
+                node.style = replace(face, font_family=declarations(own, align, said.runs(font_size, apart)[0], said.marks))
+                items = self._ask_structure().items
+            colors = said.colors(items, src)
+            self._declare()
+            for letter, (color, opacity) in zip(self._glyphs, colors, strict=True):
+                if color is not None:
+                    letter.set_color(color)
+                if opacity is not None:
+                    letter.set_opacity(opacity)
+
+    def _own_parts(self) -> list:
+        """Its members, where they are not its letters (`_PARTS`)."""
+        return []
+
+    def select(self, words: str, occurrence: int | None = None) -> GlyphSelection:
+        """The letters of `words` wherever they stand in the text, or only at the `occurrence`-th place, from 1; or
+        the characters a slice names, `"[4:9]"`, spaces counted. A line under them alone goes with them.
+
+            text.select("cold").set_color(P.BLUE)
+            scene.play(P.Indicate(text.select("night")))"""
+        return self._selected(words, occurrence, 0, len(self.text), self._typeset_label())
+
+    def _selected(self, words: str, occurrence, a: int, b: int, of: str) -> GlyphSelection:
+        """`words` within its characters `a` to `b`, which a message calls `of`."""
+        found = [(a + x, a + y) for x, y in spans(words, self.node.source[a:b])]
+        if not found:
+            raise ValueError(f"{words!r} is not in {of}")
+        if occurrence is not None:
+            if isinstance(occurrence, bool) or not isinstance(occurrence, int) or not 1 <= occurrence <= len(found):
+                raise ValueError(f"{words!r} is in {of} {len(found)} time{'s' * (len(found) > 1)}, so there is no "
+                                 f"occurrence={occurrence!r}")
+            found = [found[occurrence - 1]]
+        return GlyphSelection(self, partial(_letters_of, tuple(found)), what=repr(words))
 
     # -- the lazy base's seams (`palladion.glyphs.typeset`) ------------------------------------
     def _typeset_source(self) -> str:
@@ -279,4 +379,50 @@ class Text(GlyphTypeset):
 
 
 def _every_item(text) -> list[int]:
-    return list(range(len(text._structure.items)))
+    return [i for i, it in enumerate(text._structure.items) if not it.rule]  # a line along them is no letter
+
+
+def _letters_of(found: tuple, text) -> list[int]:
+    src, items = Bytes(text.node.source), text._structure.items
+    try:
+        return sorted({i for a, b in found for i in src.held(items, a, b)})
+    except Cut as e:
+        a, b = found[0]
+        raise ValueError(f"{src.text[a:b]!r} is a part of one glyph of {text._typeset_label()}, {str(e)!r}, whose letters "
+                         "are joined: make the text with disable_ligatures=True to have them apart") from None
+
+
+# -- what an author gives ------------------------------------------------------------------------
+def _expanded(text, tab_width: int) -> str:
+    if not isinstance(text, str):
+        raise TypeError(f"a text is made of a string, not {text!r}" + (
+            ": P.Text(str(x)), or P.DecimalNumber(x) for a number that changes" if isinstance(text, (int, float)) else ""))
+    if isinstance(tab_width, bool) or not isinstance(tab_width, int) or tab_width < 1:
+        raise ValueError(f"tab_width is how many characters apart the tab stops are, not {tab_width!r}")
+    return text.expandtabs(tab_width) if "\t" in text else text
+
+
+def _pairs(name: str, given) -> list:
+    if given is None:
+        return []
+    if not isinstance(given, dict):
+        raise TypeError(f'{name}= names parts of the text and what each has, {name}={{"words": ...}}, not {given!r}')
+    return list(given.items())
+
+
+def _gradient(name: str, colors) -> tuple:
+    if isinstance(colors, (str, Color)) or not isinstance(colors, (list, tuple)) or not colors:
+        raise TypeError(f"{name}= takes the colours a gradient runs through, (P.BLUE, P.GREEN), not {colors!r}")
+    return tuple(colors)
+
+
+def _slant(slant):
+    if slant not in SLANTS:
+        raise ValueError(f"slant is one of {', '.join(SLANTS)}, not {slant!r}")
+    return slant
+
+
+def _face_of(font, apart: bool) -> Font:
+    """The typeface `font` names, the theme's where it is "", with its ligatures or with none."""
+    face = font_of(font if font != "" else current_theme().font)
+    return face.with_features(_NO_LIGATURES) if apart else face

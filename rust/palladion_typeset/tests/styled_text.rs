@@ -137,6 +137,17 @@ fn lines_stand_to_one_another_and_are_as_wide_as_the_longest() {
 }
 
 #[test]
+fn the_spaces_a_line_begins_or_ends_with_hang_over_it() {
+    for align in ["center", "right"] {
+        let font = format!("{NOTO}; text-align: {align}");
+        let at = |text: &str| set(&font, text).items.iter().map(|i| i.transform[4]).collect::<Vec<_>>();
+        assert!(at("  ab \nabcdef").iter().zip(at("ab\nabcdef")).all(|(a, b)| near(*a, b)), "{align}");
+    }
+    let left = set(&format!("{NOTO}; text-align: left"), "  ab\nabcdef");
+    assert!(x(&left.items[0]) > 0.4, "an indentation is kept at the left");
+}
+
+#[test]
 fn a_sentence_with_a_bold_word_breaks_in_a_width_and_its_letters_stay_the_same() {
     let text = "a sentence with one bold word that is long";
     let font = format!("{NOTO}; text-runs: \"font-weight: 700\" 20 24; text-decoration: \"underline\" 16 29");
@@ -156,6 +167,11 @@ fn a_line_follows_its_letters_on_every_line_they_stand_on() {
     let (d, f) = (&c.items[2], &c.items[5]);
     assert!(near(rule.ink[0], x(d)) && near(rule.ink[2], x(f) + f.advance), "{:?}", rule.ink);
     assert!(rule.ink[3] < 0.0 && rule.ink[1] > -0.3, "{:?}", rule.ink);
+
+    // two of them side by side meet, a space between their words or not
+    let two = set(&format!("{NOTO}; text-decoration: \"underline\" 0 3, \"underline\" 3 5"), text);
+    let ink = |k: usize| two.items[k].ink;
+    assert!(near(ink(6)[2], ink(7)[0]) && near(ink(7)[2], x(&two.items[3]) + two.items[3].advance), "{:?} {:?}", ink(6), ink(7));
 
     // broken, it is one outline of two pieces
     let two = set(&font("underline", "3 8"), "ab cd\nef");

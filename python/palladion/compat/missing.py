@@ -44,8 +44,6 @@ _TOP = {
     "SampleSpace": "draw its parts as `Rectangle`s, or use `BarChart`",
     "Code": "use `Text(code, font=\"monospace\", line_spacing=.6)`, and colour its letters through `text.chars[i:j]`",
     "register_font": "a font file needs no registering: `Text(words, font=\"fonts/Name.ttf\")`, the file beside the script",
-    "Paragraph": "use one `Text` with its line breaks (`\\n`), or a `VGroup` of `Text`s and `.arrange(DOWN)`",
-    "MarkupText": "use `Text`, and colour its letters through `text.chars`",
     "AddTextLetterByLetter": _TYPING, "AddTextWordByWord": _TYPING, "TypeWithCursor": _TYPING,
     "RemoveTextLetterByLetter": "use `Unwrite(text)`", "UntypeWithCursor": "use `Unwrite(text)`",
     "StreamLines": "use `ArrowVectorField(func)` for the field, or a `ParametricFunction` for each line you computed",

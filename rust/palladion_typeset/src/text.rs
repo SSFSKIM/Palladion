@@ -397,7 +397,6 @@ pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, 
         None => e,
     })?;
     let height = page.height().to_pt();
-    let mut ts = Typeset::new((right - left) / EM_PT, base / EM_PT, (height - base) / EM_PT);
     // a glyph's span names the literal it was set from, and its place in that text
     let spans = crate::math::span_table(&w);
     let by_doc: std::collections::HashMap<_, _> = pieces.iter().map(|p| (p.doc.clone(), p)).collect();
@@ -416,19 +415,47 @@ pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, 
         // in the order it is read, not the one its runs stand in from left to right
         placed.sort_by_key(|(_, source)| source.map_or(u32::MAX, |s| s.0));
     }
+    let rise = |s: &Option<(u32, u32)>| {
+        let at = s.map_or(0, |s| s.0 as usize);
+        stretches.iter().find(|(b, _)| b.contains(&at)).and_then(|(_, r)| *r).map_or(0.0, |r| r.rise)
+    };
+    let mut width = (right - left) / EM_PT;
+    if let Some(align @ (Align::Center | Align::Right)) = setting.align {
+        // from letter to letter: the spaces a line begins or ends with hang over
+        let mut lines: Vec<[f64; 3]> = Vec::new();
+        let on = |l: &[f64; 3], y: f64| (l[0] - y).abs() < 1e-3;
+        for (item, s) in placed.iter().filter(|(item, _)| item.advance > 0.0) {
+            let (y, a, b) = (item.base - rise(s), item.transform[4], item.transform[4] + item.advance);
+            match lines.iter_mut().find(|l| on(l, y)) {
+                Some(l) => *l = [l[0], l[1].min(a), l[2].max(b)],
+                None => lines.push([y, a, b]),
+            }
+        }
+        width = lines.iter().map(|l| l[2] - l[1]).fold(0.0, f64::max);
+        for (item, s) in &mut placed {
+            let y = item.base - rise(s);
+            if let Some(l) = lines.iter().find(|l| on(l, y)) {
+                let over = width - (l[2] - l[1]);
+                item.transform[4] += if matches!(align, Align::Right) { over } else { over / 2.0 } - l[1];
+            }
+        }
+    }
+    let mut ts = Typeset::new(width, base / EM_PT, (height - base) / EM_PT);
     let marks = setting.marks.iter().map(|m| {
         let bytes = runs::bytes(t.text, &m.chars).map_err(|e| TsError::new(ErrorKind::Invalid, format!("text-decoration: {e}")))?;
         let within = |r: &std::ops::Range<usize>| r.start <= bytes.start && bytes.end <= r.end;
         // it follows the run it is within, or the line
         let of = stretches.iter().find(|(b, _)| within(b)).and_then(|(_, r)| *r);
         let held: Vec<_> = placed.iter().filter_map(|(item, source)| {
-            let at = source.filter(|s| bytes.contains(&(s.0 as usize)))?.0 as usize;
-            let run = stretches.iter().find(|(b, _)| b.contains(&at)).and_then(|(_, r)| *r);
-            Some((item, if of.is_some() { 0.0 } else { run.map_or(0.0, |r| r.rise) }))
+            source.filter(|s| bytes.contains(&(s.0 as usize)))?;
+            Some((item, if of.is_some() { 0.0 } else { rise(source) }))
         }).collect();
         let (letters, rises): (Vec<_>, Vec<_>) = held.into_iter().unzip();
+        // a space at its end has a line under it as one within it has, up to the letter that follows
+        let on = t.text[bytes.clone()].ends_with(char::is_whitespace);
+        let next = placed.iter().find(|(_, s)| on && s.is_some_and(|s| s.0 as usize >= bytes.end)).map(|(item, _)| item);
         let (face, scale) = of.map_or((&setting, 1.0), |r| (&r.setting, r.size));
-        Ok((m.item(&letters, &rises, face, scale), (bytes.start as u32, bytes.end as u32)))
+        Ok((m.item(&letters, &rises, next, face, scale), (bytes.start as u32, bytes.end as u32)))
     }).collect::<Result<Vec<_>, TsError>>()?;
     for (item, source) in placed {
         ts.push(item, NONE, source);

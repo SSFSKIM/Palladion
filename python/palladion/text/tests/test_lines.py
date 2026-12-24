@@ -97,3 +97,13 @@ def test_a_text_takes_its_layer_and_its_outline_where_it_is_made():
     assert P.Text("nab", color=P.RED, fill_color=P.BLUE).get_fill_color() == P.Color(P.BLUE)
     with pytest.raises(TypeError, match="Text takes no line_width"):
         P.Text("nab", line_width=2)
+
+
+def test_a_text_with_parts_breaks_in_an_area_and_keeps_its_letters():
+    text = P.MarkupText("some <b>words in bold</b> and a line <u>under a few</u> of them", font_size=40, align="center")
+    letters, says = list(text), text.node.style.font_family
+    P.Grid(width=3.2, height=4, areas=["a"]).area("a").place(text)
+    assert "\n" in text.text and text.width <= 3.2 + 1e-3 and list(text) == letters
+    assert text.node.style.font_family == says and text.select("words in bold").height > .5
+    lines = [text.select(line) for line in text.text.split("\n")]
+    assert np.ptp([float(line.get_center()[0]) for line in lines]) < .05

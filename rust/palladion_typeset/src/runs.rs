@@ -137,7 +137,7 @@ pub(crate) fn bytes(text: &str, chars: &Range<usize>) -> Result<Range<usize>, St
         if let Some((i, cluster)) = text.grapheme_indices(true).find(|(i, c)| *i < byte && byte < i + c.len()) {
             let first = text[..i].chars().count();
             return Err(format!(
-                "characters {} to {} {says} at {n}, inside {cluster:?}, which is drawn as one: it is characters {first} to {}",
+                "characters {} to {} {says} at {n}, inside \"{cluster}\", which is drawn as one: it is characters {first} to {}",
                 chars.start, chars.end, first + cluster.chars().count()
             ));
         }
@@ -148,8 +148,9 @@ pub(crate) fn bytes(text: &str, chars: &Range<usize>) -> Result<Range<usize>, St
 impl Mark {
     /// The item that draws the line along `letters`, the glyphs of its characters: one outline, with a
     /// piece for each line of the text they stand on, so that a text has as many items on whatever lines
-    /// it is set. `None` where no letter is drawn. `scale` is the em of what it follows, `face` its font.
-    pub(crate) fn item(&self, letters: &[&RawItem], rises: &[f64], face: &Setting, scale: f64) -> Option<RawItem> {
+    /// it is set. `None` where no letter is drawn. The line goes on to the letter `next`, where that is on the
+    /// same line. `scale` is the em of what it follows, `face` its font.
+    pub(crate) fn item(&self, letters: &[&RawItem], rises: &[f64], next: Option<&RawItem>, face: &Setting, scale: f64) -> Option<RawItem> {
         let mut lines: Vec<[f64; 3]> = Vec::new(); // baseline, left, right
         for (g, rise) in letters.iter().zip(rises) {
             if g.advance <= 0.0 {
@@ -160,6 +161,11 @@ impl Mark {
                 Some(l) => *l = [l[0], l[1].min(x0), l[2].max(x1)],
                 None => lines.push([y, x0, x1]),
             }
+        }
+        if let (Some(n), Some(l)) = (next, lines.last_mut())
+            && (l[0] - n.base).abs() < 1e-3
+        {
+            l[2] = l[2].max(n.transform[4]);
         }
         let [y0, x0, _] = *lines.first()?;
         let (place, thick) = face.line_along(self.at);

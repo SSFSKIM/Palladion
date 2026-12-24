@@ -79,7 +79,8 @@
  *     From one line's baseline to the next, in em; 0.975 where it is not said.
  *   text-align: center
  *     How the lines stand to one another, left, center or right: along the longest of them, which
- *     begins at 0 however wide the room is that a wrap width gives. Where it is not said a line
+ *     begins at 0 however wide the room is that a wrap width gives. Centred or at the right, a line is
+ *     what is between its first letter and its last, without the spaces around them. Where it is not said a line
  *     begins at the left, or at the right in a script written from there.
  *   text-runs: "font-weight: 700; font-family: 'Noto Sans'" 4 8, "font-size: 0.7; baseline-shift: 0.35" 9 10
  *     Characters in a style of their own, each run by its first character and the one after its
@@ -94,7 +95,8 @@
  *     the face puts them and as thick. Each is one item flagged PLD_TS_ITEM_RULE after the text's
  *     letters, in this order, with the source range of its characters, and one outline of a piece
  *     for each line of the text they stand on, so a text has the same items on whatever lines it
- *     is set. Along a part of one run it follows the run's size and height, else the text's.
+ *     is set. Along a part of one run it follows the run's size and height, else the text's. It is
+ *     under a space at its end too, where a letter follows on the line.
  * Characters are counted from 0 as Unicode scalar values of the request's text: not its bytes, and
  * not the glyphs drawn (a line end counts as the space it stands for). What begins or ends inside a
  * grapheme cluster, a letter and the mark over it, or past the text's end, is refused by name.
