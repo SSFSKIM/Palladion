@@ -222,7 +222,7 @@ TEST(ShaderStage, AShaderOfSeveralPassesStatesNoReach) {
     f.s.pkg->composition->nodes[f.smear]->properties.clear();
     if (reach) f.s.base(f.smear, P::ShaderReach, et::constant({0.02}));
     f.s.pkg->composition->nodes[f.radius]->properties.clear();
-    f.s.base(f.radius, P::ShaderElement, et::constant({radius}));
+    f.s.base(f.radius, P::ShaderElement, et::constant({radius, 0, 0, 0}));
     return f;
   };
   ir::Diagnostics d;
