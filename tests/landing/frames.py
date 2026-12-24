@@ -78,8 +78,8 @@ class Tree:
             "PALLADION_RUNTIME_DIR": str(self.runtime), "PALLADION_CACHE_DIR": str(self.work / "cache"),
             "PALLADION_DAEMON": str(self.bin / "palladiond"), "PYTHONDONTWRITEBYTECODE": "1"}
 
-    def run(self, *cmd, **kw) -> subprocess.CompletedProcess:
-        return subprocess.run([str(self.root / "tools/env"), *map(str, cmd)], env=self.env, capture_output=True, text=True, **kw)
+    def run(self, *cmd) -> subprocess.CompletedProcess:
+        return subprocess.run([str(self.root / "tools/env"), *map(str, cmd)], env=self.env, cwd=self.work, capture_output=True, text=True)
 
     def scripts(self) -> Path:
         """This landing's SDK beside the new landing's scripts, which find it from where they lie."""
@@ -163,8 +163,9 @@ def built(ref: str, slot: str, log: Path) -> tuple[Path, str]:
         shutil.rmtree(build, ignore_errors=True)
     cut.write_text(boot())
     env = {k: os.environ[k] for k in KEPT if k in os.environ} | {"PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}
+    exact = ["pld-exact-flat"] if (at / "tests/reference/paint/tools/pld_exact_flat.cpp").exists() else []
     load = ["--", "-l", env["PALLADION_BUILD_LOAD"]] if env.get("PALLADION_BUILD_LOAD") else []
-    steps = [["tools/env", "cmake", "--preset", "release"], ["nice", "-n", "10", "tools/env", "cmake", "--build", "--preset", "release", "--target", *TARGETS, *load]]
+    steps = [["tools/env", "cmake", "--preset", "release"], ["nice", "-n", "10", "tools/env", "cmake", "--build", "--preset", "release", "--target", *TARGETS, *exact, *load]]
     install = subprocess.run(["tools/env", "--install-dir"], cwd=at, env=env, capture_output=True, text=True).stdout.strip()
     if not (Path(install) / "env.sh").exists():
         steps.insert(0, ["tools/bootstrap"])
