@@ -96,9 +96,11 @@ FormPaint   + casters:[FormCaster];
             + shadow_reach:double; shadow_softness:double; shadow_lift:double;     // lengths of the figure, so not the lamp's; a reach of 0 has no end
 FormCaster    node:uint;                    // a node of 2D: where the caster lies, and how much of it there is
               form:uint = none;             // the Form that casts, in that node's coordinates; without one, that of the node's paint as it is now drawn
+              raise:double;                 // how far it stands over this part's plane, added to its marks, in the part's units
 FormLight   + property LightShadowed: 0 to 1, base 0
 ```
 
+- `raise` is there because parts whose forms are swelled from their outlines all stand on height 0: a forearm over the chest would lie inside it and cast nothing. A rig that gives its marks real heights leaves it at 0.
 - A `form` of its own lets a hand that is lit by a picture cast with three capsules, a detailed head with four, a staff without light of its own at all, and an arm that shares one melted form with the chest throw its shadow on it.
 - A caster counts as far as it is there: the opacities and layer fades of its ancestors that the part doesn't share, as a SoftPicture's source has it. One that is hidden, masked away, without area or not finite casts nothing, and leaves the light alone. A drawing switched by a Choice casts with the paint that it has now.
 - Nothing shades itself: for each user of the paint, a caster is passed over that is the user, or that casts with the Form that the user is lit by.
