@@ -156,7 +156,6 @@ Asked asked_of(const scene::Scene3& s, const Node& n) {
 }
 
 constexpr float kClear = .8f;     // glass that lets by this much or more is asked apart
-constexpr U kRaysToAnswer = 4;    // shared, in a frame with surfaces that answer light: two flicker under a step as a shadow slides
 constexpr U kGlassRays = 4;       // by a surface that asks for itself
 bool some_glass(const Node& n) { return n.params[kSheer].u != 0; }
 bool some_moves(const Node& n) { return n.params[kMoves].hash != ir::Hash{}; }
@@ -203,7 +202,6 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
   const float opacity = n.params[kOpacity].f[0];
   f.rays = opacity < .5f ? std::min(rays.shared, 2u) : rays.shared;
   f.own = std::clamp(U(std::ceil(float(rays.own) * opacity)), 4u, rays.own);
-  if (some_answer(n)) f.rays = kRaysToAnswer;
   put_points(f);
   f.solid = scenes == 2 || !some_glass(n), f.sheer = some_glass(n);
   put_glass(regions::FrameContext::from(c.frame).producers.rays.get(), f);

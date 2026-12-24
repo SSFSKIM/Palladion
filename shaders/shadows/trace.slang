@@ -108,6 +108,8 @@ void sides(SurfaceCamera c, float3 way, float depth, float3 flat, out float3 acr
 // whose material bends its normal after these passes must have its flat one, or a lamp that the bent one faces would be
 // taken as skipped, which is to say as arriving whole.
 float3 answering(Surface s) { return s.normal; }
+// Of a frame that has some.
+bool answersLight(ShadowFrame* f, Surface s) { return surfaceDraw((uint*)(uint64_t(f) + uint64_t(f->answers)), s) != 0u; }
 Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     const SurfaceCamera c = f->camera;
     const float2 px = float2(p) + s.place;
@@ -120,7 +122,7 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     const float3 large = max(abs(o.at), abs(c.origin));
     o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), kAside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
     o.lift = lifted(way, s.flat, o.off), o.within = within(s);
-    o.both = f->answers != 0u && surfaceDraw((uint*)(uint64_t(f) + uint64_t(f->answers)), s) != 0u;
+    o.both = f->answers != 0u && answersLight(f, s);
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
     uint whose = surfaceDraw((uint*)(moves + 1u + 3u * kMoments * moves->x), s);
