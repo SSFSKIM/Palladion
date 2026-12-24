@@ -425,7 +425,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   uint4 y5=packY5(complex ? fr.mean() : sc,tr);
   if (g.fault!=0u && touched && all(p==uint2(0u))) {
     if (g.fault==1u) return;
-    y5.x ^= 1u;
+    y5.x ^= 4u;  // more than the one unit that the comparison allows KosmicKrisp
   }
   writePixel(t,lid,p,y5,entity,allOpaque);
 }

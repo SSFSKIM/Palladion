@@ -20,6 +20,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import PLACING
 from palladion.mobject.frame import add
 from palladion.mobject.values import fold, is_expr
 from palladion.theme import constants as C
@@ -40,6 +41,7 @@ class GrowFromPoint(Recorded):
     """Puts `mobject` on screen and grows it from `point` (a point, or a mobject's
     centre), from `point_color` when one is given."""
 
+    _mapped_props = PLACING  # it is drawn of the object as what that follows has it at each instant
     point = ScoreValue(vector=True)
     point_color = ScoreValue()
 
@@ -106,6 +108,7 @@ class GrowFromPoint(Recorded):
         if made and "parts" in made:  # the copy is the start: its weight is 1 - progress
             out += A.changes(self, made["parts"], lambda p, i, n: 1 - self.alpha(p, i, n), point=made["point"],
                              depth=made["depth"])
+        self._moved = moved(out)
         return out
 
     def _check(self, compiler) -> None:
@@ -216,6 +219,7 @@ class GrowArrow(GrowFromPoint):
                 return tuple(a * c for c in cur)
 
             out += [Change(node, "translation", translation), Change(node, "scale", scale)]
+        self._moved = moved(out)
         return out
 
 

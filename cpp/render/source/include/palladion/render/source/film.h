@@ -33,6 +33,7 @@ struct Shot {
   // Its scene. Called on any thread, as a rule once, and again only for a frame asked for after the shot was let go. What
   // it throws ends the job, under the shot's name.
   std::function<std::shared_ptr<SceneWorkers>()> open;
+  bool draws_3d = false;  // something of its scene may be in 3D (scene::OpenedScene::draws_3d)
 };
 
 // A frame of the film that shows two pictures, or one and a colour, mixed (loop/mix.h). A picture is a shot's whole frame,
@@ -77,6 +78,10 @@ class FilmSource final : public loop::JobSource {
   std::uint32_t positions() const { return ends_.empty() ? 0 : ends_.back(); }
   // The index of the shot that a position shows, of two the first; of a colour alone, the one it leads to.
   std::size_t shot_at(std::uint32_t pos) const;
+  // The positions but the first that show a shot in 3D as the one before doesn't (StreamSpec::starts): at a cut, where a
+  // passage begins to show it, and where it is a whole frame again, since a picture that is mixed is drawn by other
+  // implementations, whose sizes are their own.
+  const std::vector<std::uint32_t>& starts() const { return starts_; }
 
  private:
   struct Opened {
@@ -110,6 +115,7 @@ class FilmSource final : public loop::JobSource {
   std::vector<std::vector<std::int64_t>> asked_;  // by shot, the frames of it that passages show
   // By passage and frame, where among those its two pictures are.
   std::vector<std::vector<std::array<std::uint32_t, 2>>> places_;
+  std::vector<std::uint32_t> starts_;
   std::vector<std::uint32_t> needed_;   // by shot, the first position that shows it
   std::mutex m_;
   std::vector<Opening> open_;        // by shot; none where it is not open

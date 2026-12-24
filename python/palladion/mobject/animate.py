@@ -83,7 +83,8 @@ from .lag import is_typeset, lag_index, lag_units
 from . import stepping as _stepping
 from . import style as _style
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward, _toward_arc
-from .frame import in_plane
+from .frame import in_plane, tilts
+from .spin import lie_flat
 from .placement import OWN_READS_LIVE
 from .style import STROKE_WIDTH_UNIT, _is_zero, _one_value, _paint_color, undrawn_field
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
@@ -248,6 +249,13 @@ class AnimationBuilder(Animation):
                         f"`.animate.put_start_and_end_on` (or `set_angle`) of {self.mobjects[0]!r} reads its ends from "
                         f"its own points, and {type(w).__name__}{where} writes its geometry before it or beside it: "
                         "the ends it read are not where the line is. Write the ends' change before the geometry's")
+
+    def _turns_in_space(self) -> list:
+        from . import pose
+
+        return [v._real for v in self._views.views.values() if any(
+            op[0] == "affine" and (isinstance(op[3], tuple) or tilts(op[1])) or
+            op[0] == "pose" and pose.turns_in_space(op[1]) for op in v._ops)]
 
     def _left_unfilled(self) -> list:
         """The handles whose fill a `set_opacity` of the chain left alone."""
@@ -437,7 +445,7 @@ class AnimationBuilder(Animation):
         return self
 
     def __getattr__(self, name: str):
-        if name.startswith("_") and name not in IN_PLACE or "_views" not in self.__dict__:
+        if name.startswith("_") and name not in IN_PLACE and name != "_paint_each" or "_views" not in self.__dict__:
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
         real = self.mobjects[0]
         if "_read_only" in real.__dict__ and callable(getattr(type(real), name, None)):  # a method, not a probe
@@ -630,13 +638,9 @@ class AnimationBuilder(Animation):
         members its posed calls name, for the whole scene (V8). Done once it succeeds; a
         hook that fails leaves the container's members as they were, and is asked again
         next time. What it brought in is structure, not presence: those handles are on
-        screen from the pose (`_presence`), not from frame 0, unless the scene already
-        had them on screen (`on_scene`, ids of the handles `scene.add` put there). It is
-        judged node by node, and a handle that draws nothing of its own never hides a
-        member that was on screen: a new collection with no node is never structure, and
-        a new grouping owner (a layout's item group) is structure, its whole subtree off
-        until the pose as one item, only when nothing it holds was on screen; otherwise
-        each member it holds has its own presence."""
+        screen from the pose (`_presence`), not from frame 0. What the scene has on screen
+        (`on_scene`, ids of the handles `scene.add` put there) is refused: it would stand in
+        its slot from the first frame."""
         if not self._layout_calls or self._adopted is not None:
             return
         from .membership import reachable
@@ -649,23 +653,15 @@ class AnimationBuilder(Animation):
             real._set_members(members)
             raise
         seen = {id(h) for h in before}
-        holds_on: dict[int, bool] = {}
-
-        def grouping(h) -> bool:
-            return h._owns_members() and not h.RIGID
-
-        def any_on(h) -> bool:  # whether a handle at or below `h` that draws was on screen, memoized
-            got = holds_on.get(id(h))
-            if got is None:
-                holds_on[id(h)] = False  # a cycle adds nothing
-                got = holds_on[id(h)] = (h.node is not None and not grouping(h) and id(h) in on_scene) or \
-                    any(any_on(m) for m in h._placed_members())
-            return got
-
-        self._adopted = [h for h in reachable([real]) if id(h) not in seen and id(h) not in on_scene
-                         and h.node is not None and not (grouping(h) and any_on(h))]
+        self._adopted = [h for h in reachable([real]) if id(h) not in seen and h.node is not None]
         self._members_before = members
         self._layout_undo = undo  # this adoption's own undo of what it wrote on the items, or None
+        if shown := next((h for h in self._presence()[0] if id(h) not in seen and any(
+                m.node is not None and id(m) in on_scene for m in reachable([h]))), None):
+            from palladion.timeline.facts import refuse_join
+
+            self._unadopt()
+            refuse_join(real, shown, self)
 
     def _unadopt(self) -> None:
         """Undoes this hand-over's adoption (the compile after it failed): the container's
@@ -1265,6 +1261,7 @@ class _View:
 
         if (solid := turned_box(self._real, ops, self._vs.captured)) is not None:
             return [Lin.of(x) for x in solid[0]], [Lin.of(x) for x in solid[1]]
+        lie_flat(self._real, any(isinstance(op[3], tuple) for op in ops if op[0] == "affine"))
         local = getattr(self._real, "_local_points", None)
         if local is None:
             raise NotImplementedError(
@@ -1275,9 +1272,14 @@ class _View:
         node = self._real.node
         c = self._vs.captured
         W = [[node.read_world(4 * col + row, captured=c) for col in range(4)] for row in range(3)]
-        pts = []
-        for p in np.asarray(local(which == "anchor"), dtype=float):
-            x = [add(add(add(W[i][0] * p[0] if p[0] else 0.0, W[i][1] * p[1] if p[1] else 0.0), 0.0), W[i][3])
+        pts, own = [], local(which == "anchor")
+        if own.dtype == object and c:  # points of values, as they are then
+            from palladion.animation._warp import captured
+
+            own = np.array(captured([X.lift(v) for v in own.reshape(-1)]), dtype=object).reshape(own.shape)
+        for p in own if own.dtype == object else own.astype(float):
+            p = [fold(v) for v in p]
+            x = [add(add(*(0.0 if not is_expr(v) and v == 0 else W[i][j] * v for j, v in enumerate(p[:2]))), W[i][3])
                  for i in range(3)]  # the path is planar in its node: z is the node's
             for op in ops:
                 if op[0] == "shift":
@@ -1323,6 +1325,7 @@ class _View:
                 raise NotImplementedError(f"{_caller_name()} under `.animate` reads the points of {self._real!r} "
                                           f"after its owner {ov._real!r} was moved or sized in the same chain: write "
                                           "the edit that reads them as an animation of its own after this one")
+        lie_flat(self._real, False)
         node = self._real.node
         c = self._vs.captured
         W = [[node.read_world(4 * col + row, captured=c) for col in range(4)] for row in range(3)]

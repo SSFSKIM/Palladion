@@ -7,15 +7,19 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <future>
 #include <set>
 #include <system_error>
 #include <thread>
 #include <utility>
 
 #include "loop_seam.h"
+#include "saved_shaders.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/outline.h"
+#include "palladion/ir/container.h"
+#include "palladion/render/package/package.h"
 
 namespace palladion::daemon::jobs::detail {
 namespace {
@@ -33,7 +37,9 @@ constexpr auto kSettles = 60s;
 // preset's are all made, each request that ends saves what there is (~LoopRequest), for a daemon may end any time.
 std::string pipelines_folder([[maybe_unused]] const std::filesystem::path& cache_root) {
 #ifndef __APPLE__  // whose system keeps a program's by itself, and whose layer would save them only at a close
-  constexpr std::uintmax_t kBound = 32u << 20;  // a preset's are 5 MB, and the driver reads all at a daemon's start
+  // One preset's are 21 MB on an L4, a build's whole set about 40, and the driver reads all at a daemon's start. Too low
+  // a bound for one build has every other daemon compile all of them again.
+  constexpr std::uintmax_t kBound = 160u << 20;
   if (cache_root.empty()) return {};
   namespace fs = std::filesystem;
   const fs::path dir = cache_root / "pipelines";
@@ -127,6 +133,7 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   if (const std::string mb = setting("PALLADION_LOOP_FRAMES_MB"); !mb.empty())
     o.budgets.frame = std::max<std::uint64_t>(1, std::strtoull(mb.c_str(), nullptr, 10)) << 20;
   o.pipelineCache = pipelines_folder(cache_root);
+  o.rays = true;  // where it has them
   // In bytes; also for the checks (cpp/media/tests/loop_check.py): a package whose meshes do not fit.
   o.budgets.resident = std::strtoull(setting("PALLADION_RESIDENT_LIMIT").c_str(), nullptr, 10);
   std::string why;
@@ -144,6 +151,22 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   std::thread([&g = g] { rest(g); }).detach();
   return g;
 }
+
+}  // namespace
+
+bool loop_traces_rays([[maybe_unused]] const std::filesystem::path& cache_root) {
+#ifdef __APPLE__
+  return false;
+#else
+  try {
+    return loop_gpu(cache_root).device->facts().rays.enabled;
+  } catch (const JobError&) {  // no device: the present renderer draws, or says why not
+    return false;
+  }
+#endif
+}
+
+namespace {
 
 // The request's 2D function, by its name in make_registry's Parts.
 std::string overlay_of(const W::RenderSettings* s) {
@@ -182,6 +205,7 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views) {
                    render::coverage2d::kGroup + "\" is N5's, which unset is too, and \"" + ipc::kTodaysOverlay + "\" today's");
   source::Parts parts;
   parts.overlay = overlay;
+  parts.rays = g.device->facts().rays.enabled;
   if (loop_parts_edit()) loop_parts_edit()(parts);
   Drawing d;
   d.registry = source::make_registry(g.device->deviceClass(), parts);
@@ -312,7 +336,7 @@ void Presence::step_in() {
 
 Running::~Running() {
   if (jobs_.empty()) return;
-  bool well = true, learned = true;
+  bool well = true;
   for (const loop::JobId id : jobs_) {
     const bool ended = engine.wait(id, 0ms);
     if (!ended) engine.cancel(id);
@@ -321,12 +345,7 @@ Running::~Running() {
   // Of a job that ended well nothing is left that could fail. Any other may have frames on the device yet, whose errors
   // would be the next request's.
   if (!well) settle();
-  for (const loop::JobId id : jobs_) {
-    const loop::Failure failure = engine.failure(id);
-    learned &= failure != loop::Failure::Impossible && failure != loop::Failure::Instantiation;
-  }
-  // Where others are under way, what their frames needed so far counts as an earlier request's from here on.
-  engine.requestEnded(learned);
+  engine.requestEnded();
   const char* mine = by_.job;
   by_.g.held.compare_exchange_strong(mine, nullptr);
 }
@@ -428,6 +447,28 @@ void open_ahead(const std::filesystem::path& cache_root, std::string_view build_
 }
 
 void LoopRequest::warm() { pipelines(); }
+
+SavedShaders& saved_shaders() {
+  // Made and let go of again: the device finds what it has made once when it is asked for the same code.
+  static SavedShaders& all = *new SavedShaders([](const ir::BuiltPackage& built) {
+    LoopGpu& g = loop_state();
+    {
+      const std::lock_guard l(g.m);
+      if (!g.device) return;
+    }
+    ir::Diagnostics d;
+    const auto c = ir::parse_container(built.file, ir::Verify::Structure, d);
+    const auto package = c ? render::package::Package::open(*c) : nullptr;
+    if (!package) return;
+    std::vector<std::future<void>> made;
+    for (const auto& s : package->shaders())
+      made.push_back(std::async(std::launch::async, [&] { g.device->computePipeline({s.module, s.module->entries[0].name, "ahead." + s.name, true}); }));
+    for (auto& m : made) m.get();
+  }, true);
+  static const bool once = (end_at_once(), true);  // its thread may be anywhere in a build
+  (void)once;
+  return all;
+}
 
 LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   Making out;

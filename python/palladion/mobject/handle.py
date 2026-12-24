@@ -139,7 +139,7 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
 
         if self.node is None and (parts := drawn(self)):
             return next((v for m in parts if (v := m.visible) is not True), True)
-        return at_line.now(self).__dict__.get("_visible", True)
+        return at_line.now(self, "visible").__dict__.get("_visible", True)
 
     @visible.setter
     def visible(self, value) -> None:
@@ -645,6 +645,12 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
             cls.__init__ = functools.partialmethod(cls.__init__, **kwargs)
         else:
             cls.__init__ = cls._original__init__
+
+    @classmethod
+    def _defaults_changed(cls) -> bool:
+        """Whether `set_default` stands on this class or one it is made from: a shape worked out without its object
+        would miss it."""
+        return any(c.__init__ is not c._original__init__ for c in cls.__mro__ if "_original__init__" in vars(c))
 
     # -- pickling: the links to parents are weak, and are made again from the members -----
     def __getstate__(self):

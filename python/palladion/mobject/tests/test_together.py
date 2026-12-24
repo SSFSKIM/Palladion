@@ -336,3 +336,35 @@ def test_a_line_whose_end_a_transform_drew_anew(film, move):
     ev = film(scene)
     up = 0 if move is OFF else 1  # what has gone off stands where it did
     np.testing.assert_allclose(ev.points("l", len(ev.frames) - 1)[[0, -1], :2], [[0, up - 1], [0, up]], atol=1e-4)
+
+
+BETWEEN = {**DRAWN, "a shortened line": lambda a, b: P.Line(a.live.get_center(), b.live.get_center(), buff=.2, key="l"),
+           "a dashed line": lambda a, b: P.DashedLine(a.live.get_center(), b.live.get_center(), key="l"),
+           "from the middle": lambda a, b: P.Line((a.live.get_center() + b.live.get_center()) / 2, b.live.get_center(), key="l"),
+           "along a value": lambda a, b: P.Line(a.live.get_center(), a.live.get_center() + P.ValueTracker(1.).value * (
+               b.live.get_center() - a.live.get_center()), key="l")}
+
+
+@pytest.mark.parametrize("shape", BETWEEN)
+def test_what_a_drawn_shape_depends_on_is_worked_out_once(monkeypatch, shape):
+    """Not anew for each move: from its expressions, which give what trying it on numbers does, to the byte."""
+    from palladion.timeline import mapped
+
+    asked, tried = [], []
+    monkeypatch.setattr(mapped, "_steps", lambda *args, steps=mapped._steps: asked.append(1) or steps(*args))
+    monkeypatch.setattr(mapped._Together, "along", lambda self, node, along=mapped._Together.along: tried.append(1) or along(self, node))
+
+    def wire() -> bytes:
+        a, b, scene = P.Square(1., key="a").shift(2 * P.LEFT), P.Dot(key="b"), P.Scene(fps=10)
+        g = P.VGroup(a, b, BETWEEN[shape](a, b))
+        scene.add(g)
+        for move in (*CHANGES.values(), lambda g: g.shift(P.UP + P.OUT)):
+            scene.play(move(g.animate))
+            scene.play(a.animate.shift(P.UP))
+        return scene.to_wire()
+
+    quick = wire()
+    parts = sum(m.node is not None for m in BETWEEN[shape](P.Square(), P.Dot()).get_family())
+    assert not tried and 0 < len(asked) <= 2 * parts  # by the script's state and by the compile
+    monkeypatch.setattr(mapped, "_joined", lambda *_: None)
+    assert wire() == quick and tried

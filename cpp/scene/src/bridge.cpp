@@ -246,11 +246,13 @@ class Reader {
     return r;
   }
 
-  std::optional<Within<Vec3>> fill(const S::FillLight& f) {
-    Within<Vec3> r;
+  std::optional<Within<FillValue>> fill(const S::FillLight& f) {
+    Within<FillValue> r;
     r.values.clear();
     if (f.values())
-      for (const S::Vec3f* v : *f.values()) r.values.push_back(vec(*v));
+      for (const S::Vec3f* v : *f.values()) r.values.push_back({vec(*v), {}});
+    if (const auto* lean = f.lean(); lean && lean->size() == r.values.size())  // else the validation refuses it
+      for (flatbuffers::uoffset_t i = 0; i < lean->size(); ++i) r.values[i].lean = vec(*lean->Get(i));
     if (!within(r, f.steps(), "tier1.fill")) return std::nullopt;
     return r;
   }
@@ -302,7 +304,9 @@ class Reader {
     const auto translucent = flag(table, S::Tier1Draw::VT_TRANSLUCENT, path + ".translucent");
     const auto double_sided = flag(table, S::Tier1Draw::VT_DOUBLE_SIDED, path + ".double_sided");
     const auto casts_shadows = flag(table, S::Tier1Draw::VT_CASTS_SHADOWS, path + ".casts_shadows");
-    if (!translucent || !double_sided || !casts_shadows) return std::nullopt;
+    const auto glass = flag(table, S::Tier1Draw::VT_GLASS, path + ".glass");
+    if (!translucent || !double_sided || !casts_shadows || !glass) return std::nullopt;
+    r.glass = *glass;
     r.casts_shadows = *casts_shadows;
     r.translucent = *translucent;
     r.domain = d.domain();
@@ -360,7 +364,7 @@ std::unique_ptr<S::GradientStopsT> gradient_stops(const StopList& list) {
 }
 
 std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
-  if (r.picture) throw std::invalid_argument("a snapshot holds no pictures");
+  if (r.picture || r.field || r.form || r.rest) throw std::invalid_argument("a snapshot holds no pictures, no fields, no forms and no paints at rest");
   auto d = std::make_unique<S::Draw2DT>();
   d->entity = r.entity;
   if (r.geometry.kind == GeometryRef::Kind::Resource) {
@@ -533,7 +537,9 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     }
     if (!t->fill.dark()) {
       s.tier1->fill = std::make_unique<S::FillLightT>();
-      for (const Vec3& v : t->fill.values) s.tier1->fill->values.push_back(*vec3f(v));
+      for (const FillValue& v : t->fill.values) s.tier1->fill->values.push_back(*vec3f(v.color));
+      if (std::ranges::any_of(t->fill.values, [](const FillValue& v) { return v.lean != Vec3{}; }))
+        for (const FillValue& v : t->fill.values) s.tier1->fill->lean.push_back(*vec3f(v.lean));
       s.tier1->fill->steps = t->fill.steps;
     }
     t->each_draw([&](std::uint32_t, const Draw3& r) {
@@ -575,6 +581,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       draw->domain = r.domain;
       draw->double_sided = r.double_sided;
       draw->casts_shadows = r.casts_shadows;
+      draw->glass = r.glass;
       s.tier1->draws.push_back(std::move(draw));
     });
     for (const Card& c : t->cards) {

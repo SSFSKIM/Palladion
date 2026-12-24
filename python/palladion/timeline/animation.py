@@ -310,7 +310,8 @@ class Item:
     def _said(self) -> list:
         """What it says of its objects that is no value of progress, from the moment it starts:
         `(what, object, value)`, where `what` is "z_index", "visible", "order" ("front", "back", "last": in
-        front if it is on screen already, or `("under", another)` and `("over", another)`) or "foreground" (whether it is in it)."""
+        front if it is on screen already, or `("under", another)` and `("over", another)`) or "foreground" (whether it is in
+        it; None takes it off as `scene.remove` does: a member that is in it by itself stays)."""
         return self.__dict__.get("_says", ())
 
     def _members_needed(self) -> list:
@@ -383,6 +384,10 @@ class Item:
 
     def _handles(self) -> list:
         """The handles this item names (for the scene's tree and BASE_EDIT_AFTER_TIMELINE)."""
+        return []
+
+    def _turns_in_space(self) -> list:
+        """The handles this item turns out of the picture's plane, for `spin.stand_apart`."""
         return []
 
     # -- an item that stands for what it holds ------------------------------------------

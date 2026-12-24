@@ -11,11 +11,14 @@
 #include <list>
 #include <mutex>
 #include <numeric>
+#include <string_view>
 #include <thread>
 #include <utility>
 
 #include "opened_packages.h"
+#include "palladion/ir/light.h"
 #include "palladion/daemon/ipc/frame_path.h"
+#include "palladion/eval/reads.h"
 #include "palladion/ir/container.h"
 #include "palladion/render/source/package.h"
 #include "palladion/scene/scene_cache.h"
@@ -79,6 +82,18 @@ std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile& file) 
   if (package && package->container().package_hash != file.hash)
     throw JobError("the package at " + file.path.string() + " is another one than its video was planned from");
   return opened(package, d);
+}
+
+std::string scene_name(const std::filesystem::path& package) {
+  constexpr std::string_view kFirst = ".frame.pldn";
+  const std::string file = package.filename().string();
+  if (file.starts_with('.') && file.ends_with(kFirst)) {
+    const std::string_view rest = std::string_view(file).substr(1, file.size() - 1 - kFirst.size());  // <stem>.<process>
+    const std::size_t dot = rest.rfind('.');
+    if (dot != rest.npos && dot && dot + 1 < rest.size() && rest.find_first_not_of("0123456789", dot + 1) == rest.npos)
+      return (package.parent_path() / (std::string(rest.substr(0, dot)) + ".pldn")).string();
+  }
+  return package.string();
 }
 
 Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d) {
@@ -159,6 +174,10 @@ void report_loose(const dl::PackageFrames& package, const eval::LooseCurves& loo
 void report_loose(const scene::OpenedScene& scene, const eval::LooseCurves& loose, ir::Diagnostics& d, std::int64_t first,
                   std::int64_t end) {
   if (!loose.empty()) loose.report(*scene.container().package()->composition(), scene.evaluator().grid(), d, first, end);
+}
+
+void report_loose(const PackageFile& file, const eval::LooseCurves& loose, ir::Diagnostics& d, std::int64_t first, std::int64_t end) {
+  if (!loose.empty() && first < end) report_loose(*opened_scene(file), loose, d, first, end);
 }
 
 namespace {
@@ -266,7 +285,7 @@ std::string loop_only(const schema::ScenePackage& package) {
     const schema::Node& n = *nodes->Get(i);
     if (n.blend() != schema::BlendMode::Normal) return it(i, std::string(" blends by ") + schema::EnumNameBlendMode(n.blend()));
     if (n.part() != schema::Part::Content || n.isolate()) return it(i, " is of a group that shows as one picture");
-    if (const auto* p = n.kind_as_Path2D(); p && (p->fill_paint() || p->stroke_paint()))
+    if (n.kind_as_Path2D() && eval::uses_paint(n))
       return it(i, " is painted by a gradient or a picture");
     if (const auto* s = n.kind_as_Surface(); s && s->maps() && s->maps()->size()) return it(i, " has an image on it");
     if (n.properties())
@@ -279,6 +298,35 @@ std::string loop_only(const schema::ScenePackage& package) {
     for (const schema::Track* t : *tracks)
       if (t->property() == schema::PropertyId::LayerOpacity && t->node() < nodes->size()) return it(t->node(), fades);
   return {};
+}
+
+std::string lamp_that_casts(const schema::ScenePackage& package) {
+  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+  const auto ink = [&](const schema::Node& of) {
+    const schema::Node* n = &of;
+    while (n->domain() == schema::RadiometricDomain::Inherit && n->parent() >= 0) n = nodes->Get(std::uint32_t(n->parent()));
+    return n->domain() == schema::RadiometricDomain::DisplayReferred;
+  };
+  bool surface = false, caster = false;
+  for (std::uint32_t i = 0; nodes && i < nodes->size() && !caster; ++i)
+    if (const auto* s = nodes->Get(i)->kind_as_Surface(); s && !ink(*nodes->Get(i))) surface = true, caster = s->casts_shadows();
+  if (!surface) return {};
+  for (std::uint32_t i = 0; i < nodes->size(); ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    const schema::Light* l = n.kind_as_Light();
+    if (!l) continue;
+    const bool sun = l->kind() == schema::LightKind::Directional, lamps = sun || l->kind() == schema::LightKind::Rectangle;
+    const char* what = !lamps                ? " is light from all round, darker where things stand in its way"
+                       : caster && l->casts_shadows() ? " is a lamp that casts shadows"
+                       : sun && l->angular_size() != 0 && l->angular_size() != ir::kSunAngularSize ? " is a sun of a stated width" : nullptr;
+    if (what) return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + what;
+  }
+  return {};
+}
+
+std::string the_loops_alone(const PackageFacts& f, const std::function<bool()>& traces_rays) {
+  if (!f.loop_only.empty() || f.casts.empty() || !traces_rays()) return f.loop_only;
+  return f.casts + ", which only the frame loop draws";
 }
 
 Layers3D layers_3d(const schema::ScenePackage& package) {
@@ -336,7 +384,8 @@ PackageFacts facts_of(const dl::PackageFrames& package) {
   PackageFacts out{package.frame_count(), package.frame_size(),
                    rate_of(package),      beats_of(scene),
                    light_of(scene),       loop_only(scene),
-                   /*sooner_by_present=*/{}, package.evaluator().draws_3d()};
+                   lamp_that_casts(scene), /*sooner_by_present=*/{},
+                   package.evaluator().draws_3d()};
   out.sooner_by_present = out.loop_only.empty() && sooner_by_present(scene);
   const ir::Hash hash = package.container().package_hash;
   Facts& f = facts();

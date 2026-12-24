@@ -44,10 +44,14 @@ table MeshData {
 
 /// An image, decoded where it was imported: 8 bits of sRGB-encoded red, green and blue and of straight alpha per pixel,
 /// rows from the top, without padding. Where a SurfaceMap that is no colour uses it, its bytes are numbers from 0 to 1.
+/// Or a picture of numbers, which nothing shows as colours: `channels` (1 to 4) a pixel in the same order, a number n
+/// being n / 65535. One of `pixels` and `numbers` is there.
 table ImageData {
   width:uint (id: 0);
   height:uint (id: 1);
   pixels:[ubyte] (id: 2);
+  numbers:[ushort] (id: 3);
+  channels:ubyte (id: 4);  // of `numbers`; 0 with `pixels`
 }
 
 /// Values of a Column (package.fbs), row after row and in a row component after component: one of the two, the other empty.
@@ -111,6 +115,13 @@ table LinearData {
   columns:uint (id: 1);
   wide:[double] (id: 2);
   narrow:[float] (id: 3);
+}
+
+/// A drawing at rest as a net of triangles (package.fbs RestMesh): finite places, and three corners for each triangle. Of
+/// two triangles that lie over one another now, the later counts.
+table RestPlaces {
+  places:[float] (id: 0);    // x, y a corner
+  triangles:[uint] (id: 1);
 }
 
 /// A Morph's bake (package.fbs MorphBake, C3 AD8): the source and target aligned to

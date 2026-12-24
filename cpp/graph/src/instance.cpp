@@ -770,6 +770,11 @@ class Build {
     if (fresh) it->second = at(n.frame);
     return it->second;
   }
+  const void* data_of(std::uint32_t node) {
+    if (ctx_.plan->nodes[node].frame == 0 && ctx_.node_frame)
+      if (const void* own = ctx_.node_frame(gnode(node)->hash)) return own;
+    return frame_of(node);
+  }
 
   /// A node's raster: its grid over the preset's output size, every frame's extent, or its explicit extent.
   std::pair<std::uint32_t, std::uint32_t> raster(std::uint32_t node) const {
@@ -791,7 +796,7 @@ class Build {
     Work& w = d.w;
     w.nodes.clear();
     for (std::uint32_t v : w.links) w.nodes.push_back(gnode(v));
-    w.frame = frame_of(w.node);
+    w.frame = data_of(w.node);
     std::tie(w.width, w.height) = raster(w.node);
     d.caps.clear();
     const ir::Hash node = w.fragment->node_capacities ? w.nodes.back()->hash : ir::Hash{};
@@ -1116,7 +1121,7 @@ class Build {
     for (std::uint32_t v : links) nodes.push_back(gnode(v));
     const std::uint32_t node = links.back();
     const auto [w, h] = raster(node);
-    const void* frame = frame_of(node);
+    const void* frame = data_of(node);
     for (const Fragment* f : {&plain, with_ids, published}) {
       if (!f) continue;
       const FitContext c{nodes, *f, w, h, frame, bound_ps_, ceiling_ps_, by_rows(x, node)};
@@ -3630,9 +3635,10 @@ class Build {
       const bool root = P.products[site.index].root && !held;
       // A recycled product's slot is never kept (no root is recycled): its storage serves the group's next product, so
       // what a retry would carry is no longer this one's. The retry draws the group again from its first step.
-      // Nor is one that names other products' structures: a retry may make those anew, and this is made again over them.
+      // Nor is one that names other products' structures, or whose records lie as another's do: a retry may make those
+      // anew, and this is made again over them.
       const Form* form = ctx_.registry->form(P.products[site.index].form);
-      if (form && form->names_inputs) continue;
+      if (form && (form->names_inputs || form->lies_as_inputs)) continue;
       d.kept = d.carried || root || (!member.count(s) && site.last_segment >= 0 && site.last_segment < last_seg);
     }
     for (std::uint32_t w : u.works) {
@@ -4797,9 +4803,9 @@ class SeeingEncoder final : public gpu::PassEncoder {
   void bump(const gpu::BumpPool&) override {}
   void buildBottom(std::span<const gpu::BottomBuild>) override {}
   void buildTop(const gpu::TopBuild&) override {}
-  void references(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
   void compactedSizes(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
   void compact(const gpu::StructurePlace&, const gpu::StructurePlace&) override {}
+  void references(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
   void* native() override { return nullptr; }  // as on the trace device
   void end() override {}
 
@@ -4999,6 +5005,17 @@ gpu::Pin RecordContext::pin(const std::shared_ptr<gpu::ResidentRange>& range) co
     return {};
   }
   return recording.recording_->pin(range);
+}
+std::span<const std::uint64_t> RecordContext::pin(const std::shared_ptr<gpu::ResidentGroup>& group) const {
+  if (recording.recording_) return recording.recording_->pin(group);
+  if (recording.pretends_) {
+    static thread_local std::vector<std::uint64_t> any;  // read before the next is asked
+    if (group && any.size() < group->size()) any.resize(group->size(), 1u << 16);
+    return std::span<const std::uint64_t>(any).first(group ? group->size() : 0);
+  }
+  if (recording.refusal_.empty())
+    recording.refusal_ = "pin of a group of resident ranges refused: the record context holds no recording (it was not made by record)";
+  return {};
 }
 
 bool record(const Instance& inst, std::uint32_t ui, gpu::Recording& rec, const gpu::Device& device,

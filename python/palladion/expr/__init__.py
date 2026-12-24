@@ -855,7 +855,7 @@ _LOOP_LEAVES = (Op.LoopIndex, Op.LoopState)
 _KIND = {Type.F64: "number", Type.Bool: "boolean", Type.Tuple: "tuple"}
 
 
-def replace_leaves(roots, leaf: Callable) -> tuple[Expr, ...]:
+def replace_leaves(roots, leaf: Callable, done: dict | None = None) -> tuple[Expr, ...]:
     """`roots` (expressions or numbers; a number is lifted) with their leaves replaced, as
     a tuple in the roots' order.
 
@@ -879,10 +879,16 @@ def replace_leaves(roots, leaf: Callable) -> tuple[Expr, ...]:
     function that builds it inside the enclosing loop's body). Outside every loop body
     (a root, a loop's initial value) such a replacement is accepted only when its
     variables belong to loops whose bodies are being traced here, as `loop()` accepts
-    them; else ValueError."""
+    them; else ValueError.
+
+    `done`, a dictionary the caller keeps, carries what was worked out from one call to the next with the same `leaf`,
+    which then has to answer the same each time: what the expressions of many calls share is rebuilt once."""
     roots = [lift(r) for r in roots]
     got: dict[int, Expr] = {}  # a replaced leaf's replacement
-    done: dict[int, Expr] = {}  # each node's result, the same wherever it is read
+    if done is None:
+        done = {}  # each node's result, the same wherever it is read
+    else:
+        done.setdefault("roots", []).append(roots)  # by id, so each is to live as long as this
     loops: list[Expr] = []
     # One post-order walk over the whole graph, loop bodies included: leaves are met in
     # leaves()'s order, and each node is rebuilt once from its arguments' results.
@@ -1096,8 +1102,17 @@ def _sampled_value(t: SampledTable, c: int, x) -> np.float64:
 def _evaluate(e: Expr) -> float:
     """The value of an expression with no free variable (time, inputs, parameters
     and loop leaves bound inside their loops only)."""
-    with np.errstate(all="ignore"):
-        return float(_Eval().value(e, None))
+    got = _NODES.evaluated([e], _Shared())
+    if got is None:  # it reads something: the rules say what is missing
+        with np.errstate(all="ignore"):
+            return float(_Eval().value(e, None))
+    return got[0]
+
+
+def _numbers(values: list) -> list[float] | None:
+    """`float(v)` of each of `values`, numbers and expressions, all at once; None where one is an expression that varies
+    or is no number a float holds exactly."""
+    return _NODES.evaluated(values, _Shared())
 
 
 class _Eval:
@@ -1141,6 +1156,21 @@ class _Eval:
                 states = [self.value(a, inner) for a in e.args[m:]]
             memo[key] = states
         return states
+
+
+class _Shared:
+    """What `_nodes.evaluated` asks of the constant expressions it does not work out, one table of values for them all."""
+
+    __slots__ = ("run",)
+
+    def __init__(self) -> None:
+        self.run = None
+
+    def __call__(self, e: Expr) -> float:
+        if self.run is None:
+            self.run = _Eval()
+        with np.errstate(all="ignore"):
+            return float(self.run.value(e, None))
 
 
 class Graph(_NODES.Graph):

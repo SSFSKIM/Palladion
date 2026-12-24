@@ -5,6 +5,7 @@
 #include <functional>
 
 #include "palladion/render/regions/context.h"
+#include "placed.h"
 #include "palladion/shaders/pld_view3d_control_shaders.h"
 #include "raster_frames.h"
 
@@ -12,7 +13,7 @@ namespace palladion::render::view3d::raster_test {
 
 constexpr U kGlassViews = 2, kGlassSteps = 4, kGlassWords = 10;
 constexpr const char* kGlassCheck = "shutter.lookup.check";
-constexpr U glass_step_of(U view) { return 2 * view + 1; }  // the step that a view stands at
+constexpr U glass_step_of(U view) { return view + 1; }  // the step that a view stands at
 
 /// The frame, and the margin of its views, which the frame's motion decides.
 struct Extent {
@@ -227,7 +228,7 @@ class Oracle {
  public:
   Oracle(const Extent& x, const Shot& shot, const PreparedView& v, U step) : x_(x) {
     const auto add = [&](U draw, const Shot::Sheet& s, bool card) {
-      const DrawRecord& r = v.records[std::size_t(step) * v.record_count + draw];
+      const DrawRecord r = record_of(v, step, draw);
       Plane p{};
       double m[3][3];
       const int rows[] = {0, 1, 3}, columns[] = {0, 1, 3};

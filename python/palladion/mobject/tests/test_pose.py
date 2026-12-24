@@ -211,6 +211,31 @@ def test_it_ends_there_whatever_else_moves_it_meanwhile(film, during, starts):
     same_place(ev, "a", 0, len(ev.frames) - 1)
 
 
+def _follows(during, starts):
+    t, a, scene = P.ValueTracker(0.), square(), P.Scene(fps=10)
+    a.move_to((t.value, 0, 0))
+    scene.add(a)
+    home = a.placement
+    scene.play(a.animate.shift(3 * P.UP).scale(2))
+    scene.play(during(a).at(1.), a.animate.set(placement=home).at(starts))
+    scene.play(t.animate.set_value(3))
+    return scene
+
+
+@pytest.mark.parametrize("during", [lambda a: P.Rotate(a, 1.), lambda a: a.animate.scale(.5)])
+@pytest.mark.parametrize("starts", [1., 1.5])
+def test_what_follows_a_value_ends_there_too_and_goes_on_following_it(film, during, starts):
+    ev = film(_follows(during, starts))
+    last = len(ev.frames) - 1
+    np.testing.assert_allclose(world(ev, "a", last) - world(ev, "a", 0), [0.] * 12 + [3., 0., 0., 0.], atol=1e-5)
+
+
+@pytest.mark.parametrize("starts", [1., 1.5])
+def test_what_follows_a_value_is_not_put_back_while_something_else_moves_its_place(starts):
+    with pytest.raises(DiagnosticError, match="its translation follows a value.*Put the two in a Sequential"):
+        _follows(lambda a: a.animate.shift(P.UP), starts).to_wire()
+
+
 def test_the_placement_of_a_copy_and_of_a_shape_alike(film):
     a, scene = square().rotate(.2), P.Scene(fps=10)
     small, other = a.copy().scale(.4).rotate(1.).to_corner(P.UL), square("b").scale(2).shift(3 * P.RIGHT)
