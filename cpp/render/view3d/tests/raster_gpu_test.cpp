@@ -218,8 +218,8 @@ TEST(TransparentListsGpu, EitherSortGivesOnePicture) {
 }
 
 // The layers kept in tile memory (tile.cpp) are blended to the bytes that the lists give: under and over solid surfaces, on
-// surfaces given as a formula and with images, few and many to a sample, over a shutter, and after a part of the nodes ran
-// out.
+// surfaces given as a formula and with images, few and many to a sample, over a shutter, after a part of the nodes ran out,
+// and in bands of rows.
 TEST(TransparentLayersGpu, TileMemoryGivesTheListsPicture) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::AppleTile || !dev->facts().tile.pixelBytes16x16) GTEST_SKIP() << "the device has no tile kernels";
@@ -239,6 +239,7 @@ TEST(TransparentLayersGpu, TileMemoryGivesTheListsPicture) {
     Ask ask;
     A nodes = 1 << 20;  // to begin with
     U attempts = 1;     // a part's need is known whole after one: the second one holds
+    A slot_bytes = 0;   // of the form in tile memory
   };
   const Case cases[] = {
       {"one cube", {.translucent = true}, {}},
@@ -250,6 +251,8 @@ TEST(TransparentLayersGpu, TileMemoryGivesTheListsPicture) {
       {"few nodes", {.pile = 30}, {}, 64, 2},
       {"long lists", {.pile = 128}, {}, 1 << 20, 2},
       {"longer ones", {.pile = 600}, {.width = 48, .height = 27}, 1 << 20, 2},
+      {"in bands", {.pile = 128}, {}, 1 << 20, 2, 32 << 20},
+      {"in bands, over hills", {.hills = true, .pile = 60}, {.width = 333, .height = 187}, 1 << 20, 2, 64 << 20},
   };
   const std::string lists = view_implementation(gpu::DeviceClass::AppleTile, CountLinks::Granted);
   for (Case c : cases) {
@@ -260,6 +263,7 @@ TEST(TransparentLayersGpu, TileMemoryGivesTheListsPicture) {
       Ask ask = c.ask;
       ask.fused = false;
       ask.view = lists + (tile ? ".tile" : "");
+      if (tile) ask.slot_bytes = c.slot_bytes;
       ask.pools = {{"nodes", tile ? c.nodes : A(ask.width) * ask.height * std::max(9u, c.scene.pile)}};
       U attempts = 0;
       for (std::size_t known = 0; known != ask.pools.size(); ++attempts) {

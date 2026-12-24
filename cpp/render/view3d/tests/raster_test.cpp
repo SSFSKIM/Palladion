@@ -127,6 +127,21 @@ TEST_P(RasterOutputs, OtherFramesGoAsBefore) {
   }
 }
 
+// Layers in tile memory that one buffer does not hold are drawn a band of rows after another, with ids and without.
+TEST_P(RasterOutputs, LayersInTileMemoryAreDrawnInBands) {
+  if (GetParam() != gpu::DeviceClass::AppleTile) GTEST_SKIP() << "no tile memory";
+  const Scene scene{.translucent = true};
+  for (const bool ids : {false, true}) {
+    Ask ask{.height = 128, .ids = ids, .pools = {{"nodes", 4 << 20}}, .view = view() + ".tile"};
+    regions::ProducerCounts one, bands;
+    ASSERT_TRUE(ran(scene, ask, true, &one).contains(view() + ".tile"));
+    ask.slot_bytes = 32 << 20;  // of 80 MB: three of them, and a fourth of that more
+    ASSERT_TRUE(ran(scene, ask, true, &bands).contains(view() + ".tile"));
+    EXPECT_EQ(bands.view_draws, 4 * one.view_draws);
+    EXPECT_EQ(bands.view_resolve_pixels, one.view_resolve_pixels);
+  }
+}
+
 // With ids asked for, the view is drawn once, by its member, which writes them.
 TEST_P(RasterOutputs, AFrameWithIdsDrawsItsViewOnce) {
   regions::ProducerCounts with, without;
@@ -181,6 +196,19 @@ TEST(TileNodes, AFewDeepTilesDoNotSizeEveryPart) {
   const std::uint64_t one = tile_step::nodes_needed(asked);
   EXPECT_GE(one, 1'000'000u);
   EXPECT_LE(one, 4'000'000u);
+}
+
+// A frame whose layers one buffer does not hold is drawn in bands. What a band that ran out asks for gives more of them.
+TEST(TileNodes, MoreLayersThanABufferHoldsAreDrawnInBands) {
+  constexpr std::uint64_t most = 1'000'000;
+  const auto of = [](std::uint64_t wanted) { return tile_step::bands_of(wanted, most * 20); };
+  EXPECT_EQ(of(most).count, 1u);
+  EXPECT_EQ(of(most).nodes, most);
+  EXPECT_EQ(of(most + 1).count, 2u);
+  for (std::uint32_t bands = 2; bands < 6; ++bands) EXPECT_GT(of((most + 1) * bands).count, bands);
+  EXPECT_EQ(of(most * tile_step::kMostBands).count, tile_step::kMostBands);
+  EXPECT_EQ(of(most * tile_step::kMostBands + 1).count, 0u);
+  EXPECT_EQ(tile_step::bands_of(1ull << 40, 0).count, 1u);
 }
 
 }  // namespace
