@@ -4,7 +4,7 @@ colours an author may say by hand.
 `set_light` writes down on the node of each filled shape of an object how it is lit (`Lit`). As the package is written, the
 nodes are made of that, for the shape as the script left it (`place`): a form, which nothing says otherwise is the outline
 swelled, and over it a paint with its lights (package.fbs Form, FormPaint). Last (`settle`) the paint takes the place of the
-shape's colour, its colours worked out from the shape's and the lamps'. So what edits, copies, animates or reads a shape needs
+shape's colour, gradient or picture, which it holds as what the lamps shine on. So what edits, copies, animates or reads a shape needs
 to know nothing of light."""
 
 from __future__ import annotations
@@ -370,14 +370,16 @@ def _swelled(body: Body, k: int, inner: tuple) -> FormNode:
 
 def _light(lamp, name: str, border: tuple, said: Light, grain: float) -> FormLight:
     at, soft, gain, cut, cover = border
+    color = getattr(said.said["palette"], name, None)
     stops = []
     for offset, alpha in _PROFILE:
         s = GradientStop()
         s.offset, s.opacity = offset, alpha * cover
+        if color is not None:
+            s.fill_color = color[:3]
         stops.append(s)
-    out = FormLight(lamp._lamp, StopList(*stops), ends=_ENDS, cut=cut, grain=grain)
+    out = FormLight(lamp._lamp, StopList(*stops), ends=_ENDS, cut=cut, grain=grain, on_base=F.ON_BASE[name] if color is None else None)
     out.at, out.softness, out.gain = at - said.more.value, soft * said.edge.value, gain
-    out.part, out.of = name, lamp
     return out
 
 
@@ -469,7 +471,7 @@ def settle(core) -> None:
     for node in nodes:
         if id(node) not in lit:
             continue
-        if node.fill_paint is not None:
+        if node.fill_paint is not None and node.lit.said.said["palette"] is not None:
             kept.append(_paint._named(node))
             _unmade(node)
             continue
@@ -492,14 +494,22 @@ def settle(core) -> None:
                 p = np.asarray(lamp.node.points).reshape(-1, 2)
                 x, y = (p.min(0) + p.max(0)) / 2
                 lamp._lamp.translation = (float(x), float(y), lamp.front.value)
-        _colour(node, paint, paint.by)
+            lamp._lamp.fill_color = _now(lamp.node)
+        palette = paint.by.said.said["palette"]
+        if palette is None:
+            paint.fill_color, own = _now(node), node.fill_paint
+            if own is not None:  # it lies as it did on the shape
+                paint.base_paint = own if not callable(own.place) else replace(own, place=lambda _, own=own, node=node: own.placed(node))
+            paint.shade, paint.shade_sheen = paint.by.said.said["shade"], F.SHADE_SHEEN
+        else:
+            paint.fill_color = palette.shade[:3]
         node.fill_paint = PaintUse(paint)
     if bare := [_paint._named(n) for said, n in bare.items() if said not in shone]:
         warnings.warn(f"set_light: {', '.join(sorted(bare))} never has a fill, and light is on what is filled: give it `fill_opacity=1`",
                       stacklevel=2)
     if kept:
-        warnings.warn(f"set_light: {', '.join(sorted(set(kept)))} keep their gradient or picture and are not lit: give a shape one "
-                      "colour to light it", stacklevel=2)
+        warnings.warn(f"set_light: {', '.join(sorted(set(kept)))} keep their gradient or picture and are not lit, for the palette has "
+                      "all colours of the light: leave `palette=` out, and the lamps shine on what is there", stacklevel=2)
 
 
 def _now(node) -> tuple:
@@ -508,21 +518,3 @@ def _now(node) -> tuple:
     still = not node.clips("fill_color") and not any(isinstance(v, Expr) for v in c)
     return tuple(map(float, c)) if still else tuple(node.read("fill_color", k) for k in range(3))
 
-
-def _colour(node, paint, lit: Lit) -> None:
-    said = lit.said.said
-    palette, made = said["palette"], {}
-
-    def of(name: str, lamp) -> tuple:
-        given = getattr(palette, name, None)
-        if given is not None:
-            return given[:3]
-        if id(lamp) not in made:
-            made[id(lamp)] = F.colours(_now(node), _now(lamp.node), said["shade"])
-        return made[id(lamp)][name]
-
-    paint.fill_color = of("shade", lit.lamps[0])
-    for light in paint.children:
-        if isinstance(light, FormLight):
-            for stop in light.children[0].children:
-                stop.fill_color = of(light.part, light.of)
