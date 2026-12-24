@@ -2606,16 +2606,17 @@ class Compiler(PresenceMixin):
                                                             all(any(b is x for x in own) for b in by))):
                 continue
             if self.before(leaf, at):
-                before.append((k, leaf, end))
+                before.append((leaf, end))
             elif not self.before(at, leaf) and not self.returns.after(leaf, at):
                 return None
-        for i, (k, a, _) in enumerate(before):  # each pair ordered: a chain, in the tree's order
-            for j, b, _ in before[i + 1:]:
-                if a is not b and not self.before(a, b) and not self.before(b, a):
-                    return None
-        # not `sort`, which empties the list its key reads
-        before = sorted(before, key=lambda r: sum(1 for o in before if o[1] is not r[1] and self.before(o[1], r[1])))
-        for _, _, end in before:
+        if not all(a is b or self.before(a, b) for (a, _), (b, _) in zip(before, before[1:])):
+            for i, (a, _) in enumerate(before):  # each pair ordered: a chain, in the tree's order
+                for b, _ in before[i + 1:]:
+                    if a is not b and not self.before(a, b) and not self.before(b, a):
+                        return None
+            # not `sort`, which empties the list its key reads
+            before = sorted(before, key=lambda r: sum(1 for o in before if o[0] is not r[0] and self.before(o[0], r[0])))
+        for _, end in before:
             if end is None:
                 return None
             try:

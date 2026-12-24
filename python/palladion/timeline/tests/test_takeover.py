@@ -32,18 +32,29 @@ def _square(key="a"):
 # -- the rule, frame by frame, by itself ----------------------------------------------------------------------------
 class Act:
     """One animation of the square: the frames it plays, and what it does to each property, `(its own start or None for
-    what it finds, where it goes)`."""
+    what it finds, where it goes, or "own" for what the square itself has there)`."""
 
     def __init__(self, kind, start, end, index, rate, arg=None):
         self.kind, self.start, self.end, self.index, self.rate, self.arg = kind, start, end, index, rate, arg
 
-    comes = property(lambda self: self.kind in ("FadeIn", "Create"))
-    leaves = property(lambda self: self.kind in ("FadeOut", "Uncreate"))
+    comes = property(lambda self: self.kind in ("FadeIn", "Create", "Write", "DrawBorderThenFill"))
+    leaves = property(lambda self: self.kind in ("FadeOut", "Uncreate", "Unwrite"))
 
     def does(self) -> dict:
+        reveal = {"trim_end": (0., 1.), "fill_opacity": (0., "own"), "stroke_width": (OUTLINE, "own")}
         return {"FadeIn": {"opacity": (0., 1.)}, "FadeOut": {"opacity": (None, 0.)}, "Create": {"trim_end": (0., 1.)},
-                "Uncreate": {"trim_end": (1., 0.)}, "paint": {"fill_opacity": (None, self.arg)},
+                "Uncreate": {"trim_end": (1., 0.)}, "paint": {"fill_opacity": (None, self.arg)}, "Write": reveal,
+                "DrawBorderThenFill": reveal,
+                "Unwrite": {"trim_end": (1., 0.), "fill_opacity": (None, 0.), "stroke_width": (None, OUTLINE)},
                 "Indicate": {"fill_color": "over"}, "colour": {"fill_color": (None, self.arg)}, "move": {}}[self.kind]
+
+    def share(self, prop, f) -> float:
+        """How far along it is at frame `f`: the outline in the first half of a reveal, its paint in the second."""
+        p = min((f - self.start) / (self.end - self.start), 1.)
+        if self.kind == "Unwrite":
+            return 1. - Act("Write", 0, 1, 0, linear).share(prop, 1. - self.rate(p))
+        p = self.rate(p)
+        return p if self.kind not in ("Write", "DrawBorderThenFill") else min(max(2 * p - (prop != "trim_end"), 0.), 1.)
 
     def item(self, a):
         length = {"run_time": (self.end - self.start) / FPS, "rate_func": self.rate}
@@ -87,8 +98,8 @@ def rule(acts, prop, start, frames) -> list:
     """The property at each frame, as an author would work it out."""
     parts = _parts(acts, prop)
 
-    def along(x, f, rate=None):
-        return min((f - x.start) / (x.end - x.start), 1.), rate or x.rate
+    def along(x, f):
+        return min((f - x.start) / (x.end - x.start), 1.)
 
     def runs(k, f) -> int:
         """The frame at which what the first `k` do is over, as it stands at frame `f`."""
@@ -107,28 +118,32 @@ def rule(acts, prop, start, frames) -> list:
             return left(next(i for i, p in enumerate(parts) if p[0] is leaving))
         if does == "over" or x.kind == "FadeOut" or x.leaves and _follows(acts, x) is not None:
             return left(k - 1)
-        return does[1]
+        return to(x, does[1])
+
+    def to(x, goal):
+        """Where `x` goes; "own": what the square itself has there, not what it is on its way to or from."""
+        return left(sum(q[0].start < x.start for q in parts)) if isinstance(goal, str) else goal
 
     def at(k, f):
         if k == 0 or f < parts[k - 1][0].start:
             return start if k == 0 else at(k - 1, f)
         x, does, leaving = parts[k - 1]
         if does == "over":
-            p = along(x, f)[0]
+            p = along(x, f)
             under = at(k - 1, f)
             return under + (COLOURS["over"] - under) * there_and_back(p)
-        p, rate = along(x, f)
+        p = along(x, f)
         found = at(sum(q[0].start < x.start for q in parts), x.start)
         if does == "back":
             return found + (left(k) - found) * smooth(p)
-        its, goal = does
+        its, goal = does[0], to(x, does[1])
         if its is not None and not _comes_back(acts, x) and runs(sum(q[0].start < x.start for q in parts), x.start) <= x.start:
             found = its
         if x.kind == "FadeOut" and p >= 1. and _follows(acts, x) is None:
             return left(k)
         if x.leaves and p >= 1. and (y := _follows(acts, x)) is not None and prop not in y.does() and y.leaves:
             return left(k - 1) if f >= y.end else goal
-        return found + (goal - found) * rate(p)
+        return found + (goal - found) * x.share(prop, f)
 
     return [at(len(parts), f) for f in range(frames)]
 
@@ -162,6 +177,8 @@ def there(acts, present, frames) -> list:
 
 
 COLOURS = {}
+WIDTH = P.Square().node.base("stroke_width")
+OUTLINE = WIDTH / 2  # of what is written: 2 where a square's own is 4
 
 
 def _known_colours() -> None:
@@ -192,7 +209,8 @@ def differs(e, acts, present, end) -> str | None:
     for f in range(end):
         if e.visible("a", f) != shown[f]:
             return f"frame {f}: on the screen {e.visible('a', f)}, not {shown[f]}"
-    for prop, start in (("opacity", 1.), ("trim_end", 1.), ("fill_opacity", 1.), ("fill_color", COLOURS[P.RED])):
+    for prop, start in (("opacity", 1.), ("trim_end", 1.), ("fill_opacity", 1.), ("stroke_width", WIDTH),
+                        ("fill_color", COLOURS[P.RED])):
         its = [Act(x.kind, x.start, x.end, x.index, x.rate, COLOURS[x.arg] if x.kind == "colour" else x.arg) for x in acts]
         for f, want in enumerate(rule(its, prop, start, end)):
             got = np.array(e.prop("a", prop, f))[:len(np.atleast_1d(want))]
@@ -222,8 +240,8 @@ def reveals_a_part(acts) -> bool:
 def some_acts(rng) -> list:
     out = []
     for i in range(rng.randint(2, 5)):
-        kind = rng.choice(["FadeIn", "FadeOut", "FadeIn", "FadeOut", "Create", "Uncreate", "paint", "paint", "Indicate",
-                           "colour", "colour", "move", "move"])
+        kind = rng.choice(["FadeIn", "FadeOut", "FadeIn", "FadeOut", "Create", "Uncreate", "Write", "Unwrite", "paint", "paint",
+                           "DrawBorderThenFill", "Indicate", "colour", "move", "move"])
         start = rng.randint(0, 12)
         out.append(Act(kind, start, start + rng.randint(1, 9), i, rng.choice([linear, smooth]),
                        {"paint": rng.choice([.2, .5, .8]), "colour": rng.choice([P.BLUE, P.GREEN]), "move": rng.choice([1, -2]),
