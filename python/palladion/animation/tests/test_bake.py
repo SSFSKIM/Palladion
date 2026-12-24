@@ -865,7 +865,7 @@ def test_a_baked_numeric_track_mixes_its_two_samples_across_a_frames_shutter_ste
     steps = json.loads(out.stdout)["overlay"]["steps"]
     xs = [struct.unpack(">f", bytes.fromhex(st["draws"][0]["transform"]["m"][4][4:]))[0] for st in steps]
     a, b = x(ev, "d", 1), x(ev, "d", 2)  # 0.1 and 0.2: the samples of frames 1 and 2
-    assert xs == [np.float32(a + (b - a) * u) for u in (0.0, 0.25, 0.5, 0.75)]
+    assert xs == pytest.approx([a + (b - a) * u for u in (0.125, 0.375, 0.625, 0.875)], abs=1e-7)  # the middles of the steps' parts
 
 
 # -- a Do whose function edits a mobject ---------------------------------------------------------
