@@ -83,7 +83,6 @@ Uses with(Uses a, const Uses& b) {
 std::vector<Step> make(Form form) {
   using enum Of;
   const Uses seen{{Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}};
-  const Uses keys{{Values, Read}, {K, Read}, {More, Read}, {Others, Read}};
   const bool key = form == Form::Key;
   // The product as it is while the frame is worked on, for what reads it beside the rays.
   const Uses has = key ? Uses{} : Uses{{Light, Read}, {OpenA, Read}, {OpenB, Read}, {Rest, Read}};
@@ -98,10 +97,10 @@ std::vector<Step> make(Form form) {
     if (key) out.push_back({name, asked, Module::Rays, 8, with(with(seen, scenes), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Work, Write}, {Edge, Write}})});
     else out.push_back({name, asked, Module::Rays, kAsk, with(with(with(seen, scenes), has), {{Tiles, Read, true}, {Work, Write}, {Edge, ReadWrite}})});
     out.push_back({"edges", "csEdges", Module::Rays, 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}});
-    out.push_back({"alone", alone, Module::Rays, kEdge, with(with(keys, has), {{Tiles, Read, true}, {Work, Read}, {Edge, Read}, {Own, ReadWrite}})});
+    out.push_back({"alone", alone, Module::Rays, kEdge, with(with(seen, has), {{Tiles, Read, true}, {Work, Read}, {Edge, Read}, {Own, ReadWrite}})});
     out.push_back({"own", own, Module::Rays, kList, with(with(seen, scenes), {{Own, Read, true}, {Work, ReadWrite}})});
-    out.push_back({"across", across, Module::Rays, kNear, with(with(keys, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
-    out.push_back({"down", down, Module::Rays, kEdge, with(with(keys, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
+    out.push_back({"across", across, Module::Rays, kNear, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
+    out.push_back({"down", down, Module::Rays, kEdge, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
   };
   const auto settle = [&] {
     out.push_back({"settle", "csSettle", Module::Rays, kAsk, with(with(seen, opens), {{Tiles, Read, true}, {Work, Read}, {Light, ReadWrite}, {Rest, ReadWrite}})});
@@ -110,7 +109,7 @@ std::vector<Step> make(Form form) {
   if (key) {
     ask("ask", "csAskAll", "csAloneAll", "csOwnAll", "csAcrossAll", "csDownAll", {{Scene, Read}});
     for (const auto& [name, entry] : {std::pair{"across far", "csAcrossFar"}, std::pair{"down far", "csDownFar"}})
-      out.push_back({name, entry, Module::Rays, 8, with(keys, {{Work, ReadWrite}, {Edge, Read}})});
+      out.push_back({name, entry, Module::Rays, 8, with(seen, {{Work, ReadWrite}, {Edge, Read}})});
     out.push_back({"keep", "csKeep", Module::Keep, 8, with(with(seen, opens), {{Work, Read}, {Light, Write}, {KeptK, Write}, {KeptRest, Write}})});
     report();
     return out;
