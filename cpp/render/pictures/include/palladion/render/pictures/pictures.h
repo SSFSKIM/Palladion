@@ -37,5 +37,6 @@ using ResourceFn = std::function<std::span<const std::uint8_t>(const ir::Hash&)>
 /// The store's request for these pictures. Measuring one that is no ImageData, or larger than a device's textures, throws
 /// with its name.
 loop::ResidentRequest request(Kind kind, std::vector<ir::Hash> pictures, ResourceFn resources, std::uint8_t cut = 0);
+std::string layout_name(Kind, std::uint8_t cut = 0);  // a request's ResidentRequest::layout
 
 }  // namespace palladion::render::pictures

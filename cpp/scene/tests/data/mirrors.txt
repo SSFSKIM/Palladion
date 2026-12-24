@@ -17,6 +17,7 @@
 # Source, which neither walk paints. A snapshot holds no picture: the description's oracle alone holds the writer to one.
 # N1 D2 read (c12/n1-path-lanes): narrowed_path writes into a path it is given, whose vectors it empties first; what it
 # writes is the same.
+# C5 read: a 3D draw says that it is never opaque (glass), and an automatic fill its lean; writer.cpp says both alike.
 # C2 read (schema 50): a snapshot refuses a FieldPaint by name; the description's oracle alone holds the writer to one.
 # C3 (schema 50; N1's read of it is owed): the paint order is eval's one walk (paint_order.h), which the writer's full
 # walk calls too and its kept one is checked against; a paint step waits for the parents of the nodes its own may be
@@ -29,7 +30,7 @@
 # N1 D2 read (c12/n4-centred-steps): a frame's first step no longer stands at its start. What a frame has once (its 3D
 # draws, materials, cards and what the cards show) is written of its opening, evaluated apart where that differs
 # (worker.cpp State::open, varies.cpp opening_steps); each step's values, the origin and the exposure come from the steps.
-# C2 read (schema 53): the box a re-based fill is cut and culled by reaches as far as its soft edge does (RebaseInput::soft,
+# C2 read (schema 54): the box a re-based fill is cut and culled by reaches as far as its soft edge does (RebaseInput::soft,
 # which writer.cpp and view_forms.cpp give); a snapshot refuses an Edge by name.
 frame_snapshot.cpp	fcd8429e931d8cc4c222f942d7e87c58
 static_path.cpp	56ca6e4f321018e3fa28370f102ba195

@@ -5,6 +5,7 @@
 #include <functional>
 
 #include "palladion/render/regions/context.h"
+#include "placed.h"
 #include "palladion/shaders/pld_view3d_control_shaders.h"
 #include "raster_frames.h"
 
@@ -227,7 +228,7 @@ class Oracle {
  public:
   Oracle(const Extent& x, const Shot& shot, const PreparedView& v, U step) : x_(x) {
     const auto add = [&](U draw, const Shot::Sheet& s, bool card) {
-      const DrawRecord& r = v.records[std::size_t(step) * v.record_count + draw];
+      const DrawRecord r = record_of(v, step, draw);
       Plane p{};
       double m[3][3];
       const int rows[] = {0, 1, 3}, columns[] = {0, 1, 3};
