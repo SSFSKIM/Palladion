@@ -79,14 +79,16 @@ About half of what light adds is not light: its surfaces, shading and lookup are
 
 | Row | Judged against | Known today |
 |---|---|---|
-| Ids and depth: edges | `C9`'s exact picture | 3.2 to 6.1 steps of 255 at edges, all from the four places |
+| Ids and depth: edges | `C9`'s exact picture | 3.2 to 6.1 steps of 255 at edges, all from the four places. Seen (below): 9.66 to 9.75 at the worst place; bright spokes a pixel wide on black 9.24 (`hub_gear` at 480 by 270) |
 | Lamps' shares | 1,024 rays a surface; 64 moments where things move | mean 0.02 to 0.10, worst hundredth 0.5 to 2.4 (OKLab times 100, 2 being just visible; #890, 4 shared rays without blur). At two rays with blur: to be stated |
 | Sky and fill | the exact light | 0.36 with key views of half the side, 0.28 with the full side |
 | Layers and fragments | sorted compositing; an integral by many steps | thin films blended out of order: 1 to 3 steps at the very worst |
 | The fold: blur | 64 to 128 moments | two views 2.5 codes RMS where scene and labels both move, eight plain steps 4.1 |
-| The whole frame, with every accepted error in it, in motion | the same, and looked at | not looked at yet: small errors add up, and shimmer, crawl and steps show only in motion |
+| The whole frame, with every accepted error in it, in motion | the same, and looked at | first stretches, 480 by 270 with blur, on a trial head with the sky's cure (dfcfb2201): `gearbox` 8.73, worst place 7.28; `classroom` 7.43, 4.96. What flickers or crawls, by itself: 8.96 and 5.84 at the worst place, from thin bright edges in the dark that go on and off, polished metal, and the edge of a soft shadow; matte surfaces are clean in both |
 
-- *First values:* the worst hundredth of a frame's pixels stays under 2 on that scale, and between neighbouring frames nothing changes that the motion doesn't explain. A study that finds a better measure for its row puts it here.
+- *The first value* (`C11`, 2026-12-24): **9.75 of 10 at the worst place of the picture, in motion.** The viewer is ColorVideoVDP, a model of the eye fitted to people's judgements of videos beside their originals; at 9.75 about 57 of 100 would pick the original, where 50 is guessing. It looks at a 24-inch 1080p screen from 0.6 m, and a place is 90 by 90 pixels, seen with the eye at rest and going along. [How it is taken, and the worst places](../../../perf/c11/stretch.md).
+- *It takes the place of "the worst hundredth of a frame's pixels under 2",* for kinds of error lie ten times apart on that scale. What is just seen, in steps of 255, RMS: brightness that jumps once 0.9 or flickers 1.1; blotches or grain that stand still or travel with the surface 1.2 to 1.3; new noise in every frame 1.8 to 1.9; edges from four places 2.2; a shade that is off on part of a surface 2.4. **In a dark picture in a dark room blotches are seen at a third of a step.** The numbers taken at a pixel stay useful for finding a cause.
+- *A row's own floor* is that value with everything else exact. The whole frame is held to it too, so the rows together have to stay under it: a study says how much of it its row uses up.
 - *When time and floor can't both be held,* the default keeps the picture and takes longer. The faster form stays as an option of the preset, and the owner gets both with pictures and figures.
 - *No new gate:* each study and each offer for a landing gives its row's error beside its time, and the second set of unseen shots is judged for both.
 
