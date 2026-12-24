@@ -212,5 +212,30 @@ TEST(Between, WhatHasNoTurnIsStillSomewhere) {
   EXPECT_NEAR(Between(facing(0), facing(1)).at(8)[0], .5, 1e-12);
 }
 
+TEST(Between, AMiddleStepHasWhatLiesBetween) {
+  DescriptionBuilder b;
+  View v;
+  v.steps = {CameraStep{.view_from_world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -10, 1}, .vertical_fov = .5f, .near = 1, .far = 100}};
+  b.view(v);
+  const Mat4 here{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  Mat4 there = here;
+  there[12] = 2;
+  Draw3 still, wave;
+  still.mesh.bytes[0] = 1, still.model = {here};
+  wave.kind = Draw3::Kind::Kernel, wave.kernel.leaf_count = 2, wave.kernel.params = {1, 5, 3, 5}, wave.model = {here};
+  b.draw3(still), b.draw3(wave);
+  b.card({here, there}, schema::RadiometricDomain::DisplayReferred, {square(0)});
+  const auto two = b.finish();
+  const auto three = with_middle(*two);
+  EXPECT_EQ(moving_steps(*three), 3u);
+  EXPECT_EQ(three->view, two->view);
+  EXPECT_EQ(three->scene3->draw(1).kernel.params, (std::vector<float>{1, 5, 2, 5, 3, 5}));
+  EXPECT_EQ(three->scene3->draw(1).model.size(), 1u);
+  ASSERT_EQ(three->scene3->cards[0].plane.size(), 3u);
+  EXPECT_EQ(three->scene3->cards[0].plane[1][12], 1);
+  EXPECT_NE(three->scene3->hash, two->scene3->hash);
+  EXPECT_NE(three->digest, two->digest);
+}
+
 }  // namespace
 }  // namespace palladion::scene

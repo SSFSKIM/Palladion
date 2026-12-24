@@ -499,6 +499,9 @@ struct Scene3 {
   std::vector<Placed> runs;
   std::uint32_t draw_count = 0;
   std::vector<Card> cards;
+  /// Of three steps the second lies in the middle of the shutter, between the two moments that the frame is described at
+  /// (moments.h, with_middle).
+  bool middle = false;
   Hash hash;
 
   void add(std::shared_ptr<const Run3> run) {

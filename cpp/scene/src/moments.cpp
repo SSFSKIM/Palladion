@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <stdexcept>
 
 #include <flatbuffers/flatbuffers.h>
 
@@ -397,6 +398,89 @@ Between::Place Between::way(double from, double to) const {
     out[12 + r] = origin(r, to) - (about[3 * r] * origin(0, from) + about[3 * r + 1] * origin(1, from) + about[3 * r + 2] * origin(2, from));
   }
   out[15] = 1;
+  return out;
+}
+
+/// A camera's matrix the other way round.
+static Between::Place reversed(const Between::Place& m) {
+  const Three back = inverse(about_origin(m));
+  Between::Place out = put({}, back);
+  for (std::size_t r = 0; r < 3; ++r) out[12 + r] = -(back[3 * r] * m[12] + back[3 * r + 1] * m[13] + back[3 * r + 2] * m[14]);
+  out[15] = 1;
+  return out;
+}
+template <class T>
+static Between::Place wide(const T& m) {
+  Between::Place out;
+  std::ranges::copy(m, out.begin());
+  return out;
+}
+static Mat4 narrow(const Between::Place& m) {
+  Mat4 out;
+  std::ranges::transform(m, out.begin(), [](double x) { return float(x); });
+  return out;
+}
+
+EyeBetween::EyeBetween(const std::vector<CameraStep>& steps) : a_(steps.front()), b_(steps.back()), still_(reversed(wide(a_.view_from_world))) {
+  if (steps.size() < 2) return;
+  way_.emplace(still_, reversed(wide(b_.view_from_world)));
+  zooms_ = a_.vertical_fov != b_.vertical_fov || a_.ortho_height != b_.ortho_height || a_.near != b_.near || a_.far != b_.far;
+}
+CameraStep EyeBetween::lens(double sixteenths) const {
+  CameraStep out = a_;
+  if (!zooms_) return out;
+  const double t = (sixteenths - 4) / 8;
+  const auto between = [&](float a, float b) { return a == b ? a : float(shown<double>(a, b, t)); };
+  out.vertical_fov = between(a_.vertical_fov, b_.vertical_fov), out.ortho_height = between(a_.ortho_height, b_.ortho_height);
+  out.near = between(a_.near, b_.near), out.far = between(a_.far, b_.far);
+  return out;
+}
+Between::Place EyeBetween::world_from_view(double sixteenths) const { return way_ ? way_->at(sixteenths) : still_; }
+
+std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two) {
+  if (moving_steps(two) != 2) throw std::invalid_argument("scene: a middle lies between two steps");
+  // What lies between two follows from them, and so does its name.
+  const auto named = [](const Hash& of) { return list_root("palladion.scene.middle.v1", 1, {&of, 1}); };
+  auto out = std::make_shared<FrameDescription>(two);
+  if (two.view->steps.size() == 2) {
+    auto view = std::make_shared<View>(*two.view);
+    const EyeBetween eye(view->steps);
+    CameraStep middle = eye.lens(8);
+    middle.view_from_world = narrow(reversed(eye.world_from_view(8)));
+    view->steps.insert(view->steps.begin() + 1, middle);
+    view->hash = named(two.view->hash);
+    out->view = std::move(view);
+  }
+  if (two.scene3) {
+    auto scene = std::make_shared<Scene3>(*two.scene3);
+    for (Scene3::Placed& placed : scene->runs) {
+      const Run3& from = *placed.run;
+      if (from.steps < 2) continue;
+      Run3 run;
+      run.draws.reserve(from.draws.size());
+      for (const Draw3& d : from.draws) {
+        Draw3& to = run.draws.emplace_back(d);
+        if (d.model.size() == 2) to.model.insert(to.model.begin() + 1, Between(d.model[0], d.model[1]).pose(8));
+        const std::size_t n = d.kernel.leaf_count;
+        if (d.kind == Draw3::Kind::Kernel && d.kernel.params.size() == 2 * n) {
+          std::vector<float> mean(n);
+          for (std::size_t k = 0; k < n; ++k) mean[k] = mix(d.kernel.params[k], d.kernel.params[n + k], .5);
+          to.kernel.params.insert(to.kernel.params.begin() + std::ptrdiff_t(n), mean.begin(), mean.end());
+        }
+      }
+      run.leaves = from.leaves, run.meshes = from.meshes;
+      run.opaque = from.opaque, run.steps = 3, run.reach = from.reach;
+      run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.coloured = from.coloured, run.images = from.images;
+      run.hash = named(from.hash);
+      placed.run = std::make_shared<const Run3>(std::move(run));
+    }
+    for (Card& c : scene->cards)
+      if (c.plane.size() == 2) c.plane.insert(c.plane.begin() + 1, narrow(Between(wide(c.plane[0]), wide(c.plane[1])).at(8))), c.leaf = named(c.leaf);
+    scene->middle = true;
+    scene->hash = named(two.scene3->hash);
+    out->scene3 = std::move(scene);
+  }
+  seal(*out);
   return out;
 }
 

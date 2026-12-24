@@ -115,11 +115,13 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     for (std::size_t k = 0; k < blur.shutter.steps; ++k) every.push_back(steps[k * steps.size() / blur.shutter.steps]);
     steps = std::move(every);
   }
-  if (steps == two->overlay) return two;
-  auto out = std::make_shared<scene::FrameDescription>(*two);
-  out->overlay = std::move(steps);
-  scene::seal(*out);
-  return out;
+  if (steps != two->overlay) {
+    auto placed = std::make_shared<scene::FrameDescription>(*two);
+    placed->overlay = std::move(steps);
+    scene::seal(*placed);
+    two = std::move(placed);
+  }
+  return blur.middle && !still ? scene::with_middle(*two) : two;
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {

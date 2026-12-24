@@ -58,4 +58,27 @@ class Between {
   bool grows_at_all_ = false;  // more than by rounding
 };
 
+/// The camera of a frame described at two moments at any other. Times are sixteenths of the shutter.
+class EyeBetween {
+ public:
+  /// Of one step, or of the first and the last.
+  explicit EyeBetween(const std::vector<CameraStep>&);
+  bool moves() const { return way_.has_value(); }
+  bool zooms() const { return zooms_; }
+  double turn() const { return way_ ? way_->turn() : 0; }
+  CameraStep lens(double sixteenths) const;  // its projection; the matrix is the first step's
+  Between::Place world_from_view(double sixteenths) const;
+
+ private:
+  CameraStep a_, b_;
+  Between::Place still_{};
+  std::optional<Between> way_;
+  bool zooms_ = false;
+};
+
+/// The frame with a third 3D step between its two, in the middle of the shutter, for one view there: each draw's and each
+/// card's pose and the camera as they are between the two, a formula surface's numbers their mean. It is step 1 of three. The
+/// overlay is as it was. Its light holds still, as it has to in a frame that two moments describe.
+std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two);
+
 }  // namespace palladion::scene

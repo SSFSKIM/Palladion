@@ -56,12 +56,14 @@ Brought join(std::span<const Brought> all);
 // `size`: the picture's, where engine.shutter may draw it: then a frame that it draws, and one whose 3D stands still, are
 // described at two moments only, a quarter and three quarters into the shutter, and the overlay is placed at as many as it
 // needs (scene/moments.h). `lit`: so are those whose light is drawn. Which frames these are follows from the frame alone.
+// `middle`: such a frame has a third step in the middle of its shutter (scene::with_middle), for one view there.
 struct Blur {
   eval::Shutter shutter;
   bool only_3d = false;
   bool layers = false;
   std::array<std::uint32_t, 2> size{};
   bool lit = false;
+  bool middle = false;
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);

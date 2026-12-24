@@ -16,7 +16,7 @@ struct ShapePush {
     float code;    // draw_code.slang's
     uint cull;     // 0: both faces are drawn; else one more than whether the front faces are the culled ones
     uint under;    // of the layer under the nearest surfaces: not where the draw is a pixel's nearest, which `nearest` has (1) or `given` (2)
-    uint two;      // not 0: `from` and `to` are half the shutter apart, and the ends a quarter before `now` and after it
+    float ahead;   // not 0: `from` and `to` are half the shutter apart, and the ends so much of their way before `now` and after it
     uint none;
     DescriptorHandle<Texture2D<float2>> nearest;  // in y, the code of each pixel's nearest draw
     DescriptorHandle<Texture2D<uint2>> given;     // in y, one more than it (surfaces.slang)
@@ -31,9 +31,9 @@ struct Corner {
 float3 at(float* points, uint i) { return float3(points[6u * i], points[6u * i + 1u], points[6u * i + 2u]); }
 bool has(float3 p) { return abs(p.x) + abs(p.y) + abs(p.z) < 1e30; }
 // A corner that the surface doesn't have at that end stays where the view has it.
-float3 there(float* points, uint i, float3 now, float quarters, float4 rows[3]) {
+float3 there(float* points, uint i, float3 now, float side, float4 rows[3]) {
     float3 p = at(points, i);
-    if (g.two != 0u) p = now + 0.5 * quarters * (at(g.to, i) - at(g.from, i));
+    if (g.ahead != 0.0) p = now + g.ahead * side * (at(g.to, i) - at(g.from, i));
     if (!has(p)) p = now;
     const float4 q = float4(p, 1.0);
     return float3(dot(rows[0], q), dot(rows[1], q), dot(rows[2], q));

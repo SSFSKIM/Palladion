@@ -1,4 +1,7 @@
 // Which frames engine.shutter draws, on the trace device, and what it is given: each draw's motion and the margin.
+#include <cstring>
+
+#include "palladion/scene/moments.h"
 #include "shutter_frames.h"
 
 namespace palladion::render::view3d::raster_test {

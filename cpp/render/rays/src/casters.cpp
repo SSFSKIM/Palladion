@@ -170,8 +170,8 @@ std::vector<std::uint32_t> moment_steps(std::uint32_t steps, std::uint32_t momen
   return out;
 }
 
-Places::Places(const scene::Draw3& d, std::uint32_t moments) : draw_(d), moments_(moments) {
-  if (d.model.size() == 2 && (d.kind == scene::Draw3::Kind::Mesh || leaf_steps(d.kernel) < 2)) way_.emplace(d.model[0], d.model[1]);
+Places::Places(const scene::Draw3& d, bool middle, std::uint32_t moments) : draw_(d), moments_(moments) {
+  if (d.model.size() == (middle ? 3 : 2) && (d.kind == scene::Draw3::Kind::Mesh || leaf_steps(d.kernel) < 2)) way_.emplace(d.model.front(), d.model.back());
 }
 std::uint32_t Places::number(std::uint32_t moment) const {
   if (way_) return moment * moments_ / kMoments;
@@ -262,7 +262,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
     };
     if (!mesh) at = moment_steps(of_leaves, moments);
     std::optional<Places> places;
-    if (choice.between) places.emplace(draw, moments);
+    if (choice.between) places.emplace(draw, d->scene3->middle, moments);
     const std::size_t from = out->placed.size();
     for (std::uint32_t m = 0; m < kMoments;) {
       const auto shows = [&](std::uint32_t at_moment) {

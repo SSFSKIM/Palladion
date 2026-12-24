@@ -142,6 +142,7 @@ inline Part part(U view, U steps) {
   const float at = (float(step) + .5f) / float(steps), begin = float(view) / 2, end = float(view + 1) / 2;
   // prepare_motions() finds where the half's ends have a thing; what changes its shape goes as far as between the views.
   if (steps == 2) return {step, 0, 1, 1.f, at, begin, end};
+  if (steps == 3) return {1, 0, 2, 1.f, .5f, 0, 1};  // one view in the middle of the whole (scene::with_middle)
   return {step, view * half, view * half + half - 1, float(half) / float(half - 1), at, begin, end};
 }
 // A step's camera; and what draw_code.slang's depths of it are made with: of a range that begins at the eye, as fine as
