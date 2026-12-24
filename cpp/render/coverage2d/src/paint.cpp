@@ -728,8 +728,8 @@ C4 list_colour(const ColourList& l, float at) {
   return out;
 }
 
-C4 to_linear(const C4& c) { return straight(c, light_of); }
-C4 to_encoded(const C4& c) { return straight(c, code_of); }
+C4 to_linear(const C4& c) { return straight(c, [](uint32_t v) { return light_of(v); }); }
+C4 to_encoded(const C4& c) { return straight(c, [](uint32_t v) { return code_of(v); }); }
 
 // Where a pixel's number lies for the draw's paint.
 static RestPlace place_of(const Paint& p, const Paints& of, int x, int y) {

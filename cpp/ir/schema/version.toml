@@ -41,4 +41,4 @@
 #     own rest and paints.
 #     Light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
 version = 50
-fingerprint = "7c9202004537b3627af1865577fa354c750a2e10f7edfc24d58d15d00b6d3165"
+fingerprint = "50f712c25d0376fc2116713077229f12e9dd6fed8a521c6a8eb5a1f2096ab17f"

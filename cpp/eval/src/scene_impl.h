@@ -475,16 +475,20 @@ struct NodePrep : SourcePrep {
   bool uses_paint() const {
     return any_paint([](const PaintPrep&) { return true; });
   }
-  /// Each of its own paints, and each that an alternate has in place of one.
+  /// Each of its own paints, and each that an alternate has in place of one; of a form's light, what lies under it too.
   template <class F>
   void each_paint(F&& f) const {
-    if (fill_paint) f(*fill_paint);
-    if (stroke_paint) f(*stroke_paint);
+    const auto of = [&](const PaintPrep& use) {
+      f(use);
+      if (use.base) f(*use.base);
+    };
+    if (fill_paint) of(*fill_paint);
+    if (stroke_paint) of(*stroke_paint);
     for (const SourcePrep& a : alternates) {
-      if (a.fill_paint && a.fill_paint != fill_paint) f(*a.fill_paint);
-      if (a.stroke_paint && a.stroke_paint != stroke_paint) f(*a.stroke_paint);
+      if (a.fill_paint && a.fill_paint != fill_paint) of(*a.fill_paint);
+      if (a.stroke_paint && a.stroke_paint != stroke_paint) of(*a.stroke_paint);
     }
-    for (const MapPrep& m : maps) f(*m.paint);
+    for (const MapPrep& m : maps) of(*m.paint);
   }
   template <class F>
   bool any_paint(F&& f) const {

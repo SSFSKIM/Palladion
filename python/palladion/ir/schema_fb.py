@@ -228,6 +228,7 @@ class PropertyId(object):
     LightGain = 50
     LightAt = 51
     LightSoftness = 52
+    Shade = 53
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -3813,6 +3814,7 @@ def FormEnd(builder):
 # Where light comes from, for the forms of a drawing. A definition with a place: it is moved, animated, read and held by
 # a group as any node, and one lamp lights every part that names it. A height counts the square root of the area that a
 # map gives a unit square, and so do a reach and a direction on their way into a part.
+# FillColor is its colour, for the lights that are `on_base`.
 class FormLamp(object):
     __slots__ = ['_tab']
 
@@ -3861,8 +3863,15 @@ def FormLampEnd(builder):
 # pixel, times
 #   clamp(gain / (1 + (|lamp - P| / reach)^2) - cut, 0, 1)     and, unless both are 0,
 #   clamp((1 - n.z - rim_from) / (rim_to - rim_from), 0, 1).
-# PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite paints
-# the colour alone. It is a definition as a gradient is.
+# The surface under the lights is `base` where there is one, its alpha times Opacity, and else FillColor with Opacity. With b
+# its colour at a place in linear light and s = min(1, 20 Y)^2, Y b's luminance, what no light reaches is
+#   Shade (b + shade_sheen s)
+# and the colour of a light that is `on_base`, E its lamp's FillColor in linear light, each channel by itself,
+#   strength E^power (b + sheen s),
+# both held to 1. Such a light takes its stops' alpha alone, lies on what is there as far as that covers, and leaves its
+# alpha.
+# PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
+# paints the colour alone. It is a definition as a gradient is.
 class FormPaint(object):
     __slots__ = ['_tab']
 
@@ -3919,8 +3928,27 @@ class FormPaint(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # A gradient, an ImagePaint (a tinted one by FillColor) or a FieldPaint, as the user could have it in place of this one. At
+    # rest only where this one is too.
+    # FormPaint
+    def Base(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = PaintUse()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # FormPaint
+    def ShadeSheen(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
 def FormPaintStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(6)
 
 def FormPaintAddForm(builder, form):
     builder.PrependUint32Slot(0, form, 4294967295)
@@ -3933,6 +3961,12 @@ def FormPaintAddStrokeReach(builder, strokeReach):
 
 def FormPaintAddStrokeShare(builder, strokeShare):
     builder.PrependFloat64Slot(3, strokeShare, 0.0)
+
+def FormPaintAddBase(builder, base):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(base), 0)
+
+def FormPaintAddShadeSheen(builder, shadeSheen):
+    builder.PrependFloat64Slot(5, shadeSheen, 0.0)
 
 def FormPaintEnd(builder):
     return builder.EndObject()
@@ -4039,8 +4073,36 @@ class FormLight(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # FormLight
+    def OnBase(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # FormLight
+    def Strength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1.0
+
+    # FormLight
+    def Power(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1.0
+
+    # FormLight
+    def Sheen(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
 def FormLightStart(builder):
-    builder.StartObject(11)
+    builder.StartObject(15)
 
 def FormLightAddLamp(builder, lamp):
     builder.PrependUint32Slot(0, lamp, 4294967295)
@@ -4074,6 +4136,18 @@ def FormLightAddGrain(builder, grain):
 
 def FormLightAddAdd(builder, add):
     builder.PrependBoolSlot(10, add, 0)
+
+def FormLightAddOnBase(builder, onBase):
+    builder.PrependBoolSlot(11, onBase, 0)
+
+def FormLightAddStrength(builder, strength):
+    builder.PrependFloat64Slot(12, strength, 1.0)
+
+def FormLightAddPower(builder, power):
+    builder.PrependFloat64Slot(13, power, 1.0)
+
+def FormLightAddSheen(builder, sheen):
+    builder.PrependFloat64Slot(14, sheen, 0.0)
 
 def FormLightEnd(builder):
     return builder.EndObject()
@@ -4707,8 +4781,7 @@ class Path2D(object):
             return obj
         return None
 
-    # A RestMesh, for the paints whose unit is Rest. Several paths may name one. None on a path with a warp, or without a
-    # source.
+    # A RestMesh, for the paints whose unit is Rest: a WarpClip on such a path is refused. Several paths may name one.
     # Path2D
     def Rest(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
