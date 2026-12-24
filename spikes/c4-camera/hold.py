@@ -18,11 +18,17 @@ def hold(light,peak,h,lo=.12,hi=.55):
     return f+k*(g-f)
 
 
-def held(light, look='film', peak=1., h=.9, all_under=.06, none_over=.24):
-    """`hold`, begun only at nearly pure colours: by the middle channel against the first. The study's scarlet has .04 and is held; a face by
-    candlelight has .20 to .28 and stays `film`'s."""
-    s=np.sort(np.maximum(light,0),-1); u=np.clip((none_over-s[...,1:2]/np.maximum(s[...,2:],1e-9))/(none_over-all_under),0,1); u=u*u*(3-2*u)
-    f=base(light,'film',peak); return f+u*(hold(light,peak,h)-f)
+def _ease(x): x=np.clip(x,0,1); return x*x*(3-2*x)
+
+
+def held(light, look='film', peak=1., under=.75, over=.5):
+    """`hold` at every hue but round the orange of skin and fire in warm light, where film's own turn is the better one; less of it from white
+    (`under`) to twice white (`over`), or a bright body loses its form. By encoded hue: 0 red, .5 orange, 1 yellow. The study's scarlet
+    stands at .08, a face by candlelight at .33 to .39, a giant star at .42."""
+    c=np.maximum(light,0); m=c.max(-1,keepdims=True); e=F.enc(c/np.maximum(m,1e-9)); r,g,b=e[...,0:1],e[...,1:2],e[...,2:]
+    q=np.where((r>=g)&(g>=b),(g-b)/np.maximum(r-b,1e-9),np.where((r>=b)&(b>g),0.,1.))
+    skin=_ease((q-.12)/.24)*_ease((1-q)/.4); f=base(light,'film',peak)
+    return f+(1-skin)*(under-(under-over)*_ease(m-1))*(hold(light,peak,1)-f)
 
 
 if __name__=='__main__':
