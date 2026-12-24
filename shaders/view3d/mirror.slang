@@ -44,7 +44,8 @@ struct MirrorFrame {
     float rises;       // how often such a one stands in the list, by how many times that it is off, no more than `times`
     uint times;
     uint over;         // a bit for each pass of csOver that shares means
-    uint pad0, pad1;
+    float dulls;       // how much of the lobe before, by the square, widens what a met thing mirrors of the lamps
+    uint pad;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -440,13 +441,19 @@ float3 sentBy(Hit h, float3 from, float3 way, float wide, float3 share, uint mom
         Surface shown;
         int2 p;
         const bool seen = shownAt(m, shown, p);
+        // What a lamp gives is met on one way of all that the lobe before takes: it is as wide as the two lobes are together, so that
+        // a small bright one is not left to a few rays.
+        Scattering dull = m.s;
+        dull.width = min(sqrt(dull.width * dull.width + g.frame->dulls * (wide / h.far) * (wide / h.far)), 1.0);
+        Lobe wider = lobeOf(dull);
+        shapeLobe(wider, dull, lobes());
         // Its lamps: as they arrive in the view; else one of them, drawn by how much it gives, is asked by a ray.
         const float2 of = u.next(), on_lamp = u.next();
         float3 kept = 0.0;
         float sum = 0.0;
         uint which = ~0u;
         for (uint k = 0; k < g.frame->lamps; ++k) {
-            const LampLight one = lampLight<kLitLamps>(m.s, lobe, lamps()[k]);
+            const LampLight one = lampLight<kLitLamps>(dull, wider, lamps()[k]);
             if (one.cosine <= 0.0) continue;
             const float3 all = one.total();
             const float weighs = dot(all, float3(1));
