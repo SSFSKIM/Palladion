@@ -323,6 +323,7 @@ TEST(Storyboard, WhatTheFilmClaimsIsListedByWhatShowsItTheOpenFirst) {
   p.t().root = p.seq({rest, more});
   p.base(late, P::Visible, constant({0}));
   p.tween(late, P::Visible, more, constant({1}), constant({1}));
+  p.tween(oval, P::Visible, more, constant({0}), constant({0}));
   auto claim = [&](const char* says, S::Grounds grounds, std::vector<std::uint32_t> about) -> S::ClaimT& {
     auto c = std::make_unique<S::ClaimT>();
     c->says = says, c->grounds = grounds;
@@ -346,7 +347,7 @@ TEST(Storyboard, WhatTheFilmClaimsIsListedByWhatShowsItTheOpenFirst) {
   // The late panel first, for its open claim; what is said of two things is written once.
   EXPECT_TRUE(has(listed, "\"late\", scene.py:")) << listed;
   EXPECT_TRUE(has(listed, "Cells: 2.\n\n1. **Open.** Measured: \"It weighs so much.\", 3 kg\n2. Staged: \"Its look.\"\n")) << listed;
-  EXPECT_TRUE(has(listed, "Cells: 1-2.\n\n3. Computed: \"Its place is tonight's.\"\n   - Model: T96\n   - Valid for: .5 to 10 nPa\n"
+  EXPECT_TRUE(has(listed, "Cells: 1.\n\n3. Computed: \"Its place is tonight's.\"\n   - Model: T96\n   - Valid for: .5 to 10 nPa\n"
                           "   - Outside that here: below .5\n   - Changed on purpose: height x 2.5\n   - Changed on purpose: slowed\n"
                           "- See 2: \"Its look.\"\n")) << listed;
   EXPECT_TRUE(has(listed, "### Of nothing named on screen\n\n4. Left out: \"Water.\"\n")) << listed;
