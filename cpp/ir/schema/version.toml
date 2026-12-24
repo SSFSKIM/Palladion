@@ -33,4 +33,4 @@
 #     into (PathVerbs.pieces).
 # 49: time of its own for a node and all below it: Node.shown_frame and Node.own_time.
 version = 49
-fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"
+fingerprint = "dd0bbb1996b6621d07a3699312d22deda137271d1a4abfb36f10884d9973dddd"
