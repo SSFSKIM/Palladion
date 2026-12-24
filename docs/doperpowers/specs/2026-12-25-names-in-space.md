@@ -1,6 +1,6 @@
 # Names on things in space
 
-> **Parent:** [Phase 1](2026-12-05-phase1-studio-visual-core.md), child `C3`. Owner: `C3-names-in-space`. Status: draft of 2026-12-25; the placing is tried outside the engine, nothing of the engine's part is built. **To be agreed before it is built upon:** the record (with the package's writer) and the words (with `C3-Manim-Advisor`).
+> **Parent:** [Phase 1](2026-12-05-phase1-studio-visual-core.md), child `C3`. Owner: `C3-names-in-space`. Status 2026-12-25: the plan (`cpp/names`) is built and tried on five shots; the record and its bake (`cpp/eval/src/names.cpp`) are written; the words are not.
 
 ## What it is for
 
@@ -44,68 +44,47 @@ A bake after the other bakes (springs, steps, morphs) evaluates the scene at ins
 
 What holds for both:
 - **A name's course is made of pieces.** Within a piece it glides. Between two it goes out and comes on elsewhere, 0.2 s each. So a name never crosses another, and never runs across the picture.
-- **Where to change is the cheapest course over the whole shot** (dynamic programming): a side costs by how far the part is across the middle, a change costs what 1.2 s of that do. Changes that fall while the part is hidden cost nothing, which is where most fall.
-- **In a margin** the order is planned the same way pair by pair, the places are the least-squares ones of `LabelColumn` with room that opens before a name comes and closes after it went, and one filter over time smooths all of a column, which keeps every gap.
+- **Where to change is the cheapest course over the whole shot** (dynamic programming): a side costs by how much of the leader lies over the thing and a little by how full it is, a change costs what 1.2 s of an even choice's difference do. Changes that fall while the part is hidden cost nothing, which is where most fall.
+- **In a margin** the order is planned the same way pair by pair, by how far each pushes the other and by whether their leaders cross, and is one order for all of the shot, so that no name ever has to pass another; the places are the least-squares ones of `LabelColumn` with room that opens before a name comes and closes after it went, and one filter over time smooths all of a column, which keeps every gap.
 - **Beside,** each name chooses among 16 seats round its part; a seat costs by what it covers: other names, their leaders and marks, the thing itself, the frame's edge. A name that finds none for a while isn't shown for it, and the build says which.
 - **Room is kept** for a name that comes on later, so that naming one after another moves nothing.
 - **The point on the part** that the leader ends on is chosen too, if only the part is given: of points strewn over its surface, the one that is seen longest and lies nearest the middle of what is seen of it. It stays on the material, and changes only between two pieces.
 - **The leader** ends on a dot with a dark rim, passes over the thing with a thin dark edge so that it reads on bone and on black alike, and stops short of the word.
 
-*Tried on 2026-12-25* outside the engine, on four shots: a skull with 14 names through a full turn and swaying, a car with 13 through 230 degrees and in a push from far to near. In margins no two names touched in four of five runs, and the fifth, the car's 230 degrees, has one overlap of 0.18 units at a change of order, a flaw of the trial still to be found; beside was looked at and not measured. The fastest name moved 0.74 units a second round the skull and 1.22 round the car, where the frame is 8 high; two pieces a name in a full turn. In margins the skull looks like a plate from an atlas that turns. The push shows what margins can't do and beside can.
+*Tried on 2026-12-25* with `cpp/names`, outside the engine, on five shots: a skull with 14 names through a full turn, swaying and in half a turn, a car with 13 through 230 degrees and in a push from far to near. No two names touch in any frame. Round the skull, in margins: no leaders cross, the fastest name moves 0.79 units a second (the frame is 8 high), and there are 21 to 31 pieces for 14 names. The car leaves no room for margins, so its names stand beside by themselves: they go with their parts, at up to 2.6 units a second, and two leaders cross for 0.2 s of the push. A plan takes 1 to 1.4 ms in margins and 6 to 8 ms beside. In margins the skull looks like a plate from an atlas that turns.
 
 ## What an author writes
 
+As agreed with `C3-Manim-Advisor` on 2026-12-25:
+
 ```python
-names = scene.camera.names({heart["aorta"]: "Aorta", heart["left ventricle"]: "Left ventricle", heart["apex"]: "Apex"})
+names = scene.camera.labels({heart["aorta"]: "Aorta", heart["left ventricle"]: "Left ventricle", heart["apex"]: "Apex"})
 scene.play(P.FadeIn(names))                              # one after another: the dot, the leader, the word
 scene.play(heart.animate.rotate(200 * P.DEGREES, axis=P.OUT), run_time=8)
 
-names = scene.camera.names({}, around=heart)             # or named as the voice comes to them
-scene.play(P.FadeIn(names["Aorta"]))                     # a name with its leader, like any object
+names = scene.camera.labels({...}, around=heart)         # or named as the voice comes to them
+scene.play(P.FadeIn(names["Aorta"]))                     # a name with its leader, like any object; names[heart["aorta"]] too
 
-scene.camera.names({(skull, (.2, -.9, 1.1)): "Nasal bone"})      # a point of a thing, where it has no part of its own
-scene.camera.names({...}, stand="beside")
-scene.camera.names({...}, hidden=.35)                    # stays, dimmed, its leader dashed; 0 is the default: it goes
-scene.camera.names({(wheel_1, wheel_2): "Drive wheels"})   # one name, several parts
-wall.set_opacity(1 - .8 * names["Pump"].seen)            # `seen`, 0 to 1, for anything
+scene.camera.labels({skull.point_at((.2, -.9, 1.1)): "Nasal bone"})   # a spot of a thing, in its own space, that goes with it
+scene.camera.labels({earth.point_at("Seoul"): "Seoul"})               # a live point that knows when it is seen
+scene.camera.labels({...}, beside=True)
+scene.camera.labels({...}, hidden_opacity=.35)           # stays, dimmed; 0 is the default: it goes
+scene.camera.labels({(wheel_1, wheel_2): "Drive wheels"})  # one name, several parts
+wall.set_opacity(1 - .8 * names["Pump"].seen)            # `seen`, 1 seen and 0 hidden, a value like any other
 ```
 
-Words are text, or any flat object. `within=` is an area, the frame less a margin unless given.
+Words are text, or any flat object. `within=` is an area, the frame less a margin unless given. The first ones have the first choice where there isn't room for all. One label by `scene.camera.label` is to be the case of one, if its scenes stay as good.
 
 ## The record
 
-```
-enum NameStand : ubyte { Margins = 0, Beside = 1 }
-/// What a name leads to.
-table NamePlace {
-  node:uint (id: 0);             // it goes with this node; `point` is in the node's own space
-  point:Vec3 (id: 1);            // absent: the build finds one on the surfaces of the node and what is below it, which then don't hide it
-}
-table Name {
-  shown_by:uint (id: 0);         // the node by which the author shows and fades it: when it is needed
-  width:double (id: 1);          // the room of its words, frame units
-  height:double (id: 2);
-  places:[NamePlace] (id: 3);    // one at least
-}
-/// Places names round things that the camera sees. It draws nothing: what stands where is read of it (ReadChannel.Name).
-table Names {                    // a NodeKind
-  names:[Name] (id: 0);
-  around:[uint] (id: 1);         // nodes; the names keep clear of all below them
-  stand:NameStand (id: 2);
-  keeps_hidden:bool (id: 3);     // a name whose place is hidden keeps its place
-  area:[double] (id: 4);         // x, y of the lowest and the highest corner
-  gap:double (id: 5);
-  buff:double (id: 6);
-  fade:double (id: 7);           // seconds
-}
-ReadChannel.Name                 // of a Names node; component 32 n + c for its nth name. c: 0, 1 the middle of the words' inner
-                                 // edge; 2 the side, 1 where they run to the right and -1 to the left; 3 how much it shows;
-                                 // 4 how much its place is seen; 5 + 3 p .. 7 + 3 p its pth place, in that node's space
-Baked.names                      // by node: for each name its pieces (first and last instant, side, places) and its course in them
-```
+Schema 60 (`package.fbs` `Names`, `Name`, `NamePlace`, `NameStand`; agreed with the package's writer on 2026-12-25). **No new node kind and no new read:** a name's values are the `Value` of plain Trackers, each with one `Planned` StepClip over the scene, whose samples the build's plan writes, one a frame. So every reader, key and still-frame test that knows Trackers and step samples serves names as it is.
 
-- **No circle.** The bake works out the scene with every `Name` read at "shown and seen". A solid's opacity may follow one; it then counts as it is while the part is seen. A camera, a place or a solid's movement that depends on one is refused at the author's line.
-- What a frame reads is a formula of its time and a few numbers, on the processor. No renderer changes.
+- `Composition.names` holds the sets in the order in which they are planned: a later one keeps clear of the earlier, never the other way round. A set says what it keeps clear of (`around`), where it stands (`Margins`, `Beside`, or `On` its place with no leader), its area and its distances.
+- A `Name` is the node that draws its words (their box is their size, and while they show they are needed), its Trackers (`at`: the middle of the words; `show`: the side and how much it shows) and its places.
+- A `NamePlace` is a point of a node (or a node alone: the build finds a point on its surfaces that the eye meets), or a place by formula: Trackers for x and y in the frame, and for whether it can be seen and the room round it. That is how a town on a globe drawn in the plane has the same names (`C3-maps`). Its Trackers say where it is in the frame (`end`) and how much it is seen (`seen`), so a leader is a flat line between two values and nothing of space is worked out in a frame.
+- `BakedTrackData.first`: samples cover only the time in which names are needed. `BakedTrackData.jumps`: a sample that holds until the next, inside a shutter too, so that a name that comes on elsewhere, or a cut, is never drawn halfway between two places in a blurred frame.
+- **No circle.** The plan sees every value that it writes at 1. A surface's opacity may follow one. A camera, a named node or a place's Tracker that does is refused at the author's line.
+- A frame alone reads the same plan as the film. The plan is made at the build, so an edit of the camera's way makes a new plan, and a label may then stand on the other side.
 
 ## What the build costs
 
