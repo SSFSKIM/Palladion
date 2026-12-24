@@ -80,12 +80,15 @@ class Moves:
 
     @staticmethod
     def said(controls: Mapping[tuple, object]) -> "Moves":
-        """The joints' part of what a pose says, `{(joint, "turn" | "swing" | "stretch"): value}`."""
+        """The joints' part of what a pose says, `{(joint, "turn" | "swing" | "stretch" | "x" | "y"): value}`."""
         out = {"turn": {}, "swing": {}, "stretch": {}}
+        shift: dict = {}
         for (joint, what), v in controls.items():
             if what in out:
                 out[what][joint] = v
-        return Moves(**out)
+            elif what in ("x", "y"):
+                shift.setdefault(joint, [0.0, 0.0])["xy".index(what)] = v
+        return Moves(**out, shift={j: tuple(v) for j, v in shift.items()})
 
     def __add__(self, other: "Moves") -> "Moves":
         def both(a, b, how):
@@ -281,7 +284,8 @@ class Skeleton:
         for j in self.order:
             p = self.parent[j]
             if p is None:
-                place, base = (self.rest[j][0] + at[0], self.rest[j][1] + at[1]), 0.0
+                dx, dy = shift.get(j, (0.0, 0.0))
+                place, base = (self.rest[j][0] + at[0] + dx, self.rest[j][1] + at[1] + dy), 0.0
             else:
                 up, (bx, by) = out[p], self.bone(j)
                 base = aimed.get(j, up.turn + angle(j, swing)) if not loose or j not in loose else loose[j](up, angle(j, swing))

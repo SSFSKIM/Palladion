@@ -12,7 +12,8 @@ The expressions are made again when a new control or a new reach is spoken of (`
 from __future__ import annotations
 
 import math
-from typing import Iterable, Mapping, NamedTuple, Sequence
+from dataclasses import replace
+from typing import Callable, Iterable, Mapping, NamedTuple, Sequence
 
 import numpy as np
 
@@ -457,7 +458,8 @@ class Rig(Posed):
     def _moves(self) -> Moves:
         """All that is said of the figure: its pose, a walk's numbers on it, and what its hands and feet reach for."""
         read = lambda t, i=0: t.node.read("value", i)  # noqa: E731
-        out = Moves.said({c: read(v) for c, v in self._said.items()})
+        s, posed = self.skeleton, {c: read(v) for c, v in self._said.items() if c[0] in self.skeleton.rest}
+        out = Moves.said(posed)
         if self._steps or self.alive and self._stands_alive():
             limbs = self.limbs
             if self.alive and self._breath is None:
@@ -466,7 +468,13 @@ class Rig(Posed):
             out = out + limbs.said(limbs.still() | {n: read(v) for n, v in self._steps.items()}, alive=clock, much=much)
         if self.alive and self._stands_alive() and self.limbs.back and self.limbs.arm_chains:
             out = out + answer(self.skeleton, out.turn, back=self.limbs.back, arms=self.limbs.arm_chains, much=self.alive, late=self._after)
-        held = {r.end: r for r in out.reaches}
+        held, high = self._standing(posed, out.at)
+        if high is not None:
+            free = 1 - next((r.weight for r in out.reaches if r.end in held), 0.0)  # a walk's hips are its own affair
+            x, y = out.shift[s.root]
+            out.shift[s.root] = x, y + free * (high(x, y) - y)
+        for r in out.reaches:
+            held[r.end] = _over(held[r.end], r) if r.end in held else r
         flat = {leg[2] for leg in self._limbs.legs} if self._limbs is not None else ()
 
         def hold(end: str, to, much) -> None:
@@ -478,11 +486,54 @@ class Rig(Posed):
         for end, (much, _) in self._hands.items():
             if end in self._marks:
                 continue
-            to = self.skeleton.rest[end]
+            to = s.rest[end]
             for there, share in self._goals(end):  # each over those before it
                 to = tuple(a + (b - a) * share for a, b in zip(to, there))
             hold(end, to, read(much))
         return Moves(out.turn, out.swing, out.stretch, out.shift, tuple(held.values()), out.at)
+
+    def _standing(self, posed: Mapping, at) -> tuple[dict[str, Reach], Callable | None]:
+        """What keeps the feet where they stand while a pose moves the body they hang from: each is where its leg's own angles have it with the
+        body as it was drawn. `at`: how far a walk has taken the figure. And how high the hips come, of what a pose shifts them by: no
+        higher than the legs reach."""
+        s, own = self.skeleton, ("turn", "swing", "stretch", "x", "y")
+        moved = {j for j, what in posed if what in own}
+        try:
+            legs = self.limbs.legs if moved else ()
+        except ValueError:
+            return {}, None
+        out, tops = {}, []
+        for hip, knee, ankle in legs:
+            up, over = s.parent[hip], (hip, "x") in posed or (hip, "y") in posed
+            while up is not None:
+                over, up = over or up in moved, s.parent[up]
+            if not over:
+                continue
+            leg = {c: v for c, v in posed.items() if c[0] in (hip, knee, ankle) and c[1] not in ("x", "y")}
+            stood = s.placed(replace(Moves.said(leg), at=at))
+            foot, full = stood[ankle], sum(math.hypot(*s.bone(j)) * posed.get((j, "stretch"), 1.0) for j in (knee, ankle))
+            slack = X.clip(1 - _far(stood[hip].x - foot.x, stood[hip].y - foot.y) / full, 1e-3, .06)
+            bend = self._side_said(ankle)
+            if bend is None:  # the side its own angles have it bent to
+                way = (foot.x - stood[hip].x) * (stood[knee].y - stood[hip].y) - (foot.y - stood[hip].y) * (stood[knee].x - stood[hip].x)
+                bend = X.where(abs(way) > 1e-6 * full * full, X.where(way > 0, 1.0, -1.0), s.drawn_side(ankle))
+                if not s.profile:  # of somebody who faces us the knees come towards us as the body goes down, and a little out
+                    down = X.clip(-posed.get((s.root, "y"), 0.0) / (.12 * self.limbs.leg), 0.0, 1.0)
+                    bend = bend + (.3 * s.side[ankle] - bend) * down * down * (3 - 2 * down)
+            out[ankle] = Reach(ankle, (foot.x, foot.y), bend=bend, soft=slack, turn=foot.turn * s.side[ankle],
+                               cut=-math.pi if isinstance(self.limbs, Legs) else Reach.cut)
+            if s.parent[hip] == s.root:
+                above = lambda hip, x, foot=foot, full=full: foot.y + _far(full, 0.0, less=hip.x + x - foot.x) - hip.y  # noqa: E731
+                tops.append((above, X.maximum(above(stood[hip], 0.0), 1e-5 * full), s.solve({s.root: posed.get((s.root, "turn"), 0.0)}, at=at)[hip]))
+
+        def high(x, y):
+            """The hips' shift upwards, slowly stopping as a leg comes to be straight."""
+            for above, drawn, hip in tops:
+                left = above(hip, x) - y
+                y = y + left - X.where(left > drawn, left, drawn * X.exp(X.minimum(left / drawn - 1, 0.0)))
+            return y
+
+        return out, high if tops and ((s.root, "x") in posed or (s.root, "y") in posed) else None
 
     def _stands_alive(self) -> bool:
         """Whether it has what breathes and leans, a body on two legs."""
@@ -599,6 +650,20 @@ class _Hung(NamedTuple):
     by: Mapping[str, float]
     loose: Spring | None
     late: tuple = ()
+
+
+def _far(x, y, less=0.0):
+    """How long (x, y) is; `less`: what the side of it is that lies across, the other then."""
+    return X.sqrt(X.maximum(x * x + y * y - less * less, 1e-12))
+
+
+def _over(stands: Reach, walks: Reach) -> Reach:
+    """A foot that stands, and that a walk has by how much it holds it."""
+    share = walks.weight
+    mix = lambda a, b: a + (b - a) * share  # noqa: E731
+    side = stands.bend if walks.bend is None else walks.bend if stands.bend is None or callable(walks.bend) else mix(stands.bend, walks.bend)
+    return Reach(stands.end, tuple(map(mix, stands.to, walks.to)), bend=side, soft=mix(stands.soft, walks.soft),
+                 turn=stands.turn if walks.turn is None else mix(stands.turn, walks.turn), cut=walks.cut)
 
 
 def _both(walks: Reach, own: Reach) -> Reach:

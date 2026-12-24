@@ -1,8 +1,8 @@
 """Poses as values, and an act: poses at their moments, gone through smoothly.
 
 A `Pose` says of some controls what they are and of the rest nothing, so two poses for two arms are one pose, `A | B`. The
-controls of a joint are its `turn`, the `swing` of the bone to it and that bone's `stretch` (`skeleton`); those of a part made
-of several drawings are the drawings' weights (`drawings`)."""
+controls of a joint are its `turn`, the `swing` of the bone to it, that bone's `stretch` and how far the joint is out of its place, `x`
+and `y` (`skeleton`); those of a part made of several drawings are the drawings' weights (`drawings`)."""
 
 from __future__ import annotations
 
@@ -20,8 +20,7 @@ from .places import told as _place
 from .skeleton import SIDES, Skeleton, _list, _near
 
 #: A control's value where nothing says otherwise.
-_REST = {"turn": 0.0, "swing": 0.0, "stretch": 1.0}
-_OUT = {"x": 0.0, "y": 0.0}  # of a mark
+_REST = {"turn": 0.0, "swing": 0.0, "stretch": 1.0, "x": 0.0, "y": 0.0}
 _ANGLES = {("number", "turn"), ("number", "nod"), ("number", "tilt")}  # of a head
 
 
@@ -64,6 +63,8 @@ class Controls:
     def pose(self, says: Mapping[str, object] | None = None, **more) -> "Pose":
         """`{"right elbow": angle}` turns what hangs from a joint. A chain's name bends the chain by that angle in all, each of
         its bones by as much, and turns nothing that hangs beside it. `{"back": {"stretch": .7}}` makes its bones that long.
+        `{"hips": {"shift": (0, -.4)}}` is a joint out of its place, with all that hangs from it: she crouches, for the feet stay
+        where they stand whatever the body does; of a joint there are two of, x is outwards.
         `{"right hand": "fist"}` is a drawing, `{"mouth": {"oh": .6}}` some way to one from the first; `{"face": "happy"}` is
         an expression and `{"face": {"happy": .5, "surprised": .3}}` some way to two. `{"right hand": {"at": (2, 1)}}` is where a hand, a
         foot or a mark is (`places`). What comes later in the dict goes over what came before."""
@@ -95,7 +96,7 @@ class Controls:
                     out.update(self._drawing(name, v, number))
                     continue
                 # What lies on a joint may be called as it: an angle is the joint's, and what is no angle and no stretch is the drawing's.
-                limb = {k: x for k, x in v.items() if k in ("turn", "stretch", "at", "by")} if isinstance(v, _Mapping) else {} if isinstance(v, str) else v
+                limb = {k: x for k, x in v.items() if k in ("turn", "stretch", "shift", "at", "by")} if isinstance(v, _Mapping) else {} if isinstance(v, str) else v
                 if drawn := {k: x for k, x in v.items() if k not in limb} if isinstance(v, _Mapping) else isinstance(v, str) and v:
                     out.update(self._drawing(name, drawn, number))
                 if isinstance(limb, dict) and not limb:
@@ -114,10 +115,16 @@ class Controls:
                 out.update({(name, k): number(name, x) for k, x in zip("xy", v)})
                 continue
             v = dict(v) if isinstance(v, _Mapping) else {"turn": v}
-            if odd := set(v) - {"turn", "stretch"}:
-                raise ValueError(f"{name!r}: a pose says its turn (a number alone), its stretch and where it is, `at`, not {sorted(odd)[0]!r}")
+            if odd := set(v) - {"turn", "stretch", "shift"}:
+                raise ValueError(f"{name!r}: a pose says its turn (a number alone), its stretch, how far it is shifted and where it is, `at`, not {sorted(odd)[0]!r}")
+            if "shift" in v:
+                if name not in self.skeleton.rest:
+                    raise ValueError(f"{name!r}: a joint is shifted, one of {_list(self.skeleton.rest)}, and a chain is not")
+                if isinstance(v["shift"], (str, _Mapping)) or np.shape(v["shift"]) not in ((2,), (3,)):
+                    raise TypeError(f"{name!r}: it is shifted by (x, y), not by {v['shift']!r}")
+                out.update({(name, k): number(name, x) for k, x in zip("xy", v["shift"])})
             if name in self.skeleton.rest:
-                out.update({(name, k): number(name, x) for k, x in v.items()})
+                out.update({(name, k): number(name, x) for k, x in v.items() if k != "shift"})
                 continue
             self._known(name)
             bones = [j for j in self.skeleton.find(name) if self.skeleton.parent[j]]
@@ -227,14 +234,14 @@ class Controls:
         if is_place(what):
             return 0.0
         if isinstance(what, str):
-            return {**_REST, **_OUT}[what]
+            return _REST[what]
         if what[0] == "number":
             return float(self.numbers[name][what[1]])
         return next(iter(self.rows[name][1].values())) if what[0] == "along" else float(self.drawings[name][0] == what[1])
 
 
 class Pose(_Mapping):
-    """Some controls' values, `{(joint, "turn" | "swing" | "stretch") or (part, ("drawing", name)): number}`. Never changed:
+    """Some controls' values, `{(joint, "turn" | "swing" | "stretch" | "x" | "y") or (part, ("drawing", name)): number}`. Never changed:
     every method gives another pose."""
 
     __slots__ = ("_says", "of")
@@ -289,7 +296,7 @@ class Pose(_Mapping):
             to = swapped(name, what)
             if isinstance(what, tuple) and is_place(what) and isinstance(what[1], str):
                 what = what[0], swapped(what[1], "turn")
-            other_way = what == "x" or what[0] == "by x" or to == name and what in ("turn", "swing") or what[0] == "number" and what[1] in ("turn", "tilt", "look x")
+            other_way = what == "x" and (to == name or name in self.of.marks) or what[0] == "by x" or to == name and what in ("turn", "swing") or what[0] == "number" and what[1] in ("turn", "tilt", "look x")
             out[to, what] = -v if other_way and not self.of.skeleton.profile else v
         return Pose(out, self.of)
 

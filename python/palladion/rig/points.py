@@ -142,8 +142,8 @@ class Joint(Place):
         self.rig._bend_to(self, side)
 
     def _refused(self, *_args, **_kwargs):
-        raise TypeError(f"{self!r} goes where its limb takes it: turn it (`rotate`), pose the figure (`set_pose`), or let a hand "
-                        "or a foot go to a point (`reach`)")
+        raise TypeError(f"{self!r} goes where its limb takes it: turn it (`rotate`), pose the figure, `set_pose({{{self.name!r}: "
+                        "{{'shift': (0, .1)}}}})`, or let a hand or a foot go to a point (`reach`)")
 
     shift = move_to = next_to = to_edge = to_corner = scale = stretch = align_to = _refused
 
