@@ -144,8 +144,8 @@ class NamedOrder:
         starts, ends = _pairs(item, "start"), [(b, a) for a, b in _pairs(item, "end")]
         for n in source:
             self.meanwhile[id(n)] = item, _paired(n, starts) or tops
-        for e, _, (it, which, _, arrive, _) in (e for e in self.events if e[1] == "takes"):
-            for n in arrive if it is item and which == "end" else ():
+        for _, what, arg in self.events:
+            for n in arg[3] if what == "takes" and arg[0] is item and arg[1] == "end" else ():  # what comes on at its end
                 self.meanwhile[id(n)] = item, _paired(n, ends) or [*tops, *(source if stays else ())]
 
     def _sent(self, edge, node: Node, how: str) -> None:
