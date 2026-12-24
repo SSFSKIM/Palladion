@@ -11,10 +11,10 @@ from palladion.core import Light  # noqa: E402
 
 def build():
     s = P.Scene(fps=60, background="#05070d")
-    planet = P.Sphere((0, 0, 0), 2, color="#3f7fd6", glow=P.Glow(color="#6fa8ff", size=.45))
+    planet = P.Sphere((0, 0, 0), 2, color="#3f7fd6", glow=P.Glow(color="#7fb2ff", size=.3, strength=.6))
     moon = P.Sphere((3.6, 0, .8), .35, color="#c9c4ba")
     sun = (-6, 7, 3)
-    s.add(planet, moon, P.Halo(sun, 3.5, "#ffd9a0", strength=6))
+    s.add(planet, moon, P.Halo(sun, 5, "#ffe0b0", strength=20))
     light, dark = Light(kind="directional", color="#ffe9c8"), Light(kind="environment", color="#8fb0e0")
     light.translation, dark.illuminance = sun, .12
     s.add(P.Mobject(light.aim((0, 0, 0), illuminance=6)), P.Mobject(dark))

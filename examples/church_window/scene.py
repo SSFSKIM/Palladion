@@ -25,15 +25,15 @@ def build():
         s.add(P.Box(.3, 2.4 if y < 4 else .8, 3, color=stone).move_to((-5, y, 3.3)))
     for y in (-3.4, .2, 3.7):
         window = P.Box(.02, 1.2, 3, color=SUN, glow=P.Glow(white=1, size=.4, strength=.4)).move_to((-5, y, 3.3))
-        s.add(window, P.LightShaft(window, direction=WAY, length=8, color=SUN, strength=.25))
+        s.add(window, P.LightShaft(window, direction=WAY, length=8, color=SUN, strength=.14))
     for x in (-1, 2.6):
         s.add(P.Cylinder(.35, 8, color="#7a766f").move_to((x, 3, 4)))
-    sun, sky = Light(kind="directional", color=SUN, casts_shadows=True), Light(kind="sky", color="#6f86a8")
-    sun.translation, sky.illuminance = [-6*c for c in WAY], .35
+    sun, sky = Light(kind="directional", color=SUN, casts_shadows=True), Light(kind="sky", color="#8fa3c4")
+    sun.translation, sky.illuminance = [-6*c for c in WAY], 1.1
     s.add(P.Mobject(sun.aim((0, 0, 0), illuminance=4)), P.Mobject(sky))
 
     view = s.camera
-    view.set(look_at=(-1.2, 1, 2.6), distance=11, azimuth=-70*P.DEGREES, elevation=3*P.DEGREES)
+    view.set(look_at=(-1, 1.5, 2.4), distance=13, azimuth=-62*P.DEGREES, elevation=9*P.DEGREES)
     s.play(view.animate.orbit(-14*P.DEGREES), run_time=4)
     return s
 
