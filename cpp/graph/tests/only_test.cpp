@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <set>
 
+#include "palladion/graph/key.h"
 #include "support.h"
 
 namespace palladion::graph::test {
