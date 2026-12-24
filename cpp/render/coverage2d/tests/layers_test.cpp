@@ -84,7 +84,8 @@ TEST(Layers, OneIsNearItsContentWhereverItLies) {
 TEST(Layers, ALargeFrameTakesFewerCellsAPixel) {
   for (const double zoom : {.3, .5, 1., 1.2, std::numbers::sqrt2, 2., 5.1}) {
     const double fine = layer_cells(1, zoom) / zoom, few = layer_cells(1, zoom, false) / zoom;
-    EXPECT_GE(fine, 2 - 1e-5), EXPECT_LT(fine, 2.8285);
+    EXPECT_GE(fine, 2 - 1e-5);
+    EXPECT_LT(fine, 2.8285);
     EXPECT_NEAR(few, fine / std::numbers::sqrt2, 1e-5);
   }
   KeptScenes make(5);
