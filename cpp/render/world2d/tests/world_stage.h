@@ -127,9 +127,8 @@ class Stage {
     const auto preset = graph::resolve_preset(*p, *reg, device->deviceClass(), device->facts(), &why);
     must(preset.has_value(), why);
 
-    const auto world = frame_world(d, width, height, resources, store->cells());
-    const Frame drawn = world ? world->drawn : d;
-    const auto layers = coverage2d::frame_layers(*drawn, width, height, resources, store->cells());
+    const auto world = frame_world(*d, width, height, resources, store->cells());
+    const auto layers = coverage2d::frame_layers(*d, width, height, resources, store->cells());
     std::vector<graph::LayeredStep> read;
     if (layers) read = coverage2d::layered_steps(*layers);
     std::vector<Content> contents;
@@ -137,9 +136,9 @@ class Stage {
     if (world) contents.insert(contents.end(), world->contents.begin(), world->contents.end());
     regions::Producers data;
     data.layers = coverage2d::LayerData::make(contents, store);
-    data.coverage = coverage2d::FrameData::make(drawn, nullptr, nullptr, nullptr, coverage2d::LightSteps::Gpu, nullptr, nullptr, layers);
+    data.coverage = coverage2d::FrameData::make(d, nullptr, nullptr, nullptr, coverage2d::LightSteps::Gpu, nullptr, nullptr, layers, world ? world->drawn : nullptr);
     data.world = world;
-    const regions::FrameContext context(drawn, *p->settings, resources, std::move(data));
+    const regions::FrameContext context(d, *p->settings, resources, std::move(data));
     std::optional<graph::WorldInputs> inputs;
     if (world) inputs = world_inputs(*world);
     auto built = graph::build_today(*d, *reg, {{graph::OutputKind::Rgba8}, false, false}, read, {}, nullptr, inputs ? &*inputs : nullptr);
@@ -184,12 +183,14 @@ class Stage {
     coverage2d::Options o;
     coverage2d::register_coverage2d(r, o);
     coverage2d::register_layer2d(r, o);
+    coverage2d::register_layers2d(r, o);
     register_world2d(r, options);
     register_capture(r);
     std::string why;
     for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
       if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
-    if (!r.prefer(coverage2d::kLayerKind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+    for (const char* kind : {coverage2d::kLayerKind, coverage2d::kLayersKind})
+      if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
     auto out = r.freeze(&why);
     if (!out) throw std::logic_error(why);
     return out;

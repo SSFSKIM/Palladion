@@ -164,6 +164,10 @@ int check(int H, const std::string& only) {
   judged("marks, 14 px, over a still ground", world({standing(ground, {home}), standing(marks, moved(14, 2))}, light));
   judged("marks, still", world({standing(ground, {home}), standing(marks, {home})}, light));
   for (const double w : {1., 3., 8., 30.}) judged("marks, a disc of " + std::to_string(int(w)) + " px", world({standing(ground, {home}), standing(marks, {home}, 20, float(w) * px)}, light));
+  judged("drawn, still", world({changing(ground, {home}), changing(marks, {home})}, light));
+  judged("drawn, 14 px", world({changing(ground, {home}), changing(marks, moved(14, 2))}, light));
+  for (const double w : {1., 8., 40.}) judged("drawn, a disc of " + std::to_string(int(w)) + " px", world({changing(ground, {home}), changing(marks, {home}, float(w) * px)}, light));
+  judged("drawn, a disc of 5 px and 14 px", world({standing(ground, {home}), changing(marks, moved(14, 2), 5 * px)}, light));
   if (const auto l = standing(marks, moved(18, 5)); asked("the whole path"))
     say("the whole path of 19 px, against 64 frames", s.draw(world({l}, light), W, H, true), mean_of(s, l, light, W, H, 1, 64));
   std::printf("%d off\n", bad);
@@ -230,7 +234,7 @@ int times(int laps, int H, const std::string& name) {
   Stage s;
   const int W = (H * 16 / 9 + 1) / 2 * 2;
   const auto scene = scene_named(name, s, 8.f / float(H));
-  const auto world = frame_world(scene(10), W, H, s.resources, s.store->cells());
+  const auto world = frame_world(*scene(10), W, H, s.resources, s.store->cells());
   std::uint64_t cells = 0;
   for (const auto& c : world->copies) cells += std::uint64_t(c.across()) * c.down();
   std::printf("{\"scene\": \"%s\", \"height\": %d, \"layers\": %u, \"screens\": %.1f, \"parts\": %zu, \"copies\": %zu, \"copies' cells, M\": %.2f", name.c_str(), H, world->layers,

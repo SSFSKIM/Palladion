@@ -2,7 +2,7 @@
 // there as light, and which of their tiles say so beforehand. `L` is the layer's record, in the frame's table.
 //
 // The including kernel declares its push block `g` with `uint* table`, `uint64_t* products` (where the pictures are: the
-// kept parts, the copies, then two of each picture drawn for the frame, its pixels and its tiles), and `reads` and
+// kept parts, the copies, then the pixels and the tiles of those drawn for the frame), and `reads` and
 // `copies`, how many there are of the first two.
 #pragma once
 #define LAYER_READ_ALONE 1
@@ -90,14 +90,14 @@ float4 keptAt<let TURNS : bool, let ROUGH : bool>(uint4* L, float2 q) {
     return layerIn<TURNS>(L, word, words + (word >> 4), p - float2(tile * LAYER_TILE));
 }
 
-// A picture drawn for the frame, whose cells are its pixels: at one of them, or between four.
+// A picture drawn for the frame, whose cells are its pixels: at one of them, or between four. Past its own there is nothing,
+// and the next picture's.
 float4 ownCell(uint4* L, int2 at, bool adding) {
-    const uint4 own = L[WORLD_OWN / 4];  // two flags' words, then the product and the first pixel's x
-    const uint4 rest = L[WORLD_OWN / 4 + 1];
-    const int2 in = at - int2(int(own.w), int(rest.x));
-    if (any(in < 0) || any(in >= int2(rest.yz))) return float4(0.0f);
-    const uint first = g.reads + g.copies + 2u * own.z;
-    return lightOf(halves4(overlayRecord((uint4*)g.products[first], (uint4*)g.products[first + 1u], uint2(in), rest.y).xy), adding, asfloat(L[WORLD_MOST / 4].w));
+    const uint4 own = L[WORLD_OWN / 4];  // its first tile, its first pixel, its width
+    const int2 in = at - int2(own.yz);
+    if (any(in < 0) || any(in >= int2(int(own.w), int(L[WORLD_OWN / 4 + 1].x)))) return float4(0.0f);
+    uint64_t* made = g.products + g.reads + g.copies;
+    return lightOf(halves4(overlayRecord((uint4*)made[0] + 256u * own.x, (uint4*)made[1] + own.x, uint2(in), own.w).xy), adding, asfloat(L[WORLD_MOST / 4].w));
 }
 float4 ownAt(uint4* L, float2 q, bool adding) {
     const float2 low = floor(q), part = q - low;

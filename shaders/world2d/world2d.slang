@@ -55,14 +55,14 @@ void lookAt(inout Look look, uint partsAt, uint2 parts, uint first, uint side, f
         }
 }
 void lookOwn(inout Look look, uint4* L, float2 low, float2 high) {
-    const uint4 own = L[WORLD_OWN / 4], rest = L[WORLD_OWN / 4 + 1];
-    const int2 corner = int2(int(own.w), int(rest.x)), size = int2(rest.yz);
+    const uint4 own = L[WORLD_OWN / 4];
+    const int2 corner = int2(own.yz), size = int2(int(own.w), int(L[WORLD_OWN / 4 + 1].x));
     const int2 from = int2(floor(low)) - corner, to = int2(ceil(high)) - corner;
     if (any(from < 0) || any(to >= size)) look.hides = false;
     const int2 a = clamp(from, int2(0), size - 1) >> 4, b = clamp(to, int2(0), size - 1) >> 4;
     if (any(to < 0) || any(from >= size)) return;
-    uint4* tiles = (uint4*)g.products[g.reads + g.copies + 2u * own.z + 1u];
-    const uint wide = (rest.y + 15u) / 16u;
+    uint4* tiles = (uint4*)g.products[g.reads + g.copies + 1u] + own.x;
+    const uint wide = (own.w + 15u) / 16u;
     if ((b.x - a.x + 1) * (b.y - a.y + 1) > 144) {
         look.shows = look.fine = true, look.hides = false;
         return;

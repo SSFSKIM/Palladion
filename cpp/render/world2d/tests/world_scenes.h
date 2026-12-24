@@ -75,11 +75,11 @@ inline scene::SeenLayer standing(const Content& c, std::vector<Affine2d> seen, f
   return l;
 }
 /// The same drawn for the frame.
-inline scene::SeenLayer changing(const Content& c, std::vector<Affine2d> seen) {
+inline scene::SeenLayer changing(const Content& c, std::vector<Affine2d> seen, float blur = 0) {
   scene::SeenLayer l;
   l.content = scene::own_overlay_step(c->draws, c->groups);
   for (const Affine2d& m : seen) l.seen.push_back({m, 1});
-  l.z = 20;
+  l.z = 20, l.blur = blur;
   return l;
 }
 

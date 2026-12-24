@@ -98,17 +98,20 @@ struct LayeredStep {
 };
 
 /// What the layers in the world read (cpp/render/world2d, whose kinds these are): engine.world2d lays them down as light,
-/// behind all that is flat; engine.lens2d blurs a kept picture; engine.over2d lays the overlay on the world's picture.
-inline constexpr char kWorld2d[] = "engine.world2d", kLens2d[] = "engine.lens2d", kOver2d[] = "engine.over2d";
+/// behind all that is flat; engine.lens2d blurs a kept picture, and engine.lens2d.drawn one of those that the frame's
+/// engine.layers2d draws; engine.over2d lays the overlay on the world's picture.
+inline constexpr char kWorld2d[] = "engine.world2d", kLens2d[] = "engine.lens2d", kLens2dDrawn[] = "engine.lens2d.drawn", kOver2d[] = "engine.over2d";
 struct WorldInputs {
   ir::Hash hash;               // of all the layers: where they lie, and how they are laid down
   std::vector<Params> layers;  // the parts of kept pictures that are read as they are (engine.layer2d)
   struct Copy {
     Params params;
-    std::vector<Params> layers;  // what it is made from
+    std::vector<Params> layers;  // what it is made from,
+    bool drawn = false;          // or it is a picture drawn for the frame
   };
   std::vector<Copy> copies;
-  std::vector<ir::Hash> steps;  // layers drawn for the frame: steps of engine.overlay2d, in `layered` behind the frame's own
+  std::optional<Params> drawn;  // of the engine.layers2d that draws those that change; and what they read
+  std::vector<Params> drawn_layers;
 };
 
 /// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the

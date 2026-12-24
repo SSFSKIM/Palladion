@@ -1,5 +1,5 @@
 # Layers in the world (C4): what a frame reads of them, and the nodes that lay them down.
-pld_library(pld_world2d_frame SOURCES src/world.cpp PUBLIC_DEPS pld_coverage2d_cpu pld_graph pld_scene)
+pld_library(pld_world2d_frame SOURCES src/world.cpp PUBLIC_DEPS pld_coverage2d_frame pld_graph pld_scene)
 pld_library(pld_world2d SOURCES src/node.cpp src/lens.cpp DEPS pld_world2d_shaders PUBLIC_DEPS pld_world2d_frame pld_coverage2d_node pld_graph pld_gpu pld_render_context)
 pld_test(pld_world2d_frame_test SOURCES tests/world_test.cpp DEPS pld_world2d_frame)
 # On a GPU: whole frames against sums by hand, their pictures and their times.

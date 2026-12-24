@@ -20,9 +20,14 @@ struct Lens {
     uint disc;           // the word of the table where the disc begins
     uint tiles;          // of the copy, across, and down in the high half
     float most;          // WORLD_MOST
+    // Or the picture is one drawn for the frame, whose pixels and tiles are the two products: its first tile, and its size.
+    uint tile;
+    uint width;
+    uint height;
     // What world_read.slang asks for, and nothing here uses.
     uint reads;
     uint copies;
+    uint pad;
 };
 [[vk::push_constant]] ConstantBuffer<Lens> g;
 
@@ -31,7 +36,17 @@ uint2 packed(float4 v) { return uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w));
 struct Source {
     uint word;
     uint* at;
+    uint2 first;  // cell of the picture, of one drawn for the frame
     __init(int2 tile) {
+        first = 16u * uint2(tile);
+        if (g.width != 0u) {
+            word = LAYER_EMPTY, at = nullptr;
+            if (any(tile < 0) || any(first >= uint2(g.width, g.height))) return;
+            const uint4 same = ((uint4*)g.products[1])[g.tile + uint(tile.y) * ((g.width + 15u) / 16u) + uint(tile.x)];
+            word = same.x >= OVERLAY_OPAQUE ? LAYER_FULL : all(same.xy == 0u) ? LAYER_EMPTY : LAYER_ONE;
+            if (kind() == LAYER_ONE) first = same.xy;
+            return;
+        }
         uint* w = tileWord(0u, g.parts, 0u, tile, uint(LAYER_PART));
         word = w == nullptr ? LAYER_EMPTY : *w;
         at = nullptr;
@@ -48,6 +63,7 @@ struct Source {
     }
     float4 smooth(float2 in) {
         if (kind() == LAYER_EMPTY) return float4(0.0f);
+        if (g.width != 0u) return halves4(first);
         if (kind() == LAYER_ONE) return finished(layerWide(*(uint2*)at));
         const float3 x = layerParabola((in.x - 0.5f) * 0.125f), y = layerParabola((in.y - 0.5f) * 0.125f);
         float4 v = float4(0.0f);
@@ -56,6 +72,11 @@ struct Source {
         return finished(v);
     }
     float4 cell(uint2 in) {
+        if (g.width != 0u) {
+            const uint2 xy = first + in;
+            if (any(xy >= uint2(g.width, g.height))) return float4(0.0f);  // there is another's
+            return halves4(overlayRecord((uint4*)g.products[0] + 256u * g.tile, (uint4*)g.products[1] + g.tile, xy, g.width).xy);
+        }
         const uint4 ends = ((uint4*)at)[0];
         return finished(layerWide(ends.xy) + (layerBytes(at[4u + (in.y + LAYER_BORDER) * LAYER_PITCH + in.x + LAYER_BORDER]) * layerWide(ends.zw)) * (1.0f / 255.0f));
     }

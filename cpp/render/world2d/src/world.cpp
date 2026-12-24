@@ -19,7 +19,6 @@ using graph::Value;
 constexpr double kNoDisc = .7, kAllDisc = 1.4;  // px across: up to here the picture alone, from here on its copies alone
 constexpr double kLeastDisc = .5;               // of the wanted width: what a copy's own disc has at least
 constexpr std::uint64_t kMostCopyBytes = std::uint64_t{1} << 30;
-constexpr std::uint32_t kIdentity = 0;
 
 std::uint32_t bits(double v) { return std::bit_cast<std::uint32_t>(float(std::fabs(v) < 0x1p-60 ? 0 : v)); }
 constexpr Affine2d kStay{1, 0, 0, 1, 0, 0};
@@ -99,19 +98,6 @@ Beyond beyond(const scene::PictureContent& c) {
   return b;
 }
 
-/// A layer's content as a step of the frame: its draws in view of the layer's map.
-std::shared_ptr<const scene::OverlayStep> step_of(const scene::OverlayStep& content, const scene::OverlayHeader& map) {
-  std::vector<scene::Draw2> draws;
-  draws.reserve(content.draws.size());
-  for (const scene::Draw2* d : content.draws) {
-    scene::Draw2& own = draws.emplace_back(*d);
-    if (d->place != scene::Place::Direct) throw std::invalid_argument("world2d: a layer's draw that is not in its node's own space");
-    own.placement = widen(d->transform), own.transform = {}, own.place = scene::Place::InView;
-    if (own.stroke) own.width_in_view = double(own.stroke->width), own.stroke->width = 0;
-  }
-  return scene::own_overlay_step(std::move(draws), content.groups, map);
-}
-
 using Record = std::array<std::uint32_t, WORLD_LAYER_WORDS>;
 /// Whether what a pixel sees of two layers goes the same way over the shutter, to a thirtieth of a pixel.
 bool move_alike(const Record& a, const Record& b, int width, int height) {
@@ -133,6 +119,7 @@ struct Maker {
   const double coarse;  // the copies' cells, over what they should be
   const CpuResources& resources;
   const std::shared_ptr<LayerCells>& cells;
+  std::span<const ir::Hash> afresh;
   FrameWorld& out;
   std::vector<Record> records;
   std::vector<std::uint32_t> parts;  // behind the records
@@ -145,51 +132,67 @@ struct Maker {
   Affine2d pixels(const scene::OverlayHeader& h) const {
     return after({unit, 0, 0, -unit, .5 * width, .5 * height}, h.transform);
   }
+  // What a lens copy is made of: units, y up, in which it has a box, cells and so many pixels to one.
+  struct Source {
+    ir::Hash name;
+    Box box;
+    Affine2d back;                // from the frame's pixels
+    std::array<double, 2> scale;  // pixels to a unit
+    double rest = 0;              // of a kept picture; 0: one drawn for the frame,
+    double cells = 1;             // with so many cells to a pixel,
+    std::size_t drawn = 0;        // this one,
+    std::array<std::int64_t, 2> first{};  // whose first cell is this one of its grid's
+    Beyond more;
+  };
+  std::vector<coverage2d::LayerPicture> pictures;
+  std::vector<std::pair<std::size_t, std::size_t>> of_drawn;  // by copy that reads one, which
   void part_words(std::uint32_t word, std::uint32_t at) {
     records.back()[word] = at;
     moved.push_back({records.size() - 1, word});
   }
-  std::uint32_t copy(const CopyName& name, const Box& box, const std::shared_ptr<const scene::PictureContent>& content, const LayerPlace& place);
-  void copies(const std::shared_ptr<const scene::PictureContent>& content, const Box& box, const Affine2d& back, std::array<double, 2> scale,
-              double rest, double disc, const Box& looks);
+  std::uint32_t copy(const CopyName& name, const Source& of, const LayerPlace& place);
+  void copies(const Source& of, double disc, const Box& looks);
+  void draw(const scene::SeenLayer& l, const Affine2d& m, double stroke, double disc, const Box& looks);
   void layer(const scene::SeenLayer& l);
 };
 
-std::uint32_t Maker::copy(const CopyName& name, const Box& box, const std::shared_ptr<const scene::PictureContent>& content, const LayerPlace& place) {
+std::uint32_t Maker::copy(const CopyName& name, const Source& of, const LayerPlace& place) {
   const auto have = std::ranges::find(out.copies, name, &Copy::name);
   if (have != out.copies.end()) return std::uint32_t(have - out.copies.begin());
   Copy& c = out.copies.emplace_back();
   c.name = name, c.place = place;
-  const Beyond more = beyond(*content);
-  c.adding = more.adding, c.most = more.most();
+  c.adding = of.more.adding, c.most = of.more.most();
   std::array<double, 2> r;
   for (std::size_t i = 0; i < 2; ++i) r[i] = .5 * double(name.disc[i]) / double(name.cell[i]);
   const Disc disc = disc_rows(r[0], r[1]);
   c.reach = disc.reach;
   if (std::max(disc.reach[0], disc.reach[1]) > COPY_REACH) throw std::logic_error("world2d: a disc wider than its cells allow");
-  // The cells of the picture that it is made from, of the layer's grid.
-  const std::array<double, 2> wide{double(name.cell[0]) * double(name.cells[0]), double(name.cell[1]) * double(name.cells[1])};
-  const Box from{(double(COPY_TILE) * place.x - 1 - disc.reach[0]) * wide[0], (double(COPY_TILE) * place.y - 1 - disc.reach[1]) * wide[1],
-                 (double(COPY_TILE) * (place.x + double(place.across)) + 1 + disc.reach[0]) * wide[0],
-                 (double(COPY_TILE) * (place.y + double(place.down)) + 1 + disc.reach[1]) * wide[1]};
-  const auto in = range_of(from, double(LAYER_PART) * LAYER_TILE);
-  if (!in) throw std::invalid_argument("world2d: a layer too large for its lens");
-  const Grid g = parts_in(c.table, c.from, content->hash, box, name.cells, *in);
-  c.first = g.first, c.parts = g.parts;
+  if (of.rest > 0) {  // the cells of the picture that it is made from, of the layer's grid
+    const std::array<double, 2> wide{double(name.cell[0]) * double(name.cells[0]), double(name.cell[1]) * double(name.cells[1])};
+    const Box from{(double(COPY_TILE) * place.x - 1 - disc.reach[0]) * wide[0], (double(COPY_TILE) * place.y - 1 - disc.reach[1]) * wide[1],
+                   (double(COPY_TILE) * (place.x + double(place.across)) + 1 + disc.reach[0]) * wide[0],
+                   (double(COPY_TILE) * (place.y + double(place.down)) + 1 + disc.reach[1]) * wide[1]};
+    const auto in = range_of(from, double(LAYER_PART) * LAYER_TILE);
+    if (!in) throw std::invalid_argument("world2d: a layer too large for its lens");
+    const Grid g = parts_in(c.table, c.from, of.name, of.box, name.cells, *in);
+    for (std::size_t i = 0; i < 2; ++i) c.first[i] = std::int64_t(g.first[i]) * LAYER_PART * LAYER_TILE;
+    c.parts = g.parts;
+  } else {
+    c.first = of.first;
+    of_drawn.emplace_back(out.copies.size() - 1, of.drawn);
+  }
   c.table.insert(c.table.end(), disc.words.begin(), disc.words.end());
   return std::uint32_t(out.copies.size() - 1);
 }
 
-/// `back`: from the frame's pixels to the content. `scale`: pixels to a unit along its axes. `disc`: px. `looks`: the part of
-/// the plane of pixels that the frame sees while the shutter is open.
-void Maker::copies(const std::shared_ptr<const scene::PictureContent>& content, const Box& box, const Affine2d& back, std::array<double, 2> scale,
-                   double rest, double disc, const Box& looks) {
+/// `disc`: px. `looks`: the part of the plane of pixels that the frame sees while the shutter is open.
+void Maker::copies(const Source& of, double disc, const Box& looks) {
   auto& w = records.back();
   const double d = std::max(disc, kAllDisc), square = d * d;
   // What cells and their spline spread, 5/12 of their square, is taken from the disc, which must keep most of its own; what
   // they spread stands for the pixel's own square.
   std::array<double, 2> wide;  // of a cell of the copy, units
-  CopyName name{content->hash, {}, {}, {}, 0, 0};
+  CopyName name{of.name, {}, {}, {}, 0, 0};
   // The copy is made for this one width and holds for as long as the width does. Mixed from two others it would be spared
   // some of the making, but a wide disc's edge is sharp enough to show two as a rim. What of the numbers is rounding is left
   // out, so that a pan makes no new copies.
@@ -197,18 +200,21 @@ void Maker::copies(const std::shared_ptr<const scene::PictureContent>& content, 
   const double fine = coarse * std::min(std::sqrt((.25 * square + 4. / 3) / (20. / 3)), std::max(1., d / 12));
   for (std::size_t i = 0; i < 2; ++i) {
     // The picture's cells: near its own at rest, so that light is averaged and not its code.
-    const double cell = fine / scale[i], near = std::clamp(cell, .5 / rest, 1 / rest);
-    name.cells[i] = coverage2d::layer_cells(rest, std::exp2(-.5 * std::floor(2 * std::log2(2 * rest * near) + 1e-6)));
+    const double cell = fine / of.scale[i];
+    if (of.rest > 0) {
+      const double near = std::clamp(cell, .5 / of.rest, 1 / of.rest);
+      name.cells[i] = coverage2d::layer_cells(of.rest, std::exp2(-.5 * std::floor(2 * std::log2(2 * of.rest * near) + 1e-6)));
+    } else name.cells[i] = float(of.cells);
     wide[i] = double(name.cell[i] = float(held(cell)));
-    name.disc[i] = float(held(std::sqrt(std::max(square + 4. / 3 - 20. / 3 * fine * fine, kLeastDisc * kLeastDisc * square)) / scale[i]));
+    name.disc[i] = float(held(std::sqrt(std::max(square + 4. / 3 - 20. / 3 * fine * fine, kLeastDisc * kLeastDisc * square)) / of.scale[i]));
   }
-  const Affine2d to_copy = after({1 / wide[0], 0, 0, -1 / wide[1], 0, 0}, back);
+  const Affine2d to_copy = after({1 / wide[0], 0, 0, -1 / wide[1], 0, 0}, of.back);
   const auto in = range_of(widened(mapped(to_copy, looks), 2, 2), double(COPY_PART) * COPY_TILE);
   const double sharp = disc >= kAllDisc ? 0 : 1 - (disc * disc - kNoDisc * kNoDisc) / (kAllDisc * kAllDisc - kNoDisc * kNoDisc);
   w[WORLD_SHARE] = bits(sharp);
   w[WORLD_GRAIN] = bits(sharp > 0 ? 1 : std::max(1., .25 * disc));
   if (!in) return;
-  const Box seen = widened(box, .5 * double(name.disc[0]) + 3 * wide[0], .5 * double(name.disc[1]) + 3 * wide[1]);
+  const Box seen = widened(of.box, .5 * double(name.disc[0]) + 3 * wide[0], .5 * double(name.disc[1]) + 3 * wide[1]);
   const Box reach = mapped({1 / wide[0], 0, 0, -1 / wide[1], 0, 0}, seen);
   // Its tiles, and those of the frame's parts.
   std::array<std::int64_t, 4> tiles;
@@ -230,7 +236,7 @@ void Maker::copies(const std::shared_ptr<const scene::PictureContent>& content, 
       LayerPlace p;
       p.x = std::int32_t(x0), p.y = std::int32_t(y0), p.across = p.drawn_across = std::uint32_t(x1 - x0), p.down = p.drawn_down = std::uint32_t(y1 - y0);
       name.x = std::int32_t(x), name.y = std::int32_t(y);
-      const std::uint32_t product = copy(name, box, content, p);
+      const std::uint32_t product = copy(name, of, p);
       write_part(parts, at + LAYER_PART_WORDS * std::uint32_t((y - all[1]) * across + (x - all[0])), p, x0 - all[0] * COPY_PART, y0 - all[1] * COPY_PART,
                  product);
     }
@@ -251,12 +257,13 @@ void Maker::layer(const scene::SeenLayer& l) {
   const scene::Draw2* own = kept_picture(*l.content);
   const std::size_t mid = l.seen.size() / 2;
   const Affine2d of_draw = own ? after(widen(own->transform), own->picture->place) : kStay;
-  Affine2d m = after(pixels(l.seen[mid]), of_draw);
+  const Affine2d m = after(pixels(l.seen[mid]), of_draw);
   const auto back = inverse(m);
   if (!back) return;  // it is seen from its edge
   if (own && !scene::reads_kept(m)) own = nullptr;
   std::optional<Box> box;
   const std::shared_ptr<const scene::PictureContent> content = own ? own->picture->soft->content : nullptr;
+  if (own && std::ranges::find(afresh, content->hash) != afresh.end()) own = nullptr;
   if (own) {
     box = cells->box(*content, resources);
     if (!box) return;
@@ -297,7 +304,7 @@ void Maker::layer(const scene::SeenLayer& l) {
     const bool even = std::fabs(sx - sy) <= 1e-3 * sx;
     const std::array<double, 2> size{even ? both : sx, even ? both : sy};
     w[WORLD_FLAGS] = flags;
-    if (disc > kNoDisc) copies(content, *box, *back, size, rest, disc, looks);
+    if (disc > kNoDisc) copies({content->hash, *box, *back, size, rest, 1, 0, {}, more}, disc, looks);
     if (disc < kAllDisc) {
       // As coverage2d's frame_layers reads one (layer_view.cpp).
       const std::array<float, 2> k{coverage2d::layer_cells(rest, size[0] / rest), coverage2d::layer_cells(rest, size[1] / rest)};
@@ -329,19 +336,48 @@ void Maker::layer(const scene::SeenLayer& l) {
     return;
   }
 
-  Beyond more;
-  for (const scene::Draw2* d : l.content->draws) look(more, *d);
-  if (more.adding) flags |= WORLD_IS_ADDING;
-  w[WORLD_MOST] = bits(double(more.most()));
-  auto step = step_of(*l.content, l.seen[mid]);
-  w[WORLD_FLAGS] = flags | WORLD_IS_OWN | WORLD_IS_SHARP;
-  w[WORLD_OWN + 0] = std::uint32_t(out.steps.size());
-  w[WORLD_OWN + 1] = w[WORLD_OWN + 2] = kIdentity, w[WORLD_OWN + 3] = std::uint32_t(width), w[WORLD_OWN + 4] = std::uint32_t(height);
-  out.steps.push_back(step->hash);
-  auto with = std::make_shared<scene::FrameDescription>(*out.drawn);
-  with->overlay.push_back(std::move(step));
-  out.drawn = std::move(with);
-  out.screens += 1;
+  w[WORLD_FLAGS] = flags;
+  draw(l, pixels(l.seen[mid]), l.seen[mid].stroke_scale, disc, looks);
+}
+
+/// The last record's layer as a picture drawn for the frame. `m`: from its space to the pixels.
+void Maker::draw(const scene::SeenLayer& l, const Affine2d& m, double stroke, double disc, const Box& looks) {
+  auto& w = records.back();
+  Source of;
+  for (const scene::Draw2* d : l.content->draws) look(of.more, *d);
+  if (of.more.adding) w[WORLD_FLAGS] |= WORLD_IS_ADDING;
+  w[WORLD_MOST] = bits(double(of.more.most()));
+  // What of it the frame can see, through the lens and over the shutter.
+  const auto box = cells->box(*l.content, resources);
+  if (!box) return void(records.pop_back());
+  const Box shown = widened(mapped(m, *box), 1, 1), seen = widened(looks, .5 * disc + 3, .5 * disc + 3);
+  // Under a wide disc cells of two pixels at most, near what the copy's are, so that light is averaged and not its code.
+  of.cells = disc < kAllDisc ? 1 : std::clamp(12 / disc, .5, 1.);
+  std::array<std::uint32_t, 2> size;
+  for (std::size_t i = 0; i < 2; ++i) {
+    const double low = std::floor(std::max(shown[i], seen[i]) * of.cells), high = std::ceil(std::min(shown[i + 2], seen[i + 2]) * of.cells);
+    if (!(high > low)) return void(records.pop_back());
+    if (high - low > 65536) throw std::invalid_argument("world2d: a layer's picture too large");
+    of.first[i] = std::int64_t(low), size[i] = std::uint32_t(high - low);
+  }
+  of.drawn = pictures.size();
+  pictures.push_back(coverage2d::layer_picture(*l.content, {after({of.cells, 0, 0, of.cells, -double(of.first[0]), -double(of.first[1])}, m), stroke * unit * of.cells}, size[0], size[1]));
+  if (disc > kNoDisc) {
+    scene::Encoder e("palladion.world2d.drawn.v1");
+    e.hash(pictures.back().step->hash).u32(size[0]).u32(size[1]).u64(std::uint64_t(of.first[0])).u64(std::uint64_t(of.first[1]));
+    of.name = e.done(), of.scale = {1, 1}, of.back = {1, 0, 0, -1, 0, 0};
+    of.box = {double(of.first[0]) / of.cells, -double(of.first[1] + size[1]) / of.cells, double(of.first[0] + size[0]) / of.cells, -double(of.first[1]) / of.cells};
+    copies(of, disc, looks);
+  }
+  auto& r = records.back();
+  r[WORLD_FLAGS] |= WORLD_IS_OWN;
+  if (disc < kAllDisc) {
+    r[WORLD_FLAGS] |= WORLD_IS_SHARP;
+    r[WORLD_OWN] = std::uint32_t(of.drawn);  // its first tile, once all are laid out
+    for (std::size_t i = 0; i < 2; ++i) r[WORLD_OWN + 1 + i] = std::uint32_t(std::int32_t(of.first[i])), r[WORLD_OWN + 3 + i] = size[i];
+  }
+  if (!(r[WORLD_FLAGS] & (WORLD_IS_SHARP | WORLD_IS_COPY))) return void(records.pop_back());
+  out.screens += double(size[0]) * size[1] / (of.cells * of.cells) / (double(width) * height);
 }
 
 }  // namespace
@@ -383,22 +419,30 @@ const Copy* FrameWorld::copy(const CopyName& name) const {
 
 namespace {
 /// Of a frame of a size, with copies whose cells are `coarse` times as wide as they should be.
-std::shared_ptr<const FrameWorld> lay_out(const std::shared_ptr<const scene::FrameDescription>& frame, int width, int height, const CpuResources& resources,
-                                          const std::shared_ptr<LayerCells>& cells, double coarse) {
+std::shared_ptr<const FrameWorld> lay_out(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
+                                          const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> afresh, double coarse) {
   auto out = std::make_shared<FrameWorld>();
   scene::Encoder e("palladion.world2d.layers.v1");
-  e.count(frame->world);
-  for (const auto& l : frame->world) e.hash(l.hash);
+  e.count(frame.world);
+  for (const auto& l : frame.world) e.hash(l.hash);
   out->hash = e.done();
   out->size = {std::uint32_t(width), std::uint32_t(height)};
   for (std::size_t i = 0; i < 3; ++i) {
-    const double v = double(frame->view->background[i]);
+    const double v = double(frame.view->background[i]);
     out->background[i] = float(v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4));
   }
-  out->drawn = frame;
-  Maker make{width, height, double(width) / double(frame->view->frame_size[0]), coarse, resources, cells, *out, {}, {}, {}};
-  for (const auto& l : frame->world) make.layer(l);
+  Maker make{width, height, double(width) / double(frame.view->frame_size[0]), coarse, resources, cells, afresh, *out, {}, {}, {}, {}, {}};
+  for (const auto& l : frame.world) make.layer(l);
   out->layers = std::uint32_t(make.records.size());
+  if (!make.pictures.empty()) {
+    out->drawn = coverage2d::DrawnLayers::make(make.pictures, resources, cells);
+    if (out->drawn->tiles() >> 20) throw std::invalid_argument("world2d: the layers that change take more than four gigabytes");
+    for (auto& r : make.records)
+      if ((r[WORLD_FLAGS] & (WORLD_IS_OWN | WORLD_IS_SHARP)) == (WORLD_IS_OWN | WORLD_IS_SHARP)) r[WORLD_OWN] = std::uint32_t(out->drawn->pictures()[r[WORLD_OWN]].tile);
+    for (const auto& [copy, picture] : make.of_drawn) out->copies[copy].drawn = &out->drawn->pictures()[picture];
+    for (const auto& c : out->drawn->contents())
+      if (std::ranges::none_of(out->contents, [&](const auto& have) { return have->hash == c->hash; })) out->contents.push_back(c);
+  }
   // Neighbours that move alike, as all at one distance do.
   for (std::size_t front = std::max<std::size_t>(make.records.size(), 1) - 1, k = front; k > 0; --k) {
     if (front - k + 1 < WORLD_TOGETHER && move_alike(make.records[front], make.records[k - 1], width, height)) make.records[k][WORLD_FLAGS] |= WORLD_IS_WITH;
@@ -416,14 +460,14 @@ std::shared_ptr<const FrameWorld> lay_out(const std::shared_ptr<const scene::Fra
 
 }  // namespace
 
-std::shared_ptr<const FrameWorld> frame_world(const std::shared_ptr<const scene::FrameDescription>& frame, int width, int height,
-                                              const CpuResources& resources, const std::shared_ptr<LayerCells>& cells) {
-  if (!frame || frame->world.empty()) return nullptr;
+std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
+                                              const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> afresh) {
+  if (frame.world.empty()) return nullptr;
   if (width <= 0 || height <= 0 || std::max(width, height) > 65535) throw std::invalid_argument("world2d: a frame of no size, or too large");
   // A frame's copies take a gigabyte at most, half of a 24 GB device's room for what frames share beside the pictures: where
   // they would take more, their cells are coarser, and all of them alike. So this too follows from the frame alone.
   for (double coarse = 1;; coarse *= std::numbers::sqrt2) {
-    auto out = lay_out(frame, width, height, resources, cells, coarse);
+    auto out = lay_out(frame, width, height, resources, cells, afresh, coarse);
     std::uint64_t bytes = 0;
     for (const Copy& c : out->copies) bytes += 4 * c.words();
     if (bytes <= kMostCopyBytes || coarse > 8) return out;

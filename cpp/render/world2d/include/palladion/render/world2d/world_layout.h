@@ -6,6 +6,9 @@
 // A layer. Binary32 unless said. A pixel is meant by its place in the frame, (0, 0) the first one's middle.
 #define WORLD_LAYER_WORDS 64
 #define WORLD_PLACE 0     // a kept picture's place in the middle of the shutter: layer_layout.h's LAYER_PLACE_WORDS, without its parts
+// A picture drawn for this frame has there instead, whole: the first of its tiles in their product, then the place of its
+// first cell among the frame's pixels, and its cells across and down. Its cells are pixels.
+#define WORLD_OWN 0
 #define WORLD_BACK 16     // what a pixel gains to where the middle of the shutter shows what it sees at the opening: by x, by y, and at (0, 0)
 #define WORLD_ON 22       // the same at the closing; between the three it goes along a parabola
 #define WORLD_FLAGS 28    // whole
@@ -14,7 +17,6 @@
 #define WORLD_GAIN 31     // the opacity times the brightness
 #define WORLD_SHARE 32    // how much of the sharp picture shows beside the lens's copy
 #define WORLD_GRAIN 33    // px: 1, or how coarse the finest that can be seen of it is
-#define WORLD_OWN 34      // whole, of a picture drawn for this frame: the product, then the place of its first pixel, its width and its height
 #define WORLD_MOST 39     // the brightest colour in it, encoded, over its alpha: 1 but where a draw is brighter than white
 #define WORLD_COPY 40     // the lens copy's place
 #define COPY_TURN 0       // what u, then v, gain by a pixel along x, then along y, in the copy's cells

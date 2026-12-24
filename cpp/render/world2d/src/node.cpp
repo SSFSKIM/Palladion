@@ -56,8 +56,8 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext&) {
     p.uses.push_back({SlotRef::own(*p.table), Read, gpu::kStageCompute});
     for (const U port : {kLayers, kCopies})
       for (std::size_t e = 0; e < s.inputs[port].size(); ++e) p.uses.push_back({SlotRef::input(port, std::int32_t(e)), Read, gpu::kStageCompute});
-    for (std::size_t e = 0; e < s.inputs[kDrawn].size(); ++e)
-      for (const U part : {regions::OverlayPixels, regions::OverlayTiles}) p.uses.push_back({SlotRef::input(kDrawn, std::int32_t(e), part), Read, gpu::kStageCompute});
+    if (!s.inputs[kDrawn].empty())
+      for (const U part : {regions::OverlayPixels, regions::OverlayTiles}) p.uses.push_back({SlotRef::input(kDrawn, 0, part), Read, gpu::kStageCompute});
     f.passes.push_back(std::move(p));
   }
   return f;
@@ -70,11 +70,11 @@ Sizes sizes(const SizeContext& c) {
     const auto& in = c.nodes.front()->inputs;
     if (w.hash != c.nodes.front()->params[0].hash) s.error = "world2d: the frame's data is another world's";
     else if (w.size != std::array<U, 2>{c.width, c.height}) s.error = "world2d: the layers were not laid out at the node's size";
-    else if (in[kLayers].size() != w.read.size() || in[kCopies].size() != w.copies.size() || in[kDrawn].size() != w.steps.size())
+    else if (in[kLayers].size() != w.read.size() || in[kCopies].size() != w.copies.size() || in[kDrawn].size() != (w.drawn ? 1 : 0))
       s.error = "world2d: the node reads other pictures than its layers'";
     if (!s.error.empty()) return s;
     const std::uint64_t tiles = regions::overlay_tiles(c.width, c.height), looks = tiles * words_each(w.layers);
-    const std::uint64_t products = std::max<std::uint64_t>(8, 8 * (w.read.size() + w.copies.size() + 2 * w.steps.size()));
+    const std::uint64_t products = std::max<std::uint64_t>(8, 8 * (w.read.size() + w.copies.size() + 2));
     s.slots = {4 * w.table.size(), std::max<std::uint64_t>(4, 4 * looks), products, products};
     const std::uint64_t each = std::uint64_t(std::ceil(std::max(1., w.screens)));
     s.counts = {{kTiles, tiles, 1}, {kLooks, tiles * w.layers, w.layers}, {kLaid, tiles * each, 4 * each}};
@@ -196,8 +196,8 @@ graph::WorldInputs world_inputs(const FrameWorld& w) {
     return all;
   };
   out.layers = params(w.read);
-  for (const Copy& c : w.copies) out.copies.push_back({copy_params(c.name), params(c.from)});
-  out.steps = w.steps;
+  for (const Copy& c : w.copies) out.copies.push_back({copy_params(c.name), params(c.from), c.drawn != nullptr});
+  if (w.drawn) out.drawn = coverage2d::layers2d_params(*w.drawn), out.drawn_layers = params(w.drawn->names());
   return out;
 }
 
@@ -220,7 +220,10 @@ void register_world2d(Registry& r, const Options& options) {
                  param("part_x", ParamType::I32),   param("part_y", ParamType::I32)};
   lens.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   lens.reuse = Reuse::Shared;
+  NodeKind drawn = lens;
+  drawn.id = kLens2dDrawn, drawn.inputs = {port("drawn", Domain::Data, Structure::Records, graph::Coverage::None, false)}, drawn.reuse = Reuse::Frame;
   require(r.add_kind(std::move(lens), &error));
+  require(r.add_kind(std::move(drawn), &error));
 
   Raster raster;
   const ProductType picture{Domain::DisplayLinear, Structure::PerPixel, graph::Coverage::None, raster};
@@ -228,7 +231,7 @@ void register_world2d(Registry& r, const Options& options) {
   world.id = kWorld2d, world.stage = Stage::Frame, world.conversion = Conversion::Composite;
   PortDecl copies = layers;
   copies.name = "copies";
-  world.inputs = {layers, copies, port("drawn", Domain::SrgbEncoded, Structure::PerPixel, graph::Coverage::Overlay, true)};
+  world.inputs = {layers, copies, port("drawn", Domain::Data, Structure::Records, graph::Coverage::None, true)};
   world.params = {param("layers", ParamType::Hash), param("background", ParamType::F32, 3), param("frame_size", ParamType::F32, 2)};
   world.output = fixed(picture);
   world.reuse = Reuse::Shared;  // under flat drawings that change, a world that stands still is read
@@ -244,7 +247,7 @@ void register_world2d(Registry& r, const Options& options) {
   Implementation i;
   i.kind = kWorld2d, i.id = i.group = kGroup;
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {regions::kPackagePicture, "", {{coverage2d::kLayerForm}, {kCopyForm}, {regions::kOverlayTiled}}};
+  i.forms = {regions::kPackagePicture, "", {{coverage2d::kLayerForm}, {kCopyForm}, {coverage2d::kLayersForm}}};
   const auto module = shaders::world2d();
   i.exec.modules = {module};
   for (const char* e : {"find", "lay", "layTurned", "layBlurred", "layBlurredTurned", "laySmeared", "laySmearedTurned", "laySmearedBlurred", "laySmearedBlurredTurned"})
@@ -255,10 +258,10 @@ void register_world2d(Registry& r, const Options& options) {
   i.exec.cpu = cpu;
   i.exec.record = [options](RecordContext& c) { record(c, options); };
   require(r.add_implementation(std::move(i), &error));
-  require(r.add_implementation(lens_member(), &error));
+  for (const char* kind : {kLens2d, kLens2dDrawn}) require(r.add_implementation(lens_member(kind), &error));
   require(r.add_implementation(over_member(), &error));
   require(r.prefer(kWorld2d, gpu::DeviceClass::VulkanCore, {kGroup}, &error));
-  require(r.prefer(kLens2d, gpu::DeviceClass::VulkanCore, {kGroup}, &error));
+  for (const char* kind : {kLens2d, kLens2dDrawn}) require(r.prefer(kind, gpu::DeviceClass::VulkanCore, {kGroup}, &error));
   for (const auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) require(r.prefer(kOver2d, cls, {"world2d.over"}, &error));
 }
 

@@ -169,23 +169,19 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     }
 
   // The overlay: one node per step with draws (equal hashes become one node).
-  const auto kept = [&](std::span<const Params> layers) {
-    std::vector<Input> read;
-    for (const Params& p : layers) read.push_back(Input::of(b.add("engine.layer2d", p)));
-    return read;
-  };
-  const auto overlay_node = [&](const ir::Hash& step, std::size_t k) {
-    const auto node = [&](const ir::Hash& what, std::span<const Params> layers, std::vector<Input> runs) {
-      return b.add("engine.overlay2d", {Value::of(what), Value::f32s(view.frame_size)}, {kept(layers), std::move(runs)});
+  std::vector<std::optional<NodeRef>> ov(d.overlay.size());
+  for (std::size_t k = 0; k < d.overlay.size(); ++k) {
+    if (d.overlay[k]->draws.empty()) continue;
+    const auto node = [&](const ir::Hash& step, std::span<const Params> layers, std::vector<Input> runs) {
+      std::vector<Input> read;
+      for (const Params& p : layers) read.push_back(Input::of(b.add("engine.layer2d", p)));
+      return b.add("engine.overlay2d", {Value::of(step), Value::f32s(view.frame_size)}, {std::move(read), std::move(runs)});
     };
     std::vector<Input> runs;
     if (k < layered.size())
       for (const auto& run : layered[k].runs) runs.push_back(Input::of(node(run.step, run.layers, {})));
-    return node(step, k < layered.size() ? layered[k].layers : std::vector<Params>{}, std::move(runs));
-  };
-  std::vector<std::optional<NodeRef>> ov(d.overlay.size());
-  for (std::size_t k = 0; k < d.overlay.size(); ++k)
-    if (!d.overlay[k]->draws.empty()) ov[k] = overlay_node(d.overlay[k]->hash, k);
+    ov[k] = node(d.overlay[k]->hash, k < layered.size() ? layered[k].layers : std::vector<Params>{}, std::move(runs));
+  }
 
   // The composite, per shutter step; a list of one holds for every step.
   const std::size_t steps = std::max<std::size_t>({steps3, d.overlay.size(), 1});
@@ -215,11 +211,17 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
                           !world ? "layers in the world, and nobody says what they read" : has3d ? "layers in the world beside 3D" : "an overlay that changes in the shutter, over layers in the world"});
       return r;
     }
-    std::vector<Input> copies, drawn;
-    for (const auto& c : world->copies) copies.push_back(Input::of(b.add(kLens2d, c.params, {kept(c.layers)})));
-    for (std::size_t i = 0; i < world->steps.size(); ++i) drawn.push_back(Input::of(overlay_node(world->steps[i], d.overlay.size() + i)));
+    const auto kept = [&](std::span<const Params> layers) {
+      std::vector<Input> all;
+      for (const Params& p : layers) all.push_back(Input::of(b.add("engine.layer2d", p)));
+      return all;
+    };
+    std::vector<Input> copies, fresh;
+    if (world->drawn) fresh.push_back(Input::of(b.add("engine.layers2d", *world->drawn, {kept(world->drawn_layers)})));
+    for (const auto& c : world->copies)
+      copies.push_back(Input::of(c.drawn ? b.add(kLens2dDrawn, c.params, {fresh}) : b.add(kLens2d, c.params, {kept(c.layers)})));
     comp = b.add(kWorld2d, {Value::of(world->hash), Value::f32s(view.background), Value::f32s(view.frame_size)},
-                 {kept(world->layers), std::move(copies), std::move(drawn)});
+                 {kept(world->layers), std::move(copies), std::move(fresh)});
     if (!ov.empty() && ov[0]) comp = b.add(kOver2d, {}, {{Input::of(comp)}, {Input::of(*ov[0])}});
   } else if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),

@@ -34,6 +34,6 @@ struct Options {
 /// (regions::register_composite), engine.layer2d's (coverage2d::register_coverage2d) and add_package_picture's.
 void register_world2d(graph::Registry& r, const Options& options = {});
 
-graph::Implementation lens_member();
+graph::Implementation lens_member(const char* kind);
 
 }  // namespace palladion::render::world2d

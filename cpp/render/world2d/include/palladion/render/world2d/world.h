@@ -2,8 +2,9 @@
 // graph"): of each scene::SeenLayer the one picture that shows it, the lens's copies of that picture, and where they lie.
 //
 //  * A layer whose content is one draw, a kept picture without a blend (scene::PictureUse::kept), is read from that
-//    picture's parts (coverage2d's engine.layer2d). Any other is drawn for the frame, at the frame's pixels, as the middle
-//    of the shutter shows it.
+//    picture's parts (coverage2d's engine.layer2d). Any other is drawn for the frame (its engine.layers2d), as the middle of
+//    the shutter shows it: on the frame's pixels, as far around the frame as blur and shutter look, or on coarser cells
+//    where the lens blurs it widely.
 //  * Blurred by a disc of 0.7 pixels or more, it is read from a copy of its picture, blurred by a disc of that width
 //    (engine.lens2d). The copy is in the layer's own units, so it holds while the layer moves across, and its cells are a
 //    twelfth of a wide disc. Up to 1.4 pixels the picture itself passes over into it.
@@ -14,10 +15,12 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "palladion/graph/today.h"
+#include "palladion/render/coverage2d/drawn_layers.h"
 #include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/world2d/world_layout.h"
 
@@ -44,9 +47,10 @@ CopyName copy_name(std::span<const graph::Value>);
 struct Copy {
   CopyName name;
   LayerPlace place;             // its tiles, by the copy's grid (`drawn` and `skip` say nothing)
-  std::vector<LayerName> from;  // the picture's parts that it reads
+  std::vector<LayerName> from;  // the picture's parts that it reads; or it reads one drawn for the frame:
+  const coverage2d::DrawnLayers::Picture* drawn = nullptr;
   std::vector<std::uint32_t> table;  // for the kernels: the parts of `from`, then the disc (world_layout.h)
-  std::array<std::int32_t, 2> first{};  // of the parts of `from`
+  std::array<std::int64_t, 2> first{};  // the picture's cell that its table's first part, or itself, begins with
   std::array<std::uint32_t, 2> parts{};
   std::array<std::uint32_t, 2> reach{};  // of the disc, cells of the copy
   bool adding = false;                   // the picture holds draws that add light (WORLD_IS_ADDING)
@@ -71,18 +75,15 @@ struct FrameWorld {
   std::vector<std::uint32_t> table;   // world_layout.h
   std::vector<LayerName> read;        // the parts of kept pictures that are read directly, once each
   std::vector<Copy> copies;           // that are read, once each
-  /// The layers drawn for the frame, each as a step of `drawn` after the frame's own.
-  std::vector<ir::Hash> steps;
-  /// The description with those steps behind its own, which coverage2d's frame_layers and FrameData take; the frame's own
-  /// where there are none.
-  std::shared_ptr<const scene::FrameDescription> drawn;
-  std::vector<std::shared_ptr<const scene::PictureContent>> contents;  // of all kept pictures, once each
+  std::shared_ptr<const coverage2d::DrawnLayers> drawn;  // the pictures drawn for the frame; null: none is
+  std::vector<std::shared_ptr<const scene::PictureContent>> contents;  // of all kept pictures, those in `drawn` too, once each
   double screens = 0;  // how often the layers cover the frame, as an estimate of the work
   const Copy* copy(const CopyName&) const;
 };
 
 /// A function of the description, its size and the package alone; null: no layer is in the world. It throws
-/// std::invalid_argument for what can't be shown. `cells`: of the kept pictures, for their boxes.
-std::shared_ptr<const FrameWorld> frame_world(const std::shared_ptr<const scene::FrameDescription>& frame, int width, int height,
-                                              const CpuResources& resources, const std::shared_ptr<LayerCells>& cells);
+/// std::invalid_argument for what can't be shown. `cells`: of the kept pictures, for their boxes. `afresh`: contents that are
+/// drawn for the frame all the same.
+std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
+                                              const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> afresh = {});
 }  // namespace palladion::render::world2d
