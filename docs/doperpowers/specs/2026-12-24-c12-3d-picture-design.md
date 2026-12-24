@@ -75,7 +75,7 @@ An author writes a lit scene with glass, glows, drawings on cards and labels, an
 | Glass over the shutter | – | 1.7 | 2.1 |
 | *The same scene without light, one fused node* | 1.6 | 4.0 | 3.6 |
 
-About half of what light adds is not light: its surfaces, shading and lookup are nodes of their own. They cost far more than what they compute or move (about 4,000 cycles a pixel for 1.2 ms), so lean kernels by tile class come first, then the light made where the triangle is fetched (gpu-driven-rendering, before the clusters). *First timing of the lean kernels* (L4 at about 1,965 MHz, 1080p, `classroom` / `gearbox`; kernels cut by hand, so only the times count, without what the list below costs):
+About half of what light adds is not light: its surfaces, shading and lookup are nodes of their own. They cost far more than what they compute or move (about 4,000 cycles a pixel for 1.2 ms), so lean kernels by tile class come first, then the light made where the triangle is fetched (gpu-driven-rendering). *First timing of the lean kernels* (L4 at about 1,965 MHz, 1080p, `classroom` / `gearbox`; kernels cut by hand, so only the times count, without what the list below costs):
 
 | ms of the pass | today | lean |
 |---|---:|---:|
@@ -289,6 +289,16 @@ From `C4`'s [one camera](2026-12-23-c4-one-camera-design.md): the shutter first,
 
 ## 7. Geometry before the pixels
 
+**Study 7's answer (gpu-driven-rendering, 2026-12-24): no clusters now.** Ids and depth at 1080p on an L4, a small program outside the engine with the films' own triangles, ms: today's vertices pulled three a triangle, then clusters with a mesh shader that culls for itself, then the same if the frame knew beforehand what is hidden.
+
+| | `classroom`, 104 k triangles | `reading_room`, 742 k | `container_port`, 1,251 k |
+|---|---:|---:|---:|
+| Today's form | 0.16 | 0.28 | 0.41 |
+| Clusters | 0.17 | 0.20 | 0.31 |
+| Clusters, what is hidden known | 0.16 | 0.14 | 0.22 |
+
+Indices gain nothing either. So the raster isn't where these films lose time, and what the engine spends above it (2.6 ms was measured in `container_port`) lies in drawing more than once a view and in a heavier vertex shader, which its next frame by pass has to show. **In this order instead:** the lean kernels, one raster a view for all who read it (`engine.lit3d` draws its own again today, 0.54 ms in `saddle`), see-through things against that raster's depth, a vertex shader that reads one record a chunk with the clip matrix multiplied in. *Clusters come back* for scenes of several million triangles, for dense meshes in fewer triangles, or if the structure for rays wants them. What they'd be then:
+
 - **Meshes in clusters** of at most 64 corners and 128 triangles, with 8-bit corners and a box each, made once when a mesh is first opened and kept by its hash, so the package doesn't change. A formula surface is clustered by its grid. A triangle's number stays cluster times 128 plus triangle, and a copy is a cluster with a row. Today each triangle fetches its three corners, about 2 ns a triangle: `container_port`'s 1.25 million take 2.6 ms, most of its frame.
 - **Chosen on the GPU:** outside the picture, hidden behind what the same frame has drawn.
 - **The same clusters make the structure for rays** if the driver's cluster structures hold up (`VK_NV_cluster_acceleration_structure`, in the L4's driver 615), so raster and rays agree by construction, with fewer triangles too.
@@ -320,7 +330,7 @@ Each study answers one question, on a branch, against the closed 48th and the ex
 | 6 | **Shares kept to the pixel** | the sliding panes, against 64 moments: today's, the one ratio, the ratio with shading anew; a bright surface in shadow that moves over a dark one in light, at 2, 4 and 16 rays, chosen by area and by light; a lamp that starts to move from rest | the rays that miss their surface at edges cost more than the smear, or a striped thing turning under a shadow's edge looks wrong |
 | 8 | **The lens and the finish.** First half, C12-lens-3d: which form for solids? Ranges of depth as in section 5a; or *the lens as more places to ask from,* each instant of the shutter with a point on the lens of its own, found in the one view by pose, with rays for what it doesn't show and softer levels of the view for large discs; or rays alone, for the highest preset. Until it answers, what 5a says of solids is a proposal | the clock of study 12 and an unseen scene, beside exact frames; then one lit shot with a focus pull, bloom and captions, against the same shot without them | 1.5 ms for both can't be held in an average frame |
 | 9 | **Rays for what the views lack:** at edges, and in the tiles that need both views. **Answered: one view, by pose, with a few rays; not for edges** (section 4) | edges as in 4; `kirchhoff`, `forces` and a fast mover against 128 moments. Moments by masks (8) against the driver's structures that move with time | they cost more than eight samples at edges, or than the second view in its tiles, at the same error |
-| 7 | **Clusters** | `container_port`, `reading_room`: in the ordinary raster first, then mesh shaders | the raster of `container_port` doesn't halve |
+| 7 | **Clusters. Answered: not now** (section 7) | `container_port`, `reading_room`: in the ordinary raster first, then mesh shaders | the raster of `container_port` doesn't halve: 0.41 to 0.31 |
 | 11 | **The highest level of light, in minutes or hours:** one path-traced estimator for what a room throws back, mirrors, water and glass, shafts, lens and shutter; samples shared with neighbouring frames at stated offsets, as root `I3` allows; a denoiser; and mixed forms, with the raster's first hit and today's shares (`C12-film-light`) | the four lit scenes, water, shafts, and a shot of study 12, against a converged picture, scored in motion | nothing falls: the answer orders the rows of the level *rich* and tells the owner what pulling that part of `P2` forward would bring |
 | 12 | **What cinematic 3D asks of the engine and of authors** (`C5-cinematic-3d`), as the 2D study did | four or five moving shots, each as target, as today, as planned, and once without each ingredient; the owner judges | the same |
 | 10 | **Light only as fine as the eye can see it:** in tiles where the shutter or the lens spreads things over several pixels, shares, sky and unshadowed light are asked on coarser cells, as games do with variable shading rates. The dearest shots would gain most, with nothing lost that shows. Proposed by progress-explainer, nothing measured; after study 0's lean kernels | a fast mover, `hub_gear` and study 8's focus pull, against the full rate and against the exact picture, in motion | the picture goes below its floor, a step shows at a tile's border, or sorting the tiles costs what the rays save |
@@ -338,7 +348,7 @@ Every step leaves a renderer that works and is faster or better than before. A s
 | 5 | **The fold by class:** the pixel stored in the pass that reads the raster (35% less than the passes it replaces, at 1080p and 4K alike), with the codes as its ending; then the composed light and bloom's small picture | study 1's agent; C4 for the second half | 2; who writes which kernel is settled with 3 |
 | 6 | **Cards at the shutter's moments;** then cards at an angle, which are one object with `C4`'s [drawings on planes](2026-12-24-c4-leaning-layers-design.md): one record in `scene::Card`, one reader, the drawing made for the frame through its map (section 3); then shapes by formula if they are asked for | C12-cards; the lens over them C4 | 2 |
 | 6a | **Densities:** nodes for authors, the record, the tile lists, the kernels; glass balls after them; the air's grid last, with 3d-light | a lead of its own | 6 for the way layers meet the shutter |
-| 7 | **Clusters,** for raster and rays | gpu-driven-rendering | study 7 |
+| 7 | **Lean kernels for surfaces and light; one raster a view; a lighter vertex shader** (in place of clusters) | gpu-driven-rendering | #953 |
 | 8 | **Exact areas at visible edges,** as a pass over the finished picture that reads the ids; the overlay's mask of 64 places | study 4's agent (`c12/edge-areas`) | nothing for the sharp frame; 3 for the blurred one |
 | 8a | **One view in the middle of the shutter:** search by pose, rays where nothing shows, the second view taken out. **First among the steps that change blur** | study 9's agent, with incremental-animation | 2, 8, the table of poses |
 | 9 | **The lens** over 3D. **Moved up on 2026-12-24:** in the first moving shot of study 12, the inside of a clock, nine tenths of a frame are soft, and after mirrored neighbours the missing lens is what one sees most | C12-lens-3d; over drawn layers C4-frame-output | its form (study 8, first half); 8a |
