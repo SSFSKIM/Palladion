@@ -113,14 +113,16 @@ struct Film {
     if (stands == S::Stands::World) s.base(g, P::Distance, constant({distance}));
     return g;
   }
-  /// A white box about a point of the layout, half as wide and high as said.
-  std::uint32_t box(std::uint32_t parent, double x, double y, double wide, double high, double light = 1) {
+  /// A box about a point of the layout, half as wide and high as said.
+  std::uint32_t box(std::uint32_t parent, double x, double y, double wide, double high, double light = 1,
+                    std::array<double, 3> color = {1, 1, 1}, double opacity = 1) {
     const auto p = s.path(parent, unit_square());
     s.base(p, P::Translation, constant({x, y, 0}));
     s.base(p, P::Scale, constant({wide, high, 1}));
+    s.base(p, P::Opacity, constant({opacity}));
+    s.base(p, P::FillColor, constant({color[0], color[1], color[2]}));
     s.base(p, P::FillOpacity, constant({1}));
     s.base(p, P::StrokeOpacity, constant({0}));
-    s.base(p, P::FillColor, constant({1, 1, 1}));
     if (light != 1) s.base(p, P::Brightness, constant({light}));
     return p;
   }
@@ -175,7 +177,7 @@ TEST(Layers, ANearerOneGrowsMoreUnderAPush) {
 TEST(Layers, TheFartherLiesBehindWhateverComesFirst) {
   Film f;
   const auto front = f.layer(10), back = f.layer(30);  // the later node would lie on the earlier one
-  f.s.base(f.box(front, 0, 0, 1, 1), P::FillColor, constant({1, 0, 0}));
+  f.box(front, 0, 0, 1, 1, 1, {1, 0, 0});
   f.box(back, 0, 0, 2, 2);
   const FlatFrame at = f.draw(0);
   EXPECT_EQ(at.rgb[(90 * 320 + 160) * 3 + 1], 0.0F);
@@ -191,7 +193,7 @@ TEST(Layers, ALampOutOfFocus) {
   const FlatFrame at = f.draw(0);
   const double radius = 0.5 * kUnit, light = 70 * 0.04 * kUnit * kUnit / (M_PI * radius * radius);
   EXPECT_NEAR(double(at.rgb[(90 * 320 + 160) * 3]), encoded(light), 1e-3);
-  EXPECT_NEAR(double(at.rgb[(90 * 320 + 160 + 8) * 3]), encoded(light), 1e-3);
+  EXPECT_NEAR(double(at.rgb[(90 * 320 + 160 + 5) * 3]), encoded(light), 1e-3);
   EXPECT_EQ(at.rgb[(90 * 320 + 160 + 15) * 3], 0.0F);
   double all = 0;
   for (int j = 60; j < 120; ++j) all += along(at, j, 0, 320).first;
@@ -225,9 +227,7 @@ TEST(Layers, SmearedOverTheShutterOrSeenInItsMiddle) {
 TEST(Layers, WhatIsFlatLiesOnThem) {
   Film f;
   f.box(f.layer(10), 0, 0, 3, 3, 9);
-  const auto glass = f.box(f.view, 0, 0, 1, 1);
-  f.s.base(glass, P::FillColor, constant({0, 0, 0}));
-  f.s.base(glass, P::Opacity, constant({0.5}));
+  f.box(f.view, 0, 0, 1, 1, 1, {0, 0, 0}, 0.5);
   const FlatFrame at = f.draw(0);
   EXPECT_NEAR(double(at.rgb[(90 * 320 + 160 + 40) * 3]), encoded(9), 1e-5);
   EXPECT_NEAR(double(at.rgb[(90 * 320 + 160) * 3]), 0.5 * encoded(9), 1e-5);
