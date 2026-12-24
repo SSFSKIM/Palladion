@@ -643,6 +643,62 @@ double height(const Paint::Form& f, P2 p, P2 rest) {
   return h;
 }
 
+// What a form's casters take of a light at a place `from` with a height: the way to its lamp is from + s way, s from 0 to 1, or
+// without an end.
+double shadowed(const Paint::Form& f, const Paint::Form::Light& light, const std::array<double, 3>& from) {
+  std::array<double, 3> way = light.lamp;
+  if (!light.far)
+    for (std::size_t k = 0; k < 3; ++k) way[k] -= from[k];
+  if (way[0] == 0 && way[1] == 0 && way[2] == 0) return 0;
+  const double across = std::hypot(way[0], way[1]), w = std::fmax(f.shadow_softness, std::pow(2, -20));
+  double most = 0;
+  for (const auto& c : f.casters) {
+    const double det = c.place[0] * c.place[3] - c.place[1] * c.place[2], scale = std::sqrt(std::fabs(det));
+    for (const auto& q : c.capsules) {
+      // A place of the form seen from a point of the capsule's axis, where the capsule is round and as large as in the form.
+      const auto seen = [&](double s, double u, double out[3]) {
+        const double x = from[0] + s * way[0] - c.place[4], y = from[1] + s * way[1] - c.place[5], z = from[2] + s * way[2] - c.rise;
+        const auto mark = [&](std::size_t k) { return q.from[k] * (1 - u) + q.to[k] * u; };
+        out[0] = scale * ((c.place[3] * x - c.place[2] * y) / det - mark(0));
+        out[1] = scale * ((c.place[0] * y - c.place[1] * x) / det - mark(1));
+        out[2] = (z - scale * mark(2)) / q.flat;
+      };
+      // The square of that distance along the way, |o|^2 + 2 s (o v) + s^2 |v|^2.
+      struct Along {
+        double o2, ov, v2;
+      };
+      const auto along = [&](double u) {
+        double o[3], v[3];
+        seen(0, u, o), seen(1, u, v);
+        Along a{0, 0, 0};
+        for (int k = 0; k < 3; ++k) v[k] -= o[k], a.o2 += o[k] * o[k], a.ov += o[k] * v[k], a.v2 += v[k] * v[k];
+        return a;
+      };
+      const auto ball = [&](double u) {
+        const Along a = along(u);
+        double s = std::fmax(-a.ov / a.v2, 0);
+        if (!light.far) s = std::fmin(s, 1);
+        double at[3];
+        seen(s, u, at);
+        const double r = scale * (q.from[3] * (1 - u) + q.to[3] * u), d = std::hypot(at[0], at[1], at[2]), unit = std::sqrt(a.v2);
+        const double inside = r > d ? std::sqrt((r - d) * (r + d)) : 0;
+        double much = clip((r - d) / w + 0.5) * clip(2 * r / w) * clip(s * unit / w);
+        if (f.shadow_reach != 0) much *= clip((f.shadow_reach - (s - inside / unit) * across) / (0.6 * f.shadow_reach));
+        most = std::fmax(most, much * c.alpha);
+      };
+      ball(0), ball(1);
+      // The least distance to the whole line goes as a parabola of u, known by three of its values.
+      const auto least = [&](double u) {
+        const Along a = along(u);
+        return a.o2 - a.ov * a.ov / a.v2;
+      };
+      const double l0 = least(0), l1 = least(0.5), l2 = least(1), bend = 2 * (l0 - 2 * l1 + l2), fall = 4 * l1 - 3 * l0 - l2;
+      if (bend > 0) ball(clip(-fall / (2 * bend)));
+    }
+  }
+  return most;
+}
+
 Straight drawn_by(const Paint& g, P2 p, const std::function<double()>* random, bool pixels, int draws);
 Straight formed(const Paint& g, P2 p, const std::function<double()>* random, bool pixels, int draws) {
   const Paint::Form& f = *g.form;
@@ -680,6 +736,9 @@ Straight formed(const Paint& g, P2 p, const std::function<double()>* random, boo
   const Place own = place(user);
   double n[3], blue = 0.5;
   normal(own, n);
+  const P2 here = through(g.from_rest, user);
+  const double z = high(own, {0, 0});
+  std::array<double, 3> lies{here.x, here.y, z};  // where the shadows are read, which the form's lift raises
   if (g.image) {
     const Rgba c = beside(g, p, pixels);
     blue = c.b;
@@ -691,11 +750,13 @@ Straight formed(const Paint& g, P2 p, const std::function<double()>* random, boo
       now = centre.now + s.x * (centre.t->now[1] - centre.t->now[0]) + s.y * (centre.t->now[2] - centre.t->now[0]);
     }
     double middle[3];
-    normal({now, centre.rest + way, centre.t}, middle);
+    const Place there{now, centre.rest + way, centre.t};
+    normal(there, middle);
+    const P2 m = through(g.from_rest, now);
+    lies = {(here.x + m.x) / 2, (here.y + m.y) / 2, (z + high(there, {0, 0})) / 2};
     for (int q = 0; q < 3; ++q) n[q] = (1 - f.stroke_share) * n[q] + f.stroke_share * middle[q];
   }
-  const P2 here = through(g.from_rest, user);
-  const double z = high(own, {0, 0});
+  lies[2] += f.shadow_lift;
   double alpha = clip(g.color[3]), c[3];
   for (int q = 0; q < 3; ++q) c[q] = clip(g.color[std::size_t(q)]) * alpha;
   // Of a paint under the lights: its colour as light, and what gleams on it.
@@ -724,6 +785,7 @@ Straight formed(const Paint& g, P2 p, const std::function<double()>* random, boo
       if (l.reach > 0) strength *= l.reach * l.reach / (l.reach * l.reach + far * far);
     }
     double share = clip(strength - l.cut);
+    if (l.shadowed != 0 && share > 0) share *= 1 - l.shadowed * shadowed(f, l, lies);
     if (l.rim_from != 0 || l.rim_to != 0) share *= clip((1 - n[2] - l.rim_from) / (l.rim_to - l.rim_from));
     const double t = grained((l.at - q) / std::fmax(l.softness, std::pow(2, -20)), l.grain, blue);
     Paint stops;

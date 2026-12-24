@@ -17,7 +17,7 @@ World random_world(std::uint64_t seed, bool moves) {
   for (int k = 0; k < n; ++k) {
     WorldLayer l;
     const bool lit = seed > 12000, images = r.one_in(3) || lit;
-    Picture p = testing::random_picture(seed * 31 + std::uint64_t(k), {.groups = r.one_in(2), .images = images, .lit = lit, .edges = seed > 9000 && !lit, .based = lit});
+    Picture p = testing::random_picture(seed * 31 + std::uint64_t(k), {.groups = r.one_in(2), .images = images, .lit = lit, .edges = seed > 9000 && !lit, .based = lit, .cast = lit});
     p.above_white = true;
     for (Draw& d : p.draws)
       if (r.one_in(3)) d.paint.bright = std::exp(r.in(-1, 1.5));

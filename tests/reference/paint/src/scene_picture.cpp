@@ -504,12 +504,26 @@ struct Maker {
       q.lamp = l.lamp;
       q.at = l.at, q.softness = l.softness, q.gain = l.gain, q.reach = l.reach;
       q.on_base = l.on_base, q.factor = l.factor, q.sheen = l.sheen;
+      q.shadowed = l.shadowed;
       if (q.on_base) finite_or_refuse(i, {q.factor[0], q.factor[1], q.factor[2], q.sheen}, "a light's colour");
       out->lights.push_back(std::move(q));
     }
+    out->shadow_reach = f.shadow_reach, out->shadow_softness = f.shadow_softness, out->shadow_lift = f.shadow_lift;
+    for (const auto& c : f.casters) {
+      Paint::Form::Caster q;
+      q.place = c.place, q.rise = c.rise, q.alpha = c.alpha;
+      for (const auto& o : *c.pieces) {
+        if (o.shape != S::FormShape::Capsule || !o.there(c.marks->points)) continue;
+        auto& to = q.capsules.emplace_back();
+        std::copy_n(c.marks->points.begin() + std::ptrdiff_t(4 * std::size_t(o.from)), 4, to.from.begin());
+        std::copy_n(c.marks->points.begin() + std::ptrdiff_t(4 * std::size_t(o.to)), 4, to.to.begin());
+        to.flat = o.flat;
+      }
+      if (!q.capsules.empty()) out->casters.push_back(std::move(q));
+    }
     if (!f.strokes.is_zero()) {
       out->stroke_reach = f.stroke_reach, out->stroke_share = f.stroke_share;
-      if (p.net && f.stroke_share != 0)
+      if (p.net && (f.stroke_share != 0 || !f.casters.empty()))
         for (const Net::Triangle& t : p.net->triangles)
           if (cross(t.rest[1] - t.rest[0], t.rest[2] - t.rest[0]) == 0) refuse(i, "strokes on a net with a triangle that had no area at rest");
       p.wrap = {spread_of(f.strokes_u), spread_of(f.strokes_v)};

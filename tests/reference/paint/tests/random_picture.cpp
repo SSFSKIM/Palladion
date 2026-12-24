@@ -256,6 +256,35 @@ Paint form(Random& r, const Picture& f) {
   return p;
 }
 
+// What takes the lamps from a form's lights: capsules over it, in a space that is turned, mirrored and squashed.
+void cast(Random& r, const Picture& f, Paint::Form& form) {
+  for (int k = 1 + r.below(3); k > 0; --k) {
+    Paint::Form::Caster c;
+    c.place = turned(r, 0.2);
+    const double x = r.in(0.4, 2) * (r.one_in(4) ? -1 : 1), y = r.one_in(2) ? std::fabs(x) : r.in(0.4, 2), size = std::sqrt(std::fabs(x * y));
+    c.place = {c.place[0] * x, c.place[1] * x, c.place[2] * y, c.place[3] * y, c.place[4], c.place[5]};
+    c.rise = r.one_in(3) ? 0 : r.in(0, 8), c.alpha = r.one_in(2) ? 1 : r.unit();
+    const auto mark = [&] { return std::array<double, 4>{r.in(0, f.width) / x, r.in(0, f.height) / y, r.in(-1, 8) / size, (r.one_in(8) ? 0 : r.in(0.5, 5)) / size}; };
+    std::array<double, 4> last = mark();
+    for (int q = 1 + r.below(3); q > 0; --q) {
+      Paint::Form::Piece p;
+      p.from = last, p.to = last = r.one_in(4) ? last : mark();
+      if (r.one_in(4)) p.to[3] = p.from[3];
+      if (r.one_in(8)) p.from[3] *= 0.05, p.to[3] *= 0.05;
+      p.flat = r.in(0.3, 1.5);
+      c.capsules.push_back(std::move(p));
+    }
+    form.casters.push_back(std::move(c));
+  }
+  form.shadow_reach = r.one_in(3) ? 0 : r.in(3, 25);
+  form.shadow_softness = r.one_in(4) ? 0 : r.in(0.05, 4);
+  form.shadow_lift = r.one_in(2) ? 0 : r.unit();
+  for (std::size_t l = 0; l < form.lights.size(); ++l) {
+    if (l > 0 && r.one_in(2)) form.lights[l].far = form.lights[0].far, form.lights[l].lamp = form.lights[0].lamp;
+    form.lights[l].shadowed = r.one_in(4) ? 0 : r.one_in(2) ? 1 : r.unit();
+  }
+}
+
 // The grain's image, some ten of its pixels to one of the picture's or one to ten of them.
 std::shared_ptr<const Pixels> grain(Random& r) {
   auto made = std::make_shared<Pixels>(*strokes(r));
@@ -330,7 +359,7 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
       // Another picture, turned and scaled, blurred by half a pixel to a dozen of the frame's.
       Paint& p = d.paint;
       p.kind = Paint::Kind::Soft;
-      p.source = std::make_shared<const Picture>(random_picture(r.next(), {.strokes = true, .gradients = false, .groups = false, .images = wants.images, .lit = wants.lit, .edges = wants.edges, .based = wants.based}));
+      p.source = std::make_shared<const Picture>(random_picture(r.next(), {.strokes = true, .gradients = false, .groups = false, .images = wants.images, .lit = wants.lit, .edges = wants.edges, .based = wants.based, .cast = wants.cast}));
       const double turn = r.in(0, 6.3), k = std::exp(r.in(-0.5, 0.5)), blur = std::exp(r.in(std::log(0.5), std::log(12.0)));
       p.to_gradient = {k * std::cos(turn), k * std::sin(turn), -k * std::sin(turn), k * std::cos(turn), r.in(-3, 12), r.in(-3, 8)};
       p.sigma = {k * blur, k * blur * (r.one_in(2) ? 1 : r.in(0.5, 2))};
@@ -370,6 +399,11 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
       for (auto& l : made->lights)
         if (!r.one_in(3)) l.on_base = true, l.factor = color(2), l.sheen = r.one_in(2) ? 0 : r.in(0, 0.3);
       d.paint.base = std::make_shared<const Paint>(std::move(b));
+      d.paint.form = std::move(made);
+    }
+    if (wants.cast && d.paint.form) {
+      auto made = std::make_shared<Paint::Form>(*d.paint.form);
+      cast(r, f, *made);
       d.paint.form = std::move(made);
     }
     if (wants.edges) {

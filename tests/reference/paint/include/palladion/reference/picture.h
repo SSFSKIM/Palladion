@@ -151,7 +151,16 @@ struct Paint {
       double at = 0, softness = 0, gain = 1, reach = 0;
       std::array<double, 3> factor{1, 1, 1};  // as light
       double sheen = 0;
+      double shadowed = 0;  // how much of a full shadow it has, 0 to 1
       bool operator==(const Light&) const = default;
+    };
+    // What takes the lamps from it (package.fbs FormPaint): capsules, in a space of their own. `place` leads from there to this
+    // form's, where a height is the square root of its area times as much and `rise` more. `alpha`: how much of it is there.
+    struct Caster {
+      std::vector<Piece> capsules;
+      std::array<double, 6> place{1, 0, 0, 1, 0, 0};
+      double rise = 0, alpha = 1;
+      bool operator==(const Caster&) const = default;
     };
     std::vector<Piece> pieces;  // those that are there; without one, or without a light, it is `color`
     double melt = 0;
@@ -159,6 +168,8 @@ struct Paint {
     double stroke_reach = 0, stroke_share = 0;  // of the image's red and green, along the axes of the drawing at rest
     std::array<double, 3> shade{1, 1, 1};  // as light
     double shade_sheen = 0;
+    std::vector<Caster> casters;
+    double shadow_reach = 0, shadow_softness = 0, shadow_lift = 0;  // a reach of 0 has no end, a softness of 0 a hard edge
     bool operator==(const Form&) const = default;
   };
   Kind kind = Kind::Solid;

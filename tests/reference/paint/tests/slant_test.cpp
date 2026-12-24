@@ -83,7 +83,7 @@ World random_world(std::uint64_t seed, bool moves) {
   const double lens = r.one_in(4) ? 0 : std::exp(r.in(1, 4)), focus = std::exp(r.in(0, 2.5));
   const bool lit = seed > 12000;
   const auto content = [&](std::uint64_t k, bool images) {
-    Picture p = testing::random_picture(seed * 37 + k, {.gradients = r.one_in(8), .groups = r.one_in(3), .images = images, .lit = lit, .edges = seed > 9000 && !lit, .based = lit});
+    Picture p = testing::random_picture(seed * 37 + k, {.gradients = r.one_in(8), .groups = r.one_in(3), .images = images, .lit = lit, .edges = seed > 9000 && !lit, .based = lit, .cast = lit});
     p.above_white = true;
     return std::make_shared<const Picture>(std::move(p));
   };
