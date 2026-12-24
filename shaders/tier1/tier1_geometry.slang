@@ -124,12 +124,13 @@ float3 surfaceColour(Look d, float place) {
 }
 
 // A material's finished numbers at a point, once every image is multiplied in: what a tween or a formula carries past its
-// range is held there. Every path that shades a surface asks this before it reads them. But a lit surface may be stated
-// brighter than one: an author who works out a room's light draws it as colours of 60 under a faint sun. Its matte part is
-// as stated, and only the part that it mirrors is held to one (mirroredStraight).
+// range is held there. Every path that shades a surface asks this before it reads them. But the colour of a lit surface
+// may be stated past its range: an author who works out a room's light draws it as colours of 60 under a faint sun, and one
+// who wants a teal richer than the screen's own gives it less red than none. Its matte part is as stated, and only the part
+// that it mirrors is held (mirroredStraight).
 [ForceInline]
 void holdMaterial(inout Look d) {
-    d.base.rgb = (d.meta.x & kFlagDisplay) != 0u ? saturate(d.base.rgb) : max(d.base.rgb, 0.0);
+    if ((d.meta.x & kFlagDisplay) != 0u) d.base.rgb = saturate(d.base.rgb);
     d.base.a = saturate(d.base.a);
     d.params.x = saturate(d.params.x);
     d.emission = float4(max(d.emission.rgb, 0.0), saturate(d.emission.w));

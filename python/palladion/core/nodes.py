@@ -225,7 +225,7 @@ class Tracked:
 @dataclass(frozen=True, eq=False)
 class ReadTarget:
     """What a Read leaf reads (C3 AD6; package.fbs Read): `node` by identity, a
-    channel ("property", "world", "anchor_box", "points_box"), the property id for
+    channel ("property", "world", "anchor_box", "points_box", "seen"), the property id for
     the property channel, a component, whether it is captured at the start of
     the clip whose expression holds it, and the node whose coordinates a world or box
     read answers in (Read.frame: `node` or an ancestor, by identity; None, the world)."""

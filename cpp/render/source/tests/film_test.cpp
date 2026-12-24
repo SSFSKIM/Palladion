@@ -405,6 +405,55 @@ TEST_F(FilmTest, AFlatPictureStaysSharpBesideOneIn3D) {
   }
 }
 
+// A shot lit from all round has nodes that are made from other descriptions than the frame's, its key views' (Described::others):
+// they stay theirs under a mix, whichever side the shot is on.
+TEST_F(FilmTest, ADissolveKeepsWhatAShotsNodesAreMadeFrom) {
+  const auto lit = [](double level) -> Scene {
+    eval::test::Package p;
+    p.t().root = p.frames(4);
+    p.camera();
+    p.pkg->composition->nodes[p.mesh(0)]->domain = schema::RadiometricDomain::SceneReferred;
+    p.base(p.light(0, schema::LightKind::Sky), schema::PropertyId::Illuminance, eval::test::constant({level}));
+    auto package = eval::test::build(p);
+    if (!package) return nullptr;
+    ir::Diagnostics diag;
+    return scene::OpenedScene::open(std::move(package->file), diag);
+  };
+  const Scene flat = flat_shot(2, 2), sky = lit(1), dim = lit(.5);
+  ASSERT_TRUE(flat && sky && dim);
+  constexpr auto c = gpu::DeviceClass::VulkanCore;
+  Parts parts;
+  parts.rays = true;
+  with.registry = make_registry(c, parts);
+  auto facts = gpu::trace::factsFor(c);
+  facts.rays.enabled = true;
+  schema::PresetT preset = graph::builtin_preset("preview", *with.registry).value();
+  preset.settings->output_width = 64, preset.settings->output_height = 36;
+  with.preset = std::make_shared<const graph::ResolvedPreset>(graph::resolve_preset(preset, *with.registry, c, facts).value());
+  const std::vector<Shot> shots{shot("flat", flat, 0, 1), shot("sky", sky, 0, 1), shot("dim", dim, 0, 1)};
+  const auto own = [&](std::size_t k) { return alone(shots[k])->describe(0, 0)->others; };
+  const auto first = own(1), second = own(2);
+  ASSERT_FALSE(first.empty() || second.empty());
+  FilmSource film(shots, with, {{1, {{Mix::Frame{0, 0}, Mix::Frame{1, 0}, {}, 1, 2}}}, {2, {{Mix::Frame{1, 0}, Mix::Frame{2, 0}, {}, 1, 2}}}});
+  ASSERT_EQ(film.positions(), 5u);
+  for (const std::uint32_t pos : {1u, 3u}) {
+    SCOPED_TRACE(pos);
+    const auto d = film.describe(0, pos);
+    ASSERT_EQ(d->refusal, "");
+    ASSERT_EQ(d->graph->picture().kind->id, loop::kMix);
+    std::set<ir::Hash> nodes, named;
+    for (const auto& n : d->graph->nodes()) nodes.insert(n.hash);
+    for (const auto& [node, data] : d->others) {
+      EXPECT_TRUE(nodes.contains(node)) << "of a node that isn't the graph's";
+      EXPECT_TRUE(data);
+      named.insert(node);
+    }
+    for (const auto* side : {&first, &second})
+      if (pos == 3 || side == &first)
+        for (const auto& [node, data] : *side) EXPECT_TRUE(named.contains(node));
+  }
+}
+
 // Whose buffer sizes a frame takes (loop::Described): its scene's by the name it was opened with, whatever its bytes are, or
 // by those where it has none; a mix's those of its two pictures as a pair, which are neither's alone.
 TEST_F(FilmTest, AFrameIsSizedAsItsScene) {

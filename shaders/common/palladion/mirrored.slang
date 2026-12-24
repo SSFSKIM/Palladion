@@ -14,11 +14,11 @@ float viewCosine(float3 n, float3 v) {
     return max(mad(n.z, v.z, mad(n.y, v.y, x)), 1e-4);
 }
 // The share mirrored straight on: 0.04 of every colour where there is no metal, the metal's colour where there is. Held to
-// one, or each bounce would add to the light (manyBounces).
+// its range, or each bounce would add to the light (manyBounces).
 [ForceInline]
 float3 mirroredStraight(float3 base, float metal) {
     precise float rest = 0.04 * (1.0 - metal);
-    return mad(min(base, 1.0), float3(metal), float3(rest));
+    return mad(saturate(base), float3(metal), float3(rest));
 }
 
 // Of GGX with height-correlated Smith visibility, summed over all directions the light comes from.

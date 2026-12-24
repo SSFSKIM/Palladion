@@ -1697,13 +1697,14 @@ class _Emitter:
                 self.b.PrependUOffsetTRelative(o)
         return self.b.EndVector()
 
-    def anchor_index(self, p: T.TimePoint, c: T.Constraint) -> int:
+    def anchor_index(self, p: T.TimePoint, c: T.Constraint | N.Node) -> int:
         if p.kind == 0:
             return 0
         table = self.cue_index if p.kind == 3 else self.interval_index
         if id(p.target) not in table:
             what = "cue" if p.kind == 3 else "interval"
-            raise SceneInvalid(f"a constraint names {'a' if p.kind == 3 else 'an'} {what} of another scene: name "
+            who = "a constraint" if isinstance(c, T.Constraint) else _named(c)
+            raise SceneInvalid(f"{who} names {'a' if p.kind == 3 else 'an'} {what} of another scene: name "
                                f"this scene's (`scene.{'cue' if p.kind == 3 else 'beat'}(...)`)", c.site)
         return table[id(p.target)]
 
