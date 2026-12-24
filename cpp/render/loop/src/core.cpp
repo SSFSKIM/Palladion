@@ -120,6 +120,7 @@ const char* name(Mutation m) {
     case Mutation::WaitSkipsRestart: return "wait-skips-restart";
     case Mutation::KeepFinishedClaims: return "keep-finished-claims";
     case Mutation::GenerationStartsOver: return "generation-starts-over";
+    case Mutation::TakenOverUnnamed: return "taken-over-unnamed";
     case Mutation::LoadRefusedAsBudget: return "load-refused-as-budget";
     case Mutation::LoadBesideFrames: return "load-beside-frames";
     case Mutation::EvictPinnedRange: return "evict-pinned-range";
@@ -658,8 +659,7 @@ Resolved Core::resolve(AttemptId att, Key key) {
   Claim& c = at->second;
   const PositionKey pk = a ? pkey(*a) : PositionKey{};
   const auto claim = [&] {
-    if (c.gen && c.state != ClaimState::Failed && c.state != ClaimState::Abandoned)
-      ;  // a takeover: the generation moves below
+    if (config_.mutation != Mutation::TakenOverUnnamed) pass(key, c, c.state);  // a takeover ends one that stood
     if (fresh) c.gen = genFloor_;
     else pastReaders_.push_back(ReaderCount{key, c.gen, std::uint32_t(c.consumers.size())});
     ++c.gen;
@@ -793,7 +793,7 @@ std::uint64_t Core::renewFailedProducer(AttemptId att, Key key) {
 std::uint64_t Core::openAnew(Attempt& a, Key key, ClaimState left, ClaimState next) {
   Claim& c = claims_.at(key);
   const auto old = std::pair{key, c.gen};
-  c.state = left;
+  pass(key, c, left);
   wakeWaiters(c);
   std::erase(a.claims, old);
   resolve(a.id, key);  // failed or abandoned: a new Publish, preserving the old generation's reader count
@@ -827,7 +827,7 @@ bool Core::evictProduct(Key key, std::uint64_t generation) {
   }
   // The next resolve publishes a new generation. Never leave a Trusted claim naming an empty store slot.
   // This eviction is part of the probe, before its outstanding sample.
-  it->second.state = ClaimState::Abandoned;
+  pass(key, it->second, ClaimState::Abandoned);
   loose_.push_back(key);
   return true;
 }
@@ -845,6 +845,11 @@ Visits Core::visits() const {
   for (const Stream& s : streams_.uncounted()) v.positions += s.positions.visited();
   v.live = attempts_.visited();
   return v;
+}
+
+void Core::pass(Key key, Claim& c, ClaimState state) {
+  if (c.gen && c.state != ClaimState::Failed && c.state != ClaimState::Abandoned) passed_.emplace_back(key, c.gen);
+  c.state = state;
 }
 
 void Core::wakeWaiters(Claim& c) {
@@ -872,7 +877,7 @@ void Core::abandonClaims(Attempt& a) {
     Claim& c = it->second;
     if (c.gen != gen || c.producer != a.id) continue;
     if (c.state == ClaimState::Trusted || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) continue;
-    c.state = ClaimState::Abandoned;
+    pass(key, c, ClaimState::Abandoned);
     tally_.add(&CoreCounters::abandoned);
     wakeWaiters(c);
   }
@@ -939,6 +944,7 @@ void Core::kill(Attempt& a, Death d) {
   }
   ++returnsEpoch_;
   a.death = d;
+  editsAlive_ -= a.cls == Class::Edit;
   if (config_.mutation != Mutation::OrderKeepsDead) orderStands_ = false;
   if (lead_.deviceTurn == a.id && config_.mutation != Mutation::DeviceTurnOutlivesWinner) lead_.deviceTurn = 0;
   if (lead_.productTurn == a.id) lead_.productTurn = 0;
@@ -1041,7 +1047,11 @@ void Core::maybeGone(Attempt& a) {
 }
 
 void Core::collect() {
-  for (const AttemptId id : gone_) attempts_.erase(id);
+  for (const AttemptId id : gone_) {
+    const Attempt& a = attempts_.at(id);
+    editsAlive_ -= a.cls == Class::Edit && a.death == Death::None;
+    attempts_.erase(id);
+  }
   if (!gone_.empty()) orderStands_ = false;
   gone_.clear();
   if (config_.mutation == Mutation::KeepFinishedClaims) loose_.clear();
@@ -1135,6 +1145,9 @@ std::string Core::indexFault() const {
       if (revocableSets(it->second, s) == keptPins_->free && pinToRevoke(it->second, s, keptPins_->need, keptPins_->free, walked))
         return "pins kept that would make the winner's room";
     }
+  std::uint32_t edits = 0;
+  for (const auto& [id, a] : attempts_) edits += a.death == Death::None && a.cls == Class::Edit;
+  if (edits != editsAlive_) return "the edits' attempts alive";
   if (jobs != openJobs_) return "the open jobs";
   if (streams != openStreams_) return "the open streams";
   if (open != openRanges_) return "the ranges not settled";
@@ -1686,7 +1699,7 @@ void Core::onInstantiated(const Event& e) {
     Claim& c = claims_.at(key);
     if (c.producer == a->id && c.state != ClaimState::Abandoned && c.state != ClaimState::Failed &&
         c.state != ClaimState::Trusted) {
-      c.state = ClaimState::Abandoned;
+      pass(key, c, ClaimState::Abandoned);
       tally_.add(&CoreCounters::abandoned);
       wakeWaiters(c);
     }
@@ -3573,7 +3586,7 @@ void Core::judge(Attempt& a) {
           if (key == *u.spec.publishes) {
             Claim& c = claims_.at(key);
             if (c.gen == gen && c.producer == a.id) {
-              c.state = ClaimState::Failed;
+              pass(key, c, ClaimState::Failed);
               wakeWaiters(c);
             }
           }
@@ -3592,7 +3605,7 @@ void Core::judge(Attempt& a) {
             Claim& c = claims_.at(key);
             if (c.gen == gen && c.producer == a.id && c.state != ClaimState::Failed &&
                 c.state != ClaimState::Abandoned) {
-              c.state = ClaimState::Failed;
+              pass(key, c, ClaimState::Failed);
               wakeWaiters(c);
             }
           }
@@ -3756,7 +3769,7 @@ void Core::onTrustCount(const Event& e) {
         u.trusted = true;
       } else if (!clean) {
         tally_.add(&CoreCounters::trustWithheld);
-        c.state = ClaimState::Failed;  // retired: losing a valid hit is safe
+        pass(key, c, ClaimState::Failed);  // retired: losing a valid hit is safe
       }
       wakeWaiters(c);
     }
@@ -5228,7 +5241,7 @@ bool Core::advance(Attempt& a, bool winner) {
             former->reresolve = true;
             std::erase_if(former->claims, [&](const auto& k) { return k.first == key; });
           }
-          c.state = ClaimState::Abandoned;
+          pass(key, c, ClaimState::Abandoned);
           loose_.push_back(key);
           tally_.add(&CoreCounters::takeovers);
           a.reresolve = true;
@@ -5307,6 +5320,7 @@ void Core::startAttempts() {
     attRecords_[a.id] = AttemptRecord{jid, st.index, p, a.cold, Cause::None};
     pos.current = a.id;
     tally_.add(&CoreCounters::attempts);
+    editsAlive_ += a.cls == Class::Edit;
     attempts_[a.id] = std::move(a);
     orderStands_ = false;
     guard(attempts_[pos.current], false);
@@ -5508,6 +5522,7 @@ void Core::takeOver(Attempt& w, AttemptId victim) {
 std::set<AttemptId> Core::lentEdit() const {
   std::set<AttemptId> lent;
   if (config_.editDependency != EditDependency::Inherit || config_.mutation == Mutation::NoEditDependency) return lent;
+  if (!editsAlive_) return lent;
   for (bool grew = true; grew;) {
     grew = false;
     for (const auto& [id, a] : attempts_) {
@@ -5533,6 +5548,7 @@ Class Core::effClass(const Attempt& a) const {
 // Edit attempts (or masters lent an edit's class) whose current round is not yet submitted: while any is, no master
 // unit is granted (S5, S6).
 std::uint32_t Core::editUnsubmitted() const {
+  if (!editsAlive_) return 0;
   const std::set<AttemptId> lent = lentEdit();
   std::uint32_t n = 0;
   for (const auto& [id, a] : attempts_) {

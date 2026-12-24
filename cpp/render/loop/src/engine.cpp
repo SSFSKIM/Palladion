@@ -738,7 +738,6 @@ Config configFor(gpu::Device& d, const EngineOptions& o) {
       const double x = std::strtod(v, nullptr);
       if (x > 0) c.loadCeiling = std::uint64_t(x * 100 + 0.5);
     }
-  c.log = true;
   return c;
 }
 }  // namespace
@@ -1216,7 +1215,7 @@ Engine::Holding Engine::holding() {
   Holding h;
   h.attempts = atts_.size();
   h.products = products_.size();
-  h.claimsLooked = claimsLooked_;
+  h.passedLooked = passedLooked_;
   h.frames = frames_.size();
   for (const auto& [id, j] : jobs_) h.described += j->described.size();
   for (const auto& [id, a] : atts_)
@@ -1767,7 +1766,7 @@ std::vector<ir::Hash> sharedKeys(const Described& d, const graph::ResolvedPreset
 // Drop an instance after its final trust check (commit reads the job's description, not the instance)
 // or when its attempt is gone, a passed product generation (a reader holds it through its instance),
 // and the description of a committed position (its attempts hold their own).
-// Its cost follows what the engine holds, never what the core remembers: the claims looked at are the held products'.
+// Its cost follows what ended and the attempts alive, not what is stored nor what the core remembers.
 void Engine::reclaim() {
   bool ended = false;  // a job the reaper has not let go of
   Over over;
@@ -1776,21 +1775,16 @@ void Engine::reclaim() {
     std::lock_guard cl(coreM_);
     std::lock_guard l(eM_);
     over = takeGone();
-    claimsLooked_ = 0;
-    for (auto it = products_.begin(); it != products_.end();) {
-      const auto& [key, gen] = it->first;
-      const auto c = core_.claims().find(key);
-      ++claimsLooked_;
-      // A claim leaves the core once its generation has ended and no attempt names it: one that isn't there has passed.
-      const bool passed = c == core_.claims().end() || gen != c->second.gen || c->second.state == ClaimState::Failed ||
-                          c->second.state == ClaimState::Abandoned;
-      if (!passed) {
-        ++it;
-      } else {
-        over.products.push_back(std::move(it->second.product));
-        ++dropping_;
-        it = products_.erase(it);
-      }
+    // Only the generations that passed since the last step: a store may hold thousands that stand, and this runs at every
+    // step. None enters the store once it passed (Resolver::ask adds what the core's answer names, under both locks), and
+    // some of these have left it already, or never were in it.
+    for (const auto& which : core_.takePassed()) {
+      ++passedLooked_;
+      const auto it = products_.find(which);
+      if (it == products_.end()) continue;
+      over.products.push_back(std::move(it->second.product));
+      ++dropping_;
+      products_.erase(it);
     }
     for (const JobId id : accepted_) {
       JobRt& j = *jobs_.at(id);

@@ -5053,6 +5053,7 @@ TEST(Past, GenerationStartsOver) {
   w.cancels = 1;
   expectRed(w, Mutation::GenerationStartsOver, "single flight:");
 }
+TEST(Past, TakenOverUnnamed) { expectRed(winnerOnProducerWaitingOnClaim(), Mutation::TakenOverUnnamed, "passed: "); }
 TEST(Past, OrderKeepsDead) { expectRed(editInDeviceCreation(), Mutation::OrderKeepsDead, "index: the attempts in their order"); }
 TEST(Past, SettledRangeStaysOpen) { expectRed(deviceWorld(true), Mutation::SettledRangeStaysOpen, "index: the ranges not settled"); }
 

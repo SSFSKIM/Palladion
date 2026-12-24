@@ -696,9 +696,11 @@ class World {
     std::map<Core::PositionKey, Stamps> positions;  // each position record's timestamps
     std::vector<std::pair<AttemptId, AttemptRecord>> attempts;
     std::vector<Failure> failures;                          // per cfg.jobs
+    std::vector<Generation> standing;                       // the claims' generations that have not ended
   };
   RecordsBefore recordsBefore(const Core& core) const;
   std::string recordStep(const Core& core, const RecordsBefore& before, std::optional<std::uint64_t> eventNs) const;
+  std::string passedStep(Core& core, const RecordsBefore& before) const;
   std::string deviceFinality(const Core& core, const JobPlan& jp) const;
   void digestRecord(std::vector<std::uint64_t>& w, const Core& core) const;
   bool lastCoreStep = false;                      // the action just applied was a core step (not state: no digest)

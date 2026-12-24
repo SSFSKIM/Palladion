@@ -3257,6 +3257,7 @@ void World::apply(Core& core, const Action& a) {
           if (core.attemptDead(en.att)) ++witness_.revokedAfterGrant;
   }
   if (violation.empty()) violation = recordStep(core, before, eventNs);
+  if (violation.empty()) violation = passedStep(core, before);
   const Core::Counters& c = counters(core);
   witness_.takeovers = std::max(witness_.takeovers, c.takeovers);
   witness_.runnableWaits = std::max(witness_.runnableWaits, c.runnableWaits);
@@ -4111,7 +4112,23 @@ World::RecordsBefore World::recordsBefore(const Core& core) const {
     b.positions.emplace(k, Stamps{r.gpuDoneNs, r.commitNs, r.sinkDoneNs});
   b.attempts.assign(core.attemptRecords().begin(), core.attemptRecords().end());
   for (const JobPlan& jp : cfg.jobs) b.failures.push_back(core.failure(jp.spec.id));
+  for (const auto& [key, c] : core.claims())
+    if (standing(core, {key, c.gen})) b.standing.emplace_back(key, c.gen);
   return b;
+}
+
+// What the core names as passed in this action is what a store has to look at, and all of it: every generation that stood
+// before the action and stands no more, and none that stands.
+std::string World::passedStep(Core& core, const RecordsBefore& before) const {
+  const std::vector<Generation> named = core.takePassed();
+  const auto which = [](const Generation& kg) {
+    return "passed: generation " + std::to_string(kg.second) + " of key " + std::to_string(kg.first);
+  };
+  for (const Generation& kg : before.standing)
+    if (!standing(core, kg) && std::ranges::count(named, kg) != 1) return which(kg) + " passed and was not named once";
+  for (const Generation& kg : named)
+    if (standing(core, kg)) return which(kg) + " was named and stands";
+  return {};
 }
 
 std::string World::recordStep(const Core& core, const RecordsBefore& before, std::optional<std::uint64_t> eventNs) const {
