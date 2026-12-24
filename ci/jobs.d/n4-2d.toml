@@ -4,9 +4,9 @@
 #   single-threaded on the shared CPU host): (a) validated, over each supported scene's covering subset at 1 and 8
 #   shutter steps: the node's bytes and ids under forced cuts, the boundary cut, every wide-tile width and a held overlay
 #   equal those of the production node on the same device; D8's zeros, two poison patterns (with the ids texture
-#   prefilled) and the negative controls; then (b), only if (a) passed: the cuts over every frame, unvalidated. mac and l4
-#   carry the narrated scenes' blobs (k9.json) and require every scene; linux, which takes no blobs, skips them by name
-#   with the reason.
+#   prefilled) and the negative controls; then (b), only if (a) passed: the cuts over every frame, unvalidated (linux runs
+#   (a) alone: every frame takes lavapipe hours). mac and l4 carry the narrated scenes' blobs (k9.json) and require every
+#   scene; linux, which takes no blobs, skips them by name with the reason.
 [[job]]
 name = "n4-2d"
 hosts = ["mac", "l4"]
@@ -64,7 +64,7 @@ hosts = ["linux"]
 needs = ["build"]
 run = '''tools/bootstrap --require-extra cpu-vulkan || exit $?
 export LP_NUM_THREADS=1
-cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS"'''
+cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover'''
 timeout = 240
 
 # The calibration sitting (D21; on the coordinator's word, Metal on the mini alone): the boundary cut's, N3's stamp-free
