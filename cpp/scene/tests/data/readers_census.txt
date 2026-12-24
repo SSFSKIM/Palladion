@@ -36,7 +36,7 @@ cpp/eval/src/timing.cpp 1
 cpp/eval/src/timing_optimize.cpp 7
 cpp/eval/src/tracks.cpp 0
 cpp/eval/src/trail.cpp 0
-cpp/eval/src/validate.cpp 9
+cpp/eval/src/validate.cpp 12
 cpp/scene/src/blake3_many.h 0
 cpp/scene/src/bridge.cpp 10
 cpp/scene/src/carry.cpp 0

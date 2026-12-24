@@ -960,7 +960,8 @@ class Realizer {
           draws(n, i, sc.time, n.world, step.draws, &sc);
         }
       };
-      GroupRuns runs(e_);
+      const auto at = [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); };
+      GroupRuns runs(e_, Beside(e_.ordered, at));
       const auto apart = [&](std::uint32_t top) {
         const std::optional<FrameLayers::Flat> f = layers_.flat(top, times_[k]);
         if (!f) return;
@@ -974,8 +975,6 @@ class Realizer {
       if (e_.grouped.empty()) {
         paint(k, e_.roots, draw, apart);
       } else {
-        const auto at = [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); };
-        GroupRuns runs(e_, Beside(e_.ordered, at));
         paint(k, e_.roots, [&](std::uint32_t i) {
           const std::size_t before = step.draws.size();
           draw(i);
