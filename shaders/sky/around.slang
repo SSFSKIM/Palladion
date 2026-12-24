@@ -538,7 +538,7 @@ uint2 tookBefore(CastScene scene, float3 from, float3 way, float end, float reac
     q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, end));
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && q.CandidateTriangleRayT() < end)
-            took = min(took + select(q.CandidateTriangleRayT() < reach, uint2(1u), uint2(1u, 0u)) * takes(q.CandidateInstanceID()), kTakesAll);
+            took = min(took + select(q.CandidateTriangleRayT() < reach, uint2(1u), uint2(1u, 0u)) * takes(q.CandidateInstanceID() + q.CandidateGeometryIndex()), kTakesAll);
     return took;
 }
 #endif
@@ -554,7 +554,7 @@ Met meet(CastScene scene, float3 from, float3 way) {
     q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, r);
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            const uint take = takes(q.CandidateInstanceID());
+            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex());
             if (take == 0u) continue;
             const float t = q.CandidateTriangleRayT();
             if (layers < 4u) at[layers] = t, part[layers] = take;
