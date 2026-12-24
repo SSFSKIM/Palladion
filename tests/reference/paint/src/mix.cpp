@@ -167,7 +167,7 @@ Rgba Shader::at(double x, double y, int level) const {
     const Rgba v = field_->at({m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]}, level);
     const double k = held(draw_->alpha), f = held(p.fade);
     if (!p.tinted) return {v.r * f * k, v.g * f * k, v.b * f * k, v.a * f * k};
-    const double a = held(p.inverse ? 1 - f * v.a : f * v.a) * k;
+    const double a = held(p.inverse ? 1 - v.a : v.a) * f * k;
     return {held(p.color[0]) * a, held(p.color[1]) * a, held(p.color[2]) * a, a};
   }
   double t;

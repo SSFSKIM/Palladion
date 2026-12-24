@@ -241,6 +241,7 @@ def test_a_blurred_picture_is_its_source_spread_where_it_lies(tmp_path):
     glow = N.WholePicture(soft, soft)
     glow.translation, glow.fill_opacity = (1., 0., 0.), 1.  # where the user stands is no matter: a picture lies where its source lies
     hidden = N.Group(box(-1, -1, 1, 1, (1, 1, 0)))
+    hidden.opacity = .5
     hidden.group_part = fb.Part.Source
     hidden.translation, hidden.scale = (4., 1., 0.), (2., 2., 1.)
     shade = N.SoftPicture(hidden, tinted=True, inverse=True)
@@ -254,7 +255,7 @@ def test_a_blurred_picture_is_its_source_spread_where_it_lies(tmp_path):
     a = .5 * spread(1., -1.2, .3)
     close(at(image, -4, -.2), over((1, 0, 0), a))
     close(at(image, 4, 1), GROUND)
-    a = 1 - spread(1.7, .5, .4, half=2.)  # twice as large, and so is its blur
+    a = .5 * (1 - spread(1.7, .5, .4, half=2.))  # twice as large, and so is its blur; the fade is on what is painted
     close(at(image, 5.7, 1.5), over((0, 0, 1), a))
     close(at(image, 6.2, 1.5), GROUND)
 
