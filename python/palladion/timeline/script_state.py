@@ -281,21 +281,47 @@ def _touched(item) -> list:
     return list(grouped()) if callable(grouped) else list(getattr(item, "mobjects", ()) or ())
 
 
-def _values_only(item) -> set:
+def _values_only(item) -> tuple[set, set]:
     """The ids of the trackers' nodes a leaf changes where it changes nothing else (an act, `hand.animate.set(fist=1)`,
-    `girl["left elbow"].animate.rotate(a)`); none where it changes anything of an object itself."""
+    `girl["left elbow"].animate.rotate(a)`), none where it changes anything of an object itself; and of those it reads as it
+    starts, through what follows them (the hand it reaches for)."""
     from palladion.core import Tracker
     from palladion.mobject.animate import AnimationBuilder
 
     if getattr(type(item), "_SETS_VALUES", False):
-        return {id(h.node) for h in item._handles() if isinstance(h.node, Tracker)}
+        return {id(h.node) for h in item._written()}, set()
     if type(item) is not AnimationBuilder or not getattr(item.mobjects[0], "_SETS_VALUES", False):
-        return set()  # an ordinary object's changes are not worked out before their time
+        return set(), set()  # an ordinary object's changes are not worked out before their time
     try:
-        nodes = [c.node for c in item.changes()]
+        changes = item.changes()
     except (TypeError, ValueError, NotImplementedError):  # it says why where it is carried out
-        return set()
-    return {id(n) for n in nodes} if all(isinstance(n, Tracker) for n in nodes) else set()
+        return set(), set()
+    if not all(isinstance(c.node, Tracker) for c in changes):
+        return set(), set()
+    return {id(c.node) for c in changes}, _values_read([c.destination for c in changes])
+
+
+def _values_read(values) -> set:
+    """The ids of the trackers' nodes that `values` read, through whatever follows them."""
+    from palladion.core import Tracker
+    from palladion.expr.containers import expressions
+
+    from .presence import _read_targets, _stated_exprs
+
+    out, seen, exprs = set(), set(), expressions(values, [])
+    while exprs:
+        found, exprs = _read_targets(exprs), []
+        for t in found:
+            n = t.node
+            while n is not None and id(n) not in seen:
+                seen.add(id(n))
+                if isinstance(n, Tracker):
+                    out.add(id(n))
+                if (figure := n.__dict__.get("_figure")) is not None:  # a joint's: its expressions as they now are
+                    figure()._settle()
+                exprs += _stated_exprs(n)
+                n = n.parent
+    return out
 
 
 def _written(item) -> str:
@@ -577,7 +603,7 @@ class ScriptState:
                 continue
             out.add(id(x))
             held = held or _marked(x, "_taken_by", _taken_node) is not None or id(x.node) in self._read
-            stack.extend(x._taken_with())
+            stack.extend((*x._taken_with(), *x._held_with()))
             if not x.__dict__.get("_lazy"):
                 stack.extend(x._submobjects)
         return out if held or reaches([fn for x in self.with_updaters() for fn in _functions(self, x)], out) else None
@@ -1320,14 +1346,16 @@ class ScriptState:
         def standing(h):
             return h if self._occupants is None else self._occupants.view(h)
 
-        values: dict[int, set] = {}
+        values: dict[int, tuple] = {}
 
         def apart(i, j):
-            """Whether the two change nothing but values, and not the same ones: two arms of one figure."""
+            """Whether the two change nothing but values, and neither one that the other changes or starts from: two arms of one
+            figure."""
             for k in (i, j):
                 if k not in values:
                     values[k] = _values_only(leaves[k].item)
-            return bool(values[i] and values[j]) and values[i].isdisjoint(values[j])
+            (a, reads), (b, others) = values[i], values[j]
+            return bool(a and b) and a.isdisjoint(b) and reads.isdisjoint(b) and others.isdisjoint(a)
 
         chains = _Chains(uses, before)
         swaps: dict[int, list] = {}  # an object -> the replacements that write it
@@ -1675,9 +1703,10 @@ class ScriptState:
                 return _partway(r)
             return _Decision.partial(_touched(item), _POINTS, "leaves its points aligned to another shape's, which "
                                                               "this build does not follow at the script's line")
-        if getattr(kind, "_SETS_VALUES", False):  # values, each with where it goes (`Change.destination`)
+        if getattr(kind, "_SETS_VALUES", False):  # values, each with where it is as the play ends (`Change.destination`)
             r = _ends(item, 1.0, end)
-            return _NOOP_DECISION if r == 0.0 else _Decision.edit(item.mobjects[0], ()) if r == 1.0 else _partway(r)
+            return _NOOP_DECISION if r == 0.0 else _partway(r) if r is None or end is not None and r != 1.0 else \
+                _Decision.edit(item.mobjects[0], ())
         if hasattr(kind, "_points_at_end"):  # the subject's own points, each where the item says
             r = _ends(item, 1.0, end)
             if r == 0.0:
@@ -1796,6 +1825,8 @@ class ScriptState:
                                   reads=_PLACING)
             return
         self.touch(d.subject)
+        if (starts := getattr(leaf.item, "_starts_here", None)) is not None:
+            starts(self)
         if d.kind == _POINTS_MOVED:
             return _Moved(self, d.subject, leaf.item)
         try:

@@ -16,12 +16,20 @@ from palladion.mobject.values import fold, point
 NONE3 = (None, None, None)
 
 
+def _script():
+    """The script's account of the film so far, or None: before a play, and where its scene is gone."""
+    from palladion.timeline.script_state import current
+
+    state = current()
+    return None if state is None or state._scene() is None else state
+
+
 def now(values, what: str) -> np.ndarray:
     """Expressions as numbers: at the line of the script that asks, else as the film begins."""
     from palladion.ir.diagnostics import DiagnosticError
-    from palladion.timeline.script_state import CODE, _ValueUnknown, current
+    from palladion.timeline.script_state import CODE, _ValueUnknown
 
-    state = current()
+    state = _script()
     ev = _reader()(what, state)
     a = np.asarray(values, dtype=object)
     try:
@@ -71,12 +79,10 @@ def write(node, prop: str, value) -> None:
     """A property's new expression, on the node and on what stands for it in the script's own account of the film. A value or a
     joint that is written so is nothing but its expressions, whatever is played: `_follows` says that to those who ask what the
     plays left it at."""
-    from palladion.timeline.script_state import current
-
     setattr(node, prop, value)
     if isinstance(node, Tracker):
         node._follows = True
-    state = current()
+    state = _script()
     if state is not None and (shadow := state.memo.get(id(node))) is not None:
         setattr(shadow, prop, value)
 
@@ -107,9 +113,8 @@ class Pair(ValueTracker):
 def place_of(handle) -> tuple[np.ndarray, np.ndarray]:
     """A handle's own transform at this line, in the plane."""
     from palladion.mobject.frame import Frame
-    from palladion.timeline.script_state import current
 
-    state = current()
+    state = _script()
     (a, off), = Frame((handle if state is None else state.state(handle)).node).map_groups([(_PROBE.copy(), NONE3)])
     A, b = _affine(a, off)
     return np.asarray(A, float)[:2, :2], np.array([float(v) for v in b[:2]])
@@ -122,14 +127,10 @@ def all_captured(v) -> bool:
 
 
 def taken() -> bool:
-    from palladion.timeline.script_state import current
-
-    return current() is not None
+    return _script() is not None
 
 
 def current_value(t: ValueTracker):
     """What a value is at this line, a number or what it follows."""
-    from palladion.timeline.script_state import current
-
-    state = current()
+    state = _script()
     return (t if state is None else state.state(t)).node.base("value")[0]

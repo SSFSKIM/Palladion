@@ -16,7 +16,7 @@ from palladion.mobject.values import as_point
 from palladion.theme import constants as C
 from palladion.timeline.animation import Change
 
-from .reads import NONE3, now
+from .reads import NONE3, current_value, now
 
 if TYPE_CHECKING:
     from .posed import Posed
@@ -32,7 +32,7 @@ class Place(Mobject):
         self.name = name
         self._rig = weakref.ref(rig)
         self.node.fill_opacity = self.node.stroke_opacity = 0.0
-        self.node._follows = True  # nothing but its expressions (`reads.write`)
+        self.node._follows = name  # nothing but its expressions (`reads.write`), whatever is played
         self.node.translation = (float(at[0]), float(at[1]), 0.0)
 
     def __repr__(self) -> str:
@@ -57,6 +57,12 @@ class Place(Mobject):
     def _has_own_points(self) -> bool:
         return True
 
+    def _held_with(self) -> list:
+        return [self.rig]
+
+    def add_updater(self, update_function, index=None, call_updater=False):
+        raise NotImplementedError(self.rig._by_values(self))
+
     # It has no paint, and what paints the figure passes it by.
     def _set_paint(self, name: str, value) -> None:
         pass
@@ -78,7 +84,7 @@ class Place(Mobject):
     def _recorded(self, builder, changes: list) -> list:
         """A chain that reaches: a point it is given in the scene is where it is as the chain begins. A hand that reaches for
         nothing yet has its new goal at once, and goes there by how much it reaches; one that is on something goes over."""
-        got = self.rig._hands.get(self.name)
+        got = self.rig._itself._hands.get(self.name)
         if got is None:
             return changes
         much, goals = got
@@ -119,21 +125,16 @@ class Joint(Place):
     @property
     def bend(self):
         """The side an elbow or a knee goes to while its hand or foot reaches, 1 left of the way from the shoulder to the hand
-        and -1 right; None the side it was drawn on."""
-        return self.rig._bends.get(self.name)
+        and -1 right; None where nobody has said it, and set to None the side it goes to by itself."""
+        got = self.rig._itself._bends.get(self.name)
+        said, side = (0.0, 0.0) if got is None else now([current_value(t) for t in got], f"the side of {self!r}").tolist()
+        return side if said else None
 
     @bend.setter
     def bend(self, side) -> None:
-        rig = self.rig
-        if not any(rig._elbow(n) == self.name for n in rig.skeleton.rest):
-            raise ValueError(f"{self!r} is no elbow or knee: `bend` is the side the joint between two bones goes to")
         if side is not None and side not in (-1, 1):
             raise ValueError(f"bend: 1, -1 or None, not {side!r}")
-        if side is None:
-            rig._bends.pop(self.name, None)
-        else:
-            rig._bends[self.name] = float(side)
-        rig._unsettled = True
+        self.rig._bend_to(self, side)
 
     def _refused(self, *_args, **_kwargs):
         raise TypeError(f"{self!r} goes where its limb takes it: turn it (`rotate`), pose the figure (`set_pose`), or let a hand "
