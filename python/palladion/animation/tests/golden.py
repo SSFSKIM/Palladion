@@ -208,16 +208,20 @@ def written(scene: Scene) -> tuple[bytes, dict]:
         return scene.to_wire(), index
 
 
+def _aligned(anim) -> list:
+    shape = vars(getattr(anim, "_morph", anim)).get("_shape")
+    return [] if shape is None else shape.pairs
+
+
 def drawers(anim) -> list:
     """The node that draws each aligned pair of a change of shape, in Manim's order, once its scene was written."""
-    return [p.node for p in getattr(anim, "_morph", anim)._shape.pairs]
+    return [p.node for p in _aligned(anim)]
 
 
 def pairs(anim) -> list:
     """The two ends of each aligned pair, in Manim's order, once its scene was written: each the handle it is taken
     from and whether it is a faded copy of it (Manim's repeated member, or one that comes or goes)."""
-    return [(p.source.handle, p.source.faded, p.target.handle, p.target.faded)
-            for p in getattr(anim, "_morph", anim)._shape.pairs]
+    return [(p.source.handle, p.source.faded, p.target.handle, p.target.faded) for p in _aligned(anim)]
 
 
 class Evaluated:
