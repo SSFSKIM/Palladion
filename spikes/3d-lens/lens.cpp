@@ -2,7 +2,7 @@
 //
 //   pld-lens WORLD WIDTH HEIGHT OUT COMMAND...
 //
-//   exact:NAME,RAYS[,WHAT]   the exact picture, RAYS a pixel; WHAT 1 the lens alone (the middle of the shutter), 2 the shutter alone, 3 both
+//   exact:NAME,RAYS[,WHAT[,FIRST]]   the exact picture, RAYS a pixel, on top of FIRST in the file; WHAT 1 the lens alone (the middle of the shutter), 2 the shutter alone, 3 both
 //   view:RAYS                the view from the lens's middle in the shutter's middle, made or read (OUT.view.*): light in two parts, and their discs
 //   FORM:NAME,K=V...         a form from forms.slang (its kernels are listed in `forms` below)
 // Pictures: OUT.NAME.f32, RGBA floats, scene light. Environment: WINDOW=W,H,X,Y (the whole picture's size, and where
@@ -87,9 +87,17 @@ struct Study {
     g.write(i, v);
     return true;
   }
-  void exact(const std::string& name, U rays, U what) {
+  void exact(const std::string& name, U rays, U what, U first) {
     clear(sum);
-    for (U k = 0; k < rays; k += 4) { Push p = push(); p.a[0] = sum.slot, p.a[1] = 4, p.a[2] = k, p.a[3] = what; g.once([&](VkCommandBuffer c) { run(c, "exact.slang", "csExact", p, gx(), gy()); }); }
+    if (first) {
+      std::ifstream in(out + "." + name + ".f32", std::ios::binary);
+      std::vector<float> v(std::size_t(W) * H * 4);
+      if (!in.read(reinterpret_cast<char*>(v.data()), std::streamsize(v.size() * 4))) fail("nothing to go on from");
+      for (float& x : v) x *= float(first);
+      g.write(sum, v);
+    }
+    rays += first;
+    for (U k = first; k < rays; k += 4) { Push p = push(); p.a[0] = sum.slot, p.a[1] = 4, p.a[2] = k, p.a[3] = what; g.once([&](VkCommandBuffer c) { run(c, "exact.slang", "csExact", p, gx(), gy()); }); }
     auto v = g.read(sum, 4);
     for (std::size_t k = 0; k < v.size(); k += 4) for (int a = 0; a < 4; ++a) v[k + a] /= float(rays);
     std::ofstream o(out + "." + name + ".f32", std::ios::binary);
@@ -119,7 +127,7 @@ int main(int argc, char** argv) try {
     const std::string all = argv[k]; const auto colon = all.find(':'); const std::string kind = all.substr(0, colon);
     std::vector<std::string> v; std::stringstream in(colon == std::string::npos ? "" : all.substr(colon + 1));
     for (std::string x; std::getline(in, x, ',');) v.push_back(x);
-    if (kind == "exact") s.exact(v.at(0), U(std::stoul(v.at(1))), v.size() > 2 ? U(std::stoul(v[2])) : 3);
+    if (kind == "exact") s.exact(v.at(0), U(std::stoul(v.at(1))), v.size() > 2 ? U(std::stoul(v[2])) : 3, v.size() > 3 ? U(std::stoul(v[3])) : 0);
     else if (kind == "view") s.view(U(std::stoul(v.at(0))));
     else {
       std::map<std::string, std::string> set;

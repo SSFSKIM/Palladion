@@ -84,6 +84,42 @@ def clock(folder, frame, out, steps=33):
     print(f"{len(draws)} draws, {len(meshes)} meshes, {sum(len(i) for _, i in meshes)} triangles, focus {cameras[0][13]:.2f}, lens {cameras[0][14]:.3f}, tan {cameras[0][12]:.4f}")
 
 
+def moments(path, out, *, lamps=None, sky=((.05,) * 3,) * 3, focus, radius, exposure=1.):
+    """From study 9's file of a frame's moments (moments.cpp; 64 steps of 65). focus: distance along the axis; radius of the lens; without `lamps` its suns are taken."""
+    b = open(path, "rb").read(); h = np.frombuffer(b, np.uint32, 16); at = 64; W, H, steps, nr, nd, nm = map(int, (h[2], h[3], h[4], h[5], h[6], h[7])); nmat = int(h[10])
+    def get(n, kind=np.float32):
+        nonlocal at
+        v = np.frombuffer(b, kind, n, at); at += 4 * n; return v
+    S, C = get(steps * 88).reshape(steps, 88), get(steps * 16).reshape(steps, 16); get(steps * 2); R = get(nr * 60).reshape(nr, 60); D = get(nd * 4, np.uint32).reshape(nd, 4); M = get(nmat * 12).reshape(nmat, 12); meshes = []
+    for _ in range(nm):
+        n = get(2, np.uint32); bends, each = int(n[0]) >> 31, int(n[0]) & 0x7fffffff; v = get(each * (steps if bends else 1) * 6).reshape(-1, each, 6)[steps // 2 if bends else 0]; meshes.append((v.copy(), get(int(n[1]), np.uint32).reshape(-1, 3).copy()))
+    keep = [d for d in D if not d[2] & 1]; materials, draws = [], []
+    for d in keep:
+        r = R[d[0]]; meta = r[56:60].view(np.uint32); base, emission, params = r[44:48], r[48:52], r[52:56]
+        colour = R[int(meta[3])].reshape(-1, 4)[0, :3] if meta[3] else base[:3]                          # a colour by place: its first
+        shown = bool(meta[0] & 2); materials.append((*((0, 0, 0) if shown else colour), params[0], *(colour if shown else emission[:3]), emission[3])); draws.append((d[1], len(materials) - 1, 1))
+    poses = [[M[d[3] + (s if d[2] & 4 else 0)].reshape(3, 4) for d in keep] for s in range(steps)]; cameras = []
+    for c in C:                                                                                          # origin, perspective, ahead (of the upper left pixel), width, across, height, down, pixel
+        a, x, y = c[4:7], c[8:11], c[12:15]; middle = a + x * W / 2 + y * H / 2; ahead = middle / np.linalg.norm(middle); right, up = x / np.linalg.norm(x), -y / np.linalg.norm(y)
+        cameras.append((*c[:3], *right, *up, *ahead, np.linalg.norm(y) * H / 2 / (middle @ ahead), focus, radius, .05))
+    cameras.append(tuple(2 * np.array(cameras[-1]) - np.array(cameras[-2]))); poses.append(poses[-1])      # the closing instant, which the file leaves out
+    if lamps is None: n = int(h[9]); s = S[0]; lamps = [(*s[12 + 4 * k:15 + 4 * k], 0, 0, 0, math.radians(.27), 0, 0, *(s[44 + 4 * k:47 + 4 * k])) for k in range(n)]
+    write(out, size=(W, H), materials=materials, lamps=lamps, sky=sky, cameras=cameras, draws=draws, poses=poses, meshes=meshes, exposure=exposure)
+    print(f"{len(draws)} draws, {sum(len(i) for _, i in meshes)} triangles, focus {focus}, lens {radius}, tan {cameras[0][12]:.4f}, eye {np.round(cameras[0][:3], 2)}, ahead {np.round(cameras[0][9:12], 3)}")
+
+
+def panel(at, size, lumens, colour, aim):
+    """A rectangle lamp as the engine has it: lumens over an even, matte emitter."""
+    at, aim = np.array(at, float), np.array(aim, float); back = (at - aim) / np.linalg.norm(at - aim); x = np.cross((0, 0, 1), back); x /= np.linalg.norm(x); y = np.cross(back, x)
+    c = np.array(colour, float); light = c / (c @ (.2126, .7152, .0722)) * lumens / (math.pi * size[0] * size[1]); return (*at, *(x * size[0] / 2), *(y * size[1] / 2), *light)
+
+
+GEARBOX_EYE = (4.0005, -8.8725, 1.50375)                                                                  # at frame 300: the file's places count from the eye
+GEARBOX = [(*(np.array(l[:3]) - GEARBOX_EYE), *l[3:]) for l in [panel((-4.8, -3., 4.8), (3.2, 3.2), 1050, (1., .9, .78), (0, 0, 0)), panel((5.2, -2.2, 1.4), (1., 5.), 310, (.62, .8, 1.), (0, 0, -.2)), panel((-6.4, -8.2, .9), (2.6, 4.2), 295, (1., .95, .88), (0, 0, 0))]]
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
     if a[0] == "clock": clock(a[1], int(a[2]), a[3], *map(int, a[4:]))
+    elif a[0] == "gearbox": moments(a[1], a[2], lamps=GEARBOX, sky=((.12, .12, .13), (.08, .08, .085), (.03, .03, .03)), focus=float(a[3]), radius=float(a[4]))
+    elif a[0] == "moments": moments(a[1], a[2], focus=float(a[3]), radius=float(a[4]))
