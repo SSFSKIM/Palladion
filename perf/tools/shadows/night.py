@@ -176,3 +176,12 @@ def classroom_night(s, O, how):
         for j, x in enumerate((-2.1, 2.1)): lv = (lambda t: min(max((t - 1.) * 8, 0), 1) * (.35 + .65 * (abs(math.sin(31 * t)) > .3) if t < 1.8 else 1.)) if (i, j) == (3, 1) else (lambda t: min(max((3.4 - t) * 5, 0), 1)) if i == 0 else ON; p = (x, y, 2.86); s.L.append(Panel(p, (0, 0, -1), (.24, 1.45), 2900, (1., .95, .86), along=(0, 1, 0), clear=.01, level=lv)); put(s, f'tube!{len(s.L) - 1}', box((x - .12, y - .725, 2.865), (x + .12, y + .725, 2.885)), '#ffffff', cast=False, glow=(22, 21, 19))
     walker(s, 'teacher', lambda t: ((-.9 + .55 * t, 3.4), 0.), '#4b5a74', scale=.98); walker(s, 'pupil', lambda t: ((.05, 1.6 - .8 * t), -math.pi / 2), '#7a3f37', hair='#15120f', scale=.86)
     s.lamps = lambda t: s.L; s.ev = -math.log2(1.2) - float(os.environ.get('EV', 6.4)); s.sky = np.array((.4, .55, 1.)) * .3; s.fill = np.array((1., .93, .84)) * 38.; s.reach = 1.2
+
+
+# ---- 4. a shot by an author who knew nothing of this: a bicycle's hub gear under eight suns
+def hub_gear(s, O, how):
+    """hub_gear@FRAME: one frame of perf/c11/unseen/1/hub_gear, all in its place (hub_gear.py writes the parts)."""
+    d = np.load(f'{ROOT}/mesh/hub{how}.npz'); s.kind = 10; s.objs = []; c = d['cam']; s.cam = lambda t: (c[0], c[1], c[2], c[3], float(d['fov'])); s.L = []
+    for i in range(sum(k[0] == 'v' for k in d.files)): m = d[f'm{i}']; put(s, f'part{i}', (d[f'v{i}'].astype(float), d[f't{i}']), tuple(m[:3]), metal=float(m[3]), rough=float(m[4]))
+    for q in d['suns']: s.L.append(Sun(q[:3], .53, 1., q[3:6] * q[6]))
+    s.lamps = lambda t: s.L; s.ev = float(os.environ.get('EV', 0.)); s.bg = (.0024, .003, .005); s.sky = d['sky'][:3] * d['sky'][3]; s.fill = s.sky * .5; s.reach = 8.
