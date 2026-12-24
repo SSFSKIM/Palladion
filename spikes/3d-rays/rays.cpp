@@ -7,8 +7,8 @@
 //   truth:MOMENTS,PLACES[,STEP] the exact picture: PLACES places at each of MOMENTS moments (of STEP alone if given)
 //   agree[:STEP]                rays against the raster's numbers at its own places
 //   edge:NAME,SAMPLES,RAYS,NEAR,STEP   one instant; RAYS more at pixels whose samples see several surfaces (NEAR: or beside one)
-//   look:NAME,VIEWS,PLACES,UNDER,HIDDEN,PATH   the tiles of TILES looked up in VIEWS views (1: in the middle; 2: at 1/4 and 3/4)
-//                               with PLACES places a pixel (4; 16: 12 by rays at edges; 64: a sum of rasters, not timed); UNDER rays
+//   look:NAME,VIEWS,PLACES,UNDER,HIDDEN,PATH[,CONTRAST]   the tiles of TILES looked up in VIEWS views (1: in the middle; 2: at 1/4 and 3/4)
+//                               with PLACES places a pixel (4; 8, 16: 4, 12 by rays at edges, CONTRAST: where colours differ by so much, OKLab x 100; 64: a sum of rasters, not timed); UNDER rays
 //                               a pixel for the layer under the first; at most HIDDEN rays a pixel at the instants that nothing shows;
 //                               PATH: line (straight in the picture, as the engine), three (poses at 0, 1/2 and 1) or exact;
 //                               with a + behind it each thing is followed by itself (BYTHING), else as the engine searches
@@ -413,7 +413,7 @@ struct Gpu {
 
 struct Push { Address scene = 0, list = 0, counts = 0; U step = 0, tiles = 0, a = 0, b = 0; Address mix = 0; };
 static_assert(sizeof(Push) == 48);
-struct Moves { U n; float way; float v[8][4]; U of[8]; float z[8]; };
+struct Moves { U n; float way; float v[8][4]; U of[8]; float z[8][3]; float low[8]; };
 struct Warp { float r[3][4]; };
 struct ViewData { Address there = 0, back = 0, moves = 0; U step = 0; float when = 0, from = 0, to = 1; U pad[2]{}; };
 static_assert(sizeof(ViewData) == 48);
@@ -618,7 +618,7 @@ class Study {
     time(name, passes(false), more.str());
   }
   // One view or two, looked up.
-  void look(const std::string& name, U views, U fine, U under, U hidden, const std::string& path_) {
+  void look(const std::string& name, U views, U fine, U under, U hidden, const std::string& path_, double contrast) {
     const bool by_thing = path_.ends_with('+');
     by_thing_ = by_thing;
     const std::string path = by_thing ? path_.substr(0, path_.size() - 1) : path_;
@@ -626,7 +626,7 @@ class Study {
     const U w = f.width, h = f.height, across = (w + 15) / 16, down = (h + 15) / 16, half = f.steps / 2;
     const std::vector<U> stand = views == 1 ? std::vector<U>{half} : std::vector<U>{half / 2, half + half / 2};
     const U kept = std::stoul(env("STRUCTURES", "4"));  // of 8 moments each
-    const bool singles = under || fine == 16;
+    const bool singles = under || fine == 16 || fine == 8;
     build(hidden ? "m8x" + std::to_string(kept) : "none", 0, 0, singles ? stand : std::vector<U>{});
     const U alone = hidden ? kept : 0;
     choose_pattern(16);
@@ -716,7 +716,7 @@ class Study {
         vkCmdCopyImageToBuffer(c, nearest[v].i, VK_IMAGE_LAYOUT_GENERAL, back.b, 1, &r);
         Gpu::barrier(c);
       });
-      const auto moves = reaching(static_cast<const U*>(back.p), U(first.size()), [&](U s, double t) { return warp(moment(s, stand[v]), moment(s, std::min(t * f.steps, f.steps - 1.))); }, listed, dropped);
+      const auto moves = reaching(static_cast<const U*>(back.p), U(first.size()), [&](U s, double t, bool again) { const M a = moment(s, stand[v]), b = moment(s, std::min(t * f.steps, f.steps - 1.)); return again ? warp(b, a) : warp(a, b); }, listed, dropped);
       data.view[v].moves = keep_(g.upload(moves)).a;
     }
     { g.once([&](VkCommandBuffer c) { const VkClearColorValue none{.uint32 = {~0u, ~0u, ~0u, ~0u}}; const VkImageSubresourceRange r{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}; vkCmdClearColorImage(c, nearest[2].i, VK_IMAGE_LAYOUT_GENERAL, &none, 1, &r); }); }
@@ -749,9 +749,10 @@ class Study {
           continue;
         }
         std::string edges = "-DSAMPLES=4";
-        if (fine == 16) edges += " -DRAYS=12 -DALONE=" + std::to_string(alone + v) + places(4, 12);
+        if (fine == 16 || fine == 8) edges += " -DRAYS=" + std::to_string(fine - 4) + " -DALONE=" + std::to_string(alone + v) + places(4, fine - 4) + (contrast > 0 ? " -DCONTRAST=" + std::to_string(contrast / 100) : "");
+        const std::string shade = edges + (count ? " -DTALLY=1" : "");
         list_.push_back({"view" + n, [=, this](VkCommandBuffer c) { zero(c, list.b); run(c, g.compute("csView", "-DSAMPLES=4"), push(step), (w + 7) / 8, (h + 7) / 8); }});
-        list_.push_back({"edges" + n, [=, this](VkCommandBuffer c) { indirect(c, g.compute("csEdge", edges), push(step), list.b); }});
+        list_.push_back({"edges" + n, [=, this](VkCommandBuffer c) { Push p = push(step); p.counts = counts.a; indirect(c, g.compute("csEdge", shade), p, list.b); }});
         if (v) list_.push_back({"keep", [=, this](VkCommandBuffer c) { run(c, g.compute("csKeep", which), go(step), (w + 7) / 8, (h + 7) / 8); }});
       }
       if (under) list_.push_back({"under", [=, this](VkCommandBuffer c) { Push p = go(stand[0]); p.list = tiles.a; indirect(c, g.compute("csUnder", e), p, tiles.b); }});
@@ -765,7 +766,7 @@ class Study {
     std::ostringstream more;
     const double px = double(ntiles) * 256;
     more << ",\"views\":" << views << ",\"places\":" << fine << ",\"under\":" << under << ",\"hidden\":" << hidden << ",\"path\":\"" << path_ << "\",\"tiles\":" << px / w / h << ",\"instants\":" << n[0] / px << ",\"dropped\":" << dropped
-         << ",\"hidden_share\":" << double(n[1]) / n[0] << ",\"lost_share\":" << double(n[2]) / n[0] << ",\"lost_pixels\":" << n[5] / px << ",\"hidden_rays_a_pixel\":" << n[3] / px << ",\"under_rays_a_pixel\":" << n[4] / px
+         << ",\"hidden_share\":" << double(n[1]) / n[0] << ",\"lost_share\":" << double(n[2]) / n[0] << ",\"lost_pixels\":" << n[5] / px << ",\"hidden_rays_a_pixel\":" << n[3] / px << ",\"under_rays_a_pixel\":" << n[4] / px << ",\"contrast\":" << contrast << ",\"edges\":" << n[6] << ",\"edges_with_rays\":" << n[7]
          << ",\"table_mb\":" << double(table_bytes) / 1e6 << ",\"slots\":" << first.size() << ",\"instances\":" << instances << ",\"top_mb\":" << double(top_bytes) / 1e6;
     if (fine == 64) std::printf("{\"what\":\"arm\",\"name\":\"%s\",\"size\":\"%ux%u\"%s}\n", name.c_str(), w, h, more.str().c_str()), std::fflush(stdout);
     else time(name, passes(false), more.str());
@@ -778,13 +779,31 @@ class Study {
     constexpr U kPath = 9;
     std::vector<Moves> moves(ntiles);
     std::vector<std::vector<Warp>> path(slots);
-    for (U s = 0; s < slots; ++s) for (U i = 0; i < kPath; ++i) path[s].push_back(pose(s, double(i) / (kPath - 1)));
+    for (U s = 0; s < slots; ++s) for (U i = 0; i < kPath; ++i) path[s].push_back(pose(s, double(i) / (kPath - 1), false));
+    std::vector<std::array<Warp, 2>> again(slots);
+    for (U s = 0; s < slots; ++s) again[s] = {pose(s, 0, true), pose(s, 1, true)};
     // Motions of one thing that are alike count once; those of two things never do, so that what creeps by a px is found.
-    struct Start { U of; std::array<float, 4> v; float way, z; };
-    const float like = std::stof(env("LIKE", "2")), close_ = std::stof(env("CLOSE", ".02"));
+    struct Start { U of; std::array<float, 4> v; float way; std::array<float, 3> z; float low = 0; };
+    const float like = std::stof(env("LIKE", "2"));
     const auto far = [](const Start& a, const Start& b) { float d = 0; for (int k = 0; k < 4; ++k) d = std::max(d, std::fabs(a.v[k] - b.v[k])); return d; };
+    const auto through = [](const Warp& m, double px, double py, double depth) {
+      double c[3];
+      for (int k = 0; k < 3; ++k) c[k] = (m.r[k][0] * px + m.r[k][1] * py + m.r[k][2]) * depth + m.r[k][3];
+      return std::array<float, 3>{float(c[0] / c[2]), float(c[1] / c[2]), float(c[2])};
+    };
+    // Whether two depths of one thing lead from about the same places of the shutter's ends to the same ones in the view.
+    const auto alike = [&](const Start& a, const Start& b, std::array<double, 2> open, std::array<double, 2> close) {
+      if (a.of != b.of) return false;
+      if (a.of == ~0u) return true;
+      for (int e = 0; e < 2; ++e) {
+        const auto& at = e ? close : open;
+        const auto p = through(again[a.of][e], at[0], at[1], a.z[2 * e]), q = through(again[a.of][e], at[0], at[1], b.z[2 * e]);
+        if (!(std::fabs(p[0] - q[0]) < like && std::fabs(p[1] - q[1]) < like)) return false;
+      }
+      return true;
+    };
     const auto put = [&](std::vector<Start>& to, const Start& x) {
-      for (Start& y : to) if (y.of == x.of && (by_thing_ ? std::fabs(x.z - y.z) < close_ * std::min(x.z, y.z) || x.z == y.z : far(x, y) < like)) { y.way = std::max(y.way, x.way); return false; }
+      for (Start& y : to) if (y.of == x.of && far(x, y) < like) { y.way = std::max(y.way, x.way); return false; }
       to.push_back(x);
       return true;
     };
@@ -801,28 +820,20 @@ class Study {
             float z = 1e30f;
             if (n[0]) std::memcpy(&z, n + 1, 4);
             const double px = x + .5, py = y + .5;
-            const auto off = [&](U i, float depth) {
-              const auto& r = path[of][i].r;
-              double c[3];
-              for (int k = 0; k < 3; ++k) c[k] = (r[k][0] * px + r[k][1] * py + r[k][2]) * depth + r[k][3];
-              return std::array<float, 2>{float(c[0] / c[2] - px), float(c[1] / c[2] - py)};
-            };
             const bool goes = n[0] && (of || camera_moves);
-            if (goes) for (U i = 0; i < kPath; ++i) way[i] = off(i, z);
+            std::array<float, 3> depths{z, z, z};
+            if (goes) for (U i = 0; i < kPath; ++i) { const auto to = through(path[of][i], px, py, z); way[i] = {float(to[0] - px), float(to[1] - py)}; if (!i) depths[0] = to[2]; if (i + 1 == kPath) depths[2] = to[2]; }
             float length = 0;
             for (U i = 0; i + 1 < kPath; ++i) length += std::hypot(way[i + 1][0] - way[i][0], way[i + 1][1] - way[i][1]);
+            const Start now{of, {way[0][0], way[0][1], way[kPath - 1][0], way[kPath - 1][1]}, length, depths, .99f * std::min({depths[0], depths[1], depths[2]})};
             // By things a start is a thing and a depth: that another's depth would lead there counts as the same.
-            if (by_thing_ && goes) {
+            if (by_thing_) {
               bool same = false;
-              for (Start& s : own) {
-                if (s.of != of) continue;
-                const auto a = off(0, s.z), b = off(kPath - 1, s.z);
-                if (std::max({std::fabs(a[0] - way[0][0]), std::fabs(a[1] - way[0][1]), std::fabs(b[0] - way[kPath - 1][0]), std::fabs(b[1] - way[kPath - 1][1])}) < like) { s.way = std::max(s.way, length), same = true; break; }
-              }
-              if (!same && own.size() < 64) own.push_back({of, {way[0][0], way[0][1], way[kPath - 1][0], way[kPath - 1][1]}, length, z}), ways.push_back(way);
+              for (Start& s : own) if (alike(s, now, {px + way[0][0], py + way[0][1]}, {px + way[kPath - 1][0], py + way[kPath - 1][1]})) { s.way = std::max(s.way, length), s.low = std::min(s.low, now.low), same = true; break; }
+              if (!same && own.size() < 64) own.push_back(now), ways.push_back(way);
               continue;
             }
-            if (own.size() < 64 && put(own, {of, {way[0][0], way[0][1], way[kPath - 1][0], way[kPath - 1][1]}, length, z})) ways.push_back(way);
+            if (own.size() < 64 && put(own, now)) ways.push_back(way);
           }
         for (U m = 0; m < own.size(); ++m) {
           std::vector<U> reached;
@@ -838,7 +849,15 @@ class Study {
             }
           }
           std::sort(reached.begin(), reached.end()), reached.erase(std::unique(reached.begin(), reached.end()), reached.end());
-          for (const U r : reached) if (listed[r] != ~0u && given[listed[r]].size() < 256) put(given[listed[r]], own[m]);
+          for (const U r : reached) {
+            if (listed[r] == ~0u || given[listed[r]].size() >= 256) continue;
+            auto& to = given[listed[r]];
+            if (!by_thing_) { put(to, own[m]); continue; }
+            const std::array<double, 2> middle{r % across * 16. + 8, r / across * 16. + 8};
+            bool same = false;
+            for (Start& s : to) if (alike(s, own[m], middle, middle)) { s.way = std::max(s.way, own[m].way), s.low = std::min(s.low, own[m].low), same = true; break; }
+            if (!same) to.push_back(own[m]);
+          }
         }
       }
     // Where a tile has more than fit, those farthest from each other.
@@ -848,11 +867,14 @@ class Study {
       for (const Start& x : all) m.way = std::max(m.way, x.way);
       dropped += all.size() > 8 ? all.size() - 8 : 0;
       std::vector<float> off(all.size(), 1e30f);
+      std::vector<U> chosen;
       for (U k = 0; k < std::min<std::size_t>(8, all.size()); ++k) {
         const U best = U(std::max_element(off.begin(), off.end()) - off.begin());
-        m.of[m.n] = all[best].of, m.z[m.n] = all[best].z, std::memcpy(m.v[m.n++], all[best].v.data(), 16);
+        chosen.push_back(best);
         for (U j = 0; j < all.size(); ++j) off[j] = j == best ? -1 : std::min(off[j], far(all[j], all[best]) + (all[j].of != all[best].of ? 4 * like : 0));
       }
+      if (by_thing_) std::stable_sort(chosen.begin(), chosen.end(), [&](U a, U b) { return all[a].low < all[b].low; });
+      for (const U k : chosen) m.of[m.n] = all[k].of, m.low[m.n] = all[k].low, std::memcpy(m.z[m.n], all[k].z.data(), 12), std::memcpy(m.v[m.n++], all[k].v.data(), 16);
     }
     return moves;
   }
@@ -1267,7 +1289,7 @@ int main(int argc, char** argv) try {
     else if (what == "truth") s.truth(n(0), n(1), a.size() > 2 ? int(n(2)) : -1);
     else if (what == "agree") s.agree(n(0));
     else if (what == "edge") s.edge(a.at(0), n(1), n(2), n(3), n(4));
-    else if (what == "look") s.look(a.at(0), n(1), n(2), n(3), n(4), a.at(5));
+    else if (what == "look") s.look(a.at(0), n(1), n(2), n(3), n(4), a.at(5), a.size() > 6 ? std::stod(a[6]) : 0);
     else if (what == "blur") s.blur(a.at(0), n(1), a.at(2), n(3), n(4), n(5));
     else fail("no command " + what);
   }
