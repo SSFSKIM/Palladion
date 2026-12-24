@@ -456,6 +456,14 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::BlurSigma: return kind != schema::NodeKind::SoftPicture;
     case schema::PropertyId::ShaderElement: return kind != schema::NodeKind::ShaderValue;
     case schema::PropertyId::ShaderReach: return kind != schema::NodeKind::Shader;
+    case schema::PropertyId::FieldOffset:
+    case schema::PropertyId::FieldSoftness: return kind != schema::NodeKind::FieldPaint;
+    case schema::PropertyId::FieldWeight: return kind != schema::NodeKind::FieldSet;
+    case schema::PropertyId::FormMelt: return kind != schema::NodeKind::Form;
+    case schema::PropertyId::LampReach: return kind != schema::NodeKind::FormLamp;
+    case schema::PropertyId::LightGain: return kind != schema::NodeKind::FormLamp && kind != schema::NodeKind::FormLight;
+    case schema::PropertyId::LightAt:
+    case schema::PropertyId::LightSoftness: return kind != schema::NodeKind::FormLight;
     default: return false;
   }
 }
@@ -505,6 +513,20 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (id == P::BlurSigma) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): blur_sigma", " is a SoftPicture's", "");
+      continue;
+    }
+    if (id == P::FieldOffset || id == P::FieldSoftness || id == P::FieldWeight) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
+             id == P::FieldWeight ? " is a FieldSet's" : " is a FieldPaint's", "");
+      continue;
+    }
+    if (id == P::FormMelt || id == P::LampReach || id == P::LightGain || id == P::LightAt || id == P::LightSoftness) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
+             id == P::FormMelt    ? " is a Form's"
+             : id == P::LampReach ? " is a FormLamp's"
+             : id == P::LightGain ? " is a FormLamp's or a FormLight's"
+                                  : " is a FormLight's",
+             "");
       continue;
     }
     if (id == P::ShaderElement || id == P::ShaderReach) {
@@ -718,6 +740,64 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     return false;
   };
+  // A place a use of an image has within another paint, and its image.
+  const auto check_image = [&](std::uint32_t i, const schema::PaintUse* use, const std::string& what) {
+    if (use->node() >= count || kind(use->node()) != K::ImagePaint)
+      refuse(ir::code("PAINT_INVALID"), i, name(i) + what + " is " + named(use->node()) + ", which is no ImagePaint");
+    if (use->unit() != schema::PaintUnit::User)
+      refuse(ir::code("PAINT_INVALID"), i, name(i) + what + " lies in a box; its unit is User");
+    const auto* m = use->place() ? use->place()->m() : nullptr;
+    if (m && !std::all_of(m->begin(), m->end(), [](double v) { return std::isfinite(v); }))
+      refuse(ir::code("PAINT_INVALID"), i, name(i) + what + " has a place that holds a number that is not finite");
+  };
+  // Light from a form (package.fbs Form, FormLamp, FormPaint, FormLight).
+  const auto check_form = [&](std::uint32_t i, std::int32_t up) {
+    const schema::Node& n = *nodes->Get(i);
+    const auto bad = [&](const std::string& what) { refuse(ir::code("PAINT_INVALID"), i, name(i) + " " + what); };
+    const auto finite = [](std::initializer_list<double> v) { return std::all_of(v.begin(), v.end(), [](double x) { return std::isfinite(x); }); };
+    const K over = up >= 0 ? kind(std::uint32_t(up)) : K::NONE;
+    if (kind(i) == K::FormLight && over != K::FormPaint) bad("lies under no FormPaint");
+    if (over == K::FormPaint && kind(i) != K::FormLight && kind(i) != K::StopList)
+      bad("lies under a FormPaint, which holds its FormLights and StopLists alone");
+    if (over == K::FormLight && kind(i) != K::StopList) bad("lies under a FormLight, which holds a StopList alone");
+    if (over == K::Form) bad("lies under a Form, which holds nothing");
+    if (const schema::Form* f = n.kind_as_Form()) {
+      const std::size_t outputs = f->values() && f->values()->outputs() ? f->values()->outputs()->size() : 0;
+      if (outputs % 4 != 0) bad("has " + std::to_string(outputs) + " values, not four a mark");
+      if (!f->pieces() || f->pieces()->size() == 0) bad("has no pieces");
+      for (std::uint32_t k = 0; f->pieces() && k < f->pieces()->size(); ++k) {
+        const schema::FormPiece& p = *f->pieces()->Get(k);
+        const std::string piece = "has a piece, its " + std::to_string(k) + "th, ";
+        if (p.shape() > schema::FormShape::MAX) bad(piece + "of an unknown shape");
+        else if (p.from() >= outputs / 4 || (p.shape() == schema::FormShape::Capsule && p.to() >= outputs / 4))
+          bad(piece + "that names a mark its values do not give; they give " + std::to_string(outputs / 4));
+        if (!(p.flat() > 0) || !std::isfinite(p.flat())) bad(piece + "whose `flat` is not above 0");
+        const auto* m = p.place() ? p.place()->m() : nullptr;
+        if ((p.shape() == schema::FormShape::Picture) != (p.picture() != nullptr))
+          bad(piece + (p.picture() ? "with a picture that it does not show" : "without the picture it is"));
+        else if (p.picture() && (!(p.width() > 0 && p.height() > 0) || !finite({p.width(), p.height(), p.low(), p.high()}) ||
+                                 (m && !(std::all_of(m->begin(), m->end(), [](double v) { return std::isfinite(v); }) &&
+                                         m->Get(0) * m->Get(3) != m->Get(1) * m->Get(2)))))
+          bad(piece + "whose picture has no area, or a number that is not finite");
+      }
+    }
+    if (const schema::FormPaint* p = n.kind_as_FormPaint()) {
+      if (p->form() >= count || kind(p->form()) != K::Form) bad("lights " + named(p->form()) + ", which is no Form");
+      if (!finite({p->stroke_reach(), p->stroke_share()}) || (p->stroke_reach() > 0) != (p->strokes() != nullptr) || p->stroke_reach() < 0 ||
+          !(p->stroke_share() >= 0 && p->stroke_share() <= 1))
+        bad("has strokes without a reach, a reach without strokes, or a share of them outside 0 to 1");
+      if (p->strokes()) check_image(i, p->strokes(), "'s strokes' image");
+    }
+    if (const schema::FormLight* l = n.kind_as_FormLight()) {
+      if (l->lamp() >= count || kind(l->lamp()) != K::FormLamp) bad("comes from " + named(l->lamp()) + ", which is no FormLamp");
+      if (l->stops() >= count) bad("has no StopList");
+      if (!finite({l->from(), l->to(), l->cut(), l->rim_from(), l->rim_to(), l->grain()}) || !(l->from() < l->to()))
+        bad("has `from` not below `to`, or a number that is not finite");
+      if (l->grain() != 0 && over == K::FormPaint && !nodes->Get(std::uint32_t(up))->kind_as_FormPaint()->strokes())
+        bad("has a grain, which is its FormPaint's strokes', and that has none");
+      if (!(l->rim_from() < l->rim_to()) && !(l->rim_from() == 0 && l->rim_to() == 0)) bad("has `rim_from` not below `rim_to`");
+    }
+  };
   for (std::uint32_t i = 0; i < count; ++i) {
     const schema::Node& n = *nodes->Get(i);
     const std::int32_t up = parent(i);
@@ -762,6 +842,24 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under a GradientStop, which holds nothing");
     if (const std::uint32_t list = stops_of(n); list != 0xFFFFFFFFu && (list >= count || kind(list) != K::StopList))
       refuse(ir::code("PAINT_INVALID"), i, name(i) + " takes its stops from " + named(list) + "; a gradient's stops are a StopList");
+    const bool set = kind(i) == K::FieldSet, in_field = up >= 0 && kind(std::uint32_t(up)) == K::FieldPaint;
+    if (set && !in_field) refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under no FieldPaint");
+    if (in_field && !set && kind(i) != K::StopList)
+      refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under a FieldPaint, which holds its FieldSets and a StopList alone");
+    if (up >= 0 && kind(std::uint32_t(up)) == K::FieldSet)
+      refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under a FieldSet, which holds nothing");
+    if (const schema::FieldSet* s = n.kind_as_FieldSet())
+      if (!std::isfinite(s->distance_low()) || !std::isfinite(s->distance_high()) || !std::isfinite(s->softness_high()) || !(s->softness_high() >= 0))
+        refuse(ir::code("PAINT_INVALID"), i, name(i) + " has an end that is not finite, or a softness below 0");
+    if (const schema::FieldPaint* f = n.kind_as_FieldPaint()) {
+      if (!(f->from() < f->to()) || !std::isfinite(f->to() - f->from()) || !(f->width() > 0 && f->height() > 0) || !std::isfinite(f->width()) ||
+          !std::isfinite(f->height()))
+        refuse(ir::code("PAINT_INVALID"), i, name(i) + " has `from` not below `to`, or a space without an area");
+      if (!std::isfinite(f->grain_strength()) || (f->grain_strength() != 0) != (f->grain() != nullptr))
+        refuse(ir::code("PAINT_INVALID"), i, name(i) + " has a grain without a strength, or a strength without a grain");
+      if (f->grain()) check_image(i, f->grain(), "'s grain");
+    }
+    check_form(i, up);
     const schema::Path2D* path = n.kind_as_Path2D();
     if (path && path->source_type() == schema::PathSource::NONE) {
       const schema::PaintUse* use = path->fill_paint();
@@ -777,9 +875,10 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (!use) continue;
       const std::string what = name(i) + "'s " + (fill ? "fill" : "stroke") + " paint";
       const std::uint32_t of = use->node();
-      const bool soft = of < count && kind(of) == K::SoftPicture, image = of < count && kind(of) == K::ImagePaint;
-      if (of >= count || (kind(of) != K::LinearGradient && kind(of) != K::RadialGradient && !soft && !image)) {
-        refuse(ir::code("PAINT_INVALID"), i, what + " uses " + named(of) + ", which is no gradient, SoftPicture or ImagePaint");
+      const bool soft = of < count && kind(of) == K::SoftPicture, image = of < count && kind(of) == K::ImagePaint,
+                 field = of < count && kind(of) == K::FieldPaint, form = of < count && kind(of) == K::FormPaint;
+      if (of >= count || (kind(of) != K::LinearGradient && kind(of) != K::RadialGradient && !soft && !image && !field && !form)) {
+        refuse(ir::code("PAINT_INVALID"), i, what + " uses " + named(of) + ", which is no gradient, SoftPicture, ImagePaint, FieldPaint or FormPaint");
         continue;
       }
       if (use->place())
@@ -788,9 +887,11 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
             refuse(ir::code("PAINT_INVALID"), i, what + "'s place holds a number that is not finite");
             break;
           }
-      const std::string a = soft ? " is a picture" : image ? " is an image" : " is a gradient";
+      const std::string a = soft ? " is a picture" : image ? " is an image" : field ? " is a field" : form ? " is a form's light" : " is a gradient";
       if (soft && use->unit() != schema::PaintUnit::User)
         refuse(ir::code("PAINT_INVALID"), i, what + a + ", which lies where its source lies, in no box; its unit is User");
+      if (form && use->unit() != schema::PaintUnit::User)
+        refuse(ir::code("PAINT_INVALID"), i, what + a + ", whose form has a place of its own, in no box; its unit is User");
       if (card[i])
         refuse(ir::code("PAINT_UNSUPPORTED"), i, what + a + " on an in-world card, which is not drawn yet");
       else if (path->source_type() == schema::PathSource::LatticeLines)
@@ -1740,6 +1841,12 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::ImagePaint:
       case schema::NodeKind::Shader:
       case schema::NodeKind::ShaderValue:
+      case schema::NodeKind::FieldPaint:
+      case schema::NodeKind::FieldSet:
+      case schema::NodeKind::Form:
+      case schema::NodeKind::FormLamp:
+      case schema::NodeKind::FormPaint:
+      case schema::NodeKind::FormLight:
       case schema::NodeKind::Table:
       case schema::NodeKind::FlexContainer:
       case schema::NodeKind::GridContainer:

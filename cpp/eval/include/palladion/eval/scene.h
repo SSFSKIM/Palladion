@@ -201,14 +201,67 @@ struct EvaluatedPaint {
     Radial,
     Soft,   // the blurred picture of node `source`, whose space `place` takes on
     Image,  // the image `image`, whose unit square `place` takes on
+    Form,   // light on a form: `form`, over `color`
+    Field,  // the light between the sets of `field`; `stops`, `interpolation`, `premultiplied` and `place` are its too
   };
   struct Stop {
     double place = 0;              // in [0, 1], never falling
     std::array<double, 4> color{};  // sRGB-encoded, straight alpha
     bool operator==(const Stop&) const = default;
   };
+  /// A FieldPaint's sets, without those of weight 0, and what is added to their mix.
+  struct FieldSet {
+    ir::Hash picture;
+    std::uint8_t distance = 0, softness = 255;
+    double weight = 0, low = 0, high = 1, softness_high = 0;
+    bool operator==(const FieldSet&) const = default;
+  };
+  struct Field {
+    double from = -.5, to = .5, width = 1, height = 1, offset = 0, softness = 0;
+    std::vector<FieldSet> sets;
+    ir::Hash grain;  // zero: none
+    std::array<double, 6> grain_place{1, 0, 0, 1, 0, 0};
+    std::array<std::uint32_t, 2> grain_size{};
+    double grain_strength = 0;
+    bool keeps_width = true;
+  };
+  /// A FormPaint's (package.fbs): its form as the marks stand, four numbers each, and its lights, their lamps in the form's
+  /// space and their gains with the lamps'. `place` takes that space on. All finite, but the marks of a piece that isn't there.
+  struct FormPiece {
+    schema::FormShape shape = schema::FormShape::Capsule;
+    std::uint32_t from = 0, to = 0;
+    double flat = 1;
+    ir::Hash picture;
+    std::uint8_t channel = 0;
+    std::array<double, 6> place{1, 0, 0, 1, 0, 0};
+    double width = 1, height = 1, low = 0, high = 1;
+    /// Whether it is there, by the marks' radii.
+    bool there(std::span<const double> marks) const {
+      return shape == schema::FormShape::Picture || (marks[4 * from + 3] >= 0 && (shape == schema::FormShape::Swell || marks[4 * to + 3] >= 0));
+    }
+  };
+  struct FormLight {
+    std::vector<Stop> stops;
+    schema::Interpolation interpolation = schema::Interpolation::Encoded;
+    bool premultiplied = false, far = false, add = false;
+    double from = -.5, to = .5, cut = 0, rim_from = 0, rim_to = 0, grain = 0;
+    std::array<double, 3> lamp{};
+    double at = 0, softness = 0, gain = 1, reach = 0;
+  };
+  struct Form {
+    std::shared_ptr<const std::vector<FormPiece>> pieces;
+    std::shared_ptr<const EvaluatedPath> marks;
+    double melt = 0;
+    std::vector<FormLight> lights;
+    ir::Hash strokes;  // zero: none
+    std::array<double, 6> strokes_place{1, 0, 0, 1, 0, 0};
+    std::array<std::uint32_t, 2> strokes_size{};
+    schema::Spread strokes_u = schema::Spread::Pad, strokes_v = schema::Spread::Pad;
+    double stroke_reach = 0, stroke_share = 0;
+  };
   Kind kind = Kind::None;
   std::array<double, 4> color{};
+  std::shared_ptr<const Form> form;
   std::vector<Stop> stops;
   schema::Spread spread = schema::Spread::Pad;
   schema::Interpolation interpolation = schema::Interpolation::Encoded;
@@ -222,6 +275,7 @@ struct EvaluatedPaint {
   bool tinted = false, inverse = false, pixelated = false;
   ir::Hash image;
   std::array<std::uint32_t, 2> size{};  // the image's, in pixels
+  Field field;
   schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // past the image's edges
 };
 /// What a node's fill and stroke use, each absent where its own colour paints it, and what a surface's maps do, by kind.

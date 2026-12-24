@@ -129,7 +129,8 @@ Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> poin
 /// (direct) f32x6 transform, for 1 (in view) f64x6 placement, for 2 (own) f32x6 transform and
 /// f32x6 scene_map; then u8 fill_rule, opt(width, u8 join, u8 cap, f32 miter_limit), the width an
 /// f32 for places 0 and 2 and for place 1 the width in view as an f64; u8 paint kind, f32x4
-/// color, f32 opacity; under a picture then its hash, u8 picture_byte (leaf4.h), f64x6 place and, of a kept one, f32 kept. Written part by part by the Encoder: the definition the direct-store
+/// color, f32 opacity; under a picture then its hash, u8 picture_byte (leaf4.h), f64x6 place and, of a kept one, f32 kept;
+/// under a field or a form its hash; where the paint lies at rest the hash of that. Written part by part by the Encoder: the definition the direct-store
 /// encoder (leaf4.h encode_draw2) is held to.
 Bytes draw2_encoding(const Draw2& d);
 /// A list of stops: its interpolation, whether premultiplied, and each stop's place and colour.

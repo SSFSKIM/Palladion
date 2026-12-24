@@ -1,0 +1,286 @@
+// The paint that a form gives under its lights, against the formulas of its page
+// (docs/doperpowers/specs/2026-12-24-c2-form-light-design.md) in binary64.
+#include <gtest/gtest.h>
+
+#include <random>
+
+#include "rest_scenes.h"
+
+namespace palladion::render::coverage2d {
+namespace {
+using namespace testing;
+using scene::FormPiece;
+using scene::FormUse;
+using Shape = FormPiece::Shape;
+
+std::shared_ptr<const scene::StopList> list_of(scene::Vec4 a, scene::Vec4 b) {
+  return scene::make_stop_list({{0, a}, {1, b}}, schema::Interpolation::Encoded, false);
+}
+FormPiece capsule(std::array<double, 4> from, std::array<double, 4> to, double flat = 1) { return {.from = from, .to = to, .flat = flat}; }
+FormPiece swell(std::array<double, 4> at) { return {.shape = Shape::Swell, .from = at, .to = at}; }
+
+struct Height {
+  double melt;
+  std::vector<FormPiece> pieces;
+  std::function<double(double, double)> picture;  // of a Shape::Picture, in the form's space
+
+  static double of(const FormPiece& p, double x, double y) {
+    const double ex = p.to[0] - p.from[0], ey = p.to[1] - p.from[1], square = ex * ex + ey * ey, dx = x - p.from[0], dy = y - p.from[1];
+    const double raw = square > 0 ? (dx * ex + dy * ey) / square : 0, t = std::clamp(raw, 0., 1.), d = std::hypot(dx - t * ex, dy - t * ey);
+    double s = 0;
+    if (square > 0) {
+      const double w = std::min(.5, std::max(p.from[3], p.to[3]) / std::sqrt(square));
+      const auto up = [&](double v) { return v <= -w ? 0 : v >= w ? v : (v + w) * (v + w) / (4 * w); };
+      s = up(raw) - up(raw - 1);
+    }
+    const double z = p.from[2] + s * (p.to[2] - p.from[2]), r = p.from[3] + s * (p.to[3] - p.from[3]), join = r * 2.25 / std::sqrt(6.0625);
+    return z + p.flat * (d <= join ? std::sqrt(r * r - d * d) : std::sqrt(6.0625) * r - 2.25 * d);
+  }
+  double operator()(double x, double y) const {
+    double h = -INFINITY;
+    for (const FormPiece& p : pieces) {
+      if (p.shape == Shape::Swell) {
+        const double left = 1 - (std::pow(x - p.from[0], 2) + std::pow(y - p.from[1], 2)) / (p.from[3] * p.from[3]);
+        if (left > 0) h += p.from[2] * left * left * left;
+        continue;
+      }
+      const double v = p.shape == Shape::Picture ? p.from[2] + picture(x, y) : of(p, x, y), less = std::max(melt - std::fabs(h - v), 0.);
+      h = std::max(h, v) + (melt > 0 ? less * less / (4 * melt) : 0);
+    }
+    return h;
+  }
+  std::array<double, 3> normal(double x, double y) const {
+    const double e = 1e-4, gx = ((*this)(x + e, y) - (*this)(x - e, y)) / (2 * e), gy = ((*this)(x, y + e) - (*this)(x, y - e)) / (2 * e), l = 1 / std::sqrt(gx * gx + gy * gy + 1);
+    return {-gx * l, -gy * l, l};
+  }
+};
+double dot(const std::array<double, 3>& a, const std::array<double, 3>& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+// A light whose red is .5 + q / 2, q its value on the form.
+scene::FormLight shows_q(std::array<double, 3> lamp, bool far) {
+  scene::FormLight l;
+  l.stops = list_of({1, 0, 0, 1}, {0, 0, 0, 1}), l.softness = 2, l.lamp = lamp, l.far = far;
+  return l;
+}
+scene::Draw2 lit(const FormUse& f) {
+  auto d = bare();
+  d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(f);
+  return d;
+}
+double red(const auto& shot, int x, int y) { return shot[size_t(y * W + x)][0]; }
+
+TEST(Form, ItsLightIsThatOfThePagesFormulas) {
+  std::mt19937 rng(7);
+  const auto unit = [&] { return std::uniform_real_distribution<double>(0, 1)(rng); };
+  const auto pick = [&](int n) { return int(rng() % unsigned(n)); };
+  for (int round = 0; round < 24; ++round) {
+    Height want{round % 3 ? 4 + 12 * unit() : 0, {}, {}};
+    std::array<double, 4> last{20 + 100 * unit(), 20 + 80 * unit(), 0, 15};
+    for (int k = 0, n = 1 + pick(round < 20 ? 8 : 40); k < n; ++k) {
+      const auto mark = [&] { return std::array{160 * unit(), 120 * unit(), 60 * unit() - 30, 6 + 34 * unit()}; };
+      const auto from = pick(3) ? last : mark(), to = pick(4) ? mark() : from;
+      if (k && !pick(4)) want.pieces.push_back(swell({160 * unit(), 120 * unit(), 50 * unit() - 25, 8 + 20 * unit()}));
+      else want.pieces.push_back(capsule(from, to, .4 + unit())), last = to;
+    }
+    // The form's space is the frame's, or turned, sheared and of another size.
+    const Affine2d place = round % 2 ? Affine2d{1, 0, 0, 1, 0, 0} : turned(40. * round, 1.7, 1.3, 30, 20);
+    const bool far = round % 4 == 3;
+    const std::array<double, 3> lamp = far ? std::array{.5, -.6, .4} : std::array{160 * unit(), 120 * unit(), 40 + 60 * unit()};
+    FormUse f;
+    f.form = scene::make_form(want.melt, want.pieces), f.place = place, f.lights = {shows_q(lamp, far)};
+    const auto shot = shoot(lit(f));
+    double most = 0;  // a pixel shows the mean over itself, and close to the lamp q is not straight over one
+    std::array<double, 4> where{};
+    for (int y = 0; y < H; ++y)
+      for (int x = 0; x < W; ++x) {
+        const double k = place[0] * place[3] - place[1] * place[2], u = x + .5 - place[4], v = y + .5 - place[5];
+        const double X = (place[3] * u - place[2] * v) / k, Y = (place[0] * v - place[1] * u) / k;
+        const auto n = want.normal(X, Y);
+        std::array<double, 3> to = lamp;
+        if (!far) {
+          to = {lamp[0] - X, lamp[1] - Y, lamp[2] - want(X, Y)};
+          const double l = 1 / std::sqrt(dot(to, to));
+          for (double& c : to) c *= l;
+        }
+        // Where two pieces cross without melting the difference takes both.
+        const auto beside = want.normal(X + .003, Y + .002);
+        if (std::fabs(beside[0] - n[0]) + std::fabs(beside[1] - n[1]) > .02) continue;
+        const double off = std::fabs(red(shot, x, y) - std::clamp(.5 + .5 * dot(n, to), 0., 1.));
+        if (off > most) most = off, where = {double(x), double(y), red(shot, x, y), .5 + .5 * dot(n, to)};
+      }
+    EXPECT_LT(most, .008) << round << " at " << where[0] << ' ' << where[1] << ": " << where[2] << ", not " << where[3];
+  }
+}
+
+// An edge without a width: a pixel shows the mean over itself, so a picture is the mean of one drawn four times as large.
+TEST(Form, AHardEdgeIsAPixelWide) {
+  const std::vector<FormPiece> pieces{capsule({40, 60, 0, 30}, {110, 40, 20, 14}), capsule({110, 40, 20, 14}, {130, 90, 0, 22}), swell({60, 60, -12, 14})};
+  for (const double size : {1., .25}) {  // a figure, and a far one
+    scene::FormLight l;
+    l.stops = list_of({1, 0, 0, 1}, {1, 0, 0, 1}), l.lamp = {130, 10, 70}, l.at = .4;
+    l.stops = scene::make_stop_list({{.5f, {1, 1, 1, 1}}, {.5f, {0, 0, 0, 1}}}, schema::Interpolation::Encoded, false);
+    FormUse f;
+    f.form = scene::make_form(8, pieces), f.lights = {l}, f.place = {size, 0, 0, size, 0, 0};
+    const auto shot = shoot(lit(f));
+    std::vector<double> mean(size_t(W) * H);
+    for (int j = 0; j < 4; ++j)
+      for (int i = 0; i < 4; ++i) {  // a quarter of the frame at a time
+        auto g = f;
+        g.place = {4 * size, 0, 0, 4 * size, -double(W) * i, -double(H) * j};
+        const auto part = shoot(lit(g));
+        for (int y = 0; y < H; ++y)
+          for (int x = 0; x < W; ++x) mean[size_t((y + H * j) / 4 * W + (x + W * i) / 4)] += red(part, x, y) / 16;
+      }
+    double off = 0, most = 0;
+    int edge = 0;
+    const int w = int(W * size), h = int(H * size);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x) {
+        const double d = std::fabs(red(shot, x, y) - mean[size_t(y * W + x)]);
+        off += d, most = std::max(most, d), edge += mean[size_t(y * W + x)] > .02 && mean[size_t(y * W + x)] < .98;
+      }
+    EXPECT_GT(edge, 20) << size;
+    EXPECT_LT(off / edge, .06) << size;
+    EXPECT_LT(most, .45) << size;
+  }
+}
+
+TEST(Form, LightFallsOffIsAddedAndKeepsToTheRim) {
+  FormUse f;
+  f.form = scene::make_form(0, {capsule({80, 60, 0, 40}, {80, 60, 0, 40})}), f.base = {.2f, .4f, .6f, 1};
+  scene::FormLight l;
+  l.stops = list_of({1, .5f, 0, 1}, {1, .5f, 0, 1}), l.lamp = {80, 60, 140}, l.reach = 100, l.gain = 1.5, l.cut = .5;
+  const auto at = [&](const scene::FormLight& one, int x, int y) {
+    f.lights = {one};
+    return shoot(lit(f))[size_t(y * W + x)];
+  };
+  // In the middle the ball is 40 high and the lamp 100 above it: half the light is left, of which 1.5 less .5 is a quarter.
+  for (size_t k = 0; k < 3; ++k) EXPECT_NEAR(at(l, 80, 60)[k], f.base[k] + .25 * ((k == 0 ? 1 : k == 1 ? .5 : 0) - f.base[k]), .003);
+  l.add = true;
+  EXPECT_NEAR(at(l, 80, 60)[0], .2 + .25, .003);
+  EXPECT_NEAR(at(l, 80, 60)[3], 1, 1e-6);
+  l.add = false, l.reach = 1e-6;  // too short for the kernel's numbers: dark, and the rest is there
+  for (size_t k = 0; k < 3; ++k) EXPECT_NEAR(at(l, 80, 60)[k], f.base[k], .003);
+  l.reach = 0, l.gain = 1, l.cut = 0, l.rim_from = .2, l.rim_to = .4;  // n.z .8 to .6, which is 24 to 32 from the middle
+  EXPECT_NEAR(at(l, 80, 60)[0], .2, .003);
+  EXPECT_NEAR(at(l, 80 + 34, 60)[0], 1, .003);
+  const double r = 28.5, z = std::sqrt(1 - r * r / 1600);
+  EXPECT_NEAR(at(l, 80 + 28, 60)[0], .2 + .8 * (1 - z - .2) / .2, .02);
+}
+
+TEST(Form, PicturesOfHeightMeltInAndTurnWithTheNet) {
+  Resources r;
+  // The spline of a square's cells is the square and a quarter of a cell's, so this bump is known.
+  const auto bump = [](double x, double y) { return 24 * std::exp(-(std::pow((x - 6) / 22, 2) + std::pow((y + 4) / 15, 2))); };
+  constexpr uint32_t n = 120;
+  const auto picture = r.numbers(n, n, 2, [&](double x, double y, uint32_t k) { return k ? bump(x - 60, 60 - y) / 30 : .9; });
+  FormPiece p{.shape = Shape::Picture, .from = {0, 0, 3, 0}, .picture = picture, .channel = 1, .place = {1, 0, 0, 1, -60, -60}, .width = n, .height = n, .low = 0, .high = 30};
+  const Affine2d m = turned(33, 1.2, 1.2, 80, 60);
+  const FormPiece arm = capsule({120, 80, 0, 20}, {90, 70, 8, 12});
+  Height want{6, {p, arm}, {}};
+  want.picture = [&](double x, double y) {  // the bump under the net, its heights as they are
+    const double k = m[0] * m[3] - m[1] * m[2], u = x - m[4], v = y - m[5];
+    return bump((m[3] * u - m[2] * v) / k, (m[0] * v - m[1] * u) / k);
+  };
+  FormUse f;
+  const std::array<double, 3> lamp{100, 20, 60};
+  f.form = scene::make_form(6, {p, arm}), f.lights = {shows_q(lamp, false)};
+  auto d = lit(f);
+  d.rest = grid(6, 60, [&](const Point& q) { return at(m, q); });
+  const auto shot = shoot(d, r.resources());
+  double most = 0;
+  for (int y = 10; y < H - 10; ++y)
+    for (int x = 30; x < W - 30; ++x) {
+      const double X = x + .5, Y = y + .5;
+      const Point rest{(m[3] * (X - m[4]) - m[2] * (Y - m[5])) / (1.44), (m[0] * (Y - m[5]) - m[1] * (X - m[4])) / 1.44};
+      if (std::fabs(rest[0]) > 57 || std::fabs(rest[1]) > 57) continue;
+      const auto normal = want.normal(X, Y);
+      std::array<double, 3> to{lamp[0] - X, lamp[1] - Y, lamp[2] - want(X, Y)};
+      const double l = 1 / std::sqrt(dot(to, to));
+      for (double& c : to) c *= l;
+      most = std::max(most, std::fabs(red(shot, x, y) - std::clamp(.5 + .5 * dot(normal, to), 0., 1.)));
+    }
+  EXPECT_LT(most, .012);
+}
+
+TEST(Form, StrokesReadTheNormalAtTheirMiddle) {
+  Resources r;
+  // One stroke: every place's way goes to x = 60, up to 40 of the drawing's units, along x alone.
+  const auto ways = r.image(W, H, [](double x, double, uint32_t k) { return k == 0 ? (128 + 127 * std::clamp((60 - x) / 40, -1., 1.)) / 255 : k == 1 ? 128. / 255 : k == 2 ? .5 : 1; });
+  Height want{0, {capsule({70, 60, 0, 50}, {70, 60, 0, 50})}, {}};
+  FormUse f;
+  f.form = scene::make_form(0, want.pieces), f.lights = {shows_q({.7, .3, .5}, true)};
+  f.strokes = ways, f.strokes_place = {double(W), 0, 0, -double(H), 0, double(H)}, f.stroke_reach = 40, f.stroke_share = .55;
+  f.strokes_place = {1, 0, 0, -1, 0, double(H)};
+  const auto shot = shoot(lit(f), r.resources());
+  for (const auto& [x, y] : {std::pair{60, 60}, {80, 40}, {45, 70}, {90, 75}}) {
+    const auto own = want.normal(x + .5, y + .5), middle = want.normal(60, y + .5);
+    std::array<double, 3> n;
+    for (size_t k = 0; k < 3; ++k) n[k] = .45 * own[k] + .55 * middle[k];
+    EXPECT_NEAR(red(shot, x, y), .5 + .5 * dot(n, {.7, .3, .5}), .008) << x << ' ' << y;
+  }
+}
+
+// The same where the drawing at rest is of another size than what it is posed to: the reach is a length at rest.
+TEST(Form, StrokesReachAsFarOnANetOfAnotherSize) {
+  Resources r;
+  const auto ways = r.image(W, H, [](double x, double, uint32_t k) { return k == 0 ? (128 + 127 * std::clamp((60 - x) / 40, -1., 1.)) / 255 : k == 1 ? 128. / 255 : k == 2 ? .5 : 1; });
+  const Height want{0, {capsule({70, 60, 0, 50}, {70, 60, 0, 50})}, {}};
+  for (const double size : {4., .02}) {  // how many pixels a unit at rest is
+    FormUse f;
+    f.form = scene::make_form(0, want.pieces), f.lights = {shows_q({.7, .3, .5}, true)};
+    f.strokes = ways, f.strokes_place = {1 / size, 0, 0, -1 / size, -80 / size, 60 / size}, f.stroke_reach = 40 / size, f.stroke_share = .55;
+    auto d = lit(f);
+    d.rest = grid(4, 90 / size, [&](const Point& q) { return Point{q[0] * size + 80, q[1] * size + 60}; });
+    const auto shot = shoot(d, r.resources());
+    for (const auto& [x, y] : {std::pair{60, 60}, {80, 40}, {45, 70}, {90, 75}}) {
+      const auto own = want.normal(x + .5, y + .5), middle = want.normal(60, y + .5);
+      std::array<double, 3> n;
+      for (size_t k = 0; k < 3; ++k) n[k] = .45 * own[k] + .55 * middle[k];
+      EXPECT_NEAR(red(shot, x, y), .5 + .5 * dot(n, {.7, .3, .5}), .008) << size << ": " << x << ' ' << y;
+    }
+  }
+}
+
+// A limb that points at the viewer is the ball of its nearer mark, whichever of the two is named first.
+TEST(Form, ACapsuleSeenFromItsEndIsItsNearerMark) {
+  FormUse f;
+  f.lights = {shows_q({.6, .2, .6}, true)};
+  const std::array<double, 4> elbow{80, 60, 0, 30}, hand{80, 60, 50, 20}, beside{30, 60, 30, 24};
+  const auto shown = [&](std::vector<FormPiece> pieces) {
+    f.form = scene::make_form(0, std::move(pieces));
+    return shoot(lit(f));
+  };
+  const auto want = shown({capsule(hand, hand), capsule(beside, beside)});
+  EXPECT_EQ(shown({capsule(elbow, hand), capsule(beside, beside)}), want);
+  EXPECT_EQ(shown({capsule(hand, elbow), capsule(beside, beside)}), want);
+}
+
+TEST(Form, StrokesAreNumbersSoTheirImageHasNoHoles) {
+  Resources r;
+  FormUse f;
+  f.form = scene::make_form(0, {capsule({70, 60, 0, 50}, {70, 60, 0, 50})}), f.lights = {shows_q({0, 0, 1}, true)};
+  f.strokes = r.image(8, 8, [](double x, double, uint32_t k) { return k == 3 && x < 4 ? 0. : .5; }), f.stroke_reach = 10, f.stroke_share = .5;
+  EXPECT_THROW(shoot(lit(f), r.resources()), std::invalid_argument);
+}
+
+TEST(Form, OneThatCannotBeReadPaintsNothing) {
+  FormUse f;
+  f.base = {1, 0, 0, 1}, f.lights = {shows_q({0, 0, 1}, true)};
+  f.form = scene::make_form(2, {capsule({80, 60, 0, 30}, {80, 60, 0, 30})});
+  auto flat = f, wide = f;
+  flat.place = {1e-16, 0, 0, 1, 0, 0};
+  wide.form = scene::make_form(2, {capsule({80, 60, 1e20, 30}, {80, 60, 0, 30})});
+  auto thin = flat;  // which a melt too narrow to see doesn't hide
+  thin.form = scene::make_form(1e-12, f.form->pieces);
+  for (const auto& one : {flat, wide, thin})
+    for (const auto& c : shoot(lit(one))) EXPECT_EQ(c, (std::array<double, 4>{}));
+  // Without pieces it is level, and without lights its base.
+  auto bare_ = f, dark = f;
+  bare_.form = scene::make_form(2, {}), dark.lights = {};
+  EXPECT_NEAR(shoot(lit(bare_))[500][0], 1, .003);
+  EXPECT_NEAR(shoot(lit(dark))[500][0], 1, .003);
+}
+
+}  // namespace
+}  // namespace palladion::render::coverage2d

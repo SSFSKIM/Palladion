@@ -105,8 +105,8 @@ struct Stroke {
   float miter_limit = 4.0f;
 };
 
-/// Paint2D's members, in the schema's order (a record's paint kind is the union tag less one).
-enum class PaintKind : std::uint8_t { Solid = 0, Linear = 1, Radial = 2, Picture = 3 };
+/// Paint2D's members, in the schema's order (a record's paint kind is the union tag less one), and those no snapshot has.
+enum class PaintKind : std::uint8_t { Solid = 0, Linear = 1, Radial = 2, Picture = 3, Field = 4, Form = 5 };
 
 /// A gradient's colours by place, sRGB-encoded with straight alpha, places in [0, 1] and never falling; two stops at one
 /// place are a hard edge. How the colours between two stops are found is part of it. Lists are shared by hash.
@@ -169,6 +169,99 @@ struct PictureUse {
   schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // of an image
 };
 
+/// A drawing at rest, as a net of triangles: its corners' places there, and three corners for each triangle, of which a
+/// later one lies over an earlier (package.fbs RestMesh).
+struct RestNet {
+  std::vector<Vec2> places;
+  std::vector<std::uint32_t> triangles;
+  Hash hash;
+};
+/// A net with its corners' places now. `place` takes these to the draw's geometry, whose transform follows. `hash` is
+/// over all of it (rest.h makes one).
+struct Rest {
+  std::shared_ptr<const RestNet> net;
+  std::vector<Vec2> corners;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  Hash hash;
+};
+
+/// A set of a field: how far each place is from a border, and how wide the edge is there, as channels of a picture of
+/// numbers. A number's value is `low` + n (`high` - `low`), n from 0 to 1; a softness goes from 0 to `softness_high`.
+struct FieldSet {
+  static constexpr std::uint8_t kNone = 255;
+  Hash picture;
+  std::uint8_t distance = 0, softness = kNone;  // channels
+  double weight = 0;
+  double low = 0, high = 1, softness_high = 0;
+};
+/// A paint by the distance from a border that several pictures give together (package.fbs FieldPaint): the list's colour
+/// at t = (sum of weight distance + offset) / ((sum of |weight| softness + softness) r), its place 0 being t = `from` and
+/// 1 being t = `to`, r what keeps an edge between two sets as wide as asked. The pictures fill (0, 0) to (`width`,
+/// `height`), their first row along y = `height`, and all its lengths are of that space; `place` takes it on as a
+/// gradient's does. No set has the weight 0. `grain`: an image whose light moves the place where the list is read, by
+/// `grain_strength`, its own `grain_place` being a PictureUse's; zero for none. `hash` is over all of it (rest.h).
+struct FieldUse {
+  std::shared_ptr<const StopList> stops;
+  double from = -.5, to = .5;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  double width = 1, height = 1;
+  double offset = 0, softness = 0;
+  std::vector<FieldSet> sets;
+  bool keeps_width = true;  // else r is 1
+  Hash grain;
+  Affine2d grain_place{1, 0, 0, 1, 0, 0};
+  double grain_strength = 0;
+  Hash hash;
+};
+
+/// A part's form under light (package.fbs Form): bodies between marks, melted into one height over the plane, and heights at
+/// rest. A piece is a capsule from `from` to `to`, x, y, z and r each, a ball where both are one; a swell that adds `from`'s
+/// z within its r; or a picture of numbers whose channel is a height, `from`'s z + `low` + n (`high` - `low`), over
+/// (0, 0) to (`width`, `height`) under `place`. No piece has a radius below 0.
+struct FormPiece {
+  enum class Shape : std::uint8_t { Capsule = 0, Swell = 1, Picture = 2 };
+  Shape shape = Shape::Capsule;
+  std::array<double, 4> from{}, to{};
+  double flat = 1;
+  Hash picture;
+  std::uint8_t channel = 0;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  double width = 1, height = 1, low = 0, high = 1;
+};
+struct Form {
+  double melt = 0;  // the width of what two pieces melt over
+  std::vector<FormPiece> pieces;
+  Hash hash;
+};
+/// A light on a form (package.fbs FormLight). q = n . (lamp - P) / |lamp - P|, or n . lamp of a far one, n the form's normal
+/// and P the place at the form's height; its colour is the list's at t = (at - q) / softness, place 0 being t = `from` and 1
+/// t = `to`, times clamp(gain / (1 + (|lamp - P| / reach)^2) - cut, 0, 1), and times
+/// clamp((1 - n.z - rim_from) / (rim_to - rim_from), 0, 1) unless both are 0. `reach` 0: the light does not fall off.
+struct FormLight {
+  std::shared_ptr<const StopList> stops;
+  double from = -.5, to = .5;
+  bool far = false, add = false;
+  std::array<double, 3> lamp{};
+  double at = 0, softness = 0, gain = 1, cut = 0, reach = 0;
+  double rim_from = 0, rim_to = 0;
+  double grain = 0;  // of the strokes' blue
+};
+/// The paint that a form gives under its lights, laid over one another and over `base` (package.fbs FormPaint). `place`
+/// takes the form's and the lamps' space on to the draw's geometry. `strokes`: an image whose red and green are the way to
+/// the middle of the stroke that covers a place, along the geometry's axes, or those at rest where the draw has a net
+/// (which is the strokes' and the pictures' alone); zero for none. `hash` is over all of it (rest.h).
+struct FormUse {
+  std::shared_ptr<const Form> form;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  Vec4 base{};  // straight
+  std::vector<FormLight> lights;
+  Hash strokes;
+  Affine2d strokes_place{1, 0, 0, 1, 0, 0};
+  schema::Spread strokes_u = schema::Spread::Pad, strokes_v = schema::Spread::Pad;  // past their edges
+  double stroke_reach = 0, stroke_share = 0;
+  Hash hash;
+};
+
 /// How a 2D draw places its points (D18), chosen by structure and never by what varies:
 /// `Direct`, its `transform` (a draw outside the view group, a card's); `InView`, its `placement`
 /// in the view group's coordinates in binary64 (the affine of Impl::relative to the group), the
@@ -200,6 +293,11 @@ struct Draw2 {
   float opacity = 0;
   std::shared_ptr<const Gradient> gradient;   // exactly where `paint` is one
   std::shared_ptr<const PictureUse> picture;  // the same
+  std::shared_ptr<const FieldUse> field;      // the same
+  std::shared_ptr<const FormUse> form;        // the same
+  /// Its paint lies on the drawing at rest: the paint's `place` goes there, and not to the draw's geometry. Never on a
+  /// solid one, or on one whose geometry is Whole.
+  std::shared_ptr<const Rest> rest;
   schema::BlendMode blend = schema::BlendMode::Normal;
   std::uint32_t entity = 0;
 };

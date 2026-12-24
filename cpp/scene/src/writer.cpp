@@ -26,6 +26,7 @@
 #include "palladion/scene/compose.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/rest.h"
 #include "compare.h"
 #include "layers.h"
 
@@ -162,6 +163,11 @@ std::vector<DrawGroup> listed(const std::vector<S::DrawGroup>& groups) {
 bool finite_draws(std::span<const Draw2> draws) {
   constexpr double kReach = 0x1p64;
   const auto within = [](double x) { return std::fabs(x) <= kReach; };  // false for a NaN
+  const auto share = [](float x) { return x >= 0 && x <= 1; };
+  const auto shares = [&](const auto& list) {
+    return std::all_of(list.stops.begin(), list.stops.end(),
+                       [&](const GradientStop& s) { return share(s.place) && std::all_of(s.color.begin(), s.color.end(), share); });
+  };
   for (const Draw2& d : draws) {
     if (d.gradient) {
       const Gradient& g = *d.gradient;
@@ -169,15 +175,29 @@ bool finite_draws(std::span<const Draw2> draws) {
         if (!std::isfinite(x)) return false;
       for (const double x : {g.from[0], g.from[1], g.from_radius, g.to[0], g.to[1], g.to_radius})
         if (!std::isfinite(x)) return false;
-      for (const GradientStop& s : g.stops->stops)
-        for (const float x : {s.place, s.color[0], s.color[1], s.color[2], s.color[3]})
-          if (!(x >= 0 && x <= 1)) return false;
+      if (!shares(*g.stops)) return false;
     }
     if (d.picture) {
       const PictureUse& u = *d.picture;
       if (!std::all_of(u.place.begin(), u.place.end(), within)) return false;
       if (u.soft && (!within(u.soft->sigma[0]) || !within(u.soft->sigma[1]) || !finite_draws(u.soft->content->draws))) return false;
     }
+    if (d.field) {
+      const FieldUse& f = *d.field;
+      if (!shares(*f.stops)) return false;
+      if (!std::all_of(f.place.begin(), f.place.end(), within) || !std::all_of(f.grain_place.begin(), f.grain_place.end(), within)) return false;
+      for (const double x : {f.offset, f.softness, f.grain_strength})
+        if (!within(x)) return false;
+      for (const FieldSet& s : f.sets)
+        if (!within(s.weight)) return false;
+    }
+    if (d.form) {
+      const FormUse& f = *d.form;
+      if (!std::all_of(f.base.begin(), f.base.end(), share) || !std::all_of(f.lights.begin(), f.lights.end(), [&](const FormLight& l) { return shares(*l.stops); }))
+        return false;
+      if (!std::all_of(f.place.begin(), f.place.end(), within) || !std::all_of(f.strokes_place.begin(), f.strokes_place.end(), within)) return false;
+    }
+    if (d.rest && !std::all_of(d.rest->place.begin(), d.rest->place.end(), within)) return false;
     if (d.place == Place::InView) {
       if (!std::all_of(d.placement.begin(), d.placement.end(), within)) return false;
       if (d.stroke && !within(d.width_in_view)) return false;
@@ -807,6 +827,11 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
     d.color = {f32(g.color[0]), f32(g.color[1]), f32(g.color[2]), f32(g.color[3] * alpha)};
     return true;
   }
+  // An image's pixels, y down from its first corner, to its unit square, y up; then its place.
+  const auto of_pixels = [](const Affine2d& m, const std::array<std::uint32_t, 2>& size) -> Affine2d {
+    const double w = 1.0 / size[0], h = 1.0 / size[1];
+    return {m[0] * w, m[1] * w, -m[2] * h, -m[3] * h, m[2] + m[4], m[3] + m[5]};
+  };
   if (g.kind == K::Soft || g.kind == K::Image) {
     Affine2d place = g.place;
     if (q0) place[4] -= (*q0)[0], place[5] -= (*q0)[1];
@@ -814,11 +839,9 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
       blurred(d, g, place, n[color], alpha, *picture_scene_);
       return true;
     }
-    // The image's pixels, y down from its first corner, to its unit square, y up; then its place.
-    const double w = 1.0 / g.size[0], h = 1.0 / g.size[1];
     auto use = std::make_shared<PictureUse>();
     use->image = g.image;
-    use->place = {place[0] * w, place[1] * w, -place[2] * h, -place[3] * h, place[2] + place[4], place[3] + place[5]};
+    use->place = of_pixels(place, g.size);
     use->tinted = g.tinted;
     use->pixelated = g.pixelated;
     use->wrap_u = g.wrap_u, use->wrap_v = g.wrap_v;
@@ -827,11 +850,65 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
     d.picture = std::move(use);
     return true;
   }
-  std::vector<GradientStop> stops;
-  stops.reserve(g.stops.size());
-  for (const auto& s : g.stops)
-    stops.push_back({f32(s.place), {f32(s.color[0]), f32(s.color[1]), f32(s.color[2]), f32(s.color[3])}});
-  auto list = kept_list(make_stop_list(std::move(stops), g.interpolation, g.premultiplied));
+  const auto listed = [&](const std::vector<eval::EvaluatedPaint::Stop>& from, S::Interpolation interpolation, bool premultiplied) {
+    std::vector<GradientStop> stops;
+    stops.reserve(from.size());
+    for (const auto& s : from)
+      stops.push_back({f32(s.place), {f32(s.color[0]), f32(s.color[1]), f32(s.color[2]), f32(s.color[3])}});
+    return kept_list(make_stop_list(std::move(stops), interpolation, premultiplied));
+  };
+  if (g.kind == K::Form) {
+    using Shape = FormPiece::Shape;
+    const eval::EvaluatedPaint::Form& from = *g.form;
+    const std::vector<double>& marks = from.marks->points;
+    std::vector<FormPiece> pieces;
+    for (const auto& q : *from.pieces) {
+      if (!q.there(marks)) continue;
+      const auto mark = [&](std::uint32_t m) { return std::array{marks[4 * m], marks[4 * m + 1], marks[4 * m + 2], marks[4 * m + 3]}; };
+      FormPiece p;
+      p.shape = q.shape == S::FormShape::Capsule ? Shape::Capsule : q.shape == S::FormShape::Swell ? Shape::Swell : Shape::Picture;
+      p.from = p.to = mark(q.from), p.flat = q.flat;
+      if (p.shape == Shape::Capsule) p.to = mark(q.to);
+      if (p.shape == Shape::Picture) {
+        p.from = p.to = {0, 0, p.from[2], 0};
+        p.picture = q.picture, p.channel = q.channel, p.place = q.place, p.width = q.width, p.height = q.height, p.low = q.low, p.high = q.high;
+      }
+      pieces.push_back(p);
+    }
+    FormUse f;
+    f.form = scene::make_form(from.melt, std::move(pieces));
+    f.place = g.place;
+    f.base = {f32(g.color[0]), f32(g.color[1]), f32(g.color[2]), f32(g.color[3])};
+    for (const auto& l : from.lights)
+      if (!l.stops.empty() && l.gain > l.cut)  // the rest are nowhere
+        f.lights.push_back({listed(l.stops, l.interpolation, l.premultiplied), l.from, l.to, l.far, l.add, l.lamp, l.at, l.softness, l.gain, l.cut, l.far ? 0 : l.reach, l.rim_from, l.rim_to, l.grain});
+    if (!from.strokes.is_zero()) {
+      f.strokes = from.strokes, f.strokes_place = of_pixels(from.strokes_place, from.strokes_size);
+      f.strokes_u = from.strokes_u, f.strokes_v = from.strokes_v, f.stroke_reach = from.stroke_reach, f.stroke_share = from.stroke_share;
+    }
+    if (q0)
+      for (std::size_t k = 0; k < 2; ++k) f.place[4 + k] -= (*q0)[k], f.strokes_place[4 + k] -= (*q0)[k];
+    d.paint = PaintKind::Form;
+    d.color = {0, 0, 0, alpha};
+    d.form = make_form_use(std::move(f));
+    return true;
+  }
+  auto list = listed(g.stops, g.interpolation, g.premultiplied);
+  if (g.kind == K::Field) {
+    const eval::EvaluatedPaint::Field& from = g.field;
+    FieldUse f;
+    f.stops = std::move(list);
+    f.from = from.from, f.to = from.to, f.width = from.width, f.height = from.height, f.offset = from.offset, f.softness = from.softness, f.keeps_width = from.keeps_width;
+    f.place = g.place;
+    for (const auto& s : from.sets) f.sets.push_back({s.picture, s.distance, s.softness, s.weight, s.low, s.high, s.softness_high});
+    if (!from.grain.is_zero()) f.grain = from.grain, f.grain_place = of_pixels(from.grain_place, from.grain_size), f.grain_strength = from.grain_strength;
+    if (q0)
+      for (std::size_t k = 0; k < 2; ++k) f.place[4 + k] -= (*q0)[k], f.grain_place[4 + k] -= (*q0)[k];
+    d.paint = PaintKind::Field;
+    d.color = {0, 0, 0, alpha};
+    d.field = make_field(std::move(f));
+    return true;
+  }
   auto out = std::make_shared<Gradient>();
   out->stops = std::move(list);
   out->spread = g.spread;
@@ -1553,6 +1630,9 @@ std::span<const Draw2> Writer::into_block() {
     else if (d->geometry.path) b.owns(d);
     if (d->gradient) d->gradient = b.make(Gradient(*d->gradient));
     if (d->picture) d->picture = b.make(PictureUse(*d->picture));
+    if (d->field) d->field = b.make(FieldUse(*d->field));
+    if (d->form) d->form = b.make(FormUse(*d->form));
+    if (d->rest) d->rest = b.make(Rest(*d->rest));
   }
   return {at, made_.size()};
 }
@@ -1585,6 +1665,9 @@ void Writer::keep(Kept::Node& kn, const Kept::Node* before) {
   for (Draw2& d : *own) {
     if (d.gradient) d.gradient = std::make_shared<const Gradient>(*d.gradient);
     if (d.picture) d.picture = std::make_shared<const PictureUse>(*d.picture);
+    if (d.field) d.field = std::make_shared<const FieldUse>(*d.field);
+    if (d.form) d.form = std::make_shared<const FormUse>(*d.form);
+    if (d.rest) d.rest = std::make_shared<const Rest>(*d.rest);
     if (!holds_nothing(d.geometry.path)) continue;
     if (d.geometry.path.get() != last) {
       last = d.geometry.path.get();

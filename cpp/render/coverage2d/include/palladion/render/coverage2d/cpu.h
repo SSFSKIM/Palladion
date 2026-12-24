@@ -43,7 +43,7 @@ class CpuStep {
  public:
   Coverage view() const & { return {width_, height_, index_, {words_.get(), word_count_}}; }
   Coverage view() const && = delete;
-  Paints paints() const & { return {paints_, gradients_, base_, groups_.groups.empty() ? nullptr : &groups_, pictures_}; }
+  Paints paints() const & { return {paints_, placed_.gradients, base_, groups_.groups.empty() ? nullptr : &groups_, placed_.pictures, placed_.nets.placed, placed_.forms}; }
   Paints paints() const && = delete;
   // By tile. Those of an empty tile are not set.
   std::span<const TileCounts> counts() const & { return {counts_.get(), index_.size()}; }
@@ -72,8 +72,7 @@ class CpuStep {
   uint32_t word_count_ = 0;
   std::unique_ptr<uint32_t[]> words_;
   std::vector<Paint> paints_;
-  std::vector<PlacedGradient> gradients_;
-  std::vector<PlacedPicture> pictures_;
+  Placed placed_;
   std::optional<C4> base_;
   GroupTable groups_;
   std::unique_ptr<TileCounts[]> counts_;

@@ -289,7 +289,7 @@ std::vector<Seen> seen_layers(const scene::FrameDescription& frame, size_t step,
   const float unit = float(width) / frame.view->frame_size[0];
   for (size_t i = 0; i < s.draws.size(); ++i) {
     const scene::Draw2* d = s.draws[i];
-    if (!d->picture || !d->picture->soft || !(d->picture->kept > 0) || !(d->color[3] * d->opacity > 0) || !scene::composed_shows(*d, s.header)) continue;
+    if (!d->picture || d->rest || !d->picture->soft || !(d->picture->kept > 0) || !(d->color[3] * d->opacity > 0) || !scene::composed_shows(*d, s.header)) continue;
     const scene::PictureUse& use = *d->picture;
     const auto& content = use.soft->content;
     if (std::ranges::find(drawn, content->hash) != drawn.end()) continue;
