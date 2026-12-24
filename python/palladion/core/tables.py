@@ -193,7 +193,12 @@ class Table(Node):
             return done[id(root)]
 
         self.along = None if self.along is None else told(self.along)
-        self.columns = tuple(c if c.formula is None else replace(c, formula=tuple(told(e) for e in c.formula)) for c in self.columns)
+
+        def moved(c: Column) -> Column:
+            formula = c.formula and tuple(told(e) for e in c.formula)
+            return replace(c, formula=formula) if formula and any(a is not b for a, b in zip(formula, c.formula, strict=True)) else c
+
+        self.columns = tuple(moved(c) for c in self.columns)
 
 
 def write(emitter, n: Table) -> tuple[int, int]:

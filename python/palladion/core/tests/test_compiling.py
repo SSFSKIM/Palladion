@@ -136,7 +136,7 @@ def a_table() -> Table:
     t.constant("size", [1.0, 2.0])
     t.sampled("place", 2, "place")
     t.sample({"place": [(0, 0), (1, 1)]}, rows=[0, 1])
-    t.formula("twice", t.read("size") * 2)
+    t.formula("twice", E.param(0) * 2)
     return t
 
 
