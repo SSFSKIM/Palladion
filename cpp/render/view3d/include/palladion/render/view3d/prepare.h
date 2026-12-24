@@ -109,9 +109,11 @@ struct DrawList {
   std::vector<std::uint32_t> entities;  // the draws'
   // The draws with triangles, by their original indices, each part ascending: the opaque ones, then the transparent ones.
   // Of these, those whose nearest surfaces engine.surfaces.front finds, which are visible and lit, come first: the ones
-  // that fade, then those of glass (scene::Draw3::glass).
+  // that fade, then those of glass (scene::Draw3::glass). Films (see_through.slang), which may be drawn by themselves, end
+  // the first of these parts and the last, and begin that of glass.
   std::vector<std::uint32_t> order;
   std::uint32_t fading = 0, glass = 0, others = 0;  // where in it each part after the opaque ones begins
+  std::uint32_t films = 0, films_end = 0, other_films = 0;  // where the films begin and end, and where those of the last part do
   // Whether a draw has images, and whether one cuts holes into it, which take other pipelines. It keeps its place among the
   // others: of two surfaces at one depth the later one is in front.
   enum class Images : std::uint8_t { None, Some, Holes };
@@ -157,7 +159,7 @@ struct DrawList {
   static std::vector<Surface> surfaces_of(const scene::Scene3&, std::uint32_t steps3d);  // as of()
 
  private:
-  enum class Part : std::uint8_t { Opaque, Fading, Glass, Others };
+  enum class Part : std::uint8_t { Opaque, Fading, FadingFilm, GlassFilm, Glass, Others, OtherFilm };
   static Part part(const scene::Draw3&);
   std::vector<Part> parts_;  // per draw
   std::vector<std::uint32_t> rows_;  // likewise: rows_of; empty where nothing is copied

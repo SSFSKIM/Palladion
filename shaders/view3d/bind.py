@@ -8,9 +8,9 @@ import sys
 
 
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
-SHADES = ["opaque", "coded", "under", "glass_build", "shade", "shade_cards", "opaque_shade", "shaded_lists",
-          "lit", "opaque_lit", "lit_around", "opaque_lit_around", "lit_build",
-          *(f"{form}build{end}" for form in ("count_", "requested_") for end in ("", "_metal")),
+SHADES = ["opaque", "coded", "under", "see", "glass_see", "shade", "shade_cards", "opaque_shade", "shaded_lists",
+          "lit", "opaque_lit", "lit_around", "opaque_lit_around", "lit_see",
+          "count_build_metal", "requested_build_metal",
           *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
 
 
@@ -220,27 +220,24 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     if (isCut(chunkAt(i.triangle).looks)) coverage &= coverAt(i.triangle, i.pos);
     int2 p =""")
     cards = read("card_build")
-    def variants(name, text, ids=""):
+    def variants(name, text):
         emit(f"view_{name}", text)
-        emit(f"view_count_{name}", ids + "#define VIEW_COUNT_LINKS\n" + text)
-        emit(f"view_requested_{name}", ids + "#define VIEW_REQUESTED_LINKS\n" + text)
+        emit(f"view_count_{name}", "#define VIEW_COUNT_LINKS\n" + text)
+        emit(f"view_requested_{name}", "#define VIEW_REQUESTED_LINKS\n" + text)
 
     # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers.
-    ids = "#define VIEW_IDS\n"
+    ids = "#define VIEW_IDS\n#define VIEW_PLACES\n"
     variants("build_metal", build)
     variants("card_build_metal", cards)
-    mesh_gate = build.index('    [shader("fragment")] void fsBuildGated')
-    build = build[:mesh_gate].rstrip().removesuffix(chr(92)).rstrip() + "\n" + build[build.index("T1_BUILD(,"):]
     cards = cards[:cards.index("// Metal: the node")]
-    if "SV_SampleIndex" in build or "SV_SampleIndex" in cards:
+    if "SV_SampleIndex" in cards:
         raise ValueError("sample-rate entry in a VulkanCore module")
-    variants("build", build, ids)
-    variants("card_build", cards, ids)
-    emit("view_lit_build", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_COUNT_LINKS\n" +
-         replace(build, "    buildWrite(p, i.draw << 16,", "    shadingAt(p, i.draw, m);\n    buildWrite(p, i.draw << 16,"))
-    emit("view_lit_card_build", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_COUNT_LINKS\n" + cards)
-    emit("view_glass_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + build)
-    emit("view_glass_card_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + cards)
+    see = (here / "see_through.slang").read_text()
+    for name in ("fragments", "place_build", "seen"):
+        emit(name, (here / f"{name}.slang").read_text())
+    for name, defines in (("", ids), ("lit_", ids + "#define VIEW_LIT_THROUGH\n"), ("glass_", "#define VIEW_GLASS\n#define VIEW_PLACES\n")):
+        emit(f"view_{name}see", defines + see)
+        emit(f"view_{name}cards", defines + cards)
 
     abuf = section(read("abuf"), "// Per-pixel nodes", "ParameterBlock<BuildParams> gBuild;")
     abuf = section(abuf, "// A node index", "// Appends", "// Appends")
@@ -271,7 +268,18 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
 #else
     return zs > zo || (zs == zo && draw + 1u > od);
 #endif""")
-    emit("tier1_abuf", replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;"))
+    abuf = replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;")
+    # VulkanCore keeps a fragment in four words, a card's with its element and opacity where a surface's has slopes.
+    at = abuf.index("// Appends the node of a fragment")
+    emit("tier1_abuf", abuf[:at] + """#ifdef VIEW_PLACES
+#include "place_build.slang"
+void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
+    const uint alpha = f2h(c.a);
+    if (alpha == 0u) return;
+    keepFragment(p, uint4((key & 0xffff0000u) | kCard | m, asuint(depthAt(dp, float2(p) + 0.5)), (key & 0xffffu) | alpha << 16, packLight(c.rgb / h2f(alpha))));
+}
+#else
+""" + abuf[at:] + "#endif\n")
 
     resolve = section(read("resolve"), "struct ResolveParams {", "ParameterBlock<ResolveParams> gRes;")
     for before, after in [
@@ -285,7 +293,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
         # on a device struct member isn't available on the Metal target.
         ("gRes.counters[0].add(1)", "bumpTakeGuarded((BumpCounter*)gRes.report, 16u)"),
         ("if (idx < gScene.step.size.w) {", "if (!bumpRefused(idx)) {\n            idx /= 16u;"),
-        ("gRes.outEntity.Store", "if (gRes.entities != nullptr) gRes.outEntity.Store"),
+        ("gRes.outEntity.Store", "if (gRes.entities != nullptr) ENTITY.Store"),
     ]:
         resolve = replace(resolve, before, after)
     emit("view_resolve", "#define VIEW_RESOLVE\n" + resolve)
@@ -332,7 +340,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     emit("view_shaded_tail_parallel32", ids + fours)
     # The same lists of a view of engine.shutter, and of one that engine.shutter.glass is given: only what a pixel keeps
     # differs.
-    for name, glass in (("glass", "#define VIEW_GLASS\n"), ("given", "#define VIEW_GLASS\n#define VIEW_GIVEN\n")):
+    for name, glass in (("glass", "#define VIEW_GLASS\n#define VIEW_PLACES\n"), ("given", "#define VIEW_GLASS\n#define VIEW_GIVEN\n#define VIEW_PLACES\n")):
         for limit in (512, 4096):
             emit(f"view_{name}_tail_{limit}", glass + f"#define TAIL_LIMIT {limit}u\n" + tail)
         emit(f"view_{name}_tail_32", glass + fours)

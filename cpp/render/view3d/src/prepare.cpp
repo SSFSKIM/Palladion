@@ -23,6 +23,10 @@
 #include "slug.h"
 
 namespace palladion::render::view3d {
+// A film: a radiant surface of so little opacity that its order among others cannot be seen (shaders/view3d/see_through.slang).
+// Two of them in the wrong order are wrong by the product of their opacities times the difference of their colours. It holds
+// still while the shutter is open: engine.shutter blends it into what is behind it, with whose surface it then goes.
+constexpr float kFilm = 1.f / 64;
 namespace {
 
 using std::size_t;
@@ -841,8 +845,10 @@ std::vector<DrawList::Surface> DrawList::surfaces_of(const scene::Scene3& s, uin
 }
 DrawList::Part DrawList::part(const scene::Draw3& d) {
   if (!d.translucent) return Part::Opaque;
-  if (d.domain != schema::RadiometricDomain::SceneReferred || !(d.material.base_color[3] > 0)) return Part::Others;
-  return d.glass ? Part::Glass : Part::Fading;
+  const bool still = d.model.size() == 1 && (d.kind != scene::Draw3::Kind::Kernel || exprnodes::leaf_steps(d.kernel) == 1);
+  const bool film = still && d.material.base_color[3] < kFilm && d.domain != schema::RadiometricDomain::DisplayReferred;
+  if (d.domain != schema::RadiometricDomain::SceneReferred || !(d.material.base_color[3] > 0)) return film ? Part::OtherFilm : Part::Others;
+  return d.glass ? film ? Part::GlassFilm : Part::Glass : film ? Part::FadingFilm : Part::Fading;
 }
 
 DrawList::Images DrawList::images(uint32_t draw) const {
@@ -863,7 +869,7 @@ DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
   for (const auto& placed : s.runs) l.runs.push_back(placed.first);
   l.surfaces = surfaces_of(s, steps3d);
   for (const Surface& surface : l.surfaces) l.surface_groups = std::max(l.surface_groups, surface.group + 1);
-  std::array<std::vector<uint32_t>, 4> parts;
+  std::array<std::vector<uint32_t>, size_t(Part::OtherFilm) + 1> parts;
   s.each_draw([&](uint32_t i, const scene::Draw3& d) {
     const bool formula = d.kind == scene::Draw3::Kind::Kernel;
     l.meshes.push_back(formula ? ir::Hash{} : d.mesh);
@@ -879,8 +885,11 @@ DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
     }
   });
   std::ranges::stable_sort(l.copied, {}, &Copied::kind);
-  for (const auto& p : parts) l.order.insert(l.order.end(), p.begin(), p.end());
-  l.fading = uint32_t(parts[0].size()), l.glass = l.fading + uint32_t(parts[1].size()), l.others = l.glass + uint32_t(parts[2].size());
+  std::array<uint32_t, size_t(Part::OtherFilm) + 1> first{};
+  for (size_t k = 0; k < parts.size(); ++k) first[k] = uint32_t(l.order.size()), l.order.insert(l.order.end(), parts[k].begin(), parts[k].end());
+  const auto at = [&](Part p) { return first[size_t(p)]; };
+  l.fading = at(Part::Fading), l.films = at(Part::FadingFilm), l.glass = at(Part::GlassFilm), l.films_end = at(Part::Glass);
+  l.others = at(Part::Others), l.other_films = at(Part::OtherFilm);
   return l;
 }
 bool DrawList::holds(uint32_t first, std::span<const scene::Draw3> draws) const {
