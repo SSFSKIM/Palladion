@@ -122,4 +122,51 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
   | cats 385 | 0.21 | 3.3 | 3.7 | 2.3 | 1.7 | 0.6 |
   | kirchhoff 2515 | 0.07 | 4.0 | 4.0 | 2.7 | 1.9 | 0.7 |
   | kirchhoff 294 | 0.00 | 5.3 | 5.8 | 3.2 | 2.4 | 0.9 |
-- [x] (2026-12-24) **Under lamps, first look** (`c5/surface-light` 86ed31611 on the L4). The sun, its shadows and lit colours agree within a code. The sky's light does not yet: metal mirrors sky that is blocked (`gearbox`'s brass gear 56, 43, 21 codes too light), a matte floor in shadow is 7 codes too light, `classroom`'s dark walls are blotchy by 4 to 5 codes RMS about the right mean. Each is with a builder of `3d-light`; the floor's was hidden from their own check, which shared the code. RMS over the frame: `classroom` 5.3 to 6.2, `gearbox` 11 to 12.
+  | kirchhoff 2515, 1920 by 1080 | 0.09 | 3.2 | 3.3 | 2.3 | 1.7 | 0.7 |
+- [x] (2026-12-24) **Under lamps, first look** (`c5/surface-light` 86ed31611 on the L4). The sun, its shadows and lit colours agree within a code. The sky's light does not yet: metal mirrors sky that is blocked (`gearbox`'s brass gear 56, 43, 21 codes too light), a matte floor in shadow is 7 codes too light, `classroom`'s dark walls are blotchy by 4 to 5 codes RMS about the right mean. Each is with a builder of `3d-light`; the floor's was hidden from their own check, which shared the code. RMS over the frame: `diorama` 3.5 to 3.7 (1.3 where nothing changes), `classroom` 5.3 to 6.2, `gearbox` 11 to 12.
+- [x] (2026-12-24) **Images on lit surfaces** (`c5/image-scenes` c0b2225dc): RMS 0.5 to 0.8 code where nothing blocks a light, colour, repeat, turning and filtering at a grazing angle included. That branch draws no shadows, so the rest of the two scenes waits for the head that does.
+- [x] (2026-12-24) `exact-2d`'s lattices and blurred pictures reviewed (six findings, mended), frozen at 5fa0cf321.
+- [x] (2026-12-24) **Paints in 2D** (`c2/picture-paint` 38e08ba1b, 480 by 270, in codes): right in every kind, with one fault. An inner shadow counts its shape's cover twice and so draws a dark line of a pixel round the shape, up to 36 codes; it is with `C2`. Images drawn much smaller and blurs under 1.25 pixels differ on purpose.
+
+  | Scene | Largest mean of a channel | RMS where nothing changes | RMS at edges | 99.9% of pixels within | Largest |
+  |---|---|---|---|---|---|
+  | paint_grad: gradients | 0.01 | 0.29 | 0.32 | 2.6 | 5 |
+  | paint_fx: shadows, glows, blurs | 0.04 | 0.21 | 0.76 | 7.8 | 14 |
+  | paint_note: a layer blurred whole | 0.01 | 0.29 | 0.73 | 3.5 | 11 |
+  | paint_fox: imported, clips and masks | 0.01 | 0.09 | 0.47 | 2.5 | 8 |
+  | paint_paper: images | 0.02 | 0.39 | 0.90 | 10.8 | 20 |
+  | the design's landscape | 0.02 | 0.32 | 0.70 | 7.3 | 22 |
+  | the design's calculus | 0.06 | 0.31 | 0.67 | 6.2 | 14 |
+  | paint_inner: inner shadows | 0.08 | 0.08 | 2.53 | 21.0 | 36 |
+- [x] (2026-12-24) **What sample places cost on lit frames,** the exact renderer against itself, RMS over the frame in codes, 480 by 270:
+
+  | Frame | 4 places | 8 | 16 | 64 |
+  |---|---|---|---|---|
+  | diorama 300 | 3.8 | 2.5 | 1.8 | 0.7 |
+  | gearbox 300 | 2.6 | 1.9 | 1.5 | 0.75 |
+  | classroom 300 | 2.3 | 1.4 | 1.2 | |
+
+  Beside edges, a highlight far brighter than white can fill a sliver of a pixel on `gearbox`'s metal rims; light is averaged before the look, so the pixel is near white (214 in the worst), and whether a set of places finds it is luck: 8 come close there, 4, 16 and 64 do not. It is rare: 10 pixels of the frame are over 16 codes off at every count, none over 40.
+- [x] (2026-12-24) **The same paints at 1920 by 1080** (the worst of three frames a scene; exact within 0.25 code everywhere, none unproven). RMS in codes in flat places and at edges, the thousandth part that is farthest off, and the largest:
+
+  | Scene | Flat | Edges | 99.9% | Largest |
+  |---|---|---|---|---|
+  | paint_grad | 0.29 | 0.46 | 1.2 | 7 |
+  | paint_fx | 0.22 | 0.35 | 1.6 | 12 |
+  | paint_fox | 0.10 | 0.51 | 0.8 | 7 |
+  | paint_paper | 0.29 | 0.30 | 1.6 | 6 |
+  | target_calculus | 0.29 | 0.36 | 3.9 | 11 |
+  | target_landscape | 0.26 | 0.33 | 3.2 | 8 |
+  | target_cell | 0.28 | 0.40 | 4.4 | 15 |
+  | paint_inner | 0.10 | 1.73 | 12.0 | 37 |
+
+  An RMS of 0.29 is rounding to whole codes alone. So 2D paints are right at the size that is watched, but for the inner shadow's edge, the fault known from the small frames, whose repair (`Atop`) comes with the 50th landing. `target_cell` is a little too light along its rims (34,000 pixels by 0.4 code in the mean, 15 in the worst), likely the same fault, to be seen on that head. `paint_note` follows.
+- [x] (2026-12-24) **Lamps, second look** (`c5/surface-light` 70b9ef0e7, twelve frames at 480 by 270). The bright specks at edges in two of the frames are gone; the cause was light read for other surfaces when a frame was drawn a second time. RMS over the frame, in flat places and at edges, in codes:
+
+  | Scene | Whole | Flat | Edges | Mean R, G, B |
+  |---|---|---|---|---|
+  | diorama, 4 frames | 3.6 to 3.8 | 1.2 to 1.4 | 5.8 to 6.0 | +0.7 +0.3 +0.3 |
+  | classroom, 4 frames | 5.5 to 7.2 | 3.2 to 4.0 | 9.2 to 11.4 | +0.2 +0.4 +0.5 |
+  | gearbox, 4 frames | 11.1 to 11.4 | 5.9 to 6.4 | 19.3 | +3.7 +3.5 +3.2 |
+
+  `diorama` and `classroom` lie at what four sample places a pixel cost at edges. In `gearbox` and on `classroom`'s walls it is still the sky's light, whose cure is on another branch; the twelve are drawn again with it.

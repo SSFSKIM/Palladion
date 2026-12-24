@@ -1,4 +1,5 @@
 // Pictures drawn by the frame loop (picture_path.h, loop_request.h): one job, its frames read back in order.
+#include <algorithm>
 #include <chrono>
 #include <exception>
 #include <map>
@@ -25,8 +26,9 @@ class LoopPictures final : public PicturePath {
  public:
   explicit LoopPictures(const PictureAsk& a)
       : mixed_(a.mixed), by_(a.q, a.job, a.settings, LoopRequest::For::Pictures, a.laps) {
-    if (a.mixed.empty()) packages_.push_back({&a.package, nullptr});
-    for (const auto& p : a.packages) packages_.push_back({p.get(), nullptr});
+    if (a.mixed.empty()) packages_.push_back({&a.package, {}, nullptr});
+    for (const auto& p : a.packages) packages_.push_back({p.get(), {}, nullptr});
+    for (std::size_t i = 0; i < std::min(packages_.size(), a.files.size()); ++i) packages_[i].name = scene_name(a.files[i]);
     if (a.entity) refuse_elsewhere(std::string(a.job) + ": the frame loop gives no entity ids yet");
     m_ = {by_.render_epoch, by_.preset->key, by_.device, by_.preset->table.settings->output_width,
           by_.preset->table.settings->output_height};
@@ -36,7 +38,8 @@ class LoopPictures final : public PicturePath {
   std::uint32_t errors() const override { return by_.errors(); }
 
   std::optional<std::vector<ir::Hash>> keys(std::span<const std::int64_t> frames, ir::Diagnostics& d) override {
-    const auto shown = describe(frames, d);
+    Loose loose;
+    const auto shown = describe(frames, d, loose);
     if (!shown) return std::nullopt;
     std::vector<ir::Hash> out;
     for (const Shown& s : *shown) out.push_back(s.key);
@@ -68,6 +71,8 @@ class LoopPictures final : public PicturePath {
   // The daemon of the loop alone has no other renderer: it says who has.
   [[noreturn]] void refuse_elsewhere(const std::string& why) const {
     const bool alone = mixed_.empty() && ipc::frame_path_from_env() == ipc::FramePath::Loop;
+    if (!alone && mixed_.empty() && by_.g.device->facts().rays.enabled && !lamp_that_casts(*packages_[0].package->container().package()).empty())
+      throw JobError(why + "; the present renderer would leave out the shadows of its lights, so it draws it only by name");
     LoopRefusal said(why + (alone ? "; without PALLADION_FRAME_PATH=loop the present renderer draws it" : ""));
     said.of_mixed = !mixed_.empty();
     throw said;
@@ -75,8 +80,8 @@ class LoopPictures final : public PicturePath {
 
   // Opened at the first call.
   const std::shared_ptr<source::SceneWorkers>& scene(std::uint32_t package = 0) {
-    auto& [of, scene] = packages_[package];
-    if (!scene) scene = std::make_shared<source::SceneWorkers>(opened_scene(*of));
+    auto& [of, name, scene] = packages_[package];
+    if (!scene) scene = std::make_shared<source::SceneWorkers>(opened_scene(*of), source::Brought{}, name);
     return scene;
   }
 
@@ -96,26 +101,34 @@ class LoopPictures final : public PicturePath {
     return *making_;
   }
 
+  using Loose = std::vector<eval::LooseCurves>;  // by the package
+
   // One frame by the worker that then draws it, which has its values at hand.
-  std::optional<std::vector<Shown>> describe(std::span<const std::int64_t> frames, ir::Diagnostics& d) {
-    if (!mixed_.empty()) return describe_mixed(frames, d);
-    if (frames.size() != 1) return describe_frames(scene()->scene, frames, by_.blur, d);
-    const auto description = scene()->describe(frames[0], by_.blur, d);
-    if (!description) return std::nullopt;
-    return std::vector{shown_by(*scene()->scene, *description)};
+  std::optional<Shown> describe(std::uint32_t package, std::int64_t frame, ir::Diagnostics& d, Loose& loose) {
+    ir::Diagnostics said;
+    const auto description = scene(package)->describe(frame, by_.blur, said);
+    if (!description) {
+      for (const ir::Diagnostic& i : said.items()) d.add(*i.code, {}) = i;
+      return std::nullopt;
+    }
+    add_loose(*description, frame, loose[package]);
+    return shown_by(*scene(package)->scene, *description);
   }
 
-  std::optional<std::vector<Shown>> describe_mixed(std::span<const std::int64_t> frames, ir::Diagnostics& d) {
+  std::optional<std::vector<Shown>> describe(std::span<const std::int64_t> frames, ir::Diagnostics& d, Loose& loose) {
+    loose.resize(packages_.size());
+    if (mixed_.empty() && frames.size() != 1) return describe_frames(scene()->scene, frames, by_.blur, d, loose[0]);
     std::vector<Shown> out;
-    const auto shown = [&](std::uint32_t package, std::int64_t frame) -> std::optional<Shown> {
-      const auto description = scene(package)->describe(frame, by_.blur, d);
-      if (!description) return std::nullopt;
-      return shown_by(*scene(package)->scene, *description);
-    };
     for (const std::int64_t i : frames) {
+      if (mixed_.empty()) {
+        const std::optional<Shown> one = describe(0, i, d, loose);
+        if (!one) return std::nullopt;
+        out.push_back(*one);
+        continue;
+      }
       const W::MixedFrame& m = mixed_[std::size_t(i)];
-      const bool two = m.over() == W::Over::Picture;
-      const std::optional<Shown> first = shown(m.package(), m.frame()), second = two ? shown(m.over_package(), m.over_frame()) : Shown{};
+      const std::optional<Shown> first = describe(m.package(), m.frame(), d, loose);
+      const std::optional<Shown> second = m.over() == W::Over::Picture ? describe(m.over_package(), m.over_frame(), d, loose) : Shown{};
       if (!first || !second) return std::nullopt;
       out.push_back({mixed_key(m, first->key, second->key), first->has_3d || second->has_3d});
     }
@@ -154,12 +167,15 @@ class LoopPictures final : public PicturePath {
 
   dl::RenderStats drawn(std::span<const std::int64_t> frames, const PictureOrder& order,
                         const std::function<void(const Picture&)>& deliver, ir::Diagnostics& d) {
-    const auto shown = describe(frames, d);
+    Loose loose;
+    const auto shown = describe(frames, d, loose);
     if (!shown) {
       std::string why = "a frame has no description";
       for (const ir::Diagnostic& i : d.items()) why += "\n" + i.to_json();
       throw JobError(why);
     }
+    for (std::uint32_t i = 0; i < loose.size(); ++i)
+      if (!loose[i].empty()) report_loose(*scene(i)->scene, loose[i], d);
     by_.lap("description");
     // The frames the engine draws, and which picture each is; the ones between two of them repeat an earlier one.
     std::vector<std::int64_t> drawn, repeats(frames.size(), -1);
@@ -223,6 +239,7 @@ class LoopPictures final : public PicturePath {
 
   struct Of {
     const dl::PackageFrames* package = nullptr;
+    std::string name;
     std::shared_ptr<source::SceneWorkers> scene;
   };
   std::vector<Of> packages_;

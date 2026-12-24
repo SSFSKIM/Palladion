@@ -215,9 +215,11 @@ class Reached:
 
     @staticmethod
     def isolated(n: N.Node) -> bool:
-        """What the wire writes of `n`'s `isolate`: a node whose layer opacity changes at any time blends among itself
-        alone all through (package.fbs Node.isolate), in a frame that needs none of its clips too."""
-        return n.isolate or any(c.prop is N.Node.layer_opacity for c in n._clips)
+        """What the wire writes of `n`'s `isolate`: a node whose layer opacity changes at any time, or that has a mask,
+        blends among itself alone all through (package.fbs Node.isolate), in a frame that needs none of its clips, or not
+        the mask, too."""
+        return (n.isolate or any(c.prop is N.Node.layer_opacity for c in n._clips)
+                or any(c.group_part == N.fb.Part.Mask for c in n.children))
 
     def poses(self) -> list:
         """The layout poses of the containers that are needed."""
@@ -281,6 +283,8 @@ class Reached:
             self._read(_exprs(*(getattr(n, m) for m in N.LAYOUT_TABLES[n.TABLE])), ALL, ALL)
         if n.layout_item:
             self._read(_exprs(n.layout_item), ALL, ALL)
+        for o, _ in n.order_by:  # its place, and whether what holds it shows
+            self.need(o, self.at)
         if n.avoid is not None:
             self.need(n, ALL)
             for o in n.avoid.obstacles:

@@ -26,6 +26,8 @@ class SoftStore;
 namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
 namespace palladion::render::exprnodes { class Package; }
+namespace palladion::render::sky { struct KeptViews; }
+namespace palladion::render::view3d { class DrawSets; }
 namespace palladion::render::package { class Package; }
 
 namespace palladion::render::source {
@@ -74,9 +76,11 @@ class Describer {
 // the high-water mark of concurrent evaluations survives for reuse.
 class SceneWorkers final {
  public:
-  // `made`: brought_by() the same scene, by who has it already.
-  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {});
+  // `made`: brought_by() the same scene, by who has it already. `name`: what its frames are sized as (loop::Described),
+  // the same for the scene before an edit and after; none: its bytes' hash.
+  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {}, std::string name = {});
   const std::shared_ptr<const scene::OpenedScene> scene;
+  const std::string name;
   // brought_by(scene), once.
   const Brought brought;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics);
@@ -133,6 +137,8 @@ class FrameMaker final {
   std::shared_ptr<coverage2d::OutlineStore> outlines_;
   std::shared_ptr<coverage2d::CpuReuse> reuse_;
   std::shared_ptr<coverage2d::bin::PathStore> paths_;
+  std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
+  std::shared_ptr<view3d::DrawSets> draw_sets_;
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class draws no kept layers
   std::shared_ptr<coverage2d::PictureHistory> pictures_;
