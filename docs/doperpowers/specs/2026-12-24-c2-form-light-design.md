@@ -49,9 +49,19 @@ For a light, `n` the form's normal (-slope, 1) / |..|, `P` the place with the fo
 
 ## 3. How it is drawn
 
-A rare paint: record, list of pieces by cells of 16 pixels, and the lights, in the step's paint table. The CPU goes through a cell's pieces in their order with the least and the most that the height can be there: what comes in more than `m` under it is left out, and what comes in more than `m` over it takes all before it out. Both are exact, swells or not. A stroke's reach joins the lists of the cells it can lead to. The kernel goes through its cell's pieces twice, at the place and at the stroke's middle, then through the lights. Expected on the L4: about 100 operations a piece, 5 to 10 pieces a cell, about 60 a light: some 1,500 a pixel with strokes, 0.1 to 0.2 ms for a figure that covers a quarter of a 1080p frame. **Measured** (b0245590e, L4, clocks held): the scholar's frame 150, all parts with their lights and strokes, filling the frame: 0.78 ms for the whole 2D node at 1080p, 0.55 of it colouring, and 1.45 at 4K; six such figures, three near and three far, 2.2 and 3.7 ms. Frames without forms, painted at 4K with images and blurs, lose 0.2 of 4.9 ms in the kernel for rare paints, which now also holds nets, fields and forms (2 to 4 %, three runs in turn). Later: these three in a kernel of their own, for the tiles that have them.
+A rare paint: record, list of pieces by cells of 16 pixels, and the lights, in the step's paint table. The CPU goes through a cell's pieces in their order with the least and the most that the height can be there: what comes in more than `m` under it is left out, and what comes in more than `m` over it takes all before it out. Both are exact, swells or not. A stroke's reach joins the lists of the cells it can lead to. The kernel goes through its cell's pieces twice, at the place and at the stroke's middle, then through the lights. Expected on the L4: about 100 operations a piece, 5 to 10 pieces a cell, about 60 a light: some 1,500 a pixel with strokes, 0.1 to 0.2 ms for a figure that covers a quarter of a 1080p frame. **Measured** (b0245590e, L4, clocks held): the scholar's frame 150, all parts with their lights and strokes, filling the frame: 0.78 ms for the whole 2D node at 1080p, 0.55 of it colouring, and 1.45 at 4K; six such figures, three near and three far, 2.2 and 3.7 ms. Frames without forms, painted at 4K with images and blurs, lose 0.2 of 4.9 ms in the kernel for rare paints, which now also holds nets, fields and forms (2 to 4 %, three runs in turn).
 
-If the kernel's registers grow, forms get a kernel of their own; tiles are already sorted by what they hold.
+**A kernel of their own for nets, fields and forms** (c080fd0046). With light on a painted surface (section 6) the shared kernel grew again, and every frame with a rare paint paid for it, images and blurs included. The whole 2D node's colouring on the L4, clocks held, medians in ms, without and with the code for a `base`:
+
+| | without | with | |
+|---|---|---|---|
+| landscape of images and blurs, 4K | 5.14 | 5.31 | 3.2 % |
+| cell of images and blurs, 4K | 6.76 | 6.97 | 3.2 % |
+| a large drawing with images, 4K | 2.13 | 2.16 | 1.5 % |
+| a figure of one-coloured forms, 1080p / 4K | .748 / .516 | .777 / .538 | 4 % |
+| a head on a net under light, 1080p / 4K | .580 / 1.508 | .605 / 1.590 | 4 to 5 % |
+
+So a tile that holds a net, a field or a form is in a list of its own, the fourth beside edges, few and many, and has the kernel that knows them; images and blurred pictures keep the smaller one.
 
 ## 4. Later on the same forms: the shadow of part on part
 
@@ -139,6 +149,6 @@ First build, sections 1 to 3:
 - A figure of 40 pixels shows no flicker while the lamp moves.
 - Measured on the L4: one figure of a quarter of the frame, and the full shot of three near and three far, at 1080p and 4K; frames without forms cost what they do now.
 
-For section 6: a frame of forms with one colour each costs the same with the code for a `base` in the kernel as without it. If it doesn't, forms with a base get a kernel of their own.
+For section 6: a frame of forms with one colour each costs the same with the code for a `base` in the kernel as without it. If it doesn't, forms with a base get a kernel of their own. **Measured: 4 % more** (the table in section 3). They share it for now: a fifth kind of tile costs two more pipelines and a bit of every tile's head, for some 0.03 ms in a frame of forms. It is worth taking up again once frames are full of them.
 
 Then the scholar's shot itself, beside the owner's film, and each of its clips that leave one thing out; and another figure under another lamp, a shot that nobody who builds this has seen.
