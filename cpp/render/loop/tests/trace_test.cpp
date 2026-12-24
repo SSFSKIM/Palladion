@@ -2326,9 +2326,10 @@ TEST(TraceLoop, RoundedChargesUnderEdit) {
 TEST(TraceLoop, LoadGuardPausesMaster) {
   const char* const kName = "LoadGuardPausesMaster";
   constexpr std::uint32_t kWindow = 2;
-  Rig r(/*jitterUs=*/300, /*shuffle=*/3, /*threads=*/4);
-  std::mutex m;
+  std::mutex m;  // what the engine's callbacks use outlives the engine
   std::vector<std::pair<bool, double>> told;
+  std::atomic<bool> paused{false};
+  Rig r(/*jitterUs=*/300, /*shuffle=*/3, /*threads=*/4);
   r.reopen([&](EngineOptions& o) {
     o.core.loadCeiling = 3000;
     o.loadSampleMs = 0;  // samples are the test's
@@ -2339,20 +2340,24 @@ TEST(TraceLoop, LoadGuardPausesMaster) {
   });
   auto master = std::make_shared<TestSink>(0, Consumer::Eager);
   auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
+  // Its third frame is written out once the pause has reached the scheduler, so the master, however fast, is not over.
+  master->during([&paused](const Output& o) {
+    for (int i = 0; i < 20'000 && o.position >= 2 && !paused; ++i) std::this_thread::sleep_for(1ms);
+  });
   r.gpu->start();
   r.engine->add(jobAt(r, 40, Class::Master, 64, 24, kWindow, master));
-  for (int i = 0; i < 5000 && master->committed().size() < 2; ++i) std::this_thread::sleep_for(100us);
+  for (int i = 0; i < 10'000 && master->committed().size() < 2; ++i) std::this_thread::sleep_for(1ms);
   r.engine->sampleLoad(45.0);
-  std::uint64_t submitsAtPause = 0;
-  for (int i = 0; i < 200; ++i) {  // the pause reached the scheduler
-    std::uint64_t pauses = 0;
+  std::uint64_t submitsAtPause = 0, pauses = 0;
+  for (int i = 0; i < 10'000 && !pauses; ++i) {
     r.engine->read([&](const Core& c) {
       pauses = counters(c).loadPauses;
       submitsAtPause = counters(c).masterSubmits;
     });
-    if (pauses) break;
-    std::this_thread::sleep_for(1ms);
+    if (!pauses) std::this_thread::sleep_for(1ms);
   }
+  paused = true;
+  ASSERT_EQ(pauses, 1u);
   r.engine->add(jobAt(r, 41, Class::Edit, 64, 3, 3, edit));
   ASSERT_TRUE(r.engine->wait(41, 60s));
   EXPECT_EQ(r.engine->failure(41), Failure::None) << r.engine->failureText(41);
