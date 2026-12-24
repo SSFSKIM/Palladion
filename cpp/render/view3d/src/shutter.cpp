@@ -669,10 +669,8 @@ Sizes sizes(const SizeContext& c, const Member& member) {
     s.slots.push_back(16 + Address(c.width) * c.height * 4);
     s.extents.push_back({0, 0});
   }
-  if (const auto* pictures = pictures_of(c.frame)) {
-    moment_step::sizes(*pictures, {c.width, c.height, margin, room.width, room.height}, cards_slot(member, several), s);
-    s.counts.push_back({"card tiles", pictures->tiles, std::nullopt});
-  }
+  const auto* pictures = pictures_of(c.frame);
+  if (pictures) moment_step::sizes(*pictures, {c.width, c.height, margin, room.width, room.height}, cards_slot(member, several), s);
   for (U v = 0; v < kViews; ++v) {
     s.slots[slot(v, Uniforms)] = sizeof(StepUniforms);
     s.slots[slot(v, Records)] = std::max<Address>(1, f.producers.view->view3d.record_count) * sizeof(DrawRecord);
@@ -718,6 +716,7 @@ Sizes sizes(const SizeContext& c, const Member& member) {
     for (U draw : changing) corners += f.producers.view->index_count(draw);
     s.counts.push_back({"changing", corners / 3, std::nullopt});
   }
+  if (pictures) s.counts.push_back({"card tiles", pictures->tiles, std::nullopt});  // glass_step's come first, by their places
   if (c.slot_bytes_limit && std::ranges::max(s.slots) > c.slot_bytes_limit) s.error = "the shutter's lists exceed the contiguous byte limit";
   std::ranges::copy(raster_step::counts(c.frame, width, height), std::back_inserter(s.counts));
   return s;
