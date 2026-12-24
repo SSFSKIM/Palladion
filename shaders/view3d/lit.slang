@@ -11,7 +11,6 @@ struct Lit {
     SurfaceCamera* camera;  // the lamps follow it, with what light comes from all sides in the step's `env`
     uint lamps;
     uint pad;
-    float2 depth;           // the raster's depth of a surface: x + y / its depth, or x + y * its depth where nothing is in perspective
     Surfaces surfaces;
     LampShares shares;
 };
@@ -51,13 +50,12 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     return float4(roundHalf3(light), 1.0);
 }
 
-// The colours of a pixel's four samples; `background`, which is display-linear, where nothing opaque is. And of the
-// surface that the first of them sees, the draw, one more than its number, and the raster's depth: 0 where there is none.
-void litSamples(Shaded* shaded, int2 p, float3 background, out float4 colour[4], out uint draw, out float depth) {
+// The colours of a pixel's four samples; `background`, which is display-linear, where nothing opaque is. And the
+// draw that the first of them sees, one more than its number: 0 where there is none.
+void litSamples(Shaded* shaded, int2 p, float3 background, out float4 colour[4], out uint draw) {
     Lit* lit = litOf(shaded);
     [ForceUnroll] for (uint s = 0; s < 4; ++s) colour[s] = float4(background, 0.0);
     draw = 0u;
-    depth = 0.0;
     const Surfaces surfaces = lit->surfaces;
     const uint count = surfaceCount(surfaces, p);
     for (uint k = 0; k < count; ++k) {
@@ -65,9 +63,6 @@ void litSamples(Shaded* shaded, int2 p, float3 background, out float4 colour[4],
         const float4 c = surfaceLight(lit, f, p);
         [ForceUnroll] for (uint s = 0; s < 4; ++s)
             if ((f.samples >> s & 1u) != 0u) colour[s] = c;
-        if ((f.samples & 1u) != 0u) {
-            draw = drawOf(shaded, f.triangle) + 1u;
-            depth = lit->depth.x + (lit->camera->perspective != 0.0 ? lit->depth.y / f.depth : lit->depth.y * f.depth);
-        }
+        if ((f.samples & 1u) != 0u) draw = drawOf(shaded, f.triangle) + 1u;
     }
 }

@@ -157,6 +157,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   parts.under = !arm.ends_with("views2-");
   parts.two_views = !parts.under || arm.ends_with("views2");
   parts.lit = arm.ends_with("lit");
+  if (arm.ends_with("tiles")) parts.layers = view3d::Layers::TileMemory;
   if (arm == "regions") parts.reads = regions::ViewReads::ActiveTiles;
   // The controls restore the arithmetic of the composite or the output, which a form holds in one kernel of its own.
   if (mode == "default-contraction" || mode == "both") {
@@ -264,6 +265,7 @@ int main(int argc, char** argv) try {
   // stay on the device, as an encoder there takes them, with no encoder running.
   // views2, surface-views2: a moving shutter from two views and a lookup in place of one view for every step. With a -:
   // what both views hide is not looked for.
+  // tiles, surface-tiles: on Apple, a view's layers kept in tile memory.
   // lit, surface-lit: each view shaded from its surfaces, with no shadow.
   const std::string_view arm = argc >= 10 ? argv[9] : "";
   const bool set = argc == 14;

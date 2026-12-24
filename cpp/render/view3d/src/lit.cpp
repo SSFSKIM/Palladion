@@ -38,7 +38,6 @@ namespace {
 struct Lit {
   Bytes camera = 0;
   U lamps = 0, pad = 0;
-  float depth[2]{};
   Surfaces surfaces;
   LampShares shares;
 };
@@ -85,9 +84,6 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   };
   Lit lit;
   lit.camera = camera, lit.lamps = f.view3d.lights;
-  const auto& cameras = f.source->view->steps;
-  const auto& eye = cameras[std::min<std::size_t>(c.nodes.front()->params[2].u, cameras.size() - 1)];
-  std::ranges::copy(raster_depth(eye), lit.depth);
   lit.surfaces = {e.address(use(Seen, 0, SurfacesRest)), e.handle(use(Seen, 0, SurfacesK)), e.handle(use(Seen, 0, SurfacesS)),
                   e.handle(use(Seen, 0, SurfacesMore))};
   const U nodes = U(c.nodes.front()->inputs.at(Shares).size());  // no more than `refusal` lets by

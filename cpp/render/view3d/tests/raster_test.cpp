@@ -104,7 +104,7 @@ TEST(RasterOutputsRegistry, EveryTargetHasMemory) {
 // Everything the form is not made for goes the way it went without it.
 TEST_P(RasterOutputs, OtherFramesGoAsBefore) {
   const auto publish = [](const ProductRequest& r) {
-    EXPECT_TRUE(r.label.starts_with(kY10)) << r.label;
+    EXPECT_TRUE(r.label.starts_with(kStoredView)) << r.label;
     return Answer::Publish;
   };
   const std::string two = loop::name(FusedOutput::Rgba8);
@@ -115,7 +115,7 @@ TEST_P(RasterOutputs, OtherFramesGoAsBefore) {
     Ran expected;
   };
   const Case cases[] = {
-      {"something translucent", {.translucent = true}, {}, {view(), two}},
+      {"something translucent", {.translucent = true}, {}, {view() + (GetParam() == gpu::DeviceClass::AppleTile ? ".tile" : ""), two}},
       {"two steps", {.steps = 2}, {.steps = 2}, {view() + ".opaque", view() + ".opaque", "motion.composite", "loop.out.rgba8"}},
       {"unfused", {}, {.fused = false}, {view() + ".opaque", "motion.composite", "loop.out.rgba8"}},
       {"a kept view", {}, {.store = publish}, {view() + ".opaque", two}},

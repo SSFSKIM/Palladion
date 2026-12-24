@@ -60,9 +60,9 @@ inline constexpr std::uint32_t kPixelsSide = 8;
 struct Resolve {
   std::uint64_t step, draws, heads, nodes, entities, report, store;
   std::uint32_t first_row, width;
-  std::uint64_t opaque_color /* where the kernel shades: Shaded's address */, opaque_draw, opaque_depth;
-  std::uint64_t ow, s, edge, entity, depth;
+  std::uint64_t opaque_color /* where the kernel shades: Shaded's address */, opaque_draw;
+  std::uint64_t ow, s, edge, entity;
 };
-static_assert(sizeof(Resolve) == 128);
+static_assert(sizeof(Resolve) == 112);
 
 }  // namespace palladion::render::view3d::abi

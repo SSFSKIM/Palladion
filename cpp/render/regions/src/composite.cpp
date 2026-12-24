@@ -143,7 +143,7 @@ constexpr Cost::Fs texel_price(gpu::DeviceClass c, U closes) {
 }
 
 // The view's components that a step reads, in the order of InputUse.
-constexpr U kStepComponents[] = {0, 1, 2, 4};
+constexpr U kStepComponents[] = {0, 1, 2, 3};
 
 // A step's overlay, by component: a use of all of them would bind a tiled overlay's two slots as one split product.
 void overlay_uses(std::vector<UseTemplate>& to, const NodeShape& node, U element, U link = 0) {
@@ -717,7 +717,7 @@ void register_composite(graph::Registry& r, ViewReads views) {
   i.kind = "engine.composite";
   i.id = "motion.composite";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {kPicture, kPicking, {{kY10}, {kOverlay, kOverlayTiled}}};
+  i.forms = {kPicture, kPicking, {{kStoredView}, {kOverlay, kOverlayTiled}}};
   auto module = shaders::motion();
   i.exec.modules = {module};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csComposite", i.id},

@@ -5,6 +5,7 @@
 
 #include "palladion/gpu/testkit.h"
 #include "palladion/graph/check/reuse.h"
+#include "palladion/shaders/pld_view3d_shaders.h"
 #include "raster_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -210,6 +211,68 @@ TEST(TransparentListsGpu, EitherSortGivesOnePicture) {
       EXPECT_GT(lists["tail32"], 500u);
       if (pile > 32) EXPECT_GT(lists["tail128"], 500u);
     }
+    EXPECT_TRUE(same(p));
+    EXPECT_GT(std::set<std::uint8_t>(p.chain.begin(), p.chain.end()).size(), 32u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The layers kept in tile memory (tile.cpp) are blended to the bytes that the lists give: under and over solid surfaces, on
+// surfaces given as a formula and with images, few and many to a sample, over a shutter, and after a part of the nodes ran
+// out.
+TEST(TransparentLayersGpu, TileMemoryGivesTheListsPicture) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::AppleTile || !dev->facts().tile.pixelBytes16x16) GTEST_SKIP() << "the device has no tile kernels";
+  const std::vector<gpu::Format> targets(2, gpu::Format::RGBA32Uint);
+  const auto fold = dev->tilePipeline({shaders::view_tile_fold(), "tkTileFold", targets, 4, "fold"});
+  ASSERT_TRUE(fold);
+  std::printf("[tile] device %s; the kernel takes up to %u threads\n", tk::validationTag(*dev).c_str(), fold->groupThreads());
+  const Meshes meshes;
+  TestStore store(*dev);
+  const auto reg = registry(false, false);
+  std::string why;
+  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+  ASSERT_TRUE(pl) << why;
+  struct Case {
+    const char* what;
+    Scene scene;
+    Ask ask;
+    A nodes = 1 << 20;  // to begin with
+  };
+  const Case cases[] = {
+      {"one cube", {.translucent = true}, {}},
+      {"over hills", {.hills = true, .pile = 6}, {.width = 333, .height = 187}},
+      {"no solid surface", {.empty = true, .pile = 9}, {}},
+      {"ten bits", {.formula = true, .pile = 9}, {.form = FusedOutput::Planes10}},
+      {"images", {.translucent = true, .formula = true, .images = true}, {}},
+      {"three steps", {.camera = .02f, .steps = 3, .pile = 12}, {.steps = 3}},
+      {"few nodes", {.pile = 30}, {}, 64},
+      {"long lists", {.pile = 128}, {}},
+      {"longer ones", {.pile = 600}, {.width = 48, .height = 27}},
+  };
+  const std::string lists = view_implementation(gpu::DeviceClass::AppleTile, CountLinks::Granted);
+  for (Case c : cases) {
+    SCOPED_TRACE(c.what);
+    const auto desc = describe(meshes, c.scene, c.ask.width, c.ask.height);
+    Pair p;
+    for (const bool tile : {false, true}) {
+      Ask ask = c.ask;
+      ask.fused = false;
+      ask.view = lists + (tile ? ".tile" : "");
+      ask.pools = {{"nodes", tile ? c.nodes : A(ask.width) * ask.height * std::max(9u, c.scene.pile)}};
+      U attempts = 0;
+      for (std::size_t known = 0; known != ask.pools.size(); ++attempts) {
+        ASSERT_LT(attempts, 8u);
+        known = ask.pools.size();
+        Frame f;
+        ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, reg, pl, desc, meshes, store, ask, f));
+        ASSERT_TRUE(f.ran().contains(ask.view));
+        ASSERT_NO_FATAL_FAILURE(run(*dev, nullptr, f, tile ? p.fused : p.chain, nullptr, &ask.pools));
+      }
+      // A part's need is known whole after one attempt: the second one holds.
+      if (tile) EXPECT_EQ(attempts, c.nodes == 64 ? 2u : 1u);
+    }
+    ASSERT_EQ(p.fused.size(), p.chain.size());
     EXPECT_TRUE(same(p));
     EXPECT_GT(std::set<std::uint8_t>(p.chain.begin(), p.chain.end()).size(), 32u);
   }

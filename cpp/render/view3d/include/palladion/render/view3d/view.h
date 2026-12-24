@@ -93,13 +93,19 @@ inline std::string tail_implementation(gpu::DeviceClass cls, CountLinks counts, 
 /// Whether a node of this kind needs the frame's FrameData (regions::Producers::view).
 bool reads_view(std::string_view kind);
 
+// Where Apple's GPUs keep the layers of a view's transparent surfaces: for each sample in the memory of the tile that is
+// drawn, by a member of the same group that has .tile after its name and takes the views with few enough triangles, or
+// for all in lists. The bytes are the same.
+enum class Layers { TileMemory, Lists };
+
 // Full-extent producer: cuts within the resolve bound dispatch work,
 // not pool storage. Oversized bindings require the separate band chain
 // across view and composite; this implementation refuses them by name.
 // First in each group: .opaque, eligible only when neither meshes nor
 // glyphs can build a list. The general member still accepts every view.
 void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored,
-                     CountLinks counts = CountLinks::Granted, TileResolve tiles = TileResolve::PerFrame);
+                     CountLinks counts = CountLinks::Granted, TileResolve tiles = TileResolve::PerFrame,
+                     Layers layers = Layers::Lists);
 
 // After register_view3d with the same count policy: adds the sort that is not
 // the device's own as a second list member of each identity group, for a

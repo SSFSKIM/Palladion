@@ -119,7 +119,6 @@ TEST(View3dPrepare, APixelsLineOfSightRunsThroughWhatIsDrawnThere) {
     b.draw3(scene::Draw3{.model = {identity}, .material = {{0.5f, 0.25f, 1, 1}}});
     b.overlay_step({});
     const auto p = prepare_view(*b.finish(), preset(), {});
-    const auto range = raster_depth(view.steps[0]);
     const SurfaceCamera s = surface_camera(view.steps[0], 200, 100, margin);
     EXPECT_EQ(s.width, 200 + 2 * margin);
     EXPECT_EQ(s.height, 100 + 2 * margin);
@@ -133,7 +132,6 @@ TEST(View3dPrepare, APixelsLineOfSightRunsThroughWhatIsDrawnThere) {
       // `depth` is in the scene's units, whatever the camera's own are.
       EXPECT_NEAR(clip[3], perspective ? depth / scale : 1, 1e-5);
       EXPECT_NEAR(clip[2] / clip[3], perspective ? (9 / (depth / scale) - 1) / 8 : (9 - depth / scale) / 8, 1e-5);
-      EXPECT_NEAR(clip[2] / clip[3], range[0] + (perspective ? range[1] / depth : range[1] * depth), 1e-5);
     }
     EXPECT_NEAR(s.pixel, perspective ? 2 * std::tan(.35) / 100 : .03 * scale, 1e-6);
   }

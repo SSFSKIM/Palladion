@@ -17,9 +17,9 @@ constexpr char kShares[] = "check.shares", kRead[] = "check.read_view", kReadWid
 constexpr U kPattern = 0, kNone = 15, kLamp = 16;  // csShares'
 
 struct Pixel {
-  float samples[4][8], surface[4], depth, count;
+  float samples[4][8], surface[4], count;
 };
-static_assert(sizeof(Pixel) == 38 * 4);
+static_assert(sizeof(Pixel) == 37 * 4);
 struct SharesPush {
   A rest;
   U size[2], room, which;
@@ -29,7 +29,7 @@ static_assert(sizeof(SharesPush) == check::push::control::gShares::size);
 struct ViewPush {
   A words, store, rest;
   U size[2];
-  A k, s, more, ow, light, edge, depth;
+  A k, s, more, ow, light, edge;
 };
 static_assert(sizeof(ViewPush) == check::push::control::gView::size);
 
@@ -98,7 +98,7 @@ void register_ends(Registry& r) {
   Implementation i;
   i.id = "read";
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {kWords, "", {{kY10}, {kSurfacesForm}}};
+  i.forms = {kWords, "", {{kStoredView}, {kSurfacesForm}}};
   i.exec.modules = {check::control()};
   i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csView", "check.view"}};
   i.exec.plan = [](std::span<const NodeShape>, const PlanContext& pc) {
@@ -108,7 +108,7 @@ void register_ends(Registry& r) {
     p.name = "read", p.cost = loop::test::fixture_cost(pc);
     p.uses = {{SlotRef::own(0), Write, cs}};
     for (const U component : {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}) p.uses.push_back({SlotRef::input(1, 0, component), Read, cs});
-    for (U component = 0; component < 5; ++component) p.uses.push_back({SlotRef::input(0, 0, component), Read, cs});
+    for (U component = 0; component < 4; ++component) p.uses.push_back({SlotRef::input(0, 0, component), Read, cs});
     q.name = "back", q.kind = gpu::PassKind::Copy;
     q.uses = {{SlotRef::own(0), Read, copy}, {SlotRef::output(), Write, copy}};
     f.passes = {p, q};
@@ -128,7 +128,7 @@ void register_ends(Registry& r) {
     auto* e = c.open();
     if (!e) return;
     const auto h = [&](U use) { return e->handle(c.uses[use][0]); };
-    const ViewPush push{e->address(c.uses[0][0]), e->address(c.uses[9][0]), e->address(c.uses[4][0]), {c.width, c.height}, h(1), h(2), h(3), h(5), h(6), h(7), h(8)};
+    const ViewPush push{e->address(c.uses[0][0]), e->address(c.uses[8][0]), e->address(c.uses[4][0]), {c.width, c.height}, h(1), h(2), h(3), h(5), h(6), h(7)};
     e->dispatch(c.pipelines[0], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();
   };
@@ -270,7 +270,7 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
     const U across = ask.width + 2 * ask.margin;
     // Seen from its side a pixel spans several of an image's texels, and the least difference in its place tells.
     const U few = scene.images ? 8 : 0;
-    U compared = 0, wrong = 0, edges = 0, far = 0, depths = 0;
+    U compared = 0, wrong = 0, edges = 0, far = 0;
     double most = 0;
     for (std::size_t i = 0; i < lit.size(); ++i) {
       const Pixel &a = today[i], &b = lit[i];
@@ -292,15 +292,12 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
           ++edges, far += off > .25 * size;
         }
       }
-      if (a.depth > 0) depths += std::abs(a.depth - b.depth) > .02 * a.depth;
-      else EXPECT_EQ(b.depth, 0);
     }
-    std::printf("[lit] %s: %u samples compared, largest difference %.4f; %u at edges, %u of them far off, %u depths\n", name, compared, most, edges, far, depths);
+    std::printf("[lit] %s: %u samples compared, largest difference %.4f; %u at edges, %u of them far off\n", name, compared, most, edges, far);
     EXPECT_LE(wrong, few);
     EXPECT_GT(compared, ask.width * ask.height);
     EXPECT_GT(edges, 1000u);
     EXPECT_LT(far, edges / 8);
-    EXPECT_LT(depths, lit.size() / 50);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

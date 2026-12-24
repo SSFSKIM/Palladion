@@ -660,10 +660,4 @@ SurfaceCamera surface_camera(const scene::CameraStep& c, uint32_t width, uint32_
   return out;
 }
 
-std::array<float, 2> raster_depth(const scene::CameraStep& c) {
-  const double n = c.near, f = c.far, unit = unit_ahead(inverse(of(c.view_from_world)));
-  if (c.projection == schema::Projection::Perspective) return {float(-n / (f - n)), float(n * f / (f - n) * unit)};
-  return {float(f / (f - n)), float(-1 / (f - n) / unit)};
-}
-
 }  // namespace palladion::render::view3d

@@ -7,14 +7,13 @@
 #ifdef VIEW_IDS
 #ifdef VIEW_LIT
 #include "lit.slang"
-static float litDepth;  // of the pixel in hand
 #endif
 // The words of a pixel's opaque samples, shaded: what every pixel stores before any list of it is folded.
 void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
     float4 c[4];
 #ifdef VIEW_LIT
     uint draw;
-    litSamples(gRes.shaded, p, gScene.step[0].background.rgb, c, draw, litDepth);
+    litSamples(gRes.shaded, p, gScene.step[0].background.rgb, c, draw);
     front = draw != 0u ? (draw - 1u) << 16 : kNoDraw;
 #else
     uint id[4];
@@ -82,10 +81,5 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
     gRes.outEdge.Store(p, edge);
     if (gRes.entities != nullptr && !(again && front == kNoDraw))
         gRes.outEntity.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
-#ifdef VIEW_LIT
-    if (!again) gRes.outDepth.Store(p, litDepth);
-#else
-    if (!again) gRes.outDepth.Store(p, loadMS(gRes.opaqueDepth, p, 0));
-#endif
 }
 #endif

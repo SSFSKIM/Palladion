@@ -10,7 +10,7 @@ namespace palladion::render::regions {
 
 // engine.composite, its other members and the one-pass outputs read the overlay in either of two forms.
 // The overlay's four packed half pairs: premultiplied sRGB RG, BA, sample alphas 01 and 23.
-// Backdrop is graph::kY10. Both input ID planes use graph::kIds.
+// Backdrop is graph::kStoredView. Both input ID planes use graph::kIds.
 inline constexpr char kOverlay[] = "motion.overlay.v1";
 // The same values with the empty and the flat tiles named, so that neither is written or read pixel by pixel. Two
 // components of 16-byte records:

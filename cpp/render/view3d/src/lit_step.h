@@ -21,7 +21,7 @@ std::uint64_t bytes(const FrameData&);
 /// The camera of `step` for a view of this width, in the light of step `light`.
 void put(const FrameData&, std::uint32_t step, std::uint32_t light, std::uint32_t width, std::byte* to);
 /// lit.slang's Lit, which a pass with `uses` writes before the view's Shaded.
-inline constexpr std::uint32_t kHeadWords = 14;  // of 8 bytes
+inline constexpr std::uint32_t kHeadWords = 13;  // of 8 bytes
 std::vector<std::uint64_t> head(const graph::RecordContext&, const gpu::PassEncoder&, const FrameData&, std::uint64_t camera);
 
 }  // namespace palladion::render::view3d::lit_step

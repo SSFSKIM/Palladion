@@ -25,16 +25,16 @@ struct SurfaceImage {
     DescriptorHandle<SamplerState> sampler;
 };
 
-bool hasImages(DrawRec d) { return (d.meta.x >> 2 & kImageKinds) != 0u; }
-bool isCut(DrawRec d) { return (d.meta.x >> 2 & kCutKind) != 0u; }
+PER_PIXEL bool hasImages(DrawRec d) { return (d.meta.x >> 2 & kImageKinds) != 0u; }
+PER_PIXEL bool isCut(DrawRec d) { return (d.meta.x >> 2 & kCutKind) != 0u; }
 
-float2 cornerUv(ImageHead h, uint* vertices, uint i, uint set) {
+PER_PIXEL float2 cornerUv(ImageHead h, uint* vertices, uint i, uint set) {
     if (h.across != 0u) return float2(i % h.across, i / h.across) / float2(h.across - 1u, h.down - 1u);
     uint* at = vertices + h.uv[set] + 2u * i;
     return float2(asfloat(at[0]), asfloat(at[1]));
 }
 // The way in which u grows, and the side on which v does.
-float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
+PER_PIXEL float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
     if (h.across != 0u) {  // from the samples on both sides
         const uint x = i % h.across;
         const uint a = x > 0u ? i - 1u : i, b = x + 1u < h.across ? i + 1u : i;
@@ -47,7 +47,7 @@ float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
 
 // The corners' shares w = n / s of a place in a picture of `size`, and what they change by from this pixel to the next: n and
 // s are linear in the place.
-float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy) {
+PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy) {
     const float3 to = float3(place / size * float2(2.0, -2.0) + float2(-1.0, 1.0), 1.0);
     const float3 n = float3(dot(t.bc, to), dot(t.ca, to), dot(t.ab, to));
     const float s = 1.0 / (n.x + n.y + n.z);
@@ -56,17 +56,17 @@ float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 
     wx = (nx - w * (nx.x + nx.y + nx.z)) * s, wy = (ny - w * (ny.x + ny.y + ny.z)) * s;
     return w;
 }
-float2 imageAt(SurfaceImage m, float2 uv) { return float2(dot(m.u.xy, uv) + m.u.z, dot(m.v.xy, uv) + m.v.z); }
+PER_PIXEL float2 imageAt(SurfaceImage m, float2 uv) { return float2(dot(m.u.xy, uv) + m.u.z, dot(m.v.xy, uv) + m.v.z); }
 // Past a few images a pixel the smallest copy is read whatever the number.
-float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.u.xy, by), dot(m.v.xy, by)), -8.0, 8.0); }
-float2 texelsOf(SurfaceImage m) { return float2((m.bits >> 2 & 16383u) + 1u, (m.bits >> 16 & 16383u) + 1u); }
+PER_PIXEL float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.u.xy, by), dot(m.v.xy, by)), -8.0, 8.0); }
+PER_PIXEL float2 texelsOf(SurfaceImage m) { return float2((m.bits >> 2 & 16383u) + 1u, (m.bits >> 16 & 16383u) + 1u); }
 
 // Which of a pixel's four samples see the triangle, where an image cuts holes into its surface. Seen from near, a sample
 // sees it where the image's alpha is over the threshold; where a sample covers many texels, the image also says how much of
 // them is no hole (pictures.h, Kind::Cut), and so large a share of the samples sees it. Of the sixteen
 // samples of a block of four pixels exactly that share, and which ones another draw, triangle and block has at random, so
 // that what lies behind shows through several layers by as much as it should.
-uint cutCover(DrawRec d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
+PER_PIXEL uint cutCover(DrawRec d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
     static const float2 kSamples[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
     SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> 8);
     const ImageHead head = *(ImageHead*)entry;
@@ -97,7 +97,7 @@ uint cutCover(DrawRec d, DrawRec* draws, Corners t, uint2 pixel, float2 size, ui
 
 // `d` gets what its images say at `place`, in pixels of a picture of `size`; params.z the share of the light from all
 // sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene.
-bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2 size, out float3 normal) {
+PER_PIXEL bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2 size, out float3 normal) {
     float3 wx, wy, w = sharesAt(t, place, size, wx, wy);
     w = max(w, 0.0);  // a pixel's centre may lie outside of what it sees
     w /= max(w.x + w.y + w.z, 1e-30);

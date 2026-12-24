@@ -60,12 +60,10 @@ struct Resolve {
     DescriptorHandle<Texture2DMS<float4>> opaqueColor;
 #endif
     DescriptorHandle<Texture2DMS<uint>> opaqueDraw;  // VIEW_IDS: the triangles' numbers
-    DescriptorHandle<Texture2DMS<float>> opaqueDepth;
     DescriptorHandle<Kept<float4>> outOW;
     DescriptorHandle<Kept<float4>> outS;
     DescriptorHandle<Kept<uint>> outEdge;
     DescriptorHandle<WTexture2D<uint>> outEntity;
-    DescriptorHandle<WTexture2D<float>> outDepth;
 };
 #endif
 [[vk::push_constant]] ConstantBuffer<Resolve> gScene;

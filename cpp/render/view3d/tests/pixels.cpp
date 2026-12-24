@@ -502,6 +502,7 @@ struct Cycle {
   tail_control::Meter* meter = nullptr;
   PlanMemo* memo = nullptr;
   bool force_lists = false, expect_opaque = false;
+  bool in_tiles = false;  // Layers::TileMemory
 };
 
 A node_capacity(const Work& w) {
@@ -550,7 +551,7 @@ void trace_demand(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
       // must still carry their successful opening when possible.
       const bool zero_cut = cycle.early_test || (cycle.compare_policy && cycle.position == 0);
       bump(0, 8, nodes, prefix && !zero_cut ? 34 * medium : n);
-      bump(4, 16, U(w.sizes.output_bytes[0][4] / 64), prefix ? 1 : e);
+      bump(4, 16, U(w.sizes.output_bytes[0][3] / 64), prefix ? 1 : e);
       bump(10, 2, tickets, prefix || (nodes < n && !cycle.requested) ? 0 : t);
       // The only medium-tail pixels belong to the accepted prefix.
       bump(14, 2, U(w.sizes.counts.at(1).total), prefix && (nodes >= n || !cycle.early_test || cycle.requested) ? medium : 0);
@@ -615,8 +616,8 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   if (cycle.enabled) {
     U pieces = 0;
     for (const auto& slot : u.slots)
-      if (slot.role == SlotSite::Role::Product && ctx.plan->products[slot.index].form == kY10) ++pieces;
-    ASSERT_EQ(pieces, 5u) << "recycling not selected";
+      if (slot.role == SlotSite::Role::Product && ctx.plan->products[slot.index].form == kStoredView) ++pieces;
+    ASSERT_EQ(pieces, 4u) << "recycling not selected";
   }
   regions::ProducerCounts work;
   regions::CounterScope charging(&work);
@@ -867,7 +868,7 @@ void replay(const InstanceContext& ctx, Instantiated& inst, std::shared_ptr<gpu:
     const auto& slot = next.slots[i];
     if (slot.role != SlotSite::Role::Product || !next.graph.slots[i].carried) continue;
     const auto& form = ctx.plan->products[slot.index].form;
-    if (cycle.enabled) ASSERT_NE(form, kY10);
+    if (cycle.enabled) ASSERT_NE(form, kStoredView);
     if (form == regions::kPicking) carry_pick = true;
   }
   // A Readback root is never kept (graph's L4), so no retry carries the pick: each attempt writes it again.
@@ -936,7 +937,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   } else if (cycle.audit) {
     tail_control::register_capture(r, counts);
   } else {
-    register_view3d(r, storage, counts);
+    register_view3d(r, storage, counts, TileResolve::PerFrame, cycle.in_tiles ? Layers::TileMemory : Layers::Lists);
   }
   if (cycle.tail != tail_control::Trial::Off) register_other_tail_sort(r, counts);
   if (arithmetic == Arithmetic::Default) {
@@ -995,6 +996,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   std::string impl = view_implementation(d.deviceClass(), counts);
   if (cycle.plane_proxy) impl += ".plane";
   if (cycle.poison) impl += ".poison";
+  if (cycle.in_tiles) impl += ".tile";
   if (proxy != breakdown::Proxy::None) {
     // Copy the colour run's forecast to this private implementation.
     impl += breakdown::suffix(proxy);
@@ -1925,7 +1927,7 @@ void compare_tail_views(const tail_control::Audit& a, const tail_control::Audit&
     SCOPED_TRACE(k);
     const auto& x = a.views[k];
     const auto& y = b.views[k];
-    for (auto p : {Ow, S, Depth, Counts}) ASSERT_EQ(x[p], y[p]) << "plane " << p;
+    for (auto p : {Ow, S, Counts}) ASSERT_EQ(x[p], y[p]) << "plane " << p;
     ASSERT_EQ(x[Edge].size(), count);
     ASSERT_EQ(y[Edge].size(), count);
     ASSERT_EQ(x[Counts].size(), count);
@@ -2639,6 +2641,12 @@ void check_legacy() {
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, actual));
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, repeat));
     compare_pixels(actual, repeat);
+#ifdef __APPLE__
+    Result in_tiles;
+    ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, in_tiles,
+                                      Fold::Whole, Arithmetic::Pinned, false, false, {.in_tiles = true}));
+    ASSERT_NO_FATAL_FAILURE(exact(actual, in_tiles));
+#endif
     if (with_overlay) {
       Result orbit;
       ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, orbit, Fold::Tier0));
@@ -2697,6 +2705,10 @@ TEST(ViewControlTrace, EveryCapturedStepReachesItsOwnUpload) {
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, y, result));
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, y, result,
                                       Fold::Whole, Arithmetic::Pinned, true));
+    if (cls == gpu::DeviceClass::AppleTile)
+      for (const bool recycled : {false, true})
+        ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, y, result, Fold::Whole, Arithmetic::Pinned,
+                                          false, false, {.enabled = recycled, .in_tiles = true}));
     ASSERT_NO_FATAL_FAILURE(check_ink(d, trace.get(), workload, *desc, resources, cache, shapes, y));
     EXPECT_EQ(d.errorCount(), 0u);
     EXPECT_EQ(trace->lifetimeViolations(), 0u);

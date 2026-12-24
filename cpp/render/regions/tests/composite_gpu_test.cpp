@@ -26,7 +26,7 @@ struct ViewPush {
   A store;
   U w, h, x, id;
   Rect drawn;
-  A ow, s, edge, depth, entity;
+  A ow, s, edge, entity;
 };
 struct OverlayPush {
   A records;
@@ -38,7 +38,7 @@ struct CapturePush {
   U w, h, x, y, pitch, pad;
   A picture;
 };
-static_assert(sizeof(ViewPush) == 80 && sizeof(OverlayPush) == 40 && sizeof(CapturePush) == 40);
+static_assert(sizeof(ViewPush) == 72 && sizeof(OverlayPush) == 40 && sizeof(CapturePush) == 40);
 
 struct Inputs : CompositeFrame {
   const scene::FrameDescription& desc;
@@ -109,8 +109,8 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
       const auto& camera = d.view->steps;
       const float column = draw.model.size() == 1 && camera.size() > 1 ? camera[step].view_from_world[12] : float(draw.model[step].at[0]);
       const U x = U(column) | U(data.stale) << 31;
-      emit(ViewPush{e->address(u[4]), width, height, x, ids ? draw.entity : 0,
-                    data.drawn ? data.drawn(step) : Rect{0, 0, width, height}, e->handle(u[0]), e->handle(u[1]), e->handle(u[2]), e->handle(u[3]), ids ? e->handle(c.uses[1][0]) : 0});
+      emit(ViewPush{e->address(u[3]), width, height, x, ids ? draw.entity : 0,
+                    data.drawn ? data.drawn(step) : Rect{0, 0, width, height}, e->handle(u[0]), e->handle(u[1]), e->handle(u[2]), ids ? e->handle(c.uses[1][0]) : 0});
     } else {
       for (auto& step : d.overlay) {
         if (step->hash != c.nodes[0]->params[0].hash) continue;
@@ -398,7 +398,7 @@ void setup(Runner& runner, bool full_table = false, bool tiled = false) {
   sink.memory = gpu::Memory::Readback;
   sink.record_bytes = 16;
   ASSERT_TRUE(r.add_form({"check.out", {sink}, "exact"}));
-  fixture(r, View, "engine.view3d", {kY10, kIds, {}}, "csView");
+  fixture(r, View, "engine.view3d", {kStoredView, kIds, {}}, "csView");
   if (tiled) fixture(r, Tiled, "engine.overlay2d", {kOverlayTiled, kIds, {}}, "csOverlayTiled");
   else fixture(r, Overlay, "engine.overlay2d", {kOverlay, kIds, {}}, "csOverlay");
   fixture(r, Capture, "engine.out.rgba8", {"check.out", "", {{kPicture}}}, "csCapture");

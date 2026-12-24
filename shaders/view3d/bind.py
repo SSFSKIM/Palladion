@@ -72,7 +72,7 @@ import palladion.gpu.bump;
     geom = replace(geom, "    o.draw = draw;", "    o.triangle = vid / 3u;")
     geom = replace(geom, '#include "tier1_scene.slang"', '#include "tier1_scene.slang"\n#include "images.slang"')
     geom = replace(geom, "// A fragment's premultiplied colour:", """// What the images on the draw make of its record and of the normal at a fragment.
-void wearAt(inout DrawRec d, inout VSOut i) {
+PER_PIXEL void wearAt(inout DrawRec d, inout VSOut i) {
     if (!hasImages(d)) return;
     uint* at = gScene.indices + 3u * i.triangle;
     const Corners t = cornersAt((uint*)gScene.vertices, uint3(at[0], at[1], at[2]), d);
@@ -81,7 +81,7 @@ void wearAt(inout DrawRec d, inout VSOut i) {
 }
 
 // Which of a pixel's samples see this triangle, of a draw that an image cuts holes into.
-uint coverAt(uint triangle, float4 pos) {
+PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     const DrawRec d = gScene.draws[gScene.draw];
     uint* at = gScene.indices + 3u * triangle;
     return cutCover(d, gScene.draws, cornersAt((uint*)gScene.vertices, uint3(at[0], at[1], at[2]), d), uint2(pos.xy), float2(gScene.step.size.xy), gScene.draw, triangle);
@@ -130,6 +130,13 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     under = replace(coded, "    OpaqueOut o;", "    if (drawOf(gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y) == gScene.draw) discard;\n    OpaqueOut o;")
     emit("view_under", "#define VIEW_UNDER\n" + under + '\n#include "draw_code.slang"\n')
     emit("view_open", (here / "open.slang").read_text())
+    # The view's pass over tile memory. Their files in Metal's language lie beside them.
+    solid = opaque[opaque.index("struct OpaqueOut"):opaque.index("// One entry point per light count")]
+    emit("view_tile_draw", replace((here / "tile_draw.slang").read_text(), "\nOPAQUE\n",
+                                   "\n" + replace(solid, "    OpaqueOut o;", "    if (culled(gScene.draw, front)) discard;\n    OpaqueOut o;")))
+    emit("view_tile_fold", (here / "tile_fold.slang").read_text())
+    for name in ("tile_draw", "tile_fold"):
+        (out / f"{name}.metal").write_text((here / f"{name}.metal").read_text())
     emit("draw_code", (here / "draw_code.slang").read_text())
     distinct = (here / "../regions/distinct.slang").read_text()
     emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))
@@ -205,6 +212,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
         # on a device struct member isn't available on the Metal target.
         ("gRes.counters[0].add(1)", "bumpTakeGuarded((BumpCounter*)gRes.report, 16u)"),
         ("if (idx < gScene.step.size.w) {", "if (!bumpRefused(idx)) {\n            idx /= 16u;"),
+        ("        gRes.outDepth.Store(p, loadMS(gRes.opaqueDepth, p, 0));\n", ""),
         ("gRes.outEntity.Store", "if (gRes.entities != nullptr) gRes.outEntity.Store"),
     ]:
         resolve = replace(resolve, before, after)
