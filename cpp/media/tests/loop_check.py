@@ -90,6 +90,9 @@ title = P.Text("a box, moved", font_size=40, key="title")
 title.shift(P.UP * 3)
 s.timeline = P.Parallel(solid, P.Sequential(P.Wait(0.5), P.FadeIn(title, run_time=0.5)))
 '''
+# The same without light from all round, which is darker where things stand in its way: on a device that traces rays the
+# frame loop alone draws that, and the present renderer takes over nothing (frame_keys.h, lamp_that_casts).
+SUNLIT = SOLID.replace("(slab, camera, sun, sky)", "(slab, camera, sun)") + BOTH
 # Still but for frame 270, and it reads the clock at every frame. The two waits meet at frame 180: a cut inside the first row.
 CLOCK = '''
 s.add(P.Mobject(core.Surface(positions=corners - (0, 0, 3), indices=faces, key="stepping"))
@@ -489,8 +492,11 @@ def main() -> int:
         hold(p.returncode != 0 and "PALLADION_FRAME_PATH=fast" in p.stderr, "another value of the variable: refused by name")
 
         if not a.alone:
+            packages["sunlit"], lengths["sunlit"] = scene("sunlit", SUNLIT + RUN), 150
+            b.master(packages["sunlit"], scratch / "sunlit.mkv", "--sink", "readback")
+            drawn["sunlit"] = pixels(scratch / "sunlit.mkv")
             loops, made, epochs = pid(env), True, {json.loads((scratch / "shapes.mkv.json").read_text())["render_epoch"]}
-            for name in ("shapes", "both"):
+            for name in ("shapes", "sunlit"):
                 result, listing, _ = b.master(packages[name], scratch / f"{name}-present.mkv", "--sink", "readback", env=present)
                 epochs.add(listing["render_epoch"])
                 made &= result["encode"]["kept"] == 0
@@ -501,36 +507,36 @@ def main() -> int:
                 return sum(f.read_text(errors="replace").count("FRAME_LOOP_REFUSED") for f in runtime.rglob("*.log"))
 
             both, video = pid(present), scratch / "unset.mkv"
-            for name in ("shapes", "both"):
+            for name in ("shapes", "both", "sunlit"):
                 still = run("render", packages[name], "--size", a.size, "--frames", "0-3", "--out", scratch / "raw", env=unset)
                 result, _, said = b.master(packages[name], video, "--sink", "readback", "--no-cache", env=unset)
                 hold(still.returncode == 0 and pid(unset) == both and result["encode"]["renderer"] == "loop" and
                      result["encode"]["loop_refused"] is None and np.array_equal(pixels(video), drawn[name]),
                      f"{name}: neither variable set: the loop's frames, from the present renderer's daemon")
-            result, _, said = b.master(packages["both"], video, "--sink", "readback", "--cache-write", env=unset)
+            result, _, said = b.master(packages["sunlit"], video, "--sink", "readback", "--cache-write", env=unset)
             hold(result["encode"]["renderer"] == "present" and result["encode"]["loop_refused"] is None and
                  result["encode"]["kept"] + result["encode"]["rendered"] > 0 and refusals() == 0,
                  "--cache-write asks for the present renderer; nothing was refused so far")
-            result, _, said = Bench(scratch, unset, "shared", a.size).master(packages["both"], video, "--sink", "readback")
+            result, _, said = Bench(scratch, unset, "shared", a.size).master(packages["sunlit"], video, "--sink", "readback")
             hold(result["encode"]["renderer"] == "present" and "preset shared" in result["encode"]["loop_refused"] and
-                 "FRAME_LOOP_REFUSED" in said and refusals() == 1 and len(pixels(video)) == lengths["both"],
+                 "FRAME_LOOP_REFUSED" in said and refusals() == 1 and len(pixels(video)) == lengths["sunlit"],
                  f"preset shared: the present renderer's, and why: {result['encode']['loop_refused'][:160]}")
             its = {**unset, "PALLADION_RUNTIME_DIR": str(runtime / "small"), "PALLADION_LOOP_FRAMES_MB": "1"}
             its_own.append(its)
-            result, listing, said = b.master(packages["both"], video, "--sink", "readback", "--no-cache", env=its)
-            theirs = pixels(scratch / "both-present.mkv")
+            result, listing, said = b.master(packages["sunlit"], video, "--sink", "readback", "--no-cache", env=its)
+            theirs = pixels(scratch / "sunlit-present.mkv")
             hold(result["encode"]["renderer"] == "present" and "budget" in result["encode"]["loop_refused"] and
                  "FRAME_LOOP_REFUSED" in said and refusals() == 2 and np.array_equal(pixels(video), theirs) and
                  len({c["render_epoch"] for c in listing["chunks"]}) == 1,
                  f"frames that never fit: all the present renderer's, and why: {result['encode']['loop_refused'][:160]}")
-            p = run("master", packages["both"], "--size", a.size, "--sink", "readback", "--no-cache", "--out", scratch / "no.mkv",
+            p = run("master", packages["sunlit"], "--size", a.size, "--sink", "readback", "--no-cache", "--out", scratch / "no.mkv",
                     env={**its, "PALLADION_FRAME_PATH": "loop"})
             hold(p.returncode == 1 and "budget" in p.stderr and not (scratch / "no.mkv").exists(),
                  "asked for the loop by name: the same frames are refused")
             if encoder:
                 video, seen = scratch / "depth.mp4", {}
                 def of_depth(its: dict[str, str], *flags: str, preset: str = "master-1080p") -> tuple[int, str, str | None, str]:
-                    e = Bench(scratch, its, preset, a.size).master(packages["both"], video, "--no-cache", *flags)[0]["encode"]
+                    e = Bench(scratch, its, preset, a.size).master(packages["sunlit"], video, "--no-cache", *flags)[0]["encode"]
                     kind = out_of([tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt",
                                    "-of", "csv=p=0", video]).stdout.decode().strip()
                     hold(kind == ("yuv420p10le" if e["bits"] == 10 else "yuv420p"), f"{e['bits']} bits said, {kind} made")
@@ -551,7 +557,7 @@ def main() -> int:
                     if seen[mb][:2] == (10, "loop"):
                         break
                     if seen[mb][1] == "loop":
-                        p = run("master", packages["both"], *SHARP, "--preset", "master-1080p", "--size", a.size, "--no-cache", "--bits", "10",
+                        p = run("master", packages["sunlit"], *SHARP, "--preset", "master-1080p", "--size", a.size, "--no-cache", "--bits", "10",
                                 "--out", scratch / "no.mp4", env=own)
                         hold(p.returncode == 1 and "ring" in p.stderr and not (scratch / "no.mp4").exists(),
                              f"--bits 10 with no room for it: refused, {p.stderr.strip()[-200:]}")
