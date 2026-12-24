@@ -289,8 +289,8 @@ def _values_only(item) -> set:
 
     if getattr(type(item), "_SETS_VALUES", False):
         return {id(h.node) for h in item._handles() if isinstance(h.node, Tracker)}
-    if type(item) is not AnimationBuilder:
-        return set()
+    if type(item) is not AnimationBuilder or not getattr(item.mobjects[0], "_SETS_VALUES", False):
+        return set()  # an ordinary object's changes are not worked out before their time
     try:
         nodes = [c.node for c in item.changes()]
     except (TypeError, ValueError, NotImplementedError):  # it says why where it is carried out

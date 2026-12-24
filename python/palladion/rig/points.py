@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 class Place(Mobject):
     """A named point of a figure (`_owner`, whose `_places` it is in)."""
 
-    _BOUNDARY_ANCHORS = PLACES_ITSELF = True
+    _BOUNDARY_ANCHORS = PLACES_ITSELF = _SETS_VALUES = True
 
     def __init__(self, rig: "Posed", name: str, at: Sequence[float]):
         super().__init__(Path([fb.PathVerb.MoveTo], [(0.0, 0.0)], type_name="Joint"))

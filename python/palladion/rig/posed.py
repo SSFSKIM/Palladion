@@ -29,6 +29,7 @@ class Posed(Layer):
     """A layer with named points (`_places`) and controls (`_controls`)."""
 
     _TYPE = "Posed"
+    _SETS_VALUES = True  # what an `.animate` of it says may be of its values alone
     _unsettled = True
 
     def _begin(self, controls: Controls) -> None:
