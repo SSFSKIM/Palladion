@@ -1,7 +1,7 @@
 // How much of a light that is equal on all sides a surface mirrors, and what the bounces after the first add: for every
 // path that shades one (tier1_geometry.slang, light/lamps.slang), so that they give the same bits: every product that goes
 // into a sum is a `mad`, and the rest is `precise`, since a compiler that may fuse or reorder does so by what else a kernel
-// computes. A `dot` is such a sum too, `precise` or not. No texture, no binding.
+// computes. A `dot` is such a sum too. No texture, no binding.
 //
 // Include as "palladion/mirrored.slang". A guard and not #pragma once: view3d's kernels meet it under two paths.
 #ifndef PALLADION_MIRRORED
@@ -84,12 +84,19 @@ float3 matteOfLamp(float3 matte) {
     return one;
 }
 
-// The first bounce's light with that of the others. Neither this nor the matte parts are fused with the sum they go into: a
-// compiler that may fuse one of the two takes another in another kernel, and in a loop over lamps than without one.
+// The first bounce's light with that of the others.
 [ForceInline]
 float3 withBounces(float3 once, float3 bounces) {
     precise float3 all = once * bounces;
     return all;
+}
+
+// The two parts of a light. Both are products, and a compiler that may fuse one into the sum takes another in another kernel,
+// or in a loop over lamps than without one, even where the products are `precise`: the sum has to be.
+[ForceInline]
+float3 bothParts(float3 matte, float3 mirrored) {
+    precise float3 sum = matte + mirrored;
+    return sum;
 }
 
 #endif

@@ -78,7 +78,7 @@ void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, flo
         float nh = saturate(dot(n, h));
         float vh = saturate(dot(v, h));
         float3 F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-        float3 brdf = matteOfLamp(matte) + withBounces(F * (ggxD(nh, a) * smithV(nv, nl, a)), bounces);
+        float3 brdf = bothParts(matteOfLamp(matte), withBounces(F * (ggxD(nh, a) * smithV(nv, nl, a)), bounces));
         L += brdf * gScene.step.lightE[k].rgb * nl;
     }
 }
@@ -98,7 +98,7 @@ float3 sceneRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool fro
     MirrorShares shares = mirrorShares(nv, a);
     float3 once = mirroredOnce(shares, f0), bounces = manyBounces(shares, f0);
     float3 matte = matteShare(cDiff, once);
-    float3 L = d.emission.rgb + openLight(n.z) * (1.0 - d.params.z) * (matte + withBounces(once, bounces));
+    float3 L = d.emission.rgb + openLight(n.z) * (1.0 - d.params.z) * bothParts(matte, withBounces(once, bounces));
     if (NL == kLightsDynamic) {
         for (uint k = 0; k < gScene.step.band.y; ++k) addLight(L, k, n, v, nv, a, f0, matte, bounces);
     } else {

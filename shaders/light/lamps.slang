@@ -115,7 +115,7 @@ struct LampLight {
     float3 light;
     float cosine;
 
-    [ForceInline] float3 total() { return (diffuse + mirrored) * light * cosine; }
+    [ForceInline] float3 total() { return bothParts(diffuse, mirrored) * light * cosine; }
     [ForceInline] float3 diffusePart() { return diffuse * light * cosine; }
     [ForceInline] float3 mirroredPart() { return mirrored * light * cosine; }
 };
