@@ -3844,11 +3844,11 @@ bool World::enabled(const Core& core, const Ticket& t, bool judging) const {
   };
   if (scope != Derived) {
     if (!freeing.empty() && (cfg.core.reclaimThread || probe(false))) return true;
-    if (!judging && !freeing.empty())
+    if (!judging && !(freeing.empty() && idle3.empty()))
       for (const Event& e : events)
         if (e.kind == Event::Kind::Released || e.kind == Event::Kind::HoldReleased ||
             (e.kind == Event::Kind::SerialFinal && e.serial && !subs.at(e.serial - 1).atts.contains(winner)))
-          return true;  // a posted return still gates the reclaim of retired chunks
+          return true;  // a posted return still gates the reclaim of retired chunks, and brings one of idle ones
     if (scope == MasterChild && cfg.core.reserveForm == ReserveForm::WhileLive && masterLim() < cfg.core.frameLimit)
       return true;
     if (scope == Device) {
@@ -5100,14 +5100,17 @@ std::uint32_t transitionKind(const World& w, const Action& a) {
 
 }  // namespace
 
-bool coverageRun() {
-  const char* v = std::getenv("PLD_LOOP_MODEL_COVERAGE");
+static bool on(const char* name) {
+  const char* v = std::getenv(name);
   return v && std::string(v) == "1";
 }
-bool rankCheckRun() {
-  const char* v = std::getenv("PLD_LOOP_MODEL_RANK_CHECK");
-  return v && std::string(v) == "1";
+bool rankCheckRun() { return on("PLD_LOOP_MODEL_RANK_CHECK"); }
+bool wholeRun() {
+  return on("PALLADION_LOOP_MODEL_WHOLE") || std::getenv("PLD_LOOP_MODEL_STATES") || std::getenv("PLD_LOOP_MODEL_LONG") ||
+         std::getenv("PLD_LOOP_MODEL_KINDS_WRITE") || rankCheckRun();
 }
+bool coverageRun() { return on("PLD_LOOP_MODEL_COVERAGE") || !wholeRun(); }
+bool mutantsRun() { return !on("PLD_LOOP_MODEL_COVERAGE"); }
 std::uint64_t coverageStates() {
   const char* v = std::getenv("PLD_LOOP_MODEL_COVERAGE_STATES");
   return v ? std::strtoull(v, nullptr, 10) : 30'000;
@@ -5116,6 +5119,7 @@ std::uint32_t coverageWalks() {
   const char* v = std::getenv("PLD_LOOP_MODEL_COVERAGE_WALKS");
   return v ? std::uint32_t(std::strtoul(v, nullptr, 10)) : 300;
 }
+std::uint32_t starvedWalks() { return mutantsRun() ? 1'000 : 0; }
 
 namespace {
 
@@ -5267,7 +5271,7 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
     n->hash = h0;
     onStack.insert(h0);
     keep(h0, *n, 0);
-    if (coverage) rootCore.emplace(n->core), rootWorld.emplace(n->world);
+    if (config.core.mutation == Mutation::None) rootCore.emplace(n->core), rootWorld.emplace(n->world);
     stack.push_back(std::move(n));
   }
   bool closed = true;  // set on the result only when the traversal ends: a failed run is never reported closed
@@ -5373,9 +5377,14 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
     const std::uint32_t count = config.coverageWalks ? config.coverageWalks : coverageWalks();
     const std::uint64_t explored = res.states;
     walks(config, prefix, *rootCore, *rootWorld, count, res);
-    if (res.ok && config.starvedWalks) walks(config, prefix, *rootCore, *rootWorld, config.starvedWalks, res, 0, true);
+    const std::uint32_t starved = std::max(config.starvedWalks, starvedWalks());
+    if (res.ok && starved) walks(config, prefix, *rootCore, *rootWorld, starved, res, 0, true);
     if (res.ok && count && (!config.learnedSizes.empty() || std::ranges::any_of(config.jobs, &JobPlan::late)))
       walks(config, prefix, *rootCore, *rootWorld, coverageWalks(), res, (res.states - explored) / count + 1);  // a walk's length
+  } else if (!closed && rootCore) {  // past the bound, for what breaks there: what the world takes and reaches is the search's to say
+    Result past;
+    walks(config, prefix, *rootCore, *rootWorld, starvedWalks(), past, 0, true);
+    if (!past.ok) res.ok = false, res.violation = std::move(past.violation);
   }
   return res;
 }

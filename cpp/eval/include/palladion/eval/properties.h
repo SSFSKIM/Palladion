@@ -20,7 +20,7 @@ struct PropertyInfo {
   std::uint32_t components;
   std::array<double, 4> unset;  // the first `components` entries
   /// A discrete property (C3 AD13): a step clip's samples of it are held for the whole
-  /// frame, never interpolated. Visible, Choice and Order.
+  /// frame, never interpolated. Visible, Choice, Order and WorldChoice.
   bool discrete = false;
 };
 

@@ -411,8 +411,10 @@ Pre draw2_pre(const Draw2& d) {
   } else {
     p.u8(0);
   }
-  // The paint kind (0 solid, 1 linear, 2 radial, 3 picture, 4 field, 5 form), the blend mode from bit 4 on (0 Normal).
-  p.u8(std::uint8_t(std::uint8_t(d.paint) + 16 * std::uint8_t(d.blend))).f32s(d.color).f32(d.opacity);
+  // The paint kind (0 solid, 1 linear, 2 radial, 3 picture, 4 field, 5 form), 8 where a brightness follows, the blend
+  // mode in the high four bits (0 Normal).
+  p.u8(std::uint8_t(std::uint8_t(d.paint) + 8 * (d.brightness != 1) + 16 * std::uint8_t(d.blend))).f32s(d.color).f32(d.opacity);
+  if (d.brightness != 1) p.f32(d.brightness);
   if (d.gradient) {
     const Gradient& g = *d.gradient;
     p.hash(ir::blake3(stop_list_pre(*g.stops).bytes())).u8(std::uint8_t(g.spread));
@@ -592,6 +594,29 @@ struct Computed {
   Hash hash;
 };
 
+/// A layer smeared by the shutter, over a content of two draws.
+SeenLayer seen_layer() {
+  SeenLayer l;
+  Draw2 inside = generated_draw();
+  inside.place = Place::Direct;
+  inside.scene_map.reset();
+  l.content = own_overlay_step({resource_draw(), inside}, {{.first = 0, .last = 2, .isolate = true}});
+  for (const double x : {0.1, 1.0 / 3, 0.7}) l.seen.push_back({{1.5, 0.1, -0.1, 1.5, x, -2}, 1.0 / 3});
+  l.z = 12.5f, l.blur = 0.0625f, l.opacity = 0.75f, l.brightness = 70, l.blend = S::BlendMode::Plus;
+  l.entity = 7;
+  return make_seen_layer(l);
+}
+Pre seen_layer_pre(const SeenLayer& l) {
+  Pre p("palladion.scene.seen-layer.v1");
+  p.hash(l.content->hash).u64(l.seen.size());
+  for (const OverlayHeader& m : l.seen) {
+    for (double v : m.transform) p.f64(v);
+    p.f64(m.stroke_scale);
+  }
+  p.f32(l.z).f32(l.blur).f32(l.opacity).f32(l.brightness).u8(std::uint8_t(l.blend));
+  return p;
+}
+
 /// Every kind: what hashes.cpp hashed, and its hash.
 std::map<std::string, Computed> computed(const World& w, std::map<std::string, Bytes>* restated) {
   std::map<std::string, Computed> out;
@@ -607,6 +632,9 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   put("draw2-v2-in-view", draw2_pre(w.c), [&](Bytes* b) { return draw2_hash(w.c, b); });
   put("draw2-v2-gradient", draw2_pre(w.g), [&](Bytes* b) { return draw2_hash(w.g, b); });
   put("draw2-v2-picture", draw2_pre(w.p), [&](Bytes* b) { return draw2_hash(w.p, b); });
+  Draw2 bright = w.g;
+  bright.brightness = 2.5f;
+  put("draw2-v2-bright", draw2_pre(bright), [&](Bytes* b) { return draw2_hash(bright, b); });
   put("draw2-v2-field", draw2_pre(w.f), [&](Bytes* b) { return draw2_hash(w.f, b); });
   put("field", field_pre(*w.f.field), [&](Bytes* b) { return field_hash(*w.f.field, b); });
   put("draw2-v2-form", draw2_pre(w.o), [&](Bytes* b) { return draw2_hash(w.o, b); });
@@ -702,6 +730,13 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   Pre sections("palladion.scene.sections.v1");
   sections.hash(w.v.hash).hash(w.s.hash).u64(2).hash(steps[0]).hash(steps[1]);
   put("sections", sections, [&](Bytes* b) { return sections_digest(w.v.hash, w.s.hash, steps, b); });
+  // With layers in the world: the look, whatever it is, the effects, of which there are none, and the layers' hashes.
+  const SeenLayer layer = seen_layer();
+  put("seen-layer", seen_layer_pre(layer), [&](Bytes* b) { return seen_layer_hash(layer, b); });
+  sections.u8(0).u64(0).u64(1).hash(layer.hash);
+  put("sections-world", sections, [&](Bytes* b) {
+    return sections_digest(w.v.hash, w.s.hash, steps, b, S::Look::Film, {}, std::span(&layer, 1));
+  });
   return out;
 }
 
@@ -719,7 +754,10 @@ TEST(SceneHashes, EachPreimageIsTheContractsAndHashesToItsHash) {
   EXPECT_EQ(draw2_hash(a), draw2_hash(w.a));
   Draw2 longest = w.g;
   longest.rest = w.f.rest;
-  for (const Draw2* d : {&w.a, &w.b, &w.c, &w.g, &w.p, &w.f, &w.o, &std::as_const(longest)}) {
+  Draw2 bright = w.p;
+  bright.brightness = 0.5f;
+  bright.rest = w.f.rest;
+  for (const Draw2* d : std::initializer_list<const Draw2*>{&w.a, &w.b, &w.c, &w.g, &w.p, &w.f, &w.o, &longest, &bright}) {
     std::uint8_t buf[2 * kRecordMax];
     const std::size_t n = encode_draw2(*d, buf);
     EXPECT_LE(n, kRecordMax);
@@ -914,6 +952,36 @@ TEST(SceneHashes, AnImageOnASurfaceIsHashedWhole) {
   another([](Draw3&, SurfaceMap& s) { s.strength = .5f; });
   another([](Draw3& x, SurfaceMap&) { x.cut = .5f; });
   another([](Draw3& x, SurfaceMap& s) { x.maps.push_back(s); });
+}
+
+/// Colours at a mesh's vertices, and the number of its own that a surface's colour follows, make another draw.
+TEST(SceneHashes, ColoursOfVerticesAndOfAFormulaAreHashed) {
+  Draw3 d = World().m, painted = d;
+  painted.vertex_colors = true;
+  EXPECT_NE(draw3_hash(d), draw3_hash(painted));
+  d.color_by = ValueColor{S::SurfaceValue::Formula, 0, 1, make_stop_list({{0, {0, 0, 0, 1}}, {1, {1, 1, 1, 1}}}, S::Interpolation::OkLab, false), 1, 3};
+  Draw3 other = d;
+  other.color_by->output = 4;
+  EXPECT_NE(draw3_hash(d), draw3_hash(other));
+}
+
+/// So do the lines on one.
+TEST(SceneHashes, TheLinesOnASurfaceAreHashedWhole) {
+  World w;
+  Draw3 d = w.m;
+  d.lines = SurfaceLines{4, 5, {.1f, .2f, .3f, .4f}, .02f};
+  std::set<Hash> seen{draw3_hash(w.m), draw3_hash(d)};
+  const auto another = [&](auto change) {
+    Draw3 x = d;
+    change(*x.lines);
+    EXPECT_TRUE(seen.insert(draw3_hash(x)).second);
+  };
+  another([](SurfaceLines& l) { ++l.u; });
+  another([](SurfaceLines& l) { ++l.v; });
+  another([](SurfaceLines& l) { std::swap(l.u, l.v); });
+  for (const std::size_t c : {0, 1, 2, 3}) another([c](SurfaceLines& l) { l.color[c] += .05f; });
+  another([](SurfaceLines& l) { l.width = .03f; });
+  for (const std::size_t end : {0, 1}) another([end](SurfaceLines& l) { l.part[end] = .5f; });
 }
 
 TEST(SceneHashes, GoldenBytesOfEveryKind) {
