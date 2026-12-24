@@ -29,7 +29,8 @@ def test_it_stands_as_it_was_said_and_shows_what_it_is_told() -> None:
     f = face()
     assert np.allclose(f["left eye"].get_center(), (.35, .1, 0), atol=.03) and np.allclose(f["mouth"].get_center(), (0, -.46, 0), atol=.03)
     assert f["right eye white"].width == pytest.approx(.36, abs=.02) and f["right eye white"].height == pytest.approx(.3, abs=.02)
-    assert f.width == pytest.approx(2, abs=.01)  # the points somebody looks at count in no box
+    aside = face(view=.3).look_at((40, 0, 0), head=.1)
+    assert f.width == pytest.approx(2, abs=.01) and aside.width == pytest.approx(2, abs=.1)  # what somebody looks at counts in no box
     narrow, still = f["right eye white"].height, f["teeth"].height
     f.set("laughing")
     assert f["right eye white"].height < .5 * narrow and f["teeth"].height > still + .1 and f["mouth inside"].height > .4

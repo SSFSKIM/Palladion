@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 from fractions import Fraction
 
@@ -10,6 +11,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import expr as X
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig.acting import Act, Walk
 from palladion.rig.figure import Limb, Rig
@@ -150,6 +152,31 @@ def test_a_copy_has_its_own_pose(pld_ir, tmp_path) -> None:  # noqa: F811
     assert np.allclose(place(f[-1], b), there, atol=1e-6)
 
 
+def test_a_forearm_out_of_a_sleeve(pld_ir, tmp_path) -> None:  # noqa: F811
+    """A limb on a part of an arm has its own round ends and goes with the bones there; the figure walks and breathes as without."""
+    s, how = P.Scene(fps=FPS), dict(joints={"shoulder": (0, 0), "elbow": (0, -1), "hand": (0, -2)})
+    for part in ("fore", "hand"):  # its own spring goes over the arm's
+        r = Rig(chains={"arm": "shoulder elbow hand", "fore": "elbow hand"}, loose={part: P.Spring(2, .3), "arm": P.Spring(1, .3)}, **how)
+        assert {j: spring.frequency for j, (_, spring) in r._loose.items()} == {"elbow": 1, "hand": 2}
+    r = Rig(chains={"fore": "elbow hand", "arm": "shoulder elbow hand"}, **how)
+    sleeve, bare = Limb(.4), Limb(.3, color=P.RED)
+    r.add(sleeve, on="arm").add(bare, on="fore")
+    assert bare.get_height() == pytest.approx(1.3) and bare.get_center()[1] == pytest.approx(-1.5) and r["fore"][0] is bare
+    r.set_pose({"arm": 60 * D, "fore": 90 * D})
+    a, b = r["elbow"].get_center(), r["hand"].get_center()
+    assert np.allclose(bare.get_center(), (a + b) / 2, atol=1e-6) and np.allclose(b - a, (math.sin(120 * D), -math.cos(120 * D), 0), atol=1e-6)
+    s.add(r)
+    hand, = watched(s, r["hand"])
+    s.play(Act(r, {.5: {"fore": 0}}, push=0))
+    assert np.allclose(place(values(s, tmp_path, pld_ir)[-1], hand), 2 * np.array([math.sin(30 * D), -math.cos(30 * D)]), atol=1e-6)
+    joints, chains = ({"hips": (0, 1.9), "chest": (0, 2.8), "head": (0, 3.8), "shoulder": (.4, 3.0), "elbow": (.8, 2.4), "hand": (.95, 1.7), "hip": (.2, 1.8),
+                       "knee": (.24, 1.0), "foot": (.22, .12)}, {"body": "hips chest head", "arm": "chest shoulder elbow hand", "leg": "hips hip knee foot"})
+    plain = Rig(joints=joints, chains=chains, sides=("arm", "leg"), alive=1)
+    more = Rig(joints=joints, chains={"waist": "hips chest", "fore": "elbow hand", **chains}, sides=("fore", "arm", "leg"), alive=1)
+    assert more.limbs.back == "body" and more.limbs.arm_chains == plain.limbs.arm_chains and more.limbs.legs == plain.limbs.legs
+    assert P.Walk(more, by=1).seconds == P.Walk(plain, by=1).seconds
+
+
 def test_what_goes_with_a_hand_goes_with_it(pld_ir, tmp_path) -> None:  # noqa: F811
     """`always`, `.live` and `.animate.move_to` take a joint as they take any object."""
     g, s = girl(), P.Scene(fps=FPS)
@@ -163,6 +190,41 @@ def test_what_goes_with_a_hand_goes_with_it(pld_ir, tmp_path) -> None:  # noqa: 
     f = values(s, tmp_path, pld_ir)
     assert np.allclose(place(f[-1], "cup"), there, atol=1e-6)
     assert np.allclose(place(f[-1], "fly"), place(f[-1], "cup"), atol=1e-6)
+
+
+def test_parts_join_a_figure_that_goes_by_a_value(pld_ir, tmp_path) -> None:  # noqa: F811
+    """A part stays where it is seen at that line, one that is placed by a joint lies on that, and a limb lies on its bones, whether the
+    figure has gone somewhere before or goes by itself."""
+    one = lambda: Rig(joints={"shoulder": (0, 0), "elbow": (0, -1), "hand": (0, -2)}, chains={"arm": "shoulder elbow hand"})  # noqa: E731
+    for way in (lambda v: 2 * P.RIGHT, lambda v: P.RIGHT * (2 + X.time()), lambda v: v.value * P.RIGHT):
+        v = P.ValueTracker(2)
+        s, r = P.Scene(fps=FPS), one().set_pose({"elbow": 90 * D}).shift(way(v))
+        r.add(Limb(.2), on="arm")
+        by_joint, plain, own = P.Dot(r["hand"].get_center()), P.Dot((3, -1, 0)), P.Dot((3, -1 + .1 * P.ValueTracker(1).value, 0))
+        r.add(by_joint, plain, own, on="hand")
+        cuff = P.Square(.1, fill_opacity=1).move_to(r["shoulder"].get_center() + .5 * P.DOWN)
+        r.add(cuff, on="arm")
+        s.add(r)
+        at = watched(s, r["hand"], r["shoulder"])
+        s.add(*(P.Dot(m.live.get_center(), key=k) for k, m in zip("abcde", (by_joint, plain, own, cuff, r["arm"][0]))))
+        s.play(Act(r, {.5: {"elbow": 0}}, push=0), v.animate(run_time=.5).set_value(3))
+        s.wait(.2)
+        for k, f in enumerate(rows := values(s, tmp_path, pld_ir)):
+            hand, top = (place(f, n) for n in at)
+            assert all(np.allclose(place(f, n), hand, atol=1e-6) for n in "ab") and np.allclose(np.linalg.norm(place(f, "c") - hand), .1, atol=1e-6), k
+            assert np.allclose(place(f, "d"), top + (0, -.5), atol=1e-3)
+        assert np.allclose(place(rows[-1], "e") - top, (0, -1), atol=1e-6)
+        whole = keys(s, tmp_path, pld_ir)
+        assert keys(s, tmp_path, pld_ir, "--frames", "3:4", at=Fraction(3, FPS)) == [whole[3]]
+    big = one().scale(2, about_point=P.ORIGIN).add(P.VGroup(limb := Limb(.2)), on="arm")
+    assert np.allclose((limb.get_width(), limb.get_height()), (.4, 4.4), atol=1e-6) and big["hand"].get_center()[1] == pytest.approx(-4)
+    goes = one().shift(X.time() * P.RIGHT)
+    with pytest.raises(ValueError, match="goes by the same value as <Rig>, but another way.*`figure.add"):
+        goes.add(P.Dot((X.sin(X.time()), 0, 0)), on="hand")
+    with pytest.raises(TypeError, match="its points go by values. Draw it from plain places"):
+        goes.add(P.Polygon(*(goes[n].get_center() for n in ("shoulder", "elbow", "hand"))), on="arm")
+    with pytest.raises(TypeError, match="goes by a value of its own"):
+        one().add(P.Square(.1).shift(X.time() * P.UP), on="arm")
 
 
 def test_it_says_what_there_is_when_a_name_is_wrong() -> None:

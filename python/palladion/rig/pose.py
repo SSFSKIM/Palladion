@@ -15,7 +15,7 @@ import numpy as np
 
 from palladion import expr as X
 
-from .places import AT_ONCE, Follow, Round, is_place, through
+from .places import AT_ONCE, Follow, Round, is_place, shared, through
 from .places import told as _place
 from .skeleton import SIDES, Skeleton, _list, _near
 
@@ -423,13 +423,15 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
     if isinstance(overlap, _Mapping):  # a chain's says how much later each joint is, any other name's how much later it is itself
         chains = {n: v for n, v in overlap.items() if n in of.skeleton.chains}
         alone = {part: v for n, v in overlap.items() if n not in chains for part in of.named(n)}
+        # Of a stretch of another chain, a forearm, it is so much more or less for the joints there.
+        more = {j: v - chains.get(late[j][0], 0.0) for n, v in chains.items() if not of.skeleton.own[n] for j in of.skeleton.find(n)}
     out = {}
     for c in dict.fromkeys(c for t in moments for c in keys[t]):
         x, y = [0.0], [start.get(c, of.value_at_rest(c))]
         behind = 0.0
         chain, k = ("", 0) if is_place(c[1]) else late.get(c[0], ("", 0))
         if isinstance(overlap, _Mapping):
-            behind = alone.get(c[0], k * chains.get(chain, 0.0))
+            behind = alone.get(c[0], k * chains.get(chain, 0.0) + sum(v for j, v in more.items() if late[j][0] == chain and 0 < late[j][1] <= k))
         else:
             behind = k * overlap
         for t in moments:
@@ -444,6 +446,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
             x, y = _pushed(x, y, push * (1.0 if isinstance(c[1], str) and not is_place(c[1]) else .5))
         x, y = np.array(x), np.array(y)
         out[c] = Way(x, y, _slopes(x, y))
+    out |= shared({c: w for c, w in out.items() if c[1][0] == "on"})
     for name, at in (about or {}).items() if arc else ():
         if (name, "at x") in out:
             x, y = (out[name, k] for k in ("at x", "at y"))

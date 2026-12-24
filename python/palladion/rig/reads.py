@@ -91,16 +91,21 @@ def _reader():
     return Now
 
 
+def both(node) -> tuple:
+    """A node, and what stands for it in the script's own account of the film where that has it."""
+    state = _script()
+    shadow = None if state is None else state.memo.get(id(node))
+    return (node,) if shadow is None else (node, shadow)
+
+
 def write(node, prop: str, value) -> None:
     """A property's new expression, on the node and on what stands for it in the script's own account of the film. A value or a
     joint that is written so is nothing but its expressions, whatever is played: `_follows` says that to those who ask what the
     plays left it at."""
-    setattr(node, prop, value)
     if isinstance(node, Tracker):
         node._follows = True
-    state = _script()
-    if state is not None and (shadow := state.memo.get(id(node))) is not None:
-        setattr(shadow, prop, value)
+    for n in both(node):
+        setattr(n, prop, value)
 
 
 def by_itself(value, at_rest: float) -> ValueTracker:
@@ -150,3 +155,20 @@ def current_value(t: ValueTracker):
     """What a value is at this line, a number or what it follows."""
     state = _script()
     return (t if state is None else state.state(t)).node.base("value")[0]
+
+
+def leaves_of(values) -> dict:
+    """What expressions read that changes, the time and the reads, each once and in their order: the keys of a dict."""
+    return dict.fromkeys(e for e in X.leaves(*(v for v in values if isinstance(v, X.Expr))) if e.has_time)
+
+
+def otherwise(values, leaves, what: str) -> list[np.ndarray]:
+    """Values as numbers at this line, and as they would be were `leaves`, which they read, anything else: rows that are alike are of values
+    that don't go by them."""
+    out, at = [now(values, what)], dict(zip(leaves, now(list(leaves), what).tolist()))
+    for by in (.013, -.029, .61, -1.37):
+        moved = {e: v + by * (1 + .3 * k) for k, (e, v) in enumerate(at.items())}
+        row = now(X.replace_leaves(values, moved.get), what)
+        if np.isfinite(row).all():
+            out.append(row)
+    return out

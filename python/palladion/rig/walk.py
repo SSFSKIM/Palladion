@@ -395,7 +395,7 @@ class Limbs:
         self.arms = named("arms", arms, rest) if arms else ()
         self.arm_chains = tuple(f"{side} {arms}" for side in SIDES) if arms else ()
         if back is None:
-            back = next((c for c, js in s.chains.items() if js[0] == s.root and not c.startswith(SIDES)), None)
+            back = next((c for c, js in s.chains.items() if js[0] == s.root and s.own[c] and not c.startswith(SIDES)), None)
         elif back not in s.chains:
             raise ValueError(f"back: there is no chain {back!r}; there are {_list(s.chains)}")
         self.back = back
@@ -417,7 +417,7 @@ class Limbs:
     def said(self, row, m=X, *, alive=None, much: float = 1.0) -> Moves:
         """What a walk's numbers at a moment add to a pose; `alive`, the scene's seconds, lets the figure breathe, so `much`."""
         s, turn, swing, shift, reaches = self.of, {}, {}, {}, []
-        spine = [j for j in s.own[self.back] if s.parent[j]] if self.back else []
+        spine = [j for j in s.find(self.back) if s.parent[j]] if self.back else []
         for k, j in enumerate(spine):
             swing[j] = row["curve"] * (1 / len(spine)) + (row["lean"] + row["loin"] if k == 0 else row["neck"] if k == 1 else 0.0)
         for name, (top, mid, end) in zip(SIDES, self.arms):

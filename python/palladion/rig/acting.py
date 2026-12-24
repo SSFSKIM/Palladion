@@ -1,4 +1,4 @@
-"""Acts and walks on the SDK: `P.Act(girl, {.5: UP, .8: OUT, 1.4: girl.rest})`, `P.Walk(girl, to=door)`."""
+"""Acts and walks on the SDK: `P.Act(girl, {.5: UP, .8: OUT, 1.4: girl.rest})`, `P.Act(value, {.3: 1, .8: .2})`, `P.Walk(girl, to=door)`."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.mobject.handle import Mobject
+from palladion.mobject.tracker import ComplexValueTracker, ValueTracker
 from palladion.mobject.values import as_point
 from palladion.rate import linear
 from palladion.core.timing import FLICKS_PER_SECOND
@@ -21,7 +22,7 @@ from .figure import Rig
 from .paces import PACES, Going, Legs, Paces, blend, over
 from .places import is_place
 from .reads import current_value, now
-from .pose import Pose, act
+from .pose import Controls, Pose, _is_number, act
 from .posed import Posed
 from .skeleton import _list
 from .stance import EASY
@@ -29,6 +30,41 @@ from .stance import EASY
 #: Rows a second of what an act or a walk says: between two of them a hand is right to a twentieth of a pixel of a 4K frame.
 RATE = 240
 STANDS = {"drawn": None, "easy": EASY}
+
+
+class _Number:
+    """A value as an act has it: a figure of one control, its number."""
+
+    class _Controls(Controls):
+        def value_at_rest(self, control) -> float:
+            return 0.0
+
+    _IT, _controls = ("the value", "is"), _Controls()
+
+    def __init__(self, value: ValueTracker):
+        self.value = value
+
+    def pose(self, says) -> Pose:
+        if not _is_number(says):
+            raise TypeError(f"an act takes a value through plain numbers, `P.Act(value, {{.3: 1, .8: .2}})`, not through {says!r}; to have it follow "
+                            "another, `value.set_value(other.value)`")
+        return Pose({self._IT: float(says)}, self._controls)
+
+    def _pose_of(self, controls) -> Pose:
+        return Pose({c: float(now([current_value(self.value)], "the value")[0]) for c in controls}, self._controls)
+
+    def _mine(self, pose: Pose) -> None:
+        if pose.of is not self._controls:
+            raise TypeError(f"an act takes {self.value!r} through numbers, `{{.3: 1, .8: .2}}`, not through a figure's poses")
+
+    def _all_said(self) -> dict:
+        return {self._IT: self.value}
+
+    def _value(self, control) -> ValueTracker:
+        return self.value
+
+    def _has(self, control) -> bool:
+        return True
 
 
 class Act(Animation):
@@ -46,6 +82,11 @@ class Act(Animation):
 
     What is made of several drawings has poses too: `P.Act(head, {.3: "rising", .8: {"turn": .9}})`.
 
+    A value goes through numbers, `P.Act(value, {.3: 1, .8: .2, 1.4: 0})`: in one smooth way that rests where two neighbours are equal.
+    `push` is 0 for it unless you say it.
+
+    A pose at 0 seconds is how the act begins: it stands so from its first frame.
+
     A hand that the poses have at places, `{.3: {"right hand": {"at": cup}}, .9: {"right hand": {"at": "mouth"}}}`, goes from one to the
     next in an arc round its shoulder; `arc=0`: straight, along a table.
 
@@ -55,10 +96,12 @@ class Act(Animation):
     _known = False  # whether the script has come to where it starts
     _off = {}  # what is elsewhere then than when it was made, by how much
 
-    def __init__(self, rig: Posed, poses: Mapping[float, Pose | Mapping | str], *, overlap: float | Mapping[str, float] = .06, push: float = 1.0,
+    def __init__(self, rig: Posed | ValueTracker, poses: Mapping[float, Pose | Mapping | str | float], *, overlap: float | Mapping[str, float] = .06, push: float | None = None,
                  arc: float = 1.0, times: int = 1, run_time=None, rate_func=linear, key: str | None = None):
-        if not isinstance(rig, Posed):
-            raise TypeError(f"an act is of a P.Rig or a P.Drawings, which have poses, not of a {type(rig).__name__}")
+        if not isinstance(rig, (Posed, ValueTracker)) or isinstance(rig, ComplexValueTracker):
+            raise TypeError(f"an act is of a P.Rig, a P.Drawings or a P.Face, which have poses, or of a P.ValueTracker, not of a {type(rig).__name__}")
+        subject, rig = rig, _figure(rig)
+        push = float(isinstance(subject, Posed)) if push is None else push
         self._moments = [(t, p if isinstance(p, Pose) else rig.pose(p)) for t, p in poses.items()]
         for _, p in self._moments:
             rig._mine(p)
@@ -79,7 +122,7 @@ class Act(Animation):
         self._work_out(start)
         for c in self._ways:  # each has its value from here on, whichever play comes first
             rig._value(c).__dict__["_moves"] = True
-        super().__init__(rig, run_time=(0, None) if self._cued else self.seconds if run_time is None else run_time, rate_func=rate_func, key=key)
+        super().__init__(subject, run_time=(0, None) if self._cued else self.seconds if run_time is None else run_time, rate_func=rate_func, key=key)
         self.suspend_mobject_updating = False
         if self._cued:
             self.until(self._moments[-1][0] + round(self.seconds - max(self._poses), 6))
@@ -151,9 +194,10 @@ class Act(Animation):
         something played before the act may yet have moved."""
         ways = {c: w for c, w in act(self._poses, start, **self._how).items() if self._rig._has(c)}
         self.__dict__["_start"] = start
-        # Of where a hand is, what shows nothing as the act begins is at once where it is needed next (`places.through`).
-        going = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) or is_place(c[1]) and w.values[0] != start.get(c, 0.0)}
-        seconds = max([float(w.times[-1]) for w in going.values()] or [max(self._poses) or 1.0])
+        # What a pose at 0 says holds from the first frame, and of where a hand is, what shows nothing as the act begins is at once where it is
+        # needed next (`places.through`): neither goes anywhere, and both are other than they were.
+        going = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) or w.values[0] != start.get(c, self._rig._controls.value_at_rest(c))}
+        seconds = max([float(w.times[-1]) for w in going.values()], default=0.0) or float(max(self._poses)) or 1.0
         kept = {} if "_ways" not in self.__dict__ else {c for c in self._ways if c not in self._going}
         self.__dict__.update(_going=going, _stay={c: w for c, w in ways.items() if c not in going}, seconds=seconds)
         self._take(kept)
@@ -162,16 +206,20 @@ class Act(Animation):
         """Whether a control is of where a hand is that was at no place as the act was made: it has nowhere to come from."""
         return is_place(c[1]) and c[1] != "reach" and not self._start.get((c[0], "reach"), 0.0)
 
+    def _at_once(self, c) -> bool:
+        """Whether a control is where the act has it from its first frame, wherever something else has left it."""
+        first = self._poses.get(0, {})
+        return self._new(c) or c in first or is_place(c[1]) and (c[0], "reach") in first
+
     def _handles(self) -> list:
-        rig = self.mobjects[0]
-        return [rig, *(rig._value(c) for c in self._ways)]
+        return [self.mobjects[0], *(self._rig._value(c) for c in self._ways)]
 
     def _written(self) -> list:
         """The values it surely moves: beside a play of others it stands apart (`ScriptState._in_order`)."""
-        return [self.mobjects[0]._value(c) for c in self._going]
+        return [self._rig._value(c) for c in self._going]
 
     def changes(self) -> list[Change]:
-        rig, out = self.mobjects[0], []
+        rig, out = self._rig, []
         if not self._ways:
             return out
         if self._table is None:
@@ -179,10 +227,11 @@ class Act(Animation):
             self.__dict__["_table"] = X.SampledTable(0.0, self.seconds, np.stack([w(t) for w in self._ways.values()], axis=1))
         lands = _ends_at(self) * self.seconds
         for i, (c, w) in enumerate(self._ways.items()):
-            began, first = self._start.get(c, rig._controls.value_at_rest(c)), float(min(max(w.times[1], 1e-3), self.seconds))
-            left = self._off.get(c, 0.0) * float(1 - _smooth(lands / first))
+            began, first = self._start.get(c, rig._controls.value_at_rest(c)), float(min(max([1e-3, *w.times[1:2]]), self.seconds))
+            new = self._at_once(c)
+            left = 0.0 if new else self._off.get(c, 0.0) * float(1 - _smooth(lands / first))
 
-            def value(p, cur, i=i, began=began, first=first, new=self._new(c)):
+            def value(p, cur, i=i, began=began, first=first, new=new):
                 t = self.alpha(p) * self.seconds
                 v = X.sampled(self._table, t, i)
                 off = 0.0 if new else cur[0] - began  # what something else has made of it by then, gone by the first pose
@@ -193,6 +242,10 @@ class Act(Animation):
 
             out.append(Change(rig._value(c).node, "value", value, destination=(float(w(lands)) + left, 0.0)))
         return out
+
+
+def _figure(of):
+    return of if isinstance(of, Posed) else _Number(of)
 
 
 def _ends_at(item) -> float:

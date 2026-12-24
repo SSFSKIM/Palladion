@@ -23,6 +23,7 @@ from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point, fold
 from palladion.timeline.animation import Change
 
+from .parts import as_it_goes
 from .places import Follow, is_place
 from .points import Place
 from .pose import Controls, Pose
@@ -87,6 +88,9 @@ class Posed(Layer):
         for j in self._places.values():
             j._rig = j._parents[id(self)] = j.node._figure = weakref.ref(self)
 
+    def _as_it_goes(self, h, dst, src_side: tuple, dst_side: tuple) -> tuple:
+        return as_it_goes(self, h, dst, src_side, dst_side)
+
     def _placed_members(self) -> list:
         return [*super()._placed_members(), *self.__dict__.get("_places", {}).values()]
 
@@ -138,6 +142,10 @@ class Posed(Layer):
     def _hand_over(self) -> None:
         super()._hand_over()
         self._settle()
+        self._outlined()
+
+    def _outlined(self) -> None:
+        """Has the outlines that it bends worked out, for who reads them and before a copy of it is made, which shares them."""
 
     # -- its pose ------------------------------------------------------------------------
     def pose(self, says: Mapping | str | None = None, **more) -> Pose:
@@ -223,7 +231,7 @@ class Posed(Layer):
             c = name, what if len(what) > 1 else what[0]
             return said[c].node.read("value", 0) if c in said else 0.0
 
-        to = self._inwards((read("at x"), read("at y")), captured=False, live=True)
+        to = plain = self._inwards((read("at x"), read("at y")), captured=False, live=True)
         for on in (c[1][1] for c in said if c[0] == name and c[1][0] == "on"):
             dx, dy = read("by x", on), read("by y", on)
             if isinstance(on, Follow):
@@ -232,7 +240,7 @@ class Posed(Layer):
                 node = self._places[on].node
                 (x, y), (c, s) = (node.read("translation", i) for i in (0, 1)), self._way_of(on)
                 there = x + c * dx - s * dy, y + s * dx + c * dy
-            to = tuple(a + (b - a) * read("on", on) for a, b in zip(to, there))
+            to = tuple(v + (b - a) * read("on", on) for v, a, b in zip(to, plain, there))  # the plain place has what the points leave of 1
         return to, read("reach")
 
     def _unknown(self, name):
