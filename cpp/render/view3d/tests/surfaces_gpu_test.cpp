@@ -360,7 +360,8 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
         {Scene{.back = true, .fov = .5f}, 128u, 72u, A(0), 48u, Of::View}, {Scene{.hills = true, .camera = .3f}, 131u, 61u, A(300'000), 21u, Of::View},
         {Scene{.back = true, .glass = true}, 250u, 141u, A(0), 0u, Of::Front}, {Scene{.glass = true, .camera = .3f}, 128u, 72u, A(300'000), 21u, Of::Front}, {Scene{.glass = true}, 250u, 141u, A(0), 0u, Of::Glass}, {Scene{.glass = true, .camera = .3f}, 128u, 72u, A(0), 21u, Of::Glass}, {Scene{.glass = true}, 128u, 72u, A(0), 0u, Of::View},
         {Scene{.back = true, .hills = true}, 250u, 141u, A(0), 24u, Of::Under}, {Scene{.hills = true, .camera = .3f}, 128u, 72u, A(300'000), 13u, Of::Under},
-        {Scene{.back = true, .hills = true}, 250u, 141u, A(0), 24u, Of::Opened}}) {
+        {Scene{.back = true, .hills = true}, 250u, 141u, A(0), 24u, Of::Opened}, {Scene{.hills = true}, 44u, 25u, A(0), 0u, Of::View}}) {
+    const bool small = frame_height < 30;  // where hardly a pixel of the hills shows one triangle
     SCOPED_TRACE(::testing::Message() << frame_width << "x" << frame_height << " hills " << scene.hills << " margin " << margin << " of " << int(of));
     std::vector<Pixel> got;
     // Two tiles of three are opened, and for Of::Under each of their pixels is without its nearest draw.
@@ -483,15 +484,19 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
     std::printf("[surfaces] %ux%u: %u pixels checked, %u too close to tell; by surfaces %u %u %u %u %u; %u in the list, %u at a named sample, %u unlit, %u pairs parted and %u joined, %u wrong, %u attempts\n",
                 width, height, checked, skipped, counts[0], counts[1], counts[2], counts[3], counts[4], rest, named, unlit, parted, joined, wrong, read.attempts);
     EXPECT_EQ(wrong, 0u);
-    EXPECT_GT(checked, (width * height - closed) / 2);
-    if (tiled) EXPECT_GT(closed, width * height / 4);
-    EXPECT_GT(counts[1], 100u);
-    EXPECT_GT(counts[2], of == Of::Glass ? 50u : 100u);
-    if (of == Of::Front || of == Of::Glass) EXPECT_EQ(unlit, 0u);
-    if (of == Of::View) EXPECT_GT(unlit, 100u);
-    EXPECT_GT(exact, of == Of::View ? 500u : 100u);
-    if (scene.back && of == Of::View) EXPECT_GT(behind, 100u);
-    if (scene.hills) EXPECT_GT(joined, 100u);
+    if (small) {
+      EXPECT_GT(joined, 100u);
+    } else {
+      EXPECT_GT(checked, (width * height - closed) / 2);
+      if (tiled) EXPECT_GT(closed, width * height / 4);
+      EXPECT_GT(counts[1], 100u);
+      EXPECT_GT(counts[2], of == Of::Glass ? 50u : 100u);
+      if (of == Of::Front || of == Of::Glass) EXPECT_EQ(unlit, 0u);
+      if (of == Of::View) EXPECT_GT(unlit, 100u);
+      EXPECT_GT(exact, of == Of::View ? 500u : 100u);
+      if (scene.back && of == Of::View) EXPECT_GT(behind, 100u);
+      if (scene.hills) EXPECT_GT(joined, 100u);
+    }
     if (!indices.empty()) EXPECT_EQ(*indices.rbegin() + 1, indices.size()) << "the list has holes";
   }
   EXPECT_TRUE(tk::noErrors(*dev));

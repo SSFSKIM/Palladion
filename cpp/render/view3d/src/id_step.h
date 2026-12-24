@@ -9,6 +9,12 @@
 #include "palladion/graph/exec.h"
 #include "palladion/render/view3d/raster_step.h"
 
+namespace palladion::render::view3d {
+/// Of left_over.slang's list, for a view of this size: the words before its pixels, which a pass sets to 0, and all of it.
+inline constexpr std::uint32_t kLeftHead = 4 * sizeof(std::uint32_t);
+constexpr std::uint64_t left_bytes(std::uint32_t width, std::uint32_t height) { return kLeftHead + std::uint64_t(width) * height * sizeof(std::uint32_t); }
+}  // namespace palladion::render::view3d
+
 namespace palladion::render::view3d::id_step {
 
 /// Whether a class's opaque raster holds triangle numbers and kernels shade from them. On Apple, where that has not been

@@ -15,10 +15,12 @@ struct Arriving : IArriving {
 #endif
 };
 
-// Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
-float4 surfaceLight(Lit* lit, Surface f, int2 p) {
+// What the surface scatters at its point, by its draw and by what its images say there; and whether one of them leans it from
+// its normal. Not of one that has its light already, which is d.base's colour.
+Scattering scatteringOf(SurfaceCamera* camera, Surface f, int2 p, out Look d, out bool leans) {
     const Chunk chunk = chunkOf(SHADED, f.triangle);
-    Look d = lookOf(chunk);
+    d = lookOf(chunk);
+    leans = leansBy(chunk.looks);
     float3 normal = f.normal;
     if (d.meta.w != 0u || hasImages(chunk.looks)) {  // what is linear over the triangle; the surface's point may lie past its edge
         const Placed place = placeOf(chunk);
@@ -34,12 +36,44 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
         }
     }
     holdMaterial(d);
-    if (!f.lit) return float4(roundHalf3(d.base.rgb), 0.0);
-    const float3 at = surfacePoint(lit->camera, p, f);
+    if (!f.lit) return (Scattering)0;
+    const float3 at = surfacePoint(camera, p, f);
     const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at) : SHADED->step[0].camBack.xyz;
-    const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, toEye);
-    const Arriving arriving = { lit->shares, f, p, leansBy(chunk.looks) };
+    return metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, toEye);
+}
+
+// Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
+float4 surfaceLight(Lit* lit, Surface f, int2 p) {
+    Look d;
+    bool leans;
+    const Scattering s = scatteringOf(lit->camera, f, p, d, leans);
+    if (!f.lit) return float4(roundHalf3(d.base.rgb), 0.0);
+    const Arriving arriving = { lit->shares, f, p, leans };
     return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, 1.0 - d.params.z, arriving)), 1.0);
+}
+
+// The raster's depth of a surface.
+float rasterDepth(Lit* lit, Surface f) { return lit->depth.x + (lit->camera->perspective != 0.0 ? lit->depth.y / f.depth : lit->depth.y * f.depth); }
+
+// Of a pixel whose four samples see one surface, or nothing: what litSamples gives of each. False for another pixel.
+bool litWhole(Shaded* shaded, int2 p, float3 background, out float4 colour, out uint draw, out float depth) {
+    Lit* lit = litOf(shaded);
+    colour = float4(background, 0.0);
+    draw = 0u;
+    depth = 0.0;
+    const Surfaces surfaces = lit->surfaces;
+    const uint2 k = surfaces.k.Load(int3(p, 0));
+    if (k.y >> 28 == 0u) return true;
+    const uint2 s = surfaces.s.Load(int3(p, 0));
+    if (k.y >> 28 != 1u || (s.x >> 22 & 127u) != 15u) return false;  // several, or not all of the samples, or a point at one of them
+    Surface f;
+    f.depth = asfloat(k.x), f.flat = fromOctahedral(k.y, 14), f.normal = fromOctahedral(s.x, 11);
+    f.samples = f.seen = 15u, f.place = 0.5;
+    f.lit = (s.x >> 29 & 1u) != 0u, f.triangle = s.y, f.index = kFirstSurface;
+    colour = surfaceLight(lit, f, p);
+    draw = drawOf(shaded, f.triangle) + 1u;
+    depth = rasterDepth(lit, f);
+    return true;
 }
 
 // The colours of a pixel's four samples; `background`, which is display-linear, where nothing opaque is. And of the
@@ -58,7 +92,7 @@ void litSamples(Shaded* shaded, int2 p, float3 background, out float4 colour[4],
             if ((f.samples >> s & 1u) != 0u) colour[s] = c;
         if ((f.samples & 1u) != 0u) {
             draw = drawOf(shaded, f.triangle) + 1u;
-            depth = lit->depth.x + (lit->camera->perspective != 0.0 ? lit->depth.y / f.depth : lit->depth.y * f.depth);
+            depth = rasterDepth(lit, f);
         }
     }
 }

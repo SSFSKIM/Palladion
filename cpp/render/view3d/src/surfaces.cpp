@@ -22,7 +22,7 @@ using enum gpu::Access;
 
 // find_surfaces.slang's.
 struct Find {
-  Bytes shaded, pool, rest;
+  Bytes shaded, pool, rest, left;
   U origin[2], end[2];
   U from, pad;
   Bytes ids, k, s, more;
@@ -31,11 +31,11 @@ static_assert(sizeof(Find) == shaders::push::find_surfaces::g::size && sizeof(Fi
 constexpr U kRecordWords = 4;
 
 enum class Of { View, Front, Under };  // which surfaces: engine.surfaces', engine.surfaces.front's, engine.surfaces.under's
-enum Slot : U { Initial = id_step::kSlots, Pool, Report };
+enum Slot : U { Initial = id_step::kSlots, Pool, Report, Left };
 constexpr U kOpen = 1, kNear = 2;  // a wide view's ports after engine.view3d's
 template <class N>
 bool opened(const N& node) { return node.inputs.size() > kOpen && !node.inputs[kOpen].empty(); }
-enum Pass : U { Addresses, Numbers, Initialize, FindSurfaces, Keep };
+enum Pass : U { Addresses, Numbers, Initialize, ClearLeft, FindSurfaces, FindLeft, Keep };
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
@@ -45,15 +45,22 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of) {
   f.slots.push_back({"initial", gpu::SlotKind::Bytes, gpu::Memory::Stream});
   f.slots.push_back({"pool"});
   f.slots.push_back({"report", gpu::SlotKind::Bytes, gpu::Memory::Readback});
+  f.slots.push_back({"left"});
   PassTemplate find{"surfaces", gpu::PassKind::Compute, 0, Axis::None,
-                    {{SlotRef::own(id_step::kIds), Read, cs}, {SlotRef::own(Pool), ReadWrite, cs}, {SlotRef::output(), Write, cs}}, {}, {}};
+                    {{SlotRef::own(id_step::kIds), Read, cs}, {SlotRef::own(Left), ReadWrite, cs}, {SlotRef::output(), Write, cs}}, {}, {}};
   for (auto& use : id_step::uses(nodes.front())) find.uses.push_back(use);
-  find.cut = CutAxis{"rows", 1, std::nullopt};
-  // Twice what an L4 took, raster included, for Classroom at 4K: 1.73 ms, which is 209 ps a pixel.
+  // Twice what an L4 took, raster included, for Classroom at 4K when one kernel did every pixel: 1.73 ms, which is 209 ps a
+  // pixel. The second may have them all to do.
   find.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs(400'000)}}};
+  PassTemplate left = find;
+  left.name = "surfaces left";
+  left.uses[1] = {SlotRef::own(Left), Read, cs | gpu::kStageIndirect}, left.uses[2].access = ReadWrite;
+  left.uses.push_back({SlotRef::own(Pool), ReadWrite, cs});
+  find.cut = CutAxis{"rows", 1, std::nullopt};
   f.passes = {id_step::addresses_pass(nodes.front()), id_step::pass(pc.device_class, nodes.front()),
               {"initialize pool", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Initial), Read, copy}, {SlotRef::own(Pool), Write, copy}}, {}, {}},
-              std::move(find),
+              {"clear left", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Left), Write, copy}}, {}, {}},
+              std::move(find), std::move(left),
               {"report", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Pool), Read, copy}, {SlotRef::own(Report), Write, copy}}, {}, {}}};
   if (opened(nodes.front())) f.passes[Numbers].uses.push_back({SlotRef::input(kOpen, 0, OpenTiles), Read, gpu::kStageIndirect | gpu::kStageVertex});
   if (of == Of::Under) f.passes[Numbers].uses.push_back({SlotRef::input(kNear, 0, OpenNear), Read, gpu::kStageFragment});
@@ -78,6 +85,7 @@ Sizes sizes(const SizeContext& c, Of of) {
   if (!s.error.empty()) return s;
   s.slots[0] += sizeof(SurfaceCamera);
   for (int k = 0; k < 3; ++k) s.slots.push_back(sizeof(gpu::BumpCounterWords));
+  s.slots.push_back(left_bytes(c.width, c.height));
   s.counts = raster_step::counts(c.frame, c.width, c.height);
   if (of == Of::Front)
     std::ranges::find(s.counts, "opaque", &Count::name)->total += Bytes(front_of(c).count) << data_of(c.frame).triangle_ids().bits;
@@ -111,18 +119,21 @@ void record(RecordContext& c, Of of) {
     }
     case Initialize:
     case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
+    case ClearLeft: c.list.fill(c.pass, 0, kLeftHead, 0); return;
     default: break;
   }
   auto* e = c.open();
   if (!e) return;
   const auto& out = c.uses[2];
-  const U begin = U(c.chunk.begin), end = U(c.chunk.end);
-  e->bump({1, 0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 3 * kRecordWords, 0, gpu::BumpForm::Guarded});
+  const bool left = c.template_index == FindLeft;
+  const U begin = left ? 0 : U(c.chunk.begin), end = left ? c.height : U(c.chunk.end), pool = U(c.uses.size() - 1);
+  if (left) e->bump({pool, 0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 3 * kRecordWords, 0, gpu::BumpForm::Guarded});
   U from = 1;  // the first number that it looks for
   if (of == Of::Front) from = front_of(c).count ? (front_of(c).first << data_of(c.frame).triangle_ids().bits) + 1 : UINT32_MAX;
-  const Find push{e->address(c.uses[3][0]), e->address(c.uses[1][0]), e->address(out[SurfacesRest]), {0, begin}, {c.width, end}, from, 0,
+  const Find push{e->address(c.uses[3][0]), left ? e->address(c.uses[pool][0]) : 0, e->address(out[SurfacesRest]), e->address(c.uses[1][0]), {0, begin}, {c.width, end}, from, 0,
                   e->handle(c.uses[0][0]), e->handle(out[SurfacesK]), e->handle(out[SurfacesS]), e->handle(out[SurfacesMore])};
-  e->dispatch(c.pipelines[2], &push, sizeof push, (c.width + 7) / 8, (end - begin + 7) / 8);
+  if (left) e->dispatchIndirect(c.pipelines.back(), &push, sizeof push, c.uses[1][0], 0);
+  else e->dispatch(c.pipelines[2], &push, sizeof push, (c.width + 7) / 8, (end - begin + 7) / 8);
   e->end();
 }
 
@@ -238,6 +249,7 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
   }
   x.pipelines.push_back(raster_step::cut(std::get<gpu::RenderPipelineDesc>(x.pipelines[1])));
   if (wide) x.pipelines.push_back(id_step::open_pipeline("surfaces.open"));
+  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[2], "csFindLeft", "surfaces.find.left"});
   x.plan = [of](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, of); };
   x.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{0, 0, 0, rest_records(c) * 16}}; };
   x.sizes = [of](const SizeContext& c) { return sizes(c, of); };

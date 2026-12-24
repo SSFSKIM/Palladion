@@ -7,9 +7,12 @@ from pathlib import Path
 import sys
 
 
+# engine.lit3d's for the pixels that show one surface: with lists or without, with light from all round or none, of any lamps or
+# of suns alone.
+LIT = [form + "lit" + around + suns for form in ("", "opaque_") for around in ("", "_around") for suns in ("", "_suns")]
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
 SHADES = ["opaque", "coded", "under", "see", "glass_see", "shade", "shade_cards", "opaque_shade", "shaded_lists",
-          "lit", "opaque_lit", "lit_around", "opaque_lit_around", "lit_see",
+          *LIT, "lit_left", "lit_left_around", "lit_see",
           "count_build_metal", "requested_build_metal",
           *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
 
@@ -295,7 +298,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
         resolve = replace(resolve, before, after)
     emit("view_resolve", "#define VIEW_RESOLVE\n" + resolve)
     for name in ("tail_order", "fours_order", "tail_route", "tail_enqueue", "resolve_pixel", "resolve_store",
-                 "pixels", "lists", "samples"):
+                 "pixels", "lists", "samples", "left_over"):
         emit(name, (here / f"{name}.slang").read_text())
     shallow = resolve[:resolve.index("// A 32-lane group")] + '#include "pixels.slang"\n'
     shallow = replace(shallow, "guard < kMaxWalk", "guard < kReg")
@@ -317,11 +320,13 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     tiles = (here / "card_tiles.slang").read_text()
     emit("view_card_ids", tiles)
     # The same two over a view's surfaces and lamps' light (lit.slang).
-    emit("view_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n" + shallow)
-    emit("view_opaque_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
-    # And with light from all round, which reads the table of lobes: apart, so that a frame without it pays nothing.
-    emit("view_lit_around", ids + "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_RESOLVE\n" + shallow)
-    emit("view_opaque_lit_around", ids + "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
+    # Light from all round reads the table of lobes, and so does a rectangle: apart, so that a frame without them pays nothing.
+    lit = ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n"
+    for name in LIT:
+        emit(f"view_{name}", lit + "".join(f"#define VIEW_{on}\n" for at, on in (("opaque_", "OPAQUE_ONLY"), ("_around", "AROUND"), ("_suns", "SUNS")) if at in name) + shallow)
+    # And their other pixels.
+    emit("view_lit_left", lit + "#define VIEW_LEFT\n" + shallow)
+    emit("view_lit_left_around", lit + "#define VIEW_LEFT\n#define VIEW_AROUND\n" + shallow)
     emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
     emit("view_poison_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)
