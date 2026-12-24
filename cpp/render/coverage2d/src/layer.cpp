@@ -192,6 +192,38 @@ void ensure_layer_form(graph::Registry& r) {
   if (!r.add_form(std::move(form), &error)) throw std::logic_error("coverage2d: " + error);
 }
 
+graph::Params layers2d_params(const DrawnLayers& all) {
+  return {graph::Value::of(all.hash()), graph::Value::u32(uint32_t(std::bit_ceil(all.pictures().size())))};
+}
+
+void register_layers2d(graph::Registry& r, const Options& options) {
+  using namespace graph;
+  std::string error;
+  const auto require = [&](bool ok) {
+    if (!ok) throw std::logic_error("coverage2d: " + error);
+  };
+  ensure_layer_form(r);
+  Form form{kLayersForm, regions::overlay_tiled_form().components, ""};
+  require(r.add_form(std::move(form), &error));
+  NodeKind k;
+  k.id = kLayersKind;
+  k.stage = Stage::Data;
+  ParamDecl p;
+  p.name = "pictures", p.type = ParamType::Hash;
+  k.params = {p};
+  p.name = "room", p.type = ParamType::U32, p.shape = true;  // for how many each pass has dispatches, a power of two
+  k.params.push_back(p);
+  PortDecl in;
+  in.name = "layers", in.domain = Domain::Data, in.structure = Structure::Records, in.coverage = graph::Coverage::None, in.list = in.optional = true;
+  k.inputs = {in};
+  k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
+  k.reuse = Reuse::Frame;
+  require(r.add_kind(std::move(k), &error));
+  if (options.members != Options::Members::Records)
+    for (const bool folds : {false, true}) require(r.add_implementation(parts::layers2d_member(options, folds), &error));
+  if (options.members != Options::Members::Front) require(r.add_implementation(parts::layers2d_records(options), &error));
+}
+
 FrameReads read_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources, const std::shared_ptr<LayerStore>& store,
                        std::shared_ptr<bin::PathStore> paths, std::shared_ptr<SoftStore> soft, uint64_t most) {
   std::vector<ir::Hash> drawn;
