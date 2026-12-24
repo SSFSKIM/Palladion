@@ -560,6 +560,7 @@ void take(inout Heard h, Asking v, Mirrors m, AroundLight c, float3 fill, Ray r,
     hear(h, c, fill, way, share, through, g.frame->steps != 0u || far > 5.9e4 ? through : leaves(far, g.frame->reach), fromSharedExponent(r.sent), weight);
 }
 
+static const float kAside = 4.0;
 // What a surface's rays and those of the 5 x 5 about it have heard; `all`: the listed ones' further rays too.
 Heard gather(uint2 p, Surface f, Asking v, Mirrors m, bool all) {
     const Surfaces surfaces = { t.others, t.k, t.s, t.more };
@@ -567,6 +568,17 @@ Heard gather(uint2 p, Surface f, Asking v, Mirrors m, bool all) {
     const float3 fill = fillOf(c, v.s.normal);
     const float near = 4.0 * surfacePixel(camera(), f);
     Heard h = (Heard)0;
+    // Where things stand close by, a neighbour a little aside sees past what is in the way here: how close is the harmonic mean of
+    // how far the rays about went, and by that a neighbour counts less the further aside it is.
+    float close = 0.0, some = 0.0;
+    for (int y = -2; y <= 2; ++y)
+        for (int x = -2; x <= 2; ++x) {
+            const int2 q = int2(p) + int2(x, y);
+            if (any(q < 0) || any(q >= int2(size()))) continue;
+            const Ray r = g.rays[rayAt(uint2(q), kFirstSurface)];
+            if (r.density > 0.0) close += 1.0 / max(f16tof32(r.far & 0xffffu), 1e-4), some += 1.0;
+        }
+    close = kAside * close / max(some, 1.0);
     for (int y = -2; y <= 2; ++y)
         for (int x = -2; x <= 2; ++x) {
             const int2 q = int2(p) + int2(x, y);
@@ -580,7 +592,8 @@ Heard gather(uint2 p, Surface f, Asking v, Mirrors m, bool all) {
                 at = surfacePoint(camera(), q, o);
                 if (abs(dot(at - v.s.position, v.flat)) > near) continue;
             }
-            const float beside = (abs(x) == 2 ? .5 : 1.0) * (abs(y) == 2 ? .5 : 1.0);
+            const float3 aside = (at - v.s.position) * close;
+            const float beside = (abs(x) == 2 ? .5 : 1.0) * (abs(y) == 2 ? .5 : 1.0) / (1.0 + dot(aside, aside));
             for (uint i = 0; i < g.frame->first; ++i) take(h, v, m, c, fill, g.rays[from + i], at, beside);
             if (!all) continue;
             const uint place = g.listed[from / g.frame->first];
