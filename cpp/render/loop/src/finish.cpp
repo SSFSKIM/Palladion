@@ -617,7 +617,7 @@ std::array<std::array<float, 4>, 16> design_glow_read(U px) {
         const double l = (l0 + m) / 256, h = (h0 + n) / 256;
         if (l < 0 || l > 1 || h < 0 || h > 1) continue;
         const double b = (t + 1 - l) / (2 + h - l), a = 1 - b;
-        const double off = std::abs(a * (1 - l) + b * (1 - h) + 4 * b * h - square) + 0.1 * std::abs(-a * (1 - l) + b * (1 - h) + 8 * b * h - cube);
+        const double off = std::abs(a * (1 - l) + b * (1 - h) + 4 * b * h - square) + 0.004 * std::abs(-a * (1 - l) + b * (1 - h) + 8 * b * h - cube);
         if (off < least) least = off, low = k - 1 + l, high = k + 1 + h, second = b;
       }
     // From the first texel's edge, past the pad, and just past the 256th for a sampler that cuts off where others round.

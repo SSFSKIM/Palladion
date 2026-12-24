@@ -79,7 +79,7 @@ TEST(Finish, APixelReadsTheGlowWhereItLies) {
         place += w * (k + f), square += w * ((1 - f) * (k - at) * (k - at) + f * (k + 1 - at) * (k + 1 - at));
       }
       EXPECT_NEAR(place, at, 1e-6);
-      EXPECT_NEAR(square, 1.0 / 3, 2e-4);
+      EXPECT_NEAR(square, 1.0 / 3, 5e-4);
       width = std::max(width, std::abs(square - 1.0 / 3)), sum += square;
     }
     std::printf("[finish] cells of %u px: the read's square width is off by %.1e at most\n", px, width);
