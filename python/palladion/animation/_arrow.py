@@ -440,7 +440,7 @@ def check(anim, compiler, made: list[Part]) -> None:
     for part in made:
         node = part.node
         for prop in compiler.followed(node, anim):  # from a line on
-            if prop in _MOVES:
+            if prop in PLACING:
                 raise _following(anim, arrow, node, prop)
         for w in compiler.writers(node, "geometry"):
             if w is not anim and not compiler.before(anim, w):
