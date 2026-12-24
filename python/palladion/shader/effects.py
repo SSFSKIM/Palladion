@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from palladion.core import Shader, ShaderValue
-from palladion.core.fields import FieldColumn
+from palladion.core.fields import FieldColumn, SampledField
 from palladion.core.shaders import REACH_UNITS, WRAPS, Sampler
 from palladion.expr import Expr, call_site, where
 from palladion.field import Field, for_shader
@@ -313,6 +313,7 @@ def turn(scene, effects, on: bool) -> None:
             if n.parent not in (None, root):
                 raise ValueError(f"{what}: {n.type_of!r} belongs to another scene: " + (
                     "give this one a copy of its own, `effect.copy()`" if n is e.node else
+                    "make the effect for this one with `field.copy()`, which shares its numbers" if isinstance(n, SampledField) else
                     "make the texture again for this one, and the effect that reads it"))
     if len({id(e) for e in effects}) != len(effects):
         raise ValueError(f"{what}: an effect is given twice; to do it twice to the picture, add a copy (`effect.copy()`)")

@@ -343,6 +343,22 @@ def test_a_shader_is_handed_a_field_or_a_column():
     assert len(Wire(s, at=1.5).effects) == 2
 
 
+def test_a_surfaces_material_reads_one_and_a_second_scene_takes_a_copy():
+    gas = rising()
+    s = P.Scene(fps=10)
+    s.add(P.Sphere(material=P.ShaderMaterial(LOOK.parent / "stone.slang", "Stone", heat=gas)))
+    s.play(gas.animate.set(time=1))
+    w = Wire(s)
+    assert [n.KindType() for n in w.nodes].count(fb.NodeKind.SampledField) == 1 and len(w.tracks) == 1
+    P.Scene(fps=10).camera.add_effects(P.ShaderEffect(LOOK, "Smear", reach=.1, heat=gas))
+    other = P.Scene(fps=10)
+    with pytest.raises(ValueError, match=r"belongs to another scene.*field\.copy\(\)"):
+        other.camera.add_effects(P.ShaderEffect(LOOK, "Smear", reach=.1, heat=gas))
+    other.camera.add_effects(P.ShaderEffect(LOOK, "Smear", reach=.1, heat=gas.copy()))
+    other.wait(1)
+    other.to_wire()
+
+
 def test_what_a_shader_is_not_handed():
     gas = P.Field(dict(heat=np.eye(3), kind=np.eye(3)), y=(0, 1), x=(0, 1))
     with refuses("'heat' and 'kind'", r"ShaderEffect\(land=", r'field\["heat"\]'):
@@ -441,7 +457,8 @@ def test_the_leaf_is_asked_with_places_along_the_axes_as_the_record_has_them(mon
     with refuses("let light through"):
         P.Field([P.ManimColor("#ff0000", .5), P.RED], x=(0, 1))(x.value)
     for axis, places, wrap in ((level, [2000, 1000, 960., 925, 700, 512, 100, 50], None),
-                               (np.array([0., 1, 3, 7, 24]), [-30, -1, 0, .5, 1, 2, 5, 7, 20, 24, 26, 999], "z")):
+                               (np.array([0., 1, 3, 7, 24]), [-30, -1, 0, .5, 1, 2, 5, 7, 20, 24, 26, 999], "z"),
+                               (np.array([24., 7, 3, 1, 0]), [-30, 0, .5, 2, 7, 20, 24, 26], "z")):
         g = P.Field(np.zeros(len(axis) - (wrap is not None)), z=axis, wrap=wrap)
         got = []
         for p in places:
@@ -465,6 +482,7 @@ Z = np.zeros((4, 6))
     (lambda: P.Field(Z, y=(0, 1), x=np.arange(4)), ["x has 4 places", "4 by 6 numbers, has 6"]),
     (lambda: P.Field(Z, x=np.arange(6), y=np.arange(4)), ["x has 6 places", "4 by 6 numbers, has 4", "order the array has them"]),
     (lambda: P.Field(Z, lat=(0, 1), lon=(0, 1)), ["lat", "x, y or z"]),
+    (lambda: P.Field(Z, y=(0, 1), x=(0, 1), time=(0, 1)), ["time", r"from_samples\(fps, samples"]),
     (lambda: P.Field(Z, y=(0, 1), x=(1, 1)), ["x=", "two places"]),
     (lambda: P.Field(Z, y=(0, 1), x=5), ["x=5", "first, last"]),
     (lambda: P.Field(Z, y=(0, 1), x=(0, np.inf)), ["x=", "finite"]),
@@ -472,6 +490,7 @@ Z = np.zeros((4, 6))
     (lambda: P.Field(Z, y=(0, 1), x=np.meshgrid(range(6), range(4))[0]), ["x=", "one list"]),
     (lambda: P.Field(np.zeros((1, 6)), y=(0, 1), x=(0, 1)), ["y", "one sample", r"y=\[0\]"]),
     (lambda: P.Field(Z, y=(0, 1), x=(0, 1), wrap="z"), ["wrap='z'", "y and x"]),
+    (lambda: P.Field(Z, y=(0, 1), x=(0, 1), wrap=True), ["wrap=True", "y and x"]),
     (lambda: P.Field(Z, y=(0, 1), x=[0, 1, 2, 4, 5, 6], wrap="x"), ["begins again", "one more"]),
     (lambda: P.Field({}, x=(0, 1)), ["no column"]),
     (lambda: P.Field(dict(a=Z, b=Z[:3]), y=(0, 1), x=(0, 1)), ["a 4 by 6", "b 3 by 6"]),

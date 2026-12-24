@@ -16,6 +16,7 @@ from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import at_line
+from palladion.mobject import stepping as _stepping
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.stepping import CALL, TRACING
 from palladion.mobject.tracker import ValueTracker
@@ -23,6 +24,8 @@ from palladion.mobject.values import Vector, fold, point
 from palladion.plot.regions import at_base
 from palladion.theme.colors import Color, LiveColor, ManimColor
 
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
 _NAMES = "xyz"
 _ONLY = "value"  # the column of a field that one array makes
 _FLOW = "velocity"  # of samples: how fast what they show moves, the record's flow
@@ -485,8 +488,9 @@ class Field(Mobject):
 
     def _make(self, values, sampled, wrap, key, axes: dict) -> None:
         if odd := [n for n in axes if n not in _NAMES or len(n) != 1]:
-            _refuse(f"Field({odd[0]}=...): an axis is x, y or z.", "Give the array's axes in its own order: `y=(first, last), "
-                    "x=(first, last)`; a latitude is y and a longitude x.")
+            _refuse(f"Field({odd[0]}=...): an axis is x, y or z.", "What changes with time is `P.Field.from_samples(fps, samples, "
+                    "y=..., x=...)`, moments first in each array." if odd[0] in ("t", "time", "fps") and sampled is None else
+                    "Give the array's axes in its own order: `y=(first, last), x=(first, last)`; a latitude is y and a longitude x.")
         step, time = 0, None
         if sampled is not None:
             time = sampled[1]
@@ -520,9 +524,9 @@ class Field(Mobject):
                     "Give every column a value for each place" + (" and moment" if moments else "") + ".")
         first, shape = next(iter(columns)), next(iter(shapes.values()))[moments:]
         what = f"{_the(first)}, {_by(columns[first].shape)} numbers, has"
-        wrap = () if wrap is None else tuple(wrap)
+        wrap = () if wrap is None else tuple(wrap) if isinstance(wrap, (str, tuple, list)) else (wrap,)
         if odd := [n for n in wrap if n not in axes]:
-            _refuse(f"Field(wrap={''.join(map(str, wrap))!r}): {odd[0]!r} is none of its axes, {_and(axes)}.", "Name the axis that goes round, "
+            _refuse(f"Field(wrap={wrap[0] if len(wrap) == 1 else wrap!r}): {odd[0]!r} is none of its axes, {_and(axes)}.", "Name the axis that goes round, "
                     f"`wrap={next(iter(axes))!r}`, or several, `wrap=(\"x\", \"y\")`.")
         made = {n: _axis(n, v, k, n in wrap, what) for (n, v), k in zip(axes.items(), shape, strict=True)}
         _doubt(columns, axes, shape, wrap, moments)
@@ -591,7 +595,7 @@ class Field(Mobject):
         from palladion.timeline.script_state import _ValueUnknown
 
         value = self._get_tracked()[0]
-        if CALL.get() is not None:
+        if _IN_CALL and CALL.get() is not None:
             return float(value)
         state = at_line.script()
         try:
@@ -652,7 +656,7 @@ def for_shader(value, what: str) -> tuple[Field, FieldColumn] | None:
         _refuse(f"{what}: the places of {value!r} along {n} are not even, and a shader reads even ones.",
                 f"Read it at even places first, as many as it needs: `even = np.linspace(first, last, 256)`, then "
                 f"`P.Field(field(even), {n}=(first, last))`; with other axes, at `np.meshgrid` of them all. By hand it is `np.interp`.")
-    return value.of, value.of.node.column(value.name)
+    return value.of._real if is_view(value.of) else value.of, value.of.node.column(value.name)
 
 
 __all__ = ["Field"]
