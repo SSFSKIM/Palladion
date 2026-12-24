@@ -1023,8 +1023,15 @@ class Hello(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # Hello
+    def NoEdit(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def HelloStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def HelloAddBuildId(builder, buildId):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(buildId), 0)
@@ -1034,6 +1041,9 @@ def HelloAddProtocol(builder, protocol):
 
 def HelloAddClient(builder, client):
     builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(client), 0)
+
+def HelloAddNoEdit(builder, noEdit):
+    builder.PrependBoolSlot(3, noEdit, 0)
 
 def HelloEnd(builder):
     return builder.EndObject()

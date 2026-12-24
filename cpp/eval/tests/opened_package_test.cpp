@@ -30,7 +30,7 @@ TEST(OpenedPackage, KnownBytesGiveWhatVerifiedOnesGive) {
   ASSERT_TRUE(a->evaluator(d) && b->evaluator(d)) << messages(d);
   for (std::int64_t f = 0; f < 4; ++f) EXPECT_EQ(a->evaluator(d)->snapshot(f, {1}, d), b->evaluator(d)->snapshot(f, {1}, d));
   std::vector<std::uint8_t> damaged = built->file;
-  damaged[damaged.size() / 2] ^= 1;
+  damaged[48] ^= 1;  // of the package hash in the header: a byte of the IR may be padding, which no hash covers
   EXPECT_FALSE(OpenedPackage::open(damaged, d));
   EXPECT_TRUE(d.contains("PACKAGE_INVALID"));
 }

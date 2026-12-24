@@ -499,7 +499,7 @@ TrailReach::TrailReach(const S::ScenePackage& pkg) : package_(&pkg) {
     }
   if (trails_.empty()) return;
   graph_ = from_schema(comp->expr());
-  children_ = children_of(*comp);
+  content_ = content_of(*comp);
   roots_ = std::make_unique<const ValueRoots>(*comp);
 }
 
@@ -511,7 +511,7 @@ std::optional<std::uint32_t> TrailReach::of(std::uint32_t read) const {
 }
 
 std::optional<std::uint32_t> TrailReach::of(const ReadAt& read) const {
-  if (trails_.empty() || read.node >= children_.size()) return std::nullopt;
+  if (trails_.empty() || read.node >= content_.size()) return std::nullopt;
   const S::Composition& comp = *package_->composition();
   const auto* reads = comp.reads();
   const ValueRoots& roots = *roots_;
@@ -520,9 +520,9 @@ std::optional<std::uint32_t> TrailReach::of(const ReadAt& read) const {
   std::vector<std::uint32_t> sub;
   for (std::size_t q = 0; q < queue.size(); ++q) {
     const ReadAt e = queue[q];
-    if (is_box(e.channel) && e.node < children_.size()) {
+    if (is_box(e.channel) && e.node < content_.size()) {
       sub.clear();
-      subtree(e.node, children_, sub);
+      subtree(e.node, content_, sub);
       for (std::uint32_t m : sub)
         if (trails_[m]) return m;
     }

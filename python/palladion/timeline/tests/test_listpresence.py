@@ -775,11 +775,9 @@ def test_a_fade_copys_members_paint_in_the_targets_order(name) -> None:
         assert ranks == sorted(ranks), f"frame {f}: the copy's members paint out of the target's order"
 
 
-def test_a_fade_copy_below_every_top_node_keeps_its_members_order() -> None:
-    """A fade of a foreground source into a group of three: Manim's lists are
-    `[Group(x0, t1'), x0]`, so the camera draws `t2', t3', t4', x0` (each object at its last
-    place): the copy below every top node (`_drawn_and_copies` gives it no node below), its
-    members in the target's order, the source above them."""
+def test_a_fade_copy_of_a_group_comes_in_over_its_source_in_its_members_order() -> None:
+    """A fade of a foreground source into a group of three: the target takes the source's place, and comes in over
+    it, its members in their order."""
     from palladion.ir import schema_fb as fb
 
     from .wiremodel import Model
@@ -800,4 +798,4 @@ def test_a_fade_copy_below_every_top_node_keeps_its_members_order() -> None:
         copies = [i for i in order if m.keys[i] is None]
         assert len(copies) == 3, f"frame {f}"
         assert copies == sorted(copies), f"frame {f}: the copy's members paint out of the target's order"
-        assert [m.keys[i] for i in order] == [None, None, None, "x0"], f"frame {f}"
+        assert [m.keys[i] for i in order] == ["x0", None, None, None], f"frame {f}"

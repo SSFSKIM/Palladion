@@ -9,10 +9,11 @@ import numpy as np
 import pytest
 
 import palladion as P
-from palladion import DOWN, LEFT, RIGHT, UP, Do, Sequential, Wait
+from palladion import DOWN, LEFT, RIGHT, UP, UR, Do, Sequential, Wait
 from palladion.animation.tests.golden import Evaluated, _hex, look, paint_key
 from palladion.animation.updaters import UpdaterRefused
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.tests import test_by_value as by_value
 
 
 def film(pld_ir, tmp_path, scene, name="film"):
@@ -153,6 +154,22 @@ def test_what_the_package_does_in_its_own_functions_is_no_line():
 
 
 # -- become, numbers, trackers ---------------------------------------------------------------------
+@pytest.mark.parametrize("solid", [lambda: P.Sphere(key="x"), lambda: P.Cube(key="x")])
+def test_a_solid_is_painted_and_faded_at_a_line(solid, pld_ir, tmp_path):
+    films = []
+    for late in (False, True):
+        s, x = P.Scene(fps=10), solid()
+        s.add(x)
+        if late:
+            s.wait(.1)
+        x.set_color(P.RED).set_opacity(.5)
+        s.wait(.2 if not late else .1)
+        films.append(film(pld_ir, tmp_path, s, f"film{late}"))
+    a, b = (e.node("x", 1)["properties"] for e in films)
+    for name in ("base_color", "opacity"):
+        np.testing.assert_allclose(*([float.fromhex(v) for v in p[name]] for p in (a, b)), atol=1e-12)
+
+
 def test_become_at_a_line_is_the_other_from_there_on(pld_ir, tmp_path):
     s = P.Scene(fps=10)
     x, y = P.Square(1), P.Square(1.2, fill_opacity=1)
@@ -229,6 +246,107 @@ def test_what_follows_from_a_line_on_goes_on_as_what_followed_from_the_start(kin
         return
     for f in range(1, len(films[0].frames)):
         same(look(films[0], f), look(films[1], f))
+
+
+# -- a turn, a size and a place by a value, from a line on ---------------------------------------------
+BY_VALUE = {
+    "turn": lambda x, v: x.rotate(.5 + .3 * v), "turn about": lambda x, v: x.rotate(.5 + .3 * v, about_point=(.5, -.3 + .4 * v, 0)),
+    "turn about an edge": lambda x, v: x.rotate(.3 * v, about_edge=LEFT), "size": lambda x, v: x.scale(1.2 + .1 * v),
+    "size about": lambda x, v: x.scale(1.2 + .1 * v, about_point=(.5, v / 5, 0)), "stretch": lambda x, v: x.stretch(1.2 + .1 * v, 0),
+    "width": lambda x, v: x.set_width(1.2 + .1 * v), "place": lambda x, v: x.shift((v / 2, -.3, 0)), "x": lambda x, v: x.set_x(v),
+    "two": lambda x, v: x.rotate(.3 * v).shift((0, v, 0)).rotate(-.2 * v, about_point=(0, 0, 0)),
+}
+BEFORE = {"nothing": lambda x: x, "turned": lambda x: x.rotate(.4), "moved": lambda x: x.shift((.4, .2, 0)), "sized": lambda x: x.scale(1.4)}
+
+
+@pytest.mark.parametrize("kind", by_value.KINDS)
+@pytest.mark.parametrize("edit", BY_VALUE)
+@pytest.mark.parametrize("before", BEFORE)
+def test_a_value_from_a_line_on_says_what_its_number_says(kind, edit, before, pld_ir, tmp_path):
+    """The number the value has at a frame, given to the points of the same thing before any play, is the oracle."""
+    s, k = P.Scene(fps=10), P.ValueTracker(by_value.AT[0])
+    x = by_value.key(by_value.KINDS[kind](), "x")
+    s.add(k, x)
+    s.wait(.1)
+    BEFORE[before](x)
+    shape = kind == "arrow" and edit in ("size", "size about", "width")  # its head keeps its size
+    lean = edit == "stretch" and (kind == "owner" or before == "turned")
+    anew = kind == "arrow" and before == "sized" and edit not in ("place", "x")  # a line drew it anew
+    try:
+        BY_VALUE[edit](x, k.value)
+        for v in by_value.AT[1:]:
+            s.play(k.animate(run_time=.1).set_value(v))
+        s.wait(.1)
+        ev = film(pld_ir, tmp_path, s)
+    except (NotImplementedError, TypeError) as e:
+        assert shape and "only a shape made so follows one" in str(e) or anew and "drew anew: only its place follows" in str(e) or \
+            lean and ("a play has turned it" in str(e) or "stretch it before turning it" in str(e)), e
+        return
+    assert not (shape or lean or anew)
+    for frame, v in enumerate(by_value.AT, 1):
+        want = BY_VALUE[edit](BEFORE[before](by_value.KINDS[kind]()), v)
+        still = film(pld_ir, tmp_path, by_value.still(want), "still")
+        if kind == "arrow":  # a line that sizes one draws it anew
+            same(look(ev, frame), look(still, 0))
+            continue
+        for a, b in zip(by_value.drawn(ev, x, frame), by_value.drawn(still, want, 0), strict=True):
+            np.testing.assert_allclose(a[:, :2], b[:, :2], atol=1e-5, err_msg=f"at {v}")
+
+
+GOES_ON = {
+    "to": lambda s, x, at, by: s.play(x.animate.move_to(at), run_time=.2), "shift": lambda s, x, at, by: s.play(x.animate.shift(at), run_time=.2),
+    "turn": lambda s, x, at, by: s.play(P.Rotate(x, by), run_time=.2), "size": lambda s, x, at, by: s.play(x.animate.scale(1 + by / 4), run_time=.2),
+    "turn about": lambda s, x, at, by: s.play(P.Rotate(x, by, about_point=at), run_time=.2),
+    "turn and shift": lambda s, x, at, by: s.play(x.animate.rotate(by).shift(at), run_time=.2),
+    "along": lambda s, x, at, by: s.play(P.MoveAlongPath(x, P.Line((0, 0, 0), at)), run_time=.2),
+    "a line's to": lambda s, x, at, by: x.move_to(at), "a line's turn": lambda s, x, at, by: x.rotate(by),
+    "a line's turn about": lambda s, x, at, by: x.rotate(by, about_point=at), "a line's size": lambda s, x, at, by: x.scale(1 + by / 4),
+    "a line's next_to": lambda s, x, at, by: x.next_to(P.Dot(at), UP),
+}
+
+
+@pytest.mark.parametrize("kind", by_value.KINDS)
+@pytest.mark.parametrize("seed", range(8))
+def test_what_a_value_places_from_a_line_on_plays_and_edits_as_its_number_does(kind, seed, pld_ir, tmp_path):
+    films = []
+    for given in (lambda k: k.value, lambda k: by_value.AT[0]):
+        rng = np.random.default_rng([seed, list(by_value.KINDS).index(kind)])
+        s, k = P.Scene(fps=10), P.ValueTracker(by_value.AT[0])
+        x = by_value.KINDS[kind]()
+        g = (P.VGroup if isinstance(x, P.VMobject) else P.Group)(x, P.Dot((1, 1, 0)))
+        s.add(k, g)
+        s.wait(.1)
+        for name in rng.permutation(["turn", "place", "size"][:3 - (kind == "arrow")])[:2]:
+            about = (None, (*np.round(rng.uniform(-1, 1, 2), 2), 0))[rng.integers(2)]
+            {"turn": lambda: x.rotate(.3 + given(k), about_point=about), "place": lambda: x.shift((given(k) / 2, .3, 0)),
+             "size": lambda: x.scale(1.2 + .2 * given(k), about_point=about)}[name]()
+        for name in rng.choice([n for n in GOES_ON if kind != "arrow" or "size" not in n], 4):
+            of = g if rng.random() < .3 else x
+            GOES_ON[name](s, of, (*np.round(rng.uniform(-2, 2, 2), 2), 0), float(np.round(rng.uniform(-1.5, 1.5), 2)))
+            s.wait(.1)
+        s.add(P.Dot(x.get_corner(UR)), P.Dot(g.get_center()))  # what is read is where it stands
+        s.wait(.1)
+        films.append(film(pld_ir, tmp_path, s, f"film{len(films)}"))
+    for f in range(len(films[0].frames)):
+        boxes = [np.array(sorted(np.round(np.asarray(b, float), 4).tolist() for b, _ in look(e, f))) for e in films]
+        np.testing.assert_allclose(boxes[0], boxes[1], atol=5e-4, err_msg=f"frame {f}")
+
+
+def test_a_groups_trackers_change_at_a_line(pld_ir, tmp_path):
+    s, v, w = P.Scene(fps=10), P.ValueTracker(1), P.ValueTracker(2)
+    g = P.VGroup(P.Square(1, key="x"), v)
+    s.add(g)
+    s.wait(.1)
+    g.add(w)
+    assert g.trackers == (v, w) and len(g) == 1 and g.copy().trackers != ()
+    g[0].set_x(w.get_value())
+    s.play(w.animate(run_time=.2).set_value(4))
+    g.remove(v)
+    assert g.trackers == (w,)
+    s.play(g.animate(run_time=.1).shift(UP))
+    s.wait(.1)
+    ev = film(pld_ir, tmp_path, s)
+    np.testing.assert_allclose([look(ev, f)[0][0][:2] for f in (0, 1, 2, 3)], [(-.5, -.5), (1.5, -.5), (2.5, -.5), (3.5, -.5)], atol=1e-5)
 
 
 def test_a_transform_of_what_follows_is_refused_however_it_came_to_follow(pld_ir):

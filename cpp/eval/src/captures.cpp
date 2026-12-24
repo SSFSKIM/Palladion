@@ -200,7 +200,7 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
   std::vector<std::vector<std::uint32_t>> children;
   each_captured(comp, [&](std::uint32_t node, std::uint32_t k, const S::OutlineCapture& c) {
     if (outline_bake(pkg, node, k)) return;
-    if (children.empty()) children = children_of(comp);
+    if (children.empty()) children = content_of(comp);
     Outline o{node, k, &c, 0, 0, {}, {}};
     if (c.interval() < solved.size()) o.start = solved[c.interval()].start(), o.end = solved[c.interval()].end();
     Choosing& own = choosing_[std::size_t(choosing_of_[node])];

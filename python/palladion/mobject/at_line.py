@@ -113,8 +113,9 @@ def _made_at_line(fn, name: str, *, setter: bool = False):
             _HELD = None
         try:
             made = change(self, name, args, kwargs, setter=setter)
-        except (NotImplementedError, TypeError, DiagnosticError):
+        except (NotImplementedError, TypeError, DiagnosticError) as e:
             if unread is None:
+                _say_as_written(e, name)
                 raise
             raise unread from None
         if unread is not None and _only_read(made):
@@ -122,7 +123,7 @@ def _made_at_line(fn, name: str, *, setter: bool = False):
         if isinstance(made, Regrouped):
             made.play(state._scene())
         elif made is not None:
-            state._scene()._at_line(made)
+            state._scene()._at_line(made, name)
         return None if setter or name in _NOTHING else self
 
     edit.__code__ = edit.__code__.replace(  # read as the author's method
@@ -145,6 +146,13 @@ def install(cls) -> None:
             elif isinstance(fn, types.FunctionType) and name not in _NO_EDITS and \
                     (name in IN_PLACE | _MEMBER_ITEMS or not name.startswith(_READS)) and not getattr(fn, "plain_read", False) and _internal(fn.__code__.co_filename):
                 setattr(base, name, _made_at_line(fn, name))
+
+
+def _say_as_written(e: Exception, name: str) -> None:
+    """Has a refusal of `.animate`, by which a line after a play makes its change, speak of that line."""
+    if e.args and isinstance(e.args[0], str) and "`.animate" in e.args[0]:
+        text = e.args[0].replace("`.animate.", "`.").replace(" under `.animate`", " after a play")
+        e.args = (text.replace("`.animate`", f"`{name}(...)` after a play"), *e.args[1:])
 
 
 def _only_read(made) -> bool:
@@ -278,6 +286,9 @@ def _worked_out(h, name: str, args, kwargs, setter: bool):
     from palladion.morph.transform import Transform
     from palladion.timeline.animation import Parallel
 
+    from .handle import _STROKE_FORM
+    from .style import _FORMS, STROKE_FORMS
+
     was, now = (h.copy() if script() is None else script().copy_for(h, name) for _ in range(2))
     families = [x.get_family() for x in (h, was, now)]
     if setter:
@@ -305,6 +316,10 @@ def _worked_out(h, name: str, args, kwargs, setter: bool):
                 "before the first play, or turn it (`rotate`) after the change")
         if b.__dict__.get("_base_warp") is not a.__dict__.get("_base_warp"):  # a text, whose glyphs a warp bends
             raise _Unheld
+        if form := next((n for n in STROKE_FORMS if _FORMS[n][0] in differs), None):
+            raise NotImplementedError(f"{name}(...) gives {real!r} another {form} after a play: {_STROKE_FORM.format(form)}")
+        if "kind" in differs:  # an arrow sized while its turn follows a value: its points go by it
+            raise _no_binding(real, name)
         if differs - _PAINT - {"shape"}:
             raise _Unheld
         if differs:
@@ -362,8 +377,10 @@ def _paints_what_follows(chain) -> bool:
     """Whether the chain gives a paint to what has one that follows a value now."""
     from palladion.timeline.compile import _follows
 
-    return any(_follows(now(v._real).node, p) for v in chain._views.views.values() if v._real.node is not None
-               for p in v._paint if p in _PAINT)
+    from .animate import MATERIAL_PAINT
+
+    return any(_follows(now(v._real).node, MATERIAL_PAINT.get(p, p) if v._material() else p)
+               for v in chain._views.views.values() if v._real.node is not None for p in v._paint if p in _PAINT)
 
 
 def always_item(handle, name: str, args, kwargs):
@@ -414,12 +431,12 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
         trees = [_subtree(x.node) for x in (real, a, b)]
         if len({len(t) for t in trees}) > 1:
             raise _no_binding(h, name)
-        _hold_points(a, b)
+        _hold_points(a, b, h, name)
         pairs += [(real, *ns) for ns in zip(*trees, strict=True) if id(ns[0]) not in seen]
         seen.update(map(id, trees[0]))
     ours = {id(n): r for _, r, *copies in pairs for n in copies}
     if unknown:
-        _hold_points(was, moved)
+        _hold_points(was, moved, h, name)
         ours[id(moved.node)] = h.node
 
     def own(e):  # what the copy reads of itself, `h` reads of itself
@@ -451,32 +468,71 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     return item
 
 
-def _hold_points(a, b) -> None:
+def _hold_points(a, b, h, name: str) -> None:
     """Has `b`, an edited copy of `a`, stand where it does by its node, over `a`'s own points: an edit moves the
-    points by whatever in it follows nothing. Nothing where they are no image of `a`'s."""
+    points by whatever in it follows nothing, and stands them about their middle to turn by a value. Nothing where
+    they are no image of `a`'s that a node's transform holds."""
     import numpy as np
 
-    from .frame import add, linear_of
+    from palladion.timeline.mapped import _numbers, _Some
+
+    from .frame import add, affine_vector, even, linear_of, matrix_quaternion, mul, multiplied, numbers
 
     P, Q = a.__dict__.get("_pts"), b.__dict__.get("_pts")
-    if P is None or Q is None or P.dtype == object or Q.dtype == object or P.shape != Q.shape or not len(P) or \
-            np.array_equal(P, Q):
+    if P is None or Q is None or P.shape != Q.shape or not len(P) or _same(P, Q) or not numbers(a.node):
         return
-    size = max(1.0, float(np.abs(Q).max()))
-    drawn, k, turn = P @ linear_of(a.node).T, 1.0, 0.0
-    if np.ptp(Q - drawn, axis=0).max() > 1e-9 * size:  # sized and turned too, all alike
-        flat = [(X - X.mean(axis=0))[:, :2] @ [1.0, 1j] for X in (drawn, Q)]
-        z = np.vdot(flat[0], flat[1]) / np.vdot(flat[0], flat[0])
-        k, turn = float(abs(z)), float(np.angle(z))
-        c, s = np.cos(turn), np.sin(turn)
-        drawn = drawn @ (k * np.array([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]]))
-        if np.ptp(Q - drawn, axis=0).max() > 1e-9 * size or np.any(a.node.base("rotation")[:2]):
-            return
-    by = (Q - drawn).mean(axis=0)
-    b._pts, b.node.verbs, b.node.points = P, a.node.verbs, a.node.points
-    b.node.translation = tuple(add(x, float(d)) for x, d in zip(b.node.base("translation"), by))
-    b.node.rotation, b.node.angle = a.node.base("rotation"), a.node.base("angle") + turn
-    b.node.scale = tuple(k * x for x in a.node.base("scale"))
+    found = []
+    for seed in (1, 2) if object in (P.dtype, Q.dtype) else (1,):  # points of values: what holds whatever they are
+        some = _Some(seed)
+        drawn, new = (_numbers(list(X.reshape(-1)), some.leaf).reshape(-1, 3) if X.dtype == object else X for X in (P, Q))
+        found.append(_alike_under(drawn @ linear_of(a.node).T, new, 1e-9 * max(1.0, float(np.abs(new).max()))))
+    if None in found or any(np.abs(np.subtract(x, y)).max() > 1e-9 for x, y in zip(found[0], found[-1])):
+        return
+    k, turn, by = found[0]
+    node, was = b.node, a.node  # `b` draws `Q`, that is `k turn (was's own turn and size) P + by`, under its node
+    (*first, s), angle = was.base("rotation"), was.base("angle")
+    (*q, w), own = node.base("rotation"), node.base("angle")
+    flat = not np.any(first) and abs(turn[2, 2] - 1.0) < 1e-12
+    spin = float(np.arctan2(turn[1, 0], turn[0, 0])) + angle if flat else 0.0
+    if not (flat and spin == 0) and not even(node):
+        raise NotImplementedError(
+            f"{name}(...) stretches {h!r} by a value from this line on, and a play has turned it: the two are a lean, which "
+            f"no turn and size hold. Turn it before the first play, or write {name}(...) before the turn")
+    place = tuple(add(x, y) for x, y in zip(node.base("translation"), affine_vector(linear_of(node), by, (0.0, 0.0, 0.0))))
+    b._pts, node.verbs, node.points = P, was.verbs, was.points
+    node.translation, node.scale = place, tuple(mul(k * x, y) for x, y in zip(was.base("scale"), node.base("scale")))
+    if flat:
+        node.angle = add(own, spin)
+    else:
+        from palladion.expr import cos, sin
+
+        half = mul(0.5, own)
+        node.rotation = tuple(multiplied(multiplied((*q, w), (0.0, 0.0, sin(half), cos(half))),
+                                         multiplied(matrix_quaternion(turn), (*first, s))))
+        node.angle = angle
+
+
+def _alike_under(X, Y, near: float):
+    """`(k, turn, by)` with `Y = k turn X + by`, the turn one about OUT where that will do; None where there is none."""
+    import numpy as np
+
+    x, y = X - X.mean(axis=0), Y - Y.mean(axis=0)
+
+    def given(k, turn):
+        by = Y - k * X @ turn.T
+        return (k, turn, by.mean(axis=0)) if np.ptp(by, axis=0).max() <= near else None
+
+    if (moved := given(1.0, np.identity(3))) is not None:
+        return moved
+    flat = [m[:, :2] @ [1.0, 1j] for m in (x, y)]
+    z = np.vdot(flat[0], flat[1]) / (np.vdot(flat[0], flat[0]).real or 1.0)
+    if abs(z) > 0:
+        c, s = z.real / abs(z), z.imag / abs(z)
+        if (turned := given(float(abs(z)), np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]))) is not None:
+            return turned
+    u, sizes, v = np.linalg.svd(y.T @ x)
+    turn = u @ np.diag([1.0, 1.0, np.sign(np.linalg.det(u @ v))]) @ v
+    return given(float(np.sum(y * (x @ turn.T)) / (np.sum(x * x) or 1.0)), turn)
 
 
 def _no_binding(h, name: str):
@@ -509,7 +565,8 @@ def _same(x, y) -> bool:
     from palladion.expr import Expr
 
     if isinstance(x, np.ndarray) or isinstance(y, np.ndarray):
-        return np.shape(x) == np.shape(y) and bool(np.all(np.asarray(x) == np.asarray(y)))
+        x, y = np.asarray(x), np.asarray(y)
+        return x.shape == y.shape and (all(map(_same, x.flat, y.flat)) if object in (x.dtype, y.dtype) else np.array_equal(x, y))
     if isinstance(x, tuple) and isinstance(y, tuple):
         return len(x) == len(y) and all(map(_same, x, y))
     return x is y or type(x) is type(y) and not isinstance(x, Expr) and bool(x == y)

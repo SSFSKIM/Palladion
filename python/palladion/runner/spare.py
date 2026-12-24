@@ -31,7 +31,8 @@ blocks; the script as the caller wrote it; the number of arguments; the argument
 environment's `NAME=value` entries.
 
 A film's run (palladion/copies.py) starts this file too, for all its scenes: its line also gives
-`CHANNEL`, the descriptor's number, and `EACH`, how each run it sends is run (`_serve`).
+`CHANNEL`, the descriptor's number, and `EACH`, how each run it sends is run (`_serve`). Where the
+spare is given a film's script, it makes that process first, as a copy of itself (`_for_its_scenes`).
 """
 import fcntl
 import gc
@@ -41,6 +42,7 @@ import os
 import signal
 import socket
 import sys
+import tempfile
 import time
 import types
 
@@ -54,8 +56,12 @@ EXTRAS = ("palladion.runner.measure", "palladion.runner.first", "palladion.timel
           "palladion.timeline.view", "palladion.plot.camera", "palladion.generation", "palladion.generation.lock",
           "palladion.expr.containers", "palladion.narration", "palladion.timeline.lens",
           "palladion.animation.running", "palladion.animation.entropy", "palladion.animation.bake",
+          "palladion.animation.callform", "palladion.timeline.script_state", "palladion.timeline.order",
+          "palladion.timeline.settled", "palladion.timeline.asked", "palladion.timeline.regroup",
+          "palladion.animation.follows", "palladion.animation.remove", "palladion.layout.moving_in", "ctypes.util",
           "palladion.mobject.copying", "palladion.graph", "palladion.chart",
-          "palladion_materializer.formats", "palladion_materializer.blobstore")
+          "palladion_materializer.formats", "palladion_materializer.blobstore",
+          "palladion.copies", "palladion.film.ahead", "palladion.film.run")
 
 
 def _ours(name):
@@ -220,6 +226,7 @@ def _stamps(modules, data, since):
 
 
 def _load(channel):
+    gc.disable()  # what a load leaves behind is little, and looking for it takes a tenth of the load
     since = time.time_ns() - 50_000_000  # a file system's clock runs up to a tick behind this one
     hook, kept = sys.excepthook, _Kept()
     sys.meta_path.insert(0, kept)
@@ -232,8 +239,8 @@ def _load(channel):
     loaded = [m for group, _, _ in kept.groups.values() for m in group.values()]
     lines = _stamps([*loaded, *sys.modules.values()], data, since)
     sys.stdout.flush()  # what the load printed: the other end looks for it at `ready`
-    gc.collect()
     gc.freeze()
+    gc.enable()
     channel.sendall(("".join(lines) + "ready\n").encode("utf-8", "surrogateescape"))
     return kept
 
@@ -254,6 +261,8 @@ class _Run:
         self.environment = dict(e.split("=", 1) for e in entries)
         self.ignored, self.blocked = ([int(n) for n in part.split()] for part in signals.split(";"))
         self.numbers = [int(n) for n in fds.split()]
+        self.path = self.script if self.script.startswith("/") else f"{self.cwd.rstrip('/')}/{self.script}"
+        self.scenes = None  # what `_for_its_scenes` made
 
     def let_go(self):
         for fd in self.received:
@@ -280,18 +289,19 @@ class _Run:
         os.chdir(self.cwd)
         sys.argv = [self.script, *self.arguments]
         sys.orig_argv = [sys.orig_argv[0], *sys.argv]
-        path = self.script if self.script.startswith("/") else f"{self.cwd.rstrip('/')}/{self.script}"
         if not sys.flags.safe_path:
-            sys.path.insert(0, os.path.dirname(os.path.realpath(path)))
+            sys.path.insert(0, os.path.dirname(os.path.realpath(self.path)))
         for finder in filter(None, sys.path_importer_cache.values()):
             finder.invalidate_caches()  # a directory listed during the load may have gained a file
         signal.pthread_sigmask(signal.SIG_SETMASK, self.blocked)
         gc.set_threshold(200_000, 20, 100)  # as `run` does, before the script makes its objects: they stay
         main = types.ModuleType("__main__")
-        main.__loader__ = importlib.machinery.SourceFileLoader("__main__", path)
-        main.__dict__.update(__builtins__=sys.modules["builtins"], __annotations__={}, __file__=path, __cached__=None)
+        main.__loader__ = importlib.machinery.SourceFileLoader("__main__", self.path)
+        main.__dict__.update(__builtins__=sys.modules["builtins"], __annotations__={}, __file__=self.path, __cached__=None)
         sys.modules["__main__"] = main
         kept.groups["palladion"][0]["palladion.core.invocation"].taken = time.perf_counter()
+        if self.scenes is not None:
+            kept.groups["palladion.copies"][0]["palladion.copies"].begun_by_the_spare(*self.scenes)
         return main.__dict__
 
     def start(self):
@@ -343,6 +353,45 @@ def _serve(channel):
         say(f"started {pid}\n")
 
 
+def _for_its_scenes(run, channel):
+    """Where the script is a film's: the process that its scenes will run in copies of, made now, since
+    this one is to run the film's own script. It is what palladion/copies.py starts otherwise, but that
+    it is loaded: the head of a process group that goes when this process does, with none of the
+    caller's descriptors. Returns that process's side of it: the channel; and None in this one, where
+    `run.scenes` has the other."""
+    if any(a.startswith("--scene") for a in run.arguments):
+        return None
+    try:
+        with open(run.path, "rb") as f:
+            if b"Film(" not in f.read():
+                return None
+    except OSError:
+        return None
+    mine, its = socket.socketpair()
+    printed = tempfile.TemporaryFile()
+    tempfile.tempdir = None  # that was by the keeper's environment; the run finds its own by the caller's
+    above = max(run.numbers) + 1  # as in `take`, out of whose way they are
+    kept = [fcntl.fcntl(f.fileno(), fcntl.F_DUPFD_CLOEXEC, above) for f in (mine, printed)]
+    pid = os.fork()
+    if pid:
+        for f in (mine, its, printed):
+            f.close()
+        os.setpgid(pid, pid)  # both do it, so that neither goes on before it is so
+        run.scenes = pid, socket.socket(fileno=kept[0]), os.fdopen(kept[1], "w+b")
+        return None
+    os.setpgid(0, 0)
+    channel.close()
+    mine.close()
+    for fd in kept:
+        os.close(fd)
+    run.let_go()
+    os.dup2(printed.fileno(), 1), os.dup2(printed.fileno(), 2)
+    printed.close()
+    sys.orig_argv[0] = sys.executable  # as copies.py starts one
+    its.sendall(b"ready\n")
+    return its
+
+
 def _draw_anew(kept):
     """Seeds numpy's own generator, as a fresh Python does while it loads numpy: the copies of one
     process would all draw the same. (Python's own is seeded by `fork`.)"""
@@ -378,6 +427,10 @@ if __name__ == "__main__":  # the keeper's line; imported by whatever walks the 
             _draw_anew(_kept)
         else:
             _run = _Run(_channel, lambda: os._exit(0))
+            if (_its := _for_its_scenes(_run, _channel)) is not None:
+                _channel = _its
+                _run = _serve(_channel)
+                _draw_anew(_kept)
         _run.take(_channel)
         _scene = _run.begin(_kept)
     try:

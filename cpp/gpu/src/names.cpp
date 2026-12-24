@@ -133,6 +133,7 @@ uint64_t textureBytes(const TextureDesc& t) {
         case Format::R32Float:
         case Format::Depth32Float: texel = 4; break;
         case Format::RGBA16Float:
+        case Format::RG32Uint:
         case Format::RG32Float: texel = 8; break;
         case Format::RGBA32Float: texel = 16; break;
     }
@@ -158,6 +159,7 @@ const char* formatName(Format f) {
         case Format::RG16Float: return "RG16Float";
         case Format::RGBA16Float: return "RGBA16Float";
         case Format::R32Uint: return "R32Uint";
+        case Format::RG32Uint: return "RG32Uint";
         case Format::R32Float: return "R32Float";
         case Format::RG32Float: return "RG32Float";
         case Format::RGBA32Float: return "RGBA32Float";
@@ -206,8 +208,14 @@ std::string msaaRefusal(const DeviceFacts& f, const TextureDesc& d) {
     return asked + ": DeviceFacts::msaa." + fact + " lacks " + std::to_string(d.samples) + "x";
 }
 
+std::string rayRefusal(const DeviceFacts& f) {
+    if (f.rays.enabled) return {};
+    return f.rays.supported ? "the device was not opened for rays (DeviceOptions::rays)"
+                            : "the device has no ray queries (DeviceFacts::rays.supported)";
+}
+
 uint64_t slotBytes(const SlotDecl& s, DeviceClass c) {
-    if (s.kind == SlotKind::Bytes) return s.bytes;
+    if (s.kind != SlotKind::Texture) return s.bytes;
     if ((s.texture.usage & kTexTransient) && c == DeviceClass::AppleTile) return 0;
     return textureBytes(s.texture);
 }

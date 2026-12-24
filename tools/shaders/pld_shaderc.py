@@ -1075,12 +1075,16 @@ def gpu_entry_buffers(module: str, text: str, entry: str) -> list[int]:
 
 
 def gpu_entries(module: str, spv_refl: dict, words: list[int], msl_text: str | None,
-                sizes: list[int] | None = None) -> list[dict]:
+                sizes: list[int] | None = None, msl_refl: dict | None = None) -> list[dict]:
     """Entry points: name, stage, threads per group, (Metal) the pushed block it reads and every one it takes, and the
-    bytes a caller pushes to it (`sizes`: each block's, in declaration order; 0 when it reads none)."""
+    bytes a caller pushes to it (`sizes`: each block's, in declaration order; 0 when it reads none). "block" is the
+    block's place in declaration order and "push" its Metal buffer, which differ after a block that holds an
+    acceleration structure's handle: Slang counts that handle as a buffer of its own."""
     interface = spirv_interface(words)
     names = spirv_names(words)
     blocks = [p["name"] for p in spv_refl.get("parameters", [])]
+    buffers = {p["name"]: b["index"] for p in (msl_refl or {}).get("parameters", [])
+               for b in p.get("bindings", [p.get("binding", {})]) if b.get("kind") == "constantBuffer"}
     entries = []
     for e in spv_refl.get("entryPoints", []):
         stage = e["stage"]
@@ -1099,14 +1103,15 @@ def gpu_entries(module: str, spv_refl: dict, words: list[int], msl_text: str | N
         if len(used) > 1:
             raise ShaderError(f"{module}: entry point {e['name']!r} reads pushed blocks {[blocks[i] for i in used]}; a "
                               f"draw or dispatch takes one")
-        mask, index = 0, used[0] if used else 0
+        mask, block = 0, used[0] if used else 0
+        index = buffers.get(blocks[block], block) if used else 0
         if msl_text:
             takes = gpu_entry_buffers(module, msl_text, e["name"])
             mask = sum(1 << i for i in takes)
             if used and not mask & (1 << index):
                 raise ShaderError(f"{module}: {e['name']}'s Metal function does not take buffer {index}, its pushed block")
         entries.append({"name": e["name"], "stage": stage, "threads": [int(x) for x in tpg], "push": index,
-                        "mask": mask, "bytes": (sizes[index] if used else 0) if sizes is not None else None})
+                        "block": block, "mask": mask, "bytes": (sizes[block] if used else 0) if sizes is not None else None})
     if not entries:
         raise ShaderError(f"{module}: no [shader(...)] entry points")
     return entries
@@ -1224,9 +1229,9 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
             msl_text = METAL_CONTRACT_OFF + msl_text
         msl.write_text(msl_text)
     blocks = gpu_block_layouts(name, spv_refl, msl_refl)
-    entries = gpu_entries(name, spv_refl, words, msl_text or None, [b["size"] for b in blocks])
+    entries = gpu_entries(name, spv_refl, words, msl_text or None, [b["size"] for b in blocks], msl_refl)
     for b in blocks:
-        b["entries"] = [e["name"] for e in entries if e["bytes"] and e["push"] == blocks.index(b)]
+        b["entries"] = [e["name"] for e in entries if e["bytes"] and e["block"] == blocks.index(b)]
     layout = json.dumps({"blocks": blocks, "entries": {e["name"]: e["bytes"] for e in entries}}, indent=1) + "\n"
     push = out_dir / f"{name}.push.json"
     if not push.exists() or push.read_text() != layout:

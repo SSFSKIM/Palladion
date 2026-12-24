@@ -25,6 +25,10 @@ void finishPixel(uint start, int2 p, uint front) {
     storePixel(words, p, most);
 #else
     if (most > 0) gRes.report->layers.max(most);
+#ifdef VIEW_IDS
+    storePixel(words, p, front, true);
+#else
     storePixel(words, p, front);
+#endif
 #endif
 }

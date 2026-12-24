@@ -33,16 +33,10 @@ void register_surface_kind(Registry& r) {
   NodeKind surface;
   surface.id = kExprSurface;
   surface.stage = Stage::Data;
-  for (const auto& [name, type, count] : {std::tuple{"kernel", ParamType::Hash, 1}, {"outputs", ParamType::Hash, 1},
-                                          {"u_samples", ParamType::U32, 1}, {"v_samples", ParamType::U32, 1},
-                                          {"domain", ParamType::F32, 4}, {"leaf_count", ParamType::U32, 1},
-                                          {"leaf_steps", ParamType::U32, 1}, {"leaves", ParamType::Hash, 1}}) {
-    ParamDecl p;
-    p.name = name;
-    p.type = type;
-    p.count = std::uint8_t(count);
-    surface.params.push_back(p);
-  }
+  ParamDecl surfaces;
+  surfaces.name = "surfaces";
+  surfaces.type = ParamType::Hash;
+  surface.params = {surfaces};
   surface.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
   surface.reuse = Reuse::Shared;
   std::string error;
@@ -111,7 +105,6 @@ Bytes blank(float bg, float width) {
   sentinel->view_from_world = std::make_unique<S::Mat4f>(flatbuffers::span<const float, 16>(identity));
   s.view->steps.push_back(std::move(sentinel));
   s.tier1 = std::make_unique<S::Tier1SectionT>();
-  s.tier1->environment = std::make_unique<S::Vec3f>();
   s.overlay = std::make_unique<S::OverlaySectionT>();
   s.overlay->steps.push_back(std::make_unique<S::OverlayStepT>());
   return pack(s);
@@ -236,7 +229,7 @@ Graph golden_graph() {
   const NodeRef v = b.add("engine.view3d", {Value::of(literal(0x22)), Value::of(literal(0x33)), Value::u32(0)}, {{}});
   const NodeRef o = b.add("engine.overlay2d", {Value::of(literal(0x11)), Value::f32s(frame_size)});
   const NodeRef c = b.add("engine.composite",
-                          {Value::f32s(std::array<float, 3>{0.125f, 0.25f, 0.5f}), Value::f32s(frame_size)},
+                          {Value::f32s(std::array<float, 3>{0.125f, 0.25f, 0.5f}), Value::f32s(frame_size), Value::u32(0)},
                           {{Input::of(v)}, {Input::of(o)}});
   b.picture(c);
   const NodeRef out = b.add("engine.out.rgba8", {}, {{Input::of(c)}});
@@ -248,7 +241,8 @@ Graph golden_graph() {
   return std::move(*r.graph);
 }
 
-// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved.
+// Re-pinned when engine.view3d gained its list of surfaces, and when engine.composite gained the frame's look: the
+// hashes of the kind, and of what reads one, moved.
 TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
   const Graph g = golden_graph();
   std::map<std::string, std::string> by_kind;
@@ -259,12 +253,12 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
     EXPECT_EQ(std::string(pre.begin() + 8, pre.begin() + 8 + std::ptrdiff_t(kNodeDomain.size())), kNodeDomain);
   }
   EXPECT_EQ(by_kind, (std::map<std::string, std::string>{
-                         {"engine.composite", "7f9725a002a34f5e33ea6e0a27e0f9d15933965fd8144c360c8ad0d71c3b5651"},
-                         {"engine.out.rgba8", "fd53691afa133d296df40ee1d3aa8ec79e804dfba008141844f0f48376ec8a68"},
+                         {"engine.composite", "a55853807ca354fb58bb835a917dd11e11576580f3f20de546ee9022e7ed28c3"},
+                         {"engine.out.rgba8", "f23d066bc4475eb80ffe963ad40ded1fd4b8d0a47c9cae6be3f0e1c8fe667415"},
                          {"engine.overlay2d", "5909ab9ce7c0962edb98bb6db0e0a077c1da98ca2a4a4ba2c24b2421b30f2899"},
                          {"engine.view3d", "9114342cef173e727f4f8f1f35b73f471f053aecbff2db66fd7a6536452a1297"},
                      }));
-  EXPECT_EQ(frame_key(g).hex(), "ae464b1c44ecefa518bf01642069373247751408e09f7d7137ec43df449f5a3d");
+  EXPECT_EQ(frame_key(g).hex(), "a6f663abe84b46c90bb1711790340d06d61b83a31853cc1ce65d95c7299eea0c");
 
   // The overlay node's preimage, written out by hand from graph.h's definition: the domain, the kind as text,
   // vec(parameter) (the step's hash, frame_size as two f32), and vec(port) with no port.
@@ -306,8 +300,9 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
   want.clear();
   text("palladion.graph.node.v1");
   text("engine.composite");
-  u64(2);
+  u64(3);
   for (float f : {0.125f, 0.25f, 0.5f, 16.0f, 9.0f}) f32(f);
+  want.insert(want.end(), 4, 0);  // the look, a u32
   u64(2);
   for (std::string_view producer : {"engine.view3d", "engine.overlay2d"}) {
     u64(1);
@@ -331,7 +326,7 @@ Graph eight_step_graph(const RegistrySnapshot& r) {
     overlays.push_back(Input::of(o));
   }
   const NodeRef c = b.add("engine.composite",
-                          {Value::f32s(std::array<float, 3>{0.125f, 0.25f, 0.5f}), Value::f32s(frame_size)},
+                          {Value::f32s(std::array<float, 3>{0.125f, 0.25f, 0.5f}), Value::f32s(frame_size), Value::u32(0)},
                           {std::move(views), std::move(overlays)});
   b.picture(c);
   const NodeRef out = b.add("engine.out.rgba8", {}, {{Input::of(c)}});
@@ -378,9 +373,9 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "engine.view3d 6220f4a36fa9203514e250aada51b342c68254e1d7b185f8e1b9865607a5a739",
                 "engine.view3d be9848157b0faef8adc905cb286bfebbe262877433d58a36a9d4149c5f34042a",
                 "engine.view3d bc17c8324515dc0d4af1ab9bb752c6f1a29199f36ada76d433343486551c89a4",
-                "engine.composite 23439becbfeb0d654fb6811ffd07cf47d97bca8daf2dfc9e1b12f8f2cec8e97a",
-                "engine.out.rgba8 62d6716bb70f44afa8a83a555728bef2a41e21595aa98971bb16286036794472",
-                "frame 2aa808a2b835ddf823088f315e22635efe8cd82f1982dc05d2cb7ff589dc21d0",
+                "engine.composite 56c21eb58c1886d0cdaa6afa9ad80c68a9d7733e84bdc898c5ddddca33730e84",
+                "engine.out.rgba8 0805c6755aef2bab1007562fa5def49d09ddea171c1698dc6f54da11d422b9bb",
+                "frame 8d64c57992caaedc8e3bb9c7b980d9892e8575c895d2535250c493d938085378",
                 "product 9be90e5cd7c860805f3f045b6a85565cd5e3e85e82e4d94f79b621f9d22c9452",
                 "product d25b34ba87858f22685e06ce1549fe8263e10cd5a1b2f0173e1110aef9575e9a",
                 "product f7fa2658de58286bc4da51576b31b309662bd4e502c5dbec89ab8a50c6dff770",
@@ -390,8 +385,8 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "product d0f03d7055e327975d323294765dca49d52e7005702fbad668d170ee1cf66b3a",
                 "product 27b066723bbd5a03f6f08de49b55bea8435373b64d24502dcf9113359ad6d917",
                 "product e5822d99334285b15d3f70d71185f85d6d4eff7ab6706ba21a4ef855c1c3bfc9",
-                "product fc703e2587c361c7a083bef3007b0a9b179e48cbeb728f2f62007e9f9eb9d9af",
-                "product af87e8ad2464c4667d9998b46ab4ba7730cb8935de8330b5399fe6283705ab72",
+                "product e49e8f72cee4ceded9ec2ab639397b411e6167dd7fa2431e308a262aeb622fd5",
+                "product d09d974d9ee187348c19f871a258d78631cda726c2a521e0a87fd118f77f554b",
             }));
   EXPECT_EQ(ids_keys_of(eight_step_graph(registry())),
             (std::vector<std::string>{
@@ -404,7 +399,7 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "engine.view3d c9b81b88c5ad016aa5640fb0d2709dff1c1445fa5efee50a54b037b94668298d",
                 "engine.view3d 410eb3b5784be7f7c28c9a56bfafd10e897a180d164d26c8d8126e28da2ed2ca",
                 "engine.view3d f2b901e540d62ba887e65400d2a261984654edbdef54da7f52881c98421ceeb6",
-                "engine.composite 1bf56a01614fb31e56f9d6cfefcdcdc069456e3bfe1370e97499fcb082ea216f",
+                "engine.composite 5924b48ad69f9599228b83604733395bd3ba24de55e8badd84dff58a984549d9",
             }));
 }
 
@@ -434,7 +429,53 @@ TEST(TodaysGraph, AnOverlayUnderAMovingCameraKeepsItsHash) {
   EXPECT_NE(frame_key(a), frame_key(b));
 }
 
-// Surfaces given as a formula: one node per distinct evaluation, one list element per draw that has a grid.
+// A still scene under light that changes within the shutter: a view a step, or one where the caller takes two for a
+// shutter, under the steps' mean where the light only dims and as it is in the middle where a lamp turns.
+TEST(TodaysGraph, LightAloneThatChangesTakesOneViewWhereAShutterTakesTwo) {
+  const scene::LampValue on{{0, 0, 1}, {}, {1, 1, 1}, 5}, turned{{0, 1, 0}, {}, {1, 1, 1}, 5};
+  const auto frame = [&](const scene::LampValue& between, bool moves, std::size_t labels = 0) {
+    scene::DescriptionBuilder b;
+    b.view(*golden_description()->view);
+    b.lamp({.value = {{on, between}, {0, 1, 1, 0}}});
+    scene::Draw3 mesh = golden_description()->scene3->draws[0];
+    if (moves) mesh.model.resize(4, mesh.model[0]), mesh.model[3][12] = 1;
+    b.draw3(mesh);
+    if (!labels) b.overlay_step({});
+    for (std::size_t k = 0; k < labels; ++k) {
+      scene::Draw2 label = *golden_description()->overlay[0]->draws[0];
+      label.transform[4] += float(k);
+      b.overlay_step({label});
+    }
+    return b.finish();
+  };
+  const auto selectors = [&](const scene::FrameDescription& d, bool two_views, bool ids = false) {
+    TodayRoots roots;
+    roots.outputs = {OutputKind::Rgba8};
+    roots.two_views = two_views, roots.ids = ids;
+    const BuildResult r = build_today(d, registry(), roots);
+    std::vector<std::uint32_t> out;
+    if (!r.graph) ADD_FAILURE() << all(r);
+    else
+      for (const Node& n : r.graph->nodes())
+        if (n.kind->id == "engine.view3d") out.push_back(n.params[2].u);
+    std::sort(out.begin(), out.end());
+    return out;
+  };
+  using Steps = std::vector<std::uint32_t>;
+  const Steps each{0, 1, 2, 3};
+  for (const auto& between : {scene::LampValue{}, scene::LampValue{{0, 0, 1}, {}, {1, 0, 0}, 2}, turned}) {
+    const auto still = frame(between, false);
+    EXPECT_EQ(selectors(*still, false), each);
+    EXPECT_EQ(selectors(*still, true, true), each) << "ids are of a step";
+    EXPECT_EQ(selectors(*still, true), Steps{between.direction[1] != 0 ? 2u : 4u});
+  }
+  EXPECT_EQ(selectors(*frame({}, true), false), each);
+  EXPECT_EQ(selectors(*frame({}, false, 1), true), Steps{4}) << "a label that holds still is over the mean as over each step";
+  EXPECT_EQ(selectors(*frame({}, false, 4), true), each) << "a label that moves covers each step's own light";
+}
+
+// Surfaces given as a formula: one node for those with leaves and one for those without, whatever stands where, read by
+// every step's view.
 TEST(TodaysGraph, SurfacesAreNodesOfTheirOwnReadByEveryStepsView) {
   const auto frame = [](float camera) {
     constexpr scene::Mat4 identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -453,19 +494,19 @@ TEST(TodaysGraph, SurfacesAreNodesOfTheirOwnReadByEveryStepsView) {
     scene::Draw3 d;
     d.kind = scene::Draw3::Kind::Kernel;
     d.kernel.outputs = {0, 1, 2};
-    d.kernel.leaf_count = 1;
     const auto draw = [&](std::uint32_t samples, std::vector<float> leaves, std::vector<scene::Mat4> model) {
       d.kernel.u_samples = d.kernel.v_samples = samples;
+      d.kernel.leaf_count = leaves.empty() ? 0 : 1;
       d.kernel.params = std::move(leaves);
       d.model = std::move(model);
       b.draw3(d);
     };
     auto moved = identity;
-    moved[12] = 1;
+    moved[12] = camera;
     draw(4, {1}, {identity});
-    draw(0, {1}, {identity});         // an empty grid: nothing to evaluate or to read
-    draw(4, {1, 2}, {identity});      // its leaves change inside the shutter
-    draw(4, {1}, {identity, moved});  // the first's evaluation, moving
+    draw(0, {1}, {identity});        // an empty grid: nothing to evaluate or to read
+    draw(4, {1, 2}, {identity});     // its leaves change inside the shutter
+    draw(4, {}, {identity, moved});  // it only moves
     b.overlay_step({});
     return b.finish();
   };
@@ -484,10 +525,8 @@ TEST(TodaysGraph, SurfacesAreNodesOfTheirOwnReadByEveryStepsView) {
     if (n.kind->id != "engine.view3d") continue;
     ASSERT_EQ(n.inputs.size(), 1u);
     const auto& list = n.inputs[0];
-    ASSERT_EQ(list.size(), 3u);
-    EXPECT_EQ(a.nodes()[list[0].node.index].params[6].u, 1u);
-    EXPECT_EQ(a.nodes()[list[1].node.index].params[6].u, 2u);
-    EXPECT_EQ(list[2].node, list[0].node);
+    ASSERT_EQ(list.size(), 2u);
+    EXPECT_NE(list[0].node, list[1].node);
   }
 
   Registry none;

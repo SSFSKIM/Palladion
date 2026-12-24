@@ -13,13 +13,22 @@
 # 39: PresetSettings.shutter_angle: the share of the frame its shutter steps cover, the whole when absent.
 # 40: gradients as nodes (GradientStop, StopList, LinearGradient, RadialGradient and their three properties), their
 #     use as a Path2D's fill and stroke (PaintUse), and Node.blend.
+# 41: light on 3D scenes. Lamps with a size, skies and fills (LightKind, Light, Power, HorizonColor, GroundColor), what
+#     casts shadows (casts_shadows of a Light and a Surface) and the look (Composition.look); a surface's colour by value
+#     (ColorBy, SurfaceValue, PaletteStop, ColorByShare, Baked.color_ranges), its lines, and a mesh's values and colours
+#     per vertex. A frame's light holds its distinct values within the shutter (snapshot.fbs Lamp, SkyLight, FillLight).
+# 42: groups that show as one: Node.part (a clip or a mask), Node.isolate, Node.mask_kind and LayerOpacity, Node.blend
+#     on any 2D node, and a snapshot step's groups.
+# 43: pictures as paint: SoftPicture (the blurred picture of a node, by BlurSigma), ImagePaint with its ImageData, a node
+#     that only pictures show (Part.Source), and a Path2D without a source.
+# 44: Composition.sounds (SoundClip): sound effects placed at events of the timeline.
 # 46: Skew, the three numbers that make a node's transform any linear map, and a place in the paint order beside a named
 #     node (Node.order_by, OrderBy, Order).
-# 47: an outline that is a sum of constant columns times values (LinearPath, LinearTerm, LinearData), one source of
+# 48: an outline that is a sum of constant columns times values (LinearPath, LinearTerm, LinearData), one source of
 #     several by the node's Choice (PathSwitch, PathAlternate), and the pieces a curve was cut into (PathVerbs.pieces).
 # 49: a change of shape inside the object: an outline the build captures and pairs (LinearPath.captured, OutlineCapture,
 #     OutlineEnd, Baked.outlines), among a Glyph's drawings too (Glyph.outlines), an alternate's own look (PathLook), a
 #     box of one drawing alone (Read.drawing), and a warp that belongs to the drawing it began on. Morph, MorphData,
 #     MorphBake and the property MorphProgress are gone.
 version = 49
-fingerprint = "c4f59b2353eec516c929fb51cbd51c89f0cb5c0ba124029c1e911aaa318a85c8"
+fingerprint = "a14201b5a0c5b5f1e55ec46c6ce028c13f5ec6e6f48f6043bf2f2d243966c50b"

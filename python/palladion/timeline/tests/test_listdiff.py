@@ -12,6 +12,9 @@ order, apart, and their causes). A case that matched and no longer does fails, a
 listed case whose reading is no longer its entry, one that now matches included: the list is
 rewritten (`python -m palladion.timeline.tests.listdiff --engine <pld-ir>`) with the change
 that moved it, and each move is checked against the pinned Manim's record it is read from.
+Order differs in most of them on purpose: what replaces another takes its place, and what is on
+screen keeps its own, where Manim adds both again at the end of its list (rule 4 of the core's
+design page, 2026-12-23).
 The list is the solved route's; where the windows route (no solver) reads a case otherwise,
 `listdiff_windows.json` holds that route's entry, and the ratchet is held on both.
 Without the engine the cases the list names as rejected are not read; with it (`pld_ir`)
@@ -91,16 +94,9 @@ def test_the_ratchet_holds_with_every_case_built(pld_ir) -> None:
     assert not wrong, f"{len(wrong)} cases moved (rewrite the list with the change that moved them): {wrong[:10]}"
 
 
-# Without the solve, structural ordering alone cannot coalesce all
-# rank steps on one frame. A production build requires the solver.
-RANK_UNSETTLED_ON_WINDOWS = {
-    "own0108": "two rank steps of x0 on frame 60",
-}
-
-
 def test_the_ratchet_holds_on_the_windows_route_with_every_case_built(windows_route, pld_ir) -> None:
     """The windows route's list with every case built, so the cases the engine rejects there
-    (`RANK_UNSETTLED_ON_WINDOWS` among them) stay pinned as rejected."""
+    stay pinned as rejected."""
     tmp = pld_ir.tmp
 
     def build(wire: bytes) -> bool:
@@ -110,9 +106,5 @@ def test_the_ratchet_holds_on_the_windows_route_with_every_case_built(windows_ro
         return subprocess.run([pld_ir.exe, "build", str(tmp / "case.wire"), "-o", str(tmp / "case.pldn")],
                               capture_output=True).returncode == 0
 
-    listed = LD.listed(windows=True)
-    assert {n: listed.get(n) for n in RANK_UNSETTLED_ON_WINDOWS} == {
-        "own0108": {"rejected": True},
-    }
     wrong = _ratchet(build)
     assert not wrong, f"{len(wrong)} cases moved (rewrite the list with the change that moved them): {wrong[:10]}"

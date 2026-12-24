@@ -299,7 +299,7 @@ TEST(OutlineCapture, ARandomPairMixesInTheSceneAsItsRuleSays) {
       if (o.path.points.empty()) {
         std::array<double, 2> p{};
         if (end.point && end.node != kNone) {
-          const auto box = subtree_box(end.node, true, at0, children_of(*b->container->package()->composition()),
+          const auto box = subtree_box(end.node, true, at0, content_of(*b->container->package()->composition()),
                                        [&](std::uint32_t m) -> std::optional<LocalPath> {
                                          const Outline x = drawn(*f, at0.nodes[m]);
                                          if (x.path.points.empty()) return std::nullopt;

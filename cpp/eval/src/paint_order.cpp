@@ -1,6 +1,7 @@
 #include "palladion/eval/paint_order.h"
 
 #include <map>
+#include <set>
 
 namespace palladion::eval {
 
@@ -27,6 +28,24 @@ std::vector<Ordered> ordered_nodes(const schema::Composition& composition) {
     for (std::size_t k = 0; k < found.size(); ++k)
       if (const auto it = at.find(found[k]); it != at.end()) follow(out[it->second]);
     std::sort(found.begin(), found.end());
+  }
+  return out;
+}
+
+std::vector<std::uint32_t> may_hold(std::uint32_t source, std::span<const std::vector<std::uint32_t>> below,
+                                    std::span<const Ordered> ordered) {
+  std::multimap<std::uint32_t, std::uint32_t> lists;  // a node, and one that may stand beside it
+  for (const Ordered& o : ordered)
+    for (const Ordered::Entry& e : o.by) lists.emplace(e.node, o.node);
+  std::vector<std::uint32_t> out, stack{source};
+  std::set<std::uint32_t> seen;  // where a node may be led to twice
+  while (!stack.empty()) {
+    const std::uint32_t i = stack.back();
+    stack.pop_back();
+    if (!lists.empty() && !seen.insert(i).second) continue;
+    out.push_back(i);
+    stack.insert(stack.end(), below[i].begin(), below[i].end());
+    for (auto [x, end] = lists.equal_range(i); x != end; ++x) stack.push_back(x->second);
   }
   return out;
 }

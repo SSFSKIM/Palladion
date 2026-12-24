@@ -3550,6 +3550,7 @@ BLOCKED: dict[str, str] = {
     # aside) records its held side's family, and a matching its parts' (`scenelist._guard`); a later step
     # through one stops the model
     "gen0027": _MET,
+    "gen0134": _MET,
     "gen0158": _MET,
     "gen0372": _MET,
     "own0223": _MET,

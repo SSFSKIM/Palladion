@@ -213,7 +213,7 @@ void samples_equal_evaluation(const Built& b, const Expect& x) {
   const auto& grid = e->grid();
   const std::int64_t F = grid.frame_start(1);
   const auto* reads = comp.reads();
-  const auto children = children_of(comp);
+  const auto children = content_of(comp);
   auto value = [&](const EvaluatedScene& sc, std::uint32_t r) {
     const S::Read& rd = *reads->Get(r);
     if (rd.channel() == S::ReadChannel::World) return sc.nodes[rd.node()].world[rd.component()];

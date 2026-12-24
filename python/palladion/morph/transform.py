@@ -256,6 +256,13 @@ class Transform(Morphing):
                 continue
             props = ([p for p in compiler.followed(n, self) if p != "visible"]  # presence carries that on
                      + (["points"] if _follows(n, "geometry") else []) + (["its function"] if _function_follows(n) else []))
+            if props and (line := self.__dict__.get("_read_at_line")):  # an edit after a play, played as this
+                raise FollowsRefused(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{line}(...) draws {self.mobject!r} anew from this line on, and it follows something ({', '.join(props)}), "
+                    f"which the new drawing would not keep. Write {line}(...) before the first play, or give a second object "
+                    "that shape and what it follows, and put it in the place of this one here (`scene.replace(x, y)`)",
+                    *self.site[:2])
             if props:
                 raise FollowsRefused(
                     "MANIM_FORM_UNSUPPORTED",
@@ -440,6 +447,7 @@ class _FadedCopy:
 
 def _faded_node(handle, owner):
     from palladion.core import ExprPath, Path
+    from palladion.paint.node import carry
 
     n = handle.node
     what = f"{type(owner).__name__} at {owner.site[0]}:{owner.site[1]}"
@@ -457,6 +465,7 @@ def _faded_node(handle, owner):
     copy = ExprPath(n.verbs, points, type_name="MorphFaded")
     for prop in ("fill_color", "stroke_color"):
         setattr(copy, prop, tuple(n.read(prop, c) for c in range(3)))
+    carry(n, copy)
     copy.stroke_width = n.read("stroke_width")
     copy.fill_opacity, copy.stroke_opacity = 0.0, 0.0
     for attr in ("fill_rule", "join", "cap", "miter_limit"):

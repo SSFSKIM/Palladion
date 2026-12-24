@@ -4,13 +4,14 @@
 // names the empty and the flat tiles, where today's is motion.overlay.v1; its
 // ids are ids.v1. No preset names the group; tests prefer it.
 //
-// Two members, which give the same pixels, ids and records. kFront (G.2) draws
+// Three members, which give the same pixels, ids and records. kFront (G.2) draws
 // a step wholly on the GPU, from the draws' paths (front.cpp): one it can prove
 // the size of, if the frame leaves its light steps to the GPU (LightSteps,
-// frame_data.h) or the step has CostRow::front_from path points. kRecords
-// (G.1), which takes every step, is described here. As the bytes are the same,
-// the choice is in no key; it reads the frame's description and what the job
-// asks for, so a render repeats it.
+// frame_data.h) or the step has CostRow::front_from path points. kFrontGroups
+// does so for a step whose groups clip or set draws apart, with more passes.
+// kRecords (G.1), which takes every step, is described here. As the bytes are
+// the same, the choice is in no key; it reads the frame's description alone,
+// so a render repeats it.
 //
 // P draws the coverage on the CPU, and one pass composites its records on
 // the GPU: a dispatch for the tiles' records and one for each
@@ -39,12 +40,14 @@ namespace palladion::render::coverage2d {
 
 inline constexpr char kKind[] = "engine.overlay2d";
 inline constexpr char kFront[] = "coverage2d.front";
+inline constexpr char kFrontGroups[] = "coverage2d.front.groups";
 inline constexpr char kRecords[] = "coverage2d.records";
 
 inline constexpr char kComposePass[] = "coverage2d.compose";
 
 // The work counts of `sizes`: the pass's axis, then what its loops do.
-inline constexpr char kTiles[] = "tiles";  // every tile's record, then the edged tiles, then the complex
+inline constexpr char kTiles[] = "tiles";  // every tile's record, then the edged tiles, then the complex, each of
+                                           // these by their levels: none, a few, many
 inline constexpr char kEdgedTiles[] = "edged_tiles";
 inline constexpr char kEdgedEntries[] = "edged_entries";    // walked by all of a tile's pixels at once
 inline constexpr char kEdgedPayload[] = "edged_payload";
@@ -53,6 +56,7 @@ inline constexpr char kComplexTiles[] = "complex_tiles";
 inline constexpr char kComplexEntries[] = "complex_entries";  // batches x entries
 inline constexpr char kComplexMasks[] = "complex_masks";
 inline constexpr char kComplexDepth[] = "complex_depth";
+inline constexpr char kLevelEntries[] = "level_entries";  // TileLists::level_entries
 
 struct ComposePush {
   uint64_t tiles = 0, words = 0, paints = 0, pixels = 0, records = 0, found = 0;
@@ -60,9 +64,10 @@ struct ComposePush {
   uint32_t begin = 0, count = 0;
   uint32_t list = 0, values = 0, empties = 0, flats = 0, edged = 0;
   uint32_t points = 0, columns = 0, base = 0;
+  uint32_t ends = 0, one = 0;
   uint64_t ids = 0;
 };
-static_assert(sizeof(ComposePush) == 104);
+static_assert(sizeof(ComposePush) == 112);
 
 struct PrefillPush {  // overlay2d's test-only prefill of the ids
   uint32_t width = 0, height = 0, pattern = 0, pad = 0;
@@ -100,7 +105,7 @@ struct Options {
   std::shared_ptr<const gpu::ShaderModule> prefill;
   uint32_t prefill_pattern = 0;
   struct Dispatched {
-    std::string_view list;  // "records", "flat ids", "edged" or "complex"
+    std::string_view list;  // "records", "flat ids", "edged", "few", "many", "complex", "few complex" or "many complex"
     uint32_t each = 1;      // tiles a group
     uint32_t index = 0;     // of the pass in the graph
     graph::Chunk chunk;

@@ -79,3 +79,17 @@ def test_what_is_held_to_a_moment_plays_once_and_says_what_to_write(pld_ir) -> N
     s.wait(.2)
     at = centers(pld_ir, s)
     np.testing.assert_allclose([at(k)[0] for k in (4, 6, 9, 11)], [0, 1, 1, 2], atol=1e-6)
+
+
+def test_what_another_scene_played_is_put_into_a_timeline_as_it_is(pld_ir) -> None:
+    """A film takes the timelines of its shots' scenes, moments and all, and may be put into another in turn."""
+    shot, x = P.Scene(fps=10), P.Square(key="x")
+    shot.play(P.FadeIn(x, run_time=.1))
+    shot.play(x.animate(run_time=.1).shift(P.RIGHT))
+    shot.play(x.animate(run_time=.1).shift(P.UP).at(.4))
+    film = P.Scene(fps=10)
+    film.timeline = P.Parallel(shot.timeline, P.Sequential(P.Wait(.6)))
+    film.timeline = P.Parallel(film.timeline, P.Wait(.8))
+    ev = Evaluated(pld_ir.exe, film, pld_ir.tmp)
+    at = [np.round(ev.points("x", k)[:, :2].mean(0), 6).tolist() for k in (1, 2, 4, 5)]
+    assert at == [[0, 0], [1, 0], [1, 0], [1, 1]]

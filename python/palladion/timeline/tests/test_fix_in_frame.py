@@ -326,5 +326,5 @@ def test_over_a_3d_scene_it_is_flat_as_it_was():
     mesh.key = "mesh"
     s.core.root.add(mesh)
     s.add(plate().fix_in_frame())
-    drawn = [t for t in tops(s) if "default_light" not in t]  # lamps of a scene that states none draw nothing
+    drawn = [t for t in tops(s) if "default_" not in t]  # the lamps and the camera of a scene that states none
     assert drawn[-1] == "plate" and V.VIEW_TYPE not in drawn
