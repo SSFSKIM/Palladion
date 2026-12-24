@@ -110,7 +110,7 @@ def test_what_has_no_light_is_said() -> None:
             P.Lamp(**wrong)
     with pytest.raises(TypeError, match="P.Lamp"):
         P.Square().set_light(P.Dot())
-    with pytest.raises(NotImplementedError, match="no filled shapes"):
+    with pytest.raises(NotImplementedError, match="no shapes"):
         P.Text("a").set_light(lamp)
     with pytest.raises(NotImplementedError, match="fox.light.more"):
         P.Square().animate.set_light(lamp)
@@ -184,12 +184,58 @@ def test_an_outline_made_another_is_lit_again() -> None:
     assert scene.to_wire()
 
 
-def test_what_has_no_fill_takes_no_light() -> None:
-    lamp, ring, ball = P.Lamp((0, 0)), P.Circle(2), P.Circle(1, fill_opacity=1)
-    P.VGroup(ring, ball).set_light(lamp)
-    assert ring.node.__dict__.get("lit") is None and ball.node.lit.body.nodes == [ball.node]
-    with pytest.raises(NotImplementedError, match="no filled shapes"):
-        ring.set_light(lamp)
+def test_a_shape_that_is_filled_later_is_a_body_of_its_own() -> None:
+    lamp, ring, late, ball = P.Lamp((0, 0)), P.Circle(3), P.Square(1), P.Circle(1, fill_opacity=1)
+    P.VGroup(ring, late, ball).set_light(lamp)
+    scene = P.Scene()
+    scene.add(ring, late, ball)
+    scene.play(late.animate.set_fill(P.RED, 1))
+    assert len(written(scene)[fb.NodeKind.FormPaint]) == 2  # the ring's never has one
+    body = ball.node.lit.body
+    assert body.filled == [False, False, True] and body.part(2) == (body, 2) and body.part(1)[0].nodes == [late.node]
+    assert body.grid.size[0] < 2.5
+    scene = P.Scene()
+    scene.add(P.Circle(1).set_light(lamp))
+    with pytest.warns(UserWarning, match="never has a fill"):
+        scene.to_wire()
+
+
+def test_what_holds_a_lamp_comes_on_as_ever() -> None:
+    """Neither an animation that is prepared late nor what holds a lamp is touched for the light of something else."""
+    def timeline(lit: bool, play) -> P.Scene:
+        scene, stand, lamp = P.Scene(), bar(), P.Lamp((2, 2))
+        if lit:
+            stand.set_light(lamp)
+        scene.add(stand)
+        play(scene, lamp)
+        return scene
+
+    def late(scene, lamp) -> None:
+        a, b = P.Square(fill_opacity=1), P.Circle(fill_opacity=1)
+        scene.add(a)
+        scene.play(P.Transform(a, P.Triangle(fill_opacity=1)))
+        scene.play(P.FadeTransform(a, b))
+
+    def held(scene, lamp) -> None:
+        scene.wait(.5)
+        scene.play(P.FadeIn(P.Layer(P.Square(key="man", fill_opacity=1), lamp, key="room")))
+
+    def last(scene, lamp) -> None:
+        title = P.Square()
+        scene.add(title)
+        scene.play(P.FadeTransform(title, P.Layer(P.Square(key="man", fill_opacity=1), lamp, key="room")))
+
+    def seen(scene) -> list:
+        comp = fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir, 0).Composition()
+        room = next(k for k in range(comp.NodesLength()) if comp.Nodes(k).Key() == b"room")
+        n = comp.Nodes(room)
+        return [(n.Properties(i).Property(), n.Properties(i).ValueType()) for i in range(n.PropertiesLength())]
+
+    for lit in (False, True):  # refused by what it is, not for being asked too early
+        with pytest.raises(Exception, match="SUBJECT_GEOMETRY_UNAVAILABLE"):
+            timeline(lit, late).to_wire()
+    for play in (held, last):
+        assert seen(timeline(True, play)) == seen(timeline(False, play))
 
 
 def test_a_lamp_needs_not_be_put_on_the_scene() -> None:
