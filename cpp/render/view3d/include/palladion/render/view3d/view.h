@@ -62,7 +62,7 @@ struct FrameData final {
 
  private:
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, loop::ResidentStore*, const FrameData*,
-            std::vector<loop::ResidentRequest> also);
+            std::vector<loop::ResidentRequest> also, std::shared_ptr<const CardPictures> read);
   std::shared_ptr<const loop::ResidentSet> residents_;
   std::size_t first_also_ = 0;
   std::vector<Mesh> meshes_;
