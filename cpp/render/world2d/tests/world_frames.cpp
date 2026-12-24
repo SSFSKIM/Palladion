@@ -127,7 +127,7 @@ int check(int H, const std::string& only) {
   // A sharp one against its draws on the frame's own pixels.
   for (const Affine2d& m : {home, Affine2d{1, 0, 0, 1, .0113, .0047}, Affine2d{1.3, 0, 0, 1.3, .1, 0}, Affine2d{.96, .2, -.2, .96, 0, 0}})
     for (const auto& c : {ground, marks})
-      if (asked("sharp")) say("sharp, kept against drawn", s.draw(world({standing(c, {m})}, light), W, H), s.draw(world({changing(c, {m})}, light), W, H), 1, 1000);
+      if (asked("sharp, kept against drawn")) say("sharp, kept against drawn", s.draw(world({standing(c, {m})}, light), W, H), s.draw(world({changing(c, {m})}, light), W, H), 1, 1000);
   for (const double w : {.5, .8, 1., 1.3, 1.7, 2.5, 4., 7., 13., 24., 60.}) {
     const auto l = standing(marks, {{1, 0, 0, 1, .0113, .0047}}, 20, float(w) * px);
     const std::string name = "a disc " + std::to_string(w).substr(0, 4) + " px across";
@@ -148,7 +148,7 @@ int check(int H, const std::string& only) {
   smear("a pan of 25 px of a layer 1 px out of focus", marks, moved(25, 4), 1);
   // Against the CPU's reference, which shares no code with the passes but the 2D function.
   const auto judged = [&](const std::string& name, const Frame& f, double mean = 2, double high = 6) {
-    if (!asked(name)) return;
+    if (!asked(name + ", judged")) return;
     const auto sum = render::coverage2d::draw_world(*f, W, H, s.resources);
     Picture p{W, H, std::vector<float>(std::size_t(W) * std::size_t(H) * 4, 1.f), {}};
     for (std::size_t i = 0; i < sum.light.size(); ++i)
