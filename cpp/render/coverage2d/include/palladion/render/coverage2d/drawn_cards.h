@@ -7,8 +7,6 @@
 #include <array>
 #include <cstdint>
 #include <memory>
-#include <mutex>
-#include <string>
 #include <vector>
 
 #include "palladion/graph/registry.h"
@@ -38,23 +36,17 @@ class DrawnCards {
     uint64_t first = 0;  // of its words in the product, in bytes
     uint32_t words = 0;  // after its tiles'
   };
-  struct Laid {
-    std::vector<Input> cards;
-    uint64_t bytes = 0;
-    std::string error;
-  };
-  DrawnCards(std::vector<DrawnCard> cards, CpuResources resources, std::shared_ptr<bin::PathStore> paths, std::shared_ptr<SoftStore> soft)
-      : cards_(std::move(cards)), resources_(std::move(resources)), paths_(std::move(paths)), soft_(std::move(soft)) {}
+  // What the front passes draw a card from; its upload holds why where they don't take it.
+  static Input lay(const DrawnCard&, const CpuResources&, bin::PathStore* = nullptr, SoftStore* = nullptr);
+  DrawnCards(std::vector<DrawnCard> cards, std::vector<Input> laid);  // of cards that they take
   const std::vector<DrawnCard>& cards() const { return cards_; }
+  const std::vector<Input>& laid() const { return laid_; }
+  uint64_t bytes() const { return bytes_; }
   graph::Params params() const;  // the node's: a hash of all that it draws, and kCardsRoom
-  const Laid& laid() const;      // laid out for the passes when first asked. Any thread
  private:
   std::vector<DrawnCard> cards_;
-  CpuResources resources_;
-  std::shared_ptr<bin::PathStore> paths_;
-  std::shared_ptr<SoftStore> soft_;
-  mutable std::once_flag once_;
-  mutable Laid laid_;
+  std::vector<Input> laid_;
+  uint64_t bytes_ = 0;
 };
 
 void register_cards2d(graph::Registry& r, const Options& options = {});

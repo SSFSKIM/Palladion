@@ -135,7 +135,11 @@ std::vector<DrawEnds> prepare_ends(const scene::FrameDescription&, std::uint32_t
 // Throws std::invalid_argument on a surface whose leaves disagree with the shutter, a bad path,
 // or a view exceeding the shader's limits.
 // `pictured`: whether a card is read as a picture (card_pictures.h); it then has no glyph, and one entity.
-using Pictured = std::function<bool(std::uint32_t card)>;
+struct CardRead {
+  bool pictured = false;  // and not drawn from its paths
+  double nearer = 1;      // times its depth
+};
+using Pictured = std::function<CardRead(std::uint32_t card)>;
 PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&, const Pictured& = {});
 // A card's plane to clip, column-major, at the first step.
 std::array<double, 16> card_clip(const scene::FrameDescription&, std::size_t card, std::uint32_t width, std::uint32_t height);

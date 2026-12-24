@@ -41,12 +41,15 @@ struct CardPictures {
   std::vector<std::shared_ptr<const scene::PictureContent>> contents;  // that they are parts of
   std::uint64_t tiles = 0;                  // of all that is shown
   std::vector<bool> pictured;               // by the scene's cards
+  // How much nearer each of the scene's cards is drawn, times its depth: just so much that of cards in one plane, or about
+  // one, each is before those under it whatever a raster's rounding is.
+  std::vector<double> nearer;
   bool has(std::uint32_t card) const { return pictured.at(card); }
 };
 
 // Those of the frame's cards that lie parallel to the picture and are of display-referred light, for a view of one step.
 // Null: none. A card whose content stands still for long enough (scene::Card::still) is read from kept parts, one that
-// changes is drawn for the frame. `ordered`: false has each pixel put them in order by itself, as cards at an angle to one
+// changes is drawn for the frame, or left to its paths where the 2D function's front passes don't take it. `ordered`: false has each pixel put them in order by itself, as cards at an angle to one
 // another need, for a test.
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
                                                   const coverage2d::CpuResources&, const std::shared_ptr<coverage2d::LayerCells>&,

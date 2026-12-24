@@ -347,12 +347,11 @@ CardSlots card_slots(const Upload& u, const LayerPlace& at) {
 // judge finds them.
 std::vector<CardSlots> card_places(const DrawnCards& cards) {
   const auto& laid = cards.laid();
-  if (!laid.error.empty()) throw std::invalid_argument(laid.error);
-  std::vector<CardSlots> out(laid.cards.size() + 1);
+  std::vector<CardSlots> out(laid.size() + 1);
   uint64_t report = 0;
-  for (size_t i = 0; i < laid.cards.size(); ++i) report = std::max(report, card_slots(laid.cards[i].upload, cards.cards()[i].place)[Report]);
-  for (size_t i = 0; i < laid.cards.size(); ++i) {
-    CardSlots own = card_slots(laid.cards[i].upload, cards.cards()[i].place);
+  for (size_t i = 0; i < laid.size(); ++i) report = std::max(report, card_slots(laid[i].upload, cards.cards()[i].place)[Report]);
+  for (size_t i = 0; i < laid.size(); ++i) {
+    CardSlots own = card_slots(laid[i].upload, cards.cards()[i].place);
     own[Report] = own[Found] = report;
     for (U k = 0; k < kCardSlots; ++k) out[i + 1][k] = out[i][k] + (k >= U(Cover) + ReportStart ? own[k] : (own[k] + 255) & ~uint64_t(255));
   }
@@ -360,21 +359,19 @@ std::vector<CardSlots> card_places(const DrawnCards& cards) {
 }
 bool fits_cards(const FitContext& c) {
   try {
-    const auto& laid = drawn_cards(c.frame).laid();
-    if (!laid.error.empty()) return c.within(laid.error, 1, 0);
-    return c.within("cards with groups or paints", std::ranges::count_if(laid.cards, [](const auto& i) { return i.upload.folds; }), 0);
+    return c.within("cards with groups or paints", std::ranges::count_if(drawn_cards(c.frame).laid(), [](const auto& i) { return i.upload.folds; }), 0);
   } catch (const std::exception&) {
     return c.within("invalid frame data", 1, 0);
   }
 }
-std::vector<std::vector<uint64_t>> card_outputs(const SizeContext& c) { return {{std::max<uint64_t>(drawn_cards(c.frame).laid().bytes, 16)}}; }
+std::vector<std::vector<uint64_t>> card_outputs(const SizeContext& c) { return {{std::max<uint64_t>(drawn_cards(c.frame).bytes(), 16)}}; }
 Sizes card_sizes(const SizeContext& c) {
   Sizes s;
   try {
     const DrawnCards& cards = drawn_cards(c.frame);
     const auto all = card_places(cards).back();
     s.slots.assign(all.begin(), all.end());
-    for (const auto& i : cards.laid().cards) {
+    for (const auto& i : cards.laid()) {
       const auto own = counts(i.upload);
       if (s.counts.empty()) s.counts = own;
       else for (size_t k = 0; k < own.size(); ++k) s.counts[k].total += own[k].total;
@@ -416,7 +413,7 @@ std::vector<Drawing> drawings(const void* frame, std::span<const Node* const> no
   const DrawnCards& cards = drawn_cards(frame);
   const auto places = card_places(cards);
   for (size_t i = 0; i < cards.cards().size(); ++i) {
-    const auto& in = cards.laid().cards[i];
+    const auto& in = cards.laid()[i];
     const LayerPlace& at = cards.cards()[i].place;
     out.push_back({in.upload, LAYER_TILE * at.drawn_across, LAYER_TILE * at.drawn_down, &at, places[i], in.first, in.words});
   }

@@ -49,7 +49,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
           }
         } charge;
         regions::WorkerLease lease;
-        const Pictured pictured = pictures ? Pictured([p = pictures.get()](std::uint32_t card) { return p->has(card); }) : Pictured{};
+        const Pictured pictured = pictures ? Pictured([p = pictures.get()](std::uint32_t card) { return CardRead{p->has(card), p->nearer[card]}; }) : Pictured{};
         if (auto* shapes = lease.shapes()) return prepare_view(*source, s, resources, *shapes, pictured);
         return prepare_view(*source, s, resources, pictured);
       }()) {
@@ -1230,7 +1230,7 @@ void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit, bool 
     const std::size_t kept = f.pictures->layers.names.size();
     for (std::size_t i = 0; i < kept; ++i) put(addr(use[i]));
     if (f.pictures->drawn)
-      for (const auto& own : f.pictures->drawn->laid().cards) put(addr(use[kept]) + own.first);
+      for (const auto& own : f.pictures->drawn->laid()) put(addr(use[kept]) + own.first);
     put(6), put(0), put(0), put(bin_words(f) | Bytes(f.pictures->ordered) << 32);  // six vertices, no run yet; the bins' address comes with them
   }
   send();
@@ -1463,7 +1463,7 @@ static gpu::ComputePipelineDesc tail128_pipeline(TailSort sort, bool shaded) {
 }
 
 static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts,
-                             TileResolve tiles, bool lit = false) {
+                             TileResolve tiles, bool lit = false, bool cards = false) {
   const bool metal = cls == gpu::DeviceClass::AppleTile, shaded = shades(cls);
   // Only a recyclable view is granted less than the whole of itself.
   if (storage != ViewStorage::Recyclable || (metal && tiles == TileResolve::PerFrame)) tiles = TileResolve::Never;
@@ -1524,7 +1524,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   x.pipelines.push_back(gpu::ComputePipelineDesc{shaded ? x.modules.back() : x.modules[3], "csLists", "view3d.lists"});
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csPixelsLimited", "view3d.resolve.limited"});
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csTilePixels", "view3d.resolve.tiles"});
-  if (shaded && !lit) {
+  if (shaded && !lit && cards) {
     const std::size_t first = x.modules.size();
     x.modules.insert(x.modules.end(), {shaders::sort_cards(), shaders::view_card_ids(), shaders::view_shade_cards()});
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[first], "csSortCards", "view3d.sort_cards"});
@@ -1579,8 +1579,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   if (!r.prefer(i.kind, cls, {i.id}, &error)) throw std::logic_error(error);
 }
 
-void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts, TileResolve tiles) {
-  register_variant(r, gpu::DeviceClass::VulkanCore, storage, counts, tiles);
+void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts, TileResolve tiles, bool cards) {
+  register_variant(r, gpu::DeviceClass::VulkanCore, storage, counts, tiles, false, cards);
   register_variant(r, gpu::DeviceClass::AppleTile, storage, counts, tiles);
 }
 

@@ -3,10 +3,15 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <ranges>
 
 #include "palladion/render/view3d/prepare.h"
 
 namespace palladion::render::view3d {
+namespace {
+using U = std::uint32_t;
+constexpr double kNearer = 0x1p-20;  // of a depth: more than the raster's rounding of one
+}  // namespace
 
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription& d, std::uint32_t width, std::uint32_t height,
                                                   const coverage2d::CpuResources& resources, const std::shared_ptr<coverage2d::LayerCells>& cells,
@@ -14,15 +19,25 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
   if (!d.scene3 || d.scene3->cards.empty() || scene::scene3_steps(d) != 1) return nullptr;
   auto out = std::make_shared<CardPictures>();
   out->pictured.resize(d.scene3->cards.size());
-  std::vector<std::pair<double, std::uint32_t>> order;
+  out->nearer.assign(d.scene3->cards.size(), 1);
+  std::vector<std::pair<double, std::uint32_t>> order;  // those parallel to the picture
   for (std::uint32_t c = 0; c < d.scene3->cards.size(); ++c) {
     const auto m = card_clip(d, c, width, height);
-    order.push_back({-m[14] / m[15], ~c});
+    // A pixel's place on it, to a thousandth, over 1e4 of its units.
+    if (std::max(std::fabs(m[3]), std::fabs(m[7])) * 1e4 <= 1e-3 * std::fabs(m[15])) order.push_back({-m[14] / m[15], ~c});
+  }
+  std::ranges::sort(order);  // depth is greatest near by
+  double behind = 0;
+  for (const auto& [depth, not_card] : order | std::views::reverse) {
+    if (!(depth < 0 && depth >= -1)) continue;
+    const double at = std::max(-depth, behind) * (1 + kNearer);
+    out->nearer[~not_card] = at / -depth, behind = at;
   }
   out->ordered = ordered;
-  if (ordered) std::ranges::sort(order);  // depth is greatest near by
-  else std::ranges::reverse(order);
+  if (!ordered) std::ranges::sort(order, {}, &std::pair<double, std::uint32_t>::second);
   std::vector<coverage2d::DrawnCard> drawn;
+  std::vector<coverage2d::DrawnCards::Input> inputs;
+  std::uint64_t room = 16 * std::uint64_t(width) * height;  // cells drawn for the frame; cards past it keep to their paths
   for (const auto& [depth, not_card] : order) {
     if (out->cards.size() == CardPictures::kMost) break;
     const std::uint32_t c = ~not_card;
@@ -30,7 +45,10 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
     if (card.domain != schema::RadiometricDomain::DisplayReferred || card.content->draws.empty()) continue;
     const auto m = card_clip(d, c, width, height);
     const double w = m[15];
-    if (!(w > 0) || std::max(std::fabs(m[3]), std::fabs(m[7])) * 1e4 > 1e-3 * w) continue;  // a pixel's place, to a thousandth, over 1e4 of its units
+    if (!(w > 0) || !(m[14] >= 0 && m[14] <= w)) {  // behind the camera, or nearer or farther than it sees
+      out->pictured[c] = true;
+      continue;
+    }
     const scene::Affine2d to{m[0] / w * .5 * width, m[1] / w * -.5 * height, m[4] / w * .5 * width, m[5] / w * -.5 * height,
                              (m[12] / w * .5 + .5) * width, (.5 - m[13] / w * .5) * height};
     auto content = std::make_shared<scene::PictureContent>();
@@ -40,19 +58,26 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
     if (!card.still && std::fabs(to[1]) + std::fabs(to[2]) == 0) {
       const auto box = cells->box(*content, resources);
       const coverage2d::LayerPlace at = box ? coverage2d::drawn_place(*box, to, int(width), int(height)) : coverage2d::LayerPlace{};
-      auto view = std::make_shared<coverage2d::LayerView>(at.across ? 1 : 0);
+      const U across = (at.across + LAYER_PART - 1) / LAYER_PART, down = (at.down + LAYER_PART - 1) / LAYER_PART;
+      auto view = std::make_shared<coverage2d::LayerView>(across * down);
       if (at.across) {
+        coverage2d::DrawnCard card{content, to, at};
+        const std::uint64_t cells = std::uint64_t(at.drawn_across) * at.drawn_down * LAYER_TILE * LAYER_TILE;
+        if (cells > room) continue;
+        auto input = coverage2d::DrawnCards::lay(card, resources, paths.get(), soft.get());
+        if (!input.upload || input.upload.folds) continue;  // the front passes don't take it
+        room -= cells;
         const double x0 = double(at.x) * LAYER_TILE, y0 = double(at.y) * LAYER_TILE;
         const auto put = [&](std::size_t k, double v) { view->place[k] = std::bit_cast<std::uint32_t>(float(v)); };
         put(LAYER_TURN, 1), put(LAYER_TURN + 3, 1), put(LAYER_FROM, .5 - x0), put(LAYER_FROM + 1, .5 - y0);
         put(LAYER_WIDE, 1), put(LAYER_PER, 1), put(LAYER_REACH, 1), put(LAYER_REACH + 1, 1), put(LAYER_AXES, 1);
-        view->place[LAYER_ACROSS] = view->place[LAYER_ACROSS + 1] = 1;
-        view->parts[0].at = at, view->parts[0].product = std::uint32_t(drawn.size());  // the kept ones' go before them, below
+        view->place[LAYER_ACROSS] = across, view->place[LAYER_ACROSS + 1] = down;
+        for (auto& part : view->parts) part.at = at, part.product = std::uint32_t(drawn.size());  // each names all of it; the kept ones' go before, below
         o.plane = {float(1 / to[0]), float(1 / to[3]), float((x0 - to[4]) / to[0]), float((y0 - to[5]) / to[3])};
         o.pixels = {1, 0, 0, 1, x0, y0};
         o.shown.push_back({std::uint32_t(drawn.size()), 0, 0, at.across, at.down, at.across, 0, 0});
         out->tiles += at.tiles();
-        drawn.push_back({content, to, at});
+        drawn.push_back(std::move(card)), inputs.push_back(std::move(input));
       }
       o.view = view, o.drawn = true;
       out->pictured[c] = true;
@@ -98,11 +123,12 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
     auto table = o.view->table();
     if (o.drawn && !o.shown.empty()) {
       const auto kept = std::uint32_t(out->layers.names.size());
-      table[LAYER_PLACE_WORDS + PART_PRODUCT] += kept, o.shown[0].product += kept;
+      for (std::size_t k = 0; k < o.view->parts.size(); ++k) table[LAYER_PLACE_WORDS + k * LAYER_PART_WORDS + PART_PRODUCT] += kept;
+      o.shown[0].product += kept;
     }
     out->words.insert(out->words.end(), table.begin(), table.end());
   }
-  if (!drawn.empty()) out->drawn = std::make_shared<coverage2d::DrawnCards>(std::move(drawn), resources, std::move(paths), std::move(soft));
+  if (!drawn.empty()) out->drawn = std::make_shared<coverage2d::DrawnCards>(std::move(drawn), std::move(inputs));
   return out->cards.empty() ? nullptr : out;
 }
 

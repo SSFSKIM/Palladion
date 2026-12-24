@@ -29,7 +29,7 @@
 namespace palladion::render::source {
 namespace {
 
-void register_overlay(graph::Registry& r, const std::string& name, bool layers) {
+void register_overlay(graph::Registry& r, const std::string& name, bool layers, bool cards) {
   overlay2d::Options today;
   today.line = name == overlay2d::kGroup;
   overlay2d::register_overlay2d(r, today);
@@ -39,12 +39,13 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers) 
   else if (name == coverage2d::kFront) n5.front_from = 0;
   else if (name != coverage2d::kGroup) throw std::runtime_error("no 2D function \"" + name + "\"");
   coverage2d::register_coverage2d(r, n5);
-  if (layers) coverage2d::register_layer2d(r, n5), coverage2d::register_cards2d(r, n5);
+  if (layers) coverage2d::register_layer2d(r, n5);
+  if (layers && cards) coverage2d::register_cards2d(r, n5);
   std::string why;
   for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
     if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
-  if (layers)
-    for (const char* kind : {coverage2d::kLayerKind, coverage2d::kCardsKind})
+  for (const char* kind : {coverage2d::kLayerKind, coverage2d::kCardsKind})
+    if (layers && (cards || kind != coverage2d::kCardsKind))
       if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
 }
 
@@ -59,7 +60,8 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
   view3d::register_view3d(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable
-                                                                            : view3d::ViewStorage::Stored);
+                                                                            : view3d::ViewStorage::Stored,
+                          view3d::CountLinks::Granted, view3d::TileResolve::PerFrame, parts.cards);
   if (parts.lit) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r);
@@ -73,7 +75,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     if (cls != gpu::DeviceClass::AppleTile) regions::register_composite_views(r, parts.reads);
   }
   if (parts.two_views) view3d::register_shutter(r, 64, parts.under);
-  register_overlay(r, parts.overlay, parts.layers);
+  register_overlay(r, parts.overlay, parts.layers, parts.cards);
   if (parts.outputs) {
     parts.outputs(r);
   } else {

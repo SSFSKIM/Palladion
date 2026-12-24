@@ -40,27 +40,23 @@ graph::Params DrawnCards::params() const {
   return {graph::Value::of(ir::blake3({all.data(), all.size()})), graph::Value::u32(uint32_t(std::bit_ceil(cards_.size())))};
 }
 
-const DrawnCards::Laid& DrawnCards::laid() const {
-  std::call_once(once_, [&] {
-    try {
-      for (const DrawnCard& c : cards_) {
-        const LayerPlace& p = c.place;
-        CellsJob job{c.content, c.to, LAYER_TILE * p.drawn_across, LAYER_TILE * p.drawn_down, {true, false, 0}, {}, {}};
-        job.to[4] -= double(LAYER_TILE) * (p.x - int32_t(p.skip_x)), job.to[5] -= double(LAYER_TILE) * (p.y - int32_t(p.skip_y));
-        Input in;
-        in.upload = bin::build(*cells_frame(job, resources_), 0, int(job.width), int(job.height), resources_, tier0::kFlattenTolerance, paths_.get(), true, soft_.get());
-        if (!in.upload) throw std::invalid_argument("coverage2d: a card that the front passes cannot take: " + in.upload.refusal);
-        const uint32_t tiles = p.tiles(), edges = std::min(tiles, in.upload.bounds.edge_tiles + in.upload.bounds.shaded_tiles);
-        in.words = edges * LAYER_FULL_WORDS + (tiles - edges) * LAYER_ONE_WORDS;
-        in.first = laid_.bytes;
-        laid_.bytes = (in.first + 4 * (uint64_t(p.first()) + in.words) + 255) & ~uint64_t(255);
-        laid_.cards.push_back(std::move(in));
-      }
-    } catch (const std::exception& e) {
-      laid_.error = *e.what() ? e.what() : "coverage2d: a card could not be laid out";
-    }
-  });
-  return laid_;
+DrawnCards::Input DrawnCards::lay(const DrawnCard& c, const CpuResources& resources, bin::PathStore* paths, SoftStore* soft) {
+  const LayerPlace& p = c.place;
+  CellsJob job{c.content, c.to, LAYER_TILE * p.drawn_across, LAYER_TILE * p.drawn_down, {true, false, 0}, {}, {}};
+  job.to[4] -= double(LAYER_TILE) * (p.x - int32_t(p.skip_x)), job.to[5] -= double(LAYER_TILE) * (p.y - int32_t(p.skip_y));
+  Input in;
+  in.upload = bin::build(*cells_frame(job, resources), 0, int(job.width), int(job.height), resources, tier0::kFlattenTolerance, paths, true, soft);
+  if (!in.upload) return in;
+  const uint32_t tiles = p.tiles(), edges = std::min(tiles, in.upload.bounds.edge_tiles + in.upload.bounds.shaded_tiles);
+  in.words = edges * LAYER_FULL_WORDS + (tiles - edges) * LAYER_ONE_WORDS;
+  return in;
+}
+
+DrawnCards::DrawnCards(std::vector<DrawnCard> cards, std::vector<Input> laid) : cards_(std::move(cards)), laid_(std::move(laid)) {
+  for (size_t i = 0; i < laid_.size(); ++i) {
+    laid_[i].first = bytes_;
+    bytes_ = (bytes_ + 4 * (uint64_t(cards_[i].place.first()) + laid_[i].words) + 255) & ~uint64_t(255);
+  }
 }
 
 void register_cards2d(graph::Registry& r, const Options& options) {

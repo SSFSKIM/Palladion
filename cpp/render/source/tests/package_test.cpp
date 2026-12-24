@@ -103,7 +103,7 @@ TEST(PackageRegistry, EveryPartIsRegisteredBesideTheOthers) {
     for (const char* overlay : {"tier0", "coverage2d"})
       for (const bool lit : {false, true}) {
         Parts parts;
-        parts.overlay = overlay, parts.lit = lit, parts.two_views = c == gpu::DeviceClass::VulkanCore;
+        parts.overlay = overlay, parts.lit = parts.cards = lit, parts.two_views = c == gpu::DeviceClass::VulkanCore;
         EXPECT_NO_THROW(EXPECT_TRUE(make_registry(c, parts))) << overlay << ", lit " << lit;
       }
 }

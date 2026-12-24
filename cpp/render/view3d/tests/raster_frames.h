@@ -98,7 +98,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   exprnodes::register_tape(r);
   register_engine_forms(r);
   register_graph_tuning(r);
-  register_view3d(r);
+  register_view3d(r, ViewStorage::Stored, CountLinks::Granted, TileResolve::PerFrame, true);
   if (both_sorts) register_other_tail_sort(r);
   regions::register_composite(r);
   regions::register_composite_views(r);

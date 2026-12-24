@@ -13,7 +13,7 @@
 namespace palladion::render::view3d::raster_test {
 namespace {
 namespace tk = gpu::testkit;
-constexpr U kFine = 8;
+constexpr U kFine = 8;  // pixels each way
 struct Exact {
   float lo = 0, hi = 0;
 };
@@ -25,6 +25,8 @@ struct Shot {
   U pile = 0;         // cards over one another in one place, each letting some light through
   bool turned = false;  // in their own plane; those that change are then drawn from their paths
   U width = 192, height = 108;
+  enum Case { Usual, OnePlane, OutOfRange, Wide, Crowded } what = Usual;  // of it alone, below
+  U fine = kFine;
 };
 
 scene::Draw2 shape(const std::vector<std::vector<scene::Vec2>>& loops, scene::Vec4 colour, float opacity = 1) {
@@ -114,6 +116,35 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     const float a = 2.4f * float(k), r = 4.6f * std::sqrt((float(k) + .3f) / float(s.cards));  // some past the frame's edge
     card(k, 1.5f * r * std::cos(a), .8f * r * std::sin(a), -3 + 5.5f * float(k * 7 % 16) / 16, .55f + .35f * float(k % 3), s.turned ? .3f + .4f * float(k) : 0);
   }
+  const auto place = [&](std::vector<scene::Draw2> draws, float x, float y, float z, bool still) {
+    b.card({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1}}, schema::RadiometricDomain::DisplayReferred, std::move(draws), 500, still);
+  };
+  const auto plain = [](float x0, float y0, float x1, float y1, scene::Vec4 colour) { return std::vector{shape({box(x0, y0, x1, y1)}, colour)}; };
+  switch (s.what) {
+    case Shot::Usual: break;
+    case Shot::OnePlane:  // each over those before it: cards that hide what is behind, and one of letters on them
+      for (U k = 0; k < 14; ++k) {
+        const float at = -4 + .55f * float(k);
+        place(plain(-1.1f, -1.3f, 1.1f, 1.3f, {.1f + .06f * float(k), .8f - .05f * float(k), k % 2 ? .9f : .2f, 1}), at, .13f * float(k % 5), .7f, k % 3 == 0);
+        if (k % 4 == 1) place(content(3), at, .2f, .7f, k % 8 == 1);
+      }
+      break;
+    case Shot::OutOfRange:
+      for (const float z : {8.95f, 9.5f, -95.f})
+        for (const bool still : {false, true}) place(content(still ? 4 : 0), 0, 0, z, still);
+      break;
+    case Shot::Wide: {
+      auto draws = plain(-190, -3, 190, 3, {.15f, .2f, .4f, 1});
+      for (int k = -9; k <= 9; ++k) draws.push_back(shape({round(20.f * float(k) + 1.3f, .1f * float(k), 2, 14, .5f)}, {.9f, .7f, .3f, 1}));
+      place(std::move(draws), 0, 0, 0, false);
+      break;
+    }
+    case Shot::Crowded: {  // more in one tile than the front passes take
+      std::vector<scene::Draw2> draws;
+      for (U k = 0; k < 700; ++k) draws.push_back(shape({round(.02f * float(k % 25), .02f * float(k / 25), .03f, 6)}, {.9f, .3f + .001f * float(k), .3f, 1}, .3f));
+      place(std::move(draws), 0, 0, 0, false);
+    }
+  }
   for (U k = 0; k < s.pile; ++k) card(4 + 5 * k, .06f * float(k), -.04f * float(k), .1f * float(k * 5 % 11), .8f, 0);
   return b.finish();
 }
@@ -186,12 +217,16 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
                                 {"many", {.cards = 90, .width = 250, .height = 141}},
                                 {"turned", {.turned = true}},
                                 {"a pile", {.which = Shot::Drawn, .cards = 4, .pile = 14}},
-                                {"a pile under glass", {.which = Shot::Kept, .cards = 0, .glass = true, .pile = 9}}}) {
+                                {"a pile under glass", {.which = Shot::Kept, .cards = 0, .glass = true, .pile = 9}},
+                                {"one plane", {.cards = 0, .what = Shot::OnePlane}},
+                                {"out of range", {.which = Shot::Both, .cards = 4, .what = Shot::OutOfRange}},
+                                {"wide", {.which = Shot::Drawn, .cards = 0, .surfaces = false, .width = 2600, .height = 48, .what = Shot::Wide, .fine = 4}},
+                                {"crowded", {.which = Shot::Kept, .cards = 3, .what = Shot::Crowded}}}) {
     SCOPED_TRACE(name);
     const auto desc = describe(meshes, s);
     std::vector<std::uint8_t> fine, paths, pictures, unordered;
     const auto from = std::chrono::steady_clock::now();
-    ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width * kFine, .height = s.height * kFine}, fine));
+    ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width * s.fine, .height = s.height * s.fine}, fine));
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height}, paths));
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .cards = Ask::Cards::Pictures}, pictures));
     EXPECT_EQ(draw.ran.contains("coverage2d.layer"), s.which != Shot::Drawn);
@@ -202,10 +237,10 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
       for (U x = 0; x < s.width; ++x)
         for (U c = 0; c < 3; ++c) {
           double light = 0, sum = 0;
-          for (U j = 0; j < kFine; ++j)
-            for (U i = 0; i < kFine; ++i) {
-              const double v = fine[(std::size_t(y * kFine + j) * s.width * kFine + x * kFine + i) * 4 + c];
-              light += linear_of(v / 255) / (kFine * kFine), sum += v / (kFine * kFine);
+          for (U j = 0; j < s.fine; ++j)
+            for (U i = 0; i < s.fine; ++i) {
+              const double v = fine[(std::size_t(y * s.fine + j) * s.width * s.fine + x * s.fine + i) * 4 + c];
+              light += linear_of(v / 255) / (s.fine * s.fine), sum += v / (s.fine * s.fine);
             }
           exact[(std::size_t(y) * s.width + x) * 4 + c] = {float(sum), float(255 * encoded_of(light))};
         }

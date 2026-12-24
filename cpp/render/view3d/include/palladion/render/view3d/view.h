@@ -89,9 +89,10 @@ bool reads_view(std::string_view kind);
 // not pool storage. Oversized bindings require the separate band chain
 // across view and composite; this implementation refuses them by name.
 // First in each group: .opaque, eligible only when neither meshes nor
-// glyphs can build a list. The general member still accepts every view.
+// glyphs can build a list. The general member still accepts every view, and
+// with `cards` (Vulkan alone) those whose cards are read as pictures.
 void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored,
-                     CountLinks counts = CountLinks::Granted, TileResolve tiles = TileResolve::PerFrame);
+                     CountLinks counts = CountLinks::Granted, TileResolve tiles = TileResolve::PerFrame, bool cards = false);
 
 // After register_view3d with the same count policy: adds the sort that is not
 // the device's own as a second list member of each identity group, for a
