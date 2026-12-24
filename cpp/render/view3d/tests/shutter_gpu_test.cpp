@@ -416,12 +416,16 @@ std::array<double, 3> picture_of(const Crossing& c, U x, U y, bool four, const c
   cf::Rgb sum{};
   for (const auto& [i, j] : places) {
     const double part = there(c, x + i, y + j);
-    cf::Exposure e;
-    e.add({{}, 0, {kLamp[0], kLamp[1], kLamp[2]}}, part);
-    if (c.ground == Crossing::Wall) e.add({{}, 0, {kWall[0], kWall[1], kWall[2]}}, 1 - part);
-    else e.add({{shown, shown, shown}, 1, {}}, 1 - part);
-    const cf::Rgb r = cf::place_picture(e, look);
-    for (int k = 0; k < 3; ++k) sum[k] += r[k] / double(places.size());
+    static std::map<std::pair<int, double>, cf::Rgb> made;  // the look is dear, and places in a column mostly see the same
+    auto [at, first] = made.try_emplace({int(c.ground), part});
+    if (first) {
+      cf::Exposure e;
+      e.add({{}, 0, {kLamp[0], kLamp[1], kLamp[2]}}, part);
+      if (c.ground == Crossing::Wall) e.add({{}, 0, {kWall[0], kWall[1], kWall[2]}}, 1 - part);
+      else e.add({{shown, shown, shown}, 1, {}}, 1 - part);
+      at->second = cf::place_picture(e, look);
+    }
+    for (int k = 0; k < 3; ++k) sum[k] += at->second[k] / double(places.size());
   }
   std::array<double, 3> code{};
   for (int k = 0; k < 3; ++k) code[std::size_t(k)] = 255 * cf::srgb_encode(std::clamp(sum[k], 0., 1.));
@@ -462,6 +466,7 @@ TEST_P(ShutterGpu, ALampThatCrossesIsTheMeanOfItsPlacesPictures) {
         if (GetParam() == Views::Own && way != 0) steps = off(draw.of(crossing(meshes, c, 64), 64, false, kLook), c, true, look);
         std::printf("[shutter] a lamp before ground %d, %4.1f px wide, %4.1f px on: from the four places' picture %5.2f codes, %5.1f at most, %+5.2f in all; from the area's %5.2f; 64 steps %5.2f, %5.1f\n",
                     int(ground), double(wide), double(way), ours.mean, ours.most, ours.light, area.mean, steps.mean, steps.most);
+        std::fflush(stdout);
         if (way == 0) EXPECT_LT(ours.most, 1.5);
       }
   EXPECT_TRUE(tk::noErrors(*dev));

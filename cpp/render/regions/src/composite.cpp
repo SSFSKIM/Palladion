@@ -306,11 +306,13 @@ void upload(const CpuContext& c) {
   if (auto* counts = CounterScope::current()) counts->composite_stream_bytes += table_bytes + tile_bytes;
 }
 
-// How many edge pixels' samples the store bound to this use of the pass holds.
+// How many edge pixels' samples the store bound to this use of the pass holds, and compose_step.slang's SENT_KEPT.
+constexpr U kSentKept = 1u << 31;
 U store_records(const RecordContext& c, U use) {
   if (use == RecordContext::kNoUse) return 0;  // refused
   const auto& store = c.graph.uses[c.graph.passes[c.pass].firstUse + use];
-  return U(std::min<Address>(UINT32_MAX, c.graph.slots[store.slot].bytes / 64));
+  const U count = U(std::min<Address>(kSentKept - 1, c.graph.slots[store.slot].bytes / 64));
+  return count | (static_cast<const CompositeFrame*>(c.frame)->sent_kept() ? kSentKept : 0);
 }
 
 void record(RecordContext& c) {
@@ -610,6 +612,7 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
     if (std::ranges::any_of(d.scene3->runs, scene_draw) || std::ranges::any_of(d.scene3->cards, scene_card))
       throw std::invalid_argument("unknown view transform: " + std::string(shown));
   }
+  sent_kept_ = d.scene3 && d.scene3->sent_kept;
   // With a held screen overlay every pixel has exactly one run, even with
   // camera motion. This changes storage, not the number or order of adds.
   single_run_ = restrict && steps_ > 1 && d.overlay.size() <= 1;

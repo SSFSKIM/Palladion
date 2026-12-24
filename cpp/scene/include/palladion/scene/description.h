@@ -573,6 +573,10 @@ struct Scene3 {
   /// Of three steps the second lies in the middle of the shutter, between the two moments that the frame is described at
   /// (moments.h, with_middle).
   bool middle = false;
+  /// The frame's view keeps, beside each pixel's light, at how much of the pixel it was sent (root I4's C) in the fourth
+  /// channel of S: for a frame whose light isn't all sent by what covers. No frame with it goes through engine.shutter,
+  /// which has the cover there.
+  bool sent_kept = false;
   Hash hash;
 
   void add(std::shared_ptr<const Run3> run) {
