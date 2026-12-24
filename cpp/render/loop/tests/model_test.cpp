@@ -191,6 +191,7 @@ void coverageBudget(WorldConfig& w) {
       {"edit-reserve/none/2", {0, 1'000}},
       {"edit-reserve/standing/2", {0, 1'000}},
       {"empty-after-refusal", {0, 1'000}},
+      {"hosting/too-large", {0, 1'000}},
       {"joint/hold-ends/displaced", {0, 1'000}},
       {"joint/three-jobs", {0, 1'000}},
       {"joint/ticket-in-turn", {0, 1'000}},
@@ -5228,6 +5229,81 @@ TEST(DeviceRoom, ReaderKeepsFailedBinding) {
   // retaining that old Failed handle after the producer got its replacement (instance.h:154–56).
   expectRed(passOpen(WorldConfig::PassOpen::Once), Mutation::ReaderKeepsFailedBinding, "product: reader kept");
 }
+
+// ---- Products the frame's own unit writes (graph::Resolution::own_unit) ----------------------------------------------
+
+// Two frames of one edit read the same two views. The first to ask hosts both, so its unit is their one producer.
+WorldConfig hosting(const std::string& name, UnitPlan unit, std::set<Key> own = {}) {
+  WorldConfig w = world("hosting/" + name, 6);
+  JobPlan j = editJob(1, 2);
+  for (PositionPlan& p : j.positions) {
+    p.reads = {kK, kK + 1};
+    p.hosting = {unit, own};
+  }
+  w.jobs = {j};
+  w.products[kK] = w.products[kK + 1] = UnitPlan{};
+  return w;
+}
+// A view that overflows rejects the frame's unit, and both are made again: by the frame again, on its frame.
+WorldConfig hostedOverflow() { return hosting("overflow", {.bytes = 2, .overflow = true, .demand = 3}); }
+// ... beside one with a unit of its own (as what that one is made from), whose trust the retry doesn't have yet: it hosts
+// nothing, and needs a frame more than the attempt before it.
+WorldConfig hostedBesideOwn() {
+  WorldConfig w = hosting("beside-own", {.bytes = 2, .overflow = true, .demand = 3}, {kK});
+  w.jobs[0].positions.resize(1);
+  w.jobs[0].spec.streams[0].positions = 1;
+  w.core.keepCleanPackSegments = true;
+  w.productInputs[kK] = {kK + 2};
+  w.products[kK + 2] = UnitPlan{};
+  return w;
+}
+// One that would not fit a frame, hosting: each view has its own unit.
+WorldConfig hostedTooLarge() { return hosting("too-large", {.bytes = 7}); }
+// An encoder that has one surface: the unit that writes the views waits for it as the frame does.
+WorldConfig hostedSurface() {
+  WorldConfig w = hosting("surface", {.bytes = 2, .overflow = true, .demand = 3});
+  w.jobs[0].spec.streams[0].ring = 1;
+  return w;
+}
+// An edit reads a view that a master hosts: a master's frame not submitted yet goes back whole, and the edit makes it.
+WorldConfig hostedTakenOver() {
+  WorldConfig w = hosting("taken-over", {.bytes = 2});
+  w.jobs[0].spec.cls = Class::Master;
+  w.jobs[0].positions.resize(1);
+  w.jobs[0].spec.streams[0].positions = 1;
+  JobPlan e = editJob(2, 1);
+  e.positions[0].reads = {kK + 1};
+  w.jobs.push_back(e);
+  return w;
+}
+// A pass of the frame's unit that fails to open: both its views are made anew, and the producer's beside it stands.
+WorldConfig hostedPassOpen() {
+  WorldConfig w = passOpen(WorldConfig::PassOpen::Once);
+  w.name = "hosting/pass-open";
+  w.jobs[0].positions[0].reads.push_back(kK + 2);
+  w.jobs[0].positions[0].hosting = {UnitPlan{}, {kK}};
+  w.products[kK + 1] = w.products[kK + 2] = UnitPlan{};
+  return w;
+}
+TEST(Hosting, Worlds) {
+  using Count = std::uint64_t Witness::*;
+  const std::vector<std::tuple<WorldConfig, std::string, std::vector<Count>>> cases = {
+      {hostedOverflow(), "none;", {&Witness::hostings, &Witness::hostedAgain, &Witness::readerWaits}},
+      {hostedBesideOwn(), "none;", {&Witness::hostings, &Witness::hostsNothingAgain}},
+      {hostedTooLarge(), "none;", {}},
+      {hostedSurface(), "none;", {&Witness::hostings, &Witness::hostedAgain}},
+      {hostedTakenOver(), "none;none;", {&Witness::hostings, &Witness::editTakeovers}},
+      {hostedPassOpen(), "none;", {&Witness::hostings, &Witness::renewedProducts}}};
+  for (const auto& [w, ends, seen] : cases) {
+    const Result r = run(w);
+    EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{ends}) << w.name;
+    for (std::size_t i = 0; i < seen.size(); ++i) EXPECT_GT(r.witness.*seen[i], 0u) << w.name << ", witness " << i;
+    if (seen.empty()) EXPECT_EQ(r.witness.hostings, 0u) << w.name;
+  }
+}
+TEST(Hosting, OneKeyFollows) { expectRed(hostedOverflow(), Mutation::HostsOneKey, "progress"); }
 
 TEST(DeviceRoom, BareWait) { expectRed(deviceWorld(false), Mutation::BareDeviceWait, "return: stranded Device ticket"); }
 TEST(DeviceRoom, CountsResidents) {

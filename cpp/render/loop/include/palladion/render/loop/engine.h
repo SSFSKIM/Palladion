@@ -165,7 +165,7 @@ struct SubmittedSegment {
   AttemptId att = 0;
   JobId job = 0;
   std::uint32_t pos = 0, unit = 0, round = 0, segment = 0;
-  bool producer = false;  // its unit publishes a product
+  bool producer = false;  // its unit is made for one product; else it is the frame's own, which may publish some too
   std::shared_ptr<gpu::Recording> recording;
   std::vector<std::uint32_t> readbacks;  // the judged readback slots this segment writes
 };
@@ -191,6 +191,9 @@ struct EngineOptions {
   std::function<void(bool held, double load)> onLoadGuard;
   // Every product is published, whatever else wants it.
   bool publishAll = false;
+  // An edit's frame writes what it publishes in its own unit (graph::Resolution::own_unit), so its views share scratch
+  // with it and with each other; false: each has a unit of its own, and scratch of its own.
+  bool hostProducts = true;
   // Tests only: resident ranges are written through staging copies, as where the device maps no resident memory.
   bool stageResident = false;
   // The percent more than an earlier frame needed that a later one asks for (0: none), so that one which needs a little
@@ -351,6 +354,7 @@ class Engine {
   void schedulerLoop();
   void readCharge(Event& e);
   void learnTiming(const Event& e);
+  void learnFits(const Event& e);
   Estimates::Key estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
                              std::uint32_t unit);
   std::uint64_t planHash(const std::shared_ptr<const graph::Plan>& plan);  // under estM_
@@ -464,6 +468,8 @@ class Engine {
   // over it alone. A frame of several does so where another wants the product, or asked for it before; but not where the
   // product lies under one that it publishes and is wanted under that one alone, since who finds that reads nothing below.
   bool keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool fits);
+  // Under eM_: whether the frame's unit may write a product the attempt publishes (EngineOptions::hostProducts).
+  bool mayHost(const AttRt& a, Key key) const;
   void dropWants(JobRt& j, const Where& at);  // under eM_
   void trimKept();                            // under eM_
 
@@ -536,6 +542,17 @@ class Engine {
   };
   std::list<KeptBefore> keptBefore_;
   std::unordered_map<Key, decltype(keptBefore_)::iterator> keptAt_;  // each one's place there: every product of every frame is looked up
+  // By a product's form, how the last ones of it did, with those a frame kept where they fitted. One that needs more than
+  // was guessed for it is rejected with all that its unit writes, so the frame's unit hosts only forms whose last ones all
+  // fitted: one of them, and after an overflow so many in a row, two frames' views at eight steps. The first of a form
+  // often overflows, its size unknown. A frame's many small layers, each at an estimate of its own, hardly ever come to
+  // that.
+  struct Fits {
+    std::uint32_t inARow = 0;
+    bool overflowed = false;
+  };
+  static constexpr std::uint32_t kFitsAfterOverflow = 16;
+  std::map<std::string, Fits, std::less<>> fits_;  // under eM_
   std::shared_ptr<Residents> residents_;
   // Lineages (gpu.h, Lineage): what a refused admission or creation handed back, presented by its retry so that the
   // layer tells a retry from an arrival (only a retry carrying its lineage can be answered Never). Kept from a Wait to

@@ -488,9 +488,9 @@ def main() -> int:
 
         if not a.alone:
             loops, made, epochs = pid(env), True, {json.loads((scratch / "shapes.mkv.json").read_text())["render_epoch"]}
-            for name, package in packages.items():
+            for name in drawn:  # not the shot with a shader, which only the loop draws
                 video = scratch / f"{name}-present.mkv"
-                result, listing, _ = b.master(package, video, "--sink", "readback", env=present)
+                result, listing, _ = b.master(packages[name], video, "--sink", "readback", env=present)
                 epochs.add(listing["render_epoch"])
                 made &= result["encode"]["kept"] == 0
                 theirs = pixels(video)
