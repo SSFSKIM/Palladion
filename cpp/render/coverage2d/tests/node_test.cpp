@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <thread>
 
 #include "kept_scenes.h"
 #include "layers2d_fixture.h"
@@ -469,6 +470,23 @@ TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
 }
 
 // Of layers that would take more than a frame's share of memory the largest are drawn in the frame, whoever drew before.
+// Frames that are begun at once name the same new parts: one of them lays each out, and the others take what it found.
+TEST(CoverageNode, FramesBegunTogetherLayAPartOutOnce) {
+  using coverage2d::testing::KeptScenes;
+  KeptScenes make(9);
+  const auto content = make.content(300, 30, true, false);
+  const Frame f = KeptScenes::frame({KeptScenes::layer(content, KeptScenes::even(1, 0, false, .4, 0), 1, 1)}, 640, 400);
+  const auto store = std::make_shared<LayerStore>();
+  std::vector<FrameReads> reads(8);
+  {
+    std::vector<std::jthread> frames;
+    for (FrameReads& r : reads) frames.emplace_back([&] { r = read_layers(*f, 640, 400, coverage2d::testing::scene_images, store); });
+  }
+  ASSERT_TRUE(reads[0].layers);
+  EXPECT_GT(reads[0].layers->parts(), 0u);
+  EXPECT_EQ(store->laid_out(), reads[0].layers->parts());
+}
+
 TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
   coverage2d::testing::KeptScenes make(7);
   const std::array contents{make.content(400, 3, true, false), make.content(60, 3, true, false)};

@@ -63,6 +63,9 @@ class LayerStore {
   ~LayerStore();
   std::shared_ptr<const LayerFacts> facts(const LayerName&) const;
   void keep(const LayerName&, std::shared_ptr<const LayerFacts>);
+  // facts(), or else what `lay_out` says, which one caller at a time runs for a name: the frames that are begun together
+  // name the same new parts, and the others wait for the first one's. Nothing is kept here of what it says.
+  std::shared_ptr<const LayerFacts> facts(const LayerName&, const std::function<std::shared_ptr<const LayerFacts>()>& lay_out);
   uint64_t laid_out() const;  // parts, so far
   const std::shared_ptr<LayerCells>& cells() const;  // for frame_layers
   // f(i) of every i below n, on threads of the store's own beside this one; alone on this one while another call has them.

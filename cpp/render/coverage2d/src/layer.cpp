@@ -5,8 +5,10 @@
 #include <atomic>
 #include <bit>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -66,6 +68,8 @@ struct LayerStore::Impl {
     now.insert_or_assign(name, std::move(facts));
   }
   std::mutex mutex;
+  std::condition_variable made;
+  std::set<Name> making;
   size_t most;
   Table now, before;
   std::atomic<uint64_t> laid_out{0};
@@ -87,6 +91,25 @@ std::shared_ptr<const LayerFacts> LayerStore::facts(const LayerName& name) const
   auto facts = old->second;
   impl_->keep(key, facts);
   return facts;
+}
+std::shared_ptr<const LayerFacts> LayerStore::facts(const LayerName& name, const std::function<std::shared_ptr<const LayerFacts>()>& lay_out) {
+  const auto key = Impl::of(name);
+  for (;;) {
+    if (auto have = facts(name)) return have;
+    std::unique_lock lock(impl_->mutex);
+    if (impl_->now.contains(key) || impl_->before.contains(key)) continue;
+    if (impl_->making.insert(key).second) break;
+    impl_->made.wait(lock, [&] { return !impl_->making.contains(key); });
+  }
+  struct Done {
+    Impl& impl;
+    const Impl::Name& key;
+    ~Done() {
+      { std::lock_guard lock(impl.mutex); impl.making.erase(key); }
+      impl.made.notify_all();
+    }
+  } done{*impl_, key};
+  return lay_out();
 }
 void LayerStore::keep(const LayerName& name, std::shared_ptr<const LayerFacts> facts) {
   ++impl_->laid_out;
@@ -131,9 +154,10 @@ std::shared_ptr<const LayerData> LayerData::make(std::vector<std::shared_ptr<con
 }
 
 std::shared_ptr<const LayerFacts> LayerData::facts(const LayerName& name, const CpuResources& resources) const {
-  if (auto have = store_->facts(name)) return have;
-  const LayerInput* in = build(name, resources);
-  return in ? in->facts : nullptr;
+  return store_->facts(name, [&]() -> std::shared_ptr<const LayerFacts> {
+    const LayerInput* in = build(name, resources);
+    return in ? in->facts : nullptr;
+  });
 }
 
 LayerInput LayerData::lay_out(const LayerName& name, const std::shared_ptr<const scene::PictureContent>& content, const CpuResources& resources,

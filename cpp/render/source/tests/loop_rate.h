@@ -249,7 +249,11 @@ class PassTimes {
   void read(std::size_t keep) {
     for (; waiting_.size() > keep; waiting_.pop_front()) {
       auto& w = waiting_.front();
-      device_.wait(w.serial);
+      try {
+        device_.wait(w.serial);
+      } catch (const gpu::SubmissionFailed&) {
+        continue;  // as above
+      }
       for (const auto& b : w.brackets) {
         const auto from = w.recording->timestamp(b.open), to = w.recording->timestamp(b.close);
         if (!from || !to || *from == gpu::kTimestampNotYet || *to == gpu::kTimestampNotYet || *to < *from)
