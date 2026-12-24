@@ -483,7 +483,7 @@ class Shapes:
         """`(a node, the one it takes the place of)`, for a shadow thrown on a wall, which is of what stands there."""
         out = []
         for s in self.all:
-            if s.drawer == "source" or s.item._keeps_source():
+            if s.drawer == "source" or s.by._keeps_source():
                 continue
             ends = [(p.node, leaf_of(p.source)) for p in s.pairs] + [(s.by.target_mobject.node, s.by.mobject.node)]
             out += [(n, source) for n, source in ends if n is not None and source is not None and n is not source]

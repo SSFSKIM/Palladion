@@ -17,6 +17,7 @@
 # Source, which neither walk paints. A snapshot holds no picture: the description's oracle alone holds the writer to one.
 # N1 D2 read (c12/n1-path-lanes): narrowed_path writes into a path it is given, whose vectors it empties first; what it
 # writes is the same.
+# C5 read: a 3D draw says that it is never opaque (glass), and an automatic fill its lean; writer.cpp says both alike.
 # C2 read (schema 50): a snapshot refuses a FieldPaint by name; the description's oracle alone holds the writer to one.
 # C3 (schema 50; N1's read of it is owed): the paint order is eval's one walk (paint_order.h), which the writer's full
 # walk calls too and its kept one is checked against; a paint step waits for the parents of the nodes its own may be

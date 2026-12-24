@@ -403,10 +403,14 @@ struct Checker {
       within(at(".sky"), w, s->steps());
     }
     if (const S::FillLight* f = t.fill()) {
-      Within<std::array<float, 3>> w;
+      Within<FillValue> w;
       w.values.clear();
       if (f->values())
-        for (const S::Vec3f* v : *f->values()) w.values.push_back(floats(*v));
+        for (const S::Vec3f* v : *f->values()) w.values.push_back({floats(*v), {}});
+      if (const auto* lean = f->lean(); lean && lean->size() != w.values.size())
+        fail(at(".fill.lean"), "not one for each value");
+      else if (lean)
+        for (flatbuffers::uoffset_t i = 0; i < lean->size(); ++i) w.values[i].lean = floats(*lean->Get(i));
       within(at(".fill"), w, f->steps());
     }
     const At draws = at(".draws"), cards = at(".cards");
@@ -453,6 +457,9 @@ struct Checker {
     boolean(at(".translucent"), d, S::Tier1Draw::VT_TRANSLUCENT);
     boolean(at(".double_sided"), d, S::Tier1Draw::VT_DOUBLE_SIDED);
     boolean(at(".casts_shadows"), d, S::Tier1Draw::VT_CASTS_SHADOWS);
+    boolean(at(".glass"), d, S::Tier1Draw::VT_GLASS);
+    if (d.glass() && (!d.translucent() || d.domain() != S::RadiometricDomain::SceneReferred))
+      fail(at(".glass"), "set on a draw that is opaque, or display-referred; it holds false");
     if (d.casts_shadows() && d.domain() == S::RadiometricDomain::DisplayReferred)
       fail(at(".casts_shadows"), "set on a display-referred draw, which throws no shadow; it holds false");
     const At material = at(".material");

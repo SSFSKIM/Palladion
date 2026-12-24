@@ -41,6 +41,7 @@
 #     own rest and paints.
 #     BlendMode.Atop. A SoftPicture's own Translation, Angle and Scale.
 # 52: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
+# 53: a fill's lean (snapshot.fbs FillLight.lean) and a 3D draw that lets light through wherever it is (Draw.glass).
 # 55: a change of shape inside the object: an outline the build captures and pairs (LinearPath.captured, OutlineCapture,
 #     OutlineEnd, Baked.outlines), among a Glyph's drawings too (Glyph.outlines), an alternate's own look (PathLook), a
 #     box of one drawing alone (Read.drawing), and a warp that belongs to the drawing it began on. Morph, MorphData,

@@ -1195,15 +1195,14 @@ class ScriptState:
             self._tangle(leaf, swap, "both change one object", "")
         return True
 
-    @staticmethod
-    def _how_long(leaves) -> list | None:
-        """How long each lasts, in flicks, or one number for all where they are given alike; None where nothing says which
-        ends first."""
+    def _how_long(self, leaves) -> list | None:
+        """How many frames each lasts, or one number for all where they are given alike; None where nothing says which ends
+        first."""
         from palladion.core import timing as T
 
         lengths = [leaf.place.length for leaf in leaves]
         if all(kind == "fixed" for kind, *_ in lengths):
-            return [T.to_flicks(lo) for _, lo, *_ in lengths]
+            return [T.nearest_frame(T.to_flicks(lo), self._scene().core.frame) for _, lo, *_ in lengths]
         return None if len(set(lengths)) > 1 else [1] * len(leaves)
 
     def _common_start(self, play, leaves, uses, order):

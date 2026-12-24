@@ -262,7 +262,7 @@ class LatticePart(object):
 
 
 # Geometry sources are an extensible union (FD4): a path deformed through ExprIR
-# is an appended member, and what a path is does not change. 5 was Morph (until schema 54).
+# is an appended member, and what a path is does not change. 5 was Morph (until schema 55).
 class PathSource(object):
     NONE = 0
     PathResource = 1
@@ -1658,7 +1658,7 @@ class Read(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
-    # (schema 49) On an AnchorBox or a PointsBox: the drawing whose box is read, by the number the node's Choice picks it
+    # (schema 55) On an AnchorBox or a PointsBox: the drawing whose box is read, by the number the node's Choice picks it
     # with, whatever it holds: that drawing's outline and the warps that began on it, untrimmed and undashed, of this node
     # alone and none of its descendants. Such a read follows nothing of the node's Choice, nor of its other drawings, so an
     # outline may be captured, or mixed, from the box of another drawing of its own node. 0xFFFFFFFF (the default): what the
@@ -2727,7 +2727,7 @@ def LinearTermEnd(builder):
 # warps on the points. Refused: a term whose LinearData has another number of rows than the verbs consume points, or
 # whose values are not two per column; a path with points and no term.
 #
-# With `captured` (schema 49) the build writes the verbs and the matrix, into Baked.outlines: `verbs` is absent, and the
+# With `captured` (schema 55) the build writes the verbs and the matrix, into Baked.outlines: `verbs` is absent, and the
 # one term has no `data`. Such a path stands only as an alternate of a PathSwitch or among a Glyph's outlines.
 class LinearPath(object):
     __slots__ = ['_tab']
@@ -2828,7 +2828,7 @@ def LinearPathEnd(builder):
 # StepClip's sample, that is not an integer from 0 to the number of alternates; an alternate that is
 # LatticeLines, a StepTrail, a PathChoice or a PathSwitch, whose geometry is made for the node it stands in.
 #
-# A warp belongs to the drawing it began on (schema 49): it stands while Choice keeps the value it had at the warp's
+# A warp belongs to the drawing it began on (schema 55): it stands while Choice keeps the value it had at the warp's
 # start, and another choice draws its own outline, unwarped until a warp begins on it.
 class PathSwitch(object):
     __slots__ = ['_tab']
@@ -6670,7 +6670,7 @@ def TrackerEnd(builder):
 # chosen item at the instant read; at the empty choice the node contributes nothing
 # to a box. With no alternates the node draws its own item.
 #
-# `outlines` (schema 49): choice 1 + the number of alternates + k draws outlines[k], as a PathSwitch's node draws an
+# `outlines` (schema 55): choice 1 + the number of alternates + k draws outlines[k], as a PathSwitch's node draws an
 # alternate, in the coordinates choice 0's outline has: at choice 0's placement, before its item's linear part. The
 # refusals of a PathSwitch's alternates are theirs.
 class Glyph(object):
@@ -14526,8 +14526,32 @@ class FillLight(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         return o == 0
 
+    # A vector for each value: a surface of normal n gets value * max(1 + dot(lean, n), 0). Absent where all are 0.
+    # FillLight
+    def Lean(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 12
+            obj = Vec3f()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # FillLight
+    def LeanLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # FillLight
+    def LeanIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
 def FillLightStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(3)
 
 def FillLightAddValues(builder, values):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(values), 0)
@@ -14540,6 +14564,12 @@ def FillLightAddSteps(builder, steps):
 
 def FillLightStartStepsVector(builder, numElems):
     return builder.StartVector(2, numElems, 2)
+
+def FillLightAddLean(builder, lean):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(lean), 0)
+
+def FillLightStartLeanVector(builder, numElems):
+    return builder.StartVector(12, numElems, 4)
 
 def FillLightEnd(builder):
     return builder.EndObject()
@@ -15053,8 +15083,16 @@ class Tier1Draw(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # Of a translucent scene-referred one: at no time in the whole scene is it opaque. False for one that only fades now.
+    # Tier1Draw
+    def Glass(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def Tier1DrawStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def Tier1DrawAddEntity(builder, entity):
     builder.PrependUint32Slot(0, entity, 0)
@@ -15085,6 +15123,9 @@ def Tier1DrawAddDoubleSided(builder, doubleSided):
 
 def Tier1DrawAddCastsShadows(builder, castsShadows):
     builder.PrependBoolSlot(8, castsShadows, 0)
+
+def Tier1DrawAddGlass(builder, glass):
+    builder.PrependBoolSlot(9, glass, 0)
 
 def Tier1DrawEnd(builder):
     return builder.EndObject()

@@ -26,6 +26,7 @@
 #include <cmath>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 #include "program.h"
 
@@ -390,6 +391,99 @@ bool Varies::own_changes(std::uint32_t slot, std::vector<Change>& out, std::vect
     for (std::uint32_t n : reads_[r].placed) take_placement(n);
   }
   return false;
+}
+
+// Whether light goes through a surface by what this image says, so that another place of it is as good as another shape.
+static bool thins(const eval::NodePrep::MapPrep& m) {
+  return m.kind == schema::SurfaceMapKind::Cut || (m.kind == schema::SurfaceMapKind::Color && m.alpha);
+}
+
+std::vector<std::vector<std::uint32_t>> Varies::waits() const {
+  // As step_varies has it, a step at a time.
+  std::vector<std::vector<std::uint32_t>> own(e_.nodes.size()), out(e_.order.size());
+  for (std::uint32_t s : ever_) own[e_.order[s].node].push_back(s);
+  for (std::uint32_t s : ever_) {
+    const EvalStep& step = e_.order[s];
+    const eval::NodePrep& p = e_.nodes[step.node];
+    std::vector<std::uint32_t>& to = out[s];
+    for (std::uint32_t r : step.reads)
+      if (r < reads_.size())
+        for (std::uint32_t d : reads_[r].steps)
+          if (ever_flag_[d]) to.push_back(d);
+    const auto properties = [&](std::span<const P> ids) {
+      for (std::uint32_t d : own[step.node])
+        if (e_.order[d].kind == Kind::Property && std::find(ids.begin(), ids.end(), e_.order[d].property) != ids.end()) to.push_back(d);
+    };
+    const auto step_of = [&](std::uint32_t node, Kind kind) {
+      for (std::uint32_t d : own[node])
+        if (e_.order[d].kind == kind) to.push_back(d);
+    };
+    switch (step.kind) {
+      case Kind::Property: break;
+      case Kind::Transform:
+        properties(kTransformProps);
+        if (p.parent >= 0) step_of(std::uint32_t(p.parent), Kind::Transform);
+        break;
+      case Kind::Paint:
+        properties(kPaintProps);
+        if (p.parent >= 0) step_of(std::uint32_t(p.parent), Kind::Paint);
+        break;
+      case Kind::Geometry:
+        properties(kGeometryProps);
+        properties(std::span<const P>({P::Choice}));
+        if (p.samples_curve()) step_of(step.node, Kind::Transform);
+        break;
+      case Kind::Gradient:
+        for (const auto& m : p.maps)
+          if (thins(m))
+            for (std::uint32_t d : own[m.paint->node])
+              if (e_.order[d].kind == Kind::Property && std::ranges::find(eval::kImageProps, e_.order[d].property) != std::end(eval::kImageProps)) to.push_back(d);
+        break;
+      default: break;
+    }
+  }
+  return out;
+}
+
+std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> nodes) const {
+  std::vector<Changes> out(nodes.size());
+  const auto after = waits();
+  std::vector<std::int32_t> slot_of(e_.order.size(), -1);
+  for (std::uint32_t slot = 0; slot < ever_.size(); ++slot) slot_of[ever_[slot]] = std::int32_t(slot);
+  std::vector<std::vector<std::uint32_t>> own(e_.nodes.size());
+  for (std::uint32_t s : ever_)
+    if (const Kind k = e_.order[s].kind; k == Kind::Transform || k == Kind::Paint || k == Kind::Geometry ||
+        (k == Kind::Gradient && std::ranges::any_of(e_.nodes[e_.order[s].node].maps, thins)))
+      own[e_.order[s].node].push_back(s);
+  std::vector<std::uint32_t> seen(e_.order.size(), 0), stack, placed;
+  for (std::uint32_t n = 0; n < nodes.size(); ++n) {
+    stack = own[nodes[n]];
+    while (!stack.empty() && !out[n].always) {
+      const std::uint32_t s = stack.back();
+      stack.pop_back();
+      if (std::exchange(seen[s], n + 1) == n + 1) continue;
+      out[n].always = own_changes(std::uint32_t(slot_of[s]), out[n].at, placed);
+      stack.insert(stack.end(), after[s].begin(), after[s].end());
+    }
+  }
+  return out;
+}
+
+std::vector<std::uint32_t> Varies::placing(std::uint32_t node) const {
+  const auto after = waits();
+  std::vector<char> seen(e_.order.size(), 0);
+  std::vector<std::uint32_t> stack, out;
+  for (std::uint32_t s : ever_)
+    if (e_.order[s].node == node && (e_.order[s].kind == Kind::Transform || e_.order[s].kind == Kind::Property)) stack.push_back(s);
+  while (!stack.empty()) {
+    const std::uint32_t s = stack.back();
+    stack.pop_back();
+    if (std::exchange(seen[s], 1)) continue;
+    out.push_back(s);
+    stack.insert(stack.end(), after[s].begin(), after[s].end());
+  }
+  std::sort(out.begin(), out.end());
+  return out;
 }
 
 void Varies::index_nodes() {
