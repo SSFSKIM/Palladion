@@ -285,7 +285,7 @@ void record(RecordContext& c, bool shapes) {
     case Sweep: each([&] { e->dispatch(c.pipelines[CsSweep], &p, sizeof p, (n + 63) / 64); }); break;
     case Clear: each([&] { e->dispatchIndirect(c.pipelines[CsClear], &p, sizeof p, by.use(SlotRef::own(Over)), 0); }); break;
     case Again: each([&] { e->dispatchIndirect(c.pipelines[CsAgain], &p, sizeof p, by.use(SlotRef::own(Over)), 0); }); break;
-    case Distinct: each([&] { e->dispatch(c.pipelines[CsLists], &p, sizeof p, n, 2); }); break;
+    case Distinct: each([&] { e->dispatch(c.pipelines[CsLists], &p, sizeof p, (2 * n + 63) / 64); }); break;
     case Need: e->dispatch(c.pipelines[CsNeed], &p, sizeof p, (n + 63) / 64); break;
     case Sort: e->dispatch(c.pipelines[CsKinds], &p, sizeof p, (n + 63) / 64); break;
     case Search:

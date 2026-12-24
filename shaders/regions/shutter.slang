@@ -156,8 +156,6 @@ uint slotOf(uint view, uint layer, uint whole, uint tile) { return ((layer * 2u 
 // shows all of it moving alike, or nothing that moves; the second one is drawn there.
 static const uint kSees = 1u << 20u, kOne = 1u << 21u, kHeld = 1u << 22u, kSecond = 1u << 23u;
 
-void distinct(uint i, bool ours, List* to) { distinct(i, ours, g.p->most, g.p->tolerance, to); }
-
 // Motions that count as one mostly share a place.
 uint placeOf(uint v) {
     const int2 cell = int2(floor(unpacked(v) / max(g.p->tolerance, 0.25)));
@@ -227,31 +225,50 @@ void csClear(uint3 id : SV_DispatchThreadID) {
     }
 }
 
+// One thread a list: most lists are given one motion or none, and few have many, so a group of threads for each would mostly
+// wait. What it takes: the longest, then each time the one farthest from those taken; of equal ones the largest code, so the
+// order in which they arrived does not matter (distinct.slang's rule).
+uint givenTo(uint slot, uint i, uint n) {  // ~0u: none (no two halves are that)
+    const uint at = g.given[slot * kGiven + i];
+    if (n <= g.p->fits) return at;
+    if (at == 0u) return ~0u;
+    const uint from = (at - 1u) & 0xfffffu;
+    return g.own[g.which * tileCount() + from / kMost].v[from % kMost];
+}
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csLists(uint3 gid : SV_GroupID, uint i : SV_GroupIndex) {
-    const uint slot = slotOf(g.which % 2u, g.which / 2u, gid.y, gid.x);
-    const uint n = g.counts[slot], at = g.given[slot * kGiven + i];
-    // Most tiles are given one motion or none. The second view's lists are asked only where that is read.
-    const bool asked = g.which % 2u == 0u || (g.kinds[gid.x] & (kOne | kHeld)) == 0u;
+void csLists(uint3 id : SV_DispatchThreadID) {
+    const uint tile = id.x % tileCount(), whole = id.x / tileCount();
+    if (whole > 1u) return;
+    const uint slot = slotOf(g.which % 2u, g.which / 2u, whole, tile), n = g.counts[slot];
+    // The second view's lists are asked only where that is read.
+    const bool asked = g.which % 2u == 0u || (g.kinds[tile] & (kOne | kHeld)) == 0u;
     if (n < 2u || !asked) {
-        if (i != 0u) return;
+        const uint only = g.given[slot * kGiven];
         g.lists[slot].n = asked ? n : 0u;
-        g.lists[slot].longest = asked && n != 0u ? length(unpacked(at)) : 0.0;
-        g.lists[slot].v[0] = at;
+        g.lists[slot].longest = asked && n != 0u ? length(unpacked(only)) : 0.0;
+        g.lists[slot].v[0] = only;
         return;
     }
-    bool ours = i < min(n, kGiven);
-    uint motion = at;
-    if (n > g.p->fits) {
-        ours = at != 0u;
-        const uint from = ours ? (at - 1u) & 0xfffffu : 0u;
-        motion = g.own[g.which * tileCount() + from / kMost].v[from % kMost];
+    const uint count = n > g.p->fits ? kGiven : n;
+    uint taken[kMost], have = 0u;
+    for (; have < g.p->most; ++have) {
+        float best = -1.0;
+        uint code = 0u;
+        for (uint i = 0; i < count; ++i) {
+            const uint one = givenTo(slot, i, n);
+            if (one == ~0u) continue;
+            const float2 v = unpacked(one);
+            float value = have == 0u ? length(v) : 1e30;
+            for (uint k = 0; k < have; ++k) value = min(value, between(v, unpacked(taken[k])));
+            if (value > best || (value == best && one > code)) best = value, code = one;
+        }
+        if (have == 0u) g.lists[slot].longest = best;
+        else if (best <= g.p->tolerance) break;
+        taken[have] = code;
+        g.lists[slot].v[have] = code;
     }
-    if (i == 0u) sharedGlass = 0u;
-    sharedMotion[i] = motion;
-    GroupMemoryBarrierWithGroupSync();
-    distinct(i, ours, g.lists + slot);
+    g.lists[slot].n = have;
 }
 
 // ---------------------------------------------------------------- the kinds of tile

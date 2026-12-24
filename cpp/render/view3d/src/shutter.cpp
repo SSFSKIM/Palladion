@@ -769,7 +769,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case Sweep: each([&] { e->dispatch(c.pipelines[CsSweep], &p, sizeof p, (n + 63) / 64); }); break;
     case Clear: each([&] { e->dispatchIndirect(c.pipelines[CsClear], &p, sizeof p, use(SlotRef::own(Over)), 16 * view); }); break;
     case Again: each([&] { e->dispatchIndirect(c.pipelines[CsAgain], &p, sizeof p, use(SlotRef::own(Over)), 16 * view); }); break;
-    case Distinct: each([&] { e->dispatch(c.pipelines[CsLists], &p, sizeof p, n, 2); }); break;
+    case Distinct: each([&] { e->dispatch(c.pipelines[CsLists], &p, sizeof p, (2 * n + 63) / 64); }); break;
     case Need:
       p.given = address(SlotRef::own(Second));
       e->dispatch(c.pipelines[CsNeed], &p, sizeof p, (n + 63) / 64);
