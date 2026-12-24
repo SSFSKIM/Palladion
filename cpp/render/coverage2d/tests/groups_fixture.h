@@ -115,7 +115,7 @@ struct Scene {
     const Paints p = painted();
     t0::ThreadPool pool(1);
     Output out;
-    Model(pool).render(list, out, {}, .05f, {}, &p, folding);
+    Model(pool).render(list, out, {}, kCurveTolerance, {}, &p, folding);
     const auto again = replay(out.view(), p);
     EXPECT_EQ(again.pixels, out.pixels);
     EXPECT_EQ(again.entity, out.entity);

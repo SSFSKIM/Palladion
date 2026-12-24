@@ -79,31 +79,14 @@ Sizes: 200 x 200 cells are 160 KB a set; a figure of five parts under four lamp 
 
 ## 3. The package
 
-A draft for one schema step on top of `c3/core` (`LinearTerm` is there); the number is given at the merge.
+As built (schema 50); `package.fbs` and `resources.fbs` hold the words. A `RestMesh` is a definition, as a gradient is, with a `RestPlaces` resource (the corners at rest and the triangles) and `LinearTerm`s, a row a corner. `PaintUnit.Rest` is a use's unit, `Path2D.rest` names the net, and a `PathAlternate` may bring its own `rest`, `fill_paint` and `stroke_paint`; absent, the path's count.
+
+- The net's own place counts nowhere: its corners are in the coordinates of each path that names it. Its corners are worked out once an instant, whoever paints with them.
+- One colour everywhere lies on no net.
+- A blurred picture's unit is `User` alone: it lies where its source lies. `Rest` for it waits for layers that are kept as cells.
+- Of a form's paint at rest, the strokes and the pictures of heights lie there, the pictures through the use's `place`; the marks and the lamps are where they are now.
 
 ```
-/// Where a drawing's points lie at rest: a net of triangles that is bent with it. A definition as a gradient is: it draws
-/// nothing, and only a Path2D that names it reads it.
-table RestMesh {
-  mesh:ResourceRef (id: 0);   // a RestPlaces
-  terms:[LinearTerm] (id: 1); // its corners now, in the user's coordinates: a LinearPath's sum, a row a corner
-}
-
-// resources.fbs
-table RestPlaces {
-  places:[float] (id: 0);     // x, y a corner at rest
-  triangles:[uint] (id: 1);   // three corners each; where two lie over one another the later counts
-}
-
-enum PaintUnit : ubyte { User = 0, Box = 1,
-  Rest = 2,  // the coordinates of the user's drawing at rest: Path2D.rest
-}
-
-table Path2D { ...  rest:uint = 4294967295; }   // a RestMesh
-
-/// Absent: the Path2D's.
-table PathAlternate { ...  rest:uint = 4294967295;  fill_paint:PaintUse;  stroke_paint:PaintUse; }
-
 // FieldPaint, its FieldSet children (nodes, as a gradient's stops are, so that a weight is a property with tracks and
 // expressions), FieldOffset, FieldSoftness, FieldWeight: written, in package.fbs (schema 46 on this branch).
 
@@ -116,7 +99,7 @@ table ImageData { width; height; pixels:[ubyte] (id: 2);
 
 Settled with `C5-3d-content`: exactly one of `pixels` and `numbers`; what reads an image as colour refuses one of numbers by node.
 
-Refused at load, by node: a mesh or a set without its resource; terms with another number of rows than corners, a corner index past the last, a place that isn't finite; a channel the picture doesn't have; ends that aren't in order; a unit `Rest` where no net is named; `rest` on a node with a warp; `rest` on a path whose fill is a whole `SoftPicture`; either paint on an in-world card, until cards are drawn by the 2D function. A weight, offset or softness that isn't finite at an instant paints nothing there.
+Refused at load, by node: a mesh or a set without its resource; terms with another number of rows than corners, a corner index past the last, a place that isn't finite; a channel the picture doesn't have; ends that aren't in order; a unit `Rest` where no net is named, or under a `WarpClip`; a `rest` that is no `RestMesh`; either paint on an in-world card, until cards are drawn by the 2D function. A weight, offset or softness that isn't finite at an instant paints nothing there.
 
 ## Order of work
 

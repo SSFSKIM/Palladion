@@ -25,7 +25,7 @@
 # C3 with C2: a picture is what a node's place holds, so one that stands beside another is in that one's groups and
 # pictures with the fades of those it leaves, LayerOpacity's and the Opacity of a group that fades as one (groups.h;
 # writer.cpp make_content; the graph's picture waits).
-frame_snapshot.cpp	00000000000000000000000000000000
+frame_snapshot.cpp	fdd51f9600669e06f9877d44ec440ef2
 static_path.cpp	6719215c7b42dc4cde2d622b13708cbd
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
@@ -39,7 +39,9 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # C2 read (schema 50): a field's paint waits for its offset and softness and its sets' weights (gradient_follows, which
 # varies.cpp shares). A form's light waits for its marks, its lights and its lamps' places, which PictureWaits carries to
 # varies.cpp and still.cpp as a SoftPicture's.
-read_graph	00000000000000000000000000000000
+# C2 read (schema 50): a paint at rest waits for its net's corners, by the same way, and one of a switch whose alternates
+# paint unlike each other follows its geometry step, which follows its Choice (NodePrep::repaints).
+read_graph	5ff0c041ddb4c83c41b22554f38317b2
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -53,8 +55,8 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # alone, which the memo's key holds, and lie in the path, which its value holds.
 # C5 read (schema 48): a value of a table has its table's times (facts_through_reads); only a column's formula reads one, and
 # no step evaluates that yet.
-# C2 read (schema 50): a Form's marks are its step's, which no memo holds: it draws nothing.
+# C2 read (schema 50): a Form's marks and a RestMesh's corners are their step's, which no memo holds: they draw nothing.
 # N1 D2 read (c12/n1-shots): a surface's bounds convert the reads the surface has, not all of the scene's; same bounds.
-run_geometry	00000000000000000000000000000000
+run_geometry	11563abc9280188f0969bc987366421c
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

@@ -1778,15 +1778,15 @@ std::span<const Draw2> Writer::into_block() {
   Draw2* at = b.array<Draw2>(made_.size());
   for (std::size_t x = 0; x < made_.size(); ++x) {
     Draw2* d = new (at + x) Draw2(std::move(made_[x]));
-    // What it shares from outside the block is let go with the block: a path (a memo's, a constant one's), and by its
-    // paint, which is its own and goes in the block too, a list of stops or a blurred picture.
-    if (holds_nothing(d->geometry.path)) unhashed_.push_back(d);
-    else if (d->geometry.path) b.owns(d);
+    // What it shares from outside the block is let go with the block: a path (a memo's, a constant one's), the drawing at
+    // rest it lies on, and by its paint, which is its own and goes in the block too, a list of stops or a blurred picture.
+    const bool in_block = holds_nothing(d->geometry.path);
+    if (in_block) unhashed_.push_back(d);
+    if ((d->geometry.path && !in_block) || d->rest) b.owns(d);
     if (d->gradient) d->gradient = b.make(Gradient(*d->gradient));
     if (d->picture) d->picture = b.make(PictureUse(*d->picture));
     if (d->field) d->field = b.make(FieldUse(*d->field));
     if (d->form) d->form = b.make(FormUse(*d->form));
-    if (d->rest) d->rest = b.make(Rest(*d->rest));
   }
   return {at, made_.size()};
 }
@@ -1821,7 +1821,6 @@ void Writer::keep(Kept::Node& kn, const Kept::Node* before) {
     if (d.picture) d.picture = std::make_shared<const PictureUse>(*d.picture);
     if (d.field) d.field = std::make_shared<const FieldUse>(*d.field);
     if (d.form) d.form = std::make_shared<const FormUse>(*d.form);
-    if (d.rest) d.rest = std::make_shared<const Rest>(*d.rest);
     if (!holds_nothing(d.geometry.path)) continue;
     if (d.geometry.path.get() != last) {
       last = d.geometry.path.get();
