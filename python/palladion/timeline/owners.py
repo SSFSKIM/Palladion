@@ -693,6 +693,10 @@ def _unported(u: SL.Unported) -> ModelStopped:
         fact = (f"{it} plays {_desc(d['subject'])}, and Manim reverses the member lists of its family from its begin "
                 f"to its finish; between the two {who(d['by'])} {doing}, {no} while those lists are reversed")
     elif u.kind == "padding":
+        from palladion.morph.family import tree
+
+        for h in (d["source"], d["target"]):  # one that holds a thing twice is refused for that, with its remedy
+            tree(h, _cls(item), item.site)
         owner = _desc(d["owner"])
         doing = {"write": f"writes into the members of {owner}", "split": f"takes {owner} apart",
                  "group": f"makes a group of {owner}'s members",
