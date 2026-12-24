@@ -95,7 +95,19 @@ panel.mirror_in(face, distance=3)                               # stands where t
 - `scene.camera.sharp_between(near, far)` sets focus and aperture by two distances, points or objects; `--at 2 --measure-exposure` prints the `camera.exposure` that a frame wants (C4, 51st).
 - **Motion that comes in as data** has the form of the crowds: `motion = P.Rows.from_samples(24, dict(place=p, turn=q))`, then `wheel.move_to(motion[3].place)`. A mesh that bends is `P.Mesh(rows, faces)`, a row a point.
 
-**One camera, and layers at a distance** (C4's page `2026-12-23-c4-one-camera-design.md`). `scene.camera` has `look_at`, `distance`, `azimuth`, `elevation`, `fov`, `focus`, `aperture` and `frame`; `P.Camera(...)` is another one, and `page.area("inset").place(P.View(camera))` shows the scene through it. `hills.at_distance(90)` lays a layer out and keeps its look; `figure.animate.move_to_distance(12)` moves it, and it grows. The word is `distance`, since Manim's `depth` is an extent along z. What has no distance is flat, so `hills.at_distance(None)` takes it out of the world again, where it is seen. A thing on the glass is `fix_in_frame()`.
+**What gives light, and lines in space** (2026-12-25, from an author's Earth shot; not built, for the 51st or after).
+
+```python
+wire = P.Curve3D(f, color=P.BLACK, emission=P.YELLOW, emission_strength=4)   # light of its own; a picture too
+globe = P.Sphere(2, color=P.ImagePaint("earth.png"), unlit=True)             # its colour as written, no light on it
+arc  = P.Curve3D(f, stroke_width=4)                                          # as wide on the screen wherever it stands
+track.pointwise_become_partial(track, 0, share.value)                        # as far as the ship is
+```
+
+- `emission_strength=1` shows the colour as written where no other light falls and the exposure is 0; above 1 it is what blooms. In `P.Copies` a row has its own.
+- `stroke_width` is the unit of every other stroke and stands in place of `thickness`, which is in scene units. No width is given in pixels: a preview and the film would then be different pictures.
+
+**One camera, and layers at a distance** (C4's page `2026-12-23-c4-one-camera-design.md`). `scene.camera` has `look_at`, `distance`, `azimuth`, `elevation`, `fov`, `focus`, `aperture` and `frame`; to these come `at`, where it stands, in place of the distance and the two angles, and `roll` (`P.Camera(at=(0, -10, 2), look_at=ship)`; a move between two `at` goes straight, a move of the angles goes round), and `turn=` for a camera that comes as data (C4, 51st or after); `P.Camera(...)` is another one, and `page.area("inset").place(P.View(camera))` shows the scene through it. `hills.at_distance(90)` lays a layer out and keeps its look; `figure.animate.move_to_distance(12)` moves it, and it grows. The word is `distance`, since Manim's `depth` is an extent along z. What has no distance is flat, so `hills.at_distance(None)` takes it out of the world again, where it is seen. A thing on the glass is `fix_in_frame()`.
 
 **Drawings on planes** (agreed with C4 on 2026-12-24; C4's page `2026-12-24-c4-leaning-layers-design.md`; not built). One rule: `at_distance` and `stand_on` never change what is seen; `lay_flat` and `lay_on` take a plan and put it there in true size; a card turns by Manim's `rotate`.
 
