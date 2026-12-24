@@ -20,7 +20,8 @@
 // classes). Over what stands still that is the picture of plain steps, sample for sample. Over what moves, the light of a
 // step is one value a pixel.
 //
-// Transparent surfaces and cards are each view's layer of their own (glass_step.h): their light, what they take of the light
+// Cards that are read as pictures are in no view: where one lies is known at every moment, so the pixels ask them there
+// (moment_step.h). Transparent surfaces and cards drawn from their paths are each view's layer of their own (glass_step.h): their light, what they take of the light
 // behind them, and the nearest one's motion and nearness, by which the whole layer goes at a pixel. So behind a thin leg of
 // a table a faint line may show in glass, and of two panes at one pixel that move differently the farther one's edge is
 // blurred as the nearer one is. A surface given as a formula that changes its shape is drawn once more in each view for
