@@ -156,9 +156,7 @@ def _strip_rectangle(corners):
     lo, hi = np.min(corners, axis=0), np.max(corners, axis=0)
     theme = current_theme()
     hx, hy = _BOX_FRAMES * theme.frame_width, _BOX_FRAMES * theme.frame_height
-    custom = any(c.__init__ is not c._original__init__
-                 for c in Rectangle.__mro__ if "_original__init__" in vars(c))
-    if custom or not (-hx <= lo[0] and hi[0] <= hx and -hy <= lo[1] and hi[1] <= hy):
+    if Rectangle._defaults_changed() or not (-hx <= lo[0] and hi[0] <= hx and -hy <= lo[1] and hi[1] <= hy):
         # The ordinary constructor honours set_default on the shape or
         # any superclass. Keep ordinary placement for poles and clips too.
         from palladion.mobject import VectorizedPoint
@@ -1010,6 +1008,10 @@ class GraphMethods:
             ys = [function(t) for t in ts]
             if all(_plain(y) for y in ys):
                 return points(ts, ys)
+            traced = [isinstance(y, X.Expr) and y.type == X.Type.F64 for y in ys]
+            if type(self.y_axis.scaling) is LinearBase and all(t or _plain(y) for t, y in zip(traced, ys)) and \
+                    (values := X._numbers(ys)) is not None:  # constant expressions among them
+                return points(ts, values, np.array(traced))
             out = [self.coords_to_point(t, y) for t, y in zip(ts, ys, strict=True)]
             return [p if contains_expr(p) else np.asarray(p) for p in out]  # as ParametricFunction's function
 
