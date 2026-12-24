@@ -74,6 +74,12 @@ with `p = 1/R^2`, `h` the distance to the piece's line and `q` the squared dista
 
 Contours that lie the other way round, or inside what is filled already, are turned or left out first, so that the inside is winding 1. Contours that cross each other stay as they are: the edge about the crossing is slightly wrong, and a figure eight shows a thin gap there. `P.Union` mends it.
 
+### The same grain between a gradient's colours
+
+Row 5 of the study, "gradients with grain", is the light, air and depth of its fourth look. `P.LinearGradient(a, b, c, grain=.5)` breaks up each way from one colour to the next as an edge is broken up, `f' = 1/2 + (f - 1/2 + s (g - 1/2)) / (1 - s)`, with `f` the share of that way. So the colours an author named stay as clean areas and the grains lie between them; at 1 there are grains of the two colours alone, as many of each as before. The other rule tried, moving the place in the whole gradient by the grain, muddies the named colours and shows all of them everywhere (`~/.local/share/palladion-c2-edges/grain-rules.png`, that rule above, the built one below, at 0, .25, .5 and 1).
+
+It works on fills and strokes, linear and radial, animates with the gradient's colours, and lies at rest where the gradient does. It ends where a way is a pixel wide, or where two of the grain's own pixels fit in one.
+
 ### In the kernels
 
 A draw with an edge covers the rectangle that the edge reaches, and is a rare paint: only tiles with one run that code. `PAINT_MORE` names the edge's record and the record names what stood there, so every paint is as it was. The record: 24 words, two for each cell of 16 to 256 pixels, the lists, the pieces near enough (four words each: two ends) and the places (four words). `cpp/render/coverage2d/src/edge.cpp` makes it, `edge_read.cpp` reads it on the CPU and `shaders/coverage2d/coverage2d_soft_edge.slang` in the kernels, bit for bit alike.

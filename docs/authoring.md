@@ -401,6 +401,7 @@ P.run(scene)
 
 - **`P.LinearGradient(a, b, ...)`** runs from the top of the shape to its bottom. `direction=P.RIGHT` or `P.UR` turns it. `P.LinearGradient({0: a, .7: b, 1: c})` says where each colour lies, and `(a, .4)` gives a colour an opacity.
 - **`P.RadialGradient(a, b)`** runs from the middle to the sides. `focus=.4*P.UL` moves the brightest place up and left, as on a ball. One that ends in `(a, 0)` is a soft light.
+- **`grain=.5`** breaks up the ways between the colours in grains, as chalk, a dry brush or a print does: `P.RadialGradient("#ffe9c9", "#d86a55", "#5a2445", focus=.4*P.UL, grain=.5)` is a ball shaded by hand. At 0 there are none, at 1 there is nothing between two colours but grains of them. The colours you name stay clean areas, so give one that is to be seen some room, `{.3: a, .4: a, 1: b}`. Another gradient with another grain animates it.
 - **It lies in the shape's own box**, and goes with the shape. For one light over several shapes give each the same gradient `across=` their group. `start=` and `end=`, two points of the scene, or `at=` and `radius=`, place it by hand. Both count where things stand before the first play.
 - **A tracker may stand for any of its numbers**: a colour, its place, its opacity, an end.
 - A linear gradient does not turn into a radial one: lay a second shape over the first and fade it in. Letters take one colour each: `text.set_color_by_gradient(a, b)`.
