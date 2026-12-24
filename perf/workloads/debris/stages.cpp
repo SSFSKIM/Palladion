@@ -352,7 +352,7 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
   loop::Engine engine(device, options);
   threads.engine_made(engine.poolThreads());
   const media::VideoFormat format{g.width, g.height, {30, 1}};
-  const bool stays = device.facts().backend != gpu::Backend::Metal;  // DeviceSink's surfaces are Vulkan's: elsewhere the host reads them
+  const bool stays = device.facts().backend != gpu::Backend::Metal && mode != "dump";  // DeviceSink's surfaces are Vulkan's: elsewhere the host reads them
   const U window = g.window ? g.window : passes ? 2 : loop::defaultWindow(engine.poolThreads(), 1);
   source::rate::Used used;
   const std::uint64_t errors = device.errorCount();
@@ -366,7 +366,7 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
     job.spec.streams.push_back({n, 0});
     std::shared_ptr<loop::JobSource> from = std::make_shared<source::PackageSource>(
         workers, std::move(frames), base.registry, base.preset, engine.residents(),
-        graph::TodayRoots{{stays ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, g.two_views}, source::ViewBounds::Whole,
+        graph::TodayRoots{{stays ? graph::OutputKind::Surface : graph::OutputKind::Nv12}, false, false, g.two_views}, source::ViewBounds::Whole,
         source::Positions::Frames, std::span<const ir::Hash>{}, source::OverlayStores{}, std::shared_ptr<graph::PlanMemo>{}, made.flat);
     if (mode == "held") from = std::make_shared<Held>(from, n);
     job.source = from;
@@ -376,7 +376,16 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
       job.sinks.push_back(std::make_shared<Stays>(device, format, window + 4, delivered));
     } else {
       media::LoopRawSinkOptions raw;
-      raw.format = format, raw.deliver = [&](U, std::span<const std::uint8_t>) { return delivered.tick(), true; };
+      raw.format = format, raw.layout = media::BytesLayout::Nv12;
+      // Trial: with `dump`, the pictures one after another, NV12, into PLD_DUMP.
+      raw.deliver = [&, measured](U, std::span<const std::uint8_t> bytes) {
+        delivered.tick();
+        if (measured && mode == "dump") {
+          FILE* f = std::fopen(std::getenv("PLD_DUMP"), "ab");
+          std::fwrite(bytes.data(), 1, bytes.size(), f), std::fclose(f);
+        }
+        return true;
+      };
       job.sinks.push_back(media::createLoopRawSink(raw, &why));
       require(job.sinks.back() != nullptr, why);
     }
@@ -488,7 +497,7 @@ int main(int argc, char** argv) try {
     g.film = a[6] == "film", g.two_views = g.film || a[6].ends_with('v'), g.steps = g.film ? 8 : number(6);
     if (a.size() == 9) g.pool = number(7), g.window = number(8);
     const bool ladder = g.mode == "ladder";
-    require(ladder || g.mode == "cpu" || g.mode == "rate" || g.mode == "held" || g.mode == "passes", "no mode " + g.mode);
+    require(ladder || g.mode == "cpu" || g.mode == "rate" || g.mode == "held" || g.mode == "passes" || g.mode == "dump", "no mode " + g.mode);
     Row row;
     row.add("mode", g.mode), row.add("steps", a[6]), row.add("width", g.width);
     ir::Diagnostics diagnostics;

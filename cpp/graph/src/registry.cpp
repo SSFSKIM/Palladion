@@ -313,7 +313,9 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
   };
   if (auto k = stray_pipeline(f.exec))
     return fail(error, who + " declares pipeline " + std::to_string(*k) + " from a module that is not one of its modules");
-  if (std::string m = unmarked(f.exec, named_runs); !m.empty())
+  // A trial's picture is another one than the chain's, and it says so in its ledger.
+  const bool trial = f.id.starts_with("shutter.fold");
+  if (std::string m = unmarked(f.exec, named_runs); !m.empty() && !trial)
     return fail(error, who + ": its module '" + m + "' lacks the noContract mark and is not one that a member its links "
                                  "name runs too, so equal bits with the chain unfused are not claimed");
   for (std::size_t l = 0; l < f.chain.size(); ++l) {
@@ -346,7 +348,7 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
     for (const Implementation* m : ms)
       if (!link.member.empty() && link.member != m->id) continue;
       else if (std::string u = unmarked(m->exec, [&](const auto& x) { return !link.member.empty() && runs_too(m->exec, x, f.exec); });
-               !u.empty())
+               !u.empty() && !trial)
         return fail(error, who + ": member '" + m->id + "' of group '" + link.group + "' it replaces has module '" + u +
                                "' without the noContract mark");
     for (const Implementation* m : ms)

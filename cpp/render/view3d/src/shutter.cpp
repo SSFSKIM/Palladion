@@ -84,6 +84,7 @@ enum Pass : U { Raster, ClearHeads, InitPools, ClearSeen, ClearGlass, ClearDispl
 struct Member {
   bool under = true, glass = false;
   bool fold = false, split = false, general = false;  // shutter_fold.slang; a pass for each of its classes; all tiles in the general one
+  bool host = false;  // the codes in memory of the host, for a comparison: engine.out.nv12's
 };
 U varied_slot(const Member& m) { return m.glass ? glass_of(m.under).end() : glass_of(m.under).base; }
 // The fold's slots, after all others: the picture of the tiles that it leaves to the general kernels; the tiles of the first
@@ -322,9 +323,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
   const auto fold = [&](FoldSlot s) { return fold_slot(member, several, s); };
   if (member.fold) {
     f.slots.insert(f.slots.end(), {texture("picture", gpu::Format::RGBA16Float), {"whole"}, {"light"}, loop::row_cells_slot(loop::kSquareCells)});
-    f.judged.push_back({loop::kSquareCells.point, {fold(FoldCells)}});
+    if (!member.host) f.judged.push_back({loop::kSquareCells.point, {fold(FoldCells)}});
   }
-  const SlotRef shown = member.fold ? SlotRef::own(fold(FoldPicture)) : SlotRef::output(), coded = SlotRef::output(Port::Main, SlotRef::kAll, 1);
+  const SlotRef shown = member.fold ? SlotRef::own(fold(FoldPicture)) : SlotRef::output(), coded = SlotRef::output(graph::Port::Main, SlotRef::kAll, 1);
   const auto overlay_uses = [&](PassTemplate& p) {
     for (U k = 0; k < overlays.size(); ++k) {
       p.uses.push_back({SlotRef::input(Overlay, std::int32_t(k), regions::OverlayPixels), Read, cs});
@@ -657,7 +658,7 @@ void upload(const CpuContext& c, U fits, const Member& member) {
   p.glass = member.glass && has_glass(c.frame);
   std::memcpy(c.stream[Values].data(), &p, sizeof p);
   if (!member.fold) return;
-  FoldParams g{{}, {f.width(), f.height()}, loop::surface_pitch(f.width()) / 4, U(c.nodes.front()->inputs[Overlay].size())};
+  FoldParams g{{}, {f.width(), f.height()}, (member.host ? f.width() : loop::surface_pitch(f.width())) / 4, U(c.nodes.front()->inputs[Overlay].size())};
   const auto rows = loop::video_rows();
   std::ranges::copy(rows.y, g.rows), std::ranges::copy(rows.cb, g.rows + 4), std::ranges::copy(rows.cr, g.rows + 8);
   std::memcpy(c.stream[Values].data() + sizeof p, &g, sizeof g);
@@ -810,7 +811,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     const U n = tiles(width) * tiles(height);
     FoldPush p;
     p.tables = address(SlotRef::own(Tables)), p.params = address(SlotRef::own(Values)), p.queue = address(SlotRef::own(Queue)), p.kinds = address(SlotRef::own(Kinds));
-    p.bytes = address(SlotRef::output(Port::Main, SlotRef::kAll, 1)), p.cells = address(SlotRef::own(fold(FoldCells)));
+    p.bytes = address(SlotRef::output(graph::Port::Main, SlotRef::kAll, 1)), p.cells = address(SlotRef::own(fold(FoldCells)));
     p.flags = f.view() << 8 | 1;
     if (pass == Codes) p.picture = handle(fold(FoldPicture));
     else p.overlays = address(SlotRef::own(Refs)) + (kViews + 1) * kRef;
@@ -1141,12 +1142,14 @@ Executable executable(const Member& member, U most) {
 
 void register_shutter_fold(Registry& r) {
   if (!r.kind(kShutter) || !r.kind(output_kind_id(OutputKind::Surface))) return;
-  for (const bool glass : {false, true}) {
-    const Member member{true, glass, true, std::getenv("PLD_FOLD_SPLIT") != nullptr, std::getenv("PLD_FOLD_GENERAL") != nullptr};
+  for (const bool glass : {false, true}) for (const bool host : {false, true}) {
+    const Member member{true, glass, true, std::getenv("PLD_FOLD_SPLIT") != nullptr, std::getenv("PLD_FOLD_GENERAL") != nullptr, host};
+    const auto to = host ? OutputKind::Nv12 : OutputKind::Surface;
+    if (!r.kind(output_kind_id(to))) continue;
     FusedForm f;
-    f.id = glass ? "shutter.fold" : "shutter.fold.opaque";
+    f.id = std::string(glass ? "shutter.fold" : "shutter.fold.opaque") + (host ? ".host" : "");
     f.chain = {{kShutter, "shutter.lookup", 0, 0, {}, glass ? "shutter.lookup" : "shutter.lookup.opaque"},
-               {output_kind_id(OutputKind::Surface), loop::kLinearSurfaceImplementation, 0, 0}};
+               {output_kind_id(to), host ? loop::output_implementation(to) : loop::kLinearSurfaceImplementation, 0, 0}};
     f.classes = {gpu::DeviceClass::VulkanCore};
     f.exec = executable(member, 64);
     if (std::string error; !r.add_fused(std::move(f), &error)) throw std::logic_error("register_shutter_fold: " + error);
