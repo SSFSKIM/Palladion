@@ -258,7 +258,8 @@ void Reader::balls(const std::array<double, 3>& p, const Paint::Form::Light& lig
       const double along = std::min(dot3(off, to), light.far ? INFINITY : length), at = std::max(along, 0.0);
       const V miss = going(off, -at, to);
       const double d2 = dot3(miss, miss), far = (at - std::sqrt(std::max(r * r - d2, 0.0))) * over;
-      out.push_back({(r - std::sqrt(d2)) / w + 0.5, along / w, f.shadow_reach > 0 ? (f.shadow_reach - far) / (0.6 * f.shadow_reach) : 1, 2 * r / w});
+      out.push_back({(r - std::sqrt(d2)) / w + 0.5, along / w, f.shadow_reach > 0 ? (f.shadow_reach - far) / (0.6 * f.shadow_reach) : 1, 2 * r / w,
+                     f.shadow_reach > 0 ? r * over / (0.6 * f.shadow_reach) : 0});
     };
     ball(c.a, c.ra);
     ball(c.b, c.rb);
@@ -478,10 +479,14 @@ double Reader::detail(P2 low, P2 high, const Affine& m, int level, const Beside*
       for (const States& s : nine) lo = std::min(lo, s.balls[b].*of), hi = std::max(hi, s.balls[b].*of);
       return std::pair(lo, hi);
     };
-    const auto in = range(&Ball::in), way = range(&Ball::on), near = range(&Ball::near), size = range(&Ball::wide);
-    const auto none = [](std::pair<double, double> r) { return !(r.second + 0.1 * (r.second - r.first) > 0); };
+    // Between the points one that is small may be all that it is at its middle.
+    auto in = range(&Ball::in), near = range(&Ball::near);
+    const auto way = range(&Ball::on), size = range(&Ball::wide);
     const double wide = in.second - in.first;
-    if (none(way) || none(near) || none(size) || !(in.second + wide > 0)) continue;
+    in.second += wide;
+    near.second += range(&Ball::nearer).second;
+    const auto none = [](std::pair<double, double> r) { return !(r.second + 0.1 * (r.second - r.first) > 0); };
+    if (none(way) || none(near) || none(size) || !(in.second > 0)) continue;
     if (const double times = wide / (size.second + 1); times > 2) many = std::max(many, times > 20 ? INFINITY : times / 2);
     constexpr double kSlow = 0.2, kStep = 1e4;
     for (const auto& [r, of] : {std::pair(in, &Ball::in), std::pair(way, &Ball::on), std::pair(near, &Ball::near)}) {

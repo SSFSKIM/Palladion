@@ -61,6 +61,7 @@ class Reader {
   // lamp passes, how far on that way, how near, and how large the ball is.
   struct Ball {
     double in, on, near, wide;
+    double nearer = 0;  // by how much `near` may be more where the way goes through its middle
     double shadow() const;
   };
   struct States {

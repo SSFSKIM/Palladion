@@ -222,6 +222,54 @@ TEST(Agree, LitPaintsOnNets) { agree({.strokes = false, .gradients = false, .gro
 // What takes the lamps from a form.
 TEST(Agree, Shadows) { agree({.strokes = true, .gradients = false, .groups = false, .lit = true, .cast = true}, 1900001, 30, 12); }
 TEST(Agree, ShadowsOnNets) { agree({.strokes = false, .gradients = false, .groups = false, .nets = true, .lit = true, .based = true, .cast = true}, 2000001, 20, 12); }
+// Shadows that all of a pixel's first points miss: a limb whose edge shows by a sliver beside the shape's, and a ball pressed
+// flat that the light leaves within the reach though its middle lies past it.
+TEST(Shadows, ThatNoFirstPointSees) {
+  for (const bool pressed : {false, true}) {
+    Picture f;
+    f.width = f.height = 10;
+    const double from = pressed ? 1 : 3.4;
+    f.regions.push_back({{{{from, 1}, {{1, {P2{9, 1}}}, {1, {P2{9, 9}}}, {1, {P2{from, 9}}}}, true}}});
+    auto form = std::make_shared<Paint::Form>();
+    Paint::Form::Light light;
+    light.stops = {{0, {1, 1, 1, 1}}, {1, {1, 1, 1, 1}}};
+    light.far = true, light.lamp = {pressed ? 1.0 : 0.0, 0, 1}, light.shadowed = 1;
+    form->lights.push_back(light);
+    Paint::Form::Caster by;
+    Paint::Form::Piece limb;
+    if (pressed) {  // 5 by 0.08 by 5, 8 high
+      by.place = {8, 0, 0, 0.128, 12, 4.415}, by.rise = 8;
+      const double r = 0.625;
+      limb.from = limb.to = {0, 0, 0, r}, limb.flat = 5 / (r * std::sqrt(8 * 0.128));
+      form->shadow_reach = 6;
+    } else {
+      limb.from = {3.25, 0, 5, 0.19}, limb.to = {3.25, 10, 5, 0.19};
+    }
+    by.capsules.push_back(limb);
+    form->casters.push_back(by);
+    Draw d;
+    d.paint.kind = Paint::Kind::Form;
+    d.paint.color = {0, 0, 0, 1};
+    d.paint.form = form;
+    f.draws.push_back(d);
+    const OverlayImage drawn = Overlay(f).draw(Ground::Nothing);
+    double shaded = 0;
+    for (int i = 0; i < 9; ++i) {
+      constexpr int n = 500;
+      double mean = 0, cover = 0;
+      for (int b = 0; b < n; ++b)
+        for (int a = 0; a < n; ++a) {
+          const Rgba v = at_point(f, {i + (a + 0.5) / n, 4 + (b + 0.5) / n}, false);
+          mean += v.r / (n * n), cover += v.a / (n * n);
+        }
+      const std::size_t at = std::size_t(40 + i) * 4;
+      EXPECT_LE(255 * std::fabs(drawn.rgba[at] - mean), double(drawn.error[at]) + 0.6) << pressed << " " << i;
+      EXPECT_LE(drawn.error[at], 0.25F) << pressed << " " << i;
+      shaded = std::max(shaded, 255 * (cover - mean));
+    }
+    EXPECT_GT(shaded, 5) << pressed;
+  }
+}
 // Fills that end softly, and grain in their edges and between their gradients' colours.
 TEST(Agree, Edges) { agree({.strokes = false, .gradients = false, .groups = false, .edges = true}, 1300001, 24, 12); }
 TEST(Agree, Grain) { agree({.strokes = false, .gradients = true, .groups = false, .images = true, .edges = true}, 1400001, 24, 12); }
