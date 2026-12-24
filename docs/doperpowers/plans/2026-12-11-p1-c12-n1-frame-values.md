@@ -35,6 +35,7 @@ C++ code holding a built package opens it once and asks any worker thread for an
 - [x] A frame's records in one block, and what a frame writes hashed side by side (`D20`): forty-eighth landing.
 - [x] 3D objects in runs that frames share (`D21`), and values played from tables (`D22`): #870, for the forty-ninth.
 - [x] (2026-12-24) What a frame costs to describe in new authors' shots (below), and the time's ramps, comparisons and choices (`D22`): #914, for the forty-ninth.
+- [x] (2026-12-24) What a card shows is one object while it stands (`D24`), and the first frames of a video outline each stroke once between them: for the fiftieth.
 
 ## Decisions
 
@@ -288,6 +289,16 @@ A picture of a card, or of a run of overlay draws that stand still, serves many 
 - **The space's own place is no change,** nor is what is above it: a card that flies holds its content. What the content takes from the scene does count: a read of a place there, and a curve's scale, by which it is sampled.
 - **An answer looks a fixed number of frames to either side.** An edit farther off changes no word of a frame's key. All frames of a still stretch are told more than `reach` frames, or none is, so a choice by that length does not change within a stretch, and frames that were equal stay so.
 
+### D24: what a card shows is one object for as long as it stands
+
+A card's draws are in the card's own space, so a card that flies or turns shows the same ones, and one that stands does so in every frame. Each frame wrote, hashed and checked them again: 7.0 ms of a thread for 1,024 standing cards of 14 glyphs and a panel, of which all but 0.47 were that.
+
+- **The content is made once a stretch and shared,** by the same means as a run of 3D objects (`Writer::shared`, `D21`): the generation keeps each card's last stretch, the first worker that needs it makes it while the others wait, and a worker keeps the last it had. A frame points to the object, whose hash is in it. Whoever reads a frame's cards can keep what it makes of one by the object, and by its `hash` across generations.
+- **When a content can change** comes from `D23`'s finder, once a card at open (`card_times`), and kept layers read the same list. The card's plane is not part of it, nor is what is above the card.
+- **What is shared is the same whichever frame made it.** The one thing in a content that depends on the frame is a trimmed resource that some shutter step cuts elsewhere, which a frame then draws inline by a guess of its own (`D17`). In a stretch no step cuts it elsewhere, so the shared one is made without the guess. The test over random cards found this; an earlier form took the guess along.
+- **Not shared:** a content that has an unresolved curve or a number that is not finite. The frame then writes it itself and refuses as before.
+- **What a frame still does for a card that stands:** its plane relative to the camera's place, and its leaf hash: 0.43 µs a card. A card that held its place in the world and stood in a run (`D21`'s form) would lose that too. It is at most 0.45 ms at 1,024 cards and changes the record that every reader of cards takes, so it waits until a scene shows it.
+
 ## Contracts (`NX1`, `NX2`, `NX9`)
 
 Read by `N3`, `N4`, `N5`, `C2`, `C4` and `C5`. A change to one is an epoch change and goes through the composite's writer.
@@ -297,6 +308,8 @@ Read by `N3`, `N4`, `N5`, `C2`, `C4` and `C5`. A change to one is an epoch chang
 **Sections.** The view; the 3D scene; one content section per in-world card; one overlay section per shutter step. A boundary is semantic, never a grouping the engine chose. Overlay steps collapse to one exactly when their hashes are all equal. A `C2` isolated group enters as a leaf of its own kind in the list that holds it, under a new domain string, and a later record kind the same way.
 
 **An overlay step's order is not its own.** `OverlayStep::draws` is a span over an order that the step's blocks or the frame's block hold; steps that differ only by the camera share one, and a resident overlay's is shared with every frame. Hold the `FrameDescription` until its frame completes, and read sections, spans and draw pointers only while it is held: the resident records a step points into, and those written for the frame, are pinned by the description alone (its generation, its block: `D20`), so keeping a step, a record or a path, even by `shared_ptr`, does not keep them alive. A step copied out of a description owns nothing, and a cache over steps is keyed by hash value and never by address.
+
+**The cards.** `Card::content` is shared by every frame of a stretch over which it stands (`D24`): it is never written once a frame has it, it lives as long as whoever points to it, and its `hash` names it.
 
 **The 3D draws.** `Scene3::runs` in order, each with its first draw's number; `each_draw` for whoever wants them all. A number is a frame's own, since a draw that does not show is in no run; what must hold from frame to frame names a draw by its run and its place there. What a reader makes of a run's look is kept by its `hash`, and what it makes of the entity ids by its `serial`, never by its address. A shared run lives as long as whoever points to it, and a frame's own (`serial` 0) as long as its description.
 
