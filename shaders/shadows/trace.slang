@@ -141,11 +141,13 @@ bool faces(CastLamp l, Spot s) {
     return dot(d, s.normal) + abs(dot(l.u, s.normal)) * l.halfU + abs(dot(l.v, s.normal)) * l.halfV > 0.0 &&
            (l.kind == kCastTwoSided || dot(d, l.away) < 0.0);
 }
-// A panel's point `on`, from -1 to 1 each way, spread evenly by the angle that the panel is seen under and not over its area:
-// from near it most of its light comes from a small part, and points spread over all of it say little of that part, and too
-// little on the whole. `middle`: the panel's, in its own axes with the surface at 0. Returned: the point in the same axes, and
-// the angle, or 0 where it is too small for the arithmetic. (Urena, Fajardo, King: "An Area-Preserving Parametrization for
-// Spherical Rectangles", 2013.)
+// A panel's point `on`, from -1 to 1 each way, spread evenly by the angle that the panel is seen under and not over its
+// area: from near it most of its light comes from a small part, and points spread over all of it say little of that part,
+// and too little on the whole; and a share of two rays that weigh so differently is wrong on average, not only by chance.
+// `middle`: the panel's, in its own axes with the surface at 0. Returned: the point in the same axes, and the angle, or 0
+// where it is too small for the arithmetic. (Urena, Fajardo, King: "An Area-Preserving Parametrization for Spherical
+// Rectangles", 2013.)
+static const float kLarge = .2;  // half a panel, of its distance: beyond that a point is as good as another
 float3 byAngle(float3 middle, float2 half, float2 on, out float angle) {
     const float2 low = middle.xy - half, high = middle.xy + half;
     const float z = abs(middle.z), square = z * z;
@@ -186,7 +188,7 @@ float3 towards(CastLamp l, float3 from, float2 on, float3 normal, out float far,
     }
     const float3 middle = float3(dot(to, l.u), dot(to, l.v), dot(to, l.away));
     const float3 past = float3(max(abs(middle.xy) - half, 0.0), middle.z);
-    if (dot(past, past) < 4.0 * max(half.x * half.x, half.y * half.y)) {  // nearer than its longer side is long
+    if (max(half.x, half.y) > kLarge * length(past)) {
         float angle;
         const float3 p = byAngle(middle, half, on, angle);
         if (angle > 0.0) {

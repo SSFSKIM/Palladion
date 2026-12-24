@@ -2,6 +2,7 @@
 // about concurrent use.
 #pragma once
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <stdexcept>
 #include <unordered_map>
@@ -45,6 +46,19 @@ class TestStore final : public loop::ResidentStore {
     std::vector<std::shared_ptr<gpu::ResidentRange>> ranges;
     for (const auto& e : set->entries) ranges.push_back(e->range);
     if (std::string why; !ranges.empty() && !(set->group = device_.group(ranges, &why))) throw std::runtime_error(why);
+    return set;
+  }
+  std::shared_ptr<const loop::ResidentSet> join(std::span<const std::shared_ptr<const loop::ResidentSet>> parts) override {
+    std::vector<std::shared_ptr<const loop::ResidentSet>> some;
+    std::ranges::copy_if(parts, std::back_inserter(some), [](const auto& p) { return p != nullptr; });
+    if (some.size() < 2) return some.empty() ? nullptr : some[0];
+    auto set = std::make_shared<Set>();
+    for (const auto& part : some)
+      for (const auto& e : dynamic_cast<const Set&>(*part).entries) {
+        const auto at = std::ranges::find(set->entries, e);
+        set->places.push_back(std::uint32_t(at - set->entries.begin()));
+        if (at == set->entries.end()) set->entries.push_back(e);
+      }
     return set;
   }
   std::uint64_t sampler(const gpu::SamplerDesc& s) const override { return device_.samplerHandle(s); }
