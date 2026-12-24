@@ -139,7 +139,7 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
 
         if self.node is None and (parts := drawn(self)):
             return next((v for m in parts if (v := m.visible) is not True), True)
-        return at_line.now(self).__dict__.get("_visible", True)
+        return at_line.now(self, "visible").__dict__.get("_visible", True)
 
     @visible.setter
     def visible(self, value) -> None:

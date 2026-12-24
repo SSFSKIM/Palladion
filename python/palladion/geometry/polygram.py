@@ -44,7 +44,7 @@ class Polygram(VMobject):
         vertex_groups = [list(vertices) for vertices in vertex_groups]
         # At once: a path that grows a subpath at a time is written to its node anew for each.
         steps = "start_new_path", "add_points_as_corners"
-        if (self._takes_points() and not len(self._pts) and all(getattr(type(self), n) is getattr(VMobject, n) for n in steps)
+        if (self._is_new() and not len(self._pts) and all(getattr(type(self), n) is getattr(VMobject, n) for n in steps)
                 and (points := closed_corners(vertex_groups)) is not None):
             self._set_points(points)
             return
