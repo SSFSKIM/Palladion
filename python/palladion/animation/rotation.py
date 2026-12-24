@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from palladion.core import PLACING
 from palladion.mobject import spin
 from palladion.rate import linear
 from palladion.theme import constants as C
@@ -33,7 +34,7 @@ class _Turn(Recorded):
     `about_point`, else the critical point of the subject's box toward `edge` (its centre
     when that is None too). `reverses`: whether `reverse_rate_function` reaches the turn."""
 
-    _mapped_props = ("translation", "angle", "rotation")
+    _mapped_props = PLACING
     axis = ScoreValue(vector=True)
     about_point = ScoreValue(vector=True)
     about_edge = ScoreValue(vector=True)
@@ -70,7 +71,7 @@ class _Turn(Recorded):
         else:
             centre = D.captured_point(self.target, h, C.ORIGIN if self._edge is None else self._edge)
         members = D.drawn(h, self.lag_ratio)
-        return {"centre": centre, "nodes": D.placed(h, type(self).__name__, members, tilts=True)}
+        return {"centre": centre, "nodes": D.placed(h, type(self).__name__, members)}
 
     def changes(self) -> list[Change]:
         made = self._ready()

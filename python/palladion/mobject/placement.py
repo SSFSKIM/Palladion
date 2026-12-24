@@ -628,12 +628,15 @@ class Placement:
     def apply_matrix(self, matrix, *, about_point=None, about_edge=None) -> Placement:
         if about_point is None and about_edge is None:
             about_point = C.ORIGIN
+        from .handle import is_view
+
         full_matrix = np.identity(3)
         matrix = np.array(matrix)
         if matrix.dtype == object:
             matrix = np.vectorize(partial(_value, what="apply_matrix"), otypes=[object])(matrix)
             if any(is_expr(v) for v in matrix.reshape(-1)):
-                _outlines_follow(self, "apply_matrix by a matrix that follows values")
+                if is_view(self):
+                    _outlines_follow(self, "apply_matrix by a matrix that follows values")
                 full_matrix = full_matrix.astype(object)
             else:
                 matrix = matrix.astype(float)

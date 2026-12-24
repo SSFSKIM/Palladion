@@ -270,7 +270,6 @@ def test_a_value_from_a_line_on_says_what_its_number_says(kind, edit, before, pl
     s.wait(.1)
     BEFORE[before](x)
     shape = kind == "arrow" and edit in ("size", "size about", "width")  # its head keeps its size
-    lean = edit == "stretch" and (kind == "owner" or before == "turned")
     try:
         BY_VALUE[edit](x, k.value)
         for v in by_value.AT[1:]:
@@ -278,9 +277,9 @@ def test_a_value_from_a_line_on_says_what_its_number_says(kind, edit, before, pl
         s.wait(.1)
         ev = film(pld_ir, tmp_path, s)
     except (NotImplementedError, TypeError) as e:
-        assert shape and "only a shape made so follows one" in str(e) or lean and ("a play has turned it" in str(e) or "stretch it before turning it" in str(e)), e
+        assert shape and "only a shape made so follows one" in str(e), e
         return
-    assert not (shape or lean)
+    assert not shape
     for frame, v in enumerate(by_value.AT, 1):
         want = BY_VALUE[edit](BEFORE[before](by_value.KINDS[kind]()), v)
         still = film(pld_ir, tmp_path, by_value.still(want), "still")
@@ -289,6 +288,34 @@ def test_a_value_from_a_line_on_says_what_its_number_says(kind, edit, before, pl
             continue
         for a, b in zip(by_value.drawn(ev, x, frame), by_value.drawn(still, want, 0), strict=True):
             np.testing.assert_allclose(a[:, :2], b[:, :2], atol=1e-5, err_msg=f"at {v}")
+
+
+@pytest.mark.parametrize("edit", BY_VALUE)
+@pytest.mark.parametrize("before", ["nothing", "turned", "turned by a play", "sized by a play"])
+def test_a_value_from_a_line_on_after_a_change_of_shape(edit, before, pld_ir, tmp_path):
+    """As above, of an object that took another shape: the number, given to the shape it took."""
+    s, k = P.Scene(fps=10), P.ValueTracker(by_value.AT[0])
+    x, target = P.Triangle(), P.Rectangle(width=2, height=.7).rotate(.3).shift((.4, -.2, 0))
+    s.add(k, x)
+    s.play(P.Transform(x, target), run_time=.1)
+    now = target.copy()
+    for m in (x, now):
+        if before == "turned":
+            m.rotate(.4)
+        elif "play" in before and m is x:
+            s.play(P.Rotate(m, .6) if "turned" in before else m.animate.scale(1.5), run_time=.1)
+        elif "play" in before:
+            m.rotate(.6) if "turned" in before else m.scale(1.5)
+    BY_VALUE[edit](x, k.value)
+    for v in by_value.AT[1:]:
+        s.play(k.animate(run_time=.1).set_value(v))
+    s.wait(.1)
+    ev = film(pld_ir, tmp_path, s)
+    first = 1 + ("play" in before)
+    for frame, v in enumerate(by_value.AT, first):
+        want = BY_VALUE[edit](now.copy(), v)
+        corners = want.points[:, :2]
+        np.testing.assert_allclose(look(ev, frame)[0][0], (*corners.min(0), *corners.max(0)), atol=2e-3, err_msg=f"at {v}")
 
 
 GOES_ON = {
