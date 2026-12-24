@@ -487,7 +487,8 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
     for (const auto& [name, n] : by) std::printf(", \"%s\": %zu", name.c_str(), n);
     std::printf("}\n");
     EXPECT_EQ(wrong, 0u) << first;
-    EXPECT_GT(pictures, 60u), EXPECT_GT(parts, 0u);
+    EXPECT_GT(pictures, 60u);
+    EXPECT_GT(parts, 0u);
     EXPECT_GT(by["coverage2d.layers.records"], 0u);
     if (front && d->deviceClass() == gpu::DeviceClass::VulkanCore) EXPECT_GT(by["coverage2d.layers.groups"], 10u);
   }
