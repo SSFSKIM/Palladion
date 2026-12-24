@@ -516,17 +516,8 @@ def test_outside_walks_an_expression_many_trees_share_once(monkeypatch) -> None:
     from palladion.timeline import presence
     from palladion.timeline.compile import Compiler
 
-    walked = [0]
-    walk = presence._read_targets
-
-    def counted(exprs, seen=None):  # each call walks an expression once: count what it adds
-        seen = set() if seen is None else seen
-        before = len(seen)
-        out = walk(exprs, seen)
-        walked[0] += len(seen) - before
-        return out
-
-    monkeypatch.setattr(presence, "_read_targets", counted)
+    walks, walk = [], presence._read_targets  # each walks an expression once
+    monkeypatch.setattr(presence, "_read_targets", lambda exprs: walks.append(len(exprs)) or walk(exprs))
     n, trackers = 300, 600
     z = Tracker()
     shared = z.read("value", 0)
@@ -546,8 +537,7 @@ def test_outside_walks_an_expression_many_trees_share_once(monkeypatch) -> None:
     s.add(sq)
     out = Compiler(s).outside()
     assert len(out) == trackers + 1
-    # the subject's sum (about 2 per tracker) and the shared expression once, not once per tracker
-    assert walked[0] < 3 * trackers + 4 * n, walked[0]
+    assert walks == [1, trackers, 0]  # the subject's sum, the trackers' values together, and `z`
 
 
 class FollowsTime(Animation):

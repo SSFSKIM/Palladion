@@ -20,6 +20,7 @@
 #include <mutex>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace palladion::gpu::detail {
@@ -62,6 +63,66 @@ inline uint64_t chunkSize(uint64_t bytes) {
     return b && b <= kSmall ? std::bit_ceil(b) : b;
 }
 }  // namespace framepool
+
+// Memory of no owner kept for reuse (gpu.h, "Release"): resident byte ranges, products' components but textures, idle staging.
+namespace kept {
+// The size a resident byte range or a product's component of bytes or structures takes of the device: eight a doubling, at most 12.5%
+// over, so that sizes that differ from frame to frame find what was kept. Up to 2 KiB, where the steps are the
+// alignment, its bytes aligned. The rounding is no budget's: each is charged its aligned bytes, since an owner adds up
+// what it asked for and compares that with the budget's limit, and a wait for room that its own rounding takes would
+// never end.
+inline uint64_t sizeClass(uint64_t bytes) {
+    const uint64_t b = alignUpSat(bytes);
+    const uint64_t step = std::max<uint64_t>(kAlign, std::bit_floor(b) / 8);
+    return b > UINT64_MAX - (step - 1) ? UINT64_MAX : (b + step - 1) / step * step;
+}
+}  // namespace kept
+
+// Submits and frees at the driver, which takes one of them at a time (on an L4 a submit beside a 128 MB free took as long
+// as the free, 1.8 ms against 23 us). Between two frees every submit that is waiting or under way goes first, so a submit
+// waits behind one free at most, unless the frees have a backlog (DeviceImpl::freeNow). A submit costs two increments
+// here.
+struct SubmitGate {
+    std::atomic<uint64_t> entered{0}, left{0}, yields{0};
+    std::atomic<uint32_t> waiting{0};
+    std::mutex m;
+    std::condition_variable cv;
+
+    // A submit, from before it asks for the submitters' lock until it has let it go.
+    class In {
+    public:
+        explicit In(SubmitGate& g) : g_(&g) { ++g.entered; }
+        ~In() { leave(); }
+        In(const In&) = delete;
+        In& operator=(const In&) = delete;
+        void leave() {
+            SubmitGate* g = std::exchange(g_, nullptr);
+            if (!g) return;
+            ++g->left;
+            if (!g->waiting) return;
+            { std::lock_guard<std::mutex> l(g->m); }  // a waiter is in its wait, or sees `left`
+            g->cv.notify_all();
+        }
+
+    private:
+        SubmitGate* g_;
+    };
+    // Before a free: until the submits that are in now have left, never those that come after, so that submits with no gap
+    // between them hold no free up. `quiet` (a free nothing waits for): until none is in, or for kQuietRounds of them.
+    static constexpr int kQuietRounds = 8;
+    void yield(bool quiet) {
+        for (int round = quiet ? kQuietRounds : 1; round; --round) {
+            const uint64_t until = entered;
+            if (left >= until) return;
+            ++yields, ++waiting;
+            {
+                std::unique_lock<std::mutex> l(m);
+                cv.wait(l, [&] { return left >= until; });
+            }
+            --waiting;
+        }
+    }
+};
 
 // What the layer charges a budget: the one definition that admission, Frame::grow and Device::stage charge by and
 // that Device::frameCharge, growCharge and stagingCharge answer (gpu.h). Each saturates at UINT64_MAX.
@@ -143,10 +204,10 @@ inline bool framePath(Role r) {
 enum class DriverOp : uint8_t { Made, Released, Residency };
 enum class DriverClass : uint8_t {
     Memory, Buffer, Texture, TextureView, CommandBuffer, CommandPool, ArgumentTable, ValidationArgumentTable, PushChunk,
-    QueryPool, ResidencySet, ValidationCommandBuffer,
+    QueryPool, ResidencySet, ValidationCommandBuffer, Structure,
 };
-inline constexpr size_t kDriverClasses = 12;
-static_assert(size_t(DriverClass::ValidationCommandBuffer) + 1 == kDriverClasses, "kDriverClasses counts every class");
+inline constexpr size_t kDriverClasses = 13;
+static_assert(size_t(DriverClass::Structure) + 1 == kDriverClasses, "kDriverClasses counts every class");
 void countDriver(DriverOp, DriverClass, uint64_t n = 1);
 void countEncoder();
 struct DriverCounts {
@@ -169,6 +230,7 @@ struct ReclaimStats {
     uint64_t keptImages = 0;                              // images kept placed in idle or lent chunks
     uint64_t stagingBytes = 0, stagingIdleBytes = 0;      // the staging pool: held, and held by no copy
     uint64_t stagingMade = 0, stagingReused = 0;
+    uint64_t yieldedToSubmits = 0;                        // waits of a free for submits to go first
     uint32_t framesInFlight = 0;
     // What the last step read of the system's budget (BackendImpl::memoryBudget), and its heap's size; 0: it was not told.
     uint64_t systemBudget = 0, systemUsed = 0, systemHeap = 0;
@@ -840,6 +902,38 @@ struct PassOpen {
     uint32_t level = 0, bytesPerRow = 0, value = 0;
 };
 
+// A Build pass's work as the backend records it (gpu.h, Rays), checked and resolved by the core. A structure is a
+// range of its slot's memory, named the same way (`slot`, `offset`, `bytes`, `top`) wherever it is named.
+struct StructureView {
+    SlotView slot;
+    uint64_t offset = 0, bytes = 0;
+    bool top = false;
+};
+// Bytes a build reads or scratches: `offset` into `slot` (a slot's memory, or a pinned range's).
+struct BuildBytes {
+    SlotView slot;
+    uint64_t offset = 0;
+    uint64_t address() const { return slot.address + offset; }
+};
+struct TriangleView {
+    BuildBytes vertices, indices, transform;
+};
+struct BottomView {
+    const StructureDesc* desc = nullptr;
+    std::vector<TriangleView> triangles;
+    StructureView into;
+    std::optional<StructureView> from;  // a refit's
+    BuildBytes scratch;
+};
+struct TopView {
+    const StructureDesc* desc = nullptr;
+    StructureView into;
+    BuildBytes scratch, records;
+    std::byte* recordsCpu = nullptr;  // where the backend writes the records
+    std::span<const Instance> instances;
+    std::span<const StructureView> structures;  // one an instance
+};
+
 // A command list's native recording, made by the backend on the thread that records the list and used by that thread
 // only. It lives until the submission that carried it has completed (the core holds it in its SegmentRec), or until the
 // recording is dropped or refused before submitting it.
@@ -859,6 +953,14 @@ public:
     // a pinned Index range's, checked to hold them), a triangle list, base vertex, first index and first instance 0.
     virtual void drawIndexed(Pipeline&, const void* push, uint32_t pushBytes, const SlotView& indices, uint64_t offset,
                              uint32_t count, uint32_t instances) = 0;
+    // Rays: the open Build pass's work, and the value a shader's DescriptorHandle takes for a top-level structure, which
+    // the list keeps until its submission has ended. Only a backend whose facts say RayFacts::enabled is asked. What the
+    // driver refuses is noted (noteRefusal), and the core refuses the recording.
+    virtual void buildBottom(std::span<const BottomView>) {}
+    virtual void buildTop(const TopView&) {}
+    virtual void compactedSizes(std::span<const StructureView>, const BuildBytes& to) { (void)to; }
+    virtual void compact(const StructureView& from, const StructureView& into) { (void)from, (void)into; }
+    virtual uint64_t structureHandle(const StructureView&) { return 0; }
     virtual void* native() = 0;  // the open Native pass's encoder or command buffer
     virtual void close() = 0;    // the open pass ends
     virtual void end() = 0;      // the list ends: every pass recorded
@@ -929,6 +1031,8 @@ public:
     virtual DeviceFacts facts() const = 0;
     // True only for the trace device's backend, which runs no kernel (detail::waiveIndirectHangRule).
     virtual bool runsNoKernel() const { return false; }
+    // What a structure takes (Device::structureSizes), checked by the core; asked only where RayFacts::enabled.
+    virtual StructureSizes structureSizes(const StructureDesc&) const { return {}; }
     // Whether it begins a render pass suspending or resuming (PassOpen::suspending, ::resuming; detail::
     // continueRenderPass): Vulkan's dynamic rendering and Metal 4 can; the trace device models it.
     virtual bool suspendsRenderPasses() const { return false; }
@@ -1059,6 +1163,8 @@ public:
         LoseObservedEnd,  // the end-time observer's next wait fails, nothing outstanding (Vulkan only: a loss)
         LoseCounterRead,  // the next read of the completion counter outside a wait fails, nothing outstanding (Vulkan:
                           // the stall watchdog's, every 250 ms; the trace device: at once): a fault outside a wait
+        FailStructure,    // Vulkan and the trace device: the next structure a Build pass makes is refused as a driver out of
+                          // memory would (the recording is refused; not in testkit.h)
         FailTextureView,  // Vulkan: the next view creation, a texture's or a render pass's attachment's, fails as a
                           // driver out of memory would (the texture, or the recording, is refused; not in testkit.h)
         PoolAllocatorBeforeItsCommandBuffers,  // Metal: the next submission's completion gives each allocator back
@@ -1228,7 +1334,7 @@ public:
     // PassRefused: a pass's open refused for memory by the driver, its refusal not yet recorded under the lock.
     enum class ParkPoint : uint8_t {
         Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made, Freed, Driven, Claimed,
-        Reserved, Exiting, PassRefused,
+        Reserved, Exiting, PassRefused, Freeing,
     };
     virtual void armPark(ParkPoint) = 0;
     virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there

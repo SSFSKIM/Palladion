@@ -29,7 +29,7 @@ stops on:
   one frame proven shared, Manim's order for an instant's events), never authored order as a
   stand-in for time. So does a frame proven shared on which the model's canonical order takes a
   set-up before another play's clean-up, where Manim's plays give the clean-ups first;
-- a part of an owner on the list without the owner (`_part_alone`);
+- a part of an owner on the list without the owner (`_Tops.alone`);
 - an owner whose members the author edited where Manim's replace had kept them
   (`_ManimLists.unfollowed`);
 - plays holding a group that run longer than `FRAME_LIMIT` frames in all.
@@ -199,7 +199,8 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         out.fact = "an owner's members were edited where Manim's replace kept them"
         return out
 
-    if (alone := _part_alone(sl, root_node)) is not None:
+    tops = _Tops(sl, root_node)
+    if (alone := tops.alone()) is not None:
         _stop_part_alone(out, alone, "before the timeline")
         return out
     solved = compiler.model_frames()  # the build's solved frames, where the compile read them (the solve page)
@@ -279,7 +280,7 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         except (SL.ManimRaises, SL.Unmodelled) as e:
             out.stop, out.fact = f"the model stops: {e}", _stop_fact(e, ev)
             return out
-        if (alone := _part_alone(sl, root_node)) is not None:
+        if (alone := tops.alone()) is not None:
             _stop_part_alone(out, alone, f"after the {ev.kind} of {_play_name(ev)}")
             return out
         if watch is not None:
@@ -372,31 +373,46 @@ def _plays(node) -> list:
     return [p for c in node.children for p in _plays(c)]
 
 
-def _part_alone(sl, root_node):
-    """A mobject the model's lists hold whose node is a part below an owner's node, where no
-    entry holds that owner's own handle: `(part, owner's top node)`, else None (a remover's
-    subject never on screen, a member its owner's removal left on the list): a stop."""
-    fam: list = []
-    for m in SL.list_update(sl.mobjects, sl.foreground_mobjects):
-        fam.extend(sl.get_family(m))
-    whole, parts = set(), {}
-    for h in fam:
-        n = None if isinstance(h, SL.Made) else getattr(h, "node", None)
-        if n is None:
-            continue
-        top = n
-        while top.parent is not None and top.parent is not root_node:
-            top = top.parent
-        if top.parent is None and top.type_name == "Scene" and top is not root_node:
-            continue  # another scene's
-        if top is n:
-            whole.add(id(top))
-        else:
-            parts.setdefault(id(top), (h, top))
-    for tid, got in parts.items():
-        if tid not in whole:
-            return got
-    return None
+class _Tops:
+    """The top nodes of the model's lists, asked after every event. An event leaves nearly every entry of the lists as it
+    was, so what an entry's family gives is kept with that family (`SceneList._family_list`)."""
+
+    def __init__(self, sl, root_node):
+        self.sl, self.root, self.of = sl, root_node, {}  # id(entry) -> (its family, `_entry`'s answer)
+
+    def _entry(self, family) -> tuple:
+        """`(whole, parts)` of a family: the ids of the top nodes it holds the own handles of, and by the id of any other
+        top node the first part below it."""
+        whole, parts = set(), {}
+        for h in family:
+            n = None if isinstance(h, SL.Made) else getattr(h, "node", None)
+            if n is None:
+                continue
+            top = n
+            while top.parent is not None and top.parent is not self.root:
+                top = top.parent
+            if top.parent is None and top.type_name == "Scene" and top is not self.root:
+                continue  # another scene's
+            if top is n:
+                whole.add(id(top))
+            else:
+                parts.setdefault(id(top), (h, top))
+        return whole, {tid: part for tid, part in parts.items() if tid not in whole}
+
+    def alone(self):
+        """A mobject the model's lists hold whose node is a part below an owner's node, where no
+        entry holds that owner's own handle: `(part, owner's top node)`, else None (a remover's
+        subject never on screen, a member its owner's removal left on the list): a stop."""
+        got, parts = [], {}
+        for m in SL.list_update(self.sl.mobjects, self.sl.foreground_mobjects):
+            family = self.sl._family_list(m)
+            kept = self.of.get(id(m))
+            if kept is None or kept[0] is not family:
+                kept = self.of[id(m)] = family, self._entry(family)
+            got.append(kept[1])
+            for tid, part in kept[1][1].items():
+                parts.setdefault(tid, part)
+        return next((part for tid, part in parts.items() if not any(tid in whole for whole, _ in got)), None)
 
 
 def _sdk_items(animations) -> list:

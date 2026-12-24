@@ -31,6 +31,10 @@ else()
   set_tests_properties(pld_gpu_core_model_smoke PROPERTIES PROCESSORS 8 ENVIRONMENT "PALLADION_ROOM_MODEL=smoke")
 endif()
 
+# Acceleration structures' refusals, identity and memory (rays_test.cpp).
+pld_test(pld_gpu_rays_test SOURCES rays_test.cpp DEPS pld_gpu_trace)
+target_compile_options(pld_gpu_rays_test PRIVATE ${_pld_gpu_prefix_map})
+
 # The symbolic checker: a model of what each API's dependencies mean (sync_model.*, ported from cpp/rhi's, not linked),
 # judging what each lowering records over seeded random scenarios.
 # It also judges the battery's mutation arm's generated graphs (battery/differential.cpp), hence the battery's library.
@@ -55,7 +59,7 @@ add_custom_command(OUTPUT "${_classic_h}"
 set(_pld_gpu_battery_m3 battery/products_test.cpp battery/frames_test.cpp battery/budget_test.cpp battery/recording_test.cpp battery/steady_test.cpp battery/rate_test.cpp
   battery/refusal_test.cpp battery/errors_test.cpp battery/encoder_cost_test.cpp battery/executor_test.cpp
   battery/copy_order_343_test.cpp battery/kernel_probe_test.cpp battery/delivery_test.cpp battery/msaa_test.cpp
-  battery/indexed_test.cpp battery/export_test.cpp battery/import_test.cpp)
+  battery/indexed_test.cpp battery/rays_test.cpp battery/export_test.cpp battery/import_test.cpp)
 add_executable(pld_gpu_battery
   battery/basics_test.cpp battery/differential.cpp battery/differential_test.cpp battery/mutations_test.cpp battery/assumptions_test.cpp
   battery/hang_rule_test.cpp battery/validation_test.cpp battery/submission_test.cpp battery/hang_test.cpp battery/sched_test.cpp

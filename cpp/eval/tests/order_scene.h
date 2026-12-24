@@ -1,8 +1,11 @@
 // Random trees whose nodes may be drawn beside one another (package.fbs Node.order_by, Order), and the order they are
 // drawn in as the schema's words say it, written without the engine's walk: each node has an address, the place of
-// what it stands in and its own place there, and the drawing order is the addresses sorted.
+// what it stands in and its own place there, and the drawing order is the addresses sorted. With layers (Node.part,
+// isolate, blend, LayerOpacity) what shows as one is worked out the same way: of each node, what its place holds.
 #pragma once
 #include <algorithm>
+#include <array>
+#include <limits>
 #include <memory>
 #include <random>
 #include <set>
@@ -21,6 +24,12 @@ struct OrderScene {
     bool draws = false;
     std::vector<std::pair<std::uint32_t, bool>> by;         // a node, and whether behind it
     std::vector<double> z, rank, visible, order;            // at each frame
+    S::Part part = S::Part::Content;
+    S::BlendMode blend = S::BlendMode::Normal;
+    S::MaskKind mask_kind = S::MaskKind::None;
+    std::int32_t clip = -1, mask = -1;                      // its child that is one
+    bool isolates = false;                                  // it does, or it may fade, or it has a mask
+    std::vector<double> layer;                              // LayerOpacity at each frame; empty: 1
   };
   std::unique_ptr<Package> package = std::make_unique<Package>();
   std::vector<Node> nodes;
@@ -57,6 +66,16 @@ struct OrderScene {
     return false;
   }
 
+  /// Whether an order that takes node i beside node n is one a layer refuses (validate.cpp check_orders).
+  bool stays(std::uint32_t i, std::uint32_t n) const {
+    if (nodes[i].part != S::Part::Content || nodes[n].part != S::Part::Content) return true;
+    for (std::int32_t a = nodes[i].parent; a >= 0 && !holds(std::uint32_t(a), n); a = nodes[std::size_t(a)].parent) {
+      const Node& up = nodes[std::size_t(a)];
+      if (up.part != S::Part::Content || up.clip >= 0 || up.mask >= 0 || up.blend != S::BlendMode::Normal) return true;
+    }
+    return false;
+  }
+
   // -- the oracle
   /// (0 behind the node, 1 the node itself, 2 what it holds, 3 in front of it), and there by ZIndex, PaintRank, node.
   using Step = std::tuple<int, double, double, std::uint32_t>;
@@ -76,7 +95,9 @@ struct OrderScene {
       a = address(by->first, f);
     else if (n.parent >= 0)
       a = address(std::uint32_t(n.parent), f);
-    a.emplace_back(by ? (by->second ? 0 : 3) : 2, n.z[f], n.rank[f], i);
+    const double end = std::numeric_limits<double>::infinity();  // a clip first and a mask last, whatever their z
+    const double z = n.part == S::Part::Clip ? -end : n.part == S::Part::Mask ? end : n.z[f];
+    a.emplace_back(by ? (by->second ? 0 : 3) : 2, z, n.rank[f], i);
     return a;
   }
   /// Whether what holds the place node i is at shows: its parent, and that of each node it stands beside in turn.
@@ -87,11 +108,29 @@ struct OrderScene {
   }
   bool shown(std::uint32_t i, std::size_t f) const { return nodes[i].visible[f] != 0 && held(i, f); }
 
-  /// The nodes drawn at frame f, in order.
-  std::vector<std::uint32_t> drawn(std::size_t f) const {
+  /// Node i and every node that holds the place it is at, inside out.
+  std::vector<std::uint32_t> place(std::uint32_t i, std::size_t f) const {
+    std::vector<std::uint32_t> out{i};
+    for (std::int32_t at = std::int32_t(i);;) {
+      while (const auto* by = beside(std::uint32_t(at), f)) at = std::int32_t(by->first);
+      if ((at = nodes[std::size_t(at)].parent) < 0) return out;
+      out.push_back(std::uint32_t(at));
+    }
+  }
+  /// Whether node i's place is in the picture of `of`, or in the frame (-1): no Source between them.
+  bool in_picture(std::uint32_t i, std::size_t f, std::int64_t of = -1) const {
+    for (std::uint32_t a : place(i, f)) {
+      if (a == of) return true;
+      if (nodes[a].part == S::Part::Source) return false;
+    }
+    return of < 0;
+  }
+
+  /// The nodes drawn at frame f, in order; or in the picture of node `of`.
+  std::vector<std::uint32_t> drawn(std::size_t f, std::int64_t of = -1) const {
     std::vector<std::pair<Address, std::uint32_t>> all;
     for (std::uint32_t i = 0; i < nodes.size(); ++i) {
-      if (!nodes[i].draws || !shown(i, f)) continue;
+      if (!nodes[i].draws || !shown(i, f) || !in_picture(i, f, of)) continue;
       all.emplace_back(address(i, f), i);
       all.back().first.emplace_back(1, 0, 0, i);  // itself, between what stands behind it and what it holds
     }
@@ -100,13 +139,76 @@ struct OrderScene {
     for (const auto& [a, i] : all) out.push_back(i);
     return out;
   }
+
+  /// A run of the draws that shows as one: S::DrawGroup, with the node it is of.
+  struct Group {
+    std::uint32_t first = 0, last = 0, mask_first = 0;
+    S::MaskKind mask = S::MaskKind::None;
+    bool clipped = false, isolate = false;
+    S::BlendMode blend = S::BlendMode::Normal;
+    float opacity = 1;
+    std::uint32_t node = 0;
+    bool left = false;  // its node left a layer that isolates or fades
+  };
+  /// The layers over `draws` (drawn(f)), an outer one before those inside it: each node's picture is of the draws whose
+  /// place it holds. A node beside another leaves those above it that do not hold it there, each with its fade, but for
+  /// the fades that act on it there: those of what holds its place, and of whatever is above one of these.
+  std::vector<Group> groups(const std::vector<std::uint32_t>& draws, std::size_t f) const {
+    std::vector<std::vector<std::uint32_t>> places;
+    for (std::uint32_t d : draws) places.push_back(place(d, f));
+    const auto has = [](const std::vector<std::uint32_t>& in, std::uint32_t x) {
+      return std::find(in.begin(), in.end(), x) != in.end();
+    };
+    std::vector<std::pair<std::size_t, Group>> all;  // with how many hold its place
+    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+      const Node& n = nodes[i];
+      if (n.part == S::Part::Clip) continue;
+      Group g;
+      g.node = i;
+      std::int64_t first = -1;
+      for (std::uint32_t k = 0; k < draws.size(); ++k)
+        if (has(places[k], i)) first = first < 0 ? k : first, g.last = k + 1;
+      if (first < 0) continue;
+      g.first = std::uint32_t(first);
+      g.clipped = n.clip >= 0 && shown(std::uint32_t(n.clip), f);
+      if (n.mask >= 0 && shown(std::uint32_t(n.mask), f)) {
+        g.mask = n.mask_kind;
+        for (g.mask_first = g.first; g.mask_first < g.last && !has(places[g.mask_first], std::uint32_t(n.mask));) ++g.mask_first;
+      }
+      g.isolate = n.isolates;
+      g.blend = n.blend;
+      double opacity = n.layer.empty() ? 1 : n.layer[f];
+      const std::vector<std::uint32_t> held = place(i, f);
+      const auto acts = [&](std::uint32_t a) {
+        return std::any_of(held.begin() + 1, held.end(), [&](std::uint32_t h) { return holds(a, h); });
+      };
+      if (beside(i, f))
+        for (std::int32_t a = n.parent; a >= 0; a = nodes[std::size_t(a)].parent) {
+          const Node& up = nodes[std::size_t(a)];
+          if (acts(std::uint32_t(a))) continue;
+          g.left = g.left || up.isolates;
+          g.isolate = g.isolate || up.isolates;
+          opacity *= up.layer.empty() ? 1 : up.layer[f];
+        }
+      g.opacity = float(opacity);
+      if (g.clipped || g.isolate || g.opacity != 1 || g.blend != S::BlendMode::Normal || g.mask != S::MaskKind::None)
+        all.emplace_back(held.size(), g);
+    }
+    std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) {
+      return std::tuple(a.second.first, ~a.second.last, a.first) < std::tuple(b.second.first, ~b.second.last, b.first);
+    });
+    std::vector<Group> out;
+    for (const auto& [depth, g] : all) out.push_back(g);
+    return out;
+  }
 };
 
 /// A tree of up to `count` groups and squares over `frames` frames: ranks that tie often, visibility, ranks and orders
 /// at rest and changed by steps, and lists of up to three nodes to be drawn beside, none of them refused.
 /// `view`: some of it under the composition's view group, which pans. `still`: nothing changes but the view.
+/// `layers`: some of them show as one, are cut by a clip or a mask, blend as one, or are only a source of pictures.
 inline OrderScene order_scene(std::uint32_t seed, std::uint32_t count, std::int64_t frames, bool view = false,
-                              bool still = false) {
+                              bool still = false, bool layers = false) {
   using P = S::PropertyId;
   OrderScene out;
   out.frames = frames;
@@ -114,20 +216,33 @@ inline OrderScene order_scene(std::uint32_t seed, std::uint32_t count, std::int6
   std::mt19937 rng(seed);
   const auto pick = [&](std::uint32_t n) { return std::uint32_t(rng() % n); };
   const auto note = [&](std::int32_t parent, bool draws) {
-    out.nodes.push_back({parent, draws, {}, {}, {}, {}, {}});
+    OrderScene::Node n;
+    n.parent = parent, n.draws = draws;
+    out.nodes.push_back(std::move(n));
     return std::uint32_t(out.nodes.size() - 1);
   };
   note(-1, false);  // node 0, the root group
   std::vector<std::uint32_t> clips;  // the intervals of the timing root
   std::uint32_t camera = 0;
   while (out.nodes.size() < count) {
-    const std::uint32_t parent = pick(3) ? std::uint32_t(out.nodes.size()) - 1 - pick(std::min<std::uint32_t>(out.nodes.size(), 5))
-                                         : pick(std::uint32_t(out.nodes.size()));
-    const bool draws = pick(3) != 0;
+    std::uint32_t parent = pick(3) ? std::uint32_t(out.nodes.size()) - 1 - pick(std::min<std::uint32_t>(out.nodes.size(), 5))
+                                   : pick(std::uint32_t(out.nodes.size()));
+    if (out.nodes[parent].part == S::Part::Clip) parent = std::uint32_t(out.nodes[parent].parent);  // it holds nothing
+    S::Part part = S::Part::Content;
+    if (layers && !out.nodes[parent].draws && parent != 0 && pick(3) == 0) {
+      const OrderScene::Node& up = out.nodes[parent];
+      const std::array<S::Part, 3> parts{S::Part::Clip, S::Part::Mask, S::Part::Source};
+      part = parts[pick(3)];
+      if ((part == S::Part::Clip && up.clip >= 0) || (part == S::Part::Mask && up.mask >= 0)) part = S::Part::Content;
+    }
+    const bool draws = part == S::Part::Clip || pick(3) != 0;
     const std::uint32_t i = draws ? s.path(parent, unit_square()) : s.group(parent);
     note(std::int32_t(parent), draws);
     if (draws) {
-      s.base(i, P::FillColor, constant({0.2, 0.4, 0.8}));
+      if (layers)  // told apart by colour, where a picture's draws name no node
+        s.base(i, P::FillColor, constant({double(i % 16) / 16, double(i / 16) / 16, 0.5}));
+      else
+        s.base(i, P::FillColor, constant({0.2, 0.4, 0.8}));
       s.base(i, P::FillOpacity, constant({1}));
       s.base(i, P::StrokeOpacity, constant({0}));
       s.base(i, P::Translation, constant({0.1 * double(pick(20)) - 1, 0.1 * double(pick(20)) - 1, 0}));
@@ -135,6 +250,22 @@ inline OrderScene order_scene(std::uint32_t seed, std::uint32_t count, std::int6
       camera = i;
       s.pkg->composition->view_group = i;
     }
+    OrderScene::Node &n = out.nodes[i], &up = out.nodes[parent];
+    S::NodeT& in = *s.pkg->composition->nodes[i];
+    n.part = in.part = part;
+    if (part == S::Part::Clip) up.clip = std::int32_t(i);
+    if (part == S::Part::Mask) {
+      up.mask = std::int32_t(i), up.isolates = true;
+      up.mask_kind = s.pkg->composition->nodes[parent]->mask_kind = pick(2) ? S::MaskKind::Alpha : S::MaskKind::Luminance;
+    }
+    if (!layers) continue;
+    if (pick(3) == 0) {
+      s.base(i, P::Angle, constant({0.25 * double(pick(24))}));
+      s.base(i, P::Scale, constant({0.5 + 0.25 * double(pick(4)), 0.5 + 0.25 * double(pick(4)), 1}));
+    }
+    if (part == S::Part::Clip) continue;
+    if (pick(8) == 0) n.isolates = in.isolate = true;
+    if (part != S::Part::Mask && pick(6) == 0) n.blend = in.blend = pick(2) ? S::BlendMode::Multiply : S::BlendMode::Screen;
   }
   // Who may stand beside whom.
   for (std::uint32_t i = 1; i < count; ++i) {
@@ -142,7 +273,7 @@ inline OrderScene order_scene(std::uint32_t seed, std::uint32_t count, std::int6
     std::vector<std::pair<std::uint32_t, bool>> by;
     for (std::uint32_t k = 1 + pick(3); k-- > 0;) {
       const std::uint32_t n = 1 + pick(count - 1);
-      if (n == i || out.holds(i, n) || out.holds(n, i) || out.leads(n, i)) continue;
+      if (n == i || out.holds(i, n) || out.holds(n, i) || out.leads(n, i) || out.stays(i, n)) continue;
       by.emplace_back(n, pick(2) == 0);
       out.order_by(i, by);
     }
@@ -173,6 +304,11 @@ inline OrderScene order_scene(std::uint32_t seed, std::uint32_t count, std::int6
     n.order.assign(std::size_t(frames), 0);
     if (!n.by.empty())
       value(i, P::Order, n.order, 0, [&] { return double(pick(std::uint32_t(n.by.size()) + 1)); });
+    if (layers && n.part != S::Part::Clip && pick(3) == 0) {
+      const std::size_t tracks = s.pkg->composition->tracks.size();
+      value(i, P::LayerOpacity, n.layer, 1, [&] { return 0.25 * double(1 + pick(4)); });
+      n.isolates = n.isolates || n.layer[0] != 1 || s.pkg->composition->tracks.size() != tracks;
+    }
   }
   if (camera) {
     const std::uint32_t pan = s.frames(frames);

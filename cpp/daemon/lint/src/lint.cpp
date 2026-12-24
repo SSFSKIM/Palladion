@@ -31,12 +31,14 @@ namespace {
 // ---------------------------------------------------------------- thresholds
 
 constexpr double kLasts = 1.0;      // a contact on screen this long in all is one a viewer sees
+constexpr double kDips = 0.3;       // a text that goes past the edge and comes back: this long is seen
 constexpr double kReadable = 0.5;   // below this opacity a text or a line is arriving or leaving
-constexpr double kOpaque = 0.8;     // a fill at least this opaque hides what is under it
+constexpr double kOpaque = 0.75 - 1e-6;  // a fill at least this opaque, a text's backing as Manim makes it, hides what is under it
 constexpr double kMargin = 0.01;    // frame units, a pixel at 1080p: ink that close is cut by the last row
 constexpr double kOverlap = 0.15;   // of the smaller letter's box, on both axes: letters that touch are not this
 constexpr double kDeadAir = 4.0;    // seconds with nothing moving and nothing said: a viewer thinks it stopped
 constexpr double kHidden = 0.25;    // of a letter's ink: with less gone it still reads
+constexpr double kSolid = 0.98;     // a fill at least this opaque leaves nothing to see under it
 
 // ---------------------------------------------------------------- one instant
 
@@ -51,6 +53,7 @@ struct Lasting {
   std::int64_t first = std::numeric_limits<std::int64_t>::max(), last = 0;  // frames
   std::size_t samples = 0;
   Hit hit{0, 0, -1e9, Hit::Edge};  // who met whom at the first, how much and how at the worst
+  bool enough = false;  // to be told of, however short
 
   void add(const Lasting& o) {
     if (o.first < first) first = o.first, hit.text = o.hit.text, hit.other = o.hit.other;
@@ -63,6 +66,10 @@ struct Lasting {
 // One for a finding's code and the two nodes, whichever is on top.
 using Contacts = std::map<std::tuple<std::string_view, std::uint32_t, std::uint32_t>, Lasting>;
 
+// By text, how far past the frame's edge it is at each instant it is readable, without end where it
+// is all outside.
+using Edges = std::map<std::uint32_t, std::vector<std::pair<std::size_t, double>>>;
+
 const char* code_of(Hit::Kind k) {
   return k == Hit::Overlap ? "TEXT_OVERLAP" : k == Hit::Edge ? "TEXT_PAST_FRAME" : "TEXT_STRUCK";
 }
@@ -71,11 +78,15 @@ struct Seen {
   std::vector<char> painted;  // has geometry and a paint of its own, shown or not
   std::vector<char> drawn;    // painted this frame, at any opacity
   std::vector<char> reached;  // and with some of it inside the frame
+  std::vector<char> shown;    // by the first node of its line: and with some of that not under a solid shape
+  std::vector<std::pair<std::int64_t, std::uint32_t>> cover;  // the first frame it was all covered in, and by what
 
-  explicit Seen(std::size_t nodes) : painted(nodes), drawn(nodes), reached(nodes) {}
+  explicit Seen(std::size_t nodes)
+      : painted(nodes), drawn(nodes), reached(nodes), shown(nodes), cover(nodes, {std::numeric_limits<std::int64_t>::max(), 0}) {}
   void add(const Seen& o) {
     for (std::size_t i = 0; i < painted.size(); ++i)
-      painted[i] |= o.painted[i], drawn[i] |= o.drawn[i], reached[i] |= o.reached[i];
+      painted[i] |= o.painted[i], drawn[i] |= o.drawn[i], reached[i] |= o.reached[i], shown[i] |= o.shown[i],
+          cover[i] = std::min(cover[i], o.cover[i]);
   }
 };
 
@@ -91,11 +102,27 @@ bool touches(const Box& b, const Box& frame) {
   return b.x1 >= frame.x0 && b.x0 <= frame.x1 && b.y1 >= frame.y0 && b.y0 <= frame.y1;
 }
 
-void look(const eval::EvaluatedScene& s, const Box& frame, Ink& ink, Seen& seen) {
+// By node, the first of those that are judged together for being seen: a source line's, a text's by
+// itself. Of a grid's lines, or an illustration's parts, some may lie outside, or under the others.
+std::vector<std::uint32_t> lines_of(const Elements& e) {
+  std::vector<std::uint32_t> out(e.nodes.size());
+  std::map<std::pair<std::string, std::uint32_t>, std::uint32_t> first;
+  for (std::uint32_t i = 0; i < out.size(); ++i) {
+    const S::Provenance* p = e.nodes[i]->provenance();
+    out[i] = e.whole[i] >= 0 ? std::uint32_t(e.whole[i])
+             : p && p->file() ? first.try_emplace({p->file()->str(), p->line()}, i).first->second : i;
+  }
+  return out;
+}
+
+// What is drawn at `at`, where, and under what. What a line is known to show is not looked at again.
+void look(const Elements& e, const std::vector<std::uint32_t>& line, const eval::EvaluatedScene& s, std::int64_t at, const std::vector<std::uint32_t>& order,
+          const Box& frame, Ink& ink, Seen& seen) {
   using K = eval::NodeGeometry::Kind;
+  std::vector<std::uint32_t> here;  // in the frame, and not known to be shown
   for (std::uint32_t i = 0; i < s.nodes.size(); ++i) {
     const eval::EvaluatedNode& n = s.nodes[i];
-    if (n.geometry.kind == K::None || n.bounds.empty()) continue;
+    if (n.geometry.kind == K::None || n.bounds.empty() || e.unpainted[i]) continue;
     if (n.geometry.kind == K::Trail && !n.geometry.last) continue;  // nothing traced yet
     const bool on_screen = flat(n);
     const double half = half_stroke(n);
@@ -103,9 +130,48 @@ void look(const eval::EvaluatedScene& s, const Box& frame, Ink& ink, Seen& seen)
     seen.painted[i] = 1;
     if (!n.visible || !eval::opacity_shows(n.opacity)) continue;
     seen.drawn[i] = 1;
-    if (seen.reached[i]) continue;
+    if (seen.shown[line[i]]) continue;
     // A box of NaNs or without end is not one to call outside.
-    if (!on_screen || std::isnan(n.bounds.max[0]) || touches(ink.box(s, i).grown(half), frame)) seen.reached[i] = 1;
+    if (on_screen && std::isnan(n.bounds.max[0])) seen.reached[i] = seen.shown[line[i]] = 1;
+    else if (!on_screen || touches(ink.box(s, i).grown(half), frame)) seen.reached[i] = 1, here.push_back(i);
+  }
+  if (here.empty()) return;
+
+  struct Cover {
+    std::uint32_t node;
+    std::size_t at;  // its place in paint order
+    Box box;
+    std::optional<Outline> made = {};
+  };
+  std::vector<Cover> covers;
+  std::vector<std::size_t> place(s.nodes.size());
+  for (std::size_t k = 0; k < order.size(); ++k) {
+    const std::uint32_t i = order[k];
+    place[i] = k;
+    if (e.text[i] >= 0 || !flat(s.nodes[i]) || ink.hiding(s, i) < kSolid) continue;
+    if (const Box b = ink.box(s, i); b.width() > 0 && b.height() > 0) covers.push_back({i, k, b});
+  }
+  // The largest first: a thing under a full-frame sheet and a card is told of the sheet.
+  std::stable_sort(covers.begin(), covers.end(), [](const Cover& a, const Cover& b) {
+    return a.box.width() * a.box.height() > b.box.width() * b.box.height();
+  });
+  for (const std::uint32_t i : here) {
+    if (seen.shown[line[i]]) continue;
+    const bool on_screen = flat(s.nodes[i]);
+    const double half = half_stroke(s.nodes[i]);
+    const Box whole = on_screen ? ink.box(s, i).grown(half) : frame;  // what is not flat lies under all that is
+    const Box part = whole.common(frame);
+    std::optional<Outline> own;
+    const auto over = std::find_if(covers.begin(), covers.end(), [&](Cover& c) {
+      if (c.node == i || (on_screen && c.at < place[i]) || !c.box.holds(part, 1e-6)) return false;
+      if (!c.made) c.made = ink.outline(s, c.node);
+      if (hides(*c.made, outline_of(part))) return true;
+      if (!on_screen || half || !frame.holds(whole)) return false;
+      if (!own) own = ink.outline(s, i);
+      return hides(*c.made, *own);
+    });
+    if (over == covers.end()) seen.shown[line[i]] = 1;
+    else seen.cover[i] = std::min(seen.cover[i], {at, over->node});
   }
 }
 
@@ -124,9 +190,8 @@ bool struck_out(double width, bool filled, const Box& box, const Outline& shape,
 }
 
 // The contacts at one instant.
-std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, const Box& frame, Ink& ink) {
-  const std::vector<std::uint32_t> order = paint_order(e.children, e.roots, e.ordered, s);
-
+std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, const std::vector<std::uint32_t>& order,
+                          const Box& frame, Ink& ink, std::size_t instant, Edges& edges) {
   struct Text {
     Outline letters;
     Box box, drawn;      // of the letters, and with their strokes
@@ -165,7 +230,7 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
       const Box b = ink.box(s, i);
       if (b.empty()) continue;
       if (e.axes[i] >= 0 && past_edge(b) > -kMargin) running_off.insert(e.axes[i]);
-      if (!e.grid[i]) shapes.push_back({i, at, stroke >= kReadable, hiding(*e.nodes[i], n) >= kOpaque, eval::stroke_width(n), b});
+      if (!e.grid[i]) shapes.push_back({i, at, stroke >= kReadable, ink.hiding(s, i) >= kOpaque, eval::stroke_width(n), b});
     }
   }
   std::erase_if(texts, [](const auto& t) { return t.second.letters.empty(); });
@@ -185,8 +250,9 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
   std::vector<Hit> hits;
   for (auto a = texts.begin(); a != texts.end(); ++a) {
     const Text& t = a->second;
-    if (!running_off.contains(e.axes[a->first])) {  // an axis's own numerals run off with it
+    if (!running_off.contains(e.axes[a->first]) || e.names_axis(a->first)) {  // an axis's own numerals run off with it
       const double past = past_edge(t.drawn);
+      edges[a->first].emplace_back(instant, t.drawn.meets(frame) ? past : std::numeric_limits<double>::infinity());
       if (past > -kMargin && !unseen(t.drawn.common(frame), t.at, nullptr)) hits.push_back({a->first, a->first, past, Hit::Edge});
     }
     for (auto b = std::next(a); b != texts.end(); ++b) {
@@ -260,6 +326,7 @@ struct Worker {
   Ink ink;
   Seen seen;
   Contacts lasting;
+  Edges edges;
 };
 
 std::string seconds(double v) {
@@ -394,28 +461,50 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
 
   // -- contacts, at instants a tenth of a second apart ---------------------------------------
   const Instants instants(grid, frames);
+  const std::vector<std::uint32_t> line = lines_of(e);
   std::list<Worker> workers;
   std::mutex mutex;
   auto worker = [&] {
     const std::lock_guard lock(mutex);
-    return &workers.emplace_back(Ink(evaluator, *c), Seen(e.nodes.size()), Contacts());
+    return &workers.emplace_back(Ink(evaluator, *c), Seen(e.nodes.size()), Contacts(), Edges());
   };
   in_parallel(instants.count(), worker, [&](std::size_t k, Worker* w) {
     const std::int64_t first = instants.frame(k), last = std::min(frames, instants.frame(k + 1)) - 1;
-    const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(first));
-    for (const Hit& h : contacts(e, s, frame, w->ink))
+    const eval::EvaluatedScene s = seen_at(evaluator, *c, grid.frame_start(first));
+    const std::vector<std::uint32_t> order = paint_order(e.children, e.roots, e.ordered, s);
+    for (const Hit& h : contacts(e, s, order, frame, w->ink, k, w->edges))
       w->lasting[{code_of(h.kind), std::min(h.text, h.other), std::max(h.text, h.other)}].add({first, last, 1, h});
-    look(s, frame, w->ink, w->seen);
+    look(e, line, s, first, order, frame, w->ink, w->seen);
   });
   Contacts lasting;
+  Edges edges;
   Seen seen(e.nodes.size());
   for (const Worker& w : workers) {
+    for (const auto& [text, at] : w.edges) edges[text].insert(edges[text].end(), at.begin(), at.end());
     for (const auto& [key, l] : w.lasting) lasting[key].add(l);
     seen.add(w.seen);
   }
 
+  // Past the edge for less than that is a text sliding in or out, or fading as it goes, unless it
+  // comes from inside the frame and goes back: a label that follows something too close to the edge.
+  for (auto& [text, at] : edges) {
+    const auto told = lasting.find({code_of(Hit::Edge), text, text});
+    if (told == lasting.end() || told->second.samples >= instants.in(kLasts)) continue;
+    std::sort(at.begin(), at.end());
+    std::size_t dips = 0;
+    for (std::size_t k = 0, end; k < at.size(); k = end) {
+      end = k + 1;
+      if (at[k].second <= 0 || std::isinf(at[k].second)) continue;
+      while (end < at.size() && at[end].second > 0 && !std::isinf(at[end].second) && at[end].first == at[end - 1].first + 1) ++end;
+      const bool from_inside = k > 0 && at[k - 1].first + 1 == at[k].first && at[k - 1].second <= 0;
+      const bool back = end < at.size() && at[end - 1].first + 1 == at[end].first && at[end].second <= 0;
+      if (from_inside && back) dips += end - k;
+    }
+    if (dips >= instants.in(kDips)) told->second.enough = true;
+  }
+
   for (const auto& [key, l] : lasting) {
-    if (l.samples < instants.in(kLasts)) continue;
+    if (!l.enough && l.samples < instants.in(kLasts)) continue;
     const auto& [text, other, measured, kind] = l.hit;
     const double held = double(l.samples) * instants.seconds;
     const std::string when = " for " + seconds(held) + " (frames " + std::to_string(l.first) + " to " + std::to_string(l.last) + ")";
@@ -474,42 +563,48 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
   dead_air(package, evaluator, diagnostics);
 
   // -- never seen -------------------------------------------------------------------------------
-  // Judged by source line, a text by itself: of a grid's lines, or an illustration's parts, some
-  // may lie outside.
   struct Line {
-    std::uint32_t first;
+    std::uint32_t first = 0;  // with ink
     std::size_t count = 0;
     bool painted = false, drawn = false, reached = false, helper = false;
+    std::pair<std::int64_t, std::uint32_t> cover{std::numeric_limits<std::int64_t>::max(), 0};
   };
   auto by_line = [&] {
-    std::map<std::tuple<std::string, std::uint32_t, std::int32_t>, Line> lines;
+    std::map<std::uint32_t, Line> lines;  // by the first node of each
     for (std::uint32_t i = 0; i < e.nodes.size(); ++i) {
       const S::Node& n = *e.nodes[i];
       const bool has_ink = n.kind_type() == S::NodeKind::Path2D || n.kind_type() == S::NodeKind::Glyph ||
                            n.kind_type() == S::NodeKind::Text || n.kind_type() == S::NodeKind::Equation ||
                            n.kind_type() == S::NodeKind::Surface;
-      if (!has_ink) continue;
-      const std::uint32_t owner = e.text[i] >= 0 ? std::uint32_t(e.text[i]) : i;
-      const S::Provenance* p = e.nodes[owner]->provenance();
-      const bool alone = e.text[i] >= 0 || !p || !p->file();
-      Line& l = lines.try_emplace({p && p->file() ? p->file()->str() : "", p ? p->line() : 0,
-                                   alone ? std::int32_t(owner) : -1}, Line{owner}).first->second;
-      ++l.count;
+      if (!has_ink || seen.shown[line[i]]) continue;
+      Line& l = lines[line[i]];
+      if (!l.count) l.first = e.whole[i] >= 0 ? line[i] : i;
+      l.count = e.whole[i] >= 0 ? 1 : l.count + 1;
       l.painted |= seen.painted[i] != 0;
       l.drawn |= seen.drawn[i] != 0;
       l.reached |= seen.reached[i] != 0;
-      l.helper |= e.helper[i] || e.helper[owner];  // a number is read by its group
+      l.cover = std::min(l.cover, seen.cover[i]);
+      l.helper |= e.helper[i] || (e.whole[i] >= 0 && e.helper[std::uint32_t(e.whole[i])]);  // a number is read by its group
     }
-    std::erase_if(lines, [](const auto& l) { return !l.second.painted || l.second.reached || (l.second.helper && !l.second.drawn); });
+    std::erase_if(lines, [](const auto& l) { return !l.second.painted || (l.second.helper && !l.second.drawn); });
     return lines;
   };
   auto unseen = by_line();
   if (unseen.empty()) return;
   // The frames between: something may show for less than a tenth of a second. Paint that exists only
   // there, on an element that never reaches the frame, is not looked for: no instant had it painted.
+  Seen so_far = seen;
+  for (const std::uint32_t l : line) so_far.shown[l] |= !unseen.contains(l);
   workers.clear();
-  in_parallel(std::size_t(frames), worker, [&](std::size_t f, Worker* w) {
-    if (!instants.look_at(std::int64_t(f))) look(evaluator.evaluate(grid.frame_start(std::int64_t(f))), frame, w->ink, w->seen);
+  in_parallel(std::size_t(frames), [&] {
+    Worker* w = worker();
+    w->seen = so_far;  // only what is in question is looked at
+    return w;
+  }, [&](std::size_t f, Worker* w) {
+    const auto at = std::int64_t(f);
+    if (instants.look_at(at)) return;
+    const eval::EvaluatedScene s = seen_at(evaluator, *c, grid.frame_start(at));
+    look(e, line, s, at, paint_order(e.children, e.roots, e.ordered, s), frame, w->ink, w->seen);
   });
   for (const Worker& w : workers) seen.add(w.seen);
   unseen = by_line();
@@ -517,11 +612,33 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
   std::set<std::string> read;
   for (std::uint32_t i = 0; i < e.nodes.size(); ++i)
     if (e.text[i] >= 0 && seen.drawn[i]) read.insert(e.words(std::uint32_t(e.text[i])));
-  for (const auto& [key, l] : unseen) {
-    if (const std::string words = e.words(l.first); !l.drawn && !words.empty() && read.contains(words)) continue;
-    const std::string many = l.count > 1 && std::get<2>(key) < 0 ? " and " + std::to_string(l.count - 1) + " more from this line" : "";
-    report(l.drawn ? "OFF_FRAME" : "NEVER_SHOWN", l.first,
-           e.name(l.first) + many + (l.drawn ? ": outside the frame whenever drawn" : ": drawn in no frame"), 0, frames - 1);
+  std::map<std::pair<std::string, std::uint32_t>, std::vector<std::pair<std::uint32_t, const Line*>>> covered;  // -> a cover's line
+  for (const auto& [_, l] : unseen) {
+    const std::uint32_t first = l.first;
+    if (l.reached) {
+      const std::string place = e.where(l.cover.second);
+      covered[{place, place.empty() ? l.cover.second : 0}].emplace_back(first, &l);
+      continue;
+    }
+    if (const std::string words = e.words(first); !l.drawn && !words.empty() && read.contains(words)) continue;
+    const std::string many = l.count > 1 ? " and " + std::to_string(l.count - 1) + " more from this line" : "";
+    report(l.drawn ? "OFF_FRAME" : "NEVER_SHOWN", first,
+           e.name(first) + many + (l.drawn ? ": outside the frame whenever drawn" : ": drawn in no frame"), 0, frames - 1);
+  }
+  // Told of the cover, once for all it hides: that is what lies in the wrong place.
+  for (auto& [place, what] : covered) {
+    std::sort(what.begin(), what.end());
+    std::uint32_t cover = what[0].second->cover.second;
+    std::string named;
+    std::size_t rest = 0;
+    for (std::size_t k = 0; k < what.size(); ++k) {
+      const auto& [first, l] = what[k];
+      cover = std::min(cover, l->cover.second);
+      rest += l->count - (k < 3);
+      if (k < 3) named += (k ? ", " : "") + e.name(first) + (e.where(first).empty() ? "" : " (" + e.where(first) + ")");
+    }
+    report("COVERED", cover, e.name(cover) + " hides " + named + (rest ? " and " + std::to_string(rest) + " more" : "") +
+                                 " in every frame they are in: nobody sees them", 0, frames - 1);
   }
 }
 

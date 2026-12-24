@@ -3,12 +3,12 @@
 // of CPU for ten minutes of sound.
 #pragma once
 
+#include "palladion/media/sound_work.h"
+
 #include <algorithm>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <span>
-#include <thread>
 #include <vector>
 
 namespace palladion::media {
@@ -40,16 +40,7 @@ inline constexpr size_t kStretch = 10 * size_t(kMixRate), kEarly = kMixRate;
 
 template <class Work>  // work(first, end)
 void stretches(size_t n, const Work& work) {
-    const size_t count = (n + kStretch - 1) / kStretch;
-    std::atomic<size_t> next{0};
-    const auto run = [&] {
-        for (size_t i; (i = next++) < count;) work(i * kStretch, std::min(n, (i + 1) * kStretch));
-    };
-    std::vector<std::thread> threads;
-    for (size_t t = std::min<size_t>({16, count, std::max(1u, std::thread::hardware_concurrency())}); t-- > 1;)
-        threads.emplace_back(run);
-    run();
-    for (std::thread& t : threads) t.join();
+    soundWork((n + kStretch - 1) / kStretch, 16, [&](size_t i) { work(i * kStretch, std::min(n, (i + 1) * kStretch)); });
 }
 
 }  // namespace palladion::media

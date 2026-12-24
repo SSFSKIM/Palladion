@@ -3,9 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <map>
 
 #include "ink.h"
+#include "palladion/eval/reads.h"
 #include "sweep.h"
 
 namespace palladion::daemon::lint {
@@ -26,26 +26,33 @@ std::uint64_t mix(std::uint64_t h, double v) {
   return mix(h, std::uint64_t(std::isnan(v) ? 1 : std::llround(std::clamp(v, -1e9, 1e9) * 1e4)));
 }
 
-std::uint64_t mix(std::uint64_t h, const eval::EvaluatedGradient& g) {
+std::uint64_t mix(std::uint64_t h, const eval::EvaluatedPaint& g) {
   h = mix(h, std::uint64_t(g.kind) | std::uint64_t(g.spread) << 8 | std::uint64_t(g.interpolation) << 16 | std::uint64_t(g.premultiplied) << 24);
   const auto all = [&](const auto& values) {
     for (double v : values) h = mix(h, v);
   };
-  all(g.color), all(g.place), all(g.from), all(g.to);
+  all(g.color), all(g.place), all(g.from), all(g.to), all(g.sigma);
+  h = mix(mix(h, g.alpha), std::uint64_t(g.tinted) | std::uint64_t(g.inverse) << 1 | std::uint64_t(g.pixelated) << 2);
+  for (const std::uint8_t b : g.image.bytes) h = mix(h, std::uint64_t(b));
   for (const auto& stop : g.stops) h = mix(h, stop.place), all(stop.color);
   return h;
 }
 
+// A path without a source, filled with a whole blurred picture.
+bool whole(const eval::EvaluatedNode& n) {
+  return n.geometry.kind == K::None && n.paints && n.paints->fill && n.paints->fill->kind == eval::EvaluatedPaint::Kind::Soft;
+}
+
 // What a node looks like at an instant, 0 when it is not drawn: equal values are one picture of it.
 std::uint64_t look(const eval::EvaluatedNode& n) {
-  if (n.geometry.kind == K::None || !n.visible || !eval::opacity_shows(n.opacity)) return 0;
+  if ((n.geometry.kind == K::None && !whole(n)) || !n.visible || !eval::opacity_shows(n.opacity)) return 0;
   if (n.geometry.kind == K::Trail && !n.geometry.last) return 0;  // nothing traced yet
   const bool solid = n.geometry.kind == K::Mesh || n.geometry.kind == K::Kernel;
   const double width = eval::stroke_width(n);
   if (!solid && !eval::fill_shows(n[P::FillOpacity][0]) && !eval::stroke_shows(width, n[P::StrokeOpacity][0])) return 0;
   std::uint64_t h = mix(mix(std::uint64_t(n.geometry.kind), n.opacity), width);
   for (double v : n.world) h = mix(h, v);
-  for (P p : solid ? std::initializer_list<P>{P::BaseColor, P::Emission, P::Metalness, P::Roughness}
+  for (P p : solid ? std::initializer_list<P>{P::BaseColor, P::ColorByShare, P::Emission, P::Metalness, P::Roughness}
                    : std::initializer_list<P>{P::FillColor, P::FillOpacity, P::StrokeColor, P::StrokeOpacity})
     for (double v : n[p]) h = mix(h, v);
   if (n.paints)
@@ -63,29 +70,6 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
   return h | 1;
 }
 
-// What a surface's points are computed from beside its own parameters: the time, and the reads its
-// graph takes. One per thread, each graph walked once.
-class Inputs {
- public:
-  explicit Inputs(const eval::SceneEvaluator& evaluator) : evaluator_(evaluator) {}
-  std::uint64_t mixed(std::uint64_t h, const eval::EvaluatedNode& n, const eval::EvaluatedScene& s) {
-    const auto [it, fresh] = leaves_.try_emplace(n.geometry.resource);
-    if (fresh)
-      if (const auto bytes = evaluator_.resource(n.geometry.resource))
-        for (const S::ExprNode* x : *flatbuffers::GetRoot<S::ExprGraph>(bytes->data())->nodes()) {
-          if (x->op() == S::ExprOp::Time) it->second.push_back(kTime);
-          if (x->op() == S::ExprOp::Read) it->second.push_back(x->index());
-        }
-    for (std::uint32_t leaf : it->second) h = mix(h, leaf == kTime ? eval::FrameGrid::seconds(s.time) : s.reads[leaf]);
-    return h;
-  }
-
- private:
-  static constexpr std::uint32_t kTime = 0xFFFFFFFF;
-  const eval::SceneEvaluator& evaluator_;
-  std::map<ir::Hash, std::vector<std::uint32_t>> leaves_;
-};
-
 // What each node looks like at the k-th of `count` frames, `frame(k)`, 0 when it is not seen, given to
 // `take(k, looks)` on a few threads. `framed`: nor when it is flat and outside the frame.
 template <class Frame, class Take>
@@ -93,22 +77,32 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
                bool framed, const Take& take) {
   const auto& nodes = *c.nodes();
   const std::uint32_t n = nodes.size();
-  std::vector<std::vector<std::uint32_t>> children(n);
+  std::vector<std::vector<std::uint32_t>> children(n), below(n);  // `below`: whatever part a child is
   std::vector<std::uint32_t> roots, view;  // `view`: what every solid's picture depends on
+  std::vector<std::uint32_t> acts;          // the nodes that are, or lie in, a clip or a mask, or fade what they draw as one
+  std::vector<char> in_part(n, 0), fades(n, 0);
+  if (const auto* tracks = c.tracks())
+    for (const S::Track* t : *tracks)
+      if (t->property() == P::LayerOpacity && t->node() < n) fades[t->node()] = 1;
   for (std::uint32_t i = 0; i < n; ++i) {
-    nodes[i]->parent() < 0 ? roots.push_back(i) : children[std::size_t(nodes[i]->parent())].push_back(i);
+    const std::int32_t up = nodes[i]->parent();
+    if (up >= 0) below[std::size_t(up)].push_back(i);
+    in_part[i] = !eval::takes_room(nodes[i]->part()) || (up >= 0 && in_part[std::size_t(up)]);
+    if (nodes[i]->part() == S::Part::Source) {
+      // no frame paints it: a change of it shows in what the pictures of it paint
+    } else if (up < 0)
+      roots.push_back(i);
+    else if (nodes[i]->part() == S::Part::Content)  // nobody sees a clip's or a mask's ink, only what it leaves
+      children[std::size_t(up)].push_back(i);
+    if (in_part[i] || fades[i]) acts.push_back(i);
     if (nodes[i]->kind_type() == S::NodeKind::Camera || nodes[i]->kind_type() == S::NodeKind::Light) view.push_back(i);
   }
 
   const std::vector<eval::Ordered> ordered = eval::ordered_nodes(c);
 
   const eval::FrameGrid& grid = evaluator.grid();
-  struct Own {
-    Ink ink;
-    Inputs inputs;
-  };
-  in_parallel(count, [&] { return Own{Ink(evaluator, c), Inputs(evaluator)}; }, [&](std::size_t k, Own& own) {
-    const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(frame(k)));
+  in_parallel(count, [&] { return Ink(evaluator, c); }, [&](std::size_t k, Ink& ink) {
+    const eval::EvaluatedScene s = seen_at(evaluator, c, grid.frame_start(frame(k)));
     std::vector<std::uint64_t> out(n);
     std::uint64_t seen_from = 0;
     for (std::uint32_t i : view) {
@@ -117,25 +111,61 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
         continue;
       }
       for (double v : s.nodes[i].world) seen_from = mix(seen_from, v);
-      for (P p : {P::VerticalFov, P::OrthoHeight, P::ExposureEv100, P::LightColor, P::Illuminance})
+      for (P p : {P::VerticalFov, P::OrthoHeight, P::ExposureEv100, P::LightColor, P::Illuminance, P::Power, P::HorizonColor, P::GroundColor})
         for (double v : s.nodes[i][p]) seen_from = mix(seen_from, v);
+    }
+    // What a clip, a mask or a fade does to the picture of everything in its group.
+    std::vector<std::uint64_t> effect(acts.empty() ? 0 : n);
+    for (std::uint32_t i : acts) {
+      eval::EvaluatedNode x = s.nodes[i];
+      std::uint32_t at = i;  // the group it acts on
+      if (in_part[i]) {
+        if (nodes[i]->part() == S::Part::Clip) x.opacity = x.properties[std::size_t(P::FillOpacity)][0] = 1;
+        while (eval::takes_room(nodes[at]->part())) at = std::uint32_t(nodes[at]->parent());
+        at = std::uint32_t(nodes[at]->parent());
+      }
+      effect[at] = mix(mix(effect[at], in_part[i] ? look(x) : std::uint64_t(0)), x[P::LayerOpacity][0]);
+    }
+    if (!effect.empty()) {  // on all it holds, and on what stands in it beside a node of its own
+      const eval::Beside beside(ordered, [&](std::uint32_t i) -> const eval::EvaluatedNode& { return s.nodes[i]; });
+      const std::vector<std::uint64_t> own = beside.empty() ? std::vector<std::uint64_t>{} : effect;
+      const auto parent = [&](std::uint32_t i) { return nodes[i]->parent(); };
+      for (std::uint32_t i = 0; i < n; ++i) {  // parents precede children
+        if (beside.away(i)) {
+          for (std::uint32_t a : eval::layers_over(i, parent, [&](std::uint32_t m) { return beside.host(m); }))
+            if (a != i && own[a]) effect[i] = mix(effect[i], own[a]);
+        } else if (parent(i) >= 0 && effect[std::size_t(parent(i))]) {
+          effect[i] = mix(effect[i], effect[std::size_t(parent(i))]);
+        }
+      }
     }
     std::vector<std::pair<std::uint32_t, Box>> under;  // flat nodes painted so far
     for (std::uint32_t i : paint_order(children, roots, ordered, s)) {
       const eval::EvaluatedNode& x = s.nodes[i];
       std::uint64_t h = look(x);
       if (!h) continue;
+      if (!effect.empty() && effect[i]) h = mix(h, effect[i]) | 1;
+      if (x.paints)
+        for (const auto* use : {&x.paints->fill, &x.paints->stroke})
+          if (*use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft) {  // and what the picture is of
+            for (const std::uint32_t m : eval::may_hold((*use)->source, below, ordered)) h = mix(h, look(s.nodes[m])) | 1;
+          }
+      if (whole(x)) {
+        out[i] = h;
+        continue;
+      }
       if (!flat(x)) {
-        if (x.geometry.kind == K::Kernel) h = own.inputs.mixed(h, x, s);
+        if (x.geometry.kind == K::Kernel)
+          for (double v : evaluator.surface_inputs(i, s)) h = mix(h, v);
         out[i] = mix(h, seen_from) | 1;
         continue;
       }
-      if (framed && own.ink.off_frame(s, i)) continue;
+      if (framed && ink.off_frame(s, i)) continue;
       out[i] = h;
-      const Box b = own.ink.box(s, i);
+      const Box b = ink.box(s, i);
       if (b.empty()) continue;
       // An opaque fill over an element: from here it is another picture, or none.
-      for (std::uint32_t u : own.ink.cover(s, i, under)) out[u] = 0;
+      for (std::uint32_t u : ink.cover(s, i, under)) out[u] = 0;
       under.emplace_back(i, b);
     }
     take(k, std::move(out));

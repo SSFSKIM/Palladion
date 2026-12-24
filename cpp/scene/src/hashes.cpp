@@ -1,5 +1,7 @@
 #include "palladion/scene/hashes.h"
 
+#include <algorithm>
+
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/leaf4.h"
 
@@ -46,6 +48,16 @@ void draw2_parts(Encoder& e, const Draw2& d) {
     e.raw(g.place.data(), sizeof g.place).raw(g.from.data(), sizeof g.from).raw(g.to.data(), sizeof g.to);
     e.raw(&g.from_radius, sizeof g.from_radius).raw(&g.to_radius, sizeof g.to_radius);
   }
+  if (d.picture) {
+    const PictureUse& u = *d.picture;
+    e.hash(u.soft ? u.soft->hash : u.image).u8(picture_byte(u)).raw(u.place.data(), sizeof u.place);
+  }
+}
+
+void groups_parts(Encoder& e, std::span<const DrawGroup> groups) {
+  e.count(groups);
+  for (const auto& [first, last, mask_first, mask, clipped, isolate, blend, opacity] : groups)  // each field by name
+    e.u32(first).u32(last).u32(mask_first).u8(std::uint8_t(mask)).present(clipped).present(isolate).u8(std::uint8_t(blend)).f32(opacity);
 }
 
 }  // namespace
@@ -62,6 +74,20 @@ Bytes draw2_encoding(const Draw2& d) {
 Hash draw2_hash(const Draw2& d, Bytes* preimage) {
   Encoder e(kDraw2Domain, preimage);
   draw2_parts(e, d);
+  return e.done();
+}
+
+Hash picture_content_hash(const PictureContent& c, Bytes* preimage) {
+  Encoder e(kPictureContentDomain, preimage);
+  groups_parts(e, c.groups);
+  e.hash(draw2_list_hash(kDraw2ListDomain, c.draws.size(),
+                         [&](std::size_t r, std::uint8_t* out) { return encode_draw2(c.draws[r], out); }));
+  return e.done();
+}
+
+Hash soft_picture_hash(const SoftPicture& p, Bytes* preimage) {
+  Encoder e(kSoftPictureDomain, preimage);
+  e.hash(p.content ? p.content->hash : Hash{}).raw(p.sigma.data(), sizeof p.sigma).u8(std::uint8_t(p.light)).present(p.alpha);
   return e.done();
 }
 
@@ -89,7 +115,10 @@ Hash draw3_leaf(const Draw3& d, Bytes* preimage) {
   e.count(d.model).raw(d.model.data(), sizeof(Mat4) * d.model.size());
   const Material& m = d.material;
   e.f32s(m.base_color).f32(m.metalness).f32(m.roughness).f32s(m.emission);
-  e.u8(d.translucent ? 1 : 0).u8(std::uint8_t(d.domain)).u8(d.double_sided ? 1 : 0);
+  const bool shadowless = !d.casts_shadows && d.domain == schema::RadiometricDomain::SceneReferred;
+  e.u8(d.translucent ? 1 : 0).u8(std::uint8_t(d.domain)).u8(std::uint8_t((d.double_sided ? 1 : 0) | (shadowless ? 2 : 0)));
+  if (const auto& c = d.color_by)  // absent: the bytes from before it
+    e.u8(std::uint8_t(c->value)).f32(c->low).f32(c->high).hash(c->stops ? c->stops->hash : Hash{}).f32(c->share);
   return e.done();
 }
 
@@ -114,16 +143,48 @@ Hash view_hash(const View& v, Bytes* preimage) {
   return e.done();
 }
 
+namespace {
+
+/// Suns of the real one's width that cast, and one even sky, all of them still.
+bool usual_light(const Scene3& s) {
+  const auto usual = [](const Lamp& l) {
+    return l.kind == schema::LightKind::Directional && l.angular_size == float(ir::kSunAngularSize) && l.casts_shadows &&
+           l.width == 0 && l.height == 0 && !l.two_sided && l.value.steps.empty();
+  };
+  const SkyValue& sky = s.sky.at(0);
+  return std::all_of(s.lamps.begin(), s.lamps.end(), usual) && s.sky.steps.empty() && s.fill.dark() &&
+         ir::same_light(sky, SkyValue{sky.overhead, sky.overhead, sky.overhead});
+}
+
+}  // namespace
+
 Hash scene3_hash(const Scene3& s, Bytes* preimage) {
   const Hash draws =
       list2_hash(kDraw3ListDomain, s.draws.size(), [&](std::size_t i) -> const Hash& { return s.draws[i].leaf; });
   const Hash cards =
       list2_hash(kCardListDomain, s.cards.size(), [&](std::size_t i) -> const Hash& { return s.cards[i].leaf; });
   Encoder e(kScene3Domain, preimage);
-  e.count(s.lights);
-  for (const Light& l : s.lights) e.f32s(l.direction).f32s(l.color).f32(l.illuminance);
-  e.f32s(s.environment);
+  e.count(s.lamps);
+  for (const Lamp& l : s.lamps) e.f32s(l.value.at(0).direction).f32s(l.value.at(0).color).f32(l.value.at(0).strength);
+  e.f32s(s.sky.at(0).overhead);
   e.hash(draws).hash(cards);
+  if (usual_light(s)) return e.done();  // the bytes from before the rest of it
+  const std::size_t steps = light_steps(s).value_or(1);  // whoever takes light from outside asks this first
+  e.u64(steps);
+  for (std::size_t k = 0; k < steps; ++k) e.hash(light_step_hash(s, k));
+  return e.done();
+}
+
+Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage) {
+  Encoder e(kLightStepDomain, preimage);
+  e.count(s.lamps);
+  for (const Lamp& l : s.lamps) {
+    const LampValue& v = l.value.at(step);
+    e.u8(std::uint8_t(l.kind)).f32(l.angular_size).f32(l.width).f32(l.height).u8(l.two_sided ? 1 : 0).u8(l.casts_shadows ? 1 : 0);
+    e.f32s(v.direction).f32s(v.place).f32s(v.color).f32(v.strength);
+  }
+  const SkyValue& sky = s.sky.at(step);
+  e.f32s(sky.overhead).f32s(sky.horizon).f32s(sky.ground).f32s(s.fill.at(step));
   return e.done();
 }
 
@@ -133,11 +194,12 @@ Hash overlay_list_hash(std::span<const Draw2* const> draws, Bytes* preimage) {
 }
 
 Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& list, Bytes* preimage,
-                       const std::optional<Vec3>& base) {
+                       const std::optional<Vec3>& base, std::span<const DrawGroup> groups) {
   Encoder e(kOverlayStepDomain, preimage);
-  e.u8(std::uint8_t((header ? 1 : 0) | (base ? 2 : 0)));
+  e.u8(std::uint8_t((header ? 1 : 0) | (base ? 2 : 0) | (groups.empty() ? 0 : 4)));
   if (header) e.raw(header->transform.data(), sizeof header->transform).raw(&header->stroke_scale, sizeof(double));
   if (base) e.f32s(*base);
+  if (!groups.empty()) groups_parts(e, groups);
   e.hash(list);
   return e.done();
 }
@@ -148,9 +210,11 @@ Hash list_root(std::string_view domain, std::uint64_t leaves, std::span<const Ha
   return e.done();
 }
 
-Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps, Bytes* preimage) {
+Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps, Bytes* preimage,
+                     schema::Look look) {
   Encoder e(kSectionsDomain, preimage);
   e.hash(view).hash(scene3).count(overlay_steps).hashes(overlay_steps);
+  if (look != schema::Look::Film) e.u8(std::uint8_t(look));
   return e.done();
 }
 

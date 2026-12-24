@@ -7,6 +7,7 @@
 
 #include "frame_keys.h"
 #include "loop_request.h"
+#include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/ir/keys.h"
 #include "palladion/media/loop_sinks.h"
 #include "picture_path.h"
@@ -61,9 +62,10 @@ class LoopPictures final : public PicturePath {
   }
 
  private:
-  // Only a daemon of the loop alone draws pictures through it.
+  // The daemon of the loop alone has no other renderer: it says who has.
   [[noreturn]] static void refuse_elsewhere(const std::string& why) {
-    throw LoopRefusal(why + "; without PALLADION_FRAME_PATH=loop the present renderer draws it");
+    const bool alone = ipc::frame_path_from_env() == ipc::FramePath::Loop;
+    throw LoopRefusal(why + (alone ? "; without PALLADION_FRAME_PATH=loop the present renderer draws it" : ""));
   }
 
   // Opened at the first call.
@@ -90,9 +92,9 @@ class LoopPictures final : public PicturePath {
   // One frame by the worker that then draws it, which has its values at hand.
   std::optional<std::vector<Shown>> describe(std::span<const std::int64_t> frames, ir::Diagnostics& d,
                                              eval::LooseCurves& loose) {
-    if (frames.size() != 1) return describe_frames(scene()->scene, frames, by_.shutter, d, loose);
+    if (frames.size() != 1) return describe_frames(scene()->scene, frames, by_.blur, d, loose);
     ir::Diagnostics said;
-    const auto description = scene()->describe(frames[0], by_.shutter, said);
+    const auto description = scene()->describe(frames[0], by_.blur, said);
     if (!description) {
       for (const ir::Diagnostic& i : said.items()) d.add(*i.code, {}) = i;
       return std::nullopt;
@@ -164,9 +166,9 @@ class LoopPictures final : public PicturePath {
     Running run(by_);
     const auto s = std::make_shared<source::PackageSource>(scene(), std::move(drawn), by.registry, by.preset,
                                                            run.engine.residents(),
-                                                           graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
+                                                           graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, by_.drawing.two_views},
                                                            source::ViewBounds::Whole, source::Positions::Frames,
-                                                           std::span<const ir::Hash>{}, source::Rows::None, by_.g.overlay);
+                                                           std::span<const ir::Hash>{}, by_.g.overlay);
     by_.lap("engine");
     run.add(by_.job_of(by, s, s->positions(), sink, order.many ? loop::Class::Master : loop::Class::Edit));
     run.wait();  // the job calls nothing of this request's from here on; the engine lets go of it by itself

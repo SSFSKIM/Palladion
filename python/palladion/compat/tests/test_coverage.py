@@ -184,6 +184,7 @@ def _scene_replace(method):
 # its method with these; a parameter with a default is left out).
 _P, _Q = (2.0, 1.0, 0.0), (3.0, 2.0, 0.0)
 ARGUMENTS = {
+    "sound_file": lambda: "pop.wav",
     **dict.fromkeys(["mobject", "old_mobject", "new_mobject", "point_or_mobject", "mobject_or_point", "vmobject",
                      "vectorized_mobject", "new_submob"], _path),
     **dict.fromkeys(["value", "width", "height", "depth", "x", "y", "z", "factor", "scale_factor"], lambda: 2.0),
@@ -227,6 +228,9 @@ CALLS = {
     "class:NumberLine.number_to_point": lambda m: m(1.5),
     "class:Axes.coords_to_point": lambda m: m(1.0, 2.0),
     "class:Axes.get_axis_labels": _measured(lambda m: m()),
+    "class:ThreeDAxes.get_axis_labels": _measured(lambda m: m()),
+    "class:ThreeDAxes.get_y_axis_label": _measured(lambda m: m("y")),
+    "class:ThreeDAxes.get_z_axis_label": _measured(lambda m: m("z")),
     "class:PolarPlane.add_coordinates": _measured(lambda m: m()),
     "class:NumberLine.add_numbers": _measured(lambda m: m()),
     "class:NumberLine.add_labels": _measured(lambda m: m({1.0: palladion.MathTex("x")})),

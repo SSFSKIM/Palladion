@@ -337,6 +337,38 @@ TEST(SampledExpr, AProgramRefusesAnUnboundOrNarrowTable) {
   EXPECT_NE(error.find("not bound"), std::string::npos) << error;
 }
 
+/// The evaluator checks a graph before its tables are bound and binds them after (validate.h CheckedExpressions): what
+/// validate finds of the graph with its tables is what it found without them, and sampled_error's word, the first node's.
+TEST(SampledExpr, AGraphCheckedBeforeItsTablesAreBoundIsCheckedAsWithThem) {
+  Builder b;
+  const E x = b.time() * 2.0;
+  const E good = b.sampled(nullptr, 4, x, 1);
+  const E first = b.sampled(nullptr, 7, good + b.param(0), 3);  // of a function of two components
+  b.sampled(nullptr, 4, first, 5);                              // and a later one of three
+  Graph bound = b.graph;
+  bound.tables.emplace(4, table(0, 1, 3, {0, 1, 2, 3, 4, 5}));
+  std::string error;
+  const std::vector<NodeFacts> before = validate(b.graph, error);
+  ASSERT_EQ(before.size(), b.graph.nodes.size()) << error;
+  EXPECT_EQ(sampled_error(b.graph), "");  // no table: a program's to refuse
+  const std::string late = sampled_error(bound);
+  EXPECT_NE(late.find("reads component 5 of a sampled function of 3"), std::string::npos) << late;
+  EXPECT_TRUE(validate(bound, error).empty());
+  EXPECT_EQ(error, late);
+  bound.tables.emplace(7, table(0, 1, 2, {0, 1, 2, 3}));
+  EXPECT_TRUE(validate(bound, error).empty());
+  EXPECT_EQ(error, sampled_error(bound));
+  EXPECT_NE(error.find("reads component 3 of a sampled function of 2"), std::string::npos) << error;
+  bound.tables[4] = table(0, 1, 6, std::vector<double>(12, 0.5));
+  bound.tables[7] = table(0, 1, 4, std::vector<double>(8, 0.5));
+  EXPECT_EQ(sampled_error(bound), "");
+  const std::vector<NodeFacts> after = validate(bound, error);
+  ASSERT_EQ(after.size(), before.size()) << error;
+  for (std::size_t i = 0; i < after.size(); ++i)
+    EXPECT_EQ(std::tie(after[i].has_time, after[i].has_read, after[i].free, after[i].params, after[i].states),
+              std::tie(before[i].has_time, before[i].has_read, before[i].free, before[i].params, before[i].states));
+}
+
 /// The cost of one evaluation beside Add's (reported, not asserted): the value
 /// evaluator over a node of each, 10^6 points.
 TEST(SampledExpr, CostBesideAdd) {

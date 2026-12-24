@@ -56,6 +56,7 @@ void add(uint2 xy, StepRef ref, out float4 ow, out float4 s, out uint4 raw) {
 void compose<let single : bool>(uint3 tid) {
     bool first = (g.flags & FIRST) != 0u, last = (g.flags & LAST) != 0u;
     uint2 xy = (g.lo / 8u) * 8u + tid.xy;
+    if (any(xy >= (g.extent + 7u) / 8u * 8u)) return;  // of a group of 16x16, past the last tile's own padding
     // As in compose.slang, padding belongs to the rectangle of the nearest pixel inside the frame.
     uint2 owner = min(xy, g.extent - 1u);
     if (any(owner < g.lo) || any(owner >= g.hi)) return;
@@ -135,3 +136,15 @@ void csCompositeViews(uint3 tid : SV_DispatchThreadID) { compose<false>(tid); }
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csSingleRunViews(uint3 tid : SV_DispatchThreadID) { compose<true>(tid); }
+
+// For Vulkan (composite.cpp's kWideGroup): on an L4 eight views of Classroom at 4K take 2.85 ms so and 3.11 in groups of
+// 8x8. The threads go 8x8 after 8x8, so that the 32 that run together have 8x4 pixels: with 16x2 a mostly empty picture
+// took a tenth longer than with small groups.
+uint2 inSquare(uint lane) { return uint2(lane & 7u, lane >> 3 & 7u) + 8u * uint2(lane >> 6 & 1u, lane >> 7); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csCompositeViews16(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) { compose<false>(uint3(16u * gid.xy + inSquare(lane), 0u)); }
+
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csSingleRunViews16(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) { compose<true>(uint3(16u * gid.xy + inSquare(lane), 0u)); }

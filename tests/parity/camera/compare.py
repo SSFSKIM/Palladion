@@ -100,6 +100,8 @@ def as_examples_runs_it(env: dict, scratch: Path) -> tuple[Path, dict]:
 
 
 def render_gpu(package: Path, frame: int, png: Path, env: dict) -> dict:
+    """By the present renderer, which pld-tier0 is the CPU's side of."""
+    env = {**env, "PALLADION_FRAME_PATH": "present"}
     p = subprocess.run([str(BIN / "palladion"), "frame", str(package), "--preset", "preview", "--size", SIZE,
                         "--frame", str(frame), "--png", str(png), "--no-cache"], cwd="/", env=env,
                        capture_output=True, text=True)

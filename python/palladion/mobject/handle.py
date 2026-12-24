@@ -53,6 +53,7 @@ from palladion.core.nodes import Morph, _Path2D
 
 from . import in_frame
 from . import manim_math as mm
+from .membership import linked
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
@@ -224,6 +225,7 @@ class Mobject(Placement, StyleMixin):
             call.refuse_members(self, self._submobjects, members)
         _guard_edit(self, membership=True)
         MEMBERSHIP[0] += 1  # before and after: a read in between keys on neither count
+        note_change(self)
         if _EMITTING[0]:
             raise RuntimeError(f"internal: the members of {self!r} changed while the timeline's clips were being "
                                "written; members (an equation's glyphs) are declared before emission starts, at "
@@ -335,7 +337,12 @@ class Mobject(Placement, StyleMixin):
         if not (parts := self._own_values(mobjects)) and mobjects:
             return self
         self._assert_valid_submobjects(parts)
-        self._member_op(("add", parts), mm.list_update(self._submobjects, mm.remove_list_redundancies(list(parts))))
+        old, new = self._submobjects, mm.remove_list_redundancies(list(parts))
+        if linked(self, old) and not any([id(self) in m._parents for m in new]):  # none is a member yet
+            members = [*old, *new]
+        else:
+            members = mm.list_update(old, new)
+        self._member_op(("add", parts), members)
         return self
 
     def insert(self, index: int, mobject) -> None:
@@ -412,6 +419,8 @@ class Mobject(Placement, StyleMixin):
         return Group
 
     def get_family(self, recurse: bool = True) -> list:
+        if not self._submobjects:
+            return [self]
         return mm.remove_list_redundancies([self] + [m for s in self._submobjects for m in s.get_family()])
 
     def family_members_with_points(self) -> list:
@@ -762,6 +771,17 @@ class _Members(list):
 # refuses a read); a layout item group's `_parents` (an object's parents, not its family: a reader
 # keys the chain of owners above from the state itself, never from this count).
 MEMBERSHIP = [0]
+# The handles whose members changed since the list was begun, by id: what a scene asks to know that what it
+# holds is as it left it (`timeline.scene._Beside`). A full list is dropped for a new one, and whoever kept
+# the old one no longer knows.
+CHANGED: list = [[]]
+
+
+def note_change(handle) -> None:
+    if len(CHANGED[0]) >= 4096:
+        CHANGED[0] = []
+    CHANGED[0].append(id(handle))
+
 
 # -- the timeline takes a handle's base (AD2, BASE_EDIT_AFTER_TIMELINE) ---------------------
 _QUIET = [0]  # > 0 while the SDK itself settles a base (the hand-over, a typeset node's centring)
@@ -820,12 +840,16 @@ def take(handles, item) -> None:
 # mark lives while any of them does (its item holds it) and never keeps a node or a dead
 # scene alive, as `_READ_ONLY_NODES`.
 _TAKEN_NODES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# The ids of the nodes that were ever marked, here or as read-only. A node whose id is not among them has no mark;
+# one whose id is may be another, made where a marked one died: the marks themselves say.
+_MARKED_NODES: set[int] = set()
 
 
 def _register_taker(h) -> None:
     """Records `h` as a taker of its node, after the live ones; a taker's record goes when
     the taker does (its weak reference's callback), so the list holds only live takers."""
     node = h.node
+    _MARKED_NODES.add(id(node))
     refs = _TAKEN_NODES.get(node)
     if refs is None:
         refs = _TAKEN_NODES[node] = []
@@ -891,6 +915,7 @@ def read_only(handle, *, owner, why: str) -> None:
         seen.add(id(h))
         h._read_only = (owner, why)
         if h.node is not None:
+            _MARKED_NODES.add(id(h.node))
             _READ_ONLY_NODES[h.node] = weakref.ref(h)
         stack.extend(h._taken_with())
         if not h.__dict__.get("_lazy"):
@@ -909,6 +934,8 @@ def read_only_by(handle):
 
 def read_only_node(node):
     """The read-only handle whose family holds `node` (`read_only`), else None."""
+    if id(node) not in _MARKED_NODES:
+        return None
     ref = _READ_ONLY_NODES.get(node)
     h = ref() if ref is not None else None
     return h if h is not None and "_read_only" in h.__dict__ else None
@@ -956,7 +983,12 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
         call.refuse_edit(handle, "the members" if membership else f"the base ({_authored_method()})")
     if _QUIET[0]:
         return
-    ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
+    held = handle.__dict__
+    if "_taken_by" not in held and "_read_only" not in held and (
+            (node := held.get("node")) is None or id(node) not in _MARKED_NODES):
+        ro = taken = None  # as `_marked` finds of a node that never was
+    else:
+        ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
     if ro is None and taken is None:
         _record_named(handle, membership)
         return
@@ -1038,6 +1070,7 @@ _NOT_RECORDED = {
                 "animation of it is made"),
     "z_index": "z_index is not interpolated: set it before the first animation of it is made",
     "set_z_index": "z_index is not interpolated: set it before the first animation of it is made",
+    "set_blend": "a blend mode does not change during the scene: set it before the first animation of it is made",
     "fix_in_frame": ("an object is held in the frame for the whole scene: call fix_in_frame() where the object is "
                      "made, before the first animation of it is made"),
     "avoid": ("avoidance is stated for the whole scene, not at a point of it: give `avoid(label, ...)` every candidate "

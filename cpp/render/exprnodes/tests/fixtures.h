@@ -282,4 +282,15 @@ inline std::array<SurfaceCase, 2> two_orders() {
   return {a, c};
 }
 
+/// The surfaces of one frame at 4 shutter steps, each too small for a node of its own: of many grids and kernels, with
+/// leaves that change inside the shutter, with leaves that do not, and without any, the seam's cases among them.
+inline std::vector<SurfaceCase> many_surfaces() {
+  std::vector<SurfaceCase> out = seam_surfaces();
+  std::erase_if(out, [](const SurfaceCase& c) { return streams_layout(c.u, c.v, steps_of(c)).bytes() >= kAloneBytes; });
+  for (SurfaceCase& c : two_orders()) out.push_back(std::move(c));
+  std::vector<SurfaceCase> ops = op_surfaces();
+  for (std::size_t i = 0; i < ops.size(); i += 4) out.push_back(std::move(ops[i]));
+  return out;
+}
+
 }  // namespace palladion::render::exprnodes::test

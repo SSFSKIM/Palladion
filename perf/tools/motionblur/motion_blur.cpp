@@ -482,9 +482,10 @@ class Renderer {
     for (int k = 0; k < 3; ++k) {
       const double base = m.base_color[size_t(k)];
       diffuse[k] = base * (1 - m.metalness), f0[k] = .04 + (base - .04) * m.metalness;
-      light[k] = (m.emission[size_t(k)] + W.f->scene3->environment[size_t(k)] * (diffuse[k] * (1 - f0[k]) + f0[k])) * exposure;
+      light[k] = (m.emission[size_t(k)] + W.f->scene3->sky.at(0).overhead[size_t(k)] * (diffuse[k] * (1 - f0[k]) + f0[k])) * exposure;
     }
-    for (const auto& L : W.f->scene3->lights) {
+    for (const auto& lamp : W.f->scene3->lamps) {
+      const auto& L = lamp.value.at(0);
       const V3 l = unit({L.direction[0], L.direction[1], L.direction[2]});
       const double nl = dot(t.normal, l);
       if (!(nl > 0)) continue;
@@ -495,7 +496,7 @@ class Renderer {
       const double w = std::pow(1 - vh, 5);
       for (int k = 0; k < 3; ++k) {
         const double F = f0[k] + (1 - f0[k]) * w;
-        light[k] += ((1 - F) * diffuse[k] / M_PI + F * D * V) * L.color[size_t(k)] * L.illuminance * exposure * nl;
+        light[k] += ((1 - F) * diffuse[k] / M_PI + F * D * V) * L.color[size_t(k)] * L.strength * exposure * nl;
       }
     }
     for (int k = 0; k < 3; ++k) out.light[k] = float(light[k]);

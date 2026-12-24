@@ -11,9 +11,10 @@ function(pld_scene_private_eval target)
 endfunction()
 
 pld_library(pld_scene
-  SOURCES src/hashes.cpp src/description.cpp src/bridge.cpp
+  SOURCES src/hashes.cpp src/description.cpp src/bridge.cpp src/frame_block.cpp
           src/varies.cpp src/presence.cpp src/writer.cpp src/open.cpp src/worker.cpp src/verify.cpp src/scene_cache.cpp
-          src/math_identity.cpp src/leaf4.cpp src/compose.cpp src/compare.cpp src/view_forms.cpp src/readers.cpp src/carry.cpp
+          src/math_identity.cpp src/leaf4.cpp src/path_hasher.cpp src/compose.cpp src/compare.cpp src/view_forms.cpp src/readers.cpp src/carry.cpp
+          src/pictures.cpp
   PUBLIC_DEPS pld_ir pld_eval BLAKE3::blake3)  # BLAKE3 public: encoder.h holds its hasher
 pld_scene_private_eval(pld_scene)
 target_link_libraries(pld_scene PRIVATE ${CMAKE_DL_LIBS})  # math_identity.cpp: dlsym, dladdr
@@ -33,11 +34,11 @@ target_include_directories(pld_scene_key_contract PRIVATE "${CMAKE_SOURCE_DIR}/c
 
 # Records, hashes and their goldens, the bridge over K4's closed-form fixtures (S3's and K6's, by
 # their OBJECT libraries; nothing under tests/reference/ is edited), and validation.
-pld_test(pld_scene_test SOURCES tests/hashes_test.cpp tests/bridge_test.cpp tests/validate_test.cpp tests/leaf4_test.cpp tests/compose_test.cpp
+pld_test(pld_scene_test SOURCES tests/hashes_test.cpp tests/bridge_test.cpp tests/validate_test.cpp tests/leaf4_test.cpp tests/path_hasher_test.cpp tests/compose_test.cpp
   tests/readers_census_test.cpp tests/mirrors_test.cpp
   DEPS pld_scene pld_scene_key_contract pld_closedform_s3 pld_closedform_k6)
 pld_scene_private_eval(pld_scene_test)
-# leaf4_test.cpp reads the many-input routine's prototype (src/blake3_many.h), N1's own.
+# leaf4_test.cpp and path_hasher_test.cpp read the many-input routine's prototype (src/blake3_many.h), N1's own.
 target_include_directories(pld_scene_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(pld_scene_test PRIVATE PLD_SCENE_GOLDENS="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/golden_leaves.txt"
   PLD_SCENE_LEAF4_GOLDENS="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/golden_leaf4.txt"
@@ -55,8 +56,8 @@ function(pld_scene_kit target)
   target_include_directories(${target} PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_CURRENT_SOURCE_DIR}/src")
 endfunction()
 pld_test(pld_scene_corpus_test SOURCES tests/corpus_test.cpp tests/reads_test.cpp tests/generators_test.cpp
-  tests/opening_test.cpp tests/carry_test.cpp tests/pin_traffic_test.cpp tests/redraw_slot_scene_test.cpp tests/linear_path_scene_test.cpp
-  tests/presence_test.cpp
+  tests/opening_test.cpp tests/carry_test.cpp tests/pin_traffic_test.cpp tests/redraw_slot_scene_test.cpp
+  tests/linear_path_scene_test.cpp tests/presence_test.cpp tests/frame_block_test.cpp
   DEPS pld_scene pld_scene_key_contract pld_ir_build)
 pld_scene_kit(pld_scene_corpus_test)
 

@@ -100,9 +100,11 @@ struct Shutter {
 };
 
 /// Writes into a preset's settings what is drawn for the shutter a caller asks for, 0 being "not given". The one place
-/// that chooses how motion blur is made: called where a preset is resolved, before its key is taken, so the key covers
-/// what is drawn. An angle alone leaves the method to the engine; steps alone cover 180 degrees. One step shows the
-/// frame's start whatever the angle, so it is always the whole frame's, and has the key of no blur.
+/// that chooses the steps of motion blur: called where a preset is resolved, before its key is taken, so the key covers
+/// what is drawn. An angle alone leaves the method to the engine: eight steps, whose moving 3D the frame loop on Linux
+/// looks up in two views (daemon/jobs/src/loop_request.cpp, which has a finished video's default too). Steps alone cover
+/// 180 degrees. One step shows the frame's start whatever the angle, so it is always the whole frame's, and has the key of
+/// no blur.
 void choose_shutter(schema::PresetSettingsT& settings, std::uint32_t steps, std::uint32_t angle);
 
 /// When step `step` of `frame`'s shutter opens: floor(step * angle * frame length / (360 * steps)) after the frame's
@@ -215,14 +217,16 @@ struct NodeGeometry {
   Bounds window_bounds{};
 };
 
-/// A gradient as its user paints with it at an instant (package.fbs PaintUse), its degenerate cases taken as SVG 2 has
-/// them.
-struct EvaluatedGradient {
+/// A definition as its user paints with it at an instant (package.fbs PaintUse), a gradient's degenerate cases taken as
+/// SVG 2 has them.
+struct EvaluatedPaint {
   enum class Kind : std::uint8_t {
     None,   // nothing is painted
     Solid,  // one colour everywhere: `color`
     Linear,
     Radial,
+    Soft,   // the blurred picture of node `source`, whose space `place` takes on
+    Image,  // the image `image`, whose unit square `place` takes on
   };
   struct Stop {
     double place = 0;              // in [0, 1], never falling
@@ -237,10 +241,17 @@ struct EvaluatedGradient {
   bool premultiplied = false;
   std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // the gradient's coordinates to the node's local ones
   std::array<double, 3> from{}, to{};              // x, y, radius (0 for a Linear)
+  // Of a Soft and an Image. `interpolation` is a Soft's too.
+  std::uint32_t source = 0;
+  std::array<double, 2> sigma{};
+  double alpha = 1;  // what its source's fades leave of it
+  bool tinted = false, inverse = false, pixelated = false;
+  ir::Hash image;
+  std::array<std::uint32_t, 2> size{};  // the image's, in pixels
 };
 /// What a node's fill and stroke use, each absent where its own colour paints it.
 struct NodePaints {
-  std::optional<EvaluatedGradient> fill, stroke;
+  std::optional<EvaluatedPaint> fill, stroke;
 };
 
 struct EvaluatedNode {
@@ -397,6 +408,8 @@ class SceneEvaluator {
   const FrameGrid& grid() const;
   /// The scene's length in frames: the solved end of its root interval.
   std::int64_t duration() const;
+  /// Whether it has a node that is drawn in the 3D pass: a surface, or a card.
+  bool draws_3d() const;
 
   /// The entity a frame's entity buffer and its snapshot's draws hold for `node` (FD5; the
   /// entries are package.fbs's table Entity): the lowest entry naming the node with sub_element
@@ -466,6 +479,11 @@ class SceneEvaluator {
   /// Bytes a snapshot names by hash: a resource of the package, or a kernel the
   /// evaluator derived from it (an ExprGraph buffer). Nothing for any other hash.
   std::optional<std::span<const std::uint8_t>> resource(const ir::Hash& hash) const;
+
+  /// What the points of `node`'s surface are computed from in `scene` beside its own parameters: the time and the values
+  /// it reads, in its kernel's order. Empty for any other node. The kernel itself names none of them: surfaces of one
+  /// function have one kernel, whatever each reads.
+  std::vector<double> surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const;
 
   /// Lets go of the storage kept for the next frames (their steps' scenes, the builders, the instants' states), which grows
   /// with the scene and the steps: hundreds of MB for a large one. For an evaluator kept with nobody asking it. It changes

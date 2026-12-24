@@ -158,9 +158,15 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
       }
       previous = got;
       previous_frame = f;
-      const auto want = oracle->snapshot(f, mode.shutter, want_d);
-      ++r.oracle_frames;
       const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(mode.shutter.steps) + " steps";
+      ++r.oracle_frames;
+      if (opened->impl().e->pictures) {  // no snapshot holds them: the same writer over full evaluations, nothing kept
+        const auto whole = got ? worker.describe_oracle(f, mode.shutter) : nullptr;
+        const std::string d = !got ? "refused\n" + messages(got_d) : !whole ? "refused by the oracle only" : detail::compare_with_oracle(*got, *whole);
+        if (!d.empty()) ++r.differing, example(at + ": " + d);
+        return;
+      }
+      const auto want = oracle->snapshot(f, mode.shutter, want_d);
       if (!got || !want) {
         if (!got != !want) {
           ++r.refused_one_side;
@@ -203,7 +209,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
         std::vector<ir::Hash> lists;
         for (const auto& st : got->overlay) lists.push_back(st->list);
         if (std::all_of(lists.begin(), lists.end(), [&](const ir::Hash& h) { return h == lists[0]; })) lists.resize(1);
-        contents[pos] = sections_digest(got->view->hash, got->scene3->hash, lists);
+        contents[pos] = sections_digest(got->view->hash, got->scene3->hash, lists, nullptr, got->view->look);
       }
       keys[pos] = ir::frame_key(*flatbuffers::GetRoot<schema::FrameSnapshot>(want->data()));
       described[pos] = 1;
