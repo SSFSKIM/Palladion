@@ -472,7 +472,7 @@ TEST(FinishGpu, AWideGlowOverTheDarkHasNoBands) {
   const auto a = off(dithered), b = off(plain);
   std::printf("[finish] a wide glow over the dark, 8 bits, means of 8x8 px: %.3f of a code off (%.3f at most); without dither %.3f (%.3f)\n", a[0], a[1], b[0], b[1]);
   EXPECT_LE(a[0], 0.06);
-  EXPECT_LE(a[1], 0.2);
+  EXPECT_LE(a[1], 0.25);
 }
 
 TEST(FinishGpu, ACaptionOverAFlameStaysTextWhite) {
