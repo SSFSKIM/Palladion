@@ -15,7 +15,8 @@
 //   Output layout optional: the size of each byte component of its output ports, cheaply, from the same inputs as
 //                 Sizes. The instance lays a product out, and asks the resolver for it, from the form, the raster and
 //                 this, before anything is sized; absent, a byte component is its record size times the raster.
-//   Sizes         at instantiation: each own slot's size, or its capacity where the GPU fills it; the band and tile
+//   Sizes         at instantiation: each own slot's size, or its capacity where the GPU fills it; the slots this frame
+//                 has none of (Sizes::absent), with which the passes that write nothing else go; the band and tile
 //                 counts. From the node's raster extent, its values and the frame's own data (a capacity the CPU can
 //                 count exactly from the frame is counted), the learned capacities and the split sizes. Called once
 //                 per work the instance records (a produced node, a taken chain, an ids shadow, a retry's
@@ -372,7 +373,7 @@ inline constexpr std::string_view kTexels = "texels";
 /// pass is not emitted and charged nothing. It may have none only where every slot it writes is covered by a
 /// complementary set (Fragment::complements) with a member emitted this frame (it has chunks and its repeat axis at
 /// least one repetition); any other pass at an extent of 0, one with a combine included, is refused by name when
-/// lowered (L5.chunks). An axis whose combine would
+/// lowered (L5.chunks); a slot the frame has none of (Sizes::absent) needs no writer. An axis whose combine would
 /// depend on the number of chunks (a tree of floating-point partials) writes its partials per `finest` units, taking
 /// `finest` from a shape parameter so it is in the node's key, and then no cut changes a byte. Phase 2's cut by sample
 /// count is this declaration with samples as the axis.
@@ -399,14 +400,16 @@ struct PassTemplate {
   /// Sizes::slots gives the bytes of one row, and every pass the lowering emits of this template, one per repetition,
   /// rectangle and chunk, gets a row of its own. The pass declares its Read of the slot like any other, at the stages
   /// its kernel reads it; only passes that name a slot as their table use it, and CPU work never sees it (CpuContext).
-  /// A Compute, Render or Native pass. In the plan's print.
+  /// A Compute, Render or Native pass. In the plan's print. Absent (Sizes::absent), it gives the pass no row.
   std::optional<std::uint32_t> table;
   bool operator==(const PassTemplate&) const = default;
 };
 
 /// Where the implementation is judged: after the last write of these Readback slots, the segment ends (on apple_tile, at
 /// the end of a run of render passes that write holds, instance.h L4), and the segment's hook reads their words and
-/// calls the judge with this point's index.
+/// calls the judge with this point's index. In a frame that has none of the slots (Sizes::absent) the point is not
+/// judged: no segment ends there, and what is known of its capacities stands. The other points keep their indices. Which
+/// products the frame's unit hosts is chosen before anything is sized, so there it counts as a point still.
 struct JudgedPoint {
   std::string name;
   std::vector<std::uint32_t> readbacks;  // own Readback slots
@@ -421,6 +424,8 @@ struct JudgedPoint {
 /// frame (a partition of the slot's units among the members' extents). `disjoint`: the members write
 /// disjoint units of the slots; recorded, and used by nothing yet. Two or more members, distinct, each cut on an axis of
 /// its own on one repetition axis, none a combine, and a template in one set at most (check_cost). In the plan's print.
+/// In a frame, the set writes those of its slots that are there (Sizes::absent), and a member that is not emitted counts
+/// as one without chunks.
 struct Complement {
   std::vector<std::uint32_t> members;
   std::vector<SlotRef> slots;
@@ -516,6 +521,27 @@ struct Sizes {
   std::vector<std::uint64_t> reserve;
   /// Per own texture slot (absent, or {0, 0}): its extent; otherwise the node's raster.
   std::vector<std::array<std::uint32_t, 2>> extents;
+  /// The own slots this frame has none of, by their templates' indices, in any order; none: it has every one. So one
+  /// implementation holds passes that only some frames need, and a frame without them costs what a member that never
+  /// declared them does: the same bytes, passes and memory. An index past the fragment's slots is refused.
+  ///
+  /// An absent slot takes no memory, whatever `slots`, `reserve` and `extents` say of it, and its uses fall out of every
+  /// pass: a record callback finds the use empty (RecordContext::uses), as for an absent input. A pass that declares a
+  /// write, and writes only absent slots, is not emitted, and counts nowhere: no estimate, no limit, no chunk, no count
+  /// asked of `counts`. Every other pass is emitted, one that only read them too. The graph goes no further: a slot
+  /// nothing but such a pass read is still written, unless it is named here as well.
+  ///
+  /// Refused by name (Defect), since no pass or judge can do without the slot:
+  ///   - an emitted pass that has it as a target of its rasteriser (a colour or a depth target);
+  ///   - an emitted Copy pass that reads or writes it: which of its sides belong together is the callback's knowledge;
+  ///   - an emitted combine (CutAxis::combine) of a pass that is not;
+  ///   - a judged point with some of its readbacks (JudgedPoint). One with none left is not judged.
+  ///
+  /// The choice follows from the node's values and the frame's own data, never from `learned` or a demand, so that every
+  /// attempt at a frame makes the same one. The graph cannot see where it came from. It refuses a retry whose work names
+  /// other slots than an earlier attempt's work of the same node and implementation did, by name (Defect).
+  std::vector<std::uint32_t> absent;
+  bool lacks(std::uint32_t slot) const { return std::find(absent.begin(), absent.end(), slot) != absent.end(); }
   /// Per output port (Main, Ids), per component of its form: the bytes the instance laid out for the product this work
   /// writes, summed over its parts (0 for a texture component; empty for a port the work does not write). It is a copy
   /// of what was laid out, for CPU work and `record` to read, and never an input: the instance writes it once `sizes`
@@ -541,7 +567,8 @@ struct Sizes {
 /// The worst single dispatch of one pass template at the finest chunk its axis allows (the whole pass with no axis, a row
 /// quantum of a regional work): what the lowering compares with dispatch_ns and with the hard ceiling (hard_dispatch_ns).
 struct FinestDispatch {
-  std::uint64_t units = 0;  // the units of that chunk; 0: nothing is dispatched (a Copy or a Fill, or an extent of 0)
+  std::uint64_t units = 0;  // the units of that chunk; 0: nothing is dispatched (a Copy or a Fill, an extent of 0, or a
+                            // pass that is not emitted, Sizes::absent)
   std::uint64_t ps = 0;     // its estimate, in picoseconds (Cost); 0 where not `estimated`
   bool estimated = false;   // the template declares a Cost
   bool compute = false;     // a compute dispatch, which the hard ceiling holds; a render pass is only reported
@@ -557,9 +584,10 @@ struct FinestDispatches {
 /// `sizes` give the two agree to the picosecond. `by_rows`: the work is cut by rows (its implementation is regional and
 /// its node writes no Records). For a promise made before `sizes` runs, give an upper bound of each count, with
 /// Count::worst where the pass has an axis: without it a unit is priced at the average with a margin (Cost), which falls
-/// as a promised extent grows.
+/// as a promised extent grows. `absent`: the own slots the frame has none of (Sizes::absent): a pass that is not emitted
+/// for want of them is priced at nothing, and no count is asked of it.
 FinestDispatches finest_dispatches(const Fragment& fragment, std::span<const Count> counts, std::uint32_t width,
-                                   std::uint32_t height, bool by_rows);
+                                   std::uint32_t height, bool by_rows, std::span<const std::uint32_t> absent = {});
 
 /// Why an executable does not fit a frame, as its check recorded it (FitContext::within): the limit and what passes it.
 struct Misfit {
@@ -580,12 +608,13 @@ struct FitContext {
   std::uint64_t dispatch_bound_ps = 0;    // as SizeContext's; between it and the ceiling a pass is lowered and reported
   std::uint64_t hard_ceiling_ps = 0;      // the device's hard ceiling (hard_dispatch_ns), in ps; 0: none
   bool by_rows = false;                   // the work would be cut by rows (finest_dispatches)
-  /// The fragment priced for the counts promised: upper bounds of what `sizes` will give, in every attempt.
-  FinestDispatches finest(std::span<const Count> promised) const {
-    return finest_dispatches(fragment, promised, width, height, by_rows);
+  /// The fragment priced for the counts promised: upper bounds of what `sizes` will give, in every attempt. `absent`: the
+  /// own slots `sizes` will say this frame has none of (Sizes::absent), or fewer.
+  FinestDispatches finest(std::span<const Count> promised, std::span<const std::uint32_t> absent = {}) const {
+    return finest_dispatches(fragment, promised, width, height, by_rows, absent);
   }
   /// Whether no compute pass of it is above the hard ceiling at its finest chunk; the first that is, is recorded.
-  bool within(std::span<const Count> promised) const;
+  bool within(std::span<const Count> promised, std::span<const std::uint32_t> absent = {}) const;
   /// Whether a figure of the executable's own is within its own limit; recorded, by the figure's name, where it is not.
   /// Any figure and any limit: work on a device whose class holds no ceiling, or, at a limit of 0, content it is not
   /// made for.
@@ -710,7 +739,7 @@ struct Region {
 /// The row of its pass's table a record callback writes (PassTemplate::table; RecordContext::table).
 struct TableRow {
   /// Of Sizes::slots' bytes, starting at a multiple of kTableAlign. Empty where there is none to write: the template
-  /// names no table, or the recording has stopped, which leaves nothing to record.
+  /// names no table, this frame has none (Sizes::absent), or the recording has stopped, which leaves nothing to record.
   std::span<std::byte> bytes;
   /// Its first byte as the kernel reads it, to push; 0 where `bytes` is empty. A kernel that reads texture handles from
   /// a row declares the address in its push as a uint64_t and casts it to a DescriptorHandle<T>* where it reads: Metal
@@ -741,7 +770,8 @@ struct RecordContext {
   const PassTemplate& tmpl;
   std::uint32_t template_index = 0;
   std::uint32_t repetition = 0, count = 1;  // its index along its axis, and the axis's count
-  /// Per template use, the graph uses it became, as indices into the pass's run of uses (none: an absent element).
+  /// Per template use, the graph uses it became, as indices into the pass's run of uses (none: an absent element, or
+  /// an own slot this frame has none of, Sizes::absent).
   std::span<const std::vector<std::uint32_t>> uses;
   std::span<const Node* const> nodes;  // its node, or a fused form's links, with their values
   const Sizes& sizes;
@@ -832,7 +862,8 @@ struct RecordContext {
 struct CpuContext {
   std::span<const Node* const> nodes;
   const Sizes& sizes;
-  /// Per own slot: its stream region (empty for any other slot, a pass's table included: that is its recording's).
+  /// Per own slot: its stream region. Empty for any other slot, a pass's table included (that is its recording's), and
+  /// for one no emitted pass reads: absent (Sizes::absent), or read only by passes that are not emitted for want of others.
   std::span<const std::span<std::byte>> stream;
   const void* frame = nullptr;
   std::uint32_t width = 0, height = 0;  // as SizeContext's

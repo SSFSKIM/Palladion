@@ -65,6 +65,10 @@
 //     grant is made after every check that can still decline a group, and is never changed: a
 //     retry's instance decides again. It moves no size, estimate, cut, order or plan, and a granted slot is never kept
 //     (Defect); every other product is needed whole, with the reason in Unit::needed.
+//     A work emits none of its passes that write only own slots its frame has none of (Sizes::absent), nor any use of
+//     such a slot. Every rule here speaks of what is emitted: a judged point left without readbacks is none, so it ends
+//     no segment, and a work with no other counts as unjudged. Only the choice of what to host, made before anything is
+//     sized, goes by what the fragment declares.
 //     With `timed`, program order, with a timestamp before and after each node's passes; with the test-only
 //     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead, and with the test-only
 //     InstanceContext::time_each_pass, before and after each pass template's consecutive dispatches. With the
@@ -109,7 +113,9 @@
 //     includes writes to inputs, which must be restored before replay. The judgment belongs to this unit's work,
 //     not to all works sharing a learned capacity. A retry that cannot be sized fails the frame by name.
 //     It keeps the picks and takes exactly the matches of the attempts before it over every node they lowered, and so
-//     asks nothing of the products those matches elide (retry, below). There is no retry for a judge that found more
+//     asks nothing of the products those matches elide (retry, below). A work that names other slots absent
+//     (Sizes::absent) than an attempt before it did, of the same node and implementation, is refused by name (Defect):
+//     the choice did not come from the frame. There is no retry for a judge that found more
 //     than its executable promised (Judgement::exceeded): the frame ends by name, a Defect (Verdict::broken_fit).
 // L8. Runs of regional nodes (plan.h, Runs). A unit takes a plan's run where two or more of its consecutive stages are
 //     works of the unit, none a shadow production, each of whose implementation (the chooser's pick, or a fused form
@@ -124,7 +130,7 @@
 //     rectangle of a lagged stage is cut again to the time rule. A band's uses carry their rows (UsePart), and L5.parts checks reads by rows against the writes before
 //     them. Where the answers or the picks leave fewer than two stages, the stages lower whole-extent, except that a
 //     regional work the time rule cuts is a run of one node (RunSite::kAlone), whatever `band_bytes` is.
-// The bound on one dispatch (exec.h, Cost and CutAxis; tuning `dispatch_ns`). When a work is sized, each pass's
+// The bound on one dispatch (exec.h, Cost and CutAxis; tuning `dispatch_ns`). When a work is sized, each emitted pass's
 //     estimate is made from its counts; a pass on an axis of its own is cut into the fewest chunks whose worst single
 //     dispatch stays within the bound (PassCut::single), at multiples of its finest chunk, each one record call of at
 //     most Cost::dispatches dispatches handed its range (PassSite::chunk), a later chunk's Write kept as a ReadWrite. A
@@ -411,6 +417,9 @@ float lifetime_fill_texel(std::uint32_t fill, std::uint32_t lifetime, gpu::Forma
 /// How one pass template of a work is cut under dispatch_ns (Cost, CutAxis): the extent of its axis (rows of the
 /// raster for a regional work, its CutAxis's count otherwise, 1 with no axis) and the most units one chunk may hold.
 struct PassCut {
+  /// The pass writes own slots only, and this frame has none of them (Sizes::absent): it is not emitted, and the rest of
+  /// this says nothing.
+  bool absent = false;
   enum class Axis : std::uint8_t { None, Rows, Own };
   Axis axis = Axis::None;
   std::uint64_t extent = 1;
@@ -737,6 +746,15 @@ struct Instance {
     bool operator==(const Settled&) const = default;
   };
   std::vector<Settled> settled;
+  /// A retry's: the own slots (Sizes::absent, sorted) the works of the attempts before it named absent, which its own
+  /// works must name too (L7). A fresh instance's is empty.
+  struct WorkId {
+    std::uint32_t node = 0, member = 0;  // as Work's
+    std::int32_t chain = -1;
+    bool ids = false, shadow = false;
+    auto operator<=>(const WorkId&) const = default;
+  };
+  std::map<WorkId, std::vector<std::uint32_t>> absent;
   std::vector<CapacityId> capacities;
   /// What it reports and does not refuse, one line each. Of the choice of what to host (L4): each product the resolver
   /// permits the frame's unit to write that has a unit of its own, and the rule that decided. Of the bound on one
