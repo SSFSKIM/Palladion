@@ -1194,28 +1194,40 @@ std::optional<OnPlane> SceneEvaluator::Impl::on_plane(std::uint32_t layer, std::
     if (!(distance > 0 && std::isfinite(distance))) return why = distance_fault(distance), std::nullopt;
     return OnPlane{memo.laid.stands_on(distance, n[S::PropertyId::PlaneTurn]), layer, memo.laid.plane->place};
   }
-  std::uint32_t entry_now = 0;
-  std::optional<OnPlane> now = under(e, scene, entry_now, why);
+  std::optional<OnPlane> now = under(e, scene, why);
   if (!now) return std::nullopt;
-  const std::string ground = "its ground, node " + std::to_string(layers[std::size_t(e.on)].node) + ", ";
-  if (entry_now < memo.ground) return why = ground + "is back at an entry from before the one on which it was laid", std::nullopt;
   now->place = memo.laid.plane->place;
-  for (std::uint32_t k = memo.ground + 1; k <= entry_now; ++k) {
-    if (layers[std::size_t(e.on)].entries[k].plane == S::LayerPlane::Upright) return why = ground + "was on no plane meanwhile", std::nullopt;
-    const std::optional<Homography>& carried = layout_of(std::uint32_t(e.on), k).carried;
-    now->place = now->place && carried ? std::optional(after(*carried, *now->place)) : std::nullopt;
-  }
+  if (!carry(e, memo.grounds, now->grounds, now->place, why)) return std::nullopt;
   return now;
 }
 
-std::optional<OnPlane> SceneEvaluator::Impl::under(const LayerPrep::Entry& e, const StepScene& scene, std::uint32_t& entry, std::string& why) const {
+bool SceneEvaluator::Impl::carry(const LayerPrep::Entry& e, std::span<const std::uint32_t> from, std::span<const std::uint32_t> to,
+                                 std::optional<Homography>& place, std::string& why) const {
+  if (!e.lies) return true;
+  const std::uint32_t on = std::uint32_t(e.on);
+  const std::vector<LayerPrep::Entry>& entries = layers[on].entries;
+  const std::string ground = "its ground, node " + std::to_string(layers[on].node) + ", ";
+  if (to[0] < from[0]) return why = ground + "is back at an entry from before the one on which it was laid", false;
+  std::span<const std::uint32_t> had = from.subspan(1);
+  for (std::uint32_t k = from[0];; ++k) {
+    if (k == to[0]) return carry(entries[k], had, to.subspan(1), place, why);
+    if (entries[k + 1].plane == S::LayerPlane::Upright) return why = ground + "was on no plane meanwhile", false;
+    const LayoutMemo& next = layout_of(on, k + 1);
+    if (!next.plane_before) return why = ground + "was not there just before its entry " + std::to_string(k + 2) + ": " + next.fault_before, false;
+    if (!carry(entries[k], had, next.plane_before->grounds, place, why)) return false;
+    place = place && next.carried ? std::optional(after(*next.carried, *place)) : std::nullopt;
+    had = next.grounds;
+  }
+}
+
+std::optional<OnPlane> SceneEvaluator::Impl::under(const LayerPrep::Entry& e, const StepScene& scene, std::string& why) const {
   const LayerPrep& g = layers[std::size_t(e.on)];
   const std::string ground = "its ground, node " + std::to_string(g.node) + ", ";
   const std::uint32_t choice = choice_of(std::uint32_t(e.on), scene.node(g.node)).value_or(0);
   if (choice == 0 || g.entries[choice - 1].plane == S::LayerPlane::Upright) return why = ground + "is on no plane then", std::nullopt;
-  entry = choice - 1;
-  std::optional<OnPlane> now = on_plane(std::uint32_t(e.on), entry, scene, why);
-  if (!now) why = ground + "is not there: " + why;
+  std::optional<OnPlane> now = on_plane(std::uint32_t(e.on), choice - 1, scene, why);
+  if (!now) return why = ground + "is not there: " + why, std::nullopt;
+  now->grounds.insert(now->grounds.begin(), choice - 1);
   return now;
 }
 
@@ -1268,9 +1280,10 @@ void SceneEvaluator::Impl::make_layout(std::uint32_t layer, std::uint32_t entry)
     }
     WorldPlane plane;
     if (e.lies) {
-      const std::optional<OnPlane> ground = under(e, sc, memo.ground, memo.fault);
+      const std::optional<OnPlane> ground = under(e, sc, memo.fault);
       if (!ground) return;
-      if (e.plane == S::LayerPlane::InPlan && layers[std::size_t(e.on)].entries[memo.ground].plane != S::LayerPlane::InPlan) {
+      memo.grounds = ground->grounds;
+      if (e.plane == S::LayerPlane::InPlan && layers[std::size_t(e.on)].entries[memo.grounds[0]].plane != S::LayerPlane::InPlan) {
         memo.fault = "it lies in plan on node " + std::to_string(layers[std::size_t(e.on)].node) + ", whose drawing is no plan but as seen";
         return;
       }

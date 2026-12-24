@@ -129,6 +129,7 @@ struct OnPlane {
   WorldPlane plane;
   std::uint32_t whose = 0;
   std::optional<Homography> place;
+  std::vector<std::uint32_t> grounds;  // the entries in force of what it lies on, of what that lies on, and so on
 };
 /// What the evaluator computes once per entry, when first asked (captures.h): how it is laid out, and what its node's
 /// Distance and the plane of the entry before it were just before.
@@ -139,7 +140,7 @@ struct LayoutMemo {
   double before = 0;
   std::optional<OnPlane> plane_before;  // of the entry before it, where that is on one
   std::string fault_before;             // why it is not there though it should be
-  std::uint32_t ground = 0;             // of one that lies: the entry that its ground had
+  std::vector<std::uint32_t> grounds;   // of one that lies: as OnPlane has them
   std::optional<Homography> carried;    // of a ground: from the plane before to this one, each place to where it is seen
   std::string fault;  // why it is laid out nowhere, and `laid` is nothing; empty where it is
 };
@@ -1046,8 +1047,12 @@ struct SceneEvaluator::Impl {
   void make_before(std::uint32_t layer, std::uint32_t entry) const;
   /// An entry on a plane as it stands in `scene`; nothing, and `why`, where its ground is on none there.
   std::optional<OnPlane> on_plane(std::uint32_t layer, std::uint32_t entry, const StepScene& scene, std::string& why) const;
-  /// The same of the ground of an entry that lies, by the entry in force of it, `entry`.
-  std::optional<OnPlane> under(const LayerPrep::Entry& lies, const StepScene& scene, std::uint32_t& entry, std::string& why) const;
+  /// The same of the ground of an entry that lies, by the entry in force of it, which comes first in its `grounds`.
+  std::optional<OnPlane> under(const LayerPrep::Entry& lies, const StepScene& scene, std::string& why) const;
+  /// Takes a place on the plane of what `lies` lies on along, from when that and what it lies on in turn had the entries
+  /// `from` to when they have `to`: wherever one of them was laid out again, to where it was seen on the new plane.
+  bool carry(const LayerPrep::Entry& lies, std::span<const std::uint32_t> from, std::span<const std::uint32_t> to, std::optional<Homography>& place,
+             std::string& why) const;
   /// The camera of `scene` as layers are seen by it, the steps of ClipGraph::layout_steps having run there; nothing and
   /// `why` where it shows none.
   std::optional<SeeingCamera> seeing(const StepScene& scene, std::string& why) const;

@@ -62,6 +62,11 @@ pld_test(pld_scene_corpus_test SOURCES tests/corpus_test.cpp tests/reads_test.cp
   DEPS pld_scene pld_scene_key_contract pld_ir_build)
 pld_scene_kit(pld_scene_corpus_test)
 
+# Drawings on planes against the exact renderer's own arithmetic of them (tests/reference/paint), which alone includes both.
+pld_test(pld_scene_planes_judged_test SOURCES tests/planes_judged_test.cpp DEPS pld_scene pld_ir_build pld_reference_paint_scene)
+pld_scene_kit(pld_scene_planes_judged_test)
+target_include_directories(pld_scene_planes_judged_test PRIVATE "${CMAKE_SOURCE_DIR}/tests/reference/paint/src")
+
 # The sparse fixture (D9): glyph tiling with one glyph moving, by cpp/eval/tests/'s tiling writer
 # (glyph_tiling.cpp, compiled from where it is and never edited) and the typesetting library.
 # One binary (hand runs take it whole), run by ctest as shards: gtest's own sharding (GTEST_TOTAL_SHARDS,
