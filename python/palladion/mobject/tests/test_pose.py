@@ -298,6 +298,20 @@ def test_a_member_a_morph_has_changed_goes_along_with_the_others(film):
     np.testing.assert_allclose(middle(ev, "edge", last), [1.75, 0, 0], atol=1e-4)  # half as large, where it was
 
 
+def test_a_placement_taken_after_a_member_was_replaced(film):
+    """It is that of what stands in the group then."""
+    a, b, new = square(), square("b").shift(2 * P.RIGHT), square("new").scale(.5).shift(2 * P.RIGHT)
+    group, scene = P.VGroup(b, a), P.Scene(fps=10)
+    scene.add(group)
+    scene.play(P.ReplacementTransform(b, new))
+    scene.play(group.animate.shift(P.UP))
+    home = group.placement
+    scene.play(group.animate.scale(.5).shift(P.LEFT))
+    scene.play(group.animate.set(placement=home))
+    ev = film(scene)
+    same_place(ev, ["a", "new"], 20, len(ev.frames) - 1)
+
+
 def test_it_leaves_no_turn_behind_where_nothing_turned(film):
     """A stretch of what a play has turned is a lean, and refused."""
     a, scene = square(), P.Scene(fps=10)

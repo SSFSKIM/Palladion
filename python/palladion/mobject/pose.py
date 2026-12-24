@@ -62,7 +62,7 @@ def taken(h) -> Pose:
     with contextlib.suppress(NotImplementedError, TypeError):  # of a turned text
         middle = h.get_center()  # refused here where what the plays did to it is not known
     with plain_reads.Off():
-        carriers = [m for m in h._carriers() if not _redrawn(m)]
+        carriers = [m for m in _standing_there(h)._carriers() if not _redrawn(m)]
         if not carriers:
             raise _drawn_anew(h, "`y.placement`", "the placement is that of what is drawn")
         places = [{p: _numbers(_now(m).node.base(p)) for p in PLACING} for m in carriers]
@@ -85,6 +85,14 @@ def _above(node):
     from .membership import _is_root
 
     return None if node.parent is None or _is_root(node.parent) else node.parent
+
+
+def _standing_there(h):
+    """`h` with what now stands in the place of a member that a play replaced (`ReplacementTransform(h[0], y)`)."""
+    from palladion.mobject import plain_reads
+
+    slots = getattr(plain_reads.HOOK[0], "_occupants", None)
+    return h if slots is None else slots.view(h)
 
 
 def _redrawn(m) -> bool:
@@ -182,6 +190,8 @@ def _targets(real, pose) -> list:
         raise TypeError(f"placement= takes a placement, `home = mob.placement`, not {pose!r}: to a point or an object it is "
                         "`move_to`, into an area `place_in`")
     carriers, held = real._carriers(), {id(p.handle): p for p in pose._parts}
+    if not any(id(m) in held for m in carriers):
+        carriers = _standing_there(real)._carriers()
     gone = {id(m) for m in carriers if _redrawn(m)}  # what was drawn as another goes along with the others
     if any(id(m) in held for m in carriers):
         found = [(m, None if id(m) in gone or id(m) not in held else _since(m, _there(m, held[id(m)]))) for m in carriers]
