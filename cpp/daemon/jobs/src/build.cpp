@@ -839,7 +839,7 @@ std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire
   if (!timed("blob", [&] { return blob_stage(*build, options.blob_root, d); })) return std::nullopt;
   if (!timed("entity", [&] { return ir::entity_stage(*build, d); })) return std::nullopt;
   std::optional<ir::BuiltPackage> built = timed("finish", [&] { return build->finish(d); });
-  if (built && !timed("shader check", [&] { return shaders.check(*built, d); })) return std::nullopt;
+  if (built && !options.untried && !timed("shader check", [&] { return shaders.check(*built, d); })) return std::nullopt;
   return built;
 }
 

@@ -10,7 +10,6 @@
 #include <filesystem>
 #include <map>
 #include <regex>
-#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -53,7 +52,7 @@ std::uint32_t line_at(const std::string& s, std::size_t at) { return 1 + std::ui
 
 class Job {
  public:
-  Job(slang::ISession& session, const std::set<std::string>& closed, const wire::CompileT& request, std::string ours = "") : session_(session), closed_(closed), q_(request), ours_(std::move(ours)), out_(std::make_unique<wire::CompiledT>()) {
+  Job(slang::ISession& session, const wire::CompileT& request, std::string ours = "") : session_(session), q_(request), ours_(std::move(ours)), out_(std::make_unique<wire::CompiledT>()) {
     out_->kernel = "";
     main_ = q_.files.empty() ? std::string() : q_.files[0]->path;
     const std::string code = q_.files.empty() ? std::string() : code_of(q_.files[0]->text);
@@ -141,10 +140,13 @@ class Job {
   /// What a shader's text may not say: the code of a target of its own, which is read in the SPIR-V alone.
   bool words() {
     static const std::regex word("\\b(__(target|stage_switch|specialized|intrinsic|require|magic|glsl|spirv|metal|hlsl|wgsl|cuda)[A-Za-z0-9_]*|spirv_asm)\\b");
+    static const std::regex engine("\\bimport\\s+\"?palladion[./]graph\\b");
     bool ok = !q_.files.empty() || say("has no source");
     for (const auto& f : q_.files) {
       if (f->path.starts_with("palladion/")) ok = say("is named as a module of the engine's", f->path);
       const std::string code = code_of(f->text);
+      if (std::smatch at; std::regex_search(f->text, at, engine) && code[std::size_t(at.position())] == 'i')
+        ok = say("imports a module of palladion.graph, the engine's own; a package's shader imports palladion.shader", f->path, line_at(code, std::size_t(at.position())));
       for (std::sregex_iterator i(code.begin(), code.end(), word), end; i != end; ++i)
         ok = say("uses " + i->str() + ", which can make one backend's code another's; a package's shader is one text for both", f->path, line_at(code, std::size_t(i->position())));
     }
@@ -156,11 +158,8 @@ class Job {
     slang::IModule* author = session_.loadModule(main_.c_str(), d.writeRef());
     take(d);
     if (!author) return out_->messages.empty() ? say("does not compile") : false;
-    for (SlangInt32 k = 0; k < author->getDependencyFileCount(); ++k) {
-      if (closed_.count(author->getDependencyFilePath(k))) return say("imports a module of palladion.graph, the engine's own; a package's shader imports palladion.shader");
-    }
     // A module of ours that sees both the author's names and the interfaces.
-    const std::string look = "import palladion.graph.package;\nimport \"" + main_ + "\";\n";
+    const std::string look = "import palladion.shader;\nimport \"" + main_ + "\";\n";
     seen_ = session_.loadModuleFromSourceString((ours_ + "pld_look").c_str(), (ours_ + "pld_look.slang").c_str(), look.c_str(), d.writeRef());
     take(d);
     if (!seen_) return out_->messages.empty() ? say("does not compile") : false;
@@ -491,7 +490,6 @@ class Job {
   static constexpr const char* kSlope = "takes a derivative (ddx, Sample), and neighbouring pixels are not together where it runs; what a pixel covers is passed in, for SampleGrad or resolved()";
 
   slang::ISession& session_;
-  const std::set<std::string>& closed_;
   const wire::CompileT& q_;
   const std::string ours_;  // before the names of the modules made here, which the session keeps
   std::unique_ptr<wire::CompiledT> out_;
@@ -554,12 +552,7 @@ class Compiler::Files final : public ISlangFileSystemExt {
 };
 
 Compiler::Compiler() : files_(std::make_unique<Files>()) {
-  for (const EngineModule& m : modules()) {
-    std::string text(m.text);
-    // Its neighbour by its whole name: "forms" is a name an author may give a file.
-    if (const auto at = text.find("import forms;"); at != text.npos) text.replace(at, 13, "import palladion.graph.forms;");
-    files_->all.emplace(m.path, std::move(text));
-  }
+  for (const EngineModule& m : modules()) files_->all.emplace(m.path, std::string(m.text));
   if (SLANG_FAILED(slang::createGlobalSession(global_.writeRef()))) throw std::runtime_error("the Slang compiler does not start");
   using O = slang::CompilerOptionName;
   const auto on = [](O name, int v) {
@@ -600,11 +593,8 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   if (SLANG_FAILED(global_->createSession(d, session_.writeRef()))) throw std::runtime_error("the Slang compiler makes no session");
   ComPtr<slang::IBlob> why;
   slang::IModule* published = session_->loadModule("palladion/shader", why.writeRef());
-  slang::IModule* engine = published ? session_->loadModule("palladion/graph/package", why.writeRef()) : nullptr;
+  slang::IModule* engine = published ? session_->loadModule("palladion/graph/rounding", why.writeRef()) : nullptr;
   if (!engine) throw std::runtime_error("the engine's shader modules do not compile: " + blob_text(why));
-  // A file by its name and the hash of its text, as the compiler lists what a module is made of.
-  for (SlangInt32 k = 0; k < engine->getDependencyFileCount(); ++k) closed_.insert(engine->getDependencyFilePath(k));
-  for (SlangInt32 k = 0; k < published->getDependencyFileCount(); ++k) closed_.erase(published->getDependencyFilePath(k));
   // One shader through to both targets, so that what the compiler loads when it first needs it is there for every child.
   wire::CompileT warm;
   warm.files.push_back(std::make_unique<wire::FileT>());
@@ -613,7 +603,7 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   warm.type_name = "PldWarm";
   warm.frame_height = 8;
   for (const auto& f : warm.files) files_->all[f->path] = f->text;
-  const auto done = Job(*session_, closed_, warm, "warm/").run();
+  const auto done = Job(*session_, warm, "warm/").run();
   if (done->codes.empty()) throw std::runtime_error("the Slang compiler does not compile: " + (done->messages.empty() ? std::string("no message") : done->messages[0]->text));
 }
 
@@ -621,7 +611,7 @@ Compiler::~Compiler() = default;
 
 std::unique_ptr<wire::CompiledT> Compiler::compile(const wire::CompileT& q) {
   for (const auto& f : q.files) files_->all.emplace(f->path, f->text);  // the engine's own stay
-  return Job(*session_, closed_, q).run();
+  return Job(*session_, q).run();
 }
 
 }  // namespace palladion::shaderc

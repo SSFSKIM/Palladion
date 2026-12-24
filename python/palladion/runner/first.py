@@ -91,7 +91,7 @@ class FirstFrame:
         try:
             wire = to_wire(at=at)
             self.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
-            if runner.build(wire, package, show=False):
+            if runner.build(wire, package, show=False, tried=False):  # the whole build tries its shaders
                 sys.stderr = os.fdopen(said, "w", buffering=1)
                 draw(package)
             else:

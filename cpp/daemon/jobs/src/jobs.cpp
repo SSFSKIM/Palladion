@@ -45,6 +45,7 @@
 #include "render_job.h"
 #include "hang_report.h"
 #include "opened_packages.h"
+#include "saved_shaders.h"
 #include "picture_path.h"
 
 namespace palladion::daemon::jobs {
@@ -650,11 +651,17 @@ JobReply build_job(const JobRequest& q) {
   ir::Diagnostics d;
   BuildOptions o;
   o.threads = r.threads();
+  o.untried = r.untried();
   o.blob_root = q.roots.blobs;
   std::vector<std::pair<std::string, double>> stage_seconds;
   o.stage_seconds = &stage_seconds;
   const detail::HangReport hang(q.hung);
   std::optional<ir::BuiltPackage> built = build_package(q.resources[0], d, o);
+  if (r.shader_files() && !o.untried) {
+    std::vector<std::string> files;
+    for (const auto* f : *r.shader_files()) files.push_back(f->str());
+    detail::saved_shaders().built(out.string(), q.resources[0], o, files);
+  }
   flatbuffers::FlatBufferBuilder fbb;
   auto stages = [&] {
     std::vector<flatbuffers::Offset<W::StageTime>> v;

@@ -39,7 +39,7 @@ std::string filled(const wire::FieldT& f, const std::string& words, std::uint32_
   return s;
 }
 
-std::string head(const Kernel& k) { return "import palladion.graph.package;\nimport \"" + k.module_path + "\";\n" + kSetters; }
+std::string head(const Kernel& k) { return "import palladion.shader;\nimport palladion.graph.rounding;\nimport \"" + k.module_path + "\";\n" + kSetters; }
 
 }  // namespace
 
@@ -90,21 +90,20 @@ std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::Fie
        "    if (any(t.xy >= pldPush.extent)) return;\n"
        "    const uint2 xy = pldPush.origin + t.xy;\n"
        "    " + k.type_name + ".Params p;\n" + fill;
-  // The rounding by its own name: through package.slang's `rounded` a compile takes 8 ms longer of 65.
   const std::string passes = "Pass(pldPush.index, pldPush.count), " + (k.point == kDataTexel ? "Texels<" + texel + ">" : "Picture") + "(pldPush.before, pldExtent(pldPush.wrote))";
   if (k.point == kDataTexel) {
     s += "    " + texel + " v = " + k.type_name + "::eval(p, xy, " + (k.repeats ? "uint2(pldExtent(pldPush.own)), " + passes : "pldPush.size") + ", pldPush.seed);\n";
     // Passes hand theirs on in 32 bits, so that what adds up over many is not rounded in each.
     if (k.format <= kHalf4)
       s += std::string("    ") + (k.repeats ? "if (pldPush.index == pldPush.count - 1) " : "") + "v = " +
-           (k.format == kHalf ? "roundHalf(v)" : k.format == kHalf2 ? "float2(roundHalf(v.x), roundHalf(v.y))" : "roundHalf4(v)") + ";\n";
+           (k.format == kHalf ? "roundHalves(float4(v, 0.0, 0.0, 0.0)).x" : k.format == kHalf2 ? "roundHalves(float4(v, 0.0, 0.0)).xy" : "roundHalves(v)") + ";\n";
     s += "    pldPush.output[xy] = v;\n";
   } else {
     char height[40];
     std::snprintf(height, sizeof height, "%.9g", k.frame_height);
     const std::string h = std::string(height).find_first_of(".e") == std::string::npos ? std::string(height) + ".0" : height;
     s += "    const FramePoint at = FramePoint(int2(xy), " + std::string(k.repeats ? "pldExtent(pldPush.own), pldExtent(pldPush.result), " : "int2(pldPush.size), ") + h +
-         ");\n    pldPush.output[xy] = roundHalf4(" + k.type_name + "::eval(p, at, " +
+         ");\n    pldPush.output[xy] = roundHalves(" + k.type_name + "::eval(p, at, " +
          (k.repeats               ? passes + ", Picture(pldPush.input, pldExtent(pldPush.result))"
           : k.point == kFrameEffect ? "pldPush.input.Load(int3(int2(xy), 0))" : "FrameIn(pldPush.input, int2(xy), int2(pldPush.size), int(pldPush.reach))") +
          ", pldPush.seed));\n";

@@ -7,15 +7,19 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <future>
 #include <set>
 #include <system_error>
 #include <thread>
 #include <utility>
 
 #include "loop_seam.h"
+#include "saved_shaders.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/outline.h"
+#include "palladion/ir/container.h"
+#include "palladion/render/package/package.h"
 
 namespace palladion::daemon::jobs::detail {
 namespace {
@@ -428,6 +432,28 @@ void open_ahead(const std::filesystem::path& cache_root, std::string_view build_
 }
 
 void LoopRequest::warm() { pipelines(); }
+
+SavedShaders& saved_shaders() {
+  // Made and let go of again: the device finds what it has made once when it is asked for the same code.
+  static SavedShaders& all = *new SavedShaders([](const ir::BuiltPackage& built) {
+    LoopGpu& g = loop_state();
+    {
+      const std::lock_guard l(g.m);
+      if (!g.device) return;
+    }
+    ir::Diagnostics d;
+    const auto c = ir::parse_container(built.file, ir::Verify::Structure, d);
+    const auto package = c ? render::package::Package::open(*c) : nullptr;
+    if (!package) return;
+    std::vector<std::future<void>> made;
+    for (const auto& s : package->shaders())
+      made.push_back(std::async(std::launch::async, [&] { g.device->computePipeline({s.module, s.module->entries[0].name, "ahead." + s.name}); }));
+    for (auto& m : made) m.get();
+  }, true);
+  static const bool once = (end_at_once(), true);  // its thread may be anywhere in a build
+  (void)once;
+  return all;
+}
 
 LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   Making out;

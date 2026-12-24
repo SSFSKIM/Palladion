@@ -32,29 +32,44 @@ static_assert(int(S::TexelFormat::Half) == 0 && int(S::TexelFormat::Half4) == 2 
 
 std::atomic<std::uint64_t> g_asked{0};
 
-/// The compiler's answer to a request, kept while it is among the latest asked for.
+/// The compiler's answer to a request, kept while it is among the latest asked for. What is asked twice at once, as the
+/// build of a frame and that of its scene do, is answered once.
 Reply ask(const W::RequestT& q) {
   using Key = std::array<std::uint8_t, 32>;
   static std::mutex m;
-  static std::list<std::pair<Key, Reply>> kept;  // the latest first
+  static std::list<std::pair<Key, std::shared_future<Reply>>> kept;  // the latest first
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::Request::Pack(b, &q));
   const Key key = curve::sha256(std::span(b.GetBufferPointer(), b.GetSize()));
+  std::promise<Reply> mine;
+  std::shared_future<Reply> theirs;
   {
     const std::lock_guard lock(m);
-    for (auto i = kept.begin(); i != kept.end(); ++i)
-      if (i->first == key) {
-        kept.splice(kept.begin(), kept, i);
-        return kept.front().second;
-      }
+    const auto i = std::find_if(kept.begin(), kept.end(), [&](const auto& k) { return k.first == key; });
+    if (i != kept.end()) {
+      kept.splice(kept.begin(), kept, i);
+      theirs = kept.front().second;
+    } else {
+      kept.emplace_front(key, mine.get_future().share());
+      if (kept.size() > 256) kept.pop_back();
+    }
   }
-  Reply r = shaderc::Client::shared().ask(q);
-  g_asked.fetch_add(1, std::memory_order_relaxed);
-  if (r->ended != W::Ended::Well) return r;  // a busy machine's fault, it may be
-  const std::lock_guard lock(m);
-  kept.emplace_front(key, r);
-  if (kept.size() > 256) kept.pop_back();
-  return r;
+  if (theirs.valid()) return theirs.get();
+  const auto forget = [&] {
+    const std::lock_guard lock(m);
+    std::erase_if(kept, [&](const auto& k) { return k.first == key; });
+  };
+  try {
+    Reply r = shaderc::Client::shared().ask(q);
+    g_asked.fetch_add(1, std::memory_order_relaxed);
+    if (r->ended != W::Ended::Well) forget();  // a busy machine's fault, it may be
+    mine.set_value(r);
+    return r;
+  } catch (...) {
+    forget();
+    mine.set_exception(std::current_exception());
+    throw;
+  }
 }
 
 template <class T>
