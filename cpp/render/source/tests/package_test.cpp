@@ -633,7 +633,7 @@ struct Asked {
   gpu::DeviceClass cls = gpu::DeviceClass::VulkanCore;
   std::string overlay = coverage2d::kGroup;
   std::uint32_t steps = 1;
-  bool ids = false;
+  bool ids = false, picture = true;
   OverlayStores kept = {};
 };
 std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<const scene::OpenedScene> scene,
@@ -650,9 +650,11 @@ std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<co
   const auto engine = std::shared_ptr<loop::Engine>(new loop::Engine(*device, {}), [device](loop::Engine* e) { delete e; });
   auto store = engine->residents();
   const auto count = std::uint32_t(frames.size());
+  graph::TodayRoots roots{.ids = o.ids};
+  if (o.picture) roots.outputs = {graph::OutputKind::Rgba8};
   PackageSource source(std::make_shared<SceneWorkers>(scene), std::move(frames), registry,
-                       std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), store,
-                       {{graph::OutputKind::Rgba8}, false, o.ids}, ViewBounds::Whole, Positions::Frames, {}, o.kept);
+                       std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), store, std::move(roots), ViewBounds::Whole,
+                       Positions::Frames, {}, o.kept);
   std::vector<std::shared_ptr<const loop::Described>> out;
   for (std::uint32_t pos = 0; pos < count; ++pos) {
     // A frame that holds a mesh needs the engine and the device to let go of it: each keeps them for as long.
@@ -675,6 +677,27 @@ TEST_F(PackageTest, TheGpuDrawsLightStepsUnlessItHasAViewToDraw) {
   };
   EXPECT_EQ(light(false), coverage2d::LightSteps::Gpu);
   EXPECT_EQ(light(true), coverage2d::LightSteps::Cpu);
+}
+
+// Which entity each pixel is of, with no picture beside it: what the blurred frame's first step has, composited once.
+TEST_F(PackageTest, IdsAloneAreTheFirstStepsOnly) {
+  const auto scene = flat_scene(true);
+  ASSERT_TRUE(scene);
+  const auto nodes = [](const loop::Described& f, const std::string& kind) {
+    std::vector<const graph::Node*> out;
+    for (const graph::Node& n : f.graph->nodes())
+      if (n.kind->id == kind) out.push_back(&n);
+    return out;
+  };
+  const auto both = described(scene, {1}, {.steps = 4, .ids = true})[0], alone = described(scene, {1}, {.steps = 4, .ids = true, .picture = false})[0];
+  ASSERT_EQ(both->contexts[0]->description->overlay.size(), 4u);
+  EXPECT_EQ(nodes(*both, "engine.overlay2d").size(), 4u);
+  const auto overlay = nodes(*alone, "engine.overlay2d");
+  ASSERT_EQ(overlay.size(), 1u);
+  EXPECT_EQ(overlay[0]->params[0], graph::Value::of(alone->contexts[0]->description->overlay[0]->hash));
+  EXPECT_EQ(alone->graph->nodes().size(), 3u) << "the view, the overlay and their composite";
+  ASSERT_EQ(alone->graph->roots().size(), 1u);
+  EXPECT_EQ(alone->graph->roots()[0].kind, graph::RootKind::Ids);
 }
 
 // What an edit's first picture finds of the render before it: another package's, whose content is the same but for an
