@@ -72,15 +72,17 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     } else if (l->width() != 0 || l->height() != 0 || l->two_sided()) {
       wrong(kLight, "states a size or a second side, which a Rectangle has and " + name + " has not");
     }
-    if (!l->casts_shadows() && kind != K::Directional && kind != K::Rectangle)
-      wrong(kLight, "states casts_shadows, which a Directional light and a Rectangle have and " + name + " has not");
+    if (!l->casts_shadows() && kind == K::Fill) wrong(kLight, "is a Fill that states casts_shadows: what is near darkens every one");
     const S::Vec3* c = l->mean_color();
+    const S::Vec3* middle = l->middle();
     if (l->automatic()) {
       const auto share = [](double v) { return v >= 0 && std::isfinite(v); };
       if (kind != K::Fill) wrong(kLight, "is automatic, which only a Fill can be");
       else if (!c || !share(c->x()) || !share(c->y()) || !share(c->z()) || !share(l->area()))
         wrong(kLight, "is an automatic Fill without the surfaces' mean colour and area, or with one that is not finite and at least 0");
-    } else if (!zero(c) || l->area() != 0) {
+      else if (!middle || !std::isfinite(middle->x()) || !std::isfinite(middle->y()) || !std::isfinite(middle->z()) || !share(l->reach()))
+        wrong(kLight, "is an automatic Fill without the surfaces' middle and reach, or with one that is not finite, or a reach below 0");
+    } else if (!zero(c) || l->area() != 0 || !zero(middle) || l->reach() != 0) {
       wrong(kLight, "holds what an automatic Fill reads of the surfaces, and is none");
     }
     const auto second = [&](std::int64_t& first, const char* what) {
@@ -97,37 +99,57 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
-bool check_drawn(const S::ScenePackage& pkg, ir::Diagnostics& d) {
-  using K = S::LightKind;
-  bool ok = true;
+bool may_misplace_lamps(const S::ScenePackage& pkg) {
+  std::vector<std::uint32_t> panels;
+  std::uint32_t lamps = 0;
   each_node(pkg, [&](std::uint32_t i, const S::Node& n) {
-    const auto undrawn = [&](const std::string& what) {
-      refuse(d, ir::code("NOT_DRAWN_YET"), pkg, i, what);
-      ok = false;
-    };
-    if (const S::Surface* s = n.kind_as_Surface(); s && s->lines()) undrawn("has lines, which are not drawn yet");
-    if (const S::Light* l = n.kind_as_Light(); l && l->kind() == K::Rectangle)
-      undrawn("is a Rectangle light, which is not drawn yet; a Directional, a Sky, an Environment and a Fill are");
+    const S::Light* l = n.kind_as_Light();
+    if (!l || (l->kind() != S::LightKind::Rectangle && l->kind() != S::LightKind::Directional)) return;
+    ++lamps;
+    if (l->kind() == S::LightKind::Rectangle) panels.push_back(i);
   });
-  return ok;
+  if (lamps > ir::kMostLamps) return true;
+  if (panels.empty()) return false;
+  const auto& nodes = *pkg.composition()->nodes();
+  std::vector<char> scaled(nodes.size(), 0), skewed(nodes.size(), 0);
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (const auto* properties = nodes.Get(i)->properties())
+      for (const S::Property* p : *properties) scaled[i] |= p->id() == S::PropertyId::Scale, skewed[i] |= p->id() == S::PropertyId::Skew;
+  if (const auto* tracks = pkg.composition()->tracks())
+    for (const S::Track* t : *tracks)
+      if (t->node() < nodes.size()) scaled[t->node()] |= t->property() == S::PropertyId::Scale, skewed[t->node()] |= t->property() == S::PropertyId::Skew;
+  return std::ranges::any_of(panels, [&](std::uint32_t i) {
+    if (skewed[i]) return true;
+    for (std::int32_t p = nodes.Get(i)->parent(); p >= 0; p = nodes.Get(std::uint32_t(p))->parent())
+      if (scaled[std::size_t(p)] || skewed[std::size_t(p)]) return true;
+    return false;
+  });
 }
 
-bool check_rectangles(const ir::Container& package, ir::Diagnostics& d) {
+bool check_lamps(const ir::Container& package, ir::Diagnostics& d) {
   const S::ScenePackage& pkg = *package.package();
-  std::vector<std::uint32_t> panels;
+  std::vector<std::uint32_t> panels, lamps;  // of all of them, more than may shine at once, or none
   each_node(pkg, [&](std::uint32_t i, const S::Node& n) {
-    if (const S::Light* l = n.kind_as_Light(); l && l->kind() == S::LightKind::Rectangle) panels.push_back(i);
+    const S::Light* l = n.kind_as_Light();
+    if (l && l->kind() == S::LightKind::Rectangle) panels.push_back(i);
+    if (l && (l->kind() == S::LightKind::Rectangle || l->kind() == S::LightKind::Directional)) lamps.push_back(i);
   });
-  if (panels.empty()) return true;
+  if (lamps.size() <= ir::kMostLamps) lamps.clear();
+  if (panels.empty() && lamps.empty()) return true;
   const auto evaluator = SceneEvaluator::create(package, d);
   if (!evaluator) return false;
   const SceneEvaluator::Impl& e = impl_of(*evaluator);
-  // Only a parent whose scale differs between its axes shears what turns below it.
+  // Only a parent whose scale differs between its axes shears what turns below it, and a skew what has it or lies below it.
+  const auto skewed = [&](const NodePrep& n) {
+    const auto& skew = n.base[std::size_t(S::PropertyId::Skew)];
+    return skew.program || n.track[std::size_t(S::PropertyId::Skew)] >= 0 || skew.values[0] != 0 || skew.values[1] != 0 || skew.values[2] != 0;
+  };
   std::erase_if(panels, [&](std::uint32_t i) {
+    if (skewed(e.nodes[i])) return false;
     for (std::int32_t p = e.nodes[i].parent; p >= 0; p = e.nodes[std::size_t(p)].parent) {
       const NodePrep& at = e.nodes[std::size_t(p)];
       const auto& scale = at.base[std::size_t(S::PropertyId::Scale)];
-      if (scale.program || at.track[std::size_t(S::PropertyId::Scale)] >= 0 ||
+      if (skewed(at) || scale.program || at.track[std::size_t(S::PropertyId::Scale)] >= 0 ||
           std::fabs(scale.values[0]) != std::fabs(scale.values[1]) || std::fabs(scale.values[1]) != std::fabs(scale.values[2]))
         return false;
     }
@@ -135,16 +157,36 @@ bool check_rectangles(const ir::Container& package, ir::Diagnostics& d) {
   });
   constexpr std::int64_t kInstants = 61;
   const std::int64_t frames = std::max<std::int64_t>(evaluator->duration(), 1), count = std::min(frames, kInstants);
-  for (std::int64_t k = 0; k < count && !panels.empty(); ++k) {
+  for (std::int64_t k = 0; k < count && !(panels.empty() && lamps.empty()); ++k) {
     const std::int64_t frame = count > 1 ? k * (frames - 1) / (count - 1) : 0;
     const EvaluatedScene scene = evaluator->evaluate(evaluator->grid().frame_start(frame));
     for (const std::uint32_t i : panels)
       if (!square_sides(scene.nodes[i].world)) {
         refuse(d, ir::code("LIGHT_INVALID"), pkg, i,
-               "is a rectangle that its parents' scale shears at frame " + std::to_string(frame) +
-                   ", so that its sides are no longer at right angles; scale it on its own node, or its parents alike along every axis");
+               "is a rectangle that a skew or its parents' scale shears at frame " + std::to_string(frame) +
+                   ", so that its sides are no longer at right angles; scale it on its own node, or its parents alike along every axis, and leave the skew out");
         return false;
       }
+    std::vector<std::uint32_t> shine;
+    for (const std::uint32_t i : lamps) {
+      const EvaluatedNode& n = scene.nodes[i];
+      const auto& color = n[S::PropertyId::LightColor];
+      const double much = n[e.nodes[i].light == S::LightKind::Directional ? S::PropertyId::Illuminance : S::PropertyId::Power][0];
+      if (n.visible && much != 0 && (color[0] != 0 || color[1] != 0 || color[2] != 0)) shine.push_back(i);
+    }
+    if (shine.size() > ir::kMostLamps) {
+      std::string all;
+      for (const std::uint32_t i : shine) {
+        const auto* key = pkg.composition()->nodes()->Get(i)->key();
+        all += (all.empty() ? "" : ", ") + (key && key->size() ? "\"" + key->str() + "\"" : "node " + std::to_string(i));
+      }
+      const std::string most = std::to_string(ir::kMostLamps);
+      refuse(d, ir::code("LIGHT_INVALID"), pkg, shine[ir::kMostLamps],
+             "is one of " + std::to_string(shine.size()) + " suns and rectangles that shine at frame " + std::to_string(frame) + " (" + all +
+                 "), and a frame has room for " + most + ", whether they cast shadows or not; make one rectangle, as large and with their power "
+                 "together, of those that stand side by side, as the panes of a window do, and leave out those whose light the others give");
+      return false;
+    }
   }
   return true;
 }

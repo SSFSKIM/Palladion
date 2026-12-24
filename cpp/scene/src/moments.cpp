@@ -39,14 +39,14 @@ bool alike(const std::optional<Stroke>& a, const std::optional<Stroke>& b) {
   return !a == !b && (!a || (a->join == b->join && a->cap == b->cap && a->miter_limit == b->miter_limit));
 }
 bool alike(const Gradient* a, const Gradient* b) {
-  return !a == !b && (!a || (a->spread == b->spread && a->stops->hash == b->stops->hash));
+  return !a == !b && (!a || (a->spread == b->spread && a->stops->hash == b->stops->hash && a->grain.hash == b->grain.hash));
 }
 bool alike(const PictureUse* a, const PictureUse* b) {
   return !a == !b && (!a || (!a->soft == !b->soft && (a->soft ? a->soft->hash == b->soft->hash : a->image == b->image) &&
                              a->tinted == b->tinted && a->inverse == b->inverse && a->pixelated == b->pixelated && !a->kept == !b->kept &&
                              a->wrap_u == b->wrap_u && a->wrap_v == b->wrap_v));
 }
-/// A field, a form under light and a drawing at rest: only one that holds still. One that changes has the frame described at each
+/// A field, a form under light, a soft edge and a drawing at rest: only one that holds still. One that changes has the frame described at each
 /// of its steps.
 template <class T>
 bool same(const std::shared_ptr<const T>& a, const std::shared_ptr<const T>& b) {
@@ -57,7 +57,7 @@ bool alike(const Draw2& a, const Draw2& b) {
   return a.entity == b.entity && a.place == b.place && !a.scene_map == !b.scene_map && a.fill_rule == b.fill_rule &&
          a.paint == b.paint && a.blend == b.blend && alike(a.geometry, b.geometry) && alike(a.stroke, b.stroke) &&
          alike(a.gradient.get(), b.gradient.get()) && alike(a.picture.get(), b.picture.get()) && same(a.field, b.field) &&
-         same(a.form, b.form) && same(a.rest, b.rest);
+         same(a.form, b.form) && same(a.edge, b.edge) && same(a.rest, b.rest);
 }
 bool alike(const DrawGroup& a, DrawGroup b) { return b.opacity = a.opacity, a == b; }
 
@@ -112,7 +112,7 @@ Draw2 between(const Pair& pair, int sixteenths) {
   if (a.gradient) {
     const Gradient &x = *a.gradient, &y = *b.gradient;
     d.gradient = std::make_shared<const Gradient>(Gradient{x.stops, x.spread, mix(x.place, y.place, t), mix(x.from, y.from, t), mix(x.to, y.to, t),
-                                                           std::max(mix(x.from_radius, y.from_radius, t), 0.), std::max(mix(x.to_radius, y.to_radius, t), 0.)});
+                                                           std::max(mix(x.from_radius, y.from_radius, t), 0.), std::max(mix(x.to_radius, y.to_radius, t), 0.), x.grain});
   }
   if (a.picture) {
     PictureUse use = *a.picture;

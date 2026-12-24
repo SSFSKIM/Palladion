@@ -21,10 +21,9 @@ inline bool square_sides(const Mat4& m) {
   return along * along <= 1e-12 * x * y;
 }
 
-/// An automatic fill's colour is chosen, not only found. Its amount is what surfaces of the scene's mean colour send on, but
-/// of at least this luminance: among dark things what no lamp reaches would be black.
-inline constexpr double kFillLeast = .35;
-/// And of the hue which that light has, only so much: the rest is white, which reads as a cool shade under a warm sun, where
+/// An automatic fill's colour is chosen, not only found. Its amount is what surfaces of the scene's mean colour send on
+/// (Light.mean_color, which has a floor: python's lighting.surfaces). Of the hue which that light has, only so much is
+/// kept: the rest is white, which reads as a cool shade under a warm sun, where
 /// the lamps' and the surfaces' own hue twice over would take every shade's colour away.
 inline constexpr double kFillHue = .25;
 
@@ -34,19 +33,34 @@ inline constexpr double kFillHue = .25;
 inline constexpr double kFillLean = .5;
 
 /// What stands in the way of the light from all round sends some of it on: this much, of its own colour. So this much of a sky
-/// or an environment is a fill, which near things darken and a room does not shut out, and the rest is as open as the sky is.
+/// or an environment that casts shadows is a fill, which near things darken and a room does not shut out, and the rest is as
+/// open as the sky is. Where neither casts and the scene has no fill, all of it is the sky's and nothing darkens it: only a
+/// frame with a fill is darkened (cpp/scene's lit_around).
 inline constexpr double kSkySentOn = .5;
 
 inline double luminance(const std::array<double, 3>& v) { return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; }
 
 /// What surfaces of a mean colour send on of the light that falls on them, as an automatic fill has it.
-inline std::array<double, 3> sent_on(std::array<double, 3> color, const std::array<double, 3>& falls) {
-  const double bright = luminance(color);
+inline std::array<double, 3> sent_on(const std::array<double, 3>& color, const std::array<double, 3>& falls) {
   std::array<double, 3> sent{};
-  for (std::size_t k = 0; k < 3; ++k) sent[k] = (bright <= 0 ? kFillLeast : bright < kFillLeast ? color[k] * (kFillLeast / bright) : color[k]) * falls[k];
+  for (std::size_t k = 0; k < 3; ++k) sent[k] = color[k] * falls[k];
   const double all = luminance(sent);
   for (double& v : sent) v = all + (v - all) * kFillHue;
   return sent;
+}
+
+/// How many lux a panel gives the surfaces on average, over all sides of them, for each of its lumens; `at` and `way` are its
+/// place and the way its light goes. Within their reach all of it lands on them; from twice that on, what a thing of their
+/// size has of it there: a quarter of what faces the panel at their middle gets, as of a sun. Between, the one goes over
+/// into the other evenly by the distance.
+inline double lands(const FillSurfaces& on, const std::array<double, 3>& at, const std::array<double, 3>& way, bool two_sided) {
+  if (!(on.area > 0)) return 0;
+  const std::array<double, 3> to{on.middle[0] - at[0], on.middle[1] - at[1], on.middle[2] - at[2]};
+  const double square = to[0] * to[0] + to[1] * to[1] + to[2] * to[2], away = std::sqrt(square), all = 1 / on.area;
+  if (!(away > on.reach)) return all;
+  const double facing = (way[0] * to[0] + way[1] * to[1] + way[2] * to[2]) / away;
+  const double far = std::min(all, (two_sided ? std::fabs(facing) / 2 : std::max(facing, 0.0)) / (4 * std::numbers::pi * square));
+  return away >= 2 * on.reach ? far : all + (far - all) * (away / on.reach - 1);
 }
 
 struct FrameLight {
@@ -67,17 +81,16 @@ class LightSteps {
       if (const auto kind = e.nodes[i].light; kind == Kind::Directional || kind == Kind::Rectangle)
         lamps_.push_back({i, {}});
       else
-        around_.push_back(i);
+        around_.push_back(i), darkened_ = darkened_ || kind == Kind::Fill || e.nodes[i].casts_shadows;
   }
 
   /// The next step: `node(i)` is the EvaluatedNode of i at it, `world(i)` its world transform, `origin` the view's.
   template <class NodeOf, class WorldOf>
   void add(const std::array<double, 3>& origin, NodeOf&& node, WorldOf&& world) {
-    std::array<double, 3> suns{}, panels{};  // lux on what faces them, and lumens
     struct Way {
-      std::array<double, 3> to;  // unit, the way that a lamp's light goes; 0 of a panel that shines on both sides
-      double much;
-      bool sun;
+      std::array<double, 3> to, at;  // unit, the way that a lamp's light goes, and where it stands
+      std::array<double, 3> much;    // lux on what faces a sun; a panel's lumens
+      bool sun, two_sided;
     };
     std::vector<Way> ways;
     for (auto& [i, steps] : lamps_) {
@@ -100,10 +113,8 @@ class LightSteps {
       } else {
         for (std::size_t k = 0; k < 16; ++k) v.place[k] = float(k >= 12 && k < 15 ? m[k] - origin[k - 12] : m[k]);
       }
-      for (std::size_t k = 0; k < 3; ++k) (sun ? suns : panels)[k] += color[k] * strength;
       if (const double length = std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]); length > 0) {  // both shine along their local -Z
-        const double one = p.two_sided ? 0 : -1 / length;
-        ways.push_back({{m[8] * one, m[9] * one, m[10] * one}, luminance({color[0] * strength, color[1] * strength, color[2] * strength}), sun});
+        ways.push_back({{m[8] / -length, m[9] / -length, m[10] / -length}, {m[12], m[13], m[14]}, {color[0] * strength, color[1] * strength, color[2] * strength}, sun, p.two_sided});
       }
       steps.push_back(v);
     }
@@ -117,20 +128,16 @@ class LightSteps {
         for (std::size_t k = 0; k < 3; ++k) to[k] = to[k] + n[property][k] * scale;
       };
       if (p.light == Kind::Fill && p.surfaces.automatic) {
-        // What the surfaces send on: a sun gives its lux to what faces it and a quarter of it to all sides evenly, a
-        // panel's lumens land on the surfaces' whole area.
-        std::array<double, 3> falls{};
-        for (std::size_t k = 0; k < 3; ++k) falls[k] = suns[k] / 4 + (p.surfaces.area > 0 ? panels[k] / p.surfaces.area : 0);
+        // What the surfaces send on. A sun gives its lux to what faces it and a quarter of it to all sides evenly.
+        std::array<double, 3> falls{}, way{};  // and the lamps' mean way, each by the light that it gives; shorter where they disagree
+        double all = 0;
+        for (const Way& w : ways) {
+          const double part = w.sun ? .25 : lands(p.surfaces, w.at, w.to, w.two_sided), much = luminance(w.much) * part;
+          for (std::size_t k = 0; k < 3; ++k) falls[k] += w.much[k] * part, way[k] += w.two_sided ? 0 : w.to[k] * much;
+          all += much;
+        }
         const auto sent = sent_on(p.surfaces.color, falls);
         for (std::size_t k = 0; k < 3; ++k) automatic[k] = sent[k] * scale / std::numbers::pi, fill[k] = fill[k] + automatic[k];
-        // The lamps' mean way, each by the light that it gives; shorter where they disagree.
-        double all = 0;
-        std::array<double, 3> way{};
-        for (const Way& w : ways) {
-          const double part = w.sun ? w.much / 4 : p.surfaces.area > 0 ? w.much / p.surfaces.area : 0;
-          all += part;
-          for (std::size_t k = 0; k < 3; ++k) way[k] += w.to[k] * part;
-        }
         for (std::size_t k = 0; all > 0 && fill != std::array<double, 3>{} && k < 3; ++k) lean[k] = kFillLean * way[k] / all;
       } else if (p.light == Kind::Fill) {
         add(fill, P::LightColor);
@@ -143,7 +150,7 @@ class LightSteps {
     // Its mean over all ways: the upper half's is halfway between the horizon and overhead.
     std::array<double, 3> sent{};
     for (std::size_t k = 0; k < 3; ++k) {
-      sent[k] = kSkySentOn * ((even[k] + horizon[k]) / 2 + ground[k]) / 2;
+      sent[k] = !darkened_ ? 0 : kSkySentOn * ((even[k] + horizon[k]) / 2 + ground[k]) / 2;
       for (auto* part : {&even, &horizon, &ground}) (*part)[k] = std::max((*part)[k] - sent[k], 0.0);
       fill[k] = fill[k] + sent[k];
     }
@@ -177,6 +184,7 @@ class LightSteps {
   const SceneEvaluator::Impl& e_;
   std::vector<std::pair<std::uint32_t, std::vector<ir::LampValue>>> lamps_;
   std::vector<std::uint32_t> around_;  // skies, environments and fills
+  bool darkened_ = false;              // by what stands in its way
   std::vector<ir::SkyValue> sky_;
   std::vector<ir::FillValue> fill_;
 };

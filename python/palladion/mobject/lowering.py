@@ -16,7 +16,7 @@ from palladion.core.nodes import FromCurrent
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline.animation import Change
 
-from .frame import add, affine_vector, hand
+from .frame import add, affine_vector, hand, own_linear
 from .values import fold, is_expr
 from palladion.core import FROM_CURRENT
 from .membership import owner_of
@@ -499,8 +499,8 @@ def _base_frame(node):
 
 def _plane_turn_only(n) -> bool:
     """Whether a node's base is turned only about OUT and scaled evenly in its plane."""
-    s = [fold(c) for c in n.current("scale")]
-    q = [fold(c) for c in n.current("rotation")]
+    s = own_linear(n, "scale")
+    q = own_linear(n, "rotation")
     if not all(isinstance(c, float) and abs(c) <= _TOL for c in (q[0], q[1])):
         return False
     if s[0] is s[1]:  # one value, whatever it is
@@ -510,8 +510,8 @@ def _plane_turn_only(n) -> bool:
 
 
 def _not_turned(n) -> bool:
-    a = fold(n.current("angle"))
-    q = [fold(c) for c in n.current("rotation")]
+    a, = own_linear(n, "angle")
+    q = own_linear(n, "rotation")
     return all(isinstance(c, float) and abs(c) <= _TOL for c in (a, *q[:3]))
 
 
@@ -665,8 +665,8 @@ def _shear_in_call(v) -> None:
 def _unturned(node, v) -> None:
     """A stretch along the axes is a node's scale only where the node is not turned: its
     base must not be (a turn by a clip is the compile's to refuse)."""
-    a = fold(node.current("angle"))
-    q = [fold(c) for c in node.current("rotation")]
+    a, = own_linear(node, "angle")
+    q = own_linear(node, "rotation")
     turned = not isinstance(a, float) or abs(a) > _TOL
     if turned or any(not isinstance(c, float) or abs(c) > _TOL for c in q[:3]):
         _shear_in_call(v)
@@ -678,7 +678,7 @@ def _unturned(node, v) -> None:
 def _unturned_by_itself(node, what, subject) -> None:
     """A turn about the scene's OUT is a turn of the node's `angle` only where its own
     `rotation` (its base; a clip's is the compile's to refuse) is not turned."""
-    q = [fold(c) for c in node.current("rotation")]
+    q = own_linear(node, "rotation")
     if any(not isinstance(c, float) or abs(c) > _TOL for c in q[:3]):
         raise NotImplementedError(f"{what} turns {subject!r} about the scene's OUT, whose node is turned by its own "
                                   "`rotation`: its `angle` turns it about its own axis, not the scene's, and a turn "
@@ -688,7 +688,7 @@ def _unturned_by_itself(node, what, subject) -> None:
 def _untilted(node, v) -> None:
     """A stretch in depth alone is a node's scale where the node's base moves no axis out
     of the plane: its turn, by `angle` or its quaternion, is about OUT."""
-    q = [fold(c) for c in node.current("rotation")]
+    q = own_linear(node, "rotation")
     if any(not isinstance(c, float) or abs(c) > _TOL for c in q[:2]):
         raise NotImplementedError(f"`.animate` stretches {v._real!r} in depth, whose node is turned out of the "
                                   "plane: in the scene's coordinates that is a shear, which a node's transform "

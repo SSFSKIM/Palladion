@@ -42,6 +42,7 @@ class Layer:
     blur: float
     map: np.ndarray  # from the layout to the frame
     draws: list  # each one's map in the layer
+    reds: list  # how red the paint of each is
 
     def at(self, x=0.0, y=0.0) -> np.ndarray:
         """Where the layout's point is seen."""
@@ -84,7 +85,8 @@ def frames(tmp_path, pld_ir):
             assert got.returncode == 0, got.stdout + got.stderr
             frame = json.loads(got.stdout)
             flat = [_map(d) for d in frame["overlay"]["steps"][0].get("draws", [])] if frame.get("overlay") else []
-            out.append(Frame([Layer(_number(x.get("z", 0)), _number(x.get("blur", 0)), _map(x["seen"][0]), [_map(d) for d in x["draws"]])
+            out.append(Frame([Layer(_number(x.get("z", 0)), _number(x.get("blur", 0)), _map(x["seen"][0]), [_map(d) for d in x["draws"]],
+                                    [_number(d["paint"]["value"]["color"]["x"]) if d["paint"]["type"] == "SolidPaint" else 0 for d in x["draws"]])
                               for x in (frame.get("world") or {}).get("layers", [])], flat))
         return out
     return of
@@ -382,7 +384,7 @@ def test_a_group_is_one_picture_and_what_is_made_about_it_or_of_it_goes_with_it(
     assert len(last.world[0].draws) == 3 and last.z == pytest.approx([5])
 
 
-def shutters(s) -> list:
+def blurs(s) -> list:
     m = Model(s.to_wire())
     nodes = [m.comp.Nodes(i) for i in range(m.comp.NodesLength())]
     return [n.World(k).Shutter() for n in nodes for k in range(n.WorldLength())]
@@ -393,10 +395,10 @@ def test_scenery_blurs_by_the_camera_and_what_moves_by_itself_is_sharp():
     s = scene(hill, fox, lamp, walker)
     s.play(s.camera.animate.travel(3), fox.animate.shift(P.RIGHT), lamp.animate.set_opacity(.5),
            walker.animate.move_to_distance(20))
-    assert shutters(s) == [1, 0, 1, 0]
-    s = scene(dot().at_distance(60, shutter=False), fox := dot().at_distance(20, shutter=True))
+    assert blurs(s) == [1, 0, 1, 0]
+    s = scene(dot().at_distance(60, motion_blur=False), fox := dot().at_distance(20, motion_blur=True))
     s.play(fox.animate.shift(P.RIGHT))
-    assert shutters(s) == [0, 1]
+    assert blurs(s) == [0, 1]
 
 
 # -- the lens ------------------------------------------------------------------------------------------
@@ -674,11 +676,11 @@ def test_a_lamp_goes_by_what_stands_at_a_distance_and_lights_what_stands_at_anot
 
 
 def test_what_is_drawn_beside_another_may_lie_in_one_layer_with_it(frames):
-    under, over = dot(1), dot(2)
+    under, over = dot(color=P.WHITE), dot(color=P.BLACK)
     s = scene(P.VGroup(under, over).at_distance(9), dot(3).at_distance(30))
     under.node.paint_order = under.node.beside(over.node)
     s.play(s.camera.animate.travel(3))
-    assert [d[4] for d in frames(s, 5)[0].world[1].draws] == [2, 1]
+    assert frames(s, 5)[0].world[1].reds == [0, 1]
 
 
 # -- what is refused, and what to write -------------------------------------------------------------------
@@ -841,7 +843,7 @@ def goes_two_ways():
     (turns_from_flat, "Give what it turns into no distance"), (takes_the_shape_of_what_is_elsewhere, "stand differently"),
     (a_part_of_its_own, "call it on the whole"), (a_part_made_flat, "call it on the whole"), (a_part_moved, "call it on the whole"),
     (amid_a_move_of_the_camera, r"Write `x\.at_distance\(30\)` on a line of its own, before that play or after it"), (copied_when_fixed, r"copy\.fix_in_frame\(\)"),
-    (lambda: dot().at_distance(0), "above 0"), (lambda: dot().at_distance(None, shutter=True), "is flat"),
+    (lambda: dot().at_distance(0), "above 0"), (lambda: dot().at_distance(None, motion_blur=True), "is flat"),
     (lambda: dot().animate.at_distance(None), r"P\.Do\(x\.at_distance, None\)"), (lambda: dot().animate.at_distance(3), r"`\.animate\.move_to_distance\(d\)`"),
     (lambda: dot().at_distance(bottom=5, top=40, distance=5), "a few strips"), (lambda: P.Sphere().at_distance(5), "3D world"),
     (drawn_beside_another_layer, "in front of .*the nearer covers the farther"), (drawn_beside_what_is_flat, "drawn behind .*smaller distance"),

@@ -31,7 +31,7 @@ LampRecord directional(Vec3 toward, Vec3 colour, double lux, double angle, doubl
   r.kind = angle > 0 ? kSun : kDirectional;
   r.at = toward;
   r.size = float(2 * std::sin(angle / 4));
-  // colour x lux x exposure in this order: tier1.cpp's bits.
+  // colour x lux x exposure in this order: view3d/src/prepare.cpp's bits.
   for (int c = 0; c < 3; ++c) r.light[c] = float(colour[c] * lux * exposure);
   return r;
 }

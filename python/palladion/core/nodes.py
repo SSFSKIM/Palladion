@@ -1135,9 +1135,11 @@ class _Gradient(_Paint):
     """Its colours are its StopList child's, or those of `stops`, another's. `ends`: x, y and radius of coordinate 0
     and of coordinate 1."""
 
-    NAMES = ("stops",)
+    NAMES = ("stops", "grain")
     start = Prop(P.GradientFrom, 3)
     end = Prop(P.GradientTo, 3)
+    strength = Prop(P.Grain, 1)
+    grain: PaintUse | None = None  # of an ImagePaint that breaks up the ways between its colours, as far as `strength`
 
     def __init__(self, *children: Node, stops: StopList | None = None, spread: str = "pad", mix: str = "oklab",
                  premultiplied: bool = False, **kw):
@@ -1268,6 +1270,27 @@ class FormLight(Node):
         self.lamp, self.ends, self.cut, self.rim, self.grain, self.add_, self.mix = lamp, ends, cut, rim, grain, add, MIXES[mix]
 
 
+class Edge(_Paint):
+    """How a path's fill ends at its outline (package.fbs Edge): `soft` wide, by its EdgePlace children, its colours those of its
+    StopList child. `grain`: the use of an ImagePaint that breaks it up, as far as `strength`."""
+
+    KIND = fb.NodeKind.Edge
+    NAMES = ("grain",)
+    soft = Prop(P.EdgeSoftness, 1)
+    strength = Prop(P.Grain, 1)
+
+    def __init__(self, *children: Node, grain: PaintUse | None = None, ends: tuple[float, float] = (-.5, .5), mix: str = "srgb", **kw):
+        super().__init__(*children, **kw)
+        self.grain, self.ends, self.mix = grain, ends, MIXES[mix]
+
+
+class EdgePlace(Node):
+    """A place of the Edge it lies under: its translation, in the coordinates of the path, and `soft`, a share of the edge's."""
+
+    KIND = fb.NodeKind.EdgePlace
+    soft = Prop(P.EdgeSoftness, 1)
+
+
 class _Path2D(_Shape):
     """What every Path2D source shares: the stroke's join, cap and miter limit, the
     visible range (TrimStart, TrimEnd, measured by `trim_mode`), a dash pattern,
@@ -1277,10 +1300,11 @@ class _Path2D(_Shape):
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
     dash_offset = Prop(P.DashOffset, 1)
-    NAMES = ("fill_paint", "stroke_paint")
+    NAMES = ("fill_paint", "stroke_paint", "edge")
     # What paints it in place of its fill_color and its stroke_color.
     fill_paint: PaintUse | None = None
     stroke_paint: PaintUse | None = None
+    edge: Edge | None = None  # of its fill
 
     def __init__(self, *children: Node, fill_rule: str = "nonzero", join: str = "miter", cap: str = "butt",
                  miter_limit: float = 4.0, trim_mode: str = "proportion", dash: Dash | None = None, **kw):
@@ -2001,7 +2025,8 @@ class LayoutPose:
 class ColorBy:
     """A surface's colour by the number at each of its points (package.fbs `ColorBy`), in place of `base_color`."""
 
-    value: str | Expr  # "x", "y", "z" (its own, before its transform), or an expression of param(0) = u, param(1) = v
+    # "x", "y", "z" (its own, before its transform); "vertex", a mesh's `values`; "formula", the fourth component of a function's
+    value: str
     stops: tuple[tuple[tuple[float, float, float], float], ...]  # (sRGB-encoded colour, place 0 to 1), places rising
     range: tuple[float, float] | None = None  # what places 0 and 1 mean; None: the build's, one for the scene
 
@@ -2026,7 +2051,8 @@ class Surface(Node):
     taken as `samples=` with a warning (SURFACE_RESOLUTION_KEYWORD): that name counts faces
     everywhere else.
 
-    A function's surface is shaded by the derivatives of its function. A mesh is shaded flat, a
+    A function's surface is shaded by the derivatives of its function, `fn(u, v) -> (x, y, z)`, which returns a fourth number
+    where a `color_by` of "formula" colours it by that. A mesh is shaded flat, a
     normal for each triangle, unless it brings `normals=` (one for each position, as an imported
     model has them) or `normals="smooth"`, which has them computed: an edge is shaded as round where its
     two sides turn by at most `crease` radians, 30 degrees unless stated, and stays sharp beyond
@@ -2038,24 +2064,38 @@ class Surface(Node):
     `maps`: the images on it (SurfaceMap), in the order of SURFACE_MAPS, each on an ImagePaint that is in the scene, as a
     child of the surface is. A mesh lies them by `uvs`, two numbers for each position, v upwards, or by `uvs2`; a normal's
     image needs `tangents`, four numbers each (resources.fbs), which are worked out from the coordinates where none come.
-    `cut`: beside a map "cut", the alpha under which there is a hole."""
+    `cut`: beside a map "cut", the alpha under which there is a hole.
+
+    `colors`: of a mesh, linear r, g, b, or r, g, b and opacity, for each position, between which the triangles mix. They
+    multiply `base_color`, and the opacity the surface's own, unless that is 1. `values`: a number for each position, which
+    a `color_by` of "vertex" colours it by.
+
+    `trim_start` and `trim_end`: of a function's surface with `lines`, which share of the u range that the lines are counted
+    over its own `u_range` is. Create sets them as it uncovers the surface, so that the lines stay where they are.
+
+    `shader`: a `Shader` of a surface's material (`core/shaders.py`), which many surfaces may share. It gives the surface
+    all of its look; `base_color` is then the one colour that the light sent back onto its neighbours has."""
 
     KIND = fb.NodeKind.Surface
-    NAMES = ("maps",)
+    NAMES = ("maps", "shader")
     maps: tuple[SurfaceMap, ...] = ()
+    shader: Node | None = None
     cut = 0.0
-    uvs = uvs2 = tangents = None  # of a mesh, flat arrays
+    whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
+    uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays
     base_color = Prop(P.BaseColor, 3)
     metalness = Prop(P.Metalness, 1)
     roughness = Prop(P.Roughness, 1)
     emission = Prop(P.Emission, 3)
     color_by_share = Prop(P.ColorByShare, 1)  # of its colour, what `color_by` gives; the rest is `base_color`
+    trim_start = Prop(P.TrimStart, 1)
+    trim_end = Prop(P.TrimEnd, 1)
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
                  mesh: tuple | None = None, double_sided: bool = False, color_by: ColorBy | None = None,
                  lines: SurfaceLines | None = None, casts_shadows: bool = True, resolution=None, uvs=None, uvs2=None,
-                 tangents=None, **kw):
+                 tangents=None, values=None, colors=None, **kw):
         if resolution is not None:
             if samples is not None:
                 raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
@@ -2072,12 +2112,14 @@ class Surface(Node):
         elif fn is not None:
             if any(v is not None for v in (uvs, uvs2, tangents)):
                 raise TypeError("Surface: uvs= and tangents= belong to a mesh; a function's surface has its own u and v")
+            if values is not None or colors is not None:
+                raise TypeError("Surface: values= and colors= belong to a mesh; a function's surface is coloured by color_by=")
             if normals is not None or crease is not None or positions is not None or indices is not None:
                 raise TypeError("Surface: normals= and crease= belong to a mesh (positions=, indices=); a function's "
                                 "surface is shaded by its derivatives, and is one or the other")
             self.components = trace(fn, 2)
-            if len(self.components) != 3:
-                raise ValueError("a surface has 3 components")
+            if len(self.components) != (4 if color_by is not None and color_by.value == "formula" else 3):
+                raise ValueError("a surface has 3 components, and a fourth, the number its colour follows, with a color_by of \"formula\"")
             self.u_range = (float(u_range[0]), float(u_range[1]))
             self.v_range = (float(v_range[0]), float(v_range[1]))
             self.samples = surface_counts((32, 32) if samples is None else samples, 2, "samples")
@@ -2094,14 +2136,16 @@ class Surface(Node):
             corners = meshes.triangles(indices, len(points))
             n = np.zeros(0)  # none: flat
             skin = [None if a is None else meshes.per_vertex(a, what, each, len(points))
-                    for a, what, each in ((uvs, "uvs", 2), (uvs2, "uvs2", 2), (tangents, "tangents", 4))]
+                    for a, what, each in ((uvs, "uvs", 2), (uvs2, "uvs2", 2), (tangents, "tangents", 4),
+                                          (None if values is None else np.reshape(values, (-1, 1)), "values", 1),
+                                          (colors, "colors", 4 if np.shape(colors)[-1:] == (4,) else 3))]
             if normals is not None and not isinstance(normals, str):
                 n = meshes.author_normals(normals, points, corners)
             elif smooth:
                 points, corners, n, source = meshes.smoothed(points, corners, meshes.crease_angle(crease))
                 skin = [None if a is None else a[source] for a in skin]
             self.mesh = (points.reshape(-1), corners.reshape(-1), n.reshape(-1))
-            self.uvs, self.uvs2, self.tangents = (None if a is None else a.reshape(-1) for a in skin)
+            self.uvs, self.uvs2, self.tangents, self.values, self.colors = (None if a is None else a.reshape(-1) for a in skin)
 
     @property
     def resolution(self) -> tuple[int, int]:
@@ -2215,8 +2259,10 @@ class Light(Node):
       the scene's surfaces send on of its lamps' light.
 
     A scene has one sky or environments, and one fill. `casts_shadows=True`: what a sun or a rectangle lights has
-    shadows, on the machines that draw them; False: it has none. Not stated, it has none today
-    (`lighting.DEFAULT_SHADOWS`)."""
+    shadows, on the machines that draw them; False: it has none. Of a sky or an environment: things darken what they
+    shut it out from, corners, the ground under a table, a room; without it, it arrives everywhere, but for a scene with
+    a fill, where both are darkened. Not stated, no light has shadows today (`lighting.DEFAULT_SHADOWS`,
+    `DEFAULT_SKY_SHADOWS`)."""
 
     KIND = fb.NodeKind.Light
     color = LightColor(P.LightColor, 3)
@@ -2231,7 +2277,7 @@ class Light(Node):
             raise ValueError(f"Light(kind={kind!r}): a light is one of {', '.join(map(repr, LIGHT_KINDS))}")
         only = (("size", size is not None, ("rectangle",)), ("two_sided", two_sided, ("rectangle",)),
                 ("angular_size", angular_size is not None, ("directional",)), ("horizon", horizon is not None, ("sky",)),
-                ("ground", ground is not None, ("sky",)), ("casts_shadows", casts_shadows is not None, ("directional", "rectangle")))
+                ("ground", ground is not None, ("sky",)), ("casts_shadows", casts_shadows is not None, ("directional", "rectangle", "sky", "environment")))
         for what, stated, kinds in only:
             if stated and kind not in kinds:
                 raise TypeError(f"Light(kind={kind!r}): {what} is of a {' or '.join(kinds)} light")
@@ -2250,9 +2296,9 @@ class Light(Node):
         self.size = size
         self.two_sided = bool(two_sided)
         if casts_shadows is None:
-            from .lighting import DEFAULT_SHADOWS
+            from . import lighting
 
-            casts_shadows = DEFAULT_SHADOWS or kind not in ("directional", "rectangle")  # of another kind it says nothing
+            casts_shadows = kind == "fill" or (lighting.DEFAULT_SKY_SHADOWS if kind in ("sky", "environment") else lighting.DEFAULT_SHADOWS)
         self.casts_shadows = bool(casts_shadows)
         if color is not None:
             self.color = color

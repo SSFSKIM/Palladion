@@ -46,6 +46,16 @@ JobPlan editJob(JobId id, std::uint32_t positions, std::uint64_t bytes = 1, bool
   return j;
 }
 
+// Release's second family of shards: the coverage run beside the whole search, so that a manifest regenerated from it
+// which a world's budget can't reach fails there and not first under the sanitizers. Without the whole search the first
+// family is that run already.
+class BesideTheWhole : public testing::Environment {
+  void SetUp() override {
+    if (std::getenv("PLD_LOOP_MODEL_BESIDE_WHOLE") && !wholeRun()) GTEST_SKIP() << "the other shards run these worlds to their budgets";
+  }
+};
+[[maybe_unused]] testing::Environment* const kBeside = testing::AddGlobalTestEnvironment(new BesideTheWhole);
+
 // The state bound: PLD_LOOP_MODEL_STATES raises it for the long runs (the report names the bound of every run).
 std::uint64_t stateBound() {
   const char* v = std::getenv("PLD_LOOP_MODEL_STATES");
@@ -72,10 +82,10 @@ void expectClosed(const Result& r, bool closesOnlyLong) {
 }
 void expectComplete(const Result& r) { expectClosed(r, false); }
 
-// The kinds manifest (tests/model_kinds.txt: a world's name, a tab, the transition kinds its exhaustive release run
-// takes, a tab, the classes of end it reaches, '|'-separated). The release unit run checks each world's kinds and ends
+// The kinds manifest (tests/model_kinds.txt: a world's name, a tab, the transition kinds that the whole search takes
+// of it, a tab, the classes of end it reaches, '|'-separated). The whole search checks each world's kinds and ends
 // equal its line (a change that moves them regenerates the manifest: PLD_LOOP_MODEL_KINDS_WRITE=<file> appends every
-// world's line there instead); the coverage run checks it took every kind and reached every end. Mutants and release
+// world's line there instead); the coverage run checks it took every kind and reached every end. Mutants and
 // runs at another bound (PLD_LOOP_MODEL_STATES, the long job) are not checked; the coverage run always is.
 struct Coverage {
   std::set<std::uint32_t> kinds;
@@ -138,19 +148,19 @@ void checkKinds(const WorldConfig& w, const Result& r) {
   const auto it = kindsManifest().find(w.name);
   ASSERT_NE(it, kindsManifest().end()) << w.name << " has no well-formed line in the kinds manifest ("
                                         << PLD_LOOP_MODEL_KINDS
-                                        << "): regenerate it with PLD_LOOP_MODEL_KINDS_WRITE from a release unit run";
+                                        << "): regenerate it with PLD_LOOP_MODEL_KINDS_WRITE from a release build";
   if (coverageRun()) {
     std::string missed;
     for (std::uint32_t k : it->second.kinds)
       if (!r.kinds.count(k)) missed += " " + std::to_string(k);
     for (const std::string& e : it->second.ends)
       if (!r.witness.ends.count(e)) missed += " end{" + e + "}";
-    EXPECT_TRUE(missed.empty()) << w.name << ": the coverage run's budget missed transition kinds or ends its release "
-                                << "run takes:" << missed << " (raise its coverageStates or coverageWalks)";
+    EXPECT_TRUE(missed.empty()) << w.name << ": the coverage run's budget missed transition kinds or ends that the "
+                                << "whole search takes:" << missed << " (raise its coverageStates or coverageWalks)";
   } else {
-    EXPECT_EQ(r.kinds, it->second.kinds) << w.name << ": its release run's transition kinds moved: regenerate the "
+    EXPECT_EQ(r.kinds, it->second.kinds) << w.name << ": its transition kinds moved: regenerate the "
                                          << "manifest with PLD_LOOP_MODEL_KINDS_WRITE";
-    EXPECT_EQ(r.witness.ends, it->second.ends) << w.name << ": its release run's ends moved: regenerate the manifest "
+    EXPECT_EQ(r.witness.ends, it->second.ends) << w.name << ": its ends moved: regenerate the manifest "
                                                << "with PLD_LOOP_MODEL_KINDS_WRITE";
   }
 }
@@ -170,7 +180,8 @@ WorldConfig world(std::string name, std::uint64_t frameLimit) {
 // the default budget gets its budget raised, never the assertion dropped). The kinds these worlds miss below it come late
 // in a run and need somebody to be late for long (room, reclaim, a dropped schedule or recording, a discarded hold): the
 // depth-first budget reaches them only past its early branchings, up to a million transitions and more in, and even
-// walks rarely. Walks that keep one actor waiting (WorldConfig::starvedWalks) reach them in 1,000 or 3,000. Two worlds
+// walks rarely. Walks that keep one actor waiting (WorldConfig::starvedWalks) reach them in 1,000 or 3,000; a share takes
+// 1,000 of them in every world, the runs without mutants only where a world asks here. Two worlds
 // keep a depth-first budget, because even 6,000 of those walks miss the recording dropped after its attempt's end.
 // cover-same-stream has no line: its late kinds need three million from the start, so its coverage run also starts from
 // walks to them (coverLate).
@@ -206,6 +217,8 @@ void coverageBudget(WorldConfig& w) {
       {"queued-x-stage-y/early-room-retired", {0, 3'000}},
       {"resident/anothers", {0, 1'000}},
       {"resident/undescribed/room", {100'000, 0}},
+      {"retry-takes-a-kept-product/final", {100'000, 0}},
+      {"retry-takes-a-kept-product/interim", {400'000, 1'000}},
       {"revoked-under-a-lease", {0, 1'000}},
       {"shared-claim-two-classes/takeover", {0, 1'000}},
       {"start/tight", {0, 1'000}},
@@ -282,10 +295,9 @@ Result run(const WorldConfig& world, const std::vector<Action>& prefix = {},
 // A mutant of a case's world: it must turn the named check red.
 void expectRed(WorldConfig w, Mutation m, const std::string& check, const std::vector<Action>& prefix = {}) {
 #ifdef PLD_LOOP_MODEL_SKIP_MUTANTS  // the sanitize build's (CMakeLists.txt)
-  GTEST_SKIP() << "mutants are the release run's: they check the checker, not memory";
+  GTEST_SKIP() << "mutants are not this run's: they check the checker, not memory";
 #endif
-  // The coverage run's too (release's second family): a budgeted world shows nothing a mutant needs.
-  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's: they check the checker, not memory";
+  if (!mutantsRun()) GTEST_SKIP() << "mutants are not this run's: they check the checker, not memory";
   w.core.mutation = m;
   w.name += std::string("/") + name(m);
   const Result r = explore(w, prefix);
@@ -1313,6 +1325,31 @@ TEST(NamedCase, RejectionUnderACopy) {
     EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
   }
 }
+// retry-takes-a-kept-product: a frame publishes a product and keeps another to itself. A later frame claims that one, and
+// when the first overflows, its retry, being the winner's, takes it over. What the first round published stands all the
+// while: the retry reads it, and doesn't make it again.
+WorldConfig retryTakesAKeptProduct(Settlement s) {
+  WorldConfig w = world(std::string("retry-takes-a-kept-product") + (s == Settlement::Final ? "/final" : "/interim"), 6);
+  w.core.settlement = s;
+  JobPlan j = job(1, 2);
+  j.positions[0].frame = UnitPlan{1, 1, 1, true, 2};
+  j.positions[0].reads = {kK, kK + 1};
+  j.positions[0].kept = {kK};
+  j.positions[1].reads = {kK};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1};
+  w.products[kK + 1] = UnitPlan{1, 1, 1};
+  return w;
+}
+TEST(NamedCase, RetryTakesAKeptProduct) {
+  for (const Settlement s : {Settlement::Final, Settlement::Interim}) {
+    const Result r = run(retryTakesAKeptProduct(s));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_GT(r.witness.takenByRetry, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  }
+}
 TEST(NamedCase, RetryBesideAnothersRejection) {
   for (const WorldConfig& w : {overflowBesideRejection(), twoRejectionsInAPack()}) {
     SCOPED_TRACE(w.name);
@@ -1541,7 +1578,7 @@ TEST(Classes, EditBeforeMasterUnderOneFrame) {
 // (a wasted ask, its Wait and a room waiter: under the stacked commit's head of line, a Wait that holds back the first
 // asks behind it).
 TEST(Mutant, CoverReadsHeldOnly) {
-  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's";
+  if (!mutantsRun()) GTEST_SKIP() << "mutants are not this run's";
   WorldConfig m = twoClasses(false);
   m.core.mutation = Mutation::CoverReadsHeldOnly;
   m.name += "/cover-reads-held-only";
@@ -2148,7 +2185,7 @@ TEST(Mutant, StagingKeptAfterCarrier) {
 // failure was not reached in 150M transitions). No smaller form closes: with the edit there from the start no growth is
 // displaced, and the clean world does not close in 20M transitions.
 TEST(Mutant, DisplacedGrowerWaits) {
-  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's";
+  if (!mutantsRun()) GTEST_SKIP() << "mutants are not this run's";
   WorldConfig w = displacedGrower();
   w.core.mutation = Mutation::DisplacedGrowerWaits;
   w.name += "/displaced-grower-waits";
@@ -2341,7 +2378,7 @@ TEST(Credit, RevokedUnderALease) {
 // The same world counting the excluded ask twice: the pass the exclusion makes defers instead (0 by construction: the
 // counter is the pass the rule makes and this read refuses; not evidence on its own, the clean run's count above is).
 TEST(Mutant, CoverAsksCountedTwice) {
-  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's";
+  if (!mutantsRun()) GTEST_SKIP() << "mutants are not this run's";
   WorldConfig m = revokedUnderALease();
   m.core.mutation = Mutation::CoverAsksCountedTwice;
   m.name += "/cover-asks-counted-twice";
@@ -2500,7 +2537,7 @@ std::optional<std::vector<Action>> coverLate(const WorldConfig& w, bool refused)
   return steer(w, pick, goal);
 }
 TEST(Review4, CoverSameStream) {
-  std::vector<std::vector<Action>> late;  // the coverage run's alone: the release run's search needs no walk
+  std::vector<std::vector<Action>> late;  // the coverage run's alone: the whole search needs no walk
   if (coverageRun())
     for (bool refused : {true, false}) {
       const auto walk = coverLate(coverSameStream(), refused);
@@ -2512,7 +2549,7 @@ TEST(Review4, CoverSameStream) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
   EXPECT_GT(r.witness.bindRefusals, 0u);
   EXPECT_EQ(r.witness.lossesAtBind, 0u) << "a refusal the winner's room did not cause was taken for a loss";
-  if (coverageRun()) return;
+  if (!mutantsRun()) return;
   WorldConfig m = coverSameStream();
   m.core.mutation = Mutation::LostOnOwnStream;
   m.name += "/lost-on-own-stream";
@@ -3171,6 +3208,7 @@ TEST(Mutant, CommitAfterPackRejection) {
 }
 TEST(Mutant, RetryHidesRejection) { expectRed(overflowBesideRejection(), Mutation::RetryHidesRejection, "clean"); }
 TEST(Mutant, RetryHidesTheOtherRejection) { expectRed(twoRejectionsInAPack(), Mutation::RetryHidesRejection, "clean"); }
+TEST(Mutant, AdoptsWhatStands) { expectRed(retryTakesAKeptProduct(Settlement::Final), Mutation::AdoptsWhatStands, "single flight"); }
 TEST(Mutant, RetryLostToEarlierRound) { expectRed(producerRejectedAlone(), Mutation::RetryLostToEarlierRound, "lost"); }
 TEST(Mutant, CopyLostToRejection) {
   expectRed(rejectionUnderACopy(Settlement::Final), Mutation::CopyLostToRejection, "lost");
@@ -3507,7 +3545,7 @@ bool makerHolds(const World& x, const Core& c) {
 }
 void expectHeldRed(const WorldConfig& world, const std::optional<std::vector<Action>>& prefix, Mutation m,
                    const std::string& check) {
-  if (coverageRun()) return;
+  if (!mutantsRun()) return;
   ASSERT_TRUE(prefix);
   WorldConfig w = world;
   w.core.mutation = m;
@@ -4023,7 +4061,7 @@ TEST(DeviceRoom, DeviceTurnEndsAtRetryAnswer) {
   expectClosed(r, true);
   EXPECT_GT(r.witness.reopenedOnWait, 0u);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;none;"});
-  if (!coverageRun()) {
+  if (mutantsRun()) {
     w.core.mutation = Mutation::DeviceTurnUntilService;
     const Result mutant = explore(w, *prefix);
     EXPECT_FALSE(mutant.ok);
@@ -4269,7 +4307,7 @@ TEST(DeviceRoom, SplitProducts) {
   expectComplete(r);
   EXPECT_GT(r.witness.revocations, 0u);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
-  if (!coverageRun()) {
+  if (mutantsRun()) {
     for (Mutation m : {Mutation::KeepPartialClaims, Mutation::WaitSkipsProducts}) {
       w.core.mutation = m;
       const Result fault = explore(w, *prefix);
@@ -4565,7 +4603,7 @@ TEST(DeviceRoom, ResolvingLease) {
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
-  if (!coverageRun()) {
+  if (mutantsRun()) {
     for (Mutation m : {Mutation::DestroyResolving, Mutation::UnpinResolving, Mutation::BlockedResolver}) {
       w.core.mutation = m;
       const auto fault = explore(w, *prefix);
@@ -4595,14 +4633,14 @@ TEST(DeviceRoom, CommitBehindWinner) {
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
-  if (!coverageRun()) {
+  if (mutantsRun()) {
     w.core.mutation = Mutation::PinUntilCommit;
     const auto fault = explore(w, *prefix);
     EXPECT_TRUE(fault.violation.starts_with("return: stranded product ticket")) << fault.violation;
   }
 }
 void checkProductFix(WorldConfig w, const std::vector<Action>& prefix, Mutation mutation, std::string_view check) {
-  if (coverageRun()) return;
+  if (!mutantsRun()) return;
   w.core.mutation = mutation;
   const auto fault = explore(w, prefix);
   const std::string first = fault.violation.substr(0, fault.violation.find('\n'));
@@ -4811,7 +4849,7 @@ TEST(DeviceRoom, StaleProduct) {
   expectComplete(r);
   EXPECT_GT(r.witness.productEvictions, 0u);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
-  if (!coverageRun()) {
+  if (mutantsRun()) {
     for (Mutation m : {Mutation::StaleProductSample, Mutation::SkipReturnsEpoch}) {
       w.core.mutation = m;
       const Result fault = explore(w, *prefix);
@@ -5344,7 +5382,7 @@ WorldConfig hungGpu(bool watchdog) {
   return w;
 }
 TEST(Hang, DeliveryNeverComes) {
-  if (coverageRun()) GTEST_SKIP() << "the hang's verdict is the release run's";
+  if (!mutantsRun()) GTEST_SKIP() << "the hang's verdict is not this run's";
   const Result hung = run(hungGpu(false));
   EXPECT_FALSE(hung.ok) << "a GPU that never completes passed";
   EXPECT_NE(hung.violation.find("a wait with no exit"), std::string::npos) << hung.violation.substr(0, 400);
@@ -5445,7 +5483,7 @@ TEST(Credit, ReadbackHoldKeptAtFinal) {
   expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
   EXPECT_GT(r.witness.revokedAtFinal, 0u) << "no hold was revoked while its attempt waited for trust";
-  if (coverageRun()) return;
+  if (!mutantsRun()) return;
   WorldConfig m = w;
   m.core.mutation = Mutation::EligibleHeld;
   const Result kept = explore(m, *prefix);

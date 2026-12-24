@@ -890,8 +890,11 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::FormPaint:
     case S::NodeKind::FormLight:
     case S::NodeKind::RestMesh:
+    case S::NodeKind::Edge:
+    case S::NodeKind::EdgePlace:
     case S::NodeKind::FrameFinish:
     case S::NodeKind::Table:
+    case S::NodeKind::Copies:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
       p.geo = Geo::None;
@@ -1736,6 +1739,8 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::FocusDistance:
     case S::PropertyId::Aperture:
     case S::PropertyId::LensShift:
+    case S::PropertyId::EdgeSoftness:
+    case S::PropertyId::Grain:
     case S::PropertyId::Bloom:
     case S::PropertyId::BloomFrom:
     case S::PropertyId::Halation:
@@ -1744,7 +1749,7 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::Saturation:
     case S::PropertyId::TintDarks:
     case S::PropertyId::TintLights:
-    case S::PropertyId::Grain:
+    case S::PropertyId::FilmGrain:
     case S::PropertyId::Exposure:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
@@ -2070,6 +2075,8 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::FocusDistance:
     case S::PropertyId::Aperture:
     case S::PropertyId::LensShift:
+    case S::PropertyId::EdgeSoftness:
+    case S::PropertyId::Grain:
     case S::PropertyId::Bloom:
     case S::PropertyId::BloomFrom:
     case S::PropertyId::Halation:
@@ -2078,7 +2085,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::Saturation:
     case S::PropertyId::TintDarks:
     case S::PropertyId::TintLights:
-    case S::PropertyId::Grain:
+    case S::PropertyId::FilmGrain:
     case S::PropertyId::Exposure:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:

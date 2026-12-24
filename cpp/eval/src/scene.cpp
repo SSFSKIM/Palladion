@@ -22,6 +22,7 @@
 #include "palladion/eval/resources.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/shaders.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/eval/validate.h"
 #include "equal_steps.h"
@@ -402,6 +403,7 @@ class Preparer {
   bool geometry(std::uint32_t i);
   bool paints(std::uint32_t i);
   void groups();
+  void copies();
   void layers(const S::ScenePackage& pkg);
   bool source(std::uint32_t i, const S::Path2D& path);
   template <class P>
@@ -444,6 +446,7 @@ class Preparer {
   std::unordered_map<ProgramKey, std::shared_ptr<const Program>, ProgramKeyHash> programs_;
   std::optional<std::vector<NodeFacts>> through_;  // facts_ with reads' binding times (facts_through_reads)
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
+  std::map<std::uint32_t, std::uint32_t> copied_children_;  // of a Copies: how many of its children that are content were met
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
   std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart or TrimEnd track holding a clip
   std::set<std::uint32_t> warped_;            // nodes with a Geometry track (WarpClips)
@@ -579,6 +582,12 @@ bool Preparer::run() {
   typeset_.emplace(pkg);
   for (std::uint32_t i = 0; i < count; ++i)
     if (comp_->nodes()->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents_.insert(comp_->nodes()->Get(i)->parent());
+  if (const auto* nodes = comp_->nodes(); nodes && std::any_of(nodes->begin(), nodes->end(), [](const S::Node* n) { return n->kind_as_Copies(); })) {
+    std::string error;
+    auto rows = RowTables::open(pkg, e_.graph, resources, error);
+    if (!rows) return invalid(error);
+    e_.rows = std::make_shared<const RowTables>(std::move(*rows));
+  }
   e_.nodes.resize(count);
   if (const auto* entities = pkg.entities())
     for (std::uint32_t k = entities->size(); k-- > 1;) {  // entry 0 is the null entity
@@ -658,6 +667,7 @@ bool Preparer::run() {
     }
   }
   if (!tracks()) return false;
+  copies();
   for (NodePrep& p : e_.nodes) {
     p.clipped_curve = p.clipped_curve && clips_curve(p);
     // Below a layer a curve is drawn whole: what the camera shows of it is not what its place in the layout would.
@@ -774,6 +784,8 @@ bool Preparer::run() {
           e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), l.stops.begin(), l.stops.end());
         }
       });
+      if (p.edge) p.edge->each_value([&](std::uint32_t n, std::span<const S::PropertyId>) { e_.snapshot_nodes.push_back(n); });
+      p.any_source([&](const SourcePrep& s) { return s.grain_rest < count && (e_.snapshot_nodes.push_back(s.grain_rest), false); });
     }
     if (e_.finish >= 0) e_.snapshot_nodes.push_back(std::uint32_t(e_.finish));
     for (const Ordered& o : e_.ordered)  // where it is painted, and whether what holds that place shows
@@ -850,6 +862,11 @@ bool Preparer::node(std::uint32_t i) {
   else
     e_.roots.push_back(i);
   p.kind = n.kind_type();
+  if (p.parent >= 0) {
+    const NodePrep& up = e_.nodes[std::size_t(p.parent)];
+    p.copied = up.copies ? p.parent : up.copied;
+    p.child = !up.copies ? up.child : is_definition(p.kind) || p.kind == S::NodeKind::Tracker || n.part() != S::Part::Content ? kNone : copied_children_[std::uint32_t(p.parent)]++;
+  }
   p.blend = n.blend();
   e_.blends = e_.blends || p.blend != S::BlendMode::Normal;
   p.part = n.part();
@@ -865,6 +882,8 @@ bool Preparer::node(std::uint32_t i) {
     for (const S::Property* prop : *props) {
       const PropertyInfo* info = property_info(prop->id());
       if (info == nullptr) return invalid(node_name(i) + ": an unknown property", std::int32_t(i));
+      // What each copy has its own of (copies.h) is no value of the node: it keeps the unset one, which nothing draws.
+      if (p.copied >= 0 && e_.rows && e_.rows->own(i, prop->id()) != kNone) continue;
       if (!value(prop->value_type(), prop->value(), info->components, p.base.set(std::size_t(prop->id())),
                  [&] { return node_name(i) + "." + std::string(info->name); }, std::int32_t(i)))
         return false;
@@ -904,8 +923,15 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::FormPaint:
     case S::NodeKind::FormLight:
     case S::NodeKind::Table:
+    case S::NodeKind::Edge:
+    case S::NodeKind::EdgePlace:
     case S::NodeKind::FrameFinish:
       return true;
+    case S::NodeKind::Copies: {
+      const S::Copies& c = *n.kind_as_Copies();
+      p.copies = std::make_shared<const NodePrep::CopiesPrep>(NodePrep::CopiesPrep{c.table(), nullptr, nullptr, {}});  // copies() has the rest
+      return true;
+    }
     case S::NodeKind::Form: {  // its marks, as an ExprPath's points
       ExprPathPrep& x = p.expr_path;
       const auto* values = n.kind_as_Form()->values();
@@ -936,7 +962,7 @@ bool Preparer::node(std::uint32_t i) {
       if (p.light == S::LightKind::Directional) p.angular_size = float(l.angular_size());
       p.width = float(l.width()), p.height = float(l.height());
       p.two_sided = l.two_sided();
-      if (const S::Vec3* c = l.mean_color(); c && l.automatic()) p.surfaces = {true, {c->x(), c->y(), c->z()}, l.area()};
+      if (const S::Vec3* c = l.mean_color(); c && l.automatic()) p.surfaces = {true, {c->x(), c->y(), c->z()}, l.area(), {l.middle()->x(), l.middle()->y(), l.middle()->z()}, l.reach()};
       return true;
     }
     case S::NodeKind::Path2D:
@@ -960,8 +986,29 @@ bool Preparer::paints(std::uint32_t i) {
                         (e_.nodes[i].parent >= 0 && e_.nodes[std::size_t(e_.nodes[i].parent)].sourced);
   const S::Path2D* path = comp_->nodes()->Get(i)->kind_as_Path2D();
   const S::Surface* surface = comp_->nodes()->Get(i)->kind_as_Surface();
+  if (const std::uint32_t shader = material_of(*comp_->nodes()->Get(i)); shader != 0xFFFFFFFFu) {
+    NodePrep& p = e_.nodes[i];
+    e_.materials = true;
+    p.shader = std::int32_t(shader);
+    for (const std::uint32_t s : shaders_of(*comp_, shader))
+      for (const std::uint32_t c : e_.nodes[s].children)
+        if (e_.nodes[c].kind == S::NodeKind::ShaderValue) p.shader_values.push_back(c);
+    std::sort(p.shader_values.begin(), p.shader_values.end());
+  }
   if (!path && !(surface && surface->maps())) return true;
   bool ok = true;
+  const auto grained = [&](const S::PaintUse* use, EvaluatedPaint::Grain& to) {
+    if (!use) return true;
+    const auto* image = comp_->nodes()->Get(use->node())->kind_as_ImagePaint();
+    const auto* data = resource<S::ImageData>(image->data(), "image", use->node(), &to.image);
+    if (!data) return false;
+    if (const std::string why = image_data_problem(e_.container->resource(image->data()->index())); !why.empty())
+      return invalid(node_name(use->node()) + ": its image resource " + why, std::int32_t(use->node()));
+    if (const auto* m = use->place()) std::copy_n(m->m()->data(), 6, to.place.begin());
+    to.size = {data->width(), data->height()};
+    to.wrap_u = image->wrap_u(), to.wrap_v = image->wrap_v();
+    return true;
+  };
   // `rest`: the net of the drawing that paints with it.
   const auto of = [&](const S::PaintUse* use, std::uint32_t rest = kNone) -> std::shared_ptr<const NodePrep::PaintPrep> {
     if (!use) return nullptr;
@@ -972,6 +1019,7 @@ bool Preparer::paints(std::uint32_t i) {
     if (use->unit() == S::PaintUnit::Rest) out->rest = rest;
     if (const auto* m = use->place()) std::copy_n(m->m()->data(), 6, out->place.begin());
     const auto take = [&](const auto& g) {
+      ok = grained(g.grain(), out->grain) && ok;
       out->spread = g.spread();
       out->interpolation = g.interpolation();
       out->premultiplied = g.premultiplied();
@@ -1068,7 +1116,7 @@ bool Preparer::paints(std::uint32_t i) {
       out->pixelated = g->pixelated();
       out->wrap_u = g->wrap_u(), out->wrap_v = g->wrap_v();
     }
-    e_.pictures = e_.pictures || out->soft || out->image || out->field || out->form != kNone || out->rest != kNone;
+    e_.pictures = e_.pictures || out->soft || out->image || out->field || out->form != kNone || out->rest != kNone || !out->grain.image.is_zero();
     return out;
   };
   NodePrep& p = e_.nodes[i];
@@ -1091,7 +1139,53 @@ bool Preparer::paints(std::uint32_t i) {
     p.alternates[k].stroke_paint = its(alt.stroke_paint(), path->stroke_paint(), p.stroke_paint);
   }
   p.whole = path->source_type() == S::PathSource::NONE;
+  if (path->edge() == kNone) return ok;
+  auto edge = std::make_shared<EdgePrep>();
+  const S::Edge& of_it = *comp_->nodes()->Get(path->edge())->kind_as_Edge();
+  EvaluatedEdge& known = edge->edge;
+  edge->node = path->edge();
+  for (const std::uint32_t at : e_.nodes[edge->node].children)
+    if (e_.nodes[at].kind == S::NodeKind::EdgePlace) edge->places.push_back(at);
+  if (of_it.stops() < e_.nodes.size()) edge->stops = e_.nodes[of_it.stops()].children;
+  known.from = of_it.from(), known.to = of_it.to();
+  known.interpolation = of_it.interpolation(), known.premultiplied = of_it.premultiplied();
+  if (!grained(of_it.grain(), known.grain)) return false;
+  if (of_it.grain()) {
+    // Where the fill lies, but a fill that stays while its drawing is bent.
+    const auto lies = [&](SourcePrep& s, std::uint32_t rest) {
+      if (!s.fill_paint || s.fill_paint->rest != kNone) s.grain_rest = rest;
+    };
+    lies(p, path->rest());
+    for (std::size_t k = 0; k < p.alternates.size(); ++k) {
+      const std::uint32_t rest = path->source_as_PathSwitch()->alternates()->Get(std::uint32_t(k))->rest();
+      lies(p.alternates[k], rest != kNone ? rest : path->rest());
+    }
+  }
+  p.edge = std::move(edge);
+  e_.pictures = true;
   return ok;
+}
+
+/// What each Copies asks of its table's rows, once every node is there.
+void Preparer::copies() {
+  for (std::uint32_t i = 0; e_.rows && i < e_.nodes.size(); ++i) {
+    if (!e_.nodes[i].copies) continue;
+    auto made = std::make_shared<NodePrep::CopiesPrep>(*e_.nodes[i].copies);
+    made->places = std::make_shared<const RowAsk>(e_.rows->placing(*comp_->nodes()->Get(i)->kind_as_Copies(), copied_children_[i]));
+    std::vector<std::uint32_t> columns;
+    for (std::uint32_t k = i + 1; k < e_.nodes.size(); ++k)
+      for (const S::PropertyId id : {S::PropertyId::BaseColor, S::PropertyId::Metalness, S::PropertyId::Roughness, S::PropertyId::Emission})
+        if (e_.nodes[k].copied == std::int32_t(i))
+          if (const std::uint32_t column = e_.rows->own(k, id); column != kNone) columns.push_back(column), made->look_of.push_back({k, id});
+    if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
+    RowSources from = row_sources(*comp_, e_.graph, i);
+    made->time = timed(from.outputs);
+    for (const std::uint32_t t : from.tables)
+      if (!comp_->nodes()->Get(t)->kind_as_Table()->sample_time()) made->sampled_until = std::max(made->sampled_until, e_.rows->table(t)->last());
+    made->time = made->time || made->sampled_until > 0;
+    made->outputs = std::move(from.outputs);
+    e_.nodes[i].copies = std::move(made);
+  }
 }
 
 /// Which nodes show as one (NodePrep::picture), once every node and track is there (validate.cpp check_groups holds
@@ -1293,15 +1387,32 @@ bool Preparer::geometry(std::uint32_t i) {
       p.double_sided = s.double_sided();
       p.casts_shadows = s.casts_shadows();
       if (s.color_by() && !color_by(i, *s.color_by())) return false;
-      if (const S::ParametricSurface* ps = s.source_as_ParametricSurface()) return surface(i, *ps);
+      if (const S::SurfaceLines* l = s.lines(); l && s.shader() == 0xFFFFFFFFu)  // a shader gives all of a look
+        p.lines = NodePrep::LinesPrep{l->u(), l->v(), {float(l->color()->x()), float(l->color()->y()), float(l->color()->z()), float(l->opacity())}, float(l->width())};
+      const std::int64_t row = s.shader() != 0xFFFFFFFFu ? baked_shader(*e_.pkg, s.shader()) : -1;
+      const std::uint32_t reads = row < 0 ? 0 : e_.pkg->baked()->shaders()->Get(std::uint32_t(row))->reads();
+      if (s.shader() != 0xFFFFFFFFu && p.domain == S::RadiometricDomain::DisplayReferred)
+        return invalid(name + ": it is drawn without light (display-referred), and a shader's material says how light falls on it", std::int32_t(i));
+      const auto lacks = [&](const std::string& what) {
+        d_.add(ir::code("SHADER_INVALID"), name + ": its material reads " + what);
+        return false;
+      };
+      if (reads & (kReadsColor | kReadsValue)) return lacks("a colour or a value of each vertex, which no surface brings to it yet");
+      if (const S::ParametricSurface* ps = s.source_as_ParametricSurface()) {
+        if (reads & kReadsUv2) return lacks("a second set of coordinates (kReadsUv2), and a surface given as a formula has one");
+        return surface(i, *ps);
+      }
       if (const S::MeshResource* mr = s.source_as_MeshResource()) {
         ir::Hash hash;
         const auto* mesh = resource<S::MeshData>(mr->data(), "mesh", i, &hash);
         if (!mesh) return false;
         if (auto why = mesh_data_problem(e_.container->resource(mr->data()->index())); !why.empty())
           return invalid(name + ": its mesh resource " + why, std::int32_t(i));
-        if (mesh->colors() && mesh->colors()->size())
-          return unsupported(name + ": a mesh's colours per vertex are not drawn yet", std::int32_t(i));
+        p.vertex_colors = s.shader() == 0xFFFFFFFFu && mesh->colors() && mesh->colors()->size();
+        if (p.color_by && p.color_by->value == S::SurfaceValue::Vertex && (!mesh->values() || !mesh->values()->size())) {
+          d_.add(ir::code("SURFACE_COLOR_INVALID"), name + "'s colour by value reads Vertex, and its mesh has no numbers");
+          return false;
+        }
         for (std::uint32_t k = 0; s.maps() && k < s.maps()->size(); ++k) {
           const S::SurfaceMap& m = *s.maps()->Get(k);
           const auto* uvs = m.uv_set() ? mesh->uvs2() : mesh->uvs();
@@ -1312,6 +1423,9 @@ bool Preparer::geometry(std::uint32_t i) {
             return false;
           }
         }
+        const auto given = [](const auto* of) { return of && of->size(); };
+        if ((reads & kReadsUv) && !given(mesh->uvs())) return lacks("(u, v), and its mesh has none");
+        if ((reads & kReadsUv2) && !given(mesh->uvs2())) return lacks("a second set of (u, v), and its mesh has none");
         const std::size_t vertices = (mesh->positions() ? mesh->positions()->size() : 0) / 3;
         for (std::size_t k = 0; k < vertices; ++k)
           extend(p.local_bounds, mesh->positions()->Get(std::uint32_t(3 * k)),
@@ -1587,9 +1701,6 @@ Graph extract(const Graph& graph, std::span<const NodeFacts> facts, std::span<co
 
 /// check_colors (validate.cpp) holds what a ColorBy may be; here is what this version draws of it.
 bool Preparer::color_by(std::uint32_t i, const S::ColorBy& c) {
-  if (c.value() > S::SurfaceValue::Z)
-    return unsupported(node_name(i) + ": colour by " + S::EnumNameSurfaceValue(c.value()) + " is not drawn yet; colour by X, Y or Z",
-                       std::int32_t(i));
   auto out = std::make_shared<NodePrep::ColorByPrep>();
   out->value = c.value();
   out->interpolation = c.interpolation();
@@ -1601,6 +1712,11 @@ bool Preparer::color_by(std::uint32_t i, const S::ColorBy& c) {
   out->low = float(low), out->high = float(high);
   for (const S::PaletteStop* s : *c.palette())
     out->stops.push_back({float(s->place()), {float(s->color().x()), float(s->color().y()), float(s->color().z())}});
+  if (c.value() == S::SurfaceValue::Formula) {
+    const std::uint32_t outputs[] = {c.formula()};
+    out->formula = compile(outputs, 2, [&] { return node_name(i) + "'s colour"; }, std::int32_t(i));
+    if (!out->formula) return false;
+  }
   e_.nodes[i].color_by = std::move(out);
   return true;
 }
@@ -1613,20 +1729,24 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   const std::uint32_t outputs[3] = {s.x(), s.y(), s.z()};
   p.surface = compile(outputs, 2, [&] { return name + "'s surface"; }, std::int32_t(i));
   if (!p.surface) return false;
-  p.surface_varies = varies(outputs);
-  p.surface_time = timed(outputs);
+  // The number its colour follows is one more output of its kernel, in the same leaves.
+  std::vector<std::uint32_t> all(std::begin(outputs), std::end(outputs));
+  if (const S::ColorBy* c = comp_->nodes()->Get(i)->kind_as_Surface()->color_by(); c && c->value() == S::SurfaceValue::Formula) all.push_back(c->formula());
+  p.surface_varies = varies(all);
+  p.surface_time = timed(all);
   p.surface_reads = reads_of(e_.graph, outputs);
 
   std::vector<std::uint32_t> renumbered, values;
   KernelInfo& k = p.kernel;
-  std::vector<std::uint8_t> bytes = serialize(extract(e_.graph, facts_, outputs, e_.container->resources, renumbered, k.leaves, values));
+  std::vector<std::uint8_t> bytes = serialize(extract(e_.graph, facts_, all, e_.container->resources, renumbered, k.leaves, values));
   if (!values.empty()) {
     k.values = compile(values, 0, [&] { return name + "'s surface, the tables it reads"; }, std::int32_t(i));
     if (!k.values) return false;
   }
   k.hash = ir::blake3(bytes);
   e_.derived.emplace(k.hash, std::move(bytes));
-  std::copy(renumbered.begin(), renumbered.end(), k.outputs.begin());
+  std::copy_n(renumbered.begin(), 3, k.outputs.begin());
+  if (all.size() > 3) k.value = renumbered[3];
   k.u_samples = s.u_samples();
   k.v_samples = s.v_samples();
   k.domain = {s.u_min(), s.u_max(), s.v_min(), s.v_max()};
@@ -2798,6 +2918,9 @@ EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& 
   g.spread = use.spread;
   g.interpolation = use.interpolation;
   g.premultiplied = use.premultiplied;
+  g.grain = use.grain;
+  if (const double s = def[S::PropertyId::Grain][0]; !std::isfinite(s)) return g;
+  else g.grain.strength = use.grain.image.is_zero() ? 0 : std::clamp(s, 0.0, 1.0);
   // One colour at every point: SVG 2's three cases, and stops that agree, except where circles beside one another
   // leave points that none of them reaches. Two circles that are one, with a radius, reach no point: nothing is painted.
   const bool plain = g.stops.size() == 1 || (use.radial ? g.to[2] == 0 : g.from == g.to);
@@ -2818,6 +2941,25 @@ EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& 
   return g;
 }
 
+/// A path's edge as it stands, absent where it is as any path's; `finite` false for one with a number that is not.
+std::shared_ptr<const EvaluatedEdge> edge_now(const EdgePrep& prep, bool& finite, const StepScene& scene) {
+  using P = S::PropertyId;
+  auto e = std::make_shared<EvaluatedEdge>(prep.edge);
+  const EvaluatedNode& own = scene.node(prep.node);
+  const auto taken = [&](double v) { return finite = finite && std::isfinite(v), std::max(v, 0.0); };
+  e->softness = taken(own[P::EdgeSoftness][0]);
+  if (!e->grain.image.is_zero()) e->grain.strength = std::min(taken(own[P::Grain][0]), 1.0);
+  for (const std::uint32_t at : prep.places) {
+    const EvaluatedNode& n = scene.node(at);
+    const auto& t = n[P::Translation];
+    finite = finite && std::isfinite(t[0]) && std::isfinite(t[1]);
+    e->places.push_back({{t[0], t[1]}, taken(n[P::EdgeSoftness][0])});
+  }
+  e->stops = stops_now(prep.stops, scene);
+  if (!finite || (!(e->widest() > 0) && e->stops.empty())) return nullptr;
+  return e;
+}
+
 std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std::uint32_t i, const EvaluatedNode& n,
                                               const StepScene& scene) {
   auto out = std::make_shared<NodePaints>();
@@ -2830,7 +2972,19 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
   const SourcePrep& drawing = e.nodes[i].drawn(n);
   if (const auto& use = drawing.fill_paint) out->fill = of(*use);
   if (const auto& use = drawing.stroke_paint) out->stroke = of(*use);
+  if (const auto& edge = e.nodes[i].edge) {
+    bool finite = true;
+    auto now = edge_now(*edge, finite, scene);
+    if (now && now->grain.strength > 0 && drawing.grain_rest != 0xFFFFFFFFu) {
+      auto lies = std::make_shared<EvaluatedEdge>(*now);
+      lies->net = e.nodes[drawing.grain_rest].net, lies->corners = scene.node(drawing.grain_rest).geometry.path;
+      now = std::move(lies);
+    }
+    out->edge = std::move(now);
+    if (!finite) out->fill = EvaluatedPaint{};
+  }
   for (const NodePrep::MapPrep& m : e.nodes[i].maps) out->maps.push_back(of(*m.paint));
+  for (const std::uint32_t v : e.nodes[i].shader_values) out->shader.push_back(scene.node(v)[S::PropertyId::ShaderElement]);
   return out;
 }
 
@@ -3258,6 +3412,10 @@ bool SceneEvaluator::draws_3d() const {
   for (std::size_t i = 0; i < impl_->nodes.size(); ++i)
     if (const NodePrep& p = impl_->nodes[i]; p.kind == schema::NodeKind::Surface || p.card == std::int32_t(i)) return true;
   return false;
+}
+std::int32_t SceneEvaluator::colored_by_vertices() const {
+  const auto at = std::ranges::find_if(impl_->nodes, [](const NodePrep& p) { return p.vertex_colors; });
+  return at == impl_->nodes.end() ? -1 : std::int32_t(at - impl_->nodes.begin());
 }
 std::uint32_t SceneEvaluator::entity(std::uint32_t node) const {
   return node < impl_->nodes.size() ? impl_->nodes[node].entity : 0;

@@ -79,6 +79,8 @@ constexpr PropertyInfo kRows[] = {
     {P::FocusDistance, "focus_distance", 1, {20}},
     {P::Aperture, "aperture", 1, {0}},
     {P::LensShift, "lens_shift", 2, {0, 0}},
+    {P::EdgeSoftness, "edge_softness", 1, {0}},
+    {P::Grain, "grain", 1, {0}},
     {P::Bloom, "bloom", 1, {0}},
     {P::BloomFrom, "bloom_from", 1, {1}},
     {P::Halation, "halation", 1, {0}},
@@ -87,7 +89,7 @@ constexpr PropertyInfo kRows[] = {
     {P::Saturation, "saturation", 1, {1}},
     {P::TintDarks, "tint_darks", 3, {0, 0, 0}},
     {P::TintLights, "tint_lights", 3, {0, 0, 0}},
-    {P::Grain, "grain", 1, {0}},
+    {P::FilmGrain, "film_grain", 1, {0}},
     {P::Exposure, "exposure", 1, {0}},
 };
 

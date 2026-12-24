@@ -289,6 +289,15 @@ struct EvaluatedPaint {
     schema::Spread strokes_u = schema::Spread::Pad, strokes_v = schema::Spread::Pad;
     double stroke_reach = 0, stroke_share = 0;
   };
+  /// An image whose light breaks up what it lies on, and how strongly, 0 to 1. `place` takes its unit square to the user's
+  /// coordinates, or to its drawing at rest.
+  struct Grain {
+    ir::Hash image;  // zero: none
+    std::array<double, 6> place{1, 0, 0, 1, 0, 0};
+    std::array<std::uint32_t, 2> size{};
+    schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;
+    double strength = 0;
+  };
   Kind kind = Kind::None;
   std::array<double, 4> color{};
   std::shared_ptr<const Form> form;
@@ -298,6 +307,7 @@ struct EvaluatedPaint {
   bool premultiplied = false;
   std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // the gradient's coordinates to the node's local ones
   std::array<double, 3> from{}, to{};              // x, y, radius (0 for a Linear)
+  Grain grain;                                     // of a gradient
   // Of a Soft and an Image. `interpolation` is a Soft's too.
   std::uint32_t source = 0;
   std::array<double, 2> sigma{};
@@ -314,10 +324,38 @@ struct EvaluatedPaint {
   std::shared_ptr<const EvaluatedPath> corners;
   schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // past the image's edges
 };
-/// What a node's fill and stroke use, each absent where its own colour paints it, and what a surface's maps do, by kind.
+/// A fill's soft edge (package.fbs Edge), all of its numbers finite. Its places are in the node's local coordinates, `share`
+/// 0 at least; with `net` its grain lies at rest.
+struct EvaluatedEdge {
+  struct Place {
+    std::array<double, 2> at{};
+    double share = 0;
+    bool operator==(const Place&) const = default;
+  };
+  double softness = 0;
+  std::vector<Place> places;
+  std::vector<EvaluatedPaint::Stop> stops;  // none: the share alone
+  double from = -.5, to = .5;
+  schema::Interpolation interpolation = schema::Interpolation::Encoded;
+  bool premultiplied = false;
+  EvaluatedPaint::Grain grain;
+  const schema::RestPlaces* net = nullptr;
+  std::shared_ptr<const EvaluatedPath> corners;
+
+  /// How wide it is where it is widest.
+  double widest() const {
+    double most = places.empty() ? 1 : 0;
+    for (const Place& p : places) most = std::max(most, p.share);
+    return softness * most;
+  }
+};
+/// What a node's fill and stroke use, each absent where its own colour paints it, and what a surface's maps do, by kind, and
+/// its shader is given.
 struct NodePaints {
   std::optional<EvaluatedPaint> fill, stroke;
+  std::shared_ptr<const EvaluatedEdge> edge;  // the fill's, where it is not a plain one
   std::vector<EvaluatedPaint> maps;
+  std::vector<std::array<double, 4>> shader;  // the values its shader is given: by NodePrep::shader_values
 };
 
 struct EvaluatedNode {
@@ -482,6 +520,8 @@ class SceneEvaluator {
   std::int64_t duration() const;
   /// Whether it has a node that is drawn in the 3D pass: a surface, or a card.
   bool draws_3d() const;
+  /// The first node whose mesh has a colour at each vertex, which the package's own table does not say; -1: none.
+  std::int32_t colored_by_vertices() const;
 
   /// The entity a frame's entity buffer and its snapshot's draws hold for `node` (FD5; the
   /// entries are package.fbs's table Entity): the lowest entry naming the node with sub_element

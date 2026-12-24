@@ -147,7 +147,7 @@ bool may_shine(const S::Composition& comp) {
   return tracks && std::ranges::any_of(*tracks, [](const S::Track* t) { return t->property() == P::Brightness; });
 }
 
-bool may_have_grain(const S::Composition& comp) { return !always(comp, P::Grain, 0); }
+bool may_have_grain(const S::Composition& comp) { return !always(comp, P::FilmGrain, 0); }
 
 std::optional<FinishNumbers> finish_at(const FinishValue& value, std::int64_t time, std::string* fault) {
   const auto number = [&](P p, double low, double high = 1e30, std::size_t k = 0) {
@@ -166,7 +166,7 @@ std::optional<FinishNumbers> finish_at(const FinishValue& value, std::int64_t ti
   if (n.contrast == 1) n.contrast_around = FinishNumbers{}.contrast_around;
   n.saturation = number(P::Saturation, 0);
   for (std::size_t k = 0; k < 3; ++k) n.tint_darks[k] = number(P::TintDarks, -1, 1, k), n.tint_lights[k] = number(P::TintLights, -1, 1, k);
-  n.grain = number(P::Grain, 0);
+  n.grain = number(P::FilmGrain, 0);
   n.exposure = float(std::exp2(double(number(P::Exposure, -60, 60))));
   if (n == FinishNumbers{}) return std::nullopt;
   if (n.grain > 0) n.time = time;

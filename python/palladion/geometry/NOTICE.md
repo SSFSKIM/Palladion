@@ -13,6 +13,7 @@ texts are beside this file: `MANIM-LICENSE.txt` (3Blue1Brown LLC) and
 | `polygram.py` | `manim/mobject/geometry/polygram.py` | As above; a `Rectangle`'s grid lines are keyed from its key |
 | `shape_matchers.py` | `manim/mobject/geometry/shape_matchers.py` | `BackgroundRectangle`'s default colour is the theme's background; a `Cross` takes `key=` and keys its lines |
 | `frame.py` | `manim/mobject/frame.py` | `FullScreenRectangle` reads the theme's frame height |
+| `boundary.py` | `AnimatedBoundary` of `manim/animation/changing.py` | Its two lines are copies of the outline that stand where it stands; which part shows, how wide and in which colour is a function of the time |
 | `_space.py` | `manim/utils/space_ops.py`, `manim/utils/iterables.py` | Only the helpers the shapes use |
 | `labeled.py`, `_polylabel.py` | `manim/mobject/geometry/labeled.py`, `manim/utils/polylabel.py` | Labels are typeset nodes measured by a provider |
 | `brace.py` | `manim/mobject/svg/brace.py`, the path conversion of `manim/mobject/svg/svg_mobject.py` | The brace's SVG path template is Manim's, read by a parser of the commands it uses, ported from `svgelements` (below) |

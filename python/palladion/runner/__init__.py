@@ -21,9 +21,9 @@ computes nothing of what the daemon builds (FD3): no hash, no solve, no layout. 
 after the build starts from the `.pldn` and needs no Python (`palladion render` does the same
 from the package alone).
 
-In the finished video (`--encode` with a `master` preset), frames with 3D in them, or with a drawing in the world
-(`x.at_distance(d)`), have motion blur, by a film camera's shutter, 180 degrees, where the frame loop draws them: on Linux
-so far. Frames of flat 2D alone are sharp, and so is every other picture. `--shutter-angle` draws motion blur of that shutter length in every picture and in the video, 1 to
+In the finished video (`--encode` with a `master` preset), frames with 3D or a layer in the world have motion blur, by a film
+camera's shutter, 180 degrees, where the frame loop draws them: on Linux so far. Frames of 2D alone are
+sharp, and so is every other picture. `--shutter-angle` draws motion blur of that shutter length in every picture and in the video, 1 to
 360 degrees: 360 is the whole frame. `--shutter-steps`, 1 to 8, asks for plain steps instead, for whoever
 wants a certain number of them: over the angle, or over 180 degrees with none given. `--shutter-steps 1` is
 no blur anywhere.
@@ -62,8 +62,9 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        `palladion preview` keeps (spare.py), and the seconds it took from the SDK's
                        import, or from the spare taking it, to `palladion.run`; and `where` they went,
                        function by function, when the scene took more than 5 s to reach the build,
-                       which the run prints too (palladion/core/watch.py). `cached`: what each function
-                       marked `P.cached` saved or why it can't be kept (palladion/results)
+                       which the run prints too, and `numbers`, the functions worth a `P.cached`
+                       (palladion/core/watch.py). `cached`: what each function marked
+                       `P.cached` saved or why it can't be kept (palladion/results)
 
 The frame cache (FD6, FD14) is the present renderer's; the frame loop, which draws the frame, the sheet
 and the video ($PALLADION_FRAME_PATH, `.doperpowers/repo-facts.md`), keeps no frames. Every job of
@@ -1654,9 +1655,8 @@ def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) ->
 
 
 def _tell_the_time(report: dict | None = None) -> None:
-    """Says where a slow script's time went, and what its marked functions (`P.cached`) saved; once."""
-    hint = "" if results.marked() else "    A function that only computes numbers is computed once if it is marked @P.cached."
-    where, kept = watch.end(hint), results.end()
+    """Says where a slow script's time went, which functions to mark `P.cached`, and what the marked ones saved; once."""
+    where, kept = watch.end(results.marked()), results.end()
     if report is not None:
         report["builder"] |= where
         report |= kept

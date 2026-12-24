@@ -1698,6 +1698,11 @@ void World::execPool(Core& core, const Effect& e) {
         accepted.emplace_back(key, gen);
         return step;
       };
+      const auto keeps = [&](Key key) {
+        if (!std::ranges::count(pp.kept, key)) return false;
+        const auto c = core.claims().find(key);
+        return c == core.claims().end() || c->second.state == ClaimState::Failed || c->second.state == ClaimState::Abandoned;
+      };
       if (e.kind == Effect::Kind::Instantiate) {
         inst.cold = e.flag;
         roundsOf[e.att] = 0;
@@ -1730,6 +1735,10 @@ void World::execPool(Core& core, const Effect& e) {
             if (const auto children = cfg.productInputs.find(key); children != cfg.productInputs.end())
               walk.insert(keep ? walk.begin() + i + 1 : walk.end(), children->second.begin(), children->second.end());
           };
+          if (keeps(key)) {
+            inputs(true);
+            continue;
+          }
           const auto step = ask(key);
           const auto gen = step.gen;
           if (!step.pin) {
@@ -1770,11 +1779,26 @@ void World::execPool(Core& core, const Effect& e) {
         const Inst& prev = insts[e.att];
         const std::uint32_t round = roundsOf[e.att];
         untaught.erase(positionOf(core, e.att));
-        for (std::uint32_t u = 0; u < prev.plans.size(); ++u) {
+        const auto cutOff = [&](std::uint32_t u) {
           const Rec* rec = nullptr;
           for (const Rec& r : recs)
             if (r.att == e.att && r.unit == u && r.round == round) rec = &r;
-          const bool cutoff = rec && (rec->overflow || rec->failed);
+          return std::pair{rec, rec && (rec->overflow || rec->failed)};
+        };
+        // The frame made again asks for what its earlier round kept to itself, where somebody has claimed it since.
+        std::vector<std::pair<Generation, bool>> since;
+        if (!prev.units.back().producer && cutOff(std::uint32_t(prev.plans.size()) - 1).second)
+          for (const Key key : pp.kept) {
+            if (keeps(key) || std::ranges::count(prev.reads, key, &Generation::first)) continue;
+            const std::uint64_t taken = counters(core).takeovers;
+            const auto step = ask(key);
+            if (!step.pin) continue;
+            witness_.takenByRetry += counters(core).takeovers - taken;
+            if (step.answer == Resolved::Publish) inst.add(cfg.products.at(key), {true, {{key, step.gen}}});
+            since.push_back({{key, step.gen}, step.answer == Resolved::Read});
+          }
+        for (std::uint32_t u = 0; u < prev.plans.size(); ++u) {
+          const auto [rec, cutoff] = cutOff(u);
           if (!cutoff) {
             // graph::retry asks the resolver again for the inputs it shares: a clean producer of this attempt is read;
             // one quarantined with its submission is claimed again and produced again, on its frame.
@@ -1819,6 +1843,10 @@ void World::execPool(Core& core, const Effect& e) {
             }
           }
           inst.reads.emplace_back(key, gen);
+          inst.external.push_back(external);
+        }
+        for (const auto& [generation, external] : since) {
+          inst.reads.push_back(generation);
           inst.external.push_back(external);
         }
         if (!inst.units.empty() && !inst.units.back().producer && !inst.units.back().writes.empty()) {
@@ -3844,11 +3872,11 @@ bool World::enabled(const Core& core, const Ticket& t, bool judging) const {
   };
   if (scope != Derived) {
     if (!freeing.empty() && (cfg.core.reclaimThread || probe(false))) return true;
-    if (!judging && !freeing.empty())
+    if (!judging && !(freeing.empty() && idle3.empty()))
       for (const Event& e : events)
         if (e.kind == Event::Kind::Released || e.kind == Event::Kind::HoldReleased ||
             (e.kind == Event::Kind::SerialFinal && e.serial && !subs.at(e.serial - 1).atts.contains(winner)))
-          return true;  // a posted return still gates the reclaim of retired chunks
+          return true;  // a posted return still gates the reclaim of retired chunks, and brings one of idle ones
     if (scope == MasterChild && cfg.core.reserveForm == ReserveForm::WhileLive && masterLim() < cfg.core.frameLimit)
       return true;
     if (scope == Device) {
@@ -5100,14 +5128,17 @@ std::uint32_t transitionKind(const World& w, const Action& a) {
 
 }  // namespace
 
-bool coverageRun() {
-  const char* v = std::getenv("PLD_LOOP_MODEL_COVERAGE");
+static bool on(const char* name) {
+  const char* v = std::getenv(name);
   return v && std::string(v) == "1";
 }
-bool rankCheckRun() {
-  const char* v = std::getenv("PLD_LOOP_MODEL_RANK_CHECK");
-  return v && std::string(v) == "1";
+bool rankCheckRun() { return on("PLD_LOOP_MODEL_RANK_CHECK"); }
+bool wholeRun() {
+  return on("PALLADION_LOOP_MODEL_WHOLE") || std::getenv("PLD_LOOP_MODEL_STATES") || std::getenv("PLD_LOOP_MODEL_LONG") ||
+         std::getenv("PLD_LOOP_MODEL_KINDS_WRITE") || rankCheckRun();
 }
+bool coverageRun() { return on("PLD_LOOP_MODEL_COVERAGE") || !wholeRun(); }
+bool mutantsRun() { return !on("PLD_LOOP_MODEL_COVERAGE"); }
 std::uint64_t coverageStates() {
   const char* v = std::getenv("PLD_LOOP_MODEL_COVERAGE_STATES");
   return v ? std::strtoull(v, nullptr, 10) : 30'000;
@@ -5116,6 +5147,7 @@ std::uint32_t coverageWalks() {
   const char* v = std::getenv("PLD_LOOP_MODEL_COVERAGE_WALKS");
   return v ? std::uint32_t(std::strtoul(v, nullptr, 10)) : 300;
 }
+std::uint32_t starvedWalks() { return mutantsRun() ? 1'000 : 0; }
 
 namespace {
 
@@ -5267,7 +5299,7 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
     n->hash = h0;
     onStack.insert(h0);
     keep(h0, *n, 0);
-    if (coverage) rootCore.emplace(n->core), rootWorld.emplace(n->world);
+    if (config.core.mutation == Mutation::None) rootCore.emplace(n->core), rootWorld.emplace(n->world);
     stack.push_back(std::move(n));
   }
   bool closed = true;  // set on the result only when the traversal ends: a failed run is never reported closed
@@ -5373,9 +5405,14 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
     const std::uint32_t count = config.coverageWalks ? config.coverageWalks : coverageWalks();
     const std::uint64_t explored = res.states;
     walks(config, prefix, *rootCore, *rootWorld, count, res);
-    if (res.ok && config.starvedWalks) walks(config, prefix, *rootCore, *rootWorld, config.starvedWalks, res, 0, true);
+    const std::uint32_t starved = std::max(config.starvedWalks, starvedWalks());
+    if (res.ok && starved) walks(config, prefix, *rootCore, *rootWorld, starved, res, 0, true);
     if (res.ok && count && (!config.learnedSizes.empty() || std::ranges::any_of(config.jobs, &JobPlan::late)))
       walks(config, prefix, *rootCore, *rootWorld, coverageWalks(), res, (res.states - explored) / count + 1);  // a walk's length
+  } else if (!closed && rootCore) {  // past the bound, for what breaks there: what the world takes and reaches is the search's to say
+    Result past;
+    walks(config, prefix, *rootCore, *rootWorld, starvedWalks(), past, 0, true);
+    if (!past.ok) res.ok = false, res.violation = std::move(past.violation);
   }
   return res;
 }

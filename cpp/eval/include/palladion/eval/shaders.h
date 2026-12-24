@@ -12,7 +12,7 @@
 
 namespace palladion::eval {
 
-/// Each Shader and ShaderValue node by what it names and where it lies, Composition.effects, and, for a shader with its
+/// Each Shader and ShaderValue node by what it names and where it lies, Composition.effects, Surface.shader, and, for a shader with its
 /// row in Baked.shaders, its values, textures and samplers against its fields: every field given once, in as many numbers
 /// as its type has. SHADER_INVALID; SHADER_FIELD for a field.
 bool check_shaders(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
@@ -20,9 +20,14 @@ bool check_shaders(const schema::ScenePackage& package, ir::Diagnostics& diagnos
 /// The place in Baked.shaders of what the build made of Shader node `node`'s source, or -1.
 std::int64_t baked_shader(const schema::ScenePackage& package, std::uint32_t node);
 
-/// The Shader nodes `Composition.effects` leads to, itself and through the textures they read, each after those it reads.
-/// The package has passed check_shaders.
+/// The Shader nodes that `Composition.effects` and the surfaces lead to, themselves and through the textures they read, each
+/// after those it reads. The package has passed check_shaders.
 std::vector<std::uint32_t> shaders_in_use(const schema::Composition& composition);
+/// Those that Shader node `node` leads to, itself among them, likewise.
+std::vector<std::uint32_t> shaders_of(const schema::Composition& composition, std::uint32_t node);
+
+/// What an ISurfaceMaterial's `reads` asks for (shaders/package/palladion/shader.slang, kReads*).
+enum MaterialReads : std::uint32_t { kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 4, kReadsValue = 8 };
 
 /// Whether a field holds numbers, which ShaderValue nodes give.
 inline bool holds_numbers(schema::ShaderFieldType t) {

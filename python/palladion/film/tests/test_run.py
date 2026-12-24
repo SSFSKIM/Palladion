@@ -194,8 +194,8 @@ def test_what_a_film_does_to_the_picture_holds_for_what_a_scene_does_not_say(ben
     assert p.returncode == 0, p.stderr
     at = {s["name"]: finish(out / s["package"]) for s in film_of(out)["shots"]}
     P_ = fb.PropertyId
-    assert at["plain"][P_.Grain] == [.0075] and at["plain"][P_.Exposure] == [0]
-    assert at["own"][P_.Grain] == [0] and at["own"][P_.Exposure] == [1]
+    assert at["plain"][P_.FilmGrain] == [.0075] and at["plain"][P_.Exposure] == [0]
+    assert at["own"][P_.FilmGrain] == [0] and at["own"][P_.Exposure] == [1]
     assert at["own"][P_.TintDarks] == at["plain"][P_.TintDarks] and at["own"][P_.TintDarks][2] > 0
     with pytest.raises(TypeError, match="Film.. has no 'blur'"):
         P.Film("shots/plain.py", blur=1)

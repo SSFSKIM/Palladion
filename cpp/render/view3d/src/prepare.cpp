@@ -1,5 +1,6 @@
 #include "palladion/render/view3d/prepare.h"
 
+#include "palladion/eval/tables.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/scene/moments.h"
 #include "palladion/scene/stop_colours.h"
@@ -363,7 +364,9 @@ abi::Look& look_at(PreparedView& p, const scene::Scene3::Placed& run, size_t r, 
 }
 
 void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& view, std::span<const uint32_t> slots, const Pictured& pictured,
-                   uint32_t width, uint32_t height, bool around) {
+                   uint32_t width, uint32_t height, bool darkened) {
+  // By a sky that differs by side a surface is shaded as by one that is darkened, of which all arrives.
+  const bool around = darkened || std::ranges::any_of(s.sky.values, [](const ir::SkyValue& v) { return v.overhead != v.ground || v.horizon != v.ground; });
   const double exposure = 1.0 / (1.2 * std::exp2(double(view.exposure_ev100)));
   const double aspect = double(width) / height;
   p.steps.reserve(p.steps3d);
@@ -403,14 +406,14 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   uint32_t entries = 0;
   for (size_t r = 0; r < s.runs.size(); ++r)
     for (uint32_t i = 0; s.runs[r].run->images && i < s.runs[r].run->draws.size(); ++i)
-      if (const auto& maps = s.runs[r].run->draws[i].maps; !maps.empty()) {
+      if (const auto& d = s.runs[r].run->draws[i]; !d.maps.empty() || says_more(d)) {
         const uint32_t first = p.record_count * kImagesARecord + entries;
         p.images.push_back({s.runs[r].first + i, first});
         look_at(p, s.runs[r], r, i).meta[0] |= first << kFirstImageFrom;
-        entries += uint32_t(maps.size()) + 1;
+        entries += uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0);
       }
   p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
-  if (entries && p.record_count > (1u << (32 - kFirstImageFrom)) / kImagesARecord) throw std::invalid_argument("view3d: too many images on surfaces");
+  if (entries && p.record_count > (1u << (32 - kFirstImageFrom)) / kImagesARecord) throw std::invalid_argument("view3d: too many images and lines on surfaces");
   p.records.resize(size_t(p.steps3d) * p.record_count);
   for (uint32_t k = 0; k < p.steps3d; ++k)
     for (const auto& on : p.images) {
@@ -420,6 +423,17 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         const float strength = m.kind == schema::SurfaceMapKind::Cut ? (float(least_alpha(s.draw(on.draw).cut)) - .5f) / 255 : m.strength;
         const abi::SurfaceImage e{{t[0], t[2], t[4]}, strength, {t[1], t[3], t[5]}, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u), 0, 0};
         std::memcpy(to += sizeof e, &e, sizeof e);
+      }
+      if (const auto& lines = s.draw(on.draw).lines) {
+        abi::SurfaceLines l{};
+        for (size_t c = 0; c < 3; ++c) l.color[c] = float(srgb_decode(lines->color[c]));
+        l.opacity = lines->color[3];
+        // From one end to the other, both with a line; one alone runs through the middle.
+        const uint32_t count[2] = {lines->u, lines->v};
+        for (size_t a = 0; a < 2; ++a) l.every[a] = float(count[a] == 1 ? 1 : count[a] ? count[a] - 1 : 0), l.from[a] = count[a] < 2 ? .5f : 0;
+        l.from[0] += l.every[0] * lines->part[0], l.every[0] *= lines->part[1] - lines->part[0];
+        l.width = float(double(lines->width) / view.frame_size[1] * height);
+        std::memcpy(to + sizeof l, &l, sizeof l);
       }
     }
   for (std::size_t l = 0; l < lists.size(); ++l) {
@@ -653,9 +667,21 @@ void each_placed(const scene::Scene3& s, F&& f) {
 }
 }  // namespace
 
-std::array<double, 16> card_clip(const scene::FrameDescription& d, size_t card, uint32_t width, uint32_t height) {
-  const auto& cam = d.view->steps.front();
-  return mul(mul(projection(cam, double(width) / height), of(cam.view_from_world)), of(d.scene3->cards.at(card).plane.front())).m;
+std::array<double, 16> card_clip(const scene::FrameDescription& d, size_t card, uint32_t width, uint32_t height, uint32_t step) {
+  const auto& cam = at_step(d.view->steps, step);
+  return mul(mul(projection(cam, double(width) / height), of(cam.view_from_world)), of(at_step(d.scene3->cards.at(card).plane, step))).m;
+}
+
+std::array<double, 16> card_clip_at(const scene::FrameDescription& d, size_t card, uint32_t width, uint32_t height, double sixteenths) {
+  const scene::EyeBetween eye(d.view->steps);
+  const auto& plane = d.scene3->cards.at(card).plane;
+  const M4 there = plane.size() > 1 ? M4{scene::Between(of(plane.front()).m, of(plane.back()).m).at(sixteenths)} : of(plane.front());
+  return mul(mul(projection(eye.lens(sixteenths), double(width) / height), inverse(M4{eye.world_from_view(sixteenths)})), there).m;
+}
+
+std::array<double, 16> draw_clip(const scene::FrameDescription& d, uint32_t draw, uint32_t width, uint32_t height, uint32_t step) {
+  const auto& cam = at_step(d.view->steps, step);
+  return mul(mul(projection(cam, double(width) / height), of(cam.view_from_world)), of(seen_from(at_step(d.scene3->draw(draw).model, step), d.scene3->origin))).m;
 }
 
 void widen(float (&clip)[16], uint32_t width, uint32_t height, const std::array<uint32_t, 2>& to, uint32_t margin) {
@@ -679,9 +705,9 @@ static uint32_t flags_of(const scene::Draw3& d) {
   uint32_t flags = (d.translucent ? kFlagTranslucent | (d.glass ? kFlagGlass : 0u) : 0u) |
                    (d.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u) | (d.double_sided ? kFlagDoubleSided : 0u);
   for (const scene::SurfaceMap& m : d.maps) flags |= 1u << kImageKindsFrom << uint32_t(m.kind);
-  return flags;
+  return says_more(d) ? flags | kFlagMore : flags;
 }
-// Beside a chunk's run; a look has its first image's entry from kFlagColoured on.
+// Beside a chunk's run.
 static uint32_t chunk_flags(const scene::Draw3& d) { return flags_of(d) | (d.color_by ? kFlagColoured : 0u); }
 abi::Look look_of(const scene::Draw3& d) {
   abi::Look l{};
@@ -695,8 +721,13 @@ abi::Look look_of(const scene::Draw3& d) {
   std::copy_n(mat.emission.data(), 3, l.emission);
   l.emission[3] = mat.roughness;
   l.params[0] = mat.metalness;
-  l.meta[0] = flags_of(d);
+  l.meta[0] = flags_of(d) | (d.shader ? kWearsShader : 0u);
   return l;
+}
+
+abi::Look PreparedView::look(const scene::Scene3& s, uint32_t draw) const {
+  const size_t r = size_t(std::ranges::upper_bound(list->runs, draw) - list->runs.begin()) - 1;
+  return runs[r].looks == Run::kKept ? look_of(s.draw(draw)) : looks[runs[r].looks + draw - list->runs[r]];
 }
 
 ClipOf::ClipOf(const scene::FrameDescription& d, uint32_t width, uint32_t height, uint32_t step) : origin_(d.scene3->origin) {
@@ -715,14 +746,49 @@ std::vector<DrawEnds> prepare_ends(const scene::FrameDescription& d, uint32_t wi
   std::vector<DrawEnds> out(draws.size());
   const Way way(d, width, height, part);
   const ClipOf clip(d, width, height, part.at);
+  // Copies stand where their places say, from the scene's origin.
+  scene::Pose world{scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+  world.at = d.scene3->origin;
+  const bool mirrored = clip.mirrors(world);
   for (size_t i = 0; i < draws.size(); ++i) {
     const scene::Draw3& draw = d.scene3->draw(draws[i]);
-    std::ranges::copy(clip(at_step(draw.model, part.at)), out[i].clip);
-    const Way::Places place = way.of_draw(*d.scene3, draw);
+    std::ranges::copy(clip(draw.copied ? world : at_step(draw.model, part.at)), out[i].clip);
+    split(d.scene3->origin, out[i].origin_high, out[i].origin_low);
+    out[i].mirrored = mirrored;
+    const Way::Places place = draw.copied ? Way::Places{{identity(), identity()}} : way.of_draw(*d.scene3, draw);
     for (int e = 0; e < 2; ++e) {
       const M4 m = mul(way.there[e], place.at[e]);
       for (int c = 0; c < 4; ++c)
         for (int row = 0; row < 4; ++row) out[i].end[e][row][c] = float(m.at(row < 2 ? row : 5 - row, c));
+    }
+  }
+  return out;
+}
+
+std::vector<abi::CopyStep> prepare_copies(const scene::FrameDescription& d, uint32_t width, uint32_t height, uint32_t steps,
+                                          std::span<const std::pair<uint32_t, regions::Box>> draws) {
+  const scene::Scene3& s = *d.scene3;
+  std::vector<abi::CopyStep> out(draws.size() * steps);
+  for (uint32_t k = 0; k < steps; ++k) {
+    const auto& cam = at_step(d.view->steps, k);
+    const M4 pv = mul(projection(cam, double(width) / height), of(cam.view_from_world));
+    for (size_t i = 0; i < draws.size(); ++i) {
+      const scene::Draw3& draw = s.draw(draws[i].first);
+      const M4 model = of(seen_from(at_step(draw.model, k), s.origin)), clip = mul(pv, model), below = of(at_step(draw.copied->below, k));
+      const regions::Box& box = draws[i].second;
+      abi::CopyStep& to = out[i * steps + k];
+      M4 half;  // the box's half axes and its middle
+      for (int a = 0; a < 3; ++a) half.at(a, a) = (double(box.hi[a]) - box.lo[a]) / 2, half.at(a, 3) = (double(box.hi[a]) + box.lo[a]) / 2;
+      half.at(3, 3) = 1;
+      const M4 there = mul(below, half);
+      const scene::Pose& own = at_step(draw.model, k);
+      for (int a = 0; a < 3; ++a) to.place.high[a] = float(own.at[a]), to.place.low[a] = float(own.at[a] - to.place.high[a]);
+      for (int a = 0; a < 9; ++a) to.place.turn[a] = own.turn[a / 3 * 4 + a % 3];
+      for (int c = 0; c < 4; ++c)
+        for (int row = 0; row < 4; ++row) to.clip[c][row] = float(clip.at(row, c));
+      for (int row = 0; row < 3; ++row)
+        for (int c = 0; c < 4; ++c)
+          to.box[row][c] = float(there.at(row, c)), to.below[row][c] = float(below.at(row, c));
     }
   }
   return out;
@@ -791,6 +857,7 @@ std::vector<DrawList::Surface> DrawList::surfaces_of(const scene::Scene3& s, uin
   uint32_t group = 0;
   for (const exprnodes::Group& g : exprnodes::groups_of(s)) {
     for (const exprnodes::Member& m : g.members) {
+      if (m.value) continue;  // no surface, but the numbers of the one before it
       const scene::Kernel& k = s.draw(m.draw).kernel;
       const uint32_t steps = exprnodes::leaf_steps(k);
       if ((steps != 1 && steps != steps3d) || (k.leaf_count && k.params.size() != size_t(steps) * k.leaf_count))
@@ -811,8 +878,14 @@ DrawList::Part DrawList::part(const scene::Draw3& d) {
 }
 
 DrawList::Images DrawList::images(uint32_t draw) const {
-  constexpr uint32_t kCut = 1u << kImageKindsFrom << uint32_t(schema::SurfaceMapKind::Cut), kAny = (1u << (kImageKindsFrom + 6)) - (1u << kImageKindsFrom);
+  constexpr uint32_t kCut = 1u << kImageKindsFrom << uint32_t(schema::SurfaceMapKind::Cut), kAny = (1u << (kImageKindsFrom + 6)) - (1u << kImageKindsFrom) | kFlagMore;
   return flags[draw] & kCut ? Images::Holes : flags[draw] & kAny ? Images::Some : Images::None;
+}
+
+uint32_t DrawList::rows_of(const scene::Draw3& d) {
+  if (!d.copied) return 0;
+  const eval::RowWork& w = *d.copied->places;
+  return w.tables->table(w.ask->table)->rows();
 }
 
 DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
@@ -829,8 +902,15 @@ DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
     l.entities.push_back(d.entity);
     l.parts_.push_back(part(d)), l.flags.push_back(chunk_flags(d));
     if (l.flags.back() & kFlagDisplay) l.display[i / 32] |= 1u << (i % 32);
-    if (!formula || l.surface(i)) parts[size_t(l.parts_.back())].push_back(i);
+    if (const uint32_t rows = rows_of(d)) {
+      using Kind = Copied::Kind;
+      l.rows_.resize(s.draw_count), l.rows_[i] = rows;
+      l.copied.push_back({i, rows, d.translucent ? (d.glass ? Kind::Glass : Kind::Fading) : l.images(i) == Images::Holes ? Kind::Holes : Kind::Opaque});
+    } else if (!d.copied && (!formula || l.surface(i))) {
+      parts[size_t(l.parts_.back())].push_back(i);
+    }
   });
+  std::ranges::stable_sort(l.copied, {}, &Copied::kind);
   std::array<uint32_t, size_t(Part::OtherFilm) + 1> first{};
   for (size_t k = 0; k < parts.size(); ++k) first[k] = uint32_t(l.order.size()), l.order.insert(l.order.end(), parts[k].begin(), parts[k].end());
   const auto at = [&](Part p) { return first[size_t(p)]; };
@@ -843,6 +923,7 @@ bool DrawList::holds(uint32_t first, std::span<const scene::Draw3> draws) const 
   for (size_t i = 0; i < draws.size(); ++i) {
     const scene::Draw3& d = draws[i];
     const uint32_t draw = first + uint32_t(i);
+    if (rows_of(d) != (rows_.empty() ? 0 : rows_[draw])) return false;
     if (part(d) != parts_[draw] || chunk_flags(d) != flags[draw] || d.entity != entities[draw]) return false;
     if (d.kind == scene::Draw3::Kind::Kernel ? meshes[draw] != ir::Hash{} : d.mesh != meshes[draw]) return false;
   }

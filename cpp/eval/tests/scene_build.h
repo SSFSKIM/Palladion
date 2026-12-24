@@ -295,6 +295,25 @@ struct Package : Scene {
     base(i, S::PropertyId::LightSoftness, constant({softness}));
     return i;
   }
+  /// An Edge as wide as `softness`, or as wide at each of `places` (x, y, a share of it); `path` has it (package.fbs).
+  std::uint32_t edge(double softness, const std::vector<std::array<double, 3>>& places = {}, std::uint32_t parent = 0) {
+    S::NodeKindUnion k;
+    k.Set(S::EdgeT{});
+    const std::uint32_t e = add(std::move(k), parent, "Edge");
+    base(e, S::PropertyId::EdgeSoftness, constant({softness}));
+    for (const auto& p : places) {
+      S::NodeKindUnion one;
+      one.Set(S::EdgePlaceT{});
+      const std::uint32_t i = add(std::move(one), e, "EdgePlace");
+      base(i, S::PropertyId::Translation, constant({p[0], p[1], 0}));
+      base(i, S::PropertyId::EdgeSoftness, constant({p[2]}));
+    }
+    return e;
+  }
+  S::EdgeT& edge_with(std::uint32_t path, std::uint32_t e) {
+    pkg->composition->nodes[path]->kind.AsPath2D()->edge = e;
+    return *pkg->composition->nodes[e]->kind.AsEdge();
+  }
   /// A path without a source, filled with a whole SoftPicture.
   std::uint32_t whole_picture(std::uint32_t parent, std::uint32_t picture, double alpha = 1) {
     S::NodeKindUnion k;
@@ -554,15 +573,15 @@ inline std::string messages(const ir::Diagnostics& d) {
 }
 
 /// Builds through K1's stages, then `later` (standing in for a later child's stage,
-/// such as K9's layout); fails the test on any diagnostic. `undrawn`: with what no renderer draws yet.
-inline std::unique_ptr<Built> build(Package& p, const std::function<void(ir::PackageBuild&)>& later = {}, bool undrawn = false) {
+/// such as K9's layout); fails the test on any diagnostic.
+inline std::unique_ptr<Built> build(Package& p, const std::function<void(ir::PackageBuild&)>& later = {}) {
   ir::Diagnostics d;
   const std::vector<std::uint8_t> wire = p.wire();
   std::optional<ir::BuiltPackage> built;
   if (!later) {
-    built = ir::build_package(wire, d, {.allow_undrawn = undrawn});
+    built = ir::build_package(wire, d);
   } else if (auto pb = ir::PackageBuild::from_wire(wire, d);
-             pb && (pb->allow_undrawn = undrawn, ir::validate_stage(*pb, d)) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
+             pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
              ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) {
     later(*pb);
     built = pb->finish(d);
