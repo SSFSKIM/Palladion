@@ -347,8 +347,10 @@ def firsts(*records):
         cells = []
         for record in records:
             rows = [r for n, r in record["sizes"]["1920x1080"].items() if record["shots"][n]["family"] == family and five_minutes(r)]
-            cells += [18000*sum(map(newly, rows))/sum(r["masters"][0]["frames"] for r in rows), score(record, "1920x1080")[family]["seconds"]]
-        out.append(f"| {family} | " + " | ".join(f"{c:.0f}" for c in cells) + " |")
+            if rows:
+                cells += [18000*sum(map(newly, rows))/sum(r["masters"][0]["frames"] for r in rows), score(record, "1920x1080")[family]["seconds"]]
+        if cells:
+            out.append(f"| {family} | " + " | ".join(f"{c:.0f}" for c in cells) + " |")
     return out
 
 
@@ -356,7 +358,7 @@ def families(record):
     """The page's first table: each family beside its aim and the library."""
     small, large = (score(record, s) for s in ("1920x1080", "3840x2160"))
     out = ["| Seconds for five minutes | Aim | The library | **Unseen** | 4K | for 1,000 different pictures: the library | unseen |", "|---|---:|---:|---:|---:|---:|---:|"]
-    for family, about in AIMS.items():
+    for family, about in ((f, a) for f, a in AIMS.items() if f in small):
         s = small[family]
         thousand = f"{float(about['library'])*1000/about['different']:.2f}" if "different" in about else "–"
         out.append(f"| {family} | {about['aim']} | {about['library']} | **{s['seconds']:.1f}** | {large[family]['seconds']:.0f} | {thousand} | {s['seconds']/18/s['distinct']:.2f} |")
@@ -499,6 +501,8 @@ if __name__ == "__main__":
         record, seen = json.loads((args.directory/"reading.json").read_text()), args.directory/"pictures.json"
         if len(record["sizes"]) == 2:
             print(*families(record), "", *table(record), "", *(compared(record, json.loads(seen.read_text())) if seen.exists() else ()), sep="\n")
+        if WHOLE[0] in record["sizes"]:
+            print("Five minutes at 1080p, the first time and again:", *firsts(record), "", sep="\n")
         print(*loads(record), "", sep="\n")
         print("After all the other shots a tenth slower or quicker:", slowed(record) or "none", "\n")
         print(json.dumps({size: dict(speed=score(record, size), **(dict(pictures=accuracy(record, json.loads(seen.read_text()), size)) if seen.exists() else {}))
