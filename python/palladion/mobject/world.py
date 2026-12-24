@@ -83,9 +83,14 @@ class _Was:
 
 
 class BehindCameraWarning(UserWarning):
-    """Something is put behind the camera by its number (`LAYER_BEHIND`)."""
+    """Something is put behind the camera by its number (`LAYER_BEHIND`): `code`, and the message."""
 
-    code = "LAYER_BEHIND"
+    def __init__(self, code: str, message: str):
+        self.code, self.text = code, message
+        super().__init__(code, message)  # the args rebuild it
+
+    def __str__(self) -> str:
+        return f"{self.code}: {self.text}"
 
 
 def _refuse(message: str, site=None, code: str = "LAYER_UNSUPPORTED") -> None:
@@ -179,7 +184,7 @@ def _told_behind(h, distance) -> None:
     came = _come(state._scene())
     if came is not None and distance <= came:
         warn_at(BehindCameraWarning(
-            f"LAYER_BEHIND: move_to_distance({distance:g}) goes behind the camera, which has come {came:g} units forward by this "
+            "LAYER_BEHIND", f"move_to_distance({distance:g}) goes behind the camera, which has come {came:g} units forward by this "
             f"line, and is not seen there: a distance is counted from where the camera first stood. {came + 2:g} is 2 units ahead of "
             "it now"), *call_site()[:2])
 

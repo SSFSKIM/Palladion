@@ -19,6 +19,7 @@ from palladion.core import timing as T
 from palladion.core.shaders import Shader, ShaderValue
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
+from palladion.mobject.world import Glass
 from palladion.timeline.trails import TraceNode
 
 V = fb.PathVerb
@@ -158,7 +159,7 @@ def one_of(cls: type) -> N.Node:
         LatticeLines: lambda: LatticeLines(first=(-2, -1), last=(2, 1), domain_min=(-3, -2), domain_max=(3, 2),
                                            follows_view=True, ratios=(2, 5)),
         N.StepTrail: lambda: N.StepTrail(Tracker(), keep=3, resolver=lambda fps: 2),
-        TraceNode: lambda: TraceNode([], []),
+        TraceNode: lambda: TraceNode([], []), Glass: lambda: Glass(),
         N.GradientStop: lambda: N.GradientStop(), N.StopList: lambda: N.StopList(),
         N.LinearGradient: lambda: N.LinearGradient(), N.RadialGradient: lambda: N.RadialGradient(),
         N.SoftPicture: lambda: N.SoftPicture(Path(*SQUARE)),

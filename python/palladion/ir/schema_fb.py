@@ -6819,9 +6819,9 @@ class Node(object):
     #
     # It is then in every picture the named node's place is in, and shows as they do: faded, clipped, masked, blended, and
     # drawn into the SoftPictures of whatever holds that place; and in none of the nodes above itself that do not hold the
-    # place. Of those it keeps the LayerOpacity, which fades what it and its subtree draw as one, and, where one isolates,
-    # that they blend among themselves. No LayerOpacity fades it twice: one that a node holding the place keeps in the same
-    # way fades it there.
+    # place. Of those it keeps the LayerOpacity, and the Opacity of a group that isolates, which fade what it and its
+    # subtree draw as one, and, where one isolates, that they blend among themselves. None of them fades it twice: one that
+    # a node holding the place keeps in the same way fades it there.
     #
     # Refused by name (ORDER_INVALID): an entry that names the node itself, a node it holds or one that holds it, or
     # what the composition does not have; a circle of any length, each node followed to its parent and to every node it

@@ -225,7 +225,7 @@ class Cut:
                 h = v._real
                 if h.node is not None:
                     self.handles[id(h.node)] = h
-                self.casts += [(h, *said) for said in v.__dict__.get("_says", ())]
+                self.casts += [(h, *said) for said in v.__dict__.get("_casts_become", ())]
                 for prop in v.__dict__.get("_undrawn_paint", ()):
                     record, key = undrawn_field(v, prop)
                     yield h, prop, tuple(map(self._number, _components(record[key]))), True
