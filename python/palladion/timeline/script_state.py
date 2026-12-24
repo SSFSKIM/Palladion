@@ -1812,7 +1812,7 @@ class ScriptState:
             new = made[id(now)]
             if not follows:
                 self.redrawn.add(id(h))
-            self._wears(h, new)
+            lost = self._wears(h, new, item)
             if h.node is not None:
                 self.memo[id(h.node)] = new.node
             mark = self.unknown.get(id(h))
@@ -1821,13 +1821,24 @@ class ScriptState:
                     mark.fields["translation"] = set(item._unplaced)
             else:
                 self.unknown.pop(id(h), None)
+            if lost is not None:
+                self._mark(h, lost)
             self.pinned.append(h)
 
-    def _wears(self, h, new) -> None:
-        """`new` is `h`'s shadow from here on, in its groups too. What it was given that is no part of how it looks
-        stays its own."""
+    def _wears(self, h, new, item) -> _Unknown | None:
+        """`new` is `h`'s shadow from here on, in its groups too, and in the slot it has in a layout. What it was given
+        that is no part of how it looks stays its own. Returns why its place is not known here, if it is not."""
+        from palladion.layout.containers import redraw
+        from palladion.mobject.membership import placed_by_layout
+
         from .regroup import above
 
+        lost = None
+        if placed_by_layout(h):
+            try:
+                redraw(self.touch(h), new)
+            except (TypeError, ValueError, NotImplementedError) as e:
+                lost = _Unknown(item, f"draws it anew in a layout, where this line cannot tell its place ({e})")
         was, views = self.state(h), () if self._occupants is None else self._occupants.views.values()
         for shadow in (self.memo.get(id(g)) for g in (*above(h)[1:], *(v.view for v in views))):
             if shadow is not None:
@@ -1839,6 +1850,7 @@ class ScriptState:
             if shows is not vars(new).get("_visible", True):
                 new._put_visible(shows)
         self.memo[id(h)] = new
+        return lost
 
     def _replaced(self, item) -> None:
         """Manim's source is left wearing the target's state, its points aligned to the
@@ -1864,7 +1876,8 @@ class ScriptState:
         self.unknown.pop(id(source), None)  # what an earlier play left unknown of it is overwritten
         self._mark(source, _Unknown(item, f"leaves {source!r} wearing {target!r}'s points aligned to its own, which "
                                           "this build does not follow at the script's line", _POINTS))
-        self._wears(source, worn)
+        if (lost := self._wears(source, worn, item)) is not None:
+            self._mark(source, lost)
         self.worn.add(id(source))
         self.pinned.append(source)
 
