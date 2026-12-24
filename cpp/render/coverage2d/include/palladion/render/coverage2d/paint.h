@@ -1,20 +1,33 @@
 // What a draw paints a pixel with, and how that meets what lies below: the scalar definition, which the kernels repeat
-// in coverage2d_paint.slang. Integers only, so that every executor has the same bits.
+// in coverage2d_paint.slang. Coverage and blends are integers; a gradient and a picture are read in binary32 by single
+// operations that every device rounds alike, in one order. So every executor has the same bits.
 //
 //  * A draw has one colour at a pixel, taken at its centre and scaled by the opacity. A gradient's is its list's, straight
 //    between two entries. Where the pixel, seen along the gradient, meets a hard stop (or any entry, for a gradient
 //    squeezed so small that its corners show), it is the list's mean over that extent instead: |grad t| wide, which for a
 //    gradient along an axis is what the pixel covers.
+//  * A paint may lie on the drawing at rest: then the pixel's centre is taken back there through a net of triangles, and
+//    the paint is placed and read in a frame at rest, one pixel of which is about as large as the output's.
+//  * A field's is its list's at the depth t in the edge that its sets of distances give, as the mean over what t changes
+//    across the pixel.
+//  * A form's is that of its lights, laid over one another: each its list's at the depth t that the light on the form has
+//    there, the form being worked out at the pixel (coverage2d_form.slang).
 //  * A fragment is replaced by a colour that blends normally with an alpha of exactly one, else blended. The point
 //    alphas take the same alpha.
 //  * Blends are the W3C compositing document's, on premultiplied encoded values, for any alpha below; each result
 //    saturates at one. `plus` adds light and leaves the alpha.
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstdint>
+#include <cstring>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
+#include <tuple>
+#include <unordered_map>
 #include <vector>
 
 #include "palladion/render/coverage2d/paint_layout.h"
@@ -30,52 +43,157 @@ struct ColourList {
   std::vector<uint32_t> words;
   ir::Hash stops;
   schema::Spread spread;
-  bool opaque = false;
+  bool opaque = false, hard = false;  // has it a hard stop?
+  bool plain = false;                 // every cell holds its colours
+  uint32_t bits = 0;                  // PAINT_BITS
+  float fine = 0;                     // with a reach past this a pixel needs the mean at every corner, else at hard stops alone
+  C4 first, last, mean;               // before the first stop, after the last, and over the whole period
   uint32_t entries() const { return words[LIST_ENTRIES]; }
-  C4 end(bool last) const;  // before the first stop or after the last
-  C4 mean() const;
 };
 // The straight pieces keep within a quarter of a code of 1023 of the colours between two stops. Kept for the lists used
 // last, so a list that holds still is made once. Any thread.
 std::shared_ptr<const ColourList> colour_list(const scene::StopList& stops, schema::Spread spread);
+// A list's colour at a place in [0, 1].
+C4 list_colour(const ColourList& list, float at);
 
 struct PlacedGradient {
-  std::array<uint32_t, PLACE_WORDS> place{};
+  uint32_t net = 0;                         // 1 + its place among the nets; 0: it does not lie at rest
+  std::array<float, 3> form{};              // T
+  float reach = 0;                          // PLACE_REACH
+  std::array<uint32_t, PLACE_WORDS> place{};  // a radial one's
   std::shared_ptr<const ColourList> list;
+};
+
+// What a picture is read from, by the name of all that it depends on. It is made when it is first asked for, by whoever
+// asks, on any thread: a frame's upload, a device's resident store, or a reader on the CPU.
+class PictureWords {
+ public:
+  virtual ~PictureWords() = default;
+  virtual std::shared_ptr<const std::vector<uint32_t>> make() const = 0;  // `words` of them; not kept here
+  const ir::Hash name;
+  const size_t words;
+  const uint32_t nanos;  // about what a byte of it takes a core to make
+
+ protected:
+  PictureWords(const ir::Hash& n, size_t w, uint32_t ns) : name(n), words(w), nanos(ns) {}
+};
+template <class T>
+class Later final : public PictureWords {
+ public:
+  Later(const ir::Hash& name, uint32_t w, uint32_t h, size_t words, std::function<std::shared_ptr<const T>()> from)
+      : PictureWords(name, words, T::kNanos), width(w), height(h), from_(std::move(from)) {}
+  std::shared_ptr<const std::vector<uint32_t>> make() const override {
+    auto made = from_();
+    return {made, &made->words};
+  }
+  const T& operator*() const {  // kept from here on
+    if (const T* at = at_.load(std::memory_order_acquire)) return *at;
+    std::lock_guard lock(mutex_);
+    if (!kept_) kept_ = from_();
+    at_.store(kept_.get(), std::memory_order_release);
+    return *kept_;
+  }
+  const T* operator->() const { return &**this; }
+  const uint32_t width, height;
+
+ private:
+  std::function<std::shared_ptr<const T>()> from_;
+  mutable std::mutex mutex_;
+  mutable std::shared_ptr<const T> kept_;
+  mutable std::atomic<const T*> at_{nullptr};
 };
 
 // A blurred picture's cells (soft.h makes them).
 struct Cells {
+  static constexpr uint32_t kNanos = 4;  // PictureWords::nanos, with the drawing of its content
   uint32_t width = 0, height = 0;
   bool colour = false;
-  std::vector<uint32_t> words;  // as PICTURE_KEPT's
+  std::vector<uint32_t> words;  // paint_layout.h
   ir::Hash name;                // of all that made them
-  uint32_t pitch() const { return colour ? 2 * width : (width + 1) / 2; }
+  static uint32_t pitch(uint32_t width, bool colour) { return colour ? 2 * width : (width + 1) / 2; }
+  uint32_t pitch() const { return pitch(width, colour); }
   uint32_t at(uint32_t x, uint32_t y, uint32_t channel) const {  // channel 3 of an alpha alone is its one
     const uint32_t w = words[size_t(y) * pitch() + (colour ? 2 * x + channel / 2 : x / 2)];
     return (colour ? channel : x) & 1 ? w >> 16 : w & 0xffffu;
   }
 };
+struct ImageCopy;  // image.h
+// A field's set as the kernels read it (paint_layout.h).
+struct FieldCells {
+  static constexpr uint32_t kNanos = 1;  // PictureWords::nanos
+  uint32_t width = 0, height = 0;
+  std::vector<uint32_t> words;
+};
+struct LayerView;  // layer_read.h
 struct PlacedPicture {
-  std::array<uint32_t, PICTURE_WORDS> place{};  // the words of the table in it are the table's to fill
-  std::shared_ptr<const Cells> kept, narrow;    // either may be missing
-  std::array<int, 4> reach{};                   // the pixels it can show in: from, up to
+  std::array<uint32_t, PICTURE_WORDS> place{};       // a blurred picture's or an image's, without its addresses
+  std::shared_ptr<const Later<Cells>> kept, narrow;  // either may be missing
+  std::shared_ptr<const Later<Cells>> points;        // the narrow one's alphas at the four positions, with PICTURE_POINTS
+  std::array<std::shared_ptr<const Later<ImageCopy>>, 2> copies;  // of an image, whose place it then is
+  std::shared_ptr<const Later<FieldCells>> cells;    // of a field's set, whose place it then is
+  std::shared_ptr<const ColourList> list;            // of a field's first set
+  uint32_t net = 0;                                  // the same: 1 + its place among the nets
+  std::shared_ptr<const LayerView> layer;            // it is a kept layer's, and none of the above
+  std::array<int, 4> reach{};                        // the pixels it can show in: from, up to
+  std::array<const std::shared_ptr<const PictureWords>, PLACE_ADDRESSES> sources() const;  // as its addresses, null where there is none
+};
+
+// A drawing at rest under a step's camera: its net's words (paint_layout.h) and the frame at rest that they lead to.
+struct PlacedNet {
+  std::vector<uint32_t> words;
+  scene::Affine2d frame{};      // the drawing's coordinates at rest to that frame's pixels, y down
+  std::array<double, 4> box{};  // all that a pixel can lie at there: x0, y0, x1, y1
+};
+// The place at rest of a pixel's centre, less half a pixel as pixels' numbers are, and what it gains by a pixel along x,
+// then along y.
+struct RestPlace {
+  float x, y;
+  std::array<float, 4> turn{1, 0, 0, 1};
+};
+RestPlace rest_at(std::span<const uint32_t> net, int x, int y);
+// A step's nets. One that several draws name in one place is made once.
+class Nets {
+ public:
+  // `px` takes the draw's geometry to pixels. 1 + its place in `placed`; 0: no triangle of it has an area, and it paints nothing.
+  uint32_t add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height);
+  std::vector<PlacedNet> placed;
+
+ private:
+  std::vector<std::tuple<ir::Hash, scene::Affine2d, uint32_t>> known_;
+};
+
+// A form under its lights (paint_layout.h), without the words of its net and lists.
+struct PlacedForm {
+  std::vector<uint32_t> words;
+  std::vector<std::shared_ptr<const ColourList>> lists;  // by light
+  uint32_t net = 0;                                      // 1 + its place among the nets
+};
+
+// What a step's draws are painted with.
+struct Placed {
+  std::vector<PlacedForm> forms;
+  std::vector<PlacedGradient> gradients;
+  std::vector<PlacedPicture> pictures;
+  Nets nets;
 };
 
 struct Paint {
-  std::array<float, 4> color{};  // solid: premultiplied, encoded. A gradient: its opacity in [3]
+  std::array<float, 4> color{};  // solid: premultiplied, encoded. A gradient: its opacity in [3]. A picture: its tint
   uint32_t entity = 0;
   uint32_t what = PAINT_SOLID;   // PAINT_WHAT's word
-  uint32_t gradient = 0;         // of Paints::gradients, or of its pictures
+  uint32_t gradient = 0;         // of Paints::gradients, or of its pictures, images and fields' first sets among them, or of its forms
+  uint32_t net = 0;              // 1 + its place among Paints::nets, with PAINT_BENT
 
   uint32_t kind() const { return what & 15u; }
   uint32_t blend() const { return PAINT_BLEND(what); }
+  bool pictured() const { return kind() >= PAINT_PICTURE && kind() <= PAINT_LAYER; }
+  bool whole() const { return kind() == PAINT_PICTURE || kind() == PAINT_LAYER; }  // drawn where it reaches, by a draw without a shape of its own
   bool plain() const { return !(what & 255u); }  // solid and normal
   bool opaque() const { return plain() ? color[3] == 1 : (what & PAINT_OPAQUE) != 0; }
 };
 
 // Is the mean of blends the blend of the means, where one side varies?
-constexpr bool linear_blend(uint32_t mode) { return mode == BLEND_NORMAL || mode == BLEND_SCREEN || mode == BLEND_MULTIPLY; }
+constexpr bool linear_blend(uint32_t mode) { return mode == BLEND_NORMAL || mode == BLEND_SCREEN || mode == BLEND_MULTIPLY || mode == BLEND_ATOP; }
 
 struct GroupTable;  // groups.h
 
@@ -84,12 +202,14 @@ struct Paints {
   std::span<const Paint> draws;
   std::span<const PlacedGradient> gradients;
   std::span<const PlacedPicture> pictures{};
+  std::span<const PlacedNet> nets{};
+  std::span<const PlacedForm> forms{};
   std::optional<C4> base;  // what the draws lie on, opaque; nothing where absent
   const GroupTable* groups = nullptr;
 
   Paints(std::span<const Paint> d, std::span<const PlacedGradient> g = {}, std::optional<C4> b = {}, const GroupTable* t = nullptr,
-         std::span<const PlacedPicture> p = {})
-      : draws(d), gradients(g), pictures(p), base(b), groups(t) {}
+         std::span<const PlacedPicture> p = {}, std::span<const PlacedNet> n = {}, std::span<const PlacedForm> f = {})
+      : draws(d), gradients(g), pictures(p), nets(n), forms(f), base(b), groups(t) {}
   Paints(const std::vector<Paint>& d) : draws(d) {}
   size_t size() const { return draws.size(); }
   const Paint* data() const { return draws.data(); }
@@ -100,7 +220,9 @@ C4 base_colour(const scene::Vec3& encoded);
 
 // A description's draw, `alpha` being its colour's times its opacity. `px` takes the draw's geometry to pixels, y down.
 // The gradients it needs are added to `gradients`; one that shows a single colour becomes solid.
-Paint paint_of(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, std::vector<PlacedGradient>& gradients);
+// With a net, `px` is its frame.
+Paint paint_of(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, std::vector<PlacedGradient>& gradients,
+               const PlacedNet* net = nullptr);
 // The draw's geometry to pixels, before any rounding to binary32.
 scene::Affine2d to_pixels(const scene::Draw2& draw, const std::optional<scene::OverlayHeader>& header, float px, int width, int height);
 // The colour at pixel (x, y).
@@ -108,25 +230,53 @@ C4 colour_at(const Paint& paint, const Paints& of, int x, int y);
 inline C4 colour_at(const Paint& paint, std::span<const PlacedGradient> gradients, int x, int y) {
   return colour_at(paint, Paints({}, gradients), x, y);
 }
-// What a blurred picture holds at pixel (x, y), encoded and premultiplied, before the draw's tint or opacity.
-C4 picture_at(const PlacedPicture& picture, int x, int y);
 
 // sRGB-encoded and linear light, premultiplied; what a colour has beyond its alpha is light added to it.
 C4 to_linear(const C4& encoded);
 C4 to_encoded(const C4& linear);
-std::span<const uint32_t> encode_table();
 C4 blend(uint32_t mode, const C4& below, const C4& colour);
 inline bool replaces(uint32_t mode, const C4& colour) { return mode == BLEND_NORMAL && colour[3] == 1u << 24; }
-// What it lets through of the 3D scene where it covers.
-float keep_of(const Paint& paint, const C4& colour);
+// What it lets through of the 3D scene where it covers, at the four positions of a pixel's samples.
+std::array<float, 4> keep_of(const Paint& paint, const Paints& of, const C4& colour, int x, int y);
 
-// What follows the `row_words` of a table's rows: each gradient's place and each list once.
+// What of a frame's pictures the device's resident memory holds, by name: the place in the frame's set, and the byte from
+// that range's start.
+struct NameHash {
+  size_t operator()(const ir::Hash& h) const {
+    size_t v;
+    std::memcpy(&v, h.bytes.data(), sizeof v);
+    return v;
+  }
+};
+struct ResidentPlace {
+  uint32_t range;
+  uint64_t offset;
+};
+using ResidentPlaces = std::unordered_map<ir::Hash, ResidentPlace, NameHash>;
+
+// What follows the `row_words` of a table's rows: the nets, each gradient's place and each list once. The pictures' places come after
+// all else that a step uploads, and behind them the words of those pictures that are not resident, each once.
 struct PaintTable {
   std::vector<uint32_t> words;
   std::vector<std::array<uint32_t, 2>> at;  // by gradient: its place, its list, from the table's start
-  std::vector<uint32_t> pictures;           // by picture: its place
+  std::vector<uint32_t> lists, nets, forms;  // by picture: a field's list; by net and by form: its words
+
+  struct Source {
+    std::shared_ptr<const PictureWords> of;
+    std::optional<ResidentPlace> resident;
+    size_t own = 0;  // else its first word among the frame's own
+  };
+  std::vector<uint32_t> pictures;  // by picture its PAINT_AT; a kept layer's place is among `words`, not `places`
+  std::vector<std::array<uint32_t, PICTURE_WORDS>> places;  // without the addresses
+  std::vector<Source> sources;
+  std::vector<std::array<uint32_t, PLACE_ADDRESSES>> reads;  // by place and address: 1 + a source; 0: none
+  size_t own_words = 0;
+  size_t picture_words() const { return places.size() * PICTURE_WORDS + own_words; }
+  void put_pictures(std::byte* to) const;  // the places, then the words, which are made here
+  // The addresses of a picture's place, that of the words behind the places and the set's being given.
+  std::array<uint64_t, PLACE_ADDRESSES> addresses(size_t place, uint64_t own, std::span<const uint64_t> resident) const;
 };
-PaintTable paint_table(const Paints& paints, size_t row_words);
+PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPlaces* resident = nullptr);
 // A draw's row.
 std::array<uint32_t, PAINT_WORDS> paint_row(const Paint& paint, const Paints& of, const PaintTable& table);
 

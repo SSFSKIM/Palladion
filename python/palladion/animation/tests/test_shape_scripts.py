@@ -428,3 +428,9 @@ def check(seed, pld_ir, tmp_path, **kw):
 def test_a_random_script_draws_what_it_says(seed, pld_ir, tmp_path) -> None:
     script, (points, look, k) = check(seed, pld_ir, tmp_path)
     assert points < 1e-9 and look < 1e-9, (-k, script.said)
+
+
+@pytest.mark.parametrize("seed", range(36, 80))
+def test_and_one_whose_moves_overlap(seed, pld_ir, tmp_path) -> None:
+    script, (points, look, k) = check(seed, pld_ir, tmp_path, overlaps=True)
+    assert points < 1e-9 and look < 1e-9, (-k, script.said)

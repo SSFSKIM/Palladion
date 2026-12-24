@@ -254,7 +254,7 @@ struct HevcRepeats::Impl {
         if (type == kEos || type == kEob)
             return fail(HevcRefusal::EndOfSequence, "the stream ends its sequence inside a part");
         // What may only stand before a picture would open the next access unit (7.4.2.4.4).
-        const bool opens = (type >= kVps && type <= kAud) || type == kSuffixSei - 1 || (type >= 41 && type <= 44) ||
+        const bool opens = (type >= kVps && type <= kAud) || type == kPrefixSei || (type >= 41 && type <= 44) ||
                            (type >= 48 && type <= 55);
         if (opens && !slices.empty())
             return fail(HevcRefusal::AccessUnit, "more than one access unit was given as one frame");

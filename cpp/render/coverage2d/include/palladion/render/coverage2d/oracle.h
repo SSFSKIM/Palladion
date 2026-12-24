@@ -76,10 +76,10 @@ class Model {
   // then takes the transform's place. Paints: a display list knows solid
   // colours alone; where given, these are the draws' paints, and the list's
   // alpha says only which draws are there.
-  void render(const t0::DisplayList&, Output&, std::span<const uint8_t> demand = {}, float tolerance = 0.05f,
+  void render(const t0::DisplayList&, Output&, std::span<const uint8_t> demand = {}, float tolerance = kCurveTolerance,
               std::span<const LastMap> maps = {}, const Paints* paints = nullptr, Folding folding = Folding::On);
 
-  OracleBins bins(const t0::DisplayList&, std::span<const LastMap> maps = {}, float tolerance = .05f);
+  OracleBins bins(const t0::DisplayList&, std::span<const LastMap> maps = {}, float tolerance = kCurveTolerance);
 
  private:
   void run(const t0::DisplayList&, Output&, std::span<const uint8_t>, float, std::span<const LastMap>, const Paints*, Folding,

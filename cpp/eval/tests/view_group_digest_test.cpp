@@ -11,14 +11,14 @@ namespace palladion::eval::test {
 namespace {
 
 TEST(ViewGroup, WithoutAViewGroupTheSnapshotsAreUnchanged) {
-  // The content of view_group_scene.h under a plain group, no view group named. The digest of
-  // every frame's snapshot at 1, 2 and 8 shutter steps was trunk 7ec39866's, before the member, until
-  // its curve came to be drawn in cubics; recorded on the CPU build machine. The frame keys are digested apart: each key hashes its
+  // The content of view_group_scene.h under a plain group, no view group named. The digests of
+  // every frame's snapshot, at one shutter step and at 2 and 8, were trunk 7ec39866's, before the member, until
+  // its curve came to be drawn in cubics; recorded on the CPU build machine. The blurred frames' moved again when a
+  // shutter's steps came to stand in the middle of their parts. The frame keys are digested apart: each key hashes its
   // snapshot's canonical encoding, which holds a presence byte for every member of a Draw2D, the
   // absent scene map's included (ir/hash.h), so every key moves once with the member, as with any
-  // member added to the snapshot (trunk's: 0ac0798c5c43f1ea1454bb8a9e2794b38f50e30e134033f6068a531653c8373f);
-  // pinned as of the last member added, a step's groups (schema 42). The package's bytes hold the schema version, which moves at the
-  // slot: printed, compared by hand.
+  // member added to the snapshot; pinned as of the last member added, a stroke's widths (schema 49).
+  // The package's bytes hold the schema version, which moves at the slot: printed, compared by hand.
   // Schema 41 moved both once: a frame without light holds no environment, and the view holds its look.
   Package s;
   const std::uint32_t group = s.group();
@@ -28,12 +28,14 @@ TEST(ViewGroup, WithoutAViewGroupTheSnapshotsAreUnchanged) {
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
-  const EverySnapshot all = every_snapshot(*e);
-  const std::string snapshots = ir::blake3(all.snapshots).hex(), keys = ir::blake3(all.keys).hex();
-  std::printf("view-group-less digests: snapshots %s, keys %s (package %s, schema version %u)\n", snapshots.c_str(),
-              keys.c_str(), ir::blake3(b->file).hex().c_str(), b->container->package()->schema_version());
-  EXPECT_EQ(snapshots, "9b27a77b53656d9c595a38e803e928ff82a9d5f3993d58ab10ab241bda3f09e9");
-  EXPECT_EQ(keys, "a8246faf1db0ac210d21cbce1778bef485f2d9c28bfcd0b7217d540cfb4b8c9a");
+  const FramesDigest sharp = digest_of_frames(*e, {1}), blurred = digest_of_frames(*e, {2, 8});
+  std::printf("view-group-less digests: sharp %s, keys %s; blurred %s, keys %s (package %s, schema version %u)\n", sharp.snapshots.c_str(),
+              sharp.keys.c_str(), blurred.snapshots.c_str(), blurred.keys.c_str(), ir::blake3(b->file).hex().c_str(),
+              b->container->package()->schema_version());
+  EXPECT_EQ(sharp.snapshots, "49d190704473e8294b9532d6cd15b769ac6afe9538185da0f4756415b32dffef");
+  EXPECT_EQ(sharp.keys, "0f02e6168a8c3896aaed0bda947b4604ea392da0d2308c3fdf793441a78535c4");
+  EXPECT_EQ(blurred.snapshots, "fd97444cd888a9dc0473124558784f933a7aa1b8894ec8fbdfa1a6c9773320e6");
+  EXPECT_EQ(blurred.keys, "ceffae5281b1fb295c77ab849d6bc61f3e4df4f47b3f5d8726b09a08e8f281bf");
 }
 
 }  // namespace

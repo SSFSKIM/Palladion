@@ -531,7 +531,8 @@ class Axes(Owner, CoordinateSystem):
     def _held_map(self):
         """`coords_to_point` for many (x, y) numbers at once, the axes read once, where they
         are now: `points(xs, ys)` gives an (n, 3) array whose rows are `c2p(x, y)` bit for
-        bit (the same IEEE operations in the same order, a row at a time). None where the
+        bit (the same IEEE operations in the same order, a row at a time), and with a mask of rows
+        `traced`, there `c2p(x, y)` of a y that was a constant expression, on a linear axis. None where the
         conversion is not this class's two-axis one, or an expression moved an axis. Valid
         while the axes do not move (a plot's construction: `graphing.py` `_plot`)."""
         if (type(self).coords_to_point is not Axes.coords_to_point or len(self.axes) != 2
@@ -554,9 +555,13 @@ class Axes(Owner, CoordinateSystem):
             alphas = ((inv - lo) / size)[:, None]
             return (1 - alphas) * start + alphas * end
 
-        def points(xs, ys) -> np.ndarray:
-            return on_line(np.asarray(xs, dtype=np.float64), lines[0]) + (
-                on_line(np.asarray(ys, dtype=np.float64), lines[1]) - origin)
+        def points(xs, ys, traced=None) -> np.ndarray:
+            up = on_line(np.asarray(ys, dtype=np.float64), lines[1])
+            if traced is not None:  # `interpolate` of an expression goes along the line from its start
+                start, end, scaling, lo, size = lines[1]
+                alphas = (scaling.inverse_function(np.asarray(ys, dtype=np.float64)[traced]) - lo) / size
+                up[traced] = start + alphas[:, None] * (end - start)
+            return on_line(np.asarray(xs, dtype=np.float64), lines[0]) + (up - origin)
 
         return points
 

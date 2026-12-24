@@ -61,8 +61,12 @@ from pathlib import Path
 import host_hold
 
 ROOT = Path(__file__).resolve().parents[2]
+# A Mac at a load of several hundred takes 40-90 s to open a cloud machine's tunnel, so a shorter limit
+# reports a machine that is up as unreachable. It stays under the gate's bound on one attempt
+# (tools/lib/gate.py LAUNCH_ATTEMPT_S), which would otherwise take a connection still opening for a stall.
+CONNECT_S = 90
 # keepalives as the gate's (tools/lib/gate.py ALIVE_S): a link that dies under a session is seen in a minute
-SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15",
+SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={CONNECT_S}", "-o", "ServerAliveInterval=15",
        "-o", "ServerAliveCountMax=4"]
 MANIFEST = ".pld-sync-manifest"
 SSH_LOST = 255  # ssh's own exit status: the machine did not answer or the connection broke

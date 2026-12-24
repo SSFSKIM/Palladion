@@ -35,6 +35,7 @@ curve::Path path_data(std::span<const std::uint8_t> bytes, const std::string& at
   flatbuffers::Verifier verifier(bytes.data(), bytes.size());
   if (!verifier.VerifyBuffer<S::PathData>(nullptr)) fail(at, "its PathData resource does not verify");
   const S::PathData* d = flatbuffers::GetRoot<S::PathData>(bytes.data());
+  if (d->widths()) fail(at, "has a line whose width varies, which Tier 0 does not draw");
   std::span<const std::uint8_t> verbs;
   if (d->verbs()) verbs = {d->verbs()->data(), d->verbs()->size()};
   std::vector<curve::Point> pts;
@@ -120,6 +121,8 @@ void display_list(const scene::OverlayStep& step, std::uint32_t index, const sce
     const scene::Draw2& d = composed ? *composed : *record;
     const std::string at = step_at + ".draws[" + std::to_string(di++) + "]";
     if (d.picture) fail(at, "is painted by a picture; Tier 0 draws solid paints only");
+    if (d.form) fail(at, "is painted by a form; Tier 0 draws solid paints only");
+    if (d.field) fail(at, "is painted by a field; Tier 0 draws solid paints only");
     if (d.gradient) fail(at, "is painted by a gradient; Tier 0 draws solid paints only");
     if (d.blend != schema::BlendMode::Normal)
       fail(at, std::string("blends by ") + schema::EnumNameBlendMode(d.blend) + "; Tier 0 draws Normal alone");
@@ -131,6 +134,7 @@ void display_list(const scene::OverlayStep& step, std::uint32_t index, const sce
     } else {
       std::vector<curve::Point> pts;
       if (d.geometry.path) {
+        if (!d.geometry.path->widths.empty()) fail(at, "has a line whose width varies, which Tier 0 does not draw");
         pts.reserve(d.geometry.path->points.size());
         for (const scene::Vec2& p : d.geometry.path->points) pts.push_back({p[0], p[1]});
         out.paths.push_back(from_arrays(d.geometry.path->verbs, pts, at));

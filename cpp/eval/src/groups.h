@@ -3,16 +3,18 @@
 // frame_snapshot.cpp and C12 N1's writer both make them here.
 //
 // A node that stands beside another (paint_order.h) is in the groups that one's place is in, and in none of those it
-// leaves. The LayerOpacity of the nodes above it that no longer hold it then fades what it and its subtree draw as one:
-// their part in its picture, as Opacity's is in EvaluatedNode::opacity. Each fades it once: not again where it fades a
-// node that holds its place too (paint_order.h layers_over). Where one of them isolates, so does it: what it holds goes
-// on blending among itself, while they fade and once they have. A node that may be so ordered is always one of
+// leaves. What fades the pictures of the groups above it that no longer hold it (their LayerOpacity, and the Opacity of
+// one that fades as one, NodePrep::fades, and of all above it) then fades what it and its subtree draw as one: their part
+// in its picture, as Opacity's is in EvaluatedNode::within. Each fades it once: not again where it fades a picture its
+// place lies in too (paint_order.h layers_over, opacities_around). Where one of them isolates, so does it: what it holds
+// goes on blending among itself, while they fade and once they have. A node that may be so ordered is always one of
 // Impl::grouped, so the ways up from it are found here alone.
 #pragma once
 #include <algorithm>
 #include <cstdint>
 #include <span>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "palladion/eval/paint_order.h"
@@ -23,9 +25,12 @@ namespace palladion::eval {
 
 class GroupRuns {
  public:
+  /// Where every node is at its own place.
+  explicit GroupRuns(const SceneEvaluator::Impl& e) : e_(e), runs_(e.grouped.size()), up_(e.group_up) {}
   /// `beside`: who stands beside whom at the instant.
-  GroupRuns(const SceneEvaluator::Impl& e, const Beside& beside) : e_(e), runs_(e.grouped.size()), up_(e.group_up) {
+  GroupRuns(const SceneEvaluator::Impl& e, const Beside& beside) : GroupRuns(e) {
     if (beside.empty() || e.grouped.empty()) return;
+    away_.assign(beside.all().begin(), beside.all().end());
     up_now_ = e.group_up;
     for (const auto& [node, host] : beside.all()) {
       const std::size_t g = std::size_t(e.group_of[node]);
@@ -56,9 +61,10 @@ class GroupRuns {
   }
 
   /// The groups in paint order, an outer one before those inside it. `node(i)`: node i at the step's instant;
-  /// `shown(i)`: whether it and every node above it are visible there. None that has no draw, or no effect there.
-  template <class Node, class Shown>
-  std::vector<schema::DrawGroup> made(Node&& node, Shown&& shown) const {
+  /// `shown(i)`: whether it and every node above it are visible there; `within(i)`: node i's EvaluatedNode::within, in
+  /// the picture that is drawn. None that has no draw, or no effect there.
+  template <class Node, class Shown, class Within>
+  std::vector<schema::DrawGroup> made(Node&& node, Shown&& shown, Within&& within) const {
     std::vector<schema::DrawGroup> out;
     std::vector<std::uint32_t> order;
     const std::vector<Left> left = leaves(node);
@@ -86,11 +92,11 @@ class GroupRuns {
       }
       const bool source = e_.grouped[g] == source_;
       const Left out_of = left.empty() ? Left{} : left[g];  // never of the source
-      const bool isolate = p.isolate || out_of.isolate;
-      const float opacity = source ? 1.0f : float(layer(node(e_.grouped[g])) * out_of.opacity);
+      const float opacity = source ? 1.0f : float(fade(e_.grouped[g], node, within) * out_of.opacity);
       const schema::BlendMode blend = source ? schema::BlendMode::Normal : p.blend;
       const schema::MaskKind mask = masked ? p.mask_kind : schema::MaskKind::None;
       const bool clipped = clip && clip->last != 0;
+      const bool isolate = (p.isolate || out_of.isolate) && (p.mixes || clipped);  // a clip then cuts the picture and not each draw
       if (!clipped && !ir::isolates(isolate, opacity, blend, mask)) continue;
       out.emplace_back(r.first, r.last, mask_first, mask, clipped, isolate, blend, opacity);
     }
@@ -102,15 +108,17 @@ class GroupRuns {
     std::uint32_t first = 0, last = 0;  // no draw: last 0
   };
   /// What a node out of its own place takes from the nodes above it that do not hold it there: whether one isolates, as
-  /// each that may fade does, and their fades together.
+  /// each that may fade does, and what fades it as a whole for having left them.
   struct Left {
     bool isolate = false;
     double opacity = 1;
   };
 
-  static double layer(const EvaluatedNode& n) {
-    const double v = n[schema::PropertyId::LayerOpacity][0];
-    return v > 0 ? (v < 1 ? v : 1) : 0;
+  static double unit(double v) { return v > 0 ? (v < 1 ? v : 1) : 0; }
+  /// What fades node i's picture, as a group of its own.
+  template <class Node, class Within>
+  double fade(std::uint32_t i, Node&& node, Within&& within) const {
+    return unit(node(i)[schema::PropertyId::LayerOpacity][0]) * (e_.nodes[i].fades ? unit(within(i)) : 1);
   }
 
   /// The innermost group that `node`'s place lies in, itself left out.
@@ -125,6 +133,12 @@ class GroupRuns {
   std::vector<Left> leaves(Node&& node) const {
     if (placed_.empty()) return {};
     std::vector<Left> out(runs_.size());
+    const auto parent = [&](std::uint32_t i) { return e_.nodes[i].parent; };
+    const auto host = [&](std::uint32_t i) { return host_in(away_, i); };
+    const auto fades = [&](std::uint32_t i) { return e_.nodes[i].fades; };
+    const auto up = [&](std::uint32_t i) { return faded_by(e_.nodes, i); };
+    std::vector<std::uint32_t> of_source;  // whoever paints with the picture has these
+    if (source_ != kNone) of_source = opacities_over(source_, parent, host, fades, up);
     std::vector<char> there(runs_.size(), 0);  // the groups that hold its place, and those above each of them
     std::vector<std::size_t> marked;
     for (std::uint32_t g : placed_) {
@@ -136,7 +150,13 @@ class GroupRuns {
         const std::uint32_t above = e_.grouped[std::size_t(a)];
         if (!e_.nodes[above].isolate) continue;
         out[g].isolate = true;
-        out[g].opacity *= layer(node(above));
+        out[g].opacity *= unit(node(above)[schema::PropertyId::LayerOpacity][0]);
+      }
+      if (out[g].isolate) {
+        std::vector<std::uint32_t> around = of_source;
+        opacities_around(e_.grouped[g], parent, host, fades, up, around);
+        out[g].opacity *= unit(opacity_apart(e_.grouped[g], around, false, fades, up,
+                                             [&](std::uint32_t i) { return node(i)[schema::PropertyId::Opacity][0]; }));
       }
       for (std::size_t a : marked) there[a] = 0;
       marked.clear();
@@ -146,6 +166,7 @@ class GroupRuns {
 
   static constexpr std::uint32_t kNone = 0xFFFFFFFFu;
   const SceneEvaluator::Impl& e_;
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> away_;  // the nodes out of their own places (Beside::all)
   std::vector<Run> runs_;
   std::span<const std::int32_t> up_;   // per group the next one around it at the instant
   std::vector<std::int32_t> up_now_;   // that, where a node is out of its own place

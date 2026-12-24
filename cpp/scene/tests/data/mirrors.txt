@@ -17,28 +17,40 @@
 # Source, which neither walk paints. A snapshot holds no picture: the description's oracle alone holds the writer to one.
 # N1 D2 read (c12/n1-path-lanes): narrowed_path writes into a path it is given, whose vectors it empties first; what it
 # writes is the same.
-# C3 (schema 46; N1's read of it is owed): the paint order is eval's one walk (paint_order.h), which the writer's full
+# C2 read (schema 50): a snapshot refuses a FieldPaint by name; the description's oracle alone holds the writer to one.
+# C3 (schema 50; N1's read of it is owed): the paint order is eval's one walk (paint_order.h), which the writer's full
 # walk calls too and its kept one is checked against; a paint step waits for the parents of the nodes its own may be
 # ordered by, is needed with them, and varies as they come and go (not as they fade); Skew is one more property of the
 # transform.
-# C3 with C2 (schema 46 with 42 and 43): a picture is what a node's place holds, so one that stands beside another is in that one's
-# groups and pictures with the fades of those it leaves (groups.h; writer.cpp make_content; the graph's picture waits).
-# C3 (schema 49; N1's read of it is owed): Morph is gone, and with it a style from a bake. A PathSwitch and a Glyph draw one of
+# C3 with C2: a picture is what a node's place holds, so one that stands beside another is in that one's groups and
+# pictures with the fades of those it leaves, LayerOpacity's and the Opacity of a group that fades as one (groups.h;
+# writer.cpp make_content; the graph's picture waits).
+# C12 (schema 50): static_path.cpp holds a node's varying properties in a PropertySet, as varies.cpp does; no rule changes.
+# N1 D2 read (c12/n4-centred-steps): a frame's first step no longer stands at its start. What a frame has once (its 3D
+# draws, materials, cards and what the cards show) is written of its opening, evaluated apart where that differs
+# (worker.cpp State::open, varies.cpp opening_steps); each step's values, the origin and the exposure come from the steps.
+# C3 (schema 55; N1's read of it is owed): Morph is gone, and with it a style from a bake. A PathSwitch and a Glyph draw one of
 # several sources, each with a look of its own: the writers, the memo's key and the reach of a stroke take the drawn one's
 # (SourcePrep, NodePrep::drawn). A box of one drawing (Read.drawing) waits for what that drawing reads. After its span a
 # change reruns nothing in the evaluator, where varies.cpp still runs its geometry step, whose memo gives the held path.
-frame_snapshot.cpp	5b91d9ff58c8ce5c066527a0f7865a4d
-static_path.cpp	751c03054bd024a24d49856c6f713d55
-read_dependencies	69a961e6d7b4c9be44d60e1d2b03100e
+frame_snapshot.cpp	8652455569f694249322cc263e10c92f
+static_path.cpp	56ca6e4f321018e3fa28370f102ba195
+read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
 # C2 read (schema 42): a box read counts its group's content, no clip or mask of it; both regions take content_of.
-facts_through_reads	cbd4d791d51709da75a192b59cca3425
+facts_through_reads	96f52c4618a2869465d7f670be122c69
 # N1 D2 read (c12/n1-eval-open): read_graph orders its steps through earliest_ready_order, the heap's order exactly,
 # and walks only the roots that reach a read; every edge, every step's reads and the order are the same.
-read_graph	e3a317c301caa23b5ebbb8b0730b0716
-point_frames	101ec5061942aee0956cf735db185722
+# C2 read: a SoftPicture's own transform joins what its step follows (gradient_follows, which varies.cpp uses, and presence).
+# C2 read (schema 50): a field's paint waits for its offset and softness and its sets' weights (gradient_follows, which
+# varies.cpp shares). A form's light waits for its marks, its lights and its lamps' places, which PictureWaits carries to
+# varies.cpp and still.cpp as a SoftPicture's.
+# C2 read (schema 50): a paint at rest waits for its net's corners, by the same way, and one of a switch whose alternates
+# paint unlike each other follows its geometry step, which follows its Choice (NodePrep::repaints).
+read_graph	3753c50ece11f78102790debf422d3eb
+point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # N1 D2 read (#619): the opened scene fixes the curve's range and cuts for the node.
@@ -49,6 +61,10 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # D2 read (#811, schema 40): both also give the box a gradient lies in, which the memo and the worker carry.
 # D2 read (as frame_snapshot.cpp above): a sampling's distances are put in shares of the frame from its tolerance
 # alone, which the memo's key holds, and lie in the path, which its value holds.
-run_geometry	1ff687f1f7ea914dbcef79ca30c1270a
-run_step's geometry case	1f5a85134a96589d5b61ce1b2c1fa3b3
+# C5 read (schema 48): a value of a table has its table's times (facts_through_reads); only a column's formula reads one, and
+# no step evaluates that yet.
+# C2 read (schema 50): a Form's marks and a RestMesh's corners are their step's, which no memo holds: they draw nothing.
+# N1 D2 read (c12/n1-shots): a surface's bounds convert the reads the surface has, not all of the scene's; same bounds.
+run_geometry	11563abc9280188f0969bc987366421c
+run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

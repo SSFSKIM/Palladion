@@ -71,11 +71,39 @@ def test_a_shot_whose_passes_disagree_stands_with_the_second_quickest_of_four():
         unseen.settle(reading(a=10.), "x", [reading(a=12.)])
 
 
-def test_the_busiest_thread_is_the_one_that_worked_meanwhile():
-    old, plan, done = ("1", "1", "palladiond"), ("1", "9", "plan"), ("2", "2", "ffmpeg")
-    # An old thread's earlier hours don't count, and one that came and went between two looks does.
-    assert unseen.busiest([{old: 5000.}, {old: 5000.5, plan: 1., done: 2.}, {old: 5001., plan: 3.}]) == (3., "plan")
-    assert unseen.busiest([{}, {}]) == (0, None)
+def test_a_reading_in_parts_is_packed_whole_and_one_of_two_trees_refused(tmp_path, monkeypatch):
+    about = dict(a=dict(family="science"), b=dict(family="science"), c=dict(family="3D with light"))
+    (tmp_path/"sets/9").mkdir(parents=True)
+    (tmp_path/"sets/9/set.json").write_text(json.dumps(dict(shots=about)))
+    monkeypatch.setattr(unseen, "SETS", tmp_path/"sets")
+    row = lambda s: dict(masters=[dict(seconds=s, frames=600)]*2)
+    def part(name, commit, size, **rows):
+        (tmp_path/name).mkdir()
+        (tmp_path/name/"reading.json").write_text(json.dumps(dict(set="9", gpu="g", flags=[], complete=True, commit=commit, shots={n: about[n] for n in rows}, sizes={size: {n: row(s) for n, s in rows.items()}})))
+        return tmp_path/name
+    small, large = "1920x1080", "3840x2160"
+    unseen.pack("9", [part("small", "one", small, a=1., b=2., c=3.), part("deep", "two", large, c=30.), part("flat", "two", large, a=10., b=20.)], "reading-later")
+    found = json.loads((tmp_path/"sets/9/reading-later.json").read_text())
+    assert list(found["shots"]) == ["a", "b", "c"] and found["commits"] == {small: "one", large: "two"}
+    assert {n: r["masters"][0]["seconds"] for n, r in found["sizes"][large].items()} == dict(a=10., b=20., c=30.)
+    with pytest.raises(ValueError, match="read twice"):
+        unseen.pack("9", [tmp_path/"flat", part("again", "two", large, b=1.)], "reading-later")
+    with pytest.raises(ValueError, match="two trees"):
+        unseen.pack("9", [part("more", "one", large, a=1.), tmp_path/"deep"], "reading-later")
+
+
+def test_a_shot_that_the_ones_before_it_slow_is_named():
+    row = lambda seconds, used: dict(masters=[dict(seconds=seconds)]*2, used=dict(seconds=used))
+    found = unseen.slowed(dict(sizes={"1920x1080": dict(orbits=row(5.3, 9.7), rotation=row(1.75, 1.85), quicker=row(3., 2.), ivt=dict(failed="no video")), "3840x2160": dict(orbits=dict(masters=[]))}))
+    assert found == dict(orbits=(5.3, 9.7), quicker=(3., 2.))
+
+
+def test_only_what_was_worked_meanwhile_counts():
+    # The daemon's earlier hours don't, nor twice what its threads did; a thread and a process that came and went between two looks do.
+    first = {("1",): 5000., ("1", "1"): 5000.}
+    then = {("1",): 5002., ("1", "1"): 5000.5, ("1", "9"): 1.5, ("2",): .25, ("2", "2"): .25}
+    assert unseen.worked([first, then, {("1",): 5004., ("1", "1"): 5001., ("1", "9"): 3.}]) == (4.25, 3.)
+    assert unseen.worked([{}, {}]) == (0, 0)
 
 
 @pytest.mark.skipif(not Path("/proc/stat").exists(), reason="Linux counts what each thread worked")
@@ -84,10 +112,11 @@ def test_a_watched_video_says_what_the_machine_did(tmp_path, monkeypatch):
     fake.write_text("#!/bin/sh\necho 10, 90, 50.5, 2000\necho 30, 100, 60.5, 1000\necho Unable to\nexec sleep 60\n")
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setattr(unseen.suite, "BIN", Path(sys.executable).resolve().parent)  # so that the interpreter is this build's
     with unseen.load() as found:
         subprocess.run([sys.executable, "-c", "import time\nwhile time.process_time() < .8: pass"], check=True)
     assert {k: found[k] for k in ("gpu", "encoder", "watts", "mhz", "looks")} == dict(gpu=20, encoder=95, watts=55.5, mhz=1500, looks=2)
-    assert found["thread_share"] > .1 and found["processors"] > .1 and found["thread"]
+    assert .1 < found["thread"] <= found["processors"]+.01
     row = dict(load=dict(found, seconds=1.25))
     assert "| `a`, 1080p | 1.2 | 20% | 95% | 56 | 1500 |" in unseen.loads(dict(sizes={"1920x1080": dict(a=row, b={})}))[-1]
 
@@ -127,3 +156,47 @@ def test_the_first_sets_page_says_what_its_record_holds():
     assert sum(all("refused" in r for r in s["rows"]) and bool(s["rows"]) for s in seen) == 7
     q = unseen.accuracy(record, seen, "1920x1080")
     assert [round(q[f]["coverage2d"]["luma"]-q[f]["eight_bits"]["luma"], 1) for f in ("mathematics", "science")] == [2.3, .7]
+
+
+def test_the_forty_eighths_page_says_what_its_records_hold():
+    judged, later, sharp = (json.loads((unseen.SETS/"1"/f"{n}.json").read_text()) for n in ("reading", "reading-48", "reading-48-sharp"))
+    raw = unseen.SETS.with_name("unseen-1-48.md").read_text()
+    page = " ".join(raw.replace("**", "").split())
+    lines = unseen.again(judged, later, sharp)
+    for table in ("\n".join(lines).split("\n\n")) + ["\n".join(unseen.loads(later))]:
+        assert table in raw
+    of = {line.split("|")[1].strip(): [c.strip(" *") for c in line.split("|")[2:-1]] for line in lines if line.startswith("| ") and "→" not in line}
+    whole = lambda *cells: tuple(f"{float(c):.0f}" for c in cells)
+    aim, before, now, bare, *_ = of["3D with light"]
+    assert "take {} s as a user gets them, {} without blur, and took {} before".format(*whole(now, bare, before)) in page
+    took = lambda record, size, n: sum(m["seconds"] for m in record["sizes"][size][n]["masters"])/2
+    seven = {n: (took(judged, "1920x1080", n), took(later, "1920x1080", n), sharp["sizes"]["1920x1080"][n]["masters"][-1]["seconds"]) for n in sharp["shots"] if n != "orbits"}
+    faster = {n: a/c for n, (a, _, c) in seven.items()}
+    three = ("kirchhoff", "container_port", "cats")
+    assert "makes three of these shots {:.0f} to {:.0f} times as fast".format(min(faster[n] for n in three), max(faster.values())) in page
+    others = [1-1/faster[n] for n in seven if n not in three]
+    assert len(others) == 4 and f"the other four with 3D in {100*min(others):.0f} to {max(others):.0%} less time" in page
+    assert sum(b > a for a, b, _ in seven.values()) == 5 and "costs more than that in five of the seven" in page
+    four = [n for n, about in later["shots"].items() if about["family"] == "3D with light"]
+    frames = sum(later["sizes"]["1920x1080"][n]["masters"][0]["frames"] for n in four)
+    assert f"by that, 3D was at {18000*sum(36 if n == 'container_port' else seven[n][0] for n in four)/frames:.0f} s before, not {float(before):.0f}" in page
+    maths = {n: later["sizes"]["1920x1080"][n]["masters"] for n in ("accumulation", "fourier", "vector_spaces")}
+    assert "Without it, it takes {:.1f} s, as it did".format(18000*sum(m["seconds"] for r in maths.values() for m in r)/2/sum(r[0]["frames"] for r in maths.values())) in page
+    costs = sorted(float(c[3].split()[0]) for c in of.values() if c[3].endswith("times"))
+    assert len(costs) == 7 and f"Blur costs these shots {costs[0]} to {costs[-1]} times their time" in page
+    for name in ("kirchhoff", "container_port", "cats"):
+        assert f"`{name}` {of[f'`{name}`'][0]} → {of[f'`{name}`'][2]}" in page
+    change = lambda size, n: took(later, size, n)/took(judged, size, n) - 1
+    assert f"`accumulation` {-change('1920x1080', 'accumulation'):.0%} quicker and `vector_spaces` {change('1920x1080', 'vector_spaces'):.0%} slower at 1080p" in page
+    wide = [-change("3840x2160", n) for n in ("accumulation", "fourier", "vector_spaces", "orbits", "rotation")]
+    assert f"At 4K all five are {100*min(wide):.0f} to {max(wide):.0%} quicker" in page
+    deep = [change("3840x2160", n)+1 for n in ("forces", "saddle", "hub_gear", "reading_room", "container_port")]
+    assert f"the four of 3D take {min(deep):.1f} to {max(deep):.1f} times what they took before" in page
+    small = {n: r["load"] for n, r in later["sizes"]["1920x1080"].items()}
+    ours = [small[n] for n in ("forces", "saddle", "hub_gear", "reading_room", "container_port", "cats")]
+    assert all(l["gpu"] > 84 and l["watts"] > 69.5 for l in ours) and f"between {min(l['mhz'] for l in ours):,.0f} and {max(l['mhz'] for l in ours):,.0f}" in page
+    assert max(l["watts"] for l in ours) < 72.5 and small["ivt"]["gpu"] < 7.5 and min(small[n]["processors"] for n in ("fourier", "ivt")) > 12.5
+    assert [round(later["sizes"]["3840x2160"][n]["load"]["encoder"]) for n in ("accumulation", "vector_spaces", "rotation")] == [94, 95, 97]
+    assert all(max(m["seconds"] for m in r["masters"]) < 1.04*min(m["seconds"] for m in r["masters"]) for size in later["sizes"].values() for r in size.values())
+    starts = [(unseen.script(judged["sizes"]["1920x1080"][n][k]), unseen.script(r[k])) for n, r in later["sizes"]["1920x1080"].items() if n != "ivt" for k in ("nothing", "changed")]
+    assert all(b < 1.02*a for a, b in starts)

@@ -40,7 +40,8 @@ struct OutlineBaked {
 /// its springs baked. Those that take nothing of a step clip or a trail (ClipGraph::outlines_after_steps); with `all`,
 /// every one, after the step clips' bakes. By node and alternate. Nothing, with the diagnostics, when the package does
 /// not evaluate or an outline can't be made: an end without control points, or a drawing node or a way between two cards
-/// that no point comes back through (PACKAGE_INVALID); an end drawn in a plane the drawing node is not (MORPH_ENDPOINT);
+/// that no point comes back through (PACKAGE_INVALID); an end drawn in a plane the drawing node is not, or whose
+/// stroke's width changes along it (MORPH_ENDPOINT);
 /// a curve that is not resolved (PLOT_UNRESOLVED) or has a partial trim under a warp (PLOT_TRIM_UNDER_WARP).
 std::optional<std::vector<OutlineBaked>> bake_outlines(const ir::Container& package, bool all, ir::Diagnostics& diagnostics);
 

@@ -618,9 +618,9 @@ TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) 
     draw.model = {identity};
     b.draw3(draw);  // same mesh, different draw: not part of the change
     draw.model.assign(3, identity);
-    draw.model[0][12] = -3.5f;
-    draw.model[1][12] = -1;
-    draw.model[2][12] = 2.5f;
+    draw.model[0].at[0] = -3.5f;
+    draw.model[1].at[0] = -1;
+    draw.model[2].at[0] = 2.5f;
     b.draw3(draw);
     b.overlay_step({});
     const auto desc = b.finish();
@@ -756,7 +756,7 @@ TEST(View3dRecord, CrowdsFallBackToRectanglesOrUnderAMovingCameraToTheWholeFrame
     draw.model = {slant};
     for (U i = 0; i < still; ++i) b.draw3(draw);
     draw.model.assign(3, slant);
-    draw.model[1][12] = .01f;
+    draw.model[1].at[0] = .01f;
     for (U i = 0; i < movers; ++i) b.draw3(draw);
     b.overlay_step({});
     regions::Producers data;
@@ -1133,9 +1133,9 @@ TEST(View3dRecord, DeepColourChecksTheBackOfTheStackAndEveryOpeningId) {
   const auto shot = testing::deep_colour(w, h);
   ASSERT_FALSE(scene::validate_description(*shot.frame, 8).has_errors());
   ASSERT_EQ(scene::scene3_steps(*shot.frame), 1u);
-  auto draws = shot.frame->scene3->draws;
+  auto draws = shot.frame->scene3->runs.front().run->draws;
   ASSERT_EQ(draws.size(), 64u);
-  std::ranges::sort(draws, std::greater{}, [](const auto& d) { return d.model.front()[14]; });
+  std::ranges::sort(draws, std::greater{}, [](const auto& d) { return d.model.front().at[2]; });
   ASSERT_EQ(draws.front().entity, 16u);
   // Independent serial reference for the actual materials, rounded at Y10.
   float rgb[3]{}, t = 1;
@@ -1433,7 +1433,9 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       // data must not pass as ours, even with identical colour sections.
       auto changed = std::make_shared<scene::FrameDescription>(*desc);
       auto scene3 = std::make_shared<scene::Scene3>(*desc->scene3);
-      ++scene3->draws.at(0).entity;
+      auto draws = scene3->runs.front().run->draws;
+      ++draws.at(0).entity;
+      scene3->runs.front().run = scene::make_run3(std::move(draws));
       changed->scene3 = scene3;
       const regions::FrameContext wrong(changed, s, resources, frame->producers);
       auto mismatched = ctx;

@@ -22,13 +22,28 @@
 # 43: pictures as paint: SoftPicture (the blurred picture of a node, by BlurSigma), ImagePaint with its ImageData, a node
 #     that only pictures show (Part.Source), and a Path2D without a source.
 # 44: Composition.sounds (SoundClip): sound effects placed at events of the timeline.
-# 46: Skew, the three numbers that make a node's transform any linear map, and a place in the paint order beside a named
-#     node (Node.order_by, OrderBy, Order).
-# 48: an outline that is a sum of constant columns times values (LinearPath, LinearTerm, LinearData), one source of
-#     several by the node's Choice (PathSwitch, PathAlternate), and the pieces a curve was cut into (PathVerbs.pieces).
-# 49: a change of shape inside the object: an outline the build captures and pairs (LinearPath.captured, OutlineCapture,
+# 45: shaders the package brings with it: Shader and ShaderValue with ShaderElement and ShaderReach, their source and code
+#     as resources, Composition.effects, Baked.shaders and Baked.shader_build.
+# 46: ExprGraph.tables: a surface's kernel names the tables that it reads along the surface. SampledFunction.corners.
+# 47: images on surfaces: Surface.maps (SurfaceMap, SurfaceMapKind) and cut, a mesh's second u, v and its tangents, what
+#     lies past an ImagePaint's edges, and an ImagePaint's own Translation, Angle and Scale.
+# 48: a table of rows, many of one kind under one record: Table with Column and TableSamples, their numbers as resources
+#     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
+# 49: a stroke's width at each point of a path (PathData.widths, InlinePath.widths).
+# 50: Skew, the three numbers that make a node's transform any linear map; a place in the paint order beside a named node
+#     (Node.order_by, OrderBy, Order); an outline that is a sum of constant columns times values (LinearPath, LinearTerm,
+#     LinearData), one source of several by the node's Choice (PathSwitch, PathAlternate), and the pieces a curve was cut
+#     into (PathVerbs.pieces).
+# 51: light mixed between the places of a lamp: FieldPaint and its FieldSets (FieldOffset, FieldSoftness, FieldWeight), and
+#     pictures of numbers (ImageData.numbers, channels). And light from a form and a lamp: Form and its FormPieces, FormLamp,
+#     FormPaint and its FormLights (FormMelt, LampReach, LightGain, LightAt, LightSoftness).
+#     Paints that lie on a drawing at rest: RestMesh with its RestPlaces, PaintUnit.Rest, Path2D.rest, and an alternate's
+#     own rest and paints.
+#     BlendMode.Atop. A SoftPicture's own Translation, Angle and Scale.
+# 52: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
+# 55: a change of shape inside the object: an outline the build captures and pairs (LinearPath.captured, OutlineCapture,
 #     OutlineEnd, Baked.outlines), among a Glyph's drawings too (Glyph.outlines), an alternate's own look (PathLook), a
 #     box of one drawing alone (Read.drawing), and a warp that belongs to the drawing it began on. Morph, MorphData,
 #     MorphBake and the property MorphProgress are gone.
-version = 49
-fingerprint = "fd24f822cc4239d23cef59e61ad51cbfac837d1789564ea326c1718a7f828d83"
+version = 55
+fingerprint = "0"

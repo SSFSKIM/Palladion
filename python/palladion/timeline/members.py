@@ -58,13 +58,14 @@ class Moment:
 @dataclass(eq=False, slots=True)
 class Place:
     """A place in a group: what stands there, the places it took over, by what change, and what stood there until what
-    had been there before it came back by its name. `given`: by a name that meant this already."""
+    had been there before it came back by its name. `given`: the name by
+    which it was given, that meant this already."""
 
     h: object
     was: tuple = ()
     by: Change = None
     beside: object = None
-    given: bool = False
+    given: object = None
 
     def ever(self):
         """What stood here."""
@@ -109,7 +110,7 @@ class Members:
     def __init__(self):
         self.moments: list[Moment] = []
         self._of: dict[int, list[int]] = {}  # id of an object -> the moments at which it went or came
-        self._named: set[int] = set()  # the ids of what ever went
+        self.named: set[int] = set()  # the ids of what ever went
 
     def begin(self) -> None:
         """The changes taken from here on begin at a time of their own."""
@@ -150,7 +151,7 @@ class Members:
                                 "goes where. Write `TransformFromCopy(a, b)` beside `ReplacementTransform(a, c)`, or start "
                                 "one of them later")
                 other.over[i] = change.over[i] = _together(other.over[i], change.over[i])
-            self._named |= went
+            self.named |= went
             ids = went | change.came
         now.changes.append(change)
         now.came |= change.came
@@ -161,12 +162,46 @@ class Members:
 
     def touches(self, h) -> bool:
         """Whether something that stands for `h`, or for what it holds, could be another object."""
-        return bool(self._named) and any(k in self._named for k in _family(h))
+        return bool(self.named) and any(k in self.named for k in _family(h))
+
+    def ever(self, handles) -> dict:
+        """`{id: object}` of `handles`, of all that ever stood for one of them, and of what these hold."""
+        out, stack = {}, list(handles)
+        while stack:
+            if id(h := stack.pop()) in out:
+                continue
+            out[id(h)] = h
+            stack += members_now(h)
+            for k in self._of.get(id(h), ()) if id(h) in self.named else ():
+                if (c := self.moments[k].over.get(id(h))) is not None:
+                    stack += [c.over[id(h)]] if id(h) in c.over else [t for _, those, t in c.several if id(h) in those]
+        return out
+
+    def rename(self, old: dict) -> None:
+        """What went or came so far of the groups that `old` names by their ids was what stands there for each: the author
+        gives them other members from here on (`timeline.regroup`)."""
+        def other(h):
+            return old.get(id(h), h)
+
+        def ids(those) -> frozenset:
+            return frozenset(id(old[i]) if i in old else i for i in those)
+
+        for moment in self.moments:
+            for c in moment.changes:
+                c.source, c.target = other(c.source), other(c.target)
+                c.over = None if c.over is None else {id(old[i]) if i in old else i: other(t) for i, t in c.over.items()}
+                c.went = [(other(s), other(t)) for s, t in c.went]
+                c.several = tuple((ids(went), ids(those), other(t)) for went, those, t in c.several)
+                c.came = ids(c.came)
+            moment.over = {id(old[i]) if i in old else i: c for i, c in moment.over.items()}
+            moment.came = ids(moment.came)
+        self._of = {id(old[i]) if i in old else i: at for i, at in self._of.items()}
+        self.named = set(ids(self.named))
 
     # -- the question ----------------------------------------------------------------------------
     def name(self, h, when, *, itself: bool = False):
         """What the name `h` means then. `itself`: to what brings it on or takes it off."""
-        if itself or id(h) not in self._named:
+        if itself or id(h) not in self.named:
             return h
         places, lacks = self._after([Place(h)], when, group=False)
         self._refuse_part(h, lacks, when)
@@ -180,10 +215,10 @@ class Members:
     def places(self, h, when, *, itself: bool = False) -> tuple[list[Place], list]:
         """The places in `h` then, and `(what it holds, what took the place of that and more)` for each it holds in part."""
         its = members_now(h)
-        if not self._named or all(id(m) not in self._named for m in its):
+        if not self.named or all(id(m) not in self.named for m in its):
             return [Place(m) for m in its], []
         line = vars(h).get("_made_turn")
-        return self._after([Place(self.name(m, when, itself=itself), given=True) if self._went(m, line) else Place(m)
+        return self._after([Place(self.name(m, when, itself=itself), given=m) if self._went(m, line) else Place(m)
                             for m in its], when)
 
     def _went(self, h, line: int | None) -> bool:
@@ -224,7 +259,7 @@ class Members:
         """`{id: object}` of `h` and what it holds at any depth, before the moment `end`."""
         def its(x) -> list:
             held = members_now(x)
-            if all(id(m) not in self._named for m in held):
+            if all(id(m) not in self.named for m in held):
                 return held
             return [p.h for p in self._after([Place(m) for m in held], when, end=end)[0]]
 
@@ -234,7 +269,7 @@ class Members:
         """`places` after the changes that have begun (`end`: of those before that moment), in turn: only what is named by a
         change is looked at."""
         lacks, k = [], -1
-        while (k := min((n for p in places if not p.given for h in p.ever() if (n := self._next(h, k)) is not None),
+        while (k := min((n for p in places if p.given is None for h in p.ever() if (n := self._next(h, k)) is not None),
                         default=None)) is not None:
             if end is not None and k >= end:
                 break
@@ -256,7 +291,7 @@ class Members:
             # what a name meant may be gone, and the object itself go over to something else
             change, went = next(((c, h) for h in ([p.h] if group else p.ever()) if (c := now.over.get(id(h))) is not None),
                                 (None, p.h))
-            if p.given or change is None or (target := change.over.get(id(went))) is None or has(target, [p]):
+            if p.given is not None or change is None or (target := change.over.get(id(went))) is None or has(target, [p]):
                 continue
             those = {id(target)} | ({id(m) for m in members_now(target)} if len(p.was) > 1 else set())
             back = p.was and all(id(w.h) in those for w in p.was)  # there and back again
@@ -264,7 +299,7 @@ class Members:
             places = [x for q in places for x in (its if q is p else (q,))]
         for change in now.changes:
             for went, those, target in change.several:
-                its = [p for p in places if id(p.h) in those and p.by not in now.changes and not p.given]
+                its = [p for p in places if id(p.h) in those and p.by not in now.changes and p.given is None]
                 if not its or has(target, its):
                     continue
                 if went <= {i for p in its for i in _drawn(self._family(p.h, when, k))}:
@@ -299,9 +334,14 @@ def _together(*those):
     from palladion.mobject.handle import settling
 
     with settling():
-        out = Group(*(x for h in those for x in (h._submobjects if vars(h).get("_together") else [h])))
+        out = Group(*(x for h in those for x in each(h)))
         vars(out)["_together"] = True
     return out
+
+
+def each(h) -> list:
+    """`h`, or, where several stand for one thing together, each of them."""
+    return list(h._submobjects) if vars(h).get("_together") else [h]
 
 
 def _back(place: Place, came) -> tuple | None:
@@ -343,4 +383,4 @@ def _said(item) -> str:
     return f"{'`.animate`' if isinstance(item, AnimationBuilder) else type(item).__name__} at {path}:{line}"
 
 
-__all__ = ["Change", "Members", "Moment", "Place", "WhichOne", "swaps", "which"]
+__all__ = ["Change", "Members", "Moment", "Place", "WhichOne", "each", "swaps", "which"]

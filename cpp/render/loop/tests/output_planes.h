@@ -96,11 +96,11 @@ inline graph::Executable captured(graph::Executable x, const std::string& id, st
   return x;
 }
 
-/// The production implementation of a surface kind's two planes, captured.
-inline graph::Implementation planes_check(graph::OutputKind k = graph::OutputKind::Surface) {
+/// The production implementation of a surface kind's two planes, captured; `wide`: that of the outputs beside sRGB.
+inline graph::Implementation planes_check(graph::OutputKind k = graph::OutputKind::Surface, bool wide = false) {
   const bool ten = k == graph::OutputKind::Surface10;
-  graph::Implementation i = output_implementation_of(k);
-  i.id = ten ? "check.out.surface10" : "check.out.surface";
+  graph::Implementation i = wide ? wide_surface_implementation(false) : output_implementation_of(k);
+  i.id = wide ? "check.out.surface10.wide" : ten ? "check.out.surface10" : "check.out.surface";
   i.forms.main = kPlanesForm;
   i.exec = captured(std::move(i.exec), i.id, ten ? 10 : 8);
   i.exec.outputs = [](const graph::SizeContext& c) -> std::vector<std::vector<std::uint64_t>> {
@@ -113,10 +113,10 @@ inline graph::Implementation planes_check(graph::OutputKind k = graph::OutputKin
 /// A linear implementation of a surface kind (engine.out.surface's, or engine.out.surface10's) writing its padded buffer into Readback memory, on both classes: the
 /// kernel and its record are the production ones, only where the bytes live differs (a sink's surface on a real device
 /// is the encoder sink's test).
-inline graph::Implementation linear_check(graph::OutputKind k = graph::OutputKind::Surface) {
+inline graph::Implementation linear_check(graph::OutputKind k = graph::OutputKind::Surface, bool wide = false) {
   const bool ten = k == graph::OutputKind::Surface10;
-  graph::Implementation i = linear_surface_implementation(ten ? 10 : 8);
-  i.id = ten ? "check.out.surface10.linear" : "check.out.surface.linear";
+  graph::Implementation i = wide ? wide_surface_implementation(true) : linear_surface_implementation(ten ? 10 : 8);
+  i.id = wide ? "check.out.surface10-linear.wide" : ten ? "check.out.surface10.linear" : "check.out.surface.linear";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms.main = kLinearForm;
   return i;

@@ -35,14 +35,17 @@ from palladion import expr as X
 from palladion.core import Group, PathSwitch, Tracker
 from palladion.core import nodes as N
 from palladion.core.properties import PLACING
+from palladion.core.scene import SceneInvalid
 from palladion.core import timing as T
 from palladion.expr import Expr, reads_in
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import effects
 from palladion.mobject.handle import Mobject
 from palladion.mobject.membership import members_now
 from palladion.paint import node as gradients
 
 from .animation import Change
+from .presence import _above
 
 PAINT = {"fill_color": 3, "fill_opacity": 1, "stroke_color": 3, "stroke_opacity": 1, "stroke_width": 1}
 _SEEN = ("fill_opacity", "stroke_opacity")
@@ -102,6 +105,7 @@ class Shape:
     nodes: tuple = ()  # the object's outermost nodes, which its way moves
     hidden: list = field(default_factory=list)  # the leaves whose own ink is not to be seen beside what a child draws
     carrier: Mobject | None = None  # what holds the pairs of an object that draws nothing
+    casts: list = field(default_factory=list)  # (a picture it casts, the one like it at the other end, a pair's index, whether it came with this)
     apart: tuple | None = None  # how far its way goes, where the object's own place goes it; `jumps`: from its first frame
     jumps: bool = False
 
@@ -179,6 +183,8 @@ class Shapes:
         self._aims: list[tuple] = []  # (the clip, who plays it, its interval) of what may go to where a target will stand
         self.stated = False  # whether every way is written
         self._ways: dict[tuple, tuple] = {}
+        self._gave: list[tuple] = []  # (a handle, what it had to say of what it casts), for `close`
+        self._lent: dict[int, object] = {}  # id of a picture an object casts only while a replacement runs -> that
 
     @cached_property
     def _pending(self) -> dict[int, list]:
@@ -358,6 +364,7 @@ class Shapes:
         self._room(shape)
         if by._moves:
             shape.nodes = tuple(m.node for m in c.lens.at(item, handle).tree._carriers())
+        self._casting(shape)
         self.all.append(shape)
         if stays and shape.carrier is not None:
             self._carriers.setdefault(id(handle), []).append(shape)
@@ -379,9 +386,106 @@ class Shapes:
                                           "another has one all through: give both the same, or fade from one to the other")
             if not pair.own and blends:
                 pair.node.blend = blends.pop()
+            if any(n is not None and vars(n).get("lit") is not None for n in (pair.node, *leaves)):
+                raise SceneInvalid("a shape with light on it does not turn into another yet, for its form would have to: fade "
+                                   "from one to the other, `P.FadeOut(a)` and `P.FadeIn(b)`, or take the light off, "
+                                   "`a.set_light(None)`", shape.item.site)
+            if (bare := next((n for n in leaves if getattr(n, "widths", None) is not None), None)) is not None:
+                raise NotImplementedError(f"{who}: {_name(bare)} has a stroke whose width changes along it, which does not turn "
+                                          "into another shape yet: give it an even stroke, or fade from one to the other, "
+                                          "`P.FadeTransform(a, b)`")
+            if pair.own and not shape.by._repaints:
+                continue
             for n in (pair.node, *(pair.leaves if len(pair.leaves) == 1 else ())):
                 for part in gradients.PARTS if gradients.takes_gradients(n) else ():
                     gradients.room(n, part, leaves, who, shape.item._made_seq)
+
+    # -- what the object casts (`mobject.effects`) ---------------------------------------------------
+    def _casting(self, shape: Shape) -> None:
+        """The shadow, the glow and the blur of the object go to the other one's too, or come from them. Where that one alone
+        has one, the object has one like it, unseen but for what this change makes of it. What has no partner is drawn
+        inside a leaf, and is in the picture of that."""
+        at = 0 if shape.drawer == "source" else 1
+        drawn = [(p.index, (p.source.handle, p.target.handle)) for p in shape.pairs if p.own]
+        whole = shape.by.mobject, shape.by.target_mobject
+        if whole[at].node is not None and all(hs[at] is not whole[at] for _, hs in drawn):
+            drawn.append((0, whole))
+        for i, ends in drawn:
+            h, other = ends[at], ends[1 - at]
+            theirs = [c for c in effects.cast_by(other) if (play := self._lent.get(id(c.draws[0]))) is None or not self.over(
+                play, shape.item)]
+            pairs = effects.matched(effects.cast_by(h), theirs)
+            out = [(effects.unseen(h, like) if mine is None else mine if like is None else effects.enough(
+                mine, len(like.draws)), like, i, mine is None) for mine, like in pairs]
+            if not shape.stays:
+                self._lent.update((id(x.draws[0]), shape.item) for x, _, _, new in out if new)
+            if any(x is not mine for (x, *_), (mine, _) in zip(out, pairs)):
+                self._give_casts(h, [x for x, *_ in out])
+            shape.casts += out
+
+    def _give_casts(self, h, casts: list) -> None:
+        """`h` casts `casts` for this compile, each drawn beside its node."""
+        names = ("_casts", "_laid_under", "_laid_over", "_cast_nodes")
+        self._gave.append((h, {k: h.__dict__[k] for k in names if k in h.__dict__}))
+        effects.give(h, casts)
+        effects.tie(h, apart=False)
+        if (up := h.node.parent) is not None:
+            self.compiler._enroll(up)
+            k = next(i for i, n in enumerate(up.children) if n is h.node)
+            for name, step in (("_laid_under", 0), ("_laid_over", 1)):
+                for n in [n for n in h.__dict__[name] if n.parent is None]:
+                    n.parent = up
+                    up.children.insert(k + step, n)
+                    k += 1
+
+    def close(self) -> None:
+        """The compile is over: what it gave the author's objects goes with it."""
+        for h, had in reversed(self._gave):
+            for k in ("_casts", "_laid_under", "_laid_over", "_cast_nodes"):
+                h.__dict__.pop(k, None)
+            h.__dict__.update(had)
+        self._gave.clear()
+
+    def in_place(self) -> list:
+        """`(a node, the one it takes the place of)`, for a shadow thrown on a wall, which is of what stands there."""
+        out = []
+        for s in self.all:
+            if s.drawer == "source" or s.item._keeps_source():
+                continue
+            ends = [(p.node, leaf_of(p.source)) for p in s.pairs] + [(s.by.target_mobject.node, s.by.mobject.node)]
+            out += [(n, source) for n, source in ends if n is not None and source is not None and n is not source]
+        return out
+
+    def _cast(self, shape: Shape) -> None:
+        """The numbers of what the object casts, from one end's to the other's."""
+        c, item, first = self.compiler, shape.item, shape.drawer == "source"
+        for cast, like, index, new in shape.casts:
+            for of, nodes, prop, none in effects.parts(cast):
+                far = number = None  # the other end's; None: as this one's, unseen
+                if like is not None:
+                    n = of(like)
+                    number = self._held(n, prop, item)
+                    far = number or tuple(n.read(prop, k, captured=True) for k in range(getattr(type(n), prop).components))
+                if new:  # as the other one has it, unseen
+                    hidden = [None if v is None else tuple(0.0 if k == none else x for k, x in enumerate(v)) for v in (number, far)]
+                    for n in nodes:
+                        self._begin(shape, n, prop, *hidden)
+                live = prop in c.followed(nodes[0], item)
+                if live and first or like is None and none is None:
+                    continue  # it goes by its value, or stays
+                base = nodes[0].base(prop)
+                own = (base if isinstance(base, tuple) else (base,)) if live else None
+                if far is not None and not live and number == self._held(nodes[0], prop, item):
+                    continue
+
+                def value(p, cur, far=far, own=own, none=none, index=index):
+                    r, here = shape.at(p, index), cur if own is None else own
+                    there = far if far is not None else tuple(0.0 if k == none else v for k, v in enumerate(here))
+                    a, b = (here, there) if first else (there, here)
+                    return tuple((1.0 - r) * x + r * y for x, y in zip(a, b, strict=True))
+
+                for n in nodes:
+                    self._put(shape, n, prop, value, None if shape.stays else lambda cur: cur)
 
     @staticmethod
     def _beside(shape: Shape, tree) -> None:
@@ -555,6 +659,8 @@ class Shapes:
             for pair in shape.pairs:
                 if shape.by._repaints or not pair.own:
                     self._paint(shape, pair)
+            if shape.by._repaints:
+                self._cast(shape)
         c.current = None
         self._choices()
         self.stated = True
@@ -614,7 +720,8 @@ class Shapes:
             whole = s.clock.interval
             if s.drawer == "source" or any(w is s.item or c._holds(s.item, w) or c._holds(w, s.item) for w in by):
                 continue
-            if during is whole or c._instant_of(c.item_of[id(during)], "start") == c._instant_of(c.item_of[id(whole)], "start"):
+            its = c.item_of.get(id(during))
+            if during is whole or its is not None and c._instant_of(its, "start") == c._instant_of(c.item_of[id(whole)], "start"):
                 later = False
             elif (got := c._solved_pair(whole, during)) is None or not got[0][0] <= got[1][0] < got[0][1]:
                 continue
@@ -1355,13 +1462,6 @@ def _subtree(node) -> list:
         out.append(n := stack.pop())
         stack.extend(n.children)
     return out
-
-
-def _above(node):
-    """`node` and what it is drawn in, outwards."""
-    while node is not None:
-        yield node
-        node = node.parent
 
 
 def _ratio(opacity: dict, host: dict):

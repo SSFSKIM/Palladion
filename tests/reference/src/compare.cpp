@@ -121,7 +121,7 @@ CodeDiff diff_codes(const ImageU8& ref_in, const ImageU8& cand_in, const std::ve
 }
 
 std::vector<IsolatedPixel> pixels_beyond(const ImageU8& ref_in, const ImageU8& cand_in) {
-  constexpr int beyond = 8, isolation = 1;  // xbackend-3d's clause, word for word
+  constexpr int beyond = 8;  // xbackend-3d's clause, word for word
   WithAlpha ra(ref_in), ca(cand_in);
   const ImageU8 &ref = *ra.img, &cand = *ca.img;
   same_shape(ref, cand);
@@ -147,7 +147,7 @@ std::vector<IsolatedPixel> pixels_beyond(const ImageU8& ref_in, const ImageU8& c
         for (int dx = -1; dx <= 1; ++dx) {
           const int nx = x + dx, ny = y + dy;
           if ((dx == 0 && dy == 0) || nx < 0 || ny < 0 || nx >= ref.width || ny >= ref.height) continue;
-          if (diff(nx, ny) > isolation) p.isolated = false;
+          if (diff(nx, ny) > beyond) p.isolated = false;
         }
       for (int k = 0; k < c; ++k) {
         p.ref[size_t(k)] = ref.at(x, y)[k];

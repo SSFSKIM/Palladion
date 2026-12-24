@@ -74,6 +74,8 @@ a second was drawn.
 - **3D has motion blur** in a finished video from the forty-eighth landing on, so a user
   gets it and the reading has it. Beside figures from before it, `read --sharp` makes the same
   videos without.
+- **After the last shot each is made once more** at 1080p, by the daemon that has by then
+  made all the others. In the first set's reading one shot slowed those after it.
 - The first set keeps the rules it was read by.
 
 **The first set's four topics in 3D are written once more** when shadows and

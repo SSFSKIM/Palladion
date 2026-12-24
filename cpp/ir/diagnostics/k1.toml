@@ -69,11 +69,6 @@ severity = "warning"
 summary = "A plotted curve is shown at an instant at which it has no finite point, so nothing of it is drawn there: its expression has no value anywhere in its range (a secant's slope whose step reaches 0, a logarithm of what is never positive)."
 fix = "Where it should have a graph, keep its expression defined (end the step just above 0) or move its range to where it is; where it should have none, hide it there, or say so on the curve's line: `# lint: ok PLOT_EMPTY why`."
 
-[EXPR_SAMPLED_IN_KERNEL]
-severity = "error"
-summary = "A parametric surface's position reaches a sampled function, which only the CPU evaluates, while the surface's position is evaluated on the GPU."
-fix = "Express the surface's position without the sampled function (trace the function itself), or sample the surface into a mesh at build."
-
 [BUILD_INTERNAL]
 severity = "error"
 summary = "A build stage caught a defect of the engine; the scene is not at fault. The message names the stage and what it caught (for the step bake, the clip and the frame)."

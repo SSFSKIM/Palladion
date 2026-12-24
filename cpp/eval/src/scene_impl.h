@@ -179,7 +179,7 @@ struct ClipEval {
   /// asks of a running clip, and no more. A ProgressClip that reads neither time, its
   /// progress nor its elapsed time (progress_clip_varies): it is constant. A StepClip of a
   /// discrete property (C3 AD13) or a held one (`copies`): it changes at every frame's start and nowhere else, and so
-  /// holds only because shutter steps start at the frame's start (step_times; the preparer
+  /// holds from a frame's opening to its last shutter step, wherever the steps stand between (the preparer
   /// says so where it sets this). Every other running clip varies: a Tween, an ExprClip, a
   /// Spring's bake, a warp, a StepClip of any other property (mixed as a tween between its
   /// samples).
@@ -206,16 +206,52 @@ struct TrackEval {
 struct KernelInfo {
   ir::Hash hash;
   std::array<std::uint32_t, 3> outputs{};  // x, y, z in the kernel's graph
-  /// The kernel's Time and Read leaves in node order: kTimeLeaf, or kReadLeaf | the
-  /// read's index in the scene (C3 AD6); in the kernel its index is its place here.
+  /// The kernel's Time and Read leaves in node order: kTimeLeaf, kReadLeaf | the
+  /// read's index in the scene (C3 AD6), or the output of `values` it is; in the kernel a
+  /// Read's index is its place here.
   std::vector<std::uint32_t> leaves;
+  /// What the surface reads of tables at one place for all of it, which its kernel has as Reads.
+  std::shared_ptr<const Program> values;  // null where there is none
   std::uint32_t u_samples = 0, v_samples = 0;
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
 };
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;
 inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
+/// The values of the kernel's leaves at the instant `time` with the scene's `reads` there.
+std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads);
 
 class FormulaTable;  // formulas.h
+
+/// The definition that a fill, a stroke or a surface's map uses (package.fbs PaintUse), and whether it lies in the node's box.
+struct PaintPrep {
+  std::uint32_t node = 0;            // the definition
+  bool soft = false, image = false, field = false;  // a SoftPicture, an ImagePaint, a FieldPaint; else a gradient
+  std::uint32_t source = 0;          // a SoftPicture's
+  std::int32_t common = -1;          // the nearest node above both, or the user where it holds the source; -1 for none
+  bool placed = false;               // it, its user, or a node above one of them, may be ordered by another
+  bool tinted = false, inverse = false, pixelated = false;
+  ir::Hash data;                     // an ImagePaint's
+  std::array<std::uint32_t, 2> size{};
+  std::vector<std::uint32_t> stops;  // its GradientStop nodes
+  EvaluatedPaint::Field light;       // a FieldPaint's, but for its weights, offset and softness
+  std::vector<std::uint32_t> sets;   // its FieldSet nodes, as `light` has them
+  /// A FormLight of a FormPaint, with what of it no instant changes.
+  struct LightPrep {
+    std::uint32_t node = 0, lamp = 0;
+    std::int32_t common = -1;  // the nearest node above the lamp and the user, or the one that holds the other; -1 for none
+    std::vector<std::uint32_t> stops;
+    EvaluatedPaint::FormLight light;
+  };
+  std::uint32_t form = 0xFFFFFFFFu;  // a FormPaint's Form
+  std::vector<LightPrep> lights;
+  EvaluatedPaint::Form lit;          // its pieces and its strokes
+  bool radial = false, box = false, premultiplied = false;
+  S::Spread spread = S::Spread::Pad;
+  S::Interpolation interpolation = S::Interpolation::Encoded;
+  std::array<double, 6> place{1, 0, 0, 1, 0, 0};
+  S::Spread wrap_u = S::Spread::Pad, wrap_v = S::Spread::Pad;  // an ImagePaint's
+  std::uint32_t rest = 0xFFFFFFFFu;  // the RestMesh it lies on, of one whose unit is Rest
+};
 
 /// A path's source, prepared: a node's own, or one of its PathSwitch's alternates.
 struct SourcePrep {
@@ -223,6 +259,7 @@ struct SourcePrep {
   NodeGeometry geometry;
   Bounds local_bounds;
   const S::PathData* path_data = nullptr;  // a PathResource's points, for box reads
+  double widest = 1;                       // how much wider than its StrokeWidth its stroke gets (path_ops.h widest)
   const S::MeshData* mesh = nullptr;       // a mesh Surface's, for box reads
   // A ParametricCurve: sampled at evaluation, at the tolerance its world transform
   // gives (scene.cpp). One that does not vary with time keeps its samplings, one
@@ -285,6 +322,8 @@ struct SourcePrep {
   /// what the node's step takes, and is keyed by, at an instant that draws it.
   std::vector<std::uint32_t> reads;
   bool own_time = false;
+  /// What its fill and stroke are painted with; an alternate's, where it brings none of its own, are the path's.
+  std::shared_ptr<const PaintPrep> fill_paint, stroke_paint;
 
   /// How it is drawn: a Path2D's fill rule and stroke style (package.fbs Path2D), its alternate's look where that states
   /// one (PathLook), and its trim and dash (path_ops.h). Every other 2D draw strokes with the defaults.
@@ -307,6 +346,7 @@ struct SourcePrep {
 };
 
 struct NodePrep : SourcePrep {
+  using PaintPrep = eval::PaintPrep;
   std::int32_t parent = -1;
   std::vector<std::uint32_t> children;  // in node order
   S::NodeKind kind = S::NodeKind::NONE;
@@ -340,6 +380,7 @@ struct NodePrep : SourcePrep {
   bool clipped_curve = false;  // drawn cut to the box about the view (drawn_path; scene.cpp clips_curve)
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
+  std::vector<std::uint32_t> surface_reads;  // the Read leaves its expressions reach
   bool surface_varies = false;
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
@@ -454,28 +495,52 @@ struct NodePrep : SourcePrep {
   /// of the polyline at each instant (run_geometry), its local bounds the whole polyline's.
   std::shared_ptr<const TrailPrep> trail;
 
-  /// The definitions its fill and stroke use (package.fbs PaintUse), and whether one lies in the node's box.
-  struct PaintPrep {
-    std::uint32_t node = 0;            // the definition
-    bool soft = false, image = false;  // a SoftPicture, an ImagePaint; else a gradient
-    std::uint32_t source = 0;          // a SoftPicture's
-    std::int32_t common = -1;          // the nearest node above both, or the user where it holds the source; -1 for none
-    bool placed = false;               // it, its user, or a node above one of them, may be ordered by another
-    bool tinted = false, inverse = false, pixelated = false;
-    ir::Hash data;                     // an ImagePaint's
-    std::array<std::uint32_t, 2> size{};
-    std::vector<std::uint32_t> stops;  // its GradientStop nodes
-    bool radial = false, box = false, premultiplied = false;
-    S::Spread spread = S::Spread::Pad;
-    S::Interpolation interpolation = S::Interpolation::Encoded;
-    std::array<double, 6> place{1, 0, 0, 1, 0, 0};
+  /// A Surface's images (package.fbs SurfaceMap), by kind.
+  struct MapPrep {
+    S::SurfaceMapKind kind = S::SurfaceMapKind::Color;
+    std::shared_ptr<const PaintPrep> paint;
+    std::uint8_t uv_set = 0;
+    bool alpha = false;
+    float strength = 1;
   };
-  std::shared_ptr<const PaintPrep> fill_paint, stroke_paint;
-  bool uses_paint() const { return fill_paint || stroke_paint; }
+  std::vector<MapPrep> maps;
+  float cut = 0;
+  /// The net that a RestMesh has at rest, in its package's resources; its corners now are its geometry's points.
+  const S::RestPlaces* net = nullptr;
+  /// What its fill or stroke takes from elsewhere in the scene, so that its Gradient step follows what it waits for (PictureWaits).
+  bool paints_from_scene() const {
+    return any_paint([](const PaintPrep& use) { return use.soft || use.form != 0xFFFFFFFFu || use.rest != 0xFFFFFFFFu; });
+  }
+  bool uses_paint() const {
+    return any_paint([](const PaintPrep&) { return true; });
+  }
+  /// Each of its own paints, and each that an alternate has in place of one.
+  template <class F>
+  void each_paint(F&& f) const {
+    if (fill_paint) f(*fill_paint);
+    if (stroke_paint) f(*stroke_paint);
+    for (const SourcePrep& a : alternates) {
+      if (a.fill_paint && a.fill_paint != fill_paint) f(*a.fill_paint);
+      if (a.stroke_paint && a.stroke_paint != stroke_paint) f(*a.stroke_paint);
+    }
+    for (const MapPrep& m : maps) f(*m.paint);
+  }
+  template <class F>
+  bool any_paint(F&& f) const {
+    bool any = false;
+    each_paint([&](const PaintPrep& use) { any = any || f(use); });
+    return any;
+  }
+  /// Its alternates do not all paint alike, so what it paints with follows its Choice, as its geometry does.
+  bool repaints() const {
+    return std::any_of(alternates.begin(), alternates.end(), [&](const SourcePrep& a) { return a.fill_paint != fill_paint || a.stroke_paint != stroke_paint; });
+  }
   /// A SoftPicture names it; it is a Source or lies under one, so no frame paints it; it is a path without a source,
   /// filled with a whole SoftPicture.
   bool pictured = false, sourced = false, whole = false;
-  bool in_paint_box() const { return (fill_paint && fill_paint->box) || (stroke_paint && stroke_paint->box); }
+  bool in_paint_box() const {
+    return any_paint([](const PaintPrep& use) { return use.box; });
+  }
   S::BlendMode blend = S::BlendMode::Normal;
   const Ordered* ordered = nullptr;  // in Impl::ordered, for a node with an order_by
   /// The groups (package.fbs Node.part, isolate, blend, mask_kind; groups.h). `picture`: what the node and its subtree
@@ -485,6 +550,10 @@ struct NodePrep : SourcePrep {
   S::Part part = S::Part::Content;
   S::MaskKind mask_kind = S::MaskKind::Alpha;
   bool picture = false, isolate = false;
+  /// A Group that isolates or has a blend mode: its Opacity, and what reaches it from above, fades its picture and not each draw of it.
+  /// `mixes`: something under it, in no other group that isolates, blends in a mode that isolating it changes: any but
+  /// Normal, and Plus, which covers nothing, so its light adds to what lies below the group as well.
+  bool fades = false, mixes = false;
   std::int32_t clip = -1, mask = -1;
   S::BlendMode draw_blend() const { return picture ? S::BlendMode::Normal : blend; }
 
@@ -510,14 +579,15 @@ struct NodePrep : SourcePrep {
 /// properties of what it uses. `any(node, ids)`: whether one of these properties of that node does.
 template <class Any>
 bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
-  for (const auto& use : {p.fill_paint, p.stroke_paint}) {
-    if (!use) continue;
-    if (use->box && geometry) return true;
-    if (any(use->node, std::span<const S::PropertyId>(kGradientProps))) return true;
-    for (std::uint32_t s : use->stops)
-      if (any(s, std::span<const S::PropertyId>(kStopProps))) return true;
-  }
-  return false;
+  bool follows = geometry && p.repaints();
+  p.each_paint([&](const NodePrep::PaintPrep& use) {
+    follows = follows || (use.box && geometry) ||
+              any(use.node, use.image || use.soft ? std::span<const S::PropertyId>(kImageProps) : std::span<const S::PropertyId>(kGradientProps)) ||
+              (use.field && any(use.node, std::span<const S::PropertyId>(kFieldProps)));
+    for (std::uint32_t s : use.stops) follows = follows || any(s, std::span<const S::PropertyId>(kStopProps));
+    for (std::uint32_t s : use.sets) follows = follows || any(s, std::span<const S::PropertyId>(kSetProps));
+  });
+  return follows;
 }
 
 /// Whether where `o`'s node stands lets it show: every node its picks lead to, one after the other, under parents that
@@ -535,6 +605,26 @@ bool place_shows(const std::vector<NodePrep>& nodes, const Ordered& o, const Nod
   return true;
 }
 
+/// The node whose Opacity reaches node i: its parent, but for a mask or a clip (package.fbs Part).
+inline std::int32_t faded_by(const std::vector<NodePrep>& nodes, std::uint32_t i) {
+  return takes_room(nodes[i].part) ? nodes[i].parent : -1;
+}
+/// EvaluatedNode::within of `o`'s node where it stands beside another: what fades that one's pictures fades it there.
+/// `at` as place_shows takes it, with the Opacity of every node above the node.
+template <class NodeAt>
+double within_place(const std::vector<NodePrep>& nodes, const Ordered& o, const NodeAt& at) {
+  const auto host = [&](std::uint32_t i) -> std::optional<std::uint32_t> {
+    const Ordered* x = nodes[i].ordered;
+    const Ordered::Entry* e = x ? x->at(at(i)[S::PropertyId::Order][0]) : nullptr;
+    return e ? std::optional(e->node) : std::nullopt;
+  };
+  const auto fades = [&](std::uint32_t i) { return nodes[i].fades; };
+  const auto above = [&](std::uint32_t i) { return faded_by(nodes, i); };
+  std::vector<std::uint32_t> around;
+  opacities_around(o.node, [&](std::uint32_t i) { return nodes[i].parent; }, host, fades, above, around);
+  return opacity_apart(o.node, around, true, fades, above, [&](std::uint32_t i) { return at(i)[S::PropertyId::Opacity][0]; });
+}
+
 /// Whether that follows something that varies: `order(node)`, the node's Order; `shows(node)`, of its paint step, whether
 /// it is visible.
 template <class OrderVaries, class ShowsVaries>
@@ -547,7 +637,7 @@ bool place_follows(const std::vector<NodePrep>& nodes, const Ordered& o, OrderVa
   return false;
 }
 
-/// What a Content step, or a Gradient step whose node paints with a SoftPicture, waits for: the steps (places in
+/// What a Content step, or a Gradient step whose node paints with a SoftPicture, a FormPaint or at rest, waits for: the steps (places in
 /// Impl::order), and the nodes whose place a layout pose or a travel may move, which no step holds.
 struct PictureWaits {
   std::vector<std::uint32_t> steps, placed;
@@ -613,8 +703,20 @@ struct FrameSteps {
   std::vector<EvaluatedScene> scenes;
   std::vector<std::int32_t> place;    // node -> its index in a later scene's `nodes`, else -1
   std::vector<std::uint32_t> rerun;   // the steps of `order` each later step ran again (varying_steps)
+  /// The frame's opening where what is read there differs from the first step's (evaluate_opening): owning, as a later
+  /// step does, the nodes of the steps that vary between the two (`opening_place`, empty for a whole scene).
+  EvaluatedScene opening;
+  std::vector<std::int32_t> opening_place;
+  bool opens_apart = false;
 
   std::size_t size() const { return scenes.size(); }
+  /// Node i at the opening, for what is read there (read_at_opening).
+  const EvaluatedNode& opened(std::uint32_t i) const {
+    if (!opens_apart) return scenes[0].nodes[i];
+    if (opening_place.empty()) return opening.nodes[i];
+    const std::int32_t at = opening_place[i];
+    return at >= 0 ? opening.nodes[std::size_t(at)] : scenes[0].nodes[i];
+  }
   /// Node i at step k.
   const EvaluatedNode& node(std::size_t k, std::uint32_t i) const {
     if (k == 0 || place.empty()) return scenes[k].nodes[i];
@@ -654,6 +756,9 @@ struct FrameSteps {
       s.nodes.clear();
       s.in_frame.clear();
     }
+    opening.nodes.clear();
+    opening.in_frame.clear();
+    opens_apart = false;
   }
 
  private:
@@ -703,7 +808,7 @@ class PlacedMemo {
   void set_cap(std::size_t cap) { cap_ = cap; }
   /// A path's bytes as the cap counts them.
   static std::size_t bytes_of(const EvaluatedPath& p) {
-    return sizeof(EvaluatedPath) + p.verbs.size() + p.points.size() * sizeof(double);
+    return sizeof(EvaluatedPath) + p.verbs.size() + (p.points.size() + p.widths.size()) * sizeof(double);
   }
 
  private:
@@ -724,6 +829,11 @@ class PlacedMemo {
 
 /// A ValueSource at `t` (Flicks), with the scene's read values (scene.cpp).
 void read(const ValueSource& v, std::int64_t t, std::span<const double> reads, std::uint32_t components, Vec4& out);
+
+/// Whether `step` writes what a frame has once, whatever its shutter's steps, and reads as the shutter opens: which
+/// surfaces and in-world cards show, what a surface is made of, what lies on a card, a shader's values. Not where a
+/// surface or a card stands, nor what a surface's formula is given: those a frame has for each step.
+bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step);
 
 struct SceneEvaluator::Impl {
   const ir::Container* container = nullptr;  // `verified`, or the caller's when it was Full
@@ -858,8 +968,11 @@ struct SceneEvaluator::Impl {
   const PictureWaits* waits_for_picture(std::size_t s) const {
     return picture_waits_at.empty() || picture_waits_at[s] < 0 ? nullptr : &picture_waits[std::size_t(picture_waits_at[s])];
   }
-  /// A node paints with a SoftPicture or an ImagePaint, which no FrameSnapshot holds.
+  /// A node paints with a SoftPicture, an ImagePaint or a FieldPaint, which no FrameSnapshot holds.
   bool pictures = false;
+  /// The scene has effects (Composition.effects), which none holds either.
+  bool effects = false;
+  bool has_snapshots() const { return !pictures && !effects; }
   // Scenes the computations of captures.h run their steps in, reused: a free one
   // has every node blank and no read taken.
   struct Scratch {
@@ -944,6 +1057,7 @@ struct SceneEvaluator::Impl {
   // within a frame, found at creation.
   struct StaticPlan {
     std::vector<std::uint32_t> maybe;  // positions in `order`, ascending
+    bool opening = false;              // one of them is read_at_opening
     struct Track {                     // parallel to `tracks`
       std::vector<std::int64_t> bounds;                            // clip starts and ends, sorted, unique
       std::vector<std::pair<std::int64_t, std::int64_t>> moving;  // [start, end) a moving clip runs, merged
@@ -960,6 +1074,9 @@ struct SceneEvaluator::Impl {
   /// later one owning only the nodes of the varying steps, which it runs again over the
   /// first's; the first alone when no step varies (the others would equal it).
   void evaluate_steps(std::span<const std::int64_t> times, FrameSteps& out) const;
+  /// `steps`, evaluated for a frame that opens at `t`, with the opening's values (FrameSteps::opened): a scene of its own
+  /// only where a step read there varies between it and the first step's instant.
+  void evaluate_opening(std::int64_t t, FrameSteps& steps) const;
   /// The same with every later scene whole: the first's nodes with the later step's own over them.
   void evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const;
   /// A scene with every node blank and no read taken, for `run_step`.

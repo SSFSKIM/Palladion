@@ -244,6 +244,9 @@ UNDONE = {"speed_animate": ("a",)}
 # A group with lag_ratio=1 plays its members one after another here; the release's begins them
 # all at its start. Its end is checked against the package in test_narrated_reads.py.
 NATIVE = {"lagged_group_fade_after_move"}
+# After these the name of what went (`a`) is that of what came (`timeline/members.py`).
+REPLACED = {"fade_transform": "b", "fade_transform_there_and_back": "b", "fade_transform_pieces": "b", "replacement_transform": "c",
+            "replacement_transform_there_and_back": "c", "succession_replacement": "c"}
 ANSWERED = sorted(set(CASES) - set(REFUSED) - set(SEVERAL) - set(TOGETHER) - set(UNDONE) - NATIVE)
 
 
@@ -277,6 +280,8 @@ def _matches(case: str, name: str, key: str, before, value) -> bool:
 
 
 def _answers_as_the_release(case: str, name: str, before: dict, after: dict) -> None:
+    if name == "a" and case in REPLACED:
+        return  # a name of what took its place, where the release's object is left as it was made (below)
     for key, value in after.items():
         assert not _refused(value), (case, name, key, value)
         assert _matches(case, name, key, before[key], value), (case, name, key, value)
@@ -396,19 +401,14 @@ def test_the_stale_operand_records_each_play_made_at_its_own_line():
     assert _close(after["a"]["center"], (1.8, 0.0, 0.0)) and _close(after["b"]["center"], (1.8, 0.0, 0.0))
 
 
-@pytest.mark.parametrize("case", ["replacement_transform", "replacement_transform_there_and_back"])
-def test_a_replaced_sources_aligned_points_are_refused_and_its_box_answers(case):
-    """Manim leaves a replaced source wearing the target's shape, its points aligned to its own (a
-    square's four curves to a triangle's): the box answers the release's (above), a read of the
-    points is refused by name."""
+@pytest.mark.parametrize("case", sorted(REPLACED))
+def test_the_name_of_what_was_replaced_reads_what_took_its_place(case):
     s, o, before = _play(case)
-    m = o.a
-    _answers_as_the_release(case, "a", before["a"], _each_read(m, "a"))
-    for read in (lambda: m.get_all_points(), lambda: m.points, lambda: m.get_last_point(),
-                 lambda: m.get_nth_curve_points(0), lambda: m.get_num_curves()):
-        with pytest.raises(DiagnosticError) as e:
-            read()
-        assert e.value.code == "PLAY_READ_UNKNOWN" and "aligned" in str(e.value), str(e.value)
+    new = getattr(o, REPLACED[case])
+    _answers_as_the_release(case, REPLACED[case], before[REPLACED[case]], got := _each_read(new, REPLACED[case]))
+    assert _each_read(o.a, REPLACED[case]) == got
+    np.testing.assert_array_equal(o.a.get_all_points(), new.get_all_points())
+    np.testing.assert_array_equal(o.a.points, new.points)
 
 
 @pytest.mark.parametrize("make", [

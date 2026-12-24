@@ -69,6 +69,8 @@ class _When:
         got = self._there.get(id(h))
         if got is None:
             got = self._there[id(h)] = self.lens.there(h, self)
+            if not got and self.lens.members.touches(h):  # what it brought may all have been replaced since
+                got = self._there[id(h)] = any(map(self.there, self.lens.members.members(h, self)))
         return got
 
     def leaves(self, h) -> bool:
@@ -94,6 +96,9 @@ class Lens:
         self._absent: dict[tuple, set] = {}
         self._late: set[int] = set()  # the ids of the replacements that put something in its place where they end
         self._ending: dict[int, list] = {}  # id of one of these -> those that end with it
+        # What a `set(placement=...)` puts back, and what goes beside a layout of those once one of its items stands apart.
+        self._put_back = {id(h) for it in compiler.items for targets in vars(it).get("_placements", ()) for h, _ in targets}
+        self._besides: dict[int, Mobject] = {}
 
     def moved(self) -> None:
         """Some objects have another node above them now (`Seats.take`)."""
@@ -407,6 +412,12 @@ class Lens:
                 view = h
             elif h.node is None or stands_apart(h, item):
                 view = _group(h, now)
+                if h.node is not None and id(h) in self._put_back:
+                    from palladion.mobject.pose import Beside
+
+                    if id(h) not in self._besides:
+                        self._besides[id(h)] = Beside(h, self.compiler)
+                    self._besides[id(h)].stand_beside(view, item)
             elif getattr(item, "_layout_calls", None):
                 raise NotImplementedError(
                     f"TRANSFORM_OWNER: {_site(item)} sets the slots of {h!r} after a ReplacementTransform of one of "
@@ -501,8 +512,7 @@ class Lens:
         `Transform` of it, and one of a point of what another took the place of stays with that one: the first is refused
         and the second warned of, where what reads it is seen after that began."""
         from .followers import warn_left
-        from .presence import _read_targets, _stated_exprs, _subtree
-        from .shapes import _above
+        from .presence import _above, _read_targets, _stated_exprs, _subtree
         from .view import _exprs
 
         compiler = self.compiler
@@ -544,6 +554,8 @@ class Lens:
         drawn_by = {id(n): it for it in compiler.items if getattr(it, "_own_changes", None) is not None
                     for m in it._between.submobjects for n in _subtree(m.node)} | compiler.__dict__.get("_kept_for", {})
         for node in nodes:
+            if node.casts is not None or node.parent is not None and node.parent.casts is not None:
+                continue  # an object's shadow, which leaves with the drawing it reads
             # Where a change of shape finds its two ends is read once, as it begins.
             taken = {id(x) for d in getattr(node, "drawings", ()) for x in (*d.source.move, *d.target.move)}
             check(node, [x for x in _stated_exprs(node) if id(x) not in taken], drawn_by.get(id(node)))
@@ -788,7 +800,8 @@ def prepare_items(items):
         item.__dict__.pop("_deferred", None)
         # A change of shape reads its objects as they are when it begins (`Shapes.tree`).
         if by and isinstance(item, Animation) and not isinstance(item, Morphing) and any(
-                by.get(id(m), {}).keys() - {id(item)} for h in _operands(item) for m in _family(h)):
+                by.get(id(x), {}).keys() - {id(item)} for h in _operands(item) for m in _family(h) for x in
+                (m, *vars(m).get("_stood", ()))):
             item._deferred = True
             if _can_prepare(item):
                 item.__dict__.pop("_prepared", None)

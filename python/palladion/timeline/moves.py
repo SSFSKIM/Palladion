@@ -163,9 +163,11 @@ class Edit:
 
     @property
     def returns(self) -> bool:
-        """Whether it leaves its nodes as it found them, as an accent and an entrance do."""
+        """Whether it leaves its nodes as it found them, as an accent and an entrance do. What comes in another's place
+        (the way of a `ReplacementTransform`, which only adds) is where it belongs then: what holds it takes it along."""
         if "returns" not in self._kinds:
-            self._kinds["returns"] = not any(self._does(self.nodes[n], p, (1.,)).any() for n, p in self.values)
+            self._kinds["returns"] = not self.adds and not any(
+                self._does(self.nodes[n], p, (1.,)).any() for n, p in self.values)
         return self._kinds["returns"]
 
     def changes(self, node) -> dict:

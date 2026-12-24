@@ -1,0 +1,207 @@
+"""Pictures as colours: where one lies on a shape, how it moves there, and what does not turn into one."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion import expr as X
+from palladion.ir import schema_fb as fb
+from palladion.paint import node as on
+from palladion.paint.images import corner, slid
+
+
+def picture(high: int = 2, wide: int = 4, alpha: int | None = None) -> np.ndarray:
+    out = np.random.default_rng(3).integers(0, 200, (high, wide, 3 if alpha is None else 4), np.uint8)
+    if alpha is not None:
+        out[:, :, 3] = alpha
+    return out
+
+
+def corners(shape, part: str = "fill") -> np.ndarray:
+    """Where the picture's lower left, lower right and upper left corners are, in the shape's own coordinates."""
+    use = getattr(shape.node, f"{part}_paint")
+    n, (a, b, c, d, e, f) = use.node, use.placed(shape.node)
+    t, s, r = n.base("translation"), n.base("scale"), n.base("angle")
+    r = r[0] if isinstance(r, tuple) else r
+    own = np.array([[0, 0], [1, 0], [0, 1]]) * np.array(s[:2])
+    own = own @ np.array([[math.cos(r), math.sin(r)], [-math.sin(r), math.cos(r)]]) + np.array(t[:2])
+    return own @ np.array([[a, b], [c, d]]) + (e, f)
+
+
+def test_it_covers_its_shape_in_its_own_proportions() -> None:
+    paint = P.ImagePaint(picture())
+    ball = P.Circle(1, fill_color=paint, fill_opacity=1).shift(P.RIGHT).scale(2)
+    assert np.allclose(corners(ball), [[-3, -2], [5, -2], [-3, 2]])  # twice as wide as high, about the middle
+    assert ball.get_fill_color() == paint and ball.node.fill_paint.node.wrap == (fb.Spread.Reflect,) * 2
+    assert P.ImagePaint(picture(), width=2).spread == ("repeat", "repeat")
+    tall = P.Rectangle(width=1, height=3, stroke_color=P.ImagePaint(picture(), repeat=2))
+    assert np.allclose(corners(tall, "stroke"), [[-1.5, -.75], [1.5, -.75], [-1.5, .75]])
+    assert np.allclose(corners(P.Rectangle(width=1, height=3, fill_color=P.ImagePaint(picture(), repeat=(2, 3)))), [[-.25, -.5], [.25, -.5], [-.25, .5]])
+
+
+def test_paper_has_a_size_and_lies_across_a_group_or_at_a_point() -> None:
+    a, b = P.Square(2).shift(3 * P.LEFT), P.Square(2).shift(3 * P.RIGHT + P.UP)
+    both = P.VGroup(a, b)
+    both.set_fill(P.ImagePaint(picture(), width=3, offset=(.5, 0), across=both), 1)
+    for s in both:
+        assert np.allclose(corners(s), np.array([[0, -.75], [3, -.75], [0, .75]]) + (0, .5))
+    turned = P.Square(2, fill_color=P.ImagePaint(picture(), height=1, angle=math.pi / 2, at=P.UP))
+    assert np.allclose(corners(turned), [[.5, 0], [.5, 2], [-.5, 0]])
+    got = turned.get_fill_color()
+    assert got.at == (0.0, 1.0) and got.angle == math.pi / 2 and got == turned.copy().get_fill_color()
+    assert np.allclose(corners(P.Square(2, fill_color=P.ImagePaint(picture(), width=3, height=3))), [[-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5]])
+
+
+def test_a_picture_in_one_colour() -> None:
+    dark = np.zeros((2, 2, 3), np.uint8)
+    dark[0] = 255
+    ink = P.ImagePaint(dark, color=P.RED)
+    assert ink.pixels[:, :, 3].tolist() == [[0, 0], [255, 255]]  # it paints where the picture is dark
+    s = P.Square(fill_color=ink, fill_opacity=1)
+    assert s.node.fill_paint.node.tinted and tuple(s.node.base("fill_color")) == tuple(P.color(P.RED))
+    assert s.get_fill_color().color == P.RED
+    assert P.ImagePaint(picture(alpha=90), color=P.RED).pixels[0, 0, 3] == 90
+
+
+def test_it_moves_turns_and_grows_where_it_is_and_a_getter_says_so() -> None:
+    paper = picture()
+
+    class Slide(P.Scene):
+        def construct(self):
+            s = P.Square(2, fill_color=P.ImagePaint(paper, width=2, color=P.RED), fill_opacity=1)
+            self.add(s)
+            self.play(s.animate.shift(P.UP))
+            to = P.ImagePaint(paper, width=3, offset=(1, .5), angle=P.PI / 2, color=P.BLUE)
+            self.play(s.animate.set_fill(to))
+            self.got = s.get_fill_color(), s.copy().get_fill_color()
+            self.play(s.animate.set_fill(P.ImagePaint(paper, width=3, color=P.BLUE)), run_time=2)
+            self.copy = s.copy().shift(P.RIGHT)
+            self.play(P.FadeIn(self.copy))
+            self.plain = s.copy().set_fill(P.GREEN)
+
+    scene = Slide()
+    scene.construct()
+    for got in scene.got:
+        assert np.allclose(got.offset, (1, .5)) and np.allclose((got.angle, *got.scale), (math.pi / 2, 3, 1.5))
+        assert got.color == P.BLUE
+    assert np.allclose(corners(scene.copy), np.array([[-1.5, -.75], [1.5, -.75], [-1.5, .75]]) + scene.copy.node.points.reshape(-1, 2)[:-1].mean(0), atol=1e-6)
+    assert scene.plain.get_fill_color() == P.GREEN and scene.plain.node.fill_paint is None
+    scene.to_wire()
+
+
+def test_a_turn_is_about_its_middle() -> None:
+    paper = picture()
+    s = P.Square(2, fill_color=P.ImagePaint(paper, width=2), fill_opacity=1)
+    anim = s.animate.set_fill(P.ImagePaint(paper, width=2, angle=P.PI))
+    scene = P.Scene()
+    scene.add(s)
+    scene.play(anim)
+    scene.to_wire()
+    assert on.turning(s.node, "fill", P.ImagePaint(paper, width=4, angle=1), lambda p: p) is not None
+    rng = np.random.default_rng(1)
+    for _ in range(20):
+        offset, angle, scale = rng.uniform(-2, 2, 2), rng.uniform(-7, 7), rng.uniform(.1, 3, 2)
+        at = corner(offset, angle, scale)
+        assert np.allclose(slid(at, angle, scale), offset)
+        c, s = math.cos(angle), math.sin(angle)
+        x, y = corner((0, 0), angle, scale)[:2]
+        assert np.allclose((x + c * scale[0] / 2 - s * scale[1] / 2, y + s * scale[0] / 2 + c * scale[1] / 2), 0)
+
+
+def test_numbers_that_follow_the_time() -> None:
+    sea = P.Square(2, fill_color=P.ImagePaint(picture(), width=1, offset=(.1 * X.time(), 0), angle=.2 * X.time()), fill_opacity=1)
+    scene = P.Scene()
+    scene.add(sea)
+    scene.play(sea.animate.shift(P.UP))
+    assert sea.get_fill_color().sized == "units"
+    scene.to_wire()
+    turn = P.ValueTracker(0)
+    for first, then in ((.2 * X.time(), .5), (0, turn.value), (turn.value, turn.value)):
+        scene, s = P.Scene(), P.Square(fill_color=P.ImagePaint(picture(), width=1, angle=first), fill_opacity=1)
+        scene.add(s)
+        scene.play(s.animate.set_fill(P.ImagePaint(picture(), width=2, offset=(1, 0), angle=then)))
+        scene.to_wire()
+
+
+def test_it_lies_on_a_shape_that_a_layout_or_a_value_places() -> None:
+    def card(**kw):
+        return P.Rectangle(width=2, height=1, fill_color=P.ImagePaint(picture(), **kw), fill_opacity=1)
+
+    row = P.Flex(card(), card(width=1))
+    lone, dot = card(), P.Dot()
+    lone.always.next_to(dot, P.RIGHT)
+    turning = card(width=1)
+    turning.node.angle = .2 * X.time()
+    scene = P.Scene()
+    scene.add(row, dot, lone, turning)
+    scene.play(dot.animate.shift(P.UP))
+    scene.to_wire()
+    for c in (row[0], lone):
+        middle = c.node.points.reshape(-1, 2)[:-1].mean(0)
+        assert np.allclose(corners(c) - middle, [[-1, -.5], [1, -.5], [-1, .5]], atol=1e-6)
+    with pytest.raises(NotImplementedError, match="leave them out"):
+        scene = P.Scene()
+        scene.add(P.Flex(card(at=P.ORIGIN)))
+        scene.to_wire()
+
+
+def test_indicate_leaves_it_its_colours() -> None:
+    a, b = P.Square(fill_color=P.ImagePaint(picture()), fill_opacity=1), P.Circle()
+    scene = P.Scene()
+    scene.add(P.VGroup(a, b))
+    scene.play(P.Indicate(P.VGroup(a, b)))
+    scene.play(P.Indicate(a, color=P.RED))
+    scene.play(P.GrowFromCenter(P.Square(fill_color=P.ImagePaint(picture())), point_color=P.RED))
+    scene.to_wire()
+
+
+def test_what_does_not_turn_into_a_picture_says_so() -> None:
+    a, b = P.ImagePaint(picture()), P.ImagePaint(picture(3, 3))
+    s = P.Square(fill_color=a, fill_opacity=1)
+    for wrong in (b, P.ImagePaint(picture(), width=2), P.ImagePaint(picture(), spread="pad"), P.RED, P.LinearGradient(P.RED, P.BLUE)):
+        with pytest.raises(NotImplementedError, match="fade in a copy"):
+            s.animate.set_fill(wrong)
+    with pytest.raises(NotImplementedError, match="fade in a copy"):
+        P.Square().animate.set_fill(a)
+    with pytest.raises(NotImplementedError, match="mask=words"):
+        from palladion.mobject.style import _drawn_gradient
+
+        class Letters:
+            node, _glyphs = object(), ()
+            _owns_members = _paints = lambda self: True
+            _material = lambda self: False
+
+        _drawn_gradient(a, Letters())
+    for wrong in ({"width": 0}, {"spread": "wrap"}, {"width": 2, "repeat": 2}, {"offset": 1}):
+        with pytest.raises((ValueError, TypeError)):
+            P.ImagePaint(picture(), **wrong)
+    with pytest.raises(ValueError, match="cannot turn"):
+        P.Square(fill_color=P.ImagePaint(picture(), repeat=(1, 2), angle=1))
+
+
+def test_what_draws_a_shape_in_its_place_has_its_picture() -> None:
+    def shown():
+        scene, a = P.Scene(), P.Square(2, fill_color=P.ImagePaint(picture(), width=1), fill_opacity=1)
+        scene.add(a)
+        return scene, a
+
+    for play in (lambda a: P.FadeTransform(a, P.Circle()), P.Create, P.FadeOut, lambda a: P.Rotate(a, 1)):
+        scene, a = shown()
+        scene.play(play(a))
+        scene.to_wire()
+    with pytest.raises(NotImplementedError, match="P.FadeTransform"):
+        scene, a = shown()
+        scene.play(P.Transform(a, P.Circle()))
+        scene.to_wire()
+
+
+def test_an_image_from_a_file_can_be_given_another_paint() -> None:
+    photo = P.ImageMobject(picture(), height=1)
+    photo.set_color(P.RED)
+    assert photo.get_pixel_array().shape == (2, 4, 4)  # under any colour it is itself
+    photo.set_fill(P.ImagePaint(picture(3, 3), width=1))
+    assert photo.node.fill_paint.node.pixels.shape == (3, 3, 4)

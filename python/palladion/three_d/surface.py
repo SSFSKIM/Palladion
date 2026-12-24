@@ -17,12 +17,14 @@ from palladion.core import Surface
 from palladion.core.nodes import surface_counts
 
 from .coloring import SurfaceHandle, surface_color
+from .images import finish
 
 
 class ParametricSurface(SurfaceHandle):
     """`fn(u, v)` over a grid, coloured by its height.
 
-    `color=` gives it one colour. `color_by=` names the number a point is coloured by: "height" (its
+    `color=` gives it one colour, or an `ImagePaint` over its domain, as `roughness=`, `metalness=`, `normal=` and
+    `occlusion=` take one. `color_by=` names the number a point is coloured by: "height" (its
     own z), "x" or "y", before the surface is moved, turned or stretched.
     `palette=` is a name of `palladion.theme.palettes.PALETTES`, a list of colours spread evenly, or a
     list of (colour, value) pairs. `color_range=(low, high)` is what its ends mean; not given, the build
@@ -31,7 +33,7 @@ class ParametricSurface(SurfaceHandle):
     Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it throws no shadow."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,
-                 color_range=None, metalness: float = 0.0, roughness: float = 0.5, double_sided: bool = True,
+                 color_range=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = True,
                  casts_shadows: bool = True, key: str | None = None):
         nu, nv = surface_counts(resolution, 1, "resolution",
                                 written=f"{type(self).__name__}(..., resolution={resolution!r})")
@@ -39,6 +41,5 @@ class ParametricSurface(SurfaceHandle):
                        casts_shadows=casts_shadows, key=key, type_name="ParametricSurface")
         surface_color(node, type(self).__name__, color=color, default="height", color_by=color_by, palette=palette,
                       color_range=color_range)
-        node.metalness = metalness
-        node.roughness = roughness
+        finish(node, type(self).__name__, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion)
         super().__init__(node)

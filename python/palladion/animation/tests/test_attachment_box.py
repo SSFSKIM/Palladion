@@ -12,8 +12,8 @@ from .ink import middle
 
 @pytest.mark.parametrize("reverse", [False, True])
 def test_delayed_padding_does_not_snap_the_attachment(reverse, pld_ir, tmp_path):
-    # The square that stays moves first. The one that comes out of it, or goes into it, waits till then: it is in the
-    # box all the while, as Manim's copy is, so neither the box nor what is placed by it jumps.
+    # The square that stays moves first. The one that comes out of it, or goes into it, waits till then. It is in the
+    # box all the while, as Manim's copy is; what is placed by the box goes by as much as is seen of it. Neither jumps.
     one = P.VGroup(P.Square())
     two = P.VGroup(P.Square().shift(2 * P.UP), P.Square().shift(4 * P.RIGHT))
     role, target = (two, one) if reverse else (one, two)
@@ -27,13 +27,15 @@ def test_delayed_padding_does_not_snap_the_attachment(reverse, pld_ir, tmp_path)
     for f in range(61):
         first, later = np.clip([f / 15, f / 15 - 1], 0, 1)
         y, x = (1 - first, 2 - 2 * later) if reverse else (first, 2 * later)
-        for key in ("exact", "label"):
-            np.testing.assert_allclose(middle(ev, f, key), [x, y + max(0., f / 30 - 1), 0.], atol=1e-6, err_msg=f"{key} {f}")
+        np.testing.assert_allclose(middle(ev, f, "exact"), [x, y + max(0., f / 30 - 1), 0.], atol=1e-6, err_msg=f"{f}")
+        seen = later if not reverse else 1 - later
+        placed = [x * seen, y if reverse else 2 * first - later, 0.] if f <= 30 else [x, y + f / 30 - 1, 0.]
+        np.testing.assert_allclose(middle(ev, f, "label"), placed, atol=1e-6, err_msg=f"{f}")
 
 
 @pytest.mark.parametrize("reverse", [False, True])
 def test_a_selection_follows_a_member_that_retires_in_another_group(reverse, pld_ir, tmp_path):
-    # `b` goes into `a`'s place and is nothing there, as Manim's faded member is, which still counts in a box.
+    # `b` goes into `a`'s place and is nothing there: the label goes with it by as much as is seen of it.
     a, b, d = [P.Square().shift(x * P.RIGHT) for x in (4, 6, -4)]
     g = P.VGroup(a, b)
     selection = P.VGroup(d, b) if reverse else P.VGroup(b, d)
@@ -44,4 +46,5 @@ def test_a_selection_follows_a_member_that_retires_in_another_group(reverse, pld
                               P.Wait(.2))
     ev = Evaluated(pld_ir, s, tmp_path)
     for f in range(13):
-        np.testing.assert_allclose(middle(ev, f, "label"), max(0., 1. - f / 10) * P.RIGHT, atol=1e-6)
+        t = min(f / 10, 1.)
+        np.testing.assert_allclose(middle(ev, f, "label"), .5 * (-4. + 4. * t + (6. - 2. * t) * (1. - t)) * P.RIGHT, atol=1e-6)

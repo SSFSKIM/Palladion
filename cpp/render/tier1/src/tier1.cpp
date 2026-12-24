@@ -1004,10 +1004,10 @@ struct Tier1Pass::Impl {
     if (g == graphs.end()) {
       const std::span<const uint8_t> bytes = resources ? resources(h) : std::span<const uint8_t>();
       if (bytes.empty()) refuse(ir::code("TIER1_RESOURCE_INVALID"), where + ": kernel " + h.hex() + " is not among the frame's resources");
-      flatbuffers::Verifier v(bytes.data(), bytes.size());
-      if (!v.VerifyBuffer<S::ExprGraph>(nullptr))
-        refuse(ir::code("TIER1_RESOURCE_INVALID"), where + ": kernel " + h.hex() + " is not an ExprGraph");
-      g = graphs.emplace(h, Kernel{eval::from_schema(flatbuffers::GetRoot<S::ExprGraph>(bytes.data())), 0}).first;
+      eval::TablesByContent tables;
+      auto graph = eval::kernel_graph(bytes, resources, tables);
+      if (!graph) refuse(ir::code("TIER1_RESOURCE_INVALID"), where + ": kernel " + h.hex() + " is not an ExprGraph");
+      g = graphs.emplace(h, Kernel{std::move(*graph), 0}).first;
     }
     g->second.last_used = frames;
     if (!prepass) {

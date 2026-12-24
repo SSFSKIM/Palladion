@@ -228,14 +228,14 @@ fn convert_pattern(
         g.abs_transform = g.transform;
 
         converter::convert_children(node_with_children, state, cache, &mut g);
-        if !g.has_children() {
+        if !shows(&g) {
             return None;
         }
 
         patt.root.children.push(Node::Group(Box::new(g)));
     } else {
         converter::convert_children(node_with_children, state, cache, &mut patt.root);
-        if !patt.root.has_children() {
+        if !shows(&patt.root) {
             return None;
         }
     }
@@ -265,6 +265,14 @@ fn convert_pattern(
     }
 
     Some(ServerOrColor::Server(Paint::Pattern(Arc::new(patt))))
+}
+
+/// Whether the group would have children without those that are hidden.
+fn shows(group: &Group) -> bool {
+    group.children.iter().any(|n| match n {
+        Node::Group(g) => !g.hidden && (!g.filters.is_empty() || shows(g)),
+        _ => true,
+    })
 }
 
 pub(crate) fn convert_color_interpolation(node: SvgNode) -> ColorInterpolation {

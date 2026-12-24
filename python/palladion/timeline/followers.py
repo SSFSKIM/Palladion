@@ -24,6 +24,7 @@ from palladion.ir.schema_fb import PropertyId
 from palladion.mobject.membership import SEAT, members_now
 
 from .members import _family, _said, which
+from .presence import _above
 
 PAINT = frozenset((PropertyId.FillOpacity, PropertyId.StrokeOpacity, PropertyId.StrokeWidth, PropertyId.FillColor,
                    PropertyId.StrokeColor))
@@ -123,7 +124,7 @@ class Followers:
         c, out = self.compiler, _subtree(self.compiler.core.root)
         if (view := c.s.__dict__.get("_view")) is not None:
             out += _subtree(view)
-        return out
+        return [n for n in out if all(x.casts is None for x in (n, n.parent) if x is not None)]  # an object's shadow is its own
 
     @staticmethod
     def _exprs(n: Node) -> list:
@@ -368,15 +369,6 @@ class Followers:
         between = getattr(item, "_between", None)
         return between is not None and any(id(m.node) in above for m in between.submobjects) or not said and any(
             m.node is not None and id(m.node) in above for m in _family(change.target).values())
-
-
-def _above(n: Node) -> list[Node]:
-    """`n` and what holds it."""
-    out = []
-    while n is not None:
-        out.append(n)
-        n = n.parent
-    return out
 
 
 def warn_left(n: Node, change) -> None:

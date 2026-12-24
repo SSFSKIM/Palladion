@@ -66,6 +66,14 @@ C7's sound effects, once on `main`, are used in (b). A brief is written when its
 | (b)'s first draft and finished film | C8's lint and storyboard, by C8's plan |
 | `M2b` | the empty cells it fills, named when its topic is chosen |
 
+## Records
+
+| Film | Length | Events within a frame of their word | Words within 100 ms, by ear and eye | Runs | Speech |
+|---|---|---|---|---|---|
+| (a) unit circle | 9:58 | 193 of 193 | 20 of 20, the farthest 83 ms | about 60 | 3,477 credits, 349 a finished minute |
+
+The 20 words were drawn by seed 20261224 and marked on waveforms and spectrograms by an agent who had only coarse caption times. 11 marks are of high confidence, 8 of medium, 1 of low. Script: `films/tools/sync.py`.
+
 ## Decisions
 
 | Date | Decision | Why |
@@ -78,7 +86,10 @@ C7's sound effects, once on `main`, are used in (b). A brief is written when its
 
 - [x] (2026-12-23) C11's film read against `M1`: it does not meet it.
 - [x] (2026-12-23) The unit-circle film is finished on rehearsed speech: 10 min 19 s, 11 scenes, by one author with the public guide only. Its first complete draft was kept before any review tool ran (10 min 10 s). An editor who saw neither script nor notes watched that version: nine faults that had to change (a false sentence, a wrong equation, an arc whose meaning changed), all fixed. Branch `c10/unit-circle`.
-- [ ] Its speech: about 8,700 characters. Asked of the owner on 2026-12-23: up to 12,000 ElevenLabs credits, inside this month's plan, for (a), (b) and (c).
-- [ ] Then: the film on the real voice, a second viewing, the scheduling and sync records, the gate job `films` timed on both hosts, a landing, the 4K master, and the owner.
+- [x] (2026-12-24) Its speech: 42 takes, 3,477 ElevenLabs credits, each bought once. The owner approved up to 12,000 credits for (a), (b) and (c). A speech recogniser heard every number and letter as written.
+- [x] (2026-12-24) The film on the real voice: 9 min 58 s, 4K at 60 pictures a second with captions, encoded in 32 s on an L4. It built at the first try on the bought voice, with two moves late by 0.03 and 0.1 s. Its author was told 30 pictures a second by my mistake; one number made it 60.
+- [ ] Shown to the owner on 2026-12-24.
+- [ ] Its landing with the gate job `films`, in the 49th with or after #897 (lint's false alarm on it).
+- [ ] (b)'s story and script are written (`Light comes in lumps`, 5 min 50 s), in the style the owner chose on 2026-12-24: scenes in painterly light, explanations in refined motion design. Its scenes wait for C2's and C4's painterly tools. C8 is told before its author writes the first line.
 - [x] (2026-12-24) `palladion-materializer run film.py` buys a whole film's speech (#878, for the 49th).
 - Findings so far, and where each stands: [the ledger](../ledgers/2026-12-23-p1-c10-findings.md).

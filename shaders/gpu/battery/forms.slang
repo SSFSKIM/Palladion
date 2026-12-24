@@ -34,6 +34,28 @@ void csPointers(uint3 t : SV_DispatchThreadID) {
     node.target[i] = node.value * 3u + texel;  // a pointer field read from memory, and a store through it
 }
 
+// A texture read through a sampler, both handles in memory (Device::samplerHandle): each thread its place, how far a pixel
+// reaches there, and what it read.
+struct Sampled {
+    float2 at, across, down, pad;
+    float4 got;
+    DescriptorHandle<Texture2D<float4>> texture;
+    DescriptorHandle<SamplerState> sampler;
+};
+struct SampledPush {
+    Sampled* reads;
+    float4* to;
+    uint n;
+    uint pad;
+};
+[[vk::push_constant]] ConstantBuffer<SampledPush> gSampled;
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csSampled(uint3 t : SV_GroupID) {
+    const Sampled s = gSampled.reads[t.x];
+    gSampled.to[t.x] = nonuniform(s.texture).SampleGrad(nonuniform(s.sampler), s.at, s.across, s.down);
+}
+
 // The bump allocator: thread i asks for (i % 5) + 1 words and writes its words where it got them, by the form `form`
 // names: 0 the unguarded add (bumpTake), 1 the take-back form gpu.h rules out (a fetch-and-add, taken back on failure;
 // the test's own negative control: it can hand two requests the same words), 2 the guarded add (bumpTakeGuarded).

@@ -1,7 +1,8 @@
 # D19's readers' census: per file, the tokens reading a node's world transform, world bounds or
 # stroke scale (readers_census_test.cpp). Edited only with the plan's D19 (the readers' table).
-# C3 (schema 49): what makes a captured outline without its bake reads worlds (outline_capture.cpp, scene.cpp place_of), and
+# C3 (schema 55): what makes a captured outline without its bake reads worlds (outline_capture.cpp, scene.cpp place_of), and
 # only an evaluator of the build does: a built package holds every bake. A warp's capture still reads none (E6).
+# C2 (light from a form): a Form's own bounds, which are none, are written; the rest are FormPaint's field stroke_reach.
 cpp/eval/src/bake.cpp 0
 cpp/eval/src/captures.cpp 1
 cpp/eval/src/color_range.cpp 1
@@ -34,7 +35,7 @@ cpp/eval/src/timing.cpp 1
 cpp/eval/src/timing_optimize.cpp 7
 cpp/eval/src/tracks.cpp 0
 cpp/eval/src/trail.cpp 0
-cpp/eval/src/validate.cpp 0
+cpp/eval/src/validate.cpp 3
 cpp/scene/src/blake3_many.h 0
 cpp/scene/src/bridge.cpp 0
 cpp/scene/src/carry.cpp 0
@@ -43,6 +44,7 @@ cpp/scene/src/compare.h 1
 cpp/scene/src/compose.cpp 1
 cpp/scene/src/description.cpp 0
 cpp/scene/src/hashes.cpp 1
+cpp/scene/src/layers.cpp 1
 cpp/scene/src/leaf4.cpp 0
 cpp/scene/src/math_identity.cpp 0
 cpp/scene/src/memo.h 0

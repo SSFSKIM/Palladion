@@ -241,6 +241,13 @@ TEST(C9Fixtures, EdgesByHand) {
   const double corner = 66.0 * 198 / 65536 / 2;  // sample 1 is exposed and shows the background, 0.25
   EXPECT_NEAR(red(ninety, 40 + 48 * 4, 50), 255 * (0.1 * (1 - corner) + 0.25 * corner), 1e-3);
   EXPECT_NEAR(red(ninety, 40 + 48 * 4, 110), 226.288, 1e-3);  // enc(3/4 + dec(0.25) / 4)
+  // The same five pixels on shapes 8 by 6: at the right, left, lower and upper side, and at the slanted one's top.
+  const std::uint32_t at_edge[5][2] = {{47, 52}, {88, 52}, {140, 55}, {188, 50}, {239, 50}};
+  for (std::uint32_t k = 0; k < 5; ++k) {
+    const auto [x, y] = at_edge[k];
+    EXPECT_NEAR(red("c4-edge-over-90", x, y), red(ninety, 40 + 48 * k, 50), 1e-3) << k;
+    EXPECT_NEAR(red("c4-edge-over-90", x, y + 60), red(ninety, 40 + 48 * k, 110), 1e-3) << k;
+  }
 
   // Inside the emitter throughout, under the label in the first two of four steps: TM(3) = 0.890625.
   EXPECT_NEAR(at(built("c9-label-on-emitter").expect, 95, 72)[0], (2 * srgb_decode(0.9) + 2 * 0.890625) / 4, 1e-6);
