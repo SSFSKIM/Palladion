@@ -1187,6 +1187,7 @@ struct Maker {
       case S::NodeKind::ShaderValue:
       case S::NodeKind::Table: return;
       case S::NodeKind::Surface:
+      case S::NodeKind::Copies:  // of surfaces
         if (of == Of::Soft || ((of == Of::Flat || of == Of::Layer) && n.opacity > 0)) refuse(i, "a surface: 3D");
         break;
       default:
@@ -1233,7 +1234,7 @@ struct Maker {
       group = std::uint32_t(out.groups.size());
       out.groups.push_back(g);
     }
-    if (s.kind_type() != S::NodeKind::Surface) leaf(i, group, clips);
+    if (s.kind_type() != S::NodeKind::Surface && s.kind_type() != S::NodeKind::Copies) leaf(i, group, clips);
     in_order(content, group, clips);
     if (of == Of::Screen && outer == 0 && group != 0 && out.draws.size() > before && s.blend() != S::BlendMode::Normal &&
         s.blend() != S::BlendMode::Plus && s.blend() != S::BlendMode::Atop)
