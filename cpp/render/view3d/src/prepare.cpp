@@ -609,6 +609,8 @@ static uint32_t flags_of(const scene::Draw3& d) {
   for (const scene::SurfaceMap& m : d.maps) flags |= 1u << kImageKindsFrom << uint32_t(m.kind);
   return flags;
 }
+// Beside a chunk's run; a look has its first image's entry from kFlagColoured on.
+static uint32_t chunk_flags(const scene::Draw3& d) { return flags_of(d) | (d.color_by ? kFlagColoured : 0u); }
 abi::Look look_of(const scene::Draw3& d) {
   abi::Look l{};
   const auto& mat = d.material;
@@ -788,7 +790,7 @@ DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
     const bool formula = d.kind == scene::Draw3::Kind::Kernel;
     l.meshes.push_back(formula ? ir::Hash{} : d.mesh);
     l.entities.push_back(d.entity);
-    l.parts_.push_back(part(d)), l.flags.push_back(flags_of(d));
+    l.parts_.push_back(part(d)), l.flags.push_back(chunk_flags(d));
     if (l.flags.back() & kFlagDisplay) l.display[i / 32] |= 1u << (i % 32);
     if (const uint32_t rows = rows_of(d)) {
       using Kind = Copied::Kind;
@@ -809,7 +811,7 @@ bool DrawList::holds(uint32_t first, std::span<const scene::Draw3> draws) const 
     const scene::Draw3& d = draws[i];
     const uint32_t draw = first + uint32_t(i);
     if (rows_of(d) != (rows_.empty() ? 0 : rows_[draw])) return false;
-    if (part(d) != parts_[draw] || flags_of(d) != flags[draw] || d.entity != entities[draw]) return false;
+    if (part(d) != parts_[draw] || chunk_flags(d) != flags[draw] || d.entity != entities[draw]) return false;
     if (d.kind == scene::Draw3::Kind::Kernel ? meshes[draw] != ir::Hash{} : d.mesh != meshes[draw]) return false;
   }
   return true;
