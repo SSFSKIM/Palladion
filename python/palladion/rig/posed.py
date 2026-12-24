@@ -252,17 +252,18 @@ class Posed(Layer):
         """Moves a mark by a way of the scene, told in what it is on as that is turned."""
         self._before_edit(via)
         captured = is_view(via)
-        dx, dy = (a - b for a, b in zip(self._inwards(v, captured), self._inwards((0.0, 0.0), captured)))
+        live = any(isinstance(fold(k), X.Expr) for k in v[:2])
+        dx, dy = (a - b for a, b in zip(self._inwards(v, captured), self._inwards((0.0, 0.0), captured, live)))
         self._settle()
         c, s = self._turned(via.name, captured)
         size = c * c + s * s
         for k, by in (("x", (c * dx + s * dy) / size), ("y", (c * dy - s * dx) / size)):
             self._edit(via, (via.name, k), lambda at, by=by: at + by)
 
-    def _inwards(self, p, captured: bool) -> tuple:
+    def _inwards(self, p, captured: bool, live: bool = False) -> tuple:
         """A point of the scene in its own coordinates: a plain one as it stands where it is said, or as the animation that
-        says it begins; one that follows something, on every frame."""
-        live = any(isinstance(fold(v), X.Expr) for v in p[:2])
+        says it begins; one that follows something, or a `live` one, on every frame."""
+        live = live or any(isinstance(fold(v), X.Expr) for v in p[:2])
         if not (live or captured):
             from palladion.mobject.membership import scene_affine
 
