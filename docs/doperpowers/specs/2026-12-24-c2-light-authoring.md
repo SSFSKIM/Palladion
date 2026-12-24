@@ -9,17 +9,17 @@ An author draws flat shapes in flat colours, says where a lamp is, and has a lit
 ## The words
 
 ```python
-flame = P.Lamp(candle, height=1.5, reach=4)                      # follows the candle; height over the picture
+flame = P.Lamp(candle, front=1.5, reach=4)                       # follows the candle, that far in front of the picture
 moon = P.Lamp(direction=(-.8, .5, .3), color="#5989ff")          # far: where its light comes from
 fox.set_light(flame, moon)                                       # a shape, a group, an artwork
 
-scene.play(candle.animate.shift(2*P.RIGHT), flame.height.animate.set_value(.6))
-scene.play(fox.animate.set_light(more=.3))                       # the light comes further round, as when he steps up to it
+scene.play(candle.animate.shift(2*P.RIGHT), flame.front.animate.set_value(.6))
+scene.play(fox.light.more.animate.set_value(.3))                 # the light comes further round, as when he steps up to it
 ```
 
 - The first lamp is the key. It gives three borders, from shade through a warm seam into light and hot light. Each other lamp gives one, under the key's.
-- `height`, `reach` and `strength` of a lamp are trackers; its colour is set and animated as any colour. A lamp is seen only through what it lights: draw the flame yourself.
-- `shade=` is the colour of what no lamp reaches. `edge=` is how wide the borders are and `grain=` how rough. `more` moves all the borders of a part at once, in the form light's own measure (-1 to 1).
+- `front`, `reach` and `strength` of a lamp are trackers; its colour is set and animated as any colour. A lamp is seen only through what it lights: draw the flame yourself.
+- `shade=` is the colour of what no lamp reaches. `edge=` is how wide the borders are and `grain=` how rough. `fox.light.more` and `fox.light.edge` are trackers: `more` moves all the borders of a part at once, in the form light's own measure (-1 to 1).
 - `set_light(None)` takes the light away. A part of a lit group can have a light of its own, or none: an eye, a flame.
 - A fold, a blush or a wash drawn as a shape of its own is lit with what it lies on.
 
@@ -48,6 +48,8 @@ This is a lamp shining on a colour with a little sheen; the seam is the lamp's c
 **The strokes** are one image of brush marks made in the SDK, laid along the form's lines of one height, as strong as `brush=` says.
 
 ## Where a form lies
+
+A group is one body, as it stands when it is lit. A part that will move in front of the rest is lit by itself.
 
 A form is in the coordinates of what `set_light` was called on. Typed places stay on it as it moves; a place that is an object is taken into those coordinates at every instant. A shape inside a group has the group's form through its own fixed place in it, so a part that an author moves inside a lit group takes its piece of the form along.
 
