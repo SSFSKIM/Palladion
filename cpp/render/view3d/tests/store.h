@@ -2,6 +2,7 @@
 // about concurrent use.
 #pragma once
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <stdexcept>
 #include <unordered_map>
@@ -41,6 +42,19 @@ class TestStore final : public loop::ResidentStore {
     for (const loop::ResidentRequest& req : all)
       for (const ir::Hash& id : req.contents) {
         const auto e = entry({id, req.layout, req.version, req.usage}, *req.loader);
+        const auto at = std::ranges::find(set->entries, e);
+        set->places.push_back(std::uint32_t(at - set->entries.begin()));
+        if (at == set->entries.end()) set->entries.push_back(e);
+      }
+    return set;
+  }
+  std::shared_ptr<const loop::ResidentSet> join(std::span<const std::shared_ptr<const loop::ResidentSet>> parts) override {
+    std::vector<std::shared_ptr<const loop::ResidentSet>> some;
+    std::ranges::copy_if(parts, std::back_inserter(some), [](const auto& p) { return p != nullptr; });
+    if (some.size() < 2) return some.empty() ? nullptr : some[0];
+    auto set = std::make_shared<Set>();
+    for (const auto& part : some)
+      for (const auto& e : dynamic_cast<const Set&>(*part).entries) {
         const auto at = std::ranges::find(set->entries, e);
         set->places.push_back(std::uint32_t(at - set->entries.begin()));
         if (at == set->entries.end()) set->entries.push_back(e);

@@ -116,6 +116,9 @@ uint shareOf(uint2 p) {
     const uint block = (p.x & 1u | (p.y & 1u) << 1) | (p.x >> 1 & 1u | (p.y >> 1 & 1u) << 1) << 2;
     return block + 16u * (p.x >> 2 & 1u | (p.y >> 2 & 1u) << 1);
 }
+// The most rays of a pixel. A block's 64 points: each pixel's first two are of the first 32, which are even by themselves.
+static const uint kEach = 4u;
+uint pointOf(uint share, uint ray) { return 64u * (share >> 4) + 32u * (ray >> 1) + 2u * (share & 15u) + (ray & 1u); }
 uint firstOf(uint share, uint rays) { return (share ^ share >> 2) & (rays - 1u); }
 
 // What a 4 x 4's first rays found of a lamp: the one share that all of them did, 0 to kSame - 1; that they differ; or that
@@ -179,7 +182,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
         const int2 p = int2(id.xy);
         const Pixel x = pixelAt(p);
         if (x.count > 1u) InterlockedMax(groupRest, x.more + x.count - 1u);
-        const uint share = shareOf(id.xy), k0 = share * f->rays + firstOf(share, f->rays);
+        const uint share = shareOf(id.xy), k0 = pointOf(share, firstOf(share, f->rays));
         if (x.count == 0u) write(g.light, p, packLight(1.0)), write(g.width, p, 0u);
         bool through = false;
         for (uint k = 0; k < x.count; ++k) {
@@ -222,7 +225,7 @@ void csThrough(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at 
     if (all(id < size())) {
         const int2 p = int2(id);
         const Pixel x = pixelAt(p);
-        const uint share = shareOf(id), k0 = share * f->rays + firstOf(share, f->rays);
+        const uint share = shareOf(id), k0 = pointOf(share, firstOf(share, f->rays));
         for (uint k = 0; k < x.count; ++k) {
             const Surface s = surfaceIn(x, p, k);
             if (!s.lit) continue;
@@ -269,6 +272,15 @@ static const uint kNeedHere = kNeedThrough;
 #else
 static const uint kNeedHere = kNeed;
 #endif
+// A window of few pixels holds few points: 32 of two rays each, where an edge is some ten pixels wide, and what those are
+// uneven by shows as dots along it. Such a tile asks all four. In pixels, what weightAt lets into the window of one lamp's edge.
+static const float kHoldsEnough = 40.0;
+groupshared uint groupMeets, groupFew;
+float windowOf(float width, float2 side, float2 part) {
+    const float2 v = clamp(width * part * .5 / max(side, 1e-9), 1.0, 8.0);
+    return v.x * v.y;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
@@ -276,9 +288,31 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
     const uint2 tile = tileAt(kNeedHere, group.x, lamps), id = tile * 8u + lane.xy;
     ShadowFrame* f = g.frame;
     float3 low = 1.0, high = 0.0, widths = 0.0, met = 0.0;
-    if (all(id < size())) {
-        const int2 p = int2(id);
-        const Pixel x = pixelAt(p);
+    const bool here = all(id < size());
+    const int2 p = int2(id);
+    Pixel x = {};
+    if (here) x = pixelAt(p);
+    uint rays = f->rays;
+    if (rays < kEach) {
+        if (at == 0u) groupMeets = 0u, groupFew = 0u;
+        GroupMemoryBarrierWithGroupSync();
+        if (x.count > 0u) {  // by the first surface's first rays
+            const Surface s = surfaceIn(x, p, 0u);
+            const float3 width = widthOf(read(g.width, p));
+            if (s.lit && any(width > 0.0)) {
+                const Spot spot = spotOf(f, id, s);
+                const float2 side = float2(length(spot.across), length(spot.down));
+                const float3 row = partOf(spot.at, spot.across / side.x), column = partOf(spot.at, spot.down / side.y);
+                uint few = 0u, meets = 0u;
+                for (uint j = 0; j < f->lamps; ++j)
+                    if ((lamps >> j & 1u) != 0u && width[j] > 0.0) ++meets, few += windowOf(width[j], side, float2(row[j], column[j])) < kHoldsEnough ? 1u : 0u;
+                InterlockedAdd(groupMeets, meets), InterlockedAdd(groupFew, few);
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (2u * groupFew > groupMeets) rays = kEach;
+    }
+    if (here) {
         const uint share = shareOf(id), first = firstOf(share, f->rays);
         for (uint k = 0; k < x.count; ++k) {
             const Surface s = surfaceIn(x, p, k);
@@ -295,7 +329,7 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
                 }
                 Asked o = {};
                 {   // the first ray, as csFirst found it
-                    const CastPoint a = pointFor(f, j, spot, share * f->rays + first);
+                    const CastPoint a = pointFor(f, j, spot, pointOf(share, first));
                     const Spot then = spotThen(f, spot, momentOf(a));
                     float far, weight;
                     towards(lampAt(f, j, a), then.at + then.across * a.pixel.x + then.down * a.pixel.y, a.lamp, then.normal, far, weight);
@@ -303,7 +337,7 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
                 }
 #ifdef GLASS
 #ifdef MOVES
-                const bool one = f->rays > 2u;  // of two rays each is of one half of the shutter
+                const bool one = rays > 2u;  // of two rays each is of one half of the shutter
 #else
                 const bool one = true;
 #endif
@@ -312,13 +346,13 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
                     // share theirs as they share the rest.
                     Asked by = {};
                     if (light0[j] > 0.0) by.arrived = light0[j], by.sent = 1.0;
-                    else ask<Asks::Glass>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, share * f->rays + first), by);
+                    else ask<Asks::Glass>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, pointOf(share, first)), by);
                     o.arrived = light0[j] > 0.0 ? o.sent : 0.0;
-                    for (uint t = 1; t < f->rays; ++t) ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, share * f->rays + (t ^ first)), o);
+                    for (uint t = 1; t < rays; ++t) ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, pointOf(share, (t ^ first))), o);
                     if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
                 } else
 #endif
-                for (uint t = 1; t < f->rays; ++t) ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, share * f->rays + (t ^ first)), o);
+                for (uint t = 1; t < rays; ++t) ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, pointOf(share, (t ^ first))), o);
                 if (o.sent > 0.0) light[j] = o.arrived / o.sent;
                 if (o.met > 0.0) width[j] = o.width / o.met;
             }
@@ -368,6 +402,21 @@ float3 widthNear(int2 p) {
     return sum / max(all, 1e-6);
 }
 
+// A step on a surface is one over the lamp, as seen by what stands between. An edge is as wide along a way as the lamp is
+// long along that: across a strip of light it is narrow, whatever the strip's length.
+float3 partOf(float3 at, float3 way) {
+    float3 o = 1.0;
+    for (uint j = 0; j < g.frame->lamps; ++j) {
+        const CastLamp l = g.frame->lamp[j];
+        if (l.kind == kCastSun) continue;
+        const float3 to = l.at - at;
+        const float leaves = dot(to, l.away);
+        const float3 d = way - to * (dot(way, l.away) / (abs(leaves) > 1e-3 * length(to) ? leaves : 1e-3 * length(to)));
+        o[j] = min(l.halfU / max(abs(dot(d, l.u)), 1e-6), l.halfV / max(abs(dot(d, l.v)), 1e-6)) / max(l.halfU, l.halfV);
+    }
+    return min(o, 1.0);
+}
+
 // A surface's plane, and a pixel's two sides on it: all that a neighbour must agree with.
 struct Plane {
     float3 flat;
@@ -378,7 +427,8 @@ float along(Plane m, float2 px, float depth) {
     const float aside = m.x * px.x + m.y * px.y;
     return g.frame->camera.perspective != 0.0 ? depth * (m.ahead + aside) : depth * m.ahead + aside;
 }
-Plane planeOf(uint2 p, uint2 key, out float2 side) {
+// `part`: along the pixel's rows and its columns, what of a lamp's widest edge one is that lies across that way.
+Plane planeOf(uint2 p, uint2 key, out float2 side, out float3 part[2]) {
     const SurfaceCamera c = g.frame->camera;
     const float2 px = float2(p) + .5;
     Plane m;
@@ -388,6 +438,9 @@ Plane planeOf(uint2 p, uint2 key, out float2 side) {
     float3 across, down;
     sides(c, sight(c, px), asfloat(key.x), m.flat, across, down);
     side = float2(length(across), length(down));
+    const float3 way = sight(c, px);
+    const float3 at = c.origin + way * asfloat(key.x) + (c.perspective == 0.0 ? c.across * px.x + c.down * px.y : float3(0.0));
+    part[0] = partOf(at, across / side.x), part[1] = partOf(at, down / side.y);
     m.tolerance = 1.0 / (side.x * 1.5 + 1e-4);
     return m;
 }
@@ -446,12 +499,13 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     const Pixel x = pixelAt(p);
     for (uint k = 0; k < x.count; ++k) {
         float2 side;
-        const Plane m = planeOf(id, keyIn(x, k), side);
+        float3 along[2];
+        const Plane m = planeOf(id, keyIn(x, k), side, along);
         float3 low = lightOf(keptLight(p, indexIn(x, k))), high = low, cover = 1.0, room = 1.0, part[2];
         uint many = 1u;
         [ForceUnroll] for (uint axis = 0; axis < 2; ++axis) {
             const int2 way = axis == 0u ? int2(1, 0) : int2(0, 1);
-            Reach r = reachOf(width, side[axis]);
+            Reach r = reachOf(width * along[axis], side[axis]);
             r.nine = 0.0;
             float3 all = 2.0;
             room *= (2.0 + 2.0 * (weightAt(r, 1) + weightAt(r, 2))) / 8.0;
@@ -533,7 +587,7 @@ void csOwn() {
             j = firstbitlow(left), asked = 0u, o = {}, by = {};
         }
         if (left != 0u) {
-            const CastPoint a = pointAt(f, f->lamp[j].kind == kCastSun ? 0u : 1u, (16u * set + (asked < asks ? asked : asked - asks)) & (64u * f->rays - 1u), spot);
+            const CastPoint a = pointAt(f, f->lamp[j].kind == kCastSun ? 0u : 1u, (16u * set + (asked < asks ? asked : asked - asks)) & (kPoints - 1u), spot);
             uint all = asks;
 #ifdef GLASS
             if (f->apart != 0u) {  // the glass's part by a few rays, after the others
@@ -583,8 +637,9 @@ void gather<let down : bool>(uint group, uint2 lane) {
         const bool3 shared = edge && x.count > 0u ? shares<down>(p, index, goes) : bool3(false);
         if (any(shared)) {
             float2 side;
-            const Plane m = planeOf(id, keyIn(x, k), side);
-            const Reach r = reachOf(width, down ? side.y : side.x);
+            float3 along[2];
+            const Plane m = planeOf(id, keyIn(x, k), side, along);
+            const Reach r = reachOf(width * along[down ? 1 : 0], down ? side.y : side.x);
             const int far = any(r.nine > 0.0) ? 4 : any(r.five > 0.0) ? 2 : 1;
             float3 sum = lightOf(kept) * 2.0, all = 2.0;
             for (int t = -far; t <= far; ++t) {
