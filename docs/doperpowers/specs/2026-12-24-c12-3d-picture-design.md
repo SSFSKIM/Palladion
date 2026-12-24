@@ -13,7 +13,7 @@ Asked for by the owner on 2026-12-24 ([below-package design](2026-12-11-below-pa
 - [x] (2026-12-24) Fourth draft, after C4-frame-output, C12-package-shaders and N3's lead: where the tone map stands under a finish, what a layer lets through, what lies behind a soft solid, the graph's rules. Fragments settled by measurement: depth, slopes and colour from the raster, four places, thin films blended (`reading_room` as delivered 19.9 to 7.8 and 15.8 to 6.2 ms).
 - [x] (2026-12-24) Fifth draft, after the frame loop's lead (what has to be known before a frame is drawn, and what a retry may cost) and an independent critic's first round: light that doesn't move with its surface, what a layer answers when it has depth, bloom from a small picture of its own, a budget that has to add up, fusing as a choice of the plan, rays for what the views lack (study 9). Taken out: the cone of normals, slabs cut at a layer.
 - [x] (2026-12-24) The critic's second round, C4 and 3d-light on the fifth draft: which light bypasses the look, the number of sample places, how the pixel's share is asked, where bloom's level and the exposure act. The critic has no objection left that would force a format to be redone. **Section 2 settled.**
-- [x] (2026-12-24) Study 3 answered; study 1 in its main point.
+- [x] (2026-12-24) Study 3 answered; study 1 in its main point; study 4: areas at visible edges.
 - [x] (2026-12-24) Rewritten to levels, the highest first, after the owner's three priorities; studies 11 and 12 begun; one view in place of two as the direction.
 - [ ] The other studies of section 9.
 
@@ -260,16 +260,17 @@ From `C4`'s [one camera](2026-12-23-c4-one-camera-design.md): the shutter first,
 
 ## 6. Edges
 
-3D frames are 0.6 to 1.9 steps from the same frame drawn finer, 2D frames 0.04 to 0.22. So solids' edges are where the picture is furthest from exact. Four forms are open:
-1. **Eight or sixteen samples of ids.** The raster writes nothing but numbers now, which is what makes it thinkable. Memory grows with the samples.
-2. **Exact areas from the triangles that the four samples name:** the fold clips the few triangles of an edge pixel against it. No more memory; a thing that no sample hits is still missed.
-3. **Both, by pixel.** A layer's own edge is exact in any case; two that meet need samples.
+**Settled by study 4** ([page](../ledgers/2026-12-24-3d-picture-study-4-edges.md)): **the raster keeps its four places, and exact areas are laid over them where the picture around a pixel differs visibly.**
 
-4. **Rays for the samples that the raster lacks:** 12 more at edge pixels alone, 5 to 10% of a picture, 1.2 to 2.5 million rays, by estimate 0.16 to 0.33 ms, and no more memory. Most of them hit a surface that the pixel has shaded already, so they only correct how much of each is visible. Published for finished pictures by others with 5% of the pixels (Marrs and others, 2018).
+- *Which pixels:* after the light, a pixel whose 3 x 3 neighbourhood differs by more than a threshold, 1 to 7% of the picture. The threshold is a value of the preset: 16 (OKLab times 100) by default, every edge at the highest. Asked of the finished light, so a shadow's edge on a surface's edge counts too.
+- *How:* the triangles that the tile's samples and a ring round it name, with their neighbours; each side a mask of 64 places from a table; the nearer wins; each surface is shaded once inside its own piece, however small.
+- *What it buys:* the visible error at edges falls from 3.7 to 1.6 in `classroom`, 8.3 to 1.6 in `kirchhoff`, 6.5 to 2.2 in `hub_gear`, and an outline no longer crawls. As good as sixteen places for 40 to 70% of their time, with no more memory.
+- *What it costs* at 1080p on an L4: 0.12 to 0.19 ms in `kirchhoff`, 0.28 in `classroom`, 0.47 to 0.65 in the densest frames; at every edge 0.28 to 1.3. Most of it waits for the slowest tile, so it is laid beside other passes, and a tile's named triangles are capped.
+- *Eight places are out* (as dear, 1.3 to 3 times the error left), and so are rays for edges (two to three times as dear, and they can't find what the four places miss).
+- *The overlay hands over its own mask of 64 places,* 8 bytes, at pixels where a label's edge meets a cleaned one, or those get twice as bad as today.
+- *Open in the build:* two surfaces in one plane are decided as the raster did; crowded pixels get their second kernel at small picture sizes; lit frames; `C11`'s score of the thresholds.
 
-**What is known now** (2026-12-24): `C9`'s exact renderer has drawn four unlit and evenly lit frames. There the engine's error is edges and nothing else: 0.0 to 0.2 steps where nothing changes, 3.2 to 6.1 at edges, and all of it comes from the four places. Eight places leave about two thirds of it, sixteen half, sixty-four a fifth. Study 4, on 16 frames of its own, agrees, and finds that **areas (form 2) cut it 2 to 40 times.** So areas are the form to beat; more places or rays are for pixels where more than two or three surfaces meet. Edges are 18% of `kirchhoff`'s pixels at 1080p, so forms 2 to 4 have to be counted with that.
-
-**What an eye sees of it** (`C11`, a model of viewers' judgement on exact light with N places at edges, a paused frame; 10 is no difference, 9.75 the floor's first value): at the worst place of the picture four places score 9.66 to 9.75, eight 9.80 to 9.89, sixteen 9.82 to 9.95; everywhere else four are enough. The light's steady error at the same rims scores 2.3 to 6.6. **So the light comes before edges,** and exact areas in every edge pixel (about 0.35 to 0.5 ms) are no default. Study 4 now looks for the cheapest form that lifts the worst places alone: areas, or 8 to 16 places, only where the surfaces that meet differ visibly in light, in 0.15 ms or less at 1080p. The full form stays as an option of the preset. In slow moves two views give an edge eight places and one view four, so a design with one view (study 9) needs that cheap form beside it.
+**What an eye sees of it** (`C11`, a model of viewers' judgement on exact light with N places at edges, a paused frame; 10 is no difference, 9.75 the floor's first value): at the worst place of the picture four places score 9.66 to 9.75, eight 9.80 to 9.89, sixteen 9.82 to 9.95; everywhere else four are enough. `hub_gear`'s spokes, a pixel wide and bright on near-black, score 9.24 with four. So the light came before edges in the order of work, and edges come before the lens.
 
 ## 7. Geometry before the pixels
 
@@ -299,7 +300,7 @@ Each study answers one question, on a branch, against the closed 48th and the ex
 | 1 | **The last steps by tile class, in three forms:** one fused kernel, lean kernels over the whole picture, lean kernels in bands; against today's chain | `kirchhoff`, `container_port`, `classroom`, then `hub_gear` with slabs, as delivered, 1080p and 4K | the fold's row stays above its figure |
 | 2 | **Cards at the shutter's moments,** within their 1.0 ms; flat shapes by formula (first answer: hardly anything to do) | `branch` with blur; `hub_gear`, `saddle`, `kirchhoff`, against fragments; time by layers a tile and by layers a pixel, apart | fragments are as quick at the counts films have. Else: the count at which a tile falls back to the raster |
 | 3 | **Round things and densities as layers. Answered: yes** | `forces`; a cloud and a glow beside an integral by many steps | triangles are as quick, blur included |
-| 4 | **Edges:** samples or areas | 3D frames against the same drawn finer, then against `C9`; ms and bytes | the error at edges doesn't halve for 0.3 ms at 1080p |
+| 4 | **Edges:** samples or areas. **Answered: areas where the contrast is visible** (section 6) | 3D frames against the same drawn finer, then against `C9`; ms and bytes | the error at edges doesn't halve for 0.3 ms at 1080p |
 | 5 | **Apple's tile memory** | the ten scenes on the mini, against the old renderer | a scene stays slower than both of today's forms |
 | 6 | **Shares kept to the pixel** | the sliding panes, against 64 moments: today's, the one ratio, the ratio with shading anew; a bright surface in shadow that moves over a dark one in light, at 2, 4 and 16 rays, chosen by area and by light; a lamp that starts to move from rest | the rays that miss their surface at edges cost more than the smear, or a striped thing turning under a shadow's edge looks wrong |
 | 8 | **The lens and the finish** | one lit shot with a focus pull, bloom and captions, against the same shot without them | 1.5 ms for both can't be held in an average frame |
@@ -323,7 +324,8 @@ Every step leaves a renderer that works and is faster or better than before. A s
 | 6 | **Cards at the shutter's moments;** then cards at an angle, which are one object with `C4`'s [drawings on planes](2026-12-24-c4-leaning-layers-design.md): one record in `scene::Card`, one reader, parts at several cell sizes; then shapes by formula if they are asked for | C12-cards; the lens over them C4 | 2 |
 | 6a | **Densities:** nodes for authors, the record, the tile lists, the kernels; glass balls after them; the air's grid last, with 3d-light | a lead of its own | 6 for the way layers meet the shutter |
 | 7 | **Clusters,** for raster and rays | gpu-driven-rendering | study 7 |
-| 8 | **More places at edges, and what the views lack** | the winner of studies 4 and 9 | 3, 5 |
+| 8 | **Exact areas at visible edges,** as a pass over the finished picture that reads the ids; the overlay's mask of 64 places | study 4's agent (`c12/edge-areas`) | nothing for the sharp frame; 3 for the blurred one |
+| 8a | **One view in the middle of the shutter:** search by pose, rays where nothing shows, the second view taken out | study 9's agent, with incremental-animation | study 9's last rows; the table of poses |
 | 9 | **The lens** over 3D | C4-frame-output | 5, study 8 |
 
 Apple's form of the same (section 8) is cinematic-rendering's and follows step by step.
