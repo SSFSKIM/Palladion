@@ -173,6 +173,7 @@ Sizes sizes_records(const SizeContext& c, const Options& o) {
   return sizes(c, [&](const StepData& step, Sizes& s) {
     const TileLists& l = step.lists;
     if (s.error = lists_error(l); !s.error.empty()) return;
+    const uint64_t tiles = tiles_of(l);
     // A slot has at least one word.
     const StreamBytes n = stream_bytes(l, *step.drawn);
     for (const size_t bytes : {n.tiles, n.words, n.paints}) s.slots.push_back(std::max<uint64_t>(bytes, 4));
