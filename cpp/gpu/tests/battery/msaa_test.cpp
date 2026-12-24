@@ -5,6 +5,7 @@
 // (tests/msaa_test.cpp). Each run prints the facts.
 #include "battery.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
