@@ -22,7 +22,7 @@ from palladion.core import Form as FormNode
 from palladion.core import FormLamp, FormLight, FormPaint, FormPiece, GradientStop, ImagePaint, PaintUse, Path, StopList
 from palladion.core.nodes import Morph
 from palladion.core.scene import SceneInvalid
-from palladion.expr import Expr
+from palladion.expr import Expr, call_site
 from palladion.geometry.arc import Dot
 from palladion.mobject.effects import _number, _one_color
 from palladion.mobject.handle import Mobject
@@ -230,14 +230,20 @@ def _each(given, what: str, made: Callable, shapes: list) -> list:
     if not isinstance(given, dict):
         return [made(given)] * len(shapes)
     named = [(_colour_of(_one_color(what, c)), made(v)) for c, v in given.items()]
-    out = []
+    out, left = [], dict(enumerate(given))
     for m in shapes:
         now = _colour_of(m.node.base("fill_color"))
         far = [max(map(abs, map(sub, now, c))) if now and c else 1.0 for c, _ in named]
-        out.append(named[far.index(min(far))][1] if min(far, default=1.0) < .03 else made(None))
-    if not any(v is one for v in out for _, one in named):
+        k = far.index(min(far)) if min(far, default=1.0) < .03 else None
+        out.append(made(None) if k is None else named[k][1])
+        left.pop(k, None)
+    if left:
         have = sorted({_hex(c) for m in shapes if (c := _colour_of(m.node.base("fill_color")))})
-        raise ValueError(f"{what}= is said of {', '.join(_hex(c) for c, _ in named if c)}, and nothing here has such a colour: there is {', '.join(have[:12])}")
+        odd = ", ".join(_hex(named[k][0]) if named[k][0] else repr(c) for k, c in left.items())
+        text = f"{what}= is said of {odd}, and nothing here has such a colour: there is {', '.join(have[:12])}"
+        if len(left) == len(named):
+            raise ValueError(text)
+        warnings.warn_explicit(text, UserWarning, *call_site())  # one table may serve several drawings
     return out
 
 

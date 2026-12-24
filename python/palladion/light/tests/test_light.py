@@ -162,6 +162,8 @@ def test_each_colour_of_a_body_is_of_a_stuff_of_its_own() -> None:
                          ({"stuff": {skin: 3}}, "stuff= is one of")):
         with pytest.raises(ValueError, match=match):
             man.copy().set_light(lamp, **wrong)
+    with pytest.warns(UserWarning, match="stuff= is said of #00ff00, and nothing here .* #8b3131"):  # the others are taken
+        assert man.copy().set_light(lamp, stuff={skin: "skin", "#00ff00": "hair"})[0].node.lit.stuff == STUFFS["skin"]
     for wrong in ({"palette": {skin: "#111111"}}, {"form": {skin: P.Ball((0, 0), 1)}}):
         with pytest.raises(TypeError, match="one for each colour"):
             man.copy().set_light(lamp, **wrong)
