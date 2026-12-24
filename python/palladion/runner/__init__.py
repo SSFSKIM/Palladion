@@ -158,6 +158,7 @@ from palladion import files, results
 from palladion.client import Client, DaemonError, JobFailed, Roots
 from palladion.client.client import BuildMismatch, renderer_asked
 from palladion.core import invocation, watch
+from palladion.core.finish import say_film
 from palladion.core.invocation import scene_script
 from palladion.client.verify import VerifyError, parse_schema, verify
 from palladion.expr._nodes import report as expression_nodes
@@ -255,6 +256,7 @@ class _Parser(argparse.ArgumentParser):
 LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
 OUTPUT_TRANSFORMS = ("sRGB", "Rec.709", "Display P3", "PQ")  # palladion/ir/output_transform.h's
 FILM_LOOK = "PALLADION_FILM_LOOK"  # in the environment of a film's scene: the look of one that states none
+FILM_FINISH = "PALLADION_FILM_FINISH"  # and what the film says is done to the whole picture (`core/finish.py` film_text)
 
 
 def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argparse.Namespace:
@@ -1641,6 +1643,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     core = getattr(scene, "core", scene)  # the vocabulary's scene holds the core one
     if core.look is None:
         core.look = os.environ.get(FILM_LOOK) or None
+    say_film(core, os.environ.get(FILM_FINISH))
     # The store the build checks blobs in: --blob-root, else the one the scene selected (the
     # timeline scene's `selected_blob_store`, which creates and imports nothing), the store its
     # narrations' bindings were read from; else C6's default rule. A --blob-root other than

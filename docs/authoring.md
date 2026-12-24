@@ -667,6 +667,34 @@ P.run(scene)
 - A lit drawing is moved, scaled, turned and copied like any other, and its light goes with it. A copy stands under the same lamp; copied in one group with the lamp, it has a lamp of its own.
 - A part may be lit by itself after its group was, or not at all: `flame.set_light(None)`. A text, an image, a shape with a gradient and one that turns into another have no such light yet.
 
+### Glow, colour and grain of the whole picture
+
+What a camera's lens, its film and the developing do is said once, to the camera, and is done to everything in the picture, 2D and 3D:
+
+```python
+import palladion as P
+
+scene = P.Scene(background="#0b1026")
+moon = P.Circle(.8, fill_color="#fff6da", fill_opacity=1, stroke_width=0, glow=True).move_to((3.5, 1.8, 0))
+sea = P.Rectangle(width=16, height=3, fill_color=P.LinearGradient("#1d3a63", "#0a1430"), fill_opacity=1, stroke_width=0).to_edge(P.DOWN, buff=0)
+boat = P.Polygon((-1, 0, 0), (1, 0, 0), (.6, -.45, 0), (-.6, -.45, 0), fill_color="#c9773d", fill_opacity=1, stroke_width=0).move_to((-3, -1, 0))
+caption = P.Text("Nobody was awake").to_edge(P.DOWN).fix_in_frame()
+
+scene.camera.set(bloom=1, bloom_from=.7, grain=1, contrast=1.1, tint_darks=P.TEAL, tint_lights=P.ORANGE)
+scene.add(sea, moon, boat, caption)
+scene.play(boat.animate(run_time=3).shift(4*P.RIGHT))
+scene.play(scene.camera.animate(run_time=2).set(exposure=-12))
+P.run(scene)
+```
+
+- **1 is the natural amount, 0 none, 2 twice that**, of `bloom` (what is bright glows round itself), `halation` (a red rim round what is brighter than white) and `grain`.
+- **`bloom` begins above `bloom_from`**, 1 as it starts, which is white: a lamp glows and a page doesn't. Flat 2D colours reach white and no more, so give a drawing `bloom_from=.7`, and less for a haze over everything.
+- **`contrast`** and **`saturation`** leave the picture at 1. `contrast` turns about a middle grey, `contrast_around=.18`; on white paper write `contrast_around=.9`, so that the paper stays white and the ink deepens.
+- **`tint_darks`** and **`tint_lights`** lean the dark and the light parts towards a colour, and `tint=.3` leans them farther. They change no brightness.
+- **`exposure`** is in stops: 1 is twice the light, -1 half. Animated to -12 it is a fade to black.
+- **What `fix_in_frame()` holds lies over all of this**, so a caption keeps its colours, and stays when the picture fades.
+- Each is a value as any other: `scene.camera.animate.set(bloom=2)`, `scene.camera.exposure = -glow.value`. A film takes them for all its scenes, `P.Film(..., grain=1, contrast=1.1)`, and a scene's own win, word by word.
+
 ## A look of your own
 
 Where gradients and blends stop, write the pixel yourself: about twenty lines of [Slang](https://shader-slang.org) in a file beside the script. [`examples/print`](../examples/print/scene.py) turns a landscape into a two-ink print this way.
@@ -737,6 +765,7 @@ scene.play(look.animate.set(amount=.8))
 | take a drawn or painted picture apart and move its parts | `fox = P.trace("fox.png", height=4)`, `fox.select(inside=shape)`: [above](#a-drawn-picture-as-shapes) |
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
+| let bright light bloom, add grain, grade the colours, fade all to black | `scene.camera.set(bloom=1, grain=1, contrast=1.1)`, `scene.camera.animate.set(exposure=-12)`: [above](#glow-colour-and-grain-of-the-whole-picture) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
 | **On screen** | |
 | lay one thing over another | `z_index=1` or `.set_z_index(-1)`; else what comes on later lies on top |

@@ -4,17 +4,17 @@ film; here a word becomes the numbers that the engine takes."""
 
 from __future__ import annotations
 
+import json
 import math
 
 from palladion.expr import Expr
 from palladion.ir import schema_fb as fb
-from palladion.ir.builder import builder
 
-from .nodes import Node, Prop, Tracker
+from .nodes import Prop, Tracker
 
 P = fb.PropertyId
 
-# Each word with its value where nobody says it. The amounts are such that 1 is the natural one.
+# Each word with its value where nobody says it. Of an amount, 1 is the natural one.
 WORDS = {"exposure": 0.0, "bloom": 0.0, "bloom_from": 1.0, "halation": 0.0, "contrast": 1.0, "contrast_around": 0.18,
          "saturation": 1.0, "tint_darks": (0.0, 0.0, 0.0), "tint_lights": (0.0, 0.0, 0.0), "tint": 0.15, "grain": 0.0}
 TINTS = ("tint_darks", "tint_lights")
@@ -35,19 +35,27 @@ class FrameFinish(Tracker):
     grain = Prop(P.Grain, 1)
     exposure = Prop(P.Exposure, 1)
 
-    def __init__(self, **kw):
-        super().__init__(**kw)
-        self.words: dict = {}  # what is said of it, by word: numbers, or values that change
 
-    def say(self, words: dict) -> None:
-        """Takes `words` for those that nobody said yet, and becomes what all of them make together."""
-        self.words = {**words, **self.words}
-        for word, value in self.words.items():
-            if word in TINTS:
-                by = self.words.get("tint", WORDS["tint"])
-                setattr(self, word, tuple(_times(by, v) for v in value))
-            elif word != "tint":
-                setattr(self, word, _times(_NATURAL.get(word, 1.0), value))
+def say(core, words: dict, *, film: bool = False) -> None:
+    """Has the core scene `core` finished as `words` say, numbers or values that change: the scene's own, or with `film` those
+    of the film it is in, which hold for a word that the scene doesn't say. A scene that neither says any of has no finish."""
+    if film:
+        core.film_finish = dict(words)
+    else:
+        core.own_finish = dict(words)
+    said = {**core.film_finish, **core.own_finish}
+    if core.finish is None:
+        if not said:
+            return
+        core.finish = FrameFinish(key="palladion.finish")
+        core.root.add(core.finish)
+    amount = said.get("tint", WORDS["tint"])
+    for word, value in WORDS.items():
+        value = said.get(word, value)
+        if word in TINTS:
+            setattr(core.finish, word, tuple(_times(amount, v) for v in value))
+        elif word != "tint":
+            setattr(core.finish, word, _times(_NATURAL.get(word, 1.0), value))
 
 
 def _times(a, b):
@@ -61,7 +69,7 @@ def hue(rgb) -> tuple:
     return tuple(c - grey for c in rgb)
 
 
-def checked(word: str, v: float, called: str) -> float:
+def checked(word: str, v, called: str) -> float:
     """The number `v` given for `word`, or a refusal that says what it takes."""
     if not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v):
         raise ValueError(f"{called}{word}={v!r}: a number, or a value that changes")
@@ -70,14 +78,28 @@ def checked(word: str, v: float, called: str) -> float:
     return float(v)
 
 
-def plain(words: dict, called: str) -> dict:
-    """`words` given for a whole film: numbers and colours, as `FrameFinish.say` takes them."""
-    from palladion.theme.colors import color
+def film_text(words: dict) -> str:
+    """The words that a film is given for all its scenes, `P.Film(..., bloom=1)`, as its scenes' processes take them: "" for
+    none."""
+    from palladion.theme.colors import LiveColor, color
 
-    for word in words:
+    said = {}
+    for word, value in words.items():
         if word not in WORDS:
-            raise TypeError(f"{called} has no {word!r}: what is done to the whole picture is said by {', '.join(WORDS)}")
-    return {word: hue(color(v)) if word in TINTS else checked(word, v, f"{called}: ") for word, v in words.items()}
+            raise TypeError(f"Film() has no {word!r}: of the whole picture it takes look and {', '.join(WORDS)}")
+        if word in TINTS:
+            if isinstance(value := color("#000" if value is None else value), LiveColor):
+                raise TypeError(f"Film({word}=...) is one colour, and this one follows a value")
+            said[word] = [float(c) for c in hue(tuple(value))]
+        else:
+            said[word] = checked(word, value, "Film: ")
+    return json.dumps(said, sort_keys=True) if said else ""
+
+
+def say_film(core, text: str | None) -> None:
+    """Gives `core` what `film_text` made."""
+    if text:
+        say(core, {word: tuple(v) if word in TINTS else v for word, v in json.loads(text).items()}, film=True)
 
 
 def write(b, over: list[int]) -> tuple[int, int]:
@@ -94,12 +116,4 @@ def write(b, over: list[int]) -> tuple[int, int]:
     return FrameFinish.KIND, fb.FrameFinishEnd(b)
 
 
-def finish_of(core, make: bool = False) -> FrameFinish | None:
-    """The finish of a core scene, made under its root where it has none and `make`."""
-    if core.finish is None and make:
-        core.finish = FrameFinish(key="palladion.finish")
-        core.root.add(core.finish)
-    return core.finish
-
-
-__all__ = ["FrameFinish", "Node", "WORDS", "builder", "checked", "finish_of", "hue", "plain"]
+__all__ = ["FrameFinish", "TINTS", "WORDS", "checked", "film_text", "hue", "say", "say_film", "write"]
