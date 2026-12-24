@@ -136,11 +136,10 @@ void agree(const Wants& wants, std::uint64_t first, int count, int pixels) {
   for (auto& t : pool) t.join();
   EXPECT_EQ(tally.failed, 0) << tally.failures.str();
   ASSERT_GT(tally.n, 100);
-  // The mean over 16 batches spreads as Student's t with 15 degrees of freedom: a variance of 15 / 13.
   const double spread = std::sqrt(tally.z2 / double(tally.n));
   std::printf("%d pictures, %ld values: spread %.3f of the points' own error (1.07 expected), worst %.2f of the bound, %d taken again\n",
               count, tally.n, spread, tally.worst, tally.again);
-  EXPECT_LT(spread, 1.25);
+  EXPECT_LT(spread, testing::most_spread(tally.n));
 }
 
 void tell(const Picture& f, P2 p) {
