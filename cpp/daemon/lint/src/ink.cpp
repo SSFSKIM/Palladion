@@ -253,6 +253,7 @@ double Ink::hiding(const eval::EvaluatedScene& s, std::uint32_t i) const {
   const eval::EvaluatedNode& n = s.nodes[i];
   if (thinned_[i]) return 0;
   double thinnest = 1;
+  if (n.paints && n.paints->edge) return 0;  // it may be clear about its outline, or by its stops anywhere
   if (n.paints && n.paints->fill) {
     const eval::EvaluatedPaint& g = *n.paints->fill;
     if (g.kind == eval::EvaluatedPaint::Kind::None) return 0;

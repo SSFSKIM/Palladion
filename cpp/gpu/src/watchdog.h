@@ -20,6 +20,8 @@ namespace palladion::gpu::detail {
 // off a command buffer that runs too long, so honest work completes something sooner. On Metal it is twice the
 // commit-feedback bound, which acts first.
 constexpr std::chrono::seconds kStallBound{20};
+// Under DeviceOptions::guard every access is checked, and a submission can take a hundred times as long.
+constexpr std::chrono::seconds kGuardedStallBound{10 * kStallBound};
 
 // The CPU time this process has consumed, all its threads (ns).
 uint64_t processCpuNs();

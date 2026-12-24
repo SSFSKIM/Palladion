@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <mutex>
+#include <tuple>
 
 namespace palladion::reference::image {
 namespace {
@@ -20,10 +23,9 @@ std::array<double, 4> cubic(double t) {
 
 }  // namespace
 
-Reader::Reader(const Paint& paint)
-    : image_(*paint.image), wrap_u_(paint.wrap[0]), wrap_v_(paint.wrap[1]), pixelated_(paint.pixelated) {
+Reader::Reader(const Pixels& image, const std::array<Paint::Spread, 2>& wrap, bool pixelated, const std::array<double, 6>& m)
+    : image_(image), wrap_u_(wrap[0]), wrap_v_(wrap[1]), pixelated_(pixelated) {
   // How wide the frame's pixel, as a circle of width 1, is here along the rows and along the columns, less a pixel's own.
-  const auto& m = paint.to_gradient;
   side_ = {std::sqrt(std::max(0.0, m[0] * m[0] + m[2] * m[2] - 1)), std::sqrt(std::max(0.0, m[1] * m[1] + m[3] * m[3] - 1))};
 }
 
@@ -73,6 +75,47 @@ Rgba Reader::of_pixel(P2 p, int level) const {
     }
   const double w = 1.0 / (double(across) * down);
   return {w * s.r, w * s.g, w * s.b, w * s.a};
+}
+
+Light::Light(std::shared_ptr<const Pixels> image, const std::array<Paint::Spread, 2>& wrap) : image_(std::move(image)), wrap_(wrap) {
+  const std::vector<std::uint8_t>& c = image_->rgba;
+  grey_.reserve(c.size() / 4);
+  for (std::size_t k = 0; k < c.size(); k += 4) {
+    if (c[k] != c[k + 1] || c[k] != c[k + 2] || c[k + 3] != 255) {
+      grey_.clear();
+      return;
+    }
+    grey_.push_back(c[k] / 255.0);
+  }
+}
+std::shared_ptr<const Light> Light::of(const std::shared_ptr<const Pixels>& image, const std::array<Paint::Spread, 2>& wrap) {
+  static std::mutex mutex;
+  static std::map<std::tuple<const Pixels*, Paint::Spread, Paint::Spread>, std::weak_ptr<const Light>> known;  // each holds its image
+  std::scoped_lock lock(mutex);
+  std::erase_if(known, [](const auto& k) { return k.second.expired(); });
+  auto& at = known[{image.get(), wrap[0], wrap[1]}];
+  auto light = at.lock();
+  if (!light) at = light = std::shared_ptr<const Light>(new Light(image, wrap));
+  return light;
+}
+double Light::at(P2 p) const {
+  if (grey_.empty()) {
+    const Rgba c = Reader(*image_, wrap_, false, {1, 0, 0, 1, 0, 0}).at(p);
+    return (c.r + c.g + c.b) / 3;
+  }
+  const double width = image_->width, height = image_->height, x = std::floor(p.x - 0.5), y = std::floor(p.y - 0.5);
+  const auto wx = cubic(p.x - 0.5 - x), wy = cubic(p.y - 0.5 - y);
+  std::array<std::size_t, 4> column, row;
+  for (std::size_t k = 0; k < 4; ++k) {
+    column[k] = x >= 1 && x < width - 2 ? std::size_t(x) + k - 1 : wrapped(x + double(k) - 1, width, wrap_[0]);
+    row[k] = y >= 1 && y < height - 2 ? std::size_t(y) + k - 1 : wrapped(y + double(k) - 1, height, wrap_[1]);
+  }
+  double sum = 0;
+  for (std::size_t j = 0; j < 4; ++j) {
+    const double* line = &grey_[row[j] * std::size_t(image_->width)];
+    sum += wy[j] * (wx[0] * line[column[0]] + wx[1] * line[column[1]] + wx[2] * line[column[2]] + wx[3] * line[column[3]]);
+  }
+  return std::clamp(sum, 0.0, 1.0);
 }
 
 }  // namespace palladion::reference::image

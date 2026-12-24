@@ -39,7 +39,7 @@ struct Push {
     uint4* others;  // Surfaces::rest
     // Handles of textures, as a pass has them: to read alone, or to write.
     uint2 light;    // the lamps' shares
-    uint2 between;  // the same between the filter's two passes
+    uint2 between;  // the same between the filter's two passes; where rays are asked, the product of engine.copies (trace.slang)
     uint2 width;    // of the edge that the first ray met, by lamp; from csOwn on, of one that asked, the lamps it asked
     uint2 seen;     // by 4 x 4: what its first rays found, ten bits a lamp (packSeen)
     uint2 edge;     // by 4 x 4: the edges' mean width, metres on the receiver, by lamp
@@ -50,6 +50,9 @@ struct Push {
     DescriptorHandle<Texture2D<uint>> more;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
+#ifdef MOVES
+uint* copies() { return (uint*)(uint64_t(g.between.x) | uint64_t(g.between.y) << 32); }
+#endif
 uint read(uint2 handle, int2 p) { return DescriptorHandle<Texture2D<uint>>(handle).Load(int3(p, 0)); }
 uint readBack(uint2 handle, int2 p) { return DescriptorHandle<RWTexture2D<uint>>(handle).Load(p); }  // where the pass writes it too
 void write(uint2 handle, int2 p, uint v) { DescriptorHandle<RWTexture2D<uint>>(handle).Store(p, v); }

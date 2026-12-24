@@ -212,6 +212,8 @@ std::string refusal(FusedOutput o, const SizeContext& c) {
     return std::string(name(o)) + " needs one contiguous slot of " + std::to_string(bytes) + " bytes, past the slot limit";
   // The word kernel counts bytes in 32 bits. The chain never gets there: its picture is a texture.
   if (bytes > UINT32_MAX) return std::string(name(o)) + " of " + std::to_string(bytes) + " bytes";
+  // The word that says where its block lies is the exposure's then. A frame with one has a finish between the two.
+  if (wide(o) && c.frame && static_cast<const regions::CompositeFrame*>(c.frame)->exposed()) return std::string(name(o)) + " of a picture before its exposure";
   return {};
 }
 
@@ -293,8 +295,7 @@ OutputKind kind_of(FusedOutput o) {
 
 // Provisional: the sum of the two passes it replaces, each a texel, so it is never below what either would be charged.
 Cost fused_output_cost(FusedOutput o, gpu::DeviceClass c) {
-  // The linear plane is charged as engine.out.nv12, whose words it writes.
-  Cost cost = wide(o) ? wide_surface_cost(linear(o), c) : output_cost(linear(o) ? OutputKind::Nv12 : kind_of(o), c);
+  Cost cost = wide(o) ? wide_surface_cost(linear(o), c) : linear(o) ? linear_surface_cost(bits_of(o)) : output_cost(kind_of(o), c);
   cost.counts = {{kComposedCount, Cost::Fs::fs(cost.counts.front().price.value() + step::price(c).value())}};
   return cost;
 }

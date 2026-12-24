@@ -32,7 +32,7 @@ class FrameFinish(Tracker):
     saturation = Prop(P.Saturation, 1)
     tint_darks = Prop(P.TintDarks, 3)
     tint_lights = Prop(P.TintLights, 3)
-    grain = Prop(P.Grain, 1)
+    grain = Prop(P.FilmGrain, 1)
     exposure = Prop(P.Exposure, 1)
 
 

@@ -257,7 +257,7 @@ TEST(OutputKinds, PictureFormIsTheComposites) {
 
 TEST(OutputKinds, Layouts) {
   EXPECT_EQ(rgba8_bytes(1366, 768), 1366ull * 768 * 4);
-  EXPECT_EQ(nv12_bytes(1366, 768), 1366ull * 768 * 3 / 2);  // the present readback sink's nv12Bytes(width)
+  EXPECT_EQ(nv12_bytes(1366, 768), 1366ull * 768 * 3 / 2);
   EXPECT_EQ(nv12_bytes(1, 1), 8u);                          // 2x2: 6 bytes, in two words
   EXPECT_EQ(nv12_bytes(65, 33), (66ull * 34 * 3 / 2 + 3) / 4 * 4);  // 3366 bytes, in 842 words
   const Extent e = even_extent(65, 33);
@@ -329,6 +329,7 @@ class CaptureEncoder final : public gpu::PassEncoder {
   void draw(gpu::Pipeline*, const void*, std::uint32_t, U, U) override { ++indirect; }
   void drawIndirect(gpu::Pipeline*, const void*, std::uint32_t, std::uint32_t, std::uint64_t) override { ++indirect; }
   void drawIndexed(gpu::Pipeline*, const void*, std::uint32_t, const gpu::IndexSource&, U, U) override { ++indirect; }
+  void tile(gpu::Pipeline*, const void*, std::uint32_t) override { ++indirect; }
   void bump(const gpu::BumpPool&) override {}
   void buildBottom(std::span<const gpu::BottomBuild>) override {}
   void buildTop(const gpu::TopBuild&) override {}
@@ -415,12 +416,12 @@ void drift(gpu::DeviceClass cls, const Case& c) {
   ASSERT_TRUE(work);
   ASSERT_EQ(work->fragment->passes.size(), 1u);
   const graph::PassTemplate& tmpl = work->fragment->passes[0];
-  const graph::Cost declared = linear ? linear_surface_cost() : output_cost(c.kind, cls);
+  const graph::Cost declared = linear ? linear_surface_cost(ten ? 10 : 8) : output_cost(c.kind, cls);
   ASSERT_TRUE(tmpl.cost);
   EXPECT_EQ(*tmpl.cost, declared);
   ASSERT_TRUE(tmpl.cut);
   EXPECT_EQ(tmpl.cut->extent, output_axis(c.kind));
-  const U finest = ten ? kLumaSquare / 2 : linear ? kWideCells.pairs() : 1;  // a square has one chunk, and a cell one writer
+  const U finest = ten ? kChromaSquare / 2 : linear ? kWideCells.pairs() : 1;  // a square has one chunk, and a cell one writer
   EXPECT_EQ(tmpl.cut->finest, finest);
   ASSERT_EQ(work->cuts.size(), 1u);
   const graph::PassCut& cut = work->cuts[0];
@@ -1417,12 +1418,7 @@ TEST(OutputReference, RuleEqualsReferenceAtEveryFloat) {
 // encoding is the sRGB curve to 0.025 of a 10-bit code, rising everywhere, with both ends exact.
 TEST(OutputReference, ChordsAreTheCurveToAFractionOfACode) {
   const std::vector<std::uint32_t> t = table(PLD_LOOP_SRGB_SEGMENTS);
-  constexpr std::size_t kLight = 2 * 9 * 32;
-  ASSERT_EQ(t.size(), kLight + kLightSteps + 1);
-  for (U i = 0; i <= kLightSteps; ++i) {
-    const double v = double(i) / kLightSteps;
-    ASSERT_EQ(as_float(t[kLight + i]), float(v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4))) << i;
-  }
+  ASSERT_EQ(t.size(), 2u * 9 * 32);
   const std::uint32_t first = std::bit_cast<std::uint32_t>(std::ldexp(1.0f, -9)) >> 18;
   const auto rule = [&](float v) {
     const float x = v > 0.0f ? std::min(v, 1.0f) : 0.0f;
@@ -1466,7 +1462,7 @@ TEST(OutputReference, TheOtherOutputsTablesAreTheirCurves) {
     SCOPED_TRACE(std::string(ir::name(t)));
     const std::span<const float> block = output_block(t);
     const int first = int(std::bit_cast<U>(block[10])), count = int(std::bit_cast<U>(block[11]));
-    ASSERT_EQ(block.size(), std::size_t(kOutputBlockHead) + 2 * std::size_t(count) + kLightSteps + 1);
+    ASSERT_EQ(block.size(), std::size_t(kOutputBlockHead) + 2 * std::size_t(count));
     const auto rule = [&](float r, float g, float b, int i) {
       const float light = (r * block[3 * i] + g * block[3 * i + 1]) + b * block[3 * i + 2];
       const float x = light > 0.0f ? std::min(light, block[9]) : 0.0f;
@@ -1513,9 +1509,9 @@ TEST(OutputReference, TheBlocksArePinned) {
     const auto b = output_block(t);
     return ir::blake3({reinterpret_cast<const std::uint8_t*>(b.data()), b.size_bytes()}).hex().substr(0, 16);
   };
-  EXPECT_EQ(hash(ir::OutputTransform::Rec709), "3e48392cc6986856");
-  EXPECT_EQ(hash(ir::OutputTransform::DisplayP3), "7797100cedb90c3b");
-  EXPECT_EQ(hash(ir::OutputTransform::Pq), "6843ae5a0bbe8eb0");
+  EXPECT_EQ(hash(ir::OutputTransform::Rec709), "e587c90f401eb629");
+  EXPECT_EQ(hash(ir::OutputTransform::DisplayP3), "4c2aa0ca5d744c4c");
+  EXPECT_EQ(hash(ir::OutputTransform::Pq), "e4f59d736f49a5a8");
 }
 
 // White is where each output has it: Rec.709's and Display P3's at the top of the range, PQ's at 203 cd/m2 with its peak
@@ -1539,85 +1535,111 @@ TEST(OutputReference, WhiteAndPeakOfEveryOutput) {
   EXPECT_EQ(grey(0, ir::OutputTransform::Pq), 64);
 }
 
-// ---- Luma that allows for 4:2:0's chroma --------------------------------------------------------------------------
+// ---- Chroma sharpened for the player that spreads it ----------------------------------------------------------------
 
-// A finished picture as a player shows it, chroma spread bilinearly: the brightness of each pixel, in codes.
-std::vector<float> shown(const std::vector<std::uint16_t>& samples, U w, U h, ir::OutputTransform t) {
+// Cb and Cr of every texel, in codes, unrounded, and samples whose chroma is no more than the mean of a block's.
+struct Plain {
+  std::vector<double> pixels;  // two a texel
+  std::vector<std::uint16_t> samples;
+};
+Plain plain_of(const reference::Picture& p, ir::OutputTransform t) {
   const VideoRows m = video_rows(10, t);
-  const double kr = m.y[0] / 876., kg = m.y[1] / 876., kb = m.y[2] / 876.;
+  Plain out{{}, reference::p010(p, t)};
+  for (std::size_t i = 0; i < std::size_t(p.width) * p.height; ++i) {
+    const float* lin = &p.rgba[4 * i];
+    const std::array<float, 3> v = t == ir::OutputTransform::Srgb
+                                       ? std::array{reference::srgb_value(lin[0]), reference::srgb_value(lin[1]), reference::srgb_value(lin[2])}
+                                       : reference::output_value(t, lin);
+    for (const auto& r : {m.cb, m.cr}) out.pixels.push_back(double(v[0]) * r[0] + double(v[1]) * r[1] + double(v[2]) * r[2] + r[3]);
+  }
+  const int w = int(p.width), h = int(p.height);
+  const auto at = [&](int x, int y, int c) { return out.pixels[2 * (std::size_t(std::clamp(y, 0, h - 1)) * std::size_t(w) + std::size_t(std::clamp(x, 0, w - 1))) + std::size_t(c)]; };
+  for (int y = 0; y < h; y += 2)
+    for (int x = 0; x < w; x += 2)
+      for (int c = 0; c < 2; ++c) {
+        double sum = 0, weight = 0;
+        const bool top_left = chroma_top_left(t);
+        for (int j = top_left ? -1 : 0; j < 2; ++j)
+          for (int i = top_left ? -1 : 0; i < 2; ++i) {
+            const double by = top_left ? (2 - std::abs(i)) * (2 - std::abs(j)) : 1;
+            sum += by * at(x + i, y + j, c), weight += by;
+          }
+        out.samples[std::size_t(h + y / 2) * std::size_t(w) + std::size_t(x + c)] = std::uint16_t(std::uint16_t(std::floor(sum / weight + .5)) << 6);
+      }
+  return out;
+}
+// Chroma as a player shows it, spread bilinearly, less each texel's own: the sum of the squares.
+double off(const std::vector<std::uint16_t>& samples, const Plain& want, U w, U h, ir::OutputTransform t) {
   const bool top_left = chroma_top_left(t);
   const auto chroma = [&](int x, int y, int c) {
     x = std::clamp(x, 0, int(w / 2) - 1), y = std::clamp(y, 0, int(h / 2) - 1);
-    return ((samples[std::size_t(h + y) * w + 2 * x + c] >> 6) - 512) / 896.;
+    return double(samples[std::size_t(h + U(y)) * w + 2 * std::size_t(x) + std::size_t(c)] >> 6);
   };
-  std::vector<float> out;
+  double sum = 0;
   for (int y = 0; y < int(h); ++y)
     for (int x = 0; x < int(w); ++x) {
       const int nx = x / 2 + (x % 2 || top_left ? 1 : -1), ny = y / 2 + (y % 2 || top_left ? 1 : -1);
       const double wx = !top_left ? .25 : x % 2 ? .5 : 0, wy = !top_left ? .25 : y % 2 ? .5 : 0;
-      double c[2];
-      for (int k = 0; k < 2; ++k)
-        c[k] = (1 - wy) * ((1 - wx) * chroma(x / 2, y / 2, k) + wx * chroma(nx, y / 2, k)) +
-               wy * ((1 - wx) * chroma(x / 2, ny, k) + wx * chroma(nx, ny, k));
-      const double luma = ((samples[std::size_t(y) * w + x] >> 6) - 64) / 876., b = luma + 2 * (1 - kb) * c[0], r = luma + 2 * (1 - kr) * c[1];
-      out.push_back(876 * reference::brightness(t, {float(r), float((luma - kr * r - kb * b) / kg), float(b)}));
+      for (int c = 0; c < 2; ++c) {
+        const double is = (1 - wy) * ((1 - wx) * chroma(x / 2, y / 2, c) + wx * chroma(nx, y / 2, c)) +
+                          wy * ((1 - wx) * chroma(x / 2, ny, c) + wx * chroma(nx, ny, c));
+        const double d = is - want.pixels[2 * (std::size_t(y) * w + std::size_t(x)) + std::size_t(c)];
+        sum += d * d;
+      }
     }
-  return out;
+  return sum;
 }
 
-// Of edges between two colours, a soft one, a line, and noise: a pixel is shown nearer to its own brightness than with the
-// frame's own luma, and where the frame has no hue its luma is the matrix's.
-TEST(OutputReference, LumaAllowsForTheChromaAboutIt) {
+// Edges between two colours and lines are shown with chroma nearer to their own than its mean gives. An even gradient has the
+// mean itself, across the squares' edges too, and so has a flat colour; and the luma is the matrix's everywhere.
+TEST(OutputReference, ChromaIsSharpenedForThePlayer) {
   constexpr U w = 64, h = 48;
   for (const auto t : {ir::OutputTransform::Srgb, ir::OutputTransform::Rec709, ir::OutputTransform::DisplayP3, ir::OutputTransform::Pq}) {
-    double most = 0, plain_sum = 0, sum = 0;
+    SCOPED_TRACE(std::string(ir::name(t)));
     std::uint64_t s = 11;
     const auto draw = [&] {
       s = s * 6364136223846793005ull + 1442695040888963407ull;
       return double(s >> 40) / double(1ull << 24);
     };
+    const auto light = [&](double v) {  // the inverse of the output's curve, so that a gradient of these is one of its codes
+      if (t == ir::OutputTransform::Rec709) return std::pow(v, 2.4);
+      if (t != ir::OutputTransform::Pq) return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4);
+      const double y = std::pow(v * .75, 1 / 78.84375);
+      return std::pow(std::max(y - .8359375, 0.) / (18.8515625 - 18.6875 * y), 1 / .1593017578125) * 10000 / 203;
+    };
+    double before = 0, after = 0;
     for (U k = 0; k < 96; ++k) {
-      const bool grey = k % 4 == 3, noise = k % 8 == 6, line = k % 2;
+      const bool line = k % 2;
       reference::Picture p{w, h, std::vector<float>(std::size_t(w) * h * 4, 1.f)};
       double c[2][3];
       for (auto& colour : c)
         for (double& v : colour) v = k % 3 ? draw() : std::round(draw());
-      const double way = draw() * 6.2832, off = draw() * 8 - 4;
+      const double way = draw() * 6.2832, by = draw() * 8 - 4;
       for (U y = 0; y < h; ++y)
         for (U x = 0; x < w; ++x) {
-          const double d = (x - w / 2.) * std::cos(way) + (y - h / 2.) * std::sin(way) + off, much = std::clamp(line ? 1.5 - std::abs(d) : d + .5, 0., 1.);
-          for (int i = 0; i < 3; ++i) {
-            const int from = grey ? 0 : i;
-            const double v = noise ? draw() : c[0][from] * (1 - much) + c[1][from] * much;
-            p.rgba[(std::size_t(y) * w + x) * 4 + i] = float(v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4));
-          }
+          const double d = (x - w / 2.) * std::cos(way) + (y - h / 2.) * std::sin(way) + by, much = std::clamp(line ? 1.5 - std::abs(d) : d + .5, 0., 1.);
+          for (int i = 0; i < 3; ++i) p.rgba[(std::size_t(y) * w + x) * 4 + std::size_t(i)] = float(light(c[0][i] * (1 - much) + c[1][i] * much));
         }
-      const auto samples = reference::p010(p, t);
-      auto plain = samples;
-      std::vector<float> want;
-      const VideoRows m = video_rows(10, t);
-      for (std::size_t i = 0; i < std::size_t(w) * h; ++i) {
-        const float* lin = &p.rgba[4 * i];
-        const std::array<float, 3> v = t == ir::OutputTransform::Srgb
-                                           ? std::array{reference::srgb_value(lin[0]), reference::srgb_value(lin[1]), reference::srgb_value(lin[2])}
-                                           : reference::output_value(t, lin);
-        plain[i] = std::uint16_t(std::uint16_t(std::floor(((v[0] * m.y[0] + v[1] * m.y[1]) + v[2] * m.y[2]) + m.y[3] + .5f)) << 6);
-        want.push_back(876 * reference::brightness(t, v));
-      }
-      if (grey) {
-        ASSERT_EQ(samples, plain) << ir::name(t) << " " << k;
-        continue;
-      }
-      const auto before = shown(plain, w, h, t), after = shown(samples, w, h, t);
-      for (std::size_t i = 0; i < want.size(); ++i) {
-        const double was = std::abs(before[i] - want[i]), is = std::abs(after[i] - want[i]);
-        plain_sum += was * was, sum += is * is;
-        most = std::max(most, is - was);
-      }
+      const Plain plain = plain_of(p, t);
+      before += off(plain.samples, plain, w, h, t), after += off(reference::p010(p, t), plain, w, h, t);
     }
-    std::printf("[outputs] %s: brightness off by %.2f codes (rms) with the frame's own luma, by %.2f with ours; a pixel worse by %.1f at most\n",
-                std::string(ir::name(t)).c_str(), std::sqrt(plain_sum / (w * h * 72)), std::sqrt(sum / (w * h * 72)), most);
-    EXPECT_LT(sum * 4, plain_sum) << ir::name(t);
+    std::printf("[outputs] %s: chroma off by %.2f codes (rms) as the mean, by %.2f sharpened\n", std::string(ir::name(t)).c_str(),
+                std::sqrt(before / (w * h * 192.)), std::sqrt(after / (w * h * 192.)));
+    EXPECT_LT(after, before * .8);
+
+    if (t == ir::OutputTransform::DisplayP3) continue;  // a gradient of its codes isn't one of the picture's colours
+    reference::Picture even{w, h, std::vector<float>(std::size_t(w) * h * 4, 1.f)};
+    for (U y = 0; y < h; ++y)
+      for (U x = 0; x < w; ++x) {
+        const double at = double(x) / w * .7 + double(y) / h * .3, v[3] = {.9 - .8 * at, .5, .1 + .8 * at};
+        for (int i = 0; i < 3; ++i) even.rgba[(std::size_t(y) * w + x) * 4 + std::size_t(i)] = float(light(t == ir::OutputTransform::Pq ? .5 : v[i]));
+      }
+    const auto samples = reference::p010(even, t), plain = plain_of(even, t).samples;
+    for (U y = 0; y < h * 3 / 2; ++y)
+      for (U x = 0; x < w; ++x) {
+        const bool rim = y >= h && (x < 2 || x + 2 >= w || y == h || y + 1 == h * 3 / 2);  // a player has nothing past the picture
+        if (!rim) EXPECT_LE(std::abs(int(samples[std::size_t(y) * w + x] >> 6) - int(plain[std::size_t(y) * w + x] >> 6)), y < h ? 0 : 1) << x << " " << y;
+      }
   }
 }
 

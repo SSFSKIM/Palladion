@@ -37,6 +37,7 @@ namespace palladion::scene::detail {
 struct LayerTimes {
   explicit LayerTimes(const OpenedScene::Impl& o);
   std::vector<StillTimes> links, sizes;
+  std::vector<StillTimes> groups;  // by Impl::grouped, when its fading changes or whether its mask is shown
   /// Of a layer in the world, by Impl::layers: what it shows in its own space, and the size of that space (StillFinder).
   struct World {
     StillTimes content, size;
@@ -130,12 +131,16 @@ class LayerRule {
     bool in_view = false;  // it is Draw2::width_in_view
     double size = 1;
   };
+  /// What a node draws covers this of the space that `m` takes its own to, a blurred picture by what it is of.
+  std::array<double, 4> covered(std::uint32_t node, const Affine2d& m, const Scene& sc, double grown) const;
   /// `alone`: `nodes` are all of the layer in the world `space`, whose own groups alone count.
   std::shared_ptr<const LayerPictures> pictures(std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, bool alone) const;
   /// Those that are held for `key`, else made (LayerRule::pictures's arguments).
   std::shared_ptr<const LayerPictures> made_for(const SharedLayers::Key& key, std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, bool alone, bool check);
   /// Whether nodes [first, end) of `all` blend with what is below them otherwise than normally.
   bool blends(std::span<const Listed> nodes, const OverlayStep& step, std::int32_t stop) const;
+  /// Whether any of them, or a group that holds one, adds its light to what lies below.
+  bool adds(std::span<const Listed> nodes, const OverlayStep& step) const;
   /// `alone`: the node whose content holds them, -1 for the frame's.
   std::vector<DrawGroup> groups(const eval::GroupRuns& runs, const Scene& sc, std::int64_t frame, std::int32_t alone = -1) const;
   /// Of the groups it lies in, in Impl::grouped, below `stop`; -1: none.
@@ -149,7 +154,7 @@ class LayerRule {
   const LayerTimes& times_;
   SharedLayers& shared_;
   eval::Shutter shutter_;
-  std::vector<Held> links_, sizes_, cards_;
+  std::vector<Held> links_, sizes_, groups_, cards_;
   std::vector<std::array<Held, 2>> world_;  // by LayerTimes::world: content, size
   // The runs of the step before, whose pictures need no search while they stay.
   struct Run {

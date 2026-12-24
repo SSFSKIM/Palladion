@@ -88,6 +88,24 @@
   "paint_paper": {
    "script": "tests/reference/standard/scenes/paper.py"
   },
+  "paint_edge": {
+   "script": "tests/reference/standard/scenes/edge.py",
+   "env": {
+    "GRAIN": "0"
+   }
+  },
+  "paint_edge_grain": {
+   "script": "tests/reference/standard/scenes/edge.py"
+  },
+  "paint_lit": {
+   "script": "tests/reference/standard/scenes/lit.py",
+   "env": {
+    "GRAIN": "0"
+   }
+  },
+  "paint_lit_grain": {
+   "script": "tests/reference/standard/scenes/lit.py"
+  },
   "target_landscape": {
    "script": "tests/reference/standard/scenes/svg.py",
    "env": {

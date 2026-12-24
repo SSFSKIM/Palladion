@@ -76,23 +76,24 @@ void csFusedBlocks(uint3 t : SV_DispatchThreadID) {
 }
 
 // Samples of 10 bits (samples10.slang), in groups of eight squares; a chunk starts at a square's first row.
-void fusedBlocks10<P : IPicture, S : IShown>(P picture, S shown, uint2 t, uint2 group, uint2 place, uint thread) {
+void fusedBlocks10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 group, uint2 place, uint thread) {
     const uint pair = low(g.chunk) + t.y;
     const VideoRows rows = videoRows(512.0);
     const bool mine = blockInside(t);
-    Block42 b;
+    Kept42 kept;
     if (mine) {
+        Block42 b;
         float3 linear;
-        if (flatAbout(uint2(t.x * 4u, pair * 2u), shown.topLeft(), linear)) b = flat42(shown.encoded(linear));
-        else b = block42(picture, source(), shown.topLeft(), t.x * 4u, pair * 2u);
-        keep42<64>(rows, b, place);
+        if (flatAbout(uint2(t.x * 4u, pair * 2u), video.topLeft(), linear)) b = flat42(video.encoded(linear));
+        else b = block42(picture, source(), video.topLeft(), t.x * 4u, pair * 2u);
+        kept = keep42<64>(rows, b, place, g.bytes, stride(), pair, t.x);
     }
     GroupMemoryBarrierWithGroupSync();
     uint2 part = uint2(0u);
     if (mine) {
         const int2 first = int2(uint2(t.x * 2u, pair) - place * uint2(2u, 1u)), whole = int2(even() / 2u);
         uint2 words[3];
-        write42<64>(shown, rows, b, place, first, whole, g.bytes, stride(), even().y * stride(), pair, t.x, words);
+        write42<64>(kept, place, first, whole, g.bytes, stride(), even().y * stride(), pair, t.x, words);
         part = cellPart10(uint2(t.x, pair), words);
     }
     const uint across = (even().x + 127u) / 128u, row = low(g.chunk) / 2u + 4u * group.y;
@@ -102,16 +103,16 @@ void fusedBlocks10<P : IPicture, S : IShown>(P picture, S shown, uint2 t, uint2 
 [numthreads(32, 8, 1)]
 void csFusedBlocks10(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 place : SV_GroupThreadID, uint thread : SV_GroupIndex) {
     const Composed picture = {};
-    const ShownSrgb shown = {};
-    fusedBlocks10(picture, shown, t.xy, group.xy, place.xy, thread);
+    const VideoSrgb video = {};
+    fusedBlocks10(picture, video, t.xy, group.xy, place.xy, thread);
 }
 
 [shader("compute")]
 [numthreads(32, 8, 1)]
 void csFusedBlocksWide(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 place : SV_GroupThreadID, uint thread : SV_GroupIndex) {
     const ComposedWide picture = { outputBlock() };
-    const ShownOutput shown = { picture.output };
-    fusedBlocks10(picture, shown, t.xy, group.xy, place.xy, thread);
+    const VideoOutput video = { picture.output };
+    fusedBlocks10(picture, video, t.xy, group.xy, place.xy, thread);
 }
 #endif
 
@@ -143,22 +144,19 @@ void csShadedBlocks(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint la
     }
     closeCell<SQUARE * SQUARE / 8u>(g.cells, part, lane, squareOf(gid.xy));
 }
-void shadedBlocks10<S : IShown>(S shown, ShadedPicture picture, uint2 group, uint lane) {
+void shadedBlocks10(ShadedPicture picture, uint2 group, uint lane) {
     const VideoRows rows = videoRows(512.0);
     const uint2 place = uint2(lane % (SQUARE / 4u), lane / (SQUARE / 4u));
     uint2 t, part = uint2(0u);
     const bool mine = blockOf(group, lane, t);
     const uint pair = low(g.chunk) + t.y;
-    Block42 b;
-    if (mine) {
-        b = block42(picture, source(), false, t.x * 4u, pair * 2u);
-        keep42<8>(rows, b, place);
-    }
+    Kept42 kept;
+    if (mine) kept = keep42<8>(rows, block42(picture, source(), false, t.x * 4u, pair * 2u), place, g.bytes, stride(), pair, t.x);
     GroupMemoryBarrierWithGroupSync();
     if (mine) {
         const int2 first = int2(uint2(t.x * 2u, pair) - place * uint2(2u, 1u)), whole = int2(even() / 2u);
         uint2 words[3];
-        write42<8>(shown, rows, b, place, first, whole, g.bytes, stride(), even().y * stride(), pair, t.x, words);
+        write42<8>(kept, place, first, whole, g.bytes, stride(), even().y * stride(), pair, t.x, words);
         part = cellPart10(uint2(t.x, pair), words);
     }
     closeCell<SQUARE * SQUARE / 8u>(g.cells, part, lane, squareOf(group));
@@ -166,14 +164,12 @@ void shadedBlocks10<S : IShown>(S shown, ShadedPicture picture, uint2 group, uin
 [shader("compute")]
 [numthreads(SQUARE, SQUARE, 1)]
 void csShadedBlocks10(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
-    const ShownSrgb shown = {};
-    shadedBlocks10(shown, shadedSquare<TEN_BITS>(gid.xy, at.xy), gid.xy, lane);
+    shadedBlocks10(shadedSquare<TEN_BITS>(gid.xy, at.xy), gid.xy, lane);
 }
 // The outputs whose chroma sits at the centre: at the top left a square would need the pixels before it.
 [shader("compute")]
 [numthreads(SQUARE, SQUARE, 1)]
 void csShadedBlocksWide(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
-    const ShownOutput shown = { outputBlock() };
-    shadedBlocks10(shown, shadedSquare<WIDE_OUTPUT>(gid.xy, at.xy), gid.xy, lane);
+    shadedBlocks10(shadedSquare<WIDE_OUTPUT>(gid.xy, at.xy), gid.xy, lane);
 }
 #endif

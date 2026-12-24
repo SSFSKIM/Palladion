@@ -505,6 +505,22 @@ TEST_F(PackageTest, TheLightFromAllRoundIsInTheGraphOfADeviceWithRays) {
       EXPECT_EQ(without, "");
       EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));
     }
+    if (kind == schema::LightKind::Fill) continue;
+    p.pkg->composition->nodes.back()->kind.AsLight()->casts_shadows = false;
+    const auto [open, plain] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
+    EXPECT_EQ(open, "");
+    for (const char* one : {"engine.sky_light", "engine.key_light", "engine.sky_now", "engine.lit3d"}) EXPECT_FALSE(plain.contains(one)) << one;
+    // Beside panels, of which one casts, it is a light of the lit way's.
+    for (const bool casts : {true, false}) {
+      const auto panel = p.light(0, schema::LightKind::Rectangle);
+      auto& of = *p.pkg->composition->nodes[panel]->kind.AsLight();
+      of.width = of.height = 1, of.casts_shadows = casts;
+      p.base(panel, schema::PropertyId::Power, eval::test::constant({500}));
+    }
+    const auto [beside, lit] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
+    EXPECT_EQ(beside, "");
+    for (const char* one : {"engine.lamp_shares", "engine.lit3d"}) EXPECT_TRUE(lit.contains(one)) << one;
+    for (const char* one : {"engine.sky_light", "engine.key_light", "engine.sky_now"}) EXPECT_FALSE(lit.contains(one)) << one;
   }
 }
 
@@ -946,6 +962,130 @@ TEST_F(PackageTest, AFinishStandsOverTheCompositeAndUnderWhatIsFixedToTheFrame) 
           }
         }
       }
+}
+
+// Under a finish an overlay holds light above white. What a draw paints with, a blurred picture or a kept part, holds none: a
+// light in a blurred picture ends at white, and what may pass it is drawn and not kept.
+TEST_F(PackageTest, LightAboveWhiteIsInNoPicture) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  enum What { Soft, Bright, Adds };
+  for (const What what : {Soft, Bright, Adds})
+    for (const bool finish : {false, true}) {
+      if (!finish && what != Adds) continue;  // no brightness is above 1 without one
+      SCOPED_TRACE(std::to_string(what) + (finish ? " under a finish" : ""));
+      eval::test::Package p;
+      p.t().root = p.frames(60);
+      const auto space = p.group();
+      std::uint32_t above = space;
+      if (what == Soft) {
+        above = p.group();
+        p.pkg->composition->nodes[above]->part = schema::Part::Source;
+        p.whole_picture(space, p.soft_picture(above, {0.1, 0.1}));
+      } else if (what == Adds) {
+        above = p.group(space);
+        p.pkg->composition->nodes[above]->isolate = true;
+      }
+      for (int k = 0; k < 12; ++k) {
+        const auto square = p.path(above, eval::test::unit_square());
+        p.base(square, P::Scale, constant({12, 8, 1}));
+        p.base(square, P::FillOpacity, constant({0.5}));
+        if (what == Adds) p.pkg->composition->nodes[square]->blend = schema::BlendMode::Plus;
+        else if (k % 2) p.base(square, P::Brightness, constant({5}));
+      }
+      p.tween(space, P::Translation, p.t().root, constant({0, 0, 0}), constant({3, 0, 0}));
+      if (finish) p.base(p.picture_finish({}), P::Bloom, constant({.25}));
+      const auto package = eval::test::build(p);
+      ASSERT_TRUE(package);
+      ir::Diagnostics diag;
+      const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+      ASSERT_TRUE(scene) << eval::test::messages(diag);
+      Describer describer(scene);
+      const auto d = describer.describe(30, {.shutter = {1, 180}, .kept = Kept::All}, diag);
+      ASSERT_TRUE(d) << eval::test::messages(diag);
+      const auto& draws = d->overlay[0]->draws;
+      EXPECT_EQ(d->overlay[0]->above, finish);
+      if (what == Soft || !finish) EXPECT_EQ(draws.size(), 1u);
+      else EXPECT_GE(draws.size(), 12u);  // each drawn, with its stroke
+      if (what != Soft) continue;
+      ASSERT_TRUE(draws[0]->picture && draws[0]->picture->soft);
+      for (const scene::Draw2& in : draws[0]->picture->soft->content->draws) EXPECT_EQ(in.brightness, 1.f);
+      const auto f = described(scene, {30})[0];  // its pictures are drawn on the CPU too
+      EXPECT_TRUE(f->contexts[0]->producers.coverage->build(d->overlay[0]->hash, *f->contexts[0]));
+    }
+}
+
+// What is fixed over a finish is as it is in the middle of the shutter, whether the frame is described at two moments or eight.
+TEST_F(PackageTest, WhatIsFixedOverAFinishStandsInTheShuttersMiddle) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  eval::test::Package p;
+  p.t().root = p.frames(8);
+  p.camera();
+  const auto mesh = p.mesh(0);
+  p.tween(mesh, P::Translation, p.t().root, constant({0, 0, 0}), constant({1, 0, 0}));
+  const auto caption = p.path(0, eval::test::unit_square());
+  p.tween(caption, P::Translation, p.t().root, constant({0, 0, 0}), constant({8, 0, 0}));
+  p.base(p.picture_finish({caption}), P::Bloom, constant({.25}));
+  auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(std::move(package->file), diag);
+  ASSERT_TRUE(scene) << eval::test::messages(diag);
+  Describer describer(scene);
+  Blur blur{.shutter = {8, 180}};
+  const auto eight = describer.describe(3, blur, diag);
+  blur.size = {1920, 1080}, blur.lit = true;
+  const auto two = describer.describe(3, blur, diag);
+  ASSERT_TRUE(eight && two) << eval::test::messages(diag);
+  ASSERT_EQ(scene::moving_steps(*two), 2u);
+  ASSERT_TRUE(eight->finish && eight->finish->fixed && two->finish && two->finish->fixed);
+  EXPECT_FLOAT_EQ(two->finish->fixed->draws[0]->transform[4], eight->finish->fixed->draws[0]->transform[4]);
+  EXPECT_EQ(two->finish->earlier, nullptr);
+}
+
+// Whatever a finish says is in the frame's key, over 3D and over a flat picture: two that differ share no picture.
+TEST_F(PackageTest, EveryNumberOfAFinishIsInTheKey) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  const std::pair<P, std::vector<double>> said[] = {
+      {P::Bloom, {.25}}, {P::Bloom, {.5}}, {P::BloomFrom, {.5}}, {P::Halation, {.25}}, {P::Contrast, {2}}, {P::ContrastAround, {.5}}, {P::Saturation, {.5}}, {P::Exposure, {-1}},
+      {P::TintDarks, {0, 0, .125}}, {P::TintDarks, {0, .125, 0}}, {P::TintLights, {0, 0, .125}}, {P::TintLights, {.125, 0, 0}}, {P::FilmGrain, {.125}}};
+  for (const bool mesh : {false, true}) {
+    std::map<std::uint64_t, std::string> keys;
+    using Said = std::vector<std::pair<P, std::vector<double>>>;
+    const auto key_of = [&](const std::string& name, const Said& numbers) {
+      eval::test::Package p;
+      p.t().root = p.frames(4);
+      const auto view = p.group();
+      p.pkg->composition->view_group = view;
+      if (mesh) p.camera(), p.mesh(0);
+      p.path(view, eval::test::unit_square());
+      const auto f = p.picture_finish({});
+      for (const auto& [id, value] : numbers) p.base(f, id, constant(value));
+      auto package = eval::test::build(p);
+      ASSERT_TRUE(package);
+      ir::Diagnostics diag;
+      const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(std::move(package->file), diag);
+      ASSERT_TRUE(scene) << eval::test::messages(diag);
+      for (const std::int64_t frame : {1, 2}) {
+        const auto [at, is_new] = keys.emplace(described(scene, {frame})[0]->frameKey, name);
+        // A finish draws a frame as the one before it, but for its grain.
+        EXPECT_EQ(is_new, frame == 1 || name.ends_with("grain")) << name << " is " << at->second;
+      }
+    };
+    // Beside a bloom and a contrast, without which their own two others say nothing.
+    const Said base{{P::Bloom, {.125}}, {P::Contrast, {1.5}}};
+    key_of("nothing", base);
+    for (std::size_t k = 0; k < std::size(said); ++k) {
+      auto numbers = base;
+      const auto& [id, value] = said[k];
+      const auto same = std::ranges::find(numbers, id, &std::pair<P, std::vector<double>>::first);
+      if (same != numbers.end()) same->second = value;
+      else numbers.emplace_back(id, value);
+      key_of(std::to_string(k) + (id == P::FilmGrain ? ": grain" : ""), numbers);
+    }
+  }
 }
 
 // Where the GPU has a 3D view to draw, the CPU keeps the light steps.

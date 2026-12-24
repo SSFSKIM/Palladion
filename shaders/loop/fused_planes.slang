@@ -37,33 +37,34 @@ void csFusedPlanes(uint3 t : SV_DispatchThreadID) {
 }
 
 // Samples of 10 bits (samples10.slang): a group is a square, and a chunk starts at one's first row.
-void fusedPlanes10<P : IPicture, S : IShown>(P picture, S shown, uint2 t, uint2 place) {
+void fusedPlanes10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 place) {
     const bool mine = t.y < high(g.chunk) && t.x * 2u < even().x;
     const uint2 block = uint2(t.x, low(g.chunk) + t.y);
     const VideoRows rows = videoRows(512.0);
-    Block22 b;
+    ChromaRises rises;
     if (mine) {
+        Block22 b;
         float3 linear;
-        if (flatAbout(block * 2u, shown.topLeft(), linear)) b = flat22(shown.encoded(linear));
-        else b = block22(picture, source(), shown.topLeft(), block);
-        keepColour<8>(place, colourOf(rows, b.sum * 0.25));
+        if (flatAbout(block * 2u, video.topLeft(), linear)) b = flat22(video.encoded(linear));
+        else b = block22(picture, source(), video.topLeft(), block);
+        rises = keep22(rows, b, place, g.luma, block);
     }
     GroupMemoryBarrierWithGroupSync();
-    const SamplePlace at = { place, int2(block - place), int2(even() / 2u) };
-    if (mine) write22(shown, rows, b, at, g.luma, g.chroma, block);
+    const ChromaPlace at = { place, int2(block - place), int2(even() / 2u) };
+    if (mine) write22(rises, at, g.chroma, block);
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFusedPlanes10(uint3 t : SV_DispatchThreadID, uint3 place : SV_GroupThreadID) {
     const Composed picture = {};
-    const ShownSrgb shown = {};
-    fusedPlanes10(picture, shown, t.xy, place.xy);
+    const VideoSrgb video = {};
+    fusedPlanes10(picture, video, t.xy, place.xy);
 }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFusedPlanesWide(uint3 t : SV_DispatchThreadID, uint3 place : SV_GroupThreadID) {
     const ComposedWide picture = { outputBlock() };
-    const ShownOutput shown = { picture.output };
-    fusedPlanes10(picture, shown, t.xy, place.xy);
+    const VideoOutput video = { picture.output };
+    fusedPlanes10(picture, video, t.xy, place.xy);
 }

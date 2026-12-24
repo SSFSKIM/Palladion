@@ -177,7 +177,7 @@ bool finite_draws(std::span<const Draw2> draws) {
         if (!std::isfinite(x)) return false;
       for (const double x : {g.from[0], g.from[1], g.from_radius, g.to[0], g.to[1], g.to_radius})
         if (!std::isfinite(x)) return false;
-      if (!shares(*g.stops)) return false;
+      if (!shares(*g.stops) || !std::all_of(g.grain.place.begin(), g.grain.place.end(), within)) return false;
     }
     if (d.picture) {
       const PictureUse& u = *d.picture;
@@ -198,6 +198,12 @@ bool finite_draws(std::span<const Draw2> draws) {
       if (!std::all_of(f.base.begin(), f.base.end(), share) || !std::all_of(f.lights.begin(), f.lights.end(), [&](const FormLight& l) { return shares(*l.stops); }))
         return false;
       if (!std::all_of(f.place.begin(), f.place.end(), within) || !std::all_of(f.strokes_place.begin(), f.strokes_place.end(), within)) return false;
+    }
+    if (d.edge) {
+      const EdgeUse& e = *d.edge;
+      if (!within(e.softness) || (e.stops && !shares(*e.stops)) || !std::all_of(e.grain.place.begin(), e.grain.place.end(), within)) return false;
+      for (const EdgePlace& p : e.places)
+        if (!within(p.at[0]) || !within(p.at[1]) || !within(p.softness)) return false;
     }
     if (d.rest && !std::all_of(d.rest->place.begin(), d.rest->place.end(), within)) return false;
     if (d.place == Place::InView) {
@@ -303,7 +309,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   if (finish_) {
     auto f = std::make_shared<Finish>();
     static_cast<eval::FinishNumbers&>(*f) = *finish_;
-    if (fixes()) f->fixed = take_over_finish(d->overlay, [&](std::uint32_t entity) { return fixed(entity); });
+    if (fixes()) f->fixed = take_over_finish(d->overlay, [&](std::uint32_t entity) { return fixed(entity); }, &f->earlier);
     f->hash = finish_hash(*f);
     d->finish = std::move(f);
   }
@@ -352,12 +358,45 @@ eval::Mat4 Writer::relative(const eval::Mat4& m) const {
 }
 
 Pose Writer::pose(const Scene& sc, std::uint32_t i) const {
-  const eval::Mat4& m = world(at(sc, i), Reader::W9);
+  const std::int32_t over = prep(i).copied;
+  eval::Mat4 m = world(at(sc, over >= 0 ? std::uint32_t(over) : i), Reader::W9);
+  if (over >= 0) {  // the Copies' own, from where its places are counted
+    eval::Mat4 from = kIdentity;
+    std::copy_n(prep(std::uint32_t(over)).copies->places->placing->origin.data(), 3, from.data() + 12);
+    m = eval::multiply(m, from);
+  }
   Pose p;
   for (std::size_t k = 0; k < 16; ++k) p.turn[k] = f32(m[k]);
   p.turn[12] = p.turn[13] = p.turn[14] = 0;
   p.at = {m[12], m[13], m[14]};
   return p;
+}
+
+eval::Mat4 Writer::below(const Scene& sc, std::uint32_t i, std::uint32_t above) const {
+  eval::Mat4 m = kIdentity;
+  for (std::uint32_t j = i; j != above; j = std::uint32_t(prep(j).parent)) m = eval::multiply(node(sc, j).local, m);
+  return m;
+}
+
+Writer::Rows3 Writer::rows3(const Scene& sc, std::uint32_t copies) const {
+  const eval::NodePrep::CopiesPrep& c = *prep(copies).copies;
+  Rows3 out{copies, {e_.rows, c.places}, nullptr};
+  if (c.looks) {
+    eval::RowWorking looks(e_.rows, c.looks);
+    looks.step({sc.time, sc.reads});
+    out.looks = std::make_shared<const eval::RowWork>(looks.done());
+  }
+  return out;
+}
+
+std::shared_ptr<Copied> Writer::copied(std::uint32_t i, const Rows3& rows) const {
+  const eval::NodePrep::CopiesPrep& c = *prep(rows.node).copies;
+  auto out = std::make_shared<Copied>();
+  out->child = prep(i).child;
+  constexpr std::array ids{P::BaseColor, P::Metalness, P::Roughness, P::Emission};
+  for (std::uint32_t k = 0; k < c.look_of.size(); ++k)
+    if (c.look_of[k].first == i) out->own[std::size_t(std::find(ids.begin(), ids.end(), c.look_of[k].second) - ids.begin())] = k, out->looks = rows.looks;
+  return out;
 }
 
 void Writer::kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& out) const {
@@ -375,6 +414,8 @@ void Writer::sections_at(const Scene& sc) {
     for (std::size_t j = 0; j < own3_.size(); ++j) hold(boxes3_[j], node(sc, own3_[j]).local_bounds);
   }
   for (Kernel3& kd : kernels3_) kernel_slice(sc, kd.node, kd.params);
+  for (Rows3& r : rows3_) r.places.step({sc.time, sc.reads});
+  for (Copied3& c : copied3_) c.below.push_back(mat4f(below(sc, c.node, rows3_[c.rows].node)));
   for (Placed& p : cards3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
   if (shows3_) {
     const std::uint32_t cam = std::uint32_t(e_.camera);
@@ -907,7 +948,8 @@ std::shared_ptr<const StopList> Writer::kept_list(std::shared_ptr<const StopList
 
 /// The drawing at rest that a paint lies on, its corners in the draw's geometry: re-based about `q0` before they are
 /// narrowed, as the geometry is.
-std::shared_ptr<const Rest> Writer::at_rest(const eval::EvaluatedPaint& g, const std::array<double, 2>* q0) {
+template <class Paint>
+std::shared_ptr<const Rest> Writer::at_rest(const Paint& g, const std::array<double, 2>* q0) {
   const auto made = [&](const std::array<double, 2>& about) {
     const std::vector<double>& xy = g.corners->points;
     std::vector<Vec2> corners(xy.size() / 2);
@@ -923,7 +965,50 @@ std::shared_ptr<const Rest> Writer::at_rest(const eval::EvaluatedPaint& g, const
 /// What `d` paints with, a draw of node `n` with this colour property and alpha, and how it blends; false where its
 /// gradient paints nothing. `q0`: the point its geometry is re-based about, as its maps are.
 bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color, float alpha,
-                     const std::array<double, 2>* q0, double light, bool within_white) {
+                     const std::array<double, 2>* q0, double light, LightOf light_of) {
+  if (!coloured(d, n, i, color, alpha, q0, light, light_of)) return false;
+  if (color == P::FillColor && n.paints && n.paints->edge && prep(i).part != S::Part::Clip) edged(d, *n.paints->edge, q0);
+  return true;
+}
+
+namespace {
+/// An image's pixels, y down from its first corner, to its unit square, y up; then its place.
+Affine2d of_pixels(const Affine2d& m, const std::array<std::uint32_t, 2>& size) {
+  const double w = 1.0 / size[0], h = 1.0 / size[1];
+  return {m[0] * w, m[1] * w, -m[2] * h, -m[3] * h, m[2] + m[4], m[3] + m[5]};
+}
+/// `q0`: the point that what it lies in is re-based about.
+Grain grain_of(const eval::EvaluatedPaint::Grain& g, const std::array<double, 2>* q0) {
+  if (!(g.strength > 0)) return {};
+  Affine2d place = of_pixels(g.place, g.size);
+  if (q0) place[4] -= (*q0)[0], place[5] -= (*q0)[1];
+  return make_grain({g.image, place, g.wrap_u, g.wrap_v, g.strength, {}});
+}
+}  // namespace
+
+std::shared_ptr<const StopList> Writer::stops_of(const std::vector<eval::EvaluatedPaint::Stop>& from, S::Interpolation interpolation, bool premultiplied) {
+  std::vector<GradientStop> stops;
+  stops.reserve(from.size());
+  for (const auto& s : from)
+    stops.push_back({f32(s.place), {f32(s.color[0]), f32(s.color[1]), f32(s.color[2]), f32(s.color[3])}});
+  return kept_list(make_stop_list(std::move(stops), interpolation, premultiplied));
+}
+
+/// The edge of `d`, a fill whose paint is there: what its places and its grain lie in is re-based as the geometry is.
+void Writer::edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<double, 2>* q0) {
+  EdgeUse e;
+  e.softness = from.softness;
+  for (const auto& p : from.places) e.places.push_back({p.at, p.share});
+  if (!from.stops.empty()) e.stops = stops_of(from.stops, from.interpolation, from.premultiplied), e.from = from.from, e.to = from.to;
+  if (from.grain.strength > 0 && from.net && !d.rest) d.rest = at_rest(from, q0);
+  e.grain = grain_of(from.grain, d.rest ? nullptr : q0);
+  if (q0)
+    for (EdgePlace& p : e.places) p.at[0] -= (*q0)[0], p.at[1] -= (*q0)[1];
+  d.edge = make_edge(std::move(e));
+}
+
+bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color, float alpha,
+                      const std::array<double, 2>* q0, double light, LightOf light_of) {
   d.blend = prep(i).draw_blend();
   if (prep(i).part == S::Part::Clip) {  // its paint shows nowhere, so it is always the same one
     d.color = {0, 0, 0, 1};
@@ -934,7 +1019,7 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
   // A blurred picture has the light of its source too; a tinted one, as a glow, that of whoever shows it alone
   // (EvaluatedPaint::brightness is 1).
   if (use && *use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft) light *= (*use)->brightness;
-  d.brightness = f32(within_white ? e_.overlay_light(light, e_.fixed(prep(i).entity)) : light);
+  d.brightness = f32(light_of == LightOf::World ? light : light_of == LightOf::Picture ? clamp01(light) : e_.overlay_light(light, e_.fixed(prep(i).entity)));
   if (!use || !*use) {
     d.color = held(n[color], alpha);
     return true;
@@ -949,11 +1034,6 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
   // At rest the paint's places stand, and the net is re-based in their stead.
   const std::array<double, 2>* const posed = q0;
   if (g.net) d.rest = at_rest(g, q0), q0 = nullptr;
-  // An image's pixels, y down from its first corner, to its unit square, y up; then its place.
-  const auto of_pixels = [](const Affine2d& m, const std::array<std::uint32_t, 2>& size) -> Affine2d {
-    const double w = 1.0 / size[0], h = 1.0 / size[1];
-    return {m[0] * w, m[1] * w, -m[2] * h, -m[3] * h, m[2] + m[4], m[3] + m[5]};
-  };
   if (g.kind == K::Soft || g.kind == K::Image) {
     Affine2d place = g.place;
     if (q0) place[4] -= (*q0)[0], place[5] -= (*q0)[1];
@@ -972,13 +1052,6 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
     d.picture = std::move(use);
     return true;
   }
-  const auto listed = [&](const std::vector<eval::EvaluatedPaint::Stop>& from, S::Interpolation interpolation, bool premultiplied) {
-    std::vector<GradientStop> stops;
-    stops.reserve(from.size());
-    for (const auto& s : from)
-      stops.push_back({f32(s.place), {f32(s.color[0]), f32(s.color[1]), f32(s.color[2]), f32(s.color[3])}});
-    return kept_list(make_stop_list(std::move(stops), interpolation, premultiplied));
-  };
   if (g.kind == K::Form) {
     using Shape = FormPiece::Shape;
     const eval::EvaluatedPaint::Form& from = *g.form;
@@ -1003,7 +1076,7 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
     f.base = {f32(g.color[0]), f32(g.color[1]), f32(g.color[2]), f32(g.color[3])};
     for (const auto& l : from.lights)
       if (!l.stops.empty() && l.gain > l.cut)  // the rest are nowhere
-        f.lights.push_back({listed(l.stops, l.interpolation, l.premultiplied), l.from, l.to, l.far, l.add, l.lamp, l.at, l.softness, l.gain, l.cut, l.far ? 0 : l.reach, l.rim_from, l.rim_to, l.grain});
+        f.lights.push_back({stops_of(l.stops, l.interpolation, l.premultiplied), l.from, l.to, l.far, l.add, l.lamp, l.at, l.softness, l.gain, l.cut, l.far ? 0 : l.reach, l.rim_from, l.rim_to, l.grain});
     if (!from.strokes.is_zero()) {
       f.strokes = from.strokes, f.strokes_place = of_pixels(from.strokes_place, from.strokes_size);
       f.strokes_u = from.strokes_u, f.strokes_v = from.strokes_v, f.stroke_reach = from.stroke_reach, f.stroke_share = from.stroke_share;
@@ -1017,7 +1090,7 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
     d.form = make_form_use(std::move(f));
     return true;
   }
-  auto list = listed(g.stops, g.interpolation, g.premultiplied);
+  auto list = stops_of(g.stops, g.interpolation, g.premultiplied);
   if (g.kind == K::Field) {
     const eval::EvaluatedPaint::Field& from = g.field;
     FieldUse f;
@@ -1042,6 +1115,7 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
   out->to = {g.to[0], g.to[1]};
   out->from_radius = g.from[2];
   out->to_radius = g.to[2];
+  out->grain = grain_of(g.grain, q0);
   d.paint = g.kind == K::Radial ? PaintKind::Radial : PaintKind::Linear;
   d.color = {0, 0, 0, alpha};
   d.gradient = std::move(out);
@@ -1114,7 +1188,7 @@ void Writer::content_walk(std::uint32_t source, const Passed& from, const Scene&
     const bool mask = prep(i).part == S::Part::Mask;  // it takes neither from above its group
     return Passed{eval::multiply(up.place, e_.local_of(n, i, sc.time, eval::Activation{})),
                   prep(i).part == S::Part::Clip ? 0.0 : mask ? fade : up.opacity * fade, mask ? light : light * up.light,
-                  up.scale * n[P::StrokeScale][0], up.held};
+                  up.scale * n[P::StrokeScale][0], up.light_of};
   };
   Passed own = from;
   own.scale = from.scale * at(source)[P::StrokeScale][0];
@@ -1131,7 +1205,7 @@ void Writer::content_walk(std::uint32_t source, const Passed& from, const Scene&
     for (; !over(a); a = parent(std::uint32_t(a))) path.push_back(std::uint32_t(a));
     Passed x = own;
     if (a != std::int32_t(source)) {
-      x = {kIdentity, 1, 1, 1, from.held};
+      x = {kIdentity, 1, 1, 1, from.light_of};
       std::vector<std::uint32_t> to_source;
       for (std::int32_t s = std::int32_t(source); s != a; s = parent(std::uint32_t(s))) to_source.push_back(std::uint32_t(s));
       for (std::size_t k = to_source.size(); k-- > 0;) {
@@ -1191,7 +1265,7 @@ void Writer::content_walk(std::uint32_t source, const Passed& from, const Scene&
         std::optional<Passed> x = anew ? from_above(i) : below(std::prev(up)->second, i);
         above.erase(up, above.end());
         if (x && (anew || beside.away(i))) x->opacity = opacity_there(i);
-        draw(i, x.value_or(Passed{kIdentity, 0, 0, 0, from.held}));
+        draw(i, x.value_or(Passed{kIdentity, 0, 0, 0, from.light_of}));
       });
 }
 
@@ -1212,7 +1286,7 @@ std::vector<DrawGroup> Writer::content_drawn(std::uint32_t source, const Scene& 
   eval::GroupRuns runs(e_, beside, source);
   std::vector<double> within(e_.grouped.size(), 1);  // by the group: what fades its picture here
   if (kept) kept->listed.clear();
-  content_walk(source, {kIdentity, 1, 1, 1, !layer}, sc, beside, kept, out, [&](std::uint32_t i, const Passed& p, std::uint32_t count) {
+  content_walk(source, {kIdentity, 1, 1, 1, layer ? LightOf::World : LightOf::Picture}, sc, beside, kept, out, [&](std::uint32_t i, const Passed& p, std::uint32_t count) {
     if (!e_.grouped.empty()) runs.add(e_.group_of[i], count);
     if (prep(i).fades) within[std::size_t(e_.group_of[i])] = p.opacity;
     if (kept && count && layer) kept->listed.push_back({i, std::uint32_t(out.size()) - count, count});
@@ -1272,7 +1346,7 @@ void Writer::content_draws(std::uint32_t i, std::uint32_t source, const Passed& 
   }
   const auto add = [&](P color, float alpha, std::optional<Stroke> stroke) {
     Draw2 d;
-    if (!painted(d, n, i, color, alpha, nullptr, from.light, from.held)) return;
+    if (!painted(d, n, i, color, alpha, nullptr, from.light, from.light_of)) return;
     if (i == source) d.blend = S::BlendMode::Normal;  // the source's own mode is no part of its picture
     if (prep(source).layered) d.entity = p.entity;
     d.geometry = *geometry;
@@ -1293,7 +1367,7 @@ void Writer::apart_draws(std::uint32_t top, std::size_t k, const Scene& sc, std:
   picture_scene_ = &sc;
   const eval::Mat4 up = prep(top).in_view ? to_view_group(sc, top) : kIdentity;
   const eval::Beside beside(e_.ordered, [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); });
-  content_walk(top, {kIdentity, f->opacity, f->brightness, f->stroke, true}, sc, beside, nullptr, out,
+  content_walk(top, {kIdentity, f->opacity, f->brightness, f->stroke, LightOf::Overlay}, sc, beside, nullptr, out,
                [&](std::uint32_t i, const Passed& p, std::uint32_t count) {
                  for (std::size_t d = out.size() - count; d < out.size(); ++d) {
                    if (!(out[d].geometry.path && out[d].geometry.path->verbs.empty()))
@@ -1741,6 +1815,7 @@ bool Writer::rebased_draws(const R& rn, const eval::Mat4& transform, std::vector
   in.fill = fill.has_value();
   in.stroke = stroke.has_value();
   in.reach = stroke ? stroke_reach(e_, rn, Reader::W2) : 0;
+  in.soft = n.paints && n.paints->edge ? n.paints->edge->widest() : 0;
   in.frame_size = e_.frame_size;
   in.form = form_;
   eval::RebaseDecision d = eval::decide_rebase(in);
@@ -1927,6 +2002,7 @@ std::span<const Draw2> Writer::into_block() {
     if (d->picture) d->picture = b.make(PictureUse(*d->picture));
     if (d->field) d->field = b.make(FieldUse(*d->field));
     if (d->form) d->form = b.make(FormUse(*d->form));
+    if (d->edge) d->edge = b.make(EdgeUse(*d->edge));
   }
   return {at, made_.size()};
 }
@@ -1961,6 +2037,7 @@ void Writer::keep(Kept::Node& kn, const Kept::Node* before) {
     if (d.picture) d.picture = std::make_shared<const PictureUse>(*d.picture);
     if (d.field) d.field = std::make_shared<const FieldUse>(*d.field);
     if (d.form) d.form = std::make_shared<const FormUse>(*d.form);
+    if (d.edge) d.edge = std::make_shared<const EdgeUse>(*d.edge);
     if (!holds_nothing(d.geometry.path)) continue;
     if (d.geometry.path.get() != last) {
       last = d.geometry.path.get();
@@ -3104,6 +3181,7 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
     const Parts3::Part& p = o_.parts3.parts[x];
     draws.reserve(p.end - p.begin);
     const Scene& sc = *scenes_[0];
+    std::vector<std::pair<Rows3, std::shared_ptr<const eval::RowWork>>> rows;
     for (std::uint32_t k = p.begin; k < p.end; ++k) {
       const std::uint32_t i = o_.parts3.nodes[k];
       if (!node(sc, i).visible) continue;
@@ -3111,6 +3189,18 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
       if (!d) continue;
       d->model.push_back(pose(sc, i));
       if (d->kind == Draw3::Kind::Kernel) kernel_slice(sc, i, d->kernel.params);
+      if (const std::int32_t over = prep(i).copied; over >= 0) {
+        auto at = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first.node == std::uint32_t(over); });
+        if (at == rows.end()) {
+          at = rows.insert(at, {rows3(sc, std::uint32_t(over)), nullptr});
+          at->first.places.step({sc.time, sc.reads});
+          at->second = std::make_shared<const eval::RowWork>(at->first.places.done());
+        }
+        auto c = copied(i, at->first);
+        c->places = at->second;
+        c->below = {mat4f(below(sc, i, std::uint32_t(over)))};
+        d->copied = std::move(c);
+      }
       if (boxes_) drawn.push_back({i, node(sc, i).local_bounds});
       draws.push_back(std::move(*d));
     }
@@ -3161,6 +3251,11 @@ void Writer::tier1_opening(const Scene& s0) {
       }
       if (d->kind == Draw3::Kind::Kernel)
         kernels3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), {}});
+      if (const std::int32_t over = prep(i).copied; over >= 0) {
+        auto at = std::find_if(rows3_.begin(), rows3_.end(), [&](const Rows3& r) { return r.node == std::uint32_t(over); });
+        if (at == rows3_.end()) at = rows3_.insert(at, rows3(s0, std::uint32_t(over)));
+        copied3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), std::uint32_t(at - rows3_.begin()), {}});
+      }
       own3_.push_back(i);
       draws.push_back(std::move(*d));
     }
@@ -3181,6 +3276,8 @@ void Writer::tier1_first() {
   boxes3_.clear();
   drawn_.clear();
   for (Kernel3& kd : kernels3_) kd.params.clear();
+  for (Rows3& r : rows3_) r.places = {e_.rows, prep(r.node).copies->places};
+  for (Copied3& c : copied3_) c.below.clear();
   for (Placed& p : cards3_) p.per_step.clear();
   camera_steps_.clear();
   for (Run& r : runs3_)
@@ -3220,6 +3317,15 @@ std::shared_ptr<const Scene3> Writer::tier1() {
       held = leaves == 0 || std::memcmp(params.data() + s * leaves, params.data(), leaves * sizeof(float)) == 0;
     if (held) params.resize(leaves);
     runs3_[kd.run].draws[kd.draw].kernel.params = std::move(params);
+  }
+  std::vector<std::shared_ptr<const eval::RowWork>> places;
+  for (Rows3& r : rows3_) places.push_back(std::make_shared<const eval::RowWork>(r.places.done()));
+  for (Copied3& c : copied3_) {
+    auto made = copied(c.node, rows3_[c.rows]);
+    made->places = places[c.rows];
+    collapse(c.below);
+    made->below = std::move(c.below);
+    runs3_[c.run].draws[c.draw].copied = std::move(made);
   }
   std::size_t at = 0;  // the draw's place in own3_
   FrameBlock* const memory = ctx_.blocks && n ? &block() : nullptr;
@@ -3322,6 +3428,12 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     if (m.kind == S::SurfaceMapKind::Cut) d.cut = p.cut;
     d.translucent = d.translucent || m.alpha;
     if (m.alpha) d.material.base_color[3] = f32(n.opacity);  // held to 0 .. 1 once the image's is multiplied in
+  }
+  if (p.shader >= 0) {
+    d.material.metalness = 0, d.material.roughness = 1, d.material.emission = {0, 0, 0};  // the shader's to say
+    d.shader = material_at(*o_.shaders, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
+      return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
+    });
   }
   d.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
   if (d.domain == S::RadiometricDomain::DisplayReferred) {  // drawn unlit: these show nothing

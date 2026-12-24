@@ -13,10 +13,11 @@ import pytest
 
 from palladion import expr as E
 from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, LatticeLines, Light,
-                            LinearPath, Morph, ParametricCurve, Path, PathSwitch, SampledCurve, Scene, Surface, Table, Text,
+                            LinearPath, Morph, ParametricCurve, Path, PathSwitch, SampledCurve, Scene, Surface, Table, Copies, Text,
                             Tracker)
 from palladion.core import nodes as N
 from palladion.core import timing as T
+from palladion.core.fields import Axis, SampledField
 from palladion.core.finish import FrameFinish
 from palladion.core.shaders import Shader, ShaderValue
 from palladion.ir import container
@@ -144,6 +145,13 @@ def a_table() -> Table:
     return t
 
 
+def a_field() -> SampledField:
+    f = SampledField(Axis(2, 0.0, 1.0), step=100, flow="flow")
+    f.sampled("flow", 1)
+    f.sample({"flow": [[0.0, 1.0], [2.0, 3.0]]}, count=2)
+    return f
+
+
 def one_of(cls: type) -> N.Node:
     """An instance of each node class: a class missing here fails the test below."""
     s = Scene()
@@ -169,8 +177,10 @@ def one_of(cls: type) -> N.Node:
         N.ImagePaint: lambda: N.ImagePaint(np.zeros((2, 3, 4), np.uint8)),
         N.Form: lambda: N.Form([N.FormPiece("capsule", (0, 0))], [(0, 0, 0, 1)]), N.FormLamp: lambda: N.FormLamp(),
         N.FormPaint: lambda: N.FormPaint(N.Form([N.FormPiece("swell", (0, 0))], [(0, 0, 0, 1)])),
+        N.Edge: lambda: N.Edge(N.EdgePlace()), N.EdgePlace: lambda: N.EdgePlace(),
         N.FormLight: lambda: N.FormLight(N.FormLamp(), N.StopList()),
-        Table: lambda: a_table(),
+        Table: lambda: a_table(), SampledField: lambda: a_field(),
+        Copies: lambda: Copies(Table(1)),
         ShaderValue: lambda: ShaderValue("tint", 0, 3), FrameFinish: lambda: FrameFinish(),
         Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),
     }

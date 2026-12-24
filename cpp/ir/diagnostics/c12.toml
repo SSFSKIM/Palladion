@@ -3,7 +3,7 @@
 [SHADER_INVALID]
 severity = "error"
 summary = "A shader the scene brings with it is stated in a way that cannot be drawn: it names no type or source, a texture size out of range, an effect that is no effect, or a texture made from itself."
-fix = "State what the message names. An effect of the scene is a FrameEffect or a FrameFilter; a texture that a shader reads comes from an image or from a DataTexel."
+fix = "State what the message names. An effect of the scene is a FrameEffect or a FrameFilter, and what a surface wears a ShaderMaterial; a texture that a shader reads comes from an image or from a DataTexel."
 
 [SHADER_SOURCE]
 severity = "error"
@@ -19,6 +19,11 @@ fix = "Read the line the message names; the shader is built as it stands."
 severity = "error"
 summary = "The shader compiler could not be asked, or a shader made it crash or run without end."
 fix = "Where the message names a shader, take its last change back and make it in smaller steps. Else build this checkout whole (cmake --build --preset release): the compiler stands beside palladiond."
+
+[FIELD_INVALID]
+severity = "error"
+summary = "Numbers on a grid do not hold together: no axis or more than three, an axis without samples or without a step, a column without a name or with another's, of a kind a grid does not hold or worked out by a formula, values of another length than the grid's places, a value that is not finite, a flow that is not as wide as there are axes, or a rate beside a flow. The message names the field and the column."
+fix = "Give each column one value for each place of the grid, all finite, and each axis its first place and its step. Where measured numbers have holes, a second column of 0 and 1 says where there is something."
 
 [SHADER_FIELD]
 severity = "error"
