@@ -28,7 +28,7 @@ namespace id_step = view3d::id_step;
 
 enum Param : U { kView, kScene, kStep, kLight, kWhole, kThrough, kReach };  // the first three are engine.view3d's, which id_step reads
 enum Port : U { Formulas, Seen, Shares, Round, Scene, Casters, Veils };
-enum Slot : U { StepRecord, Records, Addresses, Values, Own, Rays, Listed, More, Report, Table, Means, Sides };
+enum Slot : U { StepRecord, Records, Addresses, Values, Own, Rays, Listed, More, Report, Table, Means, Sides, Meshes };
 enum Pass : U { WriteAddresses, Clear, First, Share, List, OwnRays, Join, Over, Over2, Over4, Copy };
 
 // mirror.slang's.
@@ -77,7 +77,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
   Fragment f;
   f.cpu = true;
   const auto view = id_step::slots();
-  f.slots = {view[0], view[1], view[id_step::kAddresses], {"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"own"}, {"rays"}, {"listed"}, {"more"}, {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}, {"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"means"}, {"sides"}};
+  f.slots = {view[0], view[1], view[id_step::kAddresses], {"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"own"}, {"rays"}, {"listed"}, {"more"}, {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}, {"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"means"}, {"sides"}, {"meshes", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
   const auto shades = [&](PassTemplate& p) {
     auto uses = id_step::uses(n);
     uses.front().slot = SlotRef::own(Addresses);
@@ -103,7 +103,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
   join.uses.push_back({SlotRef::own(Own), Read, cs | gpu::kStageIndirect});
   join.uses.push_back({SlotRef::own(Means), ReadWrite, cs});
   for (const U s : {U(Rays), U(Listed), U(More)}) join.uses.push_back({SlotRef::own(s), Read, cs});
-  f.passes = {id_step::addresses_pass(n, {StepRecord, Records, Addresses}), {"mirror.clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Own), Write, copy}}, {}, {}}, std::move(first), std::move(share)};
+  f.passes = {id_step::addresses_pass(n, {StepRecord, Records, Addresses, Meshes}), {"mirror.clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Own), Write, copy}}, {}, {}}, std::move(first), std::move(share)};
   if (own) {
     PassTemplate list{"mirror.list", gpu::PassKind::Compute};
     shades(list);
@@ -161,7 +161,7 @@ Sizes sizes(const SizeContext& c, const MirrorQuality& q) {
   const auto& f = view_of(c.frame);
   const A pixels = A(c.width) * c.height, own = own_room(c), rest = rest_room(c);
   if (f.view3d.around.size() <= c.nodes[0]->params[kLight].u) s.error = "sky mirror: the frame has no light from all round";
-  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], places(*c.nodes[0], f).bytes, kOwnHead + 8 * own, kRay * q.first * (pixels + rest), 4 * (pixels + rest), std::max<A>(kRay * q.own * own, 16), kOwnHead, sizeof(MirrorTable), 48 * pixels, 32 * pixels};
+  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], places(*c.nodes[0], f).bytes, kOwnHead + 8 * own, kRay * q.first * (pixels + rest), 4 * (pixels + rest), std::max<A>(kRay * q.own * own, 16), kOwnHead, sizeof(MirrorTable), 48 * pixels, 32 * pixels, view.slots[view3d::raster_step::kMeshes]};
   if (c.dispatch_limit && (c.width + 7) / 8 > c.dispatch_limit) s.error = "sky mirror: more tiles in a row than one dispatch covers";
   else if (q.first * (pixels + rest) > UINT32_MAX) s.error = "sky mirror: more surfaces than 32 bits count";
   else if (c.slot_bytes_limit && std::ranges::max(s.slots) > c.slot_bytes_limit) s.error = "sky mirror: a slot exceeds the contiguous byte limit";
@@ -315,7 +315,7 @@ void register_mirror(Registry& r) {
   k.reuse = Reuse::Frame;    // it has records beside its surfaces' own, as kSkyLight has
   require(r.add_kind(std::move(k), &error));
 
-  exprnodes::ensure_streams_form(r);
+  view3d::ensure_surface_forms(r);
   const auto addresses = id_step::addresses_pipeline();
   for (const MirrorQuality& quality : kMirrorQualities) {
     Implementation i;
@@ -323,7 +323,7 @@ void register_mirror(Registry& r) {
     i.id = mirror_group(quality);
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {view3d::kMirrorForm, "", {std::vector<std::string>{exprnodes::kForm}, {view3d::kSurfacesForm}, {view3d::kLampSharesForm}, {view3d::kAroundForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}}};
+    i.forms = {view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm}, {view3d::kLampSharesForm}, {view3d::kAroundForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}}};
     auto& x = i.exec;
     x.modules = {addresses.module, shaders::mirror(), shaders::mirror_glass()};
     x.pipelines = {addresses};
