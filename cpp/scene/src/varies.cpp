@@ -36,18 +36,15 @@ namespace {
 using Kind = EvalStep::Kind;
 using P = S::PropertyId;
 
-constexpr unsigned kShowsBit = 63;  // Scratch::properties
-static_assert(eval::kPropertyCount <= kShowsBit, "Scratch::properties holds a property per bit, and one more");
+constexpr P kShows = P(eval::kPropertyCount);  // in Scratch::properties, the bit beyond the last property
 
-constexpr std::uint64_t bit_of(P p) { return std::uint64_t(1) << std::uint32_t(p); }
-constexpr std::uint64_t bits_of(std::span<const P> ids) {
-  std::uint64_t out = 0;
-  for (P p : ids) out |= bit_of(p);
+constexpr P kFadeProps[] = {P::Visible, P::Opacity};
+constexpr PropertySet kTransformSet = [] {
+  PropertySet out(kTransformProps);
+  out.add(P::Choice);
   return out;
-}
-constexpr std::uint64_t kTransformBits = bits_of(kTransformProps) | bit_of(P::Choice);
-constexpr std::uint64_t kPaintBits = bits_of(kPaintProps), kGeometryBits = bits_of(kGeometryProps);
-constexpr std::uint64_t kFadeBits = bit_of(P::Visible) | bit_of(P::Opacity);
+}();
+constexpr PropertySet kPaintSet(kPaintProps), kGeometrySet(kGeometryProps), kFadeSet(kFadeProps);
 
 /// validate's binding times over the graph, a read a leaf: what has a Time leaf of its own.
 struct OwnTime {
@@ -412,7 +409,7 @@ void Varies::index_nodes() {
 Varies::Scratch Varies::scratch() const {
   Scratch s;
   if (ever_.empty()) return s;  // nothing can vary: no query has a step to visit
-  s.properties.assign(node_slots_, 0);
+  s.properties.assign(node_slots_, {});
   s.transform.assign(node_slots_, 0);
   s.paint.assign(node_slots_, 0);
   s.geometry.assign(node_slots_, 0);
@@ -623,18 +620,18 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
   // A node's flags by its place among the nodes with a step of ever_ (a parent with none holds).
   const std::size_t at = std::size_t(node_slot_[i]);
   const std::int32_t up = p.parent >= 0 ? node_slot_[std::size_t(p.parent)] : -1;
-  std::uint64_t& props = sc.properties[at];
+  PropertySet& props = sc.properties[at];
   if (const Follows* f = follows(slot))
     out = out || std::any_of(f->slots.begin(), f->slots.end(), [&](std::uint32_t x) { return sc.step[x] != 0; }) ||
           std::any_of(f->placed.begin(), f->placed.end(), [&](std::uint32_t m) { return placement_varies(m, span_of(m, span, sc)); });
   switch (step.kind) {
     case Kind::Property:
       // A morph's style steps also follow its progress (static_path.cpp's header).
-      if (p.morph && eval::is_morph_style(step.property)) out = out || (props >> std::uint32_t(P::MorphProgress) & 1u);
-      if (out) props |= std::uint64_t(1) << std::uint32_t(step.property);
+      if (p.morph && eval::is_morph_style(step.property)) out = out || props.has(P::MorphProgress);
+      if (out) props.add(step.property);
       break;
     case Kind::Transform:
-      out = out || (props & kTransformBits);
+      out = out || props.any(kTransformSet);
       if (!C || !under_[i]) {
         out = out || (up >= 0 && sc.transform[std::size_t(up)]);
         sc.transform[at] = out;
@@ -654,24 +651,24 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
       // fades leaves it as it is.
       bool own = out;
       if (ordered_) {
-        const auto varies_at = [&](std::uint32_t n, unsigned bit) {
-          return node_slot_[n] >= 0 && (sc.properties[std::size_t(node_slot_[n])] >> bit & 1u);
+        const auto varies_at = [&](std::uint32_t n, P p) {
+          return node_slot_[n] >= 0 && sc.properties[std::size_t(node_slot_[n])].has(p);
         };
         own = own || (p.ordered && eval::place_follows(
                                        e_.nodes, *p.ordered,
-                                       [&](std::uint32_t n) { return varies_at(n, unsigned(P::Order)); },
-                                       [&](std::uint32_t n) { return varies_at(n, kShowsBit); }));
-        if (own || (props & bit_of(P::Visible)) ||
-            (p.parent >= 0 && varies_at(std::uint32_t(p.parent), kShowsBit)))
-          props |= std::uint64_t(1) << kShowsBit;
+                                       [&](std::uint32_t n) { return varies_at(n, P::Order); },
+                                       [&](std::uint32_t n) { return varies_at(n, kShows); }));
+        if (own || props.has(P::Visible) ||
+            (p.parent >= 0 && varies_at(std::uint32_t(p.parent), kShows)))
+          props.add(kShows);
       }
-      out = own || (props & kPaintBits);
+      out = own || props.any(kPaintSet);
       if (!C || !under_[i]) {
         out = out || (up >= 0 && sc.paint[std::size_t(up)]);
         sc.paint[at] = out;
         // The Visible and Opacity part, which a node under the group inherits as a real change.
         if (C)
-          sc.paint_vo[at] = own || (props & kFadeBits) ||
+          sc.paint_vo[at] = own || props.any(kFadeSet) ||
                             (up >= 0 && sc.paint_vo[std::size_t(up)]);
         break;
       }
@@ -688,12 +685,12 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
     case Kind::Geometry:
       out = out ||
             ((sc.transform[at] || (C && sc.transform_carried[at])) && p.samples_curve()) ||
-            (props & kGeometryBits);
+            props.any(kGeometrySet);
       sc.geometry[at] = out;
       break;
     case Kind::Gradient:
       out = out || eval::gradient_follows(p, sc.geometry[at], [&](std::uint32_t node, std::span<const P> ids) {
-              return node_slot_[node] >= 0 && (sc.properties[std::size_t(node_slot_[node])] & bits_of(ids));
+              return node_slot_[node] >= 0 && sc.properties[std::size_t(node_slot_[node])].any(ids);
             });
       break;
     case Kind::Content: break;
@@ -707,7 +704,7 @@ void Varies::clear(Scratch& sc) const {
   for (std::uint32_t slot = 0; slot < ever_.size(); ++slot) {
     const std::size_t at = std::size_t(node_slot_[e_.order[ever_[slot]].node]);
     sc.step[slot] = 0;
-    sc.properties[at] = 0;
+    sc.properties[at] = {};
     sc.transform[at] = 0;
     sc.paint[at] = 0;
     sc.geometry[at] = 0;
@@ -787,7 +784,7 @@ void Varies::clear_in(const Range* begin, const Range* end, Scratch& sc) const {
     for (std::uint32_t slot = r->begin; slot < r->end; ++slot) {
       const std::size_t at = std::size_t(node_slot_[e_.order[ever_[slot]].node]);
       sc.step[slot] = 0;
-      sc.properties[at] = 0;
+      sc.properties[at] = {};
       sc.transform[at] = 0;
       sc.paint[at] = 0;
     sc.geometry[at] = 0;

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "palladion/eval/opened_package.h"
+#include "palladion/eval/property_set.h"
 #include "palladion/ir/container.h"
 #include "palladion/scene/description.h"
 #include "palladion/scene/frame_program.h"
@@ -31,6 +32,7 @@ using EvalImpl = eval::SceneEvaluator::Impl;
 using eval::EvalStep;
 using eval::EvaluatedNode;
 using eval::EvaluatedScene;
+using eval::PropertySet;
 /// The scene the steps and the writer read: a whole EvaluatedScene (the resident one), or a
 /// worker's, which owns only the nodes with a step that can vary over the resident scene's nodes
 /// (D6; entry 15's view, cpp/eval/src/scene_impl.h).
@@ -123,9 +125,9 @@ class Varies {
 
   /// Scratch for one thread's queries (a worker's): sized once, cleared after each query.
   struct Scratch {
-    // Per node with a step of ever() (node_slot_), by PropertyId bit; and at kShowsBit, where the composition has a
-    // node that may be ordered by others, whether it is visible.
-    std::vector<std::uint64_t> properties;
+    // Per node with a step of ever() (node_slot_), its properties that vary; and at kShows (varies.cpp), where the
+    // composition has a node that may be ordered by others, whether it is visible.
+    std::vector<PropertySet> properties;
     std::vector<char> transform, paint, geometry;     // per node with a step of ever() (D6: a worker's state follows them)
     // D19: per such node, its transform and its paint carried only (what the header carries varies,
     // nothing else), and for a node outside the group the Visible or Opacity part of its paint.

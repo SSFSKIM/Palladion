@@ -58,10 +58,19 @@ TEST(SampledPackage, SampledAndTracedCurvesEvaluateWithNoPython) {
   // The tween on its opacity, 1 -> 0.25 over the fade [15, 45).
   EXPECT_DOUBLE_EQ(sc.nodes[bumps].opacity, 1.0 + (0.25 - 1.0) * (5.0 / 30));
 
-  // The traced curve.
+  // The traced curve: cubics that end on it and stay near it between.
   const EvaluatedPath& w = *sc.nodes[wave].geometry.path;
-  ASSERT_GT(w.verbs.size(), 64u);
-  for (std::size_t k = 0; k < w.verbs.size(); ++k) EXPECT_EQ(w.points[2 * k + 1], 0.5 * std::sin(w.points[2 * k]));
+  ASSERT_GT(w.verbs.size(), 4u);
+  EXPECT_EQ(w.verbs[0], std::uint8_t(S::PathVerb::MoveTo));
+  EXPECT_EQ(w.points[1], 0.5 * std::sin(w.points[0]));
+  ASSERT_EQ(w.points.size(), 2 + 6 * (w.verbs.size() - 1));
+  for (std::size_t k = 1; k < w.verbs.size(); ++k) {
+    ASSERT_EQ(w.verbs[k], std::uint8_t(S::PathVerb::CubicTo)) << k;
+    const double* p0 = &w.points[6 * (k - 1)];  // the point before it, its two controls and its end
+    EXPECT_EQ(p0[7], 0.5 * std::sin(p0[6])) << k;
+    const auto middle = [&](int c) { return (p0[c] + 3 * p0[c + 2] + 3 * p0[c + 4] + p0[c + 6]) / 8; };
+    EXPECT_NEAR(middle(1), 0.5 * std::sin(middle(0)), 1e-3) << k;
+  }
 
   // Every frame's snapshot is in its one encoding, the curves inline.
   for (std::int64_t frame = 0; frame < 50; ++frame)

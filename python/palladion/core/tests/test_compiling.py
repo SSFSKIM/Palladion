@@ -20,6 +20,7 @@ from palladion.core import timing as T
 from palladion.core.shaders import Shader, ShaderValue
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
+from palladion.mobject.own_time import Word
 from palladion.timeline.trails import TraceNode
 
 V = fb.PathVerb
@@ -166,6 +167,7 @@ def one_of(cls: type) -> N.Node:
         N.WholePicture: lambda: N.WholePicture(N.SoftPicture(Path(*SQUARE))),
         N.ImagePaint: lambda: N.ImagePaint(np.zeros((2, 3, 4), np.uint8)),
         Table: lambda: a_table(),
+        Word: lambda: Word(Group(), "speed"),
         ShaderValue: lambda: ShaderValue("tint", 0, 3),
         Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),
     }

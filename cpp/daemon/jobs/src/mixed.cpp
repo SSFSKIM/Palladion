@@ -1,5 +1,6 @@
 #include "mixed.h"
 
+#include <algorithm>
 #include <numeric>
 #include <string_view>
 #include <vector>
@@ -25,6 +26,19 @@ void check_mixed(const std::string& what, std::span<const W::MixedFrame> given, 
     picture(m.package(), m.frame());
     if (m.over() == W::Over::Picture) picture(m.over_package(), m.over_frame());
   }
+}
+
+std::pair<std::int64_t, std::int64_t> frames_shown(std::uint32_t package, std::span<const W::MixedFrame> mixed) {
+  std::pair<std::int64_t, std::int64_t> out;
+  const auto shows = [&](std::uint32_t of, std::int64_t frame) {
+    if (of != package) return;
+    out = out.second ? std::pair(std::min(out.first, frame), std::max(out.second, frame + 1)) : std::pair(frame, frame + 1);
+  };
+  for (const W::MixedFrame& m : mixed) {
+    shows(m.package(), m.frame());
+    if (m.over() == W::Over::Picture) shows(m.over_package(), m.over_frame());
+  }
+  return out;
 }
 
 ir::Hash mixed_key(const W::MixedFrame& m, const ir::Hash& first, const ir::Hash& second) {

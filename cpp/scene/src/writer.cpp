@@ -999,7 +999,7 @@ std::shared_ptr<const PictureContent> Writer::make_content(std::uint32_t source,
   };
   // A node beside one in here, by the nodes above it: from the source where it lies under it, and else from the nearest
   // node above both, in the source's coordinates and by its stroke scale there.
-  const auto from_above = [&](std::uint32_t i) {
+  const auto from_above = [&](std::uint32_t i) -> std::optional<Stands> {
     std::vector<std::uint32_t> path;
     std::int32_t a = std::int32_t(i);
     for (; !over(a); a = parent(std::uint32_t(a))) path.push_back(std::uint32_t(a));
@@ -1014,14 +1014,26 @@ std::shared_ptr<const PictureContent> Writer::make_content(std::uint32_t source,
       }
       const Affine2d s = eval::affine2(x.m);
       const double det = s[0] * s[3] - s[1] * s[2];
-      if (det == 0) return Stands{kIdentity, 0, 0};  // a source that is a line shows nothing
+      if (det == 0) return std::nullopt;  // a source that is a line shows nothing
       x.m = kIdentity;
       x.m[0] = s[3] / det, x.m[1] = -s[1] / det, x.m[4] = -s[2] / det, x.m[5] = s[0] / det;
       x.m[12] = (s[2] * s[5] - s[3] * s[4]) / det, x.m[13] = (s[1] * s[4] - s[0] * s[5]) / det;
       x.scale = x.scale == 0 ? 0 : 1 / x.scale;
     }
-    for (std::size_t k = path.size(); k-- > 0;) x = below(k + 1 < path.size() ? held_by(path[k + 1], x) : x, path[k]);
+    for (std::size_t k = path.size(); k-- > 0;) x = below(x, path[k]);
     return x;
+  };
+  // What fades the own draws of such a node, or of any in here, as a product of its own: neither what fades a group in
+  // here that its place lies in, nor what whoever paints with the picture has of it.
+  const auto host_of = [&](std::uint32_t i) { return beside.host(i); };
+  const auto fades = [&](std::uint32_t i) { return prep(i).fades; };
+  const auto fader = [&](std::uint32_t i) { return eval::faded_by(e_.nodes, i); };
+  const std::vector<std::uint32_t> users =
+      beside.empty() ? std::vector<std::uint32_t>() : eval::opacities_over(source, parent, host_of, fades, fader);
+  const auto opacity_there = [&](std::uint32_t i) {
+    std::vector<std::uint32_t> around = users;
+    eval::opacities_around(i, parent, host_of, fades, fader, around);
+    return eval::opacity_apart(i, around, true, fades, fader, [&](std::uint32_t a) { return at(a)[P::Opacity][0]; });
   };
   // Its own visibility, as the evaluator's paint step has it, up to the source or to the nearest node above both.
   const std::function<bool(std::uint32_t)> held = [&](std::uint32_t i) {
@@ -1047,10 +1059,11 @@ std::shared_ptr<const PictureContent> Writer::make_content(std::uint32_t source,
       [&](std::uint32_t i) {
         auto up = above.end();
         while (up != above.begin() && std::prev(up)->first != std::uint32_t(parent(i))) --up;
-        if (up == above.begin()) return draw(i, from_above(i));
-        const Stands x = below(std::prev(up)->second, i);
+        const bool anew = up == above.begin();  // it is beside a node of another branch, or comes after such a one
+        std::optional<Stands> x = anew ? from_above(i) : below(std::prev(up)->second, i);
         above.erase(up, above.end());
-        draw(i, x);
+        if (x && (anew || beside.away(i))) x->opacity = opacity_there(i);
+        draw(i, x.value_or(Stands{kIdentity, 0, 0}));
       });
   std::vector<DrawGroup> groups;
   if (!e_.grouped.empty())

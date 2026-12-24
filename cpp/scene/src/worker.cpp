@@ -170,17 +170,17 @@ std::string effect_difference(const eval::EvaluatedNode& a, const eval::Evaluate
 
 /// What a worker's scene leaves stale at a frame under presence (Varies::needed_at): the values of the
 /// steps nothing present there needs, which no step runs until something does. Per node, the
-/// properties whose steps are not needed (a bit per PropertyId) and whether its transform, paint and
-/// geometry steps are not; per read, whether a step not needed takes it and none needed does.
+/// properties whose steps are not needed and whether its transform, paint and geometry steps are not;
+/// per read, whether a step not needed takes it and none needed does.
 struct Stale {
-  std::vector<std::uint64_t> properties;
+  std::vector<eval::PropertySet> properties;
   std::vector<char> transform, paint, opacity, geometry, gradient, read;
 };
 
 Stale stale_at(const OpenedScene::Impl& o, std::int64_t frame) {
   Stale st;
   const std::size_t count = o.e->nodes.size(), reads = o.resident.reads.size();
-  st.properties.assign(count, 0);
+  st.properties.assign(count, {});
   st.transform.assign(count, 0);
   st.paint.assign(count, 0);
   st.opacity.assign(count, 0);
@@ -206,7 +206,7 @@ Stale stale_at(const OpenedScene::Impl& o, std::int64_t frame) {
       continue;
     }
     switch (step.kind) {
-      case eval::EvalStep::Kind::Property: st.properties[step.node] |= std::uint64_t(1) << std::uint32_t(step.property); break;
+      case eval::EvalStep::Kind::Property: st.properties[step.node].add(step.property); break;
       case eval::EvalStep::Kind::Transform: st.transform[step.node] = 1; break;
       case eval::EvalStep::Kind::Paint: st.paint[step.node] = 1; break;
       case eval::EvalStep::Kind::Geometry: st.geometry[step.node] = 1; break;
@@ -254,7 +254,7 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
     const bool transform_stale = stale.transform[i] != 0, paint_stale = stale.paint[i] != 0,
                opacity_stale = paint_stale || stale.opacity[i] != 0, geometry_stale = stale.geometry[i] != 0;
     for (std::size_t k = 0; k < eval::kPropertyCount; ++k)
-      if (!(stale.properties[i] >> k & 1u) && !bits(x.properties[k], y.properties[k]))
+      if (!stale.properties[i].has(P(k)) && !bits(x.properties[k], y.properties[k]))
         return at + "property " + std::to_string(k);
     if (!transform_stale && ((!exempt && !bits(x.world, y.world)) || !bits(x.local, y.local))) return at + "transform";
     if ((!paint_stale && x.visible != y.visible) ||

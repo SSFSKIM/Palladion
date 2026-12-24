@@ -2453,8 +2453,9 @@ EvaluatedPaint picture_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPr
         if (std::find(users.begin(), users.end(), m) == users.end()) take(m);
     };
     const auto fades = [&](std::uint32_t m) { return e.nodes[m].fades; };
+    const auto above = [&](std::uint32_t m) { return faded_by(e.nodes, m); };
     alone(layers_over(use.source, parent, host), layers_over(user, parent, host), fade);
-    alone(opacities_over(use.source, parent, host, fades), opacities_over(user, parent, host, fades),
+    alone(opacities_over(use.source, parent, host, fades, above), opacities_over(user, parent, host, fades, above),
           [&](std::uint32_t m) { opacity *= scene.node(m)[S::PropertyId::Opacity][0]; });
   }
   g.alpha = (opacity > 0 ? std::min(opacity, 1.0) : 0) * layers;
@@ -2645,6 +2646,8 @@ void SceneEvaluator::Impl::run_step_at(const StepScene& scene, std::size_t s, st
                      ? parent->within * n[S::PropertyId::Opacity][0]
                  : p.part == S::Part::Clip ? 0.0
                                            : n[S::PropertyId::Opacity][0];
+      if (p.ordered && p.ordered->at(n[S::PropertyId::Order][0]))
+        n.within = within_place(nodes, *p.ordered, [&](std::uint32_t k) -> const EvaluatedNode& { return scene.node(k); });
       n.stroke_scale =
           parent ? parent->stroke_scale * n[S::PropertyId::StrokeScale][0] : n[S::PropertyId::StrokeScale][0];
       break;
