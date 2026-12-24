@@ -589,6 +589,23 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
+/// Per node, whether it has a Skew other than a constant 0, of its own or from a track.
+std::vector<char> skewed_nodes(const schema::Composition& comp) {
+  constexpr auto kSkew = schema::PropertyId::Skew;
+  std::vector<char> out(comp.nodes()->size(), 0);
+  if (comp.tracks())
+    for (const schema::Track* t : *comp.tracks())
+      if (t->node() < out.size() && t->property() == kSkew && t->clips() && t->clips()->size()) out[t->node()] = 1;
+  for (std::uint32_t i = 0; i < out.size(); ++i)
+    if (const auto* props = comp.nodes()->Get(i)->properties())
+      for (const schema::Property* p : *props) {
+        if (p->id() != kSkew) continue;
+        const schema::Constant* c = p->value_as_Constant();
+        if (!c || !c->values() || std::any_of(c->values()->begin(), c->values()->end(), [](double v) { return !(v == 0); })) out[i] = 1;
+      }
+  return out;
+}
+
 // ------------------------------------------------------------------ paints, blend modes, clips and masks (C2)
 
 /// What a use, a definition and a stop may name and lie under (package.fbs), where a clip and a mask may be, and where a
@@ -639,6 +656,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   // draws blending among themselves alone, whatever blend mode it has itself, and whether it lies inside one that does.
   std::vector<std::int64_t> solid_in(count, -1), clip(count, -1), mask(count, -1);
   std::vector<char> alone(count, 0), inside(count, 0), layered(count, 0);
+  const std::vector<char> skewed = skewed_nodes(*comp);
   for (std::uint32_t i = count; i-- > 0;) {
     const std::int32_t up = parent(i);
     if (kind(i) == K::Surface || (card[i] && draws(i))) solid_in[i] = i;
@@ -868,6 +886,10 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                 break;
               }
     }
+    if (skewed[i] && (kind(i) == K::ImagePaint || kind(i) == K::SoftPicture))
+      refuse(ir::code("PAINT_UNSUPPORTED"), i,
+             name(i) + " has a Skew other than a constant 0; of its own place it takes the Translation, Angle and Scale. Skew "
+                       "what it paints, or the place of its use");
     const bool stop = kind(i) == K::GradientStop, in_list = up >= 0 && kind(std::uint32_t(up)) == K::StopList;
     if (stop != in_list)
       refuse(ir::code("PAINT_INVALID"), i,
@@ -1195,7 +1217,7 @@ bool check_lens(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
-/// The PlaceIn reads: of two 2D nodes that may stand alike.
+/// The PlaceIn reads: of two 2D nodes.
 bool check_places(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   const schema::Composition* comp = pkg.composition();
   const auto* nodes = comp ? comp->nodes() : nullptr;
@@ -1208,15 +1230,6 @@ bool check_places(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     std::int32_t m = std::int32_t(i);
     while (m >= 0 && nodes->Get(std::uint32_t(m))->embedding() == schema::Embedding::Inherit) m = nodes->Get(std::uint32_t(m))->parent();
     return m >= 0 && nodes->Get(std::uint32_t(m))->embedding() != schema::Embedding::Screen;
-  };
-  // The ways it may stand, a bit each.
-  const auto ways = [&](std::uint32_t i) {
-    const auto bit = [](schema::Stands s) { return 1u << unsigned(s); };
-    const std::int32_t l = layer_holding(*comp, i);
-    if (l < 0) return bit(comp->view_group() < nodes->size() && layout_space(*comp, i) == kWorldFrame ? schema::Stands::Fixed : schema::Stands::Flat);
-    unsigned out = bit(schema::Stands::Flat);
-    for (const schema::WorldLayer* e : *nodes->Get(std::uint32_t(l))->world()) out |= bit(e->stands());
-    return out;
   };
   for (std::uint32_t r = 0; r < comp->reads()->size(); ++r) {
     const schema::Read& e = *comp->reads()->Get(r);
@@ -1231,8 +1244,6 @@ bool check_places(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     };
     if (const bool lamp = solid(e.node()); lamp || solid(e.frame()))
       refuse("and node " + std::to_string(lamp ? e.node() : e.frame()) + " is not drawn in 2D on the screen; in 3D, World reads give places");
-    else if ((ways(e.node()) & ways(e.frame())) == 0)
-      refuse("which never stand alike: two that both stand in the world, both lie flat or are both fixed have a place for one another");
   }
   return ok;
 }
@@ -2292,22 +2303,13 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   // Nor a Skew other than a constant 0: the camera shows its content at one magnification in every direction, which is
   // what a stroke's width below the group and an enclosure of it are taken at (range.cpp view_group_stroke_problem).
   {
-    std::vector<char> tracked(count, 0), skewed(count, 0);
+    const std::vector<char> skewed = skewed_nodes(*comp);
+    std::vector<char> tracked(count, 0);
     if (const auto* tracks = comp->tracks())
       for (const schema::Track* t : *tracks)
-        if (t->node() < count && t->clips() && t->clips()->size() && t->property() == schema::PropertyId::Skew)
-          skewed[t->node()] = 1;
-        else if (t->property() == schema::PropertyId::Rotation && t->node() < count)
-          tracked[t->node()] = 1;
+        if (t->property() == schema::PropertyId::Rotation && t->node() < count) tracked[t->node()] = 1;
     for (std::int64_t a = g; a >= 0; a = parent(std::uint32_t(a))) {
       const std::uint32_t h = std::uint32_t(a);
-      if (const auto* props = nodes->Get(h)->properties())
-        for (const schema::Property* p : *props) {
-          if (p->id() != schema::PropertyId::Skew) continue;
-          const schema::Constant* c = p->value_as_Constant();
-          skewed[h] = skewed[h] || !c || !c->values() ||
-                      std::any_of(c->values()->begin(), c->values()->end(), [](double v) { return !(v == 0); });
-        }
       if (skewed[h])
         fail(h, (h == g ? group : name(h) + ", which holds the view group " + group + ",") +
                     " has a Skew other than a constant 0: the camera shows its content at one magnification in every "

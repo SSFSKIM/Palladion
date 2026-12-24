@@ -402,7 +402,6 @@ class Preparer {
   bool paints(std::uint32_t i);
   void groups();
   void layers();
-  void place_users(const ReadGraph& graph);
   bool source(std::uint32_t i, const S::Path2D& path);
   template <class P>
   bool own_points(std::uint32_t i, const std::string& name, const P& path, SourcePrep& p);
@@ -793,19 +792,6 @@ void Preparer::layers() {
   }
   if (e_.layers.empty()) return;
   const ReadGraph& graph = e_.clip_graph->steps();
-  const auto place = [&](std::uint32_t r) { return comp_->reads()->Get(r)->channel() == S::ReadChannel::PlaceIn; };
-  for (std::uint32_t s = 0; s < graph.order.size(); ++s)
-    for (const std::uint32_t r : graph.order[s].reads)
-      if (place(r)) e_.place_uses.push_back({.step = s, .read = r});
-  for (std::uint32_t t = 0; t < e_.clip_graph->tracks().size(); ++t) {
-    const ClipGraph::Track& tr = e_.clip_graph->tracks()[t];
-    const bool points = tr.property == S::PropertyId::Geometry;
-    const std::uint32_t s = graph.position[step_index(tr.node, points ? EvalStep::Kind::Geometry : EvalStep::Kind::Property, points ? S::PropertyId{} : tr.property)];
-    for (std::uint32_t c = 0; c < tr.clips.size(); ++c)
-      for (const std::uint32_t r : tr.clips[c].captured)
-        if (place(r)) e_.place_uses.push_back({.step = s, .read = r, .track = std::int32_t(t), .clip = c});
-  }
-  place_users(graph);
   const auto take = [&](std::uint32_t node, EvalStep::Kind kind, std::initializer_list<S::PropertyId> props = {}) {
     if (kind != EvalStep::Kind::Property) e_.layer_steps.push_back(graph.position[step_index(node, kind)]);
     for (S::PropertyId p : props) e_.layer_steps.push_back(graph.position[step_index(node, EvalStep::Kind::Property, p)]);
@@ -820,42 +806,8 @@ void Preparer::layers() {
     for (std::int32_t m = std::int32_t(l.node); m >= 0; m = e_.nodes[std::size_t(m)].parent)
       take(std::uint32_t(m), K::Property, {P::ZIndex, P::PaintRank});
   }
-  for (const SceneEvaluator::Impl::PlaceUse& use : e_.place_uses)
-    for (const std::uint32_t n : use.users) take(n, K::Paint);  // whether it is shown
   std::sort(e_.layer_steps.begin(), e_.layer_steps.end());
   e_.layer_steps.erase(std::unique(e_.layer_steps.begin(), e_.layer_steps.end()), e_.layer_steps.end());
-}
-
-/// Whose being shown makes a frame one that uses a PlaceIn read: the node that takes it, and what draws by a step that
-/// follows it, over every clip.
-void Preparer::place_users(const ReadGraph& graph) {
-  if (e_.place_uses.empty()) return;
-  std::vector<std::vector<std::uint32_t>> followers(graph.order.size());
-  for (std::uint32_t s = 0; s < graph.waits.size(); ++s)
-    for (const std::uint32_t w : graph.waits[s]) followers[w].push_back(s);
-  const auto kind = [&](std::uint32_t n) { return e_.nodes[n].kind; };
-  const auto defines = [&](std::uint32_t n) {  // it shows nothing itself, but by what uses it
-    using K = S::NodeKind;
-    const K k = kind(n);
-    return k == K::Tracker || k == K::GradientStop || k == K::StopList || k == K::LinearGradient || k == K::RadialGradient ||
-           k == K::SoftPicture || k == K::ImagePaint || k == K::ShaderValue || k == K::Table;
-  };
-  for (SceneEvaluator::Impl::PlaceUse& use : e_.place_uses) {
-    NodeMarks met(graph.order.size());
-    std::vector<std::uint32_t> todo{use.step};
-    while (!todo.empty()) {
-      const std::uint32_t s = todo.back();
-      todo.pop_back();
-      if (!met.mark(s)) continue;
-      const EvalStep& step = graph.order[s];
-      // A group shows by what it holds, whose steps follow its own; a content by the picture that has it.
-      if (!defines(step.node) && (s == use.step || (kind(step.node) != S::NodeKind::Group && step.kind != EvalStep::Kind::Content)))
-        use.users.push_back(step.node);
-      todo.insert(todo.end(), followers[s].begin(), followers[s].end());
-    }
-    std::sort(use.users.begin(), use.users.end());
-    use.users.erase(std::unique(use.users.begin(), use.users.end()), use.users.end());
-  }
 }
 
 bool Preparer::node(std::uint32_t i) {

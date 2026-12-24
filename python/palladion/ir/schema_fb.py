@@ -266,10 +266,14 @@ class ReadChannel(object):
     # those of the nodes above it, up to below its layer or the view group, each in its parent's units. All three are in
     # the part's units, of an uneven one the third in those of its area's square root.
     #
-    # Two layers in the world stand on the planes that they were laid down on, at their Distances, wherever the camera has
-    # gone since: so this follows no camera, and a picture lit by it stays as it is while the camera moves. Two that
-    # are both flat, or both fixed, lie on one plane. Any other two have no place for one another (NaN; refused where that
-    # is so by the package, or in a frame that uses the read).
+    # Two layers in the world stand on the planes that they were laid down on, at their Distances, wherever the camera
+    # has gone since. Two that are both flat, or both fixed, lie on one plane. Of any other two, each is taken as it
+    # lies in its own layout's coordinates, as if both lay flat on one plane, and no Distance counts: where the author
+    # saw them, a layer being laid down where its layout has it. For something fixed, whose coordinates are the frame's,
+    # that is its place on the screen only while the view group is at rest; by the part's Seen, its map from the layout
+    # to the frame, a light can follow the screen. So this read follows no camera, and a picture lit by it stays as it
+    # is while the camera moves. A WorldChoice that names no entry counts as 0 here. NaN only for a part that has no
+    # size.
     PlaceIn = 5
 
 
@@ -3224,7 +3228,7 @@ def RadialGradientEnd(builder):
 # has no box and takes no part in a layout.
 #
 # Refused: a source that holds the user, directly or through other pictures; one with 3D content or LatticeLines, or
-# that is a clip; a user on an in-world card; the interpolation OkLab.
+# that is a clip; a user on an in-world card; the interpolation OkLab; a Skew but a constant 0.
 class SoftPicture(object):
     __slots__ = ['_tab']
 
@@ -3298,7 +3302,7 @@ def SoftPictureEnd(builder):
 
 # An image as a paint: it fills (0, 0) to (1, 1) of its own space upright, its first row along y = 1. PaintUse.place and
 # unit act as on a gradient. Before them its own Translation, turn about z (Angle) and Scale act, x and y alone, so that
-# it slides, turns and grows as anything else does; the other transform properties are not read.
+# it slides, turns and grows as anything else does. Its Rotation is not read, and a Skew but a constant 0 is refused.
 class ImagePaint(object):
     __slots__ = ['_tab']
 
@@ -3901,8 +3905,8 @@ def FormLampEnd(builder):
 # pixel, times
 #   clamp(gain / (1 + (|lamp - P| / reach)^2) - cut, 0, 1)     and, unless both are 0,
 #   clamp((1 - n.z - rim_from) / (rim_to - rim_from), 0, 1).
-# PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite paints
-# the colour alone. It is a definition as a gradient is.
+# PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
+# paints the colour alone. It is a definition as a gradient is.
 class FormPaint(object):
     __slots__ = ['_tab']
 
@@ -4747,8 +4751,7 @@ class Path2D(object):
             return obj
         return None
 
-    # A RestMesh, for the paints whose unit is Rest. Several paths may name one. None on a path with a warp, or without a
-    # source.
+    # A RestMesh, for the paints whose unit is Rest: a WarpClip on such a path is refused. Several paths may name one.
     # Path2D
     def Rest(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
