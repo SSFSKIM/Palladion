@@ -186,6 +186,8 @@ def wire(scene, arm=None, *, for_build: bool = False, at=None, last: bool = Fals
         with core.compiling(also=also, last=last), \
                 contextlib.nullcontext() if at is None else deferring():
             compiler.compile()
+            from palladion.mobject.effects import gather
+
             from .view import emit
 
             emit(scene, compiler)
@@ -193,6 +195,7 @@ def wire(scene, arm=None, *, for_build: bool = False, at=None, last: bool = Fals
                 compiler.lens.bind_live_boxes()
             if compiler.traces():  # after the camera and the lens have settled every read's node and frame
                 trails.bind_boxes(core.root)
+            gather(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
             out = core.to_wire()
             compiler.check_solve(out)  # after presence and every other writer (the solve page's B3)
@@ -4574,7 +4577,7 @@ def _clusters(xs: list, linked) -> list[list]:
     return [sorted(g, key=lambda y: next(i for i, z in enumerate(xs) if z is y)) for g in groups]
 
 
-_GRADIENTS = (NodeKind.LinearGradient, NodeKind.RadialGradient, NodeKind.GradientStop)
+_GRADIENTS = (NodeKind.LinearGradient, NodeKind.RadialGradient, NodeKind.GradientStop, NodeKind.ImagePaint)
 
 
 def resumes_binding(node: Node, prop: str, *, historical: bool) -> bool:

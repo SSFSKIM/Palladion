@@ -307,7 +307,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
 Sizes sizes(const SizeContext& c) {
   const auto& scene = *regions::FrameContext::from(c.frame).description->scene3;
   const Node& n = *c.nodes[0];
-  const A more = moved(scene, n.params[kStep].u, n.params[kFrom].u) ? 48 * scene.draws.size() + 4 * view3d::chunk_draws(view_of(c.frame)).size() : 0;
+  const A more = moved(scene, n.params[kStep].u, n.params[kFrom].u) ? A(48) * scene.draw_count + 4 * view3d::chunk_draws(view_of(c.frame)).size() : 0;
   Sizes s;
   s.slots = {values_room(n, c.frame) + sizeof(Was) + more, kOwnHead + 8 * own_room(c), kOwnHead};
   return s;
@@ -374,7 +374,7 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
     std::vector<std::uint8_t> values(which.size() * 4);
     std::memcpy(values.data(), which.data(), values.size());
     for (const U i : m.draws)
-      for (const scene::Mat4& place : d.scene3->draws[i].model) at.push_back(place);
+      for (const scene::Pose& place : d.scene3->draw(i).model) at.push_back(seen_from(place, d.scene3->origin));
     const auto* bytes = reinterpret_cast<const std::uint8_t*>(at.data());
     values.insert(values.end(), bytes, bytes + at.size() * sizeof(scene::Mat4));
     moving = hash_of(values.data(), values.size());
@@ -400,8 +400,10 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
     ir::Hash places{};
     if (moved(*d.scene3, step, taken->step)) {
       std::vector<scene::Mat4> at;
-      for (const scene::Draw3& w : d.scene3->draws)
-        for (const U k : {step, taken->step}) at.push_back(w.model.empty() ? scene::Mat4{} : w.model[std::min<std::size_t>(k, w.model.size() - 1)]);
+      d.scene3->each_draw([&](std::uint32_t, const scene::Draw3& w) {
+        for (const U k : {step, taken->step})
+          at.push_back(w.model.empty() ? scene::Mat4{} : seen_from(w.model[std::min<std::size_t>(k, w.model.size() - 1)], d.scene3->origin));
+      });
       places = hash_of(at.data(), at.size() * sizeof(scene::Mat4));
     }
     params.push_back(Value::u32(taken->step)), params.push_back(Value::of(places));

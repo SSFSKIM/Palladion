@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from palladion.core import Glyph
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject.handle import Mobject, family_nodes, is_view
+from palladion.mobject.handle import Mobject, is_view, own_nodes
 from palladion.rate import smooth
 from palladion.theme.constants import OUT
 
@@ -97,7 +97,7 @@ class ReplacementTransform(Morphing):
         self.__dict__["_own_changes"] = None if draw is None else draw(self)
         if self._own_changes is None:
             return super()._set_up()
-        self._one_band(family_nodes([self._replaced()], type(self).__name__))
+        self._one_band(own_nodes([self._replaced()], type(self).__name__))
         return []
 
     def changes(self) -> list:

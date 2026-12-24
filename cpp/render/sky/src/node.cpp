@@ -246,7 +246,7 @@ bool carries(const Node& n, const scene::Scene3& s) {
 std::size_t frame_bytes(const Node& n, const view3d::FrameData& view) {
   const auto& s = *view.source->scene3;
   const std::size_t chunks = form_of(n) == Form::Key ? 0 : even(view3d::chunk_draws(view).size());
-  return sizeof(Frame) + 4 * chunks + (carries(n, s) ? 48 * s.draws.size() : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(s).bytes() : 0);
+  return sizeof(Frame) + 4 * chunks + (carries(n, s) ? 48 * s.draw_count : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(s).bytes() : 0);
 }
 
 namespace {
@@ -444,12 +444,12 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   if (form != Form::Key) {
     after = view3d::chunk_draws(view);
     for (std::size_t k = 1; k < after.size(); ++k)
-      if (d.scene3->draws[after[k]].domain == schema::RadiometricDomain::SceneReferred && !d.around->still[after[k]]) after[k] |= 1u << 31;
+      if (d.scene3->draw(after[k]).domain == schema::RadiometricDomain::SceneReferred && !d.around->still[after[k]]) after[k] |= 1u << 31;
   }
   after.resize(even(after.size()));
   if (carries(n, *d.scene3)) {
     f.carry = U(after.size());
-    after.resize(after.size() + 12 * d.scene3->draws.size());
+    after.resize(after.size() + 12 * d.scene3->draw_count);
     shadows::put_carries(*d.scene3, step, n.params[kFrom].u, reinterpret_cast<std::byte*>(after.data() + f.carry));
   }
   if (n.params[kThrough].hash != ir::Hash{}) {
@@ -491,7 +491,7 @@ Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U s
   std::vector<std::uint8_t> moving(a.still.size());
   for (std::size_t i = 0; i < moving.size(); ++i) {
     moving[i] = !a.still[i];
-    out.moves = out.moves || (moving[i] && d->scene3->draws[i].domain == schema::RadiometricDomain::SceneReferred);
+    out.moves = out.moves || (moving[i] && d->scene3->draw(i).domain == schema::RadiometricDomain::SceneReferred);
   }
   out.still = out.moves ? of(a.still) : out.all;
   if (out.moves) out.moving = of(moving);
@@ -503,7 +503,7 @@ Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U s
 Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPreset& preset, const std::function<std::size_t(const ir::Hash&)>& bytes) {
   if (!d || !d->around) throw std::invalid_argument("sky: a frame that no light from all round falls on");
   const scene::Around& a = *d->around;
-  if (a.still.size() != d->scene3->draws.size() || a.keys.size() > kMostKeys) throw std::invalid_argument("sky: the frame's draws or key views are not what it says of them");
+  if (a.still.size() != d->scene3->draw_count || a.keys.size() > kMostKeys) throw std::invalid_argument("sky: the frame's draws or key views are not what it says of them");
   Lit l;
   const auto& settings = *preset.table.settings;
   l.settings_ = settings, l.divide_ = divide_of(preset);
@@ -572,7 +572,7 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
   if (taken) {
     seen.push_back(Input::of(now->surfaces));
     if (shadows::moved(*d_->scene3, step, from)) {
-      std::vector<float> rows(12 * d_->scene3->draws.size());
+      std::vector<float> rows(12 * d_->scene3->draw_count);
       shadows::put_carries(*d_->scene3, step, from, reinterpret_cast<std::byte*>(rows.data()));
       places = hash_of(rows.data(), rows.size() * 4);
     }

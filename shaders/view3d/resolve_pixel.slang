@@ -28,6 +28,9 @@ void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
         words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, c[s].a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
     }
 }
+#ifdef VIEW_CARDS
+#include "flat_walk.slang"
+#endif
 // A sample's stack ended by what the pixel has stored: its opaque surface or the background, as endStack ends it. The
 // front stays unnamed where no layer is: its entity is stored already.
 uint4 endSample(inout Acc acc, int2 p, uint s) {

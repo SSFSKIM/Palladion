@@ -27,7 +27,7 @@ from palladion.core.nodes import one_frame
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 
-from .animation import Animation, Change, Wait, played
+from .animation import Animation, Change, Wait, played, refuse_passage
 
 
 class LiveMemberRefused(DiagnosticError, NotImplementedError):
@@ -74,6 +74,7 @@ class AnimationGroup(Animation):
         anims = _flatten(animations)
         for a in anims:
             if not isinstance(a, Animation):
+                refuse_passage(a)
                 raise TypeError(f"{type(self).__name__} plays animations, not {type(a).__name__}: a Sequential or a "
                                 "Parallel is a group of the timeline, and an animation group holds animations")
         self.animations = anims
