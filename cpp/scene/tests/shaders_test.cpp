@@ -160,7 +160,7 @@ TEST(SceneShaders, AFieldIsReadAtTheFramesMomentAndNamedByItsSamples) {
       std::map<std::string, std::vector<S::ShaderFieldT>> fields;
       fields["Heat"] = {shader_field("v", T::Field1), shader_field("amount", T::Float), shader_field("still", T::Field1)};
       eval::test::add_shaders(pb, fields, "module shader;", "1");
-    }, true);
+    });
     EXPECT_TRUE(b);
     std::vector<std::shared_ptr<const ShaderCall>> out;
     if (b)
