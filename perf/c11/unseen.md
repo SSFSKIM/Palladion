@@ -71,6 +71,7 @@ a second was drawn.
   natural to draw is in every figure. In a family of four, the first and third
   topics drawn go to that maker again, the second and fourth to a model of another
   company. So does the film. Both get the same brief, and the page gives each shot's maker.
+  [`unseen_writers.py`](unseen_writers.py) draws the topics, shares them out and writes every brief.
 - **The reading says what each shot leaves idle** (`read --load`): one more video of
   it, beside the two that are timed, while the GPU, its encoder and the processors are watched.
 - **3D has motion blur** in a finished video from the forty-eighth landing on, so a user
