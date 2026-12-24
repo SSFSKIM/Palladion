@@ -30,10 +30,13 @@ const schema::MeshData& verified(std::span<const std::uint8_t> bytes, const std:
   const auto& mesh = *flatbuffers::GetRoot<schema::MeshData>(bytes.data());
   if (!mesh.indices() || !mesh.indices()->size()) invalid("has no triangles");
   // The package check covers vector lengths and index bounds. The shader also needs finite floats.
-  for (const auto* values : {mesh.positions(), mesh.normals(), mesh.uvs(), mesh.uvs2(), mesh.tangents()})
+  for (const auto* values : {mesh.positions(), mesh.normals(), mesh.uvs(), mesh.uvs2(), mesh.tangents(), mesh.values()})
     if (values)
       for (double x : *values)
-        if (!(std::abs(x) <= std::numeric_limits<float>::max())) invalid("has a position, normal, coordinate or tangent that is no finite float");
+        if (!(std::abs(x) <= std::numeric_limits<float>::max())) invalid("has a position, normal, coordinate, tangent or value that is no finite float");
+  if (mesh.colors())
+    for (float x : *mesh.colors())
+      if (!std::isfinite(x)) invalid("has a colour that is not finite");
   return mesh;
 }
 
@@ -59,7 +62,7 @@ struct Metadata {
   regions::Box bounds;
   PackedMesh::Skin skin;
 };
-static_assert(sizeof(Metadata) == 56);
+static_assert(sizeof(Metadata) == 64);
 constexpr std::size_t stride = 6 * sizeof(float);
 
 Metadata measure(const schema::MeshData& mesh) {
@@ -70,7 +73,7 @@ Metadata measure(const schema::MeshData& mesh) {
   Metadata out{count * stride, indices.size(), count, {}, {}};
   // After the indices, for each vertex, what an image on the mesh lies by; what the resource has not takes no room.
   std::uint64_t words = (out.index_offset + indices.size() * sizeof(uint32_t)) / 4;
-  const auto section = [&](const flatbuffers::Vector<double>* values, uint32_t each) {
+  const auto section = [&](const auto* values, uint32_t each) {
     if (!values || !values->size()) return 0u;
     const auto at = uint32_t(words);
     words += std::uint64_t(count) * each;
@@ -80,6 +83,8 @@ Metadata measure(const schema::MeshData& mesh) {
   out.skin.uv = section(mesh.uvs(), 2);
   out.skin.uv2 = section(mesh.uvs2(), 2);
   out.skin.tangent = section(mesh.tangents(), 4);
+  out.skin.color = section(mesh.colors(), 4);
+  out.skin.value = section(mesh.values(), 1);
   out.skin.words = uint32_t(words);
   out.bounds.lo.fill(std::numeric_limits<float>::max());
   out.bounds.hi.fill(std::numeric_limits<float>::lowest());
@@ -134,11 +139,22 @@ void write(const schema::MeshData& mesh, const Metadata& layout, std::span<std::
   section(layout.skin.uv, mesh.uvs(), 2);
   section(layout.skin.uv2, mesh.uvs2(), 2);
   section(layout.skin.tangent, mesh.tangents(), 4);
+  section(layout.skin.value, mesh.values(), 1);
+  if (layout.skin.color) {
+    const uint32_t each = mesh.colors()->size() / (positions.size() / 3);
+    auto* to = dst.data() + std::size_t(layout.skin.color) * 4;
+    for (uint32_t i = 0; i < count; ++i, to += 4 * sizeof(float)) {
+      const uint32_t v = each * (smooth ? i : indices[i]);
+      const auto& c = *mesh.colors();
+      const float rgba[] = {c[v], c[v + 1], c[v + 2], each == 4 ? c[v + 3] : 1};
+      std::memcpy(to, rgba, sizeof rgba);
+    }
+  }
   if (auto* counts = regions::CounterScope::current()) counts->mesh_upload_bytes += dst.size();
 }
 
 const std::string kLayout = "view3d.mesh.packed";
-constexpr std::uint32_t kVersion = 2;
+constexpr std::uint32_t kVersion = 3;
 
 Metadata metadata(const loop::ResidentLayout& layout) {
   Metadata out;
