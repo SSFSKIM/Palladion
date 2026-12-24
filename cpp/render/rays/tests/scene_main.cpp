@@ -6,6 +6,8 @@
 //       Consecutive frames from the middle: what each pass of the scene's nodes takes, meshes read and all else built for
 //       every frame, and the CPU's part: which draws cast and where, their key, and the stream's bytes. A picture of a ray to
 //       the scene and one on to a light follows each, timed too.
+//   pld-scene-rays fresh PACKAGE STEPS FRAMES ...
+//       As `time`, with every structure built in every frame, as in one where what stands together changes.
 //
 // STEPS is the shutter's. One JSON object on standard output, times in milliseconds (medians).
 #include <chrono>
@@ -35,11 +37,11 @@ Asked asked;
 
 struct Opened {
   std::shared_ptr<source::SceneWorkers> workers;
-  eval::Shutter shutter;
+  source::Blur blur;
   regions::ResourceFn resources;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame) const {
     ir::Diagnostics diagnostics;
-    auto d = workers->describe(frame, {shutter}, diagnostics);
+    auto d = workers->describe(frame, blur, diagnostics);
     EXPECT_FALSE(diagnostics.has_errors());
     return d;
   }
@@ -53,7 +55,7 @@ void opened(const World& w, Opened& o) {
   o.workers = std::make_shared<source::SceneWorkers>(scene);
   auto settings = *w.settings;
   settings.shutter_angle = asked.steps > 1 ? 180 : settings.shutter_angle;
-  o.shutter = eval::Shutter::of(settings);
+  o.blur.shutter = eval::Shutter::of(settings);
   o.resources = [scene](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); };
 }
 
@@ -110,7 +112,7 @@ void time(World& w, const Opened& o) {
   const std::int64_t duration = o.workers->scene->duration(), from = duration / 2;
   w.change = [](InstanceContext& c) { c.time_each_dispatch = true; };
   // Meshes stay from frame to frame. What a frame moves is another in every one, which nobody would keep.
-  w.resolver.policy = [](const ProductRequest& r) { return r.label.starts_with(kPartForm) ? Answer::Publish : Answer::Keep; };
+  w.resolver.policy = [](const ProductRequest& r) { return r.label.starts_with(kPartForm) && asked.mode != "fresh" ? Answer::Publish : Answer::Keep; };
   w.ask->width = asked.width, w.ask->height = asked.height;
   std::map<std::string, std::vector<double>> took;
   std::vector<double> cast, key, prepared, recorded;
@@ -170,10 +172,10 @@ TEST(Package, Rays) {
     source::SceneWorkers workers(scene);
     schema::PresetSettingsT settings;
     settings.shutter_steps = asked.steps, settings.shutter_angle = 180;
-    const eval::Shutter shutter = eval::Shutter::of(settings);
+    const source::Blur blur{eval::Shutter::of(settings)};
     std::vector<double> first, again;
     for (U k = 0; k < asked.frames; ++k) {
-      const auto d = workers.describe(scene->duration() / 2 + k, {shutter}, diagnostics);
+      const auto d = workers.describe(scene->duration() / 2 + k, blur, diagnostics);
       for (auto* to : {&first, &again}) {
         const auto t0 = Clock::now();
         const auto c = Casters::of(d, asked.steps, asked.moments);

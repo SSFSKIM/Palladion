@@ -41,6 +41,10 @@
 #     own rest and paints.
 #     BlendMode.Atop. A SoftPicture's own Translation, Angle and Scale.
 # 52: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
-# 53: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
-version = 53
+# 53: a fill's lean (snapshot.fbs FillLight.lean) and a 3D draw that lets light through wherever it is (Draw.glass).
+# 54: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
+#     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
+#     world and Draw2D.brightness.
+# 55: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
+version = 55
 fingerprint = "f4cfbe1eef987d1086de21449eb28a2aadb34344d5a61dd064f9d46237d0be69"

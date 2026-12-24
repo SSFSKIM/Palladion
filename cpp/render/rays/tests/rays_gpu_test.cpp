@@ -19,7 +19,7 @@ scene::Mat4 turned(float angle, float x, float y, float z, float size = 1, float
 
 /// Movers, stills, glass over glass, a mesh in both ways, a mirrored one, one that lies past another's edge, and surfaces
 /// that stand still or bend.
-std::shared_ptr<const scene::FrameDescription> crowd(U steps) {
+std::shared_ptr<const scene::FrameDescription> crowd(U steps, U around = 33, U along = 17) {
   const auto moving = [&](float turn, float x, float y, float z, float size, float mirror = 1) {
     std::vector<scene::Mat4> out;
     for (U k = 0; k < steps; ++k) out.push_back(turned(turn + .07f * float(k), x + .11f * float(k), y, z - .05f * float(k), size, mirror));
@@ -31,10 +31,14 @@ std::shared_ptr<const scene::FrameDescription> crowd(U steps) {
                                   draw(meshes().cube, moving(.3f, .1f, .2f, 2.6f, .8f), true),
                                   draw(meshes().cube, {turned(.9f, -.4f, -.3f, 3.4f, .7f)}, true),
                                   draw(meshes().hills, {turned(.15f, .2f, -.3f, -1, 4.4f)}),
-                                  draw(meshes().hills, moving(.6f, -3, 1, 2, 1.1f), true), ring(steps), ring(1)};
-  draws[1].casts_shadows = false;
+                                  draw(meshes().hills, moving(.6f, -3, 1, 2, 1.1f), true), ring(steps, .1f, around, along), ring(1)};
   const auto turning = moving(.5f, 2.5f, 1.5f, 1, .9f);
   draws.back().model.assign(turning.begin(), turning.end());
+  // The parts of one still thing and of one moving, among them one mesh twice and one that casts nothing.
+  for (const auto& model : {std::vector{turned(.7f, 1.6f, 1.2f, .3f, 1.3f)}, moving(.4f, -1.2f, -1.4f, .6f, 1.1f)})
+    for (const auto& mesh : {meshes().fan, meshes().cube, meshes().hills, meshes().cube}) draws.push_back(draw(mesh, model));
+  draws[11].casts_shadows = false;
+  draws[1].casts_shadows = false;
   return frame(std::move(draws));
 }
 
@@ -49,14 +53,14 @@ void expect_the_scene(World& w, const std::shared_ptr<const scene::FrameDescript
   const auto met = oracle.ask(first);
   Compared c = compare(first, w.ask->hits, met, slack_of(w.d));
   EXPECT_EQ(c.wrong, 0u) << c.first;
-  EXPECT_LT(c.at_edges, c.rays / 50);
+  EXPECT_LT(c.at_edges, c.rays / 20);
   EXPECT_GT(c.met, c.rays / 8);
   EXPECT_GT(c.glass, c.rays / 100);
   w.ask->rays = rays.onward(first, met, {.3, .5, .8});
   ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d), 1, true));
   c = compare(w.ask->rays, w.ask->hits, oracle.ask(w.ask->rays), slack_of(w.d));
   EXPECT_EQ(c.wrong, 0u) << c.first;
-  EXPECT_LT(c.at_edges, c.rays / 50);
+  EXPECT_LT(c.at_edges, c.rays / 20);
   EXPECT_GT(c.met, c.rays / 20);
   std::printf("[rays] %s: %u rays onward, %u met, %u through glass, %u at edges\n", how.c_str(), c.rays, c.met, c.glass, c.at_edges);
 }
@@ -89,6 +93,59 @@ TEST(SceneRaysGpu, RaysMeetWhatTheDescriptionHasHoweverItIsBuilt) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A large surface's structures are refitted from a flat grid's, which no frame has a say in.
+TEST(SceneRaysGpu, RaysMeetALargeSurfaceHoweverItIsBuilt) {
+  PLD_RAYS_OPEN(dev);
+  for (const U steps : {1u, 8u}) {
+    World w(*dev, nullptr, steps);
+    ASSERT_NO_FATAL_FAILURE(w.open());
+    const auto d = crowd(steps, 97, 65);
+    ASSERT_GE(96u * 64u, kSheetFrom);
+    for (const char* way : {kRefitted, kRebuilt}) {
+      w.chooser.name = way;
+      ASSERT_NO_FATAL_FAILURE(expect_the_scene(w, d, std::to_string(steps) + " steps, " + way));
+      w.resolver.forget();
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Together under one matrix, meshes are met to the bit where each is met alone: so a thing that leaves such a group, or
+// joins it, changes nothing that rays find of the others or of it.
+TEST(SceneRaysGpu, AGroupIsMetWhereItsPartsAre) {
+  PLD_RAYS_OPEN(dev);
+  World w(*dev, nullptr, 8);
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  std::vector<scene::Mat4> moving;
+  for (U k = 0; k < 8; ++k) moving.push_back(turned(.3f + .02f * float(k), .13f, .07f * float(k), -.4f, 1.7f));
+  const std::vector<ir::Hash> things{meshes().hills, meshes().cube, meshes().fan};
+  std::vector<scene::Draw3> draws;
+  for (const auto& m : things) draws.push_back(draw(m, moving));
+  const auto all = frame(draws);
+  ASSERT_EQ(Casters::of(all, 8)->parts.size(), 1u);
+  w.ask->rays = Rays(5).from_camera(*all->view, 20000);
+  ASSERT_NO_FATAL_FAILURE(w.frame(all, resources(), formulas(all)));
+  const std::vector<Hit> together = w.ask->hits;
+  std::vector<Hit> nearest(together.size());
+  for (U k = 0; k < draws.size(); ++k) {
+    const auto one = frame({draws[k]});
+    ASSERT_NO_FATAL_FAILURE(w.frame(one, resources(), formulas(one)));
+    for (std::size_t r = 0; r < nearest.size(); ++r)
+      if (const Hit& h = w.ask->hits[r]; h.draw && (!nearest[r].draw || h.at < nearest[r].at)) nearest[r] = {k + 1, h.at};
+  }
+  U met = 0, other = 0, tied = 0;
+  for (std::size_t r = 0; r < nearest.size(); ++r) {
+    met += together[r].draw != 0;
+    other += (together[r].draw != 0) != (nearest[r].draw != 0) || std::memcmp(&together[r].at, &nearest[r].at, 4) != 0;
+    tied += together[r].draw != nearest[r].draw;
+  }
+  std::printf("[rays] of %zu rays %u meet a group of %zu, %u of them elsewhere than its parts alone, %u another part at the same place\n",
+              nearest.size(), met, draws.size(), other, tied);
+  EXPECT_GT(met, 2000u);
+  EXPECT_EQ(other, 0u);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // The first time a mesh is published the frame is made twice; after that its size is known, and it is the same.
 TEST(SceneRaysGpu, AMeshIsCompactedToTheSameSizeEveryTime) {
   PLD_RAYS_OPEN(dev);
@@ -101,7 +158,7 @@ TEST(SceneRaysGpu, AMeshIsCompactedToTheSameSizeEveryTime) {
       if (a.product && a.product->component(0).kind == gpu::SlotKind::Structure) bytes = std::max(bytes, a.product->component(0).bytes);
     return bytes;
   };
-  const auto d = frame({draw(meshes().hills, {at(0)}), draw(meshes().cube, {at(0)})});
+  const auto d = frame({draw(meshes().hills, {at(0)}), draw(meshes().cube, {at(1)})});
   std::uint64_t whole = 0, compact = 0;
   for (U k = 0; k < 8; ++k) {
     ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));

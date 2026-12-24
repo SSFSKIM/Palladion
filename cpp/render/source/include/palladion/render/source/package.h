@@ -3,10 +3,13 @@
 // for a run of the frames asked for that the scene proves equal, so the
 // job's stream is positions() long and not one for each frame.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -26,6 +29,8 @@ class SoftStore;
 namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
 namespace palladion::render::exprnodes { class Package; }
+namespace palladion::render::sky { struct KeptViews; }
+namespace palladion::render::view3d { class DrawSets; }
 namespace palladion::render::package { class Package; }
 
 namespace palladion::render::source {
@@ -46,26 +51,42 @@ Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene);
 Brought join(std::span<const Brought> all);
 
 // What a frame is described under: the shutter, or, `only_3d`, the frame's start alone where nothing lies in the 3D pass
-// there. Then 2D stays sharp but for what lies over 3D that may be blurred. `layers`: what stands still in a space that
+// there and no layer in the world. Then 2D stays sharp but for what lies over 3D that may be blurred. `layers`: what stands still in a space that
 // moves is a kept picture (scene::Worker::describe), as the frames of a preset are that keeps_layers.
+// `size`: the picture's, where engine.shutter may draw it: then a frame that it draws, and one whose 3D stands still, are
+// described at two moments only, a quarter and three quarters into the shutter, and the overlay is placed at as many as it
+// needs (scene/moments.h). `lit`: so are those whose light is drawn. Which frames these are follows from the frame alone.
+// `middle`: such a frame has a third step in the middle of its shutter (scene::with_middle), for one view there.
 struct Blur {
   eval::Shutter shutter;
   bool only_3d = false;
   bool layers = false;
+  std::array<std::uint32_t, 2> size{};
+  bool lit = false;
+  bool middle = false;
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);
 bool keeps_layers(const graph::ResolvedPreset&);
+// How a job describes its frames; `two_views`: they may have two.
+Blur blur_of(const graph::ResolvedPreset&, const graph::RegistrySnapshot&, bool only_3d, bool keeps, bool two_views);
 
 // A worker that describes frames so. Which of the two a frame takes follows from the frame alone.
 class Describer {
  public:
   explicit Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options = {});
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur&, ir::Diagnostics&);
+  // The memory of its descriptions, to count once it is gone too.
+  std::shared_ptr<const scene::FrameBlocks> blocks() const { return worker_.blocks(); }
 
  private:
+  std::shared_ptr<const scene::FrameDescription> under(std::int64_t frame, const Blur&, ir::Diagnostics&);
+  // Null where the frame has to be described at every step.
+  std::shared_ptr<const scene::FrameDescription> at_two(std::int64_t frame, const Blur&);
+  std::shared_ptr<const scene::FrameDescription> blurred(std::int64_t frame, const Blur&, ir::Diagnostics&);
   std::shared_ptr<const scene::OpenedScene> scene_;
   scene::Worker worker_;
+  std::map<ir::Hash, std::optional<std::array<float, 4>>> extents_;  // of the paths that moved
   bool flat_ = false;  // the last frame had nothing in the 3D pass: tried first at the next
 };
 
@@ -74,9 +95,12 @@ class Describer {
 // the high-water mark of concurrent evaluations survives for reuse.
 class SceneWorkers final {
  public:
+  // A frame's description by who made it ahead, or null.
+  using Ahead = std::function<std::shared_ptr<const scene::FrameDescription>(std::int64_t frame)>;
   // `made`: brought_by() the same scene, by who has it already. `name`: what its frames are sized as (loop::Described),
-  // the same for the scene before an edit and after; none: its bytes' hash.
-  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {}, std::string name = {});
+  // the same for the scene before an edit and after; none: its bytes' hash. `ahead`: asked before a frame is described
+  // here; it has them under the blur that describe() is asked for.
+  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {}, std::string name = {}, Ahead ahead = {});
   const std::shared_ptr<const scene::OpenedScene> scene;
   const std::string name;
   // brought_by(scene), once.
@@ -84,6 +108,7 @@ class SceneWorkers final {
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics);
 
  private:
+  const Ahead ahead_;
   std::mutex mutex_;
   std::vector<Describer> idle_;
 };
@@ -114,13 +139,15 @@ class FrameMaker final {
 
   // `name`: the frame to a person. `describe` gives its description, or null or an error in the diagnostics.
   // `resources`: the content that the description names by hash. `brought`: the code of its own that it is drawn by.
+  // `alone`: the job draws nothing else, so the frame makes what it reads of kept layers for itself (coverage2d/frame_parts.h).
   std::shared_ptr<loop::Described> make(
       std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&)>& describe,
-      regions::ResourceFn resources, const Brought& brought) const;
+      regions::ResourceFn resources, const Brought& brought, bool alone = false) const;
 
   const graph::TodayRoots& roots() const { return roots_; }
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
   bool keeps() const { return layers_ != nullptr; }  // whether frames read kept layers (keeps_layers)
+  Blur blur() const { return blur_of(*preset_, *registry_, flat(), keeps(), roots_.two_views && !roots_.ids); }
   bool flat() const { return flat_ != nullptr; }  // whether frames with nothing in the 3D pass have a preset of their own
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
 
@@ -135,6 +162,8 @@ class FrameMaker final {
   std::shared_ptr<coverage2d::OutlineStore> outlines_;
   std::shared_ptr<coverage2d::CpuReuse> reuse_;
   std::shared_ptr<coverage2d::bin::PathStore> paths_;
+  std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
+  std::shared_ptr<view3d::DrawSets> draw_sets_;
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class draws no kept layers
   std::shared_ptr<coverage2d::PictureHistory> pictures_;

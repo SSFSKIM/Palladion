@@ -28,6 +28,7 @@
 // None has an identity condition: the description already leaves out what cannot show and gives an empty section one
 // form, so on today's content the frame key's equal classes match ir::frame_key's in both directions.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -48,6 +49,9 @@ const char* output_kind_id(OutputKind k);
 /// Registers the logical half of today's four kinds (their implementations are N4's and N5's).
 void register_today_kinds(Registry& r);
 
+/// Which of a shutter's `steps`, a multiple of four, each of a pair's two views stands at: the first the one after the middle
+/// of its half, which lies between two of them, and the second the one before its own.
+constexpr std::uint32_t view_step(std::uint32_t view, std::uint32_t steps) { return view ? steps - 1 - steps / 4 : steps / 4; }
 /// The roots asked of today's graph: an output node per kind in `outputs`, each reading the picture under an Output
 /// root; a cache write on the engine.out.rgba8 node (added when `outputs` lacks it, else the same node); the ids root on
 /// the picture. Any set, the empty one included, is a legal ask.
@@ -63,8 +67,31 @@ struct TodayRoots {
   /// changes too, each step's light has its own view, as without two views.
   bool two_views = false;
   /// The 3D views are engine.lit3d's, which can be in shadow (cpp/render/view3d/lit.h), each over an engine.surfaces of its
-  /// own; not those of engine.shutter.
+  /// own; not those of engine.shutter, for which such a frame takes `wide`, or a view for each step.
   bool lit = false;
+  /// The width and height of the two views that `two_views` takes, margin and all, where they are nodes of their own
+  /// (view3d::ShutterData, made with `wide`): engine.shutter.lookup draws the frame then, `lit` or not, over
+  /// engine.lit3d.wide's views. Zeros: engine.shutter draws them itself.
+  std::array<std::uint32_t, 2> wide{};
+  /// Where `lit`: adds, for the view over `surfaces`, an engine.surfaces, the nodes that say how much of each lamp arrives
+  /// there (cpp/render/shadows), in the order engine.lit3d reads them. The view is that of a step of the 3D section, and
+  /// what arrives is of that step alone or, `whole`, the mean over all of them: where only lamps change, and for `wide`,
+  /// whose surfaces move with their things meanwhile. None: everything arrives.
+  /// `opacity`: the most of any of these surfaces, 1 but for what is seen through.
+  ///
+  /// Of the two views of `wide` the second is asked for with what it can take from: the first one's surfaces, what `shares`
+  /// said of them, and its step. The same step comes again for the layer under the first view's surfaces, without.
+  struct FirstView {
+    NodeRef surfaces;
+    std::vector<NodeRef> shares;
+    std::uint32_t step = 0;
+  };
+  std::function<std::vector<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, const FirstView* first)> shares{};
+  /// And where `lit`: adds the node that says how much of the light from all round arrives there (cpp/render/sky), of the
+  /// same view. None, or none added: all of it. `nearest`: of the view's nearest transparent surfaces. `first`: as `shares` has it.
+  std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest, const FirstView* first)> around{};
+  /// Where either is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
+  /// of those that fade and one of those of glass, where the step has them.
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
   /// not drawn from their paths there. The caller asks for them, and gives build_today what they are made by.
   bool cards = false;
@@ -95,9 +122,13 @@ bool package_values_in_memory(const scene::ShaderCall& call, bool repeats);
 /// values are in memory, its passes, and whether those have sizes; and a texture's extent.
 Params package_params(const scene::ShaderCall& call, const ShaderPasses& passes);
 
-/// What an overlay step reads: its engine.layer2d nodes, in the order that its paints name them, and the runs that it is cut
+/// Whether a description's shutter is one that `two_views` looks up in two views, as far as the graph tells.
+bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots);
+/// What an overlay step reads: its engine.layer2d nodes, in the order that its paints name them, or the engine.parts2d that
+/// make all of them for this frame alone (coverage2d::StepLayers::makers), and the runs that it is cut
 /// into, each a step of draws with layers of its own (coverage2d::layered_steps).
 struct LayeredStep {
+  bool alone = false;  // engine.parts2d
   std::vector<Params> layers;
   struct Run {
     ir::Hash step;
@@ -106,13 +137,33 @@ struct LayeredStep {
   std::vector<Run> runs;
 };
 
+/// What the layers in the world read (cpp/render/world2d, whose kinds these are): engine.world2d lays them down as light,
+/// behind all that is flat; engine.lens2d blurs a kept picture, and engine.lens2d.drawn one of those that the frame's
+/// engine.layers2d draws; engine.over2d lays the overlay on the world's picture.
+inline constexpr char kWorld2d[] = "engine.world2d", kLens2d[] = "engine.lens2d", kLens2dDrawn[] = "engine.lens2d.drawn", kOver2d[] = "engine.over2d";
+struct WorldInputs {
+  ir::Hash hash;               // of all the layers: where they lie, and how they are laid down
+  std::vector<Params> layers;  // the parts of kept pictures that are read as they are (engine.layer2d)
+  struct Copy {
+    Params params;
+    std::vector<Params> layers;  // what it is made from,
+    bool drawn = false;          // or it is a picture drawn for the frame
+  };
+  std::vector<Copy> copies;
+  std::optional<Params> drawn;  // of the engine.layers2d that draws those that change; and what they read
+  std::vector<Params> drawn_layers;
+};
+
 /// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the
 /// composite, in the description's order, and the picture is the last one's. `layered`: by overlay step; none: no kept
 /// layer is read. `pictures`: the engine.layer2d nodes of the pictures of cards that the 3D view of a description of one
-/// 3D step reads, and `drawn` the parameters of the engine.cards2d that draws the rest of them, which comes after. Without
-/// `passes` every shader runs once, which changes no hash.
+/// 3D step reads, and `drawn` the parameters of the engine.cards2d that draws the rest of them, which comes after. `world`:
+/// of a description with layers in the world, which is refused without; its frame has no 3D, and one overlay for the whole
+/// shutter. Such a frame has no engine.composite: engine.world2d takes the background's place, and engine.over2d the
+/// composite's, where the overlay draws anything. Without `passes` every
+/// shader runs once, which changes no hash.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
                         std::span<const LayeredStep> layered = {}, std::span<const Params> pictures = {},
-                        const Params* drawn = nullptr, const PassesOf& passes = {});
+                        const Params* drawn = nullptr, const PassesOf& passes = {}, const WorldInputs* world = nullptr);
 
 }  // namespace palladion::graph

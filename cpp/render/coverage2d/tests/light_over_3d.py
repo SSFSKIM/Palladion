@@ -53,7 +53,7 @@ def scene(surface: bool, glows: bool) -> Scene:
                      indices=np.concatenate([np.stack([a, a + 1, a + n + 1], 1), np.stack([a, a + n + 1, a + n], 1)]))
     saddle.base_color, saddle.metalness, saddle.roughness = (0.1, 0.6, 0.45), 0.0, 0.35
     saddle.translation = (0.0, 0.0, E.time() * 0.1)  # it wants every frame to differ, too
-    camera, sun = Camera(key="camera"), Light(kind="directional", key="sun")
+    camera, sun = Camera(key="camera"), Light(kind="directional", key="sun", casts_shadows=False)
     camera.translation = (5.0, -6.5, 4.2)
     camera.rotation = facing((5.0, -6.5, 4.2) if surface else (-5.0, 6.5, 4.2))
     sun.rotation = facing((-0.35, -0.55, 0.76))

@@ -239,5 +239,5 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
         if ((what & (LIGHT_ADD | LIGHT_ON_BASE)) == 0u) sum.w = much * one.w + less * sum.w;
     }
     const float alpha = (row.what() & PAINT_OPAQUE) != 0u ? 1.0f : clamp(sum.w, 0.0f, 1.0f);
-    return fixed4Of(float4(clamp(sum.xyz, float3(0.0f), float3(alpha)), alpha) * asfloat(row.color.w));
+    return fixed4Of(float4(clamp(sum.xyz, float3(0.0f), float3(alpha)), alpha) * asfloat(row.color));
 }

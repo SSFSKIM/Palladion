@@ -8,7 +8,7 @@ namespace palladion::render::coverage2d {
 // A draw painted by a form. One that no pixel of the frame sees reads none of its pictures.
 Paint paint_form(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
                  SoftStore& store, Placed& to, const PlacedNet* net);
-C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint32_t what, float opacity, int x, int y, const RestPlace& at_rest,
+C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint32_t what, const std::array<float, 4>& times, int x, int y, const RestPlace& at_rest,
            const C4* under = nullptr);  // the colour of PlacedForm::under there
 
 // One or two channels of a picture of numbers, which fills (0, 0) to (`width`, `height`) with its first row along y = `height`, placed

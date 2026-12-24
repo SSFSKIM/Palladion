@@ -33,6 +33,7 @@ std::optional<Vec3> one_colour(const PictureContent& c, const std::vector<Seen>&
     if (seen[i] != Seen::Shown) continue;
     if (d.blend != schema::BlendMode::Normal) return std::nullopt;
     if (d.color[3] == 0 || d.opacity == 0) continue;
+    if (d.brightness != 1) return std::nullopt;  // what it shows is no colour of its own
     if (d.paint != PaintKind::Solid && !(d.picture && d.picture->tinted)) return std::nullopt;
     const Vec3 colour{d.color[0], d.color[1], d.color[2]};
     if (one && *one != colour) return std::nullopt;
@@ -52,6 +53,8 @@ std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureC
     Draw2& d = draws[i];
     same = same && d.color[0] == 0 && d.color[1] == 0 && d.color[2] == 0;
     d.color = {0, 0, 0, d.color[3]};
+    same = same && d.brightness == 1;
+    d.brightness = 1;
     const auto without = [](const StopList& of) {
       std::vector<GradientStop> stops = of.stops;
       for (GradientStop& s : stops) s.color = {0, 0, 0, s.color[3]};
@@ -161,5 +164,17 @@ bool reads_kept(const Affine2d& m) {
   if (std::fabs(m[0] * m[2] + m[1] * m[3]) > kEven * scale * other) return false;
   return std::fabs(scale - other) <= kEven * scale || std::min(std::fabs(m[0]), std::fabs(m[1])) <= kEven * scale;
 }
+
+namespace {
+bool passes(const Draw2& d) {
+  return d.blend == schema::BlendMode::Plus || d.brightness > 1 || (d.picture && d.picture->soft && d.picture->soft->content && may_pass_white(*d.picture->soft->content));
+}
+bool adds(const DrawGroup& g) { return g.blend == schema::BlendMode::Plus; }
+}  // namespace
+
+bool may_pass_white(const OverlayStep& s) {
+  return std::ranges::any_of(s.groups, adds) || std::ranges::any_of(s.draws, [](const Draw2* d) { return passes(*d); });
+}
+bool may_pass_white(const PictureContent& c) { return std::ranges::any_of(c.groups, adds) || std::ranges::any_of(c.draws, passes); }
 
 }  // namespace palladion::scene

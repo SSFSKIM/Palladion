@@ -28,7 +28,7 @@ Drawn solidOf(uint4 v, float keep, uint what) {
 }
 
 // Is the mean of blends the blend of the means (paint.h)? Under any other a tile's pixels are complex from one edge on.
-bool linearBlend(uint mode) { return PAINTS == 0 || mode == BLEND_NORMAL || mode == BLEND_SCREEN || mode == BLEND_MULTIPLY || mode == BLEND_ATOP; }
+bool linearBlend(uint mode) { return PAINTS == 0 || BLEND_LINEAR(mode); }
 
 #if PAINTS
 static const uint BLEND_SCALE = 9u;  // no draw's: the colour below times the alpha (a mask)
@@ -193,7 +193,7 @@ struct Place {
             uint4* w = (uint4*)(table + row.more());
             u = asfloat(w[PLACE_U / 4]);
             v = asfloat(w[PLACE_V / 4]);
-        } else if ((what & PAINT_BENT) != 0u) {
+        } else if ((what & (PAINT_BENT | PAINT_LIT)) != 0u) {
             u.w = asfloat(table[row.more() + PLACE_REACH]);
         }
     }
@@ -229,9 +229,10 @@ struct Place {
         return max(min(rootOf(slope), 2.0f * u.w), asfloat(0x35800000u));
     }
 };
-uint4 shown(float4 c, uint what, float opacity) {
+// `by`: the opacity, with the light on its colours.
+uint4 shown(float4 c, uint what, float4 by) {
     const float alpha = (what & PAINT_OPAQUE) != 0u ? 1.0f : clamp(c.w * kWhole, 0.0f, 1.0f);
-    return fixed4Of(float4(clamp(c.xyz * kWhole, float3(0.0f), float3(alpha)), alpha) * opacity);
+    return fixed4Of(float4(clamp(c.xyz * kWhole, float3(0.0f), float3(alpha)), alpha) * by);
 }
 
 // Without RARE of one that is not PAINT_RARE.
@@ -245,7 +246,9 @@ uint4 gradientAt<let RARE : bool>(uint* table, Row row, float2 pixel) {
     float4 c = float4(0.0f);
     const bool plain = (!RARE || (place.what & PLACE_PLAIN) != 0u) && list.plain(t, c);
     if (RARE && !plain) c = list.mean(t, place.extent(at));
-    return shown(c, place.what, asfloat(row.color.w));
+    float4 by = float4(asfloat(row.color.w));
+    if (RARE && (place.what & PAINT_LIT) != 0u) by.xyz = by.w * asfloat(table[row.more() + PLACE_LIGHT]);
+    return shown(c, place.what, by);
 }
 
 // The weights of three by three cells and of their slopes.
@@ -411,7 +414,9 @@ uint4 alphasAt(uint4* places, Row row, uint2 pixel, float2 p) {
 #include "coverage2d_form.slang"
 #include "coverage2d_layer.slang"
 
-uint4 blend(uint mode, uint4 d, uint4 s) {
+uint4 blend(uint named, uint4 d, uint4 s) {
+    const bool above = BLEND_IS_ABOVE(named);
+    const uint mode = above ? named - 8u : named;
     if (mode == BLEND_NORMAL) {
         if (s.w == kOne) return s;
         return min(over(d, s), kOne);  // a group's picture can hold more light than its alpha
@@ -423,11 +428,19 @@ uint4 blend(uint mode, uint4 d, uint4 s) {
     uint4 r = uint4(0u);
     // Neither loop nor switch is unrolled, here and where fragments are blended: each copy costs the driver a second.
     [loop] for (uint k = 0u; k < 3u; ++k) {
-        const uint cs = k == 0u ? s.x : k == 1u ? s.y : s.z, cb = k == 0u ? d.x : k == 1u ? d.y : d.z;
+        uint cs = k == 0u ? s.x : k == 1u ? s.y : s.z, cb = k == 0u ? d.x : k == 1u ? d.y : d.z, rest = 0u;
+        const bool split = above && mode != BLEND_MULTIPLY;
+        if (split) {  // the formulas are for what lies up to white
+            const uint over_ = cs, under = cb;
+            const uint even = ~((1u << ABOVE_BITS) - 1u);  // so that what paints nothing leaves the colour below as it is
+            cs = min(over_ << ABOVE_BITS, as_ & even), cb = min(under << ABOVE_BITS, ab & even);
+            const uint left = under - (cb >> ABOVE_BITS);
+            rest = over_ - (cs >> ABOVE_BITS) + (mode == BLEND_SCREEN ? left : mulFixed(left, kOne - as_ + cs));
+        }
         const uint in_ = min(cb, ab), own = min(cs, as_), a = mulFixed(cs, ab), b = mulFixed(cb, as_);
         uint t = 0u;
         if (mode == BLEND_SCREEN) t = a + b - min(mulFixed(cs, cb), b);
-        else if (mode == BLEND_MULTIPLY) t = mulFixed(cs, cb);
+        else if (mode == BLEND_MULTIPLY) t = mulFixed(above ? cs << ABOVE_BITS : cs, cb);
         else if (mode == BLEND_DARKEN) t = min(a, b);
         else if (mode == BLEND_LIGHTEN) t = max(a, b);
         else if (mode == BLEND_OVERLAY) {
@@ -445,7 +458,9 @@ uint4 blend(uint mode, uint4 d, uint4 s) {
             }
             t = mulFixed(t, ab);
         }
-        t = min(t + mulFixed(cs, kOne - ab) + mulFixed(cb, kOne - as_), kOne);
+        t = t + mulFixed(cs, kOne - ab) + mulFixed(cb, kOne - as_);
+        if (split) t = ((t + (1u << ABOVE_BITS >> 1)) >> ABOVE_BITS) + rest;
+        t = min(t, kOne);
         if (k == 0u) r.x = t;
         else if (k == 1u) r.y = t;
         else r.z = t;

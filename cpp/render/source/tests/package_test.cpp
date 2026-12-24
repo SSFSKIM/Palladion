@@ -22,6 +22,7 @@
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/shadows/shadows.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/view.h"
@@ -411,8 +412,8 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   EXPECT_EQ(views, 8u);
   ASSERT_TRUE(frame->contexts[0]->producers.expressions);
   EXPECT_EQ(frame->contexts[0]->producers.expressions->groups().size(), 2u);
-  EXPECT_EQ(frame->contexts[0]->producers.view->view3d.surfaces.size(), 3u);
-  EXPECT_EQ(frame->contexts[0]->producers.view->view3d.surface_groups, 2u);
+  EXPECT_EQ(frame->contexts[0]->producers.view->view3d.list->surfaces.size(), 3u);
+  EXPECT_EQ(frame->contexts[0]->producers.view->view3d.list->surface_groups, 2u);
 
   graph::InstanceContext ctx;
   ctx.device = device.get();
@@ -435,6 +436,72 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   std::string declined;
   for (const auto& unit : made.instance->units) recycled += unit.recycling.views, declined += "[" + unit.recycling.declined + "]";
   EXPECT_EQ(recycled, 8u) << declined;
+}
+
+// Frame 0's refusal, and the kinds of its graph's nodes, by a source on a device with rays or without.
+std::pair<std::string, std::set<std::string>> graph_of(eval::test::Package& p, gpu::DeviceClass c, bool rays) {
+  p.t().root = p.frames(1);
+  auto package = eval::test::build(p);
+  if (!package) return {"no package", {}};
+  ir::Diagnostics diag;
+  const auto shared = std::make_shared<SceneWorkers>(scene::OpenedScene::open(std::move(package->file), diag));
+  auto device = gpu::trace::TraceDevice::running(c);
+  loop::Engine engine(*device, {});
+  Parts parts;
+  parts.rays = rays;
+  const auto registry = make_registry(c, parts);
+  auto facts = gpu::trace::factsFor(c);
+  facts.rays.enabled = rays;
+  std::string why;
+  auto resolved = graph::resolve_preset(graph::builtin_preset("preview", *registry).value(), *registry, c, facts, &why);
+  EXPECT_TRUE(resolved) << why;
+  PackageSource source(shared, {0}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), engine.residents());
+  const auto frame = source.describe(0, 0);
+  std::set<std::string> kinds;
+  if (frame->graph)
+    for (const auto& node : frame->graph->nodes()) kinds.insert(node.kind->id);
+  return {frame->refusal, kinds};
+}
+
+// A lamp that casts puts its shadows into the graph where the device has rays. A Vulkan device without refuses the frame by
+// name; a Mac's registry has no such nodes, and draws the lamp as it did before.
+TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
+  eval::test::Package p;
+  p.camera();
+  p.mesh(0);
+  p.light(0, schema::LightKind::Directional);
+  const auto [with, nodes] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
+  EXPECT_EQ(with, "");
+  for (const char* kind : {"engine.surfaces", "engine.scene_rays", "engine.lamp_shares", "engine.lit3d"}) EXPECT_TRUE(nodes.contains(kind)) << kind;
+  EXPECT_FALSE(nodes.contains("engine.sky_light") || nodes.contains("engine.key_light") || nodes.contains("engine.surfaces.front"));
+  const auto [without, unasked] = graph_of(p, gpu::DeviceClass::VulkanCore, false);
+  EXPECT_EQ(without, "");
+  EXPECT_FALSE(unasked.contains("engine.scene_rays") || unasked.contains("engine.lamp_shares"));
+  const auto [mac, there] = graph_of(p, gpu::DeviceClass::AppleTile, false);
+  EXPECT_EQ(mac, "");
+  EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));
+}
+
+// So does the light from all round, which no device refuses, and what is seen through is asked for apart.
+TEST_F(PackageTest, TheLightFromAllRoundIsInTheGraphOfADeviceWithRays) {
+  for (const auto kind : {schema::LightKind::Sky, schema::LightKind::Environment, schema::LightKind::Fill}) {
+    eval::test::Package p;
+    p.camera();
+    p.mesh(0);
+    const auto pane = p.mesh(0);
+    for (const auto n : {pane - 1, pane}) p.pkg->composition->nodes[n]->domain = schema::RadiometricDomain::SceneReferred;
+    p.base(pane, schema::PropertyId::Opacity, eval::test::constant({.5}));
+    p.base(p.light(0, kind), schema::PropertyId::Illuminance, eval::test::constant({1}));
+    const auto [with, nodes] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
+    EXPECT_EQ(with, "");
+    for (const char* one : {"engine.sky_light", "engine.key_light", "engine.surfaces.front", "engine.lit3d"}) EXPECT_TRUE(nodes.contains(one)) << one;
+    EXPECT_FALSE(nodes.contains("engine.lamp_shares"));
+    for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+      const auto [without, there] = graph_of(p, c, false);
+      EXPECT_EQ(without, "");
+      EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));
+    }
+  }
 }
 
 // A `master` preset draws a scene's surfaces with kernels of their own: it is the same preset for every scene, and all
@@ -461,6 +528,78 @@ TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
 }
 
 // A scene that reads its clock could change at any frame, so the scene proves none equal; the caller's keys may.
+// Until its passes are here, a frame with a layer in the world is refused by name, and none is drawn without it; those
+// around it are described as ever.
+TEST_F(PackageTest, AFrameWithALayerInTheWorldIsRefusedByName) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  eval::test::Package p;
+  p.t().root = p.frames(10);
+  const auto camera = p.camera();
+  p.base(camera, P::VerticalFov, constant({0.4}));
+  p.base(camera, P::Translation, constant({0, 0, 20}));
+  const auto view = p.group(), layer = p.group(view), square = p.path(layer, eval::test::unit_square());
+  p.pkg->composition->view_group = view;
+  p.base(square, P::FillOpacity, constant({1}));
+  auto entry = std::make_unique<schema::WorldLayerT>();
+  entry->laid_out_at = std::make_unique<schema::TimeAnchor>(schema::TimeAnchorKind::SceneStart, 0);
+  p.pkg->composition->nodes[layer]->world.push_back(std::move(entry));
+  p.base(layer, P::Distance, constant({10}));
+  const auto from = p.elastic(0);
+  p.t().root = p.par({p.t().root, p.seq({p.frames(5), from})});
+  p.tween(layer, P::WorldChoice, from, constant({0}), constant({1}));
+  const auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+  ASSERT_TRUE(scene) << eval::test::messages(diag);
+  EXPECT_TRUE(scene->has_world());
+  EXPECT_FALSE(scene->shows_world(4));
+  EXPECT_TRUE(scene->shows_world(5));
+  Describer describer(scene);
+  const Blur blur{.shutter = {8, 180}, .only_3d = true};
+  EXPECT_TRUE(describer.describe(4, blur, diag)) << eval::test::messages(diag);
+  EXPECT_FALSE(describer.describe(5, blur, diag));
+  EXPECT_NE(eval::test::messages(diag).find("a layer stands in the world, which no pass draws yet"), std::string::npos) << eval::test::messages(diag);
+}
+
+// A drawing's brightness is its draw's, also where the frame reads the drawing from a picture: one kept because it holds
+// still in a space that moves, or the blurred picture of a node.
+TEST_F(PackageTest, ABrightnessInsideAPictureIsItsDraws) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  for (const bool soft : {false, true})
+    for (const bool dim : {false, true}) {
+      eval::test::Package p;
+      p.t().root = p.frames(60);
+      const auto space = p.group();
+      std::uint32_t above = space;
+      if (soft) {
+        above = p.group();
+        p.pkg->composition->nodes[above]->part = schema::Part::Source;
+        p.whole_picture(space, p.soft_picture(above, {0.1, 0.1}));
+      }
+      for (int k = 0; k < 12; ++k) {
+        const auto square = p.path(above, eval::test::unit_square());
+        p.base(square, P::Scale, constant({12, 8, 1}));
+        p.base(square, P::FillOpacity, constant({0.5}));
+        if (dim) p.base(square, P::Brightness, constant({0.5}));
+      }
+      p.tween(space, P::Translation, p.t().root, constant({0, 0, 0}), constant({3, 0, 0}));
+      const auto package = eval::test::build(p);
+      ASSERT_TRUE(package);
+      ir::Diagnostics diag;
+      const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+      ASSERT_TRUE(scene) << eval::test::messages(diag);
+      Describer describer(scene);
+      const auto d = describer.describe(30, {.shutter = {1, 180}, .layers = true}, diag);
+      ASSERT_TRUE(d) << eval::test::messages(diag);
+      ASSERT_EQ(d->overlay[0]->draws.size(), 1u) << "one picture has them all";
+      ASSERT_TRUE(d->overlay[0]->draws[0]->picture && d->overlay[0]->draws[0]->picture->soft);
+      for (const scene::Draw2& in : d->overlay[0]->draws[0]->picture->soft->content->draws) EXPECT_EQ(in.brightness, dim ? 0.5f : 1.f) << soft;
+    }
+}
+
 TEST_F(PackageTest, TheCallersKeysJoinWhatTheSceneCannotProve) {
   auto device = gpu::trace::TraceDevice::running(cls);
   loop::Engine engine(*device, {});

@@ -29,7 +29,7 @@ LENGTH = 10.0
 scene = Scene(fps=60, background=(0.64, 0.78, 1.0))
 
 # ---------------------------------------------------------------- lamps: all of them, in one place
-sun = Light(kind="directional", key="sun")  # becomes a low sun through the windows, (-0.81, -0.39, 0.43), 0.8 degrees wide
+sun = Light(kind="directional", key="sun", casts_shadows=True)  # becomes a low sun through the windows, (-0.81, -0.39, 0.43), 0.8 degrees wide
 sun.rotation = (0.23, -0.48, 0.0, math.sqrt(1 - 0.23**2 - 0.48**2))
 sun.color, sun.illuminance = (1.0, 0.92, 0.79), 2.6
 ambient = Light(kind="environment", key="ambient")  # becomes the sky, and a warm fill darkened where things are close
@@ -49,6 +49,9 @@ for mesh in json.loads(gzip.decompress((ROOT / "perf/c11/library/classroom/geome
         name, triangles, colour["DeskTop"] = "DeskRim", triangles[~level], mesh["color"]
     shapes[name].append((points, triangles))
     colour[name] = mesh["color"]
+# The model has no roof, and its beams and pillars are open above the ceiling: without one the sun falls into them and out at
+# their seams with the walls.
+shapes["Walls"].append((np.array([(x, y, 3.05) for x, y in ((-4.517, -5.981), (4.517, -5.981), (4.517, 5.981), (-4.517, 5.981))]), np.array([(0, 1, 2), (0, 2, 3)])))
 for name, parts in shapes.items():
     metalness, roughness = (0.8, 0.32) if name in METAL else (0.0, 0.68)
     scene.add(Mobject(solid(join(*parts), colour[name], name, crease=CREASE.get(name, 20), metalness=metalness, roughness=roughness)))

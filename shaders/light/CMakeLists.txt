@@ -20,6 +20,6 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${_tier1}/tier1_scene.slang" "${_tier1}/half16.slang" "${_tier1}/tier1_geometry.slang")
 
 pld_gpu_shader_library(pld_light_check_shaders NAMESPACE palladion::render::light::check
-  SOURCES lamps_check.slang INCLUDES "${_gen}")
+  SOURCES lamps_check.slang INCLUDES "${_gen}" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_light_check_exact_shaders NAMESPACE palladion::render::light::check_exact NO_CONTRACT
-  SOURCES lamps_check.slang INCLUDES "${_gen}")
+  SOURCES lamps_check.slang INCLUDES "${_gen}" "${CMAKE_SOURCE_DIR}/shaders/common")

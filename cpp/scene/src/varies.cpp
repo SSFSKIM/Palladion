@@ -26,7 +26,9 @@
 #include <cmath>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
+#include "frame_layers.h"
 #include "program.h"
 
 namespace palladion::scene::detail {
@@ -38,7 +40,7 @@ using P = S::PropertyId;
 
 constexpr P kShows = P(eval::kPropertyCount);  // in Scratch::properties, the bit beyond the last property
 
-constexpr P kFadeProps[] = {P::Visible, P::Opacity};
+constexpr P kFadeProps[] = {P::Visible, P::Opacity, P::Brightness};
 constexpr PropertySet kTransformSet = [] {
   PropertySet out(kTransformProps);
   out.add(P::Choice);
@@ -238,6 +240,11 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     switch (entry.channel) {
       case S::ReadChannel::Property:  // that property's step (and a morph style's progress)
         break;
+      case S::ReadChannel::Seen:  // the steps of the eye and of the node's place; a layout is a constant
+        break;
+      case S::ReadChannel::PlaceIn:  // as World in a frame, of both nodes
+        for (const std::uint32_t n : {entry.node, entry.frame}) chain(std::int32_t(n), eval::layout_space(*e.pkg->composition(), n), d.placed);
+        break;
       case S::ReadChannel::World:
         // In the world frame, the node's transform step. In a frame, the locals of the node and
         // its ancestors below the frame (their transform properties' steps, in read_steps), and
@@ -373,6 +380,103 @@ bool Varies::own_changes(std::uint32_t slot, std::vector<Change>& out, std::vect
     for (std::uint32_t n : reads_[r].placed) take_placement(n);
   }
   return false;
+}
+
+// Whether light goes through a surface by what this image says, so that another place of it is as good as another shape.
+static bool thins(const eval::NodePrep::MapPrep& m) {
+  return m.kind == schema::SurfaceMapKind::Cut || (m.kind == schema::SurfaceMapKind::Color && m.alpha);
+}
+
+std::vector<std::vector<std::uint32_t>> Varies::waits() const {
+  // As step_varies has it, a step at a time.
+  std::vector<std::vector<std::uint32_t>> own(e_.nodes.size()), out(e_.order.size());
+  for (std::uint32_t s : ever_) own[e_.order[s].node].push_back(s);
+  for (std::uint32_t s : ever_) {
+    const EvalStep& step = e_.order[s];
+    const eval::NodePrep& p = e_.nodes[step.node];
+    std::vector<std::uint32_t>& to = out[s];
+    for (std::uint32_t r : step.reads)
+      if (r < reads_.size())
+        for (std::uint32_t d : reads_[r].steps)
+          if (ever_flag_[d]) to.push_back(d);
+    const auto properties = [&](std::span<const P> ids) {
+      for (std::uint32_t d : own[step.node])
+        if (e_.order[d].kind == Kind::Property && std::find(ids.begin(), ids.end(), e_.order[d].property) != ids.end()) to.push_back(d);
+    };
+    const auto step_of = [&](std::uint32_t node, Kind kind) {
+      for (std::uint32_t d : own[node])
+        if (e_.order[d].kind == kind) to.push_back(d);
+    };
+    switch (step.kind) {
+      case Kind::Property:
+        if (p.morph && eval::is_morph_style(step.property)) {
+          constexpr P progress[] = {P::MorphProgress};
+          properties(progress);
+        }
+        break;
+      case Kind::Transform:
+        properties(kTransformProps);
+        if (p.parent >= 0) step_of(std::uint32_t(p.parent), Kind::Transform);
+        break;
+      case Kind::Paint:
+        properties(kPaintProps);
+        if (p.parent >= 0) step_of(std::uint32_t(p.parent), Kind::Paint);
+        break;
+      case Kind::Geometry:
+        properties(kGeometryProps);
+        if (p.curve) step_of(step.node, Kind::Transform);
+        break;
+      case Kind::Gradient:
+        for (const auto& m : p.maps)
+          if (thins(m))
+            for (std::uint32_t d : own[m.paint->node])
+              if (e_.order[d].kind == Kind::Property && std::ranges::find(eval::kImageProps, e_.order[d].property) != std::end(eval::kImageProps)) to.push_back(d);
+        break;
+      default: break;
+    }
+  }
+  return out;
+}
+
+std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> nodes) const {
+  std::vector<Changes> out(nodes.size());
+  const auto after = waits();
+  std::vector<std::int32_t> slot_of(e_.order.size(), -1);
+  for (std::uint32_t slot = 0; slot < ever_.size(); ++slot) slot_of[ever_[slot]] = std::int32_t(slot);
+  std::vector<std::vector<std::uint32_t>> own(e_.nodes.size());
+  for (std::uint32_t s : ever_)
+    if (const Kind k = e_.order[s].kind; k == Kind::Transform || k == Kind::Paint || k == Kind::Geometry ||
+        (k == Kind::Gradient && std::ranges::any_of(e_.nodes[e_.order[s].node].maps, thins)))
+      own[e_.order[s].node].push_back(s);
+  std::vector<std::uint32_t> seen(e_.order.size(), 0), stack, placed;
+  for (std::uint32_t n = 0; n < nodes.size(); ++n) {
+    stack = own[nodes[n]];
+    while (!stack.empty() && !out[n].always) {
+      const std::uint32_t s = stack.back();
+      stack.pop_back();
+      if (std::exchange(seen[s], n + 1) == n + 1) continue;
+      out[n].always = own_changes(std::uint32_t(slot_of[s]), out[n].at, placed);
+      stack.insert(stack.end(), after[s].begin(), after[s].end());
+    }
+  }
+  return out;
+}
+
+std::vector<std::uint32_t> Varies::placing(std::uint32_t node) const {
+  const auto after = waits();
+  std::vector<char> seen(e_.order.size(), 0);
+  std::vector<std::uint32_t> stack, out;
+  for (std::uint32_t s : ever_)
+    if (e_.order[s].node == node && (e_.order[s].kind == Kind::Transform || e_.order[s].kind == Kind::Property)) stack.push_back(s);
+  while (!stack.empty()) {
+    const std::uint32_t s = stack.back();
+    stack.pop_back();
+    if (std::exchange(seen[s], 1)) continue;
+    out.push_back(s);
+    stack.insert(stack.end(), after[s].begin(), after[s].end());
+  }
+  std::sort(out.begin(), out.end());
+  return out;
 }
 
 void Varies::index_nodes() {
@@ -622,14 +726,14 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
       if (!C || !under_[i]) {
         out = out || (up >= 0 && sc.paint[std::size_t(up)]);
         sc.paint[at] = out;
-        // The Visible and Opacity part, which a node under the group inherits as a real change.
+        // The part of Visible, Opacity and Brightness, which a node under the group inherits as a real change.
         if (C)
           sc.paint_vo[at] = own || props.any(kFadeSet) ||
                             (up >= 0 && sc.paint_vo[std::size_t(up)]);
         break;
       }
       // D19, under the group: the group's (or an ancestor's) StrokeScale alone is carried; its
-      // Visible and Opacity, and any paint property below the group, are real.
+      // Visible, Opacity and Brightness, and any paint property below the group, are real.
       const bool child = std::uint32_t(p.parent) == group_;
       out = out || (up >= 0 && (child ? sc.paint_vo[std::size_t(up)] : sc.paint[std::size_t(up)]));
       sc.paint[at] = out;
@@ -879,7 +983,7 @@ void Varies::runs(std::int64_t first, std::int64_t end, const eval::Shutter& shu
   for (std::int64_t f = first; f < end; ++f) {
     bool holds = !never && f > first && grid.frame_in_range(f - 1) && grid.frame_in_range(f);
     if (holds) {
-      const std::int64_t from = grid.frame_start(f - 1), to = eval::step_time(grid, f, shutter, shutter.steps - 1);
+      const std::int64_t from = grid.frame_start(f - 1), to = eval::last_instant(e_, f, shutter);
       if (!presence_) {
         while (at < changes_.size() && changes_[at].last <= from) ++at;
         holds = at == changes_.size() || changes_[at].first > to;

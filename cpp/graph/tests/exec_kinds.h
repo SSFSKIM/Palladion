@@ -65,7 +65,7 @@ bool fused(Registry& r, std::string id, std::vector<ChainLink> chain, bool no_co
 ///   t.overlay     RGBA16Float colour, R32Uint coverage (a stand-in for Y5), roundHalf
 ///   t.readback8   4-byte records in Readback memory (an output the CPU reads)
 ///   t.surface8    one RGBA8Unorm plane of an encoder surface
-void register_test_forms(Registry& r);
+void register_test_forms(Registry& r, bool lies_as_inputs = false);
 
 /// Beside the kinds of test_kinds.h, the kinds the executable tests need:
 ///   t.tint, t.offset   stage 6 pointwise: `in`; `colour` (3 floats) / `amount`
@@ -100,6 +100,7 @@ struct ExecOptions {
   /// The graph tuning fields (register_graph_tuning); false leaves a registry with none, whose plans read every field at
   /// its fallback.
   bool tuning = true;
+  bool lies_as_inputs = false;  // the products of form t.rgba16 do (Form::lies_as_inputs)
   /// For a kind it answers, the implementation registered in place of the usual one (a seeded bad implementation).
   std::function<std::optional<Implementation>(const std::string& kind)> replace;
   /// Called with the id and the executable of each implementation and fused form register_exec (or, for a world of
