@@ -207,7 +207,7 @@ WorldReads read_world(const scene::FrameDescription& frame, int width, int heigh
                       std::shared_ptr<coverage2d::SoftStore> soft, std::uint64_t most) {
   std::vector<ir::Hash> afresh;
   for (;;) {
-    auto world = frame_world(frame, width, height, resources, store->cells(), afresh);
+    auto world = frame_world(frame, width, height, resources, store->cells(), afresh, most / 5 * 2);
     if (!world) return {};
     std::vector<LayerName> names;  // once each
     const auto add = [&](const std::vector<LayerName>& more) {
@@ -225,13 +225,15 @@ WorldReads read_world(const scene::FrameDescription& frame, int width, int heigh
     for (const auto& some : unknown) store->share(some.size(), [&](std::size_t i) { data->facts(*some[i], resources); });
     std::map<ir::Hash, std::uint64_t> bytes;
     std::uint64_t all = 0;
+    for (const Copy& c : world->copies)
+      if (!c.drawn) bytes[c.name.content] += 4 * c.words(), all += 4 * c.words();
     for (const LayerName& n : names) {
       const auto facts = data->facts(n, resources);
       if (!facts || !facts->error.empty()) continue;  // the lowering says what is wrong with it
       const std::uint64_t part = 4 * (std::uint64_t(facts->place.first()) + facts->words);
       bytes[n.content] += part, all += part;
     }
-    if (all <= most) return {world, data};
+    if (all <= most || bytes.empty()) return {world, data, all};
     afresh.push_back(std::ranges::max_element(bytes, {}, [](const auto& b) { return b.second; })->first);
   }
 }
