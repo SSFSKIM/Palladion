@@ -3304,7 +3304,8 @@ class SoftPicture(object):
     # Of a tinted one: one less that alpha (an inner shadow). In it a paint counts as opaque however faint it is, for the
     # shadow inside a pane of glass is a card's: a colour, a FormPaint with a base, and a gradient that is clear nowhere; one
     # that is clear somewhere, as a halo, counts by its strongest stop, and an image by its own alpha. What comes or goes
-    # (Opacity, LayerOpacity), a SoftPicture, a FieldPaint and light without a base count as they show.
+    # (Opacity, LayerOpacity), a SoftPicture, a FieldPaint and light without a base count as they show; an Edge is as soft, and
+    # its colours don't count.
     # SoftPicture
     def Inverse(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
