@@ -189,6 +189,8 @@ std::vector<std::string> shown_without(const Elements& e, const S::Composition& 
     }
   }
   for (std::size_t k = 0; k < out.size(); ++k) out[k] += ". Cells: " + cells(in[k]);
+  for (std::uint32_t i = 0; i < n; ++i)
+    if (e.nodes[i]->kind_type() == S::NodeKind::SampledField && !said[i] && !below[i]) out.push_back("Numbers on a grid, " + e.where(i));
   return out;
 }
 
@@ -232,11 +234,14 @@ std::string claims_listed(const Elements& e, const S::Composition& c, const std:
         if (node >= e.nodes.size()) continue;
         std::string name, what;
         std::vector<std::uint32_t> shows;
-        if (const auto* table = e.nodes[node]->kind_as_Table()) {
-          name = "Rows";
+        const auto* table = e.nodes[node]->kind_as_Table();
+        const auto* field = e.nodes[node]->kind_as_SampledField();
+        if (table || field) {
+          name = table ? "Rows" : "Numbers on a grid";
           for (std::uint32_t i = 0; i < e.nodes.size(); ++i)
             if (const auto* copies = e.nodes[i]->kind_as_Copies(); copies && copies->table() == node) shows.push_back(i);
-          if (table->columns() && a->column() < table->columns()->size()) what = line(table->columns()->Get(a->column())->name());
+          if (const auto* columns = table ? table->columns() : field->columns(); columns && a->column() < columns->size())
+            what = line(columns->Get(a->column())->name());
         } else {
           if (e.nodes[node]->kind_type() == S::NodeKind::ImagePaint && e.nodes[node]->parent() >= 0) {
             node = std::uint32_t(e.nodes[node]->parent());
