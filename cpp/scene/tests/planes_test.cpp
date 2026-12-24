@@ -229,6 +229,68 @@ TEST(ScenePlanes, WhatLiesOnAGroundGoesWithIt) {
 }
 
 /// A ground, or a card that turns, gets another entry: nothing on it moves then, and all goes on with the new plane.
+TEST(ScenePlanes, WhatLiesInPlanComesToTheGroundsPlaces) {
+  // Laid there while the frame is zoomed, moved and turned, which its ground was not laid out with.
+  Planes w;
+  const auto ground = w.floor(10), cover = w.s.group(w.view);
+  w.entry(cover, S::Stands::World, w.span(6, 5)), w.s.base(cover, P::WorldChoice, constant({1}));
+  w.on_plane(cover, S::LayerPlane::InPlan, 0, {1, 1}), w.on(cover, ground, true);
+  for (const auto l : {ground, cover}) w.square(l);
+  const auto change = w.span(0, 5);
+  w.s.tween(w.view, P::Scale, change, constant({1, 1, 1}), constant({2, 2, 1}));
+  w.s.tween(w.view, P::Translation, change, constant({0, 0, 0}), constant({1, 2, 0}));
+  w.s.tween(w.view, P::Angle, change, constant({0}), constant({0.5}));
+  w.s.tween(w.camera, P::Translation, w.span(8, 5), constant({0, 0, 20}), constant({3, 0, 18}));
+  const Opened o = opened(w, 20);
+  const auto d = described(o, 15);
+  if (!d) return;
+  ASSERT_EQ(d->scene3->cards.size(), 2u);
+  for (const Point p : {Point{0, -3}, {2, 5}, {-3, 1}}) {
+    const Seen on = seen(*d, d->scene3->cards[0], p);
+    expect_at(seen(*d, d->scene3->cards[1], p), on.at, on.z);
+  }
+}
+
+/// Four on one another, of which the first three are laid out again, on another plane or as they are: under a camera that
+/// rests, all that lies above stays where it was seen, whatever the order.
+TEST(ScenePlanes, EveryGroundBelowCarriesWhatLiesOnIt) {
+  for (const auto& [a, b, c] : {std::array{6, 9, 12}, {12, 9, 6}, {9, 12, 6}, {6, 12, 9}, {8, 8, 8}, {8, 8, 12}, {12, 8, 8}, {8, 12, 8}}) {
+    SCOPED_TRACE(std::to_string(a) + " " + std::to_string(b) + " " + std::to_string(c));
+    Planes w;
+    std::vector<std::uint32_t> all{w.floor(10)};
+    for (int k = 0; k < 3; ++k) {
+      const auto l = w.s.group(w.view);
+      w.entry(l, S::Stands::World, w.span(1 + k, 0)), w.s.base(l, P::WorldChoice, constant({1}));
+      w.on_plane(l, S::LayerPlane::AsSeen, 0, {0, -3}), w.on(l, all.back(), true);
+      all.push_back(l);
+    }
+    const std::array moments{a, b, c};
+    for (std::size_t k = 0; k < 3; ++k) {
+      const auto at = w.span(moments[k], 0);
+      w.entry(all[k], S::Stands::World, at, k > 0);
+      w.on_plane(all[k], S::LayerPlane::AsSeen, 1, {0, -2});
+      if (k) w.on(all[k], all[k - 1], true, 1);
+      w.s.tween(all[k], P::WorldChoice, at, constant({1}), constant({2}));
+    }
+    w.s.tween(all[0], P::Distance, w.span(a, 0), constant({10}), constant({15}));
+    w.s.tween(all[0], P::PlaneTurn, w.span(a, 0), turn(0, -kRight), turn(0, -1));
+    for (const auto l : all) w.square(l);
+    w.s.tween(w.camera, P::Translation, w.span(0, 4), constant({0, 0, 20}), constant({2, 1, 18}));
+    const Opened o = opened(w, 20);
+    const auto before = described(o, 5), after = described(o, 15);
+    if (!before || !after) return;
+    ASSERT_EQ(before->scene3->cards.size(), 4u);
+    ASSERT_EQ(after->scene3->cards.size(), 4u);
+    for (std::size_t k = 1; k < 4; ++k)
+      for (const Point p : {Point{0, -3}, {2, -2}, {-3, -5}}) {
+        const Seen then = seen(*before, before->scene3->cards[k], p), now = seen(*after, after->scene3->cards[k], p);
+        EXPECT_NEAR(now.at[0], then.at[0], 1e-4) << k;
+        EXPECT_NEAR(now.at[1], then.at[1], 1e-4) << k;
+        EXPECT_GT(std::fabs(now.z - then.z), 0.1) << k;
+      }
+  }
+}
+
 TEST(ScenePlanes, ANewEntryBeginsAsTheOneBeforeIsSeen) {
   Planes w;
   const auto ground = w.floor(10), cover = w.s.group(w.view);
