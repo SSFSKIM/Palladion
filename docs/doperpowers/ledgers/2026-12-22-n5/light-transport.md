@@ -58,8 +58,14 @@ them. Display cards that lean, that move or that the 2D front passes refuse are 
 paths, and are what it is for; lit cards are too, and keep the fault. It also heeds the depth that the
 order among cards gives them.
 
-**A card that changes its size a lot in one shutter** (it grows out of nothing, or turns through edge-on).
-One box for all steps would take its padding from the step at which the card is smallest: 6,000 px around
-a 13-px letter where the scale runs from 1e-4 to 0.3. A step that asks for more than 4 times the least
-displacement of any step is therefore left out of the box, and loses samples as before; it shows the mark
-at a quarter of its size or less in some direction. A step at which the card has no area is skipped.
+**A card that changes its size a lot in one shutter**, as one that grows out of nothing. One box for all
+steps would take its padding from the step at which the card is smallest: 6,000 px around a 13-px letter
+where the scale runs from 1e-4 to 0.3. A step that asks for more than 4 times the least displacement of any
+step is therefore left out of the box, and may lose samples as before; it shows the mark at about a quarter of
+its size or less in some direction. A step with a scale of zero is skipped. In perspective a card that turns
+through edge-on brings its horizon into the frame, and keeps its ordinary quads at all steps.
+
+Left as they are, each rare and no worse than the ordinary quads: steps narrow along different axes can all be
+left out (a fast spin of a card seen at a grazing angle); a step at which the mark is already out of the frame
+still counts as the largest; and with the horizon within a thousandth of a degree of the guard, a small mark's
+quad reaches tens of pixels.
