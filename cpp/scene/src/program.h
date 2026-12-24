@@ -703,7 +703,7 @@ struct OpenedScene::Impl {
   /// Per node: a draw in view (D18) whose records its own transform and paint steps do not
   /// rewrite: they mark it moved, and its writer keeps its records unless a property step ran on
   /// it or an ancestor below the view group, or an Opacity or Visible step on the group or above,
-  /// since they were written (Kept). Not a lattice, a curve cut to the view, or a node with a
+  /// since they were written (Kept). Not a lattice, a curve a frame may cut to the view, or a node with a
   /// layout pose or travel on its chain below the group (each reads what moves).
   std::vector<char> moves_only;
   /// Per node: the view group or one of its ancestors (whose Opacity and Visible steps a draw in

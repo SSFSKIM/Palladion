@@ -185,23 +185,15 @@ Bounds path_bounds(const EvaluatedPath& p) {
   return b;
 }
 
-/// Whether a plotted curve's polyline is drawn cut to the box about the view (curve_clip.h;
-/// by the snapshot alone, frame_snapshot.cpp drawn_path), fixed at preparation: Screen
-/// content that can never show a fill. The snapshot draws a fill only where FillOpacity
-/// is above 0 (frame_snapshot.cpp, `draws`, fill_shows), closing the outline to fill it,
-/// so an outline cut into runs would change the fill.
-/// Clipped is only a FillOpacity whose base is a constant not above 0 and that has no
-/// track: every clip kind (a tween, a step, a spring, a progress, expression or
-/// released clip) lives in the property's track, so "no track" is no writer of any
-/// kind. Nor a dashed curve (prepared before this is narrowed): its dashes are laid
-/// along the whole curve, and on a clipped remainder they would slide as the view
-/// moves. A trimmed curve is clipped: the snapshot's cut runs after the trim, which is
-/// taken on the whole curve, so the trim does not slide (curve_clip.h).
+/// Whether some instant may draw the node cut to the box about the view (curve_clip.h; by the snapshot alone,
+/// frame_snapshot.cpp drawn_path), fixed at preparation: Screen content that can draw a plot (SourcePrep::clips) and does
+/// not show a fill all along. NodePrep::clipped says whether an instant does. A trimmed curve is cut too: after the trim,
+/// which is taken on the whole curve and so does not slide (curve_clip.h).
 bool clips_curve(const NodePrep& p) {
   if (p.part == S::Part::Clip) return false;  // its fill region is what it is for
   const ValueSource& fill = p.base[std::size_t(S::PropertyId::FillOpacity)];
-  return p.embedding == S::Embedding::Screen && p.track[std::size_t(S::PropertyId::FillOpacity)] < 0 &&
-         !fill.program && !fill.reads && !(fill.values[0] > 0) && !p.ops.dash;
+  const bool filled = p.track[std::size_t(S::PropertyId::FillOpacity)] < 0 && !fill.program && !fill.reads && fill.values[0] > 0;
+  return p.embedding == S::Embedding::Screen && !filled && p.any_source([](const SourcePrep& s) { return s.clips(); });
 }
 
 // ------------------------------------------------------------------ curves
@@ -648,7 +640,7 @@ bool Preparer::run() {
     }
   }
   if (!tracks()) return false;
-  for (NodePrep& p : e_.nodes) p.clipped_curve = p.clipped_curve && clips_curve(p);
+  for (NodePrep& p : e_.nodes) p.clipped_curve = clips_curve(p);
   groups();
   if (!e_.unbaked.empty() && !unmasked_) {
     e_.reach = NodeReach::of(pkg, d_);
@@ -1282,6 +1274,7 @@ bool Preparer::own_points(std::uint32_t i, const std::string& name, const P& pat
         p.last = std::make_shared<SourcePrep::LastSampling>();
       }
       p.geometry.kind = NodeGeometry::Kind::Path;
+      p.plot = true;
       return true;
     }
     case S::PathSource::SampledCurve: {
@@ -1304,6 +1297,7 @@ bool Preparer::own_points(std::uint32_t i, const std::string& name, const P& pat
       }
       p.local_bounds = path_bounds(*out);
       p.geometry = {NodeGeometry::Kind::Path, {}, std::move(out)};
+      p.plot = true;
       return true;
     }
     case S::PathSource::ExprPath: {  // C3 AD6 (expr_path.h)
@@ -1363,7 +1357,7 @@ bool Preparer::sum(std::uint32_t i, const std::string& what, SourcePrep& p, bool
 }
 
 /// Node i's alternates (a PathSwitch's, a Glyph's outlines), `what` one is called. Which sources may stand here, validation
-/// said (check_switches). None is cut to the view (clipped_curve): the node's drawing is another one at another instant.
+/// said (check_switches).
 bool Preparer::alternates(std::uint32_t i, const flatbuffers::Vector<flatbuffers::Offset<S::PathAlternate>>* alts,
                           const char* what) {
   NodePrep& p = e_.nodes[i];
@@ -1419,9 +1413,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
     case S::PathSource::ExprPath:
     case S::PathSource::LinearPath: return own_points(i, name, path, p);
     case S::PathSource::ParametricCurve:
-    case S::PathSource::SampledCurve:
-      p.clipped_curve = true;  // narrowed once the tracks are known (clips_curve)
-      return own_points(i, name, path, p);
+    case S::PathSource::SampledCurve: return own_points(i, name, path, p);
     case S::PathSource::PathSwitch: {
       p.switches = p.chooses = true;
       return alternates(i, path.source_as_PathSwitch()->alternates(), "alternate");

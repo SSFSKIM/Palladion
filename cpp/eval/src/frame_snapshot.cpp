@@ -490,12 +490,12 @@ class Realizer {
   std::shared_ptr<const EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i, const curve::Affine& map,
                                                   Bounds* bounds = nullptr,
                                                   const std::vector<CutSeam>** seams = nullptr) const {
-    if (!prep(i).clipped_curve || !g_clip_reuse.load(std::memory_order_relaxed)) {
+    if (!prep(i).clipped(n) || !g_clip_reuse.load(std::memory_order_relaxed)) {
       if (seams) *seams = &seams_;
       return drawn_path(e_, n, i, map, bounds, seams ? &seams_ : nullptr);
     }
     Cut& c = cuts_[i];
-    const std::array<double, 2> half = drawn_half_extents(e_, n, i);
+    const std::array<double, 2> half = drawn_half_extents(e_, n, prep(i).drawn(n));
     if (!(c.drawn && c.source == n.geometry.path.get() && same_bits(c.world, n.world) &&
           same_bits(c.local_bounds, n.local_bounds) && same_bits(c.half, half) && same_bits(c.map, map))) {
       c = {n.geometry.path.get(), n.world, n.local_bounds, half, map, nullptr, {}, {}};
@@ -604,7 +604,7 @@ class Realizer {
     in.to_scene = affine2(e_.relative(scene, i, e_.view_group, Activation{}));  // the view map, every call
     std::shared_ptr<const EvaluatedPath> cut;  // a clipped plot's, held while it is read
     if (n.geometry.kind == NodeGeometry::Kind::Path) {
-      if (prep(i).clipped_curve) {
+      if (prep(i).clipped(n)) {
         const std::vector<CutSeam>* seams = nullptr;  // the cut's, held with it
         cut = drawn_once(n, i, map, &in.bounds, &seams);
         if (!cut) return false;
@@ -682,7 +682,7 @@ class Realizer {
   bool keeps_plain(const EvaluatedNode& n, std::uint32_t i, const Mat4& t) const {
     switch (n.geometry.kind) {
       case NodeGeometry::Kind::Path:
-        if (prep(i).clipped_curve) return false;
+        if (prep(i).clipped(n)) return false;
         break;
       case NodeGeometry::Kind::PathResource:
       case NodeGeometry::Kind::Trail: break;
@@ -759,7 +759,7 @@ class Realizer {
       d->opacity = opacity;
       return d;
     };
-    if (fills) {  // the one fill test: a curve that can reach it is never clipped (scene.cpp clips_curve)
+    if (fills) {  // the one fill test: a curve is not clipped where it holds (NodePrep::clipped)
       if (auto d = make(S::PropertyId::FillColor, fill)) {
         d->fill_rule = prep(i).drawn(n).fill_rule;
         out.push_back(std::move(d));
@@ -1361,18 +1361,18 @@ std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, c
                                                 std::vector<CutSeam>* seams) {
   // A clipped curve is Screen content (clips_curve), so only the overlay's draws reach the
   // cut: an in-world card's content is PlanarInWorld, never clipped.
-  if (!e.nodes[i].clipped_curve || n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) {
+  if (!e.nodes[i].clipped(n) || n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) {
     if (bounds) *bounds = n.local_bounds;
     if (seams) seams->clear();
     return n.geometry.path;
   }
   g_clip_entries.fetch_add(1, std::memory_order_relaxed);
-  return clip_curve(n.geometry.path, n.local_bounds, n.world, to_scene, drawn_half_extents(e, n, i), nullptr,
-                    bounds, seams);
+  return clip_curve(n.geometry.path, n.local_bounds, n.world, to_scene, drawn_half_extents(e, n, e.nodes[i].drawn(n)),
+                    nullptr, bounds, seams);
 }
 
-std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const StrokeValues& s, std::uint32_t i) {
-  return curve_clip_half_extents(e.frame_size, stroke_reach(s, e.nodes[i]));
+std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const StrokeValues& s, const SourcePrep& drawn) {
+  return curve_clip_half_extents(e.frame_size, stroke_reach(s, drawn));
 }
 
 double stroke_reach(const StrokeValues& s, const SourcePrep& drawn) {

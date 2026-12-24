@@ -454,7 +454,7 @@ std::shared_ptr<const eval::EvaluatedPath> Writer::drawn_once(const R& r, const 
   // the path's value and exactly what drawn_path reads besides it (the world, the local bounds, the
   // box's half extents, the scene map), by their bits.
   static const std::vector<eval::CutSeam> kNoSeams;  // a path drawn as it is has none
-  if (!prep(i).clipped_curve) {
+  if (!prep(i).clipped(n)) {
     if (seams) *seams = &kNoSeams;
     return drawn_path(e_, r, map, bounds, nullptr, Reader::W4);
   }
@@ -561,7 +561,7 @@ std::optional<GeometryRef> Writer::geometry(const R& r, std::size_t k, const cur
     return generated_at(k, *eval::materialise_trail(*range));
   }
   if (n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) return std::nullopt;
-  const bool clipped = prep(i).clipped_curve;  // a plot cut to the view
+  const bool clipped = prep(i).clipped(n);  // a plot cut to the view
   if (overlay && !ctx_.oracle && o_.constant_geometry[i]) {
     if (!clipped) return constant_geometry(r).ref;
     if (memos && memos->narrow.on()) return narrowed(r, constant_identity(i), true, map);
@@ -1377,7 +1377,7 @@ void Writer::drawn_by(const R& r, std::int64_t time, std::vector<Draw2>& out, co
   // its composed placement differs from that transform in any bit and its cut holds a seam
   // (weld_placed_apart), the draw is written own as at exceptional values: production's transform,
   // scene map and width, so every weld written is placed where the guard tested it.
-  if (place == Place::InView && !by_range && prep(i).clipped_curve &&
+  if (place == Place::InView && !by_range && prep(i).clipped(n) &&
       weld_placed_apart(r, k, *scene, *relative, map)) {
     place = Place::Own;
     by_range = true;
@@ -1556,7 +1556,7 @@ bool Writer::keeps_plain(const R& r, const eval::Mat4& transform) const {
   if (form == eval::RebaseForm::Rebased) return false;
   switch (n.geometry.kind) {
     case NodeGeometry::Kind::Path:
-      if (prep(i).clipped_curve) return false;
+      if (prep(i).clipped(n)) return false;
       break;
     case NodeGeometry::Kind::PathResource:
     case NodeGeometry::Kind::Trail:  // C3 V7: as a resource, its whole polyline's bounds
@@ -1582,7 +1582,7 @@ bool Writer::rebased_draws(const R& rn, const eval::Mat4& transform, std::vector
   in.to_scene = eval::affine2(relative);  // the view map, every call: the seams' decisions read it
   std::shared_ptr<const eval::EvaluatedPath> cut;  // a clipped plot's, held while it is read
   if (n.geometry.kind == NodeGeometry::Kind::Path) {
-    if (prep(i).clipped_curve) {
+    if (prep(i).clipped(n)) {
       const std::vector<eval::CutSeam>* seams = nullptr;  // the cut's, held with it
       cut = drawn_once(rn, map, &in.bounds, source_identity(i, k), &seams);
       if (!cut) return false;

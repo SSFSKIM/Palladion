@@ -34,7 +34,8 @@
 # several sources, each with a look of its own: the writers, the memo's key and the reach of a stroke take the drawn one's
 # (SourcePrep, NodePrep::drawn). A box of one drawing (Read.drawing) waits for what that drawing reads. After its span a
 # change reruns nothing in the evaluator, where varies.cpp still runs its geometry step, whose memo gives the held path.
-frame_snapshot.cpp	71f23606c690ef597c31dbe69501f18d
+# Whether a plot is cut to the view is a question of the instant (NodePrep::clipped, which both writers ask).
+frame_snapshot.cpp	e359afadd894c1c71c3782a5fbf94ac5
 static_path.cpp	2166006a20798268483f472bf5ecd467
 read_dependencies	69a961e6d7b4c9be44d60e1d2b03100e
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits

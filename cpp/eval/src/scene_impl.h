@@ -310,6 +310,7 @@ struct SourcePrep {
   LinearPathPrep linear;
   bool linear_time = false;  // its values read time, themselves or through a read (K1.e)
   bool captured = false;     // it is a captured outline (package.fbs OutlineCapture)
+  bool plot = false;         // it is a ParametricCurve or a SampledCurve
   /// A captured one without its bake: its place in Impl::outlines, whose matrix the evaluator makes (outline_capture.h).
   std::int32_t outline = -1;
   /// With `ops` on a path resource (a Path2D's, a Glyph's outline): its points, which the
@@ -339,6 +340,9 @@ struct SourcePrep {
                                       : S::StrokeT{}.miter_limit;
   }
 
+  /// A frame may cut what it draws to the box about the view (NodePrep::clipped): a plot, but for a dashed one, whose dashes
+  /// are laid along the whole curve and would slide on a clipped remainder as the view moves.
+  bool clips() const { return plot && !ops.dash; }
   /// Its points are made anew at each instant.
   bool per_instant() const { return curve_varies || expr_path.per_instant || linear.per_instant; }
   /// Its expressions read time, themselves or through a read (K1.e).
@@ -377,7 +381,7 @@ struct NodePrep : SourcePrep {
   const Travel* travel_at(std::int64_t frame) const;
 
   bool in_framed_box = false;  // under a box read in a frame (Read.frame): run_geometry's stretch
-  bool clipped_curve = false;  // drawn cut to the box about the view (drawn_path; scene.cpp clips_curve)
+  bool clipped_curve = false;  // some instant may draw it cut to the box about the view (scene.cpp clips_curve; clipped())
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
   std::vector<std::uint32_t> surface_reads;  // the Read leaves its expressions reach
@@ -452,6 +456,11 @@ struct NodePrep : SourcePrep {
     if (alternates.empty()) return *this;
     const auto k = chosen(n);
     return k && *k >= glyph_choices() ? alternates[*k - glyph_choices()] : *this;
+  }
+  /// Whether that instant's drawing is cut to the box about the view (drawn_path): it is a plot, and no fill shows, which
+  /// would close the outline and change with a cut. An outline that is on its way from a plot or to one is none.
+  bool clipped(const EvaluatedNode& n) const {
+    return clipped_curve && drawn(n).clips() && !fill_shows(n[S::PropertyId::FillOpacity][0]);
   }
   /// Whether some source it can draw is one that `f` holds of.
   template <class F>
@@ -1243,7 +1252,7 @@ S::InlinePathT narrowed_path(const EvaluatedPath& p);
 /// stores a trail's head point by itself (N1) narrows it so, and equals the narrowed path there.
 inline S::Vec2f narrowed_point(double x, double y) { return S::Vec2f(static_cast<float>(x), static_cast<float>(y)); }
 /// Node i's Path as the snapshot draws it (frame_snapshot.cpp), before narrowed_path: a
-/// clipped curve (NodePrep::clipped_curve) cut to the box about the view through its world
+/// clipped curve (NodePrep::clipped) cut to the box about the view through its world
 /// transform (curve_clip.h), else its evaluated path itself. The scene keeps the whole
 /// curve for every reader; only the drawing is cut. `to_scene`: the draw's scene map
 /// (draw_scene_map), which the clip's weld tests a cut subpath's ends through (curve_clip.h).
@@ -1261,14 +1270,14 @@ std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, c
 /// and pass it to drawn_path, so what the clip's weld tests and what the stroker reads cannot
 /// drift; and every reuse of a cut keys on it by its bits.
 curve::Affine draw_scene_map(const Mat4& transform, const Mat4* relative);
-/// The half extents of the box drawn_path cuts node i to: curve_clip_half_extents for the
+/// The half extents of the box drawn_path cuts what `drawn` draws to: curve_clip_half_extents for the
 /// composition's frame, grown by the reach of the stroke the snapshot writes (its width,
 /// in frame units, as the writer writes it, halved, times its join's or cap's factor).
-std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const StrokeValues& s, std::uint32_t i);
+std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const StrokeValues& s, const SourcePrep& drawn);
 /// The reach of a stroke as the snapshot writes it, frame units: its width as float32,
 /// halved, times its join's or cap's factor (a Miter join's limit, sqrt 2 for a square cap, else 1).
 /// Both read of the node's evaluated values only `s` (StrokeValues, scene.h), and its
-/// prepared join, cap and miter limit: `drawn`, the source it draws (a clipped curve draws its own).
+/// prepared join, cap and miter limit: `drawn`, the source it draws (NodePrep::drawn).
 double stroke_reach(const StrokeValues& s, const SourcePrep& drawn);
 /// Whether the snapshot cuts a clipped curve once within a frame while its path and world are
 /// unchanged between shutter steps (on by default), or at every step: the same bytes either

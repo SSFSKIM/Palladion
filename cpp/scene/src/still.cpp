@@ -125,7 +125,8 @@ void StillFinder::changes_of(std::span<const std::uint32_t> nodes, const Varies:
     take_of(n, [](const EvalStep& s) {
       return s.kind != Kind::Transform && !(s.kind == Kind::Property && among(s.property, kTransformProps));
     });
-    take_place(n, p.clipped_curve || p.lattice);  // one cut to the view and a lattice are made for where they stand in the scene
+    // One that a frame may cut to the view and a lattice are made for where they stand in the scene.
+    take_place(n, p.clipped_curve || p.lattice);
     take_paint(n);
     for (std::int32_t m = std::int32_t(n); m >= 0 && std::uint32_t(m) != space_; m = e_.nodes[std::size_t(m)].parent) {
       take_properties(std::uint32_t(m), kOrderProps);

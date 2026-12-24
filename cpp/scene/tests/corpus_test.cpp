@@ -792,6 +792,86 @@ TEST(SceneCorpus, ObjectsThatChangeTheirShape) {
   expect_same("changes-of-shape", *built);
 }
 
+/// A plot with a pole whose shape changes from frame 3 to 7 (a line, and back at 9), and one that a line becomes then,
+/// beside one whose fill goes over those frames, at rest or under a group that moves: each is cut to the view where its own
+/// drawing is drawn without a fill, and whole while the change runs. Every frame equals the evaluator's in every order, so
+/// no record, cut or picture of one instant stays for another; with a view group too, where the deep zoom's form writes what
+/// a whole plot draws from points near the frame.
+TEST(SceneCorpus, APlotIsCutToTheViewOnlyWhileItStandsAtRest) {
+  for (const auto& [name, moving, camera] : {std::tuple{"plots-at-rest", false, false}, std::tuple{"plots-moved", true, false},
+                                             std::tuple{"plots-under-a-camera", true, true}}) {
+    SCOPED_TRACE(name);
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    if (camera) s.pkg->composition->view_group = view;
+    if (moving) s.tween(view, P::Translation, span(0, 14), constant({0, 0, 0}), constant({1, 2, 0}));
+    const E t = s.b.param(0), zero = s.b.constant(0);
+    const auto line = s.path(view, eval::test::path_data({V::MoveTo, V::LineTo}, {-1, 0, 1, 1}));
+    s.base(line, P::Visible, constant({0}));
+    const auto during = span(3, 4);
+    const auto pole = [&] {
+      S::ParametricCurveT c;
+      c.x = t.id, c.y = (1.0 / t).id, c.t_min = -4, c.t_max = 4;
+      S::PathSourceUnion u;
+      u.Set(std::move(c));
+      return u;
+    };
+    const auto choose = [&](std::uint32_t n, std::int64_t frame, double choice) {
+      s.tween(n, P::Choice, span(frame, 0), constant({choice}), constant({choice}));
+    };
+    for (const bool into : {false, true}) {
+      const auto n = std::uint32_t(s.pkg->composition->nodes.size());
+      const E a = read(s, n, C::Property, 0, P::Value);
+      std::vector<S::PathSourceUnion> k;
+      k.push_back(pole());
+      const Package::End plot{n, 1}, other{line};
+      k.push_back(s.captured(into ? other : plot, into ? plot : other, during, {1.0 - a, zero, zero, 1.0 - a, a, zero, zero, a}));
+      s.path_switch(view, std::move(k));
+      styled(s, n, 0.03, 0);
+      s.tween(n, P::Value, during, constant({0, 0}), constant({1, 0}));
+      s.base(n, P::Choice, constant({into ? 0.0 : 1.0}));
+      choose(n, 3, 2);
+      choose(n, into ? 7 : 9, 1);
+    }
+    const auto filled = s.curve(view, t, 1.0 / t, 0.0, 4);
+    styled(s, filled, 0.03, 0);
+    s.tween(filled, P::FillOpacity, during, constant({0.5}), constant({0}));
+    span.finish(14);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker forth(o), back(o);
+    const auto reach = [&](Worker& w, std::int64_t f) {  // of each draw's points, the farthest
+      const auto desc = w.describe(f, {1}, d);
+      EXPECT_TRUE(desc) << messages(d);
+      std::vector<float> out;
+      for (const Draw2* x : desc->overlay[0]->draws) {
+        out.push_back(0);
+        for (const Vec2& p : x->geometry.path->points) out.back() = std::max(out.back(), std::fabs(p[1]));
+      }
+      return out;
+    };
+    std::vector<std::vector<float>> at(14);
+    for (std::int64_t f = 0; f < 14; ++f) at[std::size_t(f)] = reach(forth, f);
+    for (std::int64_t f = 13; f >= 0; --f) EXPECT_EQ(reach(back, f), at[std::size_t(f)]) << f;
+    if (camera) continue;
+    const auto cut = [](float y) { return y < 2000; };
+    for (std::size_t f = 0; f < 14; ++f) {
+      SCOPED_TRACE(f);
+      // In paint order: the one that becomes a line, the one a line becomes from frame 3 on, and the filled one's draws.
+      ASSERT_GE(at[f].size(), f < 3 ? 2u : 3u);
+      if (f < 3 || f >= 9) EXPECT_TRUE(cut(at[f][0]));
+      if (f > 3 && f < 7) EXPECT_FALSE(cut(at[f][0]) || cut(at[f][1]));
+      if (f >= 7) EXPECT_TRUE(cut(at[f][1]));
+      EXPECT_EQ(cut(at[f].back()), f < 3 || f >= 7);
+    }
+  }
+}
+
 TEST(SceneCorpus, AClipAndWhatAPictureIsOfThatChangeTheirShape) {
   // A clip and a square, each of which becomes a ring, drawn by a rule of its own; and the blurred picture of the square,
   // which shows it as it is drawn there, that rule with it.
