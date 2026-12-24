@@ -360,7 +360,7 @@ std::unique_ptr<S::GradientStopsT> gradient_stops(const StopList& list) {
 }
 
 std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
-  if (r.picture) throw std::invalid_argument("a snapshot holds no pictures");
+  if (r.picture || r.field || r.form || r.rest) throw std::invalid_argument("a snapshot holds no pictures, no fields, no forms and no paints at rest");
   auto d = std::make_unique<S::Draw2DT>();
   d->entity = r.entity;
   if (r.geometry.kind == GeometryRef::Kind::Resource) {

@@ -99,6 +99,10 @@ struct Roots {
           append_node(g, ps->y());
           append_node(g, ps->z());
         }
+      } else if (const S::Form* f = n.kind_as_Form()) {
+        append(g, f->values());
+      } else if (const S::RestMesh* net = n.kind_as_RestMesh(); net && net->terms()) {
+        for (const S::LinearTerm* t : *net->terms()) append(g, t->values());
       }
       if (!g.empty()) geometry[i] = std::move(g);
     }
@@ -846,11 +850,39 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
             wait_place(s, std::uint32_t(m)), wait(s, std::uint32_t(m), fades);
           layers(s, i, source);
         }
+        if (comp->nodes()->Get(use->node())->kind_type() == S::NodeKind::FieldPaint) {
+          for (S::PropertyId p : kFieldProps) waits_for(gradient(i), prop(use->node(), p));
+          for (std::uint32_t c : children[use->node()])
+            for (S::PropertyId p : kSetProps) waits_for(gradient(i), prop(c, p));
+        }
+        if (const S::FormPaint* lit = comp->nodes()->Get(use->node())->kind_as_FormPaint()) {
+          const std::size_t s = gradient(i);
+          wait(s, use->node(), kFormPaintProps);
+          if (lit->form() < count) wait(s, lit->form(), kFormProps), waits_for(s, geometry(lit->form()));
+          const auto up = [&](std::uint32_t m) { return comp->nodes()->Get(m)->parent(); };
+          for (std::uint32_t c : children[use->node()]) {
+            const S::FormLight* light = comp->nodes()->Get(c)->kind_as_FormLight();
+            if (!light) continue;
+            wait(s, c, kLightProps);
+            if (light->stops() < count)
+              for (std::uint32_t stop : children[light->stops()]) wait(s, stop, kStopProps);
+            const std::uint32_t lamp = light->lamp();
+            if (lamp >= count) continue;
+            wait(s, lamp, kLampProps);
+            const std::int32_t common = lit_above(i, lamp, up);
+            for (const std::uint32_t from : {i, lamp})
+              for (std::int32_t m = std::int32_t(from); m != common; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
+          }
+        }
         const std::uint32_t list = stops_of(*comp->nodes()->Get(use->node()));
         if (list >= count) continue;
         for (std::uint32_t c : children[list])
           for (S::PropertyId p : kStopProps) waits_for(gradient(i), prop(c, p));
       }
+      if (const S::Path2D* path = comp->nodes()->Get(i)->kind_as_Path2D())
+        each_drawing(*path, [&](const auto& drawing) {
+          if (drawing.rest() < count) waits_for(gradient(i), geometry(drawing.rest()));
+        });
     }
     if (is_morph(*comp->nodes()->Get(i)))
       for (S::PropertyId p : kMorphStyleProps)

@@ -41,16 +41,16 @@ float4 imageRead(uint* copy, uint pitch, int64_t2 at, uint bits, int64_t2 far_, 
     return sum;
 }
 
-uint4 imageAt(uint4* places, Row row, uint2 pixel) {
-    uint4* place = places + row.at();
+// `pixel` in 256ths, as a place at rest has parts.
+uint4 imageAt(uint4* place, float4 tint, int2 pixel) {
     const uint4 finer = place[0], coarser = place[IMAGE_COARSER / 4], from = place[IMAGE_FROM / 4], end = place[IMAGE_END / 4], step = place[IMAGE_STEP / 4];
     const int4 turn = int4(place[IMAGE_TURN / 4]);
     const uint flags = finer[IMAGE_FLAGS], bits = IMAGE_BITS(flags), reads = coarser[IMAGE_READS % 4];
     const bool square = (flags & IMAGE_SQUARE) != 0u;
     const float4 sharp = square ? asfloat(place[IMAGE_SHARP / 4]) : float4(1.0f);
     const float share = asfloat(place[IMAGE_SHARE / 4][IMAGE_SHARE % 4]), last = asfloat(step[IMAGE_LAST % 4]);
-    int64_t2 at = int64_t2(int64_t(turn.x) * int64_t(pixel.x) + (int64_t(turn.z) * int64_t(pixel.y) + word64(from.xy)),
-                           int64_t(turn.y) * int64_t(pixel.x) + (int64_t(turn.w) * int64_t(pixel.y) + word64(from.zw)));
+    int64_t2 at = int64_t2(((int64_t(turn.x) * int64_t(pixel.x) + int64_t(turn.z) * int64_t(pixel.y)) >> 8) + word64(from.xy),
+                           ((int64_t(turn.y) * int64_t(pixel.x) + int64_t(turn.w) * int64_t(pixel.y)) >> 8) + word64(from.zw));
     const int64_t2 far_ = int64_t2(word64(end.xy), word64(end.zw));
     const uint2 wrap = uint2(IMAGE_WRAP_U(flags), IMAGE_WRAP_V(flags));
     const uint each = share != 0.0f ? 2u : 1u;
@@ -76,6 +76,6 @@ uint4 imageAt(uint4* places, Row row, uint2 pixel) {
     const float alpha = (flags & IMAGE_OPAQUE) != 0u ? 1.0f : clamp(sum.w, 0.0f, 1.0f);
     float4 c = float4(clamp(sum.x, 0.0f, alpha), clamp(sum.y, 0.0f, alpha), clamp(sum.z, 0.0f, alpha), alpha);
     if ((flags & IMAGE_TINTED) != 0u) c = float4((flags & IMAGE_INVERSE) != 0u ? 1.0f - alpha : alpha);
-    c = c * asfloat(row.color);
+    c = c * tint;
     return uint4(fixedOf(c.x), fixedOf(c.y), fixedOf(c.z), fixedOf(c.w));
 }

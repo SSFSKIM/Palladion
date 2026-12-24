@@ -207,6 +207,213 @@ TEST(Pictures, WhatAPictureCannotBeOfIsRefusedByName) {
   });
 }
 
+TEST(Fields, WhatDoesNotFitTogetherIsRefusedByName) {
+  const auto says = [](const std::string& what, const std::function<void(Package&, std::uint32_t, std::uint32_t)>& with) {
+    const std::string said = said_of([&](Package& s, std::uint32_t n) {
+      const auto f = s.field_paint(s.stop_list({{0, kRed}, {1, kBlue}}), {4, 4});
+      s.paint_with(n, true, f);
+      with(s, n, f);
+    });
+    if (what.empty()) EXPECT_EQ(said, "");
+    else EXPECT_NE(said.find(what), std::string::npos) << what << "\nsaid: " << said;
+  };
+  using Pkg = Package;
+  const auto field = [](Pkg& s, std::uint32_t f) -> S::FieldPaintT& { return *s.pkg->composition->nodes[f]->kind.AsFieldPaint(); };
+  const auto set = [](Pkg& s, std::uint32_t i) -> S::FieldSetT& { return *s.pkg->composition->nodes[i]->kind.AsFieldSet(); };
+  const auto grain = [&](Pkg& s, std::uint32_t f, std::uint32_t of, double strength) -> S::PaintUseT& {
+    field(s, f).grain = std::make_unique<S::PaintUseT>();
+    field(s, f).grain->node = of;
+    field(s, f).grain_strength = strength;
+    return *field(s, f).grain;
+  };
+  const std::array<double, 2> ends{-100, 100};
+  const auto photo = [](Pkg& s) { return s.image_paint(image_data(1, 1, {1, 2, 3, 4})); };
+  says("", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, line_data(8, 4, 2), ends), grain(s, f, photo(s), 1); });
+  says("", [](Pkg&, std::uint32_t, std::uint32_t) {});
+  says("lies under no FieldPaint", [&](Pkg& s, std::uint32_t n, std::uint32_t) { s.field_set(n, line_data(8, 4, 2), ends); });
+  says("holds its FieldSets and a StopList alone", [&](Pkg& s, std::uint32_t, std::uint32_t f) { square(s, f); });
+  says("which holds nothing", [&](Pkg& s, std::uint32_t, std::uint32_t f) { square(s, s.field_set(f, line_data(8, 4, 2), ends)); });
+  says("a gradient's stops are a StopList", [&](Pkg& s, std::uint32_t n, std::uint32_t f) { field(s, f).stops = n; });
+  says("`from` not below `to`", [&](Pkg& s, std::uint32_t, std::uint32_t f) { field(s, f).to = -1; });
+  says("a space without an area", [&](Pkg& s, std::uint32_t, std::uint32_t f) { field(s, f).width = 0; });
+  says("an end that is not finite", [&](Pkg& s, std::uint32_t, std::uint32_t f) { set(s, s.field_set(f, line_data(8, 4, 2), ends)).distance_high = NAN; });
+  says("a strength without a grain", [&](Pkg& s, std::uint32_t, std::uint32_t f) { field(s, f).grain_strength = 1; });
+  says("which is no ImagePaint", [&](Pkg& s, std::uint32_t n, std::uint32_t f) { grain(s, f, n, 1); });
+  says("its unit is User", [&](Pkg& s, std::uint32_t, std::uint32_t f) { grain(s, f, photo(s), 1).unit = S::PaintUnit::Box; });
+  says("holds colours, where numbers are read", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, image_data(1, 1, {1, 2, 3, 4}), ends); });
+  says("holds numbers, which are no colours", [&](Pkg& s, std::uint32_t n, std::uint32_t) { s.paint_with(n, true, s.image_paint(line_data(8, 4, 2))); });
+  says("8 numbers for 3 x 3 of 1", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, number_data(3, 3, 1, std::vector<std::uint16_t>(8)), ends); });
+  says("not the one it names", [&](Pkg& s, std::uint32_t, std::uint32_t f) { set(s, s.field_set(f, line_data(8, 4, 2), ends)).softness = 1; });
+  says("3 to 65535 a side", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, line_data(2, 4, 2), ends); });
+  says("is a FieldSet's", [](Pkg& s, std::uint32_t, std::uint32_t f) { s.base(f, P::FieldWeight, constant({1})); });
+  says("is a FieldPaint's", [](Pkg& s, std::uint32_t n, std::uint32_t) { s.base(n, P::FieldOffset, constant({1})); });
+}
+
+TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
+  struct Made {
+    std::uint32_t user, form, lamp, paint, light;
+  };
+  using Pkg = Package;
+  const auto says = [](const std::string& what, const std::function<void(Pkg&, const Made&)>& with) {
+    const std::string said = said_of([&](Pkg& s, std::uint32_t n) {
+      const E v = s.b.constant(1);
+      S::FormPieceT limb;
+      limb.to = 1;
+      const auto form = s.form(std::vector<std::uint32_t>(8, v.id), {limb}), lamp = s.form_lamp({1, 1, 1});
+      const auto paint = s.form_paint(form, {1, 0, 0});
+      const auto light = s.form_light(paint, lamp, s.stop_list({{0, kRed}, {1, kBlue}}));
+      s.paint_with(n, true, paint);
+      with(s, {n, form, lamp, paint, light});
+    });
+    if (what.empty()) EXPECT_EQ(said, "");
+    else EXPECT_NE(said.find(what), std::string::npos) << what << "\nsaid: " << said;
+  };
+  const auto piece = [](Pkg& s, const Made& m) -> S::FormPieceT& { return *s.pkg->composition->nodes[m.form]->kind.AsForm()->pieces[0]; };
+  const auto paint = [](Pkg& s, const Made& m) -> S::FormPaintT& { return *s.pkg->composition->nodes[m.paint]->kind.AsFormPaint(); };
+  const auto light = [](Pkg& s, const Made& m) -> S::FormLightT& { return *s.pkg->composition->nodes[m.light]->kind.AsFormLight(); };
+  const auto strokes = [&](Pkg& s, const Made& m, std::uint8_t alpha) -> S::PaintUseT& {
+    paint(s, m).strokes = std::make_unique<S::PaintUseT>();
+    paint(s, m).strokes->node = s.image_paint(image_data(1, 1, {1, 2, 3, alpha}));
+    paint(s, m).stroke_reach = 1;
+    return *paint(s, m).strokes;
+  };
+  const auto heights = [&](Pkg& s, const Made& m, std::vector<std::uint8_t> data) {
+    piece(s, m).shape = S::FormShape::Picture, piece(s, m).picture = std::make_unique<S::ResourceRef>(s.ref(std::move(data)));
+  };
+  says("", [&](Pkg& s, const Made& m) { strokes(s, m, 255), heights(s, m, line_data(8, 4, 2)); });
+  says("not four a mark", [&](Pkg& s, const Made& m) { s.pkg->composition->nodes[m.form]->kind.AsForm()->values->outputs.pop_back(); });
+  says("has no pieces", [&](Pkg& s, const Made& m) { s.pkg->composition->nodes[m.form]->kind.AsForm()->pieces.clear(); });
+  says("they give 2", [&](Pkg& s, const Made& m) { piece(s, m).to = 2; });
+  says("`flat` is not above 0", [&](Pkg& s, const Made& m) { piece(s, m).flat = 0; });
+  says("without the picture it is", [&](Pkg& s, const Made& m) { piece(s, m).shape = S::FormShape::Picture; });
+  says("holds colours, where numbers are read", [&](Pkg& s, const Made& m) { heights(s, m, image_data(1, 1, {1, 2, 3, 4})); });
+  says("not the one it names", [&](Pkg& s, const Made& m) { heights(s, m, line_data(8, 4, 2)), piece(s, m).channel = 1; });
+  says("whose picture has no area", [&](Pkg& s, const Made& m) {
+    heights(s, m, line_data(8, 4, 2));
+    static constexpr std::array<double, 6> kFlat{1, 2, 2, 4, 0, 0};
+    piece(s, m).place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(kFlat));
+  });
+  says("has a grain, which is its FormPaint's strokes'", [&](Pkg& s, const Made& m) { light(s, m).grain = 0.5; });
+  says("", [&](Pkg& s, const Made& m) { strokes(s, m, 255), light(s, m).grain = 0.5; });
+  says("which is no Form", [&](Pkg& s, const Made& m) { paint(s, m).form = m.lamp; });
+  says("which is no FormLamp", [&](Pkg& s, const Made& m) { light(s, m).lamp = m.form; });
+  says("has no StopList", [&](Pkg& s, const Made& m) { light(s, m).stops = 0xFFFFFFFFu; });
+  says("a gradient's stops are a StopList", [&](Pkg& s, const Made& m) { light(s, m).stops = m.user; });
+  says("`from` not below `to`", [&](Pkg& s, const Made& m) { light(s, m).to = -1; });
+  says("`rim_from` not below `rim_to`", [&](Pkg& s, const Made& m) { light(s, m).rim_from = 1; });
+  says("strokes without a reach", [&](Pkg& s, const Made& m) { strokes(s, m, 255), paint(s, m).stroke_reach = 0; });
+  says("has alpha", [&](Pkg& s, const Made& m) { strokes(s, m, 254); });
+  says("its unit is User", [&](Pkg& s, const Made& m) { strokes(s, m, 255).unit = S::PaintUnit::Box; });
+  says("in no box; its unit is User", [&](Pkg& s, const Made& m) { s.paint_with(m.user, true, m.paint, S::PaintUnit::Box); });
+  says("lies under no FormPaint", [&](Pkg& s, const Made& m) { s.form_light(m.user, m.lamp, light(s, m).stops); });
+  says("holds its FormLights and StopLists alone", [&](Pkg& s, const Made& m) { square(s, m.paint); });
+  says("is a FormLamp's or a FormLight's", [&](Pkg& s, const Made& m) { s.base(m.user, P::LightGain, constant({1})); });
+  says("is a Form's", [&](Pkg& s, const Made& m) { s.base(m.lamp, P::FormMelt, constant({1})); });
+}
+
+// What the unit square's net has at rest, and its corners now: moved by `more` along x at the two upper ones.
+std::uint32_t square_net(Package& s, const E& more) {
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  return s.rest_mesh({-1, -1, 1, -1, 1, 1, -1, 1}, {0, 1, 2, 0, 2, 3},
+                     {{linear_data(4, {-1, 1, 1, -1, -1, -1, 1, 1}), {one, zero, zero, one}}, {linear_data(4, {0, 0, 1, 1}, true), {more, zero}}});
+}
+
+TEST(AtRest, WhatDoesNotFitTogetherIsRefusedByName) {
+  using Pkg = Package;
+  const auto says = [](const std::string& what, const std::function<void(Pkg&, std::uint32_t, std::uint32_t)>& with) {
+    const std::string said = said_of([&](Pkg& s, std::uint32_t n) {
+      const auto net = square_net(s, s.b.constant(1));
+      s.lies_on(n, net);
+      s.paint_with(n, true, s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {1, 0, 0}), S::PaintUnit::Rest);
+      with(s, n, net);
+    });
+    if (what.empty()) EXPECT_EQ(said, "");
+    else EXPECT_NE(said.find(what), std::string::npos) << what << "\nsaid: " << said;
+  };
+  const auto mesh = [](Pkg& s, std::uint32_t net) -> S::RestMeshT& { return *s.pkg->composition->nodes[net]->kind.AsRestMesh(); };
+  const auto places = [&](std::vector<float> at, std::vector<std::uint32_t> triangles) {
+    return [=](Pkg& s, std::uint32_t n, std::uint32_t) {
+      const E one = s.b.constant(1);
+      s.lies_on(n, s.rest_mesh(at, triangles, {{linear_data(std::uint32_t(at.size() / 2), std::vector<double>(at.size() / 2)), {one, one}}}));
+    };
+  };
+  const std::vector<float> square{-1, -1, 1, -1, 1, 1, -1, 1};
+  says("", [](Pkg&, std::uint32_t, std::uint32_t) {});
+  says("names no RestMesh", [](Pkg& s, std::uint32_t n, std::uint32_t) { s.lies_on(n, 0xFFFFFFFFu); });
+  says("which is no RestMesh", [](Pkg& s, std::uint32_t n, std::uint32_t) { s.lies_on(n, 0); });
+  says("which the composition does not have", [](Pkg& s, std::uint32_t n, std::uint32_t) { s.lies_on(n, 99); });
+  says("a WarpClip moves its points and not its net's", [](Pkg& s, std::uint32_t n, std::uint32_t) {
+    const auto iv = s.frames(4);
+    s.t().root = iv;
+    s.warp(n, iv, [](const E&, const E& x, const E& y) { return std::array{x, y}; });
+  });
+  says("lies under a RestMesh, which holds nothing", [](Pkg& s, std::uint32_t, std::uint32_t net) { s.path(net, unit_square()); });
+  says("its unit is User", [](Pkg& s, std::uint32_t n, std::uint32_t) { s.paint_with(n, true, s.soft_picture(s.path(0, unit_square()), {1, 1}), S::PaintUnit::Rest); });
+  says("its mesh is missing", [&](Pkg& s, std::uint32_t, std::uint32_t net) { mesh(s, net).mesh = nullptr; });
+  says("it has no term to give its corners", [&](Pkg& s, std::uint32_t, std::uint32_t net) { mesh(s, net).terms.clear(); });
+  says("its term 1 has 3 rows, and its mesh has 4 corners", [&](Pkg& s, std::uint32_t, std::uint32_t net) {
+    mesh(s, net).terms[1]->data = std::make_unique<S::ResourceRef>(s.ref(linear_data(3, {1, 2, 3})));
+  });
+  says("5 numbers of places, not two a corner", places({0, 0, 1, 0, 1}, {0, 1, 1}));
+  says("names 4 corners of triangles; it is three each", places(square, {0, 1, 2, 3}));
+  says("names 0 corners of triangles; it is three each", places(square, {}));
+  says("its mesh's triangle 1 names corner 4; it has 4", places(square, {0, 1, 2, 1, 2, 4}));
+  says("its mesh's corner 3 has a place that is not finite", places({-1, -1, 1, -1, 1, 1, NAN, 1}, {0, 1, 2}));
+  says("is not a RestPlaces buffer", [&](Pkg& s, std::uint32_t, std::uint32_t net) { mesh(s, net).mesh = std::make_unique<S::ResourceRef>(s.ref({1, 2, 3, 4, 5, 6, 7, 8})); });
+}
+
+// The corners follow the time while the net at rest stands; a colour that is one everywhere lies on none.
+TEST(AtRest, ThePaintHasTheNetAsItStandsNow) {
+  Package s;
+  const auto n = square(s), other = square(s);
+  const auto net = square_net(s, s.b.time());
+  const auto paint = s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {1, 0, 0}), plain = s.gradient<Linear>(s.stop_list({{0, kRed}}), {0, 0, 0}, {1, 0, 0});
+  for (const auto i : {n, other}) s.lies_on(i, net), s.paint_with(i, true, paint, i == n ? S::PaintUnit::Rest : S::PaintUnit::User, Six{2, 0, 0, 2, 1, 0});
+  s.paint_with(n, false, plain, S::PaintUnit::Rest);
+  s.base(net, P::Translation, constant({7, 7, 7}));  // which counts nowhere
+  const auto view = s.group();
+  s.pkg->composition->nodes[view]->parent = -1;
+  s.t().root = s.frames(60);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene late = e->evaluate(30 * s.frame);
+  const EvaluatedPaint fill = *late.nodes[n].paints->fill, stroke = *late.nodes[n].paints->stroke, user = *late.nodes[other].paints->fill;
+  ASSERT_TRUE(fill.net && fill.corners);
+  EXPECT_EQ(fill.net->places()->size(), 8u);
+  EXPECT_EQ(fill.corners->points, (std::vector<double>{-1, -1, 1, -1, 1.5, 1, -0.5, 1}));
+  EXPECT_EQ(fill.place, (Six{2, 0, 0, 2, 1, 0}));
+  EXPECT_EQ(stroke.kind, EvaluatedPaint::Kind::Solid);
+  EXPECT_FALSE(stroke.net || user.net);
+  EXPECT_EQ(late.nodes[net].bounds.empty(), true);
+  ir::Diagnostics d;
+  EXPECT_FALSE(e->snapshot(0, {1}, d));
+  EXPECT_NE(messages(d).find("paint at rest"), std::string::npos) << messages(d);
+}
+
+// Of a form's paint at rest the strokes and the pictures of heights lie there, the pictures through the use's place too.
+TEST(AtRest, AFormsHeightsLieThereAndItsMarksDoNot) {
+  Package s;
+  const auto n = square(s);
+  S::FormPieceT ball, heights;
+  heights.shape = S::FormShape::Picture, heights.picture = std::make_unique<S::ResourceRef>(s.ref(line_data(8, 2, 1)));
+  heights.place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(std::array<double, 6>{1, 0, 0, 1, 3, 4}));
+  const auto paint = s.form_paint(s.form({s.b.constant(0).id, s.b.constant(0).id, s.b.constant(0).id, s.b.constant(1).id}, {ball, heights}), {1, 0, 0});
+  s.lies_on(n, square_net(s, s.b.constant(1)));
+  s.paint_with(n, true, paint, S::PaintUnit::Rest, Six{2, 0, 0, 2, 1, 0});
+  s.t().root = s.frames(1);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedPaint g = *e->evaluate(0).nodes[n].paints->fill;
+  ASSERT_EQ(g.kind, EvaluatedPaint::Kind::Form);
+  ASSERT_TRUE(g.net);
+  EXPECT_EQ(g.place, (Six{2, 0, 0, 2, 1, 0}));
+  EXPECT_EQ((*g.form->pieces)[1].place, (Six{2, 0, 0, 2, 7, 8}));
+}
+
 // The picture lies where its source lies, whatever turns and scales either of them, and a frame of it is no snapshot.
 TEST(Pictures, APictureIsCarriedFromItsSourceToItsUser) {
   Package s;

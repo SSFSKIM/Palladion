@@ -93,6 +93,7 @@ std::string text_and_paint(const flatbuffers::Vector<flatbuffers::Offset<S::Node
              "], " + (g.tinted ? "\"tint\": " + rgba(e[color], opacity * g.alpha) : "\"opacity\": " + num(opacity * g.alpha)) +
              (g.inverse ? ", \"inverse\": true}" : "}");
     if (g.kind == K::Image) return "{\"image\": \"" + g.image.hex() + "\", \"opacity\": " + num(opacity) + "}";
+    if (g.kind == K::Field) return "{\"field\": " + std::to_string(g.field.sets.size()) + ", \"opacity\": " + num(opacity) + "}";
     return std::string("{\"gradient\": \"") + (g.kind == K::Radial ? "radial" : "linear") + "\", \"opacity\": " + num(opacity) + "}";
   };
   o += ", \"fill\": " + (eval::fill_shows(e[S::PropertyId::FillOpacity][0])

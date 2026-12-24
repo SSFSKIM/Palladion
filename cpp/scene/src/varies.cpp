@@ -124,6 +124,11 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
             const auto& leaves = p.kernel.leaves;
             time = std::find(leaves.begin(), leaves.end(), eval::kTimeLeaf) != leaves.end() ? own.of(xyz) : timed(geometry_at(i), xyz);
           }
+        } else if (const auto* form = node->kind_as_Form()) {
+          const auto* o = form->values() ? form->values()->outputs() : nullptr;
+          time = !o || timed(geometry_at(i), {o->data(), o->size()});
+        } else if (node->kind_as_RestMesh()) {
+          time = timed(geometry_at(i), p.linear.values);
         }
       }
       geometry_time_[i] = time;

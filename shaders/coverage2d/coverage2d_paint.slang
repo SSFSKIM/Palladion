@@ -98,6 +98,13 @@ struct List {
         bits = PAINT_BITS(row.what());
         spread = PAINT_SPREAD(row.what());
     }
+    // One without a period, by its first word.
+    __init(uint* words, uint bits_) {
+        w = (uint4*)words;
+        n = w[0].x;
+        bits = bits_;
+        spread = SPREAD_PAD;
+    }
     uint4 entry(uint i) { return w[LIST_HEADER / 4u + (1u << bits) + 2u * i]; }
     float4 integral(uint i) { return asfloat(w[LIST_HEADER / 4u + (1u << bits) + 2u * i + 1u]); }
     uint cellAt(float q) { return min(uint(q * float(1u << bits)), (1u << bits) - 1u); }
@@ -186,12 +193,13 @@ struct Place {
             uint4* w = (uint4*)(table + row.more());
             u = asfloat(w[PLACE_U / 4]);
             v = asfloat(w[PLACE_V / 4]);
+        } else if ((what & PAINT_BENT) != 0u) {
+            u.w = asfloat(table[row.more() + PLACE_REACH]);
         }
     }
     static float form(float4 f, float2 p) { return (f.x * p.x + f.y * p.y) + f.z; }
     // False where nothing is painted. at: U, V and the root's square.
-    bool coordinate(uint2 pixel, out float r, out float3 at) {
-        const float2 p = float2(pixel);
+    bool coordinate(float2 p, out float r, out float3 at) {
         r = form(t, p);
         at = float3(0.0f);
         if (!radial) return true;
@@ -227,7 +235,7 @@ uint4 shown(float4 c, uint what, float opacity) {
 }
 
 // Without RARE of one that is not PAINT_RARE.
-uint4 gradientAt<let RARE : bool>(uint* table, Row row, uint2 pixel) {
+uint4 gradientAt<let RARE : bool>(uint* table, Row row, float2 pixel) {
     const Place place = Place(table, row);
     const List list = List(table, row, RARE);
     float t;
@@ -303,8 +311,8 @@ struct Cells {
     }
 };
 
-// A blurred picture as the draw's paint. Without RARE (PAINT_RARE) one of one read.
-uint4 pictureAt<let RARE : bool>(uint4* places, Row row, uint2 pixel) {
+// A blurred picture as the draw's paint, `p` the pixel's place at rest or the pixel. Without RARE (PAINT_RARE) one of one read.
+uint4 pictureAt<let RARE : bool>(uint4* places, Row row, uint2 pixel, float2 p) {
     uint4* place = places + row.at();
     const uint what = row.what();
     const bool colour = (what & PICTURE_COLOUR) != 0u;
@@ -313,7 +321,7 @@ uint4 pictureAt<let RARE : bool>(uint4* places, Row row, uint2 pixel) {
         const uint4 head = place[0], spread = place[PICTURE_SPREAD / 4];
         const uint size = spread[PICTURE_SIZE % 4];
         const float4 turn = asfloat(place[PICTURE_TURN / 4]);
-        const float2 first = (turn.xy * float(pixel.x) + turn.zw * float(pixel.y)) + asfloat(head.zw);
+        const float2 first = (turn.xy * p.x + turn.zw * p.y) + asfloat(head.zw);
         const float2 last = float2(float((size & 0xFFFFu) - 3u), float((size >> 16) - 3u));
         const Cells cells = Cells(head.xy, size & 0xFFFFu, colour);
         uint4 steps = uint4(0u);
@@ -361,7 +369,7 @@ uint4 pictureAt<let RARE : bool>(uint4* places, Row row, uint2 pixel) {
 }
 
 // What it paints with at the four positions of a pixel's 3D samples, with the draw's opacity.
-uint4 alphasAt(uint4* places, Row row, uint2 pixel) {
+uint4 alphasAt(uint4* places, Row row, uint2 pixel, float2 p) {
     static const float kx[4] = POINTS_X, ky[4] = POINTS_Y;
     uint4* place = places + row.at();
     const uint what = row.what();
@@ -372,7 +380,7 @@ uint4 alphasAt(uint4* places, Row row, uint2 pixel) {
         const uint size = place[PICTURE_SIZE / 4][PICTURE_SIZE % 4];
         const float4 turn = asfloat(place[PICTURE_TURN / 4]);
         const uint4 steps = place[PICTURE_STEP / 4];
-        const float2 middle = ((turn.xy * float(pixel.x) + turn.zw * float(pixel.y)) + asfloat(head.zw)) + (0.5f * float(steps[PICTURE_READS % 4] - 1u)) * asfloat(steps.xy);
+        const float2 middle = ((turn.xy * p.x + turn.zw * p.y) + asfloat(head.zw)) + (0.5f * float(steps[PICTURE_READS % 4] - 1u)) * asfloat(steps.xy);
         const float2 last = float2(float((size & 0xFFFFu) - 3u), float((size >> 16) - 3u));
         const Cells cells = Cells(head.xy, size & 0xFFFFu, colour);
         [loop] for (uint j = 0u; j < 4u; ++j) {
@@ -397,6 +405,10 @@ uint4 alphasAt(uint4* places, Row row, uint2 pixel) {
 }
 
 #include "coverage2d_image.slang"
+#include "coverage2d_rest.slang"
+#include "coverage2d_edge.slang"
+#include "coverage2d_field.slang"
+#include "coverage2d_form.slang"
 #include "coverage2d_layer.slang"
 
 uint4 blend(uint mode, uint4 d, uint4 s) {
@@ -448,13 +460,17 @@ Drawn drawnBy<let RARE : bool>(uint* table, uint4* places, uint64_t* products, R
     r.color = row.color;
     r.keep = float4(row.keep());
     r.mode = PAINT_BLEND(what);
-    if (kind == PAINT_PICTURE) r.color = pictureAt<RARE>(places, row, pixel);
-    else if (RARE && kind == PAINT_IMAGE) r.color = imageAt(places, row, pixel);
+    RestPlace p = { float2(pixel), float4(1.0f, 0.0f, 0.0f, 1.0f) };
+    if (RARE && (what & PAINT_BENT) != 0u) p = restAt(table + netOf(table, places, row, kind), pixel);
+    if (kind == PAINT_PICTURE) r.color = pictureAt<RARE>(places, row, pixel, p.at);
+    else if (RARE && kind == PAINT_FIELD) r.color = fieldAt(table, places, row, p);
+    else if (RARE && kind == PAINT_FORM) r.color = formAt(table, places, row, pixel, p);
+    else if (RARE && kind == PAINT_IMAGE) r.color = imageAt(places + row.at(), asfloat(row.color), fineOf(p.at));
     else if (RARE && kind == PAINT_LAYER) r.color = fixed4Of(layerShown(table, products, row, pixel));
-    else if (kind != PAINT_SOLID) r.color = gradientAt<RARE>(table, row, pixel);
+    else if (kind != PAINT_SOLID) r.color = gradientAt<RARE>(table, row, p.at);
     if ((what & 255u) != 0u) {
         uint4 alpha = uint4(r.color.w);
-        if (RARE && kind == PAINT_PICTURE && (what & PICTURE_POINTS) != 0u) alpha = alphasAt(places, row, pixel);
+        if (RARE && kind == PAINT_PICTURE && (what & PICTURE_POINTS) != 0u) alpha = alphasAt(places, row, pixel, p.at);
         r.keep = r.mode == BLEND_PLUS ? float4(1.0f) : float4(kOne - alpha) * asfloat(0x33800000u);
     }
     return r;

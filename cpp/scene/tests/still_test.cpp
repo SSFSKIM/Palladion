@@ -196,6 +196,87 @@ TEST(SceneStill, WhatIsReadOutsideCounts) {
   holds(o.find({a, b}, c.root), contents(o));
 }
 
+// A form's marks count as what they read counts: at every instant only while that moves, or where they follow the time.
+TEST(SceneStill, LightFromAFormStandsWithItsMarksAndItsLamp) {
+  Package s;
+  Spans span{s, {}};
+  const auto root = s.group(), joint = tracker(s);
+  s.tween(joint, P::Value, span(10, 5), constant({0, 0}), constant({1, 0}));
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto lamp = s.form_lamp({1, 1, 2}), moon = s.form_lamp({1, 1, 2}, 0, S::FormLampKind::Far);
+  s.tween(lamp, P::Translation, span(20, 5), constant({1, 1, 2}), constant({-1, 1, 2}));
+  const auto stops = s.stop_list({{0, {1, 1, 0}}, {1, {1, 0, 0}, 0}});
+  const auto lit = [&](E x, std::uint32_t by) {
+    const auto n = s.path(root, unit_square()), paint = s.form_paint(s.form({x.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {0, 0, 1});
+    styled(s, n);
+    s.form_light(paint, by, stops);
+    s.paint_with(n, true, paint);
+    return n;
+  };
+  const auto follows = lit(read(s, joint, C::Property, 0, P::Value), moon), stands = lit(zero, lamp), runs = lit(s.b.time(), moon);
+  const Opened o = opened(s, span);
+  ASSERT_TRUE(o.scene);
+  const std::vector<Stretch> marks = std::vector<Stretch>{{0, 10}} + each(10, 15) + std::vector<Stretch>{{15, kFrames}},
+                             lamps = std::vector<Stretch>{{0, 20}} + each(20, 25) + std::vector<Stretch>{{25, kFrames}};
+  EXPECT_EQ(stretches(o.find({follows}, root)), marks);
+  EXPECT_EQ(stretches(o.find({stands}, root)), lamps);
+  EXPECT_EQ(stretches(o.find({runs}, root)), each(0, kFrames));
+  Worker w(o.scene);
+  std::vector<std::array<Hash, 2>> shown;
+  for (std::int64_t f = 0; f < kFrames; ++f) {
+    ir::Diagnostics d;
+    const auto got = w.describe(f, {1}, d);
+    ASSERT_TRUE(got) << messages(d);
+    std::vector<Hash> forms;
+    for (const Draw2* x : got->overlay[0]->draws)
+      if (x->form) forms.push_back(x->form->hash);
+    ASSERT_EQ(forms.size(), 3u);
+    shown.push_back({forms[0], forms[1]});
+  }
+  for (const auto& [k, of] : {std::pair{0, &marks}, std::pair{1, &lamps}})
+    for (const Stretch& x : *of)
+      for (std::int64_t f = x.first + 1; f < x.end; ++f) ASSERT_EQ(shown[std::size_t(f)][std::size_t(k)], shown[std::size_t(x.first)][std::size_t(k)]) << k << " at " << f;
+}
+
+// A paint at rest stands with its net, whose corners count as what their values read counts; and with the alternate drawn.
+TEST(SceneStill, APaintAtRestStandsWithItsNet) {
+  Package s;
+  Spans span{s, {}};
+  const auto root = s.group(), joint = tracker(s);
+  s.tween(joint, P::Value, span(10, 5), constant({0, 0}), constant({1, 0}));
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto stops = s.stop_list({{0, {1, 1, 0}}, {1, {1, 0, 0}, 0}});
+  const auto shade = s.gradient<S::LinearGradientT>(stops, {0, 0, 0}, {1, 0, 0});
+  const auto bent = [&](E x) {
+    const auto n = s.path(root, unit_square());
+    styled(s, n);
+    s.lies_on(n, s.rest_mesh({-1, -1, 1, -1, 1, 1, -1, 1}, {0, 1, 2, 0, 2, 3},
+                             {{eval::test::linear_data(4, {-1, 1, 1, -1, -1, -1, 1, 1}), {one, zero, zero, one}}, {eval::test::linear_data(4, {0, 0, 1, 1}), {x, zero}}}));
+    s.paint_with(n, true, shade, S::PaintUnit::Rest);
+    return n;
+  };
+  const auto follows = bent(read(s, joint, C::Property, 0, P::Value)), stands = bent(one), runs = bent(s.b.time());
+  std::vector<S::PathSourceUnion> k(2);
+  for (auto& u : k) {
+    S::PathResourceT r;
+    r.data = std::make_unique<S::ResourceRef>(s.ref(unit_square()));
+    u.Set(std::move(r));
+  }
+  const auto head = s.path_switch(root, std::move(k));
+  styled(s, head);
+  auto& second = *s.pkg->composition->nodes[head]->kind.AsPath2D()->source.AsPathSwitch()->alternates[1];
+  second.fill_paint = std::make_unique<S::PaintUseT>();
+  second.fill_paint->node = shade;
+  s.base(head, P::Choice, constant({1}));
+  s.tween(head, P::Choice, span(20, 0), constant({2}), constant({2}));
+  const Opened o = opened(s, span);
+  ASSERT_TRUE(o.scene);
+  EXPECT_EQ(stretches(o.find({follows}, root)), (std::vector<Stretch>{{0, 10}} + each(10, 15) + std::vector<Stretch>{{15, kFrames}}));
+  EXPECT_TRUE(o.find({stands}, root).never_changes());
+  EXPECT_EQ(stretches(o.find({runs}, root)), each(0, kFrames));
+  EXPECT_EQ(stretches(o.find({head}, root)), (std::vector<Stretch>{{0, 20}, {20, kFrames}}));
+}
+
 TEST(SceneStill, ACurveIsSampledByTheScaleItStandsAt) {
   Card c;
   c.s.tween(c.above, P::Translation, c.span(0, kFrames), constant({0, 0, 0}), constant({4, 0, 1}));

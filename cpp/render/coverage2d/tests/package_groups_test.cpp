@@ -117,6 +117,89 @@ TEST(PackageGroups, FadeClipMaskAndBlendAsOne) {
   expect(p, 6.2, {1, 0, 0, 1}, "magenta times yellow");
 }
 
+// A lamp goes from one place to another in ten frames: one border, that moves, as sharp all the way.
+TEST(PackagePaints, ALightTravelsBetweenThePlacesOfALamp) {
+  Art s;
+  const auto wall = s.path(0, eval::test::path_data({S::PathVerb::MoveTo, S::PathVerb::LineTo, S::PathVerb::LineTo, S::PathVerb::LineTo, S::PathVerb::Close}, {-6, -3, 6, -3, 6, 3, -6, 3}));
+  s.base(wall, P::StrokeOpacity, constant({0}));
+  s.base(wall, P::FillOpacity, constant({1}));
+  const auto stops = s.stop_list({{0, {1, 1, 1}}, {1, {0, 0, 1}}});
+  const auto light = s.field_paint(stops, {12, 6});
+  // Borders at x = -4 and x = 4 of the wall, whose left edge is at -6.
+  const auto first = s.field_set(light, eval::test::line_data(24, 12, 2), {-100, 100}), second = s.field_set(light, eval::test::line_data(24, 12, 10), {-100, 100}, 0);
+  s.paint_with(wall, true, light, S::PaintUnit::User, std::array<double, 6>{1, 0, 0, 1, -6, -3});
+  const auto run = s.frames(10);
+  s.t().root = s.seq({run, s.frames(1)});
+  s.tween(first, P::FieldWeight, run, constant({1}), constant({0}));
+  s.tween(second, P::FieldWeight, run, constant({0}), constant({1}));
+  const auto frames = drawn(s, 11);
+  ASSERT_EQ(frames.size(), 11u);
+  double last = -5;
+  for (std::size_t f = 0; f < frames.size(); ++f) {
+    SCOPED_TRACE(f);
+    int soft = 0;
+    double lit = 0;
+    for (double x = -6 + 0.5 / 22.5; x < 6; x += 1 / 22.5) {
+      const double red = frames[f].at(x, 0)[0];
+      soft += red > 0.01 && red < 0.99, lit += red / 22.5;
+    }
+    EXPECT_LE(soft, 2);
+    EXPECT_GT(lit - 6, last);
+    last = lit - 6;
+    if (f == 0) EXPECT_NEAR(last, -4, 0.02);
+    if (f == 10) EXPECT_NEAR(last, 4, 0.02);
+  }
+}
+
+// A ball on a part that is moved, turned and grown, under a lamp that hangs in the scene and one far away: wherever the part
+// goes, its light is that of a ball there.
+TEST(PackagePaints, ALampLightsAPartWhereverItGoes) {
+  for (const bool far : {false, true}) {
+    Art s;
+    const auto arm = s.group_at(0, -2), hand = s.group_at(arm, 1);
+    s.base(hand, P::Scale, constant({1.5, 1.5, 1}));
+    s.base(hand, P::Angle, constant({0.7}));
+    const auto card = s.square(hand, {0, 0, 0}, 0, 1, 1.6);
+    const auto run = s.frames(2);
+    s.t().root = run;
+    // The ball's middle, a unit from the part's own, and its radius grow with time: 0 at the first frame.
+    const auto t = s.b.time(), none = s.b.constant(0), x = 0.25 + t * 0.0, r = s.b.constant(0.8);
+    S::FormPieceT ball;
+    const auto form = s.form({x.id, none.id, none.id, r.id}, {ball});
+    const auto lamp = far ? s.form_lamp({0.6, 0.48, 0.64}, arm, S::FormLampKind::Far) : s.form_lamp({1.5, 1.2, 2}, arm);
+    s.tween(arm, P::Translation, run, constant({-2, 0, 0}), constant({2, 0.5, 0}));
+    s.tween(lamp, P::Translation, run, far ? constant({0.6, 0.48, 0.64}) : constant({1.5, 1.2, 2}), far ? constant({-0.6, 0.48, 0.64}) : constant({-1.5, 1.2, 2}));
+    const auto paint = s.form_paint(form, {0, 0, 1}, hand);
+    // Red is 1/2 + q / 2.
+    s.form_light(paint, lamp, s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 0}}}), 0, 2);
+    s.paint_with(card, true, paint, S::PaintUnit::User, std::array<double, 6>{1 / 1.6, 0, 0, 1 / 1.6, 0, 0});
+    const auto built = build(s);
+    ASSERT_TRUE(built);
+    ir::Diagnostics d;
+    const auto opened = scene::OpenedScene::open(built->file, d);
+    ASSERT_TRUE(opened) << messages(d);
+    const auto frames = drawn(s, 2);
+    ASSERT_EQ(frames.size(), 2u);
+    for (std::size_t f = 0; f < 2; ++f) {
+      const auto now = opened->evaluator().evaluate(std::int64_t(f) * s.frame);
+      const auto &w = now.nodes[hand].world, &l = now.nodes[lamp].world, &over = now.nodes[arm].world;
+      const double unit = 1.5, mx = w[0] * 0.25 + w[12], my = w[1] * 0.25 + w[13];
+      const std::array<double, 3> way{now.nodes[lamp].properties[std::size_t(P::Translation)][0], 0.48, 0.64};
+      EXPECT_NEAR(over[13], f ? 0.25 : 0, 1e-9);
+      for (const auto& [dx, dy] : {std::pair{0., 0.}, {0.5, 0.3}, {-0.6, 0.2}, {0.1, -0.7}}) {
+        // The middle of the pixel that `at` takes.
+        const double px = (std::floor(160 + (mx + dx) * 22.5) + 0.5 - 160) / 22.5, py = (90 - std::floor(90 - (my + dy) * 22.5) - 0.5) / 22.5;
+        const double u = (px - mx) / unit, v = (py - my) / unit, z = std::sqrt(0.64 - u * u - v * v);
+        std::array<double, 3> to{(l[12] - px) / unit, (l[13] - py) / unit, 2 / unit - z};
+        if (far) to = way;
+        const double size = far ? 1 : std::sqrt(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
+        const double q = (u * to[0] + v * to[1] + z * to[2]) / 0.8 / size;
+        EXPECT_NEAR(frames[f].at(mx + dx, my + dy)[0], 0.5 + 0.5 * q, 0.01) << far << ", frame " << f << ": " << dx << ' ' << dy;
+      }
+    }
+  }
+}
+
 TEST(PackageGroups, OpacityFadesWholeWhatIsolatesAndEachDrawOfTheRest) {
   Art s;
   for (const bool isolate : {true, false}) {

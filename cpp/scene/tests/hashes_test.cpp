@@ -18,6 +18,7 @@
 
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/leaf4.h"
+#include "palladion/scene/rest.h"
 
 namespace palladion::scene {
 namespace {
@@ -172,6 +173,58 @@ Draw2 gradient_draw() {
   return d;
 }
 
+/// A light between two places of a lamp on a shape at rest, with grain at its edge and every number its own.
+Draw2 field_draw() {
+  Draw2 d = in_view_draw();
+  d.stroke.reset();
+  d.width_in_view = 0;
+  d.paint = PaintKind::Field;
+  d.color = {0, 0, 0, 0.625f};
+  FieldUse f;
+  f.stops = make_stop_list({{0.25f, {0.125f, 0.25f, 0.5f, 1}}, {0.75f, {1, 0.75f, 0.0625f, 0.5f}}}, S::Interpolation::OkLab, true);
+  f.from = -0.7;
+  f.to = 1.0 / 7;
+  f.place = {1.0 / 3, 0.1, -0.2, 0.7, 1e-9 + 3, -4.000000001};
+  f.width = 2.1;
+  f.height = 1.3;
+  f.offset = -0.01;
+  f.softness = 0.03;
+  f.sets = {{filled(11), 1, 2, 0.3, -0.4, 0.6, 0.05}, {filled(12), 0, FieldSet::kNone, -0.7, -1.1, 1.2, 0}};
+  f.keeps_width = false;
+  f.grain = filled(13);
+  f.grain_place = {0.5, 0.01, -0.02, 0.6, 7, 8.1};
+  f.grain_strength = 1.0 / 9;
+  d.field = make_field(std::move(f));
+  d.rest = make_rest(make_rest_net({{0, 0}, {1, 0.5f}, {-0.25f, 2}, {1.5f, 2.5f}}, {0, 1, 2, 1, 3, 2}),
+                     {{0.125f, 0}, {1.25f, 0.5f}, {-0.5f, 2}, {1.5f, 3}}, {0.9, 0.1, -0.1, 0.9, 1.0 / 3, 2});
+  return d;
+}
+
+/// An arm with a swell and a picture of heights under two lights, with strokes.
+Draw2 form_draw() {
+  Draw2 d = field_draw();
+  d.paint = PaintKind::Form;
+  const auto stops = d.field->stops;
+  d.field = nullptr;
+  FormPiece arm{.from = {0.1, 0.2, 0.3, 0.4}, .to = {1.0 / 3, -0.2, 0.25, 0.35}, .flat = 0.7};
+  FormPiece bump{.shape = FormPiece::Shape::Swell, .from = {0.5, 0.25, -0.1, 0.2}};
+  FormPiece hand{.shape = FormPiece::Shape::Picture, .from = {0, 0, 0.6, 0}, .picture = filled(21), .channel = 2,
+                 .place = {0.8, 0.1, -0.1, 0.8, 1.0 / 9, 2}, .width = 1.7, .height = 0.9, .low = -0.2, .high = 0.4};
+  FormUse f;
+  f.form = make_form(0.05, {hand, arm, bump});
+  f.place = {1.0 / 3, 0.1, -0.2, 0.7, 1e-9 + 3, -4.000000001};
+  f.base = {0.25f, 0.5f, 0.75f, 0.875f};
+  f.lights.resize(2);
+  f.lights[0] = {stops, -0.7, 1.0 / 7, false, true, {1.5, -0.5, 2.25}, 0.2, 0.3, 1.9, 0.55, 6.5, 0.1, 0.6, -0.45};
+  f.lights[1].stops = stops, f.lights[1].far = true, f.lights[1].lamp = {0.8, -0.52, 0.1};
+  f.strokes = filled(22);
+  f.strokes_u = schema::Spread::Repeat, f.strokes_v = schema::Spread::Reflect;
+  f.strokes_place = {0.5, 0.01, -0.02, 0.6, 7, 8.1};
+  f.stroke_reach = 0.4, f.stroke_share = 0.55;
+  d.form = make_form_use(std::move(f));
+  return d;
+}
+
 OverlayHeader header() { return {{0.5, 0.125, -0.25, 0.5, 1.0 / 7, -3.5}, 0.3}; }
 
 Mat4 translation(float x, float y, float z) { return {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1}; }
@@ -211,7 +264,7 @@ View view() {
 }
 
 struct World {
-  Draw2 a = resource_draw(), b = generated_draw(), c = in_view_draw(), g = gradient_draw(), p = picture_draw();
+  Draw2 a = resource_draw(), b = generated_draw(), c = in_view_draw(), g = gradient_draw(), p = picture_draw(), f = field_draw(), o = form_draw();
   Draw3 m = mesh_draw(), k = kernel_draw();
   Card card;
   View v = view();
@@ -274,6 +327,71 @@ Pre soft_picture_pre(const SoftPicture& s) {
   return p;
 }
 
+Pre field_pre(const FieldUse& f) {
+  Pre p("palladion.scene.field.v1");
+  p.hash(ir::blake3(stop_list_pre(*f.stops).bytes())).f64(f.from).f64(f.to);
+  for (double v : f.place) p.f64(v);
+  p.f64(f.width).f64(f.height).f64(f.offset).f64(f.softness).u64(f.sets.size());
+  for (const FieldSet& s : f.sets)
+    p.hash(s.picture).u8(s.distance).u8(s.softness).f64(s.weight).f64(s.low).f64(s.high).f64(s.softness_high);
+  p.u8(f.keeps_width).hash(f.grain);
+  if (f.grain == Hash{}) return p;
+  for (double v : f.grain_place) p.f64(v);
+  p.f64(f.grain_strength);
+  return p;
+}
+
+Pre form_pre(const Form& f) {
+  Pre p("palladion.scene.form.v1");
+  p.f64(f.melt).u64(f.pieces.size());
+  for (const FormPiece& s : f.pieces) {
+    p.u8(std::uint8_t(s.shape));
+    for (double v : s.from) p.f64(v);
+    for (double v : s.to) p.f64(v);
+    p.f64(s.flat);
+    if (s.shape != FormPiece::Shape::Picture) continue;
+    p.hash(s.picture).u8(s.channel);
+    for (double v : s.place) p.f64(v);
+    p.f64(s.width).f64(s.height).f64(s.low).f64(s.high);
+  }
+  return p;
+}
+
+Pre form_use_pre(const FormUse& f) {
+  Pre p("palladion.scene.form-use.v1");
+  p.hash(ir::blake3(form_pre(*f.form).bytes()));
+  for (double v : f.place) p.f64(v);
+  p.f32s(f.base).u64(f.lights.size());
+  for (const FormLight& l : f.lights) {
+    p.hash(ir::blake3(stop_list_pre(*l.stops).bytes())).u8(std::uint8_t(l.far + 2 * l.add));
+    for (double v : l.lamp) p.f64(v);
+    p.f64(l.from).f64(l.to).f64(l.at).f64(l.softness).f64(l.gain).f64(l.cut).f64(l.reach).f64(l.rim_from).f64(l.rim_to).f64(l.grain);
+  }
+  p.hash(f.strokes);
+  if (f.strokes == Hash{}) return p;
+  p.u8(std::uint8_t(f.strokes_u)).u8(std::uint8_t(f.strokes_v));
+  for (double v : f.strokes_place) p.f64(v);
+  p.f64(f.stroke_reach).f64(f.stroke_share);
+  return p;
+}
+
+Pre rest_net_pre(const RestNet& n) {
+  Pre p("palladion.scene.rest-net.v1");
+  p.u64(n.places.size());
+  for (const Vec2& q : n.places) p.f32(q[0]).f32(q[1]);
+  p.u64(n.triangles.size());
+  for (std::uint32_t v : n.triangles) p.u32(v);
+  return p;
+}
+
+Pre rest_pre(const Rest& r) {
+  Pre p("palladion.scene.rest.v1");
+  p.hash(ir::blake3(rest_net_pre(*r.net).bytes())).u64(r.corners.size());
+  for (const Vec2& q : r.corners) p.f32(q[0]).f32(q[1]);
+  for (double v : r.place) p.f64(v);
+  return p;
+}
+
 Pre draw2_pre(const Draw2& d) {
   Pre p("palladion.scene.draw2.v2");
   p.u8(std::uint8_t(d.geometry.kind)).hash(d.geometry.hash).u8(std::uint8_t(d.place));
@@ -293,8 +411,8 @@ Pre draw2_pre(const Draw2& d) {
   } else {
     p.u8(0);
   }
-  // The paint kind (0 solid, 1 linear, 2 radial), the blend mode in the high four bits (0 Normal).
-  p.u8(std::uint8_t(std::uint8_t(d.paint) + 16 * std::uint8_t(d.blend))).f32s(d.color).f32(d.opacity);
+  // The paint kind (0 solid, 1 linear, 2 radial, 3 picture, 4 field, 5 form), the blend mode in bits 4 to 6 (0 Normal), bit 7 of a paint at rest.
+  p.u8(std::uint8_t(std::uint8_t(d.paint) + 16 * std::uint8_t(d.blend) + (d.rest ? 128 : 0))).f32s(d.color).f32(d.opacity);
   if (d.gradient) {
     const Gradient& g = *d.gradient;
     p.hash(ir::blake3(stop_list_pre(*g.stops).bytes())).u8(std::uint8_t(g.spread));
@@ -308,6 +426,9 @@ Pre draw2_pre(const Draw2& d) {
     for (double v : u.place) p.f64(v);
     if (u.kept != 0) p.f32(u.kept);
   }
+  if (d.field) p.hash(ir::blake3(field_pre(*d.field).bytes()));
+  if (d.form) p.hash(ir::blake3(form_use_pre(*d.form).bytes()));
+  if (d.rest) p.hash(ir::blake3(rest_pre(*d.rest).bytes()));
   return p;
 }
 
@@ -486,6 +607,13 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   put("draw2-v2-in-view", draw2_pre(w.c), [&](Bytes* b) { return draw2_hash(w.c, b); });
   put("draw2-v2-gradient", draw2_pre(w.g), [&](Bytes* b) { return draw2_hash(w.g, b); });
   put("draw2-v2-picture", draw2_pre(w.p), [&](Bytes* b) { return draw2_hash(w.p, b); });
+  put("draw2-v2-field", draw2_pre(w.f), [&](Bytes* b) { return draw2_hash(w.f, b); });
+  put("field", field_pre(*w.f.field), [&](Bytes* b) { return field_hash(*w.f.field, b); });
+  put("draw2-v2-form", draw2_pre(w.o), [&](Bytes* b) { return draw2_hash(w.o, b); });
+  put("form", form_pre(*w.o.form->form), [&](Bytes* b) { return form_hash(*w.o.form->form, b); });
+  put("form-use", form_use_pre(*w.o.form), [&](Bytes* b) { return form_use_hash(*w.o.form, b); });
+  put("rest-net", rest_net_pre(*w.f.rest->net), [&](Bytes* b) { return rest_net_hash(*w.f.rest->net, b); });
+  put("rest", rest_pre(*w.f.rest), [&](Bytes* b) { return rest_hash(*w.f.rest, b); });
   put("soft-picture", soft_picture_pre(*w.p.picture->soft), [&](Bytes* b) { return soft_picture_hash(*w.p.picture->soft, b); });
   put("picture-content", picture_content_pre(*w.p.picture->soft->content),
       [&](Bytes* b) { return picture_content_hash(*w.p.picture->soft->content, b); });
@@ -589,9 +717,12 @@ TEST(SceneHashes, EachPreimageIsTheContractsAndHashesToItsHash) {
   Draw2 a = w.a;
   a.entity = 12345;
   EXPECT_EQ(draw2_hash(a), draw2_hash(w.a));
-  for (const Draw2* d : {&w.a, &w.b, &w.c, &w.g, &w.p}) {
-    std::uint8_t buf[kRecordMax];
+  Draw2 longest = w.g;
+  longest.rest = w.f.rest;
+  for (const Draw2* d : {&w.a, &w.b, &w.c, &w.g, &w.p, &w.f, &w.o, &std::as_const(longest)}) {
+    std::uint8_t buf[2 * kRecordMax];
     const std::size_t n = encode_draw2(*d, buf);
+    EXPECT_LE(n, kRecordMax);
     EXPECT_EQ(hex(Bytes(buf, buf + n)), hex(encoding(*d)));
     EXPECT_EQ(hex(draw2_encoding(*d)), hex(encoding(*d)));
   }
@@ -782,6 +913,20 @@ TEST(SceneHashes, GoldenBytesOfEveryKind) {
     EXPECT_EQ(hex(c.preimage), golden[name].second) << name << ": preimage";
     EXPECT_EQ(c.hash.hex(), golden[name].first) << name << ": hash";
   }
+}
+
+/// A set that weighs nothing and a grain of no strength are no part of a field.
+TEST(SceneHashes, WhatAFieldDoesNotReadIsNotInItsHash) {
+  const FieldUse f = *field_draw().field;
+  FieldUse more = f;
+  more.sets.push_back({filled(14), 0, FieldSet::kNone, 0, 0, 1, 0});
+  EXPECT_EQ(make_field(more)->hash, f.hash);
+  FieldUse still = f, other = f;
+  still.grain_strength = other.grain_strength = 0;
+  other.grain = filled(15);
+  other.grain_place = {};
+  EXPECT_EQ(make_field(still)->hash, make_field(other)->hash);
+  EXPECT_NE(make_field(still)->hash, f.hash);
 }
 
 TEST(SceneHashes, AFloatIsHashedAsItsBitsWithNothingNormalised) {

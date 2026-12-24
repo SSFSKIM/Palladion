@@ -291,13 +291,26 @@ inline constexpr schema::PropertyId kGradientProps[] = {schema::PropertyId::Grad
 inline constexpr schema::PropertyId kImageProps[] = {schema::PropertyId::Translation, schema::PropertyId::Angle, schema::PropertyId::Scale};
 inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffset, schema::PropertyId::FillColor,
                                                     schema::PropertyId::Opacity};
+/// The same of a FieldPaint, and of each FieldSet under it.
+inline constexpr schema::PropertyId kFieldProps[] = {schema::PropertyId::FieldOffset, schema::PropertyId::FieldSoftness};
+inline constexpr schema::PropertyId kSetProps[] = {schema::PropertyId::FieldWeight};
+/// The same of a FormPaint, of its Form (whose marks are its geometry step's), of each FormLight under it, and of a FormLamp.
+inline constexpr schema::PropertyId kFormPaintProps[] = {schema::PropertyId::FillColor, schema::PropertyId::Opacity};
+inline constexpr schema::PropertyId kFormProps[] = {schema::PropertyId::FormMelt};
+inline constexpr schema::PropertyId kLightProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LightAt, schema::PropertyId::LightSoftness};
+inline constexpr schema::PropertyId kLampProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LampReach};
+/// Light from a form (package.fbs Form, FormLamp, FormPaint, FormLight).
+inline bool is_form(schema::NodeKind k) {
+  return k == schema::NodeKind::Form || k == schema::NodeKind::FormLamp || k == schema::NodeKind::FormPaint || k == schema::NodeKind::FormLight;
+}
 /// A shader of the package, or a value of one (package.fbs Shader).
 inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue; }
 /// A node that only what uses it sees (package.fbs LinearGradient).
 inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
          k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint ||
-         k == schema::NodeKind::Table || is_shader(k);
+          k == schema::NodeKind::FieldPaint || k == schema::NodeKind::FieldSet || k == schema::NodeKind::Table || k == schema::NodeKind::RestMesh ||
+         is_shader(k) || is_form(k);
 }
 /// Whether a node counts in its parent's box and layout (package.fbs Part).
 inline bool takes_room(schema::Part part) { return part == schema::Part::Content || part == schema::Part::Source; }
@@ -308,6 +321,12 @@ std::int32_t common_above(std::uint32_t user, std::uint32_t source, Parent&& par
   while (a != b) (a > b ? a : b) = parent(std::uint32_t(a > b ? a : b));
   return a;
 }
+/// The node that a lamp's place and its user's are taken under: as common_above, but above the lamp itself.
+template <class Parent>
+std::int32_t lit_above(std::uint32_t user, std::uint32_t lamp, Parent&& parent) {
+  const std::int32_t common = common_above(user, lamp, parent);
+  return common == std::int32_t(lamp) ? parent(lamp) : common;
+}
 /// A sibling's key in the 2D paint order (its ZIndex, then its PaintRank, a NaN as 0; ties by node order): a clip below
 /// its siblings and a mask above them, whatever they hold (package.fbs Part).
 inline std::pair<double, double> paint_key(schema::Part part, double z, double rank) {
@@ -316,27 +335,36 @@ inline std::pair<double, double> paint_key(schema::Part part, double z, double r
   if (part == schema::Part::Mask) return {inf, inf};
   return {std::isnan(z) ? 0.0 : z, std::isnan(rank) ? 0.0 : rank};
 }
-/// Whether a node paints with a definition (package.fbs PaintUse).
-inline bool uses_paint(const schema::Node& n) {
-  if (const schema::Surface* s = n.kind_as_Surface()) return s->maps() && s->maps()->size();
-  const schema::Path2D* path = n.kind_as_Path2D();
-  return path && (path->fill_paint() || path->stroke_paint());
+/// Calls `visit` with a path, which is drawn, and with each alternate it may draw in place of its own (package.fbs
+/// PathAlternate), all of which have a rest, a fill_paint and a stroke_paint.
+template <class F>
+void each_drawing(const schema::Path2D& path, F&& visit) {
+  visit(path);
+  const auto* s = path.source_as_PathSwitch();
+  if (s && s->alternates())
+    for (const schema::PathAlternate* a : *s->alternates()) visit(*a);
 }
-/// Those uses.
+/// The uses of definitions a node paints with (package.fbs PaintUse).
 inline std::vector<const schema::PaintUse*> paint_uses(const schema::Node& n) {
   std::vector<const schema::PaintUse*> out;
   if (const schema::Path2D* path = n.kind_as_Path2D())
-    for (const schema::PaintUse* use : {path->fill_paint(), path->stroke_paint()})
-      if (use) out.push_back(use);
+    each_drawing(*path, [&](const auto& drawing) {
+      for (const schema::PaintUse* use : {drawing.fill_paint(), drawing.stroke_paint()})
+        if (use) out.push_back(use);
+    });
   if (const schema::Surface* s = n.kind_as_Surface(); s && s->maps())
     for (const schema::SurfaceMap* m : *s->maps())
       if (m->paint()) out.push_back(m->paint());
   return out;
 }
-/// The StopList of a gradient node; 0xFFFFFFFF for none, and for any other node.
+/// Whether it has one.
+inline bool uses_paint(const schema::Node& n) { return !paint_uses(n).empty(); }
+/// The StopList of a gradient, a FieldPaint or a FormLight; 0xFFFFFFFF for none, and for any other node.
 inline std::uint32_t stops_of(const schema::Node& n) {
   if (const auto* g = n.kind_as_LinearGradient()) return g->stops();
   if (const auto* g = n.kind_as_RadialGradient()) return g->stops();
+  if (const auto* f = n.kind_as_FieldPaint()) return f->stops();
+  if (const auto* f = n.kind_as_FormLight()) return f->stops();
   return 0xFFFFFFFFu;
 }
 

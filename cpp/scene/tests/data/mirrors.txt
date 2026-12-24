@@ -17,6 +17,7 @@
 # Source, which neither walk paints. A snapshot holds no picture: the description's oracle alone holds the writer to one.
 # N1 D2 read (c12/n1-path-lanes): narrowed_path writes into a path it is given, whose vectors it empties first; what it
 # writes is the same.
+# C2 read (schema 50): a snapshot refuses a FieldPaint by name; the description's oracle alone holds the writer to one.
 # C3 (schema 50; N1's read of it is owed): the paint order is eval's one walk (paint_order.h), which the writer's full
 # walk calls too and its kept one is checked against; a paint step waits for the parents of the nodes its own may be
 # ordered by, is needed with them, and varies as they come and go (not as they fade); Skew is one more property of the
@@ -34,6 +35,9 @@ progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
 facts_through_reads	96f52c4618a2869465d7f670be122c69
 # N1 D2 read (c12/n1-eval-open): read_graph orders its steps through earliest_ready_order, the heap's order exactly,
 # and walks only the roots that reach a read; every edge, every step's reads and the order are the same.
+# C2 read (schema 50): a field's paint waits for its offset and softness and its sets' weights (gradient_follows, which
+# varies.cpp shares). A form's light waits for its marks, its lights and its lamps' places, which PictureWaits carries to
+# varies.cpp and still.cpp as a SoftPicture's.
 read_graph	00000000000000000000000000000000
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
@@ -48,6 +52,7 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # alone, which the memo's key holds, and lie in the path, which its value holds.
 # C5 read (schema 48): a value of a table has its table's times (facts_through_reads); only a column's formula reads one, and
 # no step evaluates that yet.
+# C2 read (schema 50): a Form's marks are its step's, which no memo holds: it draws nothing.
 # N1 D2 read (c12/n1-shots): a surface's bounds convert the reads the surface has, not all of the scene's; same bounds.
 run_geometry	00000000000000000000000000000000
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
