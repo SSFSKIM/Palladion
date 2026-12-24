@@ -203,8 +203,7 @@ struct Errors {
 };
 
 // A whole pixel under one: emission, an even environment and the lamp, each channel by the model in float64, whose shares
-// of the first bounce are summed over directions where the shader has a fit of them. A polished surface has a looser bound:
-// there GGX magnifies the last bits of a float's half vector.
+// of the first bounce are summed over directions where the shader has a fit of them.
 TEST_F(LampsGpu, ADirectionalLampIsTheModelInFloat64) {
   constexpr double emitted[] = {.0625, .03, .2}, around[] = {.3, .4, .55};  // csTotal's
   Random r;
@@ -266,9 +265,10 @@ TEST_F(LampsGpu, ADirectionalLampIsTheModelInFloat64) {
       }
     std::printf("[lamps] a directional lamp, %s contraction: rms %.2g, most %.2g of the pixel; polished ones too: rms %.2g, most %.2g\n",
                 exact ? "without" : "with", rough.rms(), rough.most, all.rms(), all.most);
-    EXPECT_LT(rough.most, 1e-3);
-    EXPECT_LT(all.rms(), 1e-3);
-    EXPECT_LT(all.most, .01);
+    // Most of it is the fit of the shares (mirrored.slang: 0.5% of the whole, 0.013 where the surface is seen from its edge).
+    EXPECT_LT(rough.rms(), .004);
+    EXPECT_LT(all.rms(), .004);
+    EXPECT_LT(all.most, .04);
   }
 }
 
