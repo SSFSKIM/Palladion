@@ -138,3 +138,12 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
   | the design's landscape | 0.02 | 0.32 | 0.70 | 7.3 | 22 |
   | the design's calculus | 0.06 | 0.31 | 0.67 | 6.2 | 14 |
   | paint_inner: inner shadows | 0.08 | 0.08 | 2.53 | 21.0 | 36 |
+- [x] (2026-12-24) **What sample places cost on lit frames,** the exact renderer against itself, RMS over the frame in codes, 480 by 270:
+
+  | Frame | 4 places | 8 | 16 | 64 |
+  |---|---|---|---|---|
+  | diorama 300 | 3.8 | 2.5 | 1.8 | 0.7 |
+  | gearbox 300 | 2.6 | 1.9 | 1.5 | 0.75 |
+  | classroom 300 | 2.3 | 1.4 | 1.2 | |
+
+  Beside edges, a few pixels on `gearbox`'s metal rims hold a highlight far brighter than white in a sliver; light is averaged before the look, so the pixel is near white (214), and 64 places miss it as 4 do. More places or exact areas do not answer that; the highlight's own size has to.
