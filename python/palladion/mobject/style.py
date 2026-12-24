@@ -417,14 +417,10 @@ class StyleMixin:
     def set_fill(self, color=None, opacity=None, family: bool = True):
         """The colour and the opacity of the fill. An opacity above 0 gives a fill to what has none, and 0
         takes the fill of a shape that has a stroke."""
-        opened = _open_family(self, family)
-        try:
-            if family:
-                for s in self._submobjects:
-                    s.set_fill(color, opacity, family)
-        finally:
-            if opened:
-                _close_family()
+        _guard_family(self, family)
+        if family:
+            for s in self._submobjects:
+                s.set_fill(color, opacity, family)
         if color is not None:
             self._set_paint("fill_color", color)
         if opacity is not None and (not _SHOWING or self._fills()):
@@ -435,16 +431,12 @@ class StyleMixin:
         return self
 
     def set_stroke(self, color=None, width=None, opacity=None, background: bool = False, family: bool = True):
-        opened = _open_family(self, family)
-        try:
-            if background and width is not None and (is_expr(fold(width)) or fold(width) != 0):
-                _pending("a background stroke", "C2's stroke layers")
-            if family:
-                for s in self._submobjects:
-                    s.set_stroke(color, width, opacity, background, family)
-        finally:
-            if opened:
-                _close_family()
+        _guard_family(self, family)
+        if background and width is not None and (is_expr(fold(width)) or fold(width) != 0):
+            _pending("a background stroke", "C2's stroke layers")
+        if family:
+            for s in self._submobjects:
+                s.set_stroke(color, width, opacity, background, family)
         if background:
             if color is not None:
                 self._set_background("color", _paint_color(color))
@@ -610,13 +602,9 @@ class StyleMixin:
         return self
 
     def set_color(self, color, family: bool = True):
-        opened = _open_family(self, family)
-        try:
-            self.set_fill(color, family=family)
-            self.set_stroke(color, family=family)
-        finally:
-            if opened:
-                _close_family()
+        _guard_family(self, family)
+        self.set_fill(color, family=family)
+        self.set_stroke(color, family=family)
         return self
 
     def set_opacity(self, opacity, family: bool = True):
@@ -928,27 +916,6 @@ __all__ = ["STROKE_WIDTH_UNIT", "STYLE_KEYWORDS", "STROKE_FORMS", "apply_style",
 # The play form's script state answers the paint reads after a play (`plain_reads.SCRIPT_READS`).
 plain_reads.install(StyleMixin)
 at_line.install(StyleMixin)
-
-
-_LET_THROUGH: dict | None = None  # by id, the handles a family's edit under way was let through for (`_open_family`)
-
-
-def _open_family(handle, family: bool) -> bool:
-    """`_guard_family` of an edit that goes on to edit the family's members one by one, each of which would ask again of
-    its own. Whether that is this edit's to end (`_close_family`)."""
-    global _LET_THROUGH
-    if _LET_THROUGH is not None and id(handle) in _LET_THROUGH:
-        return False
-    _guard_family(handle, family)
-    if not family or _LET_THROUGH is not None or _IN_CALL or not handle._submobjects:
-        return False
-    _LET_THROUGH = {id(m): m for m in handle.get_family()}
-    return True
-
-
-def _close_family() -> None:
-    global _LET_THROUGH
-    _LET_THROUGH = None
 
 
 def _guard_family(handle, family: bool = True) -> None:
