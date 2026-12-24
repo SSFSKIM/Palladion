@@ -575,12 +575,22 @@ TEST(CoverageNode, RefusalsAreNamed) {
     EXPECT_FALSE(in.error.empty());
   }
   {
-    NodeFrame f(*dev, registry(), d, nothing(), {160, 96}, 1, {{"slot_bytes_limit", 4096}});
+    NodeFrame f(*dev, registry(), d, nothing(), {160, 96}, 1, {{"slot_bytes_limit", 65536}});
     ASSERT_TRUE(f.error.empty()) << f.error;
     const auto in = graph::instantiate(f.ic);
     EXPECT_FALSE(in.instance);
-    EXPECT_NE(in.error.find("binds at most 4096"), std::string::npos) << in.error;
+    EXPECT_NE(in.error.find("binds at most 65536"), std::string::npos) << in.error;
   }
+}
+
+TEST(CoverageNode, SeveralOverlaysHaveRoomForTheirStoredTilesAlone) {
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  const auto at = [](float x) { return square(9, {1, 0, 0, 1, x, 0}, {1, 1, 1, 1}, 1); };
+  // What RefusalsAreNamed's single one is refused for: that would have to be drawn to know its size.
+  NodeFrame f(*dev, registry(), frame({{at(0)}, {at(0.5f)}}), nothing(), {160, 96}, 2, {{"slot_bytes_limit", 65536}});
+  ASSERT_TRUE(f.error.empty()) << f.error;
+  const auto in = graph::instantiate(f.ic);
+  EXPECT_TRUE(in.instance) << in.error;
 }
 
 TEST(CoverageNode, EveryLoopHasAPrice) {
