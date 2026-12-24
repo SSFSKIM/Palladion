@@ -1,4 +1,4 @@
-"""The schedule's calls on the default frame clock (M1's page, section 3.1: `Schedule.calls`,
+"""The schedule's calls (M1's page, section 3.1: `Schedule.calls`,
 `Schedule.frame_calls`, `Schedule.frames`): one call per updater, the run's first frame f0 at
 dt 0 and each frame of (f0, f1] at the period, the runs in place order within each phase.
 The frames are the build's solve, so these tests need `pld-ir`."""
@@ -64,7 +64,7 @@ def test_one_run_calls_f0_at_dt_0_then_each_frame_at_the_period(pld_ir, seen):
     s.timeline = Sequential(Wait(0.5), Wait(0.3))
     s.to_wire()
     sched = seen["sched"]
-    assert sched.frame_clock == "exact" and sched.rate == Fraction(FPS)
+    assert sched.rate == Fraction(FPS)
     assert seen["frames"] == [(0, 8)]
     first = seen["calls"][0]
     assert [(c.dt, c.phase, c.seq, c.bound is d, c.side) for _, c in first] == [(0.0, schedule.FIRST_FRAME, 0, True, None)]
@@ -114,5 +114,3 @@ def test_a_call_names_a_known_phase_and_side():
         schedule.Call(0.0, None, "somewhere")
     with pytest.raises(ValueError, match="side"):
         schedule.Call(0.0, None, schedule.FRAME, "during")
-    with pytest.raises(ValueError, match="kind"):
-        schedule.CopyRef(None, None, "middle")

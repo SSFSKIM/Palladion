@@ -66,10 +66,6 @@ Set `CLASS` and `Y_ROWS` by the allow-list's rule and the stage's table, not by 
 trace or bake today. A step that reads the scene's time inside a recurrence is (b-refused), with
 `Y_ROWS = ["time(), no row"]`, until the table has a pinned row for that read.
 
-Translate on the default frame clock, so the traced and baked rows compare the same scene, unless
-that clock is what is being measured: the bake does not refuse a scene for `frame_clock="manim"` as
-a whole, only a `Do` in one.
-
 ## Running it
 
 `--check` builds and parity-checks every scene once, untimed and without the lock, and prints the

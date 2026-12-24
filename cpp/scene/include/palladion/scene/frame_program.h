@@ -192,8 +192,8 @@ class OpenedScene {
   bool shows_world(std::int64_t frame) const;
 
   /// Whether frames `a` and `b` under `shutter` have the same description because nothing
-  /// the frame program evaluates can vary from the first shutter step of the earlier to the last
-  /// of the later (a run of identical frames found without describing them). False when a frame
+  /// the frame program evaluates can vary from the opening of the earlier's shutter to the last
+  /// step of the later's (a run of identical frames found without describing them). False when a frame
   /// is out of range or the shutter is at fault.
   bool holds_between(std::int64_t a, std::int64_t b, const eval::Shutter& shutter) const;
 
@@ -267,6 +267,8 @@ struct WorkerCounts {
   /// Frames written again from their first step: a resource under path operations drawn inline at a
   /// later shutter step only, which the first writing did not know (Writer::run).
   std::uint64_t frames_written_again = 0;
+  /// Frames whose opening was evaluated apart from their first step (Varies::opening_varies).
+  std::uint64_t openings = 0;
   /// D21, of the 3D runs its frames held: those it had from its last frame, those another worker had made, those it made
   /// for all, and those a frame wrote for itself, with their draws.
   std::uint64_t runs3_kept = 0, runs3_found = 0, runs3_made = 0, runs3_written = 0, draws3_written = 0;
@@ -344,8 +346,9 @@ class Worker {
 
   /// The description of `frame` under the preset's `shutter`, or nothing with the
   /// diagnostics SceneEvaluator::snapshot gives for the frame (D15): SNAPSHOT_INVALID for a frame
-  /// out of range or a shutter at fault, PLOT_UNRESOLVED, SNAPSHOT_INVALID for a transform that is not
-  /// finite. `layers`: what stands still while its space moves is a kept picture (description.h PictureUse::kept), which a
+  /// out of range or a shutter at fault, a path that is not drawable, SNAPSHOT_INVALID for a transform that is not
+  /// finite. The curves it draws unresolved are in the description (`loose`), and said here too.
+  /// `layers`: what stands still while its space moves is a kept picture (description.h PictureUse::kept), which a
   /// renderer that keeps them reads and one that doesn't draws; it looks the same to about a tenth of a colour step.
   std::shared_ptr<const FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
                                                    ir::Diagnostics& diagnostics, bool layers = false);

@@ -74,11 +74,9 @@ def test_consistent_rebuild_is_not_the_forecast_package():
     with pytest.raises(ValueError, match="package"):
         study.score(plan, rows)
 
-def test_replay_uses_frozen_source_not_the_checkout_but_still_rejects_a_new_plan(monkeypatch):
+def test_replay_uses_frozen_source_not_the_checkout_but_still_rejects_a_new_plan():
     plan, rows = observed(noto=True)
-    revision._check_plan(plan)
-    entry = revision.suite.SHOTS["recap"]
-    monkeypatch.setitem(revision.suite.SHOTS, "recap", (*entry[:-1], "changed on main"))
+    # The library's recap is another script now.
     with pytest.raises(ValueError, match="source changed"):
         revision._check_plan(plan)
     assert study.score(plan, rows, noto=True)["workload"] == "recap"

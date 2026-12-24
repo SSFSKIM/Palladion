@@ -23,7 +23,10 @@ namespace S = palladion::schema;
 void check_tree(const S::ScenePackage& pkg, std::uint32_t root) {
   const auto& c = *pkg.composition();
   const auto any = [](const auto* v) { return v && v->size(); };
-  if (any(pkg.blobs()) || any(c.tracks()) || any(c.layout_poses()) ||
+  bool fonts = true;  // the only outside bytes that a layout reads
+  for (std::uint32_t i = 0; pkg.blobs() && i < pkg.blobs()->size(); ++i)
+    if (const auto* role = pkg.blobs()->Get(i)->role(); !role || role->string_view() != "font") fonts = false;
+  if (!fonts || any(c.tracks()) || any(c.layout_poses()) ||
       any(c.reads()) || any(c.narrations()) || any(c.generated()) || any(c.sounds()))
     throw JobError("layout_boxes takes a static layout tree without animation, reads or assets");
   if (c.expr() && c.expr()->nodes())
@@ -63,12 +66,12 @@ void check_tree(const S::ScenePackage& pkg, std::uint32_t root) {
 }
 
 std::vector<W::MeasuredBox> measure(ir::PackageBuild& build, const flatbuffers::Vector<std::uint32_t>& nodes,
-                                    ir::Diagnostics& d, std::vector<W::LayoutInk>& ink) {
+                                    ir::Diagnostics& d, std::vector<W::LayoutInk>& ink, const std::filesystem::path& blobs) {
   LayoutMeasurement measurement;
   auto& root = measurement.root;
   root.node = nodes.Get(0);
   check_tree(build.view(), root.node);
-  if (!ir::validate_stage(build, d) || !typeset_stage(build, d) || !glyph_stage(build, d) ||
+  if (!ir::validate_stage(build, d) || !typeset_stage(build, d, blobs) || !glyph_stage(build, d) ||
       !ir::solve_stage(build, d) || !ir::resolve_stage(build, d) || !layout_stage(build, d, &measurement) || d.has_errors())
     return {};
 
@@ -103,7 +106,7 @@ JobReply layout_boxes(const JobRequest& q) {
   std::vector<W::MeasuredBox> boxes;
   std::vector<W::LayoutInk> ink;
   const detail::HangReport hang(q.hung);
-  if (auto build = ir::PackageBuild::from_wire(q.resources[0], d)) boxes = measure(*build, *nodes, d, ink);
+  if (auto build = ir::PackageBuild::from_wire(q.resources[0], d)) boxes = measure(*build, *nodes, d, ink, q.roots.blobs);
   flatbuffers::FlatBufferBuilder fbb;
   std::vector<std::string> diagnostics;
   for (const auto& x : d.items()) diagnostics.push_back(x.to_json());

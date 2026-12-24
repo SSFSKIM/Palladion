@@ -16,10 +16,7 @@ trace's refusals, the checks of what another node draws, and the step-clip write
 which reads every interval, order and split from here. The rules this module applies are
 stated in `updaters`' docstring.
 
-Not built yet (head 2's later cuts): the producer of Manim's calls per frame, their `dt`,
-phase and side of a boundary body (`Schedule.calls`, `Schedule.boundaries`), a run's solved
-frames, and the frame-clock option ("exact" or "manim"). `Schedule.clock` is, until then, the
-tree's `_Clock`."""
+Every call of an updater at a frame, in its order, with its `dt`, is `Schedule.frame_calls`."""
 
 from __future__ import annotations
 
@@ -491,51 +488,23 @@ class _Planned:
 
 
 
-# -- the calls: what Manim calls at a frame (section 3.1's `Schedule.calls`) ------------------
+# -- the calls: which updaters are called at a frame (section 3.1's `Schedule.calls`) --------
 
-# The phase of a call, named by the release's call site (one spelling for both producers).
-FRAME = "frame"  # a frame's `update_to_time`: an item's copies, then the scene's pass
-FINISH_RESUME = "finish_resume"  # a finish's `resume_updating` (`update(dt=0)` on the family)
-AFTER_LOOP = "after_loop"  # `play_internal`'s `update_mobjects(0)` after the frame loop
-WAIT_ENTRY = "wait_entry"  # a non-static wait's `update_mobjects(dt=0)` in `compile_animation_data`
-BODY_RESUME = "body_resume"  # a body item's `resume_updating`
-CALL_UPDATER = "call_updater"  # a body item's `add_updater(call_updater=True)`
-FIRST_FRAME = "first_frame"  # the call at a run's first frame, at dt 0 (`update_to_time(0)`; a bake's j = 0)
-PHASES = (FRAME, FINISH_RESUME, AFTER_LOOP, WAIT_ENTRY, BODY_RESUME, CALL_UPDATER, FIRST_FRAME)
-
-# The copies a play makes of a member, which a call can be bound to (`CopyRef.kind`): Manim's
-# `starting_mobject`, `target_mobject` and `target_copy`; `Write`'s `outline` (`DrawBorderThenFill`);
-# `FadeTransform`'s `ending_mobject`.
-COPY_KINDS = ("start", "target", "target_copy", "outline", "ending")
-
-
-@dataclass(frozen=True, eq=False)
-class CopyRef:
-    """A live copy a call is bound to: `play`'s copy of kind `kind` (its starting copy, its
-    target, its target's copy, `Write`'s outline or `FadeTransform`'s ending copy) of
-    `member`'s family; `path` the member inside that copy
-    (indices down its members), or None for the copy itself."""
-
-    play: object
-    member: object
-    kind: str
-    path: tuple | None = None
-
-    def __post_init__(self):
-        if self.kind not in COPY_KINDS:
-            raise ValueError(f"CopyRef.kind is one of {COPY_KINDS}, not {self.kind!r}")
+# The phase of a call.
+FRAME = "frame"  # a frame's step
+BODY_RESUME = "body_resume"  # the script's `resume_updating`, before the first play
+CALL_UPDATER = "call_updater"  # the script's `add_updater(call_updater=True)`, before the first play
+FIRST_FRAME = "first_frame"  # the call at a run's first frame, at dt 0 (a bake's j = 0)
+PHASES = (FRAME, BODY_RESUME, CALL_UPDATER, FIRST_FRAME)
 
 
 @dataclass(frozen=True, eq=False)
 class Call:
-    """One call of one of a run's updaters: `dt`, Manim's double, or None for an updater that
-    takes no dt (Manim calls it as `fn(m)`); `bound`, what the call is bound to (the run's
-    handle, or a `CopyRef`); `phase`, the release's call site (`PHASES`); `side`, at a
-    boundary, the side of the body it falls on ("before" or "after"), else None; `key`, the
-    updater's key as `Run.entries` gives it (a handle's two updaters are two calls); `seq`, the
-    call's place among every call of its frame, across all runs (`Schedule.frame_calls`);
-    `maker`, under Manim's frame clock, the root child index of the body item that makes the
-    call (`calls.Record.maker`)."""
+    """One call of one of a run's updaters: `dt`, or None for an updater that takes no dt
+    (called as `fn(m)`); `bound`, the run's handle; `phase`, one of `PHASES`; `side`, "before"
+    for a call the script made before the first play, else None; `key`, the updater's key as
+    `Run.entries` gives it (a handle's two updaters are two calls); `seq`, the call's place
+    among every call of its frame, across all runs (`Schedule.frame_calls`)."""
 
     dt: float | None
     bound: object
@@ -543,13 +512,12 @@ class Call:
     side: str | None = None
     key: object = None
     seq: int = 0
-    maker: int | None = None
 
     def __post_init__(self):
         if self.phase not in PHASES:
             raise ValueError(f"Call.phase is one of {PHASES}, not {self.phase!r}")
-        if self.side not in (None, "before", "after"):
-            raise ValueError(f"Call.side is 'before', 'after' or None, not {self.side!r}")
+        if self.side not in (None, "before"):
+            raise ValueError(f"Call.side is 'before' or None, not {self.side!r}")
 
 
 @dataclass(eq=False)
@@ -582,7 +550,7 @@ class Schedule:
         self.clock = _Clock(compiler)
         for it in items:
             _placed(self.clock, it)
-        self.timed = _timed(self.clock, handles, compiler.frame_clock == "manim")
+        self.timed = _timed(self.clock, handles)
         self.planned: list = []
         self.ranks: dict = {}  # id(handle) -> its place
         self.made: list = []  # the runs produced so far, in order
@@ -626,11 +594,6 @@ class Schedule:
         return run.place
 
     @property
-    def frame_clock(self) -> str:
-        """The scene's frame clock, "exact" (the default) or "manim" (`Scene(frame_clock=...)`)."""
-        return "manim" if self.compiler.frame_clock == "manim" else "exact"
-
-    @property
     def rate(self) -> Fraction:
         """The scene's frame rate, in frames a second."""
         from palladion.core import timing as T
@@ -638,14 +601,9 @@ class Schedule:
         return Fraction(T.FLICKS_PER_SECOND, self.compiler.core.frame)
 
     def frames(self, run: Run) -> tuple[int, int]:
-        """`run`'s first and last frame `(f0, f1)`, solved: on the default clock from the
-        build's solver (`Compiler.require_solve`, then `solved_frame` of each end's point),
-        never from the windows route. Asked once the run's points are on the core (the plan
-        phase on)."""
-        if self.frame_clock == "manim":
-            from . import calls
-
-            return calls.run_frames(self, run)
+        """`run`'s first and last frame `(f0, f1)`, solved: from the build's solver
+        (`Compiler.require_solve`, then `solved_frame` of each end's point), never from the
+        windows route. Asked once the run's points are on the core (the plan phase on)."""
         c = self.compiler
         c.require_solve()
         return self._frame_of(run.start), self._frame_of(run.end)
@@ -659,21 +617,15 @@ class Schedule:
         return c.solved_frame(pt.item, pt.which)
 
     def frame_calls(self, frame: int, windows: dict | None = None) -> list:
-        """Every `(run, call)` Manim makes at `frame`, in `seq` order. Under Manim's frame clock
-        the producer's (`calls.produce_frame`, the release's order executed). On the default
-        clock, each run's updaters in Manim's list order, one call each, the runs in place
-        order within each phase: first the frame's step of every run over (f0, f1] at the frame
-        period, then the call at the first frame f0 of every run starting there, at dt 0 (every
-        updater of a bake scene takes it, M1's acceptance 18), so a starting run's first call
-        sees what the runs ending at that frame left; none outside [f0, f1]. Before both, at
-        frame 0 (side "before"), the calls the script made before the first play, as Manim's
-        frame clock gives them (`_line_calls`). `windows` (`id(run)` -> its first and last
-        frame, or None for none) stands in for a run's solved frames on the default clock: its
-        window cut to Manim's scene lists (the bake's, `bake._cuts`)."""
-        if self.frame_clock == "manim":
-            from . import calls
-
-            return calls.produce_frame(self, frame)
+        """Every `(run, call)` at `frame`, in `seq` order: each run's updaters in Manim's list
+        order, one call each, the runs in place order within each phase. First the frame's step
+        of every run over (f0, f1] at the frame period, then the call at the first frame f0 of
+        every run starting there, at dt 0 (every updater of a bake scene takes it, M1's
+        acceptance 18), so a starting run's first call sees what the runs ending at that frame
+        left; none outside [f0, f1]. Before both, at frame 0 (side "before"), the calls the
+        script made before the first play (`_line_calls`). `windows` (`id(run)` -> its first and
+        last frame, or None for none) stands in for a run's solved frames: its window cut to
+        Manim's scene lists (the bake's, `bake._cuts`)."""
         from .updaters import _takes_dt
 
         period = self.compiler.core.frame / _flicks_per_second()
@@ -735,7 +687,7 @@ class Schedule:
                         return
 
     def calls(self, run: Run, frame: int) -> list:
-        """Manim's calls of `run`'s updaters at `frame`, in order (`Call`): `frame_calls`
+        """The calls of `run`'s updaters at `frame`, in order (`Call`): `frame_calls`
         filtered to `run`."""
         return [c for r, c in self.frame_calls(frame) if r is run]
 
@@ -785,19 +737,15 @@ def _placed(clock: _Clock, it) -> None:
                          "scene's root Sequential.")
 
 
-def _timed(clock: _Clock, handles, manim: bool = False) -> dict:
+def _timed(clock: _Clock, handles) -> dict:
     """`id(handle)` -> `(event, point)` for every attachment, removal and suspension of the
     handle's updaters, in order: its own calls at the scene's start, in the script's order,
     then the timeline's items in the root `Sequential`'s order, an `AddUpdater` or a
     `ResumeUpdating` at the start of the next child of positive length, a removal or a
     `SuspendUpdating` at the end of the previous one (the last three on the family where
-    `recursive`). Under Manim's frame clock (`manim`), a child of positive length also resumes
-    the family of each object its suspending animations resume as they finish
-    (`calls.finish_resumed`), placed at the child's start: the play holds that family
-    suspended until then, so no call of it falls between."""
+    `recursive`)."""
     from palladion.timeline.animation import Sequential
 
-    from . import calls
     from .updaters import _Event, _UpdaterItem, _events, _family
 
     out: dict = {}
@@ -807,10 +755,6 @@ def _timed(clock: _Clock, handles, manim: bool = False) -> dict:
     kids = clock._children(clock.root) if isinstance(clock.root, Sequential) else []
     for i, k in enumerate(kids):
         if not isinstance(k, _UpdaterItem):
-            if manim and clock.length(k) != 0:
-                event = _Event("resume", item=True)
-                for h in calls.finish_resumed(k):
-                    out.setdefault(id(h), []).append((event, _Pt(k, "start")))
             continue
         if k.kind in ("add", "resume"):
             y = next((y for y in kids[i + 1:] if clock.length(y) != 0), None)

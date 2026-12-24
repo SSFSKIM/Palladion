@@ -8,6 +8,8 @@
 #include <utility>
 #include <vector>
 
+#include "palladion/eval/paint_order.h"
+
 namespace palladion::daemon::lint {
 
 namespace S = palladion::schema;
@@ -108,6 +110,7 @@ std::string layout_dump(const ir::Container& package, const eval::SceneEvaluator
                         std::span<const std::int64_t> frames) {
   const S::ScenePackage& pkg = *package.package();
   const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
+  const std::vector<eval::Ordered> ordered = nodes ? eval::ordered_nodes(*pkg.composition()) : std::vector<eval::Ordered>{};
   const Frame f = frame_of(pkg);
   const eval::FrameGrid& grid = evaluator.grid();
   std::string o = "{\n  \"format\": \"palladion.layout/1\",\n  \"frame_size\": [" + num(2 * f.half_w) + ", " +
@@ -118,6 +121,7 @@ std::string layout_dump(const ir::Container& package, const eval::SceneEvaluator
     const eval::EvaluatedScene s = evaluator.evaluate(t);
     o += std::string(k ? "," : "") + "\n    {\"frame\": " + std::to_string(frames[k]) + ", \"seconds\": " +
          num(eval::FrameGrid::seconds(t)) + ", \"nodes\": [";
+    auto next = ordered.begin();
     for (std::uint32_t i = 0; nodes && i < s.nodes.size(); ++i) {
       const S::Node* n = nodes->Get(i);
       const eval::EvaluatedNode& e = s.nodes[i];
@@ -142,7 +146,13 @@ std::string layout_dump(const ir::Container& package, const eval::SceneEvaluator
       o += ", \"visible\": " + std::string(e[S::PropertyId::Visible][0] != 0 ? "true" : "false") +
            ", \"shown\": " + (e.visible ? "true" : "false") + ", \"order\": " + std::to_string(i) +
            ", \"z_index\": " + num(e[S::PropertyId::ZIndex][0]) +
-           ", \"paint_rank\": " + num(e[S::PropertyId::PaintRank][0]) + ", \"opacity\": " + num(e.opacity) + text_and_paint(*nodes, *n, e) + "}";
+           ", \"paint_rank\": " + num(e[S::PropertyId::PaintRank][0]);
+      if (next != ordered.end() && next->node == i) {  // the node it is ordered by, while it is
+        if (const eval::Ordered::Entry* by = next->at(e[S::PropertyId::Order][0]))
+          o += std::string(by->behind ? ", \"behind\": " : ", \"in_front_of\": ") + std::to_string(by->node);
+        ++next;
+      }
+      o += ", \"opacity\": " + num(e.opacity) + text_and_paint(*nodes, *n, e) + "}";
     }
     o += "\n    ]}";
   }

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -17,7 +18,9 @@
 #include "palladion/eval/shaders.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
+#include "palladion/ir/hash.h"
 #include "palladion/ir/keys.h"
+#include "palladion/ir/shader_source.h"
 #include "scene_fixture.h"
 
 namespace palladion::eval::test {
@@ -49,6 +52,43 @@ inline std::vector<std::uint8_t> path_verbs(const std::vector<S::PathVerb>& verb
   return path_verbs(v);
 }
 
+/// A path of moves, lines and cubics with each cubic as `n` chords: one point to a verb, and with n = 1
+/// the points its verbs end at.
+inline EvaluatedPath in_chords(const EvaluatedPath& p, int n = 1) {
+  EvaluatedPath out;
+  out.complete = p.complete, out.refusal = p.refusal, out.loose = p.loose;
+  const double* q = p.points.data();
+  for (std::uint8_t v : p.verbs) {
+    const bool cubic = v == std::uint8_t(S::PathVerb::CubicTo);
+    for (int i = 1; cubic && i < n; ++i) {
+      const double t = double(i) / n, u = 1 - t;
+      out.verbs.push_back(std::uint8_t(S::PathVerb::LineTo));
+      for (int k = 0; k < 2; ++k)
+        out.points.push_back(u * u * u * q[k - 2] + 3 * u * u * t * q[k] + 3 * u * t * t * q[k + 2] + t * t * t * q[k + 4]);
+    }
+    q += cubic ? 6 : 2;
+    out.verbs.push_back(cubic ? std::uint8_t(S::PathVerb::LineTo) : v);
+    out.points.insert(out.points.end(), q - 2, q);
+  }
+  return out;
+}
+/// The same, its curves cut into `pieces`.
+inline std::vector<std::uint8_t> path_verbs(const std::vector<S::PathVerb>& verbs, const std::vector<std::uint32_t>& pieces) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  std::vector<std::uint8_t> v;
+  for (S::PathVerb x : verbs) v.push_back(std::uint8_t(x));
+  return finish(fbb, S::CreatePathVerbsDirect(fbb, &v, &pieces));
+}
+/// A LinearData resource: `entries` a column after another, as doubles or (`narrow`) as floats.
+inline std::vector<std::uint8_t> linear_data(std::uint32_t rows, const std::vector<double>& entries, bool narrow = false) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  const std::uint32_t columns = rows ? std::uint32_t(entries.size() / rows) : 0;
+  const std::vector<float> small(entries.begin(), entries.end());
+  return finish(fbb, S::CreateLinearDataDirect(fbb, rows, columns, narrow ? nullptr : &entries, narrow ? &small : nullptr));
+}
+
 /// The square [-1, 1]^2, closed.
 inline std::vector<std::uint8_t> unit_square() {
   using V = S::PathVerb;
@@ -77,14 +117,7 @@ inline std::vector<std::uint8_t> line_data(std::uint32_t width, double size, dou
 
 /// A ShaderSource resource: a path and a text for each file.
 inline std::vector<std::uint8_t> shader_source(const std::vector<std::pair<std::string, std::string>>& files) {
-  S::ShaderSourceT s;
-  for (const auto& [path, text] : files) {
-    s.files.push_back(std::make_unique<S::ShaderFileT>());
-    s.files.back()->path = path, s.files.back()->text = text;
-  }
-  flatbuffers::FlatBufferBuilder fbb;
-  fbb.ForceDefaults(true);
-  return finish(fbb, S::ShaderSource::Pack(fbb, &s));
+  return ir::shader_source_bytes(files);
 }
 
 inline std::vector<std::uint8_t> sampled_function(double lo, double hi, std::uint32_t dims,
@@ -110,6 +143,9 @@ inline E manim_smooth(Builder& b, E t) {
   const E inside = b.op(ExprOp::And, b.op(ExprOp::Le, b.constant(0.0), t), b.op(ExprOp::Le, t, b.constant(1.0)));
   return select(inside, clipped, select(lt(t, b.constant(0.0)), b.constant(0.0), b.constant(1.0)));
 }
+
+/// The y of a curve with no point to draw (it overflows): it is drawn as nothing (PLOT_EMPTY).
+inline E no_finite_point(E t) { return exp(t + 1000.0); }
 
 /// A package under construction: node 0 is the root group.
 struct Package : Scene {
@@ -335,6 +371,13 @@ struct Package : Scene {
     k.Set(std::move(p));
     return add(std::move(k), parent, "ParametricCurve");
   }
+  /// `node`'s path under a pattern of more dashes than a path may have, if it is a unit long: a frame that draws it is
+  /// refused (PLOT_UNRESOLVED).
+  void overdash(std::uint32_t node) {
+    auto dash = std::make_unique<S::DashT>();
+    dash->pattern = {1e-7, 1e-7};
+    pkg->composition->nodes[node]->kind.AsPath2D()->dash = std::move(dash);
+  }
   /// A Path2D whose points are expressions, x and y per point interleaved, its
   /// verbs a PathVerbs resource (path_verbs).
   std::uint32_t expr_path(std::uint32_t parent, std::vector<std::uint8_t> verbs, const std::vector<E>& xy) {
@@ -347,6 +390,65 @@ struct Package : Scene {
     S::NodeKindUnion k;
     k.Set(std::move(p));
     return add(std::move(k), parent, "ExprPath");
+  }
+  /// A term of a LinearPath: a LinearData's bytes, and x, y of each column's value.
+  struct Term {
+    std::vector<std::uint8_t> data;
+    std::vector<E> values;
+  };
+  S::LinearPathT linear(std::vector<std::uint8_t> verbs, const std::vector<Term>& terms) {
+    S::LinearPathT l;
+    l.verbs = std::make_unique<S::ResourceRef>(ref(std::move(verbs)));
+    l.terms = sum(terms);
+    return l;
+  }
+  std::vector<std::unique_ptr<S::LinearTermT>> sum(const std::vector<Term>& terms) {
+    std::vector<std::unique_ptr<S::LinearTermT>> out;
+    for (const Term& t : terms) {
+      auto x = std::make_unique<S::LinearTermT>();
+      x->data = std::make_unique<S::ResourceRef>(ref(t.data));
+      x->values = std::make_unique<S::ExprRefT>();
+      for (const E& v : t.values) x->values->outputs.push_back(v.id);
+      out.push_back(std::move(x));
+    }
+    return out;
+  }
+  /// A net at rest (package.fbs RestMesh): x, y of each corner, three corners a triangle, and what gives the corners now.
+  std::uint32_t rest_mesh(std::vector<float> places, std::vector<std::uint32_t> triangles, const std::vector<Term>& terms, std::uint32_t parent = 0) {
+    S::RestPlacesT net;
+    net.places = std::move(places), net.triangles = std::move(triangles);
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.Finish(S::RestPlaces::Pack(fbb, &net));
+    S::RestMeshT m;
+    m.mesh = std::make_unique<S::ResourceRef>(ref({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()}));
+    m.terms = sum(terms);
+    S::NodeKindUnion k;
+    k.Set(std::move(m));
+    return add(std::move(k), parent, "RestMesh");
+  }
+  void lies_on(std::uint32_t path, std::uint32_t net) { pkg->composition->nodes[path]->kind.AsPath2D()->rest = net; }
+  std::uint32_t path2d(std::uint32_t parent, S::PathSourceUnion source, std::string type_name) {
+    S::Path2DT p;
+    p.source = std::move(source);
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    return add(std::move(k), parent, std::move(type_name));
+  }
+  std::uint32_t linear_path(std::uint32_t parent, std::vector<std::uint8_t> verbs, const std::vector<Term>& terms) {
+    S::PathSourceUnion u;
+    u.Set(linear(std::move(verbs), terms));
+    return path2d(parent, std::move(u), "LinearPath");
+  }
+  /// A PathSwitch of these sources; its Choice is the caller's to set.
+  std::uint32_t path_switch(std::uint32_t parent, std::vector<S::PathSourceUnion> alternates) {
+    S::PathSwitchT s;
+    for (S::PathSourceUnion& a : alternates) {
+      s.alternates.push_back(std::make_unique<S::PathAlternateT>());
+      s.alternates.back()->source = std::move(a);
+    }
+    S::PathSourceUnion u;
+    u.Set(std::move(s));
+    return path2d(parent, std::move(u), "PathSwitch");
   }
   std::uint32_t sampled(std::uint32_t parent, double lo, double hi, std::uint32_t dims, const std::vector<double>& v) {
     S::SampledCurveT c;
@@ -541,6 +643,23 @@ inline const S::FrameSnapshot& root(const std::vector<std::uint8_t>& bytes) {
 
 inline ir::Hash key_of(const SceneEvaluator& e, std::int64_t frame, std::uint32_t steps = 1) {
   return ir::frame_key(root(snapshot_of(e, frame, steps)));
+}
+
+/// The digest of every frame's snapshot bytes and, apart from them, of its frame key, at each of `shutters` steps in turn.
+/// The sharp frames (one step) and the blurred ones are pinned apart: where a shutter's steps stand moves the second alone.
+struct FramesDigest {
+  std::string snapshots, keys;
+};
+inline FramesDigest digest_of_frames(const SceneEvaluator& e, std::initializer_list<std::uint32_t> shutters) {
+  std::vector<std::uint8_t> snapshots, keys;
+  for (std::uint32_t steps : shutters)
+    for (std::int64_t f = 0; f < e.duration() + 2; ++f) {
+      const auto snap = snapshot_of(e, f, steps);
+      const ir::Hash k = ir::frame_key(root(snap));
+      snapshots.insert(snapshots.end(), snap.begin(), snap.end());
+      keys.insert(keys.end(), k.bytes.begin(), k.bytes.end());
+    }
+  return {ir::blake3(snapshots).hex(), ir::blake3(keys).hex()};
 }
 
 }  // namespace palladion::eval::test
