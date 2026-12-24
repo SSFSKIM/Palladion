@@ -176,8 +176,15 @@ private:
 // Lowering: what a backend records
 // ---------------------------------------------------------------------------------------------------------------------
 
+// MEASUREMENT ONLY (never lands): what lifting one of the layer's rules costs or buys, by PALLADION_GPU_ARM, a comma
+// list: fullsync (every pass behind a full barrier), nowiden (#343's rule off), fence (Metal: a dependency on an earlier
+// encoder of the list is a fence), relaxed, fast (Metal's math modes), novisible (no cache flush named), slots (a graph's slot bytes against
+// what lives at once, printed once a shape).
+bool arm(const char* name);
+
 struct Barrier {
     enum Kind : uint8_t {
+        Fence,     // the measurement arm: Metal, waitForFence on the list's earlier encoders
         Pipeline,  // Vulkan: vkCmdPipelineBarrier2 with one VkMemoryBarrier2, outside any render pass instance
         Consumer,  // Metal 4: barrierAfterQueueStages:beforeStages: (prior encoders -> this encoder), device visibility
         Encoder,   // Metal 4: barrierAfterEncoderStages:beforeEncoderStages: (inside this encoder), device visibility

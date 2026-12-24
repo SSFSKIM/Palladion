@@ -1,9 +1,22 @@
 // The derivation and its lowering (derive.h).
 #include "derive.h"
+#include "palladion/gpu/gpu.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
 
 namespace palladion::gpu::detail {
+
+bool arm(const char* name) {
+    static const std::string all = [] {
+        const char* e = std::getenv("PALLADION_GPU_ARM");
+        if (e && *e) std::fprintf(stderr, "[gpu] measurement arm: %s\n", e);
+        return "," + std::string(e ? e : "") + ",";
+    }();
+    return all.find("," + std::string(name) + ",") != std::string::npos;
+}
 
 uint32_t accessOf(uint32_t stages, bool read, bool write, bool structure) {
     uint32_t a = 0;
@@ -209,6 +222,40 @@ std::shared_ptr<const Derivation> Memo::get(const PassGraph& g, Api api, Hash128
     }
     misses_.fetch_add(1, std::memory_order_relaxed);
     std::shared_ptr<const Derivation> d = derive(g, api);
+    if (arm("slots") && d->invalid.empty()) {
+        // The frame's own device memory: all its slots, against the most that live at one pass (a slot lives from its first
+        // use to its last; a kept or carried one all along). And what the dependencies of a pass are made of.
+        std::vector<uint64_t> live(g.passes.size() + 1);
+        uint64_t sum = 0, structures = 0;
+        for (uint32_t i = 0; i < g.slots.size(); ++i) {
+            const SlotDecl& sd = g.slots[i];
+            if (sd.own != Ownership::FrameLocal || (sd.kind == SlotKind::Bytes && sd.memory != Memory::Scratch) ||
+                (sd.kind == SlotKind::Texture && (sd.texture.usage & kTexTransient)))
+                continue;
+            const uint64_t bytes = sd.kind == SlotKind::Texture ? textureBytes(sd.texture) : sd.bytes;
+            uint32_t from = ~0u, to = 0;
+            for (uint32_t p = 0; p < g.passes.size(); ++p)
+                for (uint32_t u = g.passes[p].firstUse; u < g.passes[p].firstUse + g.passes[p].useCount; ++u)
+                    if (g.uses[u].slot == i) from = std::min(from, p), to = p;
+            if (from == ~0u) continue;
+            if (sd.kept || sd.carried) from = 0, to = uint32_t(g.passes.size()) - 1;
+            sum += bytes, structures += sd.kind == SlotKind::Structure ? bytes : 0;
+            for (uint32_t p = from; p <= to; ++p) live[p] += bytes;
+        }
+        uint32_t encoders = 0, inside = 0, before = 0, seeded = 0, kinds[16] = {};
+        for (uint32_t p = 0; p < g.passes.size(); ++p) {
+            const PassSync& ps = d->passes[p];
+            encoders += ps.beginsEncoder, inside += ps.dep[kSameEncoder].any();
+            before += ps.dep[kEarlierEncoder].any() || ps.dep[kEarlierList].any();
+            seeded += ps.seedCount != 0;
+            ++kinds[uint32_t(g.passes[p].kind) & 15];
+        }
+        std::fprintf(stderr,
+                     "[gpu] graph: %zu passes (compute %u, render %u, copy %u, fill %u), %zu lists, %u encoders; passes behind a dependency "
+                     "in their encoder %u, on earlier encoders or lists %u, on earlier graphs %u; scratch slots %.1f MB, most at once %.1f MB\n",
+                     g.passes.size(), kinds[0], kinds[1], kinds[2], kinds[3], g.lists.size(), encoders, inside, before, seeded,
+                     double(sum) / 1e6, double(*std::max_element(live.begin(), live.end())) / 1e6);
+    }
     std::lock_guard<std::mutex> lock(m_);
     return map_.emplace(Key{shape, api}, std::move(d)).first->second;
 }
@@ -274,7 +321,8 @@ Dep outsideDep(const Derivation& d, uint32_t p, Mutation mutation, const std::ve
 // derived here and are unchanged.
 Command computeSrc(const Dep& dep) {
     Command c = barrierCommand(Barrier::Pipeline, dep);
-    if (transferOnlySource(dep.srcStages)) {
+    static const bool nowiden = arm("nowiden");
+    if (!nowiden && transferOnlySource(dep.srcStages)) {
         c.barrier.dep.srcStages |= kStageCompute, c.barrier.dep.srcAccess |= kAccShaderWrite;
         c.barrier.widened = true;
     }
@@ -285,6 +333,8 @@ Command computeSrc(const Dep& dep) {
 
 void lowerPass(std::vector<Command>& out, const Derivation& d, uint32_t p, SyncMode mode, Mutation mutation,
                const std::vector<Seed>& seeds) {
+    static const bool fullsync = arm("fullsync"), fence = arm("fence");
+    if (fullsync) mode = SyncMode::Oracle;
     const PassSync& ps = d.passes[p];
     if (ps.beginsEncoder) {
         Command c;
@@ -312,6 +362,7 @@ void lowerPass(std::vector<Command>& out, const Derivation& d, uint32_t p, SyncM
             if (all.any()) out.push_back(computeSrc(all));
         } else {
             // Metal: what earlier encoders and lists did, before this encoder; what this encoder did, inside it.
+            if (fence && earlierEncoder.any()) out.push_back(barrierCommand(Barrier::Fence, earlierEncoder)), earlierEncoder = {};
             Dep prior = earlierEncoder;
             prior.merge(outside);
             if (prior.any()) out.push_back(barrierCommand(Barrier::Consumer, prior));

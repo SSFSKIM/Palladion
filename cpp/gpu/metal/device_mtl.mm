@@ -406,6 +406,11 @@ public:
     id<MTL4CommandBuffer> cmd;
     std::vector<Piece> pieces;  // ended, in order (the last is `cmd` once end() has run)
     id<MTL4CommandEncoder> encoder;
+    struct Fenced {
+        id<MTLFence> fence;
+        MTLStages stages;
+    };
+    std::vector<Fenced> fences;  // the measurement arm: one an encoder of the list, in order
     Encoder kind = Encoder::None;
     id<MTL4ArgumentTable> table;
     std::vector<id<MTLBuffer>> chunks;
@@ -1530,7 +1535,7 @@ id<MTLLibrary> MtlBackend::library(const ShaderModule& mod, std::string& error) 
         MTL4LibraryDescriptor* ld = [MTL4LibraryDescriptor new];
         ld.source = [[NSString alloc] initWithBytes:mod.msl.data() length:mod.msl.size() encoding:NSUTF8StringEncoding];
         MTLCompileOptions* co = [MTLCompileOptions new];
-        co.mathMode = MTLMathModeSafe;  // results must not depend on reassociation
+        co.mathMode = arm("fast") ? MTLMathModeFast : arm("relaxed") ? MTLMathModeRelaxed : MTLMathModeSafe;  // results must not depend on reassociation
         co.preserveInvariance = YES;
         // The front end takes most of its time over the texture classes of <metal_stdlib>, and from 3.1 on they grow with
         // each version: the engine's 175 modules took 57.6 s on an M2 Pro at the default version, and 12.5 s at this one,
@@ -1893,6 +1898,12 @@ void MtlList::giveBack(bool allocatorFirst) {
 }
 
 void MtlList::endEncoder() {
+    static const bool fenced = arm("fence");
+    if (encoder && fenced) {
+        const MTLStages own = kind == Encoder::Render ? kRenderStages : kComputeStages;
+        fences.push_back({[b.device newFence], own});
+        [encoder updateFence:fences.back().fence afterEncoderStages:own];
+    }
     if (encoder) [encoder endEncoding];
     encoder = nil;
     kind = Encoder::None;
@@ -1971,10 +1982,19 @@ void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
 void MtlList::barrier(const Barrier& br) {
     if (!encoder) return;
     const MTLStages own = kind == Encoder::Render ? kRenderStages : kComputeStages;
-    const MTL4VisibilityOptions vis = (br.dep.srcAccess & kAccWrites) ? MTL4VisibilityOptionDevice : MTL4VisibilityOptionNone;
+    static const bool flush = !arm("novisible");
+    const MTL4VisibilityOptions vis = flush && (br.dep.srcAccess & kAccWrites) ? MTL4VisibilityOptionDevice : MTL4VisibilityOptionNone;
     MTLStages before = mtlStages(br.dep.dstStages) & own;
     if (!before) before = own;
     b.countBarrier(br);
+    if (br.kind == Barrier::Fence) {
+        // Every earlier encoder of the list with a stage the dependency names: more than the derivation asks, less than
+        // the whole queue's.
+        const MTLStages after = mtlStages(br.dep.srcStages);
+        for (const Fenced& f : fences)
+            if (f.stages & after) [encoder waitForFence:f.fence beforeEncoderStages:before];
+        return;
+    }
     if (br.kind == Barrier::Consumer) {
         const MTLStages after = br.dep == kFullDep ? kWriterStages : mtlStages(br.dep.srcStages);
         if (after) [encoder barrierAfterQueueStages:after beforeStages:before visibilityOptions:vis];
