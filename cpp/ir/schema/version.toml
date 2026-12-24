@@ -52,6 +52,7 @@
 # 59: numbers on a grid: SampledField with its FieldAxis, SampleTime, a shader's field that reads one (ShaderTexture.column,
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
 #     A formula reads one (ExprOp.Field).
-# 60: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-version = 60
+# 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
+# 61: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
+version = 61
 fingerprint = "7ca64fb5c19c36587355c1fd5e9e7302678ea5fa4300c455db06779c8b1cd18d"
