@@ -236,6 +236,7 @@ struct Frame {
     o.flat = unit(turned(cross(F3{b[0] - a[0], b[1] - a[1], b[2] - a[2]}, F3{c[0] - a[0], c[1] - a[1], c[2] - a[2]})));
     const F3 to = s.step.camPos[3] > .5f ? F3{s.step.camPos[0], s.step.camPos[1], s.step.camPos[2]} - o.world : F3{s.step.camBack[0], s.step.camBack[1], s.step.camBack[2]};
     if (dot(o.flat, to) < 0) o.flat = o.flat * -1.f;
+    if (!(dot(o.normal, o.normal) > .5f)) o.normal = o.flat;  // corners whose normals cancel out
     return o;
   }
   float depth_along(F3 at) const {
@@ -343,6 +344,12 @@ enum Form : U {
   kSides1, kSides2, kSides3, kSides4,  // by the sides alone, so many steps
   kRing2, kRing3, kRing4,              // clip_tile_ring with one, two, three steps more
   kRing3At64,
+  // ring3 at 64 places only where today's picture differs by so much among the pixel and the eight round it (OKLab x 100),
+  // and four samples elsewhere
+  kOver2, kOver4, kOver8, kOver16,
+  // the same where the surfaces that the pixel's own four samples see differ so much, and in the eight pixels round such a
+  // one; then in such pixels alone
+  kOwn8, kOwn16, kOwn32, kAlone8, kAlone16, kAlone32,
   // sixteen places in the tiles of 8 x 8 with an edge, four elsewhere; where the four or a neighbour's see two surfaces
   kTiles16, kPixels16,
   // four times as fine, tone-mapped before it is averaged: how the distance was measured so far
@@ -350,7 +357,7 @@ enum Form : U {
   Forms
 };
 const char* kNames[Forms] = {"truth", "today", "shade_once", "lit4", "area4", "miss_own", "miss_near", "area8", "area16", "area2x2", "area16m", "area8n", "area16n", "area64",
-                             "clip_own", "clip_near", "clip_grow", "clip_own_grow", "clip8_grow", "clip_ring", "clip_index", "clip_index_grow", "clip_reach", "clip_tile", "clip_tile_ring", "clip_tile64", "clip_tile_ring64", "clip_tile1", "clip_tile2", "clip_tile_wide", "clip_tile_only", "clip_tile2x", "clip_tile16", "sides1", "sides2", "sides3", "sides4", "ring2", "ring3", "ring4", "ring3_64", "tiles16", "pixels16", "mean_of_shown"};
+                             "clip_own", "clip_near", "clip_grow", "clip_own_grow", "clip8_grow", "clip_ring", "clip_index", "clip_index_grow", "clip_reach", "clip_tile", "clip_tile_ring", "clip_tile64", "clip_tile_ring64", "clip_tile1", "clip_tile2", "clip_tile_wide", "clip_tile_only", "clip_tile2x", "clip_tile16", "sides1", "sides2", "sides3", "sides4", "ring2", "ring3", "ring4", "ring3_64", "over2", "over4", "over8", "over16", "own8", "own16", "own32", "alone8", "alone16", "alone32", "tiles16", "pixels16", "mean_of_shown"};
 
 struct Surface {
   U draw = kNone;         // kNone: the background
@@ -400,6 +407,7 @@ struct Pixel {  // what one thread works with
   std::uint16_t surface[kPlaces];
 };
 
+F3 oklab(F3 codes);
 class Study {
  public:
   Study(const Solids& s, double dx, double dy, const Look& look, bool glass) : f(s, dx, dy), look_(look), glass_(glass) {
@@ -413,7 +421,7 @@ class Study {
       visible(work[t], px, py, list, 4);
       std::copy_n(work[t].id, 4, four.begin() + std::ptrdiff_t(4 * at(px, py)));
     });
-    two4.assign(n, 0), edge.assign(n, 0);
+    two4.assign(n, 0), edge.assign(n, 0), own_range.assign(n, 0);
     // Whether a pixel's four see two surfaces, and with that which tiles have an edge.
     over_tiles([&](int px, int py, const std::vector<U>&, unsigned) { two4[at(px, py)] = two_surfaces(px, py); });
     tile_edge.assign(std::size_t((s.width + 7) / 8) * ((s.height + 7) / 8), 0);
@@ -422,6 +430,7 @@ class Study {
     for (const Counts& c : each) counts.add(c);
     for (auto v : tile_edge) counts.tiles_edge += v;
     counts.tiles_edge /= double(tile_edge.size());
+    contrast();
     // A tile is worked on where it or a pixel beside it has an edge.
     for (U y = 0; y < f.s.height; y += 8)
       for (U x = 0; x < f.s.width; x += 8) {
@@ -435,6 +444,12 @@ class Study {
   Picture out;
   Counts counts;
   std::vector<std::uint8_t> edge;  // the pixels with more than one surface
+  std::vector<float> range;        // contrast()
+  std::vector<float> own_range;    // how far apart the shown colours of the pixel's own four samples are
+  bool open(U x, U y) const {  // a sample of the pixel or of the eight round it sees another surface than the rest
+    for (U b = y ? y - 1 : 0; b <= std::min(y + 1, f.s.height - 1); ++b) for (U a = x ? x - 1 : 0; a <= std::min(x + 1, f.s.width - 1); ++a) if (two4[at(int(a), int(b))]) return true;
+    return false;
+  }
 
  private:
   Frame f;
@@ -445,6 +460,30 @@ class Study {
   std::vector<U> four;
   std::vector<std::uint8_t> two4, tile_edge;
 
+  // How much the shown picture differs round each pixel, and the forms that ask it.
+  void contrast() {
+    const U W = f.s.width, H = f.s.height;
+    std::vector<F3> lab(out.px.size());
+    parallel(H, [&](U y, unsigned) { for (U x = 0; x < W; ++x) lab[at(int(x), int(y))] = oklab(out.px[at(int(x), int(y))][kToday]); });
+    range.assign(out.px.size(), 0);
+    parallel(H, [&](U y, unsigned) {
+      for (U x = 0; x < W; ++x) {
+        F3 lo{1e9f, 1e9f, 1e9f}, hi = lo * -1.f;
+        for (U b = y ? y - 1 : 0; b <= std::min(y + 1, H - 1); ++b)
+          for (U a = x ? x - 1 : 0; a <= std::min(x + 1, W - 1); ++a) {
+            const F3 v = lab[at(int(a), int(b))];
+            lo = {std::min(lo.x, v.x), std::min(lo.y, v.y), std::min(lo.z, v.z)}, hi = {std::max(hi.x, v.x), std::max(hi.y, v.y), std::max(hi.z, v.z)};
+          }
+        const F3 d = hi - lo;
+        const float r = range[at(int(x), int(y))] = std::sqrt(dot(d, d));
+        auto& o = out.px[at(int(x), int(y))];
+        for (U k = 0; k < 4; ++k) o[kOver2 + k] = r > float(2u << k) ? o[kRing3At64] : o[kArea4];
+        float most = 0;
+        for (U b = y ? y - 1 : 0; b <= std::min(y + 1, H - 1); ++b) for (U a = x ? x - 1 : 0; a <= std::min(x + 1, W - 1); ++a) most = std::max(most, own_range[at(int(a), int(b))]);
+        for (U k = 0; k < 3; ++k) o[kOwn8 + k] = most > float(8u << k) ? o[kRing3At64] : o[kArea4], o[kAlone8 + k] = own_range[at(int(x), int(y))] > float(8u << k) ? o[kRing3At64] : o[kArea4];
+      }
+    });
+  }
   std::size_t at(int x, int y) const { return std::size_t(y) * f.s.width + std::size_t(x); }
   template <class F>
   void over_tiles(F&& g) {
@@ -739,7 +778,13 @@ class Study {
     o[kArea2x2] = mixed(share(kFirst[S2x2], kFirst[S16m]), mean), o[kArea64] = mixed(share(T, T + 64), mean);
     {
       Lit today;
-      for (U s = 0; s < 4; ++s) add(today, light(w.id[s], px + .5, py + .5), .25f);
+      F3 lab[4];
+      for (U s = 0; s < 4; ++s) {
+        const Lit one = light(w.id[s], px + .5, py + .5);
+        add(today, one, .25f);
+        if (two4[at(px, py)]) lab[s] = oklab(show(one));
+      }
+      if (two4[at(px, py)]) for (U s = 1; s < 4; ++s) for (U q = 0; q < s; ++q) { const F3 d = lab[s] - lab[q]; own_range[at(px, py)] = std::max(own_range[at(px, py)], std::sqrt(dot(d, d))); }
       o[kToday] = show(today);
       std::vector<Lit> colour(all.size());
       std::vector<float> weight(all.size());
@@ -1183,6 +1228,26 @@ int main(int argc, char** argv) try {
     for (U i = 0; i < 65; ++i) row << (i ? "," : "") << c.grown_hist[i] / c.pixels;
     row << "],\"ringed\":[";
     for (U i = 0; i < 9; ++i) row << (i ? "," : "") << c.ringed[i] / std::max(1., c.ringed_pixels);
+    double kept[5] = {};
+    for (U y = 0; y < scene->height; ++y) for (U x = 0; x < scene->width; ++x) if (study.open(x, y)) { ++kept[0]; for (U k = 0; k < 4; ++k) kept[k + 1] += study.range[std::size_t(y) * scene->width + x] > float(2u << k); }
+    double own[6] = {};
+    for (U y = 0; y < scene->height; ++y) for (U x = 0; x < scene->width; ++x) for (U k = 0; k < 3; ++k) {
+      const float c = float(8u << k);
+      own[3 + k] += study.own_range[std::size_t(y) * scene->width + x] > c;
+      bool any = false;
+      for (U b = y ? y - 1 : 0; b <= std::min(y + 1, scene->height - 1); ++b) for (U a = x ? x - 1 : 0; a <= std::min(x + 1, scene->width - 1); ++a) any |= study.own_range[std::size_t(b) * scene->width + a] > c;
+      own[k] += any;
+    }
+    row << "],\"own\":[" << own[0];
+    for (U k = 1; k < 6; ++k) row << "," << own[k];
+    row << "],\"kept\":[" << kept[0];
+    for (U k = 1; k < 5; ++k) row << "," << kept[k];
+    if (std::getenv("MASKS")) for (U k = 0; k < 4; ++k) {  // for the bench: a bit for each pixel by tiles of 8 x 8, where the contrast is large enough
+      const U tx = (scene->width + 7) / 8, ty = (scene->height + 7) / 8;
+      std::vector<U> bits(std::size_t(tx) * ty * 2);
+      for (U y = 0; y < scene->height; ++y) for (U x = 0; x < scene->width; ++x) if (study.range[std::size_t(y) * scene->width + x] > float(2u << k)) bits[(std::size_t(y / 8) * tx + x / 8) * 2 + (y & 7) / 4] |= 1u << ((y & 3) * 8 + (x & 7));
+      std::ofstream(files[panned ? 0 : n] + ".mask" + std::to_string(2u << k), std::ios::binary).write(reinterpret_cast<const char*>(bits.data()), std::streamsize(bits.size() * 4));
+    }
     row << "],\"crowd\":[";
     for (U i = 0; i < 9; ++i) row << (i ? ",[" : "[") << c.crowd[i][0] << "," << std::sqrt(c.crowd[i][1] / (3 * c.pixels)) << "," << std::sqrt(c.crowd[i][2] / (3 * c.pixels)) << "," << std::sqrt(c.crowd[i][3] / (3 * c.pixels)) << "]";
     row << "],\"why\":{";

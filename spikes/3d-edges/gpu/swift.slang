@@ -112,8 +112,14 @@ uint surfaces(uint q, out Slot e[kSlots], out bool sky) {
     }
     sky = any(none) && t0.sky != 0;
     if (any(none) && !sky) [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j == big) e[j].mask |= none;
+#ifdef AFTER  // for shade.slang's csAgain
+    outMore[p] = ~0u;
+    if (whole == 0) { if (sky) outMore[p] = ~0u - 1; return 0; }
+    if (whole == 1 && !sky && outK[p].y >> 28 == 1) return 0;
+#else
     if (whole == 0) { if (sky) outK[p] = 0; return 0; }
     if (whole == 1 && !sky && outK[p].y >> 28 == 1) return 0;  // find1.slang's stands
+#endif
     return whole;
 }
 [shader("compute")]

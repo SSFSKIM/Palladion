@@ -117,6 +117,9 @@ void csName(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         gFrom = from;
         uint n;
         InterlockedAdd(g.counts.pixels, countbits(g.open[tile].x) + countbits(g.open[tile].y), n);
+#ifdef AFTER
+        InterlockedMax(g.counts.areas.x, (n + countbits(g.open[tile].x) + countbits(g.open[tile].y) + 63) / 64);
+#endif
         gPixels = n;
 #ifdef FUSE
         gKept = 0;

@@ -110,3 +110,6 @@ bool differ(uint a, uint b) {
     if ((a >> 22) == (b >> 22) && abs(int(a & 2047) - int(b & 2047)) < 180 && abs(int(a >> 11 & 2047) - int(b >> 11 & 2047)) < 180) return false;  // no more than about 20 degrees
     return (a >> 22) != (b >> 22) || dot(fromOctahedral(a & 0x3fffffu, 11), fromOctahedral(b & 0x3fffffu, 11)) < .9;
 }
+// A shown colour in OKLab times 100 in 32 bits: ten for L, eleven each for a and b (shade.slang's SHOWN, apart.slang).
+uint3 labBits(float3 v) { return uint3(clamp(float3(v.x * 10, (v.y + 50) * 20, (v.z + 50) * 20), 0, float3(1023, 2047, 2047)) + .5); }
+float3 labOf(uint w) { return float3(w & 1023, w >> 10 & 2047, w >> 21) * float3(.1, .05, .05); }

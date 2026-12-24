@@ -1,7 +1,15 @@
 // A pixel's light from its surfaces, each shaded once: the two pictures that a stored view keeps, display-linear light with
 // the weight of what is lit, and radiance.
 #include "scene.slang"
-struct Push { Scene* scene; Rest* rest; };
+struct Push { Scene* scene; Rest* rest;
+#ifdef SHOWN
+    uint2* ranges;   // the least and the most that a tile's pixels show, for apart.slang; each pixel's own goes where `more` was
+#elif defined(CONTRAST)
+    uint2* several;  // a tile's pixels whose surfaces' shown colours are more than CONTRAST apart (OKLab x 100)
+#elif defined(AGAIN)
+    uint* pixels; uint* counts;  // those whose surfaces swift.slang has listed since
+#endif
+};
 [[vk::push_constant]] ConstantBuffer<Push> g;
 [[vk::binding(1, 0)]] [[vk::image_format("rg32ui")]] RWTexture2D<uint2> inK;
 [[vk::binding(2, 0)]] [[vk::image_format("rg32ui")]] RWTexture2D<uint2> inS;
@@ -44,12 +52,23 @@ float4 light(Seen f, int2 p) {
     return float4(L, 1);
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void csShade(uint3 t : SV_DispatchThreadID) {
+#if defined(CONTRAST) || defined(SHOWN)
+groupshared uint gApart[2];
+groupshared uint gLeast[3], gMost[3];
+static float3 shownHere;
+// About how a colour shows, in OKLab times 100: the look only bends what is near white or above it, so it is cut there.
+float3 shownLab(float3 c) {
+    c = saturate(c);
+    const float3 m = pow(float3(dot(c, float3(.4122, .5363, .0514)), dot(c, float3(.2119, .6807, .1074)), dot(c, float3(.0883, .2817, .6300))), 1 / 3.0);
+    return float3(dot(m, float3(21.05, 79.36, -.41)), dot(m, float3(197.8, -242.86, 45.06)), dot(m, float3(2.59, 78.28, -80.87)));
+}
+#endif
+bool shade(uint2 at) {
+
     Scene* s = g.scene;
-    if (any(t.xy >= s->size)) return;
-    const int2 p = int2(t.xy);
+    if (any(at >= s->size)) return false;
+    const int2 p = int2(at);
+    float3 lo = 1e9, hi = -1e9;
     const uint2 k = inK[p];
     const uint kind = k.y >> 28;
     float4 ow = float4(s->step.background.rgb, 0);
@@ -67,10 +86,89 @@ void csShade(uint3 t : SV_DispatchThreadID) {
             const float share = float(countbits(r.mask.x) + countbits(r.mask.y)) / float(r.places);
             const float4 c = light(unpackSurface(r.depth, uint3(r.flat, r.normal, r.triangle)), p);
             left -= share;
+#ifdef CONTRAST
+            const float3 c1 = shownLab(c.rgb);
+            lo = min(lo, c1), hi = max(hi, c1);
+#endif
             if (c.a != 0) ow.a += share, l += c.rgb * share;
             else ow.rgb += c.rgb * share;
         }
         ow.rgb += s->step.background.rgb * max(left, 0);
+#ifdef CONTRAST
+        if (left > .01) { const float3 c1 = shownLab(s->step.background.rgb); lo = min(lo, c1), hi = max(hi, c1); }
+#endif
     }
     outOW[p] = ow, outL[p] = float4(l, 0);
+#ifdef SHOWN
+    shownHere = shownLab(ow.rgb + l);
+#endif
+#ifdef CONTRAST
+    return dot(hi - lo, hi - lo) > float(CONTRAST) * float(CONTRAST) && hi.x >= lo.x;
+#else
+    return false;
+#endif
 }
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csShade(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+#ifdef SHOWN
+    if (lane < 3) gLeast[lane] = ~0u, gMost[lane] = 0;
+    GroupMemoryBarrierWithGroupSync();
+    if (all(t.xy < g.scene->size)) {
+        shade(t.xy);
+        const uint3 v = labBits(shownHere);
+        inMore[t.xy] = v.x | v.y << 10 | v.z << 21;
+        [ForceUnroll] for (uint c = 0; c < 3; ++c) InterlockedMin(gLeast[c], v[c]), InterlockedMax(gMost[c], v[c]);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lane == 0) g.ranges[gid.x + gid.y * g.scene->tiles.x] = uint2(gLeast[0] | gLeast[1] << 10 | gLeast[2] << 21, gMost[0] | gMost[1] << 10 | gMost[2] << 21);
+#elif defined(CONTRAST)
+    if (lane < 2) gApart[lane] = 0;
+    GroupMemoryBarrierWithGroupSync();
+    const bool apart = shade(t.xy);
+    if (apart) InterlockedOr(gApart[lane >> 5], 1u << (lane & 31));
+    GroupMemoryBarrierWithGroupSync();
+    if (lane == 0) g.several[gid.x + gid.y * g.scene->tiles.x] = uint2(gApart[0], gApart[1]);
+#else
+    shade(t.xy);
+#endif
+}
+#ifdef AGAIN
+#include "../../../cpp/render/coverage2d/include/palladion/render/coverage2d/sample_layout.h"
+float2 middleOf(uint2 mask) {
+    float2 sum = 0;
+    [ForceUnroll] for (uint k = 0; k < 32; ++k) sum += (mask.x >> k & 1) != 0 ? float2(kG2SampleX[k], kG2SampleY[k]) : 0;
+    [ForceUnroll] for (uint k = 0; k < 32; ++k) sum += (mask.y >> k & 1) != 0 ? float2(kG2SampleX[k + 32], kG2SampleY[k + 32]) : 0;
+    return sum / (128.0 * float(countbits(mask.x) + countbits(mask.y)));
+}
+// The pixels whose edges were cleaned after the light: each surface shaded at its own middle, by its share of the 64 places.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csAgain(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= g.counts[7]) return;
+    Scene* s = g.scene;
+    const uint q = g.pixels[t.x];
+    const int2 p = int2(q & 0xffff, q >> 16);
+    const uint from = inMore[p];
+    if (from == ~0u) return;  // as it was
+    float4 ow = 0;
+    float3 l = 0;
+    float left = 1;
+    const uint count = from == ~0u - 1 ? 0 : g.rest[from].count;
+    for (uint i = 0; i < count; ++i) {
+        const Rest r = g.rest[from + i];
+        const Tri v = triangleOf(s, r.triangle, p);
+        Seen f;
+        f.place = middleOf(r.mask);
+        const float3 w = v.shares(f.place);
+        f.depth = depthOf(s, worldOf(v.r, v.point(w))), f.flat = 0, f.normal = (r.flat & 4) != 0 ? fromOctahedral(r.normal, 11) : shadingNormal(v, w), f.triangle = r.triangle;
+        const float share = float(countbits(r.mask.x) + countbits(r.mask.y)) / 64;
+        const float4 c = light(f, p);
+        left -= share;
+        if (c.a != 0) ow.a += share, l += c.rgb * share;
+        else ow.rgb += c.rgb * share;
+    }
+    ow.rgb += s->step.background.rgb * max(left, 0);
+    outOW[p] = ow, outL[p] = float4(l, 0);
+}
+#endif

@@ -39,3 +39,8 @@ make("nameff", "name.slang", "csName", "compute", "-DRING", "-DLEAN", "-DQUICK",
 make("crowdb", "areas.slang", "csCrowd", "compute", *nearest, "-DSWIFT", "-DBEHIND")
 for most, slots in ((4, 3), (6, 3), (8, 3)): make(f"first{most}", "swift.slang", "csSwift", "compute", "-DKEY=.97", f"-DSLOTS={slots}", f"-DMOST={most}", "-DLEVEL=1")
 for most in (16, 24): make(f"second{most}", "swift.slang", "csSwift", "compute", "-DKEY=.97", "-DSLOTS=5", f"-DMOST={most}", "-DLEVEL=2")
+for c in (4, 8, 16, 32): make(f"shade{c}", "shade.slang", "csShade", "compute", f"-DCONTRAST={c}")
+make("again", "shade.slang", "csAgain", "compute", "-DAGAIN"), make("areasa", "swift.slang", "csSwift", "compute", "-DKEY=.97", "-DSLOTS=5", "-DMOST=16", "-DAFTER")
+make("namea", "name.slang", "csName", "compute", "-DRING", "-DLEAN", "-DQUICK", "-DSTEPS=3", "-DFUSE", "-DAFTER")
+make("shown", "shade.slang", "csShade", "compute", "-DSHOWN")
+for c in (4, 8, 16, 32): make(f"apart{c}", "apart.slang", "csApart", "compute", f"-DCONTRAST={c}")
