@@ -157,6 +157,7 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
   | paint_paper | 0.29 | 0.30 | 1.6 | 6 |
   | target_calculus | 0.29 | 0.36 | 3.9 | 11 |
   | target_landscape | 0.26 | 0.33 | 3.2 | 8 |
+  | target_cell | 0.28 | 0.40 | 4.4 | 15 |
   | paint_inner | 0.10 | 1.73 | 12.0 | 37 |
 
-  An RMS of 0.29 is rounding to whole codes alone. So 2D paints are right at the size that is watched, but for the inner shadow's edge, the fault known from the small frames, whose repair (`Atop`) comes with the 50th landing. `paint_note` and `target_cell` follow.
+  An RMS of 0.29 is rounding to whole codes alone. So 2D paints are right at the size that is watched, but for the inner shadow's edge, the fault known from the small frames, whose repair (`Atop`) comes with the 50th landing. `target_cell` is a little too light along its rims (34,000 pixels by 0.4 code in the mean, 15 in the worst), likely the same fault, to be seen on that head. `paint_note` follows.
