@@ -423,10 +423,11 @@ float3 weightAt(Reach r, int a) {
     return a == 1 ? r.three * (1.0 + r.five) : a == 2 ? r.five * (1.0 + r.nine) : a == 3 ? 2.0 * r.nine : r.nine;
 }
 
-// Of the filter's window: under it a surface asks for itself. Its rays are the same points for each such surface, and the
-// eight about it have other ones: where their window is a quarter open they already tell more than sixteen of its own, and
-// light that falls through a slit is even along its beam.
-static const float kFull = .25;
+// A surface asks for itself where the filter's window is less open than the first: its rays are the same points for each
+// such surface, and the eight about it have other ones, so that where their window is a quarter open they already tell more
+// than sixteen of its own, and light that falls through a slit is even along its beam. And where fewer of those that the
+// window has room for are on its surface than the second.
+static const float kOpen = .25, kFull = .6;
 static const uint kCalm = 16u;     // rays that all agree are enough to ask no more
 static const uint kFirstOwn = 4u;  // of a surface's own
 
@@ -443,13 +444,14 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     for (uint k = 0; k < x.count; ++k) {
         float2 side;
         const Plane m = planeOf(id, keyIn(x, k), side);
-        float3 low = lightOf(keptLight(p, indexIn(x, k))), high = low, cover = 1.0, part[2];
+        float3 low = lightOf(keptLight(p, indexIn(x, k))), high = low, cover = 1.0, room = 1.0, part[2];
         uint many = 1u;
         [ForceUnroll] for (uint axis = 0; axis < 2; ++axis) {
             const int2 way = axis == 0u ? int2(1, 0) : int2(0, 1);
             Reach r = reachOf(width, side[axis]);
             r.nine = 0.0;
             float3 all = 2.0;
+            room *= (2.0 + 2.0 * (weightAt(r, 1) + weightAt(r, 2))) / 8.0;
             for (int t = -2; t <= 2; ++t) {
                 const int2 q = p + way * t;
                 if (t == 0 || any(q < 0) || any(q >= int2(size()))) continue;
@@ -464,7 +466,7 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
             part[axis] = all / 8.0;
             cover *= part[axis];
         }
-        bool3 asks = cover < kFull && width > 0.0;
+        bool3 asks = (room < kOpen || cover < kFull * room) && width > 0.0;
         if (many * g.frame->rays >= kCalm) asks = asks && high - low > 2e-3;
         if (!any(asks)) continue;
         // A floor seen flat has its neighbours along its rows, a leg along its columns: it goes on sharing that way.

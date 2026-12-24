@@ -418,7 +418,7 @@ TEST(ShadowsGpu, ASecondViewTakesTheFirstOnesLight) {
     for (const Seen& s : w.seen)
       for (U j = 0; j < 3; ++j) mean[second] += std::abs(s.arrives[j] - s.arrived[j]) / 3 / double(w.seen.size()), far += std::abs(s.arrives[j] - s.arrived[j]) > .25;
     for (const auto& [name, words] : w.reports)
-      if (name.starts_with("shared_rays") && words.size() > 7) asked[second] = second && asked[1] > 0 ? std::min<double>(asked[1], words[3]) : words[3];
+      if (const double own = words.size() > 19 ? words[3] + words[19] : 0; name.starts_with("shared_rays")) asked[second] = second && asked[1] > 0 ? std::min(asked[1], own) : own;
     std::printf("[shadows] %s view: %.4f off, %u of %zu by a quarter, %.0f surfaces ask for themselves\n", second ? "second" : "first", mean[second], far, 3 * w.seen.size(), asked[second]);
     EXPECT_LT(far, 3 * w.seen.size() / (second ? 300 : 1000));  // things that rush by change what is over them between the views
   }

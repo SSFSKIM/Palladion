@@ -101,8 +101,8 @@ TEST(Package, LampShares) {
   const auto report = [&] {
     std::string out;
     for (const auto& [name, words] : w.reports)
-      if (name.starts_with("shared_rays") && words.size() > 7)
-        out += ",\"" + name + "\":{\"own\":" + std::to_string(words[3]) + ",\"rest\":" + std::to_string(words[4]) + ",\"rooms\":[" + std::to_string(words[6]) + "," + std::to_string(words[7]) + "]}";
+      if (name.starts_with("shared_rays") && words.size() > 19)
+        out += ",\"" + name + "\":{\"own\":" + std::to_string(words[3] + words[19]) + ",\"rest\":" + std::to_string(words[4]) + ",\"rooms\":[" + std::to_string(words[6]) + "," + std::to_string(words[7]) + "]}";
     return out;
   };
   if (look) {
