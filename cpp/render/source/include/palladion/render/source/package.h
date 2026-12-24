@@ -3,10 +3,13 @@
 // for a run of the frames asked for that the scene proves equal, so the
 // job's stream is positions() long and not one for each frame.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -42,32 +45,55 @@ enum class Positions { Runs, Frames };
 struct Brought {
   std::shared_ptr<const exprnodes::Package> formulas;  // its surfaces given as a formula, lowered; never null once made
   std::shared_ptr<const package::Package> shaders;     // its shaders; null for none
+  bool world = false;                                  // whether a layer of it may stand in the world (add_world)
 };
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene);
 // Of all of them, each once: for the one registry of a job over several scenes.
 Brought join(std::span<const Brought> all);
 
 // What a frame is described under: the shutter, or, `only_3d`, the frame's start alone where nothing lies in the 3D pass
-// there. Then 2D stays sharp but for what lies over 3D that may be blurred. `layers`: what stands still in a space that
-// moves is a kept picture (scene::Worker::describe), as the frames of a preset are that keeps_layers.
+// there and no layer in the world. Then 2D stays sharp but for what lies over 3D that may be blurred. `kept`: of whose scenes
+// what stands still in a space that moves is a kept picture (scene::Worker::describe). It is one decision for a scene, by
+// which its frames are keyed, described and drawn.
+// `size`: the picture's, where engine.shutter may draw it: then a frame that it draws, and one whose 3D stands still, are
+// described at two moments only, a quarter and three quarters into the shutter, and the overlay is placed at as many as it
+// needs (scene/moments.h). `lit`: so are those whose light is drawn. Which frames these are follows from the frame alone.
+// `middle`: such a frame has a third step in the middle of its shutter (scene::with_middle), for one view there.
+enum class Kept : std::uint8_t {
+  None,
+  Worlds,  // those that may have layers in the world, which are read from such pictures (add_world)
+  All,     // as a preset asks that keeps_layers
+};
 struct Blur {
   eval::Shutter shutter;
   bool only_3d = false;
-  bool layers = false;
+  Kept kept = Kept::None;
+  std::array<std::uint32_t, 2> size{};
+  bool lit = false;
+  bool middle = false;
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);
 bool keeps_layers(const graph::ResolvedPreset&);
+// How a job describes its frames; `two_views`: they may have two.
+Blur blur_of(const graph::ResolvedPreset&, const graph::RegistrySnapshot&, bool only_3d, Kept kept, bool two_views);
 
 // A worker that describes frames so. Which of the two a frame takes follows from the frame alone.
 class Describer {
  public:
   explicit Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options = {});
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur&, ir::Diagnostics&);
+  // The memory of its descriptions, to count once it is gone too.
+  std::shared_ptr<const scene::FrameBlocks> blocks() const { return worker_.blocks(); }
 
  private:
+  // Null where the frame has to be described at every step.
+  std::shared_ptr<const scene::FrameDescription> at_two(std::int64_t frame, const Blur&);
+  std::shared_ptr<const scene::FrameDescription> blurred(std::int64_t frame, const Blur&, ir::Diagnostics&);
+  bool keeps(const Blur& b) const { return b.kept == Kept::All || (b.kept == Kept::Worlds && scene_->has_world()); }
   std::shared_ptr<const scene::OpenedScene> scene_;
   scene::Worker worker_;
+  std::map<ir::Hash, std::optional<std::array<float, 4>>> extents_;  // of the paths that moved
   bool flat_ = false;  // the last frame had nothing in the 3D pass: tried first at the next
 };
 
@@ -76,9 +102,12 @@ class Describer {
 // the high-water mark of concurrent evaluations survives for reuse.
 class SceneWorkers final {
  public:
+  // A frame's description by who made it ahead, or null.
+  using Ahead = std::function<std::shared_ptr<const scene::FrameDescription>(std::int64_t frame)>;
   // `made`: brought_by() the same scene, by who has it already. `name`: what its frames are sized as (loop::Described),
-  // the same for the scene before an edit and after; none: its bytes' hash.
-  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {}, std::string name = {});
+  // the same for the scene before an edit and after; none: its bytes' hash. `ahead`: asked before a frame is described
+  // here; it has them under the blur that describe() is asked for.
+  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {}, std::string name = {}, Ahead ahead = {});
   const std::shared_ptr<const scene::OpenedScene> scene;
   const std::string name;
   // brought_by(scene), once.
@@ -86,6 +115,7 @@ class SceneWorkers final {
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics);
 
  private:
+  const Ahead ahead_;
   std::mutex mutex_;
   std::vector<Describer> idle_;
 };
@@ -112,7 +142,7 @@ class FrameMaker final {
   FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry, std::shared_ptr<const graph::ResolvedPreset> preset,
              std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds = ViewBounds::Whole,
              OverlayStores kept = {}, std::shared_ptr<graph::PlanMemo> plans = {},
-             std::shared_ptr<const graph::ResolvedPreset> flat = {});
+             std::shared_ptr<const graph::ResolvedPreset> flat = {}, Kept whose = Kept::All);
 
   // `name`: the frame to a person. `describe` gives its description, or null or an error in the diagnostics.
   // `resources`: the content that the description names by hash. `brought`: the code of its own that it is drawn by.
@@ -123,8 +153,8 @@ class FrameMaker final {
 
   const graph::TodayRoots& roots() const { return roots_; }
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
-  bool keeps() const { return layers_ != nullptr; }  // whether frames read kept layers (keeps_layers)
-  bool flat() const { return flat_ != nullptr; }  // whether frames with nothing in the 3D pass have a preset of their own
+  // How a frame that it makes is described.
+  Blur blur() const { return blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids); }
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
 
  private:
@@ -133,6 +163,7 @@ class FrameMaker final {
   const std::shared_ptr<loop::ResidentStore> store_;
   const graph::TodayRoots roots_;
   const ViewBounds bounds_;
+  const Kept whose_;
   const std::shared_ptr<graph::PlanMemo> plans_;  // the caller's for several sources, or its own
   // The caller's, or made with this, because several workers describe at once. One reuse, since a source is one stream.
   std::shared_ptr<coverage2d::OutlineStore> outlines_;
@@ -155,6 +186,7 @@ class FrameMaker final {
 // only the scene's proof joins.
 // `flat`: the job's preset with one shutter step. The preset's shutter is then for frames with something in the 3D pass
 // alone (Blur::only_3d), and the others are drawn by this one, as in a job of it.
+// `whose`: the scenes whose frames read kept layers, where the preset keeps them at all.
 class PackageSource final : public loop::JobSource {
  public:
   PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<std::int64_t> frames,
@@ -163,7 +195,8 @@ class PackageSource final : public loop::JobSource {
                 graph::TodayRoots roots = {{graph::OutputKind::Rgba8}, false, false},
                 ViewBounds bounds = ViewBounds::Whole, Positions positions = Positions::Runs,
                 std::span<const ir::Hash> keys = {}, OverlayStores kept = {},
-                std::shared_ptr<graph::PlanMemo> plans = {}, std::shared_ptr<const graph::ResolvedPreset> flat = {});
+                std::shared_ptr<graph::PlanMemo> plans = {}, std::shared_ptr<const graph::ResolvedPreset> flat = {},
+                Kept whose = Kept::All);
 
   // The positions of `frames` where their keys say which are equal, with nothing opened: `duration` is the scene's.
   static std::vector<scene::OpenedScene::Run> runs_of(std::span<const std::int64_t> frames, std::span<const ir::Hash> keys,

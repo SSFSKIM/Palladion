@@ -78,7 +78,8 @@
 // The tiles that are drawn, where not all are: from x, y and up to x, y. The end's x is 0: all. The others hold nothing, and
 // the pixels lie as if there were none but these.
 #define C_WINDOW (C_COVER + V_COUNT)
-#define C_WORDS (C_WINDOW + 4)
+#define C_ABOVE (C_WINDOW + 4)         // by how many bits a colour is held lower than its alpha: 0, or ABOVE_BITS (paint_layout.h)
+#define C_WORDS (C_ABOVE + 1)
 
 // Groups (groups.h), and paints. `foldTiles` folds each tile that has some, and
 // `foldDeep` those with more than that has room for. What is left with no level,

@@ -175,3 +175,4 @@ set_target_properties(pld-gpu-digest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAK
 # (lifecycle_test.cpp says how).
 pld_test(pld_gpu_lifecycle_test SOURCES lifecycle_test.cpp sync_model.cpp DEPS pld_gpu_trace)
 target_compile_options(pld_gpu_lifecycle_test PRIVATE ${_pld_gpu_prefix_map})
+set_tests_properties(pld_gpu_lifecycle_test PROPERTIES TIMEOUT 1800)  # 493 s on a slow hosted runner

@@ -68,6 +68,9 @@ class PathStore {
   void keep(const Chunks& made);
   bool again(const PathName&) const;  // whether it was asked before, as far as is remembered
   const std::shared_ptr<ChunkPool>& pool() const { return pool_; }  // for those not to be kept
+  struct Strokes;
+  Strokes& strokes() const { return *strokes_; }  // those that a worker outlines now
+  uint64_t outlined() const;                      // strokes outlined for it so far
 
  private:
   static constexpr size_t kSeen = size_t(1) << 16;
@@ -77,6 +80,7 @@ class PathStore {
   std::shared_ptr<const Table> before_;
   std::shared_ptr<ChunkPool> pool_;
   std::unique_ptr<std::atomic<uint32_t>[]> seen_;  // a mark of the last name that fell on each place
+  std::unique_ptr<Strokes> strokes_;
 };
 
 struct Path {
@@ -140,10 +144,11 @@ struct Upload {
 };
 // `lanes`: off, every curve is bounded by itself, so more closely. `layers`: the step's, where kept ones are read. `fold`:
 // it is laid out for the passes of steps that fold, whether or not it needs them. `window`: only these tiles are drawn.
+// `above`: as CpuFrame's; with `fold`.
 Upload build(const scene::FrameDescription&, size_t step, int width, int height, const CpuResources& = {},
              float tolerance = kCurveTolerance, PathStore* kept = nullptr, bool lanes = true, SoftStore* soft = nullptr,
              const ResidentPlaces* resident = nullptr, const StepLayers* layers = nullptr, bool fold = false,
-             const TileWindow& window = {});
+             const TileWindow& window = {}, bool above = false);
 // The points of the step's drawn paths, a path once a draw: what drawing it
 // costs the CPU grows with them. Read from the description alone, so that a
 // frame gives one figure whatever was drawn before it. An unreadable path has none.

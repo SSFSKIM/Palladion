@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <exception>
 #include <future>
 #include <mutex>
 #include <utility>
@@ -30,13 +31,16 @@ using namespace std::chrono_literals;
 // The encoder's bytes, into a file for each chunk. bytes() and written() are its collecting thread's.
 class PartFiles {
  public:
-  explicit PartFiles(std::span<const ChunkFile> files) : files_(files) {}
   ~PartFiles() {
     if (out_) std::fclose(out_);
   }
+  void add(const std::filesystem::path& file) {
+    std::lock_guard l(m_);
+    files_.push_back(file);
+  }
   void bytes(std::uint32_t part, std::span<const std::uint8_t> b) {
     if (failed_) return;
-    if (!out_ && !(out_ = std::fopen(files_[part].path.c_str(), "wb"))) return fail(part);
+    if (!out_ && !(out_ = std::fopen(path(part).c_str(), "wb"))) return fail(part);
     if (std::fwrite(b.data(), 1, b.size(), out_) != b.size()) fail(part);
   }
   void written(std::uint32_t part) {
@@ -56,20 +60,49 @@ class PartFiles {
   }
 
  private:
+  std::filesystem::path path(std::uint32_t part) const {
+    std::lock_guard l(m_);
+    return files_[part];
+  }
   void fail(std::uint32_t part) {
     const std::string why = std::strerror(errno);
     failed_ = true;
     std::lock_guard l(m_);
-    failure_ = "writing " + files_[part].path.string() + ": " + why;
+    failure_ = "writing " + files_[part].string() + ": " + why;
   }
-  const std::span<const ChunkFile> files_;
   std::FILE* out_ = nullptr;
   bool failed_ = false;
   mutable std::mutex m_;
+  std::vector<std::filesystem::path> files_;
   std::vector<std::uint32_t> whole_;
   std::string failure_;
 };
 #endif
+
+// The files of a request that names all of them.
+class Listed final : public ChunkSupply {
+ public:
+  explicit Listed(const ChunkOrder& order) : order_(order) {}
+  std::vector<source::Brought> brought() override {
+    std::vector<source::Brought> out;
+    for (const PackagePlan& p : order_.plans) out.push_back(p ? p->brought : source::Brought{});
+    return out;
+  }
+  std::vector<ChunkFile*> take(std::chrono::milliseconds) override {
+    std::vector<ChunkFile*> out;
+    for (; given_ < order_.files.size(); ++given_) out.push_back(&order_.files[given_]);
+    return out;
+  }
+  bool over() const override { return given_ == order_.files.size(); }
+  void to_draw(std::size_t) override {}
+  std::shared_ptr<const scene::FrameDescription> description(std::uint32_t, std::int64_t) override { return nullptr; }
+  void whole(ChunkFile& f) override { order_.whole(std::size_t(&f - order_.files.data())); }
+  bool make_room() override { return order_.make_room(); }
+
+ private:
+  const ChunkOrder& order_;
+  std::size_t given_ = 0;
+};
 
 // The scene opened last, for the sources that want one package beside each other or in turn: two encoders' jobs, and the
 // lossless chunks' one after another. A film's other shots are held by the source that draws them.
@@ -77,7 +110,7 @@ class LastScene {
  public:
   using Workers = std::shared_ptr<source::SceneWorkers>;
   Workers get(std::uint32_t package, const ChunkPackage& from,
-              const source::Brought& brought) {
+              const source::Brought& brought, source::SceneWorkers::Ahead ahead) {
     std::promise<Workers> opened;
     std::shared_future<Workers> scene;
     bool here = false;
@@ -87,7 +120,7 @@ class LastScene {
       scene = scene_;
     }
     if (here) try {
-        opened.set_value(std::make_shared<source::SceneWorkers>(opened_scene(from.file), brought, scene_name(from.file.path)));
+        opened.set_value(std::make_shared<source::SceneWorkers>(opened_scene(from.file), brought, scene_name(from.file.path), std::move(ahead)));
       } catch (...) {
         opened.set_exception(std::current_exception());
       }
@@ -130,15 +163,36 @@ class LoopChunks final : public ChunkPath {
   ChunkCounts draw(const ChunkOrder& order, ir::Diagnostics& d) override {
     if (order.cache_write)
       d.add(ir::code("FRAME_CACHE_UNUSED"), "the frame loop keeps no frames yet, so none was stored or looked up");
+    if (a_.sink == "hardware") {
+      Listed files(order);
+      return draw_planned(files);
+    }
+    Listed files(order);  // the scenes that are kept from one try to the next ask it for descriptions
+    return tried([&](ChunkCounts& out) {
+      for (ChunkFile& f : order.files) f.sources.clear();
+      readback(order, files, out);
+    });
+  }
+
+  ChunkCounts draw_planned(ChunkSupply& from) override {
+    if (a_.sink != "hardware") throw JobError(std::string(a_.job) + ": only the hardware sink takes chunks as they are planned");
+    std::vector<ChunkFile*> left;  // that came, and are not whole
+    return tried([&](ChunkCounts& out) { hardware(from, left, out); });
+  }
+
+ private:
+  // Draws, and once more where it was memory that the daemon itself held: its other renderer, or what earlier requests left
+  // in the engine.
+  template <class F>
+  ChunkCounts tried(F&& drawn) {
     ChunkCounts out;
     for (bool again = false;; again = true) try {
-        drawn(order, out);
+        drawn(out);
         g_.last_video = std::chrono::steady_clock::now().time_since_epoch();
         return out;
       } catch (const LoopRefusal& e) {
         ended();
         if (errors()) by_.refuse(e);  // something did fail
-        // It may be the daemon's own that holds the memory: its other renderer, or what earlier requests left in the engine.
         bool freed = false;
         if (!again) freed = drop_present_renderers(), freed |= by_.let_go();
         if (!freed) {
@@ -151,14 +205,12 @@ class LoopChunks final : public ChunkPath {
           g_.last_video = std::chrono::steady_clock::now().time_since_epoch();
           return out;
         }
-        for (ChunkFile& f : order.files) f.sources.clear();
       } catch (const std::runtime_error& e) {
         ended();
         by_.refuse(e);
       }
   }
 
- private:
   // After a draw that did not end well.
   void ended() {
 #ifdef PLD_LOOP_ENCODER
@@ -218,17 +270,25 @@ class LoopChunks final : public ChunkPath {
     if (!g_.encoders[0]) g_.encoders[0] = media::createLoopEncoder(*g_.device, o, why);
     return g_.encoders[0] != nullptr;
   }
-  // Whether to code these files with two encoders side by side. After open_encoder().
-  bool two(std::span<const ChunkFile> files) {
-    if (files.size() < 2 || g_.host->sessions(m_.format) < 2) return false;
+  // Has a second encoder opened beside the first, where the card codes a video faster with two. After open_encoder(), and
+  // before the job: its surfaces are made here. The first is waited for: a card with no room for a second session still
+  // makes the video, and the first has the room there is.
+  void open_second() {
+    if (g_.encoders[1] || !g_.encoders[0]->opened().empty() || g_.host->sessions(m_.format) < 2) return;
     std::string why;
-    // Both are waited for, which costs a daemon's first video alone: a card with no room for a second session still makes
-    // the video, and the first encoder has the room there is.
-    if (!g_.encoders[0]->opened().empty()) return false;  // the job says why
-    if (!g_.encoders[1]) g_.encoders[1] = media::createLoopEncoder(*g_.device, session(), &why);
-    if (g_.encoders[1] && (why = g_.encoders[1]->opened()).empty()) return true;
-    std::fprintf(stderr, "palladiond: %s: one encoder session, which is slower: no second one: %s\n", a_.job, why.c_str());
+    if (!(g_.encoders[1] = media::createLoopEncoder(*g_.device, session(), &why))) one_alone(why);
+  }
+  // Whether it is there to be used, without waiting for it.
+  bool second() {
+    if (!g_.encoders[1] || !g_.encoders[1]->ready()) return false;
+    const std::string why = g_.encoders[1]->opened();
+    if (why.empty()) return true;
+    one_alone(why);
+    g_.encoders[1].reset();
     return false;
+  }
+  void one_alone(const std::string& why) const {
+    std::fprintf(stderr, "palladiond: %s: one encoder session, which is slower: no second one: %s\n", a_.job, why.c_str());
   }
 #endif
   // The loop's command line is the present sink's (cpp/media's readback_args.h), and so is its name.
@@ -239,11 +299,13 @@ class LoopChunks final : public ChunkPath {
     return media::streamSettings(o);
   }
 
-  // The frames of some files as one stream, and whose they are.
+  using Bring = std::vector<source::Brought>;  // by package, as ChunkSupply has them
+
+  // Files as one stream, and whose they are.
   struct Film {
     std::shared_ptr<source::FilmSource> source;
     std::vector<std::uint32_t> packages;  // of each of its shots
-    std::vector<std::size_t> file;        // by position, which of the order's files its first frame is in
+    std::vector<const ChunkFile*> files;  // by position, the one that its first frame is in
     // As Running's; a refusal is about the package of the position that met it.
     void refuse_failure(const Running& run, loop::JobId id) const {
       try {
@@ -252,95 +314,79 @@ class LoopChunks final : public ChunkPath {
         const std::optional<std::uint32_t> at = run.engine.failedAt(id);
         const std::size_t shot = at ? source->shot_at(*at) : 0;
         LoopRefusal said(e.what(), shot < packages.size() ? packages[shot] : 0, e.of_bits);  // a colour alone is of none
-        if (at) said.file = file.at(*at);
+        if (at) said.file = files.at(*at);
         throw said;
       }
     }
   };
-
-  Film film_of(const ChunkOrder& order, const LoopRequest::Making& by, const loop::Engine& engine, std::span<ChunkFile> files,
-               graph::OutputKind kind) {
-    Film out;
+  // With no file yet.
+  Film film(const LoopRequest::Making& by, const loop::Engine& engine, graph::OutputKind kind) const {
+    source::FilmSource::With with;
+    with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
+    with.roots = {{kind}, false, false, by_.drawing.two_views};
+    with.kept = g_.overlay, with.whose = by.kept;
+    return {std::make_shared<source::FilmSource>(std::move(with)), {}, {}};
+  }
+  // One more, a shot of its own, or a passage with the shots whose pictures it shows; the film's positions now.
+  std::uint32_t append(Film& film, ChunkSupply& from, const Bring& brought, ChunkFile& f) const {
     std::vector<source::Shot> shots;
     std::vector<source::Passage> passages;
-    // The shot at `from` or after it that is of the package, or one more: a passage takes its pictures from the shots it
-    // stands between.
-    const auto shot = [&](std::uint32_t package, std::size_t from) {
-      for (std::size_t i = from; i < shots.size(); ++i)
-        if (out.packages[i] == package) return std::uint32_t(i);
+    const std::size_t shots_before = film.packages.size();
+    const auto shot = [&](std::uint32_t package) {
+      for (std::size_t i = shots_before; i < film.packages.size(); ++i)
+        if (film.packages[i] == package) return std::uint32_t(i);
       const ChunkPackage& of = a_.packages[package];
       source::Shot& s = shots.emplace_back();
       if (a_.packages.size() > 1) s.name = of.file.path.string();
       s.duration = of.facts.frames;
-      s.draws_3d = of.facts.draws_3d;
-      s.open = [scenes = scenes_, package, of, brought = order.plans[package]->brought] {
-        return scenes->get(package, of, brought);
+      s.draws_3d = of.facts.draws_3d, s.scene = package;
+      s.open = [scenes = scenes_, package, of, brought = brought[package], &from] {
+        return scenes->get(package, of, brought, [&from, package](std::int64_t frame) { return from.description(package, frame); });
       };
-      out.packages.push_back(package);
-      return std::uint32_t(shots.size() - 1);
+      film.packages.push_back(package);
+      return std::uint32_t(film.packages.size() - 1);
     };
-    std::size_t end = 0;    // of the shots, those that have frames so far
-    bool passage = false;   // the last file is one's
-    for (const ChunkFile& f : files) {
-      const std::size_t last = end ? end - 1 : 0;
-      if (!f.mixed.empty()) {
-        source::Passage& p = passages.emplace_back(std::uint32_t(end));
-        for (const W::MixedFrame& m : f.mixed) p.frames.push_back(mix_of(m, [&](std::uint32_t package) { return shot(package, last); }));
-        passage = true;
-        continue;
-      }
-      const std::uint32_t i = shot(f.package, passage ? end : last);
-      for (std::int64_t k = 0; k < f.count; ++k) shots[i].frames.push_back(f.first + k);
-      shots[i].keys.insert(shots[i].keys.end(), f.keys.begin(), f.keys.end());
-      end = i + 1, passage = false;
+    if (f.mixed.empty()) {
+      shot(f.package);
+      for (std::int64_t k = 0; k < f.count; ++k) shots[0].frames.push_back(f.first + k);
+      shots[0].keys.assign(f.keys.begin(), f.keys.end());
+    } else {
+      source::Passage& p = passages.emplace_back(std::uint32_t(shots_before));
+      for (const W::MixedFrame& m : f.mixed) p.frames.push_back(mix_of(m, shot));
     }
-    source::FilmSource::With with;
-    with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
-    with.roots = {{kind}, false, false, by_.drawing.two_views};
-    with.kept = g_.overlay;
-    out.source = std::make_shared<source::FilmSource>(std::move(shots), std::move(with), std::move(passages));
-    // Where each file's frames came from: a run of equal frames is drawn at its first.
-    std::size_t file = 0;
-    for (std::uint32_t pos = 0; pos < out.source->positions(); ++pos) {
-      for (std::uint32_t k = 0; k < out.source->frames(0, pos); ++k) {
-        while (std::int64_t(files[file].sources.size()) == files[file].count) ++file;
-        if (!k) out.file.push_back(std::size_t(&files[file] - order.files.data()));
-        files[file].sources.push_back(k ? W::ChunkFrameSource::Reused : W::ChunkFrameSource::Rendered);
-      }
-    }
-    return out;
+    const std::uint32_t had = film.source->positions();
+    const std::uint32_t now = film.source->append(std::move(shots), std::move(passages));
+    // A run of equal frames is drawn at its first.
+    f.sources.clear();
+    film.files.resize(now, &f);
+    for (std::uint32_t pos = had; pos < now; ++pos)
+      for (std::uint32_t k = 0; k < film.source->frames(0, pos); ++k)
+        f.sources.push_back(k ? W::ChunkFrameSource::Reused : W::ChunkFrameSource::Rendered);
+    return now;
   }
 
-  loop::EngineJob job_of(const LoopRequest::Making& by, const Film& film, const std::shared_ptr<loop::Sink>& sink) const {
-    loop::EngineJob out = by_.job_of(by, film.source, film.source->positions(), sink);
+  loop::EngineJob job_of(const LoopRequest::Making& by, const Film& film, std::uint32_t positions, const std::shared_ptr<loop::Sink>& sink) const {
+    loop::EngineJob out = by_.job_of(by, film.source, positions, sink);
     out.spec.streams.at(0).starts = film.source->starts();
     return out;
   }
 
-  // What every package that files are made of brings, for the one registry a job has.
-  static source::Brought brought_by(const ChunkOrder& order) {
-    std::vector<source::Brought> all;
-    for (const PackagePlan& p : order.plans)
-      if (p) all.push_back(p->brought);
-    return source::join(all);
+  // For the one registry that a job has.
+  LoopRequest::Making made_with(Bring brought) {
+    std::erase_if(brought, [](const source::Brought& b) { return !b.formulas; });
+    return by_.make(source::join(brought));
   }
 
-  void drawn(const ChunkOrder& order, ChunkCounts& out) {
-    const LoopRequest::Making by = by_.make(brought_by(order));
-    if (a_.sink == "hardware") hardware(order, by, out);
-    else readback(order, by, out);
-  }
-
-  static void whole(const ChunkOrder& order, std::size_t file, ChunkCounts& out) {
-    order.whole(file);
-    const ChunkFile& f = order.files[file];
+  static void count(const ChunkFile& f, ChunkCounts& out) {
     out.frames += std::uint64_t(f.count);
     out.rendered += std::uint64_t(std::ranges::count(f.sources, W::ChunkFrameSource::Rendered));
     out.reused = out.frames - out.rendered;
   }
 
   // Losslessly, one job a chunk, each into a file of its own muxer.
-  void readback(const ChunkOrder& order, const LoopRequest::Making& by, ChunkCounts& out) {
+  void readback(const ChunkOrder& order, Listed& files, ChunkCounts& out) {
+    const Bring brought = files.brought();
+    const LoopRequest::Making by = made_with(brought);
     Running run(by_);
     for (std::size_t i = 0; i < order.files.size() && (i == 0 || !order.make_room()); ++i) {
       media::LoopReadbackSinkOptions o;
@@ -349,111 +395,175 @@ class LoopChunks final : public ChunkPath {
       std::string why;
       const std::shared_ptr<loop::Sink> sink = media::createLoopReadbackSink(o, &why);
       if (!sink) throw JobError("no readback sink: " + why);
-      const Film film = film_of(order, by, run.engine, order.files.subspan(i, 1), graph::OutputKind::Rgba8);
-      const std::uint32_t positions = film.source->positions();
-      const loop::JobId id = run.add(job_of(by, film, sink));
+      Film one = film(by, run.engine, graph::OutputKind::Rgba8);
+      const std::uint32_t positions = append(one, files, brought, order.files[i]);
+      const loop::JobId id = run.add(job_of(by, one, positions, sink));
       run.wait();
-      film.refuse_failure(run, id);
+      one.refuse_failure(run, id);
       if (sink->finish() != order.files[i].count || !sink->failure().empty())
         throw JobError("the readback sink failed: " + sink->failure());
       by_.refuse_on_errors();
       out.frame_bytes_read_on_cpu += std::uint64_t(positions) * media::frameBytes(m_.format, media::BytesLayout::Rgba8);
-      whole(order, i, out);
+      order.whole(i);
+      count(order.files[i], out);
     }
   }
 
 #ifdef PLD_LOOP_ENCODER
-  // Files that one encoder makes: one job and one stream, the files its parts. So a run of equal frames over a cut is
-  // drawn once, and no session is opened between two chunks.
+  // What one encoder makes: one job and one stream, the files its parts. So no session is opened between two chunks.
   struct Share {
-    Share(std::size_t first_file, std::span<ChunkFile> its, media::LoopEncoder& by)
-        : first(first_file), files(its), encoder(by), parts(its) {}
-    const std::size_t first;  // of the request's
-    const std::span<ChunkFile> files;
+    explicit Share(media::LoopEncoder& by) : encoder(by) {}
     media::LoopEncoder& encoder;
     PartFiles parts;  // before the sink, which calls it until it has finished
     std::shared_ptr<media::LoopEncoderSink> sink;
     Film film;
+    std::vector<ChunkFile*> files;
     loop::JobId id = 0;
-    std::size_t made = 0;
+    std::uint32_t positions = 0;
   };
-  // Where to cut the files in two that take as long: as many pictures to draw on either side.
-  static std::size_t middle(std::span<const ChunkFile> files) {
-    std::vector<std::int64_t> pictures{0};  // before each file, and after the last
-    for (const ChunkFile& f : files) {
-      std::int64_t n = 1;
-      for (std::size_t k = 1; k < f.keys.size(); ++k) n += f.keys[k] != f.keys[k - 1];
-      pictures.push_back(pictures.back() + n);
-    }
-    std::size_t best = 1;
-    const auto longer = [&](std::size_t cut) { return std::max(pictures[cut], pictures.back() - pictures[cut]); };
-    for (std::size_t cut = 2; cut < files.size(); ++cut)
-      if (longer(cut) < longer(best)) best = cut;
-    return best;
-  }
 
-  void hardware(const ChunkOrder& order, const LoopRequest::Making& by, ChunkCounts& out) {
+  // How many of its frames are drawn: not one like the one before.
+  static std::size_t pictures(const ChunkFile& f) {
+    std::size_t n = 1;
+    for (std::size_t k = 1; k < f.keys.size(); ++k) n += f.keys[k] != f.keys[k - 1];
+    return n;
+  }
+  // Some windows of the engine's: more than it draws before it is given the next file.
+  static constexpr std::size_t kLittle = 128;
+
+  // The files come while it draws. The jobs' streams stay open until none will.
+  void hardware(ChunkSupply& from, std::vector<ChunkFile*>& left, ChunkCounts& out) {
+    for (ChunkFile* f : left) f->sources.clear();
+    std::vector<ChunkFile*> files = left;
+    if (files.empty()) files = from.take(100ms);
+    // By then it is a video not planned before, so most likely there will be something to draw.
+    Bring brought;
+    std::future<LoopRequest::Making> making;  // after what it writes
+    const auto make = [&] { return made_with(brought = from.brought()); };
+    if (files.empty() && !from.over()) making = std::async(std::launch::async, make);
+    while (files.empty()) {
+      if (from.over() || from.make_room()) return;
+      files = from.take(50ms);
+    }
+    const LoopRequest::Making by = making.valid() ? making.get() : make();
+
     std::string why;
     by_.engine();
     if (!open_encoder(&why)) {  // where the engine's idle memory has the room it needs
       by_.let_go();
       if (!open_encoder(&why)) throw LoopRefusal("no hardware sink on this device: " + why, 0, a_.bits == 10);
     }
+    if (files.size() > 1 || !from.over()) open_second();
+    std::deque<ChunkFile*> next;  // that no encoder has yet
+    const auto add = [&](const std::vector<ChunkFile*>& more) {
+      for (ChunkFile* f : more) {
+        next.push_back(f);
+        if (std::ranges::find(left, f) == left.end()) left.push_back(f);
+      }
+    };
+    add(files);
     std::deque<Share> shares;  // at one place, for the sinks' callbacks
-    const std::size_t cut = two(order.files) ? middle(order.files) : order.files.size();
-    shares.emplace_back(0, order.files.first(cut), *g_.encoders[0]);
-    if (cut < order.files.size()) shares.emplace_back(cut, order.files.subspan(cut), *g_.encoders[1]);
-    for (std::size_t i = 0; i < shares.size(); ++i) {
-      Share& s = shares[i];
+    Running run(by_);
+    const auto surface = m_.format.bits == 10 ? graph::OutputKind::Surface10 : graph::OutputKind::Surface;
+    const auto share = [&](std::size_t encoder) -> Share& {
+      Share& s = shares.emplace_back(*g_.encoders[encoder]);
       media::LoopEncoderSinkOptions o;
-      for (const ChunkFile& f : s.files) o.parts.push_back(std::uint32_t(f.count));
+      o.growing = true;
       o.bytes = [&s](std::uint32_t part, std::span<const std::uint8_t> b) { s.parts.bytes(part, b); };
       o.written = [&s](std::uint32_t part) { s.parts.written(part); };
-      s.sink = media::createLoopEncoderSink(g_.encoders[i], o, &why);
+      s.sink = media::createLoopEncoderSink(g_.encoders[encoder], o, &why);
       if (!s.sink) throw JobError("no hardware sink on this device: " + why);
-    }
+      s.film = film(by, run.engine, surface);
+      return s;
+    };
+    const auto undrawn = [&](const Share& s) {
+      std::uint32_t committed = 0;
+      if (s.id) run.engine.read([&](const loop::Core& c) { committed = c.committed(s.id, 0); });
+      return std::size_t(s.positions - std::min(s.positions, committed));
+    };
+    const auto give = [&](Share& s, ChunkFile* f) {
+      s.files.push_back(f);
+      s.parts.add(f->path);
+      s.sink->addPart(std::uint32_t(f->count));
+      const std::uint32_t had = std::exchange(s.positions, append(s.film, from, brought, *f));
+      if (s.id) {
+        std::vector<std::uint32_t> starts = s.film.source->starts();
+        starts.erase(starts.begin(), std::ranges::lower_bound(starts, had));
+        return run.extend(s.id, had, {.positions = s.positions, .starts = std::move(starts)});
+      }
+      loop::EngineJob job = job_of(by, s.film, s.positions, s.sink);
+      job.spec.window = LoopRequest::window();
+      job.spec.streams[0].open = true;
+      s.id = run.add(std::move(job));
+    };
 
-    Running run(by_);
+    // The next file is an encoder's once that has little left, so that both have work to the end. While it has the first
+    // one's, the second may still be opening.
+    const auto deal = [&] {
+      while (!next.empty()) {
+        if (shares.empty()) share(0);
+        else if (shares.size() == 1 && undrawn(shares[0]) && second()) share(1);
+        Share& s = shares.size() > 1 && undrawn(shares[1]) < undrawn(shares[0]) ? shares[1] : shares[0];
+        if (undrawn(s) >= kLittle) return;
+        give(s, next.front());
+        next.pop_front();
+      }
+    };
+
     std::size_t made = 0;
     const auto take = [&] {
       for (Share& s : shares) {
         for (const std::uint32_t part : s.parts.take()) {
           by_.refuse_on_errors();
-          whole(order, s.first + part, out);
-          ++s.made, ++made;
+          ChunkFile* const f = s.files[part];
+          from.whole(*f);
+          count(*f, out);
+          std::erase(left, f);
+          ++made;
         }
         if (const std::string failure = s.parts.failure(); !failure.empty()) throw JobError(failure);
       }
     };
-    const auto surface = m_.format.bits == 10 ? graph::OutputKind::Surface10 : graph::OutputKind::Surface;
-    for (Share& s : shares) {
-      s.film = film_of(order, by, run.engine, s.files, surface);
-      s.id = run.add(job_of(by, s.film, s.sink));
-    }
-    bool stopped = false;
+    bool all = false, stopped = false, closed = false;
     const auto stop = [&] {
-      for (const Share& s : shares) run.engine.cancel(s.id);
+      for (const Share& s : shares)
+        if (s.id) run.engine.cancel(s.id);
       stopped = true;
     };
     const auto running = [&] {
       std::size_t n = 0;
+      const auto most = closed || stopped ? 10ms : all ? 2ms : 0ms;  // else it has waited for files
       for (const Share& s : shares) {
-        if (!run.engine.wait(s.id, n ? 0ms : 10ms)) ++n;
+        if (!s.id) continue;
+        if (!run.engine.wait(s.id, n ? 0ms : most)) ++n;
         else if (!stopped && run.engine.failure(s.id) != loop::Failure::None) stop();  // the other's work is for nothing
       }
       return n > 0;
     };
-    while (running()) {
+    do {
+      if (!closed && !stopped) {
+        deal();
+        std::size_t rest = 0;
+        for (const Share& s : shares) rest += undrawn(s);
+        for (const ChunkFile* f : next) rest += pictures(*f);
+        from.to_draw(rest);
+        if (from.over()) all = true;
+        else add(from.take(next.empty() ? 10ms : 2ms));
+        if (all && next.empty() && (closed = true))
+          for (const Share& s : shares)
+            if (s.id) run.engine.extend(s.id, 0, {.positions = s.positions, .last = true});
+      }
       const std::size_t before = made;
       take();
-      // The request's first file is the least it makes, so that asking again gets on.
-      if (stopped || made == before || !shares[0].made || made == order.files.size() || !order.make_room()) continue;
+      // After a file, so the first is the least it makes, and asking again gets on; or while it waits for one.
+      if (stopped || (left.empty() ? closed : made == before) || !from.make_room()) continue;
       stop();  // just past a cut, so what is lost is what was drawn of the next chunk, and of the other encoder's
-    }
+    } while (running());
     run.settle();
     for (const Share& s : shares) s.sink->finish();  // the engine's own call came first, or the job was stopped: nothing is
     take();                                          // collected from here on
     for (const Share& s : shares) {
+      if (!s.id) continue;
       const loop::Failure failure = run.engine.failure(s.id);
       if (failure == loop::Failure::Sink && !s.encoder.opened().empty())
         throw LoopRefusal(run.engine.failureText(s.id), s.film.packages.empty() ? 0 : s.film.packages[0], a_.bits == 10);
@@ -467,13 +577,12 @@ class LoopChunks final : public ChunkPath {
                      stats.stripsRefused.c_str());
       out.bitstream_bytes += stats.bitstreamBytes;
     }
-    if (!stopped && made != order.files.size())
-      throw JobError("the hardware sink ended after " + std::to_string(made) + " of " + std::to_string(order.files.size()) +
-                     " chunks");
+    if (!stopped && !left.empty())
+      throw JobError("the hardware sink ended after " + std::to_string(made) + " of " + std::to_string(made + left.size()) + " chunks");
     by_.refuse_on_errors();
   }
 #else
-  void hardware(const ChunkOrder&, const LoopRequest::Making&, ChunkCounts&) {}  // hardware_stream() refused it
+  void hardware(ChunkSupply&, std::vector<ChunkFile*>&, ChunkCounts&) {}  // hardware_stream() refused it
 #endif
 
   const ChunkAsk a_;

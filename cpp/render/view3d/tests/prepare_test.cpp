@@ -354,6 +354,37 @@ TEST(View3dPrepare, EmptyOutlinesKeepTheirSlotsAndMapsRetainSubpixelPrecision) {
   }
 }
 
+// Under a camera that stands, a card that stands has the records of the first step: those that each step would give it.
+TEST(View3dPrepare, ACardThatStandsHasOneStepsRecordsAtEach) {
+  const auto records = [](bool apart, std::uint32_t which) {
+    scene::DescriptionBuilder b;
+    auto view = ortho();
+    view.steps[0].projection = schema::Projection::Perspective, view.steps[0].vertical_fov = 0.7f;
+    b.view(view);
+    auto moved = identity, tilt = identity;
+    moved[12] = 0.25f, tilt[2] = 0.3f, tilt[14] = 0.125f;
+    auto second = square();
+    second.transform[4] = 1;
+    for (std::uint32_t c = 0; c < 3; ++c)
+      b.card(c == which ? std::vector<scene::Mat4>{identity, moved} : std::vector<scene::Mat4>(apart ? 2 : 1, tilt),
+             RadiometricDomain::DisplayReferred, {square(), second}, 42);
+    b.overlay_step({});
+    return prepare_view(*b.finish(), preset(), {});
+  };
+  for (std::uint32_t which = 0; which < 3; ++which) {
+    const auto got = records(false, which), want = records(true, which);
+    ASSERT_EQ(got.steps3d, 2u);
+    ASSERT_EQ(got.record_count, 1u + 2 * 3 + 6);
+    ASSERT_EQ(got.records.size(), want.records.size());
+    EXPECT_EQ(std::memcmp(got.records.data(), want.records.data(), got.records.size() * sizeof got.records[0]), 0) << which;
+    ASSERT_EQ(got.glyphs.size(), 6u);
+    EXPECT_EQ(std::memcmp(got.glyphs.data(), want.glyphs.data(), got.glyphs.size() * sizeof got.glyphs[0]), 0) << which;
+    const auto* second = got.records.data() + got.record_count;
+    for (std::uint32_t c = 0; c < 3; ++c)
+      EXPECT_EQ(std::memcmp(&second[1 + c], &got.records[1 + c], sizeof got.records[0]) == 0, c != which) << which << " " << c;
+  }
+}
+
 // The analytic filter sees the whole pixel, not four point samples of the
 // outline. The proxy must launch it at every lane of this positive pixel.
 // Check the prepared vertex inputs, not a second implementation of padding.
@@ -547,6 +578,40 @@ TEST(View3dPrepare, FilmsAreFaintRadiantSurfacesThatHoldStill) {
   auto begins = mesh;
   begins.model = moving.model;
   EXPECT_FALSE(l.holds(0, {&begins, 1})) << "it is a film no longer";
+}
+
+// The lines are one entry more, after the images', in what the shader counts by.
+TEST(View3dPrepare, LinesOnASurfaceAreAnEntryAfterItsImages) {
+  scene::Draw3 d;
+  d.model = {identity};
+  d.mesh.bytes[0] = 7;
+  d.domain = RadiometricDomain::SceneReferred;
+  d.lines = scene::SurfaceLines{5, 1, {1, 0, .5f, .25f}, .02f};
+  scene::Draw3 both = d, none = d;
+  both.lines->part = {.25f, .75f};
+  scene::SurfaceMap m;
+  m.image.bytes[0] = 3;
+  both.maps.push_back(m), none.lines.reset();
+  scene::DescriptionBuilder b;
+  b.view(ortho());
+  for (const auto* o : {&d, &both, &none}) b.draw3(*o);
+  const auto p = prepare_view(*b.finish(), preset(), {});
+  ASSERT_EQ(p.images.size(), 2u);
+  EXPECT_EQ(p.images[1].first, p.images[0].first + 2);
+  EXPECT_EQ(p.looks[0].meta[0], kFlagMore | p.images[0].first << kFirstImageFrom);
+  EXPECT_EQ(p.looks[1].meta[0], kFlagMore | 1u << kImageKindsFrom | p.images[1].first << kFirstImageFrom);
+  EXPECT_EQ(p.looks[2].meta[0], 0u);
+  for (const auto at : {p.images[0].first + 1, p.images[1].first + 2}) {
+    abi::SurfaceLines l;
+    std::memcpy(&l, reinterpret_cast<const std::byte*>(p.records.data()) + at * sizeof l, sizeof l);
+    EXPECT_EQ(std::vector(l.color, l.color + 2), (std::vector<float>{1, 0}));
+    EXPECT_NEAR(l.color[2], .21404, 1e-4);
+    EXPECT_EQ(l.opacity, .25f);
+    const bool part = at != p.images[0].first + 1;  // the middle half of what has five lines
+    EXPECT_EQ(std::vector(l.every, l.every + 2), (std::vector<float>{part ? 2.f : 4.f, 1}));
+    EXPECT_EQ(std::vector(l.from, l.from + 2), (std::vector<float>{part ? 1.f : 0.f, .5f}));
+    EXPECT_FLOAT_EQ(l.width, float(.02 / 3 * 100));
+  }
 }
 
 TEST(View3dPrepare, RefusesLeavesOfAnotherShutterAndMissingCardResources) {

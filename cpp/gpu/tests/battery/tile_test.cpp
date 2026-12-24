@@ -75,7 +75,7 @@ Folded fold(Device& d, const Kit& k, uint32_t w, uint32_t h, uint32_t tileWidth,
     const uint32_t D = tex(4, kTexDepthTarget | kTexSampled, Format::Depth32Float, 1);
     const uint64_t n = uint64_t(w) * h;
     const uint32_t sums = b.readback(n * 16, 5), depths = b.readback(n * 4, 6);
-    const uint32_t notes = b.scratch(probe ? 4 : n * 4 * 16);
+    const uint32_t notes = b.scratch(probe ? 4 : n * 4 * 16, 7);
     const uint32_t p = b.render({{A, W, kStageColorTarget}, {B, W, kStageColorTarget}, {Z, W, kStageDepthTarget},
                                  {D, W, kStageDepthTarget}, {sums, W, kStageTile},
                                  {notes, W, kStageFragment | kStageTile}});

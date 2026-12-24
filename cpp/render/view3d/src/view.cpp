@@ -29,6 +29,7 @@
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_view3d_exact_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
+#include "palladion/scene/stop_colours.h"
 #include "glass_step.h"
 #include "pool_bounds.h"
 
@@ -347,9 +348,19 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     abi::ImageHead head{};
     if (draw.kind == scene::Draw3::Kind::Mesh) {
       const PackedMesh::Skin skin = mesh(on.draw).skin;
-      head.uv[0] = skin.uv, head.uv[1] = skin.uv2, head.tangent = skin.tangent;
+      head.uv[0] = skin.uv, head.uv[1] = skin.uv2, head.tangent = skin.tangent, head.color = skin.color;
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
+    }
+    head.lines = draw.lines.has_value();
+    if (const auto& by = draw.color_by; by && by->value > schema::SurfaceValue::Z) {
+      if (by->value == schema::SurfaceValue::Vertex) {
+        head.value = mesh(on.draw).skin.value, head.stride = 1;
+      } else if (const auto* s = view3d.list->surface(on.draw)) {  // after the surface's own streams, laid out as they are
+        head.value = std::uint32_t(s->layout.bytes() / 4), head.stride = expr::abi::kStreamFloats;
+      }
+      const auto place = scene::value_place(*by);
+      head.scale = place[0], head.shift = place[3];
     }
     heads_.emplace_back(on.first, head);
     std::uint32_t entry = on.first;
@@ -1108,6 +1119,13 @@ void count_draw(U vertices) {
 Bytes chunks_at(const FrameData& f, std::span<const Bytes> kept, Bytes records) {
   return f.residence->chunks == Residence::kNowhere ? records + Records(f).chunks : f.residence->chunks < kept.size() ? kept[f.residence->chunks] : 0;
 }
+// What the cards' glyphs are drawn with beside what `push` already has: what a card is judged against where something opaque is
+// is a number, which leads to its draw through the frame's chunks. False as put_table says.
+bool card_push(RecordContext& c, const FrameData& f, abi::Raster& push) {
+  push.first = 0, push.bits = f.triangle_ids().bits;
+  push.chunks = chunks_at(f, f.residents() ? f.residents()->pin(c) : std::span<const Bytes>{}, push.draws);
+  return push.chunks != 0;
+}
 // Where all that a view's triangles are drawn and shaded from is in this recording: the head, and into `to`, which is read at
 // `at`, the meshes, the surfaces given as a formula, whose products are the pass's uses from `first` on (use_surfaces), and the
 // runs. Of `step` and of its uniforms and records at these addresses. None where something cannot be pinned: the recording is
@@ -1400,10 +1418,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     push.glyphs = addr(2);
     push.curves = addr(3);
     push.words = addr(4);
-    push.first = 0;
-    // What a card is in front of is a number, which leads to its draw.
-    push.chunks = chunks_at(f, f.residents() ? f.residents()->pin(c) : std::span<const Bytes>{}, push.draws), push.bits = f.triangle_ids().bits;
-    if (!push.chunks) return;
+    if (!card_push(c, f, push)) return;
     e->draw(c.pipelines[BuildCards], &push, sizeof push, U(v.glyphs.size() * 6));
     count_draw(U(v.glyphs.size() * 6));
   }
@@ -1929,7 +1944,7 @@ void record_build(RecordContext& c, const raster_step::Pipelines& meshes, gpu::P
   if (!draw_chunks(c, *e, meshes, push, f, blended ? std::span<const ChunkRange>(listed) : std::span<const ChunkRange>(all), kGlassUses + lit, step)) return;
   if (!f.view3d.glyphs.empty()) {
     push.glyphs = addr(2), push.curves = addr(3), push.words = addr(4);
-    push.first = 0;
+    if (!card_push(c, f, push)) return;
     const U vertices = U(f.view3d.glyphs.size() * 6);
     e->draw(cards, &push, sizeof push, vertices);
     count_draw(vertices);

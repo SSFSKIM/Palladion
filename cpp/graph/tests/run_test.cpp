@@ -3519,7 +3519,8 @@ TEST(RowQuantum, AQuantumOnANodeThatWritesRecordsIsRefusedByName) {
 // regional, is refused when lowered, by name.
 TEST(RowQuantum, QuantumFreePlansKeepTheirHashes) {
   // A plan both revisions hold, pinned at 992fb32f1 (before the field), so drift of the print elsewhere fails too.
-  for (const auto& [cls, hex] : {std::pair{DeviceClass::VulkanCore, "784bb28c97b0d73df89b1ff36c2dca19bc3ad252f13f82a4ed1cb488794e2da3"}, std::pair{DeviceClass::AppleTile, "da031c4e00d95376b06e0c487dfad96acbac87d7a25d9ee15660ff25268bf1c5"}}) {
+  // Re-pinned when `abreast_bytes` joined the tuning that a plan prints.
+  for (const auto& [cls, hex] : {std::pair{DeviceClass::VulkanCore, "ae5cf977f51dad2896d5925daaed152d4c0985474edf84d34ebcdec08f0fef26"}, std::pair{DeviceClass::AppleTile, "405fc5de679778a3e10b0568ff33bf847574a35ab2a49dd1ce6715c3dcb5ad95"}}) {
     Runs r(cls);
     const Graph g = chain(*r.snapshot(), {{"t.blur", radius(1)}, {"t.tint", tint(0.3f)}});
     const Planned q = plan_of(g, r.preset(), r.r);
