@@ -6,7 +6,7 @@ leaving out one shot of a family's four moves that family's figure by up to a fa
 
 | Seconds for five minutes | All its shots | Its quickest shot | Its slowest | Without any one of them |
 |---|---:|---:|---:|---:|
-| mathematics, 4 shots | 37 | 11 | 83 | 22 to 46 |
+| mathematics, 4 shots | 37 | 11 | 84 | 22 to 46 |
 | science, 4 shots | 55 | 14 | 97 | 41 to 67 |
 | 3D with light, 4 shots | 229 | 147 | 399 | 173 to 257 |
 
