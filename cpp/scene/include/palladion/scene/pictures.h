@@ -9,7 +9,8 @@
 namespace palladion::scene {
 
 /// A PictureContent with its hash.
-std::shared_ptr<const PictureContent> make_picture_content(std::vector<Draw2> draws, std::vector<DrawGroup> groups = {});
+std::shared_ptr<const PictureContent> make_picture_content(std::vector<Draw2> draws, std::vector<DrawGroup> groups = {},
+                                                           std::vector<eval::IncompleteDraw> loose = {});
 
 /// A blurred picture, and the colour it is painted in where it is its alpha alone: every colour of its content, if that
 /// has one only (then the picture times that colour is the same as the blurred content, at a quarter of the bytes, and a
