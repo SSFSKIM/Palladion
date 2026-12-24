@@ -1170,7 +1170,11 @@ void lightAmong(uint v, uint2 xy, uint tile, float t, float2 at, Over over, Laye
         glass = cardRankOf(all_, over == Over.Found ? seen : min(v, 1u), front);
         cards.ask(glass);  // first, for it has to have its place
     }
-    for (uint j = 0; j < 16u; ++j) {
+    // The nearest pixels first, since there may be more ranks than have a place: beside a slope each pixel has another one.
+    const uint turned = (at.x - floor(at.x - 0.5) >= 1.0 ? 3u : 0u) | (at.y - floor(at.y - 0.5) >= 1.0 ? 12u : 0u);
+    for (uint n = 0; n < 16u; ++n) {
+        const uint j = (n < 8u ? 0xb874a965u >> 4u * n : 0xfc30ed21u >> 4u * (n - 8u)) & 15u ^ turned;
+        if (abs(weight(q, j)) < 1.0 / 1024.0) continue;
         const uint two = among.ranks.Load(texel(q, j));
         cards.ask(two & kRankMask), cards.ask(two >> kRankBits & kRankMask);
     }
