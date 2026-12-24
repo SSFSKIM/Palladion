@@ -1315,7 +1315,7 @@ table PointSplatCloud {}
 /// pictures its ends were conditioned on, by one correction for the whole clip. It is opaque.
 table Footage {
   clip:uint = 4294967295 (id: 0);  // an entry of Composition.generated that is bound
-  file:ClipFile (id: 1);           // or a file, whose blob's role is "footage". One of the two
+  file:ClipFile (id: 1);           // or a file, whose blob's role is "footage" unless it has another here. One of the two
 }
 
 table ImplicitExpr {}

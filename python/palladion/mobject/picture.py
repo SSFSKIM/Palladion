@@ -50,7 +50,42 @@ def _pixels(given) -> np.ndarray:
     return a if a.shape[2] == 4 else np.dstack([a, np.full(a.shape[:2], 255, np.uint8)])
 
 
-class ImageMobject(PaintedShape):
+class _Picture(PaintedShape):
+    """A rectangle about the origin that is painted with a picture."""
+
+    def _shows(self, paint: ImagePaint, width: float, height: float) -> None:
+        """Paints it with `paint`, so large, its middle in the rectangle's."""
+        self.node.add(paint)
+        self.node.fill_paint = PaintUse(paint, (width, 0.0, 0.0, height, -width / 2, -height / 2), "user")
+        self._drawn_points = self._pts
+
+
+class FullFrame(_Picture):
+    """What `scene.video`'s clip shows while it plays: it covers the scene's frame wherever the camera has it, what is wider or
+    higher cut evenly at both sides. `ratio`: the picture's width over its height. A clip's, no object an author places."""
+
+    def __init__(self, scene, ratio: float, *, key: str | None = None):
+        super().__init__(fill_opacity=1, stroke_width=0, stroke_opacity=0, key=key)
+        self._scene, (wide, high) = scene, map(float, scene.core.frame_size)
+        x, y = wide / 2, high / 2
+        self.set_points_as_corners([(-x, -y, 0), (x, -y, 0), (x, y, 0), (-x, y, 0), (-x, -y, 0)])
+        self._size = max(wide, high * ratio), max(high, wide / ratio)
+
+    def _painted(self, paint: ImagePaint) -> None:
+        self._shows(paint, *self._size)
+
+    def _follow_camera(self) -> None:
+        """Said during the compile: undoes what the 2D camera does to the picture."""
+        from palladion.timeline.view import view_group
+
+        view = view_group(self._scene)
+        view.filled = True  # its place may be read (`timeline/view.py`)
+        zoom = view.read("scale", 0)
+        self.node.scale = (1 / zoom, 1 / zoom, 1.0)
+        self.node.translation = (*(-view.read("translation", k) / zoom for k in (0, 1)), 0.0)
+
+
+class ImageMobject(_Picture):
     """A picture: `P.ImageMobject("lake.png", height=4)`, a PNG, JPEG, GIF or WebP file beside the script, or an array of
     pixels. Without a size it has Manim's: a picture 1080 pixels high fills the frame's height. `pixelated=True` draws its
     pixels as squares. Cut it to a shape with `P.Layer(picture, clip=shape)`."""
@@ -72,9 +107,7 @@ class ImageMobject(PaintedShape):
         self.set_points_as_corners([(-x, -y, 0), (x, -y, 0), (x, y, 0), (-x, y, 0), (-x, -y, 0)])
         paint = ImagePaint(pixels, pixelated=pixelated)
         paint.pixels.flags.writeable = False
-        self.node.add(paint)
-        self.node.fill_paint = PaintUse(paint, (2 * x, 0.0, 0.0, 2 * y, -x, -y), "user")
-        self._drawn_points = self._pts
+        self._shows(paint, 2 * x, 2 * y)
 
     def get_pixel_array(self) -> np.ndarray:
         """Its pixels: height by width by 4, 0 to 255."""

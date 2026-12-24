@@ -18,6 +18,7 @@ from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid,
 from palladion.core import nodes as N
 from palladion.core import timing as T
 from palladion.core.fields import Axis, SampledField
+from palladion.core.footage import Footage
 from palladion.core.shaders import Shader, ShaderValue
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -178,7 +179,7 @@ def one_of(cls: type) -> N.Node:
         N.FormPaint: lambda: N.FormPaint(N.Form([N.FormPiece("swell", (0, 0))], [(0, 0, 0, 1)])),
         N.Edge: lambda: N.Edge(N.EdgePlace()), N.EdgePlace: lambda: N.EdgePlace(),
         N.FormLight: lambda: N.FormLight(N.FormLamp(), N.StopList()),
-        Table: lambda: a_table(), SampledField: lambda: a_field(),
+        Table: lambda: a_table(), SampledField: lambda: a_field(), Footage: lambda: Footage(clip="gen/clip"),
         Copies: lambda: Copies(Table(1)),
         ShaderValue: lambda: ShaderValue("tint", 0, 3),
         Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),

@@ -3439,6 +3439,8 @@ bool check_footage(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics
   constexpr std::uint32_t kUnset = 0xFFFFFFFFu;
   const schema::Composition* comp = pkg.composition();
   const auto* nodes = comp ? comp->nodes() : nullptr;
+  // A blob has one role, and a file that is footage may be a generated clip elsewhere in the scene, or heard.
+  const auto shown = [](std::string_view role) { return role == "footage" || role == "generated-video" || role == "sound"; };
   bool ok = true;
   for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
     const schema::Node& n = *nodes->Get(i);
@@ -3473,7 +3475,7 @@ bool check_footage(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics
       }
     } else {
       if (!pkg.blobs() || file->blob() >= pkg.blobs()->size()) fail("its blob " + std::to_string(file->blob()) + " is not in the package's blob table");
-      else if (!pkg.blobs()->Get(file->blob())->role() || pkg.blobs()->Get(file->blob())->role()->string_view() != "footage") fail("its blob's role is not \"footage\"");
+      else if (!pkg.blobs()->Get(file->blob())->role() || !shown(pkg.blobs()->Get(file->blob())->role()->string_view())) fail("its blob's role is not \"footage\", nor that of a generated video or a sound");
       if (file->frames() <= 0) fail("its file has no frames");
       if (!file->rate() || file->rate()->num() <= 0 || file->rate()->den() <= 0 || file->rate()->num() > 0xFFFFFFFFll || file->rate()->den() > 0xFFFFFFFFll)
         fail("its file's frame rate is not positive, in 32-bit terms");
