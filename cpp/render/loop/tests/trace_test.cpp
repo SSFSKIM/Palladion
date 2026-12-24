@@ -3412,8 +3412,15 @@ TEST(TraceLoop, AShotsFirstFrameGoesAheadOfItsWindow) {
     w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
       const std::uint32_t pos = segs.front().pos;
       std::this_thread::sleep_for(1ms);
-      // With room for all, a frame that is just before the cut ends once the first one after it is ready for the GPU.
-      if (!memory && pos >= kFrom && pos < kCut)
+      // With room for all, a frame that is just before the cut ends once the first one after it is ready for the GPU. That
+      // one isn't in the window while an earlier frame, recorded later than this one, is still behind it on the GPU.
+      std::set<std::uint32_t> done;
+      {
+        std::lock_guard l(m);
+        for (const std::uint32_t p : out.order)
+          if (p < kFrom) done.insert(p);
+      }
+      if (!memory && pos >= kFrom && pos < kCut && done.size() == kFrom)
         EXPECT_TRUE(within(10s, [&] {
           bool ready = false;
           w.r.engine->read([&](const Core& c) {
