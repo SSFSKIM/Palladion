@@ -97,3 +97,18 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
   | Sun 0.0093 rad wide, matte | −0.007% ± 0.001% | 0.40% | 0.004% | 8.2 |
   | Sun 0.0093 rad wide, rough metal | +0.003% ± 0.001% | 0.37% | 0.003% | 7.2 |
 - [x] (2026-12-24) The first set: 19 scenes, three frames each by the hash of the scene's name, all 114 engine pictures (two sizes) drawn by the frame loop on Mesa's CPU driver from the 48th's tree.
+- [x] (2026-12-24) `exact-3d`'s stated error holds between two seeds on a whole frame (`gearbox` 300: the difference over the stated error has a standard deviation of 1.038 where 1.035 is due).
+- [x] (2026-12-24) **Flat frames draw (`exact-2d`), and the engine agrees with them.** Fills, strokes, gradients, groups, clips, masks and blend modes, by exact area; a 1080p frame takes about a quarter of a second. The 48th's frame loop against it, frames chosen by the hash, in 8-bit codes, the engine's rounding included:
+
+  | Scene and frames | Width | Largest mean of a channel | RMS | RMS where nothing changes | RMS at edges | 99.9% of pixels within | Largest | Pixels over 1 code |
+  |---|---|---|---|---|---|---|---|---|
+  | accumulation 954, 2635, 2701 | 1920 | 0.01 | 0.11 to 0.19 | 0.13 | 0.49 | 2.5 | 14 | 0.31% |
+  | foundation_seams 267, 1215 | 1920 | 0.00 | 0.10 to 0.12 | 0.00 | 0.78 | 2.1 | 14 | 0.18% |
+  | fourier 550, 3008, 3046 | 1920 | 0.02 | 0.10 to 0.17 | 0.08 | 0.69 | 3.0 | 12 | 0.43% |
+  | ivt 279, 297, 1011 | 1920 | 0.00 | 0.08 to 0.15 | 0.01 | 0.40 | 2.7 | 11 | 0.45% |
+  | orbits 797, 1655, 1842 | 1920 | 0.05 | 0.26 to 0.29 | 0.26 | 0.46 | 2.2 | 12 | 0.33% |
+  | rotation 2456, 2637 | 1920 | 0.01 | 0.16 | 0.07 | 0.52 | 2.8 | 12 | 0.35% |
+  | vector_spaces 40, 552, 769 | 1920 | 0.00 | 0.04 to 0.10 | 0.05 | 0.45 | 1.2 | 9 | 0.12% |
+  | all of them | 480 | 0.05 | 0.09 to 0.50 | 0.27 | 1.22 | 7.6 | 21 | 0.6 to 5.6% |
+
+  What is left is at edges, single pixels by up to 5% of cover. The one thing that differed was the definition's: a line that has only begun to grow (`rotation` 396) drew a dot in the exact picture, and the 2D page now says when a path has no length. No fault of the engine's was found in these frames. None of them has a gradient, a group or a mask; frames that do come next.
