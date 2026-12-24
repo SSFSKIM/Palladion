@@ -17,9 +17,12 @@ import bisect
 import contextlib
 import heapq
 import weakref
+from collections import Counter
 
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
+
+from .animation import TRANSFORM
 
 CODE = "PLAY_READ_UNKNOWN"
 _TOL = 1e-12
@@ -1147,30 +1150,47 @@ class ScriptState:
         return None
 
     def _from_one_start(self, leaves, writing) -> bool:
-        """Edits of one object that start together, taken where each was lowered and no two
-        write one channel. A shared carrier need not be a shared write."""
-        cuts = []
+        """Edits of one object that start together, taken where each was lowered. Those that say where it stands
+        are made one, as the compile makes them; no two may write another channel."""
+        cuts, leaves = [], [leaf for leaf in leaves if leaf.decision.kind != _NOOP]
         for leaf in leaves:
             if self._marked(leaf.decision.subject, whole=False):
                 return False
             cuts.append(self._prepared(leaf, writing))
-        writes = [(id(h) if style else id(h.node), prop) for cut in cuts if cut for h, prop, _, style in cut.writes]
-        if None in cuts or len(writes) != len(set(writes)):
+        if None in cuts:
             return False
+        writes = [(id(h) if style else id(h.node), prop) for cut in cuts for h, prop, _, style in cut.writes]
+        shared = {w for w, n in Counter(writes).items() if n > 1}
+        if any(prop not in TRANSFORM for _, prop in shared):
+            return False
+        if shared:
+            from .settled import together
+
+            made = together(self, cuts, [leaf.place.length[1] for leaf in leaves])
+            if made is None:
+                return False
+            for cut in cuts:
+                cut.writes = [w for w in cut.writes if w[3] or w[1] not in TRANSFORM]
+            cuts[-1].writes += made
         for leaf, cut in zip(leaves, cuts):
             self._slots(leaf, True)
             cut.publish()
         return True
 
-    def _common_start(self, play, leaves, order):
-        """Direct, unanchored edits of a frame or more capture the same start.
-        An instant, wrapper or operand can require the solve's ordering."""
+    def _common_start(self, play, leaves, uses, order):
+        """Direct, unanchored edits of a frame or more capture the same start, and what they read of
+        others as it stood before the play, but for the path a follower walks while another moves it.
+        An instant or a wrapper can require the solve's ordering. What leaves its object as it found it
+        can play at any time."""
+        from palladion.animation.movement import MoveAlongPath
+
         from .animation import Parallel
 
-        if type(play) is not Parallel:
+        if type(play) is not Parallel or any(type(leaf.item) is MoveAlongPath and u.reads & v.writes
+                                             for leaf, u in zip(leaves, uses, strict=True) for v in uses):
             return False
         direct = {id(member) for member in play.items}
-        return all(leaf.decision.kind == _EDIT and not leaf.decision.operands and leaf.place._at is None
+        return all(leaf.decision.kind == _NOOP or leaf.decision.kind == _EDIT and leaf.place._at is None
                    and leaf.place._until is None and leaf.written is leaf.place and id(leaf.place) in direct
                    and order.lasts(leaf.place) for leaf in leaves)
 
@@ -1330,7 +1350,7 @@ class ScriptState:
                 if (i := stack.pop()) not in unit:
                     unit.add(i)
                     stack.extend(sharing.pop(i, ()))
-            if len(unit) > 1 and self._common_start(play, [leaves[i] for i in unit], order):
+            if len(unit) > 1 and self._common_start(play, [leaves[i] for i in unit], [uses[i] for i in unit], order):
                 together.append(sorted(unit))
         return [[leaves[i] for i in unit] for unit in _in_turn(after, together)]
 

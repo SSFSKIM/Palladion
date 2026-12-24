@@ -26,7 +26,7 @@ import math
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Tracker
+from palladion.core import PLACING, Tracker
 from palladion.expr import call_site
 from palladion.geometry import Line
 from palladion.ir.diagnostics import DiagnosticError
@@ -45,7 +45,6 @@ from .areas import Area
 from .ink import Reads, Unread
 
 LEADERS = "moved", "always", "never"
-_PLACING = "translation", "rotation", "angle", "scale"
 _PAD = .06  # between a mark and its leader, and between the leader and its label
 
 
@@ -254,7 +253,7 @@ class _Mark:
         for n in nodes.values():
             if n.avoid is not None or isinstance(n, (Flex, Grid)):
                 return True
-            for prop in ("translation", "rotation", "angle", "scale", "geometry", "trim_start", "trim_end",
+            for prop in (*PLACING, "geometry", "trim_start", "trim_end",
                          "dash_offset"):
                 if hasattr(type(n), prop) and (n.clips(prop) or compiler.writers(n, prop)):
                     if not compiler.recorded(n, prop) or not all(map(_returns, compiler.writers(n, prop))):
@@ -532,7 +531,7 @@ class _Plan:
                     raise ValueError(f"{who}: {_named(h)} was moved after the column was made, or its size changed. The "
                                      "column places its labels: place the plot and its marks first and make the column "
                                      "last")
-                for prop in _PLACING:
+                for prop in PLACING:
                     for w in compiler.writers(m.node, prop):
                         if not _returns(w):  # (a fade ends where the column has the label)
                             raise ValueError(
@@ -593,7 +592,7 @@ def _reaches(node, moved) -> bool:
 
 def _stands(m) -> list:
     """Where a member's node has it, and a path's own points, which an edit may move instead."""
-    return [v for part in (*map(m.node.base, _PLACING), vars(m).get("_pts", ()))
+    return [v for part in (*map(m.node.base, PLACING), vars(m).get("_pts", ()))
             for v in np.asarray(part, dtype=object).ravel()]
 
 

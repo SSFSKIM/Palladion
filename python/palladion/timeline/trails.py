@@ -39,6 +39,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import PLACING
 from palladion.core import nodes as N
 from palladion.paint.node import carry
 from palladion.core import timing as T
@@ -47,7 +48,6 @@ from palladion.ir.schema_fb import ExprOp, PathVerb, PropertyId
 
 _FAR = 1e30  # the box of a trail with no samples: beyond any point, so a group's min and max pass it by
 _FLAT = 1e-30  # a determinant below this has no inverse: the trail is scaled to nothing
-_TRANSFORM = ("translation", "rotation", "angle", "scale")
 _SHAPE = ("geometry", "trim_start", "trim_end", "choice")
 _PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
 _BOXES = ("anchor_box", "points_box")
@@ -378,7 +378,7 @@ def _reached(reads, captured: bool = False) -> tuple:
             continue
         n, row = r.node, None
         while n is not None and n is not r.frame:
-            take(n, _TRANSFORM)
+            take(n, PLACING)
             if n.avoid is not None:  # placed again by a pose of its own
                 rows[id(n)] = n
             if isinstance(n.parent, N._Container) and n.parent is not r.frame:
@@ -390,7 +390,7 @@ def _reached(reads, captured: bool = False) -> tuple:
             rows[id(row)] = row
         if r.channel in _BOXES:
             for m in _tree(r.node):
-                take(m, _TRANSFORM + _SHAPE)
+                take(m, PLACING + _SHAPE)
                 if (id(m), "outline") not in seen:
                     seen.add((id(m), "outline"))
                     stack.extend(_reads(N.outline_exprs(m)))

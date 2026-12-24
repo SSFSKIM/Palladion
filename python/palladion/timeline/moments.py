@@ -24,6 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from palladion import expr as X
+from palladion.core import LINEAR, PLACING
 from palladion.core import nodes as N
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr.containers import expressions, mapped
@@ -34,7 +35,6 @@ _IN_CALL = False  # this module's hint that a stepped bake's call is active (`st
 _stepping.register(globals())
 Op = X.Op
 _SOON = 1e-7  # seconds: far under a frame, over the rounding of `time - seconds`
-_LINEAR = ("angle", "rotation", "scale")
 # A property whose tween the engine does not mix component by component.
 _MIXED = frozenset({"rotation", "fill_color", "stroke_color", "visible", "choice", "z_index", "paint_rank"})
 
@@ -320,13 +320,13 @@ class _Moments:
             chain.append(n)
             n = n.parent
         for m in chain:
-            self._still(m, _LINEAR, "turns or changes size")
+            self._still(m, LINEAR, "turns or changes size")
             if isinstance(m.parent, N._Container):
                 self._refuse(f"{_label(o.node)} is placed by a layout")
         if o.channel != "world":
             for m in _tree(o.node):
                 self._still(m, [p for p in m.property_names().values() if p in _SHAPING
-                                or m is not o.node and p in ("translation", *_LINEAR)], "changes shape")
+                                or m is not o.node and p in PLACING], "changes shape")
                 if any(e.has_time for v in (v for a, v in vars(m).items() if not a.startswith("_")
                                             and a not in ("parent", "children")) for e in expressions(v, [])):
                     self._refuse(f"{_label(m)} changes shape")
@@ -362,9 +362,8 @@ _SHAPING = frozenset({"trim_start", "trim_end", "dash_offset", "choice", "geomet
 
 
 def _plain(node) -> bool:
-    """Whether `node` neither turns nor scales what it holds."""
-    return node.base("angle") == 0 and tuple(node.base("rotation")) == (0.0, 0.0, 0.0, 1.0) \
-        and tuple(node.base("scale")) == (1.0, 1.0, 1.0)
+    """Whether `node` neither turns, leans nor scales what it holds."""
+    return node.is_unturned()
 
 
 def _label(node) -> str:

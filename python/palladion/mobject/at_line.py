@@ -14,6 +14,7 @@ import sys
 import types
 import weakref
 
+from palladion.core import PLACING
 from palladion.expr import _internal
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -572,7 +573,7 @@ def _differs(a, b) -> set:
     """What `b`, a copy of `a`'s node, no longer shares with it: its paint by name, "shape" for its points and
     its place, and any other attribute by name."""
     one, other = a.stated_properties(), b.stated_properties()
-    out = {p if p in _PAINT else "shape" if p in ("translation", "rotation", "angle", "scale") else p
+    out = {p if p in _PAINT else "shape" if p in PLACING else p
            for p in one.keys() | other.keys() if not _same(one.get(p), other.get(p))}
     attrs = (vars(a).keys() | vars(b).keys()) - _IDENTITY
     out |= {"shape" if k in ("points", "verbs") else k for k in attrs

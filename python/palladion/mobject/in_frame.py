@@ -25,10 +25,9 @@ from __future__ import annotations
 import functools
 import types
 
-from palladion.core import Node, Tracker
+from palladion.core import PLACING, Node, Tracker
 
 _MARK, _WITH = "_in_frame", "_goes_with"  # `_goes_with`: what a node was made about, as `goes_with` was told
-_PLACES = ("translation", "scale", "angle", "rotation")
 _SPATIAL = ("world", "anchor_box", "points_box")
 _OWN = ("Drawings", "Between")  # what a change of shape draws in: on the side of what it draws
 
@@ -220,9 +219,9 @@ def _places(root: Node, trees: dict, top_of: dict, held: dict) -> None:
         if held[id(c)] is None:
             continue
         for n in trees[id(c)]:
-            values = [v for k, v in n.stated_properties().items() if k in _PLACES]
+            values = [v for k, v in n.stated_properties().items() if k in PLACING]
             values += [v for k, v in vars(n).items() if not k.startswith("_") and k not in ("parent", "children")]
-            values += [(k.start, k.end, k.expr) for k in n.clips() if k.prop.name in _PLACES]
+            values += [(k.start, k.end, k.expr) for k in n.clips() if k.prop.name in PLACING]
             other = across(held[id(c)], values)
             if other is None:
                 continue

@@ -73,6 +73,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import PLACING
 from palladion.theme import constants as C
 from palladion.timeline.animation import Animation, Change, _handles_only, moved
 
@@ -196,9 +197,6 @@ class MoveAlongPath(ManimAnimation):
             out.append(Change(node, "translation", value))
         self._moved = moved(out)
         return out
-
-
-_TRANSFORM = ("translation", "angle", "scale", "rotation")
 
 
 def _path_point(path, name: str, moves: bool, as_built):
@@ -333,7 +331,7 @@ def _base_values(node):
     from palladion.mobject.values import fold, is_expr
 
     out = {}
-    for prop in _TRANSFORM:
+    for prop in PLACING:
         base = node.base(prop)
         values = [fold(b) for b in (base if isinstance(base, tuple) else (base,))]
         if any(is_expr(v) for v in values):

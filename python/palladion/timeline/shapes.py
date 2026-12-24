@@ -583,9 +583,7 @@ class Shapes:
                   and id(clip.interval) not in self._begins]
         if any(clip.interval is whole for clip in node.clips(prop)):
             return None
-        later = [s for s in self.all if node in s.nodes and self.began(shape.item, s.item)] if prop == "translation" \
-            else [p.shape for p in self._of.get(id(leaf), ()) if self.began(shape.item, p.shape.item)]
-        others += [s.clock.interval for s in later]
+        others += [p.shape.clock.interval for p in self._of.get(id(leaf), ()) if self.began(shape.item, p.shape.item)]
         for iv in others:
             span = frames(iv)
             if span is None:
@@ -612,7 +610,7 @@ class Shapes:
     def _put(self, shape: Shape, node, prop: str, value, finish=None, leaf=None, **kw) -> None:
         """`node.prop` by `value(the animation's own progress, the value at its start)`, as far as it is this one's."""
         c = self.compiler
-        during = self._until(shape, node, prop, leaf or node)
+        during = shape.clock.interval if prop == "translation" else self._until(shape, node, prop, leaf or node)
         if during is None:
             return
         whole = during is shape.clock.interval
@@ -660,7 +658,10 @@ class Shapes:
                 out = tuple(c + u * a for c, a in zip(cur, along))
                 return out if across is None else tuple(c + v * a for c, a in zip(out, across))
 
-            self._put(shape, node, "translation", value, None if shape.stays else lambda cur: cur)
+            # it goes on top of the other moves of the object, and holds the way of an earlier change where that has come
+            earlier = next((s.item for s in reversed(self.all) if node in s.nodes and self.began(s.item, item)
+                            and not self.over(s.item, item)), None)
+            self._put(shape, node, "translation", value, None if shape.stays else lambda cur: cur, adds=True, stops=earlier)
 
     def _middle(self, leaves, item, captured: bool) -> tuple:
         out = []

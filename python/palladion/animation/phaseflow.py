@@ -58,6 +58,7 @@ from fractions import Fraction
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import PLACING
 from palladion.core.timing import FLICKS_PER_SECOND, to_flicks
 from palladion.rate import linear
 from palladion.timeline.compile import Clock
@@ -244,7 +245,6 @@ class PhaseFlow(ManimAnimation):
             compiler.warp(member.node, self._map(n, alpha, member), during=clock, smooth_handles=smooth)
 
 
-_TRANSFORM = ("translation", "rotation", "angle", "scale")
 # What else shapes a node's points, as the evaluator's box read depends on it
 # (reads.cpp, kGeometryProps): a reveal writes the trim, not the geometry.
 _SHAPING = ("trim_start", "trim_end", "dash_offset", "choice")
@@ -262,7 +262,7 @@ def _inputs(target) -> list:
         n = n.parent
     if target.channel == "property":
         return [(node, _prop_name(node, target.property))]
-    out = [(n, p) for n in above for p in _TRANSFORM if hasattr(type(n), p)]
+    out = [(n, p) for n in above for p in PLACING if hasattr(type(n), p)]
     if target.channel in ("anchor_box", "points_box"):
         stack = list(node.children)
         below = [node]
@@ -270,7 +270,7 @@ def _inputs(target) -> list:
             c = stack.pop()
             below.append(c)
             stack.extend(c.children)
-        out += [(n, p) for n in below[1:] for p in _TRANSFORM if hasattr(type(n), p)]
+        out += [(n, p) for n in below[1:] for p in PLACING if hasattr(type(n), p)]
         out += [(n, "geometry") for n in below if hasattr(n, "warp")]
         out += [(n, p) for n in below for p in _SHAPING if hasattr(type(n), p)]
     return out
