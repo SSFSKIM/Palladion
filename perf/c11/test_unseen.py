@@ -243,7 +243,7 @@ def test_a_shots_first_video_is_another_daemons_who_finds_what_stands_in_for_its
     monkeypatch.setattr(film, "finish", lambda *a: None)
     monkeypatch.setattr(executor, "stop_private", lambda program, env: stopped.append(env["PALLADION_RUNTIME_DIR"]))
 
-    def shot(source, directory, env, size, watched, flags):
+    def shot(source, directory, env, size, watched, flags, lean):
         silence = Path(env["PALLADION_BLOB_ROOT"])/directory.name
         silence.parent.mkdir(exist_ok=True)
         silence.write_text("")
@@ -259,6 +259,8 @@ def test_a_shots_first_video_is_another_daemons_who_finds_what_stands_in_for_its
     rows, (one, other) = json.loads((tmp_path/"new/reading.json").read_text())["sizes"]["1920x1080"], stopped
     assert said == [("a", one), ("a", one), ("b", one), ("b", one), ("a", other), ("b", other)] and one != other
     assert [(r["used"]["seconds"], r["first"]["seconds"]) for r in rows.values()] == [(2., 5.), (4., 6.)]
+    unseen.read("9", tmp_path/"lean", ["1920x1080"], lean=True)
+    assert [name for name, _ in said[6:]] == ["a", "b"]  # only the other daemon's
 
 
 def test_the_page_says_which_shots_the_others_before_them_slow():

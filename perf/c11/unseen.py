@@ -73,13 +73,25 @@ def draw(tree, used=()):
 def video(package, out, env, size, *flags):
     """`palladion master`, from the package to the closed file: seconds, and what it says of the pictures."""
     from . import film
+    before = look()
     start = time.monotonic()
     done = subprocess.run([suite.BIN/"palladion", "master", package, "--preset", film.PRESETS[size], "--no-cache", "--json", "--out", out, *flags],
                           env=env, capture_output=True, text=True, timeout=1800)
-    wall = time.monotonic() - start
+    wall, beside = time.monotonic() - start, others(before, look())
     require(done.returncode == 0, f"no video: {done.stderr[-1500:]}")
     said = json.loads(done.stdout)["encode"]
-    return dict(seconds=round(wall, 3), fps=said["rate"][0]/said["rate"][1], **{k: said[k] for k in ("frames", "rendered", "renderer", "loop_refused")})
+    return dict(seconds=round(wall, 3), others=beside, fps=said["rate"][0]/said["rate"][1], **{k: said[k] for k in ("frames", "rendered", "renderer", "loop_refused")})
+
+
+def look():
+    return time.monotonic(), *ticks()
+
+
+def others(before, after):
+    """Processors at work between two looks but for this build's: what others run, and a script's own Python."""
+    seconds = after[0]-before[0]
+    busy = os.cpu_count() - (after[1]-before[1])/seconds
+    return round(max(0, busy - worked([before[2], after[2]])[0]/seconds), 2)
 
 
 GPU = dict(gpu="utilization.gpu", encoder="utilization.encoder", watts="power.draw.instant", mhz="clocks.sm")
@@ -112,15 +124,15 @@ def load():
     at work and how many all others do, and its busiest thread's share of the time. One near 1 is what everything else waits for."""
     found, looks, done = {}, [], Event()
 
-    def look():
+    def watch():
         while True:
-            looks.append((time.monotonic(), *ticks()))
+            looks.append(look())
             if done.is_set():
                 return
             done.wait(.5)
 
     gpu = subprocess.Popen(["nvidia-smi", f"--query-gpu={','.join(GPU.values())}", "--format=csv,noheader,nounits", "--loop-ms=200"], stdout=subprocess.PIPE, text=True)
-    watcher = Thread(target=look)
+    watcher = Thread(target=watch)
     watcher.start()
     try:
         yield found
@@ -135,9 +147,9 @@ def load():
                      others=round(max(0, os.cpu_count() - (looks[-1][1]-looks[0][1])/wall - ours/wall), 2), thread=round(thread/wall, 2))
 
 
-def shot(source, directory, env, size, watched=False, flags=()):
+def shot(source, directory, env, size, watched=False, flags=(), lean=False):
     """One shot's reading. What fails is its result, beside whatever came before it. At 4K only the videos: a heavy film is hours.
-    With `watched` one more video like the timed two is made while load() looks on. `flags` go to `palladion master`.
+    With `watched` one more video like the timed two is made while load() looks on, and `lean` leaves out the video of 8 bits. `flags` go to `palladion master`.
     What is said over it nobody has recorded: `--rehearse` has silence of an estimated length for each sentence, and does nothing to a silent shot."""
     from . import film
     row, script = {}, directory/"scene.py"
@@ -163,7 +175,7 @@ def shot(source, directory, env, size, watched=False, flags=()):
             row["load"]["seconds"] = extra["seconds"]
         if size not in WHOLE:
             return row
-        for _ in range(2):  # the first opens its encoders anew
+        for _ in range(0 if lean else 2):  # the first opens its encoders anew
             row["eight_bits"] = video(package, directory/"eight_bits.mp4", env, size, "--bits", "8", *flags)
         shutil.copyfile(source/"changed.py", script)
         row["changed"] = whole(film.finish(script, directory/"out", env, size, "--rehearse"))
@@ -187,7 +199,7 @@ def warm(directory, size, blobs):
             executor.stop_private(suite.BIN/"palladion", env)
 
 
-def read(which, directory, sizes, names=None, watched=False, sharp=False):
+def read(which, directory, sizes, names=None, watched=False, sharp=False, lean=False):
     from . import film
     chosen = json.loads((SETS/which/"set.json").read_text())
     if names:
@@ -203,11 +215,11 @@ def read(which, directory, sizes, names=None, watched=False, sharp=False):
             for name in chosen["shots"]:
                 own = Path(env["TMPDIR"])/"own"/name  # a script may keep its work in the system's temporary directory: its first run finds nothing there
                 own.mkdir(parents=True)
-                rows[name] = shot(SETS/which/name, at/name, dict(env, TMPDIR=str(own)), size, watched, flags)
+                rows[name] = shot(SETS/which/name, at/name, dict(env, TMPDIR=str(own)), size, watched, flags, lean)
                 save()
                 print(size, name, json.dumps(rows[name]), flush=True)
             made = [n for n, row in rows.items() if size in WHOLE and len(row.get("masters", ())) == 2]
-            for name in made:  # once more, now that this daemon has made all the others
+            for name in () if lean else made:  # once more, now that this daemon has made all the others
                 again(env, name)  # the first opens its scene anew
                 rows[name]["used"] = again(env, name)
                 print(size, name, "after all the others", rows[name]["used"]["seconds"], flush=True)
@@ -473,6 +485,7 @@ if __name__ == "__main__":
     p.add_argument("--shots", nargs="+", help="only these: before and after a change, once the set is read")
     p.add_argument("--load", action="store_true", help="one more video of each, untimed, while the GPU, its encoder and the processors are watched")
     p.add_argument("--sharp", action="store_true", help="without the motion blur that a finished video's 3D has from the forty-eighth on: beside readings from before it")
+    p.add_argument("--lean", action="store_true", help="without the video of 8 bits and the one after all the other shots: half the time")
     p = sub.add_parser("pictures", help="untimed: a reading's flat pictures against the exact area")
     p.add_argument("directory", type=Path)
     p.add_argument("--jobs", type=int, default=6)
@@ -491,7 +504,7 @@ if __name__ == "__main__":
         for family, topics in draw(args.tree, args.used).items():
             print(family, *topics, sep="\n  ")
     elif args.command == "read":
-        read(args.set, args.directory.resolve(), args.sizes, args.shots, args.load, args.sharp)
+        read(args.set, args.directory.resolve(), args.sizes, args.shots, args.load, args.sharp, args.lean)
     elif args.command == "pictures":
         pictures(args.directory.resolve(), args.jobs, args.shots)
     elif args.command == "pack":
