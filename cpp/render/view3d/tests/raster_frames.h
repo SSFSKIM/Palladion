@@ -402,7 +402,8 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   learn_edges(d, ask, *f.preset, f.capacities);
 }
 
-inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, const std::shared_ptr<const Pipelines>& pl,
+/// `f.inst` says why where there is no instance.
+inline void try_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, const std::shared_ptr<const Pipelines>& pl,
                               const std::shared_ptr<const scene::FrameDescription>& desc, const Meshes& meshes, TestStore& store,
                               const Ask& ask, Frame& f) {
   ASSERT_NO_FATAL_FAILURE(build_frame(d, reg, desc, meshes, store, ask, f));
@@ -424,6 +425,11 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
   f.ctx.count_dispatches = true;
   if (!ask.view.empty()) f.pick.member = ask.view, f.ctx.chooser = &f.pick;
   f.inst = instantiate(f.ctx);
+}
+inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, const std::shared_ptr<const Pipelines>& pl,
+                              const std::shared_ptr<const scene::FrameDescription>& desc, const Meshes& meshes, TestStore& store,
+                              const Ask& ask, Frame& f) {
+  ASSERT_NO_FATAL_FAILURE(try_frame(d, reg, pl, desc, meshes, store, ask, f));
   ASSERT_TRUE(f.inst.instance) << f.inst.error;
 }
 
