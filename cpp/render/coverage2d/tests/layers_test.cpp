@@ -97,6 +97,26 @@ TEST(Layers, ALargeFrameTakesFewerCellsAPixel) {
   EXPECT_LT(apart(got.overlay, draw(frame(false), W, H).overlay).rms, .5);
 }
 
+// A line one cell wide between two colours that are not its own: as it slides over the cells no pixel jumps.
+TEST(Layers, AThinLineSlidesWithoutAJump) {
+  std::vector<scene::Draw2> draws;
+  for (const auto& [from, to, colour] : {std::tuple{-20.f, 0.f, scene::Vec4{0, 0, 0, 1}}, {0.f, 20.f, scene::Vec4{1, 1, 1, 1}}, {-.25f, .25f, scene::Vec4{.67f, .27f, .27f, 1}}}) {
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{from, -20}, {to, -20}, {to, 20}, {from, 20}}));
+    d.transform = {1, 0, 0, 1, .25f, 0}, d.color = colour, d.opacity = 1;
+    draws.push_back(d);
+  }
+  const auto c = scene::make_picture_content(std::move(draws));
+  double most = 0;
+  std::optional<Drawn> before;
+  for (int k = 0; k <= 128; ++k) {
+    const Drawn now = draw(KeptScenes::frame({KeptScenes::layer(c, {1, 0, 0, 1, k / 128., 0}, 1, 1)}, 48, 48), 48, 48);
+    if (before) most = std::max(most, apart(now.overlay, before->overlay).most);
+    before = now;
+  }
+  EXPECT_LT(most, 8);  // black and white are 2 apart for each step
+}
+
 // Whose edges lie along its cells, and which slides by less than a cell a frame: no edge of it breathes.
 TEST(Layers, AnEdgeAlongTheCellsIsExactWhereverItLies) {
   std::vector<scene::Draw2> draws;

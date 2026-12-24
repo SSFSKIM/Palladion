@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <numbers>
 #include <stdexcept>
 
 #include "layer_stack.h"
@@ -235,8 +236,8 @@ std::shared_ptr<const LayerView> StepLayers::of(const scene::Draw2& d) const {
 
 namespace {
 // What the frame shows of a content that `m` takes to pixels. No view: `m` is none that a layer is read through. Which part
-// of a node's layers each part is (Part::product) is not set.
-Seen seen_content(const std::shared_ptr<const scene::PictureContent>& content, const std::array<double, 6>& m, double rest, int width, int height,
+// of a node's layers each part is (Part::product) is not set. `fine`: layer_cells.
+Seen seen_content(const std::shared_ptr<const scene::PictureContent>& content, const std::array<double, 6>& m, double rest, bool fine, int width, int height,
                   const CpuResources& resources, const std::shared_ptr<LayerCells>& cells) {
   using namespace maps;
   const auto box = cells->box(*content, resources);
@@ -249,7 +250,6 @@ Seen seen_content(const std::shared_ptr<const scene::PictureContent>& content, c
   const std::array<double, 2> size{even ? both : scale, even ? both : other};
   // Turned: more than .003 of a cell at a pixel's corner.
   const bool turned = std::min(std::fabs(m[0]), std::fabs(m[1])) > 1e-3 * scale;
-  const bool fine = turned || int64_t(width) * height <= kFineFrame;
   const std::array<float, 2> k{layer_cells(rest, size[0] / rest, fine), layer_cells(rest, size[1] / rest, fine)};
   const Affine2d to_cells = after({k[0], 0, 0, -double(k[1]), 0, 0}, *back);  // a pixel's place in cells
   const Box seen = mapped(to_cells, {0, 0, double(width), double(height)});
@@ -286,8 +286,9 @@ Seen seen_content(const std::shared_ptr<const scene::PictureContent>& content, c
     auto& w = view->place;
     const auto put = [&](size_t at, double v) { w[at] = std::bit_cast<uint32_t>(float(std::fabs(v) < 0x1p-60 ? 0 : v)); };
     const Affine2d& t = to_cells;
+    const double least = fine ? 2 : std::numbers::sqrt2;  // the ladder's slack is less
     const std::array<double, 2> across_{double(k[0]) / size[0], double(k[1]) / size[1]};
-    const std::array<double, 2> r{turned ? std::max(2., across_[0]) : across_[0], turned ? std::max(2., across_[1]) : across_[1]};
+    const std::array<double, 2> r{std::max(least, across_[0]), std::max(least, across_[1])};
     for (size_t i = 0; i < 2; ++i) {
       put(LAYER_TURN + i, t[i]), put(LAYER_TURN + 2 + i, t[i + 2]);
       put(LAYER_FROM + i, .5 * (t[i] + t[i + 2]) + t[i + 4] - double(range[i]) * kPart);
@@ -356,6 +357,7 @@ void open_windows(std::vector<std::vector<Seen>>& all, std::vector<std::pair<Lay
 // Of a step's draws those that are read, by draw.
 std::vector<Seen> seen_layers(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
                               const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> drawn, float unit) {
+  const bool fine = unit > 0 || fine_frame(width, height);  // a layer's own picture may be of any size, in any frame
   using namespace maps;
   std::vector<Seen> out;
   const scene::OverlayStep& s = *frame.overlay.at(step);
@@ -369,7 +371,7 @@ std::vector<Seen> seen_layers(const scene::FrameDescription& frame, size_t step,
     const auto& content = use.soft->content;
     if (std::ranges::find(drawn, content->hash) != drawn.end()) continue;
     const Affine2d m = after(to_pixels(*d, s.header, unit, width, height), use.place);  // the content's space, y up, to pixels
-    if (cells->box(*content, resources)) out[i] = seen_content(content, m, double(use.kept) * double(unit), width, height, resources, cells);
+    if (cells->box(*content, resources)) out[i] = seen_content(content, m, double(use.kept) * double(unit), fine, width, height, resources, cells);
   }
   return out;
 }
@@ -386,9 +388,9 @@ void read_by(StepLayers& node, const scene::Draw2& d, Seen& seen) {
   number_parts(node.names, seen);
   node.views.push_back({&d, seen.view});
 }
-std::shared_ptr<const LayerView> StepLayers::lay(const std::shared_ptr<const scene::PictureContent>& content, const std::array<double, 6>& m, double rest,
+std::shared_ptr<const LayerView> StepLayers::lay(const std::shared_ptr<const scene::PictureContent>& content, const std::array<double, 6>& m, double rest, bool fine,
                                                  int width, int height, const CpuResources& resources, const std::shared_ptr<LayerCells>& cells) {
-  Seen seen = seen_content(content, m, rest, width, height, resources, cells);
+  Seen seen = seen_content(content, m, rest, fine, width, height, resources, cells);
   if (seen.view) number_parts(names, seen);
   return seen.view;
 }

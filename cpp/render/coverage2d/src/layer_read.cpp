@@ -49,12 +49,10 @@ Four held_to(const Four* c, float t) {
   const float moves = ((dot4(before, before) + dot4(behind, behind)) + beside) * by;
   const float slope = std::min(8.f * std::fabs(both), 1.f) * (.25f * (t * t - t));
   const float edge = both >= 0.f ? std::clamp(1.f - 4.f * moves, 0.f, 1.f) : 0.f;
-  const float share = std::clamp(1.f - way, 0.f, 1.f), first = std::min(t, share), last = std::max(t - share, 0.f);
+  // Of the line between the two beside it alone: so it is none at both ends, where the next cell's begins.
+  const float share = std::clamp(1.f - way, 0.f, 1.f), rise = std::max(t - share, 0.f) - (1.f - share) * t;
   Four out;
-  for (size_t i = 0; i < 4; ++i) {
-    const float ramp = d[i] * slope, step = (c[1][i] * first + c[3][i] * last) - c[2][i] * t;
-    out[i] = ramp + edge * (step - ramp);
-  }
+  for (size_t i = 0; i < 4; ++i) out[i] = d[i] * (slope + edge * (rise - slope));
   return out;
 }
 // The weight of a cell whose middle lies d from the pixel's, by half of the pixel's side.

@@ -32,9 +32,9 @@ float4 layerHeld(float4 c0, float4 c1, float4 c2, float4 c3, float4 c4, float t)
     const float moves = ((layerDot(before, before) + layerDot(behind, behind)) + beside) * by;
     const float slope = min(8.0f * abs(both), 1.0f) * (0.25f * (t * t - t));
     const float edge = both >= 0.0f ? clamp(1.0f - 4.0f * moves, 0.0f, 1.0f) : 0.0f;
-    const float share = clamp(1.0f - way, 0.0f, 1.0f), first = min(t, share), last = max(t - share, 0.0f);
-    const float4 ramp = d * slope, step = (c1 * first + c3 * last) - c2 * t;
-    return ramp + edge * (step - ramp);
+    // Of the line between the two beside it alone: so it is none at both ends, where the next cell's begins.
+    const float share = clamp(1.0f - way, 0.0f, 1.0f), rise = max(t - share, 0.0f) - (1.0f - share) * t;
+    return d * (slope + edge * (rise - slope));
 }
 // What a pixel's two sides cut off a line of eight cells, the first of them two before its first, other than by their shares.
 float4 layerSides(float4 c[8], LayerSpan of) {
