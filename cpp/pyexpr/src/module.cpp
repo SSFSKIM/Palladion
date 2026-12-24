@@ -49,7 +49,7 @@ struct Node {
 Node* node(PyObject* o) { return reinterpret_cast<Node*>(o); }
 
 struct Ops {
-  int Const, Param, Time, Read, Sampled, Column, LoopIndex, LoopState, Loop, Add, Sub, Mul, Div, Pow, Neg, Abs, Lt, Le, Eq, Not;
+  int Const, Param, Time, Read, Sampled, Column, Field, LoopIndex, LoopState, Loop, Add, Sub, Mul, Div, Pow, Neg, Abs, Lt, Le, Eq, Not;
 };
 struct Types {
   int F64, Bool;
@@ -879,7 +879,7 @@ struct Graph {
   PyObject_HEAD
   Numbered* in;
   State* state;
-  PyObject *reads, *tables, *columns;  // lists: what Read leaves, Sampled nodes and Column leaves read, by first use
+  PyObject *reads, *tables, *columns;  // lists: what Read leaves, Sampled nodes, and Column and Field leaves read, by first use
   PyObject *read_at, *table_at, *column_at;  // the place of each in its list
   PyObject* unbound;             // the first loop variable numbered that no loop has bound
 };
@@ -902,7 +902,7 @@ bool number(Graph& g, Node* n) {
   g.in->numbers.add(g.in->nodes);
   if (n->code == op.Read) return first_use(g.reads, g.read_at, n->owner);
   if (n->code == op.Sampled) return first_use(g.tables, g.table_at, n->owner);
-  if (n->code == op.Column) return first_use(g.columns, g.column_at, n->owner);
+  if (n->code == op.Column || n->code == op.Field) return first_use(g.columns, g.column_at, n->owner);
   if ((n->code == op.LoopIndex || n->code == op.LoopState) && n->owner != Py_None && g.unbound == Py_None)
     Py_SETREF(g.unbound, Py_NewRef(reinterpret_cast<PyObject*>(n)));
   return true;
@@ -999,14 +999,14 @@ PyObject* graph_records(PyObject* self, PyObject* resources) {
                    std::bit_cast<double>(n->bits), 0, 0};
       const Py_ssize_t count = PyTuple_GET_SIZE(n->args);
       const auto operand = [&](Py_ssize_t i) { return in.numbers.find(in.nodes, node(PyTuple_GET_ITEM(n->args, i))); };
-      if (n->code == op.Loop) {
+      if (n->code == op.Loop || n->code == op.Field) {
         r.extra = ExprRecord::Operands, r.resource = std::uint32_t(count);
         for (Py_ssize_t i = 0; i < count; ++i) loops.push_back(operand(i));
       } else {
         for (Py_ssize_t i = 0; i < std::min<Py_ssize_t>(count, 3); ++i) r.operands[i] = operand(i);
       }
       bool good = true;
-      if (n->code == op.Read || n->code == op.Column) {
+      if (n->code == op.Read || n->code == op.Column || n->code == op.Field) {
         good = u32(PyObject_GetItem(n->code == op.Read ? g.read_at : g.column_at, n->owner), r.index);
       } else if (n->number >= 0 && n->number <= 0xFFFFFFFFll) {
         r.index = std::uint32_t(n->number);
@@ -1149,7 +1149,7 @@ PyObject* setup(PyObject* m, PyObject* args) {
     return ok;
   };
 #define PLD_OP(NAME) number(ops, #NAME, s.op.NAME)
-  if (!(PLD_OP(Const) && PLD_OP(Param) && PLD_OP(Time) && PLD_OP(Read) && PLD_OP(Sampled) && PLD_OP(Column) && PLD_OP(LoopIndex) && PLD_OP(LoopState) && PLD_OP(Loop) &&
+  if (!(PLD_OP(Const) && PLD_OP(Param) && PLD_OP(Time) && PLD_OP(Read) && PLD_OP(Sampled) && PLD_OP(Column) && PLD_OP(Field) && PLD_OP(LoopIndex) && PLD_OP(LoopState) && PLD_OP(Loop) &&
         PLD_OP(Add) && PLD_OP(Sub) && PLD_OP(Mul) && PLD_OP(Div) && PLD_OP(Pow) && PLD_OP(Neg) && PLD_OP(Abs) && PLD_OP(Lt) &&
         PLD_OP(Le) && PLD_OP(Eq) && PLD_OP(Not) && number(types, "F64", s.type_of.F64) && number(types, "Bool", s.type_of.Bool)))
     return nullptr;
