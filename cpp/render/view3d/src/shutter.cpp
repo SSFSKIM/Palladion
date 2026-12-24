@@ -588,6 +588,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   const U overlays = U(c.nodes.front()->inputs[Overlay].size());
   const bool one = one_light(c.frame), glassy = member.glass && has_glass(c.frame);
   const auto glass_pipelines = [&] { return c.pipelines.subspan(GlassStep); };
+  if (one_view() && view == 1 && !glassy) return;  // trial: nobody reads it
   switch (pass) {
     case Raster: {
       const raster_step::Pipelines draws{c.pipelines[DrawView], c.pipelines[overlays_pipeline(member.glass) + 1]};
