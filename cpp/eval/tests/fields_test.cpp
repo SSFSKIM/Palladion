@@ -173,6 +173,16 @@ TEST(Fields, WhatDoesNotHoldTogetherIsRefusedByName) {
          fb.Finish(S::CreateRowListDirect(fb, &rows));
          s.grid_of(f).samples[0]->rows = std::make_unique<S::ResourceRef>(s.ref({fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()}));
        }},
+      {"alpha is below 0, column 1 \"glow\", sample 0, place 3", [](Package& s, U f) {
+         std::vector<float> v(16, 1);
+         v[15] = -0.5f;
+         s.grid_column(f, "glow", 4, column_data(v), Kind::Light);
+       }},
+      {"2^30 at the most", [](Package& s, U f) {  // which a shader reads, whose texture would be of no size
+         s.grid_of(f).axes.clear(), s.grid_of(f).axes.push_back(std::make_unique<S::FieldAxisT>(axis(1))), s.grid_of(f).axes.push_back(std::make_unique<S::FieldAxisT>(axis(1)));
+         s.grid_of(f).axes.push_back(std::make_unique<S::FieldAxisT>(axis(UINT32_MAX)));
+         s.shader_grid(s.shader(S::ShaderPoint::FrameEffect, "A", "a"), "f", f, 0);
+       }},
       {"lies under a SampledField", [](Package& s, U f) { s.group(f); }},
       {"is a SampledField's", [](Package& s, U) { s.base(s.group(), P::SampleTime, constant({1})); }},
   };

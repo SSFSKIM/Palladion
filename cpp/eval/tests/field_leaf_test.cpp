@@ -45,7 +45,7 @@ struct Grids {
         };
         const auto light = [&](U count) {
           std::vector<double> v;
-          for (U k = 0; k < count; ++k) v.insert(v.end(), {any(rng) + 2, any(rng) + 2, any(rng) + 2, 0.2 + part(rng)});
+          for (U k = 0; k < count; ++k) v.insert(v.end(), {any(rng) + 2, any(rng) + 2, any(rng) + 2, part(rng) < 0.3 ? 0.0 : 0.2 + part(rng)});
           return column_data(v);
         };
         const U n = s.grid(at, kFlicksPerSecond / 2), flowing = s.grid(at, kFlicksPerSecond / 2);

@@ -195,7 +195,8 @@ namespace {
 bool laid_out(GridTexture& t) {
   constexpr std::uint32_t kMost = GridTexture::kMost;
   const auto [x, y, z] = t.count;
-  if (!x || !y || !z) return false;
+  constexpr std::uint32_t kPlaces = kMost * kMost;
+  if (!x || !y || !z || x > kPlaces || y > kPlaces || z > kPlaces) return false;
   const auto pieces = [](std::uint32_t n) { return (n + kMost - 1) / kMost; };
   std::uint64_t width = std::uint64_t(std::min(x, kMost)) * pieces(y), height = std::uint64_t(std::min(y, kMost)) * pieces(x);
   if (z > 1) {
@@ -245,7 +246,7 @@ void each_field_problem(const S::SampledField& f, const Wrong& wrong) {
     if (!std::isfinite(x.first()) || !std::isfinite(x.step()) || x.step() == 0)
       wrong(at + "from " + std::to_string(x.first()) + " in steps of " + std::to_string(x.step()) + "; both are finite, and a step is not 0");
     if (x.past() > S::Spread::MAX) wrong(at + "that goes on in an unknown way past its ends");
-    whole = std::min<std::uint64_t>(whole * x.count(), std::uint64_t(1) << 40);
+    whole = std::min<std::uint64_t>(whole * x.count(), std::uint64_t(1) << 31);
   }
   if (whole > kMostPlaces) wrong("has " + std::to_string(whole) + " places; a grid has 2^30 at the most");
   if (!size_of(f.columns())) wrong("has no column");
@@ -298,8 +299,9 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
   const auto* nodes = comp ? comp->nodes() : nullptr;
   const auto* reads = comp ? comp->column_reads() : nullptr;
   bool ok = true;
-  const auto wrong = [&](std::uint32_t node, const std::string& what) {
-    refuse(d, ir::code("TABLE_INVALID"), *comp, node, what);
+  const auto wrong = [&](std::uint32_t node, const std::string& what, bool grid = false) {
+    if (node < size_of(nodes) && nodes->Get(node)->kind_as_SampledField()) grid = true;
+    refuse(d, ir::code(grid ? "FIELD_INVALID" : "TABLE_INVALID"), *comp, node, what);
     ok = false;
   };
   for (std::uint32_t r = 0; r < size_of(reads); ++r) {
@@ -328,7 +330,7 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
     if (n.op != ExprOp::Column && n.op != ExprOp::Field) continue;
     const std::string what = "expression node " + std::to_string(i) + " reads ";
     if (n.index >= size_of(reads)) {
-      wrong(kNone, what + "Composition.column_reads[" + std::to_string(n.index) + "], which does not exist");
+      wrong(kNone, what + "Composition.column_reads[" + std::to_string(n.index) + "], which does not exist", n.op == ExprOp::Field);
       continue;
     }
     const std::uint32_t of = reads->Get(n.index)->table();
@@ -501,7 +503,21 @@ std::string data_problem(const RowSource& t, const PackageResources& resources) 
 }  // namespace
 
 std::string table_data_problem(const S::Table& t, const PackageResources& resources) { return data_problem(source_of(t), resources); }
-std::string field_data_problem(const S::SampledField& f, const PackageResources& resources) { return data_problem(source_of(f), resources); }
+std::string field_data_problem(const S::SampledField& f, const PackageResources& resources) {
+  if (std::string why = data_problem(source_of(f), resources); !why.empty()) return why;
+  // A colour is mixed by its alpha: one below 0 would make of the mix a colour that none of them is near.
+  const RowTable rows(f, resources);
+  for (std::uint32_t c = 0; c < size_of(f.columns()); ++c) {
+    const S::Column& x = *f.columns()->Get(c);
+    if (x.kind() != S::ColumnKind::Light || x.width() != 4) continue;
+    for (std::uint32_t k = 0; k < (rows.sampled(c) ? rows.samples() : 1); ++k) {
+      const RowTable::Numbers v = rows.sample(c, k);
+      for (std::size_t p = 0; p < places(f); ++p)
+        if (v[4 * p + 3] < 0) return "holds a Light whose alpha is below 0, " + column_name(*f.columns(), c) + ", sample " + std::to_string(k) + ", place " + std::to_string(p);
+    }
+  }
+  return "";
+}
 
 // ------------------------------------------------------------------ constants and samples
 

@@ -150,7 +150,7 @@ public struct FieldGrid {
     // Where it lies (cpp/eval's tables.h GridTexture).
     float4 load<let D : int>(Tex2D t, int3 i) {
         int2 texel = i.xy;
-        if (D < 3) texel = int2(i.x & 16383, i.y & 16383) + int2(count.x * (i.y >> 14), count.y * (i.x >> 14));
+        if (D < 3 || count.z == 1) texel = int2(i.x & 16383, i.y & 16383) + int2(count.x * (i.y >> 14), count.y * (i.x >> 14));
         else texel += count.xy * int2(i.z % across, i.z / across);
         return t.Load(int3(texel, 0));
     }
@@ -184,8 +184,8 @@ public struct FieldGrid {
         return x + (y - x) * (w * w * (3.0 - 2.0 * w)) + w * (1.0 - w) * (a * seconds * (1.0 - w) - b * seconds * w);
     }
 
-    [ForceInline] float4 at<let D : int>(float3 place) {
-        const float3 q = (place - first) / step;
+    [ForceInline] float4 at<let D : int>(float3 place) { return atSamples<D>((place - first) / step); }
+    [ForceInline] float4 atSamples<let D : int>(float3 q) {  // in samples from the first one
         const uint mode = form & 3u;
         float4 v;
         if (mode == kFollowed) {
@@ -204,7 +204,7 @@ public struct FieldGrid {
     [ForceInline] float4 sample<let D : int>(int3 index) {
         const int3 i = within<D>(index);
         const uint mode = form & 3u;
-        if (mode == kFollowed) return at<D>(first + float3(i) * step);
+        if (mode == kFollowed) return atSamples<D>(float3(i));
         float4 v = weighed(load<D>(now, i), form);
         if (mode != 0u) {
             const float4 y = weighed(load<D>(next, i), form);

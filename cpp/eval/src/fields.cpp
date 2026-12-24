@@ -15,7 +15,6 @@ namespace S = schema;
 
 namespace {
 
-constexpr double kFar = 1e15;  // still a whole number and its neighbour
 
 /// A plain number.
 struct Plain {
@@ -44,6 +43,8 @@ Sloped each(double v, F f) {
   for (int i = 0; i < kTangents; ++i) r.d[std::size_t(i)] = f(std::size_t(i));
   return r;
 }
+Plain held(Plain a) { return {std::clamp(a.v, -kFar, kFar)}; }
+Sloped held(const Sloped& a) { return {std::clamp(a.v, -kFar, kFar), a.d}; }
 Sloped operator+(const Sloped& a, const Sloped& b) { return each(a.v + b.v, [&](auto i) { return a.d[i] + b.d[i]; }); }
 Sloped operator+(const Sloped& a, double b) { return {a.v + b, a.d}; }
 Sloped operator-(const Sloped& a, const Sloped& b) { return each(a.v - b.v, [&](auto i) { return a.d[i] - b.d[i]; }); }
@@ -72,9 +73,10 @@ std::shared_ptr<const GridField> grid_field(const S::SampledField& field, const 
 
 std::uint32_t GridField::Axis::within(double i) const {
   const double n = count;
-  if (past == S::Spread::Pad) return std::uint32_t(std::clamp(i, 0.0, n - 1));
+  if (past == S::Spread::Pad) return i >= 0 ? std::uint32_t(std::min(i, n - 1)) : 0;
   const double round = past == S::Spread::Repeat ? n : std::max(2 * (n - 1), 1.0);
   double r = std::fmod(i, round);
+  if (!(std::fabs(r) >= 0)) return 0;  // no number: neither is what is mixed there
   if (r < 0) r += round;
   return std::uint32_t(past == S::Spread::Repeat ? r : std::min(r, round - r));
 }
@@ -152,6 +154,8 @@ Span about(Span q) {
   const double off = 8 * std::numeric_limits<double>::epsilon() * std::max({1.0, std::fabs(q.lo), std::fabs(q.hi)});
   return {q.lo - off, q.hi + off};
 }
+
+Span held(Span q) { return {std::clamp(q.lo, -kFar, kFar), std::clamp(q.hi, -kFar, kFar)}; }
 
 struct Stretch {
   std::uint32_t lo, hi;  // samples, both of them in it
@@ -321,11 +325,12 @@ struct GridField::Reach {
     const double off = 32 * std::numeric_limits<double>::epsilon() * most;  // each mix rounds
     return Span{r.lo - off, r.hi + off};
   }
-  /// What the component can be over the places q; `straight`: of a Light's colour, not times its alpha.
+  /// What the component can be over the places q; `straight`: of a Light's colour, not times its alpha, and of its alpha what
+  /// the samples there have.
   Span value(const std::array<Span, 3>& q, std::uint32_t j, bool straight = false) const {
     if (!straight && f.columns_[column].kind != S::ColumnKind::Whole)
       if (const auto v = cells(q, j)) return *v;
-    return ask(touched(q), straight ? width * (1 + axes) + j : j * (1 + axes));
+    return ask(touched(q), straight && j < 3 ? width * (1 + axes) + j : j * (1 + axes));
   }
   /// How much it can change along axis `a` from one sample to the next.
   Span slope(const std::array<Span, 3>& q, std::uint32_t j, std::uint32_t a) const {
@@ -334,9 +339,17 @@ struct GridField::Reach {
     std::array<Span, 3> near = q;  // a border at an end of the box is a corner: both sides of it
     for (std::uint32_t b = 0; b < axes; ++b) near[b] = about(q[b]);
     if (const auto d = cells(near, j, a)) return *d;
+    // A value's mixes round by its own size, and a slope is a difference of two.
+    const Span v = ask(touched(near), j * (1 + axes)), s = steps(near, j, a);
+    const double off = s.lo == 0 && s.hi == 0 ? 0 : 32 * std::numeric_limits<double>::epsilon() * std::max(std::fabs(v.lo), std::fabs(v.hi));
+    return {s.lo - off, s.hi + off};
+  }
+  /// The same over more cells, from what is known of every two neighbours.
+  Span steps(const std::array<Span, 3>& near, std::uint32_t j, std::uint32_t a) const {
+    const Axis& x = f.axes_[a];
     const Span by = near[a];
     double lo = std::floor(by.lo), hi = std::floor(by.hi);  // cells
-    auto along = touched(q);
+    auto along = touched(near);
     const std::uint32_t n = j * (1 + axes) + 1 + a;
     const double last = double(x.count) - 2;
     if (x.past == S::Spread::Repeat) {
@@ -436,7 +449,7 @@ Interval GridField::over(std::uint32_t column, std::uint32_t j, std::span<const 
       std::array<Span, 3> x{}, y{}, gone{}, to_come{};
       for (std::uint32_t a = 0; a < axes; ++a) {
         gone[a] = was.value(q, a) * (h / axes_[a].step), to_come[a] = is.value(q, a) * (h / axes_[a].step);  // in all of the step
-        x[a] = about(q[a] - gone[a] * *w), y[a] = about(q[a] + to_come[a] * left);
+        x[a] = held(about(q[a] - gone[a] * *w)), y[a] = held(about(q[a] + to_come[a] * left));
       }
       const Span A = here.value(x, j, straight), B = next.value(y, j, straight);
       r.v = straight ? hull(A, B) : between(A, B, *w);  // a colour's weight in the mix is its alpha's too
@@ -484,6 +497,7 @@ Interval GridField::over(std::uint32_t column, std::uint32_t j, std::span<const 
   /// Over all the moments from one to another.
   const auto all = [&](std::uint32_t j, RowTable::Moment from, RowTable::Moment to, bool straight, bool sloped) {
     Part r;
+    if (!rows_.sampled(column)) return part(j, 0, nullptr, straight, sloped);
     for (std::uint32_t k = from.k; k <= to.k; ++k) {
       const Span w{k == from.k ? from.share : 0, k == to.k ? to.share : 1};
       const bool on = moving && w.hi > 0;
@@ -495,15 +509,17 @@ Interval GridField::over(std::uint32_t column, std::uint32_t j, std::span<const 
 
   const RowTable::Moment from = rows_.after(seconds.lo), to = rows_.after(seconds.hi);
   const Span v = all(j, from, to, over_alpha, false).v;
+  const Span alpha = over_alpha ? all(3, from, to, false, false).v : Span{};
   Interval r = Interval::of(v.lo, v.hi);
   if (c.kind == S::ColumnKind::Whole) {
     r.may_jump = v.lo != v.hi;
   } else if (v.lo < v.hi || light || (c.rate != kNone && (from.share > 0 || to.share > 0 || from.k != to.k))) {
-    const double off = 64 * std::numeric_limits<double>::epsilon() * std::max(std::fabs(v.lo), std::fabs(v.hi));  // each mix rounds
+    double off = 64 * std::numeric_limits<double>::epsilon() * std::max(std::fabs(v.lo), std::fabs(v.hi));  // each mix rounds
+    // and of a colour by the largest alpha in it, to be divided by the mixed one
+    if (over_alpha && alpha.lo > 0) off *= std::max(1.0, all(3, from, to, true, false).v.hi / alpha.lo);
     r.lo -= off, r.hi += off;
   }
   if (over_alpha) {
-    const Span alpha = all(3, from, to, false, false).v;
     if (alpha.lo > 0) {
       const Span mixed = all(j, from, to, false, false).v * Span{1 / alpha.hi, 1 / alpha.lo};
       const double off = 16 * std::numeric_limits<double>::epsilon() * std::max(std::fabs(mixed.lo), std::fabs(mixed.hi));

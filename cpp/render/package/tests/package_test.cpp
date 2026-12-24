@@ -795,6 +795,16 @@ struct Grids {
       const auto v = at(Shown{block, 0, 1}, place), g = at(Shown{block, 1, 2}, place), w = at(Shown{block, 0, 1}, {-5.0 + std::min(i, 11), -4 + 0.08 * j, -1 + 0.02 * 3});
       return Pixel{float(v[0]), float(g[0]), float(g[1]), float(w[0])};
     });
+    // One plane of three axes, one of them longer than a texture is wide.
+    const U slice = s.grid({axis(20000, -3, 0.0003), axis(4, -1.5, 1), axis(1, 0, 1)});
+    moments[slice] = 0;
+    s.grid_column(slice, "a", 1, column_data(noise(80000, 15))), s.grid_column(slice, "b", 2, column_data(noise(160000, 16)));
+    s.shader_value(show("Block", {{"f", {slice, 0, 1}}, {"g", {slice, 1, 2}}}), "z", {0.5});
+    want.push_back([=](const auto& at, double px, double py, int i, int j) {
+      const std::vector<double> place{px, py, 0.5 * px};
+      const auto v = at(Shown{slice, 0, 1}, place), g = at(Shown{slice, 1, 2}, place), w = at(Shown{slice, 0, 1}, {-3 + 0.0003 * i, -1.5 + std::min(j, 3), 0});
+      return Pixel{float(v[0]), float(g[0]), float(g[1]), float(w[0])};
+    });
     s.pkg->composition->effects = effects;
   }
 };
@@ -826,7 +836,7 @@ TEST(PackageGpu, NumbersOnAGridAreWhatTheirDefinitionSays) {
       for (U x = 0; x < kWide; ++x) want.push_back(g.want[k](read, (x + 0.5 - 0.5 * kWide) * step, (0.5 * kHigh - y - 0.5) * step, int(x), int(y)));
     const Off o = off(now.picture, want, 1.0 / 1024);
     // On the long line a place in 32 bits is up to a few thousandths of a step off, and its samples have nothing to do with one another.
-    EXPECT_LE(o.by, k ? 1.5 : 6.0) << "effect " << k << " at " << o.at;
+    EXPECT_LE(o.by, k == 0 || k + 1 == g.want.size() ? 6.0 : 1.5) << "effect " << k << " at " << o.at;
   }
   EXPECT_TRUE(tk::noErrors(*device));
 }

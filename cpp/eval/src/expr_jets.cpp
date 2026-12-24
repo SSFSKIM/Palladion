@@ -177,6 +177,7 @@ std::optional<double> cell(const Taylor& a) {
   const bool still = a.c[0].lo == a.c[0].hi;
   return still || (a.c[0].lo - at > near && at + 1 - a.c[0].hi > near) ? std::optional(at) : std::nullopt;
 }
+const Taylor& held(const Taylor& a) { return a; }  // one that far has no cell
 std::optional<Taylor> over(const Taylor& a, const Taylor& b) {
   if (!(b.c[0].lo > 0 || b.c[0].hi < 0)) return {};
   const Range once{1 / b.c[0].hi, 1 / b.c[0].lo};
