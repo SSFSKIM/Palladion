@@ -8,7 +8,7 @@
 // takes. A frame that adds no scene has none of this in its graph.
 //
 // Which. Every scene-referred draw that casts (scene::Draw3::casts_shadows), a translucent one too. Ink never does. A
-// hit's instance (Slang: InstanceID) is the draw's index in scene::Scene3::draws, so whatever the kernel needs of the
+// hit's instance (Slang: InstanceID) is the draw's number (scene::Scene3::draw), so whatever the kernel needs of the
 // draw, its alpha first (material.base_color[3]), it reads from its own stream by that index: no value of a draw's look
 // is in a structure or in a key here. A translucent draw's triangles are not opaque, and are each offered once a ray.
 // Both sides of every triangle are hit. In-world cards are not here: a card's shape is a curve's coverage, which only a

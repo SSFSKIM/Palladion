@@ -39,7 +39,7 @@ struct Opened {
   regions::ResourceFn resources;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame) const {
     ir::Diagnostics diagnostics;
-    auto d = workers->describe(frame, shutter, diagnostics);
+    auto d = workers->describe(frame, {shutter}, diagnostics);
     EXPECT_FALSE(diagnostics.has_errors());
     return d;
   }
@@ -82,18 +82,18 @@ void check(World& w, const Opened& o) {
     Rays rays(U(frame) + 1);
     const auto first = rays.from_camera(*d->view, 1500);
     w.ask->rays = first;
-    ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->formulas, 0, true));
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->brought.formulas, 0, true));
     const Oracle oracle(d, o.resources, w.ask->streams, asked.steps);
     const auto met = oracle.ask(first);
     const auto take = [&](const std::vector<Ray>& r, const std::vector<Answer3>& a) {
-      const Compared c = compare(r, w.ask->hits, a);
+      const Compared c = compare(r, w.ask->hits, a, slack_of(w.d));
       all.rays += c.rays, all.met += c.met, all.glass += c.glass, all.at_edges += c.at_edges, all.wrong += c.wrong;
       if (wrong.empty() && c.wrong) wrong = "frame " + std::to_string(frame) + ": " + c.first;
     };
     take(first, met);
     w.ask->rays = rays.onward(first, met, light_of(*d->scene3));
     if (!w.ask->rays.empty()) {
-      ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->formulas, 1, true));
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->brought.formulas, 1, true));
       take(w.ask->rays, oracle.ask(w.ask->rays));
     }
     triangles = std::max(triangles, oracle.triangles()), placed = std::max(placed, casters->placed.size());
@@ -141,13 +141,13 @@ void time(World& w, const Opened& o) {
         w.ask->light[i] = float(light[i] / n);
       }
     }
-    ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->formulas, k, false, asked.moments));
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->brought.formulas, k, false, asked.moments));
     if (k < 2) continue;  // the first builds the meshes, the second meets memory still cold
     cast.push_back(ms(t1 - t0)), key.push_back(ms(t2 - t1)), prepared.push_back(w.prepared), recorded.push_back(w.recorded);
 std::map<std::string, double> frame;
     for (const auto& [name, ns] : w.spent()) frame[name.substr(name.find('.', name.find('#')) + 1)] += double(ns) / 1e6;
     for (const auto& [name, v] : frame) took[name].push_back(v);
-    placed = casters->placed.size(), structures = casters->structures.size(), draws = d->scene3->draws.size();
+    placed = casters->placed.size(), structures = casters->structures.size(), draws = d->scene3->draw_count;
     mesh_bytes = 0;
     for (const ProductAnswer& a : w.attempts.back().answers)
       if (a.product)
@@ -173,7 +173,7 @@ TEST(Package, Rays) {
     const eval::Shutter shutter = eval::Shutter::of(settings);
     std::vector<double> first, again;
     for (U k = 0; k < asked.frames; ++k) {
-      const auto d = workers.describe(scene->duration() / 2 + k, shutter, diagnostics);
+      const auto d = workers.describe(scene->duration() / 2 + k, {shutter}, diagnostics);
       for (auto* to : {&first, &again}) {
         const auto t0 = Clock::now();
         const auto c = Casters::of(d, asked.steps, asked.moments);

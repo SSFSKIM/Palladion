@@ -98,12 +98,12 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
   ASSERT_TRUE(r.add_form({"check.hits", {c}, ""}, &why)) << why;
   Implementation i;
   i.kind = kCast, i.id = "cast";
-  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
   i.forms = {"check.hits", "", {{kSceneForm}, {exprnodes::kForm}}};
   const auto m = check::check();
   i.exec.modules = {m};
   i.exec.pipelines = {gpu::ComputePipelineDesc{m, "csAsk", "check.ask"}, gpu::ComputePipelineDesc{m, "csShadow", "check.shadow"}};
-  i.exec.plan = [ask](std::span<const NodeShape> n, const PlanContext&) {
+  i.exec.plan = [ask](std::span<const NodeShape> n, const PlanContext& pc) {
     Fragment f;
     f.cpu = true;
     using enum gpu::Access;
@@ -113,6 +113,8 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
     p.name = "ask";
     constexpr U on = gpu::kStageCompute;
     p.uses = {{SlotRef::own(0), Read, on}, {SlotRef::own(1), Read, on}, {SlotRef::output(), Write, on}, {SlotRef::input(0), Read, on}};
+    // A Mac's bound on one dispatch wants a figure; of rays on an M2 Pro, some hundreds of ns each.
+    if (pc.device_class == gpu::DeviceClass::AppleTile) p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
     f.passes.push_back(p);
     const auto copy = [&](SlotRef from, U to) {
       PassTemplate q;
@@ -132,19 +134,20 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
   };
   i.exec.sizes = [ask](const SizeContext& c) {
     Sizes s;
-    const auto& draws = regions::FrameContext::from(c.frame).description->scene3->draws;
-    s.slots = {std::max<A>(ask->rays.size() * sizeof(Ray), 48), std::max<A>(draws.size() * 4, 4),
+    const auto& scene = *regions::FrameContext::from(c.frame).description->scene3;
+    s.slots = {std::max<A>(ask->rays.size() * sizeof(Ray), 48), std::max<A>(A(scene.draw_count) * 4, 4),
                std::max<A>(ask->rays.size() * sizeof(Hit), 4)};
-    for (const scene::Draw3& d : draws)
+    scene.each_draw([&](U, const scene::Draw3& d) {
       if (d.kind == scene::Draw3::Kind::Kernel && s.slots.size() < c.fragment.slots.size())
         s.slots.push_back(exprnodes::streams_layout(d.kernel.u_samples, d.kernel.v_samples, U(d.kernel.params.size() / d.kernel.leaf_count)).bytes());
+    });
     return s;
   };
   i.exec.cpu = [ask](const CpuContext& c) {
     if (!ask->rays.empty()) std::memcpy(c.stream[0].data(), ask->rays.data(), ask->rays.size() * sizeof(Ray));
-    const auto& draws = regions::FrameContext::from(c.frame).description->scene3->draws;
+    const auto& scene = *regions::FrameContext::from(c.frame).description->scene3;
     auto* alphas = reinterpret_cast<float*>(c.stream[1].data());
-    for (std::size_t k = 0; k < draws.size(); ++k) alphas[k] = draws[k].material.base_color[3];
+    scene.each_draw([&](U k, const scene::Draw3& d) { alphas[k] = d.material.base_color[3]; });
   };
   i.exec.record = [ask](RecordContext& c) {
     if (c.tmpl.kind == gpu::PassKind::Copy) {
@@ -166,7 +169,8 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
     e->end();
   };
   ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
-  ASSERT_TRUE(r.prefer(kCast, gpu::DeviceClass::VulkanCore, {"cast"}, &why)) << why;
+  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile})
+    ASSERT_TRUE(r.prefer(kCast, cls, {"cast"}, &why)) << why;
 
   NodeKind out;  // the hits as a frame's output, for the frame loop
   out.id = kHits, out.stage = Stage::Output, out.conversion = Conversion::OutputEncode;
@@ -179,7 +183,7 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
   ASSERT_TRUE(r.add_form({"check.back", {c}, ""}, &why)) << why;
   Implementation b;
   b.kind = kHits, b.id = "hits";
-  b.classes = {gpu::DeviceClass::VulkanCore};
+  b.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
   b.forms = {"check.back", "", {{"check.hits"}}};
   b.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
     Fragment f;
@@ -192,7 +196,8 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
   b.exec.outputs = [ask](const SizeContext&) { return std::vector<std::vector<A>>{{ask->rays.size() * sizeof(Hit)}}; };
   b.exec.record = [ask](RecordContext& c) { c.list.copy(c.pass, 0, 0, ask->rays.size() * sizeof(Hit)); };
   ASSERT_TRUE(r.add_implementation(std::move(b), &why)) << why;
-  ASSERT_TRUE(r.prefer(kHits, gpu::DeviceClass::VulkanCore, {"hits"}, &why)) << why;
+  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile})
+    ASSERT_TRUE(r.prefer(kHits, cls, {"hits"}, &why)) << why;
 }
 
 /// Picks a member of a group by its name, else the first.
@@ -270,8 +275,8 @@ struct World {
     const NodeRef scene = add_scene(b, *casters);
     std::vector<Input> products;
     if (streams)
-      for (U k = 0; k < desc->scene3->draws.size(); ++k)
-        if (const auto& draw = desc->scene3->draws[k]; draw.kind == scene::Draw3::Kind::Kernel)
+      for (U k = 0; k < desc->scene3->draw_count; ++k)
+        if (const auto& draw = desc->scene3->draw(k); draw.kind == scene::Draw3::Kind::Kernel)
           products.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel)))), m.streamed.push_back(k);
     const NodeRef cast = b.add(asker, {Value::u32(camera)}, {{Input::of(scene)}, products});
     b.picture(cast);
@@ -288,7 +293,7 @@ struct World {
     std::vector<ir::Hash> named;
     std::map<U, U> place_of;
     for (const Casters::Part& p : casters->parts)
-      if (p.mesh) place_of[p.draw] = U(named.size()), named.push_back(desc->scene3->draws[p.draw].mesh);
+      if (p.mesh) place_of[p.draw] = U(named.size()), named.push_back(desc->scene3->draw(p.draw).mesh);
     if (!named.empty()) m.residents = view3d::resident_meshes(meshes, named, resources);
     regions::Producers producers;
     producers.expressions = exprnodes::FrameData::make(*desc, std::move(formulas));

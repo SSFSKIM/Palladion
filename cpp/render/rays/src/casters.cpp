@@ -108,21 +108,24 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   if (!d || !d->scene3) throw std::invalid_argument("rays: a frame without a 3D section");
   if (!steps || (moments != 1 && moments != 2 && moments != 4 && moments != kMoments))
     throw std::invalid_argument("rays: a shutter of no steps, or moments that are not 1, 2, 4 or 8");
-  const std::vector<scene::Draw3>& draws = d->scene3->draws;
+  std::vector<const scene::Draw3*> draws;
+  draws.reserve(d->scene3->draw_count);
+  d->scene3->each_draw([&](std::uint32_t, const scene::Draw3& draw) { draws.push_back(&draw); });
+  const scene::Vec3d& origin = d->scene3->origin;
   if (draws.size() > (1u << 24)) throw std::length_error("rays: more draws than an instance's 24 bits name");
   auto out = std::make_shared<Casters>();
   out->moments = moments;
   std::array<std::unordered_map<ir::Hash, std::uint32_t, HashOfHash>, 2> meshes;  // of what is opaque or not: a mesh's structure
   std::size_t moving = 0;
-  for (const scene::Draw3& draw : draws) moving += draw.casts_shadows && draw.model.size() > 1;
+  for (const scene::Draw3* draw : draws) moving += draw->casts_shadows && draw->model.size() > 1;
   out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));
   for (std::uint32_t i = 0; i < draws.size(); ++i) {
-    const scene::Draw3& draw = draws[i];
+    const scene::Draw3& draw = *draws[i];
     // A description of many draws lies all over memory.
     if (i + 8 < draws.size()) {
-      if (const scene::Draw3& soon = draws[i + 4]; !soon.model.empty())
+      if (const scene::Draw3& soon = *draws[i + 4]; !soon.model.empty())
         for (std::size_t k = 0; k < soon.model.size(); ++k) __builtin_prefetch(&soon.model[k]);
-      for (std::size_t at = 0; at < sizeof draw; at += 64) __builtin_prefetch(reinterpret_cast<const char*>(&draws[i + 8]) + at);
+      for (std::size_t at = 0; at < sizeof draw; at += 64) __builtin_prefetch(reinterpret_cast<const char*>(draws[i + 8]) + at);
     }
     if (!draw.casts_shadows || draw.domain != schema::RadiometricDomain::SceneReferred || draw.model.empty()) continue;
     const bool mesh = draw.kind == scene::Draw3::Kind::Mesh, opaque = !draw.translucent;
@@ -153,7 +156,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       std::uint32_t mask = 0;
       for (; m < kMoments && shows(m) == now; ++m) mask |= 1u << m;
       Placed p;
-      if (!instance_transform(draw.model.at(now.first), p.transform)) continue;
+      if (!instance_transform(seen_from(draw.model.at(now.first), origin), p.transform)) continue;
       name();
       std::uint32_t ordinal = 0;
       if (of_leaves > 1) ordinal = std::uint32_t(std::ranges::find(at, now.second) - at.begin());
@@ -204,11 +207,10 @@ void register_kinds(Registry& r) {
 }
 
 NodeRef add_scene(GraphBuilder& b, const Casters& c) {
-  const auto& draws = c.description->scene3->draws;
   std::vector<Input> parts;
   parts.reserve(c.parts.size());
   for (const Casters::Part& p : c.parts) {
-    const scene::Draw3& draw = draws[p.draw];
+    const scene::Draw3& draw = c.description->scene3->draw(p.draw);
     if (p.mesh) {
       parts.push_back(Input::of(b.add(kMeshRays, {Value::of(draw.mesh), Value::boolean(p.opaque)})));
     } else {
@@ -233,7 +235,7 @@ FrameData::FrameData(std::shared_ptr<const Casters> c, std::shared_ptr<const loo
     : casters(std::move(c)), residents(std::move(set)) {
   if (!casters) throw std::invalid_argument("rays: a frame's data without its casters");
   for (const Casters::Part& p : casters->parts)
-    if (p.mesh) meshes_.emplace(casters->description->scene3->draws[p.draw].mesh, mesh(p.draw));
+    if (p.mesh) meshes_.emplace(casters->description->scene3->draw(p.draw).mesh, mesh(p.draw));
 }
 
 const FrameData::Mesh& FrameData::mesh(const ir::Hash& h) const {
