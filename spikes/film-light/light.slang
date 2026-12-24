@@ -44,7 +44,8 @@ struct Parts {
     float3 roundMatte, roundMirrored;    // from the sky and from what other surfaces send back
     float reach;                         // how far off the first thing lies that the path met
 };
-float3 fromLamps(Surface at, uint slot, uint instant, uint moment, inout Rng rng, out Answer how) {
+// `alone`: no scattered ray that could meet the lamp goes out beside this one.
+float3 fromLamps(Surface at, uint slot, uint instant, uint moment, inout Rng rng, out Answer how, bool alone = false) {
     how = {};
     Lamp* lamps = S->lamps + instant * S->nlamps;
     if (S->nlamps == 0u) return 0.0;
@@ -61,7 +62,7 @@ float3 fromLamps(Surface at, uint slot, uint instant, uint moment, inout Rng rng
     if (all(t.light == 0.0) || chance <= 0.0) return 0.0;
     how = answerOf(at, t.way);
     if (how.density <= 0.0) return 0.0;
-    const float density = chance * t.density, weight = density / (density + how.density);
+    const float density = chance * t.density, weight = alone ? 1.0 : density / (density + how.density);
     const float gl = dot(t.way, at.g);
     const float3 way = gl > 0.0 ? t.way : normalize(t.way - at.g * (gl - 1e-4));
     counted(1);

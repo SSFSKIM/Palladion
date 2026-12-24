@@ -9,7 +9,16 @@ light csRays -DKIND=3
 light csRays -DKIND=4
 film csGeo
 film csLight
-film csLight -DPARTED=1
+film csLight -DLISTED=1
+film csMean
+film csHoles
+film csPick
 film csWindow
 film csOver
 film csPicture
+kept csSow
+kept csCells
+kept csGrow
+kept csGuide
+kept csGather
+kept csGather -DLISTED=1
