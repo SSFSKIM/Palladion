@@ -178,6 +178,7 @@ FILM_SHOT = "PALLADION_FILM_SHOT"
 # 30-minute film built in 2 minutes on a 16-core host. The daemon itself bounds each typesetting call, the
 # one part known to be able to hang (cpp/daemon/jobs/src/typeset_call.h). $PALLADION_BUILD_LIMIT sets it.
 BUILD_DEADLINE = 1800.0
+WHOLE_RUNS = 20  # of a script, before `--at` tries once more whether a frame can do without what comes after it
 
 
 def _build_deadline() -> float:
@@ -970,11 +971,15 @@ class Runner:
             return
         finally:
             self.peer = peer
-        # An earlier run of the script found that what comes later changes this frame: the whole of it is asked.
-        self._later = self.measured(script).open(self.client.build_id), ("later", str(at))
-        whole = self._later[0].get(self._later[1]) is not None
+        # Where an earlier run of the script found that what comes later changes this frame, the whole of it is asked;
+        # every so often without what comes later all the same, as an edit may have taken the reason away.
+        kept, name = self._later = (self.measured(script).open(self.client.build_id),
+                                    ("later", invocation.scene_name or "", str(at)))
+        whole = bool(left := kept.get(name) or 0)
         if whole and plays is not None:
             return
+        if whole:
+            kept.put(name, left - 1)
         clients = [r for r in (self, self.peer, _measuring) if r is not None]
         self.first = FirstFrame(self, functools.partial(early.wire, scene, self, whole=whole), at, clients,
                                 lambda package: self.frame(package, out, preset, size, at, cache=cache),
@@ -991,7 +996,7 @@ class Runner:
         """The frame at `at` of the whole scene: the one `first_frame` drew, where its render key is
         this one's; else drawn in its place, the difference reported."""
         first, jobs = self.first_over(), self.report["jobs"]
-        later = "plays" in first or "left_out" in first
+        later, wrong = "plays" in first or "left_out" in first, first.get("needs_later")
         drawn = next((j for j in first["jobs"] if j["job"] == "frame" and j["ok"]), None)
         if drawn is not None:
             self.report["jobs"] = first["jobs"]
@@ -1007,9 +1012,10 @@ class Runner:
             print("palladion: what comes later changes this frame; drawing it again" if later else
                   "palladion: the first picture was not this frame's; drawing it again (please report the scene)",
                   file=sys.stderr)
-        if later:
+            wrong = later
+        if wrong:
             kept, name = self._later
-            kept.put(name, True)
+            kept.put(name, WHOLE_RUNS)
             kept.save()
         return self.frame(package, out, preset, size, at, cache=cache)
 

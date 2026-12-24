@@ -142,15 +142,36 @@ def test_a_frame_that_what_comes_later_changes_is_asked_whole_the_next_time(run)
     ("Parallel(Hold(), a.at(2))", 0),
     ("Sequential(Wait(1), Hold(), a.at(2))", 2),
     ("AnimationGroup(a, b, lag_ratio=1)", 0),
+    ("Sequential(Parallel(Wait(.2), a.at(2)), b)", 2),  # `b` comes after `a`, not in the gap before it
+    ("(lambda q: Parallel(Wait(run_time=(0, None)).until(q.end), q))(Sequential(a, b, c))", 0),  # held to the end of all
+    ("(lambda q: Parallel(a.at(q.start), q))(Sequential(Wait(1), b))", 1),
+    ("(TracedPath(Dot()).until(c.end), Sequential(a, b, c))[1]", 0),
+    ("(palladion.expr.time(since=c), Sequential(a, b, c))[1]", 0),
 ])
 def test_which_items_are_left_out(tree, left) -> None:
     import palladion as P
     from palladion.timeline.later import leave_out_later
 
     s, names = P.Scene(fps=10), {k: P.Wait(.5) for k in "abc"}
-    s.timeline = root = eval(tree, vars(P) | names)
+    s.timeline = root = eval(tree, vars(P) | names | {"palladion": P})
     assert leave_out_later(s, Fraction(1, 2)) == left
     assert not left or type(root.items[-1]) is P.Wait  # in case the frame is in a gap
+
+
+def test_a_frame_without_a_picture_asks_for_the_whole_only_where_what_comes_later_is_why(run) -> None:
+    fails = """real = Scene.to_wire
+def to_wire(self, *, at=None, **k):
+    if at is not None:
+        %s
+    return real(self, at=at, **k)
+Scene.to_wire = to_wire
+"""
+    for wrong, starts_early in (("import os; os.abort()", True), ("raise KeyError", False)):
+        body = "s.wait(1)\n"
+        assert run(body, *AT, before=fails % wrong)[1]["first_frame"].get("same") is None
+        status, report, _, said, *_ = run(body, *AT)
+        assert status == 0 and report["first_frame"]["same"] is True, said
+        assert ("plays" in report["first_frame"]) is starts_early
 
 
 def test_the_picture_is_the_scene_that_is_run(run) -> None:

@@ -57,9 +57,15 @@ def wire(scene, runner, at: Fraction, *, whole: bool = False) -> bytes:
     what comes after it, unless `whole`. `runner`'s report says how many items were left out."""
     if getattr(scene, "core", scene) is scene:  # the core's own, whose timeline is solved already
         return scene.to_wire(at=at)
+    report = runner.report
     if not whole and (left := leave_out_later(scene, at)):
-        runner.report["left_out"] = left
-    return scene.to_wire(for_build=True, at=at, last=True)
+        report["left_out"] = left
+    try:
+        return scene.to_wire(for_build=True, at=at, last=True)
+    except Exception:
+        if "left_out" in report or "plays" in report:
+            report["needs_later"] = True  # if the whole scene builds
+        raise
 
 
 def of(scene) -> Early | None:

@@ -9,7 +9,7 @@ from fractions import Fraction
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.narration.narration import Narration, NarrationCue
 
-from .animation import Parallel, Sequential, TimePoint, Wait, _walk
+from .animation import Parallel, Sequential, TimePoint, Wait, _walk, held
 
 
 class Ends:
@@ -41,8 +41,6 @@ class Ends:
                 any_stretch |= self.stretch
                 if self.ends[id(x)][0] >= self.after and type(item) in (Sequential, Parallel) and not needed:
                     self.later.setdefault(id(item), (item, set()))[1].add(k)
-                    if not in_turn:  # it says nothing of when what is left ends
-                        continue
                 start = max(start, last)
             if not in_turn:
                 self.stretch = any_stretch
@@ -92,8 +90,8 @@ class Unknown(Exception):
 
 def leave_out_later(scene, at: Fraction) -> int:
     """Takes out of `scene`'s timeline what starts after the frame at `at`, and says how many items that is: none
-    where it can't be told without the rest (a length that follows from what comes later, an item held to one of
-    those taken out)."""
+    where it can't be told without the rest: a length that follows from what comes later, something held to an item
+    taken out, or to the end of a group that loses one."""
     root, ends = scene.timeline, Ends(scene, at)
     bake = sys.modules.get("palladion.animation.bake")
     if type(root) not in (Sequential, Parallel) or bake is not None and scene in bake._SAMPLES:  # taken of the whole
@@ -106,9 +104,18 @@ def leave_out_later(scene, at: Fraction) -> int:
         return 0
     gone = {id(i) for group, places in ends.later.values() for k in places for i in _walk(group.items[k])}
     kept = [i for i in _walk(root) if id(i) not in gone]
-    held_to = (getattr(p, "item", None) or getattr(p, "narration", None) for i in kept for p in (i._at, i._until))
-    if not gone or any(id(i) in gone for i in held_to):
+    if not gone:
         return 0
+    short = set()  # what loses an item, itself or further in
+    for i in reversed(kept):
+        if id(i) in ends.later or any(id(x) in short for x in held(i)):
+            short.add(id(i))
+    points = [p for i in kept for p in (i._at, i._until)]
+    points += [TimePoint(i, "end") for i in _walk(root) if "_told" in vars(i)]
+    for p in points:
+        item = getattr(p, "item", None) or getattr(p, "narration", None)
+        if id(item) in gone or id(item) in short and p.which == "end":
+            return 0
     for group, places in ends.later.values():
         sites = group._sites
         if len(sites) == len(group.items):
