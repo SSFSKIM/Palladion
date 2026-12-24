@@ -23,7 +23,7 @@ Error is OKLab x 100 against 4096 rays a surface, the mean over the picture; a s
 - **The aim of 2.5 ms for 27 lamps was not reached, and the street costs 2.6 times the library, not twice.** With today's way it costs 7 times the library.
 - **In motion the street still changes a little more than today's:** .80 % of its pixels by more than 2 from frame to frame with *quality*, today .72, two exact films .29.
 
-I recommend *quality*: 10 to 15 % dearer than *fast*, and a third fewer pixels that are off. Without the last step that keeps dark places from coming out black (`DARK=0`) either preset is 1 to 2 ms faster, and *fast* has 162 black pixels in the street in place of 72, and 145 in the library in place of 13. None of those left come from a neighbour's memory: they lie at the edge of a shadow where a few in a hundred rays arrive and all of theirs missed.
+I recommend *quality*: 10 to 15 % dearer than *fast*, and a third fewer pixels that are off. Without the last step that keeps dark places from coming out black (`DARK=0`) either preset is 1 to 2 ms faster, and *fast* has 162 black pixels in the street in place of 72, and 145 in the library in place of 13. Those I probed lay at the edge of a shadow, where a few in a hundred rays arrive and all of theirs missed; one took a lamp for dark because its block did, on its own surface.
 
 ## The idea
 
