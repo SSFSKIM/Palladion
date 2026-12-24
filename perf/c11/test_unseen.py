@@ -82,12 +82,14 @@ def test_a_reading_in_parts_is_packed_whole_and_one_of_two_trees_refused(tmp_pat
         (tmp_path/name/"reading.json").write_text(json.dumps(dict(set="9", gpu="g", flags=[], complete=True, commit=commit, shots={n: about[n] for n in rows}, sizes={size: {n: row(s) for n, s in rows.items()}})))
         return tmp_path/name
     small, large = "1920x1080", "3840x2160"
-    unseen.pack("9", [part("small", "one", small, a=1., b=2., c=3.), part("deep", "two", large, c=30.), part("flat", "two", large, a=10., b=20.)], "later")
-    found = json.loads((tmp_path/"sets/9/later.json").read_text())
+    unseen.pack("9", [part("small", "one", small, a=1., b=2., c=3.), part("deep", "two", large, c=30.), part("flat", "two", large, a=10., b=20.)], "reading-later")
+    found = json.loads((tmp_path/"sets/9/reading-later.json").read_text())
     assert list(found["shots"]) == ["a", "b", "c"] and found["commits"] == {small: "one", large: "two"}
     assert {n: r["masters"][0]["seconds"] for n, r in found["sizes"][large].items()} == dict(a=10., b=20., c=30.)
+    with pytest.raises(ValueError, match="read twice"):
+        unseen.pack("9", [tmp_path/"flat", part("again", "two", large, b=1.)], "reading-later")
     with pytest.raises(ValueError, match="two trees"):
-        unseen.pack("9", [part("more", "one", large, a=1.), tmp_path/"deep"], "later")
+        unseen.pack("9", [part("more", "one", large, a=1.), tmp_path/"deep"], "reading-later")
 
 
 def test_a_shot_that_the_ones_before_it_slow_is_named():
@@ -167,15 +169,23 @@ def test_the_forty_eighths_page_says_what_its_records_hold():
     whole = lambda *cells: tuple(f"{float(c):.0f}" for c in cells)
     aim, before, now, bare, *_ = of["3D with light"]
     assert "take {} s as a user gets them, {} without blur, and took {} before".format(*whole(now, bare, before)) in page
-    assert "The science shots, half of them with 3D, take {}, {} and {}.".format(*whole(of["science"][2], of["science"][3], of["science"][1])) in page
-    assert min(float(before)/float(bare), float(of["illustrated film"][1])/float(of["illustrated film"][3])) > 1.8
+    took = lambda record, size, n: sum(m["seconds"] for m in record["sizes"][size][n]["masters"])/2
+    seven = {n: (took(judged, "1920x1080", n), took(later, "1920x1080", n), sharp["sizes"]["1920x1080"][n]["masters"][-1]["seconds"]) for n in sharp["shots"] if n != "orbits"}
+    faster = {n: a/c for n, (a, _, c) in seven.items()}
+    three = ("kirchhoff", "container_port", "cats")
+    assert "makes three of these shots {:.0f} to {:.0f} times as fast".format(min(faster[n] for n in three), max(faster.values())) in page
+    others = [1-1/faster[n] for n in seven if n not in three]
+    assert len(others) == 4 and f"the other four with 3D in {100*min(others):.0f} to {max(others):.0%} less time" in page
+    assert sum(b > a for a, b, _ in seven.values()) == 5 and "costs more than that in five of the seven" in page
+    four = [n for n, about in later["shots"].items() if about["family"] == "3D with light"]
+    frames = sum(later["sizes"]["1920x1080"][n]["masters"][0]["frames"] for n in four)
+    assert f"by that, 3D was at {18000*sum(36 if n == 'container_port' else seven[n][0] for n in four)/frames:.0f} s before, not {float(before):.0f}" in page
     maths = {n: later["sizes"]["1920x1080"][n]["masters"] for n in ("accumulation", "fourier", "vector_spaces")}
     assert "Without it, it takes {:.1f} s, as it did".format(18000*sum(m["seconds"] for r in maths.values() for m in r)/2/sum(r[0]["frames"] for r in maths.values())) in page
     costs = sorted(float(c[3].split()[0]) for c in of.values() if c[3].endswith("times"))
     assert len(costs) == 7 and f"Blur costs these shots {costs[0]} to {costs[-1]} times their time" in page
     for name in ("kirchhoff", "container_port", "cats"):
         assert f"`{name}` {of[f'`{name}`'][0]} → {of[f'`{name}`'][2]}" in page
-    took = lambda record, size, n: sum(m["seconds"] for m in record["sizes"][size][n]["masters"])/2
     change = lambda size, n: took(later, size, n)/took(judged, size, n) - 1
     assert f"`accumulation` {-change('1920x1080', 'accumulation'):.0%} quicker and `vector_spaces` {change('1920x1080', 'vector_spaces'):.0%} slower at 1080p" in page
     wide = [-change("3840x2160", n) for n in ("accumulation", "fourier", "vector_spaces", "orbits", "rotation")]

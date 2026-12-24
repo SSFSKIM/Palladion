@@ -241,7 +241,7 @@ void DescriptionBuilder::run3(std::shared_ptr<const Run3> run) {
 void DescriptionBuilder::origin(const Vec3d& at) { origin_ = at; }
 
 void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
-                              std::uint32_t entity) {
+                              std::uint32_t entity, bool still) {
   auto c = std::make_shared<CardContent>();
   c->draws = std::move(content);
   c->hash = card_content_hash(c->draws);
@@ -249,6 +249,7 @@ void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain
   card.plane = std::move(plane);
   card.domain = domain;
   card.content = std::move(c);
+  card.still = still;
   card.entity = entity;
   card.leaf = card_leaf(card);
   scene3_->cards.push_back(std::move(card));
@@ -350,6 +351,8 @@ class Integrity {
     if (u.inverse && !u.tinted) fail(at + ".inverse", "of a picture that is not tinted");
     if (!std::all_of(u.place.begin(), u.place.end(), [](double x) { return std::isfinite(x); }))
       fail(at + ".place", "holds a number that is not finite");
+    if (u.kept != 0 && !(u.kept > 0 && std::isfinite(u.kept) && u.soft && u.soft->sigma == std::array<double, 2>{} && !u.inverse))
+      fail(at + ".kept", "of what is not a picture without a blur, or not a size");
     if (!u.soft) {
       if (u.image.is_zero()) fail(at, "neither a blurred picture nor an image");
       if (u.wrap_u > schema::Spread::MAX || u.wrap_v > schema::Spread::MAX) fail(at, "goes on past its edges in no way there is");

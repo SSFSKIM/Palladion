@@ -24,6 +24,7 @@
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/frame_program.h"
 #include "compare.h"
+#include "layers.h"
 #include "program.h"
 #include "readers.h"
 #include "writer.h"
@@ -334,6 +335,7 @@ struct Worker::State {
   std::vector<Gate> gates;
   Leaf4Hasher leaves;  // the Draw2 lists' leaves of four (D18), its accumulators kept across frames
   detail::PathHasher paths;  // the hashes of the paths written into a block (D20), its accumulators likewise
+  std::unique_ptr<detail::LayerRule> layers;  // at the first frame described with them
   detail::ResidentView resident_view;  // the resident scene, read through a view (D6)
   // This worker's hold on the generation of the resident slots it last read (detail::ResidentHold),
   // and that generation's epoch: weak, so emptied slots are freed once no frame or description pins
@@ -724,6 +726,7 @@ Worker::StateParts Worker::state_parts() const {
                s_->hops.capacity() * sizeof(State::Hop);
   if (const auto h = s_->hold.lock()) out.fixed += h->held3.capacity() * sizeof(detail::Stretch3);
   for (const State::Hop& h : s_->hops) out.fixed += h.run.capacity() * sizeof(std::uint32_t);  // every hop kept, planned or not
+  if (s_->layers) out.fixed += s_->layers->bytes();
   out.owned_nodes = s_->o.owned.size();
   out.draw_slots = s_->o.draw_slots;
   return out;
@@ -751,12 +754,12 @@ std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t fra
 }
 
 std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, const eval::Shutter& shutter,
-                                                         ir::Diagnostics& diagnostics) {
+                                                         ir::Diagnostics& diagnostics, bool layers) {
   State& s = *s_;
   const OpenedScene::Impl& o = s.o;
   const eval::SceneEvaluator& ev = *o.evaluator;
   ir::Diagnostics own;
-  std::shared_ptr<const FrameDescription> out;
+  std::shared_ptr<const FrameDescription> out, layered;
   std::vector<std::int64_t> times;
   const Scene& resident = *s.resident_view.view;
   // SceneEvaluator::snapshot's refusals before any evaluation, with its messages (D15).
@@ -829,6 +832,8 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     if (s.pictures.size() < o.picture_slots) s.pictures.resize(o.picture_slots);
     ctx.pictures = s.pictures;
     ctx.inline_guess = &s.inline_guess;
+    if (layers && !s.layers) s.layers = std::make_unique<detail::LayerRule>(o);
+    if (layers) s.layers->under(shutter), ctx.layers = s.layers.get();
     detail::Writer w(o, m, step, times, ctx);
     // The frame's block is the worker's until its next frame, whatever comes of this one, where records are in it.
     struct Last {
@@ -873,6 +878,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
       }
     }
     if (d && !own.has_errors()) out = std::move(d);
+    if (out && layers) layered = w.layered(out);
   }
   if (ir::self_check()) {
     // The oracle (D4): the opened scene's own evaluator, its bytes and its refusal.
@@ -900,7 +906,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     }
   }
   for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, x.message);
-  return out;
+  return layered ? layered : out;
 }
 
 }  // namespace palladion::scene
