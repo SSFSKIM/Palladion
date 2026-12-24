@@ -99,7 +99,7 @@ def test_what_an_edge_is_not() -> None:
 def test_a_place_follows_an_object() -> None:
     scene, dot, leaf = P.Scene(), P.Dot((2, 1, 0)), P.Square(2, fill_opacity=1)
     leaf.set_edge([(dot, 0), (P.LEFT, .4)])
-    scene.add(leaf)
+    scene.add(leaf, dot)
     scene.play(dot.animate.shift(P.LEFT))
     assert len(written(scene)[fb.NodeKind.EdgePlace]) == 2
     assert any(isinstance(v, P.expr.Expr) for v in made(leaf).children[0].base("translation"))
