@@ -202,6 +202,7 @@ struct Carry {
   std::map<CapacityId, std::uint64_t> demands;
   std::vector<std::uint32_t> picks;
   std::vector<Instance::Settled> settled;
+  std::optional<std::vector<std::uint32_t>> only;  // Instance::only
 };
 
 /// One pass before ordering.
@@ -658,6 +659,14 @@ class Build {
       I_.settled = carry_->settled;
       I_.picks = carry_->picks;  // with it: a node this attempt does not reach keeps its pick for the next
     }
+    if (carry_) I_.only = carry_->only;
+    else if (!ctx_.only.empty()) I_.only = ctx_.only;
+    if (I_.only)
+      for (std::uint32_t q : *I_.only)
+        if (q >= Q || P.products[q].storage != Storage::Shared)
+          return fail(refuse(Refusal::Kind::Defect, q < Q ? P.products[q].node : Refusal::kUnknown,
+                             "the instance is asked for product " + std::to_string(q) + " alone (InstanceContext::only), " +
+                                 (q < Q ? "which the plan does not store" : "and the plan has " + std::to_string(Q))));
     unfit_match_.assign(P.chains.size(), 0);
     elidable_ = elidable_products(P);
     for (const FusedForm* f : ctx_.registry->fused_forms()) {
@@ -1184,15 +1193,20 @@ class Build {
     return {};
   }
 
-  /// Whether the main walk can come to node `v`, whatever is answered: from the picture and every root but an ids root,
-  /// through the inputs. The rest of the plan is made for ids alone, by shadow productions.
+  /// Whether the main walk can come to node `v`, whatever is answered: from the picture and every root but an ids root (or
+  /// from what the instance makes alone, which is asked for first), through the inputs. The rest of the plan is made for ids alone, by shadow productions.
   bool comes_to(std::uint32_t v) {
     const Plan& P = *ctx_.plan;
     if (main_side_.empty()) {
       main_side_.assign(P.nodes.size(), 0);
-      std::vector<std::uint32_t> stack{P.picture};
-      for (const Root& r : P.roots)
-        if (r.kind != RootKind::Ids) stack.push_back(r.node);
+      std::vector<std::uint32_t> stack;
+      if (I_.only) {
+        for (std::uint32_t q : made_alone_) stack.push_back(P.products[q].node);
+      } else {
+        stack.push_back(P.picture);
+        for (const Root& r : P.roots)
+          if (r.kind != RootKind::Ids) stack.push_back(r.node);
+      }
       while (!stack.empty()) {
         const std::uint32_t n = stack.back();
         stack.pop_back();
@@ -1377,10 +1391,20 @@ class Build {
     std::deque<std::pair<std::uint32_t, std::vector<std::uint32_t>>> todo;  // (unit, its start products)
     if (!carry_ || !carry_->frame_done) {
       std::vector<std::uint32_t> f;
-      if (const std::optional<std::uint32_t> q = picture_start()) f.push_back(*q);
-      for (const Root& r : P.roots)
-        if (r.kind != RootKind::Ids)
-          if (const std::optional<std::uint32_t> q = P.nodes[r.node].main) f.push_back(*q);
+      if (I_.only) {
+        // Asked before anything they are made from; those answered Read or Keep are no start.
+        for (std::uint32_t q : *I_.only) {
+          if (std::string e = ensure(P.products[q].node); !e.empty()) return e;
+          if (std::string e = ask(q); !e.empty()) return e;
+          if (I_.answers[q].answer == Answer::Publish) f.push_back(q);
+        }
+        made_alone_ = f;
+      } else {
+        if (const std::optional<std::uint32_t> q = picture_start()) f.push_back(*q);
+        for (const Root& r : P.roots)
+          if (r.kind != RootKind::Ids)
+            if (const std::optional<std::uint32_t> q = P.nodes[r.node].main) f.push_back(*q);
+      }
       todo.push_back({kFrameUnit, std::move(f)});
     } else {
       // The frame's unit completed: only the producers that did not are made again.
@@ -1525,7 +1549,7 @@ class Build {
     req.fresh = no_reuse_;
     req.offset_read = pp.offset_read;
     req.place_read = pp.place_read;
-    if (elidable_[q])
+    if (elidable_[q] && !(I_.only && std::ranges::find(*I_.only, q) != I_.only->end()))
       if (std::string e = would_elide(q, req.elidable); !e.empty()) return e;
     Resolution r = ctx_.resolver->resolve(req);
     if (r.answer != Answer::Keep && !r.product) return who(pp.node) + ": the resolver answered " + name(r.answer) + " with no product";
@@ -1727,7 +1751,7 @@ class Build {
       demanded.assign(P.nodes.size(), 0);
       seen.assign(P.nodes.size(), 0);
       for (const Root& r : P.roots)
-        if (r.kind == RootKind::Ids) stack.push_back(r.node);
+        if (r.kind == RootKind::Ids && !I_.only) stack.push_back(r.node);
       while (!stack.empty()) {
         const std::uint32_t v = stack.back();
         stack.pop_back();
@@ -1822,7 +1846,8 @@ class Build {
     return {};
   }
 
-  /// What the frame's unit is made for: the picture and every root but an ids root, where it neither reads nor carries it.
+  /// What the frame's unit is made for: the picture and every root but an ids root, or what the instance makes alone
+  /// (InstanceContext::only), where it neither reads nor carries it.
   std::vector<std::uint32_t> frame_starts() const {
     const Plan& P = *ctx_.plan;
     std::vector<std::uint32_t> out;
@@ -1831,6 +1856,10 @@ class Build {
       if (read_here(*q, kFrameUnit) || carried_in(kFrameUnit, *q)) return;
       out.push_back(P.products[*q].node);
     };
+    if (I_.only) {
+      for (std::uint32_t q : made_alone_) root(q);
+      return out;
+    }
     root(picture_start());
     for (const Root& r : P.roots)
       if (r.kind != RootKind::Ids) root(P.nodes[r.node].main);
@@ -3938,6 +3967,7 @@ class Build {
   std::vector<std::uint8_t> hosted_;              // of those, still hosted
   std::map<std::uint32_t, std::string> apart_;    // of those, why it has a unit of its own
   std::optional<std::uint32_t> untrusted_;        // the first product read that is not trusted
+  std::vector<std::uint32_t> made_alone_;         // of Instance::only, those answered Publish (walk)
   bool unsettled_ = false;                        // a rule changed `hosted_` since the walk began
   std::optional<std::vector<std::uint32_t>> frame_works_;  // where anything is hosted: the frame unit's works
   std::vector<std::uint8_t> reached_;    // per node: a unit holds it (its main product is produced by a unit)
@@ -5008,6 +5038,11 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
   carry.demands = prev.demands;
   carry.picks = prev.picks;
   carry.settled = prev.settled;
+  if (prev.only) {  // but those left out: read from the store, or refused room in it
+    carry.only.emplace();
+    for (std::uint32_t q : *prev.only)
+      if (!prev.answers[q].asked || prev.answers[q].answer == Answer::Publish) carry.only->push_back(q);
+  }
   for (std::uint32_t ui = 0; ui < prev.units.size(); ++ui) {
     const Unit& u = prev.units[ui];
     for (const SegmentOutcome& o : outcomes[ui])
@@ -5156,6 +5191,11 @@ std::string Instance::print() const {
       if (works[w].cuts[t].axis == PassCut::Axis::Own && works[w].cuts[t].extent == 0)
         o += "work " + std::to_string(w) + " node " + std::to_string(works[w].node) + " pass '" +
              works[w].fragment->passes[t].name + "': 0 chunks\n";
+  if (only) {
+    o += "alone";
+    for (std::uint32_t q : *only) o += " " + std::to_string(q);
+    o += "\n";
+  }
   for (std::size_t q = 0; q < answers.size(); ++q)
     if (answers[q].asked || answers[q].carried || answers[q].held)
       o += "product " + std::to_string(q) + " " + (answers[q].carried ? std::string("carried") : name(answers[q].answer)) +

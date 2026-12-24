@@ -67,6 +67,9 @@ pld_graph_test(pld_graph_defined_test SOURCES tests/defined_test.cpp DEPS pld_gr
 # production, a producer's unit and a retry, and what is refused.
 pld_graph_test(pld_graph_table_test SOURCES tests/table_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
 
+# An instance of chosen products alone (InstanceContext::only): what it makes, asks for and leaves out, and its retry.
+pld_graph_test(pld_graph_only_test SOURCES tests/only_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+
 # The tripwire between the two registries (D12): the built-in presets' names and settings against cpp/rhi's, and the
 # present path's preset keys as cpp/rhi resolves them.
 pld_graph_test(pld_graph_builtin_presets_test SOURCES tests/builtin_presets_test.cpp DEPS pld_graph pld_rhi_preset)

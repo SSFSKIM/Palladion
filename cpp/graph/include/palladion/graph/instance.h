@@ -184,6 +184,7 @@ struct ProductRequest {
   std::int32_t frame = 0;  // the frame of its node, as an offset from this frame
   /// Kept, it would be elided: a match that fits (Executable::fits) and that no answer so far rules out covers it, were
   /// every product not yet asked for kept too. Published, it is made by its node's own work and that match is not taken.
+  /// Never of a product the instance is made for (InstanceContext::only).
   bool elidable = false;
 };
 struct Resolution {
@@ -329,14 +330,14 @@ struct InstanceContext {
   /// each a product stored Shared, in any order; another index is refused by name. The questions, the matches and the
   /// works start at them, not at the picture and the roots: no root is made, no surface is needed, and no ids are made.
   /// Everything else is as in the frame's own instance, so each has the key and the bytes it has there.
-  ///   - The resolver is asked for each, and is not told that a match could elide one (ProductRequest::elidable): what
-  ///     is named here has a reader elsewhere. Answered Read, it is left out, and an instance with none left has no unit.
-  ///     Answered Keep, it is refused by name, since nobody would read it: name fewer, or leave it to its reader.
+  ///   - The resolver is asked for each, before anything they are made from, and is not told that a match could elide one
+  ///     (ProductRequest::elidable): what is named here has a reader elsewhere. One answered Read, or Keep (the store has
+  ///     no room for it, say), is left out, as Instance::answers shows, and an instance with none left has no unit. Where
+  ///     another that is named is made from one answered Keep, it is made and kept for that one, as any product is.
   ///   - The frame's unit hosts those that the resolver permits (Resolution::own_unit) by the rules it always goes by
   ///     (L4), so that a pack of them shares one unit's scratch and has one verdict. One that a rule turns away has a
   ///     unit of its own, and Instance::reports names the rule.
-  ///   - A product they are made from is asked for like any other; one answered Keep serves this instance alone.
-  /// A retry makes the same products whatever this says (Instance::only).
+  /// A retry makes what the attempt before it was making, whatever this says (Instance::only).
   std::vector<std::uint32_t> only;
   /// A neighbour's frame, by its offset from this frame: the data its nodes' sizes, CPU work and record read (its
   /// extent is the preset's, as this frame's is). N4 supplies it (its worker describes the frames of its window; N1's
@@ -744,7 +745,9 @@ struct Instance {
   /// or never recorded), whose sizes are empty, so a reader finds a unit's works through that unit's `works`.
   std::vector<Work> works;
   std::vector<ProductAnswer> answers;  // per plan product
-  std::vector<std::uint32_t> only;     // InstanceContext::only, as it was made with; a retry's is that of the first attempt
+  /// The products it was made for alone (InstanceContext::only), a retry's less those that the attempts before it left
+  /// out; none: the frame's own instance.
+  std::optional<std::vector<std::uint32_t>> only;
   std::vector<std::uint32_t> chains;   // the plan's matches it took, in the plan's order
   std::vector<std::uint32_t> picks;    // per canonical node: the plan's member picked, in this attempt or an earlier one (0: none)
   /// Per canonical node, what the frame's attempts so far, this one included, settled, which a retry holds to (retry).
