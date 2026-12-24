@@ -112,4 +112,4 @@ The 0.28 ms of `classroom` above 16 are: 0.07 for the test, 0.09 to name the tri
 
 ## To repeat it
 
-`spikes/3d-edges/` on the branch `scratch/3d-edges`: `edges.cpp` is the study on the processor, `gpu/` the timed passes. The forms above are `4`, `8`, `16`, `4+join:6-24` and `4+few:8`, `16`, `32`; `4+seen:C` also treats crowded pixels. `gpu/rows.sh` runs the timed rows, `errors.sh` and `motion.sh` the errors, and `results/` has the figures behind the tables. The frames' solids are on palladion-eng1 under `~/3d-edges/solids`, kept for study 9.
+`spikes/3d-edges/` on the branch `scratch/3d-edges`: `edges.cpp` is the study on the processor, `gpu/` the timed passes. The forms above are `4`, `8`, `16`, `4+join:6-24` and `4+few:8`, `16`, `32`; `4+seen:C` also treats crowded pixels. `gpu/rows.sh` runs the timed rows, `gpu/sum.py` sums them up, `errors.sh` and `motion.sh` the errors, and `results/` has the figures behind the tables. The frames' solids are on palladion-eng1 under `~/3d-edges/solids`, kept for study 9.
