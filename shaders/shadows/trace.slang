@@ -174,6 +174,19 @@ bool stopped<let near : bool>(CastScene scene, float3 from, float3 way, float fa
 // first, which are too few to fill the device, and then one for every four, so that each takes several in turn.
 bool opensGroup(uint o) { return (o & (o < 32768u ? 63u : 255u)) == 0u; }
 
+// Whether a way comes by the box about what is translucent.
+bool nearGlass(ShadowFrame* f, float3 from, float3 way, float far) {
+    const float3 slope = select(abs(way) < 1e-12, float3(1e-12), way);
+    const float3 a = (f->glassLo - from) / slope, b = (f->glassHi - from) / slope, near = min(a, b), beyond = max(a, b);
+    return max(max(near.x, near.y), max(near.z, 0.0)) <= min(min(beyond.x, beyond.y), min(beyond.z, far));
+}
+// Whether it meets any of that: the query stops at the first triangle that is not opaque, and all of that scene are not.
+bool meetsGlass(CastScene glass, float3 from, float3 way, float far, uint mask) {
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far));
+    return q.Proceed();
+}
+
 // How much of the light on a way what is translucent lets by, whatever the order; it counts by the farthest that the way
 // meets, or where one of them ends it by the nearest such. Those things, and those with holes, lie in a scene of their own
 // (rays::Scenes). Most ways pass by them all, and asking costs as much as the other scene did: so their box first.
@@ -181,9 +194,7 @@ bool opensGroup(uint o) { return (o & (o < 32768u ? 63u : 255u)) == 0u; }
 float letBy(CastScene glass, ShadowFrame* f, float3 from, float3 way, float far, uint mask, float2 wide, inout float hit) {
 #ifdef GLASS
     uint took = 0u;
-    const float3 slope = select(abs(way) < 1e-12, float3(1e-12), way);
-    const float3 a = (f->glassLo - from) / slope, b = (f->glassHi - from) / slope, near = min(a, b), beyond = max(a, b);
-    if (max(max(near.x, near.y), max(near.z, 0.0)) > min(min(beyond.x, beyond.y), min(beyond.z, far))) return 1.0;
+    if (!nearGlass(f, from, way, far)) return 1.0;
     float last = 0.0;
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far));
@@ -223,13 +234,15 @@ float3 above(float3 way, float3 flat) {
 struct Asked {
     float arrived, sent;  // light, of what could arrive
     float width, met;     // the widths of the edges of what stood in the way, added up, and of how many rays
+    bool glass;           // of a kernel that cannot ask what is translucent (no GLASS): some ray met it, and should have
 };
 uint momentOf(CastPoint a) { return min(uint(a.moment * float(kMoments)), kMoments - 1u); }
 CastLamp lampAt(ShadowFrame* f, uint lamp, CastPoint a) { return f->lamp[f->turning != 0u ? kNodeLamps * momentOf(a) + lamp : lamp]; }
 // Which of the two scenes a ray asks. `near`: its width counts, and not only the light.
 enum Asks { Both, Opaque, Glass };
 // `open`: false where what is opaque is known to end the way.
-void ask<let what : Asks = Asks::Both, let near : bool = true>(CastScene scene, CastScene glass, ShadowFrame* f, uint lamp, Spot shown, CastPoint a, inout Asked o, bool open = true) {
+// `Look`: in a kernel without GLASS, whether to tell of what is translucent on the way (Asked::glass).
+void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool = false>(CastScene scene, CastScene glass, ShadowFrame* f, uint lamp, Spot shown, CastPoint a, inout Asked o, bool open = true) {
     const CastLamp l = lampAt(f, lamp, a);
 #ifdef MOVES
     const uint mask = 1u << momentOf(a);
@@ -250,6 +263,9 @@ void ask<let what : Asks = Asks::Both, let near : bool = true>(CastScene scene, 
         const float2 wide = float2(sqrt(min(dot(s.across, s.across), dot(s.down, s.down))), max(l.halfU, l.halfV) * .25 * (l.kind == kCastSun ? 1.0 : 1.0 / far));
         v = letBy(glass, f, from, dir, far - s.off, mask, wide, hit);
     }
+#ifndef GLASS
+    if (Look && v > 0.0 && f->sheer != 0u && nearGlass(f, from, dir, far - s.off)) o.glass = o.glass || meetsGlass(glass, from, dir, far - s.off, mask);
+#endif
     o.arrived += weight * v;
     o.sent += weight;
     if (hit > 0.0) {
@@ -292,36 +308,3 @@ bool everFaces(ShadowFrame* f, uint lamp, Spot s) {
         if (faces(f->lamp[f->turning != 0u ? kNodeLamps * m + lamp : lamp], spotThen(f, s, m))) return true;
     return false;
 }
-#ifndef GLASS
-// Whether any ray of a surface to a lamp, at any time that the view shows, could come by the box about what is translucent.
-// The way to the lamp's middle stands for all: no other is further from it than the box is made larger by, at the distance
-// of the box's furthest corner.
-bool comesByThen(ShadowFrame* f, CastLamp l, Spot s) {
-    const float3 far = max(abs(f->glassLo - s.at), abs(f->glassHi - s.at));
-    float3 way = -l.away;
-    float most = length(far), wide = length(float2(l.halfU, l.halfV));
-    if (l.kind != kCastSun) {
-        way = l.at - s.at;
-        const float to = length(way);
-        // A ray ends at the lamp.
-        way /= to, most = min(most, to + wide), wide /= max(to - wide, 1e-3 * to);
-    }
-    // One that would go into the triangle goes along it instead (above), which turns it by as much as it went under.
-    const float under = max(wide - dot(way, s.flat), 0.0);
-    const float larger = most * (wide + 2.0 * under) + s.off + length(s.across) + length(s.down);
-    const float3 slope = select(abs(way) < 1e-12, float3(1e-12), way);
-    const float3 a = (f->glassLo - larger - s.at) / slope, b = (f->glassHi + larger - s.at) / slope, near = min(a, b), beyond = max(a, b);
-    return max(max(near.x, near.y), max(near.z, 0.0)) <= min(min(beyond.x, beyond.y), min(beyond.z, most + larger));
-}
-bool comesBy(ShadowFrame* f, uint lamp, Spot s) {
-#ifdef MOVES
-    const bool still = f->turning == 0u && s.mover == 0u;
-#else
-    const bool still = f->turning == 0u;
-#endif
-    if (still) return comesByThen(f, f->lamp[lamp], s);
-    for (uint m = 0; m < kMoments; ++m)
-        if (comesByThen(f, f->lamp[f->turning != 0u ? kNodeLamps * m + lamp : lamp], spotThen(f, s, m))) return true;
-    return false;
-}
-#endif

@@ -119,7 +119,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
     const Step& s = steps()[k];
     std::vector<UseTemplate> uses;
     for (const Used& u : s.uses) uses.push_back({slot(u.what), u.access, gpu::kStageCompute | (u.sizes ? U(gpu::kStageIndirect) : 0u)});
-    if (both && s.glass) uses.push_back({slot(Of::Glass), Read, gpu::kStageCompute});
+    if (both && (s.glass || k == 0)) uses.push_back({slot(Of::Glass), Read, gpu::kStageCompute});
     pass(s.name, gpu::PassKind::Compute, std::move(uses));
   }
   pass("report", gpu::PassKind::Copy, {{slot(Of::Own), Read, copy}, {slot(Of::Report), Write, copy}});
@@ -251,6 +251,7 @@ void record(RecordContext& c) {
       case Of::Rest: p.rest = e->address(at[0]); break;
     }
   }
+  // Of csFirst too, which looks whether anything translucent is on a way.
   if (c.uses.size() > s.uses.size()) p.glass = e->handle(c.uses.back()[0]);
   gpu::Pipeline* pipeline = c.pipelines[some_moves(n) * steps().size() + mine[at]];
   if (s.over >= kList) e->dispatchIndirect(pipeline, &p, sizeof p, sizes, 4 * (s.over - kList));

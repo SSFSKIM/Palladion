@@ -9,7 +9,7 @@
 //
 //   csFirst   one ray a surface and lamp, over the whole picture; each 4 x 4's word of which lamps some ray reached and some
 //             missed
-//   csThrough what is translucent takes of those rays, in the tiles where it can take of any
+//   csThrough what is translucent takes of those rays, in the tiles where one of them met any
 //   csNeed    the tiles of 8 x 8 where first rays near by disagree
 //   csRest    the other rays there, and how wide the edges are, by 4 x 4
 //   csEdges   the tiles near an edge; and a second list one step taller, for the pass across that feeds the pass down
@@ -18,9 +18,9 @@
 //   csOwn     their own rays
 //   csAcross, csDown   the filter
 //
-// A kernel that can meet something translucent (GLASS) holds a third more registers in every pixel, whatever that pixel
-// meets, and fewer threads run at once. So those rays have kernels of their own, csThrough and a second csRest and csOwn,
-// over lists of the tiles that some ray of any surface in them could meet it from (comesBy). All else asks what is opaque.
+// A kernel that asks what something translucent takes (GLASS) holds a third more registers in every pixel, whatever that
+// pixel meets, and fewer threads run at once. So those rays have kernels of their own, csThrough and a second csRest and
+// csOwn, over lists of the tiles where a first ray met it, there or in a block of 4 x 4 beside. All else asks what is opaque.
 //
 // Rules, each of which cost a day in the study. A neighbour belongs by its plane and normal, never by depth. An edge's width
 // is learned by 4 x 4 and not by pixel: one whose own rays all pass knows no width and would stay a bright dot. The first
@@ -124,7 +124,7 @@ static const uint kSame = 1021u, kDiffer = 1022u, kNone = 1023u;
 uint packSeen(float low, float high) { return low > high ? kNone : high - low > 2e-3 ? kDiffer : min(uint(low * float(kSame - 1u) + .5), kSame - 1u); }
 
 groupshared uint groupRest, groupThrough;
-static const uint kSeenThrough = 1u << 30;  // in `seen`, of each block of a tile: comesBy, of some surface in the tile
+static const uint kSeenThrough = 1u << 30;  // in `seen`, of each block of a tile: some first ray of the tile met what is translucent
 groupshared float3 groupLow[64], groupHigh[64], groupWidth[64], groupMet[64];
 
 uint inQuarter(uint2 quarter, uint q) { return quarter.x * 4u + (q & 3u) + (quarter.y * 4u + (q >> 2)) * 8u; }
@@ -189,9 +189,9 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
                 const Spot spot = spotOf(f, id.xy, s);
                 for (uint j = 0; j < f->lamps; ++j) {
                     if (!everFaces(f, j, spot)) continue;
-                    if (f->sheer != 0u) through = through || comesBy(f, j, spot);
                     Asked o = {};
-                    ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, k0), o);
+                    ask<Asks::Both, true, true>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, k0), o);
+                    through = through || o.glass;
                     // All but a sliver of the lamp is under the horizon: it gives nothing that shows, and to look closer
                     // there would cost a quarter more rays of their own.
                     if (o.sent <= 0.0) continue;
@@ -251,16 +251,17 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= tilesOf())) return;
     const int2 b = int2(id.xy) * 2, last = int2(blocks()) - 1;
     uint3 low = kNone, high = 0u;
-    const bool through = (read(g.seen, min(b, last)) & kSeenThrough) != 0u;
+    uint marks = 0u;
     for (int y = -1; y <= 2; ++y)
         for (int x = -1; x <= 2; ++x) {
             const uint w = read(g.seen, clamp(b + int2(x, y), 0, last));
             const uint3 v = uint3(w & 1023u, w >> 10 & 1023u, w >> 20 & 1023u);
+            marks |= w;
             low = min(low, v), high = max(high, select(v == kNone, uint3(0u), v));
         }
     // Two shares a thousandth apart are one that was rounded two ways.
     const bool3 needs = low != kNone && (high == kDiffer || high > low + 2u);
-    if (any(needs)) list(through ? kNeedThrough : kNeed, id.xy, (needs.x ? 1u : 0u) | (needs.y ? 2u : 0u) | (needs.z ? 4u : 0u));
+    if (any(needs)) list((marks & kSeenThrough) != 0u ? kNeedThrough : kNeed, id.xy, (needs.x ? 1u : 0u) | (needs.y ? 2u : 0u) | (needs.z ? 4u : 0u));
 }
 
 #ifdef GLASS
@@ -440,6 +441,8 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     const int2 p = int2(id);
     const float3 width = widthNear(p);
     if (!any(width > 0.0)) return;
+    uint marks = 0u;
+    for (int b = 0; b < 9; ++b) marks |= read(g.seen, clamp((p >> 2) + int2(b % 3, b / 3) - 1, 0, int2(blocks()) - 1));
     const Pixel x = pixelAt(p);
     for (uint k = 0; k < x.count; ++k) {
         float2 side;
@@ -472,7 +475,7 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
         // A floor seen flat has its neighbours along its rows, a leg along its columns: it goes on sharing that way.
         const bool row = all(part[0] >= .9 || !asks), column = all(part[1] >= .9 || !asks);
         InterlockedAdd(g.own[kOwnSaid + 5u], (asks.x ? 1u : 0u) + (asks.y ? 1u : 0u) + (asks.z ? 1u : 0u));
-        const uint head = (read(g.seen, p >> 2) & kSeenThrough) != 0u ? kOwnThrough : 0u;
+        const uint head = (marks & kSeenThrough) != 0u ? kOwnThrough : 0u;
         uint o;
         InterlockedAdd(g.own[head + kOwnCount], 1u, o);
         if (o >= g.frame->list) continue;
