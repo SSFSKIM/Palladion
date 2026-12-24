@@ -26,6 +26,15 @@ struct Params {
 struct Mat { float4 color, em, x; };  // color.w metal; em.w roughness; x: unlit, ripple, floor of the maths scene
 ConstantBuffer<Params> P;
 StructuredBuffer<Lamp> lamps;
+#ifndef LAMPSET  // 1: at most 64 lamps in a constant buffer, which is quicker to read again and again
+#define LAMPSET 0
+#endif
+#if LAMPSET
+struct LampSet { Lamp v[64]; }; ConstantBuffer<LampSet> lampSet;
+#define theLamps lampSet.v
+#else
+#define theLamps lamps
+#endif
 StructuredBuffer<float3> V, N;
 StructuredBuffer<uint> G, F, M;
 StructuredBuffer<float4> xf;     // moment x group x 3 rows
