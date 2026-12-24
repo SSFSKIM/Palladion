@@ -8,6 +8,7 @@
 
 #include "../../view3d/src/id_step.h"
 #include "../../view3d/src/images_step.h"
+#include "../../view3d/src/lit_step.h"
 #include "frame.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/regions/context.h"
@@ -24,23 +25,25 @@ using A = std::uint64_t;
 using enum gpu::Access;
 namespace id_step = view3d::id_step;
 
-enum Param : U { kView, kScene, kStep, kLight, kWhole, kThrough, kReach };  // the first three are engine.view3d's, which id_step reads
-enum Port : U { Formulas, Seen, Round, Scene };
-enum Slot : U { StepRecord, Records, Addresses, Values, Own, State, Report, kSlots };
+enum Param : U { kView, kScene, kStep, kLight, kWhole, kThrough, kReach, kSteps };  // the first three are engine.view3d's, which id_step reads
+enum Port : U { Formulas, Seen, Round, Scene, Casters, Veils };
+enum Slot : U { StepRecord, Records, Addresses, Values, Own, State, Report, Table };
 enum Pass : U { WriteAddresses, Clear, First, Judge, OwnRays, Copy };
 
 // mirror.slang's.
 struct MirrorFrame {
-  view3d::SurfaceCamera camera;
-  view3d::AroundLight light;
-  U first, own, mask, room, list;
+  U first, own, steps, mask, room, list;
   float reach;
-  U pad[2];
+  U lit, lamps, kinds, casts, takes, things, pad[3];
 };
-static_assert(sizeof(MirrorFrame) == 64 + 80 + 32);
+static_assert(sizeof(MirrorFrame) == 64);
+struct MirrorTable {
+  A others, rest, rest_sent, round_rest, k, s, more, part, a, b, light, sent, scene, casters, veils;
+  U round_room, has;
+};
+static_assert(sizeof(MirrorTable) == 128);
 struct Push {
-  A frame, shaded, own, state, others, rest, round_rest, k, s, more, part, a, b, light, scene;
-  U round_room, pad;
+  A frame, shaded, own, state, table;
 };
 static_assert(sizeof(Push) == shaders::push::mirror::g::size && sizeof(Push) <= gpu::kPushBytes);
 constexpr A kOwnHead = 64;                                   // bytes
@@ -55,7 +58,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
   Fragment f;
   f.cpu = true;
   const auto view = id_step::slots();
-  f.slots = {view[0], view[1], view[id_step::kAddresses], {"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"own"}, {"state"}, {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
+  f.slots = {view[0], view[1], view[id_step::kAddresses], {"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"own"}, {"state"}, {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}, {"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
   const auto shades = [&](PassTemplate& p) {
     auto uses = id_step::uses(n);
     uses.front().slot = SlotRef::own(Addresses);
@@ -63,16 +66,19 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
     p.uses.push_back({SlotRef::own(Values), Read, cs});
     for (const U part : {view3d::SurfacesK, view3d::SurfacesS, view3d::SurfacesMore, view3d::SurfacesRest}) p.uses.push_back({SlotRef::input(Seen, 0, part), Read, cs});
     for (const U part : {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB, view3d::AroundRest}) p.uses.push_back({SlotRef::input(Round, 0, part), Read, cs});
-    p.uses.push_back({SlotRef::input(Scene, 0), Read, cs});
+    for (const U port : {U(Scene), U(Casters), U(Veils)})
+      if (!n.inputs[port].empty()) p.uses.push_back({SlotRef::input(port, 0), Read, cs});
+    p.uses.push_back({SlotRef::own(Table), Read, cs}), p.table = U(Table);
   };
   PassTemplate first{"mirror.first", gpu::PassKind::Compute}, judge{"mirror.judge", gpu::PassKind::Compute}, many{"mirror.own", gpu::PassKind::Compute};
   shades(first), shades(many);
-  for (const U part : {view3d::MirrorLight, view3d::MirrorRest}) {
+  for (const U part : {view3d::MirrorLight, view3d::MirrorSent, view3d::MirrorRest, view3d::MirrorRestSent}) {
     first.uses.push_back({SlotRef::output(graph::Port::Main, part), Write, cs});
-    many.uses.push_back({SlotRef::output(graph::Port::Main, part), part == view3d::MirrorLight ? Write : ReadWrite, cs});
+    many.uses.push_back({SlotRef::output(graph::Port::Main, part), ReadWrite, cs});
   }
   first.uses.push_back({SlotRef::own(Own), ReadWrite, cs}), first.uses.push_back({SlotRef::own(State), Write, cs});
-  judge.uses = {{SlotRef::own(Values), Read, cs}, {SlotRef::own(Own), ReadWrite, cs}, {SlotRef::own(State), Read, cs}, {SlotRef::input(Seen, 0, view3d::SurfacesK), Read, cs}, {SlotRef::input(Seen, 0, view3d::SurfacesMore), Read, cs}};
+  judge.uses = {{SlotRef::own(Values), Read, cs}, {SlotRef::own(Own), ReadWrite, cs}, {SlotRef::own(State), Read, cs}, {SlotRef::input(Seen, 0, view3d::SurfacesK), Read, cs}, {SlotRef::input(Seen, 0, view3d::SurfacesMore), Read, cs}, {SlotRef::own(Table), Read, cs}};
+  judge.table = U(Table);
   many.uses.push_back({SlotRef::own(Own), Read, cs | gpu::kStageIndirect});
   f.passes = {id_step::addresses_pass(n, {StepRecord, Records, Addresses}), {"mirror.clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Own), Write, copy}}, {}, {}}, std::move(first)};
   if (own) f.passes.push_back(std::move(judge)), f.passes.push_back(std::move(many));
@@ -96,8 +102,18 @@ const view3d::FrameData& view_of(const void* frame) {
   if (!view) throw std::invalid_argument("sky mirror: the frame context holds no view");
   return *view;
 }
-std::size_t frame_bytes(const Node& n, const view3d::FrameData& view) {
-  return sizeof(MirrorFrame) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(*view.source->scene3).bytes() : 0);
+// Where what follows a MirrorFrame begins, in bytes.
+struct Places {
+  std::size_t takes = 0, things = 0, bytes = 0;  // `takes`: 0 for none
+};
+Places places(const Node& n, const view3d::FrameData& view) {
+  const auto even = [](std::size_t b) { return (b + 15) & ~std::size_t(15); };
+  const auto& s = *view.source->scene3;
+  Places p;
+  p.bytes = even(sizeof(MirrorFrame) + view3d::lit_step::bytes(view));
+  if (n.params[kThrough].hash != ir::Hash{}) p.takes = p.bytes, p.bytes = even(p.bytes + taken_by(s).bytes());
+  p.things = p.bytes, p.bytes += 3 * sizeof(U) * s.draw_count;  // no draw is after two others
+  return p;
 }
 
 Sizes sizes(const SizeContext& c) {
@@ -108,7 +124,7 @@ Sizes sizes(const SizeContext& c) {
   const auto& f = view_of(c.frame);
   const A pixels = A(c.width) * c.height, own = own_room(c), rest = rest_room(c);
   if (f.view3d.around.size() <= c.nodes[0]->params[kLight].u) s.error = "sky mirror: the frame has no light from all round";
-  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], frame_bytes(*c.nodes[0], f), kOwnHead + 8 * own, 8 * (pixels + rest), kOwnHead};
+  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], places(*c.nodes[0], f).bytes, kOwnHead + 8 * own, 8 * (pixels + rest), kOwnHead, sizeof(MirrorTable)};
   if (c.dispatch_limit && (c.width + 7) / 8 > c.dispatch_limit) s.error = "sky mirror: more tiles in a row than one dispatch covers";
   else if (pixels + rest > UINT32_MAX) s.error = "sky mirror: more surfaces than 32 bits count";
   else if (c.slot_bytes_limit && std::ranges::max(s.slots) > c.slot_bytes_limit) s.error = "sky mirror: a slot exceeds the contiguous byte limit";
@@ -120,17 +136,31 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   const Node& n = *c.nodes[0];
   const auto& view = view_of(c.frame);
   const auto& d = *view.source;
-  const auto& cameras = d.view->steps;
-  const U step = n.params[kStep].u;
+  const auto& s = *d.scene3;
+  const U step = n.params[kStep].u, light = n.params[kLight].u;
+  const Places at = places(n, view);
+  std::byte* to = c.stream[Values].data();
   MirrorFrame f{};
-  f.camera = view3d::surface_camera(cameras[std::min<std::size_t>(step, cameras.size() - 1)], view.width, view.height, (c.width - view.width) / 2);
-  f.light = view.view3d.around.at(n.params[kLight].u);
-  f.first = q.first, f.own = q.own;
+  f.first = q.first, f.own = q.own, f.steps = n.params[kSteps].u;
   f.mask = moments_of(step, U(scene::scene3_steps(d)), n.params[kWhole].u != 0);
   f.reach = n.params[kReach].f[0];
   f.room = U(c.sizes.output_bytes[0][view3d::MirrorRest] / view3d::kMirrorBytes), f.list = U((c.sizes.slots[Own] - kOwnHead) / 8);
-  std::byte* to = c.stream[Values].data();
-  if (n.params[kThrough].hash != ir::Hash{}) taken_by(*d.scene3).put(&view, to, sizeof f);
+  f.lit = sizeof f / 4, f.lamps = view.view3d.lights, f.casts = n.inputs[Casters].empty() && n.inputs[Veils].empty() ? 0 : view3d::shares_where(s);
+  view3d::lit_step::put(view, step, light, c.width, to + sizeof f);
+  if (at.takes) taken_by(s).put(&view, to, at.takes), f.takes = U(at.takes / 4);
+  f.things = U(at.things / 4);
+  std::vector<U> things(2 * std::size_t(s.draw_count));
+  const auto& next = regions::FrameContext::from(c.frame).producers.rays->scenes.at(0)->next;
+  const auto& first = view.triangle_ids().first;
+  std::vector<std::uint8_t> follows(s.draw_count);
+  for (const U n_ : next)
+    if (n_ < s.draw_count) follows[n_] = 1;
+  for (U i = 0; i < s.draw_count; ++i) {
+    things[2 * i] = i < first.size() ? first[i] : 0, things[2 * i + 1] = U(things.size());
+    if (!follows[i])
+      for (U k = next.at(i); k < s.draw_count; k = next[k]) things.push_back(k);
+  }
+  std::memcpy(to + at.things, things.data(), things.size() * 4);
   std::memcpy(to, &f, sizeof f);
 }
 
@@ -159,11 +189,16 @@ void record(RecordContext& c, bool own) {
   const auto seen = [](U part) { return SlotRef::input(Seen, 0, part); };
   const auto round = [](U part) { return SlotRef::input(Round, 0, part); };
   const auto out = [](U part) { return SlotRef::output(graph::Port::Main, part); };
-  const auto& rest = c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + std::min<U>(find(round(view3d::AroundRest)), U(c.tmpl.uses.size()) - 1)].slot];
-  const U rounds = U(rest.bytes / view3d::kAroundBytes);  // csJudge reads none
-  const Push p{address(SlotRef::own(Values)), address(SlotRef::own(Addresses)), address(SlotRef::own(Own)), address(SlotRef::own(State)), address(seen(view3d::SurfacesRest)), address(out(view3d::MirrorRest)),
-               address(round(view3d::AroundRest)), handle(seen(view3d::SurfacesK)), handle(seen(view3d::SurfacesS)), handle(seen(view3d::SurfacesMore)), handle(round(view3d::AroundLightPart)),
-               handle(round(view3d::AroundA)), handle(round(view3d::AroundB)), handle(out(view3d::MirrorLight)), handle(SlotRef::input(Scene, 0)), rounds, 0};
+  const auto scene = [&](U port) { return n.inputs[port].empty() ? A(0) : handle(SlotRef::input(port, 0)); };
+  MirrorTable to{address(seen(view3d::SurfacesRest)), address(out(view3d::MirrorRest)), address(out(view3d::MirrorRestSent)), address(round(view3d::AroundRest)),
+                 handle(seen(view3d::SurfacesK)), handle(seen(view3d::SurfacesS)), handle(seen(view3d::SurfacesMore)), handle(round(view3d::AroundLightPart)), handle(round(view3d::AroundA)), handle(round(view3d::AroundB)),
+                 handle(out(view3d::MirrorLight)), handle(out(view3d::MirrorSent)), pass == Judge ? 0 : scene(Scene), pass == Judge ? 0 : scene(Casters), pass == Judge ? 0 : scene(Veils), 0, 0};
+  if (const U u = find(round(view3d::AroundRest)); u < c.tmpl.uses.size())
+    to.round_room = U(c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + u].slot].bytes / view3d::kAroundBytes);
+  to.has = (n.inputs[Casters].empty() ? 0 : 1) | (n.inputs[Veils].empty() ? 0 : 2);
+  const TableRow row = c.table(*e);
+  if (!row.bytes.empty()) std::memcpy(row.bytes.data(), &to, sizeof to);
+  const Push p{address(SlotRef::own(Values)), address(SlotRef::own(Addresses)), address(SlotRef::own(Own)), address(SlotRef::own(State)), row.address};
   gpu::Pipeline* pipeline = pipelines[1 + (glass ? 3 : 0) + (pass - First)];
   if (pass == OwnRays) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[find(SlotRef::own(Own))].at(0), 0);
   else e->dispatch(pipeline, &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
@@ -185,8 +220,8 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 
 std::string group_of(const MirrorQuality& q) { return std::to_string(q.first) + "." + std::to_string(q.own); }
 
-std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, NodeRef around, U step, U light, bool whole) const {
-  if (!all_at_) return std::nullopt;
+std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, NodeRef around, U step, U light, bool whole, std::array<std::optional<NodeRef>, 2> casters) {
+  if (!all_at_) return std::nullopt;  // with nothing in the way the closed form is all
   bool some = false;
   d_->scene3->each_draw([&](U, const scene::Draw3& d) {
     const bool rough = d.material.roughness * d.material.roughness >= kWide &&
@@ -194,9 +229,11 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
     some = some || (d.domain == schema::RadiometricDomain::SceneReferred && !d.translucent && !rough);
   });
   if (!some) return std::nullopt;
-  return b.add(kSkyMirror,
-               {Value::of(d_->view->hash), Value::of(d_->scene3->hash), Value::u32(step), Value::u32(light), Value::boolean(whole), Value::of(taken_by(*d_->scene3).hash), Value::f32(d_->around->reach)},
-               {formulas, {Input::of(surfaces)}, {Input::of(around)}, {Input::of(*all_at_)}});
+  const NodeRef node = b.add(kSkyMirror,
+               {Value::of(d_->view->hash), Value::of(d_->scene3->hash), Value::u32(step), Value::u32(light), Value::boolean(whole), Value::of(taken_by(*d_->scene3).hash), Value::f32(d_->around->reach), Value::u32(kMirrorSteps)},
+               {formulas, {Input::of(surfaces)}, {Input::of(around)}, {Input::of(*all_at_)}, casters[0] ? std::vector{Input::of(*casters[0])} : std::vector<Input>{}, casters[1] ? std::vector{Input::of(*casters[1])} : std::vector<Input>{}});
+  mirrors_.push_back(node);
+  return node;
 }
 
 void register_mirror(Registry& r) {
@@ -207,11 +244,12 @@ void register_mirror(Registry& r) {
   NodeKind k;
   k.id = kSkyMirror;
   k.stage = Stage::Data;
-  PortDecl seen, round, scene;
+  PortDecl seen, round, scene, casters, veils;
   seen.name = "seen", round.name = "around", scene.name = "scene", scene.structure = Structure::Records;
-  k.inputs = {view->inputs.at(0), seen, round, scene};
+  casters = scene, veils = scene, casters.name = "casters", veils.name = "veils", casters.list = veils.list = true;
+  k.inputs = {view->inputs.at(0), seen, round, scene, casters, veils};
   k.params = view->params;
-  for (const auto& [name, type] : {std::pair{"light", ParamType::U32}, std::pair{"whole", ParamType::Bool}, std::pair{"through", ParamType::Hash}, std::pair{"reach", ParamType::F32}}) {
+  for (const auto& [name, type] : {std::pair{"light", ParamType::U32}, std::pair{"whole", ParamType::Bool}, std::pair{"through", ParamType::Hash}, std::pair{"reach", ParamType::F32}, std::pair{"steps", ParamType::U32}}) {
     ParamDecl p;
     p.name = name, p.type = type;
     k.params.push_back(p);
@@ -228,7 +266,7 @@ void register_mirror(Registry& r) {
     i.id = group_of(quality);
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {view3d::kMirrorForm, "", {std::vector<std::string>{exprnodes::kForm}, {view3d::kSurfacesForm}, {view3d::kAroundForm}, {rays::kSceneForm}}};
+    i.forms = {view3d::kMirrorForm, "", {std::vector<std::string>{exprnodes::kForm}, {view3d::kSurfacesForm}, {view3d::kAroundForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}}};
     auto& x = i.exec;
     x.modules = {addresses.module, shaders::mirror(), shaders::mirror_glass()};
     x.pipelines = {addresses};
@@ -238,7 +276,7 @@ void register_mirror(Registry& r) {
     view3d::images_step::with_images(x, pairs);
     const bool own = quality.own != 0;
     x.plan = [own](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, own); };
-    x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * view3d::kMirrorBytes}}; };
+    x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, 0, rest_room(c) * view3d::kMirrorBytes, rest_room(c) * view3d::kMirrorBytes}}; };
     x.sizes = sizes, x.judge = judge;
     x.cpu = [quality](const CpuContext& c) { put(c, quality); };
     x.record = [own](RecordContext& c) { record(c, own); };

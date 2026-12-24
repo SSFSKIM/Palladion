@@ -279,6 +279,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   for (const Casters::Structure& s : out->structures) e.u32(s.part).u32(s.ordinal);
   e.u64(out->placed.size()).raw(out->placed.data(), out->placed.size() * sizeof(Placed));
   out->key = e.done();
+  out->next = same.next;
   out->description = std::move(d);
   return out;
 }

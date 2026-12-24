@@ -25,7 +25,7 @@ struct FrontArrives : IArriving {
         if (!found) return allArrives(up);
         return roundIn(front->around[side], sPixel, at, leans, up);
     }
-    float4 mirrored(Lit* lit) { return kNotAsked; }
+    Mirrored mirrored(Lit* lit) { return notMirrored(); }
 }
 float3 litRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool front) {
     float3 n = normalize(nIn);

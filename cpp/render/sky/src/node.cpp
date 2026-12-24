@@ -627,6 +627,12 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
       give(node, std::make_shared<const regions::FrameContext>(d_, settings_, resources, std::move(data)));
     }
   }
+  if (!mirrors_.empty()) {
+    regions::Producers data;
+    data.view = view, data.rays = rays_of(all_, view);
+    const auto of = std::make_shared<const regions::FrameContext>(d_, settings_, resources, std::move(data));
+    for (const NodeRef n : mirrors_) out.emplace(hash_of_node(n), of);
+  }
   for (const Key& k : keys_) {
     if (!k.light) continue;
     // Of the frame's set of meshes too, whose places it holds.

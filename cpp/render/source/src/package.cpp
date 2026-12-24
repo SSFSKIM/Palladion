@@ -275,7 +275,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
                        const graph::TodayRoots::FirstView* first) { return lit->add(b, surfaces, step, whole, opacity, nearest, first); };
     if (registry_->kind(sky::kSkyMirror))
       roots.mirrored = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, graph::NodeRef around, std::uint32_t step,
-                           std::uint32_t light, bool whole) { return lit->mirror(b, formulas, surfaces, around, step, light, whole); };
+                           std::uint32_t light, bool whole) {
+        if (!scenes && (casters.opaque || casters.translucent)) scenes = shadows::add_scenes(b, casters);
+        return lit->mirror(b, formulas, surfaces, around, step, light, whole, scenes ? std::array{scenes->opaque, scenes->translucent} : std::array<std::optional<graph::NodeRef>, 2>{});
+      };
   }
   if (registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3))) {
     roots.lit = true;

@@ -101,10 +101,14 @@ uint cutCover(DrawRec d, DrawRec* draws, Corners t, uint2 pixel, float2 size, ui
 
 // `d` gets what its images say at `place`, in pixels of a picture of `size`; params.z the share of the light from all
 // sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene.
+bool wearImagesAt(inout DrawRec d, DrawRec* draws, Corners t, float3 w, float3 wx, float3 wy, out float3 normal);
 bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2 size, out float3 normal) {
     float3 wx, wy, w = sharesAt(t, place, size, wx, wy);
     w = max(w, 0.0);  // a pixel's centre may lie outside of what it sees
-    w /= max(w.x + w.y + w.z, 1e-30);
+    return wearImagesAt(d, draws, t, w / max(w.x + w.y + w.z, 1e-30), wx, wy, normal);
+}
+// The same where the corners' shares are `w`, averaged over what `wx` and `wy` change them by.
+bool wearImagesAt(inout DrawRec d, DrawRec* draws, Corners t, float3 w, float3 wx, float3 wy, out float3 normal) {
     normal = 0.0;
 
     SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> 9);

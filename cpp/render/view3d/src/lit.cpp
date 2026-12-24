@@ -50,7 +50,7 @@ struct Round {  // LitRound there
   U room = 0, pad = 0;                     // records of the first
 };
 struct Mirror {  // LitMirror there
-  Bytes rest = 0, first = 0;
+  Bytes rest = 0, rest_sent = 0, first = 0, sent = 0;
   U room = 0, pad = 0;
 };
 struct Lit {
@@ -78,7 +78,7 @@ std::vector<U> classes(const FrameData& f) {
     if (!f.front(glass != 0).empty()) out.push_back(glass);
   return out;
 }
-constexpr U kSeen[] = {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}, kShare[] = {LampSharesLight, LampSharesRest}, kRound[] = {AroundLightPart, AroundA, AroundB, AroundRest}, kMirror[] = {MirrorLight, MirrorRest};
+constexpr U kSeen[] = {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}, kShare[] = {LampSharesLight, LampSharesRest}, kRound[] = {AroundLightPart, AroundA, AroundB, AroundRest}, kMirror[] = {MirrorLight, MirrorSent, MirrorRest, MirrorRestSent};
 
 void read(PassTemplate& pass, const NodeShape& node, U port, std::span<const U> components, U stage) {
   if (port >= node.inputs.size()) return;  // engine.lit3d.wide's has no sixth
@@ -188,7 +188,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
   if (!in.at(Mirrored).empty()) {
     const U rest = use(Mirrored, 0, MirrorRest);
-    lit.mirror = {e.address(rest), e.handle(use(Mirrored, 0, MirrorLight)), U(bytes_of(rest) / kMirrorBytes)};
+    lit.mirror = {e.address(rest), e.address(use(Mirrored, 0, MirrorRestSent)), e.handle(use(Mirrored, 0, MirrorLight)), e.handle(use(Mirrored, 0, MirrorSent)), U(bytes_of(rest) / kMirrorBytes)};
   }
   std::vector<Bytes> words(head_words(*c.nodes.front()));
   if (const U fronts = in.size() > Front ? U(in[Front].size()) : 0) {
@@ -229,7 +229,9 @@ void register_lit_kind(Registry& r) {
   others.name = "rest", others.kind = gpu::SlotKind::Bytes, others.record_bytes = kAroundBytes, others.defined_by = "light";
   require(r.add_form({.id = kAroundForm, .components = {first, a, b, others}, .rounding = "", .lies_as_inputs = true}, &error));
   others.record_bytes = kMirrorBytes;
-  require(r.add_form({.id = kMirrorForm, .components = {first, others}, .rounding = "", .lies_as_inputs = true}, &error));
+  Component sent = a, others_sent = others;
+  sent.name = "sent", others_sent.name = "rest sent";
+  require(r.add_form({.id = kMirrorForm, .components = {first, sent, others, others_sent}, .rounding = "", .lies_as_inputs = true}, &error));
   NodeKind k;
   k.id = kLit;
   k.stage = view->stage, k.conversion = view->conversion;
