@@ -18,7 +18,8 @@ struct LightParams {
     uint flags;       // HAS_OVERLAY, GLASS; from bit 8 on the look
     float level;
     float exposure;
-    uint pad;
+    uint drawn;       // how many draws `away` has
+    float4 depth;     // the raster's at a distance d: x + y / d, or x + y d where z is 0
     float2 past;      // the shutter's ends, from the view's instant on, of the part that the motion is of
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
@@ -29,6 +30,8 @@ struct LightParams {
     DescriptorHandle<Texture2D<uint>> glassEdge;
     DescriptorHandle<Texture2D<float2>> motion;       // px: of what is solid, and of the transparent layer, which has the solid's where it has nothing
     DescriptorHandle<Texture2D<float2>> glassMotion;
+    DescriptorHandle<Texture2D<uint2>> near;          // of the nearest solid surface: one over its distance, and its draw's number and one
+    float4* away;     // of each draw, for a place of the view (px, its depth, 1): its distance after that part of the shutter, over that before
 };
 struct LightPush {
     uint64_t p;       // LightParams: Metal takes no pushed pointer to handles
@@ -104,6 +107,17 @@ void csGlowClear(uint3 t : SV_DispatchThreadID) {  // `row0` words a row, `rows`
 
 void give(uint* to, float v) { if (v != 0.0) InterlockedAdd(*to, uint(int(floor(clamp(v, -4096.0, 4096.0) * SUM_UNIT + 0.5)))); }
 
+// Whether what is seen at `to` after `f` of that part hides what is `near` there: its place is asked twice, the second time where
+// what is seen there now came from. So what moves along with a lamp, its shade or its stand, hides none of its way.
+bool nearer(float2 at, float near) {
+    const uint2 n = gLight.near.Load(int3(int2(floor(at)), 0));
+    return n.y != 0u && asfloat(n.x) > 1.02 * near;
+}
+bool hidden(float2 to, float f, float near) {
+    const float2 at = to + float(gLight.margin);
+    return nearer(at, near) && nearer(at - f * gLight.motion.Load(int3(int2(floor(at)), 0)), near);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csGlowMoved(uint3 t : SV_DispatchThreadID) {
@@ -111,7 +125,7 @@ void csGlowMoved(uint3 t : SV_DispatchThreadID) {
     const int2 corner = int2(t.xy) * 4 - ((int(gLight.margin) + 3) & ~3);
     if (any(corner >= extent + int(gLight.margin))) return;
     GlowCell sum = GlowCell();
-    float2 way = float2(0.0);
+    float2 way = float2(0.0), seen = float2(0.0);  // `seen`: how near it is, and how its distance grows
     for (uint k = 0; k < 16u; ++k) {
         const uint2 at = uint2(k & 3u, k >> 2u);
         const int2 xy = corner + int2(at), on = xy + int(gLight.margin);
@@ -124,6 +138,10 @@ void csGlowMoved(uint3 t : SV_DispatchThreadID) {
         float2 motion = gLight.motion.Load(int3(on, 0));
         if (all(motion == 0.0) && (gLight.flags & GLASS_MOVES) != 0u) motion = gLight.glassMotion.Load(int3(on, 0));
         way += (sum.weight - before) * motion;
+        const uint2 n = gLight.near.Load(int3(on, 0));
+        const float near = n.y != 0u ? asfloat(n.x) : 0.0;
+        const float grows = n.y - 1u < gLight.drawn ? dot(gLight.away[n.y - 1u], float4(float2(on) + 0.5, gLight.depth.x + (gLight.depth.z != 0.0 ? gLight.depth.y * near : gLight.depth.y / max(near, 1e-6)), 1.0)) : 0.0;
+        seen += (sum.weight - before) * float2(near, grows);
     }
     if (!(sum.weight > 0.0)) return;
     const float2 motion = way / sum.weight, all = motion * (gLight.past.y - gLight.past.x);
@@ -133,9 +151,12 @@ void csGlowMoved(uint3 t : SV_DispatchThreadID) {
     const float3 spread = sum.second / sum.weight - float3(centre * centre, centre.x * centre.y) + float3(step * step, step.x * step.y) * (1.0 / 12.0);
     const float share = 1.0 / float(n), weight = sum.weight * share;
     const uint across = cellsAcross();
+    seen /= sum.weight;
     for (uint i = 0; i < n; ++i) {
-        const float2 to = float2(corner) + 2.0 + centre + motion * gLight.past.x + step * (float(i) + 0.5);
+        const float f = lerp(gLight.past.x, gLight.past.y, (float(i) + 0.5) / float(n));
+        const float2 to = float2(corner) + 2.0 + centre + f * motion;
         if (any(to < 0.0) || any(to >= float2(extent))) continue;
+        if (n > 1u && seen.x > 0.0 && hidden(to, f, seen.x / max(1.0 + f * seen.y, 1e-3))) continue;
         const uint2 cell = uint2(to) / 4u;
         const float2 p = to - (float2(cell) * 4.0 + 2.0);
         uint* s = gLight.sums + GLOW_SUMS * (cell.y * across + cell.x);

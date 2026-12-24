@@ -621,7 +621,7 @@ TEST_F(PackageTest, OnlyAWorldsOwnSceneReadsKeptPicturesForIt) {
   loop::Engine engine(*device, {});
   Parts parts;
   parts.overlay = "coverage2d";
-  const auto usual = make_registry(gpu::DeviceClass::VulkanCore, parts), more = add_world(*usual);
+  const auto usual = add_finish(*make_registry(gpu::DeviceClass::VulkanCore, parts)), more = add_world(*usual);  // its picture may pass white
   const auto world = std::make_shared<SceneWorkers>(moving_layer(true)), flat = std::make_shared<SceneWorkers>(moving_layer(false));
   ASSERT_TRUE(world->brought.world);
   ASSERT_FALSE(flat->brought.world);
@@ -665,7 +665,7 @@ TEST_F(PackageTest, OnAMacAFrameWithALayerInTheWorldIsRefusedByNameAndTheOthersA
   loop::Engine engine(*device, {});
   Parts parts;
   parts.overlay = "coverage2d";
-  const auto registry = make_registry(gpu::DeviceClass::AppleTile, parts);
+  const auto registry = add_finish(*make_registry(gpu::DeviceClass::AppleTile, parts));
   const auto shared = std::make_shared<SceneWorkers>(moving_layer(true));
   PackageSource source(shared, {4, 6}, registry, make_preset("preview", *registry, *device), engine.residents());
   EXPECT_EQ(source.describe(0, 0)->refusal, "");

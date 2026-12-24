@@ -1,10 +1,12 @@
 #include "palladion/render/view3d/glow.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "palladion/graph/exec.h"
 #include "palladion/graph/forms.h"
@@ -24,17 +26,18 @@ using U = std::uint32_t;
 
 enum Port : U { View, Wide, Glass, Overlay, Motion };
 enum LitComponent : U { Ow, S, Edge, Depth, Store };  // graph::kY10's
-enum Own : U { Row, Sums };
+enum Own : U { Row, Sums, Away };
 // finish_light.slang's LightParams.
 struct Params {
   std::uint64_t records = 0, sums = 0, samples = 0, overlay = 0, overlay_tiles = 0, glass_samples = 0;
   U extent = 0, margin = 0, stored = 0, glass_stored = 0, flags = 0;
   float level = 0, exposure = 1;
-  U pad = 0;
+  U drawn = 0;
+  float depth[4]{};
   float past[2]{};
-  std::uint64_t ow = 0, s = 0, edge = 0, glass_near = 0, glass_ow = 0, glass_s = 0, glass_edge = 0, motion = 0, glass_motion = 0;
+  std::uint64_t ow = 0, s = 0, edge = 0, glass_near = 0, glass_ow = 0, glass_s = 0, glass_edge = 0, motion = 0, glass_motion = 0, near = 0, away = 0;
 };
-static_assert(sizeof(Params) == 160);
+static_assert(sizeof(Params) == 192);
 struct Push {
   std::uint64_t params = 0;
   U row0 = 0, rows = 0;
@@ -63,7 +66,7 @@ Implementation implementation(bool two) {
     const bool moves = present(n, Motion), apple = pc.device_class == gpu::DeviceClass::AppleTile;
     Fragment f;
     f.slots = {{"glow light", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
-    if (moves) f.slots.push_back({"glow sums"});
+    if (moves) f.slots.push_back({"glow sums"}), f.slots.push_back({"glow away", gpu::SlotKind::Bytes, gpu::Memory::Stream}), f.cpu = true;
     const auto pass = [&](const char* name, const char* count, U picoseconds) {
       PassTemplate p;
       p.name = name;
@@ -89,6 +92,8 @@ Implementation implementation(bool two) {
     if (moves) {
       read(Motion, ViewMotion);
       if (present(n, Glass)) read(Motion, ViewGlass);
+      read(Motion, ViewNear);
+      p.uses.push_back({SlotRef::own(Away), gpu::Access::Read, gpu::kStageCompute});
       p.uses.push_back({SlotRef::own(Sums), gpu::Access::ReadWrite, gpu::kStageCompute});
       f.passes.push_back(std::move(p));
       f.passes.push_back(pass("glow collect", "glow.cells", 100));
@@ -106,9 +111,22 @@ Implementation implementation(bool two) {
     Sizes z;
     const std::uint64_t cells = std::uint64_t(groups(c.width, 4)) * groups(c.height, 4);
     z.slots = {sizeof(Params)};
-    if (c.fragment.slots.size() > Sums) z.slots.push_back(cells * kSumWords * 4);
+    if (c.fragment.slots.size() > Sums) z.slots.push_back(cells * kSumWords * 4), z.slots.push_back(std::max<std::size_t>(1, regions::FrameContext::from(c.frame).producers.shutter->motions[0].size()) * 16);
     z.counts = {{"glow.rows", groups(c.height, 4), 1}, {"glow.texels", std::uint64_t(c.width) * c.height, std::uint64_t(c.width) * 4}, {"glow.cells", cells, std::nullopt}};
     return z;
+  };
+  // How each draw's distance changes over the first view's part of the shutter (DrawMotion). Of one that changes its shape it
+  // is taken to hold.
+  i.exec.cpu = [](const CpuContext& c) {
+    if (c.stream.size() <= Away || c.stream[Away].empty()) return;
+    const auto& f = regions::FrameContext::from(c.frame);
+    const float scale = shutter_step::part(0, U(scene::scene3_steps(*f.description))).scale;
+    const auto& motions = f.producers.shutter->motions[0];
+    std::vector<std::array<float, 4>> away(std::max<std::size_t>(1, motions.size()));
+    for (std::size_t k = 0; k < motions.size(); ++k)
+      if (const auto &from = motions[k].end[0][2], &to = motions[k].end[1][2]; from[3] < 1e29f)
+        for (int i = 0; i < 4; ++i) away[k][std::size_t(i)] = (to[i] - from[i]) * scale;
+    std::memcpy(c.stream[Away].data(), away.data(), std::min(c.stream[Away].size(), away.size() * sizeof away[0]));
   };
   i.exec.record = [](RecordContext& c) {
     const auto& f = regions::FrameContext::from(c.frame);
@@ -144,6 +162,12 @@ Implementation implementation(bool two) {
         p.past[0] = -q.at / (q.end - q.begin), p.past[1] = (1 - q.at) / (q.end - q.begin);
         p.motion = handle();
         if (given(Glass)) p.glass_motion = handle(), p.flags |= kGlassMoves;
+        p.near = handle();
+        p.away = e->address(c.uses[use++][0]);
+        p.drawn = U(f.producers.shutter->motions[0].size());
+        const auto& eye = shutter_step::camera_of(c.frame, q.step);
+        std::ranges::copy(raster_depth(eye), p.depth);
+        p.depth[2] = eye.projection == schema::Projection::Perspective;
       }
     }
     if (moves) p.sums = e->address(c.uses[use++][0]);
