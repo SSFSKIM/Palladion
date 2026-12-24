@@ -83,7 +83,7 @@ class Portrait:
             self.hand_art[n] = [(f, v, p) for f, v, p in traced if np.prod(np.ptp(p, axis=0)) > 25]
         ink, skin, shade, light = (.227, .102, .031), (.910, .565, .310), (.659, .353, .173), (.988, .784, .565)
         strip = lambda a, b, c, d, colour: (colour, [0, 1, 1, 1, 4], np.array([in_hand(a, 470), in_hand(b, 470), in_hand(d, 1000), in_hand(c, 1000)]))  # noqa: E731
-        self.forearm = [strip(142, 150, 118, 126, ink), strip(248, 256, 282, 290, ink), strip(148, 250, 124, 284, skin), strip(148, 166, 124, 156, shade), strip(241, 250, 272, 284, light)]
+        self.forearm = [strip(138, 148, 116, 126, ink), strip(248, 256, 282, 290, ink), strip(148, 250, 124, 284, skin), strip(148, 166, 124, 156, shade), strip(241, 250, 272, 284, light)]
         self.face = Face(FORM, **FACE)
         over = FORM.larger(1.32)
         neck = Between(FORM, OnJoint(COLLAR), (790, -655), (770, -745))
@@ -101,14 +101,14 @@ class Portrait:
                 self.art["head" if name == "bald" else "hair"].append((fill, verbs, p))
         k = .5522847498
         round_ = np.array([(1, 0), (1, k), (k, 1), (0, 1), (-k, 1), (-1, k), (-1, 0), (-1, -k), (-k, -1), (0, -1), (k, -1), (1, -k), (1, 0)])
-        for at_, r in (((770, -330), (270, 210)), ((640, -480), (150, 130)), ((985, -400), (60, 95))):  # what one sees between the strands
+        for at_, r in (((770, -330), (270, 210)), ((645, -480), (165, 142)), ((985, -400), (60, 95))):  # what one sees between the strands
             self.art["back"].append(((.205, .072, .01), [0, 3, 3, 3, 3, 4], round_ * r + at_))
 
     @staticmethod
     def poses(turn: Turn, jaw=0.0, body=Placed(*COLLAR, 0.0), late=None) -> dict:
         """The pose of each layer's way of bending; `late`: the head's turn as the tips of the hair have it."""
         towards = lambda v, m: m * .5 * ((v * v + .0009) ** .5 - v)  # noqa: E731  (0 for a turn away, rounded at 0)
-        return {"back": (turn,), "head": (((turn, body), (0.0, -1.0 * jaw)), (towards(turn.yaw, 60), 0.0)), "hair": ((turn, late or turn), (towards(turn.yaw, 195), 0.0))}
+        return {"back": (turn,), "head": (((turn, body), (0.0, -1.0 * jaw)), (towards(turn.yaw, 60), 0.0)), "hair": ((turn, late or turn), (towards((late or turn).yaw, 200), 0.0))}
 
     @staticmethod
     def arm(at, turn, m=X) -> tuple:
@@ -280,8 +280,8 @@ def scene() -> Scene:
     for g, a in ((hand, upper), (forearm, lower)):
         g.translation, g.rotation = (at.x, at.y, 0), (0, 0, X.sin(a / 2), X.cos(a / 2))
         figure.add(g)
-    size = 8 / 864
-    figure.scale, figure.translation = (size, size, 1), (-760 * size, 440 * size, 0)
+    size = 8.2 / 864
+    figure.scale, figure.translation = (size, size, 1), (-760 * size, 435 * size, 0)
     sky = Outline([0, 1, 1, 1, 4], [(-8, -5), (8, -5), (8, 5), (-8, 5)], key="sky")
     sky.fill_color, sky.fill_opacity, sky.stroke_opacity = (.80, .88, .86), 1, 0
     s.add(sky, figure)
