@@ -1,0 +1,558 @@
+// A package's shaders in a frame (C12 N6, M3): a scene's build compiles them, the engine opens them from the package, and
+// each picture they draw is what the checker's own reading of the same code gives on the same picture before it
+// (cpp/shaderc's Runner), on whichever device runs this.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "palladion/daemon/jobs/build.h"
+#include "palladion/eval/shaders.h"
+#include "palladion/gpu/testkit.h"
+#include "palladion/graph/forms.h"
+#include "palladion/graph/graph.h"
+#include "palladion/graph/instance.h"
+#include "palladion/graph/plan.h"
+#include "palladion/graph/preset.h"
+#include "palladion/graph/today.h"
+#include "palladion/render/package/node.h"
+#include "palladion/render/package/package.h"
+#include "palladion/render/pictures/pictures.h"
+#include "palladion/render/regions/composite.h"
+#include "palladion/render/regions/context.h"
+#include "palladion/scene/shaders.h"
+#include "palladion/scene/frame_program.h"
+#include "palladion/shaderc/spirv.h"
+#include "scene_build.h"
+#include "store.h"
+
+namespace palladion::render::package {
+namespace {
+
+namespace S = schema;
+namespace et = eval::test;
+namespace sc = shaderc;
+namespace tk = gpu::testkit;
+using namespace graph;
+using P = S::PropertyId;
+using At = S::ShaderPoint;
+using U = std::uint32_t;
+using Pixel = std::array<float, 4>;
+using Picture = std::vector<Pixel>;
+using Call = std::shared_ptr<const scene::ShaderCall>;
+
+constexpr U kWide = 96, kHigh = 54;
+constexpr double kFrameHeight = 8;
+
+// Backdrop draws over the frame, so that what follows has a picture to change.
+const std::string kLook = R"(import palladion.shader;
+struct Backdrop : IFrameEffect {
+    struct Params { float grain; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const float r = random(seed, 0, int3(at.pixel / 3, 0));
+        return float4(r * p.grain, at.position.x * 0.125 + 0.5, at.position.y * at.position.y * 0.25 + c.b, 1.0);
+    }
+};
+struct Paper : IDataTexel {
+    struct Params { int cells; };
+    typealias Texel = float2;
+    static float2 eval(Params p, uint2 xy, uint2 extent, uint seed) { return random(seed, 0, int3(int2(xy) / p.cells, 0)) * float2(1.0, 0.5); }
+};
+struct Marks : IDataTexel {
+    struct Params { Tex2D under; uint most; };
+    typealias Texel = uint;
+    static uint eval(Params p, uint2 xy, uint2 extent, uint seed) { return min(uint(p.under.Load(int3(int2(xy), 0)).x * 1000.0), p.most) + xy.y * extent.x; }
+};
+struct Grade : IFrameEffect {
+    struct Params { [Range(0.0, 1.0)] float amount; [Color] float3 ink; Tex2D paper; Tex2DUint marks; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const int2 q = at.pixel & int2(15, 7);
+        const float2 t = p.paper.Load(int3(q, 0)).xy;
+        return float4(lerp(c.rgb, p.ink * t.x + t.y, p.amount), float(p.marks.Load(int3(q, 0)) & 7u) * 0.125);
+    }
+};
+struct Photo : IFrameEffect {
+    struct Params { [Color] Tex2D photo; Sampler smp; float level; Tex2D plain; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const float4 a = p.photo.SampleLevel(p.smp, at.position * 0.37, p.level);
+        return float4(a.rgb * a.a + 0.25 * c.rgb, p.plain.Load(int3(at.pixel % 5, 0)).g);
+    }
+};
+struct Smear : IFrameFilter {
+    struct Params { float radius; };
+    static float4 eval(Params p, FramePoint at, FrameIn frame, uint seed) {
+        const int n = min(int(p.radius / at.step), 64);
+        float4 s = 0.0;
+        for (int k = -n; k <= n; ++k) s += frame.load(int2(k, 0));
+        return s / float(2 * n + 1);
+    }
+};
+struct Many : IFrameEffect {
+    struct Params { float4 weight[6]; Tex2D paper; Sampler smp; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const float2 q = (float2(at.pixel & int2(15, 7)) + 0.5) / float2(16.0, 8.0);
+        return float4(c.rgb * p.weight[uint(at.pixel.x) % 6u].wzy + p.paper.SampleLevel(p.smp, q, 0.0).xyx, c.a);
+    }
+};
+)";
+constexpr double kInk[3] = {0.8, 0.3, 0.1};
+
+std::vector<std::uint8_t> photo_pixels() {
+  std::vector<std::uint8_t> p;
+  for (U y = 0; y < 6; ++y)
+    for (U x = 0; x < 9; ++x) p.insert(p.end(), {std::uint8_t(x * 31), std::uint8_t(y * 50), std::uint8_t((x * 7 + y * 13) % 5 * 60), std::uint8_t(255 - x * 20)});
+  return p;
+}
+
+std::string said(const ir::Diagnostics& d) {
+  std::string s;
+  for (const ir::Diagnostic& x : d.items()) s += std::string(x.code->code) + " " + x.file + ":" + std::to_string(x.line) + " " + x.message + "\n";
+  return s;
+}
+
+/// A film of all of them, one after another over an empty frame, and what its first frame asks for.
+struct Film {
+  std::shared_ptr<const scene::OpenedScene> scene;
+  std::shared_ptr<const Package> package;
+  std::shared_ptr<const scene::FrameDescription> frame;
+  std::string error;
+
+  explicit Film(double height = kFrameHeight) {
+    et::Package s;
+    s.pkg->composition->frame_size = std::make_unique<S::Vec2>(height * 16 / 9, height);
+    s.camera();
+    const U backdrop = s.shader(At::FrameEffect, "Backdrop", kLook);
+    s.shader_value(backdrop, "grain", {0.75});
+    const U paper = s.shader(At::DataTexel, "Paper", kLook);
+    s.shader_of(paper).width = 16, s.shader_of(paper).height = 8;
+    s.shader_value(paper, "cells", {2});
+    const U marks = s.shader(At::DataTexel, "Marks", kLook);
+    s.shader_of(marks).width = 16, s.shader_of(marks).height = 8;
+    s.shader_value(marks, "most", {900});
+    s.shader_texture(marks, "under", {}, paper);
+    const U grade = s.shader(At::FrameEffect, "Grade", kLook);
+    s.shader_value(grade, "amount", {0.625});
+    s.shader_value(grade, "ink", {kInk[0], kInk[1], kInk[2]});
+    s.shader_texture(grade, "paper", {}, paper);
+    s.shader_texture(grade, "marks", {}, marks);
+    const U photo = s.shader(At::FrameEffect, "Photo", kLook);
+    s.shader_value(photo, "level", {0.5});
+    s.shader_texture(photo, "photo", et::image_data(9, 6, photo_pixels()));
+    s.shader_texture(photo, "plain", et::image_data(9, 6, photo_pixels()));
+    auto smp = std::make_unique<S::ShaderSamplerT>();
+    smp->field = "smp", smp->smooth = true, smp->wrap_u = S::TextureWrap::Repeat, smp->wrap_v = S::TextureWrap::Mirror;
+    s.shader_of(photo).samplers.push_back(std::move(smp));
+    const U smear = s.shader(At::FrameFilter, "Smear", kLook);
+    s.shader_value(smear, "radius", {0.7});
+    s.base(smear, P::ShaderReach, et::constant({0.75}));
+    const U many = s.shader(At::FrameEffect, "Many", kLook);
+    for (U k = 0; k < 6; ++k) s.shader_value(many, "weight", {0.1 * k, 0.5, 1.0 - 0.1 * k, 1.0}, k);
+    s.shader_texture(many, "paper", {}, paper);
+    s.pkg->composition->effects = {backdrop, grade, photo, smear, many};
+    ir::Diagnostics d;
+    auto built = daemon::jobs::build_package(s.wire(), d);
+    if (built) scene = scene::OpenedScene::open(std::move(built->file), d);
+    if (scene) frame = scene::Worker(scene).describe(0, {1}, d);
+    if (frame) package = Package::open(scene->container());
+    error = said(d);
+  }
+  ResourceFn resources() const {
+    return [scene = scene](const ir::Hash& h) { return scene->evaluator().resource(h).value_or(std::span<const std::uint8_t>{}); };
+  }
+};
+const Film& film() {
+  static const Film f;
+  return f;
+}
+
+/// The engine's registry as far as these frames go: the composite, the package's shaders, and an output that is the
+/// picture's own bits.
+std::shared_ptr<const RegistrySnapshot> registry(std::shared_ptr<const Package> package) {
+  Registry r;
+  register_today_kinds(r);
+  register_kinds(r);
+  register_engine_forms(r);
+  register_graph_tuning(r);
+  regions::register_composite(r);
+  std::string why;
+  Component halves;
+  halves.name = "halves", halves.kind = gpu::SlotKind::Bytes, halves.record_bytes = 4, halves.memory = gpu::Memory::Readback;
+  EXPECT_TRUE(r.add_form({"check.halves", {halves}, ""}, &why)) << why;
+  Implementation i;
+  i.kind = "engine.out.rgba8", i.id = "check.out";
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  i.forms = {"check.halves", "", {{regions::kPackagePicture}}};
+  i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    PassTemplate p;
+    p.name = "back", p.kind = gpu::PassKind::Copy;
+    p.uses = {{SlotRef::input(0), gpu::Access::Read, gpu::kStageCopy}, {SlotRef::output(), gpu::Access::Write, gpu::kStageCopy}};
+    f.passes = {p};
+    return f;
+  };
+  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<std::uint64_t>>{{std::uint64_t(c.width) * c.height * 8}}; };
+  i.exec.record = [](RecordContext& c) { c.list.copy(c.pass, 0, 0, std::uint64_t(c.width) * c.height * 8, 0, c.width * 8); };
+  EXPECT_TRUE(r.add_implementation(std::move(i), &why)) << why;
+  for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) EXPECT_TRUE(r.prefer("engine.out.rgba8", c, {"check.out"}, &why)) << why;
+  add_shaders(r, std::move(package));
+  auto all = r.freeze(&why);
+  EXPECT_TRUE(all) << why;
+  return all;
+}
+
+float of_half(std::uint16_t h) {
+  const int e = h >> 10 & 31, m = h & 1023;
+  const float v = e == 31 ? (m ? NAN : INFINITY) : e ? std::ldexp(float(1024 + m), e - 25) : std::ldexp(float(m), -24);
+  return h & 0x8000 ? -v : v;
+}
+
+/// The film's first frame with its first `effects` effects, drawn.
+class Drawer {
+ public:
+  explicit Drawer(gpu::Device& d, std::shared_ptr<const Package> of = film().package) : device_(d), registry_(registry(std::move(of))), store_(d) {
+    std::string why;
+    pipelines_ = Pipelines::warm(*registry_, d, nullptr, &why);
+    EXPECT_TRUE(pipelines_) << why;
+  }
+  struct Drawn {
+    Picture picture;
+    std::size_t passes = 0;  // of the package's shaders
+    std::string* refused = nullptr;  // where a refusal of the frame is looked for
+  };
+  void draw(std::size_t effects, Drawn& out, std::uint64_t dispatch_ns = 0, const Film& f = film()) {
+    auto cut = std::make_shared<scene::FrameDescription>(*f.frame);
+    cut->effects.resize(effects);
+    auto p = builtin_preset("preview", *registry_);
+    ASSERT_TRUE(p);
+    p->settings->output_width = kWide, p->settings->output_height = kHigh, p->settings->shutter_steps = 1;
+    if (dispatch_ns) {
+      std::erase_if(p->tuning->entries, [](const auto& e) { return e->name == "dispatch_ns"; });
+      auto t = std::make_unique<S::TuningEntryT>();
+      t->name = "dispatch_ns", t->value = dispatch_ns;
+      p->tuning->entries.push_back(std::move(t));
+    }
+    std::string why;
+    const auto preset = resolve_preset(*p, *registry_, device_.deviceClass(), device_.facts(), &why);
+    ASSERT_TRUE(preset) << why;
+    const auto built = build_today(*cut, *registry_, {{OutputKind::Rgba8}});
+    ASSERT_TRUE(built.graph) << built.errors.at(0).message;
+    const auto asked = pictures(*cut, *f.package, f.resources());
+    regions::Producers producers;
+    producers.shaders = std::make_shared<const FrameData>(*cut, f.package, asked.empty() ? nullptr : store_.request(asked), 0, store_);
+    const regions::FrameContext frame(cut, *p->settings, f.resources(), producers);
+    const Canonical canon = canonical(*built.graph);
+    const Lowered lowered = lower(canon.shape, *preset, *registry_);
+    ASSERT_TRUE(lowered.plan) << lowered.error;
+    LocalResolver resolver(device_, device_.derivedBudget());
+    LocalCapacityTable capacities;
+    InstanceContext c;
+    c.graph = &*built.graph, c.canonical = &canon, c.plan = lowered.plan.get(), c.registry = registry_, c.preset = &*preset;
+    c.resolver = &resolver, c.capacities = &capacities, c.pipelines = pipelines_, c.device = &device_, c.frame = frame.context();
+    c.count_dispatches = true;
+    const Instantiated made = instantiate(c);
+    if (out.refused && !made.instance) return void(*out.refused = made.error);
+    ASSERT_TRUE(made.instance) << made.error;
+    for (U n = 0; n < made.instance->units.size(); ++n) {
+      const Unit& unit = made.instance->units[n];
+      for (const PassSite& s : unit.passes) out.passes += s.kind == PassSite::Kind::Work && made.instance->works[s.work].implementation.starts_with("package.");
+      const auto a = device_.admit(device_.frameBudget(), unit.reservation);
+      ASSERT_TRUE(a.frame);
+      ASSERT_TRUE(prepare(*made.instance, n, *a.frame, c, &why)) << why;
+      const auto rec = device_.record(a.frame, unit.graph, unit.bindings, unit.labels);
+      ASSERT_TRUE(record(*made.instance, n, *rec, device_, c, &why)) << why << rec->refusal();
+      rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent&) {
+        for (U k = 0; k < unit.slots.size(); ++k) {
+          if (unit.graph.slots[k].memory != gpu::Memory::Readback || unit.slots[k].role != SlotSite::Role::Product) continue;
+          const auto bytes = raw->readback(k);
+          if (bytes.size() < kWide * kHigh * 8) continue;
+          out.picture.resize(kWide * kHigh);
+          for (std::size_t x = 0; x < out.picture.size() * 4; ++x) {
+            std::uint16_t h;
+            std::memcpy(&h, bytes.data() + x * 2, 2);
+            out.picture[x / 4][x % 4] = of_half(h);
+          }
+        }
+      });
+      std::vector<gpu::SegmentRef> segments;
+      for (U s = 0; s < unit.graph.segments.size(); ++s) segments.push_back({rec, s});
+      const auto serial = device_.submit(segments);
+      ASSERT_NE(serial, 0u) << rec->refusal();
+      ASSERT_EQ(device_.wait(serial).outcome, gpu::Outcome::Completed);
+      a.frame->release();
+      device_.reclaim();
+    }
+  }
+
+ private:
+  gpu::Device& device_;
+  std::shared_ptr<const RegistrySnapshot> registry_;
+  std::shared_ptr<const Pipelines> pipelines_;
+  view3d::TestStore store_;
+};
+
+// ---- The same by the checker's reading of the code ----
+
+using Bits = std::array<std::uint32_t, 4>;
+Bits bits(const Pixel& p) { return {std::bit_cast<U>(p[0]), std::bit_cast<U>(p[1]), std::bit_cast<U>(p[2]), std::bit_cast<U>(p[3])}; }
+
+class Read {
+ public:
+  explicit Read(const Call& call) : call_(call) {
+    const Package& package = *film().package;
+    const Shader& s = package.shaders().at(std::size_t(package.find(*call)));
+    std::vector<U> words(s.module->spirv.size() / 4);
+    std::memcpy(words.data(), s.module->spirv.data(), words.size() * 4);
+    sc::Fault why;
+    module_ = sc::parse(words, why);
+    if (!module_) throw std::runtime_error(s.name + ": " + why.what);
+    values_ = scene::params_words(*s.row, *call);
+    values_.resize(values_.size() + values_.size() % 2);
+    std::size_t texture = 0, sampler = 0;
+    for (const S::ShaderField* f : *s.row->fields()) {
+      if (eval::holds_numbers(f->type())) continue;
+      sc::RunResource r;
+      if (f->type() == S::ShaderFieldType::Sampler) {
+        const auto& x = call->samplers.at(sampler++);
+        r.sampler = {x.smooth, std::uint8_t(x.u), std::uint8_t(x.v)};
+      } else if (const auto& t = call->textures.at(texture++); t.made) {
+        r.texture = made(t.made);
+      } else {
+        r.texture = image(f->color());
+      }
+      resources_.push_back(std::move(r));
+    }
+    given_ = {U(8 + values_.size()), U(8 + values_.size() + 2 * resources_.size() + 4), {}, {}};
+    runner_ = std::make_unique<sc::Runner>(*module_, given_);
+  }
+  /// What it stores at each pixel, or texel, over `before`.
+  std::vector<Bits> all(U width, U height, const Picture* before) {
+    std::vector<sc::RunResource> with = resources_;
+    with.push_back({sc::RunTexture{width, height, 1, [&](U, U x, U y) { return bits(before->at(y * width + x)); }}, {}});
+    std::vector<U> push(8 + values_.size() + 2 * with.size() + 2);
+    const U head[8] = {0, 0, width, height, width, height, call_->seed, scene::reach_pixels(*call_, height, kFrameHeight)};
+    std::copy_n(head, 8, push.begin());
+    std::copy(values_.begin(), values_.end(), push.begin() + 8);
+    std::size_t at = 8 + values_.size();
+    for (std::size_t k = 0; k + 1 < with.size(); ++k, at += 2) push[at] = U(k);
+    push[at] = 0xffff, push[at + 2] = U(with.size() - 1);
+    std::vector<Bits> out;
+    for (U y = 0; y < height; ++y)
+      for (U x = 0; x < width; ++x) {
+        const sc::Outcome o = runner_->run(push, {x, y, 0}, with, 1 << 20);
+        if (o.fault || !o.stored || o.at != std::array<U, 2>{x, y}) throw std::runtime_error(o.fault ? o.fault->what : "it stored nothing there");
+        out.push_back(o.bits);
+      }
+    return out;
+  }
+
+ private:
+  static sc::RunTexture made(const Call& c) {
+    auto texels = std::make_shared<std::vector<Bits>>(Read(c).all(c->width, c->height, nullptr));
+    const std::size_t parts = std::size_t(1) << U(c->format) % 3;
+    for (Bits& t : *texels)
+      for (std::size_t k = parts; k < 4; ++k) t[k] = k < 3 ? 0 : U(c->format) >= 6 ? 1u : std::bit_cast<U>(1.0f);
+    return {c->width, c->height, 1, [texels, w = c->width](U, U x, U y) { return texels->at(y * w + x); }};
+  }
+  // The film's one photograph and its copies.
+  static sc::RunTexture image(bool colors) {
+    const auto kind = colors ? pictures::Kind::Color : pictures::Kind::Numbers;
+    const gpu::TextureDesc d = pictures::texture(kind, 9, 6);
+    auto bytes = std::make_shared<std::vector<std::uint8_t>>(gpu::textureBytes(d));
+    pictures::write(kind, 9, 6, photo_pixels(), std::as_writable_bytes(std::span(*bytes)));
+    return {9, 6, d.levels, [bytes, colors](U level, U x, U y) {
+              std::size_t at = 0;
+              U w = 9, h = 6;
+              for (; level; --level) at += std::size_t(w) * h * 4, w = std::max(w / 2, 1u), h = std::max(h / 2, 1u);
+              Pixel p;
+              for (std::size_t k = 0; k < 4; ++k) {
+                const double v = bytes->at(at + (std::size_t(y) * w + x) * 4 + k) / 255.0;
+                p[k] = float(!colors || k == 3 ? v : v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4));
+              }
+              return bits(p);
+            }};
+  }
+
+  Call call_;
+  std::optional<sc::Module> module_;
+  std::vector<U> values_;
+  std::vector<sc::RunResource> resources_;
+  sc::Given given_;
+  std::unique_ptr<sc::Runner> runner_;
+};
+
+/// The furthest a part of a pixel is from what it should be, in steps of a half there, or `least` where those are finer.
+struct Off {
+  double by = 0;
+  std::string at;
+};
+Off off(const Picture& got, const Picture& want, double least) {
+  Off o;
+  for (std::size_t k = 0; k < got.size() * 4; ++k) {
+    const float a = got[k / 4][k % 4], b = want[k / 4][k % 4];
+    const double step = std::max(least, b == 0 ? 0x1p-24 : std::ldexp(1.0, std::max(std::ilogb(b), -14) - 10));
+    const double by = std::isfinite(a) ? std::fabs(a - b) / step : 1e9;
+    if (by > o.by) o = {by, std::to_string(k / 4 % kWide) + ", " + std::to_string(k / 4 / kWide) + " part " + std::to_string(k % 4) + ": " + std::to_string(a) + ", not " + std::to_string(b)};
+  }
+  return o;
+}
+Picture values_of(const std::vector<Bits>& all) {
+  Picture p;
+  for (const Bits& b : all) p.push_back({std::bit_cast<float>(b[0]), std::bit_cast<float>(b[1]), std::bit_cast<float>(b[2]), std::bit_cast<float>(b[3])});
+  return p;
+}
+
+// ---- What is checked ----
+
+TEST(Package, AShaderIsFoundByWhatACallNames) {
+  const Film& f = film();
+  ASSERT_TRUE(f.package) << f.error;
+  ASSERT_EQ(f.frame->effects.size(), 5u);
+  EXPECT_EQ(f.package->shaders().size(), 7u);  // each type once
+  for (const Call& c : f.frame->effects) {
+    const std::int64_t at = f.package->find(*c);
+    ASSERT_GE(at, 0);
+    EXPECT_FALSE(f.package->shaders()[std::size_t(at)].module->spirv.empty());
+    EXPECT_FALSE(f.package->shaders()[std::size_t(at)].module->msl.empty());
+    scene::ShaderCall other = *c;
+    other.program.bytes[0] ^= 1;
+    EXPECT_EQ(f.package->find(other), -1);
+  }
+  // Two packages of one job: what both have is there once, and nothing without shaders is joined.
+  const std::shared_ptr<const Package> two[] = {f.package, nullptr, f.package};
+  const auto both = Package::join(two);
+  ASSERT_TRUE(both);
+  EXPECT_EQ(both->shaders().size(), 7u);
+  EXPECT_EQ(both->generators(), f.package->generators());
+  EXPECT_FALSE(Package::join(std::span(two).subspan(1, 1)));
+  // What the engine wrote round them is in the epoch.
+  const ir::Hash epoch = ir::blake3(std::vector<std::uint8_t>{1});
+  EXPECT_EQ(render_epoch(epoch, nullptr), epoch);
+  EXPECT_NE(render_epoch(epoch, f.package.get()), epoch);
+}
+
+TEST(Package, TheGraphHasANodeForEachCall) {
+  const Film& f = film();
+  ASSERT_TRUE(f.package) << f.error;
+  const auto r = registry(f.package);
+  const auto all = build_today(*f.frame, *r, {{OutputKind::Rgba8}});
+  ASSERT_TRUE(all.graph) << all.errors.at(0).message;
+  std::map<std::string, int> kinds;
+  for (const Node& n : all.graph->nodes()) ++kinds[n.kind->id];
+  EXPECT_EQ(kinds["package.effect"], 4);
+  EXPECT_EQ(kinds["package.filter"], 1);
+  EXPECT_EQ(kinds["package.texel.half2"], 1);  // one paper for three that read it
+  EXPECT_EQ(kinds["package.texel.uint"], 1);
+}
+
+TEST(PackageGpu, EachPictureIsWhatTheCheckerReadsInTheCode) {
+  const Film& f = film();
+  ASSERT_TRUE(f.package) << f.error;
+  PLD_GPU_OPEN(device, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*device);
+  Drawer drawer(*device);
+  Drawer::Drawn before;
+  ASSERT_NO_FATAL_FAILURE(drawer.draw(1, before));
+  ASSERT_EQ(before.picture.size(), kWide * kHigh);
+  EXPECT_NE(before.picture.front(), before.picture.back());
+  for (std::size_t k = 1; k < 4; ++k) {
+    Drawer::Drawn now;
+    ASSERT_NO_FATAL_FAILURE(drawer.draw(k + 1, now));
+    ASSERT_EQ(now.picture.size(), before.picture.size());
+    const Picture want = values_of(Read(f.frame->effects[k]).all(kWide, kHigh, &before.picture));
+    // A device blends texels, and levels, in 256 steps, where the reading does it exactly.
+    const Off o = off(now.picture, want, k == 2 ? 1.0 / 256 : 0);
+    EXPECT_LE(o.by, k == 2 ? 2.0 : 1.0) << "effect " << k << " at " << o.at;
+    before = std::move(now);
+  }
+  // More values than are pushed: read from memory, which the checker's reading has no part of.
+  Drawer::Drawn many;
+  ASSERT_NO_FATAL_FAILURE(drawer.draw(5, many));
+  const std::vector<Bits> paper = Read(f.frame->effects[4]->textures.at(0).made).all(16, 8, nullptr);
+  Picture want = before.picture;
+  for (U y = 0; y < kHigh; ++y)
+    for (U x = 0; x < kWide; ++x) {
+      const float w[3] = {1.0f, float(1.0 - 0.1 * (x % 6)), 0.5f};
+      for (std::size_t p = 0; p < 3; ++p) {
+        float& v = want[y * kWide + x][p];
+        v = v * w[p] + std::bit_cast<float>(paper[(y & 7) * 16 + (x & 15)][p & 1]);
+      }
+    }
+  const Off o = off(many.picture, want, 0);
+  EXPECT_LE(o.by, 1.0) << "at " << o.at;
+  EXPECT_TRUE(tk::noErrors(*device));
+}
+
+TEST(PackageGpu, APictureIsTheSameDrawnInParts) {
+  const Film& f = film();
+  ASSERT_TRUE(f.package) << f.error;
+  PLD_GPU_OPEN(device, tk::options());
+  Drawer drawer(*device);
+  Drawer::Drawn whole, parts;
+  ASSERT_NO_FATAL_FAILURE(drawer.draw(5, whole));
+  ASSERT_NO_FATAL_FAILURE(drawer.draw(5, parts, 1000));
+  EXPECT_GT(parts.passes, whole.passes);
+  EXPECT_TRUE(tk::noErrors(*device));
+  PLD_GPU_COMPARES_KERNEL_BYTES(*device);
+  EXPECT_EQ(parts.picture, whole.picture);
+}
+
+TEST(PackageGpu, AShaderTooMuchForTheDeviceIsRefusedByName) {
+  // The thinnest strip of a Mac's picture is held to 25 ms at 600 fs an operation: 54 million at a pixel of this width.
+  ASSERT_TRUE(film().package) << film().error;
+  PLD_GPU_OPEN(device, tk::options());
+  for (const std::uint64_t operations : {50'000'000, 60'000'000}) {
+    Film costly = film();
+    const auto package = std::make_shared<Package>(*costly.package);
+    Shader& shader = const_cast<Shader&>(package->shaders()[std::size_t(package->find(*costly.frame->effects[0]))]);
+    S::BakedShaderT row;
+    shader.row->UnPackTo(&row);
+    row.operations = operations;
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(S::BakedShader::Pack(b, &row));
+    const auto bytes = std::make_shared<const flatbuffers::DetachedBuffer>(b.Release());
+    shader.row = {bytes, flatbuffers::GetRoot<S::BakedShader>(bytes->data())};
+    costly.package = package;
+    Drawer drawer(*device, package);
+    std::string why;
+    Drawer::Drawn out;
+    out.refused = &why;
+    ASSERT_NO_FATAL_FAILURE(drawer.draw(1, out, 0, costly));
+    if (operations == 50'000'000 || device->deviceClass() != gpu::DeviceClass::AppleTile) EXPECT_EQ(why, "");
+    else EXPECT_NE(why.find("the shader \"Backdrop\" may take 60000000 operations"), why.npos) << why;
+  }
+  EXPECT_TRUE(tk::noErrors(*device));
+}
+
+TEST(PackageGpu, TwoShotsOfOneShaderKeepTheirOwnCode) {
+  // The frame's height is in the code and not in what a call names.
+  const Film& f = film();
+  const Film tall(2 * kFrameHeight);
+  ASSERT_TRUE(f.package && tall.package) << f.error << tall.error;
+  ASSERT_EQ(f.frame->effects[0]->program, tall.frame->effects[0]->program);
+  const std::shared_ptr<const Package> both[] = {f.package, tall.package};
+  PLD_GPU_OPEN(device, tk::options());
+  Drawer apart(*device, tall.package), joined(*device, Package::join(both));
+  for (const Film* shot : {&f, &tall}) {
+    Drawer::Drawn alone, among;
+    ASSERT_NO_FATAL_FAILURE((shot == &tall ? apart : joined).draw(1, alone, 0, *shot));
+    ASSERT_NO_FATAL_FAILURE(joined.draw(1, among, 0, *shot));
+    PLD_GPU_COMPARES_KERNEL_BYTES(*device);
+    EXPECT_EQ(among.picture, alone.picture);
+  }
+  Drawer::Drawn small, large;
+  ASSERT_NO_FATAL_FAILURE(joined.draw(1, small, 0, f));
+  ASSERT_NO_FATAL_FAILURE(joined.draw(1, large, 0, tall));
+  EXPECT_NE(small.picture, large.picture);
+  EXPECT_TRUE(tk::noErrors(*device));
+}
+
+}  // namespace
+}  // namespace palladion::render::package

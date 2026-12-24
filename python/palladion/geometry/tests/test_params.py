@@ -10,11 +10,12 @@ import pytest
 
 import palladion.geometry as G
 from palladion import expr as X
-from palladion.geometry import arc, tips
+from palladion.geometry import arc, shapes, tips
 from palladion.geometry._params import params_of
 from palladion.ir.diagnostics import DiagnosticError
 
-CLASSES = sorted({*(getattr(G, n) for n in G.__all__), arc.TipableVMobject, tips.ArrowTip},
+# Those of `shapes` are made once from other shapes, and refuse one that varies themselves (test_shapes.py).
+CLASSES = sorted({*(getattr(G, n) for n in G.__all__ if n not in shapes.__all__), arc.TipableVMobject, tips.ArrowTip},
                  key=lambda c: c.__name__)
 
 

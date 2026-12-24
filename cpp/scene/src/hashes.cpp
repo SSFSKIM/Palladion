@@ -9,10 +9,11 @@ namespace palladion::scene {
 
 static_assert(sizeof(Vec2) == 8 && sizeof(Mat4) == 64, "points and matrices are hashed as stored");
 
-Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Bytes* preimage) {
+Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Bytes* preimage, std::span<const float> widths) {
   Encoder e(kPath32Domain, preimage);
   e.count(verbs).raw(verbs.data(), verbs.size());
   e.count(points).raw(points.data(), points.size() * sizeof(Vec2));
+  if (!widths.empty()) e.count(widths).raw(widths.data(), widths.size_bytes());
   return e.done();
 }
 
@@ -51,6 +52,7 @@ void draw2_parts(Encoder& e, const Draw2& d) {
   if (d.picture) {
     const PictureUse& u = *d.picture;
     e.hash(u.soft ? u.soft->hash : u.image).u8(picture_byte(u)).raw(u.place.data(), sizeof u.place);
+    if (u.kept != 0) e.f32(u.kept);
   }
 }
 
@@ -98,27 +100,60 @@ Hash stop_list_hash(const StopList& l, Bytes* preimage) {
   return e.done();
 }
 
-Hash draw3_leaf(const Draw3& d, Bytes* preimage) {
-  Encoder e(kDraw3Domain, preimage);
-  e.u8(std::uint8_t(d.kind));
+std::size_t draw3_length(const Draw3& d) {
+  std::size_t n = 8 + kDraw3Domain.size() + 1 + 32 + 8 + sizeof(Pose) * d.model.size() + 36 + 3;
+  if (d.kind != Draw3::Kind::Mesh) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16;
+  if (d.color_by) n += 1 + 8 + 32 + 4;
+  if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
+  return (n + 63) / 64 * 64;
+}
+
+void put_draw3(const Draw3& d, std::uint8_t* out) {
+  static_assert(sizeof(Pose) == sizeof(Mat4) + sizeof(Vec3d), "a pose is its parts' bytes in order");
+  std::uint8_t* q = out;
+  const auto raw = [&q](const void* p, std::size_t n) {
+    if (n) std::memcpy(q, p, n);
+    q += n;
+  };
+  const auto put = [&raw](const auto& v) { raw(&v, sizeof v); };
+  const auto vec = [&](const auto& v) { put(std::uint64_t(v.size())), raw(v.data(), sizeof(v[0]) * v.size()); };
+  const auto byte = [&q](unsigned v) { *q++ = std::uint8_t(v); };
+  put(std::uint64_t(kDraw3Domain.size())), raw(kDraw3Domain.data(), kDraw3Domain.size());
+  byte(unsigned(d.kind));
   if (d.kind == Draw3::Kind::Mesh) {
-    e.hash(d.mesh);
+    put(d.mesh);
   } else {
     const Kernel& k = d.kernel;
-    e.hash(k.kernel);
-    e.count(k.outputs);
-    for (std::uint32_t o : k.outputs) e.u32(o);
-    e.u32(k.leaf_count);
-    e.count(k.params).raw(k.params.data(), 4 * k.params.size());
-    e.u32(k.u_samples).u32(k.v_samples).f32s(k.domain);
+    put(k.kernel), vec(k.outputs), put(k.leaf_count), vec(k.params), put(k.u_samples), put(k.v_samples), put(k.domain);
   }
-  e.count(d.model).raw(d.model.data(), sizeof(Mat4) * d.model.size());
+  vec(d.model);
   const Material& m = d.material;
-  e.f32s(m.base_color).f32(m.metalness).f32(m.roughness).f32s(m.emission);
-  const bool shadowless = !d.casts_shadows && d.domain == schema::RadiometricDomain::SceneReferred;
-  e.u8(d.translucent ? 1 : 0).u8(std::uint8_t(d.domain)).u8(std::uint8_t((d.double_sided ? 1 : 0) | (shadowless ? 2 : 0)));
-  if (const auto& c = d.color_by)  // absent: the bytes from before it
-    e.u8(std::uint8_t(c->value)).f32(c->low).f32(c->high).hash(c->stops ? c->stops->hash : Hash{}).f32(c->share);
+  put(m.base_color), put(m.metalness), put(m.roughness), put(m.emission);
+  byte(d.translucent), byte(unsigned(d.domain));
+  byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u));
+  if (const auto& c = d.color_by)
+    byte(unsigned(c->value)), put(c->low), put(c->high), put(c->stops ? c->stops->hash : Hash{}), put(c->share);
+  if (!d.maps.empty()) {
+    put(std::uint64_t(d.maps.size())), put(d.cut);
+    for (const SurfaceMap& i : d.maps) {
+      byte(unsigned(i.kind)), put(i.image), byte(unsigned(i.wrap_u)), byte(unsigned(i.wrap_v)), byte(i.uv_set);
+      byte(i.pixelated), byte(i.alpha), put(i.strength), put(i.to_image);
+    }
+  }
+  std::memset(q, 0, draw3_length(d) - std::size_t(q - out));
+}
+
+Hash draw3_hash(const Draw3& d, Bytes* preimage) {
+  Bytes b(draw3_length(d));
+  put_draw3(d, b.data());
+  const Hash h = ir::blake3(b);
+  if (preimage) *preimage = std::move(b);
+  return h;
+}
+
+Hash run3_hash(std::span<const Hash> draws, Bytes* preimage) {
+  Encoder e(kRun3Domain, preimage);
+  e.count(draws).hashes(draws);
   return e.done();
 }
 
@@ -131,6 +166,7 @@ Hash card_leaf(const Card& c, Bytes* preimage) {
   Encoder e(kCardDomain, preimage);
   e.count(c.plane).raw(c.plane.data(), sizeof(Mat4) * c.plane.size());
   e.u8(std::uint8_t(c.domain)).hash(c.content ? c.content->hash : Hash{});
+  if (c.still) e.u8(1);  // else the bytes from before it
   return e.done();
 }
 
@@ -159,15 +195,16 @@ bool usual_light(const Scene3& s) {
 }  // namespace
 
 Hash scene3_hash(const Scene3& s, Bytes* preimage) {
-  const Hash draws =
-      list2_hash(kDraw3ListDomain, s.draws.size(), [&](std::size_t i) -> const Hash& { return s.draws[i].leaf; });
+  PieceList list;
+  for (const Scene3::Placed& p : s.runs) list.add(p.run->leaves);
+  const Hash draws = list.done(kDraw3ListDomain);
   const Hash cards =
       list2_hash(kCardListDomain, s.cards.size(), [&](std::size_t i) -> const Hash& { return s.cards[i].leaf; });
   Encoder e(kScene3Domain, preimage);
   e.count(s.lamps);
   for (const Lamp& l : s.lamps) e.f32s(l.value.at(0).direction).f32s(l.value.at(0).color).f32(l.value.at(0).strength);
   e.f32s(s.sky.at(0).overhead);
-  e.hash(draws).hash(cards);
+  e.raw(s.origin.data(), sizeof s.origin).hash(draws).hash(cards);
   if (usual_light(s)) return e.done();  // the bytes from before the rest of it
   const std::size_t steps = light_steps(s).value_or(1);  // whoever takes light from outside asks this first
   e.u64(steps);
@@ -194,14 +231,61 @@ Hash overlay_list_hash(std::span<const Draw2* const> draws, Bytes* preimage) {
 }
 
 Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& list, Bytes* preimage,
-                       const std::optional<Vec3>& base, std::span<const DrawGroup> groups) {
+                       const std::optional<Vec3>& base, std::span<const DrawGroup> groups, bool over_scene) {
   Encoder e(kOverlayStepDomain, preimage);
-  e.u8(std::uint8_t((header ? 1 : 0) | (base ? 2 : 0) | (groups.empty() ? 0 : 4)));
+  e.u8(std::uint8_t((header ? 1 : 0) | (base ? 2 : 0) | (groups.empty() ? 0 : 4) | (over_scene ? 8 : 0)));
   if (header) e.raw(header->transform.data(), sizeof header->transform).raw(&header->stroke_scale, sizeof(double));
   if (base) e.f32s(*base);
   if (!groups.empty()) groups_parts(e, groups);
   e.hash(list);
   return e.done();
+}
+
+void PieceList::end_piece(std::span<const Hash> leaves) {
+  Encoder e(kLeafPieceDomain);
+  pieces_.push_back(e.hashes(leaves).done());
+}
+
+void PieceList::add(std::span<const Hash> leaves) {
+  count_ += leaves.size();
+  for (std::size_t from = 0; from < leaves.size();) {
+    std::size_t to = from;
+    while (to < leaves.size() && !ends_piece(leaves[to])) ++to;
+    const bool ends = to < leaves.size();
+    const auto part = leaves.subspan(from, to + ends - from);
+    if (ends && open_.empty()) {
+      end_piece(part);
+    } else {
+      open_.insert(open_.end(), part.begin(), part.end());
+      if (ends) end_piece(open_), open_.clear();
+    }
+    from = to + ends;
+  }
+}
+
+void PieceList::add(const LeafStretch& s) {
+  const std::span<const Hash> leaves = s.leaves;
+  add(leaves.first(s.begin));  // to a cut, where there are pieces
+  pieces_.insert(pieces_.end(), s.pieces.begin(), s.pieces.end());
+  count_ += s.end - s.begin;
+  add(leaves.subspan(s.end));
+}
+
+Hash PieceList::done(std::string_view domain, Bytes* preimage) {
+  if (!open_.empty()) end_piece(open_), open_.clear();
+  return list_root(domain, count_, pieces_, preimage);
+}
+
+void make_pieces(LeafStretch& s) {
+  s.pieces.clear();
+  const auto first = std::find_if(s.leaves.begin(), s.leaves.end(), ends_piece);
+  s.begin = s.end = first == s.leaves.end() ? 0 : std::uint32_t(first - s.leaves.begin() + 1);
+  for (std::uint32_t k = s.begin; k < s.leaves.size(); ++k) {
+    if (!ends_piece(s.leaves[k])) continue;
+    Encoder e(kLeafPieceDomain);
+    s.pieces.push_back(e.hashes(std::span<const Hash>(s.leaves).subspan(s.end, k + 1 - s.end)).done());
+    s.end = k + 1;
+  }
 }
 
 Hash list_root(std::string_view domain, std::uint64_t leaves, std::span<const Hash> groups, Bytes* preimage) {
@@ -211,10 +295,42 @@ Hash list_root(std::string_view domain, std::uint64_t leaves, std::span<const Ha
 }
 
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps, Bytes* preimage,
-                     schema::Look look) {
+                     schema::Look look, std::span<const std::shared_ptr<const ShaderCall>> effects) {
   Encoder e(kSectionsDomain, preimage);
   e.hash(view).hash(scene3).count(overlay_steps).hashes(overlay_steps);
-  if (look != schema::Look::Film) e.u8(std::uint8_t(look));
+  if (look != schema::Look::Film || !effects.empty()) e.u8(std::uint8_t(look));
+  if (!effects.empty()) {
+    e.count(effects);
+    for (const auto& c : effects) e.hash(c ? c->hash : Hash{});
+  }
+  return e.done();
+}
+
+Hash shader_program_hash(const Hash& source, std::string_view type_name, const Hash& module, std::string_view compiler,
+                         Bytes* preimage) {
+  Encoder e(kShaderProgramDomain, preimage);
+  e.hash(source).count(type_name).raw(type_name.data(), type_name.size());
+  e.hash(module).count(compiler).raw(compiler.data(), compiler.size());
+  return e.done();
+}
+
+std::uint32_t shader_seed(const Hash& source, std::string_view type_name, Bytes* preimage) {
+  Encoder e(kShaderSeedDomain, preimage);
+  e.hash(source).count(type_name).raw(type_name.data(), type_name.size());
+  const Hash h = e.done();
+  return std::uint32_t(h.bytes[0]) | std::uint32_t(h.bytes[1]) << 8 | std::uint32_t(h.bytes[2]) << 16 | std::uint32_t(h.bytes[3]) << 24;
+}
+
+Hash shader_call_hash(const ShaderCall& c, Bytes* preimage) {
+  Encoder e(kShaderCallDomain, preimage);
+  e.u8(std::uint8_t(c.point)).hash(c.program).count(c.values);
+  for (const std::uint32_t v : c.values) e.u32(v);
+  e.count(c.textures);
+  for (const ShaderCall::Texture& t : c.textures) e.present(bool(t.made)).hash(t.made ? t.made->hash : t.image);
+  e.count(c.samplers);
+  for (const ShaderCall::Sampler& s : c.samplers) e.present(s.smooth).u8(std::uint8_t(s.u)).u8(std::uint8_t(s.v));
+  if (c.point == schema::ShaderPoint::DataTexel) e.u8(std::uint8_t(c.format)).u32(c.width).u32(c.height);
+  if (c.point == schema::ShaderPoint::FrameFilter) e.u8(std::uint8_t(c.reach_unit)).f32(c.reach);
   return e.done();
 }
 

@@ -139,7 +139,7 @@ def _beneath(source, out, page, group, skip=frozenset()) -> None:
         for child in original.children:
             if id(child) in skip or not group and not isinstance(child, core.Glyph):
                 continue
-            if isinstance(child, _Paint):  # what paints a shape has no extent
+            if child.casts is not None or isinstance(child, _Paint):  # what paints a shape, or a shape casts, has no extent
                 continue
             if not child.children and child.KIND in (fb.NodeKind.Tracker, fb.NodeKind.AudioStemNode):
                 continue

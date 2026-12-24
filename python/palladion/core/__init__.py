@@ -6,9 +6,12 @@ and C3's, built on these.
 from .nodes import (FROM_CURRENT, Avoid, Camera, ColorBy, Dash, Equation, ExprPath, Flex, Glyph, GradientStop, Grid,
                     GridTrack, Group, ImagePaint, LatticeLines, LayoutPose, Light, LinearGradient, LinearPath, Morph, Node,
                     PaintUse, ParametricCurve, Path, PathSwitch, RadialGradient, SampledCurve, SoftPicture, StepTrail, StopList,
-                    Surface, SurfaceKeywordWarning, SurfaceLines, Text, TextStyle, Tracker, Updater, WholePicture)
+                    Surface, SurfaceKeywordWarning, SurfaceLines, Text, TextStyle, Tracker, Updater, WholePicture,
+                    object_of)
 from .properties import LINEAR, PLACING, UNPLACED
 from .scene import Blob, Scene
+from .shaders import Shader, ShaderValue
+from .tables import Table
 from .timing import SCENE_START, Flicks, to_flicks
 
 __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "SampledCurve", "Text", "Equation", "TextStyle",
@@ -16,4 +19,5 @@ __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "Sampled
            "SCENE_START",
            "ExprPath", "LinearPath", "PathSwitch", "LatticeLines", "Morph", "Dash", "Glyph", "Tracker", "GridTrack", "LayoutPose", "Avoid", "Updater",
            "StepTrail", "ColorBy", "PaintUse", "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture",
-           "WholePicture", "ImagePaint", "LINEAR", "PLACING", "UNPLACED"]
+           "WholePicture", "object_of", "ImagePaint", "LINEAR", "PLACING", "UNPLACED",
+           "Shader", "ShaderValue", "Table"]

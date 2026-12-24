@@ -1,0 +1,40 @@
+// The shaders a package brings with it (package.fbs Shader; C12 N6): what a scene may state of one, and what of it the
+// build has to have made.
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "palladion/ir/diagnostics.h"
+#include "palladion/ir/schema.h"
+
+namespace palladion::eval {
+
+/// Each Shader and ShaderValue node by what it names and where it lies, Composition.effects, and, for a shader with its
+/// row in Baked.shaders, its values, textures and samplers against its fields: every field given once, in as many numbers
+/// as its type has. SHADER_INVALID; SHADER_FIELD for a field.
+bool check_shaders(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+
+/// The place in Baked.shaders of what the build made of Shader node `node`'s source, or -1.
+std::int64_t baked_shader(const schema::ScenePackage& package, std::uint32_t node);
+
+/// The Shader nodes `Composition.effects` leads to, itself and through the textures they read, each after those it reads.
+/// The package has passed check_shaders.
+std::vector<std::uint32_t> shaders_in_use(const schema::Composition& composition);
+
+/// Whether a field holds numbers, which ShaderValue nodes give.
+inline bool holds_numbers(schema::ShaderFieldType t) {
+  return t == schema::ShaderFieldType::Float || t == schema::ShaderFieldType::Int || t == schema::ShaderFieldType::Uint ||
+         t == schema::ShaderFieldType::Bool;
+}
+
+/// A number of the scene as the 32 bits a field of this type holds: a float's; the nearest integer, ties to even, as far
+/// as the type reaches; 1 for a bool that is not 0. `given` is finite.
+std::uint32_t field_bits(schema::ShaderFieldType type, double given);
+
+/// Why these bytes are no ShaderSource, or nothing.
+std::string shader_source_problem(std::span<const std::uint8_t> bytes);
+
+}  // namespace palladion::eval

@@ -54,7 +54,7 @@ _BOX_READS = frozenset({
     "width", "height", "depth"})
 _PAINT, _POINTS = frozenset({"paint"}), frozenset({"points"})
 # The properties of a node that say nothing of where it is, how large or of what shape.
-_PAINTED = frozenset({"fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "opacity",
+_PAINTED = frozenset({"fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "opacity", "layer_opacity",
                       "base_color", "visible", "z_index"})
 _PLACING = frozenset({"box", "points"})  # what a placement moves: every read but paint
 # The reads a translation leaves as they were: on an object placed by avoidance as a whole (it,
@@ -481,7 +481,7 @@ class ScriptState:
         self._read: dict = {}  # id -> each node that what the film holds reads
         self._walked: set = set()  # the ids of the values `_reads` has been through
         self._scene = weakref.ref(scene)
-        self._include(scene._handles)
+        self._include(scene._handles + scene._effect_handles())
         self.put = {id(h): h for h in scene._handles}  # what was put on the stage by itself, and is there
         self.memo: dict = {}  # copy_placed's memo: id(real handle or node) -> its shadow
         self.pinned: list = []  # every real a shadow or a mark names, alive as long as the state
@@ -661,7 +661,7 @@ class ScriptState:
             target = e.owner
             node = getattr(target, "node", None)
             if (not isinstance(node, Tracker) or target.channel != "property" or
-                    target.property != Tracker.value.pid or id(node) in writing or node.clips("value")):
+                    target.property != type(node).value.pid or id(node) in writing or node.clips("value")):
                 return None
             key = id(node), target.component
             if key in held:
@@ -1373,7 +1373,12 @@ class ScriptState:
         if self._occupants is not None:
             from .lens import at_script_cut
 
-            now = at_script_cut(item, self._occupants)
+            try:
+                now = at_script_cut(item, self._occupants)
+            except NotImplementedError:
+                if "_placements" not in vars(item):
+                    raise
+                return _Leaf(item, _Decision.unknown("puts back a layout one of whose items a play replaced"), place, item, end)
         return _Leaf(now, self._decide(now, end), place, item, end)
 
     def _leaves(self, item, out: list, *, end, place=None) -> None:
@@ -1513,6 +1518,7 @@ class ScriptState:
         from palladion.morph.transform import ReplacementTransform, Transform
         from palladion.plot.bars import GrowBars
         from palladion.tex.changing import ChangeDecimalToValue
+        from palladion.three_d.motion import ModelMotion
 
         from .animation import Hold, Wait
 
@@ -1670,6 +1676,9 @@ class ScriptState:
                 return _uncovered(r, (0, 1))
 
             return _Decision.edit(item.mobjects[0], [item.path])
+        if kind is ModelMotion:
+            # Not Manim's. Each part stands where the file has it at `rate_func(1)`, whatever that is.
+            return _Decision.edit(item.mobjects[0], [])
         return _Decision.unknown("is not among the animations whose end this build knows at the script's line")
 
     def _settle(self, leaf: _Leaf) -> bool:

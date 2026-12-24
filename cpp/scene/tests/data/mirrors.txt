@@ -17,23 +17,24 @@
 # Source, which neither walk paints. A snapshot holds no picture: the description's oracle alone holds the writer to one.
 # N1 D2 read (c12/n1-path-lanes): narrowed_path writes into a path it is given, whose vectors it empties first; what it
 # writes is the same.
-# C3 (schema 46; N1's read of it is owed): the paint order is eval's one walk (paint_order.h), which the writer's full
+# C3 (schema 50; N1's read of it is owed): the paint order is eval's one walk (paint_order.h), which the writer's full
 # walk calls too and its kept one is checked against; a paint step waits for the parents of the nodes its own may be
 # ordered by, is needed with them, and varies as they come and go (not as they fade); Skew is one more property of the
 # transform.
-# C3 with C2 (schema 46 with 42 and 43): a picture is what a node's place holds, so one that stands beside another is in that one's
-# groups and pictures with the fades of those it leaves (groups.h; writer.cpp make_content; the graph's picture waits).
-frame_snapshot.cpp	954a9cac9c5de16dadf88be2e1fb9458
+# C3 with C2: a picture is what a node's place holds, so one that stands beside another is in that one's groups and
+# pictures with the fades of those it leaves, LayerOpacity's and the Opacity of a group that fades as one (groups.h;
+# writer.cpp make_content; the graph's picture waits).
+frame_snapshot.cpp	696006b591b3a59d9f435701616d4b82
 static_path.cpp	6719215c7b42dc4cde2d622b13708cbd
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
 # C2 read (schema 42): a box read counts its group's content, no clip or mask of it; both regions take content_of.
-facts_through_reads	3007718338d95498b6e17a0c6cad8901
+facts_through_reads	96f52c4618a2869465d7f670be122c69
 # N1 D2 read (c12/n1-eval-open): read_graph orders its steps through earliest_ready_order, the heap's order exactly,
 # and walks only the roots that reach a read; every edge, every step's reads and the order are the same.
-read_graph	867780739821f0be1aa3638233f81187
+read_graph	5c4e58f3b89657160bdf9585c56efda1
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -45,6 +46,9 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # D2 read (#811, schema 40): both also give the box a gradient lies in, which the memo and the worker carry.
 # D2 read (as frame_snapshot.cpp above): a sampling's distances are put in shares of the frame from its tolerance
 # alone, which the memo's key holds, and lie in the path, which its value holds.
-run_geometry	51edfe63700b7e5130ceee7c9f8be755
+# C5 read (schema 48): a value of a table has its table's times (facts_through_reads); only a column's formula reads one, and
+# no step evaluates that yet.
+# N1 D2 read (c12/n1-shots): a surface's bounds convert the reads the surface has, not all of the scene's; same bounds.
+run_geometry	03e4c7f0d67b5b959f00b14d122d04a4
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

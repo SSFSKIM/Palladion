@@ -67,6 +67,7 @@ class GrowFromPoint(Recorded):
         if not by_parts:
             self._start(target)
         if self.point_color is not None:
+            target._keeps_pictures = True  # as `Indicate`'s
             target.set_color(self.point_color)
 
     def _set_up(self) -> dict:

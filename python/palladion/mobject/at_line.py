@@ -45,6 +45,11 @@ class _Stop(BaseException):
     """The call under way is about to write what the film holds."""
 
 
+class FilmHolds(NotImplementedError):
+    """Raised by `.animate` where what the film holds of an object is one from its first frame to its last, so a line
+    after a play has no other way to change it (`change`)."""
+
+
 def script():
     """The script state (`timeline.script_state`) of the scene whose play came before this line, or None:
     before a play, and in the package's own work."""
@@ -89,12 +94,20 @@ def regrouping(group):
     return Regrouping(state, group)
 
 
+def _caller():
+    """The frame that called the method that asks, or set the attribute: past the `__setattr__` of its object."""
+    frame = sys._getframe(2)
+    while frame.f_code.co_name == "__setattr__":
+        frame = frame.f_back
+    return frame
+
+
 def _made_at_line(fn, name: str, *, setter: bool = False):
     @functools.wraps(fn)
     def edit(self, *args, **kwargs):
         global _HELD
         if plain_reads.HOOK[0] is None or _HELD is not None or "_real" in self.__dict__ or \
-                _internal(sys._getframe(1).f_code.co_filename) or (state := script()) is None or \
+                _internal(_caller().f_code.co_filename) or (state := script()) is None or \
                 (held := state.holds(self)) is None:
             return fn(self, *args, **kwargs)
         if (name in _MEMBERS or name in ("__iadd__", "__isub__") and self.node is None) and not self._owns_members() \
@@ -161,7 +174,8 @@ def _only_read(made) -> bool:
     if "_views" not in getattr(made, "__dict__", ()):
         return made is None
     return not made._layout_calls and not any(
-        v._ops or v._paint or v._values or v.__dict__.get("_says") for v in made._views.views.values())
+        v._ops or v._paint or v._values or v.__dict__.get("_says") or v.__dict__.get("_casts_become")
+        for v in made._views.views.values())
 
 
 def item_of(fn, args, kwargs):
@@ -217,6 +231,8 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
                 return _followed(handle, name, args, kwargs, setter)
             if not _leans(chain):
                 return chain
+        except FilmHolds:
+            raise
         except (NotImplementedError, TypeError, DiagnosticError) as e:
             refused = e
     if name in _MEMBERS and handle._owns_members():
@@ -343,6 +359,7 @@ def _worked_out(h, name: str, args, kwargs, setter: bool):
 
 # -- a value from here on --------------------------------------------------------------------------
 _NOT_FOLLOWED = {"visible", "z_index", "set_z_index", "add_updater", "remove_updater", "become", "set_order"} | _MEMBERS
+_CASTS = {"set_shadow", "set_glow", "set_blur"}
 
 
 def _follow_something(args) -> bool:
@@ -414,6 +431,15 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     for x in h.get_family():
         lie_flat(x, False)
     state = script()
+    if name in _CASTS:  # what it casts lies beside it, and a chain makes that
+        chain = getattr(h.animate(run_time=0), name)(*args, **kwargs)
+        ends = [x for v in chain._views.views.values() for x in v.__dict__.get("_cast_ends", {}).values()]
+        now = h.copy() if state is None else state.copy_for(h, name)
+        getattr(now, name)(*args, **kwargs)
+        item = Follows(h, [(h, n, prop, value, n.base(prop)) for n, prop, value in ends], now,
+                       list(zip(h.get_family(), now.get_family())), name)
+        item._read_at_line = name
+        return item
     was, now, moved = (h.copy() if state is None else state.copy_for(h, name, placing=True) for _ in range(3))
     # the axes on which it is not known here where it stands, and those of them on which it goes by that
     unknown, kept = tuple(state.unplaced(h)) if state is not None and h.node is not None else (), ()

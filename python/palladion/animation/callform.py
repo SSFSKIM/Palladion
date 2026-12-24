@@ -56,6 +56,7 @@ class _Record:
     from palladion.mobject.animate import _View as _V
 
     _box = _V._box
+    _edits_so_far = _V._edits_so_far
     _turned_box = _V._turned_box
     _owner_views = _V._owner_views
     _shift_own = _V._shift_own
@@ -296,12 +297,12 @@ class Call:
                                        "declared, whose own paint the bake does not record yet."))
 
     def _refuse_gradient(self, h, name: str, verb: str, value=None) -> None:
-        from palladion.paint.gradients import Gradient
+        from palladion.paint.gradients import Paint
         from palladion.paint.node import paint_of, part_of
 
         if name.endswith("color") and h._paints() and (
-                isinstance(value, Gradient) or paint_of(h.node, part_of(name)) is not None):
-            self.refuse(UpdaterRefused(f"{self.who()} {verb} the {name} of {h!r}, which is a gradient. A gradient's own "
+                isinstance(value, Paint) or paint_of(h.node, part_of(name)) is not None):
+            self.refuse(UpdaterRefused(f"{self.who()} {verb} the {name} of {h!r}, which is a gradient or a picture. A gradient's own "
                                        "numbers may follow a value: give the shape one once, as "
                                        "`P.LinearGradient(interpolate_color(a, b, tracker.value), c)`."))
 
@@ -330,6 +331,15 @@ class Call:
         from palladion.mobject.values import fold
 
         self.view(h)._values["value"] = tuple(fold(c) for c in components)
+
+    def number(self, h, name: str):
+        r = self.view(h)
+        return r._values[name][0] if name in r._values else self.read(h.node, name)[0]
+
+    def set_number(self, h, name: str, value) -> None:
+        from palladion.mobject.values import fold
+
+        self.view(h)._values[name] = (fold(value),)
 
     def z_index(self, h):
         self._require_drawing(h, "z_index")

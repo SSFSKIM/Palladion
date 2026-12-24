@@ -195,6 +195,8 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
       s.tween(low, P::ZIndex, span(3, 8), constant({0}), constant({5}));
       s.tween(mask, P::Opacity, span(5, 5), constant({1}), constant({0}));
       s.tween(low, P::Translation, span(2, 7), constant({0, 0, 0}), constant({2, 1, 0}));
+      s.tween(cut, P::Opacity, span(4, 5), constant({1}), constant({0.5}));  // its picture's, by the mask
+      s.tween(inner, P::Opacity, span(6, 5), constant({1}), constant({0.5}));
       auto box = std::make_unique<S::ReadT>();  // the mask follows what its group shows
       box->node = box->frame = cut;
       box->channel = S::ReadChannel::PointsBox;
@@ -220,14 +222,12 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
       return desc ? desc->overlay[0]->groups : std::vector<DrawGroup>{};
     };
     const auto first = of(0), later = of(19);
-    ASSERT_EQ(first.size(), 4u);
-    EXPECT_EQ(first[0].opacity, 1.0f);
-    EXPECT_TRUE(first[0].isolate);
-    EXPECT_TRUE(first[1].clipped);
-    EXPECT_EQ(first[1].mask, MaskKind::Luminance);
-    EXPECT_EQ(first[1].blend, S::BlendMode::Multiply);
-    EXPECT_TRUE(first[2].isolate);
-    EXPECT_EQ(first[3].blend, S::BlendMode::Screen);  // of a fill and a stroke together
+    ASSERT_EQ(first.size(), 3u);  // the fade is at 1, and nothing blends in it
+    EXPECT_TRUE(first[0].clipped);
+    EXPECT_EQ(first[0].mask, MaskKind::Luminance);
+    EXPECT_EQ(first[0].blend, S::BlendMode::Multiply);
+    EXPECT_TRUE(first[1].isolate);
+    EXPECT_EQ(first[2].blend, S::BlendMode::Screen);  // of a fill and a stroke together
     ASSERT_EQ(later.size(), 4u);
     EXPECT_EQ(later[0].opacity, 0.25f);
     EXPECT_EQ(later[1].clipped, !moving);
@@ -270,6 +270,7 @@ TEST(SceneCorpus, PicturesOfNodes) {
     s.tween(walker, P::Translation, span(1, 7), constant({0, 0, 0}), constant({4, 1, 0}));
     s.tween(arm, P::Angle, span(8, 3), constant({0}), constant({1}));
     s.tween(walker, P::Opacity, span(12, 2), constant({1}), constant({0.5}));
+    s.tween(inner, P::Opacity, span(8, 3), constant({1}), constant({0.25}));  // whole, in the frame and in the pictures
     const E there = select(lt(s.b.time(), s.b.constant(16.0 / 60)), s.b.constant(1.0), s.b.constant(0.0));
     s.base(walker, P::Visible, expr({there.id}));
     // The badge: its ink is a source, and what is painted is its blur, which holds a picture of its own.
@@ -282,7 +283,12 @@ TEST(SceneCorpus, PicturesOfNodes) {
     s.whole_picture(badge, blur);
     s.tween(badge, P::Translation, span(10, 4), constant({0, 0, 0}), constant({-3, 0, 0}));
     const auto photo = shape(view);
-    s.paint_with(photo, true, s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 128}), false, view), S::PaintUnit::Box);
+    const auto print = s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 128}), false, view);
+    s.paint_with(photo, true, print, S::PaintUnit::Box);
+    // It is there again across and mirrored along, and slides and turns within its box.
+    nodes[print]->kind.AsImagePaint()->wrap_u = S::Spread::Repeat, nodes[print]->kind.AsImagePaint()->wrap_v = S::Spread::Reflect;
+    s.tween(print, P::Translation, span(4, 8), constant({0, 0, 0}), constant({1, 0.5, 0}));
+    s.tween(print, P::Angle, span(8, 4), constant({0}), constant({std::numbers::pi / 2}));
     span.finish(20);
     auto built = build(s);
     ASSERT_TRUE(built);
@@ -338,6 +344,12 @@ TEST(SceneCorpus, PicturesOfNodes) {
     // The image stands upright in its user's box, (-1, -1) to (1, 1): its first pixel's corner is the box's upper left one.
     EXPECT_EQ(first[3].place, (Affine2d{1, 0, 0, -2, -1, 1}));
     EXPECT_FALSE(first[3].image.is_zero());
+    EXPECT_EQ(first[3].wrap_u, S::Spread::Repeat);
+    EXPECT_EQ(first[3].wrap_v, S::Spread::Reflect);
+    // At 12 it has gone a whole picture across and half of one up, and stands a quarter turned about its lower left corner:
+    // a pixel to the right is one up. The box is two wide and high.
+    const Affine2d turned{0, 1, 2, 0, -1, 0};
+    for (std::size_t k = 0; k < 6; ++k) EXPECT_NEAR(waved[3].place[k], turned[k], 1e-12) << k;
   }
 }
 
@@ -1901,12 +1913,7 @@ TEST(SceneCorpus, LayersAndPicturesHoldWhatStandsInThem) {
           }
           joined += !o.holds(source, i);
           if (o.nodes[i].part == S::Part::Clip) continue;
-          double opacity = 1;
-          for (std::uint32_t a = i; !o.holds(a, source); a = std::uint32_t(o.nodes[a].parent)) {
-            opacity *= value(a, P::Opacity);
-            if (o.nodes[a].part == S::Part::Mask) break;  // none from above its group
-          }
-          EXPECT_NEAR(x.opacity, opacity, 1e-6) << where << " source " << source << " node " << i;
+          EXPECT_NEAR(x.opacity, o.within(i, std::size_t(f), source), 1e-6) << where << " source " << source << " node " << i;
         }
         for (std::uint32_t i = 1; i < count; ++i)
           departed += i != source && o.nodes[i].draws && o.holds(source, i) && o.shown(i, std::size_t(f)) &&
@@ -1914,9 +1921,10 @@ TEST(SceneCorpus, LayersAndPicturesHoldWhatStandsInThem) {
 
         std::vector<DrawGroup> runs;
         const std::vector<std::uint32_t> held = o.place(source, std::size_t(f));
-        for (OrderScene::Group g : o.groups(want, std::size_t(f))) {
+        for (OrderScene::Group g : o.groups(want, std::size_t(f), source)) {
           if (g.node == source) {  // its fade, its mode and what it left are its user's
-            g.opacity = 1, g.blend = S::BlendMode::Normal, g.isolate = o.nodes[source].isolates;
+            g.opacity = 1, g.blend = S::BlendMode::Normal;
+            g.isolate = o.nodes[source].isolates && (g.clipped || o.mixes(source));
             if (!g.clipped && !g.isolate && g.mask == S::MaskKind::None) continue;
           } else if (std::find(held.begin(), held.end(), g.node) != held.end()) {
             continue;

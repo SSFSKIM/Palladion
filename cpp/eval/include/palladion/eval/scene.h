@@ -150,6 +150,8 @@ struct EvaluatedPath {
     Dashes,
   };
   Refusal refusal = Refusal::Unresolved;  // read only where `complete` is false
+  /// None, or for each point the stroke's width there as a share of StrokeWidth (resources.fbs PathData).
+  std::vector<double> widths = {};
   /// Of an Unresolved curve: how far it is from its points, and where.
   struct Loose {
     /// No finite point of it was found at this instant: a frame that shows it draws nothing of it. Set by
@@ -248,10 +250,12 @@ struct EvaluatedPaint {
   bool tinted = false, inverse = false, pixelated = false;
   ir::Hash image;
   std::array<std::uint32_t, 2> size{};  // the image's, in pixels
+  schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // past the image's edges
 };
-/// What a node's fill and stroke use, each absent where its own colour paints it.
+/// What a node's fill and stroke use, each absent where its own colour paints it, and what a surface's maps do, by kind.
 struct NodePaints {
   std::optional<EvaluatedPaint> fill, stroke;
+  std::vector<EvaluatedPaint> maps;
 };
 
 struct EvaluatedNode {
@@ -264,6 +268,9 @@ struct EvaluatedNode {
   std::array<std::array<double, 4>, kPropertyCount> properties{};
   bool visible = true;
   double opacity = 1;
+  /// The part of `opacity` that its own draws have, or as a group its picture: the product from below the nearest node
+  /// above that is a group of its own (package.fbs Opacity), which has the rest.
+  double within = 1;
   /// The product of StrokeScale over the node and its ancestors, root-down as
   /// opacity's: what its stroke width is multiplied by (stroke_width).
   double stroke_scale = 1;
@@ -484,6 +491,10 @@ class SceneEvaluator {
   /// it reads, in its kernel's order. Empty for any other node. The kernel itself names none of them: surfaces of one
   /// function have one kernel, whatever each reads.
   std::vector<double> surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const;
+
+  /// Whether `node` is a group whose Opacity, with what reaches it from above, fades the picture of what it holds and not
+  /// each draw of it (package.fbs Opacity).
+  bool fades_as_one(std::uint32_t node) const;
 
   /// Lets go of the storage kept for the next frames (their steps' scenes, the builders, the instants' states), which grows
   /// with the scene and the steps: hundreds of MB for a large one. For an evaluator kept with nobody asking it. It changes

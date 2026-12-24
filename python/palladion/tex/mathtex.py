@@ -184,7 +184,8 @@ class SingleStringMathTex(GlyphTypeset):
                color=WHITE, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None, opacity=None,
                engine="typst", key=None, z_index=0, name=None, sheen_factor=0.0, sheen_direction=None,
                background_stroke_color=None, background_stroke_width=0, background_stroke_opacity=None,
-               svg_default=None, path_string_config=None, use_svg_cache=True, glyph_trim_mode="proportion", font=None):
+               svg_default=None, path_string_config=None, use_svg_cache=True, glyph_trim_mode="proportion",
+               shadow=None, glow=None, blend="normal", font=None):
         if font is not None:
             raise TypeError(f"{type(self).__name__}(font={font!r}): an equation has the faces of LaTeX. Words in a typeface "
                             "are P.Text(\"...\", font=...), a number P.DecimalNumber(3.5, font=...)")
@@ -222,6 +223,7 @@ class SingleStringMathTex(GlyphTypeset):
                        sheen_direction=sheen_direction)
         if z_index:
             self.z_index = z_index
+        self._first_effects(shadow, glow, blend)
         if not should_center:
             self._waive_centring()
         if engine == "tex":

@@ -482,6 +482,9 @@ class Change:
     # A turn written on `rotation` that is about OUT, of a node that lies untilted in untilted owners: it leaves the node
     # untilted, so what a tilt would refuse may come after it.
     level: bool = False
+    # Expressions `places` ends on that go on following what they read, where any other argument of a move holds its end
+    # value: where an object that follows a value is put back (`mobject.pose`).
+    keeps: tuple = ()
 
     def of(self, value: Callable) -> Change:
         """This change with another `value`: `dataclasses.replace`, for one of every member."""
@@ -876,6 +879,7 @@ class _Group(Item):
         _guard_score(f"{type(self).__name__}.add")
         for it in items:
             if not isinstance(it, Item):
+                refuse_passage(it)
                 raise TypeError(f"{type(self).__name__} holds animations, Sequential and Parallel, "
                                 f"not {type(it).__name__}")
         self.items.extend(items)
@@ -883,6 +887,12 @@ class _Group(Item):
         for it in items:
             _take_tree(it)
         return self
+
+
+def refuse_passage(given) -> None:
+    """Of a film's passage (`P.Dissolve`, `P.FadeThrough`) given where an animation is taken: what to write there."""
+    if (said := getattr(type(given), "in_a_scene", None)) is not None:
+        raise TypeError(f"{said}.")
 
 
 class GroupArgumentRefused(DiagnosticError, TypeError):
