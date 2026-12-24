@@ -1,9 +1,9 @@
 # The thirteen shots again, on the forty-eighth landing
 
-**The forty-eighth makes new authors' 3D about twice as fast as the forty-seventh, and
-the motion blur that it now gives every finished 3D video costs more than that.** Five
-minutes of such 3D take 220 s as a user gets them, 84 without blur, and took 154 before, which had
-none. The science shots, half of them with 3D, take 61, 22 and 62.
+**Without blur the forty-eighth makes three of these shots 2 to 8 times as fast as the forty-seventh
+and the other four with 3D in 7 to 33% less time. The motion blur that it now gives every finished 3D video costs
+more than that in five of the seven.** Five minutes of the four 3D shots take 220 s as a user gets them, 84 without
+blur, and took 154 before, which had none.
 
 This is the [first set of unseen shots](unseen-1.md) once more. They are development shots since its
 first reading: their slowness was taken apart and worked on, so nothing here
@@ -39,13 +39,19 @@ in it, which had no video before. Without it, it takes 14.0 s, as it did.
 - **Blur costs these shots 2.3 to 4.8 times their time,** most in `kirchhoff` and `forces`, which have labels over the 3D.
   It is half a frame of shutter, on in finished videos since #885, for frames with 3D in them only. `--shutter-steps 1`
   leaves it out. At 4K only the default was timed: `forces` and the four of 3D take 2.2 to 2.9 times what they took before.
-- **What the landing gained shows without it:** `kirchhoff` 29.4 → 3.5 s, `container_port` 53.8 → 9.4
+  In all seven shots each frame's 3D is drawn from two views and every pixel's motion looked up between them; none falls back to eight
+  pictures. Labels that move over it are described at all eight moments, which costs the processors: four of five frames of `kirchhoff`, two of three of `forces`.
+- **What the landing gained shows without it, and three shots have most of it:** `kirchhoff` 29.4 → 3.5 s, `container_port` 53.8 → 9.4
   ([formula surfaces share their nodes](https://github.com/SSFSKIM/Palladion/pull/869)), and `cats` 111.6 → 50.7
-  ([long lists of see-through surfaces](https://github.com/SSFSKIM/Palladion/pull/880)). A part of `container_port`'s 53.8 was the
-  [used daemon](unseen-1.md#what-was-found-since) of that reading.
+  ([long lists of see-through surfaces](https://github.com/SSFSKIM/Palladion/pull/880)). In a fresh daemon the forty-seventh took 36 s for
+  `container_port`, not 54 ([why](unseen-1.md#what-was-found-since)); by that, 3D was at 130 s before, not 154.
 - **`ivt` can be finished now** and takes 15 s for 50 s of video, for describing its curves: the GPU is 7% busy.
 - **Flat shots stand about where they stood,** `accumulation` 12% quicker and `vector_spaces` 14% slower
   at 1080p. At 4K all five are 5 to 11% quicker.
+
+- **`kirchhoff` is slower right after heavy 3D.** Without blur, eight videos of it in a row take 3.3 to 3.6 s each after the first. After
+  one of `cats` and one of `container_port` in the same daemon it takes 5.2, 5.4 and 4.2; `forces` and `accumulation` stay within 4%
+  ([record](used-daemon.json), on the forty-ninth's line, the host quiet).
 
 ## What each author waits for
 
@@ -95,11 +101,11 @@ finished file comes later where blur outweighs that: `saddle`, `hub_gear`, `forc
 | `forces`, 2160p | 55.0 | 94% | 21% | 70 | 1447 | 1.7 | 0.1 | 14% |
 | `rotation`, 2160p | 5.1 | 56% | 97% | 67 | 2028 | 1.7 | 0.2 | 12% |
 
-One more video of each, watched every fifth of a second. *Processors at work* counts this build's own of 16. A thread near
+One more video of each, watched every fifth of a second; at 4K not of the four of 3D and `cats`. *Processors at work* counts this build's own of 16. A thread near
 100% is what the rest waits for.
 
 - **With blur, `forces`, all four of 3D and `cats` are the GPU's, at its power limit:** 70 to
-  72 W, where its clock falls from 2,040 MHz to between 1,317 and 1,594.
+  72 W, where its clock falls from 2,040 MHz to between 1,317 and 1,594. `saddle` is the processors' as well: one thread is at 92%, and 12 of 16 at work.
 - **`fourier` and `ivt` wait for the processors,** 13 of 16 at work.
 - **At 4K the light shots are the encoders':** 94 to 97% busy.
 

@@ -17,10 +17,13 @@ import struct
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from .client import REPO, Math, Measurement, TexParagraph, Text, decode_measure, encode_measure
 from .protocol import ProtocolError
+
+if TYPE_CHECKING:
+    from . import vector
 
 TOOL_ENV = "PALLADION_TYPESET_TOOL"
 
@@ -86,4 +89,53 @@ def measure(items: Sequence[Math | Text | TexParagraph], exe: str | os.PathLike 
     return answer
 
 
-__all__ = ["TOOL_ENV", "Face", "Measured", "ToolError", "default_tool", "measure"]
+def _job(name: str, payload: bytes, resources: Sequence[bytes], exe: str | os.PathLike | None) -> list[bytes]:
+    """The resources of a job's reply."""
+    argv = [os.fspath(exe or default_tool()), "--job", name]
+    head = struct.pack(f"<II{len(resources)}Q", len(payload), len(resources), *map(len, resources))
+    run = subprocess.run(argv, input=b"".join((head, payload, *resources)), capture_output=True)
+    if run.returncode != 0:
+        said = run.stderr.decode(errors="replace").strip()
+        raise ToolError(said.splitlines()[-1] if said else f"{argv[0]} exited with status {run.returncode}")
+    out = memoryview(run.stdout)
+    try:
+        size, count = struct.unpack_from("<II", out)
+        sizes = struct.unpack_from(f"<{count}Q", out, 8)
+    except struct.error as e:
+        raise ProtocolError(f"pld-measure's reply to {name} is cut short: {e}") from None
+    at = 8 + 8 * count + size
+    if at + sum(sizes) != len(out):
+        raise ProtocolError(f"pld-measure's reply to {name} is {len(out)} bytes of {at + sum(sizes)}")
+    parts = []
+    for n in sizes:
+        parts.append(bytes(out[at:at + n]))
+        at += n
+    return parts
+
+
+def import_svg(file: bytes, *, width: float | None = None, height: float | None = None,
+               exe: str | os.PathLike | None = None) -> vector.SvgPicture:
+    """`Client.import_svg` without the daemon; ToolError with the message its JobFailed has."""
+    from . import vector
+
+    return vector.decode_import(_job("import_svg", vector.encode_import(width, height), (file,), exe))
+
+
+def trace_picture(file: bytes, labels: bytes | None = None, *, exe: str | os.PathLike | None = None, **how) -> bytes:
+    """`Client.trace_picture` without the daemon; ToolError with the message its JobFailed has."""
+    from . import vector
+
+    return vector.decode_trace(_job("trace_picture", vector.encode_trace(**how), (file,) if labels is None else (file, labels), exe))
+
+
+def shape(op: str, paths: Sequence[vector.Path], *, distance: float = 0.0, join: str = "round",
+          miter_limit: float = 4.0, radii: float | Sequence[float] = (),
+          exe: str | os.PathLike | None = None) -> vector.Shape:
+    """`Client.shape` without the daemon; ToolError with the message its JobFailed has."""
+    from . import vector
+
+    payload = vector.encode_shape(op, paths, distance=distance, join=join, miter_limit=miter_limit, radii=radii)
+    return vector.decode_shape(_job("shape", payload, (), exe))
+
+
+__all__ = ["TOOL_ENV", "Face", "Measured", "ToolError", "default_tool", "import_svg", "measure", "shape", "trace_picture"]
