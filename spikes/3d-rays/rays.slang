@@ -994,17 +994,23 @@ Found beside(uint k, float2 x, float t) {
     const float hides = own.x == 0u ? 1e30 : asfloat(own.y);
     const float2 back = x - later(k, slotOf(own.x), asfloat(own.y), q, t).xy;
     uint2 there = own;
-    float far_ = 1.0;
+    float most = 1.0, least = 0.0;  // along the way that it went: its own pixels end between the two
+    bool gone = false, behind_ = false;
     for (uint i = 0; i < 6u; ++i) {
-        f.at = q + far_ * back, there = nearAt(k, clamp(int2(floor(f.at)), int2(0), last));
-        if (slotOf(there.x) != slotOf(own.x)) {
-            // Farther: that surface has gone, and this is what it uncovers. Nearer: it comes out from behind that; it looks
-            // as it does here.
-            if (there.x != 0u && asfloat(there.y) < hides) f.at = q, there = own;
-            break;
-        }
-        far_ *= 1.4;
+        there = nearAt(k, clamp(int2(floor(q + most * back)), int2(0), last));
+        if (slotOf(there.x) != slotOf(own.x)) { gone = true, behind_ = there.x != 0u && asfloat(there.y) < hides; break; }
+        least = most, most *= 1.4;
     }
+    if (gone) for (uint i = 0; i < 4u; ++i) {
+        const float mid = 0.5 * (least + most);
+        const uint2 at = nearAt(k, clamp(int2(floor(q + mid * back)), int2(0), last));
+        if (slotOf(at.x) == slotOf(own.x)) least = mid;
+        else most = mid, there = at;
+    }
+    // Farther: that surface has gone, and this is what it uncovers, just past its edge. Nearer: it comes out from behind that,
+    // and looks as it does just before it.
+    if (!gone || behind_) f.at = q + least * back, there = nearAt(k, clamp(int2(floor(f.at)), int2(0), last));
+    else f.at = q + most * back;
     f.near = there.x, f.seen = there.x == 0u ? 1e30 : asfloat(there.y), f.whole = false;
     return f;
 }
@@ -1097,6 +1103,18 @@ void csLook(uint3 g : SV_GroupID, uint3 l : SV_GroupThreadID) {
         if (!f.any && views == 2u) k = 1u - k, f = lookIn(k, k == 0u ? first : second, x, t, last[k]);
 #if defined(LAYERED) && defined(BYTHING) && !defined(LINE)
         if (f.any && !f.whole) { edgeAt(k, k == 0u ? first : second, f, x, t, sum); continue; }
+#endif
+#ifdef PROBE
+        // Against a ray of the same instant through the pixel's middle: another thing, or another part of the same one.
+        {
+            const Met met = trace(lineOf(cameraAt(t * float(S->nsteps)), x), t);
+            const uint of = met.any ? p.m->slot[met.draw] : kNone;
+            const bool other = f.any && slotOf(f.near) != of, part = f.any && !other && met.any && abs(f.depth - met.depth) > 0.005 * met.depth;
+            InterlockedAdd(p.counts[12], f.any ? 1u : 0u);
+            InterlockedAdd(p.counts[13], other ? 1u : 0u);
+            InterlockedAdd(p.counts[14], part ? 1u : 0u);
+            if (other && f.any && (!met.any || f.depth < met.depth)) InterlockedAdd(p.counts[15], 1u);
+        }
 #endif
         if (f.any) { readAt(k, f, sum); continue; }
         ++hidden;

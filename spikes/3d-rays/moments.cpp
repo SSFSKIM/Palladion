@@ -13,6 +13,7 @@
 // high bit says so; the triangles are the middle's), and its draws the flag 8.
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -131,6 +132,7 @@ int main(int argc, char** argv) try {
   if (argc != 7) throw std::invalid_argument("usage: pld-moments PACKAGE FRAME STEPS WIDTH HEIGHT OUT");
   const auto number = [&](int i) { return U(std::stoul(argv[i])); };
   const U frame = number(2), steps = number(3), width = number(4), height = number(5);
+  const U angle = std::getenv("ANGLE") ? U(std::stoul(std::getenv("ANGLE"))) : 180;  // more than 360: the frame's things as if they went faster
   ir::Diagnostics diagnostics;
   const auto scene = scene::OpenedScene::open_file(argv[1], diagnostics);
   if (!scene || diagnostics.has_errors()) {
@@ -138,11 +140,11 @@ int main(int argc, char** argv) try {
     throw std::runtime_error("the package does not open");
   }
   source::SceneWorkers workers(scene);
-  const auto d = workers.describe(frame, {eval::Shutter{steps, 180}, false}, diagnostics);
+  const auto d = workers.describe(frame, {eval::Shutter{steps, angle}, false}, diagnostics);
   if (!d || !d->scene3) throw std::runtime_error("no 3D in that frame");
   const auto resources = [&](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); };
   schema::PresetSettingsT settings;
-  settings.output_width = width, settings.output_height = height, settings.shutter_steps = steps, settings.shutter_angle = 180;
+  settings.output_width = width, settings.output_height = height, settings.shutter_steps = steps, settings.shutter_angle = angle;
   const auto v = view3d::prepare_view(*d, settings, resources);
   const auto at = [&](U step) { return v.steps3d == 1 ? 0u : step; };
 
