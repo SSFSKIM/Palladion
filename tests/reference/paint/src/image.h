@@ -24,4 +24,7 @@ class Reader {
   P2 side_;  // how wide and high the box is whose mean a frame's pixel takes; 0 where the image isn't drawn smaller
 };
 
+/// The light of a grain (picture.h Paint::grain) at a point of its image: the mean of its three colours, read smoothed.
+double light(const Pixels& image, const std::array<Paint::Spread, 2>& wrap, P2 p);
+
 }  // namespace palladion::reference::image

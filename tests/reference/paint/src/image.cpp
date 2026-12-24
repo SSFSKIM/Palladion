@@ -74,4 +74,9 @@ Rgba Reader::of_pixel(P2 p, int level) const {
   return {w * s.r, w * s.g, w * s.b, w * s.a};
 }
 
+double light(const Pixels& image, const std::array<Paint::Spread, 2>& wrap, P2 p) {
+  const Rgba c = Reader(image, wrap, false, {1, 0, 0, 1, 0, 0}).at(p);
+  return (c.r + c.g + c.b) / 3;
+}
+
 }  // namespace palladion::reference::image

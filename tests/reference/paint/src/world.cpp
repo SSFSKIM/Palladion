@@ -180,13 +180,13 @@ class Laid {
     p.above_white = picture->picture.above_white;
     p.groups = picture->picture.groups;
     p.draws = picture->picture.draws;
-    for (Draw& d : p.draws) d.paint.to_gradient = after(d.paint.to_gradient, back);
+    for (Draw& d : p.draws) d.paint.to_gradient = after(d.paint.to_gradient, back), d.to_edge = after(d.to_edge, back);
     const std::vector<Region>& regions = picture->picture.regions;
     p.regions.resize(regions.size());  // only what fills them is asked for
     for (std::size_t r = 0; r < regions.size(); ++r) p.regions[r].stroke = regions[r].stroke, p.regions[r].even_odd = regions[r].even_odd;
     OverlayOptions options;
     options.threads = 1;
-    window_ = std::make_unique<Window>(std::make_shared<const Ready>(std::move(p), picture.get()), options);
+    window_ = std::make_unique<Window>(std::make_shared<const Ready>(std::move(p), 0, picture.get()), options);
     std::array<double, 4> box{INFINITY, INFINITY, -INFINITY, -INFINITY};
     for (int k = 0; k < 4; ++k) {
       const P2 q = on(back, {k & 1 ? width + 1.0 : -1.0, k >> 1 ? height + 1.0 : -1.0});
@@ -283,7 +283,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
     l.index = std::size_t(&of - world.layers.data());
     if (of.plane) {
       l.plus = adds_light(*of.picture);
-      l.ready = std::make_shared<const Ready>(*of.picture);
+      l.ready = std::make_shared<const Ready>(*of.picture, area::chord_tolerance(0));
       l.slant = std::make_unique<Slant>(l.ready, plane_of(of), width, height, l.plus);
       if (!l.slant->seen()) continue;
       l.moves = l.slant->moves();
@@ -300,7 +300,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
     l.moves = !(of.seen[0] == of.seen[1] && of.seen[1] == of.seen[2]);
     l.plus = adds_light(*of.picture);
     l.blurred = blurred_part(of.blur);
-    l.ready = std::make_shared<const Ready>(*of.picture);
+    l.ready = std::make_shared<const Ready>(*of.picture, area::chord_tolerance(0) / std::max(1.0, stretch(of.seen[1])));
     if (l.moves)
       for (int k = 0; k < 4; ++k) {
         const P2 q = on(*back, {k & 1 ? double(width) : 0.0, k >> 1 ? double(height) : 0.0});

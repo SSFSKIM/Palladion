@@ -42,9 +42,11 @@ Picture moved(Picture p, const Map& m) {
     }
   }
   for (Draw& d : p.draws) {
-    const Map g = d.paint.to_gradient;
-    const P2 o = to(g, from(m, {0, 0})), x = to(g, from(m, {1, 0})) - o, y = to(g, from(m, {0, 1})) - o;
-    d.paint.to_gradient = {x.x, x.y, y.x, y.y, o.x, o.y};
+    for (Map* its : {&d.paint.to_gradient, &d.to_edge}) {
+      const Map g = *its;
+      const P2 o = to(g, from(m, {0, 0})), x = to(g, from(m, {1, 0})) - o, y = to(g, from(m, {0, 1})) - o;
+      *its = {x.x, x.y, y.x, y.y, o.x, o.y};
+    }
   }
   return p;
 }
