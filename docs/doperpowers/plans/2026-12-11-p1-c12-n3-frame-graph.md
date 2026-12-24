@@ -29,10 +29,11 @@ Landed:
 - [x] In landing #750 (the forty-fifth): `M3` part 2, the reuse and other-frames arms on the GPUs, whose comparison is a library that `N4` and `N5` run on their own forms (`pld_graph_reuse_check`) #717; a component defined only where another says so #743. The whole `graph-check` passes on the L4, on Metal and on KosmicKrisp.
 - [x] In landing #790 (the forty-sixth): `graph-check` on `linux`, with the software Vulkan driver patched, #765; the check-only fill over every frame-local texture, #776. The whole `graph-check` passes on the L4, on Metal and on KosmicKrisp.
 - [x] In landing #827 (the forty-seventh): a unit may write several products #796, whose `graph-check` passes on the L4, on Metal and on KosmicKrisp; a timed sample is taken once #782. One timed `graph-cost` on the L4 at #782's head passes with no sample waiting for room.
+- [x] In landing #892 (the forty-eighth): the instance chooses which published products the frame's unit writes, #835, which ends "Publishing inside the frame's unit" on the graph's side; a retry grows by what placing it takes, its stream regions included, #882. The whole `graph-check` passes on the L4, on Metal and on KosmicKrisp.
 
 Built, not on `main`:
 
-- [ ] In the forty-eighth landing's tree: the instance chooses which published products the frame's unit writes, #835, which ends "Publishing inside the frame's unit" on the graph's side; a retry grows by what placing it takes, its stream regions included, #882. No GPU but the software Vulkan driver has run either; the landing's `graph-check` rounds do.
+- [ ] In the forty-ninth landing's tree: a table a pass writes as it is recorded ("Smaller open rows"), #893; three clients wait. The whole `graph-check` passes at 20ddba5d2 on the L4 (27 of 27), on Metal and on KosmicKrisp, `TableAPassWritesAsItIsRecorded` included.
 
 Open, in this order:
 
@@ -40,7 +41,6 @@ Open, in this order:
 - [ ] An own slot that is absent for a frame ("Smaller open rows"), for the landing after the forty-ninth: `C12`'s design of the 3D picture asks for it. Branch `c12/n3-absent-slots`.
 - [ ] An instance of chosen products alone ("Smaller open rows"), for the same landing: the frame loop makes what many frames read ahead of them.
 - [ ] Two scenes in one frame ("Smaller open rows"), for the forty-ninth: edit-preview writes it, N3 reviews the graph's part.
-- [ ] A table a pass writes as it is recorded ("Smaller open rows"), for the forty-ninth; three clients wait. Built, #893; its first runs on the L4 and on a Mac come with that landing's `graph-check` rounds.
 - [ ] `N5`'s `B`, when `N5`'s child `O` nears steps (`O.steps`).
 
 Open, each waiting for what it names:
@@ -466,7 +466,7 @@ Item 1, the Readback-root rule (`L4`), and item 4, the row quantum (`L8`), are b
 
 ### Publishing inside the frame's unit
 
-Agreed with the frame loop's plan author and `C12`'s writer. The loop's half is in its plan (Progress, *Products published inside the frame's own unit*). The mechanism is #796, on `main`: `Resolution::own_unit`, false where the resolver permits hosting, and `Unit::products`, every product a unit writes. It hosts what the resolver permits and refuses by name what it cannot. The choice, the rules below, which turn those refusals into separate units, is #835, in the forty-eighth landing.
+Agreed with the frame loop's plan author and `C12`'s writer. The loop's half is in its plan (Progress, *Products published inside the frame's own unit*). The mechanism is #796, on `main`: `Resolution::own_unit`, false where the resolver permits hosting, and `Unit::products`, every product a unit writes. It hosts what the resolver permits and refuses by name what it cannot. The choice, the rules below, which turn those refusals into separate units, is #835, on `main`.
 
 **The problem.** `L4` gives every published product a unit of its own (`D10`), and units share no scratch. An edit publishes its 3D views, so a frame of 8 shutter steps is 9 units and pays for the views' scratch many times over. A master that keeps its views is one unit already. A separate unit is worth its memory only where another frame needs the product before this frame is done.
 
