@@ -980,6 +980,70 @@ static const float kDark = .2;
 groupshared float2 groupGets[64];  // of the sky's light; and of the half sphere
 groupshared uint groupRaw[64];
 groupshared float3 groupWay[64];
+struct Along {
+    float4 aside;
+    uint first, rays, many;  // of the sequence, and how many of it; and how many ways
+    float cone;              // about each: as wide as lets them cover what is open several times over
+};
+Along along(uint seed, uint first, uint rays, uint many, float open) {
+    Along o;
+    [ForceUnroll] for (uint i = 0; i < 4; ++i) {
+        seed ^= seed >> 15, seed *= 0x2c1b3c6du, seed ^= seed >> 12, seed *= 0x297a2d39u, seed ^= seed >> 15;
+        o.aside[i] = float(seed >> 8) / 16777216.0;
+    }
+    o.first = first, o.rays = rays, o.many = many;
+    o.cone = clamp(6.0 * 6.28318531 * open / float(many), .003, .2);
+    return o;
+}
+// A surface's light by `rays` of `points` and by those of `f` along `ways`, or the group's; `has`: what is known of it. Of the
+// group's, which thousands of rays looked for, a way that none of them comes near is left out: one of a few rays that finds it
+// would be a light spot in the dark.
+Found again<let Group : bool>(Spot spot, Found has, uint* ways, Along f, SkyPoint* points, uint first, uint rays) {
+    const float3x3 axes = openFrame(spot.normal);
+    const float narrow = 1.0 - f.cone / 6.28318531;
+    float3 out = 0.0, asked = 0.0;
+    float free = 0.0, whole = 0.0;
+    Opens opens = {}, under = {};
+    for (uint n = 0; n < rays + f.rays; ++n) {
+        float3 way, about;
+        float2 off;
+        float share = 0.0, weight = 0.0;
+        if (n < rays) {
+            const SkyPoint a = points[(first + n) % kPoints];
+            about = a.way, way = mul(about, axes), off = float2(a.x, a.y), share = a.share, weight = a.weight;
+        } else {
+            const uint4 step = uint4(0xdb4f0b91u, 0xbbe05633u, 0xa0f2ec75u, 0x89e18285u);  // of the sequence R4
+            const float4 u = frac(f.aside + float4((step * (f.first + n - rays + 1u)) >> 8) / 16777216.0);
+            const float z = 1.0 - u.y * f.cone / 6.28318531, r = sqrt(max(1.0 - z * z, 0.0)), t = 6.28318531 * u.z;
+            const uint k = min(uint(u.x * float(f.many)), f.many - 1u);
+            way = mul(float3(r * cos(t), r * sin(t), z), openFrame(Group ? groupWay[k] : wayTold(ways[1u + k])));
+            about = mul(axes, way), off = float2(u.w, frac(u.x * float(f.many))) - .5;
+        }
+        const Opens says = opensAlong(about);
+        if (dot(way, spot.flat) <= 0.0) {
+            under = plus(under, says, weight);
+            continue;
+        }
+        if (about.z <= 0.0) continue;
+        const float3 band = bands(way.z);
+        asked += band * share, whole += share;
+        const Met m = meet(g.scene, spot.at + spot.across * (off.x * spot.wide) + spot.down * (off.y * spot.wide) + spot.flat * spot.off, way);
+        const float past = skyPast(m);
+        free += m.fill * share;
+        if (past <= 0.0) continue;
+        float near = 0.0;
+        for (uint k = 0; k < f.many; ++k) near += dot(way, Group ? groupWay[k] : wayTold(ways[1u + k])) >= narrow ? 1.0 : 0.0;
+        if (Group && near == 0.0) continue;
+        const float likely = float(rays) * (2.0 * about.z + 1.0) / 12.5663706 + float(f.rays) * near / (float(f.many) * f.cone);
+        out += band * (past * about.z / 3.14159265 / likely), opens = plus(opens, says, past / likely);
+    }
+    // What says nothing of the ways that light came along, both times' rays say together.
+    const float before = Group ? float(g.frame->rays) : 0.0, all = before + float(rays);
+    has.asked = (has.asked * before + asked) / all, has.whole = (has.whole * before + whole) / all, has.free = (has.free * before + free) / all;
+    const float full = has.asked.x + has.asked.y + has.asked.z;
+    has.out = out, has.opens = full > 0.0 ? plus(opens, under, (out.x + out.y + out.z) / full / float(rays)) : opens;
+    return has;
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csAskMore(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
@@ -1010,58 +1074,11 @@ void csAskMore(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at
     GroupMemoryBarrierWithGroupSync();
     if (has.whole <= 0.0 || many == 0u || sum.x > kDark * of) return;
 
-    const Spot spot = spotOf(id.xy, surfaceIn(x, p, 0u));
-    const float3x3 axes = openFrame(spot.normal);
-    // About each way as wide a cone as lets them cover what is open several times over.
-    const float cone = clamp(6.0 * 6.28318531 * sum.y / of / float(many), .003, .2), narrow = 1.0 - cone / 6.28318531;
-    uint h = id.x * 0x9e3779b1u ^ id.y * 0x85ebca77u;
-    float4 aside;
-    [ForceUnroll] for (uint i = 0; i < 4; ++i) {
-        h ^= h >> 15, h *= 0x2c1b3c6du, h ^= h >> 12, h *= 0x297a2d39u, h ^= h >> 15;
-        aside[i] = float(h >> 8) / 16777216.0;
-    }
-    SkyPoint* points = setOf(inFour(id.xy >> 2) + 5u & 15u);
-    const uint first = kEven * (inFour(id.xy) + 16u * ((id.x ^ id.y) >> 4 & 1u));
-    float3 out = 0.0, asked = 0.0;
-    float free = 0.0, whole = 0.0;
-    Opens opens = {}, under = {};
-    for (uint n = 0; n < kEven + kAlong; ++n) {
-        float3 way, about;
-        float2 off;
-        float share = 0.0, weight = 0.0;
-        if (n < kEven) {
-            const SkyPoint a = points[(first + n) % kPoints];
-            about = a.way, way = mul(about, axes), off = float2(a.x, a.y), share = a.share, weight = a.weight;
-        } else {
-            const uint4 step = uint4(0xdb4f0b91u, 0xbbe05633u, 0xa0f2ec75u, 0x89e18285u);  // of the sequence R4
-            const float4 u = frac(aside + float4((step * (n - kEven + 1u)) >> 8) / 16777216.0);
-            const float z = 1.0 - u.y * cone / 6.28318531, r = sqrt(max(1.0 - z * z, 0.0)), t = 6.28318531 * u.z;
-            way = mul(float3(r * cos(t), r * sin(t), z), openFrame(groupWay[min(uint(u.x * float(many)), many - 1u)]));
-            about = mul(axes, way), off = float2(u.w, frac(u.x * float(many))) - .5;
-        }
-        const Opens says = opensAlong(about);
-        if (dot(way, spot.flat) <= 0.0) {
-            under = plus(under, says, weight);
-            continue;
-        }
-        if (about.z <= 0.0) continue;
-        const float3 band = bands(way.z);
-        asked += band * share, whole += share;
-        const Met m = meet(g.scene, spot.at + spot.across * (off.x * spot.wide) + spot.down * (off.y * spot.wide) + spot.flat * spot.off, way);
-        const float past = skyPast(m);
-        free += m.fill * share;
-        if (past <= 0.0) continue;
-        float along = 0.0;
-        for (uint k = 0; k < many; ++k) along += dot(way, groupWay[k]) >= narrow ? 1.0 : 0.0;
-        const float likely = float(kEven) * (2.0 * about.z + 1.0) / 12.5663706 + float(kAlong) * along / (float(many) * cone);
-        out += band * (past * about.z / 3.14159265 / likely), opens = plus(opens, says, past / likely);
-    }
-    // What says nothing of the ways that light came along, both times' rays say together.
-    const float rays = float(g.frame->rays), all = rays + float(kEven);
-    has.asked = (has.asked * rays + asked) / all, has.whole = (has.whole * rays + whole) / all, has.free = (has.free * rays + free) / all;
-    const float full = has.asked.x + has.asked.y + has.asked.z;
-    has.out = out, has.opens = full > 0.0 ? plus(opens, under, (out.x + out.y + out.z) / full / float(kEven)) : opens;
-    keepFound(workAt(p, kFirstSurface), has);
+    // Sixteen pixels' rays along the ways are one even set, and so are a tile's.
+    const uint2 tile = id.xy >> 3;
+    const Along f = along(tile.x * 0x9e3779b1u ^ tile.y * 0x85ebca77u, kAlong * shareOf(id.xy), kAlong, many, sum.y / of);
+    keepFound(workAt(p, kFirstSurface), again<true>(spotOf(id.xy, surfaceIn(x, p, 0u)), has, 0, f,
+              setOf(inFour(id.xy >> 2) + 5u & 15u), kEven * (inFour(id.xy) + 16u * ((id.x ^ id.y) >> 4 & 1u)), kEven));
 }
 
 [shader("compute")]
@@ -1224,6 +1241,17 @@ void own<let W : Ask>(uint id) {
     const Surface s = surfaceIn(pixelAt(p), p, what & 3u);
     if (!s.lit) return;
     const bool all = W == Ask::All;
+    if (all) {  // in a dark place half of its rays go along the ways that light came along to its tile
+        uint* ways = waysOf(px >> 3);
+        const Found has = foundAt(workAt(p, s.index));
+        if (ways[0] != 0u && openness(has).x < kDark) {
+            const uint half = g.frame->own / 2u;
+            Found o = again<false>(spotOf(px, s), (Found)0, ways, along(px.x * 0x9e3779b1u ^ px.y * 0x85ebca77u, 0u, half, ways[0], max(has.opens.a.x, 0.0) / kAllOpen), setOf(inFour(px)), 0u, half);
+            o.goes = goes;
+            keepFound(workAt(p, s.index), o);
+            return;
+        }
+    }
     Rays r = rayed(W, W == Ask::Moved && ofItsOwn(drawOf(s)), spotOf(px, s), all ? setOf(inFour(px)) : &g.frame->point[0], all ? 0u : 16u * set, g.frame->own);
     r.sum.goes = goes;
     keepFound(workAt(p, s.index), r.sum);
