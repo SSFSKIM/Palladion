@@ -605,6 +605,11 @@ class Lens:
             for state, saved in reversed(planned):
                 state.update(saved)
 
+    @property
+    def prepared(self) -> bool:
+        """Whether an item stands with what is there in the place of what it names."""
+        return bool(self._bound)
+
     def restore_operands(self):
         for item, operands, subjects in reversed(self._bound):
             vars(item)["mobjects"] = subjects

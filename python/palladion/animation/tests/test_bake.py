@@ -375,7 +375,7 @@ def test_a_traced_updater_forced_through_the_bake_gives_its_traced_values(pld_ir
         assert ev.prop("d", "translation", k) == traced.prop("d", "translation", k), k
 
 
-def test_a_turn_given_as_a_matrix_bakes_as_the_turn_and_a_lean_is_refused_by_name(pld_ir, tmp_path):
+def test_a_turn_given_as_a_matrix_bakes_as_the_turn_and_a_lean_leans_on(pld_ir, tmp_path):
     turns = []  # Python state, so the updater bakes
 
     def film(edit):
@@ -401,8 +401,9 @@ def test_a_turn_given_as_a_matrix_bakes_as_the_turn_and_a_lean_is_refused_by_nam
     a, b = (golden.Evaluated(pld_ir, film(f), tmp_path, f.__name__) for f in (matrix, said))
     for k in range(6):
         np.testing.assert_allclose(a.points("d", k), b.points("d", k), atol=1e-9)
-    with pytest.raises(UpdaterRefused, match="the updater leans.*leans or mirrors it aslant.*`rotate`"):
-        film(leans)
+    ev = golden.Evaluated(pld_ir, film(leans), tmp_path, "leans")
+    for k in range(5):
+        np.testing.assert_allclose(ev.points("d", k + 1)[:, :2], ev.points("d", k)[:, :2] @ [[1, 0], [.1, 1]], atol=1e-9)
 
 
 # -- acceptance 5: a time-varying read raises -----------------------------------------------------
@@ -849,7 +850,8 @@ def test_a_step_that_reaches_the_node_behind_its_object_is_refused_by_name(pld_i
 def test_a_baked_numeric_track_mixes_its_two_samples_across_a_frames_shutter_steps(pld_ir, tmp_path):
     """The step clip's contract (package.fbs, above `table StepClip`): a property the registry
     does not mark discrete mixes v[i] and v[i+1] at u within frame i, as a tween does; the
-    baked track is not held at its frame's sample. (No method an updater calls writes a
+    baked track is not held at its frame's sample. Four steps stand in the middles of the
+    frame's four quarters. (No method an updater calls writes a
     discrete property, Visible or Choice, and a step reaching the node is refused, so a
     bake has no discrete track to hold.)"""
     import json
@@ -865,7 +867,7 @@ def test_a_baked_numeric_track_mixes_its_two_samples_across_a_frames_shutter_ste
     steps = json.loads(out.stdout)["overlay"]["steps"]
     xs = [struct.unpack(">f", bytes.fromhex(st["draws"][0]["transform"]["m"][4][4:]))[0] for st in steps]
     a, b = x(ev, "d", 1), x(ev, "d", 2)  # 0.1 and 0.2: the samples of frames 1 and 2
-    assert xs == [np.float32(a + (b - a) * u) for u in (0.0, 0.25, 0.5, 0.75)]
+    assert xs == [np.float32(a + (b - a) * u) for u in (0.125, 0.375, 0.625, 0.875)]
 
 
 # -- a Do whose function edits a mobject ---------------------------------------------------------

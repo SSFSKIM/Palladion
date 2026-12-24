@@ -1015,7 +1015,7 @@ class Maps:
                     expr = X.replace_leaves(tuple(map(X.lift, fn(X.param(), *(X.param(i + 1) for i in range(n))))),
                                             lambda e, node=c.node, its=inputs: Move._live_input(node, e, its))
                 given = [X.lift(_components(base(n, p))[i]) for n, p, i in inputs]
-                made.append((c.node, c.prop, tuple(map(X.lift, expr)), given, mode == "SET", c.keeps))
+                made.append((c.node, c.prop, tuple(map(X.lift, expr)), given, mode, c.keeps))
             if cuts.instant(iv) or id(iv) in around:
                 live = {(id(c.node), c.prop) for x, es in self.edits.values()
                         if x is iv or cuts.follows(x, iv) for _, c, *_ in es}
@@ -1027,15 +1027,21 @@ class Maps:
                     before.capture(node, d)
                 for node, clip in clips:
                     _compose(node, clip, cuts)
-            if sets := {(id(node), prop) for node, prop, _, _, live, _ in made if live}:
+            if sets := {(id(node), prop) for node, prop, _, _, mode, _ in made if mode == "SET"}:
                 self._keep_earlier(_Before(compiler, cuts, now, iv, sets), held)
             if edits:
                 inputs = _Inputs(compiler, iv, edits[0][0].site)
                 clocks.add(id(inputs.clock))
                 held.append(inputs.nodes)
-            for node, prop, expr, given, live, keeps in made:
+            done = set()
+            for node, prop, expr, given, mode, keeps in made:
                 n = getattr(type(node), prop).components
-                now[id(node), prop] = node, inputs.apply(expr, tuple(given[:n]), given, live, keeps)
+                found = tuple(given[:n])
+                new = inputs.apply(expr, found, given, mode == "SET", keeps)
+                if mode == "MAP" and (id(node), prop) in done:  # of what the last one found too: each adds what it changes
+                    new = tuple(x if v is f else x + (v - f) for x, v, f in zip(now[id(node), prop][1], new, found, strict=True))
+                done.add((id(node), prop))
+                now[id(node), prop] = node, new
         compiler.bindings.check(now)
         for (_, prop), (node, cur) in now.items():
             setattr(node, prop, cur[0] if len(cur) == 1 else cur)

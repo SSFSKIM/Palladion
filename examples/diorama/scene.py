@@ -84,7 +84,9 @@ lake = I.water((I.Z < I.LAKE) & (I.lakeward(I.X, I.Y) < 1.42) & (I.Y > 1.55), I.
 along = np.linspace(0, 1, len(I.RIVER))
 mouth = int(np.argmax((I.ground(*I.RIVER.T) < I.SEA - 0.02) & (along > 0.4))) + 4
 reach = slice(12, mouth)
-level = I.river_level(along[reach])[:, None] + 0.004
+level = I.river_level(along[reach]) + 0.004
+level += np.linspace(0, 1, 7)[np.clip(np.arange(len(level)) - len(level) + 7, 0, 6)] * (I.SEA - 0.01 - level)  # its end lies under the sea's surface
+level = level[:, None]
 river = I.ribbon(I.RIVER[reach], 1.96 * I.river_width(along[reach]), lambda p: np.broadcast_to(level, p.shape[:2]))
 
 # ---------------------------------------------------------------- the dam: an arc of one cross-section, and its spillway

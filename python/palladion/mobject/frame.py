@@ -732,15 +732,15 @@ def _through(q, angle, along) -> list | None:
 
 
 # -- any linear map of what is turned, leaned and sized ---------------------------------------
-def carried(q, angle, skew, size, L, turn=0.0, regular=False) -> tuple:
+def carried(q, angle, skew, size, L, turn=0.0, regular=False, flat=False) -> tuple:
     """`(rotation, angle, skew, scale)` of `L · R(q) Rz(angle) K(skew) S(size)`, numbers or expressions.
 
     What stands in the picture plane, under a map of that plane, keeps its `rotation`: its `angle` turns with the first of
     its axes, by `turn` and what is left of it (so a map that turns by more than half a turn says so), and its lean and size
-    are what that leaves. Any other turns by its `rotation`. `regular`: `L` is known to flatten nothing. What another
-    flattens for a moment stays `_THIN` wide."""
+    are what that leaves. Any other turns by its `rotation`; so do numbers, for a mirror, unless it is `flat`. `regular`:
+    `L` is known to flatten nothing. What another flattens for a moment stays `_THIN` wide."""
     L = np.asarray(L)
-    if not is_live(*q, angle, *skew, *size, *L.reshape(-1), turn):
+    if not flat and not is_live(*q, angle, *skew, *size, *L.reshape(-1), turn):
         c, s = math.cos(angle), math.sin(angle)
         own = quaternion_matrix(q) @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]) @ lean_matrix(skew)
         return _decompose(L.astype(float) @ (own * np.array(size, dtype=float)), "this")

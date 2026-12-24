@@ -113,15 +113,17 @@ class _Leaf:
     whether one of them asks for its members' live values to be held;
     `held`: the nodes a hold covers while it plays (`ScriptState._held`). `tangle`: another
     leaf it shares an object with in no usable order, why, and a remedy. `span`: its part of the time of `place`
-    (None where that is not known), and `shown`, the part from its introductions to its removals."""
+    (None where that is not known), and `shown`, the part from its introductions to its removals. `lost`: what it acts
+    on is not known. `comes`: what it puts in the place of another, which until it ends is drawn on its way there, and
+    `late`, whether it was in sight already and stays as it is."""
 
     __slots__ = ("item", "decision", "place", "written", "end", "clip", "groups", "group_holds", "held",
-                 "tangle", "sealed", "span", "shown")
+                 "tangle", "sealed", "span", "shown", "lost", "comes", "late")
 
     def __init__(self, item, decision: _Decision, place, written=None, end=None):
         self.item, self.decision, self.place, self.written, self.end = item, decision, place, written, end
         self.clip, self.groups, self.group_holds, self.held = place, (), False, {}
-        self.tangle, self.sealed = None, False
+        self.tangle, self.sealed, self.lost, self.comes, self.late = None, False, False, (), False
         self.span = self.shown = WHOLE
 
 
@@ -826,25 +828,26 @@ class ScriptState:
         return out
 
     def on_what_stands(self, item):
-        """`item` on what the objects it names mean at this point, as the compile prepares it (`Lens.prepare`)."""
+        """`(item, views)`: it acts on what the objects it names mean at this point, as the compile prepares it
+        (`Lens.prepare`), and that by their ids."""
         from palladion.mobject.handle import settling
         from palladion.mobject.plain_reads import Off
 
         if getattr(item, "_layout_calls", None):
-            return item  # a key pose sets the slots of the items the layout was made with: the build refuses it
+            return item, {}  # a key pose sets the slots of the items the layout was made with: the build refuses it
         views = {id(h): self.stands(h) for h in _operands(item)}
         if all(id(v) == k for k, v in views.items()):
-            return item
+            return item, {}
         with settling(), Off():
-            return _bound(item, views)
+            return _bound(item, views), views
 
     def finds(self, leaf, unordered) -> None:
         """Has `leaf` act on what is there as it begins. `unordered`: two items, in no order, by which that goes."""
         if unordered is None:
             try:
-                now = self.on_what_stands(leaf.item)
+                now, views = self.on_what_stands(leaf.item)
             except WhichOne as e:
-                leaf.decision = _Decision.unknown(e.why)
+                leaf.decision, leaf.lost = _Decision.unknown(e.why), True
                 return
             except NotImplementedError:
                 if "_placements" not in vars(leaf.item):
@@ -853,10 +856,13 @@ class ScriptState:
                 return
             if (unordered := self.facts.doubt) is None:
                 if now is not leaf.item:
-                    leaf.item, leaf.decision = now, self._decide(now, leaf.end)
+                    leaf.item, d = now, self._decide(now, leaf.end)
+                    if d is not _NOOP_DECISION:
+                        d.operands = [views.get(id(h), h) for h in d.operands]
+                    leaf.decision = d
                 return
         other = next(x for x in unordered if x is not leaf.item)
-        leaf.tangle = _Leaf(other, _NOOP_DECISION, other), _WHICH, ""
+        leaf.tangle, leaf.lost = (_Leaf(other, _NOOP_DECISION, other), _WHICH, ""), True
 
     # -- a play ------------------------------------------------------------------------
     def played(self, item) -> None:
@@ -876,6 +882,9 @@ class ScriptState:
         holds = self._holds(leaves)
         order = Order(item, self._scene().core) if len(leaves) > 1 or holds else None
         self.facts.play(leaves, order)
+        for leaf, its in zip(leaves, self.facts.swaps):
+            if its and self._brief(leaf, order or Order(item, self._scene().core)) is not True:
+                leaf.comes, leaf.late = tuple(w.new for w in its), any(w.late for w in its)
         if any(leaf.item is not leaf.written for leaf in leaves if leaf.finds):
             holds = self._holds(leaves)
             order = order or (Order(item, self._scene().core) if holds else None)
@@ -1193,15 +1202,14 @@ class ScriptState:
             self._tangle(leaf, change, "both change one object", "")
         return True
 
-    @staticmethod
-    def _how_long(leaves) -> list | None:
-        """How long each lasts, in flicks, or one number for all where they are given alike; None where nothing says which
-        ends first."""
+    def _how_long(self, leaves) -> list | None:
+        """How many frames each lasts, or one number for all where they are given alike; None where nothing says which ends
+        first."""
         from palladion.core import timing as T
 
         lengths = [leaf.place.length for leaf in leaves]
         if all(kind == "fixed" for kind, *_ in lengths):
-            return [T.to_flicks(lo) for _, lo, *_ in lengths]
+            return [T.nearest_frame(T.to_flicks(lo), self._scene().core.frame) for _, lo, *_ in lengths]
         return None if len(set(lengths)) > 1 else [1] * len(leaves)
 
     def _common_start(self, play, leaves, uses, order):
@@ -1210,7 +1218,7 @@ class ScriptState:
         An instant or a wrapper can require the solve's ordering. What leaves its object as it found it
         can play at any time."""
         from palladion.animation.movement import MoveAlongPath
-        from palladion.morph.transform import Transform
+        from palladion.morph.transform import ReplacementTransform, Transform
 
         from .animation import Parallel
 
@@ -1218,11 +1226,12 @@ class ScriptState:
                                              for leaf, u in zip(leaves, uses, strict=True) for v in uses):
             return False
         direct = {id(member) for member in play.items}
-        shapes = [leaf.item for leaf in leaves if leaf.decision.kind == _REPLACE]
-        if shapes and (len(shapes) > 1 or type(shapes[0]) is not Transform or not all(leaf.item is shapes[0] or leaf.decision.kind == _NOOP or _goes_along(
-                           leaf, shapes[0].mobject) for leaf in leaves)):
+        shapes = [leaf for leaf in leaves if leaf.decision.kind == _REPLACE or leaf.comes]
+        if shapes and (len(shapes) > 1 or type(shapes[0].item) not in (Transform, ReplacementTransform) or shapes[0].late or not all(
+                leaf is shapes[0] or leaf.decision.kind == _NOOP or _goes_along(
+                    leaf, shapes[0].comes[0] if shapes[0].comes else shapes[0].item.mobject) for leaf in leaves)):
             return False
-        return all(leaf.decision.kind == _NOOP or leaf.decision.kind in (_EDIT, _REPLACE) and leaf.place._at is None
+        return all(leaf.decision.kind == _NOOP and not leaf.comes or leaf.decision.kind in (_NOOP, _EDIT, _REPLACE) and leaf.place._at is None
                    and leaf.place._until is None and leaf.written is leaf.place and id(leaf.place) in direct
                    and order.lasts(leaf.place) for leaf in leaves)
 
@@ -1232,8 +1241,10 @@ class ScriptState:
         from palladion.morph.kin import TransformFromCopy
 
         item, d = leaf.item, leaf.decision
-        touched, read = _touched(item), []
-        if type(item) is TransformFromCopy:
+        touched, read = leaf.comes or _touched(item), []
+        if leaf.comes:
+            pass
+        elif type(item) is TransformFromCopy:
             read = [item.mobject]
         elif d.kind in (_EDIT, _REPLACE):
             read = d.operands
@@ -1261,7 +1272,7 @@ class ScriptState:
             return [[leaf] for leaf in leaves]
         known: dict[tuple, bool] = {}
 
-        lost = {i for i, leaf in enumerate(leaves) if leaf.tangle is not None}  # what those act on is not known
+        lost = {i for i, leaf in enumerate(leaves) if leaf.lost}
 
         def before(i, j):
             if (i, j) not in known:
@@ -1304,6 +1315,9 @@ class ScriptState:
             beside, reads_late = set(), None
             for k in ux.writes | ux.above | ux.reads:
                 for earlier, unordered, later in chains.around(k, i):
+                    if k not in ux.writes and k not in ux.above:  # what comes is read where it will stand
+                        unordered = [j for j in unordered if not leaves[j].comes]
+                        later = None if later is not None and leaves[later].comes else later
                     beside.update(unordered)
                     if earlier is not None:
                         after[i].add(earlier)
@@ -1341,6 +1355,11 @@ class ScriptState:
                 together.append(sorted(unit))
         return [[leaves[i] for i in unit] for unit in _in_turn(after, together)]
 
+    def _may_touch(self, leaf) -> list:
+        """The objects a leaf writes, or, where what it acts on is not known, each that it may."""
+        its = _touched(leaf.item)
+        return [*its, *(h for h in self.facts.members.ever(its).values() if h.node is not None)] if leaf.lost else its
+
     def _tangle(self, leaf, other, why: str, remedy: str) -> None:
         """A leaf that shares an object with `other` and no order: what it writes is unknown,
         but for the geometry of an object only painted."""
@@ -1350,9 +1369,7 @@ class ScriptState:
         d = leaf.decision
         paint = _paints_only(leaf.item) or (d.kind == _PARTIAL and d.reads == _PAINT)
         said = (f"plays beside the {what} at {_where(getattr(other.item, 'site', None))} in one play, where {why}")
-        touched = _touched(leaf.item)
-        may = self.facts.members.ever(touched).values() if why == _WHICH else ()  # each that it may have met
-        for h in (*touched, *(x for x in may if x.node is not None)):
+        for h in self._may_touch(leaf):
             self.mark_unknown(h, leaf.item, said, reads=_PAINT if paint else None, remedy=_SPLIT + remedy)
 
     def _leaves(self, item, out: list, *, end, place=None) -> None:
@@ -1666,7 +1683,7 @@ class ScriptState:
         if d.kind == _NOOP:
             return False
         if d.kind == _UNKNOWN:
-            for h in _touched(leaf.item):
+            for h in self._may_touch(leaf):
                 self.mark_unknown(h, leaf.item, d.why)
             return False
         if d.kind == _PARTIAL:
@@ -2041,8 +2058,10 @@ class ScriptState:
             its = self.facts.members.name(h, self.facts)
             if its is not view and its.node is not None and its._owns_members() and _category(name) != "box":
                 item = next(p.by.item for p in self.facts.members.places(its, self.facts)[0] if p.by is not None)
-                _refuse_unknown(h, name, h, _Unknown(item, f"put another object in the place of a part of {which(its)}, "
-                                                     "which is drawn as one", remedy="Read its box, or the parts. "))
+                _refuse_unknown(h, name, h, _Unknown(
+                    item, f"put another object in the place of a part of {which(its)}, "
+                          f"{'a layout' if getattr(its, 'LAYS_OUT', False) else 'which is drawn as one'}",
+                    remedy="Read its box, or the parts. "))
             there = self.answer(view, name, inside_edit=inside_edit, copy_memo=copy_memo)
             if copy_memo is not None:
                 copy_memo[id(h)] = there

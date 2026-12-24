@@ -450,7 +450,7 @@ class TransformMatchingShapes(ManimAnimation):
         m = self._morph
         m.key, m.site = self.key, self.site
         if ends:
-            m._ends, m._slots, self._from = ends, slots, _collection(*moved)
+            m._ends, m._slots, self._leaving = ends, slots, _collection(*moved)
         pieces = bool(km_source) or any(kind == "pieces" and (o or i) for kind, o, i in fades)
         if pieces and m._arc:
             raise NotImplementedError(
@@ -490,7 +490,7 @@ class TransformMatchingShapes(ManimAnimation):
         return [a for a in self._ready()[1] if isinstance(a, FadeTransformPieces)]
 
     def replaces(self):
-        return [(self.target_mobject, self._from)] if self._ready()[0] else []
+        return [(self.target_mobject, self._leaving)] if self._ready()[0] else []
 
     def introduces(self):
         on = [] if self._ready()[0] else [self.target_mobject]

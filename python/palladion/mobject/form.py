@@ -73,7 +73,11 @@ class Form:
         self.card = on_card(node)
         self.flat = plane and not solid(node) and TILTED not in stands(node) and DEEP not in stands(node) and (
             self.card or not any(stands(n) & {TILTED, DEEP} for n in inside))
-        self._frame = None
+        self._frame, self._held = None, {}
+        if self.general and not captured:  # in an updater's step: read as the step has it, not when the change is asked
+            self._held = {p: self._found(p) for p in LINEAR}
+            if (above := self._above()) is not None:
+                above[1]()
 
     def changes(self) -> list[Change]:
         """A change of each property, those that the map leaves alone as it is written now saying so (`Change.silent`)."""
@@ -98,7 +102,7 @@ class Form:
             return self._place(A, b, cur)
         found = {name: self._found(name, cur if name == prop else None) for name in LINEAR}
         parts = dict(zip(LINEAR, carried(found["rotation"], found["angle"][0], found["skew"], found["scale"],
-                                         self._inside(A), turn=self._way(turn)), strict=True))
+                                         self._inside(A), turn=self._way(turn), flat=self.flat), strict=True))
         return (parts["angle"],) if prop == "angle" else tuple(parts[prop])
 
     def _found(self, prop, cur=None) -> tuple:
@@ -106,6 +110,8 @@ class Form:
         node = self.node
         if self.flat and prop == "rotation":
             return tuple(fold(c) for c in node.current(prop))
+        if cur is None and prop in self._held:
+            return self._held[prop]
         n = getattr(type(node), prop).components
         out = tuple(node.read(prop, i, captured=self.captured) for i in range(n)) if cur is None else tuple(cur)
         return (out[0], 0.0, 0.0) if self.flat and prop == "skew" else out

@@ -1,4 +1,5 @@
-// The scene for rays: what throws a shadow in a frame, as nodes of its graph that give one structure to ask rays of.
+// The scene for rays: what throws a shadow in a frame, as nodes of its graph that give one structure to ask rays of, or
+// two (Scenes).
 //
 //   const auto casters = rays::Casters::of(*description, shutter_steps);       // null: nothing throws a shadow
 //   if (casters) inputs = {{Input::of(rays::add_scene(builder, *casters))}};   // a port of Data, Records
@@ -8,9 +9,21 @@
 // takes. A frame that adds no scene has none of this in its graph.
 //
 // Which. Every scene-referred draw that casts (scene::Draw3::casts_shadows), a translucent one too. Ink never does. A
-// hit's instance (Slang: InstanceID) is the draw's number (scene::Scene3::draw), so whatever the kernel needs of the
-// draw, its alpha first (material.base_color[3]), it reads from its own stream by that index: no value of a draw's look
-// is in a structure or in a key here. A translucent draw's triangles are not opaque, and are each offered once a ray.
+// translucent hit's instance and its geometry added up (Slang: InstanceID, GeometryIndex) are the draw's index in
+// scene::Scene3::draws, so whatever the kernel needs of the draw, its alpha first (material.base_color[3]), it reads from
+// its own stream by that index: no value of a draw's look is in a structure or in a key here. A translucent draw's
+// triangles are not opaque, and are each offered once a ray. So are those of an opaque one with holes (scene::has_holes),
+// which here counts as translucent: what it takes, all or nothing, hangs on where the ray meets it (view3d/takes.h).
+//
+// Opaque meshes that lie under one transform through the whole shutter (what stands in the world as it was made, the parts
+// of one moving thing) are one structure, or a ray would go down into each whose box it crosses: such an instance is the
+// first of its draws, and a hit's geometry says which of them it met (Casters::Part::draw_of). When a thing leaves such a
+// group or joins it, the group is built again, so none is without bounds: a large mesh stays alone, and many are cut into
+// groups of about kTogether by what the meshes are, so that the cuts stay where they are as things come and go. No hit
+// changes with the grouping: a mesh is met through the same corners and the same transform. Small formula surfaces that one
+// node evaluates (exprnodes/groups.h) are together too, and built together as they are evaluated: the opaque ones, and of
+// those that are translucent such as follow one another in the draws, for whose hits the sum above holds.
+//
 // Both sides of every triangle are hit. In-world cards are not here: a card's shape is a curve's coverage, which only a
 // kernel that draws it knows.
 //
@@ -20,9 +33,10 @@
 //
 // Nodes, all of data and all Shared, so that a frame or a worker reads what another built:
 //   kMeshRays     a mesh's structure, by the mesh's hash: compacted where it is published and large enough to be worth
-//                 the frame's one retry that this costs the first time.
-//   kSurfaceRays  a formula surface's structures, one for each step that a moment shows, from its place in the product
-//                 of the node that evaluates it (exprnodes/groups.h).
+//                 the frame's one retry that this costs the first time. Or that of several, by all of theirs: as built,
+//                 since which meshes stand together can change as things come and go.
+//   kSurfaceRays  a formula surface's structures or those of several, one for each step that a moment shows, from their
+//                 places in the product of the node that evaluates them.
 //   kSceneRays    the structure over both, by where each caster is, so a camera, a lamp or a colour builds nothing.
 // Every implementation needs the device's rays (gpu::RayFacts): a preset without them is refused by that name.
 #pragma once
@@ -66,13 +80,24 @@ struct Placed {
 };
 static_assert(sizeof(Placed) == 56);
 
+/// A formula surface's points in the product that has them.
+struct Sheet {
+  std::uint32_t u = 0, v = 0;
+  std::uint64_t offset = 0;  // the bytes before its streams, which other surfaces share the product with
+};
+
 /// What casts in a frame, from its description alone.
 struct Casters {
   struct Part {  // a node of bottom-level structures
     std::uint32_t draw = 0;       // the first caster that it is the shape of
-    bool mesh = true;             // else a formula surface
+    std::vector<std::uint32_t> more{};  // the others that are in the structure with that one, in order
+    ir::Hash meshes{};            // the one's hash, or that of all of theirs; or of `sheets`
+    std::vector<Sheet> sheets{};  // of formula surfaces, one each
+    std::uint32_t evaluated = 0;  // which of graph::formula_surfaces has them
+    bool mesh = true;             // else formula surfaces
     bool opaque = true;
     std::uint32_t structures = 1;  // in its product
+    std::uint32_t draw_of(std::uint32_t geometry) const { return geometry ? more.at(geometry - 1) : draw; }
   };
   struct Structure {
     std::uint32_t part = 0, ordinal = 0;
@@ -81,29 +106,64 @@ struct Casters {
   std::vector<Part> parts;
   std::vector<Structure> structures;
   std::vector<Placed> placed;
+  ir::Hash key;  // of what is above, but for the parts' own hashes
   std::shared_ptr<const scene::FrameDescription> description;
-  /// Null where nothing casts. `steps`: the preset's shutter steps.
+  /// Which draws. Without `blockers`, those that cast a shadow; with them, for light from all round, every one that is
+  /// opaque too, whatever it says of a lamp's shadow: a wall that casts none still keeps the sky out. And of these, where
+  /// `only` is not empty, those with a byte that is not 0 there. The structures of single meshes are the same nodes for all.
+  enum class Kind : std::uint8_t { Both, Opaque, Translucent };
+  struct Choice {
+    bool blockers = false;
+    Kind kind = Kind::Both;
+    std::span<const std::uint8_t> only{};
+    std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large
+  };
+  static bool blocks(const scene::Draw3&, bool blockers);
+  /// Null where there are none. `steps`: the preset's shutter steps.
   static std::shared_ptr<const Casters> of(std::shared_ptr<const scene::FrameDescription>, std::uint32_t steps,
-                                           std::uint32_t moments = kMoments);
+                                           std::uint32_t moments, const Choice&);
+  static std::shared_ptr<const Casters> of(std::shared_ptr<const scene::FrameDescription> d, std::uint32_t steps, std::uint32_t moments = kMoments) {
+    return of(std::move(d), steps, moments, Choice{});
+  }
 };
+
+/// About as much of meshes' content as one group holds: some million triangles, which an L4 builds in 3 to 4 ms.
+/// Smaller groups cost rays: at 16 MiB the classroom's shadows took 7 % longer, at 4 a third (examples/, 1080p).
+inline constexpr std::size_t kTogether = 32u << 20;
 
 /// Adds the scene's node, and those it reads, to a graph over `casters`' frame.
 graph::NodeRef add_scene(graph::GraphBuilder&, const Casters& casters);
 
-/// The frame's data for the nodes (regions::Producers::rays): the casters and their meshes, resident.
+/// A frame's casters as two scenes, either null where it holds nothing. The opaque ones are crossed by the device alone; a
+/// kernel has to look at every translucent triangle itself, and where the two lie in one structure at those before a wall
+/// too, for rays that the wall ends. So ask the opaque first, and the translucent only for what it lets by.
+struct Scenes {
+  std::shared_ptr<const Casters> opaque, translucent;
+  static Scenes of(const std::shared_ptr<const scene::FrameDescription>&, std::uint32_t steps, Casters::Choice = {});
+  std::vector<std::shared_ptr<const Casters>> all() const;  // those there are, in that order
+};
+
+/// The frame's data for the nodes (regions::Producers::rays): every scene's casters, and their meshes, resident.
 struct FrameData final {
   struct Mesh : view3d::PackedMesh {
     std::uint32_t place = 0;  // in `residents`
   };
   /// `mesh` gives a mesh draw's by the draw's index (view3d::FrameData::mesh).
-  FrameData(std::shared_ptr<const Casters>, std::shared_ptr<const loop::ResidentSet> residents,
+  FrameData(std::vector<std::shared_ptr<const Casters>>, std::shared_ptr<const loop::ResidentSet> residents,
             const std::function<Mesh(std::uint32_t draw)>& mesh);
-  const std::shared_ptr<const Casters> casters;
+  const std::vector<std::shared_ptr<const Casters>> scenes;
   const std::shared_ptr<const loop::ResidentSet> residents;
-  const Mesh& mesh(const ir::Hash&) const;  // of a caster; throws for any other
+  const Casters& casters(const ir::Hash& key) const;    // of a scene (Casters::key); throws for any other
+  std::span<const Mesh> meshes(const ir::Hash&) const;  // of a part (Casters::Part::meshes); throws for any other
+  std::span<const Sheet> sheets(const ir::Hash&) const;  // the same of formula surfaces
+  /// What the translucent casters of all scenes lie within, at every moment, and a little more; without end where one of
+  /// them is a formula surface, whose reach the CPU does not know. Where there are none, it holds nothing.
+  const regions::Box& translucent_box() const { return translucent_; }
 
  private:
-  std::map<ir::Hash, Mesh> meshes_;
+  std::map<ir::Hash, std::vector<Mesh>> meshes_;
+  std::map<ir::Hash, std::vector<Sheet>> sheets_;
+  regions::Box translucent_;
 };
 
 /// The kinds, their forms and their implementations. A formula surface of several steps is built at one and refitted to

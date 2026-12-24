@@ -148,9 +148,8 @@ class Order:
             lo, hi = iv.min, iv.max
         else:
             lo, hi = T.to_flicks(lo), None if hi[0] is None else T.to_flicks(hi[0])
-        parts = _parts(item)
-        if not parts:
-            self._least(start, end, lo)
+        parts = _parts(item)  # each on whole frames
+        self._least(start, end, max(0, lo - parts * self.core.frame) if parts else lo)
         if hi is not None and _one_interval(item):  # a group's members are each put on whole frames
             self._least(end, start, -(hi + parts * self.core.frame))
 

@@ -121,7 +121,7 @@ class Facts:
         self.members = Members()  # who stands for whom, by the plays so far
         self.took: dict = {}  # id -> what it took the place of
         self.unsure: dict = {}  # id of a change of that -> it, and the two items that nothing puts in order
-        self.by = None  # the item that asks, in a play
+        self.by, self.coming = None, []  # the item that asks, in a play, and what its replacements bring
         self.doubt = None  # two items that nothing puts in order, by which its answer goes
         self.front = list(scene._foreground)
         self.told: set = set()  # what was given a z_index in the film
@@ -255,6 +255,7 @@ class Facts:
             del self.unknown[key]
         self._refuse_joins(leaves, order)
         self.swaps = [[_Swap(leaf.item, *x) for x in swaps(leaf.item)] for leaf in leaves]
+        self.coming = [(_family([w.old]).keys(), w.new) for its in self.swaps for w in its]  # what may go in it, what then comes
         self.threads = self._threads()
         self.brought = {k for leaf in leaves if self.threads and getattr(leaf.item, "introducer", False)
                         for k in _family(leaf.item.mobjects)}
@@ -264,6 +265,7 @@ class Facts:
         for n, s in enumerate(said):
             if id(s) in done:
                 continue
+            done.add(id(s))
             self.by, self.doubt, now = s.item, None, [s]
             if s.rank == _SWAP:
                 now += [x for x in said[n + 1:] if x.rank == _SWAP and id(x) not in done and self._together(s, x, order)]
@@ -274,17 +276,18 @@ class Facts:
                 s.do(*s.args, self._unasked(s, rivals)) if s.asks else s.do(*s.args)
                 s.made = [c for moment in self.members.moments[k:] for c in moment.changes]
             for s in now:
-                for r in (r for r in rivals.get(id(s), ()) if r.made and s.made):
+                beside = [r for r in rivals.get(id(s), ()) if id(r) in done]
+                for r in (r for r in beside if r.made and s.made):
                     self.unsure.update((id(c), (c, (r.item, s.item))) for c in (*r.made, *s.made))
                 if self.doubt is not None:
                     self.unsure.update((id(c), (c, self.doubt)) for c in s.made or ())
                 for key, value in s.sets.items():
-                    other = next((r for r in rivals.get(id(s), ()) if key in r.sets and not self._agree(r.sets[key], value)), None)
+                    other = next((r for r in beside if key in r.sets and not self._agree(r.sets[key], value)), None)
                     if other is not None:
                         self.unknown[key] = other.item, s.item
                     elif value is not _INHERITED:
                         self.unknown.pop(key, None)
-        self.by = None
+        self.by, self.coming = None, []
 
     def _unasked(self, s: _Said, rivals: dict) -> tuple | None:
         """The two items that nothing puts in order, by which what `s` goes by is not known; None where it is."""
@@ -304,8 +307,13 @@ class Facts:
         return out
 
     def _ever(self, handles) -> dict:
-        """`{id: handle}` of `handles`, of all that ever stood for one of them, and of what these hold."""
-        return _family(self.members.ever(_family(handles).values()).values())
+        """`{id: handle}` of `handles`, of all that ever stood for one of them, in this play too, and of what these hold."""
+        out, n = _family(self.members.ever(_family(handles).values()).values()), 0
+        while self.coming and n != len(out):
+            n = len(out)
+            if more := [new for went, new in self.coming if id(new) not in out and not went.isdisjoint(out)]:
+                out |= _family(self.members.ever(_family(more).values()).values())
+        return out
 
     def _lots(self, ids) -> list:
         return [k for k, (goes, _) in enumerate(self.threads) if not goes.isdisjoint(ids)]
@@ -317,6 +325,7 @@ class Facts:
         ids = set(self._ever(handles))
         if not (lots := self._lots(ids)) and self.members.named.isdisjoint(ids):
             return ()
+        ids -= {i for i in _family(handles) if i not in self.members.named}  # whether those are there changes no name
         return *(("who", k) for k in lots), *(("stage", i) for i in ids.union(*(self.threads[k][1] for k in lots)))
 
     def _refuse_joins(self, leaves, order) -> None:
@@ -435,7 +444,7 @@ class Facts:
 
     def _tell_what_is_there(self, item, unasked) -> None:
         try:
-            now = self.state.on_what_stands(item)
+            now, _ = self.state.on_what_stands(item)
         except (DiagnosticError, NotImplementedError):  # the build says so
             now = item
         for what, h, value in now._said():
@@ -544,13 +553,7 @@ class Facts:
                         rivals.setdefault(id(said[j]), []).append(said[i])
                     else:
                         after[j if first else i].add(i if first else j)
-        turns = [said[i] for unit in _in_turn(after, []) for i in unit]
-        done: set = set()
-        for s in turns:  # beside each, only those already carried out
-            if id(s) in rivals:
-                rivals[id(s)] = [r for r in rivals[id(s)] if id(r) in done]
-            done.add(id(s))
-        return turns, rivals
+        return [said[i] for unit in _in_turn(after, []) for i in unit], rivals
 
     @staticmethod
     def _together(a: _Said, b: _Said, order) -> bool:

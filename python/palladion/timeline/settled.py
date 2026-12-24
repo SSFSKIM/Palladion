@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import replace
+from functools import partial
 from types import SimpleNamespace
 
 import numpy as np
@@ -89,10 +90,16 @@ def _edited(node, read, **held):
 
 def together(state, cuts, lengths) -> list | None:
     """What edits that start together leave of the places, turns and sizes that more than one of them moves, by the
-    compile's own rule (`moves.Together`): `(handle, property, value, False)` of each. `lengths` are how long they last, in
-    flicks. A value is None (not known) where the rule asks for more than their ends: what an edit makes of its object on
-    the way, as another comes to its place. None where one makes another stand still."""
+    compile's own rule (`moves.Together`): `(handle, property, value, False)` of each. `lengths` are how many frames they
+    last. None where one makes another stand still."""
     from . import moves
+
+    def at(c, cut, p, *cur):
+        ended = not isinstance(p, X.Expr) and p == 1.
+        if not isinstance(p, X.Expr) and 0. < p < 1. and not cut.first:  # a wrapper has a clock of its own
+            cut.reason = "goes by where another animation of the play has brought its object on the way"
+            raise _UNKNOWN
+        return tuple(c.finish(cur) if c.finish is not None and ended else c.value(p, cur))
 
     edits, of, handles = [], {}, {}
     linear = [{id(c.node) for c, _ in cut.changes if c.prop in LINEAR and not c.silent} for cut in cuts]
@@ -109,8 +116,7 @@ def together(state, cuts, lengths) -> list | None:
         for c, alone in cut.changes:
             if c.silent:
                 continue
-            edit.takes(c.node, c.prop, lambda p, *cur, c=c: tuple(
-                c.finish(cur) if c.finish is not None and p == 1. else c.value(p, cur)), adds=c.adds, alone=alone)
+            edit.takes(c.node, c.prop, partial(at, c, cut), adds=c.adds, alone=alone)
             if c.stops is not None:
                 return None
         edits.append(edit)
@@ -145,12 +151,8 @@ def together(state, cuts, lengths) -> list | None:
         return _edited(node, lambda: plain_reads._box_component(pose, r.channel, r.component),
                        **{p: turned.base(p) for p in TRANSFORM if p != "translation"})
 
-    def midway(edit):
-        cuts[-1].reason = "goes by where another animation of the play has brought its object on the way"
-        raise _UNKNOWN
-
     out = []
-    found = SimpleNamespace(start=start, capture=capture, place=place, box=box, midway=midway)
+    found = SimpleNamespace(start=start, capture=capture, place=place, box=box)
     for nid in dict.fromkeys(n for e in edits for n in e.nodes):
         mine = [e for e in edits if nid in e.nodes]
         if len(mine) < 2 and nid not in rewritten:
@@ -215,7 +217,7 @@ class Cut:
             if isinstance(held, X.Expr) and held.has_time:
                 raise _UNKNOWN
             return held
-        h = self.handles.get(id(t.node)) or self._followed(t)
+        h = self.handles[id(t.node)] if id(t.node) in self.handles else self._followed(t)
         if h is None:
             if t.channel == "property" and self.state.of_node(t.node) is None and not (
                     self.state.updated or self.state._updater_seen):  # as it was made
@@ -308,7 +310,7 @@ class Cut:
     def _settle(self, form) -> None:
         """Whether `form` is written at length, as its node and what that is drawn inside stand here."""
         def stand(node):
-            h = self.handles.get(id(node)) or getattr(node, _owner_attr(), None)
+            h = self.handles.get(id(node), getattr(node, _owner_attr(), None))
             if h is None:
                 return stands(node)
             mark = self.state.unknown.get(id(h))
@@ -369,8 +371,8 @@ class Cut:
         item = copy.copy(self.item)
         if isinstance(item, AnimationBuilder):
             # _decide proved the chain ends at full progress, including
-            # when a wrapper changed its rate.
-            vars(item)["rate_func"] = lambda p: 1.
+            # when a wrapper changed its rate. On its way it is asked for beside another (`together`).
+            vars(item)["rate_func"] = lambda p, rate=item.rate_func: 1. if not isinstance(p, X.Expr) and p == 1. else rate(p)
             chain = item
         else:
             item._prepare()

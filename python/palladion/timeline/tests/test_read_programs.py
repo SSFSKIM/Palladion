@@ -172,14 +172,23 @@ def test_a_step_that_a_cue_leaves_no_frame_turns_in_place(pld_ir):
 
 
 @pytest.mark.parametrize("more", [False, True])
-def test_a_group_edited_where_its_member_is_replaced_is_not_known(more):
+def test_a_group_edited_as_its_member_is_replaced_moves_what_came(more, pld_ir):
     s = P.Scene(fps=10)
-    a, b, new = P.Dot(), P.Dot(P.RIGHT), P.Square().shift(P.UP)
+    a, b, new = P.Dot(key="a"), P.Dot(P.RIGHT, key="b"), P.Square(key="new").shift(P.UP)
     group = P.VGroup(a, b)
     s.add(group)
     paint = [group.animate(run_time=.4).set_fill(P.RED)] if more else []
     s.play(group.animate(run_time=.2).move_to(P.DOWN), P.ReplacementTransform(a, new, run_time=0), *paint)
-    assert "which of the two shapes" in _refused(b.get_center)
+    _reads_what_is_drawn(s, pld_ir, a, b=b, new=new)
+
+
+def _reads_what_is_drawn(s, pld_ir, a, **its):
+    got = {k: h.get_center() for k, h in its.items()}
+    np.testing.assert_array_equal(a.get_center(), got["new"])
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for k, center in got.items():
+        np.testing.assert_allclose(_middle(ev, k), center, atol=1e-7, err_msg=k)
 
 
 def test_steps_of_a_succession_on_one_frame_do_not_lose_a_live_move():
@@ -193,14 +202,14 @@ def test_steps_of_a_succession_on_one_frame_do_not_lose_a_live_move():
 
 
 @pytest.mark.parametrize("more", [False, True])
-def test_a_group_read_where_its_member_is_replaced_is_not_known(more):
+def test_a_group_read_as_its_member_is_replaced_is_read_with_what_came(more, pld_ir):
     s = P.Scene(fps=10)
-    a, b, new = P.Dot(), P.Dot(P.RIGHT), P.Square().shift(P.UP)
+    a, b, new = P.Dot(key="a"), P.Dot(P.RIGHT, key="b"), P.Square(key="new").shift(P.UP)
     group = P.VGroup(a, b)
     s.add(group)
     swap = P.ReplacementTransform(a, new, run_time=0)
     s.play(P.Sequential(swap, a.animate(run_time=0).shift(P.UP)) if more else swap, b.animate.move_to(group))
-    assert "which of the two shapes" in _refused(b.get_center)
+    _reads_what_is_drawn(s, pld_ir, a, b=b, new=new)
 
 
 @pytest.mark.parametrize("held", ["the group", "a sibling", "a sibling in a sequence", "a step"])

@@ -7,6 +7,9 @@
 # only because it lets the clock fall. Work without gaps keeps the clocks up by itself and needs none of this. Rows that
 # are to show what a user gets must not hold the clocks: a product cannot.
 #
+# PALLADION_HOLD_MHZ: another core clock, for a card that its power limit keeps under its highest one while it is busy (an
+# L4 holds about 1200 MHz under any load). Say it with the numbers.
+#
 # Exits 75 before running the command where the clocks cannot be held (no nvidia-smi, more than one GPU, no
 # passwordless sudo). The last line says HELD, NOT HELD (a clock was lower while the GPU was busy) or NOT VERIFIED (no
 # sample found the GPU busy); only HELD rows are held ones. A successful command still fails (1) if the clocks could not
@@ -16,7 +19,7 @@ no() { echo "hold_clocks: $1; the command was not run" >&2; exit 75; }
 [ $# -gt 0 ] || { echo "usage: hold_clocks.sh <command> [args...]" >&2; exit 2; }
 max=$(nvidia-smi --query-gpu=clocks.max.sm,clocks.max.mem --format=csv,noheader,nounits 2>/dev/null) || no "no nvidia-smi"
 [[ $max =~ ^([0-9]+),\ ([0-9]+)$ ]] || no "need exactly one GPU with readable maximum clocks, got '$max'"
-sm=${BASH_REMATCH[1]} mem=${BASH_REMATCH[2]}
+sm=${PALLADION_HOLD_MHZ:-${BASH_REMATCH[1]}} mem=${BASH_REMATCH[2]}
 log=$(mktemp) sampler='' child=''
 reset() {
   local rc=0

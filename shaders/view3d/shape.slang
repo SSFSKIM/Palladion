@@ -2,11 +2,11 @@
 // no matrix: each of the view's samples of them gets, beside its depth and its draw's code, how far the place it shows goes
 // on the screen over the view's part of the shutter, from where the surface's formula puts its corners at the two ends.
 #include "draw_code.slang"
-struct Ends {  // object space to (x px, y px, 1) times w
-    float4 from[3], to[3];
+struct Ends {
+    float4 clip[4];         // the draw's matrix to clip, column after column
+    float4 from[3], to[3];  // object space to (x px, y px, 1) times w
 };
 struct ShapePush {
-    float4* clip;  // the draw's matrix, column after column
     Ends* ends;
     float* now;    // six floats a corner: the view's step, and the two ends
     float* from;
@@ -15,8 +15,9 @@ struct ShapePush {
     float scale;   // of the way between the two ends, as motion.slang's
     float code;    // draw_code.slang's
     uint cull;     // 0: both faces are drawn; else one more than whether the front faces are the culled ones
-    uint under;    // of the layer under the nearest surfaces: not where the draw is a pixel's nearest
+    uint under;    // of the layer under the nearest surfaces: not where the draw is a pixel's nearest, which `nearest` has (1) or `given` (2)
     DescriptorHandle<Texture2D<float2>> nearest;  // in y, the code of each pixel's nearest draw
+    DescriptorHandle<Texture2D<uint2>> given;     // in y, one more than it (surfaces.slang)
 };
 [[vk::push_constant]] ConstantBuffer<ShapePush> g;
 
@@ -38,7 +39,7 @@ Corner vsShape(uint v : SV_VertexID) {
     const uint i = g.indices[v];
     const float3 p = at(g.now, i);
     Corner o;
-    o.pos = g.clip[0] * p.x + g.clip[1] * p.y + g.clip[2] * p.z + g.clip[3];
+    o.pos = g.ends->clip[0] * p.x + g.ends->clip[1] * p.y + g.ends->clip[2] * p.z + g.ends->clip[3];
     o.from = there(g.from, i, p, g.ends->from);
     o.to = there(g.to, i, p, g.ends->to);
     return o;
@@ -46,7 +47,8 @@ Corner vsShape(uint v : SV_VertexID) {
 [shader("fragment")]
 float4 fsShape(Corner i, bool front : SV_IsFrontFace) : SV_Target0 {
     if (g.cull != 0u && front == (g.cull == 2u)) discard;
-    if (g.under != 0u && g.nearest.Load(int3(int2(i.pos.xy), 0)).y == g.code) discard;
+    if (g.under == 1u && g.nearest.Load(int3(int2(i.pos.xy), 0)).y == g.code) discard;
+    if (g.under == 2u && g.given.Load(int3(int2(i.pos.xy), 0)).y == drawOf(g.code) + 1u) discard;
     const float2 way = i.to.xy / max(i.to.z, 1e-3) - i.from.xy / max(i.from.z, 1e-3);
     return float4(clamp(way * g.scale, -8192.0, 8192.0), i.pos.z, g.code);
 }
