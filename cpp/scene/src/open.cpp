@@ -671,9 +671,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
 namespace detail {
 
 ResidentView::ResidentView(const OpenedScene::Impl& o) {
-  shell.time = o.resident.time;
-  shell.reads = o.resident.reads;
-  shell.has_read = o.resident.has_read;
+  o.e->shell_of(o.resident, shell);
   view = std::make_unique<Scene>(shell, std::span<const eval::EvaluatedNode>(o.resident.nodes),
                                  std::span<const std::int32_t>(o.no_place));
 }

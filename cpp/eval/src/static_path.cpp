@@ -91,22 +91,6 @@ bool clips_vary(const SceneEvaluator::Impl& e, std::int32_t track, Span span, bo
                      [&](const auto& run) { return run.first <= span.t1 && span.t0 < run.second; });
 }
 
-/// Whether a step takes something from outside its domain, at the domain's own time: that may change with this time
-/// whatever the scene shows of it.
-bool takes_from_outside(const SceneEvaluator::Impl& e, const EvalStep& step) {
-  const TimeDomain& d = e.domains[e.domain_of[step.node]];
-  if (step.kind == Kind::Gradient) {
-    bool out = false;
-    e.nodes[step.node].each_paint([&](const NodePrep::PaintPrep& use) { out = out || use.seen_from != kHere; });
-    return out;
-  }
-  if (step.kind == Kind::Geometry)
-    if (const auto& trail = e.nodes[step.node].trail)
-      if (e.domain_of[e.tracks[trail->track].node] != e.domain_of[step.node]) return true;
-  return !d.seen_from.empty() &&
-         std::any_of(step.reads.begin(), step.reads.end(), [&](std::uint32_t r) { return d.seen_from[r] != kHere; });
-}
-
 /// Whether a step's own inputs change over the span (not those of the steps it waits
 /// on). A source of change is one line here: a clip kind in ClipEval::holds, a pose
 /// or a travel of a node's place in the Transform case, a change of points in the
@@ -118,7 +102,7 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span scene,
   if (own_time) {
     if (!scene.all()) span = {domains[e.domain_of[step.node]].first, domains[e.domain_of[step.node]].last};
     if (span.t0 == span.t1) return false;  // nothing of its own changes, nor what it sees of the rest
-    if (takes_from_outside(e, step)) return true;
+    if (e.sees_outside(step)) return true;
   }
   switch (step.kind) {
     case Kind::Property: {

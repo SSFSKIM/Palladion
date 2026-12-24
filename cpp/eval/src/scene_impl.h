@@ -214,12 +214,19 @@ struct TimeDomain {
   std::uint32_t parent = 0;   // the domain around it, an earlier one
   std::shared_ptr<const Program> shown, own;  // null where the node has none
   std::vector<std::uint32_t> shown_reads, own_reads;
+  // From the outermost domain around it to itself, the scene's left out; the place in that of the innermost with a `shown`,
+  // or -1; and whether what its time is made of reads a node.
+  std::vector<std::uint32_t> chain;
+  std::int32_t held = -1;
+  bool by_reads = false;
   /// Per read, of those its nodes take: kHere where any scene in which this domain stands at the reader's time holds the
   /// value; else the outermost domain from which the read looks as it does from here. Empty where every one is kHere.
   std::vector<std::uint32_t> seen_from;
   /// Per read, of those its nodes take, whether something of it stands in a domain further in. A scene that such a one
   /// sees has that at the time it is seen at from in there, and not where this domain finds it. Empty where none does.
   std::vector<char> further_in;
+  /// The reads its nodes take, ascending, where either is there: what DomainState::has_read is asked of.
+  std::vector<std::uint32_t> takes;
 };
 inline constexpr std::uint32_t kHere = 0xFFFFFFFFu;
 
@@ -530,7 +537,9 @@ template <class Any>
 bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
   bool follows = false;
   p.each_paint([&](const NodePrep::PaintPrep& use) {
-    follows = follows || (use.box && geometry) ||
+    follows = follows || (use.box && geometry);
+    if (use.seen_from != kHere) return;  // at the user's own time alone, whatever becomes of it in the scene (own_time.h)
+    follows = follows ||
               any(use.node, use.image ? std::span<const S::PropertyId>(kImageProps) : std::span<const S::PropertyId>(kGradientProps));
     for (std::uint32_t s : use.stops) follows = follows || any(s, std::span<const S::PropertyId>(kStopProps));
   });
@@ -992,6 +1001,8 @@ struct SceneEvaluator::Impl {
   void stand_at(EvaluatedScene& scene, std::int64_t t, const Activation& activation = {}, std::uint32_t d = 0) const;
   /// `later`, another instant of the scene `first` holds: its reads' values, to be taken anew at `t`.
   void follow(EvaluatedScene& later, const EvaluatedScene& first, std::int64_t t) const;
+  /// `to`, a scene that owns some of the nodes of `from` or none: its time and the reads taken in it.
+  void shell_of(const EvaluatedScene& from, EvaluatedScene& to) const;
   /// Where domain `d` stands in `scene`, worked out if it hasn't been.
   const DomainState& domain(EvaluatedScene& scene, std::uint32_t d) const;
   /// `scene` as a step of node `i` takes it: at the node's time, with the reads its domain takes.
@@ -1006,9 +1017,23 @@ struct SceneEvaluator::Impl {
     if (domains.empty() || domain_of[i] == scene.state.domain) return activation;
     return activation_of(domain(scene.state, domain_of[i]));
   }
+  /// The instant of node `i` in `scene`, and its place in its parent's coordinates there (local_of): where a frame shows it.
+  std::int64_t instant_of(const StepScene& scene, std::uint32_t i) const {
+    return domains.empty() || domain_of[i] == scene.state.domain ? scene.time : domain(scene.state, domain_of[i]).time;
+  }
+  Mat4 local_in(const StepScene& scene, std::uint32_t i) const {
+    return local_of(scene.node(i), i, instant_of(scene, i), Activation{});
+  }
   /// Every domain of `scene` worked out, so that it can be asked without the views.
   void settle(EvaluatedScene& scene) const {
     for (std::uint32_t d = 0; d < scene.domains.size(); ++d) domain(scene, d);
+  }
+  /// Whether a step takes something of what lies outside its domain as that is at the domain's own time: nothing in the
+  /// scene says when it changes, and it can where that time does, and not where that stands.
+  bool sees_outside(const EvalStep& step) const;
+  /// The same of read `r`, taken by a node of domain `d`.
+  bool seen_outside(std::uint32_t d, std::uint32_t r) const {
+    return !domains.empty() && !domains[d].seen_from.empty() && domains[d].seen_from[r] != kHere;
   }
   /// The domain from which a reader in `scene` takes what its domain has as `seen_from` and `further_in`: kHere where the
   /// scene itself holds it.

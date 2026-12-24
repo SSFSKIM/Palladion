@@ -82,8 +82,8 @@ namespace detail {
 /// a glyph's or a switch's Choice; a morph's progress; a trim's and dash's TrimStart, TrimEnd and DashOffset;
 /// a curve's tolerance exponent. A warp, a box read in a frame and every other source are run as
 /// they are (D3; open.cpp sets which nodes come here).
-ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::EvalStep& step,
-                      std::int64_t t) {
+/// `sc`: the scene as the node takes it (Impl::seen_by), its reads taken.
+ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::EvalStep& step) {
   const std::uint32_t i = step.node;
   const eval::NodePrep& p = o.e->nodes[i];
   const eval::EvaluatedNode& n = node(sc, i);
@@ -93,7 +93,7 @@ ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::E
   if (source.curve_split) {
     const eval::Program& instant = source.curve_split->instant;
     std::vector<double> values(instant.output_count());
-    instant.evaluate(eval::Point{eval::FrameGrid::seconds(t), {}, sc.reads}, std::span<double>(values));
+    instant.evaluate(eval::Point{eval::FrameGrid::seconds(sc.time), {}, sc.reads}, std::span<double>(values));
     h.u64(values.size());
     for (double v : values) h.u64(bits(v));
   } else {
@@ -102,7 +102,7 @@ ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::E
     h.u64(reads.size());
     for (std::uint32_t r : reads) h.u64(bits(sc.reads[r]));
     h.u8(time ? 1 : 0);
-    if (time) h.u64(std::uint64_t(t));
+    if (time) h.u64(std::uint64_t(sc.time));
   }
   if (p.chooses) h.u64(bits(n[P::Choice][0]));
   if (p.morph) h.u64(bits(n[P::MorphProgress][0]));
@@ -192,8 +192,10 @@ Stale stale_at(const OpenedScene::Impl& o, std::int64_t frame) {
   for (std::uint32_t s : o.varies->ever()) {
     const eval::EvalStep& step = o.e->order[s];
     const bool needed = o.varies->needed_at(s, frame);
-    for (std::uint32_t r : step.reads)
-      if (r < reads) (needed ? taken[r] : st.read[r]) = 1;
+    // The scene's reads: a domain whose nodes read what lies outside it keeps its own (DomainState::reads).
+    if (o.e->domains.empty() || o.e->domains[o.e->domain_of[step.node]].seen_from.empty())
+      for (std::uint32_t r : step.reads)
+        if (r < reads) (needed ? taken[r] : st.read[r]) = 1;
     if (needed) {
       // A paint step needed for its node's visibility alone: its opacity and stroke scale are stale.
       if (step.kind == eval::EvalStep::Kind::Paint) {
@@ -495,8 +497,9 @@ struct Worker::State {
     const eval::EvalStep& step = o.e->order[s];
     const std::uint32_t i = step.node;
     const eval::NodePrep& p = o.e->nodes[i];
-    if (!step.reads.empty()) o.e->take_reads(step, sc, {});
-    const ir::Hash key = geometry_key(o, sc, step, t);
+    const Scene its = o.e->seen_by(sc, i);
+    if (!step.reads.empty()) o.e->take_reads(step, its, o.e->activation_at(sc, i, {}));
+    const ir::Hash key = geometry_key(o, its, step);
     clock.identity[g] = key;
     if (const detail::GeometryEffect* hit = memos.geometry.find(key)) {
       apply(*hit, p, node_to_write(sc, i));
@@ -523,9 +526,8 @@ struct Worker::State {
   /// the resident scene's nodes through the shared place index (checked at open).
   void owned_scene() {
     own = std::make_unique<EvaluatedScene>();
-    own->time = o.resident.time;
-    own->reads = o.resident.reads;
-    own->has_read = o.resident.has_read;
+    o.e->shell_of(o.resident, *own);
+    own->waited = false;
     own->nodes.reserve(o.owned.size());
     for (std::uint32_t i : o.owned) own->nodes.push_back(o.resident.nodes[i]);
     view = std::make_unique<Scene>(*own, std::span<const eval::EvaluatedNode>(o.resident.nodes),
@@ -599,7 +601,7 @@ struct Worker::State {
       if (run_list == &rerun) o.varies->steps(own->time, t, scratch, rerun);
     }
     EvaluatedScene& sc = *own;
-    sc.time = t;
+    o.e->stand_at(sc, t);
     if (!run_list->empty()) {
       // As evaluate_steps: each step that runs again takes its reads anew, and no framed product
       // of the previous instant is kept.

@@ -335,6 +335,9 @@ struct EvaluatedScene {
   /// By domain; empty in a package where no node has time of its own. `domains[domain]` is `time`.
   std::vector<DomainState> domains;
   std::shared_ptr<DomainViews> views;  // the evaluator's, while it evaluates
+  /// Whether all that a step waits for has run before it. Where only what a frame shows does (cpp/scene's workers), what a
+  /// domain sees outside it is taken from a view though it may stand at the scene's own time.
+  bool waited = true;
 };
 
 struct Memo;  // captures.h

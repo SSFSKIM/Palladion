@@ -1,0 +1,426 @@
+// Time of its own for a node (package.fbs Node.shown_frame, Node.own_time; own_times.h) in the frame program: random
+// scenes of every kind of node, with times of every kind on some of them, described in every mode as production has them;
+// and what it is for: a frame that shows what the one before it showed is told so without being described, and one in
+// which a held thing stands runs none of its steps.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <functional>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "corpus.h"
+#include "palladion/scene/frame_program.h"
+#include "program.h"
+#include "still.h"
+
+namespace palladion::scene::test {
+namespace {
+
+using V = S::PathVerb;
+
+std::unique_ptr<S::ExprRefT> of(E e) {
+  auto r = std::make_unique<S::ExprRefT>();
+  r->outputs = {e.id};
+  return r;
+}
+void own_time(Package& s, std::uint32_t node, E seconds) { s.pkg->composition->nodes[node]->own_time = of(seconds); }
+void hold(Package& s, std::uint32_t node, double n) {
+  s.pkg->composition->nodes[node]->shown_frame = of(floor(s.b.param(0) / n) * n);
+}
+
+/// A scene of some twenty nodes of every kind, `domains` of them with a time of their own.
+std::unique_ptr<Built> any_scene(std::uint64_t seed, std::int64_t frames, int& domains) {
+  std::mt19937_64 rng(seed);
+  const auto below = [&](std::uint64_t n) { return std::uint32_t(rng() % n); };
+  const auto real = [&](double lo, double hi) { return lo + (hi - lo) * double(rng() >> 11) * 0x1p-53; };
+  Package s(24);
+  Spans span{s, {}};
+  const E t = s.b.time(), zero = s.b.constant(0), one = s.b.constant(1);
+  const bool three_d = seed % 5 == 0;
+  if (three_d) {
+    const auto cam = s.camera();
+    s.tween(cam, P::Translation, span(3, 6), constant({0, -6, 1}), constant({1, -5, 1}));
+    s.light();
+  }
+  std::uint32_t top = 0;
+  if (seed % 3 == 0) {  // a camera over the drawing
+    top = s.group();
+    s.pkg->composition->view_group = top;
+    if (seed % 2) s.tween(top, P::Translation, span(2, 9), constant({0, 0, 0}), constant({1.5, -0.75, 0}));
+  }
+  std::vector<std::uint32_t> groups{top}, all;
+  std::vector<std::uint32_t> trackers;
+  for (int k = 0; k < 3; ++k) {
+    const auto n = tracker(s, k == 0 ? 0 : groups[below(groups.size())]);
+    if (below(2)) s.base(n, P::Value, expr({(t * real(-1, 1) + real(0, 1)).id, zero.id}));
+    else {
+      s.base(n, P::Value, constant({real(0, 1), 0}));
+      s.tween(n, P::Value, span(below(8), 1 + below(8)), from_current(), constant({real(-1, 2), 0}));
+    }
+    trackers.push_back(n);
+  }
+  const auto stops = s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}});
+  const auto wash = s.gradient<S::LinearGradientT>(stops, {-1, 0, 0}, {1, 0, 0});
+  s.tween(wash, P::GradientTo, span(4, 8), constant({1, 0, 0}), constant({3, 0, 0}));
+  const auto value = [&] { return read(s, trackers[below(trackers.size())], C::Property, 0, P::Value); };
+  /// A place at the scene's own time, by some rule.
+  const auto place = [&](std::uint32_t n) {
+    switch (below(6)) {
+      case 0: s.base(n, P::Translation, constant({real(-3, 3), real(-2, 2), 0})); break;
+      case 1: s.base(n, P::Translation, expr({(t * real(-2, 2)).id, value().id, zero.id})); break;
+      case 2:
+        s.base(n, P::Translation, constant({real(-3, 3), 0, 0}));
+        s.tween(n, P::Translation, span(below(10), 1 + below(8)), from_current(), constant({real(-3, 3), 1, 0}));
+        break;
+      case 3:
+        s.base(n, P::Angle, constant({0}));
+        s.spring(n, P::Angle, span(below(6), 2 + below(12)), constant({2}), 60, 5);
+        break;
+      case 4:
+        s.step(n, P::Translation, span(below(6), 2 + below(12)),
+               {(s.b.param(1) + s.b.param(5) * value()).id, s.b.param(2).id, s.b.param(3).id}, n);
+        break;
+      default: s.base(n, P::Translation, expr({value().id, real(0, 1) < 0.5 ? value().id : zero.id, zero.id})); break;
+    }
+    if (below(4) == 0) {
+      s.base(n, P::Visible, constant({double(below(2))}));
+      s.tween(n, P::Visible, span(1 + below(12), 0), constant({1}), constant({1}));
+      if (below(2)) s.tween(n, P::Visible, span(13 + below(8), 0), constant({0}), constant({0}));
+    } else if (below(6) == 0) {  // on and off, frame by frame
+      s.step(n, P::Visible, span(below(6), 4 + below(12)), {select(lt(s.b.param(1), s.b.constant(0.5)), one, zero).id}, n);
+    } else if (below(8) == 0) {
+      s.base(n, P::Visible, expr({select(lt(sin(t * 9.0), zero), one, zero).id}));
+    }
+    if (below(5) == 0) s.base(n, P::ZIndex, expr({select(lt(t, s.b.constant(real(0, 1))), one, zero).id}));
+    if (below(5) == 0) s.tween(n, P::Opacity, span(below(12), 1 + below(6)), constant({1}), constant({0.25}));
+  };
+  const std::uint32_t count = 6 + below(14);
+  for (std::uint32_t k = 0; k < count; ++k) {
+    const std::uint32_t up = groups[below(groups.size())];
+    std::uint32_t n = 0;
+    const E v = s.b.param(0);
+    switch (below(three_d ? 9 : 8)) {
+      case 0:
+      case 1:
+        n = s.group(up);
+        groups.push_back(n);
+        if (below(4) == 0) s.pkg->composition->nodes[n]->isolate = true;
+        break;
+      case 2: n = s.curve(up, v, sin(v * 3.0 + (below(2) ? t : value())), 0, 2); break;
+      case 3: n = s.expr_path(up, path_verbs(std::vector<V>{V::MoveTo, V::LineTo}), {value(), zero, t, one}); break;
+      case 4:
+        n = s.curve(up, v, v * v, -1, 1);
+        s.tween(n, P::TrimEnd, span(below(8), 2 + below(8)), constant({0}), constant({1}));
+        break;
+      case 8: n = s.surface(0, s.b.param(0), s.b.param(1), sin(s.b.param(0) * 3.0 + (below(2) ? t : value()))); break;
+      default:
+        n = s.path(up, unit_square());
+        if (below(3) == 0) s.paint_with(n, true, wash);
+        else if (below(2)) s.base(n, P::FillColor, expr({value().id, zero.id, one.id}));
+        s.base(n, P::FillOpacity, constant({1}));
+        if (below(5) == 0 && up != top) s.pkg->composition->nodes[n]->part = S::Part::Clip;
+        break;
+    }
+    if (!s.pkg->composition->nodes[n]->kind.AsGroup() && !s.pkg->composition->nodes[n]->kind.AsSurface()) {
+      s.base(n, P::StrokeOpacity, constant({1}));
+      s.base(n, P::StrokeWidth, constant({0.05}));
+    }
+    place(n);
+    all.push_back(n);
+  }
+  // A clip is its group's first of them, and its only one.
+  std::vector<char> clipped(s.pkg->composition->nodes.size(), 0);
+  for (const std::uint32_t n : all) {
+    auto& node = *s.pkg->composition->nodes[n];
+    if (node.part == S::Part::Clip && std::exchange(clipped[std::size_t(node.parent)], char(1))) node.part = S::Part::Content;
+  }
+  domains = 0;
+  for (const std::uint32_t n : all) {
+    if (below(3)) continue;
+    ++domains;
+    const std::uint32_t how = below(7);
+    if (how <= 2 || how == 6) hold(s, n, double(2 + below(3)));
+    if (how == 2 || how == 3) own_time(s, n, t - real(-0.3, 0.5));
+    if (how == 4) own_time(s, n, t * real(0.2, 2.5));
+    if (how == 5) own_time(s, n, t - floor(t / 0.25) * 0.25);
+    if (how == 6) own_time(s, n, read(s, trackers[0], C::Property, 0, P::Value));  // outside every group
+  }
+  span.finish(frames);
+  ir::Diagnostics d;
+  auto built = ir::build_package(s.wire(), d);
+  if (!built) {
+    EXPECT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << seed << ": " << messages(d);
+    return nullptr;
+  }
+  auto out = std::make_unique<Built>();
+  out->file = std::move(built->file);
+  out->container = ir::parse_container(out->file, ir::Verify::Full, d);
+  EXPECT_TRUE(out->container) << messages(d);
+  return out;
+}
+
+TEST(SceneOwnTimes, RandomScenesAreAsProductionHasThem) {
+  const std::uint64_t seeds = kSanitized ? 6 : 80;
+  int with = 0, compared = 0;
+  std::uint64_t shortcut = 0;
+  for (std::uint64_t seed = 1; seed <= seeds; ++seed) {
+    int domains = 0;
+    const auto built = any_scene(seed, 20, domains);
+    if (!built) continue;
+    ++compared;
+    with += domains;
+    for (const VerifyResult& r : expect_same("own-times-" + std::to_string(seed), *built)) shortcut += r.shortcut;
+    if (HasFailure()) return;
+  }
+  std::printf("own times: %d scenes, %d domains, %llu frames by the shortcut\n", compared, with, (unsigned long long)shortcut);
+  EXPECT_GT(compared, int(seeds) - 8);
+}
+
+struct Opened {
+  std::unique_ptr<Built> built;
+  std::shared_ptr<const OpenedScene> scene;
+};
+Opened opened(Package& s, Spans& span, std::int64_t frames) {
+  span.finish(frames);
+  Opened o;
+  o.built = build(s);
+  ir::Diagnostics d;
+  if (o.built) o.scene = OpenedScene::open(o.built->file, d);
+  EXPECT_TRUE(o.scene) << messages(d);
+  return o;
+}
+std::vector<OpenedScene::Run> runs(const Opened& o, std::int64_t frames, std::uint32_t steps = 1) {
+  return o.scene->runs(0, frames, {steps, 360});
+}
+
+/// A walker on twos: a leg that swings and one that bends a curve, in a body.
+std::uint32_t walker(Package& s, std::uint32_t parent) {
+  const auto body = s.group(parent);
+  const auto leg = s.path(body, unit_square());
+  styled(s, leg);
+  s.base(leg, P::Angle, expr({sin(s.b.time() * 6.0).id}));
+  const auto arm = s.curve(body, s.b.param(0), sin(s.b.param(0) + s.b.time() * 5.0), 0, 2);
+  styled(s, arm, 0.05, 0);
+  return body;
+}
+
+TEST(SceneOwnTimes, AHeldFrameIsOneWithTheFrameBeforeIt) {
+  Package s(24);
+  Spans span{s, {}};
+  const auto body = walker(s, 0);
+  hold(s, body, 2);
+  const auto o = opened(s, span, 12);
+  ASSERT_TRUE(o.scene);
+  for (const std::uint32_t steps : {1u, 8u}) {
+    const auto got = runs(o, 12, steps);
+    ASSERT_EQ(got.size(), 6u) << steps;
+    for (std::size_t k = 0; k < got.size(); ++k) EXPECT_EQ(got[k], (OpenedScene::Run{std::int64_t(2 * k), 2}));
+  }
+  Worker w(o.scene);
+  ir::Diagnostics d;
+  std::uint64_t before = 0;
+  for (std::int64_t f = 0; f < 12; ++f) {
+    ASSERT_TRUE(w.describe(f, {8}, d)) << messages(d);
+    const std::uint64_t now = w.counts().steps_run;
+    if (f % 2) EXPECT_EQ(now, before) << f;
+    before = now;
+  }
+}
+
+TEST(SceneOwnTimes, UnderAMovingCameraAHeldThingRunsNothing) {
+  // Beside a square on ones: the walker's steps run on every other frame, and what a frame runs besides is the square's
+  // and the camera's.
+  Package s(24);
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.tween(view, P::Translation, span(0, 12), constant({0, 0, 0}), constant({2, 1, 0}));
+  const auto body = walker(s, view);
+  hold(s, body, 2);
+  const auto other = s.path(view, unit_square());
+  styled(s, other);
+  s.base(other, P::Translation, expr({s.b.time().id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto o = opened(s, span, 12);
+  ASSERT_TRUE(o.scene);
+  EXPECT_EQ(runs(o, 12).size(), 12u);
+  Worker w(o.scene);
+  ir::Diagnostics d;
+  std::vector<std::uint64_t> ran, made;
+  WorkerCounts before = w.counts();
+  for (std::int64_t f = 0; f < 12; ++f) {
+    ASSERT_TRUE(w.describe(f, {1}, d)) << messages(d);
+    const WorkerCounts now = w.counts();
+    ran.push_back(now.steps_run - before.steps_run), made.push_back(now.records_made - before.records_made);
+    before = now;
+  }
+  for (std::size_t f = 3; f < 12; f += 2) {
+    EXPECT_EQ(ran[f], ran[3]);
+    EXPECT_GT(ran[f - 1], ran[f]) << "the frame that shows the next drawing";
+    EXPECT_LT(made[f], made[f - 1]);
+  }
+}
+
+TEST(SceneOwnTimes, PresenceIsOfTheTimeShown) {
+  // On screen for frames 4 to 10 of its own time, half a second late, and in one that goes round three times.
+  Package s(24);
+  Spans span{s, {}};
+  const auto shown = [&](std::uint32_t n) {
+    s.base(n, P::Visible, constant({0}));
+    s.tween(n, P::Visible, span(4, 0), constant({1}), constant({1}));
+    s.tween(n, P::Visible, span(10, 0), constant({0}), constant({0}));
+  };
+  const auto late = s.group(), round = s.group(), held = s.group();
+  own_time(s, late, s.b.time() - 0.5);
+  own_time(s, round, s.b.time() - floor(s.b.time() / 0.5) * 0.5);
+  hold(s, held, 3);
+  std::vector<std::uint32_t> n;
+  for (const auto g : {late, round, held}) {
+    n.push_back(s.path(g, unit_square()));
+    styled(s, n.back());
+    s.base(n.back(), P::Angle, expr({s.b.time().id}));
+    shown(n.back());
+  }
+  const auto o = opened(s, span, 36);
+  ASSERT_TRUE(o.scene);
+  const detail::Varies& v = *o.scene->impl().varies;
+  ASSERT_TRUE(v.presence()) << v.presence_off();
+  for (std::int64_t f = 0; f < 36; ++f) {
+    EXPECT_EQ(v.present_at(n[0], f), f >= 16 && f < 22) << f;
+    EXPECT_EQ(v.present_at(n[1], f), f % 12 >= 4 && f % 12 < 10) << f;
+    EXPECT_EQ(v.present_at(n[2], f), f >= 6 && f < 12) << f;  // shown at 6 and at 9, for three frames each
+  }
+  expect_same("present in its own time", *o.built);
+}
+
+TEST(SceneOwnTimes, WhatStandsStillBetweenTwoDrawingsIsOnePicture) {
+  Package s(24);
+  Spans span{s, {}};
+  const auto body = walker(s, 0);
+  hold(s, body, 4);
+  const auto o = opened(s, span, 16);
+  ASSERT_TRUE(o.scene);
+  const auto& e = *o.scene->impl().e;
+  detail::StillFinder finder(e, *o.scene->impl().varies);
+  const std::vector<std::uint32_t> nodes{body + 1, body + 2};
+  const auto times = finder.find(nodes, 0);
+  for (std::int64_t f = 0; f < 16; ++f) {
+    const auto got = times.about(f, {8}, 100);
+    EXPECT_EQ(std::max<std::int64_t>(got.first, 0), f / 4 * 4) << f;
+    EXPECT_EQ(std::min<std::int64_t>(got.end, 16), f / 4 * 4 + 4) << f;
+  }
+}
+
+TEST(SceneOwnTimes, AThingStoppedAtAnInstantNeverVaries) {
+  Package s(24);
+  Spans span{s, {}};
+  const auto body = walker(s, 0);
+  own_time(s, body, s.b.constant(0.4));
+  const auto o = opened(s, span, 12);
+  ASSERT_TRUE(o.scene);
+  EXPECT_EQ(o.scene->counts().varying_steps, 0u);
+  EXPECT_EQ(runs(o, 12).size(), 1u);
+  expect_same("stopped", *o.built);
+}
+
+TEST(SceneOwnTimes, AHeldSolidIsSharedByTheFramesThatShowIt) {
+  // Two surfaces, one of the time and one that turns, held for three frames under a camera that moves on every one.
+  Package s(24);
+  Spans span{s, {}};
+  const auto cam = s.camera();
+  s.tween(cam, P::Translation, span(0, 12), constant({0, -6, 0}), constant({2, -6, 1}));
+  s.light();
+  const auto g = s.group();
+  hold(s, g, 3);
+  const E u = s.b.param(0), v = s.b.param(1);
+  s.surface(g, u, v, sin(u * 3.0 + s.b.time() * 4.0));
+  const auto solid = s.mesh(g);
+  s.base(solid, P::Angle, expr({s.b.time().id}));
+  const auto o = opened(s, span, 12);
+  ASSERT_TRUE(o.scene);
+  Worker w(o.scene);
+  ir::Diagnostics d;
+  std::vector<std::uint64_t> serials;
+  for (std::int64_t f = 0; f < 12; ++f) {
+    const auto got = w.describe(f, {4}, d);
+    ASSERT_TRUE(got) << messages(d);
+    ASSERT_EQ(got->scene3->runs.size(), 1u);
+    serials.push_back(got->scene3->runs[0].run->serial);
+    EXPECT_EQ(got->scene3->runs[0].run->steps, 1u) << "no step of the shutter moves it";
+  }
+  for (std::size_t f = 1; f < serials.size(); ++f) EXPECT_EQ(serials[f] == serials[f - 1], f % 3 != 0) << f;
+  expect_same("a held solid", *o.built);
+}
+
+TEST(SceneOwnTimes, LayoutPosesAndTravelsGoByTheNodesOwnTime) {
+  Package s(24);
+  const auto held = s.group();
+  hold(s, held, 3);
+  own_time(s, held, s.b.time() * 0.8);
+  const auto row = s.group(held);
+  const auto sq = s.path(row, unit_square()), moved = s.path(held, unit_square());
+  const auto reader = s.path(0, unit_square());
+  for (const auto n : {sq, moved, reader}) styled(s, n);
+  s.base(reader, P::Translation, expr({read(s, sq, C::World, 12, P::Translation, false, held).id, read(s, moved, C::PointsBox, 1).id,
+                                       s.b.constant(0).id}));
+  s.t().root = s.frames(24);
+  auto built = build(s, [&](ir::PackageBuild& pb) {
+    for (auto [frame, x] : {std::pair{0, 1.0}, std::pair{8, 2.5}, std::pair{15, -1.0}}) {
+      auto box = std::make_unique<S::LayoutBoxT>();
+      box->node = sq;
+      box->frame = frame;
+      box->origin = std::make_unique<S::Vec2>(x, 0);
+      box->min = std::make_unique<S::Vec2>(x - 0.5, -0.5);
+      box->max = std::make_unique<S::Vec2>(x + 0.5, 0.5);
+      pb.object().baked->layout.push_back(std::move(box));
+    }
+    auto travel = std::make_unique<S::LayoutTravelT>();
+    travel->node = moved;
+    travel->start = 4;
+    travel->end = 12;
+    travel->until = 12;
+    travel->from = std::make_unique<S::Vec2>(0, 0);
+    travel->to = std::make_unique<S::Vec2>(2, 1);
+    pb.object().baked->layout_travel.push_back(std::move(travel));
+  });
+  ASSERT_TRUE(built);
+  expect_same("a held layout", *built);
+}
+
+TEST(SceneOwnTimes, ATrailAndAStepClipInSlowMotion) {
+  // A trail of a held thing, seen from outside, one inside at a third of the speed, and drawings chosen frame by frame.
+  Package s(24);
+  Spans span{s, {}};
+  const auto slow = s.group();
+  own_time(s, slow, s.b.time() * 0.3);
+  const auto held = s.group();
+  hold(s, held, 4);
+  std::vector<std::uint32_t> holders;
+  for (const auto g : {slow, held}) {
+    const auto holder = tracker(s, g);
+    s.base(holder, P::Value, constant({0.25, -0.5}));
+    s.step(holder, P::Value, span(1, 16), {(s.b.param(1) + s.b.param(4)).id, (s.b.param(2) * 0.5 + s.b.param(0)).id});
+    holders.push_back(holder);
+  }
+  const auto trail = [&](std::uint32_t parent, std::uint32_t holder) {
+    S::StepTrailT st;
+    for (std::uint32_t t = 0; t < s.pkg->composition->tracks.size(); ++t)
+      if (s.pkg->composition->tracks[t]->node == holder) st.track = t;
+    S::PathSourceUnion u;
+    u.Set(std::move(st));
+    styled(s, s.path2d(parent, std::move(u), "TracedPath"), 0.04, 0);
+  };
+  trail(slow, holders[0]);
+  trail(0, holders[1]);
+  trail(held, holders[0]);
+  const auto blink = s.path(slow, unit_square());
+  styled(s, blink);
+  s.step(blink, P::Visible, span(0, 16), {select(lt(s.b.param(1), s.b.constant(0.5)), s.b.constant(1), s.b.constant(0)).id});
+  const auto o = opened(s, span, 24);
+  ASSERT_TRUE(o.scene);
+  expect_same("trails in slow motion", *o.built);
+}
+
+}  // namespace
+}  // namespace palladion::scene::test

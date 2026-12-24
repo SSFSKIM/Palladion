@@ -319,7 +319,8 @@ Pose Writer::pose(const Scene& sc, std::uint32_t i) const {
 }
 
 void Writer::kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& out) const {
-  for (double v : eval::leaf_values(prep(i).kernel, sc.time, sc.reads)) out.push_back(f32(v));
+  const Scene its = e_.seen_by(sc, i);
+  for (double v : eval::leaf_values(prep(i).kernel, its.time, its.reads)) out.push_back(f32(v));
 }
 
 void Writer::sections_at(const Scene& sc) {
@@ -496,8 +497,9 @@ const ir::Hash& Writer::identity_of(std::int32_t g, std::size_t k) const {
   if (id.is_zero() && std::size_t(g) < clock.unkeyed_step.size() && clock.unkeyed_step[std::size_t(g)] &&
       clock.unkeyed_at[std::size_t(g)] != clock.advance && k < scenes_.size()) {
     const eval::EvalStep& step = e_.order[clock.unkeyed_step[std::size_t(g)] - 1];
-    if (!step.reads.empty()) e_.take_reads(step, *scenes_[k], {});
-    id = geometry_key(o_, *scenes_[k], step, times_[k]);
+    const Scene its = e_.seen_by(*scenes_[k], step.node);
+    if (!step.reads.empty()) e_.take_reads(step, its, e_.activation_at(*scenes_[k], step.node, {}));
+    id = geometry_key(o_, its, step);
     clock.unkeyed_step[std::size_t(g)] = 0;
   }
   return id;
@@ -980,7 +982,7 @@ std::shared_ptr<const PictureContent> Writer::make_content(std::uint32_t source,
   const auto below = [&](const Stands& up, std::uint32_t i) {
     const EvaluatedNode& n = at(i);
     const double own = n[P::Opacity][0];
-    return Stands{eval::multiply(up.m, e_.local_of(n, i, sc.time, eval::Activation{})),
+    return Stands{eval::multiply(up.m, e_.local_in(sc, i)),
                   prep(i).part == S::Part::Clip ? 0.0 : prep(i).part == S::Part::Mask ? own : up.opacity * own,
                   up.scale * n[P::StrokeScale][0]};
   };
@@ -1007,7 +1009,7 @@ std::shared_ptr<const PictureContent> Writer::make_content(std::uint32_t source,
       std::vector<std::uint32_t> to_source;
       for (std::int32_t s = std::int32_t(source); s != a; s = parent(std::uint32_t(s))) to_source.push_back(std::uint32_t(s));
       for (std::size_t k = to_source.size(); k-- > 0;) {
-        x.m = eval::multiply(x.m, e_.local_of(at(to_source[k]), to_source[k], sc.time, eval::Activation{}));
+        x.m = eval::multiply(x.m, e_.local_in(sc, to_source[k]));
         if (k > 0) x.scale *= at(to_source[k])[P::StrokeScale][0];
       }
       const Affine2d s = eval::affine2(x.m);

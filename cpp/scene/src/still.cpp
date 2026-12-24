@@ -22,7 +22,7 @@ bool among(P p, std::span<const P> ids) { return std::find(ids.begin(), ids.end(
 
 }  // namespace
 
-StillFinder::StillFinder(const EvalImpl& e, const Varies& varies) : e_(e), v_(varies) {
+StillFinder::StillFinder(const EvalImpl& e, const Varies& varies) : e_(e), v_(varies), found_(varies.times_.found()) {
   at_node_.assign(e.nodes.size() + 1, 0);
   for (std::uint32_t s : v_.ever_) ++at_node_[e.order[s].node + 1];
   for (std::size_t n = 0; n < e.nodes.size(); ++n) at_node_[n + 1] += at_node_[n];
@@ -76,8 +76,10 @@ void StillFinder::follow(std::uint32_t slot) {
   const std::uint32_t n = step.node;
   const eval::NodePrep& p = e_.nodes[n];
   // A read's value is what it is wherever its reader stands: what it is taken from is followed into the scene.
+  // One that its node's own time has of what lies outside changes with that time alone (own_changes).
   for (std::uint32_t r : step.reads)
-    for (std::uint32_t s : v_.reads_[r].steps) take_step(s);
+    if (!e_.seen_outside(e_.domains.empty() ? 0 : e_.domain_of[n], r))
+      for (std::uint32_t s : v_.reads_[r].steps) take_step(s);
   if (const eval::PictureWaits* w = e_.waits_for_picture(v_.ever_[slot]))
     for (std::uint32_t s : w->steps) take_step(s);
   switch (step.kind) {
@@ -96,6 +98,7 @@ void StillFinder::follow(std::uint32_t slot) {
       for (const auto& use : {p.fill_paint, p.stroke_paint}) {
         if (!use) continue;
         if (use->box) take_of(n, [](const EvalStep& s) { return s.kind == Kind::Geometry; });
+        if (use->seen_from != eval::kHere) continue;
         take_properties(use->node, eval::kGradientProps);
         for (std::uint32_t stop : use->stops) take_properties(stop, eval::kStopProps);
       }
@@ -113,7 +116,8 @@ void StillFinder::walk() {
     if (!always_) follow(slot);
   }
   stack_.clear();
-  if (always_) found_.assign(1, {kMin, kMax});
+  v_.times_.into_scene(found_);
+  if (always_) found_.scene.assign(1, {kMin, kMax});
 }
 
 void StillFinder::changes_of(std::span<const std::uint32_t> nodes, const Varies::Frames* present) {
@@ -136,14 +140,14 @@ void StillFinder::changes_of(std::span<const std::uint32_t> nodes, const Varies:
 
   // While they are hidden nothing of them changes; where they come and go, they do.
   if (!present) {
-    out_.insert(out_.end(), found_.begin(), found_.end());
+    out_.insert(out_.end(), found_.scene.begin(), found_.scene.end());
     return;
   }
   for (const auto& [from, to] : *present) {
     const std::int64_t a = from == kMin ? kMin : e_.grid.frame_start(from), b = to == kMax ? kMax : e_.grid.frame_start(to);
     if (from != kMin) out_.push_back({a, a});
     if (to != kMax) out_.push_back({b, b});
-    for (const TimeChange& c : found_)
+    for (const TimeChange& c : found_.scene)
       if (c.last > a && c.first < b) out_.push_back({std::max(c.first, a), std::min(c.last, b)});
   }
 }
@@ -174,7 +178,7 @@ StillTimes StillFinder::size(std::uint32_t node) {
     return (s.kind == Kind::Transform && laid) || (s.kind == Kind::Property && (s.property == P::Scale || s.property == P::Choice));
   });
   walk();
-  out_ = found_;
+  out_ = found_.scene;
   return joined();
 }
 

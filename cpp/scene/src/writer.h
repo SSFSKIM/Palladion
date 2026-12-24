@@ -213,7 +213,7 @@ struct Clock {
 };
 
 /// The geometry memo's key of the step's path at instant t (worker.cpp), its live reads taken first by the caller.
-ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::EvalStep& step, std::int64_t t);
+ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::EvalStep& step);
 
 class LayerRule;
 

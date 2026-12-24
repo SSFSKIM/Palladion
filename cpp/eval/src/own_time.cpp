@@ -146,6 +146,11 @@ bool SceneEvaluator::Impl::prepare_domains(
       return program != nullptr;
     };
     if (!take(n.shown_frame(), 1, to.shown, to.shown_reads) || !take(n.own_time(), 0, to.own, to.own_reads)) return false;
+    if (to.parent != 0) to.chain = domains[to.parent].chain, to.held = domains[to.parent].held;
+    to.chain.push_back(d);
+    if (to.shown) to.held = std::int32_t(to.chain.size()) - 1;
+    to.by_reads = to.held >= 0 && !domains[to.chain[std::size_t(to.held)]].shown_reads.empty();
+    for (const std::uint32_t x : to.chain) to.by_reads = to.by_reads || !domains[x].own_reads.empty();
   }
   // What is seen from where. Two scenes, domain b's and that of one around it, c, both at b's time, differ in the nodes of
   // the domains between them alone, and of what is in those; and any scene in which b stands at that time holds what is
@@ -187,6 +192,16 @@ bool SceneEvaluator::Impl::prepare_domains(
       if (domains[b].seen_from.empty()) domains[b].seen_from.assign(read_entries.size(), kHere);
       domains[b].seen_from[r] = c;
     }
+  }
+  std::vector<char> taken(read_entries.size());
+  for (std::uint32_t d = 0; d < domains.size(); ++d) {
+    if (domains[d].seen_from.empty() && domains[d].further_in.empty()) continue;
+    std::fill(taken.begin(), taken.end(), char(0));
+    for (const EvalStep& step : order)
+      if (domain_of[step.node] == d)
+        for (const std::uint32_t r : step.reads) taken[r] = 1;
+    for (std::uint32_t r = 0; r < taken.size(); ++r)
+      if (taken[r]) domains[d].takes.push_back(r);
   }
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     NodePrep& p = nodes[i];
@@ -232,9 +247,12 @@ void SceneEvaluator::Impl::stand_at(EvaluatedScene& scene, std::int64_t t, const
     for (std::uint32_t k = d; k != 0;)
       if (k = domains[k].parent; !domains[k].further_in.empty() && scene.domains[k].reads.empty())
         scene.domains[k].reads.assign(read_entries.size(), 0.0);
-  for (DomainState& s : scene.domains) {
+  for (std::size_t k = 0; k < domains.size(); ++k) {
+    DomainState& s = scene.domains[k];
     s.made = false;
-    s.has_read.assign(s.reads.size(), 0);
+    if (s.has_read.size() != s.reads.size()) s.has_read.assign(s.reads.size(), 0);
+    else if (!s.reads.empty())
+      for (const std::uint32_t r : domains[k].takes) s.has_read[r] = 0;
   }
   DomainState& own = scene.domains[d];
   own.time = t, own.before = activation.before, own.self = activation.self, own.steps = activation.steps;
@@ -245,19 +263,51 @@ void SceneEvaluator::Impl::stand_at(EvaluatedScene& scene, std::int64_t t, const
     scene.views = std::make_shared<DomainViews>(*this);
 }
 
+namespace {
+/// The values that the domains of `from` took, in `to`, each to be taken anew.
+void same_reads(const EvaluatedScene& from, EvaluatedScene& to) {
+  for (std::size_t d = 0; d < from.domains.size(); ++d) {
+    to.domains[d].reads = from.domains[d].reads;
+    to.domains[d].has_read.assign(from.domains[d].reads.size(), 0);
+  }
+}
+}  // namespace
+
 void SceneEvaluator::Impl::follow(EvaluatedScene& later, const EvaluatedScene& first, std::int64_t t) const {
   later.reads = first.reads;
   later.has_read.assign(first.has_read.size(), 0);
   later.in_frame.clear();
   stand_at(later, t, {}, first.domain);
-  for (std::size_t d = 0; d < domains.size(); ++d) later.domains[d].reads = first.domains[d].reads;
+  same_reads(first, later);
+}
+
+void SceneEvaluator::Impl::shell_of(const EvaluatedScene& from, EvaluatedScene& to) const {
+  to.reads = from.reads;
+  to.has_read = from.has_read;
+  stand_at(to, from.time, {}, from.domain);
+  same_reads(from, to);
+}
+
+bool SceneEvaluator::Impl::sees_outside(const EvalStep& step) const {
+  if (domains.empty() || domain_of[step.node] == 0) return false;
+  const TimeDomain& d = domains[domain_of[step.node]];
+  if (step.kind == EvalStep::Kind::Gradient) {
+    bool out = false;
+    nodes[step.node].each_paint([&](const NodePrep::PaintPrep& use) { out = out || use.seen_from != kHere; });
+    return out;
+  }
+  if (step.kind == EvalStep::Kind::Geometry)
+    if (const auto& trail = nodes[step.node].trail)
+      if (domain_of[tracks[trail->track].node] != domain_of[step.node]) return true;
+  return !d.seen_from.empty() &&
+         std::any_of(step.reads.begin(), step.reads.end(), [&](std::uint32_t r) { return d.seen_from[r] != kHere; });
 }
 
 std::uint32_t SceneEvaluator::Impl::taken_from(const StepScene& scene, std::uint32_t seen_from, bool further_in) const {
   EvaluatedScene& state = scene.state;
   const std::uint32_t b = scene.reader;
   if (seen_from == kHere && further_in && TimeDomains::holds(*this, b, state.domain)) return b;
-  if (seen_from == state.domain && domain(state, b).same_instant(state.domains[seen_from])) return kHere;
+  if (seen_from == state.domain && state.waited && domain(state, b).same_instant(state.domains[seen_from])) return kHere;
   return seen_from;
 }
 
@@ -475,15 +525,8 @@ std::vector<TimeSpan> SceneEvaluator::Impl::domain_spans(std::int64_t t0, std::i
   constexpr std::int64_t kFrames = 8;  // of a stretch this long each one's time is worked out; of a longer one, bounds
   const std::int64_t f0 = grid.frame_at(t0), f1 = grid.frame_at(t1);
   for (std::uint32_t d = 1; d < domains.size(); ++d) {
-    std::vector<std::uint32_t> chain;
-    std::size_t held = 0;  // its place in the chain, plus one
-    bool reads = false;
-    for (std::uint32_t x = d; x != 0; x = domains[x].parent) chain.push_back(x);
-    std::reverse(chain.begin(), chain.end());
-    for (std::size_t k = 0; k < chain.size(); ++k)
-      if (domains[chain[k]].shown) held = k + 1;
-    for (const std::uint32_t x : chain) reads = reads || !domains[x].own_reads.empty();
-    if (held) reads = reads || !domains[chain[held - 1]].shown_reads.empty();
+    const std::vector<std::uint32_t>& chain = domains[d].chain;
+    const std::size_t held = std::size_t(domains[d].held + 1);  // its place, plus one
     if (t0 == t1 || (held && f1 - f0 <= kFrames)) {
       TimeSpan s;
       bool any = false, known = true;
@@ -498,7 +541,7 @@ std::vector<TimeSpan> SceneEvaluator::Impl::domain_spans(std::int64_t t0, std::i
       if (known) out[d] = s;
       continue;
     }
-    if (reads) continue;
+    if (domains[d].by_reads) continue;
     // Bounds, from the expressions over intervals.
     const auto over = [](const Program& program, TimeSpan in, std::span<const Interval> params) -> std::optional<Interval> {
       Interval v;
