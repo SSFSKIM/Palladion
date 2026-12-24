@@ -768,8 +768,10 @@ Places placesOf(Exposure e) {
     return p;
 }
 // One instant's part of the exposure, `share` of it. During it the cards in front of all that the views show let `through`
-// so much, and what is seen goes `way` px on the screen.
-struct Moment { float share; float through; float2 way; };
+// so much, and what is seen goes `way` px on the screen. In intervals of the view that is looked up it lies `gone` from that
+// view's own instant and is `span` long; `motions`, `n` of them, are what else goes past there.
+struct Motions { float2 v[kMost]; };
+struct Moment { float share; float through; float2 way; float2 motion; float gone; float span; uint n; Motions motions; };
 // An instant's light in the picture's form. `parted`: c and d are O with W and S already.
 Parts placeFrom(float4 c, float3 d, float through, bool parted) {
     if (!parted) apart(c, d);
@@ -781,12 +783,6 @@ static const float2 kPlaces[4] = {float2(0.375, 0.125), float2(0.875, 0.375), fl
 uint placeNear(float2 at) {
     const uint2 square = uint2(frac(at) * 4.0);
     return 0xfe7a5240u >> 2u * (4u * square.y + square.x) & 3u;
-}
-// Whether light from `low` to `high` looks another one as a mean of light than as a mean of pictures, by about a code. The
-// view is not known here: x / (1 + x) stands for it, of which a half of each gives away d^2 / (2 (1 + l) (1 + h) (2 + l + h)).
-bool bends(float3 low, float3 high) {
-    const float3 d = high - low;
-    return any(128.0 * d * d > (1.0 + low) * (1.0 + high) * (2.0 + low + high));
 }
 
 // The transparent layer's light at a place, and what it takes of the light behind it.
@@ -842,27 +838,80 @@ struct Source {
         b = before.through * b + before.s;
     }
 };
-// An instant's light at a pixel that sees the view at `at`. Where the four texels about that are nearly alike, one read is
-// all four places'. At an edge that shows, each place has the samples along its own way during the instant: a sample is of
+// The nearest of what goes past the point `own` of the picture `gone` intervals from the view's instant: its place in the
+// view, else `fallback`. A pixel's middle finds one thing, and beside something thin its places see others.
+float2 passing(ViewRef r, float2 own, float gone, Moment moment, float2 fallback) {
+    float2 at = fallback;
+    float nearest = kNone;
+    if (moment.n == 0u) return at;
+    [loop] for (uint m = 0; m <= moment.n; ++m) {
+        const float2 v = m == 0u ? moment.motion : moment.motions.v[m - 1u], p = m == 0u ? fallback : own - gone * v;
+        const int3 on = clamped(p);
+        if (any(abs(gone * (r.motion0.Load(on) - v)) >= 0.75)) continue;
+        const float near = solidNear(r, on);
+        if (near > nearest) nearest = near, at = p;
+    }
+    return at;
+}
+// Whether during the instant something else goes past the pixel's middle or close beside it, before what is seen there, that
+// looks another one: `light` is what is seen. Its way is asked every half pixel, on both sides in turn.
+bool passed<let both : bool>(ViewRef r, float2 middle, float2 at, Moment moment, float4 light, float3 lightS) {
+    if (moment.n == 0u) return false;
+    const float near = solidNear(r, clamped(at));
+    [loop] for (uint m = 0; m < moment.n; ++m) {
+        const float2 v = moment.motions.v[m], way = moment.span * v;
+        if (all(abs(moment.gone * (v - moment.motion)) < 0.75) && all(abs(moment.span * (v - moment.motion)) < 0.75)) continue;
+        const float far = length(way);
+        const float2 beside = far > 0.01 ? 0.375 * float2(-way.y, way.x) / far : float2(0.375, 0);
+        const uint n = clamp(uint(ceil(2.0 * far)), 2u, 16u);
+        [loop] for (uint i = 0; i < n; ++i) {
+            const float gone = moment.gone + ((float(i) + 0.5) / float(n) - 0.5) * moment.span;
+            const int3 on = clamped(middle - gone * v + ((i & 1u) != 0u ? beside : -beside));
+            if (any(abs(gone * (r.motion0.Load(on) - v)) >= 0.75) || solidNear(r, on) <= near) continue;
+            float4 c;
+            float3 d;
+            pixelOf(r, on, false, c, d);
+            if (both ? bends(min(d, lightS), max(d, lightS)) || any(abs(c - light) > 0.004) : bends(min(c.xyz, light.xyz), max(c.xyz, light.xyz))) return true;
+        }
+    }
+    return false;
+}
+// An instant's light at a pixel, whose `middle` sees the view at `at`. Where the texels about that are nearly alike and
+// nothing else goes past, one read is all four places'. At an edge that shows, each place has the samples along its own way during the instant: a sample is of
 // one surface, where a texel's mean or a read between texels has light that no surface has.
-void expose<let layered : bool>(Source from, float2 at, Moment moment, inout Exposure sum) {
+void expose<let layered : bool>(Source from, float2 middle, float2 at, Moment moment, inout Exposure sum) {
     static const bool both = layered || kTwoLights;
     const Cubic q = cubicAt(at);
     Read all = reading();
-    [ForceUnroll] for (uint i = 0; i < 4u; ++i) {
-        const uint j = 5u + (i & 1u) + 4u * (i >> 1u);
+    float3 low = float3(1e30), high = float3(-1e30);
+    for (uint j = 0; j < 16u; ++j) {
         float4 a;
         float3 b;
         from.read<layered, false>(texel(q, j), 0u, a, b);
         add<both>(all, q, j, a, b);
+        // The texel that the place lies in and those beside it: where it has light of two surfaces, one of those shows either.
+        if (any(abs(float2(q.at + int2(j & 3u, j >> 2u)) + 0.5 - at) >= 1.5)) continue;
+        const float3 light = both ? b : a.xyz;
+        low = min(low, light), high = max(high, light);
     }
-    const float3 low = both ? all.lowS : all.low.xyz, high = both ? all.highS : all.high.xyz;
-    if (from.samples && bends(low, high)) {
-        const uint n = clamp(uint(ceil(1.5 * length(moment.way))), 1u, 8u);
+    bool places = from.samples && bends(low, high);
+    if (from.samples && !places && moment.n != 0u) {
+        float4 seen;
+        float3 seenS;
+        pixelOf(from.r, clamped(at), false, seen, seenS);
+        places = passed<kTwoLights>(from.r, middle, at, moment, seen, seenS);
+    }
+    if (places) {
+        // Close enough for what is thin, and where the way is short, for an edge that goes by a part of a pixel.
+        const float way = length(moment.way);
+        float most = way;
+        for (uint m = 0; m < moment.n; ++m) most = max(most, moment.span * length(moment.motions.v[m]));
+        const uint n = clamp(uint(ceil(max(1.5 * most, min(8.0 * most, 4.0)))), 1u, 8u);
         for (uint j = 0; j < 4u; ++j) {
-            const float2 own = at + kPlaces[j] - 0.5;
+            const float2 own = kPlaces[j] - 0.5;
             for (uint i = 0; i < n; ++i) {
-                const float2 p = own - ((float(i) + 0.5) / float(n) - 0.5) * moment.way;
+                const float off = (float(i) + 0.5) / float(n) - 0.5;
+                const float2 p = passing(from.r, middle + own, moment.gone + off * moment.span, moment, at + own - off * moment.way);
                 float4 a;
                 float3 b;
                 from.read<layered, true>(clamped(p), placeNear(p), a, b);
@@ -871,13 +920,6 @@ void expose<let layered : bool>(Source from, float2 at, Moment moment, inout Exp
         }
         sum.apart = true;
         return;
-    }
-    for (uint j = 0; j < 16u; ++j) {
-        if (j == 5u || j == 6u || j == 9u || j == 10u) continue;
-        float4 a;
-        float3 b;
-        from.read<layered, false>(texel(q, j), 0u, a, b);
-        add<both>(all, q, j, a, b);
     }
     float4 c;
     float3 d;
@@ -910,7 +952,6 @@ float past(ViewRef r, float t) { return (t - r.time.x) / (r.time.z - r.time.y); 
 bool inside(float2 p) { return all(p >= 0.0) && all(p < float2(g.p->size)); }
 
 struct Hit { float2 at; float near; float2 motion; };  // the motion of what is seen there
-struct Motions { float2 v[kMost]; };
 Motions motionsOf(uint slot, uint n) {
     Motions m;
     for (uint i = 0; i < n; ++i) m.v[i] = unpacked(g.lists[slot].v[i]);
@@ -1357,13 +1398,13 @@ bool samplesThere<let again : bool>(uint view, float2 at) {
 bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, uint2 xy, float2 at, float t, float lasts, float share, float through, inout Starts starts, inout bool moved, inout Exposure sum) {
     const ViewRef r = g.views[k];
     const float interval = lasts / (r.time.z - r.time.y);
-    Moment moment = {share, through, interval * starts.here};
+    Moment moment = {share, through, interval * starts.here, starts.here, past(r, t), interval, 0u, starts.solid};
     const bool one = kind == AMONG_CARDS && onlyFirst(tile);
     if (kind == PLAIN || kind == PLAIN_GLASS || (kind != AMONG_CARDS && (g.kinds[tile] & kOne) != 0u)) {
         moved = moved || any(abs(starts.here) > kStill);
         const float2 place = at - past(r, t) * starts.here;
         const Source from = {r, kind == GLASS || kind == PLAIN_GLASS ? Over.Whole : Over.Nothing, noLayer(), 0.0, samplesThere<again>(k, place)};
-        expose<kind == GLASS>(from, place, moment, sum);
+        expose<kind == GLASS>(from, at, place, moment, sum);
         return true;
     }
     uint from, fromGlass = k;
@@ -1373,6 +1414,8 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, uint2 xy, flo
     moved = moved || from != k || any(abs(hit.motion) > kStill);
     if (!again && from == 2u) return false;
     moment.way = interval * hit.motion;  // the views' intervals are as long as each other
+    moment.motion = hit.motion;
+    if (from == k && !one) moment.n = starts.own, moment.motions = starts.solid;
     Hit on = {at, kNone, float2(0)};
     // csHiddenGlass and csOverGlass come to tiles that no transparent layer reaches too: those have the solid light alone.
     const bool sees = (kind == GLASS || kind == AMONG_CARDS) && (g.kinds[tile] & kSees) != 0u;
@@ -1420,7 +1463,7 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, uint2 xy, flo
             for (uint j = 0; j < 4u; ++j) near = max(near, solidNear(of, texel(q, 5u + (j & 1u) + 4u * (j >> 1u))));
         }
         const Source source = {of, over, layer, near, samplesThere<again>(v, hit.at)};
-        expose<kind == GLASS>(source, hit.at, moment, sum);
+        expose<kind == GLASS>(source, at, hit.at, moment, sum);
     }
     return true;
 }

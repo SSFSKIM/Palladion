@@ -572,7 +572,7 @@ TEST(RegionsGpu, LightIsSeenAtTheCoverItWasSentAt) {
     ASSERT_NO_FATAL_FAILURE(runner.run(told, steps, "test:reinhard-w4", false, false, false, kept));
     const auto red = [](const Output& o, U x, U y) { return o.picture[y * width + x][0]; };
     EXPECT_FLOAT_EQ(red(plain, 5, 12), .75f);  // 2 (1 + 2 / 16) / (1 + 2)
-    EXPECT_FLOAT_EQ(red(kept, 5, 12), .5f);    // half of 4 (1 + 4 / 16) / (1 + 4)
+    EXPECT_NEAR(red(kept, 5, 12), .5f, 1e-3f);  // half of 4 (1 + 4 / 16) / (1 + 4), by a C in halves
     EXPECT_EQ(plain.picture[9 * width + 5], kept.picture[9 * width + 5]);
   }
   EXPECT_TRUE(tk::noErrors(*d));
