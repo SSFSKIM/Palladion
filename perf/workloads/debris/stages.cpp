@@ -108,6 +108,11 @@ struct Given {
   bool two_views = false, film = false;
   U pool = 0, window = 0;
 };
+graph::TodayRoots roots_of(const Given& g, graph::OutputKind output) {
+  graph::TodayRoots roots{{output}, false, false, g.two_views};
+  roots.cards = cards_read();
+  return roots;
+}
 
 // The device and what is made once for it: a job's registry, preset and pipelines as the daemon makes them for a master
 // (cpp/daemon/jobs/src/loop_request.cpp).
@@ -180,7 +185,7 @@ void frames_made(const Given& g, const Scene& scene, Row& row) {
   const source::SceneWorkers workers(scene);
   const auto made = jobs.of(g, workers.brought, false, false);
   loop::Engine engine(*device, {});
-  const source::FrameMaker maker(made.job.registry, made.job.preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Surface}, false, false, g.two_views, false, cards_read()},
+  const source::FrameMaker maker(made.job.registry, made.job.preset, engine.residents(), roots_of(g, graph::OutputKind::Surface),
                                  source::ViewBounds::Whole, {}, {}, made.flat);
   const auto blur = blur_of(g, *made.job.preset->table.settings);
   const regions::ResourceFn resources = [scene](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); };
@@ -245,7 +250,7 @@ void cpu(const Given& g, const Scene& scene, Row& row) {
     require(bool(shaped.plan), shaped.error);
     require(!graph::frame_key(*built.graph).is_zero(), "no key");
     const auto t2 = Clock::now();
-    { const auto p = view3d::prepare_view(*d, settings, resources, shapes); records_mb = double(p.records.size() * sizeof(p.records[0])) / 1e6, recorded = double(p.opaque.size() + p.translucent.size()); }
+    { const auto p = view3d::prepare_view(*d, settings, resources, shapes); records_mb = double(p.records.size() * sizeof(p.records[0])) / 1e6, recorded = double(p.list->opaque().size() + p.list->translucent().size()); }
     const auto t3 = Clock::now();
     const auto data = std::make_shared<const view3d::FrameData>(d, settings, resources, *engine.residents());
     const auto t4 = Clock::now();
@@ -405,7 +410,7 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
     job.spec.streams.push_back({n, 0});
     std::shared_ptr<loop::JobSource> from = std::make_shared<source::PackageSource>(
         workers, std::move(frames), base.registry, base.preset, engine.residents(),
-        graph::TodayRoots{{stays ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, g.two_views, false, cards_read()}, source::ViewBounds::Whole,
+        roots_of(g, stays ? graph::OutputKind::Surface : graph::OutputKind::Rgba8), source::ViewBounds::Whole,
         source::Positions::Frames, std::span<const ir::Hash>{}, source::OverlayStores{}, std::shared_ptr<graph::PlanMemo>{}, made.flat);
     if (mode == "held") from = std::make_shared<Held>(from, n);
     else from = std::make_shared<Timed>(from, describing);
