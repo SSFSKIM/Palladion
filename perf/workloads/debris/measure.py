@@ -1,6 +1,6 @@
 """What many 3D objects cost, from the Python script to finished frames (scene.py's fields of debris).
 
-    tools/env python3 perf/workloads/debris/measure.py --out DIR [--fields SPEC... [--sizes 1080p 4k]] [--rows REGEX] [--takes 3] [--list]
+    tools/env python3 perf/workloads/debris/measure.py --out DIR [--fields SPEC... [--sizes 1080p 4k] [--steps 1 8 8v]] [--rows REGEX] [--takes 3] [--list]
     tools/env python3 perf/workloads/debris/measure.py --out DIR --table
 
 Every row is one measurement of one field. The machine's lock is held (`tools/measure --quiet-gpu`) for some rows at a
@@ -41,13 +41,14 @@ ROOT = HERE.parents[2]
 BIN = ROOT / "build/release/bin"
 PLD_IR = ROOT / "build/release/cpp/ir/pld-ir"
 SIZES = {"1080p": (1920, 1080), "4k": (3840, 2160)}
-SHARP, BLUR = "1", "8"
+SHARP, BLUR, VIEWS = "1", "8", "8v"  # one step; eight plain steps; two views, as finished videos have it since the 48th
+SHUTTER = {SHARP: ["--shutter-steps", "1"], BLUR: ["--shutter-steps", "8"], VIEWS: ["--shutter-angle", "180"]}  # of `palladion`
 OTHERS = .5  # processors that other programs may use beside a row
 
 
-def plan(fields: list[str] = [], sizes: tuple = ("1080p",)) -> list[tuple]:
+def plan(fields: list[str] = [], sizes: tuple = ("1080p",), steps: tuple = (SHARP, BLUR)) -> list[tuple]:
     """(row, field, options), in the order they are taken: what the first conclusions need comes first. Of `fields`
-    alone, at `sizes`, where there are any."""
+    alone, at `sizes` and with `steps`, where there are any."""
     rows: list[tuple] = []
 
     def some(spec: str, names: str, sizes=("1080p",), steps=(SHARP, BLUR)):
@@ -55,7 +56,7 @@ def plan(fields: list[str] = [], sizes: tuple = ("1080p",)) -> list[tuple]:
             if name in ("python", "build", "seen"):
                 rows.append((name, spec, {}))
             elif name in ("cpu", "describe"):
-                rows.extend((name, spec, {"steps": s}) for s in steps)
+                rows.extend((name, spec, {"steps": s}) for s in steps if name == "cpu" or s != VIEWS)
             elif name == "preview":
                 rows.extend((name, spec, {"steps": SHARP, "size": z}) for z in sizes)
             else:
@@ -66,7 +67,7 @@ def plan(fields: list[str] = [], sizes: tuple = ("1080p",)) -> list[tuple]:
 
     if fields:
         for spec in fields:
-            some(spec, "python build cpu describe rate held passes master preview", sizes=sizes)
+            some(spec, "python build cpu describe rate held passes master preview", sizes=sizes, steps=steps)
         return list(dict.fromkeys((r, s, tuple(sorted(o.items()))) for r, s, o in rows))
     drawn = "build rate passes"
     for count in (4000, 16000):
@@ -99,9 +100,9 @@ def plan(fields: list[str] = [], sizes: tuple = ("1080p",)) -> list[tuple]:
         some(f"mixed:{count},moving=1", drawn)
     some("copies:16000,moving=1,camera=moves", "build describe rate")
     some("copies:16000,moving=1,handles=1", "python")
-    # From two views, on both sides of the most draws that takes (view3d/shutter.h, kCodedDraws = 30,720).
+    # From two views, as a finished video is drawn, on both sides of the most draws that takes (view3d/shutter.h, kCodedDraws = 30,720).
     for spec in ("copies:16000,moving=1", "copies:30000,moving=1,triangles=600000", "copies:31000,moving=1,triangles=620000"):
-        some(spec, "build cpu rate held passes", steps=("8v",))
+        some(spec, "build cpu rate held passes master", steps=(VIEWS,))
     return list(dict.fromkeys((r, s, tuple(sorted(o.items()))) for r, s, o in rows))
 
 
@@ -348,7 +349,7 @@ def one(row: str, spec: str, options: dict, out: Path) -> dict:
             got.pop("driver_allocations"), got.pop("driver_frees"), got.pop("driver_bytes")
             got["cpu_ms"] = {k: round(v, 3) for k, v in sorted(spent.items(), key=lambda i: -i[1])[:6]}
         return got
-    blur = [] if steps == SHARP else ["--shutter-angle", "180"]
+    blur = SHUTTER[steps]
     if row == "master":
         with Daemon(out) as d, tempfile.TemporaryDirectory(dir=out) as tmp:
             def make(package):
@@ -452,6 +453,7 @@ def main() -> int:
     a.add_argument("--rows", default="", help="only the rows whose name has this pattern")
     a.add_argument("--fields", nargs="+", default=[], metavar="SPEC", help="these fields and not the list below")
     a.add_argument("--sizes", nargs="+", default=["1080p"], choices=SIZES, help="of --fields")
+    a.add_argument("--steps", nargs="+", default=[SHARP, BLUR], choices=SHUTTER, help="of --fields")
     a.add_argument("--takes", type=int, default=1, help="how often each row is wanted in all")
     a.add_argument("--list", action="store_true")
     a.add_argument("--table", action="store_true")
@@ -461,7 +463,7 @@ def main() -> int:
     o.out = o.out.resolve()
     if o.hold:
         return inner([(r, s, tuple(map(tuple, x))) for r, s, x in json.loads(o.hold)], o.out, o.minutes)
-    rows = [k for k in plan(o.fields, tuple(o.sizes)) if re.search(o.rows, label(k))]
+    rows = [k for k in plan(o.fields, tuple(o.sizes), tuple(o.steps)) if re.search(o.rows, label(k))]
     if o.list:
         print("\n".join(map(label, rows)))
         return 0

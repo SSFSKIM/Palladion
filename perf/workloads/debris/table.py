@@ -54,7 +54,7 @@ def table(rows: list[dict]) -> str:
                  [[s, z, k, of(s, "master", z, k, key="first_wall"), of(s, "master", z, k, key="first_plan"), of(s, "master", z, k, key="again_wall"),
                    next((r.get("first_renderer") for r in got.get((s, "master", z, k), [])), None), of(s, "master", z, k, key="daemon_mb"), of(s, "master", z, k, key="gpu_mb"),
                    of(s, "preview", z, k, key="first"), of(s, "preview", z, k, key="edit"), of(s, "preview", z, k, key="move")]
-                  for s in specs for z in ("1080p", "4k") for k in ("1", "8") if (s, "master", z, k) in got or (s, "preview", z, k) in got])
+                  for s in specs for z in ("1080p", "4k") for k in ("1", "8", "8v") if (s, "master", z, k) in got or (s, "preview", z, k) in got])
     if any(row == "seen" for _, row, *_ in got):
         out += ["", "### Fields all round the camera: rocks", ""]
         out += lines(["field", "outside the picture", "hidden by others", "seen", "share of the picture covered", "pixels that differ without the first", "without both"],
