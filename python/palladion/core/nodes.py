@@ -255,7 +255,27 @@ class ReadTarget:
 
 
 READ_CHANNELS = {"property": fb.ReadChannel.Property, "world": fb.ReadChannel.World,
-                 "anchor_box": fb.ReadChannel.AnchorBox, "points_box": fb.ReadChannel.PointsBox}
+                 "anchor_box": fb.ReadChannel.AnchorBox, "points_box": fb.ReadChannel.PointsBox,
+                 "seen": fb.ReadChannel.Seen, "place_in": fb.ReadChannel.PlaceIn}
+
+
+STANDS = {"world": fb.Stands.World, "flat": fb.Stands.Flat, "fixed": fb.Stands.Fixed}
+
+
+@dataclass(frozen=True)
+class WorldLayer:
+    """One way a layer stands before the camera (package.fbs WorldLayer), laid out at `moment`, a point of the timing. It
+    holds while its node's `world_choice` is its place in `Node.world`, counted from 1."""
+
+    moment: object  # timing.TimePoint
+    stands: str = "world"
+    as_seen: bool = False
+    blurred: bool = True
+    anchor: tuple[float, float] = (0.0, 0.0)
+
+    def __post_init__(self):
+        if self.stands not in STANDS:
+            raise ValueError(f"a layer stands in the {', '.join(STANDS)}: not {self.stands!r}")
 
 
 def _takes_one_more(fn: Callable, n: int) -> bool:
@@ -439,6 +459,11 @@ class Node:
     paint_order = Prop(P.Order, 1)  # beside a node (a value `beside` gives), or 0, its own place among its siblings
     stroke_scale = Prop(P.StrokeScale, 1)
     layer_opacity = Prop(P.LayerOpacity, 1)  # of the picture the node and its subtree make, as one
+    # How the node stands before the camera with all it holds: one of `world`, by its place there from 1; 0, plain flat.
+    world_choice = Prop(P.WorldChoice, 1)
+    distance = Prop(P.Distance, 1)  # from the camera, while it stands in the world
+    brightness = Prop(P.Brightness, 1)  # multiplies the light of the node and its subtree
+    world: tuple[WorldLayer, ...] = ()
 
     # How that picture meets what lies below it, what the node is to its parent, whether what it draws blends
     # among itself alone, and what of its mask counts (package.fbs Node). A node that states none writes none.
@@ -510,7 +535,7 @@ class Node:
             n, parent = stack.pop()
             c = object.__new__(type(n))
             for k, v in vars(n).items():
-                if k not in ("parent", "children", "_clips"):
+                if k not in ("parent", "children", "_clips", "_tracked"):  # its reads (`ValueTracker`) are of this one
                     setattr(c, k, _copied_value(v))
             c.key, c.site, c.parent, c.children, c._clips = None, site, parent, [], []
             if keep_clip is not None:
@@ -864,6 +889,20 @@ class Node:
         if which not in ("anchor", "points") or not 0 <= component < 6:
             raise ValueError('read_box("anchor" | "points", component 0-5)')
         return read(ReadTarget(self, f"{which}_box", P.Translation, int(component), bool(captured), frame))
+
+    def read_seen(self, component: int, *, captured: bool = False) -> Expr:
+        """Where the camera sees the node: components 0-5 its map from the layout to the frame, 6 how far ahead of the eye
+        it stands (package.fbs ReadChannel.Seen)."""
+        if not 0 <= component < 7:
+            raise ValueError("where a node is seen has 7 components")
+        return read(ReadTarget(self, "seen", P.Translation, int(component), bool(captured)))
+
+    def read_place(self, component: int, part: Node, *, captured: bool = False) -> Expr:
+        """Where the node's origin lies for `part`, in the part's own space: across (0, 1) and towards the viewer (2),
+        whether they lie in one layer or in two (package.fbs ReadChannel.PlaceIn)."""
+        if not 0 <= component < 3:
+            raise ValueError("a place has 3 components")
+        return read(ReadTarget(self, "place_in", P.Translation, int(component), bool(captured), part))
 
     # -- clips of progress and of the state at the start (C3 AD7) ---------------
     def progress(self, prop: str, fn: Callable, *, during, release: bool = False, site=None) -> Clip:
@@ -2136,6 +2175,12 @@ class Camera(Node):
     near = Prop(P.NearClip, 1)
     far = Prop(P.FarClip, 1)
     exposure = Prop(P.ExposureEv100, 1)
+    # The lens, for layers in the world: what is `focus_distance` ahead is sharp, `aperture` how wide it opens, `lens_shift`
+    # how far it slides the picture. The frame's units are true `frame_distance` ahead.
+    focus_distance = Prop(P.FocusDistance, 1)
+    aperture = Prop(P.Aperture, 1)
+    lens_shift = Prop(P.LensShift, 2)
+    frame_distance = 20.0
 
     def __init__(self, *children: Node, orthographic: bool = False, **kw):
         super().__init__(*children, **kw)
@@ -2169,8 +2214,9 @@ class Light(Node):
     - "fill": an artist's light, the same from every side, which only what is near darkens. Without a `color` it is what
       the scene's surfaces send on of its lamps' light.
 
-    A scene has one sky or environments, and one fill. `casts_shadows` False: what a sun or a rectangle lights has no
-    shadows of it."""
+    A scene has one sky or environments, and one fill. `casts_shadows=True`: what a sun or a rectangle lights has
+    shadows, on the machines that draw them; False: it has none. Not stated, it has none today
+    (`lighting.DEFAULT_SHADOWS`)."""
 
     KIND = fb.NodeKind.Light
     color = LightColor(P.LightColor, 3)
@@ -2180,12 +2226,12 @@ class Light(Node):
     ground = SkySide(P.GroundColor, lambda over: [0.15 * (c + h) for c, h in zip(over, _horizon(over), strict=True)])
 
     def __init__(self, *children: Node, kind: str = "directional", color=None, size=None, two_sided: bool = False,
-                 angular_size: float | None = None, horizon=None, ground=None, casts_shadows: bool = True, **kw):
+                 angular_size: float | None = None, horizon=None, ground=None, casts_shadows: bool | None = None, **kw):
         if kind not in LIGHT_KINDS:
             raise ValueError(f"Light(kind={kind!r}): a light is one of {', '.join(map(repr, LIGHT_KINDS))}")
         only = (("size", size is not None, ("rectangle",)), ("two_sided", two_sided, ("rectangle",)),
                 ("angular_size", angular_size is not None, ("directional",)), ("horizon", horizon is not None, ("sky",)),
-                ("ground", ground is not None, ("sky",)), ("casts_shadows=False", not casts_shadows, ("directional", "rectangle")))
+                ("ground", ground is not None, ("sky",)), ("casts_shadows", casts_shadows is not None, ("directional", "rectangle")))
         for what, stated, kinds in only:
             if stated and kind not in kinds:
                 raise TypeError(f"Light(kind={kind!r}): {what} is of a {' or '.join(kinds)} light")
@@ -2202,7 +2248,12 @@ class Light(Node):
         self.light_kind = LIGHT_KINDS[kind]
         self.angular_size = SUN_SIZE if angular_size is None else float(angular_size)
         self.size = size
-        self.two_sided, self.casts_shadows = bool(two_sided), bool(casts_shadows)
+        self.two_sided = bool(two_sided)
+        if casts_shadows is None:
+            from .lighting import DEFAULT_SHADOWS
+
+            casts_shadows = DEFAULT_SHADOWS or kind not in ("directional", "rectangle")  # of another kind it says nothing
+        self.casts_shadows = bool(casts_shadows)
         if color is not None:
             self.color = color
         if horizon is not None:

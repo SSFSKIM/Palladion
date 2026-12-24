@@ -6,14 +6,23 @@
 //                    engine.view3d; the steps that the description has. It reads the scene's surfaces given as a formula
 //                    and one overlay that holds through the shutter, or none, or one for each step.
 //
-// The two views are the node's own: it draws each near the middle of its half of the shutter, with a margin round the frame
-// for what comes into it, and beside the light keeps each pixel's motion and depth. A tile in which nothing moves is the
-// first view's, its samples under the overlay's as in a frame of one step, so that a held part of a shot stays as it is
-// when something else begins to move. For the few pixels where something that neither view shows is seen in between, as
+// The two views are the node's own: it draws each in the middle of its half of the shutter, or a sixteenth beside it where eight steps are described, with a margin round the frame
+// for what comes into it, and beside the light keeps each pixel's motion and depth. The first view sorts the frame's tiles:
+//
+//   - Nothing that a tile can show within the shutter moves by an eighth of a pixel: it is the first view's, its samples
+//     under the overlay's as in a frame of one step, so that a held part of a shot stays as it is when something else begins
+//     to move.
+//   - All of it moves alike, to a pixel over the whole shutter, and the transparent layer with it: the first view alone is
+//     looked up, each pixel along its own motion, what is transparent included as it was finished there.
+//   - The others need both views, and the second one is drawn in the tiles that their reads can reach and nowhere else. In
+//     the films of perf/c11/unseen/1 they are 0.2 to 25% of a frame.
+//
+// What the first view shows nowhere, and what moves with its surroundings but uncovers something that does not, is
+// therefore seen a frame later. For the few pixels where something that neither view shows is seen in between, as
 // behind a cube that passes, the first view is drawn once more, in their tiles alone, without each pixel's nearest object.
 // One case stays wrong: what comes out from behind something still and shows only before the first view's instant or after
-// the second's, where both have the background. No pixel there knows of it, and that much of it, at most as wide as
-// 5/16 of its motion with eight steps, is missing for one frame.
+// the second's, where both have the background. No pixel there knows of it, and that much of it, at most as wide as a
+// quarter of its motion (5/16 where the frame is described at eight steps), is missing for one frame.
 //
 // An overlay that moves or changes has as many steps as the description, and at a pixel where they differ each lies over the
 // light looked up for its own part of the shutter, steps in a row that are alike as one run (regions/compose_step.slang's
@@ -48,22 +57,70 @@ struct FrameData;
 /// What the node needs beside the frame's view (regions::Producers::shutter): the margin of its two views, the least that
 /// holds what comes into the frame, as far as the draws' boxes tell; and each draw's motion in them, in px of such a view.
 struct ShutterData {
-  explicit ShutterData(std::shared_ptr<const FrameData>);
+  /// `wide`: for views that other nodes draw. The margin is then one of two sizes, the usual one or the widest, so that a
+  /// shot whose motion changes keeps the memory that it has.
+  explicit ShutterData(std::shared_ptr<const FrameData>, bool wide = false);
   const std::shared_ptr<const FrameData> view;
   std::uint32_t margin = 0;
   std::vector<DrawMotion> motions[2];
   std::vector<std::uint32_t> changing;  // the draws whose shape changes, ascending: their motion is drawn (shape.slang)
   std::vector<DrawEnds> ends[2];        // theirs
+  /// Of a frame with a step in the middle of its shutter (scene::with_middle), for one view there: `margin` is what that view
+  /// needs, `ends` its own alone, and its draws' ways are these poses and not `motions`. They are in px of the frame.
+  Poses poses;
 };
+
+/// The same picture from two views that other nodes draw and light, so that light which depends on what is in its way can be
+/// asked for at the views' surfaces (graph::TodayRoots::wide):
+///
+///   the first view: engine.surfaces.wide -> engine.lit3d.wide -> engine.shutter.need
+///   the second one, in the tiles that need() names: the same two -> engine.shutter.motion
+///   under the first: engine.surfaces.under.wide, in the tiles that motion() names -> engine.lit3d.wide
+///   and all of them -> engine.shutter.lookup
+///
+/// engine.shutter.need and engine.shutter.motion are what the lookup does before it needs light, each for one view. Inputs:
+/// the scene's surfaces given as a formula, as engine.view3d has them; the view's surfaces; its engine.shutter.glass where
+/// the frame has something transparent; and for the second view the first one's product. Parameters: the view's and the
+/// scene's hashes and the steps, as engine.shutter; the views' size, margin and all; and how many overlays there are, 0 for
+/// one that holds. The product, in form kShutterForm, of the views' size:
+///   tiles          as surfaces.h says: need()'s where the second view is wanted; motion()'s, in ascending order, where
+///                  something is wanted of the first one that lies under its nearest surfaces, usually very few
+///   near           as surfaces.h says, and in x one over the nearest surface's distance along the view's axis, as a float's
+///                  bits; nothing where the view was not drawn
+///   motion, glass  of what is solid and of the transparent layer
+///   lists, kinds, queue   of the tiles, for the lookup alone
+///
+/// With transparent surfaces or cards there is an engine.shutter.glass over each of the two lit views: their layer by itself,
+/// lit as engine.lit3d lights what is transparent. Its ports are engine.lit3d's, of which it reads the formulas and the last
+/// three, and two more, the lit view and, or not at all, the product that names the tiles it is drawn in; its parameters engine.lit3d.wide's. Its product, in form kGlassForm, of the views' size:
+///   light, display  the layer's radiance with the coverage of what has it, and its display-linear light with all that it
+///                   takes of the light behind it (`display` holds nothing where all of the layer is lit)
+///   near            the nearest surface's depth, as draw_code.slang keeps it, and its draw's code; 0 where there is none;
+///                   and at the edge of something solid before the layer -2 with a code
+///   tiles           {count, 1, 1, 0}, a dispatch's, then the tiles that have some of it, as their places in the rows
+///   ow to store     the pixels that have some of it, whole, as a stored view has them; nothing elsewhere
+///
+/// engine.shutter.lookup: engine.shutter's parameters. Inputs: the formulas; the two products; the two views'
+/// light and then, or not at all, the light of the layer under the first; that layer's surfaces; the overlays, as
+/// engine.shutter has them; and the two views' engine.shutter.glass, or none.
+/// Known: the light of a surface is its mean over the shutter and goes with it (rays/shadows). Where something passes under a
+/// shadow that stands still, the shadow's edge is drawn out by as much as the thing moves, where the steps have it sharp: at 180
+/// degrees by half of its way from one frame to the next, 16 px at 1080p for what crosses the picture in two seconds.
+inline constexpr const char *kShutterNeed = "engine.shutter.need", *kShutterMotion = "engine.shutter.motion", *kShutterLookup = "engine.shutter.lookup", *kShutterGlass = "engine.shutter.glass";
+inline constexpr char kGlassForm[] = "shutter_glass.v1";
+enum ShutterGlassComponent : std::uint32_t { GlassLight, GlassDisplay, GlassNear, GlassTiles, GlassOw, GlassS, GlassEdge, GlassStore };
+enum ShutterViewComponent : std::uint32_t { ViewTiles, ViewNear, ViewMotion, ViewGlass, ViewLists, ViewKinds, ViewQueue };  // kShutterForm's
 
 /// Whether the node draws the frame at this size: no more draws and cards than kCodedDraws, a picture of no more tiles than
 /// one dispatch takes, and under overlays that differ one of at most about 8,000 px a side.
 bool shutter_draws(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
-
 /// The kind and its implementation. After regions::register_composite, whose picture and overlay forms it uses. On
 /// VulkanCore alone, until it has been timed on a Mac. `fits`: how many motions a tile is given before it takes them
 /// again in an order that does not depend on timing; fewer than the default only in a test. `under`: whether
 /// what both views hide is looked up too; false only where a test or a timing asks what that is worth.
 void register_shutter(graph::Registry&, std::uint32_t fits = 64, bool under = true);
+/// The four other kinds and engine.surfaces.under.wide; after register_shutter, register_surfaces and
+/// register_lit. The same `fits`.
+void register_shutter_lookup(graph::Registry&, std::uint32_t fits = 64);
 
 }  // namespace palladion::render::view3d

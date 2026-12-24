@@ -194,6 +194,10 @@ PackageFacts known_facts(const dl::PackageFrames& pkg) {
   const std::optional<PackageFacts> known = facts_of(pkg.container().package_hash);
   return known ? *known : facts_of(pkg);
 }
+// What only the loop draws in the package, here.
+std::string loop_only_in(const JobRequest& q, const dl::PackageFrames& pkg) {
+  return the_loops_alone(known_facts(pkg), [&] { return loop_traces_rays(q.roots.cache); });
+}
 
 void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
   const std::uint32_t steps = s ? s->shutter_steps() : 0, angle = s ? s->shutter_angle() : 0;
@@ -372,6 +376,12 @@ void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d) {
     d.add(ir::code("FRAME_CACHE_WRITE_FAILED"), std::to_string(s.store_errors) +
                                                     " frame cache entr" + (s.store_errors == 1 ? "y" : "ies") +
                                                     " could not be written (each is only a later miss): " + s.store_error);
+}
+
+void tell_shadows(const JobRequest& q, const PackageFacts& f, bool by_the_loop, ir::Diagnostics& d) {
+  if (f.casts.empty() || (by_the_loop && loop_traces_rays(q.roots.cache))) return;
+  d.add(ir::code("LAMP_SHADOWS_NOT_DRAWN"), f.casts + ", which these pictures do not show: " +
+                                                (by_the_loop ? "this device traces no rays" : "the present renderer drew them"));
 }
 
 // Every frame-making job needs a frame to make (frame 0 of an empty scene is not one).
@@ -568,7 +578,7 @@ Painter daemons_own() { return loop_alone() ? Painter::Loop : Painter::Present; 
 const char* name(Painter by) { return by == Painter::Loop ? "loop" : "present"; }
 
 // The present renderer's picture, drawn beside the frame loop's video: its memory is the video's again once it is over.
-JobReply beside_the_video(const JobRequest& q, JobReply (*job)(const JobRequest&)) {
+JobReply beside_the_video(const JobRequest& q, const std::function<JobReply(const JobRequest&)>& job) {
   const auto leave = [] {
     if (loop_beside() == Beside::Now) drop_present_renderers();
   };
@@ -583,20 +593,27 @@ JobReply beside_the_video(const JobRequest& q, JobReply (*job)(const JobRequest&
 }
 
 // Who draws a package's pictures where nobody named a renderer. While the loop makes a video the present one would have them
-// wait for a part of it, or empty its memory.
-Painter usual_painter(const dl::PackageFrames& pkg, const W::RenderSettings* s) {
+// wait for a part of it, or empty its memory; and what it alone draws here is its whatever that takes.
+Painter usual_painter(const JobRequest& q, const dl::PackageFrames& pkg, const W::RenderSettings* s) {
   const std::string overlay = overlay_name(s);
-  return known_facts(pkg).sooner_by_present && !loop_draws_pictures() && (overlay.empty() || overlay == ipc::kTodaysOverlay)
+  return known_facts(pkg).sooner_by_present && !loop_draws_pictures() && (overlay.empty() || overlay == ipc::kTodaysOverlay) &&
+                 loop_only_in(q, pkg).empty()
              ? Painter::Present : Painter::Loop;
+}
+
+// Before the present renderer draws what the loop refused: it would leave out the shadows that the loop draws here.
+void keep_shadows(const JobRequest& q, const dl::PackageFrames& pkg) {
+  if (const PackageFacts f = known_facts(pkg); !f.casts.empty() && loop_traces_rays(q.roots.cache))
+    throw JobError(f.casts + ", which only the frame loop draws");
 }
 
 // Whose frames `render` writes and `keys` names, so that the two agree: whom the request names, else the loop where it alone
 // can draw the package, else the daemon's own.
-Painter frames_painter(const char* job, const flatbuffers::String* asked, const dl::PackageFrames& pkg) {
+Painter frames_painter(const JobRequest& q, const char* job, const flatbuffers::String* asked, const dl::PackageFrames& pkg) {
   const std::string by = asked ? asked->str() : "";
   if (!by.empty() && by != name(Painter::Loop) && by != name(Painter::Present))
     throw JobError(std::string(job) + ": renderer " + by.substr(0, 40) + " is not \"loop\" or \"present\"");
-  if (by == name(Painter::Loop) || (by.empty() && !known_facts(pkg).loop_only.empty())) return Painter::Loop;
+  if (by == name(Painter::Loop) || (by.empty() && !loop_only_in(q, pkg).empty())) return Painter::Loop;
   return daemons_own();
 }
 
@@ -644,6 +661,25 @@ Packages open_mixed(const JobRequest& q, const std::string& what, const flatbuff
   return out;
 }
 
+// What a request's packages hold that only the loop draws (loop_only), for its refusal to be the job's.
+std::string only_the_loops(const JobRequest& q, const flatbuffers::String* path, const flatbuffers::String* hash) {
+  if (!path) return {};
+  std::optional<PackageFacts> facts;
+  if (const std::optional<ir::Hash> h = hash ? ir::Hash::from_hex(hash->str()) : std::nullopt) facts = facts_of(*h);
+  if (!facts) {
+    ir::Diagnostics d;
+    if (const auto pkg = dl::PackageFrames::open(opened_packages().open(resolve(q, path, "package"), d), d)) facts = known_facts(*pkg);
+  }
+  return facts ? facts->loop_only : "";
+}
+std::string only_the_loops(const JobRequest& q, const W::FrameRequest& r) { return only_the_loops(q, r.package(), r.package_hash()); }
+std::string only_the_loops(const JobRequest& q, const W::SheetRequest& r) {
+  if (!r.parts()) return only_the_loops(q, r.package(), r.package_hash());
+  for (const W::SheetPart* p : *r.parts())
+    if (const std::string what = only_the_loops(q, p->package(), p->package_hash()); !what.empty()) return p->package()->str() + ": " + what;
+  return {};
+}
+
 std::vector<fs::path> files_of(const JobRequest& q, const flatbuffers::Vector<flatbuffers::Offset<W::PackageRef>>& refs) {
   std::vector<fs::path> out;
   for (const W::PackageRef* p : refs) out.push_back(resolve(q, p->path(), "package"));
@@ -651,9 +687,9 @@ std::vector<fs::path> files_of(const JobRequest& q, const flatbuffers::Vector<fl
 }
 
 // A picture that somebody waits for, with who draws it (ipc/frame_path.h): whom the request names, and else each package's
-// usual_painter. What the loop refuses by default the present renderer draws: the job begins again, and writes over what it
-// had written. Of a sheet with a film's passages on it, every cell but theirs.
-template <class Request, JobReply (*Job)(const JobRequest&, std::optional<Painter>)>
+// usual_painter. What the loop refuses by default the present renderer draws, unless a package holds what the loop alone
+// can draw: the job begins again, and writes over what it had written. Of a sheet with a film's passages on it, every cell but theirs.
+template <class Request, JobReply (*Job)(const JobRequest&, std::optional<Painter>, bool after_the_loop)>
 JobReply painted(const JobRequest& q) {
   const Request& r = request<Request>(q);
   if (mixes(r) && r.renderer() && r.renderer()->string_view() == name(Painter::Present))
@@ -661,19 +697,20 @@ JobReply painted(const JobRequest& q) {
   const std::string_view by = r.renderer() ? r.renderer()->string_view() : std::string_view();
   if (!by.empty() && by != name(Painter::Loop) && by != name(Painter::Present))
     throw JobError("renderer " + std::string(by.substr(0, 40)) + " is not \"loop\" or \"present\"");
-  if (loop_alone() || by == name(Painter::Loop)) return Job(q, Painter::Loop);
+  if (loop_alone() || by == name(Painter::Loop)) return Job(q, Painter::Loop, false);
   std::string refused;
   if (by.empty()) try {
-      return Job(q, std::nullopt);
+      return Job(q, std::nullopt, false);
     } catch (const LoopRefusal& e) {
       // A frame made of two pictures is the loop's or nobody's, and so is a 2D function that was asked for by name.
       if (e.of_mixed) throw;
       if (const std::string overlay = overlay_name(r.settings()); !overlay.empty() && overlay != ipc::kTodaysOverlay) throw;
       refused = e.what();
+      if (const std::string what = only_the_loops(q, r); !what.empty()) throw JobError(refused + "; " + what);
       std::fprintf(stderr, "palladiond: FRAME_LOOP_REFUSED: the present renderer draws this picture: %s\n", refused.c_str());
     }
   try {
-    return beside_the_video(q, [](const JobRequest& r) { return Job(r, Painter::Present); });
+    return beside_the_video(q, [&](const JobRequest& r) { return Job(r, Painter::Present, !refused.empty()); });
   } catch (const LoopRefusal&) {  // of a passage's cell, now that the others are drawn
     throw;
   } catch (const JobError& e) {
@@ -788,7 +825,7 @@ JobReply render_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   require_frames(*pkg, "render");
-  const Painter by = r.entity() ? daemons_own() : frames_painter("render", r.renderer(), *pkg);
+  const Painter by = r.entity() ? daemons_own() : frames_painter(q, "render", r.renderer(), *pkg);
   const fs::path out = resolve(q, r.out(), "output directory");
   require_drawable(r.settings(), *pkg, by == Painter::Loop);
   const std::unique_ptr<PicturePath> path = pictures(by, {.q = q, .job = "render", .package = *pkg, .settings = r.settings(), .entity = r.entity(),
@@ -860,6 +897,7 @@ JobReply render_job(const JobRequest& q) {
                                  ",\n  \"preset_key\": \"" + maker.preset_key.hex() + "\",\n  \"render_epoch\": \"" +
                                  maker.render_epoch.hex() + "\",\n  \"device\": " + json_escape(maker.device) +
                                  ",\n  \"frames\": [\n" + manifest + "\n  ]\n}\n");
+  tell_shadows(q, known_facts(*pkg), by == Painter::Loop, d);
   const auto oc = outcome(fbb, true, d);
   const auto ep = fbb.CreateString(maker.render_epoch.hex());
   const auto pk = fbb.CreateString(maker.preset_key.hex());
@@ -955,7 +993,7 @@ struct SheetGrid {
   std::uint32_t y(std::uint32_t cell) const { return kGap + cell / columns * (cell_h + strip + kGap); }
 };
 
-JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for) {
+JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool after_the_loop) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::SheetRequest& r = request<W::SheetRequest>(q);
   const std::uint64_t calls = typeset_calls_on_this_thread();
@@ -1038,7 +1076,8 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for) {
         std::vector<std::int64_t> f = part    ? frames_of(part->frames(), pkg)
                                       : named ? frames_of(r.frames(), pkg)
                                               : spread(last - first + 1, cells, first);
-        by = asked_for.value_or(usual_painter(pkg, r.settings()));
+        if (after_the_loop) keep_shadows(q, pkg);
+        by = asked_for.value_or(usual_painter(q, pkg, r.settings()));
         require_drawable(r.settings(), pkg, by == Painter::Loop);
         return f;
       });
@@ -1046,6 +1085,7 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for) {
     path = pictures(by, ask);
     if (!grid) grid.emplace(cells, columns, cw, r.captions() ? caption_height() : 0, path->maker());
     naming(part, [&] { path->ready(d); });  // only a sheet that can be made takes (or evicts) a renderer
+    for (const auto& p : open_now) tell_shadows(q, known_facts(*p), by == Painter::Loop, d);
     if (sheet.empty()) sheet.assign(std::size_t(grid->width) * grid->height * 3, 48);
 
     const auto package = [&](std::size_t i) { return ask.mixed.empty() ? 0 : ask.mixed[i].package(); };
@@ -1242,6 +1282,7 @@ JobReply encode_job(const JobRequest& q) {
   }
   refuse_on_backend_errors(g, errors, "encode");
   report_store_errors(stats, d);
+  tell_shadows(q, known_facts(*pkg), false, d);
   report_loose(*pkg, stats.loose, d);
   // The old sidecar describes the old stream: it goes first, the stream takes its name, and the
   // new sidecar is written last, so a sidecar never describes another stream.
@@ -1293,7 +1334,7 @@ JobReply encode_job(const JobRequest& q) {
 
 // ------------------------------------------------------------------ frame
 
-JobReply frame_job(const JobRequest& q, std::optional<Painter> asked_for) {
+JobReply frame_job(const JobRequest& q, std::optional<Painter> asked_for, bool after_the_loop) {
   const auto job_start = std::chrono::steady_clock::now();
   Laps laps;
   const W::FrameRequest& r = request<W::FrameRequest>(q);
@@ -1314,7 +1355,8 @@ JobReply frame_job(const JobRequest& q, std::optional<Painter> asked_for) {
   }
   const std::int64_t shown = mixes(r) ? r.mixed()->frame() : r.frame();
   const fs::path out = resolve(q, r.out(), "PNG");
-  const Painter by = mixes(r) ? Painter::Loop : asked_for.value_or(usual_painter(*packages[0], r.settings()));
+  if (after_the_loop) keep_shadows(q, *packages[0]);
+  const Painter by = mixes(r) ? Painter::Loop : asked_for.value_or(usual_painter(q, *packages[0], r.settings()));
   if (!mixes(r)) require_drawable(r.settings(), *packages[0], by == Painter::Loop);
   laps("package");
   PictureAsk ask{.q = q, .job = "frame", .package = *packages[0], .settings = r.settings(), .laps = &laps};
@@ -1343,6 +1385,7 @@ JobReply frame_job(const JobRequest& q, std::optional<Painter> asked_for) {
   laps("file");
   std::fprintf(stderr, "palladiond: frame %lld in %.1f ms: %s\n", static_cast<long long>(shown), 1e3 * seconds_since(job_start),
                laps.text().c_str());
+  for (const auto& p : packages) tell_shadows(q, known_facts(*p), by == Painter::Loop, d);
   const auto oc = outcome(fbb, true, d);
   const auto o = fbb.CreateString(out.string());
   const auto fk = fbb.CreateString(frame_key.hex());
@@ -1393,7 +1436,7 @@ JobReply keys_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   const std::vector<std::int64_t>& frames = *resolved;
-  const Painter by = frames_painter("keys", r.renderer(), *pkg);
+  const Painter by = frames_painter(q, "keys", r.renderer(), *pkg);
   require_drawable(r.settings(), *pkg, by == Painter::Loop);
   // Keys draw nothing, so path->ready() is not asked.
   const std::unique_ptr<PicturePath> path = pictures(by, {q, "keys", *pkg, r.settings()});

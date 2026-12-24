@@ -64,6 +64,7 @@ class Residents final : public ResidentStore {
   struct Content;
   struct Set;
   std::shared_ptr<const Set> known(std::span<const ResidentRequest>, std::uint64_t hash, std::unique_lock<std::mutex>&) const;
+  std::vector<std::shared_ptr<const Set>> known() const;                      // every one there is; under m_
   std::shared_ptr<Content> content(const ResidentRequest&, const ir::Hash&);  // under m_
   void measure(const ResidentLoader&, Content&, bool wait);
   void seal(Set&, bool unmapped) const;  // what the core reads of it, once every content is measured

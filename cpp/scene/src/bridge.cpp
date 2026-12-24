@@ -143,6 +143,7 @@ class Reader {
     }
     r.blend = d.blend().value_or(S::BlendMode::Normal);
     r.opacity = d.opacity();
+    r.brightness = d.brightness().value_or(1.0f);
     r.entity = d.entity();
     return r;
   }
@@ -191,6 +192,28 @@ class Reader {
       out.push_back(std::move(*d));
     }
     return out;
+  }
+
+  std::vector<DrawGroup> groups(const flatbuffers::Vector<const S::DrawGroup*>* v) {
+    std::vector<DrawGroup> out;
+    if (v)
+      for (const S::DrawGroup* g : *v)
+        out.push_back({g->first(), g->last(), g->mask_first(), g->mask(), g->clipped(), g->isolate(), g->blend(), g->opacity()});
+    return out;
+  }
+
+  /// A layer in the world, all but its content.
+  SeenLayer layer(const S::SeenLayer& l) {
+    SeenLayer r;
+    if (l.seen())
+      for (const S::LayerMap* m : *l.seen()) {
+        OverlayHeader& h = r.seen.emplace_back();
+        std::copy_n(m->transform().m()->data(), 6, h.transform.begin());
+        h.stroke_scale = m->stroke_scale();
+      }
+    r.z = l.z(), r.blur = l.blur(), r.opacity = l.opacity(), r.brightness = l.brightness(), r.blend = l.blend();
+    r.entity = l.entity();
+    return r;
   }
 
   std::optional<View> view(const S::ViewSection& v) {
@@ -246,11 +269,13 @@ class Reader {
     return r;
   }
 
-  std::optional<Within<Vec3>> fill(const S::FillLight& f) {
-    Within<Vec3> r;
+  std::optional<Within<FillValue>> fill(const S::FillLight& f) {
+    Within<FillValue> r;
     r.values.clear();
     if (f.values())
-      for (const S::Vec3f* v : *f.values()) r.values.push_back(vec(*v));
+      for (const S::Vec3f* v : *f.values()) r.values.push_back({vec(*v), {}});
+    if (const auto* lean = f.lean(); lean && lean->size() == r.values.size())  // else the validation refuses it
+      for (flatbuffers::uoffset_t i = 0; i < lean->size(); ++i) r.values[i].lean = vec(*lean->Get(i));
     if (!within(r, f.steps(), "tier1.fill")) return std::nullopt;
     return r;
   }
@@ -302,7 +327,9 @@ class Reader {
     const auto translucent = flag(table, S::Tier1Draw::VT_TRANSLUCENT, path + ".translucent");
     const auto double_sided = flag(table, S::Tier1Draw::VT_DOUBLE_SIDED, path + ".double_sided");
     const auto casts_shadows = flag(table, S::Tier1Draw::VT_CASTS_SHADOWS, path + ".casts_shadows");
-    if (!translucent || !double_sided || !casts_shadows) return std::nullopt;
+    const auto glass = flag(table, S::Tier1Draw::VT_GLASS, path + ".glass");
+    if (!translucent || !double_sided || !casts_shadows || !glass) return std::nullopt;
+    r.glass = *glass;
     r.casts_shadows = *casts_shadows;
     r.translucent = *translucent;
     r.domain = d.domain();
@@ -410,6 +437,7 @@ std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
     d->paint.Set(std::move(paint));
   }
   if (r.blend != S::BlendMode::Normal) d->blend = r.blend;
+  if (r.brightness != 1) d->brightness = r.brightness;
   d->opacity = r.opacity;
   if (r.scene_map) d->scene_map = affine2f(*r.scene_map);
   return d;
@@ -461,18 +489,21 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
       out.card(in.mats(c.plane()), c.domain(), std::move(*content), c.entity());
     }
 
+  if (const auto* layers = snapshot.world() ? snapshot.world()->layers() : nullptr)
+    for (flatbuffers::uoffset_t k = 0; k < layers->size(); ++k) {
+      const S::SeenLayer& l = *layers->Get(k);
+      auto draws = in.draws2(l.draws(), "world.layers[" + std::to_string(k) + "].draws");
+      if (!draws) return nullptr;
+      out.world_layer(in.layer(l), std::move(*draws), in.groups(l.groups()));
+    }
+
   if (const auto* steps = overlay->steps())
     for (flatbuffers::uoffset_t k = 0; k < steps->size(); ++k) {
       auto draws = in.draws2(steps->Get(k)->draws(), "overlay.steps[" + std::to_string(k) + "].draws");
       if (!draws) return nullptr;
       const S::Vec3f* base = steps->Get(k)->base();
-      std::vector<DrawGroup> groups;
-      if (const auto* v = steps->Get(k)->groups())
-        for (const S::DrawGroup* g : *v)
-          groups.push_back({g->first(), g->last(), g->mask_first(), g->mask(), g->clipped(), g->isolate(), g->blend(),
-                            g->opacity()});
       out.overlay_step(std::move(*draws), std::nullopt, base ? std::optional(vec(*base)) : std::nullopt,
-                       std::move(groups));
+                       in.groups(steps->Get(k)->groups()));
     }
   return out.finish();
 }
@@ -533,7 +564,9 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     }
     if (!t->fill.dark()) {
       s.tier1->fill = std::make_unique<S::FillLightT>();
-      for (const Vec3& v : t->fill.values) s.tier1->fill->values.push_back(*vec3f(v));
+      for (const FillValue& v : t->fill.values) s.tier1->fill->values.push_back(*vec3f(v.color));
+      if (std::ranges::any_of(t->fill.values, [](const FillValue& v) { return v.lean != Vec3{}; }))
+        for (const FillValue& v : t->fill.values) s.tier1->fill->lean.push_back(*vec3f(v.lean));
       s.tier1->fill->steps = t->fill.steps;
     }
     t->each_draw([&](std::uint32_t, const Draw3& r) {
@@ -575,6 +608,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       draw->domain = r.domain;
       draw->double_sided = r.double_sided;
       draw->casts_shadows = r.casts_shadows;
+      draw->glass = r.glass;
       s.tier1->draws.push_back(std::move(draw));
     });
     for (const Card& c : t->cards) {
@@ -586,6 +620,20 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         for (const Draw2& r : c.content->draws) card->draws.push_back(draw2d(r));
       s.tier1->cards.push_back(std::move(card));
     }
+  }
+  if (!d.world.empty()) s.world = std::make_unique<S::WorldSectionT>();
+  for (const SeenLayer& l : d.world) {
+    auto layer = std::make_unique<S::SeenLayerT>();
+    layer->entity = l.entity;
+    if (l.content) {
+      for (const Draw2* r : l.content->draws) layer->draws.push_back(draw2d(*r));
+      for (const DrawGroup& g : l.content->groups)
+        layer->groups.emplace_back(g.first, g.last, g.mask_first, g.mask, g.clipped, g.isolate, g.blend, g.opacity);
+    }
+    for (const OverlayHeader& m : l.seen)
+      layer->seen.emplace_back(S::Affine2d(flatbuffers::span<const double, 6>(m.transform)), m.stroke_scale);
+    layer->z = l.z, layer->blur = l.blur, layer->opacity = l.opacity, layer->brightness = l.brightness, layer->blend = l.blend;
+    s.world->layers.push_back(std::move(layer));
   }
   s.overlay = std::make_unique<S::OverlaySectionT>();
   bool dropped = false;  // a draw, by composing
