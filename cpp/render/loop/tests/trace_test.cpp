@@ -4301,10 +4301,6 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
   }
 }
 
-// A window wider than the frame budget holds: every frame is delivered, nothing is drawn again for it, and what asks for
-// room in vain holds none. One pool thread, so the walks end in the order of their frames. With more, those of later
-// frames can end first and take all the room; the first frame then takes it back from them (Core::winnerCover), and one
-// that was recorded is drawn again, as it must be.
 // A stream that is told of its positions while they are drawn, and runs dry between.
 TEST(TraceLoop, AnOpenStreamIsDrawnAsItGrows) {
   Rig r;
@@ -4340,6 +4336,10 @@ TEST(TraceLoop, AnOpenStreamIsDrawnAsItGrows) {
   EXPECT_EQ(r.sink->committed().size(), told);
 }
 
+// A window wider than the frame budget holds: every frame is delivered, nothing is drawn again for it, and what asks for
+// room in vain holds none. One pool thread, so the walks end in the order of their frames. With more, those of later
+// frames can end first and take all the room; the first frame then takes it back from them (Core::winnerCover), and one
+// that was recorded is drawn again, as it must be.
 TEST(TraceLoop, AWindowWiderThanTheBudgetHoldsDelivers) {
   constexpr std::uint32_t kSteps = 4, kPositions = 80, kFit = 8;
   std::uint64_t one = 0;
