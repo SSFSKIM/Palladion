@@ -78,14 +78,22 @@ Advisory.
 
 ## What a script says
 
-A sketch; `C3-Manim-Advisor` gives the names.
+The words are `C3-Manim-Advisor`'s (2026-12-24), in line with `P.Rows`.
 
 ```python
-relief = P.Field(heights, x=(-180, 180), y=(-90, 90), wrap="x")          # one array: one column
-gas = P.Field.from_samples(24, {"density": d, "heat": t, "flow": v}, x=(-1, 1), y=(-1, 1), z=(-1, 1))
-land = P.ParametricSurface(lambda u, v: (u, v, .01 * relief(u, v)), ...)
-P.ShaderTexture("absorption.slang", spectrum=relief)
+relief = P.Field(heights, y=(-90, 90), x=(-180, 180), wrap="x")      # 181 rows of 360 numbers
+land = P.ParametricSurface(lambda u, v: (u, v, .01 * relief(u, v)), u_range=(-180, 180), v_range=(-90, 90))
+here = P.DecimalNumber(relief(walk.value, 45), unit=" m")
+gas = P.Field.from_samples(24, dict(density=d, heat=t, velocity=v), z=(-1, 1), y=(-1, 1), x=(-1, 1))
+P.ShaderTexture("absorption.slang", spectrum=gas["heat"])
 ```
+
+- **The axes are written in the order the array has them.** An image, a map and `np.meshgrid` have y first, `y=..., x=...`; an array `a[ix, iy]` is `x=..., y=...`. Libraries differ here and a square array can't tell, so the script says it. A read is by x, y, z whatever that order: `relief(u, v)`.
+- **`(first, last)`** are the places of the first and the last sample, `(90, -90)` where the first row is the top one. Under `wrap="x"` the second number is where the axis begins again, one step after its last sample. A list of places is taken too; where they are not even, the SDK puts the table from place to index in front of the leaf.
+- **One array is one column,** and calling the field reads it. A dict has several, `gas["heat"]` is one, called or handed on in the same way.
+- **From plain numbers it gives a number,** by the same rule as the engine; from anything that changes, a value. So it goes wherever a formula does: a plot of a cut, a colour, a counter, and with `plot_implicit_curve` the contour lines.
+- **`from_samples(fps, samples, ..., time=)`** is as in `P.Rows`: moments come first in each array, and `velocity` says what happens between them. Here it is the record's `flow`; its numbers are along x, y, z, whatever the order of the axes.
+- A value that isn't finite is refused at the author's line, which names a second column for the holes.
 
 ## Refusals
 
