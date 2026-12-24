@@ -73,7 +73,7 @@ class _Numbers:
             while stack:
                 e, ready = stack.pop()
                 if ready:
-                    if not e.has_loop:
+                    if not e.has_loop and e.op != X.Op.Loop:  # (those are worked out as their results are asked)
                         self.run.value(e, None)  # what it is made of first: a group's box is as deep as the group is large
                     continue
                 if id(e) in self.seen:
@@ -375,13 +375,13 @@ def _joined(node, place, known, goes) -> np.ndarray | None:
     source = node.terms if isinstance(node, N.LinearPath) else _outline_of(node)
     held = known.get(id(node))
     if held is None or held[1] is not source or any(a is not b for a, b in zip(held[2], place)):
-        exprs, boxes, n = [X.lift(e) for e in _outline_of(node)], {}, 0
+        exprs, boxes, upto = [X.lift(e) for e in _outline_of(node)], {}, []
         for given in exprs, [v for v in place if isinstance(v, X.Expr)]:
             for e in X.leaves(*given):
                 if e.op == X.Op.Read and not (r := e.owner).captured:
                     boxes.setdefault(_box_of(r) if r.channel in ("points_box", "anchor_box") else r._key(), []).append(r)
-            n = n or len(boxes)
-        known[id(node)] = held = node, source, place, exprs, n, [*boxes.values()], {}
+            upto.append(len(boxes))
+        known[id(node)] = held = node, source, place, exprs, upto[0], [*boxes.values()], {}
     _, _, _, exprs, n, boxes, found = held
     which = tuple([goes(reads[0]) for reads in boxes])
     if None in which or True not in which[:n]:

@@ -368,3 +368,20 @@ def test_what_a_drawn_shape_depends_on_is_worked_out_once(monkeypatch, shape):
     assert not tried and 0 < len(asked) <= 2 * parts  # by the script's state and by the compile
     monkeypatch.setattr(mapped, "_joined", lambda *_: None)
     assert wire() == quick and tried
+
+
+@pytest.mark.parametrize("played", [False, True])
+def test_a_shape_that_is_only_placed_by_another_is_sized_with_the_group(film, played):
+    """Its outline reads a value, and nothing that moves."""
+    a, width, scene = P.Square(1., key="a"), P.ValueTracker(1.), P.Scene(fps=10)
+    box = P.Rectangle(width=width.value, height=.5, key="l").move_to(a.live.get_center())
+    g = P.VGroup(a, box)
+    scene.add(g)
+    if played:
+        scene.play(g.animate.scale(2).shift(P.UP))
+    else:
+        g.scale(2).shift(P.UP)
+    scene.wait(.2)
+    ev = film(scene)
+    np.testing.assert_allclose(boxes(ev, len(ev.frames) - 1, "l"), [[-1, .5, 1, 1.5]], atol=1e-4)
+
