@@ -1989,6 +1989,8 @@ class Compiler(PresenceMixin):
             self._exprs(clip)
             if not release and c.prop in TRANSFORM:
                 self.moves.record(self, c, interval, clip, lambda p, *cur: tuple(c.value(p, cur)))
+            elif c.prop in TRANSFORM:
+                self.moves.record(self, c, interval, None, lambda p, *cur: tuple(c.value(p, cur)), mode.name)
             self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate, c.prop),
                                begin=_tween_at(FROM_CURRENT if start is None else start, end, rate, c.prop, 0.0))
             return
@@ -1999,11 +2001,15 @@ class Compiler(PresenceMixin):
 
         delta = None
 
-        def fn(p, *cur):
-            nonlocal delta
+        def edit(p, *cur):
             out = tuple(c.value(p, cur))
             if finish is not None:  # the clip ends on what finish() leaves (its end value is at p = 1)
                 out = tuple(_select_end(p, f, v) for f, v in zip(finish(cur), out, strict=True))
+            return out
+
+        def fn(p, *cur):
+            nonlocal delta
+            out = edit(p, *cur)
             if relative:
                 delta = tuple(v - start for v, start in zip(out, cur, strict=True))
                 out = tuple(b + d for b, d in zip(node.base(c.prop), delta, strict=True))
@@ -2017,11 +2023,10 @@ class Compiler(PresenceMixin):
             self.bound[id(node), c.prop] = self.bound.get((id(node), c.prop), 0) + 1
         else:
             clip = self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
-            if mode is _Write.PERSIST and c.prop in TRANSFORM:
-                self.moves.record(self, c, interval, clip, fn)
             if relative:
                 self.maps.offsets.append((node, clip, clip.expr and delta))  # `fn` leaves delta where it is traced
-                self.maps.accents.append((self.current, c))
+        if c.prop in TRANSFORM:
+            self.moves.record(self, c, interval, None if inside else clip, edit, None if mode is _Write.PERSIST else mode.name)
         self._clip_written(node, c.prop, c.by, None if release and mode is not _Write.KEEP else (lambda cur: fn(1.0, *cur)))
 
     def _comes_back(self, c: Change) -> None:
@@ -2532,7 +2537,8 @@ class Compiler(PresenceMixin):
         recs = [(leaf, end) for leaf, by, end, _ in self.written.get((id(node), prop), ())
                 if leaf is not at and by != (at,) and not self.before(at, leaf)]
         since = [r for r in recs if all(clock.le(b, _Pt(r[0], "start")) for _, clock, b, _ in steps)]
-        since.sort(key=lambda r: sum(1 for o in since if o is not r and self.before(o[0], r[0])))
+        # not `sort`, which empties the list its key reads
+        since = sorted(since, key=lambda r: sum(1 for o in since if o is not r and self.before(o[0], r[0])))
         chain = [*(r for r in recs if r not in since), *since, (at, None)]
         if not since or not all(self.before(r[0], since[0][0]) for r in chain[:-len(since) - 1]) or not all(
                 a[0] is b[0] or self.before(a[0], b[0]) for a, b in zip(since, chain[-len(since):])):
@@ -2589,7 +2595,8 @@ class Compiler(PresenceMixin):
             for j, b, _ in before[i + 1:]:
                 if a is not b and not self.before(a, b) and not self.before(b, a):
                     return None
-        before.sort(key=lambda r: sum(1 for o in before if o[1] is not r[1] and self.before(o[1], r[1])))
+        # not `sort`, which empties the list its key reads
+        before = sorted(before, key=lambda r: sum(1 for o in before if o[1] is not r[1] and self.before(o[1], r[1])))
         for _, _, end in before:
             if end is None:
                 return None
