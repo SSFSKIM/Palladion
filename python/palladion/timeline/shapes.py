@@ -717,9 +717,10 @@ class Shapes:
                 c.current = item
                 c.change(Change(p.node, "translation", back), held)
 
-    def _until(self, shape: Shape, node, prop: str, leaf):
-        """The interval over which `shape` writes `node.prop`, up to where another begins that writes it: the clock's
-        own, a shorter one, or None where another has it from the start. `leaf`: `node`, or whose gradient it is in."""
+    def _until(self, shape: Shape, node, prop: str, leaf, but=()):
+        """The interval over which `shape` writes `node.prop`, up to where another begins that writes it, those of `but`
+        left out: the clock's own, a shorter one, or None where another has it from the start. `leaf`: `node`, or whose
+        gradient it is in."""
         c, whole = self.compiler, shape.clock.interval
         mine = None
 
@@ -732,9 +733,9 @@ class Shapes:
             return got[1]
 
         stop = None  # (frame, interval)
-        others = [clip.interval for clip in node.clips(prop) if clip.interval is not whole
-                  and id(clip.interval) not in self._begins]
-        if any(clip.interval is whole for clip in node.clips(prop)):
+        clips = [clip for clip in node.clips(prop) if not any(clip is x for x in but)]
+        others = [clip.interval for clip in clips if clip.interval is not whole and id(clip.interval) not in self._begins]
+        if any(clip.interval is whole for clip in clips):
             return None
         others += [p.shape.clock.interval for p in self._of.get(id(leaf), ()) if self.began(shape.item, p.shape.item)]
         for iv in others:
@@ -760,10 +761,16 @@ class Shapes:
         c.item_of[id(during)] = shape.item
         return during
 
-    def _put(self, shape: Shape, node, prop: str, value, finish=None, leaf=None, **kw) -> None:
-        """`node.prop` by `value(the animation's own progress, the value at its start)`, as far as it is this one's."""
+    def _put(self, shape: Shape, node, prop: str, value, finish=None, leaf=None, plays=False, **kw) -> None:
+        """`node.prop` by `value(the animation's own progress, the value at its start)`, as far as it is this one's.
+        `plays`: an accent, which leaves the property as it found it, plays on what this makes of it, where the value it
+        has without this change is known."""
         c = self.compiler
-        during = shape.clock.interval if prop == "translation" else self._until(shape, node, prop, leaf or node)
+        accents = self._accents(shape, node, prop) if plays else []
+        own = accents and self._held(node, prop, shape.item, tuple(c.item_of[id(clip.interval)] for *_, clip in accents))
+        accents = accents if own else []
+        during = shape.clock.interval if prop == "translation" else self._until(
+            shape, node, prop, leaf or node, [clip for *_, clip in accents])
         if during is None:
             return
         whole = during is shape.clock.interval
@@ -771,7 +778,62 @@ class Shapes:
         def at(p, cur):
             return value(shape.clock.progress(p) if whole else shape.moving, cur)
 
-        c.change(Change(node, prop, at, finish=finish if whole else None, **kw), during)
+        if not accents:
+            c.change(Change(node, prop, at, finish=finish if whole else None, **kw), during)
+            return
+        start, stop = c._solved_pair(during, during)[0]
+        here, point = start, during.start
+        for a, b, clip in accents:
+            if here < a and here < stop:
+                self._piece(shape, node, prop, value, own, point, clip.interval.start, (here, min(a, stop)))
+            here, point = max(here, b), clip.interval.end
+            self._rebase(node, clip, value(shape.moving, own), value(1.0, own) if b >= stop else None)
+        if here < stop:
+            self._piece(shape, node, prop, value, own, point, during.end, (here, stop))
+
+    def _accents(self, shape: Shape, node, prop: str) -> list:
+        """`(first frame, last, clip)` of what plays on `node.prop` while `shape` runs and leaves it as it found it."""
+        c, whole, out = self.compiler, shape.clock.interval, []
+        for clip in node.clips(prop):
+            if clip.additive or clip.release or id(clip.interval) in self._begins or not _comes_back(clip) \
+                    or c._frames(need=False) is None or (got := c._solved_pair(whole, clip.interval)) is None:
+                continue
+            (start, end), (a, b) = got
+            if a < end and start < b and a < b:
+                out.append((a, b, clip))
+        return sorted(out, key=lambda x: x[0])
+
+    def _piece(self, shape: Shape, node, prop: str, value, own, start, end, frames) -> None:
+        """What the change makes of `node.prop` from the point `start` to `end`."""
+        c, site = self.compiler, shape.item.site
+        during = c.core.beat(0, min=0, max=T.Flicks(2**63 - 1), weight=0, label="change of shape", site=site)
+        for point, at in ((start, during.start), (end, during.end)):
+            c.core.constrain(point, at, lo=0, hi=0, label="change of shape", site=site)
+        c.__dict__.setdefault("_span_frames", {})[id(during)] = frames
+        c.item_of[id(during)] = shape.item
+        c.change(Change(node, prop, lambda p, cur: value(shape.moving, own)), during)
+
+    def _rebase(self, node, clip, base: tuple, last: tuple | None) -> None:
+        """Plays the accent `clip` on `base` where it played on the value it found, and leaves `last`, where that is known."""
+        c, name = self.compiler, clip.prop.name
+        if clip.kind == "tween":
+            ends = clip.end if isinstance(clip.end, tuple) else (clip.end,)
+
+            def fn(p, *cur):
+                r = p if clip.rate is None else X.substitute((X.lift(clip.rate),), {0: p})[0]
+                return tuple((1.0 - r) * b + r * x for b, x in zip(base, ends, strict=True))
+        else:
+            def fn(p, *cur):
+                return X.substitute(tuple(map(X.lift, clip.expr)), {0: p, **{i + 1: b for i, b in enumerate(base)}})
+
+        k = next(i for i, x in enumerate(node._clips) if x is clip)
+        n = node.clips(name).index(clip)
+        node.drop_clip(clip)
+        made = c._exprs(node.progress(name, fn, during=clip.interval, site=clip.site))
+        node._clips.insert(k, node._clips.pop())
+        assert node._clips[k] is made
+        rec = c.written[id(node), name]
+        rec[n] = (*rec[n][:2], None if last is None else lambda cur: last, None)
 
     # -- the way ---------------------------------------------------------------------------------
     def _way(self, shape: Shape) -> None:
@@ -1021,7 +1083,8 @@ class Shapes:
                 a, b = (cur if v is None else v for v in ends)
                 return tuple((1.0 - r) * x + r * y for x, y in zip(a, b, strict=True))
 
-            self._put(shape, node, prop, value, None if shape.stays or not pair.own else lambda cur: cur)
+            self._put(shape, node, prop, value, None if shape.stays or not pair.own else lambda cur: cur,
+                      plays=not live)
         if gradients.takes_gradients(node):
             self._gradients(shape, pair, own)
 
@@ -1210,6 +1273,22 @@ class Shapes:
                     if not s.stays:
                         steps.append((_Event(0.0, iv, "end", s.item, k + 1), node, node.base(prop)))
                     c._write_said(node, prop, steps)
+
+
+def _comes_back(clip) -> bool:
+    """Whether `clip` leaves its property as it found it, whatever that is."""
+    if clip.kind == "tween":
+        starts = clip.start if isinstance(clip.start, tuple) else (clip.start,)
+        return all(isinstance(x, N.FromCurrent) for x in starts) and clip.rate is not None \
+            and abs(X._evaluate(X.substitute((X.lift(clip.rate),), {0: 1.0})[0])) < NOWHERE
+    if clip.kind != "progress":
+        return False
+    cur = tuple(0.3 + 0.17 * i for i in range(len(clip.expr)))
+    try:
+        end = [X._evaluate(x) for x in X.substitute(tuple(map(X.lift, clip.expr)), {0: 1.0, **{i + 1: v for i, v in enumerate(cur)}})]
+    except (TypeError, ValueError, AttributeError, ArithmeticError):  # it reads what no number here stands for
+        return False
+    return all(abs(a - b) < NOWHERE for a, b in zip(end, cur))
 
 
 def _subtree(node) -> list:

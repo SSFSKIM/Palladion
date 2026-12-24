@@ -6,6 +6,7 @@ from __future__ import annotations
 from palladion.ir.diagnostics import DiagnosticError
 
 from .animation import Animation
+from .composition import AnimationGroup
 
 
 class OnStage:
@@ -32,7 +33,7 @@ class OnStage:
         if self._starts is None:
             self._starts = {}
             for it in c.items:
-                if isinstance(it, Animation) and ((swaps := c.replacements.of(it)) or hasattr(it, "_comes_on")):
+                if isinstance(it, Animation) and not isinstance(it, AnimationGroup) and ((swaps := c.replacements.of(it)) or hasattr(it, "_comes_on")):
                     its = [h for h, _ in swaps] or it._comes_on(), [h for _, h in swaps]
                     self._starts.setdefault(self._start(it), []).append((it, its))
         for play, its in self._starts.get(self._start(item), ()):
