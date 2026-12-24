@@ -68,8 +68,6 @@
 namespace palladion::gpu::detail {
 namespace {
 
-constexpr uint32_t kQueriesPerList = 64;  // timestamps a list may write
-
 // A driver call refused for want of memory (device or host): physical, as the core reports it (noteRefusal).
 bool outOfMemory(VkResult r) { return r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY; }
 
@@ -701,6 +699,7 @@ public:
     double tsPeriod = 1.0;
     bool validation = false;
     bool submissionTiming = false;           // DeviceOptions::submissionTiming
+    uint32_t queriesPerList = 0;             // DeviceOptions::timestampsPerList
     bool poison = false;                     // DeviceOptions::poison: GPU-only buffers keep a host view (makeBuffer)
     std::atomic<uint64_t> timingWork{0};     // submissions recorded with timing work of their own
     ValidationState validationRead;
@@ -880,7 +879,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     for (auto& l : layers) haveValidation |= std::strcmp(l.layerName, "VK_LAYER_KHRONOS_validation") == 0;
     if (opt.validation && !haveValidation) return fail("validation asked for, and VK_LAYER_KHRONOS_validation is not found");
     validation = opt.validation;
-    submissionTiming = opt.submissionTiming;
+    submissionTiming = opt.submissionTiming, queriesPerList = std::max(2u, opt.timestampsPerList);
     poison = opt.poison;
     vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> iexts(n);
@@ -1155,7 +1154,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     F.limits.maxDrawIndexValue = want.f2.features.fullDrawIndexUint32
                                      ? kMaxDrawIndexValue
                                      : std::min(props.limits.maxDrawIndexedIndexValue, kMaxDrawIndexValue);
-    F.limits.timestampsPerSubmission = F.timestamps ? kQueriesPerList : 0;
+    F.limits.timestampsPerSubmission = F.timestamps ? queriesPerList : 0;
     F.limits.timestampsInFlight = F.timestamps ? 1024 : 0;
     F.limits.memoryBudget = localHeap;  // never the budget extension's reading: it is of one moment (memoryBudget())
     uint64_t budgetNow = 0;
@@ -2354,15 +2353,15 @@ void VkList::open(const PassOpen& po) {
             break;
         }
         case PassKind::Timestamp: {
-            if (b.facts().timestamps && queries < kQueriesPerList) {
+            if (b.facts().timestamps && queries < b.queriesPerList) {
                 if (!set.queries) {
                     VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
                     qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
-                    qi.queryCount = kQueriesPerList;
+                    qi.queryCount = b.queriesPerList;
                     countDriver(DriverOp::Made, DriverClass::QueryPool);
                     vkCreateQueryPool(b.dev, &qi, nullptr, &set.queries);
                 }
-                if (queries == 0) vkCmdResetQueryPool(cb, set.queries, 0, kQueriesPerList);
+                if (queries == 0) vkCmdResetQueryPool(cb, set.queries, 0, b.queriesPerList);
                 // A timestamp at ALL_COMMANDS is written once every command before it has completed
                 // (vkCmdWriteTimestamp2).
                 vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, set.queries, queries);
@@ -2682,7 +2681,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         if (!timingSet.queries) {
             VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
             qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
-            qi.queryCount = kQueriesPerList;
+            qi.queryCount = queriesPerList;
             countDriver(DriverOp::Made, DriverClass::QueryPool);
             vkCreateQueryPool(dev, &qi, nullptr, &timingSet.queries);
         }
@@ -2848,7 +2847,7 @@ void VkBackend::complete() {
         {
             std::lock_guard<std::mutex> l(m);
             for (auto& x : stamps) stampsDone.insert(x);
-            while (stampsDone.size() > 4096) stampsDone.erase(stampsDone.begin());
+            while (stampsDone.size() > 64 * size_t(queriesPerList)) stampsDone.erase(stampsDone.begin());
         }
         uint64_t start = 0, end = 0;
         if (f->timing && !failed) {
