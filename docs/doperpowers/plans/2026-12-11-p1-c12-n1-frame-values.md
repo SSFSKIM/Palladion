@@ -428,7 +428,7 @@ Ten shots by authors new to the library (`perf/c11/unseen/1`), profiled one by o
 A daemon's first video of a shot waits for the plan, which describes every frame before the first is drawn, so there it shows. A later video of `saddle` was no faster for a quarter of its describing: the GPU limits it. What is left:
 
 - **Asking every step whether it varies.** A worker asks it of all steps an epoch needs, in each frame: 0.30 of 0.93 ms in `reading_room`. An index by time of when each step changes next would leave only those that do.
-- **The bounds of a formula's surface**, by interval evaluation in each frame where it moves: 56% of what `container_port` still costs (a profile). I found nothing that a frame is drawn from that reads them; the self-check compares them, and a box read of the node takes them.
+- **The bounds of a formula's surface**, by interval evaluation in each frame where it moves: 56% of what `container_port` still costs (a profile). No frame is drawn from them today; the self-check compares them, and a box read of the node takes them. The light from all round (`c12/n4-many-objects`) will take those of a surface that moves, so then they can be left out only in a scene without such a light.
 - **Steps after a tracker's ramp or comparison** (`D22`, not followed).
 
 ### Candidate: describing scenes whose groups move
