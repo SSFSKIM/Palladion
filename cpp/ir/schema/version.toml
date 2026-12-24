@@ -32,4 +32,4 @@
 # 49: a stroke's width at each point of a path (PathData.widths, InlinePath.widths).
 # 50: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
 version = 50
-fingerprint = "03961d3ece09c85e4d2e6557635b6cfb899a3ba8939c49afbba8d62b84e23381"
+fingerprint = "de1c7edd46fa97831d504863f1071b4c89dd11ddb56927c05ab83e220b32895a"
