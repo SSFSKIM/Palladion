@@ -285,6 +285,50 @@ def test_the_pictures_of_a_passage(bench, monkeypatch, capsys):
     assert status == 0 or "the frame loop has no device on this host" in said, said
 
 
+def test_the_films_frame_is_drawn_by_the_scene_that_showed_it_last_time(bench, monkeypatch, capsys):
+    """Its own run asks for it as the film's picture; the film asks again once it is known, wherever that is by then."""
+    asked = []
+    monkeypatch.setattr(runner.Runner, "frame", lambda self, package, out, preset, size, at, **kw:
+                        asked.append((package.name, out, at)) or True)
+    monkeypatch.setattr(runner.Runner, "mixed_frame", lambda self, mixed, out, preset, size, at, **kw:
+                        asked.append(("", out, at)) or True)
+    for k, v in bench.env.items():
+        monkeypatch.setenv(k, v)
+    script, out = lesson(bench, "question, tall"), bench.root / "sooner"
+    question, tall = (P.Shot(str(script), scene=n) for n in ("question", "tall"))
+
+    def run(film, at):
+        asked.clear()
+        assert P.run(film, ["--at", at, "--out", str(out)], script=bench.root / "both.py") == 0, capsys.readouterr().err
+        (_, picture, _), = asked
+        assert picture == out / "both.frame.png"
+        its = {n: json.loads((out / n / "report.json").read_text()).get("first_frame") for n in ("question", "tall")}
+        return json.loads((out / "report.json").read_text()).get("first_frame"), its
+
+    film = P.Film(question, tall)
+    first, its = run(film, "1.5")
+    assert first is None and its == {"question": None, "tall": None}  # nothing says yet how long they are
+    first, its = run(film, "1.5")
+    assert first == {"scene": "tall", "frame": 15, "same": True} and its["question"] is None
+    build, *_ = its["tall"]["jobs"]
+    assert build["job"] == "build" and build["ok"]  # what it draws, a host without a device refuses: not this run's fault
+    first, its = run(P.Film(P.Shot(str(script), scene="question", until=.5), tall), "1.5")
+    assert first == {"scene": "tall", "frame": 30, "same": True}  # the list says that itself
+    script.write_text(script.read_text().replace("seconds=1.", "seconds=1.2"))
+    assert run(film, "1.5")[0] == {"scene": "tall", "frame": 15, "same": False} and asked[0][2] == Fraction(3, 10)
+    assert run(P.Film(question, P.Dissolve(.5), tall), "1")[0] is None
+
+    # In a run that makes no film the picture is no answer to `--at`.
+    from palladion.film import run as of_films
+
+    monkeypatch.setattr(of_films, "_drew", lambda out: out == bench.root / "sooner/question")  # as on a host with a device
+    script.write_text(script.read_text().replace("s.wait(1.234)", "raise SystemExit(1)"))
+    capsys.readouterr()
+    assert P.run(film, ["--at", ".5", "--out", str(out)], script=bench.root / "both.py") == runner.EXIT_ERROR
+    assert "both.frame.png is what 0.5 s showed in the last run's film, question at 0.5 s" in capsys.readouterr().err
+    assert json.loads((out / "report.json").read_text())["first_frame"] == {"scene": "question", "frame": 15, "same": None}
+
+
 def test_music_is_a_file_of_the_project_or_one_imported(bench):
     """The film file names it by its bytes, which are in the store; as they are at this run."""
     from palladion_materializer.blobstore import BlobStore

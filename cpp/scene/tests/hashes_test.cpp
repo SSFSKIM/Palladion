@@ -970,6 +970,36 @@ TEST(SceneHashes, AnImageOnASurfaceIsHashedWhole) {
   another([](Draw3& x, SurfaceMap& s) { x.maps.push_back(s); });
 }
 
+/// Colours at a mesh's vertices, and the number of its own that a surface's colour follows, make another draw.
+TEST(SceneHashes, ColoursOfVerticesAndOfAFormulaAreHashed) {
+  Draw3 d = World().m, painted = d;
+  painted.vertex_colors = true;
+  EXPECT_NE(draw3_hash(d), draw3_hash(painted));
+  d.color_by = ValueColor{S::SurfaceValue::Formula, 0, 1, make_stop_list({{0, {0, 0, 0, 1}}, {1, {1, 1, 1, 1}}}, S::Interpolation::OkLab, false), 1, 3};
+  Draw3 other = d;
+  other.color_by->output = 4;
+  EXPECT_NE(draw3_hash(d), draw3_hash(other));
+}
+
+/// So do the lines on one.
+TEST(SceneHashes, TheLinesOnASurfaceAreHashedWhole) {
+  World w;
+  Draw3 d = w.m;
+  d.lines = SurfaceLines{4, 5, {.1f, .2f, .3f, .4f}, .02f};
+  std::set<Hash> seen{draw3_hash(w.m), draw3_hash(d)};
+  const auto another = [&](auto change) {
+    Draw3 x = d;
+    change(*x.lines);
+    EXPECT_TRUE(seen.insert(draw3_hash(x)).second);
+  };
+  another([](SurfaceLines& l) { ++l.u; });
+  another([](SurfaceLines& l) { ++l.v; });
+  another([](SurfaceLines& l) { std::swap(l.u, l.v); });
+  for (const std::size_t c : {0, 1, 2, 3}) another([c](SurfaceLines& l) { l.color[c] += .05f; });
+  another([](SurfaceLines& l) { l.width = .03f; });
+  for (const std::size_t end : {0, 1}) another([end](SurfaceLines& l) { l.part[end] = .5f; });
+}
+
 TEST(SceneHashes, GoldenBytesOfEveryKind) {
   const World w;
   const auto got = computed(w, nullptr);

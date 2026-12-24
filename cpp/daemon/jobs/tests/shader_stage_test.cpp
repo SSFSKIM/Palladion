@@ -80,9 +80,7 @@ std::string said(const ir::Diagnostics& d) {
   return s;
 }
 std::optional<ir::BuiltPackage> build(Film& f, ir::Diagnostics& d) {
-  jobs::BuildOptions o;
-  o.allow_undrawn = true;
-  return jobs::build_package(f.s.wire(), d, o);
+  return jobs::build_package(f.s.wire(), d);
 }
 std::string refused(Film f) {
   ir::Diagnostics d;
@@ -258,7 +256,6 @@ TEST(ShaderStage, ASavedShaderIsCompiledBeforeItIsAskedFor) {
   ir::Diagnostics d;
   ASSERT_TRUE(build(f, d)) << said(d);
   jobs::BuildOptions o;
-  o.allow_undrawn = true;
   const std::string elsewhere = (dir / "other.slang").string();
   saved.built("look.pldn", f.s.wire(), o, {elsewhere, file.string()});
   saved.look();

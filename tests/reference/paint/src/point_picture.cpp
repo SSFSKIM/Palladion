@@ -90,6 +90,10 @@ Poly coefficients(const std::vector<P2>& q, bool y) {
 
 // Whether a normal of the curve no longer than h goes through p.
 bool on_a_normal(const Curve& k, P2 p, double h) {
+  // The curve lies in its control points' box.
+  P2 low = k.q[0], high = k.q[0];
+  for (P2 v : k.q) low = {std::fmin(low.x, v.x), std::fmin(low.y, v.y)}, high = {std::fmax(high.x, v.x), std::fmax(high.y, v.y)};
+  if (std::fmax(low.x - p.x, p.x - high.x) > h || std::fmax(low.y - p.y, p.y - high.y) > h) return false;
   Poly x = coefficients(k.q, false), y = coefficients(k.q, true);
   const Poly vx = derivative(x), vy = derivative(y);
   x[0] -= p.x;
@@ -342,12 +346,24 @@ double product_of(Blend mode, double cs, double as, double cb, double ab) {  // 
   if (s <= 0.5) return all * (b - (1 - 2 * s) * b * (1 - b));
   return all * (b + (2 * s - 1) * ((b > 0.25 ? std::sqrt(b) : 16 * b * b * b - 12 * b * b + 4 * b) - b));
 }
-Rgba laid(Rgba on, Rgba s, Blend mode) {
+// The same in a layer in the world, whose colours may be above white: the modes that the 2D page gives a held quotient
+// take the part of each colour that its alpha covers, and what is beyond counts by itself.
+double product_above_white(Blend mode, double cs, double as, double cb, double ab) {
+  const bool screens = mode == Blend::Screen;
+  if (!screens && mode != Blend::Overlay && mode != Blend::SoftLight) return product_of(mode, cs, as, cb, ab);
+  const double beyond_s = std::fmax(cs - as, 0), beyond_b = std::fmax(cb - ab, 0), s = cs - beyond_s, b = cb - beyond_b;
+  return product_of(mode, s, as, b, ab) + beyond_s * ab + beyond_b * (screens ? as : s);
+}
+Rgba laid(Rgba on, Rgba s, Blend mode, double white) {
   if (mode == Blend::Plus)
-    return {std::fmin(on.r + s.r, 1), std::fmin(on.g + s.g, 1), std::fmin(on.b + s.b, 1), on.a};
+    return {std::fmin(on.r + s.r, white), std::fmin(on.g + s.g, white), std::fmin(on.b + s.b, white), on.a};
+  if (mode == Blend::Atop) {  // where there is something it lies on it, and nowhere else
+    const auto there = [&](double b, double c) { return std::fmin(b - b * s.a + c * on.a, white); };
+    return {there(on.r, s.r), there(on.g, s.g), there(on.b, s.b), on.a};
+  }
   const auto one = [&](double b, double c) {
-    if (mode == Blend::Normal) return std::fmin(c + b * (1 - s.a), 1);
-    return std::fmin(c * (1 - on.a) + b * (1 - s.a) + product_of(mode, c, s.a, b, on.a), 1);
+    if (mode == Blend::Normal) return std::fmin(c + b * (1 - s.a), white);
+    return std::fmin(c * (1 - on.a) + b * (1 - s.a) + (white == 1 ? product_of : product_above_white)(mode, c, s.a, b, on.a), white);
   };
   return {one(on.r, s.r), one(on.g, s.g), one(on.b, s.b), std::fmin(s.a + on.a * (1 - s.a), 1)};
 }
@@ -359,6 +375,7 @@ struct Painter {
   bool pixels;
   int draws;
   std::vector<signed char> known;  // by region: covered, not, or not asked yet (-1)
+  const double white = f.above_white ? INFINITY : 1;
 
   bool in(std::uint32_t r) {
     if (known[r] < 0) known[r] = covers(f.regions[r], p) ? 1 : 0;
@@ -383,7 +400,8 @@ struct Painter {
                            : d.paint.kind == Paint::Kind::Image ? straight(d.paint, imaged(d.paint, p, random, pixels))
                                                                 : colour(d.paint, p);
         const double a = s.a * clip(d.alpha);
-        on = laid(on, {s.c[0] * a, s.c[1] * a, s.c[2] * a, a}, Blend::Normal);
+        const double c = a * d.paint.bright;
+        on = laid(on, {s.c[0] * c, s.c[1] * c, s.c[2] * c, a}, Blend::Normal, white);
         continue;
       }
       std::size_t next = first;
@@ -391,17 +409,17 @@ struct Painter {
       const Rgba s = picture(g, first, next, {});
       first = next;
       if (f.groups[g].is_mask)
-        mask = f.groups[g].luminance ? s.r * 0.2126 + s.g * 0.7152 + s.b * 0.0722 : s.a;
+        mask = f.groups[g].luminance ? clip(s.r * 0.2126 + s.g * 0.7152 + s.b * 0.0722) : s.a;
       else
-        on = laid(on, s, f.groups[g].blend);
+        on = laid(on, s, f.groups[g].blend, white);
     }
     if (f.groups[group].unmasked) mask = 1 - mask;
-    const double k = clip(f.groups[group].opacity) * (f.groups[group].masked ? mask : 1);
+    const double k = clip(f.groups[group].opacity) * (f.groups[group].masked ? mask : 1), kb = k * f.groups[group].bright;
     if (f.groups[group].tinted) {
       const auto& t = f.groups[group].tint;
-      return {clip(t[0]) * on.a * k, clip(t[1]) * on.a * k, clip(t[2]) * on.a * k, on.a * k};
+      return {clip(t[0]) * on.a * kb, clip(t[1]) * on.a * kb, clip(t[2]) * on.a * kb, on.a * k};
     }
-    return {on.r * k, on.g * k, on.b * k, on.a * k};
+    return {on.r * kb, on.g * kb, on.b * kb, on.a * k};
   }
 };
 

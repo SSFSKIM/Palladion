@@ -90,7 +90,8 @@ endif()
 # route ctest is run by (the release test preset sets the same); a Debug build has it on always.
 # Under the sanitizer a few costly cases run smaller or with the self-check on for one walk
 # (tests/corpus.h, kSanitized).
-set_tests_properties(pld_scene_corpus_test PROPERTIES ENVIRONMENT "PALLADION_SELF_CHECK=1")
+# Its bound is three times what a slow hosted runner took (more than 600 s, 163 on a build host).
+set_tests_properties(pld_scene_corpus_test PROPERTIES ENVIRONMENT "PALLADION_SELF_CHECK=1" TIMEOUT 1800)
 math(EXPR _pld_scene_sparse_last "${_pld_scene_sparse_shards} - 1")
 foreach(i RANGE ${_pld_scene_sparse_last})
   add_test(NAME pld_scene_sparse_test_shard_${i} COMMAND pld_scene_sparse_test --gtest_filter=*)

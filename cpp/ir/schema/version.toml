@@ -45,6 +45,7 @@
 # 54: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
 #     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
 #     world and Draw2D.brightness.
-# 55: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
-version = 55
+# 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
+# 56: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
+version = 56
 fingerprint = "a02ac724f303ad100df25809b62cdf9453bcac1cf1735e87f2a3a9c9a8eb9fed"
