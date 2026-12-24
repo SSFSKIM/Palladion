@@ -11,10 +11,10 @@ import numpy as np
 
 from palladion.core import Group
 from palladion.expr import call_site
+from palladion.mobject.frame import is_live
 from palladion.theme import constants as C
 from palladion.theme.colors import BLUE
 
-from . import placing
 from .shapes import Shape
 from .solids import Dot3D, Line3D, Solid, Solids
 
@@ -31,7 +31,7 @@ def _refuse(message: str):
 
 def _numbers(points, what: str, name: str) -> np.ndarray:
     rows = [list(p) for p in points]
-    if any(placing.is_live(*p) for p in rows):
+    if any(is_live(*p) for p in rows):
         _refuse(f"{what}({name}): a corner that follows a value is not drawn yet; a body moves, turns and scales as a whole, and a "
                 "ParametricSurface changes shape")
     if not rows or any(len(p) != 3 for p in rows) or not np.isfinite(out := np.array(rows, float)).all():
@@ -98,7 +98,7 @@ class _Corner(Dot3D):
     def _leaves(self, L, about) -> bool:
         at = np.asarray(self.node.translation, float)
         to = np.asarray(L) @ (at - np.asarray(about)) + np.asarray(about) - at
-        return any(placing.is_live(c) or abs(c) > 1e-9 for c in to)
+        return any(is_live(c) or abs(c) > 1e-9 for c in to)
 
 
 class _Edges(dict):
