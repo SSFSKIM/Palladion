@@ -238,12 +238,12 @@ struct Poses {
 Poses prepare_poses(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
 
 // Where the points of a draw are at the two ends, for one whose points themselves change: shape.slang's Ends, rows of
-// (x px, y px, 1) times w.
+// (x px, y px, 1, depth) times w.
 struct DrawEnds {
   float clip[16]{};  // and where step `at` has them: the draw's matrix to clip, column after column
-  float end[2][3][4]{};
+  float end[2][4][4]{};
 };
-static_assert(sizeof(DrawEnds) == 160);
+static_assert(sizeof(DrawEnds) == 192);
 std::vector<DrawEnds> prepare_ends(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::span<const std::uint32_t> draws, ViewPart);
 
 // The draws' matrices to clip at a step, for work on the CPU.

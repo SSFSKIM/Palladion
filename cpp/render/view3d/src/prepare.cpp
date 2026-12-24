@@ -711,7 +711,7 @@ std::vector<DrawEnds> prepare_ends(const scene::FrameDescription& d, uint32_t wi
     for (int e = 0; e < 2; ++e) {
       const M4 m = mul(way.there[e], place.at[e]);
       for (int c = 0; c < 4; ++c)
-        for (int row = 0; row < 3; ++row) out[i].end[e][row][c] = float(m.at(row == 2 ? 3 : row, c));
+        for (int row = 0; row < 4; ++row) out[i].end[e][row][c] = float(m.at(row < 2 ? row : 5 - row, c));
     }
   }
   return out;
