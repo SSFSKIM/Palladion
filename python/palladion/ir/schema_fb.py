@@ -10441,8 +10441,38 @@ class PathData(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         return o == 0
 
+    # The stroke's width at each point, control points included, as a share of StrokeWidth, 0 or more. Between a curve's
+    # ends it goes as its coordinates do, by the curve's own polynomial, and what cuts the curve cuts it alike. The
+    # stroke is then the union of the circles whose diameters these are. Absent: 1 everywhere.
+    # PathData
+    def Widths(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # PathData
+    def WidthsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+        return 0
+
+    # PathData
+    def WidthsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # PathData
+    def WidthsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
 def PathDataStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(3)
 
 def PathDataAddVerbs(builder, verbs):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(verbs), 0)
@@ -10455,6 +10485,12 @@ def PathDataAddPoints(builder, points):
 
 def PathDataStartPointsVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
+
+def PathDataAddWidths(builder, widths):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(widths), 0)
+
+def PathDataStartWidthsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def PathDataEnd(builder):
     return builder.EndObject()
@@ -12853,8 +12889,35 @@ class InlinePath(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         return o == 0
 
+    # InlinePath
+    def Widths(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # InlinePath
+    def WidthsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+        return 0
+
+    # InlinePath
+    def WidthsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # InlinePath
+    def WidthsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
 def InlinePathStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(3)
 
 def InlinePathAddVerbs(builder, verbs):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(verbs), 0)
@@ -12867,6 +12930,12 @@ def InlinePathAddPoints(builder, points):
 
 def InlinePathStartPointsVector(builder, numElems):
     return builder.StartVector(8, numElems, 4)
+
+def InlinePathAddWidths(builder, widths):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(widths), 0)
+
+def InlinePathStartWidthsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def InlinePathEnd(builder):
     return builder.EndObject()

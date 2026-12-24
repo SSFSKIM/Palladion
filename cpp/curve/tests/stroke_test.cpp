@@ -418,8 +418,8 @@ TEST(Stroke, TheDiscAroundACuspIsTheStrokes) {
 
 TEST(Stroke, ACubicCuspIsTheSameWhereverItIs) {
   // The review's semicubical parabola (4 s^2, s^3), s = 3 t - 2: its true stroke at width 4 with
-  // butt caps reaches no farther left than x = -0.0352, wherever the curve is placed; an exact
-  // cusp found from the curve itself, not from where subdivision rounding lands, keeps it so.
+  // butt caps reaches left as far as the disc around its cusp, wherever the curve is placed; an
+  // exact cusp found from the curve itself, not from where subdivision rounding lands, keeps it so.
   const float tol = 0.05f;
   for (Point d : {Point{0, 0}, Point{4, 4}, Point{-37.25f, 12.5f}, Point{1000, -700}}) {
     Curve c{{{16 + d.x, -8 + d.y}, {0 + d.x, 4 + d.y}, {-4 + d.x, -2 + d.y}, {4 + d.x, 1 + d.y}}};
@@ -429,10 +429,10 @@ TEST(Stroke, ACubicCuspIsTheSameWhereverItIs) {
     Path s = stroke(p, style(4, Cap::Butt, Join::Miter), tol);
     double left = 1e30;
     for (Point a : s.points()) left = std::min<double>(left, a.x);
-    EXPECT_GE(left - d.x, -0.0352 - tol) << what;
-    for (int i = 0; i < 5; ++i)  // the pixel around (-1, 0.12), where a round lobe would fall
+    EXPECT_NEAR(left - d.x, -2, tol) << what;
+    for (int i = 0; i < 5; ++i)  // the pixel around (-1, 0.12), in the disc
       for (int k = 0; k < 5; ++k)
-        EXPECT_EQ(curve_test::winding_at(s, d.x - 1.4 + 0.2 * i, d.y + 0.12 - 0.4 + 0.2 * k), 0) << what;
+        EXPECT_NE(curve_test::winding_at(s, d.x - 1.4 + 0.2 * i, d.y + 0.12 - 0.4 + 0.2 * k), 0) << what;
     expect_true_stroke(c, 2, tol, what);
     if (HasFatalFailure()) return;
   }
@@ -1060,8 +1060,8 @@ TEST(StrokeOutline, ACurveThatTurnsAllButRoundKeepsItsEnd) {
   }
 }
 
-// The bits of the outlines, those of lines as the first version of the stroker made them: what
-// draws one outline on two machines or keeps one across versions compares them so.
+// The bits of the outlines: what draws one outline on two machines or keeps one across versions
+// compares them so. (Last changed when the disc around a cusp became the stroke's.)
 class StrokeBits : public testing::TestWithParam<bool> {};
 INSTANTIATE_TEST_SUITE_P(StrokeOutline, StrokeBits, testing::Bool());
 TEST_P(StrokeBits, OfACorpusStay) {
@@ -1107,6 +1107,6 @@ TEST_P(StrokeBits, OfACorpusStay) {
     outlines += !out.empty(), vertices += out.points().size();
   }
   EXPECT_EQ(outlines, 35231u);
-  EXPECT_EQ(vertices, curves ? 10632018u : 11107773u);
-  EXPECT_EQ(digest, curves ? 11505336489056258465u : 6525383892522557012u);
+  EXPECT_EQ(vertices, curves ? 10690265u : 11209676u);
+  EXPECT_EQ(digest, curves ? 16701984292033175741u : 17403469197747636578u);
 }
