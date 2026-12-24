@@ -4,6 +4,7 @@ arguments looked at by their types."""
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -14,8 +15,9 @@ import pytest
 import palladion as P
 from palladion import expr as X
 from palladion.expr import _nodes
-from palladion.geometry import _params, arc
+from palladion.geometry import _params, arc, polygram
 from palladion.mobject import VMobject
+from palladion.mobject import manim_math as mm
 
 ARCS = [
     dict(), dict(radius=2), dict(radius=-1.5), dict(radius=0.0), dict(radius=0.1, arc_center=(.1, .2, .3)),
@@ -240,3 +242,97 @@ def test_a_shape_that_takes_points_all_at_once_has_nothing_to_keep() -> None:
     parted.add(VMobject())
     owner = P.InWorld(held)
     assert not any(m._takes_points() for m in (moved, parted, held)) and owner is not None
+
+
+def _rounded_by_objects(corners, evenly_distribute_anchors, num_components):
+    """`round_corners` of numbers as Manim has it: an object for each arc and each line."""
+    arcs = [P.ArcBetweenPoints(a, b, angle=turn, num_components=num_components) for a, b, turn in corners]
+    if evenly_distribute_anchors:
+        curved = [a for a in arcs if len(a.points) > 4]
+        average = 1.0 if not curved else \
+            sum([a.get_arc_length() for a in curved]) / (sum([len(a.points) for a in curved]) / 4)
+    points = []
+    arcs = [arcs[-1], *arcs[:-1]]
+    for one, after in zip(arcs, [*arcs[1:], arcs[0]]):
+        line = P.Line(one.get_end(), after.get_start())
+        if evenly_distribute_anchors:
+            line.insert_n_curves(math.ceil(line.get_length() / average))
+        points += [*one.points, *line.points]
+    return np.array(points)
+
+
+CORNERS = [
+    (SQUARE, .2), (SQUARE, -.2), (SQUARE, [.1, .3]), (SQUARE, [.1, -.2, .3, .05]), (SQUARE, 5), ([(0, 0, 0), (3, 0, 0), (1, 2, 0)], .3),
+    ([(0, 0, 0), (1, 0, 0), (2, 0, 0), (1, 1, 0)], .1),  # a corner that does not turn
+    ([(1, 1, 0), (0, 1, 1), (-1, 0, 0), (0, -2, .5)], .25), ([(0, 0, 0), (1, 2, 0), (.5, .2, 0), (-1, 2, 0)], .1),  # out of the plane, turning in
+]
+
+
+@pytest.mark.parametrize("evenly", [False, True])
+@pytest.mark.parametrize(("corners", "radius"), CORNERS, ids=range(len(CORNERS)))
+def test_rounded_corners_are_the_arcs_and_the_lines_between_them(monkeypatch, corners, radius, evenly) -> None:
+    for components in (2, 5):
+        got = P.Polygon(*corners).round_corners(radius, evenly, components)
+        with monkeypatch.context() as m:
+            m.setattr(polygram, "_corners_of_numbers", _rounded_by_objects)
+            want = P.Polygon(*corners).round_corners(radius, evenly, components)
+        assert got._pts.tobytes() == want._pts.tobytes() and got.node.points.tobytes() == want.node.points.tobytes()
+
+
+def test_rounded_corners_refuse_what_the_arcs_refuse() -> None:
+    with pytest.raises(ValueError, match="the start and the end coincide"):
+        P.Square().round_corners(.1, components_per_rounded_corner=1)
+    with pytest.raises(ValueError, match="shorter"):  # more radii than corners
+        P.Triangle().round_corners([.1, .1, .1, .1])
+    moving = P.Polygon((0, 0, 0), (X.time(), 1, 0), (2, 0, 0)).round_corners(.1)
+    assert moving.expression_points and len(moving._pts) == 24
+
+
+@pytest.mark.parametrize("make", [
+    lambda: P.Arc(angle=2.0), lambda: P.Line((0, 0, 0), (1, 1, 1)), lambda: P.ArcBetweenPoints((0, 1, 0), (2, 0, .5), angle=-1.0),
+    lambda: P.Arc(angle=2.0).shift(P.UP).set_points_smoothly([(0, 0, 0), (1, 1, 0), (2, 0, 0)]),
+])
+@pytest.mark.parametrize("ends", [((1, 2, 0), (3, -1, 0)), ((0, 0, 0), (0, 0, 0)), ((-1, 0, 2), (1, 0, 0)), ((0, 0, 0), (-5, 0, 0))])
+def test_a_path_put_on_its_ends_at_once_is_its_three_edits(monkeypatch, make, ends) -> None:
+    got = make().put_start_and_end_on(*ends)
+    monkeypatch.setattr(VMobject, "_put_at_once", lambda self, *_: False)
+    want = make().put_start_and_end_on(*ends)
+    assert got._pts.tobytes() == want._pts.tobytes() and got.node.points.tobytes() == want.node.points.tobytes()
+    assert np.array_equal(got.sheen_direction, want.sheen_direction) and vars(got).keys() == vars(want).keys()
+
+
+def test_a_path_whose_class_scales_its_own_way_is_put_by_its_own_scale() -> None:
+    asked = []
+
+    class Mine(P.Arc):
+        def scale(self, *args, **kwargs):
+            asked.append(args)
+            return super().scale(*args, **kwargs)
+
+    Mine().put_start_and_end_on((0, 0, 0), (3, 0, 0))
+    assert len(asked) > 1  # `Arc` itself and the put
+
+
+def test_the_smoother_splits_a_path_where_its_joints_do_not_meet() -> None:
+    """Every joint at once, by the rule for two points (`numpy.allclose` with Manim's tolerance)."""
+    rng = np.random.default_rng(2)
+    for scale in (1, 1e-6, 1e5):
+        points = rng.uniform(-3, 3, (80, 3)) * scale
+        points[4::4] = points[3:-1:4] + rng.choice([0, 1e-7, 1e-6, 3e-5, 1], (19, 3)) * rng.uniform(-1, 1, (19, 3)) * scale
+        points[8], points[7, 1], points[40] = points[7], np.nan, np.inf
+        points[39] = np.inf
+        path = VMobject()._set_points(points)
+        want = [n for n in range(4, 80, 4) if not np.allclose(points[n - 1], points[n], atol=1e-6)]
+        assert path._parted(points) == want and 0 < len(want) < 19
+        assert [n for n in range(4, 80, 4) if not path.consider_points_equals(points[n - 1], points[n])] == want
+
+
+@pytest.mark.parametrize("closed", [False, True])
+@pytest.mark.parametrize("n", [3, 4, 5, 50])
+def test_smooth_handles_are_the_rows_swept_as_arrays(n, closed) -> None:
+    anchors = np.random.default_rng(n).uniform(-3, 3, (n, 3))
+    if closed:
+        anchors[-1] = anchors[0]
+    got = mm.get_smooth_cubic_bezier_handle_points(anchors)
+    want = mm.get_smooth_cubic_bezier_handle_points(anchors.astype(object))  # numpy's rows, one after the other
+    assert all(np.array_equal(a, b.astype(float)) for a, b in zip(got, want, strict=True))
