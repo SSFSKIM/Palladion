@@ -553,7 +553,7 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
         holds them, so the collection's nodes are free to go elsewhere. The kernel cannot
         do this for it: only the container knows which owner stood for the collection.
         The members by default, and what goes along with it (`mobject/cuts.py`)."""
-        along = self.__dict__.get("_along")
+        along = self.__dict__.get("_cut_along")
         return [*self._submobjects, *along] if along else self._submobjects
 
     def _hand_over(self) -> None:

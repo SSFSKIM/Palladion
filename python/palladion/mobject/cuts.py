@@ -223,7 +223,7 @@ def whole(x, line: bool) -> list:
                 raise ValueError(f"cut_by(None): {x!r} is cut as a part of {of}: write `whole.cut_by(cutter, leave=part)`, or "
                                  "`whole.cut_by(None)` for all of it")
             up = up.parent
-    x.__dict__.pop("_cut", None)
+    x.__dict__.pop("_cut_said", None)
     return _lose({(id(c), id(n)): (c, n) for t in tops for n in _inside(t) for c in n.cut_by}, line)
 
 
@@ -238,7 +238,7 @@ def cut(x, given: tuple, cut_color, leave, goes_along: bool, line: bool) -> list
     cutters = _check(x, given)
     nodes = _covered(x, leave)
     ids = {id(n) for n in nodes}
-    said = x.__dict__.get("_cut")
+    said = x.__dict__.get("_cut_said")
     kept, lost = {}, {}
     for n in [*nodes, *(said.on if said is not None else ())]:
         for c in n.cut_by:
@@ -289,7 +289,7 @@ def cut(x, given: tuple, cut_color, leave, goes_along: bool, line: bool) -> list
         if line:
             items.append(_turn(node, True))
         by.append(node)
-    x.__dict__["_cut"] = Cut(tuple(by), tuple(nodes))
+    x.__dict__["_cut_said"] = Cut(tuple(by), tuple(nodes))
     if line:
         from .handle import take_with
 
@@ -408,7 +408,7 @@ def _drop(node: Cutter, b: Blade) -> None:
             holder._filling = True
             holder.remove(b.cutter)
         if x is not None:
-            x._along.remove(holder)
+            x._cut_along.remove(holder)
             x.node.children[:] = [n for n in x.node.children if n is not holder.node]
             holder.node.parent = None
             _changed(x)
@@ -536,7 +536,7 @@ def _hold(x, c, own: tuple, line: bool) -> None:
     finally:
         del holder._filling
     register_owner(x)
-    x.__dict__.setdefault("_along", []).append(holder)
+    x.__dict__.setdefault("_cut_along", []).append(holder)
     holder._parents[id(x)] = weakref.ref(x)
     with settling():
         if not x._owns_members():  # an owner's node takes it as it settles
@@ -564,7 +564,7 @@ def _in_shadow(state, x, holder, c) -> None:
     with Off(), shadowing():
         copy_node(holder.node, state.memo)
         new, seen = _copy_handle(holder, state.memo), state.state(x)
-    seen.__dict__["_along"] = [*seen.__dict__.get("_along", ()), new]
+    seen.__dict__["_cut_along"] = [*seen.__dict__.get("_cut_along", ()), new]
     new._parents[id(seen)] = weakref.ref(seen)
     new.of = weakref.ref(seen)
     seen.node.add(new.node)
@@ -623,20 +623,26 @@ def standing(handles: list, also: list) -> list:
 def copied(memo: dict, shadow: bool) -> None:
     """What a copy cuts and is cut by: by the copy of a cutter that is copied with it, as the script's line has it, else by
     the cutter of the original."""
-    from .at_line import script
     from .handle import Mobject
+    from .plain_reads import HOOK
 
     if not ANY[0]:
         return
     made = {id(v): v for v in memo.values()}
-    at_line = script() is not None
+    state = HOOK[0]  # a copy reads what the objects hold, so `at_line.script` answers None here
+    at_line = state is not None and bool(getattr(state, "plays", 0)) and state._scene() is not None
+
+    def cutter(c):  # one copied with the shape it belongs to; the copy that says how a play left it (`Blade.switch`) is none
+        new = memo.get(id(c), c)
+        return new if new.parent is not None else c
+
     for n in made.values():
         if isinstance(n, Node) and n.cut_by:
-            n.cut_by = tuple(memo.get(id(c), c) for c in n.cut_by)
+            n.cut_by = tuple(map(cutter, n.cut_by))
     for h in [h for h in made.values() if isinstance(h, Mobject)]:
-        if (said := h.__dict__.get("_cut")) is not None:
-            h.__dict__["_cut"] = Cut(tuple(memo.get(id(c), c) for c in said.by), tuple(memo.get(id(n), n) for n in said.on))
-        for holder in h.__dict__.get("_along", ()):
+        if (said := h.__dict__.get("_cut_said")) is not None:
+            h.__dict__["_cut_said"] = Cut(tuple(map(cutter, said.by)), tuple(memo.get(id(n), n) for n in said.on))
+        for holder in h.__dict__.get("_cut_along", ()):
             holder._parents[id(h)] = holder.of = weakref.ref(h)
         if h.node is None or not is_cutter(h):
             continue
@@ -647,6 +653,13 @@ def copied(memo: dict, shadow: bool) -> None:
                 c.visible = 1.0 if was.on else 0.0
     if shadow:
         return
+    if at_line:  # what cut it earlier in the film cuts the copy no more
+        still = lambda c: (b := blade(c)) is None or b.on  # noqa: E731
+        for n in made.values():
+            if isinstance(n, Node) and n.cut_by:
+                n.cut_by = tuple(filter(still, n.cut_by))
+            elif isinstance(n, Mobject) and (said := n.__dict__.get("_cut_said")) is not None:
+                n.__dict__["_cut_said"] = Cut(tuple(filter(still, said.by)), said.on)
     for n in made.values():
         for c in n.cut_by if isinstance(n, Node) else ():
             if (b := blade(c)) is not None and all(m is not n for m in b.names):
@@ -682,7 +695,7 @@ def _color(value) -> object:
 
 
 def from_own(h) -> None:
-    """Has the colour of the faces of `h`, which none was said for, be its own by name, so that it can change from there."""
+    """Has the colour of the faces of `h`, which none was said for, be said to be its own, so that it can change from there."""
     from .at_line import script
 
     if "cut_color" in h.node.stated_properties():
@@ -691,8 +704,13 @@ def from_own(h) -> None:
         raise NotImplementedError(f"{h!r}: the colour of its cut faces is the middle colour of its image, from which none can change "
                                   "yet: give it one where it is made, `cut_color=`")
     state = script()
-    for m in {id(m.node): m for m in (h, h if state is None else state.state(h))}.values():
-        m.node.cut_color = tuple(h.node.read("base_color", k) for k in range(3))
+    now = h if state is None else state.state(h)
+    own = h.node.base("base_color")
+    if now.node.base("base_color") != own:
+        raise NotImplementedError(f"{h!r}: its cut faces have its own colour, which has changed in the film, and none changes from "
+                                  "there yet: give it `cut_color=` where it is made")
+    for m in {id(m.node): m for m in (h, now)}.values():
+        m.node.cut_color = own
 
 
 class CutsMixin:

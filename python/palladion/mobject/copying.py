@@ -274,7 +274,7 @@ def _copy_handle(handle, memo: dict):
         from palladion.paint.node import copied
 
         copied(handle.node, new.node, memo, SHADOW[0] > 0)
-    if new.node is not None and (new._owns_members() or new.__dict__.get("_along")):
+    if new.node is not None and (new._owns_members() or new.__dict__.get("_cut_along")):
         from .membership import register_owner
 
         register_owner(new)

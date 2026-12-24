@@ -152,7 +152,7 @@ class Placement:
         of its members (only a rigid owner reads them through its own geometry)."""
         family = [m for m in self._geometry_family() if (
             m._reads_own(anchors) and (m is self or not is_cutter(m)) if reads else m._carries())]
-        rigid = {id(m) for m in family if m._owns_members() and m.RIGID or m.__dict__.get("_along")}  # or a cutter goes along
+        rigid = {id(m) for m in family if m._owns_members() and m.RIGID or m.__dict__.get("_cut_along")}  # or a cutter goes along
         if not rigid:
             return family
 
