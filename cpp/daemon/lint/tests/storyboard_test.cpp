@@ -376,6 +376,66 @@ TEST(Storyboard, WhatBecameSomethingElseIsStillSeenAndFiguresSaidWithoutAClaimAr
   EXPECT_TRUE(has(md, "\n- Said at 0:01.5: \"Half, then a quarter.\"\n")) << md;
 }
 
+TEST(Storyboard, AFigureIsHeardInDigitsAndInWords) {
+  et::Package p;
+  panel(p, 0, 0, 1, 1);
+  const std::uint32_t voice = p.fixed(3 * palladion::eval::kFlicksPerSecond, "voice");
+  p.t().root = p.seq({voice});
+  lint::test::narrate(p, voice, true);
+  auto& clip = *p.pkg->composition->narrations.back();
+  clip.text = "It is \u221240 \u00B0C. H2O freezes in the third hour. A quarter of it melts! Nine remain. Thirteen of 1.5 million\u2014no more";
+  clip.words.clear();
+  p.pkg->composition->claims.push_back(std::make_unique<S::ClaimT>());
+  p.pkg->composition->claims.back()->says = "It freezes.";
+  const std::string md = markdown(p);
+  EXPECT_TRUE(has(md, "- Said at 0:00.0: \"It is \u221240 \u00B0C.\"\n- Said after 0:00.0: \"A quarter of it melts!\"\n"
+                      "- Said after 0:00.0: \"Thirteen of 1.5 million\u2014no more\"\n")) << md;
+}
+
+// The cells of each heading of the claims that begins so.
+std::vector<std::string> cells_under(const std::string& md, const std::string& heading) {
+  std::vector<std::string> out;
+  for (std::size_t at = md.find("\n### " + heading); at != md.npos; at = md.find("\n### " + heading, at + 1)) {
+    const std::size_t from = md.find("\n\n", at) + 2;
+    out.push_back(md.substr(from, md.find('\n', from) - from));
+  }
+  return out;
+}
+
+TEST(Storyboard, AThingTransformedTwiceIsStillSeenAndItsClaimsAreItsOwn) {
+  et::Package p;
+  const std::uint32_t dot = panel(p, 0, 0, 1, 1), square = panel(p, 0, 0, 2, 2), circle = panel(p, 0, 0, 3, 3), other = panel(p, 5, 0, 1, 1);
+  const std::uint32_t rest = p.frames(2 * kSecond), first = p.frames(kSecond), still = p.frames(2 * kSecond), second = p.frames(kSecond), end = p.frames(2 * kSecond);
+  p.t().root = p.seq({rest, first, still, second, end});
+  auto becomes = [&](std::uint32_t from, std::uint32_t to, std::uint32_t during) {
+    S::MorphT m;
+    m.source = from, m.target = to, m.interval = during;
+    S::Path2DT path;
+    path.source.Set(std::move(m));
+    S::NodeKindUnion k;
+    k.Set(std::move(path));
+    const std::uint32_t n = p.add(std::move(k), 0, "Morph");
+    p.base(n, P::FillOpacity, constant({1}));
+    p.base(n, P::Visible, constant({0}));
+    p.tween(n, P::MorphProgress, during, constant({0}), constant({1}));
+    p.tween(n, P::Visible, during, constant({1}), constant({1}));
+    p.tween(from, P::Visible, during, constant({0}), constant({0}));
+    return n;
+  };
+  for (const std::uint32_t n : {square, circle}) p.base(n, P::Visible, constant({0}));
+  const std::uint32_t morphed = becomes(dot, square, first);
+  becomes(morphed, circle, second);
+  for (const std::uint32_t n : {dot, other}) {  // two of one name, as a loop makes them
+    p.pkg->composition->nodes[n]->provenance->line = 7;
+    auto c = std::make_unique<S::ClaimT>();
+    c->says = "It weighs " + std::to_string(n) + " kg.", c->grounds = S::Grounds::Staged;
+    c->about.push_back(std::make_unique<S::ClaimSubjectT>()), c->about.back()->node = n, c->about.back()->name = "dot";
+    p.pkg->composition->claims.push_back(std::move(c));
+  }
+  const std::string md = markdown(p);
+  EXPECT_EQ(cells_under(md, "`dot` (Path, scene.py:7)"), (std::vector<std::string>{"Cells: 1-3.", "Cells: 1-3."})) << md;
+}
+
 TEST(Storyboard, ThingsOfWhichTheSameIsClaimedAreListedTogether) {
   et::Package p;
   auto one = std::make_unique<S::ClaimT>();

@@ -64,16 +64,16 @@ std::string cells(const std::vector<char>& in) {
 }
 
 bool digit(char c) { return c >= '0' && c <= '9'; }
-bool letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || static_cast<unsigned char>(c) >= 0x80; }
 
 // A number that says how much: not an exponent, an index or part of a name ("x^2", "H2O", "T96").
 bool has_figure(std::string_view text) {
   for (std::size_t k = 0; k < text.size(); ++k) {
     if (!digit(text[k])) continue;
-    std::size_t before = k;
-    if (before > 0 && text[before - 1] == '{') --before;
-    const char last = before > 0 ? text[before - 1] : ' ';
-    if (last != '^' && last != '_' && !letter(last)) return true;
+    std::size_t at = k;
+    if (at > 1 && text[at - 1] == '{' && (text[at - 2] == '^' || text[at - 2] == '_')) --at;
+    if (at > 0) --at;
+    while (at > 0 && (static_cast<unsigned char>(text[at]) & 0xC0) == 0x80) --at;  // where the character before it begins
+    if (k == 0 || (text[at] != '^' && text[at] != '_' && !letter(text, at))) return true;
     while (k + 1 < text.size() && (digit(text[k + 1]) || text[k + 1] == '.')) ++k;
   }
   return false;
@@ -83,14 +83,19 @@ bool has_figure(std::string_view text) {
 bool says_figure(std::string_view text) {
   if (has_figure(text)) return true;
   static const std::set<std::string_view> words = {
-      "ten", "eleven", "twelve", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred",
-      "hundreds", "thousand", "thousands", "million", "millions", "billion", "billions", "trillion", "trillions", "percent",
-      "half", "thirds", "quarters", "twice"};
-  std::string word;
+      "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty",
+      "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "hundreds", "thousand", "thousands",
+      "million", "millions", "billion", "billions", "trillion", "trillions", "percent", "half", "halves", "thirds", "quarters",
+      "dozen", "dozens", "twice", "double", "doubles", "doubled", "triple", "triples", "tripled"};
+  std::string before, word;
   for (std::size_t k = 0; k <= text.size(); ++k) {
-    if (k < text.size() && letter(text[k])) word += static_cast<char>(text[k] >= 'A' && text[k] <= 'Z' ? text[k] + 32 : text[k]);
-    else if (words.contains(word)) return true;
-    else word.clear();
+    if (k < text.size() && static_cast<unsigned char>(text[k]) < 0x80 && letter(text, k)) {
+      word += static_cast<char>(text[k] | 0x20);
+      continue;
+    }
+    if (words.contains(word) || ((word == "third" || word == "quarter") && (before == "a" || before == "one"))) return true;
+    if (!word.empty()) before = std::move(word);
+    word.clear();
   }
   return false;
 }
@@ -109,11 +114,18 @@ std::vector<std::string> spoken_figures(const Speech& speech) {
       if (says_figure(said)) {
         std::string text(said);
         std::replace(text.begin(), text.end(), '\n', ' ');
-        out.push_back("Said at " + clock(eval::FrameGrid::seconds(word == c.words.end() ? c.start : word->t0)) + ": \"" + text + "\"");
+        const bool timed = word != c.words.end();  // else no word says when, and what is known is the clip's start
+        out.push_back((timed || from == 0 ? "Said at " : "Said after ") + clock(eval::FrameGrid::seconds(timed ? word->t0 : c.start)) +
+                      ": \"" + text + "\"");
       }
       from = k + 1;
     }
   return out;
+}
+
+// Whether the pictures tell if a node shows: a path, a text or a surface, not a lamp or a tracker.
+bool judged(S::NodeKind k) {
+  return k == S::NodeKind::Path2D || k == S::NodeKind::Text || k == S::NodeKind::Equation || k == S::NodeKind::Glyph || k == S::NodeKind::Surface;
 }
 
 }  // namespace
@@ -121,19 +133,36 @@ std::vector<std::string> spoken_figures(const Speech& speech) {
 std::vector<char> drawn_nodes(const Elements& e, const eval::EvaluatedScene& s, Ink& ink) {
   using P = S::PropertyId;
   std::vector<char> drawn(e.nodes.size());
+  auto morph = [&](std::uint32_t i) -> const S::Morph* {
+    const auto* path = e.nodes[i]->kind_as_Path2D();
+    return path ? path->source_as_Morph() : nullptr;
+  };
   for (std::uint32_t i = 0; i < e.nodes.size(); ++i) {
     const eval::EvaluatedNode& n = s.nodes[i];
-    if (e.unpainted[i] || !n.visible || !eval::opacity_shows(n.opacity)) continue;
-    if (e.nodes[i]->kind_type() == S::NodeKind::Surface) {
-      drawn[i] = 1;
-    } else if (flat(n) && n[P::TrimStart][0] < n[P::TrimEnd][0] &&  // begun to be drawn
-               (eval::fill_shows(n[P::FillOpacity][0]) || eval::stroke_shows(eval::stroke_width(n), n[P::StrokeOpacity][0])) &&
-               !ink.box(s, i).empty() && !ink.off_frame(s, i)) {
-      drawn[i] = 1;
-      if (const auto* path = e.nodes[i]->kind_as_Path2D())
-        if (const auto* m = path->source_as_Morph())
-          for (const std::uint32_t end : {m->source(), m->target()})
-            if (end < drawn.size()) drawn[end] = 1;
+    const S::NodeKind kind = e.nodes[i]->kind_type();
+    if (e.unpainted[i] || !judged(kind) || !n.visible || !eval::opacity_shows(n.opacity)) continue;
+    if (kind != S::NodeKind::Surface) {
+      if (!(n[P::TrimStart][0] < n[P::TrimEnd][0]) ||  // not begun to be drawn
+          !(eval::fill_shows(n[P::FillOpacity][0]) || eval::stroke_shows(eval::stroke_width(n), n[P::StrokeOpacity][0])))
+        continue;
+      if (flat(n) && (ink.box(s, i).empty() || ink.off_frame(s, i))) continue;
+      if (!flat(n) && n.geometry.kind == eval::NodeGeometry::Kind::None) continue;
+    }
+    drawn[i] = 1;
+    // What a morph draws is what it becomes and still what it was, which the script goes on naming; but for words that are
+    // no longer, or not yet, there to read. Where it began at the end of another, it was what that one was.
+    if (const S::Morph* m = morph(i)) {
+      if (m->target() < drawn.size() && (n[P::MorphProgress][0] > 0 || e.text[m->target()] < 0)) drawn[m->target()] = 1;
+      bool gone = n[P::MorphProgress][0] >= 1;
+      std::uint32_t from = m->source();
+      for (std::size_t steps = 0; steps < drawn.size() && from < drawn.size(); ++steps) {
+        const S::Morph* earlier = morph(from);
+        if (!earlier) {
+          if (!gone || e.text[from] < 0) drawn[from] = 1;
+          break;
+        }
+        gone = true, from = earlier->source();
+      }
     }
   }
   for (std::uint32_t i = e.nodes.size(); i-- > 0;)  // parents come first
@@ -201,8 +230,7 @@ std::string claims_listed(const Elements& e, const S::Composition& c, const std:
   if (!c.claims() || !c.claims()->size()) return "";
   const auto& claims = *c.claims();
 
-  // Things a helper made alike on one line of the script are one subject. A picture is said of what wears it, and rows of
-  // what is copied by them.
+  // A picture is said of what wears it, and rows of what is copied by them.
   struct Subject {
     std::string called, name;  // by the script, and what and where it is
     std::vector<char> cells;  // in which it is drawn
@@ -211,18 +239,28 @@ std::string claims_listed(const Elements& e, const S::Composition& c, const std:
     bool opens = false;
     std::size_t first() const { return std::size_t(std::find(cells.begin(), cells.end(), 1) - cells.begin()); }
   };
+  // A name that a claim gives to one thing alone comes before that of a group it is in.
   std::map<std::uint32_t, std::string> called;
-  for (const S::Claim* x : claims)
-    if (x->about())
+  for (const bool alone : {true, false})
+    for (const S::Claim* x : claims) {
+      if (!x->about()) continue;
+      std::map<std::string, int> given;
+      for (const S::ClaimSubject* a : *x->about()) ++given[line(a->name())];
       for (const S::ClaimSubject* a : *x->about())
-        if (const std::string name = line(a->name()); !name.empty()) called.try_emplace(a->node(), name);
+        if (const std::string name = line(a->name()); !name.empty() && (given[name] == 1) == alone) called.try_emplace(a->node(), name);
+    }
+  std::vector<char> tells(e.nodes.size());  // whether the cells say if it shows
+  for (std::uint32_t i = e.nodes.size(); i-- > 0;) {
+    tells[i] |= judged(e.nodes[i]->kind_type());
+    if (tells[i] && e.nodes[i]->parent() >= 0) tells[std::size_t(e.nodes[i]->parent())] = 1;
+  }
   std::vector<Subject> subjects;
-  std::map<std::string, std::size_t> by_name;
+  std::map<std::uint32_t, std::size_t> by_node;
   std::vector<std::map<std::size_t, std::vector<std::string>>> parts(claims.size());  // of a claim, by subject: the columns it is of
   for (std::uint32_t k = 0; k < claims.size(); ++k) {
     std::set<std::size_t> of;
-    auto put = [&](const std::string& script, const std::string& name) -> std::size_t {
-      const auto [found, fresh] = by_name.try_emplace(script + "\n" + name, subjects.size());
+    auto put = [&](std::uint32_t node, const std::string& script, const std::string& name) -> std::size_t {
+      const auto [found, fresh] = by_node.try_emplace(node, subjects.size());
       if (fresh) subjects.push_back({script, name, std::vector<char>(drawn.size()), false, {}, false});
       if (of.insert(found->second).second) subjects[found->second].claims.push_back(k);
       subjects[found->second].opens |= open(*claims.Get(k));
@@ -253,15 +291,16 @@ std::string claims_listed(const Elements& e, const S::Composition& c, const std:
         const std::string where = e.where(node);
         const auto by = called.find(a->node());
         const auto of_it = by == called.end() ? called.find(node) : by;  // a picture goes by the name of what wears it
-        const std::size_t at = put(of_it == called.end() ? "" : of_it->second, name + (where.empty() ? "" : ", " + where));
+        const std::size_t at = put(node, of_it == called.end() ? "" : of_it->second, name + (where.empty() ? "" : ", " + where));
         if (!what.empty())
           if (auto& columns = parts[k][at]; std::find(columns.begin(), columns.end(), what) == columns.end()) columns.push_back(what);
         for (const std::uint32_t i : shows) {
+          if (!tells[i]) continue;
           subjects[at].tells = true;
           for (std::size_t d = 0; d < drawn.size(); ++d) subjects[at].cells[d] |= drawn[d][i];
         }
       }
-    if (of.empty()) put("", kNothing);
+    if (of.empty()) put(e.nodes.size(), "", kNothing);
   }
 
   // Things of which the same is said, the members of a group among them, are listed together.
@@ -302,20 +341,21 @@ std::string claims_listed(const Elements& e, const S::Composition& c, const std:
     const std::size_t s = all[0];
     Subject& x = subjects[s];
     md += "\n### ";
-    constexpr std::size_t kNamed = 3;
-    for (std::size_t n = 0; n < all.size(); ++n) {
-      const Subject& more = subjects[all[n]];
-      if (n < kNamed) {
-        const bool same = n > 0 && more.called == subjects[all[n - 1]].called, last = n + 1 == std::min(kNamed, all.size());
-        if (!same) md += (n ? " · " : "") + (more.called.empty() ? "" : "`" + more.called + "` (");
-        else md += more.called.empty() ? " · " : "; ";
-        md += more.name;
-        if (!more.called.empty() && (last || subjects[all[n + 1]].called != more.called)) md += ")";
-      }
+    std::vector<std::pair<std::string, std::string>> names;  // each once: a helper makes many on one line
+    for (const std::size_t one : all) {
+      const Subject& more = subjects[one];
+      if (std::pair name{more.called, more.name}; std::find(names.begin(), names.end(), name) == names.end()) names.push_back(std::move(name));
       x.tells |= more.tells;
       for (std::size_t d = 0; d < drawn.size(); ++d) x.cells[d] |= more.cells[d];
     }
-    md += (all.size() > kNamed ? " and " + std::to_string(all.size() - kNamed) + " more" : "") + "\n\n";
+    const std::size_t named = std::min<std::size_t>(3, names.size());
+    for (std::size_t n = 0; n < named; ++n) {
+      const auto& [script, name] = names[n];
+      const bool goes_on = n > 0 && names[n - 1].first == script;
+      md += (n == 0 ? "" : goes_on && !script.empty() ? "; " : " · ") + (goes_on || script.empty() ? "" : "`" + script + "` (") + name;
+      if (!script.empty() && (n + 1 == named || names[n + 1].first != script)) md += ")";
+    }
+    md += (names.size() > named ? " and " + std::to_string(names.size() - named) + " more" : "") + "\n\n";
     if (x.tells && !drawn.empty()) {
       const std::string in = cells(x.cells);
       md += in.empty() ? "No cell shows it.\n\n" : "Cells: " + in + ".\n\n";
@@ -359,7 +399,7 @@ std::string claims_listed(const Elements& e, const S::Composition& c, const std:
   for (std::string& shown : shown_without(e, c, drawn)) without.push_back(std::move(shown));
   if (!without.empty()) {
     md += "\n### Said and shown without a claim\n\nFigures, pictures and rows that no claim is about, and every sentence of the narration "
-          "with a figure, as no claim names one. A list to read, not a fault: much of it needs none.\n\n";
+          "with a figure (one to nine in words are passed over), as no claim names one. A list to read, not a fault: much of it needs none.\n\n";
     for (const std::string& text : without) md += "- " + text + "\n";
   }
   return md;
