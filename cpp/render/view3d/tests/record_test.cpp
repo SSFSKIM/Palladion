@@ -17,6 +17,7 @@
 #include "../src/pool_bounds.h"
 #include "scratch.h"
 #include "store.h"
+#include "placed.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
@@ -237,7 +238,7 @@ struct Pools {
   bool restart = false;
   U failed = UINT32_MAX, nodes = 0, edges = 0, tickets = 0;
   U carried = 3;  // the views a stored retry carries (check_replay's carried_views)
-  U chunks = 0;   // of triangle numbers, after the records where a kernel shades
+  U after = 0;    // bytes, after the records
 
   void inject(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance,
               const PreparedView& view, bool replay) {
@@ -272,7 +273,7 @@ struct Pools {
               ? std::as_bytes(std::span(view.steps).subspan(k, 1))
               : std::as_bytes(std::span(view.records).subspan(std::size_t(k) * view.record_count, view.record_count));
           const auto actual = trace.bytes(rec, i);
-          ASSERT_EQ(actual.size(), expected.size() + (role == "draws" ? chunks * sizeof(abi::Chunk) : 0));
+          ASSERT_EQ(actual.size(), expected.size() + (role == "draws" ? after : 0));
           EXPECT_EQ(std::memcmp(actual.data(), expected.data(), expected.size()), 0) << role << " of step " << k;
           ++uploads;
         }
@@ -419,7 +420,7 @@ std::string tail32_label(const RegistrySnapshot& r, const std::string& id) {
   return "no tail";
 }
 
-// Every number leads back to its draw and triangle the way shade.slang takes it, in as few chunks as 32 bits allow.
+// Every number leads back to its draw and triangle the way shade.slang takes it.
 TEST(TriangleIds, ANumberLeadsToItsDrawAndTriangle) {
   using Draws = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
   const auto check = [](const Draws& draws, std::size_t count) {
@@ -444,7 +445,11 @@ TEST(TriangleIds, ANumberLeadsToItsDrawAndTriangle) {
   };
   EXPECT_EQ(check({}, 0).chunks, 0u);
   EXPECT_EQ(check({{0, 1}}, 1).bits, 0u);
-  EXPECT_EQ(check({{2, 12}, {0, 1}, {3, 0}, {1, 4096}}, 5).chunks, 3u) << "a chunk each";
+  EXPECT_EQ(check({{2, 12}, {0, 1}, {3, 0}, {1, 4096}}, 5).chunks, 34u) << "small draws beside a large one cost less than half of it more";
+  EXPECT_EQ(check({{0, 4096}}, 1).chunks, 1u);
+  // Thousands of cubes: a chunk each, and few numbers that are no triangle's.
+  const auto cubes = check(Draws(5000, {0, 12}), 1);
+  EXPECT_EQ(cubes.chunks << cubes.bits, 5000u * 16);
   // One draw has so many triangles that a chunk of its size for every other one would pass 32 bits: they share it out.
   Draws many{{0, 40'000'000}};
   for (std::uint32_t k = 1; k < 5000; ++k) many.emplace_back(k, 2);
@@ -452,6 +457,206 @@ TEST(TriangleIds, ANumberLeadsToItsDrawAndTriangle) {
   EXPECT_LT(ids.bits, 26u);
   EXPECT_GT(ids.chunks, 5000u);
   EXPECT_THROW(check({{0, 3'000'000'000u}, {1, 3'000'000'000u}}, 2), std::invalid_argument);
+}
+
+// Frames whose objects move and change their looks draw from one set; one whose meshes, order or parts differ has its own.
+// The chunks say, for each number, which three words of which mesh its corners are.
+TEST(View3dRecord, FramesWhoseObjectsOnlyMoveShareTheirSet) {
+  const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
+  TestStore store(trace->device());
+  std::map<ir::Hash, std::vector<std::uint8_t>> made;
+  const auto mesh = [&](U triangles) {
+    flatbuffers::FlatBufferBuilder fb;
+    std::vector<double> positions;
+    std::vector<U> indices;
+    for (U i = 0; i < 3 * triangles; ++i) positions.insert(positions.end(), {double(i), double(i % 7), double(i % 3)}), indices.push_back(i);
+    fb.Finish(schema::CreateMeshDataDirect(fb, &positions, nullptr, nullptr, &indices));
+    const std::vector<std::uint8_t> bytes(fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize());
+    const auto h = ir::blake3(bytes);
+    made[h] = bytes;
+    return h;
+  };
+  const ir::Hash cube = mesh(12), large = mesh(100);
+  const ResourceFn resources = [&](const ir::Hash& h) { return std::span<const std::uint8_t>(made.at(h)); };
+  schema::PresetSettingsT settings;
+  settings.output_width = 64, settings.output_height = 32, settings.shutter_steps = 2, settings.samples_3d = 4;
+  constexpr scene::Mat4 identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  struct Object {
+    ir::Hash mesh;
+    float x = 0, alpha = 1;
+    U grid = 0;  // of a surface given as a formula instead
+    float leaf = 1;
+  };
+  DrawSets kept;
+  const auto frame = [&](const std::vector<Object>& objects, std::vector<loop::ResidentRequest> also = {}) {
+    scene::DescriptionBuilder b;
+    scene::View view;
+    view.frame_size = {8, 4};
+    auto& cam = view.steps.emplace_back();
+    cam.view_from_world = identity, cam.view_from_world[14] = -5;
+    cam.projection = schema::Projection::Orthographic, cam.ortho_height = 4, cam.near = 1, cam.far = 9;
+    b.view(view);
+    for (U i = 0; i < objects.size(); ++i) {
+      const Object& o = objects[i];
+      scene::Draw3 d;
+      d.entity = i + 1, d.mesh = o.mesh, d.model = {identity};
+      d.model[0].at[0] = o.x;
+      d.material.base_color = {1, 1, 1, o.alpha}, d.translucent = o.alpha < 1;
+      if (o.grid) d.kind = scene::Draw3::Kind::Kernel, d.mesh = {}, d.kernel.u_samples = d.kernel.v_samples = o.grid, d.kernel.leaf_count = 1, d.kernel.params = {o.leaf, 2};
+      b.draw3(d);
+    }
+    b.overlay_step({});
+    return std::make_shared<const FrameData>(b.finish(), settings, resources, store, std::move(also), nullptr, &kept);
+  };
+  const std::vector<Object> objects{{cube}, {large, 0, .5f}, {cube, 1}, {{}, 0, 1, 4}, {cube, 2}, {{}, 0, 1, 4, 3}};
+  const auto first = frame(objects);
+  auto other = objects;
+  other[0].x = 5, other[1].x = 6, other[1].alpha = .25f;
+  EXPECT_EQ(frame(other)->set, first->set);
+  other = objects, other[2].mesh = large;
+  const auto swapped = frame(other);
+  EXPECT_NE(swapped->set, first->set);
+  EXPECT_EQ(frame(objects)->set, first->set) << "the one before the last is kept too";
+  EXPECT_EQ(frame(other)->set, swapped->set);
+  other = objects, other[1].alpha = 1;
+  EXPECT_NE(frame(other)->set, first->set) << "its place in the order changed";
+  other = objects, other[3].grid = 5;
+  EXPECT_NE(frame(other)->set, first->set);
+  other = objects, other.pop_back();
+  EXPECT_NE(frame(other)->set, first->set);
+  other = objects, other[5].leaf = 4;
+  EXPECT_EQ(frame(other)->set, frame(objects)->set);
+  other[5].leaf = other[3].leaf;
+  EXPECT_NE(frame(other)->set, first->set) << "two surfaces that are the same are evaluated once";
+  struct Same final : loop::ResidentLoader {
+    loop::ResidentLayout measure(const ir::Hash&) const override { return {16, {}}; }
+    void write(const ir::Hash&, const loop::ResidentLayout&, std::span<std::byte>) const override {}
+  };
+  loop::ResidentRequest more;
+  more.layout = "test.more", more.contents = {ir::blake3(std::vector<std::uint8_t>{1})}, more.loader = std::make_shared<Same>();
+  const auto with = frame(objects, {more});
+  EXPECT_NE(with->set, first->set);
+  EXPECT_EQ(with->residents()->size(), first->residents()->size() + 1);
+  EXPECT_EQ(frame(objects, {more})->set, with->set);
+  more.contents[0] = ir::blake3(std::vector<std::uint8_t>{2});
+  EXPECT_NE(frame(objects, {more})->set, with->set);
+
+  const DrawSet& set = *first->set;
+  EXPECT_EQ(std::vector(set.list->order), (std::vector<U>{0, 2, 3, 4, 5, 1}));
+  EXPECT_EQ(first->opaque().first, 0u);
+  EXPECT_EQ(first->translucent().first, first->opaque().count);
+  EXPECT_EQ(first->opaque().count + first->translucent().count, set.ids.chunks);
+  ASSERT_EQ(set.chunks.size(), set.ids.chunks);
+  for (const U draw : set.list->order) {
+    const auto* surface = set.list->surface(draw);
+    const U n = set.index_count(draw) / 3, id = set.ids.first[draw];
+    U seen = 0;
+    for (U at = (id - 1) >> set.ids.bits; at < set.chunks.size() && set.chunks[at].draw == draw; ++at) {
+      const abi::Chunk& c = set.chunks[at];
+      EXPECT_EQ(c.mesh, surface ? 2u + U(surface - set.list->surfaces.data()) : set.mesh_of[draw]) << "the surfaces' come after the two meshes'";
+      EXPECT_EQ(c.indices, 3 * seen);
+      EXPECT_EQ(c.place, draw);
+      EXPECT_EQ(c.looks & ((1u << abi::kRunFrom) - 1), set.list->flags[draw]);
+      EXPECT_EQ(c.looks >> abi::kRunFrom, 0u) << "all are of one run";
+      EXPECT_EQ(c.places, c.looks);
+      seen += c.triangles;
+    }
+    EXPECT_EQ(seen, n) << "draw " << draw;
+  }
+}
+
+// What holds still from one frame to the next is written to the device once, for both, and no frame writes it again.
+TEST(View3dRecord, RunsThatHoldStillAreKeptFromTheSecondFrameOn) {
+  const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
+  TestStore store(trace->device());
+  flatbuffers::FlatBufferBuilder fb;
+  const std::vector<double> positions{0, 0, 0, 1, 0, 0, 0, 1, 0};
+  const std::vector<U> indices{0, 1, 2};
+  fb.Finish(schema::CreateMeshDataDirect(fb, &positions, nullptr, nullptr, &indices));
+  const std::vector<std::uint8_t> bytes(fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize());
+  const auto mesh = ir::blake3(bytes);
+  const ResourceFn resources = [&](const ir::Hash&) { return std::span<const std::uint8_t>(bytes); };
+  schema::PresetSettingsT settings;
+  settings.output_width = 64, settings.output_height = 32, settings.shutter_steps = 2, settings.samples_3d = 4;
+  constexpr scene::Mat4 identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  // Objects of one mesh, at x on: enough to be worth keeping (DrawSets::kWorthKeeping).
+  constexpr U kMany = 200;
+  const auto run = [&](std::uint64_t serial, double x, bool moves = false, bool coloured = false, U count = kMany) {
+    scene::BlockArray<scene::Draw3> draws(count);
+    for (U i = 0; i < count; ++i) {
+      draws[i].entity = i + 1, draws[i].mesh = mesh, draws[i].model = {identity}, draws[i].model[0].at = {x + i, 1.0 / 3, 0};
+      draws[i].material.base_color = {float(x), 0, 0, 1};
+      if (moves) draws[i].model.push_back(draws[i].model[0]), draws[i].model[1].at[1] = 1;
+      if (coloured) draws[i].color_by = scene::ValueColor{schema::SurfaceValue::X, 0, 1, scene::make_stop_list({{0, {1, 0, 0, 1}}, {1, {0, 1, 0, 1}}}, schema::Interpolation::Linear, false)};
+    }
+    return scene::make_run3(std::move(draws), {}, nullptr, serial);
+  };
+  DrawSets kept;
+  const auto frame = [&](std::vector<std::shared_ptr<const scene::Run3>> runs) {
+    scene::DescriptionBuilder b;
+    scene::View view;
+    view.frame_size = {8, 4};
+    auto& cam = view.steps.emplace_back();
+    cam.view_from_world = identity, cam.view_from_world[14] = -5;
+    cam.projection = schema::Projection::Orthographic, cam.ortho_height = 4, cam.near = 1, cam.far = 9;
+    b.view(view);
+    for (auto& r : runs) b.run3(std::move(r));
+    b.overlay_step({});
+    return std::make_shared<const FrameData>(b.finish(), settings, resources, store, std::vector<loop::ResidentRequest>{}, nullptr, &kept);
+  };
+  const auto still = run(1, 0), other = run(2, 1000.1), colours = run(3, 5, false, true);
+  constexpr std::uint8_t all = kKeptPlaces | kKeptLooks;
+  using Kept = std::vector<std::uint8_t>;
+  const auto first = frame({still, other, colours});
+  EXPECT_TRUE(first->kept.empty()) << "a scene that is drawn once keeps nothing";
+  EXPECT_EQ(first->view3d.places.size(), 3 * kMany);
+  const auto second = frame({still, other, colours});
+  EXPECT_EQ(second->set, first->set);
+  EXPECT_EQ(second->kept, (Kept{all, all, kKeptPlaces})) << "the table of a colour by value is in the frame";
+  EXPECT_TRUE(second->view3d.places.empty());
+  EXPECT_EQ(second->view3d.looks.size(), kMany);
+  EXPECT_EQ(second->residents()->size(), 1u + 1 + 3) << "the mesh, the chunks and the runs";
+  EXPECT_EQ(frame({still, other, colours})->residence, second->residence);
+
+  // One starts to move: nothing is asked for, and only its places are written.
+  const auto moving = frame({still, run(0, 1000.1, true), colours});
+  EXPECT_EQ(moving->residence, second->residence);
+  EXPECT_EQ(moving->kept, (Kept{all, 0, kKeptPlaces}));
+  EXPECT_EQ(moving->view3d.step_places, kMany);
+  EXPECT_EQ(moving->view3d.places.size(), 2 * kMany);
+  EXPECT_EQ(frame({still, run(7, 1000.1, true), colours})->kept, (Kept{all, 0, kKeptPlaces})) << "one that moves in the same way in each frame moves too";
+  // It comes to rest elsewhere, and is kept as soon as two frames have it.
+  const auto rest = run(8, 2000);
+  EXPECT_EQ(frame({still, rest, colours})->residence, second->residence);
+  const auto rested = frame({still, rest, colours});
+  EXPECT_NE(rested->residence, second->residence);
+  EXPECT_EQ(rested->set, first->set);
+  EXPECT_EQ(rested->kept, (Kept{all, all, kKeptPlaces}));
+
+  // A few objects are written in every frame, whether the scene has no more or others are kept already.
+  const auto few = run(9, 0, false, false, 2), later = run(10, 7, false, false, 2);
+  for (int k = 0; k < 3; ++k) EXPECT_TRUE(frame({few})->kept.empty());
+  std::shared_ptr<const FrameData> beside;
+  for (int k = 0; k < 3; ++k) beside = frame({still, few});
+  EXPECT_EQ(beside->kept, (Kept{all, all})) << "with what is worth keeping, all of it is kept";
+  const auto residence = beside->residence;
+  for (int k = 0; k < 3; ++k) beside = frame({still, later});
+  EXPECT_EQ(beside->residence, residence);
+  EXPECT_EQ(beside->kept, (Kept{all, 0}));
+
+  // What a kept run's bytes on the device say is what a frame would have written, to the bit.
+  for (U r = 0; r < 2; ++r) {
+    const auto& at = TestStore::range(*rested->residents(), rested->residence->runs[r].place);
+    const auto& draws = rested->source->scene3->runs[r].run->draws;
+    ASSERT_EQ(at->bytes(), kMany * (sizeof(abi::Look) + sizeof(abi::Place)));
+    ASSERT_NE(at->cpu(), nullptr);
+    for (U i = 0; i < kMany; ++i) {
+      const abi::Look look = look_of(draws[i]);
+      const abi::Place place = place_of(draws[i].model[0]);
+      EXPECT_EQ(std::memcmp(at->cpu() + i * sizeof look, &look, sizeof look), 0);
+      EXPECT_EQ(std::memcmp(at->cpu() + kMany * sizeof look + i * sizeof place, &place, sizeof place), 0);
+    }
+  }
 }
 
 TEST(View3dRecord, TailSortFollowsTheDeviceWithinTheSamePreset) {
@@ -686,15 +891,17 @@ TEST(View3dRecord, OrbitKeepsTheBackgroundHeldAndEveryDrawAndCardActive) {
   EXPECT_LT(share, .67);  // the draws' rectangles cover all of them
   const auto& v = data.view->view3d;
   for (U k = 0; k < 8; ++k) {
+    std::vector<DrawRecord> drawn;
+    for (U draw = 0; draw < v.draw_count; ++draw) drawn.push_back(record_of(v, k, draw));
     auto place = [&](U draw, float x, float y, float z) {
-      const float* m = v.records[std::size_t(k) * v.record_count + draw].mvp;
+      const float* m = drawn[draw].mvp;
       const float w = m[3] * x + m[7] * y + m[11] * z + m[15];
       const float px = (.5f + .5f * (m[0] * x + m[4] * y + m[8] * z + m[12]) / w) * width;
       const float py = (.5f - .5f * (m[1] * x + m[5] * y + m[9] * z + m[13]) / w) * height;
       return !(px >= 0 && py >= 0 && px < width && py < height) || frame.tiles()[U(py) / 8 * cols + U(px) / 8] != 0;
     };
-    for (U draw = 0; draw < v.meshes.size(); ++draw) {
-      const auto& p = *flatbuffers::GetRoot<schema::MeshData>(resources(v.meshes[draw]).data())->positions();
+    for (U draw = 0; draw < v.list->meshes.size(); ++draw) {
+      const auto& p = *flatbuffers::GetRoot<schema::MeshData>(resources(v.list->meshes[draw]).data())->positions();
       U missed = 0;
       for (U i = 0; i < p.size(); i += 3) missed += !place(draw, float(p[i]), float(p[i + 1]), float(p[i + 2]));
       ASSERT_EQ(missed, 0u) << "draw " << draw << " step " << k;
@@ -705,7 +912,7 @@ TEST(View3dRecord, OrbitKeepsTheBackgroundHeldAndEveryDrawAndCardActive) {
     }
   }
   regions::Region out;
-  EXPECT_TRUE(bounds(v.meshes.size(), out));
+  EXPECT_TRUE(bounds(v.list->meshes.size(), out));
   EXPECT_FALSE(out.empty());                      // the first card has glyphs
   EXPECT_FALSE(bounds(v.draw_count, out));     // no such draw: unbounded, not empty
   // A device may flush the shear and lose what it adds to the quad. No bound then, not a narrow one.
@@ -717,7 +924,7 @@ TEST(View3dRecord, OrbitKeepsTheBackgroundHeldAndEveryDrawAndCardActive) {
   copy->scene3 = scene3;
   const auto sheared = std::make_shared<const FrameData>(copy, settings, resources, cache);
   ASSERT_EQ(sheared->view3d.glyphs.front().xf[2], 0x1p-127f);
-  EXPECT_FALSE(footprint(sheared)(v.meshes.size(), out));
+  EXPECT_FALSE(footprint(sheared)(v.list->meshes.size(), out));
 }
 
 // Bounding draws must stay cheap next to the fold it shortens: this raster allows 64 silhouettes.
@@ -1031,9 +1238,9 @@ TEST(CapacityForecast, ColdEdgesDoNotPayTwiceForTheSameDeepStack) {
 
 TEST(CapacityForecast, OnlyCurrentOverTargetTicketsConsumeSlotBudget) {
   // At 100 us the smaller queues get 57, 8 and 1 cold tickets. There
-  // is room for those and the short lists' 7200 after the two pixel
+  // is room for those and the short lists' 14400 after the two pixel
   // planes but no large ticket.
-  PoolLimits limits{57600, (57600 + 66 + 7200) * 8, 100'000'000, 65535, true};
+  PoolLimits limits{57600, (57600 + 66 + 14400) * 8, 100'000'000, 65535, true};
   const PoolLimits::Records counts{100, 3600, 0, 0, 0, 97};
   EXPECT_EQ(limits.active_pages()[3], 0u);
   EXPECT_TRUE(limits.fit(counts));  // the old 97 is ignored
@@ -1051,12 +1258,12 @@ TEST(CapacityForecast, OnePageComesFromTheActualDispatchAndTheSlotsAreJointlyBou
   EXPECT_EQ(caps[0], 32768u);
   EXPECT_EQ(caps[1], 16384u);
   EXPECT_EQ(bounds.active_pages()[1], 693u);
-  EXPECT_TRUE(bounds.fit({32768, 16384, 32800, 30000, 1, 1}));
+  EXPECT_TRUE(bounds.fit({32768, 16384, 32800, 26000, 1, 1}));
   EXPECT_FALSE(bounds.fit({32769, 16384}));
   EXPECT_FALSE(bounds.fit({32768, 16385}));
   EXPECT_FALSE(bounds.fit({32768, 16384, 32800, 35000, 1, 1}));
-  // Unspecified roles still use space: 1800 + 113 + 8 + 1 cold tickets, and the short lists' 7200.
-  bounds.slot_bytes = (57600 + 1922 + 7200) * 8;
+  // Unspecified roles still use space: 1800 + 113 + 8 + 1 cold tickets, and the short lists' 14400.
+  bounds.slot_bytes = (57600 + 1922 + 14400) * 8;
   EXPECT_TRUE(bounds.fit({100}));
   --bounds.slot_bytes;
   EXPECT_FALSE(bounds.fit({100}));
@@ -1564,7 +1771,14 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
     carried_views = std::min(failed_step, before_pick);
     Pools pools{fault, failed_step, restart};
     pools.carried = carried_views;
-    if (cls == gpu::DeviceClass::VulkanCore) pools.chunks = frame->producers.view->triangle_ids().chunks;
+    {
+      const FrameData& data = *frame->producers.view;
+      const PreparedView& view = data.view3d;
+      const U display = U(view.record_count * sizeof(DrawRecord) + view.display.size() * sizeof(U));
+      pools.after = (display + 15) / 16 * 16 - U(view.record_count * sizeof(DrawRecord)) + view.step_places * U(sizeof(abi::Place)) +
+                    U(view.looks.size() * sizeof(abi::Look) + data.triangle_ids().chunks * sizeof(abi::Chunk));
+      EXPECT_TRUE(data.kept.empty());
+    }
     for (bool replay : {false, true}) {
       SCOPED_TRACE(replay ? "replay" : "original");
       const auto& instance = *inst.instance;
@@ -1587,9 +1801,9 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       const auto each = sizeof(StepUniforms) + sizeof(DrawRecord) * view.record_count +
                         sizeof(CardGlyph) * view.glyphs.size() + sizeof(float) * view.curves.size() +
                         sizeof(U) * view.words.size() + 30 * sizeof(U) +  // seven guarded counters and diagnostics
-                        pools.chunks * sizeof(abi::Chunk);
+                        pools.after;
       EXPECT_EQ(attempt.view_stream_bytes, each * (8 - prefix) +
-                (edges_only || (replay && failed_step > 0 && before_pick > 0) ? 0 : sizeof(U) * view.entities.size()));
+                (edges_only || (replay && failed_step > 0 && before_pick > 0) ? 0 : sizeof(U) * (view.list->entities.size() + view.entities.size())));
       EXPECT_EQ(attempt.view_prepares, 0u);
       EXPECT_EQ(attempt.mesh_upload_bytes, 0u);
       // With IDs the pick is never carried (a Readback root is not kept):
@@ -1601,11 +1815,11 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       EXPECT_EQ(attempt.restricted_views, moving && restart ? 6u : 0u);
 
       // The retry may record the same geometry without preparing it again.
-      // Count actual calls including the single batched draw of all glyphs.
-      std::uint64_t triangles = 2 * view.glyphs.size();
-      for (U draw = 0; draw < view.meshes.size(); ++draw)
-        triangles += frame->producers.view->mesh(draw).index_count / 3;
-      EXPECT_EQ(attempt.view_draws, (view.meshes.size() + !view.glyphs.empty()) * (8 - prefix));
+      // One draw for all that is opaque, one for what is translucent and one for the glyphs, however many meshes there
+      // are; the triangles are the chunks', with those that a draw's last one lacks.
+      const auto& data = *frame->producers.view;
+      const std::uint64_t triangles = 2 * view.glyphs.size() + (std::uint64_t(data.triangle_ids().chunks) << data.triangle_ids().bits);
+      EXPECT_EQ(attempt.view_draws, ((data.opaque().count != 0) + (data.translucent().count != 0) + !view.glyphs.empty()) * (8 - prefix));
       EXPECT_EQ(attempt.view_triangles, triangles * (8 - prefix));
       if (fault == Fault::Queue && tight)
         std::cout << gpu::className(cls) << (restart ? " recycle" : " store") << " cut=" << failed_step

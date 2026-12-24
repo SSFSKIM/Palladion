@@ -39,7 +39,7 @@ bool air_moves(const scene::FrameDescription&);
 /// A multiple of 16; 0 where the frame's air holds nothing. `paced`: with a word for each tile that says how much what lies
 /// there changes (air.slang's airPace).
 std::uint64_t air_bytes(const scene::FrameDescription&, const AirPicture&, std::uint32_t moments = 1, bool paced = false);
-/// The air at these steps of the shutter. `records`: PreparedView::air_records. `reach`: paced, for surfaces that come from
+/// The air at these steps of the shutter. `records`: PreparedView::air_draws. `reach`: paced, for surfaces that come from
 /// up to so many px away.
 void put_air(const scene::FrameDescription&, const AirPicture&, std::span<const std::uint32_t> steps, std::uint32_t records, std::span<std::byte> to,
              std::optional<std::uint32_t> reach = std::nullopt);

@@ -1,6 +1,6 @@
-// A see-through fragment of a pixel, from the place of its four words (places.slang) in gRes.nodes.
+// A see-through fragment of a pixel, from the place of its four words (fragments.slang) in gRes.nodes.
 #pragma once
-#include "places.slang"
+#include "fragments.slang"
 struct Seen {
     float z;
     float2 slope;
@@ -18,10 +18,10 @@ Seen seenAt(uint place) {
     o.z = asfloat(v.y), o.id = v.x & 0xffff0000u;
     float alpha;
     if ((v.x & kCard) != 0u) {
-        o.slope = gScene.draws[gScene.draws[v.x >> 16].meta.w].mvp[3].xy;  // tier1_card.slang's cardDepth
+        o.slope = gScene.draws[cardOf(v.x >> 16).look.meta.w].mvp[3].xy;  // tier1_card.slang's cardDepth
         o.id |= v.z & 0xffffu, alpha = h2f(v.z >> 16);
     } else {
-        o.slope = unpackSlopes(o.z, v.z), alpha = gScene.draws[v.x >> 16].base.a * shareOf(v.x);
+        o.slope = unpackSlopes(o.z, v.z), alpha = opacityOf(v.x);
     }
     const float3 c = unpackLight(v.w) * alpha;
     o.rg = packHalf2(c.r, c.g), o.ba = packHalf2(c.b, alpha);

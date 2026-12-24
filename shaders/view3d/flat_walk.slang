@@ -48,7 +48,7 @@ Flat flatAt(uint k, int2 p, FlatGround ground) {
     Flat f;
     f.z = float3(0), f.samples = 0u, f.draw = c.draw, f.spot = cardSpot(gRes.shaded, cards, c, uint2(p));
     if ((f.spot.word & 7u) == LAYER_EMPTY) return f;
-    const DrawRec q = gScene.draws[gScene.draws[c.draw].meta.w];
+    const DrawRec q = gScene.draws[cardOf(c.draw).look.meta.w];
     f.z = cardPlaneDepth(q.mvp[0], q.mvp[1], q.mvp[2], q.mvp[3], p);
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         const float at = f.depth(s);
@@ -176,7 +176,7 @@ void flatsOver(int2 p, inout uint4 words[4]) {
     }
 }
 // Where the pixel has a list they join it, in any order: how many links they add. They take the places that are left
-// (places.slang), and what is over takes nodes, eight at a time
+// (fragments.slang), and what is over takes nodes, eight at a time
 // (abi.h's kFlatNodes); their counter lies before the report, and a negative step from a pointer reaches other memory on
 // an L4, so its address is worked out in 64 bits.
 static const uint kFlatNodes = 8u;
@@ -235,9 +235,9 @@ uint flatsJoin(int2 p, uint cell, uint links) {
         float3 straight = v.rgb / max(h2f(alpha), 1e-7);
 #ifdef VIEW_AIR
         const AirFragment a = throughFragment(flatAir(f, p), straight, true, h2f(alpha));
-        const uint less = packLess(a.opacity);
+        const uint other = packOpacity(a.opacity);
         const float far = f.z.x * (1.0 - 0x1p-20);
-        behind = uint4(viewAir()->kinds << 16 | less | (shareOf(less) > 0.0 ? f.samples : 0u), asuint(far), packSlopes(far, f.z.yz), packLight(a.other));
+        behind = uint4(viewAir()->kinds << 16 | other | (other != 0u ? f.samples : 0u), asuint(far), packSlopes(far, f.z.yz), packLight(a.other));
         alpha = f2h(h2f(alpha) * a.share), straight = a.colour;
 #endif
         *(uint4*)to = uint4(f.draw << 16 | kCard | f.samples, asuint(f.z.x), alpha << 16, packLight(straight));

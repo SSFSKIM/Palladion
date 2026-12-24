@@ -47,7 +47,7 @@ void visit(int2 p, bool ours, uint lane) {
 #else
 #include "tail_route.slang"
 #ifdef VIEW_PLACES
-#include "places.slang"
+#include "fragments.slang"
 #endif
 #include "tail_enqueue.slang"
 static const uint kNoTicket = 0xFFFFFFFFu;  // bumpRefused's

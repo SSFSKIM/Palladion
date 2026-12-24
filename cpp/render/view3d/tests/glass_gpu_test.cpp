@@ -88,7 +88,7 @@ TEST(ShutterGlassGpu, KeepsWhatTheGlassAddsAndHidesAndItsNearestSurface) {
           ++lists[layers == 0 ? 0 : layers <= 8 ? 1 : layers <= 32 ? 2 : layers <= 128 ? 3 : layers <= 512 ? 4 : 5];
           outside += want->draw && (px < x.margin || py < x.margin || px >= x.margin + x.width || py >= x.margin + x.height);
           if (want->draw) nearest.insert(want->draw);
-          // Of a colour is kept its root, in nine bits (places.slang).
+          // Of a colour is kept its root, in nine bits (fragments.slang).
           double off = 0;
           const auto share = [](double got, double want) { return std::abs(got - want) / (2e-3 + 4e-3 * std::abs(want)); };
           for (int k = 0; k < 4; ++k) off = std::max({off, share(got.light[k], want->light[k]), linear ? share(got.display[k], want->display[k]) : 0.});

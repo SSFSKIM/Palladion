@@ -17,14 +17,15 @@ Module of(const Module& plain) {
   using namespace shaders;
   static const auto pairs = std::to_array<std::array<Module, 2>>({
       {view_opaque(), view_opaque_images()}, {view_coded(), view_coded_images()}, {view_under(), view_under_images()},
-      {view_see(), view_see_images()}, {view_glass_see(), view_glass_see_images()},
-      {view_count_build_metal(), view_count_build_metal_images()},
-      {view_requested_build_metal(), view_requested_build_metal_images()},
+      {view_see(), view_see_images()}, {view_glass_see(), view_glass_see_images()}, {view_lit_see(), view_lit_see_images()},
+      {view_count_build_metal(), view_count_build_metal_images()}, {view_requested_build_metal(), view_requested_build_metal_images()},
       {view_shade(), view_shade_images()}, {view_shade_cards(), view_shade_cards_images()}, {view_opaque_shade(), view_opaque_shade_images()},
-      {view_see_air(), view_see_air_images()}, {view_glass_see_air(), view_glass_see_air_images()}, {view_shade_air(), view_shade_air_images()}, {view_shade_cards_air(), view_shade_cards_air_images()},
-      {view_lit_air(), view_lit_air_images()}, {view_opaque_lit_air(), view_opaque_lit_air_images()},
+      {view_see_air(), view_see_air_images()}, {view_shade_air(), view_shade_air_images()}, {view_shade_cards_air(), view_shade_cards_air_images()},
+      {view_lit_air(), view_lit_air_images()}, {view_opaque_lit_air(), view_opaque_lit_air_images()}, {view_lit_see_air(), view_lit_see_air_images()},
+      {view_lit_around_air(), view_lit_around_air_images()}, {view_opaque_lit_around_air(), view_opaque_lit_around_air_images()},
       {view_opaque_shade_air(), view_opaque_shade_air_images()},
       {view_lit(), view_lit_images()}, {view_opaque_lit(), view_opaque_lit_images()}, {view_shaded_lists(), view_shaded_lists_images()},
+      {view_lit_around(), view_lit_around_images()}, {view_opaque_lit_around(), view_opaque_lit_around_images()},
       {view_shaded_tail_32(), view_shaded_tail_32_images()}, {view_shaded_tail_128(), view_shaded_tail_128_images()},
       {view_shaded_tail_512(), view_shaded_tail_512_images()}, {view_shaded_tail_4096(), view_shaded_tail_4096_images()},
       {view_shaded_tail_parallel32(), view_shaded_tail_parallel32_images()}, {view_shaded_tail_parallel128(), view_shaded_tail_parallel128_images()},
@@ -37,9 +38,8 @@ Module in_air(const Module& plain) {
   static const auto pairs = std::to_array<std::array<Module, 2>>({
       {view_see(), view_see_air()}, {view_cards(), view_cards_air()}, {view_shade(), view_shade_air()}, {view_shade_cards(), view_shade_cards_air()},
       {view_opaque_shade(), view_opaque_shade_air()}, {view_lit(), view_lit_air()}, {view_opaque_lit(), view_opaque_lit_air()},
-      {view_motion(), view_motion_air()}, {view_glass_see(), view_glass_see_air()}, {view_glass_cards(), view_glass_cards_air()},
-      {view_glass_lists(), view_glass_lists_air()}, {view_glass_tail_32(), view_glass_tail_32_air()}, {view_glass_tail_128(), view_glass_tail_128_air()},
-      {view_glass_tail_512(), view_glass_tail_512_air()}, {view_glass_tail_4096(), view_glass_tail_4096_air()},
+      {view_lit_see(), view_lit_see_air()}, {view_lit_cards(), view_lit_cards_air()}, {view_lit_around(), view_lit_around_air()},
+      {view_opaque_lit_around(), view_opaque_lit_around_air()},
   });
   const auto it = std::ranges::find(pairs, plain, [](const auto& p) { return p[0]; });
   return it == pairs.end() ? nullptr : (*it)[1];

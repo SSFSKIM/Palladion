@@ -17,6 +17,7 @@
 # Source, which neither walk paints. A snapshot holds no picture: the description's oracle alone holds the writer to one.
 # N1 D2 read (c12/n1-path-lanes): narrowed_path writes into a path it is given, whose vectors it empties first; what it
 # writes is the same.
+# C5 read: a 3D draw says that it is never opaque (glass), and an automatic fill its lean; writer.cpp says both alike.
 # C2 read (schema 50): a snapshot refuses a FieldPaint by name; the description's oracle alone holds the writer to one.
 # C3 (schema 50; N1's read of it is owed): the paint order is eval's one walk (paint_order.h), which the writer's full
 # walk calls too and its kept one is checked against; a paint step waits for the parents of the nodes its own may be
@@ -29,8 +30,8 @@
 # N1 D2 read (c12/n4-centred-steps): a frame's first step no longer stands at its start. What a frame has once (its 3D
 # draws, materials, cards and what the cards show) is written of its opening, evaluated apart where that differs
 # (worker.cpp State::open, varies.cpp opening_steps); each step's values, the origin and the exposure come from the steps.
-frame_snapshot.cpp	c92f4d34b3be70fa1a8197a24f655e0b
-static_path.cpp	4af5d378e193c3958d16473477ac011e
+frame_snapshot.cpp	d2d27a051f7349eabd4fa2ed79b36acf
+static_path.cpp	56ca6e4f321018e3fa28370f102ba195
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
