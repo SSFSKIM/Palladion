@@ -33,7 +33,7 @@ scene = Scene(fps=60, background="#f3b79a")
 view = Orbit(eye=(10.6, -13.6, 8.6), look=(0.46, -0.02, 0.22), fov_degrees=34.5, azimuth=0.022 * t)
 
 # ---------------------------------------------------------------- lamps: all of them, in one place
-sun = Light(kind="directional", key="sun")  # becomes a low warm sun, (-0.80, 0.22, 0.52), three degrees wide, with its long shadow
+sun = Light(kind="directional", key="sun", casts_shadows=True)  # becomes a low warm sun, (-0.80, 0.22, 0.52), three degrees wide, with its long shadow
 sun.rotation = facing((-0.45, -0.45, 0.77))
 sun.color, sun.illuminance = (1.0, 0.95, 0.86), 3.0
 ambient = Light(kind="environment", key="ambient")  # becomes a sky, warm low and blue high, and the scene's fill
@@ -84,7 +84,9 @@ lake = I.water((I.Z < I.LAKE) & (I.lakeward(I.X, I.Y) < 1.42) & (I.Y > 1.55), I.
 along = np.linspace(0, 1, len(I.RIVER))
 mouth = int(np.argmax((I.ground(*I.RIVER.T) < I.SEA - 0.02) & (along > 0.4))) + 4
 reach = slice(12, mouth)
-level = I.river_level(along[reach])[:, None] + 0.004
+level = I.river_level(along[reach]) + 0.004
+level += np.linspace(0, 1, 7)[np.clip(np.arange(len(level)) - len(level) + 7, 0, 6)] * (I.SEA - 0.01 - level)  # its end lies under the sea's surface
+level = level[:, None]
 river = I.ribbon(I.RIVER[reach], 1.96 * I.river_width(along[reach]), lambda p: np.broadcast_to(level, p.shape[:2]))
 
 # ---------------------------------------------------------------- the dam: an arc of one cross-section, and its spillway

@@ -133,6 +133,7 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   if (const std::string mb = setting("PALLADION_LOOP_FRAMES_MB"); !mb.empty())
     o.budgets.frame = std::max<std::uint64_t>(1, std::strtoull(mb.c_str(), nullptr, 10)) << 20;
   o.pipelineCache = pipelines_folder(cache_root);
+  o.rays = true;  // where it has them
   // In bytes; also for the checks (cpp/media/tests/loop_check.py): a package whose meshes do not fit.
   o.budgets.resident = std::strtoull(setting("PALLADION_RESIDENT_LIMIT").c_str(), nullptr, 10);
   std::string why;
@@ -150,6 +151,22 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   std::thread([&g = g] { rest(g); }).detach();
   return g;
 }
+
+}  // namespace
+
+bool loop_traces_rays([[maybe_unused]] const std::filesystem::path& cache_root) {
+#ifdef __APPLE__
+  return false;
+#else
+  try {
+    return loop_gpu(cache_root).device->facts().rays.enabled;
+  } catch (const JobError&) {  // no device: the present renderer draws, or says why not
+    return false;
+  }
+#endif
+}
+
+namespace {
 
 // The request's 2D function, by its name in make_registry's Parts.
 std::string overlay_of(const W::RenderSettings* s) {
@@ -188,6 +205,7 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views) {
                    render::coverage2d::kGroup + "\" is N5's, which unset is too, and \"" + ipc::kTodaysOverlay + "\" today's");
   source::Parts parts;
   parts.overlay = overlay;
+  parts.rays = g.device->facts().rays.enabled;
   if (loop_parts_edit()) loop_parts_edit()(parts);
   Drawing d;
   d.registry = source::make_registry(g.device->deviceClass(), parts);
@@ -263,15 +281,13 @@ LoopPartsEdit& loop_parts_edit() {
 void Presence::enter(bool video) {
   std::unique_lock l(m_);
   cv_.wait(l, [&] { return !alone_ && !wanted_; });
-  ++in_;
-  if (video) ++videos_;
+  ++in_, ++(video ? videos_ : pictures_);
 }
 
 void Presence::leave(bool video) {
   {
     const std::lock_guard l(m_);
-    --in_;
-    if (video) --videos_;
+    --in_, --(video ? videos_ : pictures_);
   }
   cv_.notify_all();
 }
@@ -348,6 +364,14 @@ loop::JobId Running::add(loop::EngineJob job) {
   return jobs_.back();
 }
 
+void Running::extend(loop::JobId id, std::uint32_t had, loop::StreamMore more) {
+  {
+    const std::lock_guard l(by_.g.m);
+    by_.g.positions += more.positions - had;
+  }
+  engine.extend(id, 0, std::move(more));
+}
+
 void Running::wait() {
   while (!engine.wait(jobs_.back(), 1h)) {}
 }
@@ -384,7 +408,7 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
     throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
   render_epoch = source::render_epoch(build_id(q), *drawing.registry, *g.device);
   device = gpu::backendName(g.device->facts().backend) + (" " + g.device->facts().adapter);
-  blur = {eval::Shutter::of(*preset->table.settings), how.only_3d, source::keeps_layers(*preset)};
+  blur = source::blur_of(*preset, *drawing.registry, how.only_3d, source::keeps_layers(*preset), how.two_views);
   lap("preset");
 }
 
@@ -583,6 +607,8 @@ void drop_loop_memory() {
   }
   g.presence.over();
 }
+
+bool loop_draws_for_authors() { return loop_state().presence.pictures() != 0; }
 
 bool loop_draws_pictures() {
   // One command asks for its video in several requests, with work of its own between them.

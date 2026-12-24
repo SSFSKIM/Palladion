@@ -19,8 +19,10 @@
 #include "palladion/scene/frame_program.h"
 #include "frame_layers.h"
 #include "palladion/scene/rest.h"
+#include "around.h"
 #include "program.h"
 #include "shaders.h"
+#include "still.h"
 #include "writer.h"
 
 namespace palladion::scene {
@@ -313,6 +315,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   }
   o.parts3.part(o.varies->nodes_varying());
   o.varies->index_presence(o.resident, &o.parts3);
+  o.card_times = std::make_shared<const std::vector<detail::StillTimes>>(detail::card_times(o));
   o.stages.presence_ms = ms_since(t);
 
   t = Clock::now();
@@ -646,6 +649,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   o.resident_set = o.empty_generation();
   o.stages.records_ms = ms_since(t);
 
+  o.around = std::make_shared<const detail::AroundCache>();
   o.counts.nodes = std::uint32_t(count);
   o.counts.steps = std::uint32_t(e.order.size());
   o.counts.varying_steps = std::uint32_t(o.varies->ever().size());
@@ -733,6 +737,7 @@ std::shared_ptr<const detail::ResidentHold> OpenedScene::Impl::hold(std::shared_
   epoch = resident_epoch.load(std::memory_order_relaxed);
   h->generation = resident_set;
   h->held3.resize(parts3.parts.size());
+  h->held_cards.resize(card_roots.size());
   resident_holds.push_back(h);
   return h;
 }

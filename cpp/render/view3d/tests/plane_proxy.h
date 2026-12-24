@@ -61,7 +61,7 @@ inline std::optional<std::vector<CardGlyph>> plane_boxes(const PreparedView& p, 
   std::sort(starts.begin(), starts.end());
   auto glyphs = p.glyphs;
   for (auto& g : glyphs) {
-    const auto& draw = p.records.at(g.meta[0]);
+    const auto& draw = p.card(0, g.meta[0]);
     const auto& m = draw.mvp;
     if (!(draw.meta[0] & kFlagDisplay) || m[3] || m[7] || m[15] != 1 ||
         m[2] || m[6] || !(m[14] > 0 && m[14] < 1)) return std::nullopt;

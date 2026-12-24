@@ -92,6 +92,12 @@ const Draw3& Scene3::draw(std::uint32_t number) const {
 }
 
 void seal(ShaderCall& c) { c.hash = shader_call_hash(c); }
+void seal(FrameDescription& d) {
+  std::vector<Hash> steps;
+  for (const auto& s : d.overlay) steps.push_back(s->hash);
+  d.digest = sections_digest(d.view->hash, d.scene3->hash, steps, nullptr, d.view->look, d.effects, d.world);
+  if (d.around) d.digest = digest_with(d.digest, *d.around);
+}
 
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
                                                      std::vector<std::shared_ptr<const void>> blocks,
@@ -243,7 +249,7 @@ void DescriptionBuilder::sky(Within<SkyValue> s) { scene3_->sky = std::move(s); 
 
 void DescriptionBuilder::environment(const Vec3& e) { scene3_->sky = {{{e, e, e}}, {}}; }
 
-void DescriptionBuilder::fill(Within<Vec3> f) { scene3_->fill = std::move(f); }
+void DescriptionBuilder::fill(Within<FillValue> f) { scene3_->fill = std::move(f); }
 
 void DescriptionBuilder::draw3(Draw3 d) { run3_.push_back(std::move(d)); }
 
@@ -306,11 +312,8 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   d->overlay = std::move(overlay_);
   d->pins = std::move(pins_);
   mark_over_scene(*d);
-  std::vector<Hash> steps;
-  steps.reserve(d->overlay.size());
-  for (const auto& s : d->overlay) steps.push_back(s->hash);
   d->effects = std::move(effects_);
-  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps, nullptr, d->view->look, d->effects, d->world);
+  seal(*d);
   *this = DescriptionBuilder{};
   return d;
 }

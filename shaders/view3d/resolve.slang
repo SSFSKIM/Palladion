@@ -14,13 +14,34 @@ struct ResolveReport {
 #define Kept WTexture2D
 #endif
 #ifdef VIEW_GLASS
+#ifdef VIEW_GIVEN
+// Of engine.shutter.glass (view3d/shutter.h): over a view that another node has lit, in the stored view's form.
+struct GlassLayer {      // as regions/shutter.slang's csRefs stores it
+    uint flags;           // GLASS_*
+    float range;          // draw_code.slang's
+    uint records;         // of `samples`
+    uint pad;
+    uint4* samples;       // the lit view's, four a record
+    uint* store;          // its own, of the pixels whose samples differ
+    DescriptorHandle<Texture2DMS<float>> depth;   // the solid surfaces'
+    DescriptorHandle<Texture2D<float4>> solidOW;
+    DescriptorHandle<Texture2D<float4>> solidS;
+    DescriptorHandle<Texture2D<uint>> solidEdge;
+    DescriptorHandle<WTexture2D<float4>> light;   // as below
+    DescriptorHandle<WTexture2D<float4>> display;
+    DescriptorHandle<WTexture2D<float2>> near;
+    DescriptorHandle<WTexture2D<float4>> outOW;   // the whole pixel, as a stored view has it
+    DescriptorHandle<WTexture2D<float4>> outS;
+    DescriptorHandle<WTexture2D<uint>> outEdge;
+};
+#else
 // Of a view of engine.shutter: its transparent layer by itself (glass_pixel.slang), over the samples of its raster.
 struct GlassLayer {      // as regions/shutter.slang's csRefs stores it
     uint extent;          // px of the frame, its height in the high half; it begins `margin` px in
     uint flags;           // the margin in the low half, then GLASS_*
     float range;          // draw_code.slang's
     uint pad0;
-    uint2 pad1;
+    uint* samples;        // glass_samples.slang's list, where the shutter has several overlays
     uint4* overlay;       // the shutter's one overlay, or null where it has none or several
     uint4* overlayTiles;  // (../regions/overlay_record.slang)
     DescriptorHandle<Texture2DMS<float4>> raster;
@@ -33,6 +54,7 @@ struct GlassLayer {      // as regions/shutter.slang's csRefs stores it
     DescriptorHandle<WTexture2D<float4>> sharpOw;  // the pixel with what lies behind, as a frame of one step has it
     DescriptorHandle<WTexture2D<float4>> sharpS;
 };
+#endif
 struct Resolve {
     StepUniforms* step;
     DrawRec* draws;

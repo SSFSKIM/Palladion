@@ -15,6 +15,7 @@ diagnostic for it, raised at the author's line.
 
 from __future__ import annotations
 
+import hashlib
 import marshal
 import threading
 from typing import NamedTuple
@@ -137,6 +138,12 @@ class DaemonMeasure(VectorProvider):
                 if (client.build_id, protocol.protocol_id()) != (request.build_id, request.protocol_id):
                     raise BuildMismatch("the layout provider changed during measurement; rebuild the scene "
                                         "with one matching client and daemon")
+                kept, name = self._measured, None
+                if kept is not None:
+                    name = "layout", request.protocol_id, hashlib.blake2b(
+                        hashlib.blake2b(request.payload).digest() + request.wire, digest_size=32).digest()
+                    if (known := kept.open(request.build_id).get(name)) is not None:
+                        return LayoutResult(known[0], dict(known[1]))
                 # The daemon ends a typesetting call after 60 s and says what it was setting: this
                 # is for a hang elsewhere, so it comes later.
                 files.hand(client, request.wire)
@@ -150,6 +157,8 @@ class DaemonMeasure(VectorProvider):
                 _layout_failed(DaemonError(f"unknown layout diagnostic {d['code']}: {d['message']}"))
             site = (d["file"], d["line"]) if d.get("file") and d.get("line") else call_site()
             raise DiagnosticError(d["code"], d["message"], *site)
+        if name is not None:
+            kept.put(name, (tuple(boxes), tuple(inks.items())))
         return LayoutResult(tuple(boxes), inks)
 
     def structure(self, request):
