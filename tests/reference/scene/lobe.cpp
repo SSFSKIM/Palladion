@@ -117,14 +117,14 @@ Widths::Widths(int threads, int widths) {
     std::vector<std::jthread> pool;
     for (int i = 0; i < std::max(1, threads); ++i)
       pool.emplace_back([&] {
-        for (std::size_t k; (k = next++) < made.size();) made[k].emplace(kNarrowest + (1 - kNarrowest) * double(k) / double(widths - 1));
+        for (std::size_t k; (k = next++) < made.size();) made[k].emplace(kNarrowest + (1 - kNarrowest) * std::pow(double(k) / double(widths - 1), 2));
       });
   }
   for (auto& l : made) at_.push_back(std::move(*l));
 }
 
 Lobe::Sent Widths::sent(double roughness, double nv) const {
-  const double x = std::clamp((roughness - kNarrowest) / (1 - kNarrowest), 0.0, 1.0) * double(at_.size() - 1);
+  const double x = std::sqrt(std::clamp((roughness - kNarrowest) / (1 - kNarrowest), 0.0, 1.0)) * double(at_.size() - 1);
   return Cubic(x, at_.size())([&](std::size_t k) { return at_[k].sent(nv); });
 }
 

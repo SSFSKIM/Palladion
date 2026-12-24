@@ -49,7 +49,7 @@ class Widths {
   Lobe::Sent sent(double roughness, double nv) const;
 
  private:
-  std::vector<Lobe> at_;  // evenly by roughness, from where a lobe is narrowest
+  std::vector<Lobe> at_;  // by roughness from where a lobe is narrowest, closer together there
 };
 
 }  // namespace palladion::reference::scene

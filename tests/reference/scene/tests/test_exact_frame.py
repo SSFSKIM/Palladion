@@ -12,7 +12,7 @@ import pytest
 
 from palladion import InWorld, Mobject, Scene, Square, Wait
 from palladion.core import Camera, ColorBy, ImagePaint, Light, PaintUse, Surface
-from palladion.core.nodes import SurfaceLines, SurfaceMap
+from palladion.core.nodes import SurfaceMap
 from palladion.ir import schema_fb as fb
 
 SHEET = dict(positions=[(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], indices=[(0, 1, 2), (0, 2, 3)])
@@ -43,7 +43,7 @@ def draw(tmp_path, *content, options=(), size=(8, 4)):
     scene.timeline = Wait(1.0, key="length")
     wire, package, out = tmp_path / "a.wire", tmp_path / "a.pldn", tmp_path / "out"
     wire.write_bytes(scene.to_wire())
-    subprocess.run([os.environ["PLD_IR"], "build", wire, "-o", package], check=True, capture_output=True)
+    subprocess.run([os.environ["PLD_IR"], "build", wire, "-o", package], check=True)
     run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "0", "--size", "%dx%d" % size, "--threads", "2", "--out", out,
                           "--surface", "matte", "--look", "none", *options], capture_output=True, text=True)
     if run.returncode:
@@ -138,8 +138,8 @@ def test_an_image_on_a_surface(tmp_path):
 
 
 def test_an_image_on_a_formula(tmp_path):
-    image = pictured([[[255, 0, 0, 255], [0, 255, 0, 255]]], pixelated=True)
     for options in ((), ("--grid",)):
+        image = pictured([[[255, 0, 0, 255], [0, 255, 0, 255]]], pixelated=True)
         s = Surface(lambda u, v: (u, v, 0 * u), image, u_range=(-9, 9), v_range=(-9, 9), samples=3, key="formula")
         s.maps = (SurfaceMap("color", PaintUse(image)),)
         s.base_color = (0.5, 0.5, 0.5)
@@ -148,23 +148,19 @@ def test_an_image_on_a_formula(tmp_path):
         assert np.allclose(picture[:, 16:], [0, encoded(1 / math.pi), 0], atol=1e-4)
 
 
-def lined():
-    s = Surface(lambda u, v: (u, v, 0 * u), u_range=(-9, 9), v_range=(-9, 9), samples=3, key="formula", lines=SurfaceLines(3, 3))
-    s.base_color = (0.5, 0.5, 0.5)
-    return s
+def test_what_is_left_out_is_named(tmp_path):
+    for kind, content in (("overlay", lambda: square()), ("card", lambda: InWorld(square(), key="card"))):
+        _, picture, record = draw(tmp_path, sheet(), content(), sun(), camera(), size=WIDE, options=("--leave-out", kind))
+        assert picture is not None and record["left_out"][kind] == 1 and record["cards"] == 0 and not record["overlay"]
 
 
-@pytest.mark.parametrize("kind", ["surface-lines", "overlay", "card"])
-def test_what_is_left_out_is_named(tmp_path, kind):
-    content = {
-        "surface-lines": lambda: [lined()],
-        "overlay": lambda: [sheet(), square()],
-        "card": lambda: [sheet(), InWorld(square(), key="card")],
-    }[kind]
-    run, _, _ = draw(tmp_path, *content(), sun(), camera(), size=WIDE)
-    assert run.returncode == (3 if kind == "surface-lines" else 0) and (kind + ": " in run.stderr) == (run.returncode == 3)
-    _, picture, record = draw(tmp_path, *content(), sun(), camera(), size=WIDE, options=("--leave-out", kind))
-    assert picture is not None and record["left_out"][kind] == 1 and record["cards"] == 0 and not record["overlay"]
+def test_what_is_not_drawn_is_refused_by_name(tmp_path):
+    image = pictured(np.full((2, 2, 4), 255))  # not drawn in 2D yet
+    painted = square()
+    painted.node.fill_paint = PaintUse(image)
+    content = [sheet(), painted, Mobject(image), sun(), camera()]
+    run, picture, _ = draw(tmp_path, *content, size=WIDE)
+    assert run.returncode == 3 and "overlay: " in run.stderr and picture is None
 
 
 def test_a_frame_without_3d(tmp_path):
