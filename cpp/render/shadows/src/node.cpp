@@ -276,7 +276,16 @@ void record(RecordContext& c) {
   if (over != Over::Whole) {
     A& to = p.between ? p.seen : p.between;
     if (to) throw std::logic_error("shadows: a pass has no room for where its part begins");
-    std::memcpy(&to, rays::parts::part(c, over).data(), sizeof to);
+    auto part = rays::parts::part(c, over);
+    if (c.tmpl.cut && std::string_view(s.entry) == "csOwn") {  // where it ends: its threads take their surfaces in turn, as many threads as trace.slang's opensGroup says
+      part[0] = U(std::min<A>(64 * c.chunk.end, UINT32_MAX));
+      const A few = std::clamp<A>(512, c.chunk.begin, c.chunk.end);
+      std::memcpy(&to, part.data(), sizeof to);
+      e->dispatch(pipeline, &p, sizeof p, U(few - c.chunk.begin + (c.chunk.end - few + 3) / 4));
+      e->end();
+      return;
+    }
+    std::memcpy(&to, part.data(), sizeof to);
   }
   const U side = over == Over::List ? 8 : s.over;
   rays::parts::dispatch(c, *e, pipeline, &p, sizeof p, over, (c.width + side - 1) / side, (c.height + side - 1) / side, sizes, over == Over::List ? 4 * (s.over - kList) : 0);

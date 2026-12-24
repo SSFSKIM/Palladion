@@ -575,7 +575,6 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     }
 }
 
-#ifdef COUNTER
 // Whole light or none, by a quarter of the rays, one to each quarter of the lamp, and by those that the surface asked
 // before: the others would say so too. In a second view it has asked none, and behind glass asked `apart` those hold the
 // glass's part: half of the rays then.
@@ -608,7 +607,8 @@ void widen(int2 p, Pixel x, uint k, Surface s, inout Within to) {
 // Those that share on hold four sets of points between them, the others all the same one: others would leave a pattern.
 //
 // Some surfaces are done after four rays of one lamp and some after sixteen of three. A thread takes the next of the list as it
-// ends with one, so that none waits for the slowest of those beside it, and asks one ray a turn.
+// ends with one, so that none waits for the slowest of those beside it, and asks one ray a turn. Where the pass is in parts,
+// `between` says how far into the list the threads of one go: each may take one surface past it, and leaves none.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csOwn() {
@@ -618,7 +618,8 @@ void csOwn() {
 #else
     const bool back = false;
 #endif
-    const uint many = min(g.own[(back ? kOwnThrough : 0u) + kOwnCount], f->list);
+    const uint many = min(g.own[(back ? kOwnThrough : 0u) + kOwnCount], f->list), until = g.between.y != 0u ? g.between.x : ~0u;
+    uint next = 0u;
     int2 p = 0;
     uint index = 0u, what = 0u, set = 0u, asks = 0u;
     uint left = 0u, j = 0u, asked = 0u;  // its lamps still to ask, the one asked now, and that one's rays so far
@@ -627,7 +628,7 @@ void csOwn() {
     Asked o = {}, by = {};
     for (;;) {
         if (left == 0u) {
-            uint next;
+            if (next >= until) break;
             InterlockedAdd(g.tiles[kTurn + (back ? 1u : 0u)], 1u, next);
             if (next >= many) break;
             const uint where = kOwnHead + 2u * (back ? f->list - 1u - next : next), at = g.own[where];
@@ -673,161 +674,6 @@ void csOwn() {
         else if (roomFor(index)) g.spare[2u * index + 1u] = what >> 2 & 7u;
     }
 }
-#else
-// What a group asks for its surfaces, in whole numbers: a sum of them is the same in whichever order threads add.
-groupshared Spot ownSpot[64];
-groupshared uint ownAsks[64];  // the lamps it asks now; the packets a lamp from bit 4; the first one's number from bit 12;
-                               // its set of points from bit 16; and kClear where it asks the clear glass
-groupshared uint ownFrom[64], ownPackets;  // the first of its packets among the group's, and how many these are
-groupshared uint ownArrived[64 * kNodeLamps], ownSent[64 * kNodeLamps];
-#ifdef GLASS
-groupshared uint clearArrived[64 * kNodeLamps], clearSent[64 * kNodeLamps];
-#endif
-static const uint kPacket = 4u;  // rays of one surface that a thread asks in a row
-static const uint kClear = 1u << 18;
-
-// The most that a ray to the lamp can weigh, about: its light from the lamp's nearest point, or 1 where the points are even as
-// the surface sees them (towards).
-float mostOf(CastLamp l, Spot s) {
-    if (l.kind == kCastSun) return 1.0;
-    const float3 d = s.at - l.at;
-    const float3 r = d - l.u * clamp(dot(d, l.u), -l.halfU, l.halfU) - l.v * clamp(dot(d, l.v), -l.halfV, l.halfV);
-    return max(1.0 / max(dot(r, r), 1e-12), max(l.halfU, l.halfV) > .8 * kLarge * length(d) ? 1.0 : 0.0);
-}
-uint wholeOf(float light, float most) { return uint(min(light / most, 32.0) * 4194304.0 + .5); }  // 16 of them fit in 32 bits
-
-// Asks what each thread has put into ownAsks for its surface. One surface asks a lamp 4 rays and its neighbour three lamps
-// 16 each; threads run in step, so with one a surface all would wait for the longest. The group's rays are shared out over
-// its threads instead, in packets.
-void askShared(ShadowFrame* f, uint lane) {
-    ownFrom[lane] = countbits(ownAsks[lane] & 15u) * (ownAsks[lane] >> 4 & 255u);
-    GroupMemoryBarrierWithGroupSync();
-    if (lane == 0u) {
-        uint sum = 0u;
-        for (uint k = 0; k < 64; ++k) {
-            const uint its = ownFrom[k];
-            ownFrom[k] = sum, sum += its;
-        }
-        ownPackets = sum;
-    }
-    GroupMemoryBarrierWithGroupSync();
-    for (uint i = lane; i < ownPackets; i += 64u) {
-        uint of = 0u;  // the last surface that begins at or before it: one that asks nothing begins where the next one does
-        for (uint far = 32u; far != 0u; far >>= 1)
-            if (ownFrom[of + far] <= i) of += far;
-        const uint asks = ownAsks[of], packets = asks >> 4 & 255u, which = (i - ownFrom[of]) % packets, set = asks >> 16 & 3u;
-        uint lamps = asks & 15u;
-        for (uint q = (i - ownFrom[of]) / packets; q != 0u; --q) lamps &= lamps - 1u;
-        const uint j = firstbitlow(lamps), table = f->lamp[j].kind == kCastSun ? 0u : 1u;
-        const Spot spot = ownSpot[of];
-        const float most = mostOf(f->lamp[j], spot);
-        Asked o = {};
-#ifdef GLASS
-        if ((asks & kClear) != 0u) {
-            for (uint t = 0; t < f->apart; ++t) ask<Asks::Glass>(g.scene, g.glass, f, j, spot, pointAt(f, table, (16u * set + t) & (kPoints - 1u), spot), o);
-            InterlockedAdd(clearArrived[64u * j + of], wholeOf(o.arrived, most));
-            InterlockedAdd(clearSent[64u * j + of], wholeOf(o.sent, most));
-            continue;
-        }
-#endif
-        for (uint t = 0; t < kPacket; ++t) {
-            const CastPoint a = pointAt(f, table, (16u * set + kPacket * ((asks >> 12 & 15u) + which) + t) & (kPoints - 1u), spot);
-#ifdef GLASS
-            if (f->apart != 0u) ask<Asks::Opaque, false>(g.scene, g.glass, f, j, spot, a, o);
-            else
-#endif
-            ask<Asks::Both, false>(g.scene, g.glass, f, j, spot, a, o);
-        }
-        InterlockedAdd(ownArrived[64u * j + of], wholeOf(o.arrived, most));
-        InterlockedAdd(ownSent[64u * j + of], wholeOf(o.sent, most));
-    }
-    GroupMemoryBarrierWithGroupSync();
-}
-
-// The lamps of `lamps` that must be asked on after a surface's first packet, or its first two. Whole light or none, by a
-// quarter of the rays, one to each quarter of the lamp, and by those that the surface asked before (`before`): the others
-// would say so too. In a second view it has asked none, and behind glass asked apart those hold the glass's part: half of
-// the rays then.
-uint unsettled(uint lane, uint lamps, uint packets, float3 before, bool apart) {
-    uint left = lamps;
-    for (uint j = 0; j < kNodeLamps; ++j) {
-        const uint arrived = ownArrived[64u * j + lane], sent = ownSent[64u * j + lane];
-        if ((lamps >> j & 1u) == 0u || sent == 0u) continue;
-        const bool none = arrived == 0u, whole = float(arrived) >= .9999 * float(sent);
-        if (packets == 1u ? g.spare != nullptr && (none && before[j] <= 0.0 || whole && !apart && before[j] >= .9999) : none || whole) left &= ~(1u << j);
-    }
-    return left;
-}
-
-// Those that share on hold four sets of points between them, the others all the same one: others would leave a pattern.
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csOwn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
-    ShadowFrame* f = g.frame;
-#ifdef GLASS
-    const bool back = g.spare != nullptr, apart = f->apart != 0u;  // a second view's are all in front
-#else
-    const bool back = false, apart = false;
-#endif
-    const uint place = 64u * (group.x + g.between.x) + lane;
-    int2 p = 0;
-    Surface s = {};
-    uint what = 0u, lamps = 0u, set = 0u;
-    float3 light = 0.0;
-    if (place < min(g.own[(back ? kOwnThrough : 0u) + kOwnCount], f->list)) {
-        const uint where = kOwnHead + 2u * (back ? f->list - 1u - place : place), at = g.own[where];
-        const uint2 px = uint2(at & 0xffffu, at >> 16);
-        what = g.own[where + 1u];
-        p = int2(px);
-        s = surfaceIn(pixelAt(p), p, what & 3u);
-        if (s.lit) {
-            const Spot spot = spotOf(f, px, s);
-            ownSpot[lane] = spot;
-            for (uint j = 0; j < f->lamps; ++j)
-                if ((what >> (2u + j) & 1u) != 0u && everFaces(f, j, spot)) lamps |= 1u << j;
-            const uint goes = what >> 5 & 3u;
-            set = (goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u) << 16;
-            light = lightOf(ownLight(p, s.index));
-        }
-    }
-    for (uint j = 0; j < kNodeLamps; ++j) {
-        ownArrived[64u * j + lane] = ownSent[64u * j + lane] = 0u;
-#ifdef GLASS
-        clearArrived[64u * j + lane] = clearSent[64u * j + lane] = 0u;
-#endif
-    }
-    const uint all = (f->own + kPacket - 1u) / kPacket;
-    ownAsks[lane] = lamps | 1u << 4 | set;
-    askShared(f, lane);
-    uint left = unsettled(lane, lamps, 1u, light, apart);
-    ownAsks[lane] = left | min(all - 1u, 1u) << 4 | 1u << 12 | set;
-    askShared(f, lane);
-    left = unsettled(lane, left, 2u, light, apart);
-    ownAsks[lane] = left | (max(all, 2u) - 2u) << 4 | 2u << 12 | set;
-    askShared(f, lane);
-#ifdef GLASS
-    if (apart) {
-        uint reached = 0u;  // where nothing arrives there is nothing for the glass to take from
-        for (uint j = 0; j < kNodeLamps; ++j) reached |= ownArrived[64u * j + lane] != 0u ? 1u << j : 0u;
-        ownAsks[lane] = reached | 1u << 4 | set | kClear;
-        askShared(f, lane);
-    }
-#endif
-    if (!s.lit) return;
-    for (uint j = 0; j < f->lamps; ++j) {
-        if ((lamps >> j & 1u) == 0u) continue;
-        const uint at = 64u * j + lane;
-        light[j] = ownSent[at] != 0u ? float(ownArrived[at]) / float(ownSent[at]) : 1.0;
-#ifdef GLASS
-        if (clearSent[at] != 0u) light[j] *= float(clearArrived[at]) / float(clearSent[at]);
-#endif
-    }
-    if (g.spare == nullptr) return keepLight(p, s.index, packLight(light));  // a second view's (from_first.slang)
-    keepLight(p, s.index, packLight(light, what >> 5 & 3u));
-    if (s.index == kFirstSurface) write(width, p, what >> 2 & 7u);
-    else if (roomFor(s.index)) g.spare[2u * s.index + 1u] = what >> 2 & 7u;
-}
-#endif
 // The lamps that a surface goes on to share along this way: where one lamp's edge is narrow and another's is wide, it asks
 // the first for itself, and the other's few rays are nothing without the neighbours'.
 bool3 shares<let down : bool>(int2 p, uint index, uint goes) {

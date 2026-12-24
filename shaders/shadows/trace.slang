@@ -226,11 +226,7 @@ bool stopped<let near : bool>(CastScene scene, float3 from, float3 way, float fa
 }
 // Whether the o-th of a list that csOwn works through adds a group of 64 threads to its dispatch: a thread for each of the
 // first, which are too few to fill the device, and then one for every four, so that each takes several in turn.
-#ifdef COUNTER
 bool opensGroup(uint o) { return (o & (o < 32768u ? 63u : 255u)) == 0u; }
-#else
-bool opensGroup(uint o) { return (o & 63u) == 0u; }
-#endif
 
 // Whether a way comes by the box about what is translucent.
 bool nearGlass(ShadowFrame* f, float3 from, float3 way, float far) {

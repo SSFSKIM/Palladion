@@ -72,6 +72,10 @@ struct SkyFrame {
                       // 0: nothing has moved since
     uint apart;       // csKnots looks light up at every so many pixels each way: 2 or 4
     uint pad0;
+    float3 glassLo;   // what everything translucent that is in the way lies within
+    float pad1;
+    float3 glassHi;
+    float pad2;
     KeyPlace key[2];
     KeyPlace now;     // the view that holds what moves
     MoverBox box[kBoxes];
@@ -733,8 +737,26 @@ uint shareOf(uint2 p) {
 }
 
 #ifndef KEEP
+#ifdef GLASS
+// The translucent layers on a way: the four nearest in their order, and those past them as one that stands where its first
+// does. Of layers in one place the lesser is first, so that all of it is the same in whichever order the structure gives them.
+struct Layers {
+    float at[4], restAt;
+    uint take[4], rest, count;  // `rest`: only of those within the reach
+    uint all;                   // what the sky loses: a sum of whole numbers
+};
+Layers noLayers() {
+    Layers l;
+    [ForceUnroll] for (uint k = 0; k < 4; ++k) l.at[k] = 1e9, l.take[k] = 0u;
+    l.restAt = 1e9, l.rest = l.count = l.all = 0u;
+    return l;
+}
+#endif
 // The nearest thing that blocks a way, and what the translucent ones before it let through. Nothing: `far` stays.
 struct Met {
+#ifdef GLASS
+    Layers layers;
+#endif
     float through, far;
     float fill;  // what comes of a fill: of each thing on the way what it leaves, as much as it is seen from the surface
     float near;  // the first thing of either sort: how sharp an edge it can cast
@@ -754,19 +776,6 @@ uint takes(uint draw, uint triangle, float2 corner, float3x4 placed, float t) {
     const uint word = after(g.frame)[g.frame->through + draw];
     return imaged(word) ? takenAt(uint64_t(g.frame), word, triangle, corner, placed, .11 * t) : word;
 }
-// The translucent layers on a way: the four nearest in their order, and those past them as one that stands where its first
-// does. Of layers in one place the lesser is first, so that all of it is the same in whichever order the structure gives them.
-struct Layers {
-    float at[4], restAt;
-    uint take[4], rest, count;  // `rest`: only of those within the reach
-    uint all;                   // what the sky loses: a sum of whole numbers
-};
-Layers noLayers() {
-    Layers l;
-    [ForceUnroll] for (uint k = 0; k < 4; ++k) l.at[k] = 1e9, l.take[k] = 0u;
-    l.restAt = 1e9, l.rest = l.count = l.all = 0u;
-    return l;
-}
 void add(inout Layers l, float t, uint take, float reach) {
     ++l.count, l.all = min(l.all + take, kTakesAll);
     [ForceUnroll] for (uint k = 0; k < 4; ++k)
@@ -776,6 +785,12 @@ void add(inout Layers l, float t, uint take, float reach) {
             l.at[k] = t, l.take[k] = take, t = u, take = other;
         }
     if (t < reach) l.restAt = min(l.restAt, t), l.rest = min(l.rest + take, kTakesAll);
+}
+// Whether a way comes by what is translucent at all, before `end`.
+bool nearGlass(float3 from, float3 way, float end) {
+    const float3 slope = select(abs(way) < 1e-12, float3(1e-12), way);
+    const float3 a = (g.frame->glassLo - from) / slope, b = (g.frame->glassHi - from) / slope, near = min(a, b), beyond = max(a, b);
+    return max(max(near.x, near.y), max(near.z, 0.0)) <= min(min(beyond.x, beyond.y), min(beyond.z, end));
 }
 // Those before `end`.
 Layers layersTo(CastScene scene, float3 from, float3 way, float end, float reach) {
@@ -791,20 +806,44 @@ Layers layersTo(CastScene scene, float3 from, float3 way, float end, float reach
     return l;
 }
 #endif
+#ifdef GLASS
+static const bool kSolid = true;  // the translucent are asked by themselves
+#else
+static const bool kSolid = false;
+#endif
 // What of a fill a thing that lets nothing through leaves where it stands `t` off.
 float leaves(float t, float reach) { return t < reach ? .5 * t / reach : 1.0; }
+#ifdef GLASS
+// What the layers before `far` let through of the sky and of a fill, of which what is behind them leaves so much.
+void letPast(Layers l, float reach, inout Met o) {
+    float seen = 1.0, fill = 0.0;
+    uint took = l.count > 4u ? l.all : 0u;
+    for (uint k = 0; k < 4u; ++k) {
+        if (l.at[k] >= o.far) break;
+        if (l.count <= 4u) took = min(took + l.take[k], kTakesAll);
+        fill += seen * (1.0 - lets(l.take[k])) * leaves(l.at[k], reach), seen *= lets(l.take[k]);
+    }
+    if (l.restAt < o.far) fill += seen * (1.0 - lets(l.rest)) * leaves(l.restAt, reach), seen *= lets(l.rest);
+    o.fill = fill + seen * o.fill, o.through = lets(took);
+}
+#endif
 Met meet(CastScene scene, float3 from, float3 way) {
     const RayDesc r = rayOf(from, way, 1e6);
     Met o;
     o.through = 1.0, o.far = 1e9, o.near = 1e9;
     const float reach = g.frame->reach;
+    const float met = nearest<false, kSolid>(scene, r, g.frame->mask);
+    o.blocked = met >= 0.0;
+    if (o.blocked) o.far = met;
 #ifdef GLASS
-    // Layers count only before what blocks, which is known last: a few wait for it, and past those the way is asked again.
+    // What is opaque first, by the device alone; then the translucent before it, one by one, where the way comes by any.
     Layers l = noLayers();
-    RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, r);
-    while (q.Proceed())
-        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
+    bool shut = false;
+    if (nearGlass(from, way, o.far)) {
+        RayQuery<RAY_FLAG_CULL_OPAQUE> q;
+        q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, o.blocked ? met : r.TMax));
+        while (q.Proceed()) {
+            if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
             const float t = q.CandidateTriangleRayT();
             const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), t);
             if (take == 0u) continue;
@@ -815,29 +854,30 @@ Met meet(CastScene scene, float3 from, float3 way) {
             add(l, t, take, reach);
             o.near = min(o.near, t);
         }
-    o.blocked = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-    if (o.blocked) o.far = q.CommittedRayT();
-#else
-    const float met = nearest<false>(scene, r, g.frame->mask);
-    o.blocked = met >= 0.0;
-    if (o.blocked) o.far = met;
+        shut = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+        if (shut) o.blocked = true, o.far = q.CommittedRayT();
+    }
 #endif
     if (o.blocked) o.near = min(o.near, o.far);
     o.fill = leaves(o.far, reach);
 #ifdef GLASS
-    if (l.count > 4u) l = layersTo(scene, from, way, o.far, reach);
-    float seen = 1.0, fill = 0.0;
-    uint took = l.count > 4u ? l.all : 0u;
-    for (uint k = 0; k < 4u; ++k) {
-        if (l.at[k] >= o.far) break;
-        if (l.count <= 4u) took = min(took + l.take[k], kTakesAll);
-        fill += seen * (1.0 - lets(l.take[k])) * leaves(l.at[k], reach), seen *= lets(l.take[k]);
-    }
-    if (l.restAt < o.far) fill += seen * (1.0 - lets(l.rest)) * leaves(l.restAt, reach), seen *= lets(l.rest);
-    o.fill = fill + seen * o.fill, o.through = lets(took);
+    if (shut && l.count > 4u) l = layersTo(scene, from, way, o.far, reach);  // some may stand behind what is shut
+    letPast(l, reach, o);
+    o.layers = l;
 #endif
     return o;
 }
+#ifdef GLASS
+// What stands in a way is what stands still there and what moves there: the layers of the one between those of the other.
+Met joined(CastScene scene, Met still, Met moving, float3 from, float3 way) {
+    if (still.layers.count + moving.layers.count > 4u) return meet(scene, from, way);
+    Met o = still.far <= moving.far ? still : moving;
+    o.near = min(still.near, moving.near), o.fill = leaves(o.far, g.frame->reach);
+    for (uint k = 0; k < moving.layers.count; ++k) add(still.layers, moving.layers.at[k], moving.layers.take[k], g.frame->reach);
+    letPast(still.layers, g.frame->reach, o);
+    return o;
+}
+#endif
 
 struct Rays {
     Found sum;
@@ -866,9 +906,12 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a,
         if (!m.blocked && m.through >= 1.0) return;
         Met still;
         still.through = still.fill = 1.0, still.far = still.near = 1e9, still.blocked = false;
+#ifdef GLASS
+        still.layers = noLayers();
+#endif
         if ((g.frame->flags & kOpen) == 0u) still = meet(g.still, from, way);
 #ifdef GLASS
-        const Met both = meet(g.scene, from, way);  // the layers of the one stand between those of the other
+        const Met both = joined(g.scene, still, m, from, way);
 #else
         const Met both = still.far <= m.far ? still : m;
 #endif
