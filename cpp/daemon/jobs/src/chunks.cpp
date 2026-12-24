@@ -120,22 +120,22 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   Drawn out;
   const bool loop_alone = ipc::frame_path_from_env() == ipc::FramePath::Loop;
   const std::string overlay = overlay_name(a.settings);
-  // The frame cache is the present renderer's. What only the loop draws goes to it on a Mac too, and of a film's shots those
+  const bool its_overlay = !overlay.empty() && overlay != ipc::kTodaysOverlay;  // a 2D function asked for by name: the loop's or nobody's
+  // The frame cache is the present renderer's. What only the loop draws goes to it all the same, and of a film's shots those
   // that hold it.
-  std::string only;
-  for (const ChunkPackage& p : a.packages)
-    if (by.empty() && only.empty()) only = the_loops_alone(p.facts, [&] { return loop_traces_rays(a.q.roots.cache); });
-  const bool needed = !only.empty();
-  const bool by_loop = by == kLoop || loop_alone || (by.empty() && (deep || needed || (ipc::kLoopByDefault && !cache_write)));
-  if (needed && by.empty() && !ipc::kLoopByDefault)
-    std::fprintf(stderr, "palladiond: the frame loop draws this video: %s\n", only.c_str());
-  if (chosen_here) a.bits = a.sink == "hardware" && finished(a.settings) && (by_loop || kPresentStreamsTen) ? 10 : 8;
+  const bool needed = by.empty() && std::ranges::any_of(a.packages, [&](const ChunkPackage& p) {
+    return !the_loops_alone(p.facts, [&] { return loop_traces_rays(a.q.roots.cache); }).empty();
+  });
+  const bool ten = a.sink == "hardware" && finished(a.settings);  // its samples' bits, unless the request says
+  const bool sooner = !its_overlay && !(ten && chosen_here && !kPresentStreamsTen) &&  // not at the price of two bits
+                      std::ranges::all_of(a.packages, [](const ChunkPackage& p) { return p.facts.sooner_by_present; });
+  const bool by_loop = by == kLoop || loop_alone || (by.empty() && (deep || needed || !(cache_write || sooner)));
+  if (chosen_here) a.bits = ten && (by_loop || kPresentStreamsTen) ? 10 : 8;
   out.may_shorten = chosen_here && a.bits == 10;
   if (by_loop) {
     require_drawable(a, true);
     out.by = kLoop, out.bits = a.bits;
-    // A 2D function that was asked for by name is the loop's or nobody's, and so are samples of 10 bits.
-    out.may_refuse = by.empty() && !loop_alone && !deep && (overlay.empty() || overlay == ipc::kTodaysOverlay);
+    out.may_refuse = by.empty() && !loop_alone && !deep && !its_overlay;  // samples of 10 bits asked for are the loop's too
     try {
       out.path = loop_chunks(a);
       loop_makes_videos(true);
