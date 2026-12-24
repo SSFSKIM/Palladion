@@ -46,14 +46,18 @@ Target target_of(const FrameData&, std::uint32_t width, std::uint32_t height);
 void upload(const void* frame, std::uint32_t step, const Target&, std::span<std::byte> uniforms, std::span<std::byte> records);
 /// Its light at `light`, where a view is lit as at another step than its own.
 void light_at(const void* frame, std::uint32_t light, std::span<std::byte> uniforms);
+/// The colours and materials of another step than the draws' places.
+void materials_at(const void* frame, std::uint32_t step, std::span<std::byte> records);
 void record(graph::RecordContext&, const Pipelines&, std::uint32_t step, const Target&);
 /// The same once more in some of its tiles, over what is there: what a pixel shows without its nearest draw. Its pass's
-/// uses are the first one's, the colour ReadWrite, and these two. `nearest`: the texture of the draws' codes; `tiles`: a
+/// uses are the first one's, the colour ReadWrite, and these two. With kAll it is that view itself in those tiles, and nothing
+/// that can be read in the others, whose depth is the nearest there is; the colour is then a Write. `nearest`: the texture of the draws' codes; `tiles`: a
 /// draw's four words, four others, and the tiles of 16 px, by their place in the view's rows.
 struct Under {
   gpu::Pipeline* open;
   std::uint32_t nearest, tiles;
 };
+inline constexpr std::uint32_t kAll = ~0u;  // for `nearest`, with a pipeline of the opaque raster: nothing is left out
 gpu::RenderPipelineDesc open_pipeline(std::string label), under_pipeline(std::string label);
 void record_under(graph::RecordContext&, const Pipelines&, std::uint32_t step, const Target&, const Under&);
 

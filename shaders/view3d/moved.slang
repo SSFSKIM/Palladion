@@ -12,13 +12,14 @@ struct MovedPush {
     DrawMotion* draws;
     uint* chunks;    // view3d::chunk_draws' words
     uint4* rest;     // Surfaces', whose textures are below
-    List* own;       // the tile's list, row after row; csMovedUnder's: the tiles, x | y << 16
+    List* own;       // the tile's list, row after row, and with `layers` 2 the transparent layer's, which begins as the same
     uint2 size;
     float scale;     // of the way between the two ends, where the later one is short of the interval's
     float tolerance; // px between motions that count as one
     float2 depth;    // the raster's depth at a distance (view3d::raster_depth)
     uint perspective;
-    uint pad;
+    uint layers;
+    uint* tiles;     // the tiles that the view is drawn in, x | y << 16 after eight words, or null: all of them
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
@@ -57,13 +58,17 @@ float2 moved<let shapes : bool>(int2 xy) {
     return motion;
 }
 void tile<let shapes : bool>(uint2 group, uint2 place, uint i) {
+    const uint2 tiles = (g.size + 15u) / 16u;
+    if (g.tiles != nullptr) group = uint2(g.tiles[8u + group.x] & 0xffffu, g.tiles[8u + group.x] >> 16u);
     const uint2 xy = group * 16u + place;
     const bool ours = all(xy < g.size);
     if (i == 0u) sharedGlass = 0u;
     sharedMotion[i] = 0u;
     if (ours) sharedMotion[i] = packed(moved<shapes>(int2(xy)));
     GroupMemoryBarrierWithGroupSync();
-    distinct(i, ours, kMost, g.tolerance, g.own + group.y * ((g.size.x + 15u) / 16u) + group.x);
+    const uint at = group.y * tiles.x + group.x;
+    distinct(i, ours, kMost, g.tolerance, g.own + at);
+    if (i == 0u && g.layers > 1u) g.own[2u * tiles.x * tiles.y + at] = g.own[at];
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]
@@ -73,7 +78,7 @@ void csMoved(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_G
 void csMovedShapes(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true>(gid.xy, lid.xy, i); }
 
 void under<let shapes : bool>(uint group, uint2 place) {
-    const uint at = ((uint*)g.own)[8u + group];
+    const uint at = g.tiles[8u + group];
     const uint2 xy = uint2(at & 0xffffu, at >> 16u) * 16u + place;
     if (all(xy < g.size)) moved<shapes>(int2(xy));
 }
