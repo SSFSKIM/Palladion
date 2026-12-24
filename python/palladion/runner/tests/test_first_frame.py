@@ -94,6 +94,44 @@ def test_a_frame_that_the_rest_of_the_script_changes_is_drawn_again(run) -> None
     assert report["first_frame"]["same"] is False and "the script goes on to change this frame" in said
 
 
+def test_the_picture_is_the_scene_that_is_run(run) -> None:
+    other = "b = Circle()\nt = Scene(fps=10); t.add(b); t.play(b.animate.shift(UP)); s = t\n"
+    status, report, drawn, said, *_ = run(other + PLAY.replace("a.", "b."), *AT)
+    assert status == 0, said
+    assert report["first_frame"]["same"] is True and "plays" not in report["first_frame"]
+    assert drawn[-1][1] == run(other + PLAY.replace("a.", "b."), "--at", "0.5", "--no-cache")[2][-1][1]
+
+
+def test_a_run_of_another_script_draws_that_ones(run, tmp_path) -> None:
+    (tmp_path / "other.py").write_text("")
+    body = HEAD + PLAY + f"s.wait(1)\npalladion.run(s, script={str(tmp_path / 'other.py')!r})\n"
+    status, report, drawn, said, *_ = run("", *AT, script=body)
+    assert status == 0 and (tmp_path / "at/other.frame.png").exists(), said
+    assert "plays" not in report["first_frame"]
+
+
+def test_what_a_script_that_fails_leaves(run) -> None:
+    """No package of the copy's (`run` looks), whether its picture was there first or not."""
+    wait = "import time; time.sleep(3)\n"
+    assert run(wait + "raise SystemExit(3)\n", *AT)[0] == 3
+    assert run("raise SystemExit(3)\n", *AT)[0] == 3
+
+
+def test_a_warning_shown_once_is_not_shown_again(run) -> None:
+    before = "import warnings\ndef f(): warnings.warn('look')\nf()\n"
+    assert run("f()\n", *AT, before=before)[3].count("UserWarning: look") == 1
+
+
+def test_the_length_a_write_counts_is_not_asked_for_while_the_script_runs(run) -> None:
+    before = """real = Write._from_length
+asked = []
+Write._from_length = lambda self: asked.append(1) or real(self)
+s.play(Write(Text("one")))
+print(len(asked))
+"""
+    assert run("", "--at", "8", before=before)[4] == run("", before=before)[4]
+
+
 @pytest.mark.parametrize("before", [
     "other = Scene()\n",  # which of them is run is not known yet
     "Film = None\n",  # `--at` may be the film's time
@@ -198,6 +236,7 @@ def test_a_script_that_ignores_its_children(run) -> None:
 
 def test_a_script_with_many_files_open(run) -> None:
     """Whichever of the two draws it: the client itself does not take a socket above 1024."""
+    run("")  # a daemon runs already
     status, _, drawn, said, *_ = run("", *AT, before="""import resource
 soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
 resource.setrlimit(resource.RLIMIT_NOFILE, (min(hard, 4096) if hard > 0 else 4096, hard))

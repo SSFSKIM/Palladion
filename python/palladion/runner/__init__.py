@@ -1588,12 +1588,12 @@ def _constructed(runner: Runner, scene, script: Path, out: Path, flags: argparse
         raise
 
 
-_run: tuple | None = None  # the scene that is run, or will be, its flags and its runner (`runner_of`)
+_run: tuple | None = None  # what is run, or will be: the scene, its flags, script and output, and its runner
 
 
-def runs(scene, flags: argparse.Namespace) -> bool:
-    """Whether `scene`'s runner is made, for the command line `flags`."""
-    return _run is not None and _run[0] is scene and _run[1] == flags
+def runs(scene, *how) -> bool:
+    """Whether `scene`'s runner is made, for these flags, this script and this output."""
+    return _run is not None and _run[0] is scene and _run[1:4] == how
 
 
 def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) -> Runner:
@@ -1606,8 +1606,8 @@ def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) ->
     # the scene's store may not bind a narration differently from it (`_rebound`).
     store = getattr(scene, "selected_blob_store", None)
     blob_root = flags.blob_root if flags.blob_root is not None else (store.root if store is not None else None)
-    if runs(scene, flags):
-        runner = _run[2]
+    if runs(scene, flags, script_path, out):
+        runner = _run[4]
         if runner.client is not None and (runner.blob_root, runner.needs_blobs) != (blob_root, bool(core.blobs)):
             runner.client.close()  # the script named its store since
             runner.client = None
@@ -1616,7 +1616,12 @@ def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) ->
     runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent), blob_root=blob_root,
                     needs_blobs=bool(core.blobs), shutter=(flags.shutter_angle, flags.shutter_steps),
                     look=flags.look or "")
-    _run = scene, flags, runner
+    if _run is not None and _run[4].first is not None:  # begun by the plays of a scene that is not the one run
+        _run[4].first.stop()
+        _run[4].first = None
+        if _run[4].client is not None:
+            _run[4].client.close()
+    _run = scene, flags, script_path, out, runner
     return runner
 
 
@@ -1721,6 +1726,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if provide:
                 set_measure_provider(DaemonMeasure(runner.connect, runner.measured(script_path)))
             to_wire = functools.partial(scene.to_wire, for_build=True) if scene is not core else scene.to_wire
+            if measuring is not None and runner.client is not None:  # connected by the plays, maybe before it
+                runner._same_build(runner.client)
             if flags.at is not None and (runner.first is None or runner.first.failed()):  # else begun by the plays
                 alone = to_wire if scene is core else functools.partial(to_wire, last=True)  # its copy ends with it
                 runner.first_frame(alone, out / f"{stem}.frame.png", flags.preset, size, flags.at, cache=cache)

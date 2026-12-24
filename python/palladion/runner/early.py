@@ -35,11 +35,11 @@ class Early:
         self.plays += 1
         try:
             self.end = self._end(item, self.end)
-        except _Unknown:
-            return False
-        if self.end * self.scene.frame_rate < self.after:
-            return True
-        self._start()
+            if self.end * self.scene.frame_rate < self.after:
+                return True
+            self._start()
+        except Exception:  # noqa: BLE001 - nothing here is the script's to meet: the frame comes at its end
+            pass
         return False
 
     def _end(self, item, start: Fraction) -> Fraction:
@@ -55,12 +55,21 @@ class Early:
                 raise _Unknown
             start += self._frames(Fraction(item.entry["media"]["duration_flicks"], FLICKS_PER_SECOND))
         else:
-            kind, seconds = item.length[:2]
+            kind, seconds = self._length(item)
             if kind != "fixed" and item._until is None:
                 raise _Unknown  # its length can follow from what is played later
             start += self._frames(Fraction(seconds))
         self.ends[id(item)] = first, start
         return start
+
+    @staticmethod
+    def _length(item) -> tuple:
+        """What `item` was given as its length. One that would be counted when it is first read (a `Write`'s) is not
+        read here, where the script has not asked for it: it is a second at the least."""
+        given = vars(item).get("length") or vars(item).get("_length")
+        if given is None and not isinstance(getattr(type(item), "length", None), property):
+            raise _Unknown
+        return given[:2] if given is not None else ("fixed", 1)
 
     def _frames(self, seconds: Fraction) -> Fraction:
         """The whole frames in `seconds`: a length between two may be given either."""
@@ -102,6 +111,6 @@ def of(scene) -> Early | None:
         return None
     if flags.at is None or flags.scene or flags.rehearse or flags.blob_root is not None:
         return None
-    if R.in_control and not R.runs(scene, flags):  # `run` was given another command line
+    if R.in_control and not R.runs(scene, flags, path, out):  # `run` was given another command line
         return None
     return Early(scene, flags, path, out)

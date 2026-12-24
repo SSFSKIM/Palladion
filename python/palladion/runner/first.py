@@ -24,6 +24,14 @@ import time
 import warnings
 
 
+def _quiet():
+    """Without the warning of a fork with threads: they are the libraries', which provide for it. Nothing where it is
+    ignored anyway, as it is by default: a change of the filters has every warning shown once said once more."""
+    first = next((f[0] for f in warnings.filters if f[1] is None and f[3] is None and not f[4]
+                  and issubclass(DeprecationWarning, f[2])), "default")
+    return contextlib.nullcontext() if first == "ignore" else warnings.catch_warnings(action="ignore")
+
+
 class FirstFrame:
     def __init__(self, runner, to_wire, at, clients, draw, said):
         """Starts the copy, for the frame at `at` seconds, whose wire `to_wire(at=at)` gives. `clients`
@@ -39,8 +47,7 @@ class FirstFrame:
         try:
             fds += os.pipe()  # the copy's report
             fds += os.pipe()  # held open by this process alone, for the copy to see it go
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")  # of a fork with threads: the libraries', which provide for it
+            with _quiet():
                 self._pid = os.fork()
         except OSError as e:
             for fd in fds:
@@ -99,12 +106,24 @@ class FirstFrame:
                 self.report["none"] = "the build refused its package"
         except Exception as e:  # noqa: BLE001 - the whole build meets it too, or it is this one's alone
             self.report["none"] = f"{type(e).__name__}: {e}"
+        finally:  # here: a script that ends before its run never asks for the result
+            package.unlink(missing_ok=True)
 
     def failed(self) -> bool:
         """Whether it is known by now that the copy gives no picture."""
-        if self._pid and select.select([self._read], [], [], 0)[0]:
-            self.result()
+        if self._pid:
+            poll = select.poll()
+            poll.register(self._read, select.POLLIN | select.POLLHUP)
+            if poll.poll(0):
+                self.result()
         return not self._pid and "none" in self.report
+
+    def stop(self) -> None:
+        """Ends the copy, whose picture is another scene's than the one that is run."""
+        if self._pid:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(self._pid, signal.SIGKILL)
+            self.result()
 
     def result(self) -> dict:
         """The copy's report, once it is over. It has less to do than this process, so one that
