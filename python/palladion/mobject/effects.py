@@ -26,6 +26,7 @@ A blurred object is not drawn itself (its node is a source, `Part.Source`): its 
 from __future__ import annotations
 
 import math
+import weakref
 from dataclasses import dataclass, fields, replace
 from typing import NamedTuple
 
@@ -292,6 +293,18 @@ def tie(h) -> None:
 
 
 # -- an object that turns into another ------------------------------------------------------------------------------------
+_THROWN: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # an object's node -> the `CastShadow`s of it
+
+
+def throws(h, shadow) -> None:
+    """Notes that `shadow`, a `CastShadow`, is of `h`."""
+    _THROWN.setdefault(h.node, weakref.WeakSet()).add(shadow)
+
+
+def thrown(node) -> list:
+    return list(_THROWN.get(node, ()))
+
+
 def join(stand, source, target) -> None:
     """Gives `stand`, the handle of what is drawn while `source` turns into `target`, what the two cast."""
     ends = [{} if h is None else h.__dict__.get("_casts") or {} for h in (source, target)]

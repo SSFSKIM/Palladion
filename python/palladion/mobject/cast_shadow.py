@@ -4,7 +4,8 @@ It is the object's own picture in one colour, blurred, on two paths that hold no
 a crisp one over it. The engine carries the picture from where the object is and what fades it (package.fbs SoftPicture), so
 whatever the object does the shadow does. What turns the object into its shadow is an affine map of the scene, `M`: larger
 about the lamp, or flat along the ground. The picture's own turn, size and shift, in the coordinates of a path that is
-itself turned, make any such map: the path's turn `U` gives `U R S U^-1 = M`."""
+itself turned, make any such map: the path's turn `U` gives `U R S U^-1 = M`. `U` is the path's turn in the scene, so what
+turns, sizes or shifts the shadow's layer, as a group of all of it does, is taken out of what the path and its picture hold."""
 
 from __future__ import annotations
 
@@ -45,8 +46,9 @@ class CastShadow(Layer):
     point. `P.CastShadow(girl, ground=-2.5)` lies on the ground from that height on: `lean` to the right for each unit she is
     high, and `length` units up the picture for each, or down where that is negative.
 
-    Both follow the object, the lamp and the ground at every instant. `size`, `lean`, `length` and `blur` are trackers:
-    `shadow.size.animate.set_value(1.6)`. `offset` pushes it by itself. `clip=` holds it to a shape, as a layer's does."""
+    Both follow the object, the lamp and the ground at every instant, and where those are is where it lies: a shift or a
+    turn said of the shadow itself does nothing, but `offset=` pushes it. `size`, `lean`, `length` and `blur` are trackers:
+    `shadow.size.animate.set_value(1.6)`. `clip=` holds it to a shape, as a layer's does."""
 
     def __init__(self, mobject, lamp=None, *, ground=None, size=1.36, lean=.6, length=.35, blur=.16, offset=(0, 0),
                  color="#000000", opacity=.5, clip=None, blend: str = "normal", z_index: float = 0, key: str | None = None):
@@ -64,15 +66,17 @@ class CastShadow(Layer):
             node.fill_opacity = share
             parts.append(SVGShape(node, np.zeros((0, 3)), ()))
         super().__init__(*parts, opacity=opacity, clip=clip, blend=blend, z_index=z_index, key=key)
+        color = effects._one_color("a shadow", color)
         for p in parts:
             p.set_fill(color)
+        effects.throws(mobject, self)
         x0, y0 = (fold(v) for v in tuple(offset)[:2])
         self.blur = ValueTracker(effects._number("a shadow's blur", blur))
         if lamp is not None:
             x, y = _point("a lamp", lamp)
             self.size = ValueTracker(effects._number("a shadow's size", size))
             k = self.size.value
-            self._lay(nodes, 0.0, 0.0, (k, k), (x * (1 - k) + x0, y * (1 - k) + y0), (abs(k), abs(k)))
+            self._lay(nodes, 0.0, 0.0, (k, k), (k, 0.0, 0.0, k), (x * (1 - k) + x0, y * (1 - k) + y0), (abs(k), abs(k)))
             return
         g = _point("the ground", ground)[1] if isinstance(ground, Mobject) else effects._number("the ground", ground, None)
         self.lean = ValueTracker(effects._number("a shadow's lean", lean, None))
@@ -82,15 +86,19 @@ class CastShadow(Layer):
         q0, r0 = X.sqrt((1 + h) * (1 + h) + a * a) / 2, X.sqrt((1 - h) * (1 - h) + a * a) / 2
         one, two = X.arctan2(a, 1 - h), X.arctan2(-a, 1 + h)
         p = (two - one) / 2
-        c, s = X.cos(p), X.sin(p)
-        tx, ty = x0 - a * g, g * (1 - h) + y0
-        self._lay(nodes, -p, two, (q0 + r0, q0 - r0), (c * tx - s * ty, s * tx + c * ty), (1.0, X.sqrt(a * a + h * h)))
+        self._lay(nodes, -p, two, (q0 + r0, q0 - r0), (1.0, 0.0, a, h), (x0 - a * g, g * (1 - h) + y0),
+                  (1.0, X.sqrt(a * a + h * h)))
 
-    def _lay(self, nodes, turn, own, size, shift, grown) -> None:
-        source = nodes[0].fill_paint.node.source
+    def _lay(self, nodes, turn, own, size, m, t, grown) -> None:
+        """Writes the map `m` (in columns) and `t` of the scene into the nodes: as its two turns and the sizes between them."""
+        source, up = nodes[0].fill_paint.node.source, self.node
+        a, b, dx, dy = (up.read_world(k) for k in (0, 1, 12, 13))
+        x, y = m[0] * dx + m[2] * dy + t[0] - dx, m[1] * dx + m[3] * dy + t[1] - dy
+        c, s, r = X.cos(turn), X.sin(turn), X.maximum(X.sqrt(a * a + b * b), 1e-9)
+        shift = ((c * x + s * y) / r, (c * y - s * x) / r)
         wide = [self.blur.value / (X.maximum(abs(source.read("scale", k)), effects._LEAST) * X.maximum(grown[k], .1)) for k in (0, 1)]
         for node, (_, share) in zip(nodes, _TWO, strict=True):
             paint = node.fill_paint.node
-            node.angle = turn
+            node.angle = turn - X.arctan2(b, a)
             paint.angle, paint.scale, paint.translation = own, (*size, 1.0), (*shift, 0.0)
             paint.blur_sigma = tuple(share * w for w in wide)

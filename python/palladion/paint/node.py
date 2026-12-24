@@ -374,14 +374,23 @@ def check_pair(node, a: Paint, b: Paint) -> None:
                                   "placing it")
 
 
+def _tinted(node, part: str, paint) -> bool:
+    """Is it a shadow's picture that paints it, which has one colour? Another paint for it is refused."""
+    use = paint_of(node, part)
+    if use is None or not isinstance(use.node, SoftPicture) or not use.node.tinted:
+        return False
+    if isinstance(paint, Paint):
+        raise NotImplementedError(f"a shadow has one colour, not {paint!r}")
+    return True
+
+
 def put(node, part: str, paint) -> None:
     """The base of `node`'s `part`: a gradient, a picture or a colour, laid so that it can turn into all that `expect` noted."""
+    if _tinted(node, part, paint):
+        return None
     own = [paint] if isinstance(paint, Paint) else []
     every = own + [g for _, g in _LATER.get(node, {}).get(part, [])]
     if not every:
-        use = paint_of(node, part)
-        if use is not None and isinstance(use.node, SoftPicture) and use.node.tinted:
-            return None  # a shadow's picture is drawn in the colour
         return remove(node, part)
     for g in every[1:]:
         check_pair(node, every[0], g)
@@ -402,6 +411,8 @@ def listed(node, part: str) -> Gradient | None:
 def expect(node, part: str, gradient, line: int) -> None:
     """An animation made at `line` (its `_made_seq`) will paint the `part` of `node` with `gradient`, or a picture or a
     colour."""
+    if _tinted(node, part, gradient):
+        return
     now, use = given(node, part), paint_of(node, part)
     if isinstance(now, ImagePaint) or isinstance(gradient, ImagePaint):
         if not (isinstance(now, Paint) and isinstance(gradient, Paint)):

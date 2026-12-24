@@ -388,6 +388,18 @@ class Morphing(ManimAnimation):
                 "run of adjacent members separately (one morph per run, in an AnimationGroup), or add the members "
                 "next to each other")
 
+    def _check_thrown(self, compiler, item) -> None:
+        """Refuses to have the drawn node stand for one whose picture a shadow on a wall or on the ground is of
+        (`P.CastShadow`), which would be gone with it: a layer's picture has the drawn node in it."""
+        if self._replaced() is self.target_mobject:  # a copy of the source: that stays
+            return
+        for n in own_nodes([self._replaced()], type(item).__name__):
+            if any(s.node.parent is not None and not _taken_off(compiler, item, s.node) for s in _effects.thrown(n)):
+                raise NotImplementedError(
+                    f"{type(item).__name__} at {item.site[0]}:{item.site[1]}: a `P.CastShadow` is of {self._replaced()!r}, and "
+                    "would be gone once that turns into another shape. Put the shape in a layer and make the shadow of that: "
+                    "`man = P.Layer(shape)`, `P.CastShadow(man, ...)`")
+
     def _refuse_no_points(self, bare: list):
         """SUBJECT_GEOMETRY_UNAVAILABLE at the author's line for the ends of a pair
         (`(side, handle)`) drawn by a node with no control points, naming the form that
@@ -725,6 +737,7 @@ class Morphing(ManimAnimation):
         """`_check` for the timeline's item `item`, which plays these pairs (this
         animation, or one that holds it)."""
         self._check_adjacent(compiler, item)
+        self._check_thrown(compiler, item)
         writers, before = compiler.writers, compiler.before
         what, site = type(item).__name__, item.site
         seen: set[int] = set()
