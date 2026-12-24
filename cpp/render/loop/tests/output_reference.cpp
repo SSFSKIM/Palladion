@@ -204,6 +204,26 @@ Rgb sited(const Picture& p, std::uint32_t x, std::uint32_t y, OutputTransform t)
 
 }  // namespace
 
+double extended_srgb(double x) { return x < 0 ? -encoded(-x) : encoded(x); }
+double extended_linear(double e) {
+  const double a = std::abs(e), d = a <= 0.04045 ? a / 12.92 : std::pow((a + 0.055) / 1.055, 2.4);
+  return e < 0 ? -d : d;
+}
+
+Picture mix(const Picture* first, const Picture* second, std::uint32_t width, std::uint32_t height, const float colour[3],
+            std::uint32_t weight, std::uint32_t of) {
+  Picture out{width, height, std::vector<float>(std::size_t(width) * height * 4, 1.0f)};
+  const double w = double(weight) / of;
+  for (std::uint32_t y = 0; y < height; ++y)
+    for (std::uint32_t x = 0; x < width; ++x)
+      for (int c = 0; c < 3; ++c) {
+        const auto value = [&](const Picture* p) { return p ? extended_srgb(p->at(x, y)[c]) : double(colour[c]); };
+        const double a = value(first), b = value(second);
+        out.rgba[(std::size_t(y) * width + x) * 4 + std::size_t(c)] = float(extended_linear(a + (b - a) * w));
+      }
+  return out;
+}
+
 float srgb_value(float linear) {
   static const auto chords = make_chords();
   const float x = linear > 0.0f ? std::min(linear, 1.0f) : 0.0f;
