@@ -71,6 +71,19 @@ def test_a_shot_whose_passes_disagree_stands_with_the_second_quickest_of_four():
         unseen.settle(reading(a=10.), "x", [reading(a=12.)])
 
 
+def test_the_newest_landings_tables_go_by_the_first_video_and_leave_out_what_was_not_read():
+    row = lambda first, *later: dict(first=dict(seconds=first), masters=[dict(seconds=s, frames=9000) for s in later])
+    shots = dict(a=dict(family="science"), b=dict(family="science"))
+    small, large = "1920x1080", "3840x2160"
+    before = dict(shots=shots, sizes={small: {n: dict(nothing=dict(plan_s=1., draw_s=2., join_s=1.), masters=row(0, 2., 2.)["masters"]) for n in "ab"}})
+    now = dict(shots=shots, sizes={small: dict(a=row(3., 1., 1.), b=row(7., 5., 5.)), large: dict(a=row(9., 8., 8.))})
+    unseen.settle(now, small, [dict(sizes={small: dict(a=row(4., 1., 1.05))})])
+    assert now["sizes"][small]["a"]["firsts"] == [3., 4.]
+    lines = unseen.landings(before, now, dict(shots=dict(b=shots["b"]), sizes={small: dict(b=row(2., 1., 1.))}))
+    assert "| science | 10 | 8.0 | **10.5** | 6.0 | 5.5 | – | – |" in lines  # 4K has one of the two: no figure of the family's
+    assert lines[-2:] == ["| `a` | 4.0 | **3.5** | 1.0 | has none | 9.0 | 8.0 |", "| `b` | 4.0 | **7.0** | 5.0 | 2.0 | – | – |"]
+
+
 def test_a_reading_in_parts_is_packed_whole_and_one_of_two_trees_refused(tmp_path, monkeypatch):
     about = dict(a=dict(family="science"), b=dict(family="science"), c=dict(family="3D with light"))
     (tmp_path/"sets/9").mkdir(parents=True)

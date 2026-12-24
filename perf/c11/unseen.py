@@ -5,6 +5,7 @@
     tools/env python3 -B -m perf.c11.unseen pictures DIRECTORY    # untimed, on any machine: that reading's flat pictures against the exact area
     python3 -B -m perf.c11.unseen pack SET DIRECTORY ...    # readings of one tree, a size each, into the set's record
     python3 -B -m perf.c11.unseen score DIRECTORY    # a reading's, or a set's
+    python3 -B -m perf.c11.unseen landings SET BEFORE NOW SHARP    # the newest landing's page
 
 A set is unseen/SET/set.json, {"tree": ..., "shots": {NAME: {"family": ..., "topic": ...}}}, and for each name a directory with
 scene.py as its writer left it and changed.py, the same after the change they were asked for."""
@@ -315,6 +316,8 @@ def settle(record, size, passes):
             if max(found[0], found[-1]) > 1.1*min(found[0], found[-1]):
                 require(len(found) == 4, f"{name}: {found} don't agree")
                 record["sizes"][size][name] = rows[1]
+            if len(new := sorted(r["first"]["seconds"] for r in rows if "first" in r)) > 1:
+                record["sizes"][size][name]["firsts"] = new
             record.setdefault("passes", {})[name] = found
 
 
@@ -348,8 +351,11 @@ def five_minutes(row):
 
 
 def newly(row):
-    """Seconds of the first video of a scene, by a daemon that has made others. The first set's 1080p readings timed it inside the whole command only."""
-    return row["first"]["seconds"] if "first" in row else sum(row["nothing"][k] for k in ("plan_s", "draw_s", "join_s"))
+    """Seconds of the first video of a scene, by a daemon that has made others: the mean of the passes. The first set's readings before the
+    forty-ninth timed it inside the whole command only."""
+    if "first" in row:
+        return mean(row.get("firsts", (row["first"]["seconds"],)))
+    return sum(row["nothing"][k] for k in ("plan_s", "draw_s", "join_s")) if "nothing" in row else None
 
 
 def firsts(*records):
@@ -440,6 +446,29 @@ def again(judged, later, sharp):
     return out
 
 
+def landings(before, now, sharp):
+    """The newest landing's page: five minutes of each family and a video of each shot, the first time, as a user gets them, beside the landing
+    `before`; then again, without the blur that 3D has, and at 4K. `sharp` holds the shots that have blur."""
+    small, large = WHOLE[0], "3840x2160"
+    frames = lambda rows: sum(r["masters"][0]["frames"] for r in rows)
+    cell = lambda v: "–" if v is None else f"{v:.0f}" if v >= 100 else f"{v:.1f}"
+    rows = lambda record, size, names: [r for n in names if (r := record["sizes"].get(size, {}).get(n)) and len(r.get("masters", ())) == 2]
+    of = lambda record, size, names, seconds: (18000*sum(v)/frames(found) if len(found := rows(record, size, names)) == len(names) > 0 and None not in (v := [seconds(r) for r in found]) else None)
+    bare = dict(sizes={small: {**now["sizes"][small], **{n: {k: v for k, v in r.items() if k != "nothing"} for n, r in sharp["sizes"][small].items()}}})  # its whole command has the blur
+    later = lambda r: mean(m["seconds"] for m in r["masters"])
+    out = ["| Seconds for five minutes | Aim | the landing before | **the first time** | again | the first time without blur | 4K, the first time | again |", "|---|---:|---:|---:|---:|---:|---:|---:|"]
+    line = lambda label, names, five: out.append(f"| {label} | {cell(five(before, small, names, newly))} | **{cell(five(now, small, names, newly))}** | {cell(five(now, small, names, later))} | "
+        f"{cell(five(bare, small, names, newly)) if set(names) & sharp['shots'].keys() else 'has none'} | "
+        f"{cell(five(now, large, names, newly))} | {cell(five(now, large, names, later))} |")
+    for family, about in AIMS.items():
+        line(f"{family} | {about['aim']}", [n for n, a in now["shots"].items() if a["family"] == family], of)
+    out += ["", "| Seconds a video | the landing before | **the first time** | again | the first time without blur | 4K, the first time | again |", "|---|---:|---:|---:|---:|---:|---:|"]
+    one = lambda record, size, names, seconds: seconds(found[0]) if (found := rows(record, size, names)) else None
+    for name in now["shots"]:
+        line(f"`{name}`", [name], one)
+    return out
+
+
 def script(whole):
     """Seconds of a whole command before the renderer is asked for a picture."""
     return whole and whole["wall_s"]-whole["plan_s"]-whole["draw_s"]-whole["join_s"]
@@ -497,6 +526,9 @@ if __name__ == "__main__":
     p = sub.add_parser("again", help="a later landing's tables beside the reading that a set was judged by")
     p.add_argument("set")
     p.add_argument("names", nargs=2, metavar="NAME", help="the records: as delivered, and without blur")
+    p = sub.add_parser("landings", help="the newest landing's tables, by first videos")
+    p.add_argument("set")
+    p.add_argument("names", nargs=3, metavar="NAME", help="the records: of the landing before, of this one, and of this one without blur")
     p = sub.add_parser("score", help="a reading's figures by family")
     p.add_argument("directory", type=Path)
     args = parser.parse_args()
@@ -512,6 +544,9 @@ if __name__ == "__main__":
     elif args.command == "again":
         judged, later, sharp = (json.loads((SETS/args.set/f"{n}.json").read_text()) for n in ("reading", *args.names))
         print(*again(judged, later, sharp), "", *loads(later), sep="\n")
+    elif args.command == "landings":
+        before, now, sharp = (json.loads((SETS/args.set/f"{n}.json").read_text()) for n in args.names)
+        print(*landings(before, now, sharp), "", *loads(now), sep="\n")
     else:
         record, seen = json.loads((args.directory/"reading.json").read_text()), args.directory/"pictures.json"
         if len(record["sizes"]) == 2:
