@@ -7,6 +7,7 @@
 #include "frames.h"
 #include "palladion/gpu/testkit.h"
 #include "scene_build.h"
+#include "surfaces_here.h"
 
 namespace palladion::render::sky::test {
 namespace {
@@ -72,11 +73,12 @@ TEST(SkyFrames, TheSameBytesWhoeverDraws) {
   auto workers = std::make_shared<source::SceneWorkers>(scene);
   const auto all = run_of(0, 60);
   std::vector<ir::Hash> want;
-  bool film = false;
+  bool film = false, lit = false;  // whether the light from all round is drawn here
   const auto draw = [&](gpu::DeviceOptions options, const std::vector<std::int64_t>& frames, std::uint32_t threads, std::uint32_t window, FramesMade& out) {
     options.rays = true;
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+    lit = view3d::test::surfaces_refusal(*dev).empty();
     out = make_frames(*dev, workers, frames, {640, 360, film ? 8u : 1u, "", threads, window, film, {}});
     ASSERT_EQ(out.failure, "");
     EXPECT_TRUE(tk::noErrors(*dev));
@@ -122,7 +124,7 @@ TEST(SkyFrames, TheSameBytesWhoeverDraws) {
   small.budgets.derived = 24ull << 20;  // no room for the light of two key views
   ASSERT_NO_FATAL_FAILURE(draw(small, all, 0, 0, made));
   same("nothing kept for long", all, made);
-  EXPECT_GT(made.key_lights, keys.size()) << "none was put away";
+  if (lit) EXPECT_GT(made.key_lights, keys.size()) << "none was put away";
   // Whatever its memory held before.
   gpu::DeviceOptions poisoned = plain;
   poisoned.poison = true, poisoned.poisonPattern = 0x7f7fffffu;

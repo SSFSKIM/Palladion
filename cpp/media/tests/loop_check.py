@@ -606,7 +606,7 @@ def main() -> int:
 
         # A picture waits for its own pipelines, so the last of a set may come after it.
         def until(log: Path, sets: int) -> tuple[int, int]:
-            for _ in range(3000):
+            for _ in range(9000):  # a busy machine's compiler has taken 44 s
                 if opened(log)[1] >= sets:
                     break
                 time.sleep(0.02)
@@ -654,12 +654,13 @@ def main() -> int:
              f"device: {without} ({bad})")
 
         # The ways a daemon ends, each with an encoder open where the device has one. `daemon stop` kills one that does not.
-        master = ("master", packages["shapes"], "--sink", "hardware" if encoder else "readback", "--no-cache", "--out",
+        # Of a preset other than the one that a new daemon opens with, so that the log tells whose pipelines are ready.
+        master = ("master", packages["shapes"], "--preset", "master-1080p", *SHARP, "--sink", "hardware" if encoder else "readback", "--no-cache", "--out",
                   scratch / f"ends.{'mp4' if encoder else 'mkv'}")
-        MASTERS = r"pipelines were ready in ([\d.]+) s, \d+ of them made: \w+, formulas by Kernel"  # not those a new daemon opens with
+        MASTERS = r"pipelines were ready in ([\d.]+) s, \d+ of them made: \w+, formulas by Kernel"
 
         def ready(log: Path) -> float:
-            for _ in range(3000):
+            for _ in range(9000):  # a busy machine's compiler has taken 44 s
                 if found := re.search(MASTERS, log.read_text()):
                     return float(found[1])
                 time.sleep(0.02)

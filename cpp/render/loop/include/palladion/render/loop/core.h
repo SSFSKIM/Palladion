@@ -154,6 +154,7 @@ enum class Mutation : std::uint8_t {
   EraseBeforeDetach,        // forget the subscription before Room or detach acknowledgement    -> product
   KeepSupersededReads,      // a restarted walk retains the previous generation’s reads         -> product
   AbandonAdoptions,         // a takeover drops the other adopted claims                         -> product
+  AdoptsWhatStands,         // ... adopts what the attempt's earlier rounds made, too            -> single flight
   KeepClaimWaiter,          // the superseded reader remains subscribed to an old producer      -> product
   KeepParkedProduct,       // an already consumed Wait survives the takeover                -> return
   SupersededVerdict,       // a pre-takeover walk still judges its obsolete demand             -> return
@@ -1172,7 +1173,7 @@ class Core {
     bool resized = false;         // made again in this turn for memory, at sizes learned since (Event::outgrown)
     bool reresolve = false;       // a claim it waited on, or held, changed: instantiate again
     bool waitedRunnable = false;  // the record's: it waited on a runnable producer (S3's claim row)
-    std::set<Key> adopted;        // claims taken over and held for its next instance to produce (S3's claim row)
+    std::set<Key> adopted;        // claims kept for its next instance to produce, none yet begun (S3's claim row, adopt)
     std::set<Serial> outstanding; // its serials not yet final
     std::set<Serial> serials;     // every serial that carried its work
     bool holdsOutput = false;     // a completed output awaiting commit (a readback hold or a finished surface)
@@ -1515,6 +1516,7 @@ class Core {
   void collect();
   void releaseFrames(Attempt& a);
   void abandonClaims(Attempt& a);
+  void adopt(Attempt& a);
   void dropClaimsKeepingAdopted(Attempt& a);  // a re-resolve: every claim but those it took over
   void pass(Key key, Claim& c, ClaimState state);  // `c` to `state`; a generation that stood until now is named (passed_)
   void wakeWaiters(Claim& c);

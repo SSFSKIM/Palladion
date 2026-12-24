@@ -277,7 +277,9 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
 void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     const uint alpha = f2h(c.a);
     if (alpha == 0u) return;
-    keepFragment(p, uint4((key & 0xffff0000u) | kCard | m, asuint(depthAt(dp, float2(p) + 0.5)), (key & 0xffffu) | alpha << 16, packLight(c.rgb / h2f(alpha))));
+    uint fine, light;
+    packCardLight(c.rgb / h2f(alpha), fine, light);
+    keepFragment(p, uint4((key & 0xffff0000u) | fine | kCard | m, asuint(depthAt(dp, float2(p) + 0.5)), (key & 0xffffu) | alpha << 16, light));
 }
 #else
 """ + abuf[at:] + "#endif\n")
