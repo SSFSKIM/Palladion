@@ -29,6 +29,7 @@ from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 from palladion.timeline.animation import Animation, Change
 
+from .copies import Copy
 from .solids import _refuse
 
 _NEAREST = 1e-3  # of what lies beside or behind the camera, so that it is drawn far outside the frame
@@ -42,6 +43,8 @@ def _seen_point(of):
                                       "faces it wherever it looks. To move the picture over it, write `camera.frame.animate."
                                       "move_to(...)`; to go towards it, `camera.animate.travel(...)`; to have it sharp, focus=it")
         of = of.get_center() if is_view(of) else of.live.get_center()
+    elif isinstance(of, Copy):
+        of = of.get_center()
     return as_point(of, "point")
 
 

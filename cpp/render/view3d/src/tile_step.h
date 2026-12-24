@@ -1,0 +1,37 @@
+// A step of a view in one pass over Apple's tile memory (tile.cpp), and what of view.cpp it is made with.
+#pragma once
+#include <span>
+#include <string>
+#include <vector>
+
+#include "palladion/graph/registry.h"
+#include "palladion/render/view3d/raster_step.h"
+#include "palladion/render/view3d/view.h"
+
+namespace palladion::render::view3d {
+
+namespace tile_step {
+/// The member of `like`'s group that draws the views with layers so, for AppleTile. `like`: the group's list member, whose
+/// kind, forms and further needs it has.
+graph::Implementation member(const graph::Implementation& like, ViewStorage storage);
+/// The fewest nodes that hold what the tiles of each part asked for, and let few of them ask twice: the counter that all
+/// share is the one every core waits for. At most four times what was asked for, however uneven.
+std::uint64_t nodes_needed(std::span<const std::uint64_t> asked);
+}  // namespace tile_step
+
+namespace parts {
+const FrameData& frame(const void* context);  // the graph's; throws std::invalid_argument
+std::string mismatch(const graph::SizeContext&, const FrameData&);
+graph::Cost raster_cost(bool apple, const char* triangles);
+std::uint64_t edge_records(const graph::SizeContext&, std::uint32_t capacity);  // the fragment's
+std::uint64_t triangles(const FrameData&, ChunkRange);
+void use_surfaces(graph::PassTemplate&, const graph::NodeShape& view, std::uint32_t stage);
+// Once a pass, before its draws; false where something cannot be pinned: the recording is refused.
+bool push_table(graph::RecordContext&, gpu::PassEncoder&, abi::Raster&, const FrameData&, std::uint32_t first, std::uint32_t step);
+void draw_ranges(gpu::PassEncoder&, const raster_step::Pipelines&, const abi::Raster&, const FrameData&, ChunkRange);
+void count_draw(std::uint32_t vertices);
+bool addressable(std::uint64_t count, std::uint32_t words);
+std::uint32_t light_of(const graph::Node& view);
+}  // namespace parts
+
+}  // namespace palladion::render::view3d

@@ -44,6 +44,7 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
     DeviceOptions o = testkit::options();
     o.reclaimIdleMs = 2000;  // no idle point between the points of the row
     PLD_GPU_OPEN(d, o);
+    if (testkit::guards(*d)) GTEST_SKIP() << testkit::kGuarded;
     Kernels k(*d);
     auto mix = k.compute(shaders::differential(), "csMix");
     ASSERT_TRUE(mix);

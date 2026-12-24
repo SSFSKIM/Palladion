@@ -17,7 +17,7 @@ Until 2026-12-24 the renderer that is being replaced was also the reference: a n
 
 **What was decided** (Palladion-advisor, 2026-12-24):
 
-- **1, taken:** the closed step, by render-delivery. A tile's and a strip's border of one block is part of it, since a kept strip's edge must follow its neighbour's.
+- **1, built and then replaced by sharper chroma** (render-delivery): brightness is the small part of what one sees. After the encoder the luma step brought a shown picture 1% nearer in CIEDE2000; [chroma sharpened for the player that spreads it](../plans/2026-12-24-c12-n4-chroma-for-420.md) brings it 19% nearer at normal size, for less work.
 - **2, taken:** centred moments for everything but the frame's opening itself, by incremental-animation, with `C3` for `step_time`. Labels over 3D get theirs together with the description at the shutter's opening and close alone.
 - **3, after the second view is drawn in tiles** (incremental-animation), which takes most of the lookup away first.
 - **4, when the exact renderer draws 3D** (`C9`): then it is known how much of the error is edges. It is the largest known distance of finished 3D from the exact picture, so it is not dropped.

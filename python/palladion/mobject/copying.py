@@ -198,6 +198,8 @@ def _name(memo: dict) -> None:
         if isinstance(n, Node):
             if (lit := n.__dict__.get("lit")) is not None:
                 n.lit = lit.under(memo)
+            if (edged := n.__dict__.get("edged")) is not None:
+                n.edged = edged.under(memo)
             if (lamp := n.__dict__.get("_palladion_lamp")) is not None:
                 n._palladion_lamp = memo.get(id(lamp), lamp)
             for name in n.NAMES:

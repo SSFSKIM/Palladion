@@ -1,5 +1,6 @@
 #include "wrapper.h"
 
+#include <array>
 #include <cstdio>
 
 namespace palladion::shaderc {
@@ -39,44 +40,125 @@ std::string filled(const wire::FieldT& f, const std::string& words, std::uint32_
   return s;
 }
 
+/// And that give `f`, numbers on a grid, its own: its words from `at` on, and its handles.
+std::string filled_grid(const wire::FieldT& f, const std::string& words, std::uint32_t& at, const std::array<std::string, kGridTextures>& handles) {
+  const std::uint32_t axes = grid_axes(f.type);
+  const auto word = [&](std::uint32_t k) { return words + "[" + std::to_string(at + k) + "]"; };
+  const auto three = [&](std::uint32_t part, const char* none) {
+    std::string s;
+    for (std::uint32_t a = 0; a < 3; ++a) s += a < axes ? word(part * axes + a) + ", " : std::string(none) + ", ";
+    return s;
+  };
+  std::string s = "    p." + f.name + " = Field" + std::to_string(axes) + "<float" + (f.size > 1 ? std::to_string(f.size) : "") + ">(FieldGrid(uint4(" + three(0, "1u") + word(3 * axes) + "), uint4(" + three(1, "0u") + word(3 * axes + 1) + "), uint4(" + three(2, "0x3f800000u") + word(3 * axes + 2) +
+                  "), " + word(3 * axes + 3);
+  for (const std::string& h : handles) s += ", " + h;
+  at += grid_words(f.type);
+  return s + "));\n";
+}
+/// The numbers of all fields: a grid's words are after them.
+std::uint32_t plain_words(const std::vector<std::unique_ptr<wire::FieldT>>& fields) {
+  std::uint32_t n = 0;
+  for (const auto& f : fields) n += numbers(f->type) ? std::uint32_t(f->size) * f->elements : 0;
+  return n;
+}
+
+/// A material on one point.
+std::string examined_material(const Kernel& k, const std::string& values, const std::string& fill) {
+  std::string s = "struct PldPush { uint pldPoint[" + std::to_string(kPointWords) + "]; " + values +
+                  "DescriptorHandle<RWTexture2D<uint4>> output; Tex2D input; };\n"
+                  "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n"
+                  "[shader(\"compute\")] [numthreads(1, 1, 1)]\n"
+                  "void " + kEntry + "(uint3 t : SV_DispatchThreadID) {\n"
+                  "    if (pldPush.pldPoint[" + std::to_string(std::uint32_t(kPointAsks)) + "] != 0u) {\n"
+                  "        pldPush.output[t.xy] = uint4(" + k.type_name + "::reads, 0u, 0u, 0u);\n"
+                  "        return;\n"
+                  "    }\n"
+                  "    " + k.type_name + ".Params p;\n" + fill + "    MaterialPoint at;\n";
+  std::uint32_t at = 0;
+  for (const auto& part : kPointParts) {
+    wire::FieldT f;
+    f.type = at == kPointFront ? kBool : kFloat, f.size = std::uint8_t(part.size);
+    s += std::string("    at.") + part.name + " = " + value(f, "pldPush.pldPoint", at) + ";\n";
+    at += part.size;
+  }
+  return s + "    pldPush.output[t.xy] = " + k.type_name + "::eval(p, at).packed(1.0);\n}\n";
+}
+
+/// And on the points of one slab (find_materials.slang), a run of them to a group: `slab` is the slab's record, which is its own
+/// dispatch too, and `runs` begins with the slab's first.
+std::string shipped_material(const Kernel& k, const std::string& values, const std::string& fill) {
+  return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n"
+         "struct PldPush { uint* points; MaterialRun* runs; MaterialLook* looks; MaterialView* view; uint4* rest; uint4* slab; DescriptorHandle<RWTexture2D<uint4>> first; };\n"
+         "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n"
+         "[shader(\"compute\")] [numthreads(64, 1, 1)]\n"
+         "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n"
+         "    const uint pldRun = g.x + 64u * g.y;\n"
+         "    if (pldRun >= pldPush.slab[0].w) return;\n"
+         "    const MaterialRun run = pldPush.runs[pldRun];\n"
+         "    if (i >= run.count) return;\n"
+         "    uint* pldFrom = pldPush.points + (run.first + i * materialPointWords(" + k.type_name + "::reads));\n"
+         "    const MaterialLook look = pldPush.looks[pldFrom[1] & 0x7fffffffu];\n"
+         "    PldValues* pldValues = (PldValues*)((uint*)pldPush.looks + look.values);\n"
+         "    " + k.type_name + ".Params p;\n" + fill +
+         "    const uint4 record = " + k.type_name + "::eval(p, readMaterialPoint(pldFrom, " + k.type_name + "::reads, pldPush.view, look)).packed(pldPush.view[0].exposure);\n"
+         "    const uint pldTo = pldFrom[0];\n"
+         "    if ((pldTo & kOfRest) != 0u) pldPush.rest[pldTo & ~kOfRest] = record;\n"
+         "    else pldPush.first[uint2(pldTo & 32767u, pldTo >> 15)] = record;\n"
+         "}\n";
+}
+
 std::string head(const Kernel& k) { return "import palladion.shader;\nimport palladion.graph.rounding;\nimport \"" + k.module_path + "\";\n" + kSetters; }
 
 }  // namespace
 
-Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool repeats) {
+Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool repeats, bool material) {
   Block b;
-  b.repeats = repeats;
+  b.repeats = repeats, b.material = material;
   for (const auto& f : fields) {
     if (numbers(f->type)) b.words += std::uint32_t(f->size) * f->elements;
+    else if (grid_axes(f->type)) b.words += grid_words(f->type), b.handles += kGridTextures;
     else ++b.handles, b.textures += f->type != kSampler;
   }
   b.words += b.words & 1;  // a handle lies on 8 bytes
-  b.far = 4 * b.words + 8 * b.handles > b.most_bytes();
+  b.far = material || 4 * b.words + 8 * b.handles > b.most_bytes();
   return b;
 }
 
 const char* kernel_name(Point p, Format f, bool repeats) {
+  if (p == kMaterial) return "surface_material.v1";  // material_points.slang's layout
   if (repeats) return p != kDataTexel ? "frame_passes" : f <= kHalf4 ? "data_passes.half" : "data_passes";
   return p == kFrameEffect ? "frame_effect" : p == kFrameFilter ? "frame_filter" : f <= kHalf4 ? "data_texel.half" : "data_texel";
 }
 
 std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool far) {
   static const char* const texels[] = {"float", "float2", "float4", "float", "float2", "float4", "uint", "uint2", "uint4"};
-  const Block b = block_of(fields, k.repeats);
+  const bool material = k.point == kMaterial;
+  const Block b = block_of(fields, k.repeats, material);
   std::string values, pushed, fill;
   if (b.words) values += "uint pldWords[" + std::to_string(b.words) + "]; ";
-  const std::string from = far ? "pldPush.pldValues->" : "pldPush.";
-  std::uint32_t at = 0, handle = 0;
+  const std::string from = !far ? "pldPush." : material ? "pldValues->" : "pldPush.pldValues->";
+  std::uint32_t at = 0, handle = 0, grid = plain_words(fields);
   for (const auto& f : fields) {
+    if (grid_axes(f->type)) {
+      std::array<std::string, kGridTextures> h;
+      for (std::string& x : h) {
+        const std::string name = "pldHandle" + std::to_string(handle++);
+        values += "Tex2D " + name + "; ";
+        x = from + name;
+      }
+      fill += filled_grid(*f, from + "pldWords", grid, h);
+      continue;
+    }
     if (!numbers(f->type)) {
       const std::string h = "pldHandle" + std::to_string(handle++);
-      const bool beside = far && f->type != kSampler;
+      const bool beside = far && !material && f->type != kSampler;
       (beside ? pushed : values) += std::string(handle_type(f->type)) + " " + h + "; ";
       fill += "    p." + f->name + " = " + (beside ? "pldPush." : from) + h + ";\n";
       continue;
     }
     fill += filled(*f, from + "pldWords", at);
   }
+  if (material) return head(k) + "import palladion.graph.material_points;\n" + (far ? shipped_material(k, values, fill) : examined_material(k, values, fill));
   const std::string texel = k.point == kDataTexel ? texels[k.format] : "float4";
   std::string s = head(k);
   if (k.repeats) s += "int2 pldExtent(uint v) { return int2(int(v & 0xffffu), int(v >> 16)); }\n";
@@ -114,8 +196,18 @@ std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::Fie
 std::string passes_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields) {
   const std::uint32_t words = block_of(fields, true).words;
   std::string s = head(k), fill, handles;
-  std::uint32_t at = 0, handle = 0;
+  std::uint32_t at = 0, handle = 0, grid = plain_words(fields);
   for (const auto& f : fields) {
+    if (grid_axes(f->type)) {
+      std::array<std::string, kGridTextures> h;
+      for (std::string& x : h) {
+        const std::string name = "pldHandle" + std::to_string(handle++);
+        handles += "Tex2D " + name + "; ";
+        x = "pldPush." + name;
+      }
+      fill += filled_grid(*f, "pldPush.pldWords", grid, h);
+      continue;
+    }
     if (numbers(f->type)) {
       fill += filled(*f, "pldPush.pldWords", at);
       continue;

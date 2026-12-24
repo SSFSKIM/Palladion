@@ -1,0 +1,368 @@
+"""pld-exact-frame on packages the SDK writes: what it draws agrees with a hand's sum, what it doesn't it names.
+
+Run by ctest (pld_exact_frame_python); PLD_IR and PLD_EXACT_FRAME name the tools."""
+
+import json
+import math
+import os
+import subprocess
+
+import numpy as np
+import pytest
+
+from palladion import InWorld, Mobject, ParametricFunction, Scene, Square, Wait
+from palladion.core import Camera, ColorBy, ImagePaint, Light, PaintUse, Path, Surface
+from palladion.core.nodes import SurfaceMap
+from palladion.ir import schema_fb as fb
+
+SHEET = dict(positions=[(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], indices=[(0, 1, 2), (0, 2, 3)])
+
+
+def camera():
+    c = Camera(key="camera")
+    c.translation = (0, 0, 3)
+    c.exposure = math.log2(1 / 1.2)  # exposure 1
+    return c
+
+
+def sun(lux=2.0):
+    s = Light(kind="directional", key="sun", angular_size=0.0, casts_shadows=True)
+    s.color, s.illuminance = (1.0, 1.0, 1.0), lux
+    return s
+
+
+def sheet(key="sheet", **kw):
+    s = Surface(**(SHEET | kw), key=key)
+    s.base_color, s.roughness = (0.5, 0.5, 0.5), 1.0
+    return s
+
+
+def draw(tmp_path, *content, options=(), size=(8, 4)):
+    scene = Scene(fps=60, background=(0.0, 0.0, 0.0))
+    scene.add(*(c if not isinstance(c, (Surface, Light, Camera)) else Mobject(c) for c in content))
+    scene.timeline = Wait(1.0, key="length")
+    wire, package, out = tmp_path / "a.wire", tmp_path / "a.pldn", tmp_path / "out"
+    wire.write_bytes(scene.to_wire())
+    subprocess.run([os.environ["PLD_IR"], "build", wire, "-o", package], check=True)
+    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "0", "--size", "%dx%d" % size, "--threads", "2", "--out", out,
+                          "--surface", "matte", "--look", "none", *options], capture_output=True, text=True)
+    if run.returncode:
+        return run, None, None
+    return run, np.fromfile(out / "picture.f32", "f4").reshape(size[1], size[0], 3), json.loads((out / "record.json").read_text())
+
+
+def encoded(x):
+    return 1.055 * x ** (1 / 2.4) - 0.055
+
+
+def test_a_sheet_under_a_sun(tmp_path):
+    _, picture, record = draw(tmp_path, sheet(), sun(), camera())
+    assert np.allclose(picture, encoded(0.5 * 2 / math.pi), atol=1e-4)
+    assert record["left_out"] == {"gloss": 0} and record["pixels_above_tolerance"] == 0
+
+
+def test_a_formula_and_its_grid(tmp_path):
+    def flat():
+        s = Surface(lambda u, v: (u, v, 0 * u), u_range=(-9, 9), v_range=(-9, 9), samples=3, key="formula")
+        s.base_color = (0.5, 0.5, 0.5)
+        return s
+
+    for options in ((), ("--grid",)):
+        _, picture, record = draw(tmp_path, flat(), sun(), camera(), options=options)
+        assert np.allclose(picture, encoded(0.5 * 2 / math.pi), atol=1e-4)
+        assert record["formula_surfaces"] == 1
+
+
+def test_colour_by_a_coordinate(tmp_path):
+    s = Surface(**SHEET, key="sheet", color_by=ColorBy("x", (((0.0, 0.0, 0.0), 0.0), ((1.0, 1.0, 1.0), 0.5), ((1.0, 1.0, 1.0), 1.0)), (-9.0, -8.0)))
+    s.roughness = 1.0
+    _, picture, _ = draw(tmp_path, s, sun(1.0), camera())
+    assert np.allclose(picture, encoded(1 / math.pi), atol=1e-4)
+
+
+WIDE = (32, 18)
+
+
+def square(color=(1.0, 0.0, 0.0), opacity=1.0, key="square"):
+    s = Square(side_length=2.0, key=key)
+    s.set_fill(color, opacity=opacity)
+    s.set_stroke(width=0)
+    return s
+
+
+def test_an_overlay(tmp_path):
+    # In encoded values over the lit sheet, one square of 2 of the frame's 8 units: 4.5 of 18 pixels.
+    behind = encoded(0.5 * 2 / math.pi)
+    for shutter in ((), ("--shutter", "2")):
+        _, picture, record = draw(tmp_path, sheet(), square(opacity=0.5), sun(), camera(), size=WIDE, options=shutter)
+        assert np.allclose(picture[9, 16], [0.5 + 0.5 * behind, 0.5 * behind, 0.5 * behind], atol=1e-4)
+        assert np.allclose(picture[0, 0], behind, atol=1e-4)
+        edge = 0.5 * 0.25  # of the row that the square's rim crosses, a quarter
+        assert np.allclose(picture[6, 16], [edge + (1 - edge) * behind, (1 - edge) * behind, (1 - edge) * behind], atol=1e-4)
+        assert record["overlay"] and not record["left_out"].keys() - {"gloss"}
+    _, picture, _ = draw(tmp_path, sheet(), square(), sun(), camera(), size=WIDE)
+    assert np.allclose(picture[9, 16], [1, 0, 0], atol=1e-6)
+
+
+def test_cards(tmp_path):
+    # An unlit one and one of paper, a metre over the sheet, 2 metres of the 2 tan(fov / 2) * 2 that the camera sees there.
+    for lit in (False, True):
+        card = InWorld(square((0.8, 0.5, 0.3)), key="card")
+        if lit:
+            card.node.domain = fb.RadiometricDomain.SceneReferred
+        card.translation = (0, 0, 1)
+        _, picture, record = draw(tmp_path, sheet(), card, sun(), camera(), size=WIDE)
+        color = np.array([0.8, 0.5, 0.3])
+        paper = encoded(((color + 0.055) / 1.055) ** 2.4 * 2 / math.pi)
+        assert np.allclose(picture[9, 16], paper if lit else color, atol=1e-4)
+        assert record["cards"] == 1 and 0 < record["card_chords_pixels"] <= 0.00013
+        # The sheet beside it, in no shadow.
+        assert np.allclose(picture[9, 0], encoded(0.5 * 2 / math.pi), atol=1e-4)
+
+
+def test_2d_that_changes_within_the_shutter(tmp_path):
+    # A square that fades in over the frame. Over the view it mixes in encoded values at each instant, whose light is then
+    # averaged; on a card it is laid as light, and --held keeps the card's drawings as they were at the opening.
+    from palladion.expr import maximum, time
+
+    def fading(**kw):
+        s = square(**kw)
+        s.node.fill_opacity = 60 * time()
+        return s
+
+    def decoded(x):
+        return ((x + 0.055) / 1.055) ** 2.4
+
+    color, behind = np.array([1.0, 0.3, 0.6]), 0.5 * 2 / math.pi
+    options = ("--shutter", "exact", "--instants", "32")
+    shares = (np.arange(32) + 0.5)[:, None] / 32
+    _, picture, _ = draw(tmp_path, sheet(), fading(color=color), sun(), camera(), size=WIDE, options=options)
+    want = encoded(np.mean(decoded(shares * color + (1 - shares) * encoded(behind)), axis=0))
+    assert np.allclose(picture[9, 16], want, atol=1e-3)
+    card = lambda: InWorld(fading(color=color), key="card")
+    _, picture, _ = draw(tmp_path, sheet(), card(), sun(), camera(), size=WIDE, options=options)
+    assert np.allclose(picture[9, 16], encoded(0.5 * decoded(color) + 0.5 * behind), atol=2e-3)
+    _, picture, _ = draw(tmp_path, sheet(), card(), sun(), camera(), size=WIDE, options=(*options, "--held"))
+    assert np.allclose(picture[9, 16], encoded(behind), atol=1e-4)
+    # One that is gone before the frame ends is there to its end while it is held.
+    gone = square(color=color)
+    gone.node.fill_opacity = maximum(1 - 120 * time(), 0)
+    _, picture, _ = draw(tmp_path, sheet(), InWorld(gone, key="card"), sun(), camera(), size=WIDE, options=(*options, "--held"))
+    assert np.allclose(picture[9, 16], color, atol=1e-4)
+
+
+def pictured(pixels, key="image", **kw):
+    return ImagePaint(np.array(pixels, np.uint8), key=key, **kw)
+
+
+def test_an_image_on_a_surface(tmp_path):
+    # Its left half red and its right half green at half their alpha, not smoothed, over the 18 metres of the sheet.
+    image = pictured([[[255, 0, 0, 255], [0, 255, 0, 128]]], pixelated=True)
+    s = Surface(None, image, **SHEET, uvs=[(0, 0), (1, 0), (1, 1), (0, 1)], key="sheet")
+    s.maps = (SurfaceMap("color", PaintUse(image), alpha=True),)
+    s.base_color, s.roughness = (0.5, 0.5, 0.5), 1.0
+    _, picture, _ = draw(tmp_path, s, sun(), camera(), size=WIDE)
+    lit = 0.5 * 2 / math.pi
+    assert np.allclose(picture[:, :16], [encoded(lit), 0, 0], atol=1e-4)
+    # What lets half through shows the black behind it, tone-mapped by its weight.
+    assert np.allclose(picture[:, 16:], [0, encoded(lit * 128 / 255), 0], atol=1e-4)
+
+
+def test_an_image_on_a_formula(tmp_path):
+    for options in ((), ("--grid",)):
+        image = pictured([[[255, 0, 0, 255], [0, 255, 0, 255]]], pixelated=True)
+        s = Surface(lambda u, v: (u, v, 0 * u), image, u_range=(-9, 9), v_range=(-9, 9), samples=3, key="formula")
+        s.maps = (SurfaceMap("color", PaintUse(image)),)
+        s.base_color = (0.5, 0.5, 0.5)
+        _, picture, _ = draw(tmp_path, s, sun(), camera(), size=WIDE, options=options)
+        assert np.allclose(picture[:, :16], [encoded(1 / math.pi), 0, 0], atol=1e-4)
+        assert np.allclose(picture[:, 16:], [0, encoded(1 / math.pi), 0], atol=1e-4)
+
+
+def test_what_is_left_out_is_named(tmp_path):
+    for kind, content in (("overlay", lambda: square()), ("card", lambda: InWorld(square(), key="card"))):
+        _, picture, record = draw(tmp_path, sheet(), content(), sun(), camera(), size=WIDE, options=("--leave-out", kind))
+        assert picture is not None and record["left_out"][kind] == 1 and record["cards"] == 0 and not record["overlay"]
+
+
+def test_what_is_not_drawn_is_refused_by_name(tmp_path):
+    line = Mobject(Path([0, 1], [(-3, 0), (3, 0)], widths=(1.0, 0.5), key="line"))
+    line.node.stroke_color, line.node.stroke_opacity, line.node.stroke_width = (1.0, 1.0, 1.0), 1.0, 0.4
+    run, picture, _ = draw(tmp_path, sheet(), line, sun(), camera(), size=WIDE)
+    assert run.returncode == 3 and "overlay: " in run.stderr and picture is None
+
+
+def test_an_image_in_an_overlay(tmp_path):
+    # Laid from 0 to 1 of the frame's units, whose colours change at 0.5: a pixel and an eighth right of the middle.
+    image = pictured([[[255, 0, 0, 255], [0, 255, 0, 255]]], pixelated=True)
+    painted = square()
+    painted.node.fill_paint = PaintUse(image)
+    _, picture, _ = draw(tmp_path, sheet(), painted, Mobject(image), sun(), camera(), size=WIDE)
+    assert np.allclose(picture[8, 16], [1, 0, 0], atol=1e-6) and np.allclose(picture[8, 17], [0.125, 0.875, 0], atol=1e-6)
+
+
+def test_a_frame_without_3d(tmp_path):
+    for options in ((), ("--shutter", "exact", "--instants", "2")):
+        _, picture, record = draw(tmp_path, square(opacity=0.5), size=WIDE, options=options)
+        assert np.allclose(picture[9, 16], [0.5, 0, 0], atol=1e-6) and np.allclose(picture[6, 16], [0.125, 0, 0], atol=1e-6)
+        assert record["flat"] and record["left_out"] == {"gloss": 0}
+    assert draw(tmp_path, square(), size=WIDE, options=("--leave-out", "overlay"))[0].returncode == 3
+
+
+def test_what_a_sky_sends_on(tmp_path):
+    def room(*options):
+        sky = Light(kind="environment", key="sky")
+        sky.color, sky.illuminance = (1.0, 1.0, 1.0), 0.4
+        lid = Surface(positions=[(x, y, 5) for x, y, _ in SHEET["positions"]], indices=SHEET["indices"], key="lid")
+        lid.base_color = (0.0, 0.0, 0.0)
+        floor = sheet()
+        floor.base_color, floor.metalness, floor.roughness = (1.0, 1.0, 1.0), 1.0, 0.0
+        return draw(tmp_path, floor, lid, sky, camera(), options=("--surface", "defined", *options))
+
+    for options, share in ((), 0.5), (("--sky-sent-on", "0"), 0.0):
+        _, picture, record = room(*options)
+        assert np.allclose(picture, encoded(0.4 * share) if share else 0, atol=2e-3) and record["sky_sent_on"] == share
+    assert room("--sky-sent-on", "2")[0].returncode == 2
+
+
+def test_what_a_surface_mirrors(tmp_path):
+    def floor():
+        s = sheet("floor")
+        s.base_color, s.metalness, s.roughness = (1.0, 1.0, 1.0), 1.0, 0.0
+        return s
+
+    def ceiling():
+        s = Surface(positions=[(x, y, 5) for x, y, _ in SHEET["positions"]], indices=SHEET["indices"], key="ceiling")  # its back to the camera
+        s.base_color, s.emission = (0.0, 0.0, 0.0), (0.25, 0.25, 0.25)
+        return s
+
+    for rule, light in ((), 0.0), (("--mirror", "sky"), 0.0), (("--mirror", "neighbours"), 0.25):
+        _, picture, record = draw(tmp_path, floor(), ceiling(), sun(), camera(), options=(*rule, "--surface", "defined"))
+        assert np.allclose(picture, encoded(light) if light else 0, atol=1e-3)
+        assert record["mirror"] == (rule[1] if rule else "sky") and record["mirror_steps"] == (light > 0)
+    run, _, _ = draw(tmp_path, floor(), sun(), camera(), options=("--mirror-steps", "2"))
+    assert run.returncode == 2
+    assert draw(tmp_path, floor(), sun(), camera(), options=("--mirror", "neighbours", "--mirror-steps", "3"))[2]["mirror_steps"] == 3
+    run, _, _ = draw(tmp_path, floor(), InWorld(square(), key="card"), sun(), camera(), options=("--mirror", "neighbours"))
+    assert run.returncode == 3 and "mirrored-card" in run.stderr
+    behind = InWorld(square(), key="card")
+    behind.translation = (0, 0, 9)
+    run, _, _ = draw(tmp_path, floor(), behind, sun(), camera(), options=("--mirror", "neighbours"))
+    assert run.returncode == 3 and "mirrored-card" in run.stderr
+
+
+def test_a_crop_is_part_of_the_picture(tmp_path):
+    _, whole, _ = draw(tmp_path, sheet(), square(opacity=0.5), sun(), camera(), size=WIDE)
+    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], tmp_path / "a.pldn", "--frame", "0", "--size", "32x18", "--crop", "10,4,5x7", "--threads", "2",
+                          "--surface", "matte", "--look", "none", "--out", tmp_path / "crop"], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    record = json.loads((tmp_path / "crop" / "record.json").read_text())
+    assert (record["width"], record["height"], record["crop"]) == (5, 7, {"x": 10, "y": 4, "of_width": 32, "of_height": 18})
+    assert np.array_equal(np.fromfile(tmp_path / "crop" / "picture.f32", "f4").reshape(7, 5, 3), whole[4:11, 10:15])
+
+
+def test_every_place_counts_alike(tmp_path):
+    # An edge down the middle of a pixel, at its right: of 64 places on 16 points a batch, the left ones alone would see none.
+    half = lambda: sheet(positions=[(0.5, -9, 0), (9, -9, 0), (9, 9, 0), (0.5, 9, 0)])
+    _, whole, _ = draw(tmp_path, half(), sun(), camera(), size=(5, 5))
+    _, places, record = draw(tmp_path, half(), sun(), camera(), options=("--places", "64", "--least", "256", "--most", "1600"), size=(5, 5))
+    assert record["least"] == 1024 and np.allclose(places, whole, atol=0.02) and np.ptp(whole[2]) > 0.3
+    run, _, _ = draw(tmp_path, sheet(), sun(), camera(), options=("--crop", "0,0,0x3"))
+    assert run.returncode == 2
+
+
+def test_a_traced_curve_is_stated(tmp_path):
+    from palladion.expr import sin
+
+    def curve(key):
+        c = ParametricFunction(lambda t: (t, sin(t), 0), t_range=(-3, 3), key=key)
+        return c
+
+    _, _, record = draw(tmp_path, sheet(), curve("over"), sun(), camera(), size=WIDE)
+    assert record["traced_curves"] == 1 and math.isclose(record["traced_departure_pixels"], 18 / 65536)
+    card = InWorld(curve("on"), key="card")
+    card.translation = (0, 0, 1)
+    _, _, record = draw(tmp_path, sheet(), card, sun(), camera(), size=WIDE)
+    assert record["traced_curves"] == 1 and 1e-5 < record["traced_departure_pixels"] < 1e-2
+
+
+def test_what_does_not_show_is_no_reason_to_refuse(tmp_path):
+    hidden = Square(key="square")
+    hidden.set_opacity(0)
+    run, picture, record = draw(tmp_path, sheet(), hidden, sun(), camera())
+    assert picture is not None, run.stderr
+    assert record["left_out"] == {"gloss": 0}
+
+
+@pytest.mark.parametrize("shutter", [("--shutter", "4"), ("--shutter", "exact", "--instants", "32")])
+def test_a_shutter(tmp_path, shutter):
+    # The sun goes from 0 to 4 lux over the first frame, and each step shows its middle: 2 over the whole.
+    from palladion.expr import time
+
+    lamp = sun()
+    lamp.illuminance = 4 * 60 * time()
+    _, picture, record = draw(tmp_path, sheet(), lamp, camera(), options=shutter)
+    assert np.allclose(picture, encoded(0.5 * 2 / math.pi), atol=1e-4)
+    assert record["shutter"] == ("exact" if shutter[1] == "exact" else {"steps": 4, "angle": 360})
+    assert record["held_at_opening"] is False
+
+
+def test_what_is_held_at_the_opening(tmp_path):
+    # A white sheet that fades out in the first half of the frame: half of it while held, else the mean of what is left.
+    from palladion.expr import maximum, time
+
+    def fading():
+        s = sheet()
+        s.opacity = maximum(0.5 - 60 * time(), 0)
+        return s
+
+    lit = 0.5 * 2 / math.pi
+    options = ("--shutter", "exact", "--instants", "64")
+    _, picture, record = draw(tmp_path, fading(), sun(), camera(), options=(*options, "--held"))
+    assert np.allclose(picture, encoded(0.5 * lit), atol=1e-4) and record["held_at_opening"] is True
+    _, picture, _ = draw(tmp_path, fading(), sun(), camera(), options=options)
+    assert np.allclose(picture, encoded(0.125 * lit), atol=2e-3)
+
+
+def test_a_formula_that_grows_or_ends(tmp_path):
+    # A ball from nothing to its size within the frame is as round at the end as one that stands; and a disc that ends where
+    # its formula has no value says how far its rim lies.
+    from palladion.expr import cos, sin, sqrt, time
+
+    ball = Surface(lambda u, v: (sin(u) * cos(v), sin(u) * sin(v), cos(u)), u_range=(0, math.pi), v_range=(0, 2 * math.pi), samples=5, key="ball")
+    grown = 60 * time()
+    ball.scale = (grown, grown, grown)
+    _, _, record = draw(tmp_path, ball, sun(), camera(), options=("--shutter", "4"))
+    assert 0 < record["formula_departure_pixels"] <= 0.01
+    disc = Surface(lambda u, v: (u, v, 0 * sqrt(1 - u * u - v * v)), u_range=(-1.5, 1.5), v_range=(-1.5, 1.5), samples=9, key="disc")
+    _, _, record = draw(tmp_path, disc, sun(), camera())
+    assert 0 < record["formula_departure_pixels"] < 0.02
+
+
+def test_an_unknown_name_is_refused(tmp_path):
+    run, _, _ = draw(tmp_path, sheet(), sun(), camera(), options=("--leave-out", "clouds"))
+    assert run.returncode == 2 and "clouds" in run.stderr
+
+
+def test_the_lens(tmp_path):
+    # A sheet with its rim in the middle, 3 metres ahead: moved by 2 of the frame's 8 units, 4.5 of 18 pixels, and with a
+    # lens focused at half its distance, evenly lit where the rim's disc is whole.
+    half = lambda: sheet(positions=[(0, -9, 0), (9, -9, 0), (9, 9, 0), (0, 9, 0)])
+
+    def lens(**kw):
+        c = camera()
+        c.lens_shift = (2.0, 0.0)
+        for name, value in kw.items():
+            setattr(c, name, value)
+        return c
+
+    lit = encoded(0.5 * 2 / math.pi)
+    _, picture, record = draw(tmp_path, half(), sun(), lens(), size=WIDE)
+    assert record["aperture"] == [0, 0] and record["lens_shift_x"] == [0.25, 0.25] and np.all(picture[:, :20] == 0) and np.allclose(picture[:, 21:], lit, atol=1e-4)
+    assert np.allclose(picture[:, 20], encoded(0.5 * 0.5 * 2 / math.pi), atol=2e-3)
+    _, picture, record = draw(tmp_path, half(), sun(), lens(aperture=0.5, focus_distance=1.5), size=WIDE)
+    radius = 0.5 * (9 / math.tan(float(camera().vertical_fov) / 2)) * 1.5 / (3 * 1.5) / 2
+    assert (record["aperture"], record["focus_distance"]) == ([0.5, 0.5], [1.5, 1.5]) and 1 < radius < 11
+    first, last = math.floor(20.5 - radius), math.ceil(20.5 + radius)
+    assert np.all(picture[:, :first] == 0) and np.allclose(picture[:, last:], lit, atol=1e-3)
+    assert np.all(picture[:, first + 1:last - 1] > 0.01) and np.all(picture[:, first + 1:last - 1] < lit - 1e-3)

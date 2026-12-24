@@ -23,7 +23,3 @@ add_dependencies(pld_loop_fused_shaders pld_motion_shaders)
 
 # The output kinds' GPU tests' fixture kernels: a picture written from stream data, and the frame-local planes read back.
 pld_gpu_shader_library(pld_loop_check_shaders NAMESPACE palladion::render::loop::check NO_CONTRACT SOURCES check.slang)
-
-# writeFinal's arithmetic as the present path has it (its pow, contraction not pinned), for the reported comparison with
-# engine.out.rgba8's threshold rule: test-only, in no graph.
-pld_gpu_shader_library(pld_loop_present_shaders NAMESPACE palladion::render::loop::present SOURCES present.slang)

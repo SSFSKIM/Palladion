@@ -65,7 +65,7 @@ class Standing:
     or seconds; None: the opening one)."""
 
     at: object
-    shutter: bool | None
+    motion_blur: bool | None
     site: tuple
     came: float = 0.0  # how far the camera has come by then
     from_there: bool = False  # its distances are counted from where the camera is then (`seen_at`)
@@ -197,7 +197,7 @@ def told_behind(what: str, came: float, site) -> None:
         f"where the camera first stood. {came + 2:g} is 2 units ahead of it there"), *site[:2])
 
 
-def at_distance(h, distance, seen_at=None, shutter=None, bottom=None, top=None):
+def at_distance(h, distance, seen_at=None, motion_blur=None, bottom=None, top=None):
     from palladion.timeline.animation import _point
 
     from .handle import guard_family, is_view
@@ -211,11 +211,11 @@ def at_distance(h, distance, seen_at=None, shutter=None, bottom=None, top=None):
         raise NotImplementedError("at_distance(bottom=..., top=...): a layer that leans, as a floor does, is not built yet. Lay the "
                                   "floor out as a few strips, each at a distance of its own, the farthest first")
     if distance is None:
-        _only_none(seen_at, shutter)
+        _only_none(seen_at, motion_blur)
         return make_flat(h, "at_distance")
     distance = _distance(distance, "at_distance(...)")
-    if shutter is not None and not isinstance(shutter, bool):
-        raise TypeError(f"at_distance(shutter={shutter!r}): True blurs the layer as it or the camera moves, False keeps it sharp")
+    if motion_blur is not None and not isinstance(motion_blur, bool):
+        raise TypeError(f"at_distance(motion_blur={motion_blur!r}): True blurs the layer as it or the camera moves, False keeps it sharp")
     came, from_there = 0.0, seen_at is not None
     if from_there:
         seen_at = _point(seen_at, h, "at_distance(seen_at=...)")
@@ -230,7 +230,7 @@ def at_distance(h, distance, seen_at=None, shutter=None, bottom=None, top=None):
         seen_at = state._scene()._plays[-1].end
     _ANY[0] = True
     in_frame.release(h)
-    h._stands = Standing(seen_at, shutter, call_site(), came, from_there)
+    h._stands = Standing(seen_at, motion_blur, call_site(), came, from_there)
     _forget(h)
     if h.__dict__.get("_distance") is None:
         h._distance = ValueTracker(distance)
@@ -239,9 +239,9 @@ def at_distance(h, distance, seen_at=None, shutter=None, bottom=None, top=None):
     return h
 
 
-def _only_none(seen_at, shutter) -> None:
-    if seen_at is not None or shutter is not None:
-        raise TypeError("at_distance(None): a thing with no distance is flat, and has no seen_at and no shutter")
+def _only_none(seen_at, motion_blur) -> None:
+    if seen_at is not None or motion_blur is not None:
+        raise TypeError("at_distance(None): a thing with no distance is flat, and has no seen_at and no motion_blur")
 
 
 def move_to_distance(h, distance):
@@ -339,9 +339,9 @@ def copied(handle, memo: dict) -> None:
 class Stand(_Say):
     """From here on `mobject` stands so, where and as large as it is seen at this moment."""
 
-    def __init__(self, mobject, stands: str, shutter: bool | None = None, came: float = 0.0, distance=None):
+    def __init__(self, mobject, stands: str, motion_blur: bool | None = None, came: float = 0.0, distance=None):
         super().__init__(mobject)
-        self.stands, self.shutter, self.came, self.distance = stands, shutter, came, distance
+        self.stands, self.motion_blur, self.came, self.distance = stands, motion_blur, came, distance
         self.known = at_line.script() is not None  # whether `came` is the camera's at this line
         self.anchor = _middle(mobject)
 
@@ -351,7 +351,7 @@ class Stand(_Say):
 
 def _line(stands: str, method: str):
     """The item of a line after a play, by the method it stands for."""
-    def item(h, distance=None, seen_at=None, shutter=None, **leaning):
+    def item(h, distance=None, seen_at=None, motion_blur=None, **leaning):
         from palladion.timeline.animation import Parallel
 
         _whole(h, method)
@@ -359,7 +359,7 @@ def _line(stands: str, method: str):
         if stands != WORLD or distance is None:
             _fixed_only(h, method)
             if stands == WORLD:
-                _only_none(seen_at, shutter)
+                _only_none(seen_at, motion_blur)
             alone = [] if stands == FIXED else _outermost(h)
             to = FLAT if stands == WORLD else stands
             for m in alone or [h]:
@@ -372,7 +372,7 @@ def _line(stands: str, method: str):
                              "so that it does not jump. seen_at is for one that no play has shown")
         _drawing(h, method)
         state = at_line.script()
-        stand = Stand(h, WORLD, shutter, 0.0 if state is None else _came_to(state._scene(), distance, method), distance)
+        stand = Stand(h, WORLD, motion_blur, 0.0 if state is None else _came_to(state._scene(), distance, method), distance)
         h.__dict__["_restood"] = WORLD
         if (tracker := h.__dict__.get("_distance")) is None:
             h._distance = ValueTracker(distance)
@@ -812,18 +812,18 @@ def _write(compiler, x: _Layer, moves: bool) -> None:
     entries, cames, choices = [], [], []  # how far the camera has come at each; and (which entry, the interval at whose start it begins, the line)
     middle = _middle(x.handle) if x.nodes else None
     blurs = _blurs(compiler, x)
-    shutter = None
+    motion_blur = None
 
     def entry(stands, at, as_seen, anchor, came=0.0):
         if anchor is None and moves and stands == WORLD and _turns(compiler.s):
             _refuse(f"{_said(x.handle)} stands at a distance under a camera that turns, by its middle, and the script does not know "
                     "where that is: place it by numbers (`x.move_to((x, y, 0))`) before it is given the distance", x.site)
         cames.append(came)
-        entries.append(WorldLayer(at, stands, as_seen, stands == WORLD and (blurs if shutter is None else shutter),
+        entries.append(WorldLayer(at, stands, as_seen, stands == WORLD and (blurs if motion_blur is None else motion_blur),
                                   anchor or (0.0, 0.0)))
 
     if x.first is not None:
-        shutter = x.first.shutter
+        motion_blur = x.first.motion_blur
         entry(WORLD, _moment(compiler, x.first), False, middle, x.first.came)
         now = 1
     elif x.fixed:
@@ -833,7 +833,7 @@ def _write(compiler, x: _Layer, moves: bool) -> None:
         now = 0
     first = now
     for i, (item, interval) in enumerate(x.steps):
-        shutter = shutter if item.shutter is None else item.shutter
+        motion_blur = motion_blur if item.motion_blur is None else item.motion_blur
         if i + 1 < len(x.steps) and _at_once(compiler, item, x.steps[i + 1][0]):
             continue  # another line follows it at the same moment
         if item.stands == FLAT and not entries:

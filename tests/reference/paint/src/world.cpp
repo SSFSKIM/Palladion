@@ -31,8 +31,7 @@ std::optional<Affine> inverse(const Affine& m) {
   const P2 o = on(l, {m[4], m[5]});
   return Affine{l[0], l[1], l[2], l[3], -o.x, -o.y};
 }
-// The most that its linear part stretches a length by.
-double stretch(const Affine& m) { return 0.5 * (std::hypot(m[0] + m[3], m[1] - m[2]) + std::hypot(m[0] - m[3], m[1] + m[2])); }
+using mix::stretch;
 
 // ---- a blurred layer: means over a disc -----------------------------------------------------------------------
 
@@ -180,13 +179,13 @@ class Laid {
     p.above_white = picture->picture.above_white;
     p.groups = picture->picture.groups;
     p.draws = picture->picture.draws;
-    for (Draw& d : p.draws) d.paint.to_gradient = after(d.paint.to_gradient, back);
+    for (Draw& d : p.draws) d.paint.to_gradient = after(d.paint.to_gradient, back), d.to_edge = after(d.to_edge, back);
     const std::vector<Region>& regions = picture->picture.regions;
     p.regions.resize(regions.size());  // only what fills them is asked for
     for (std::size_t r = 0; r < regions.size(); ++r) p.regions[r].stroke = regions[r].stroke, p.regions[r].even_odd = regions[r].even_odd;
     OverlayOptions options;
     options.threads = 1;
-    window_ = std::make_unique<Window>(std::make_shared<const Ready>(std::move(p), picture.get()), options);
+    window_ = std::make_unique<Window>(std::make_shared<const Ready>(std::move(p), 0, picture.get()), options);
     std::array<double, 4> box{INFINITY, INFINITY, -INFINITY, -INFINITY};
     for (int k = 0; k < 4; ++k) {
       const P2 q = on(back, {k & 1 ? width + 1.0 : -1.0, k >> 1 ? height + 1.0 : -1.0});
@@ -245,7 +244,11 @@ bool adds_light(const Picture& p) {
   };
   for (std::uint32_t g = 0; g < p.groups.size(); ++g)
     if (p.groups[g].blend == Blend::Plus && !masked(g)) return true;
-  return std::any_of(p.draws.begin(), p.draws.end(), [&](const Draw& d) { return d.paint.source && !masked(d.group) && adds_light(*d.paint.source); });
+  return std::any_of(p.draws.begin(), p.draws.end(), [&](const Draw& d) {
+    if (masked(d.group)) return false;
+    if (d.paint.form && std::any_of(d.paint.form->lights.begin(), d.paint.form->lights.end(), [](const auto& l) { return l.add; })) return true;
+    return d.paint.source && adds_light(*d.paint.source);
+  });
 }
 
 WorldImage draw_layers(const World& world, OverlayOptions options, const std::uint8_t* only) {
@@ -279,8 +282,10 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
     l.index = std::size_t(&of - world.layers.data());
     if (of.plane) {
       l.plus = adds_light(*of.picture);
-      l.ready = std::make_shared<const Ready>(*of.picture);
-      l.slant = std::make_unique<Slant>(l.ready, plane_of(of), width, height, l.plus);
+      const Plane plane = plane_of(of);
+      const bool ends_softly = std::any_of(of.picture->draws.begin(), of.picture->draws.end(), [](const Draw& d) { return d.edge != nullptr; });
+      l.ready = std::make_shared<const Ready>(*of.picture, area::chord_tolerance(0) / (ends_softly ? Slant::largest(plane, width, height) : 1));
+      l.slant = std::make_unique<Slant>(l.ready, plane, width, height, l.plus);
       if (!l.slant->seen()) continue;
       l.moves = l.slant->moves();
       l.moments = l.slant->moments();
@@ -296,7 +301,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
     l.moves = !(of.seen[0] == of.seen[1] && of.seen[1] == of.seen[2]);
     l.plus = adds_light(*of.picture);
     l.blurred = blurred_part(of.blur);
-    l.ready = std::make_shared<const Ready>(*of.picture);
+    l.ready = std::make_shared<const Ready>(*of.picture, area::chord_tolerance(0) / std::max(1.0, stretch(of.seen[1])));
     if (l.moves)
       for (int k = 0; k < 4; ++k) {
         const P2 q = on(*back, {k & 1 ? double(width) : 0.0, k >> 1 ? double(height) : 0.0});

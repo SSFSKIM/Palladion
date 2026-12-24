@@ -52,8 +52,9 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # wire dumps (`pld-ir dump`, its ops by name) equal to the wire before it.
 # foundation_seams' and circle_area's were retaken at schema 37, which puts a narration's text and
 # words in its clip; the other scenes' did not move.
-# foundation_seams' was retaken when its sun got casts_shadows=False, and when it was said with
-# P.Lamp, whose light has the lamp's place, a bare group, beside it.
+# foundation_seams' was retaken when its sun got casts_shadows=False, when an environment that states
+# none came to say so in its wire, and when the sun was said with P.Lamp, whose light has the lamp's
+# place, a bare group, beside it.
 # ranked_dice's and birthday's were retaken when a text took the arrow its face lacks from Noto Sans Math,
 # whose strokes are as heavy as its letters, and no longer from the equations' face.
 DIGESTS = {

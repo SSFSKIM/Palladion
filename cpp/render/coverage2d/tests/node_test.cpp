@@ -272,7 +272,7 @@ TEST(CoverageNode, SteppedRecordingFoldsAStepBeforeTheNextIsDrawn) {
     if (x.name != "every-step-different") continue;
     for (const uint64_t stream : {0u, 1u}) {
       auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
-      NodeFrame f(*dev, registry(records(), kGroup, true), x.d, std::cref(paths), {}, x.steps, {{"stream_steps", stream}}, nullptr, {}, false);
+      NodeFrame f(*dev, registry(records(), true), x.d, std::cref(paths), {}, x.steps, {{"stream_steps", stream}}, nullptr, {}, false);
       ASSERT_TRUE(f.error.empty()) << f.error;
       const auto in = graph::instantiate(f.ic);
       ASSERT_TRUE(in.instance) << in.error;
