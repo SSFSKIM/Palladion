@@ -3,7 +3,7 @@
 #include "scene.slang"
 struct Push { Scene* scene; Rest* rest;
 #ifdef SHOWN
-    uint2* ranges;   // the least and the most that a tile's pixels show, for apart.slang; each pixel's own goes where `more` was
+    uint2* ranges;   // the least and the most that a tile's pixels show, for apart.slang
 #elif defined(CONTRAST)
     uint2* several;  // a tile's pixels whose surfaces' shown colours are more than CONTRAST apart (OKLab x 100)
 #elif defined(AGAIN)
@@ -56,12 +56,6 @@ float4 light(Seen f, int2 p) {
 groupshared uint gApart[2];
 groupshared uint gLeast[3], gMost[3];
 static float3 shownHere;
-// About how a colour shows, in OKLab times 100: the look only bends what is near white or above it, so it is cut there.
-float3 shownLab(float3 c) {
-    c = saturate(c);
-    const float3 m = pow(float3(dot(c, float3(.4122, .5363, .0514)), dot(c, float3(.2119, .6807, .1074)), dot(c, float3(.0883, .2817, .6300))), 1 / 3.0);
-    return float3(dot(m, float3(21.05, 79.36, -.41)), dot(m, float3(197.8, -242.86, 45.06)), dot(m, float3(2.59, 78.28, -80.87)));
-}
 #endif
 bool shade(uint2 at) {
 
@@ -117,8 +111,8 @@ void csShade(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : 
     if (all(t.xy < g.scene->size)) {
         shade(t.xy);
         const uint3 v = labBits(shownHere);
-        inMore[t.xy] = v.x | v.y << 10 | v.z << 21;
-        [ForceUnroll] for (uint c = 0; c < 3; ++c) InterlockedMin(gLeast[c], v[c]), InterlockedMax(gMost[c], v[c]);
+        const uint3 least = WaveActiveMin(v), most = WaveActiveMax(v);
+        if (WaveIsFirstLane()) [ForceUnroll] for (uint c = 0; c < 3; ++c) InterlockedMin(gLeast[c], least[c]), InterlockedMax(gMost[c], most[c]);
     }
     GroupMemoryBarrierWithGroupSync();
     if (lane == 0) g.ranges[gid.x + gid.y * g.scene->tiles.x] = uint2(gLeast[0] | gLeast[1] << 10 | gLeast[2] << 21, gMost[0] | gMost[1] << 10 | gMost[2] << 21);

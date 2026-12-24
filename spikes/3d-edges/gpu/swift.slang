@@ -36,7 +36,7 @@ uint surfaces(uint q, out Slot e[kSlots], out bool sky) {
     uint4 todo = 0;
     [ForceUnroll] for (uint k0 = 0; k0 < 128; k0 += 16) if (k0 < t0.count) todo[k0 >> 5] |= touching(t0, k0, bit) << (k0 & 16);
     uint left = bits(todo.xy) + bits(todo.zw);
-    for (uint k0 = 128; k0 < t0.count && left <= MOST; k0 += 16) left += touching(t0, k0, bit) != 0 ? MOST + 1 : 0;
+    for (uint k1 = 128; k1 < t0.count && left <= MOST; k1 += 128) [ForceUnroll] for (uint i = 0; i < 8; ++i) if (k1 + 16 * i < t0.count) left += touching(t0, k1 + 16 * i, bit) != 0 ? MOST + 1 : 0;
     full = left > MOST;
     if (full) todo = 0;
     while (any(todo)) {
@@ -88,6 +88,10 @@ uint surfaces(uint q, out Slot e[kSlots], out bool sky) {
         }
     }
     if (full) {
+#ifdef LEAVE  // as it was
+        outMore[p] = ~0u;
+        return 0;
+#endif
         uint n;
 #if LEVEL == 1  // to the second kernel, whose list grows down from the pixels' end
         InterlockedAdd(g.counts.seconds, 1, n);

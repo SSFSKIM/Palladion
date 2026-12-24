@@ -11,7 +11,7 @@
 // triangle's sides where it is named, and 4+join:A-B, where pixels of up to A triangles, those of up to B and the rest
 // have a kernel each, side by side where they can; and 4+after:C, four samples as they are, then areas for the pixels
 // whose own surfaces show more than C apart (OKLab x 100; 4, 8, 16, 32) and the eight round each, or with 4+seen:C
-// for those round which the picture differs so much; 0: only what the samples see, 3: three steps of neighbours).
+// for those round which the picture differs so much, and 4+few:C the same but crowded pixels stay as they were; 0: only what the samples see, 3: three steps of neighbours).
 // A line of JSON for each file and form: microseconds of each pass (median, and the least), the megabytes of ids and
 // depth, and what the passes counted. With OUT (not "-") the last picture: OUT.<form>.f32, eight floats a pixel, display-
 // linear light with the weight of what is lit, then radiance; pld-edges --also reads it.
@@ -341,7 +341,7 @@ int main(int argc, char** argv) try {
     for (std::string form : forms) {
       const std::string whole = form, most = form.find(':') == form.npos ? "" : form.substr(form.find(':') + 1);  // :4, :3: so many surfaces a pixel in the first kernel; :m6, :m10, :m6s3: so many triangles, the rest to csCrowd
       form = form.substr(0, form.find(':'));
-      const bool seen = form == "4+seen", after = seen || form == "4+after", join = form == "4+join", fuse = join || form == "4+fuse", fast = fuse || form == "4+fast", quick = fast || form.starts_with("4+quick"), swift = quick || form.starts_with("4+swift"), lean = swift || form.starts_with("4+lean"), split = after || lean || form.starts_with("4+areas");
+      const bool few = form == "4+few", seen = few || form == "4+seen", after = seen || form == "4+after", join = form == "4+join", fuse = join || form == "4+fuse", fast = fuse || form == "4+fast", quick = fast || form.starts_with("4+quick"), swift = quick || form.starts_with("4+swift"), lean = swift || form.starts_with("4+lean"), split = after || lean || form.starts_with("4+areas");
       const U samples = split ? 4 : U(std::stoul(form)), msaa = samples == 16 ? 4 : samples, scale = samples == 16 ? 2 : 1;
       Image ids = image(W * scale, H * scale, VK_FORMAT_R32_UINT, msaa, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
       Image depth = image(W * scale, H * scale, VK_FORMAT_D32_SFLOAT, msaa, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
@@ -349,8 +349,8 @@ int main(int argc, char** argv) try {
       const VkPipeline open = split ? compute(seen ? "apart" + most : after ? "spread" : quick ? fast || form.ends_with("d") ? "spreadd" : "spread" : lean ? "openl" : "open", "main") : VK_NULL_HANDLE;
       const bool table_form = form.ends_with("t"), ring_form = form.starts_with("4+areasr") || form == "4+leanr";
       const VkPipeline naming = after ? compute("namea", "main") : fast ? compute(fuse && !join ? "nameff" : "namef", "main") : quick ? compute(form.starts_with("4+quick3") ? "name3q" : form.starts_with("4+quick0") ? "name0q" : "nameq", "main") : swift ? compute(form == "4+swift3" ? "name3l" : form == "4+swift3s" ? "name3s" : form == "4+swift1" ? "namel" : "names", "main") : split ? compute(std::string(form == "4+lean3" ? "name3" : ring_form ? "namer" : "name") + (lean ? "l" : ""), "main") : VK_NULL_HANDLE, args = split ? compute("args", "main") : VK_NULL_HANDLE,
-                       setup = split ? compute(swift ? "setups" : "setup", "main") : VK_NULL_HANDLE, areas = split ? compute(after ? "areasa" : join ? "first" + most.substr(0, most.find('-')) : swift ? most.starts_with("m") ? "swift" + most : most == "4" ? "swift4" : most == "3" ? "swift3" : "swift" : lean ? "areasl" : table_form ? "areast" : "areas", "main") : VK_NULL_HANDLE, dense = split ? compute(after ? "crowd" : join ? "crowdb" : most.starts_with("m") ? "crowd" : swift ? "denses" : "dense", "main") : VK_NULL_HANDLE,
-                       args2 = swift ? compute("args2", "main") : VK_NULL_HANDLE, second = join ? compute("second" + most.substr(most.find('-') + 1), "main") : VK_NULL_HANDLE, fill = after ? compute("again", "main") : swift ? compute("fill", "main") : VK_NULL_HANDLE, name2 = fast ? compute(fuse ? "namemf" : "namem", "main") : VK_NULL_HANDLE;
+                       setup = split ? compute(swift ? "setups" : "setup", "main") : VK_NULL_HANDLE, areas = split ? compute(few ? "areasf" : after ? "areasa" : join ? "first" + most.substr(0, most.find('-')) : swift ? most.starts_with("m") ? "swift" + most : most == "4" ? "swift4" : most == "3" ? "swift3" : "swift" : lean ? "areasl" : table_form ? "areast" : "areas", "main") : VK_NULL_HANDLE, dense = split ? compute(after ? "crowd" : join ? "crowdb" : most.starts_with("m") ? "crowd" : swift ? "denses" : "dense", "main") : VK_NULL_HANDLE,
+                       args2 = swift ? compute("args2", "main") : VK_NULL_HANDLE, second = join ? compute("second" + most.substr(most.find('-') + 1), "main") : VK_NULL_HANDLE, near = seen ? compute("near" + most, "main") : VK_NULL_HANDLE, fill = after ? compute("again", "main") : swift ? compute("fill", "main") : VK_NULL_HANDLE, name2 = fast ? compute(fuse ? "namemf" : "namem", "main") : VK_NULL_HANDLE;
       VkDescriptorSetAllocateInfo dai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, dpool, 1, &set_layout};
       VkDescriptorSet set;
       check(vkAllocateDescriptorSets(dev, &dai, &set), "set");
@@ -363,8 +363,9 @@ int main(int argc, char** argv) try {
       }
       vkUpdateDescriptorSets(dev, 6, writes, 0, nullptr);
       std::vector<std::string> names{"raster", "find"};
-      if (after) for (const char* n : {"shade", "spread", "name", "areas", "crowd", "again"}) names.push_back(n);
-      else if (join) for (const char* n : {"open", "name", "args", "setup", "args", "areas", "args2", "second", "crowd", "args2", "fill"}) names.push_back(n);
+      if (after) {
+        for (const char* n : {"shade", "near", "spread", "name", "areas", "crowd", "again"}) if ((seen || n != std::string_view("near")) && (!few || n != std::string_view("crowd"))) names.push_back(n);
+      } else if (join) for (const char* n : {"open", "name", "args", "setup", "args", "areas", "args2", "second", "crowd", "args2", "fill"}) names.push_back(n);
       else if (split) for (const char* n : {"open", "name", "name2", "args", "setup", "areas", "dense"}) if ((fast || n != std::string_view("name2")) && !(fuse && n == std::string_view("setup"))) names.push_back(n);
       if (swift && !join) names.push_back("args2"), names.push_back("fill");
       if (!after) names.push_back("shade");
@@ -373,7 +374,7 @@ int main(int argc, char** argv) try {
       bool laid = false;
       const auto record = [&](Slot& s, bool copy, const Buffer* back) {
         std::memset(s.counter.at, 0, 16), std::memset(s.counts.at, 0, 112), reinterpret_cast<U*>(s.counts.at)[17] = reinterpret_cast<U*>(s.counts.at)[18] = 1;
-        if (after) for (const U k : {5u, 6u, 9u, 10u}) reinterpret_cast<U*>(s.counts.at)[k] = 1;
+        if (after) for (const U k : {5u, 6u, 9u, 10u, 25u, 26u}) reinterpret_cast<U*>(s.counts.at)[k] = 1;
         const U head[4] = {0, 1, 1, 0};
         std::memcpy(s.list.at, head, 16);
         vkResetQueryPool(dev, s.times, 0, kTimes);
@@ -429,12 +430,13 @@ int main(int argc, char** argv) try {
         if (after) {
           struct { std::uint64_t scene, rest, several; } hp{world.address, rest.address, several.address};
           run(shade, hp, nullptr);
-          struct { std::uint64_t scene, open, list, several; } qp{world.address, s.open.address, s.list.address, several.address};
-          if (seen) run(open, qp, nullptr);
+          struct { std::uint64_t scene, open, list, several, counts; } qp{world.address, s.open.address, s.list.address, several.address, s.counts.address};
+          if (seen) run(near, qp, nullptr, 0, false, (tiles_x * tiles_y + 63) / 64), run(open, qp, &s.counts, 96);
           else run(open, qp, nullptr, 0, false, (tiles_x * tiles_y + 63) / 64);
           struct { std::uint64_t scene, rest, counter, open, list, half, items, planes, named, pixels, counts; U capacity, items_most; std::uint64_t touch; } cp{
               world.address, rest.address, s.counter.address, s.open.address, s.list.address, table.address, items.address, planes.address, named.address, pixels.address, s.counts.address, rest_capacity, item_capacity, touch.address};
-          run(naming, cp, &s.list), run(areas, cp, &s.counts, 16), run(dense, cp, &s.counts, 32);
+          run(naming, cp, &s.list), run(areas, cp, &s.counts, 16);
+          if (!few) run(dense, cp, &s.counts, 32);
           struct { std::uint64_t scene, rest, pixels, counts; } ap{world.address, rest.address, pixels.address, s.counts.address};
           run(fill, ap, &s.counts, 16);
         } else if (split) {
@@ -517,7 +519,7 @@ int main(int argc, char** argv) try {
       }
       check(vkDeviceWaitIdle(dev), "idle");
       vkFreeDescriptorSets(dev, dpool, 1, &set);
-      for (const VkPipeline p : {draw_pipe, find, shade, open, naming, args, setup, areas, dense, args2, fill, name2, second}) if (p) vkDestroyPipeline(dev, p, nullptr);
+      for (const VkPipeline p : {draw_pipe, find, shade, open, naming, args, setup, areas, dense, args2, fill, name2, second, near}) if (p) vkDestroyPipeline(dev, p, nullptr);
       drop(ids), drop(depth);
     }
     for (Buffer& b : owned) drop(b);

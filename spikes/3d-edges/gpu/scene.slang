@@ -113,3 +113,9 @@ bool differ(uint a, uint b) {
 // A shown colour in OKLab times 100 in 32 bits: ten for L, eleven each for a and b (shade.slang's SHOWN, apart.slang).
 uint3 labBits(float3 v) { return uint3(clamp(float3(v.x * 10, (v.y + 50) * 20, (v.z + 50) * 20), 0, float3(1023, 2047, 2047)) + .5); }
 float3 labOf(uint w) { return float3(w & 1023, w >> 10 & 2047, w >> 21) * float3(.1, .05, .05); }
+// About how a colour shows, in OKLab times 100: the look only bends what is near white or above it, so it is cut there.
+float3 shownLab(float3 c) {
+    c = saturate(c);
+    const float3 m = pow(float3(dot(c, float3(.4122, .5363, .0514)), dot(c, float3(.2119, .6807, .1074)), dot(c, float3(.0883, .2817, .6300))), 1 / 3.0);
+    return float3(dot(m, float3(21.05, 79.36, -.41)), dot(m, float3(197.8, -242.86, 45.06)), dot(m, float3(2.59, 78.28, -80.87)));
+}
