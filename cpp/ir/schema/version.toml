@@ -41,7 +41,7 @@
 #     own rest and paints.
 #     BlendMode.Atop. A SoftPicture's own Translation, Angle and Scale.
 # 52: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
-# 53: a fill's lean (snapshot.fbs FillLight.lean) and a 3D draw that lets light through wherever it is (Draw.glass);
-#     where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
-version = 53
+# 53: a fill's lean (snapshot.fbs FillLight.lean) and a 3D draw that lets light through wherever it is (Draw.glass).
+# 54: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
+version = 54
 fingerprint = "66f6ae603e7586642d6d961a6e92963a09ab45d4010efa27e072875fd042a8fd"
