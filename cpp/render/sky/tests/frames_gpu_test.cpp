@@ -218,5 +218,30 @@ TEST(SkyFrames, SmallScenesAreDrawnFromAnyPlace) {
   }
 }
 
+// Where nothing moves while the shutter is open, no shutter is seen: a casting sun, a sky and a fill, and a pane.
+TEST(SkyFrames, WhatHoldsStillIsOnePictureWhateverTheShutter) {
+  const auto scene = Film().open();
+  ASSERT_TRUE(scene);
+  auto workers = std::make_shared<source::SceneWorkers>(scene);
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  std::vector<ir::Hash> sharp;
+  const FramesAsk small{.width = 320, .height = 180};
+  FramesAsk plain = small, film = small;
+  plain.steps = 4, film.steps = 8, film.film = true, film.angle = 90;
+  using Shutter = std::pair<const char*, const FramesAsk*>;
+  for (const auto& [how, its] : {Shutter{"no shutter", &small}, Shutter{"4 plain steps", &plain}, Shutter{"90 degrees, two views", &film}}) {
+    const FramesMade made = make_frames(*dev, workers, {3, 25, 57}, *its);  // two rests, and a frame of the slide and the pan
+    ASSERT_EQ(made.failure, "") << how;
+    if (sharp.empty()) sharp = made.bytes;
+    EXPECT_EQ(made.bytes[0], sharp[0]) << how;
+    EXPECT_EQ(made.bytes[2], sharp[2]) << how;
+    EXPECT_EQ(made.bytes[1] == sharp[1], its == &small) << how;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 }  // namespace
 }  // namespace palladion::render::sky::test
