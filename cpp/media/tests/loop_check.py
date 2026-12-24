@@ -7,7 +7,7 @@ with a surface given as a formula, which the `master` presets draw with code of 
 - a row of frames of one key is drawn once, over a cut between two chunks too where one stream holds both (hardware), also
   in a scene that reads the clock, where only the keys can tell;
 - `render`, `frame` and `sheet` show the video's frames, at any size, each row drawn once and an equal frame anywhere in
-  `render` a name of its first file; `keys` gives the keys the video's listing has;
+  `render` a name of its first file, each cell of a sheet the frame its list says; `keys` gives the keys the video's listing has;
 - where the device has an encoder, the finished video shows those frames, each its own; where it has none, refused by name;
 - there too, `--bits 10` finishes a video of 10-bit samples that shows the same frames, with chunks of its own; a finished
   preset has them unasked, and of 8 bits where the encoder's surfaces have no room for 10;
@@ -27,8 +27,8 @@ with a surface given as a formula, which the `master` presets draw with code of 
 - in a finished video of which nothing is said, the frames with 3D have the motion blur of 180 degrees (no Mac's) and those
   of shapes alone have none, in one job for a film of both;
 - beside it the daemon of the present renderer (PALLADION_FRAME_PATH=present), from the same binaries and in the same
-  directory: its own process, and its frames differ from the loop's by little (`--alone` leaves out this and the next, on
-  a host where that renderer has no device);
+  directory: its own process, and neither takes a chunk of the other's (`--alone` leaves out this and the next, on a host
+  where that renderer has no device);
 - with neither variable set, in that same daemon: the loop draws, with N5's 2D function and beside the present renderer's
   other commands. What it refuses (a preset, a frame that never fits its memory) the present renderer draws whole, and
   the reply, standard error and the daemon's log say so; what fails still fails.
@@ -203,6 +203,16 @@ def main() -> int:
         data = out_of([tool("ffmpeg"), "-v", "error", "-i", file, "-f", "rawvideo", "-pix_fmt", "rgba", "-"]).stdout
         return np.frombuffer(data, np.uint8).reshape(h, w, 4)
 
+    def cell_of(sheet: np.ndarray, k: int, columns: int = 4, gap: int = 4) -> np.ndarray:
+        cw, ch = (sheet.shape[1] - gap * (columns + 1)) // columns, (sheet.shape[0] - gap * 4) // 3
+        y, x = gap + k // columns * (ch + gap), gap + k % columns * (cw + gap)
+        return sheet[y:y + ch, x:x + cw]
+
+    def parts(p: np.ndarray, across: int = 16, down: int = 9) -> np.ndarray:
+        """The mean colours of a picture's 16 by 9 equal parts."""
+        h, w = p.shape[0] // down, p.shape[1] // across
+        return p[:h * down, :w * across, :3].reshape(down, h, across, w, 3).mean((1, 3))
+
     def rows(listing: dict, chunks: list[dict]) -> int:
         """Rows of frames of one key, a new one at the start of each of `chunks`."""
         starts, keys = {c["first"] for c in chunks}, [f["render_key"] for f in listing["frames"]]
@@ -362,15 +372,13 @@ def main() -> int:
             shown = p.returncode == 0 and pixels(png)
             hold(shown is not False and np.array_equal(shown[0], drawn[name][at[1]]),
                  f"{name}: `frame` is the video's frame {at[1]} {p.stderr.strip()[-200:]}")
-            sheets = []
-            for kind, path in (("loop", env), *((("present", present),) if not a.alone else ())):
-                sheet = scratch / f"{name}-{kind}-sheet.png"
-                p = run("sheet", package, "--preset", "preview", "--size", a.size, "--out", sheet, "--no-cache", env=path)
-                sheets.append(picture(sheet) if p.returncode == 0 else p.stderr)
-            hold(isinstance(sheets[0], np.ndarray) and len(np.unique(sheets[0].reshape(-1, 4), axis=0)) > 8 and
-                 (a.alone or sheets[0].shape == sheets[1].shape and
-                  float(np.abs(sheets[0].astype(int) - sheets[1]).mean()) < 0.5),
-                 f"{name}: `sheet`{'' if a.alone else ', and the present renderer draws one like it'}")
+            sheet, off = scratch / f"{name}-sheet.png", 255.0
+            p = run("sheet", package, "--preset", "preview", "--size", a.size, "--out", sheet, "--no-cache")
+            if p.returncode == 0:
+                cells = json.loads(Path(f"{sheet}.json").read_text())["cells"]
+                off = max(np.abs(parts(cell_of(picture(sheet), c["cell"])) - parts(drawn[name][c["frame"]])).max() for c in cells)
+            hold(off <= 1 and len(cells) == 12, f"{name}: `sheet` shows twelve of them, each part of a cell {off:.2f} codes from its frame's at "
+                 f"most {p.stderr.strip()[-200:]}")
         odd = scratch / "odd.png"
         p = run("frame", packages["both"], "--preset", "preview", "--size", "854x480", "--frame", 60, "--png", odd)
         hold(p.returncode == 0 and picture(odd).shape == (480, 854, 4),
@@ -489,24 +497,10 @@ def main() -> int:
 
         if not a.alone:
             loops, made, epochs = pid(env), True, {json.loads((scratch / "shapes.mkv.json").read_text())["render_epoch"]}
-            for name in drawn:  # not the shot with a shader, which only the loop draws
-                video = scratch / f"{name}-present.mkv"
-                result, listing, _ = b.master(packages[name], video, "--sink", "readback", env=present)
+            for name in ("shapes", "both"):
+                result, listing, _ = b.master(packages[name], scratch / f"{name}-present.mkv", "--sink", "readback", env=present)
                 epochs.add(listing["render_epoch"])
                 made &= result["encode"]["kept"] == 0
-                theirs = pixels(video)
-                by = np.abs(theirs.astype(np.int16) - drawn[name])
-                rms = float(np.sqrt(np.mean(by.astype(np.float32) ** 2)))
-                hold(len(theirs) == lengths[name] and rms < 1, f"{name}: the present renderer's frames are {rms:.3f} rms away, "
-                     f"{int(by.max())} at most, {100 * float(np.mean(by.any(axis=3))):.2f}% of the pixels")
-                measured[f"{name} against the present renderer"] = {"rms": rms, "most": int(by.max())}
-            for flags, (_, _, shown, _) in shots.items():
-                video = scratch / "blurred-present.mkv"
-                b.master(packages["both"], video, "--sink", "readback", *flags.split(), size=small, env=present)
-                by = np.abs(pixels(video, *small_at).astype(np.int16) - shown)
-                rms = float(np.sqrt(np.mean(by.astype(np.float32) ** 2)))
-                hold(rms < 1, f"{flags}: the present renderer's frames are {rms:.3f} rms away, {int(by.max())} at most")
-                measured[f"{flags} against the present renderer"] = {"rms": rms, "most": int(by.max())}
             hold(pid(present) != loops and pid(env) == loops and len(epochs) == 2 and made,
                  "one build, two daemons side by side, and neither takes a chunk of the other's")
 

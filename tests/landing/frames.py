@@ -22,6 +22,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -42,7 +43,7 @@ from measure import write_png  # noqa: E402
 REPOSITORY = "https://github.com/SSFSKIM/Palladion.git"
 HOME = Path(os.environ.get("PALLADION_LANDING_HOME") or Path.home() / ".local/share/palladion-landing")
 TARGETS = ("palladion", "palladiond", "pld-ir")
-SCRIPTS = ("examples", "perf/c11/unseen/1", "perf/workloads/counts", "tests/landing/scenes")  # what set.json's lie in
+SCRIPTS = ("examples", "perf/c11/unseen/1", "perf/c11/library/classroom", "perf/workloads/counts", "tests/landing/scenes")  # what set.json's lie in
 PRESET = "master-1080p"
 PICTURES_MB = 44  # of the 64 that a gate node may hand back
 KEPT = ("HOME", "USER", "LOGNAME", "LANG", "TMPDIR", "SSL_CERT_FILE", "VK_DRIVER_FILES", "VK_ADD_LAYER_PATH", "PALLADION_DEPS",
@@ -96,8 +97,8 @@ class Tree:
         if done.returncode and (own := self.root / about["script"]).exists() and own.read_bytes() != (ROOT / about["script"]).read_bytes():
             shutil.rmtree(out, ignore_errors=True)  # a script changed with the SDK: this landing has the one that goes with it
             done = self.run("python3", own, *about.get("args", ()), "--build", "--out", out)
-        package = out / "scene.pldn"
-        return (package, "") if done.returncode == 0 and package.exists() else (None, tail(done.stderr or done.stdout))
+        package = next((out / about.get("shot", "")).glob("*.pldn"), None)  # a film has a directory for each shot
+        return (package, "") if done.returncode == 0 and package else (None, tail(done.stderr or done.stdout))
 
     def draw(self, package: Path, ask: Ask, out: Path) -> dict:
         """Raw frames of a package: {"hashes": {frame: hash}, "at": directory}, or {"refused": why}."""
@@ -151,6 +152,8 @@ def built(ref: str, slot: str, log: Path) -> tuple[Path, str]:
     at.mkdir(parents=True, exist_ok=True)
     if not (at / ".git").exists():
         git("init", "-q", at=at)
+    if re.fullmatch("[0-9a-f]{7,39}", ref):
+        raise SystemExit(f"{ref}: GitHub gives a commit by its whole hash alone")
     git("fetch", "-q", "--depth", "1", REPOSITORY, ref, at=at)
     git("checkout", "-q", "-f", "--detach", "FETCH_HEAD", at=at)
     said = git("log", "-1", "--format=%h %s", at=at)
