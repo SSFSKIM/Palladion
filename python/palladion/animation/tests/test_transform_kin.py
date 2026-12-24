@@ -132,11 +132,9 @@ def test_a_morph_after_a_move_in_a_lag_one_group_starts_where_the_move_left_its_
     np.testing.assert_allclose(ev.points("b", o + n), manim_b[n], rtol=0, atol=golden.TOL)
 
 
-def test_a_morph_into_a_target_that_fades_in_the_same_group_is_drawn_through_the_fade(pld_ir, tmp_path) -> None:
-    """The target is what is on the screen: a fade of it that began before it takes the source's place, or
-    is over by then, is part of how it is drawn."""
-    import numpy as np
-
+def test_a_target_that_comes_on_before_the_morph_stays_while_the_source_goes_there(pld_ir, tmp_path) -> None:
+    """The target is in sight when the morph begins, whether its fade is over by then or still under way: it goes on
+    as it is, and the source goes there, untouched by the fade, and leaves."""
     from palladion import RIGHT, Circle, FadeIn, LaggedStart, ReplacementTransform, Square, Triangle
     from palladion.rate import smooth
     from palladion.timeline import Scene, Sequential, Wait
@@ -154,12 +152,14 @@ def test_a_morph_into_a_target_that_fades_in_the_same_group_is_drawn_through_the
     ev = golden.Evaluated(pld_ir, scene(before=(FadeIn,)), tmp_path)
     for k in range(30):  # the group from frame 1, the morph from 16
         r = float(smooth(k / 30))
-        assert ev.style("b", 16 + k)[[3, 7]] == pytest.approx([1 - r + r * 0.5, 1.0], abs=golden.TOL), k
+        assert ev.style("a", 16 + k)[[3, 7]] == pytest.approx([1 - r + r * 0.5, 1.0], abs=golden.TOL), k
+        assert ev.style("b", 16 + k)[[3, 7]] == pytest.approx([0.5, 1.0], abs=golden.TOL), k
+    assert [ev.drawn(f) for f in (0, 16, 45, 46)] == [["a", "o", "b"]] * 3 + [["b", "o"]]
     ev = golden.Evaluated(pld_ir, scene(FadeIn), tmp_path, name="beside")
     for k in range(31):  # the fade from frame 15, the morph from 30: each in its own interval
-        r, seen = float(smooth(k / 30)), float(smooth(min((k + 15) / 30, 1.0)))
-        got = ev.style("b", 30 + k)[[3, 7]]
-        assert np.abs(got - seen * np.array([1 - r + r * 0.5, 1.0])).max() <= golden.TOL, (k, got)
+        seen = float(smooth(min((k + 15) / 30, 1.0)))
+        assert ev.style("b", 30 + k)[[3, 7]] == pytest.approx([seen * 0.5, seen], abs=golden.TOL), k
+        assert ev.visible("a", 30 + k) == (k < 30), k
 
 
 def _owned_source(opacity: float, fade: str | None = None):

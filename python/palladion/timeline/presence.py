@@ -28,7 +28,7 @@ from functools import cmp_to_key
 
 from palladion.core import Node
 from palladion.core import timing as T
-from palladion.core.nodes import outline_exprs
+from palladion.core.nodes import Group, outline_exprs
 from palladion.ir.diagnostics import DiagnosticError
 
 from .animation import Animation, Item, Parallel, Sequential, played
@@ -809,11 +809,12 @@ class PresenceMixin:
             if not isinstance(item, Animation) or _at_line(item):
                 continue
             now = ("out", self.item_of[id(start_iv)], "start", order)
+            its = item if isinstance(item, rewrites) else None  # brings on what it acts on
             for h in item.mobjects:
                 rewritten = isinstance(item, rewrites)
                 fades = not rewritten and any(x is h for x in of(item, "removes"))
                 if not (fades or rewritten or isinstance(item, AnimationBuilder) and item.length[1] > 0):
-                    self._unseen(events, of, item, h, now)
+                    self._unseen(events, of, item, h, now, left)
                     continue
                 nodes = self._nodes_at(item, h)
                 after = [r for n in nodes for r in left.get(id(n), ()) if self.before(r[0], item)]
@@ -821,23 +822,23 @@ class PresenceMixin:
                     if fades and nodes and not any(self._ever_shown(events, n, now) for n in nodes):
                         _warn_off(item, h)
                     elif not fades:
-                        self._unseen(events, of, item, h, now)
+                        self._unseen(events, of, item, h, now, left)
                     continue
-                states = {id(n): self._shown(events, n, now) for n in nodes}
+                states = {id(n): self._shown(events, n, now, its) for n in nodes}
                 if not fades and any(states.values()):
                     continue  # a group moved with what is on screen in it
                 for rewrite, off, here in reversed(after):
                     stays = self._nodes_at(item, here)
                     if not any(states.get(id(n)) for n in self._nodes_at(rewrite, off)) \
-                            and any(self._shown(events, n, now) for n in stays) \
+                            and any(self._shown(events, n, now, its) for n in stays) \
                             and not any(together(x, item) for n in stays for x in leaving.get(id(n), ())):
                         _warn_off(item, off, rewrite, here)
                         break
                 else:
-                    if fades and not any(self._ever_shown(events, n, now) for n in nodes):
+                    if fades and not any(self._ever_shown(events, n, now) or id(n) in left for n in nodes):
                         _warn_off(item, h)
 
-    def _unseen(self, events: dict, of, item: Animation, h, now: tuple) -> None:
+    def _unseen(self, events: dict, of, item: Animation, h, now: tuple, left: dict) -> None:
         """Warns where `item` changes `h` over some time and `h` is off screen from its start to
         its end: an effect does not put its subject on screen. One that brings something on
         itself, one that acts on what draws nothing, and one whose subject may come on while
@@ -863,7 +864,9 @@ class PresenceMixin:
                     comes = ev.item
             elif self.before(ev.item, item) and (gone is None or self.before(gone, ev.item)):
                 gone = ev.item
-        if edges:
+        if not edges:  # what another object will take the form of
+            comes = next((r[0] for n in nodes for r in left.get(id(n), ()) if not self.before(r[0], item)), None)
+        if edges or comes is not None:
             _warn_unseen(item, h, gone, comes)
 
     def _near(self, node: Node) -> list[Node]:
@@ -885,12 +888,14 @@ class PresenceMixin:
                     return True
         return False
 
-    def _shown(self, events: dict, node: Node, now: tuple) -> bool:
-        """Whether `node`, or one it holds or is held by, is on screen at `now`. One whose order
-        is not known is."""
+    def _shown(self, events: dict, node: Node, now: tuple, but: Item | None = None) -> bool:
+        """Whether `node`, or one it holds or is held by, is on screen at `now`, by what others than `but` do. One
+        whose order is not known is."""
         for x in self._near(node):
             on, latest = id(x) in self.present, None
             for ev in events[id(x)].events if id(x) in events else ():
+                if ev.item is but:
+                    continue
                 e = ("in" if ev.value else "out", self.item_of[id(ev.interval)], ev.which, ev.order)
                 first = self._instant_order(e, now)
                 if first == 0 and ev.value:
@@ -903,21 +908,29 @@ class PresenceMixin:
 
     def _keep_ends(self) -> None:
         """What a change of shape goes from or to (`Transform(x, b)`'s `b`) joins the scene, off, where nothing puts it
-        there: the build takes its outline as it stands when the change begins. One that an item acts on is left out,
-        so that `never_on_screen` names it."""
+        there: the build takes its outline as it stands when the change begins. A source that an item acts on is left
+        out, so that `never_on_screen` names it; a target is seen as what changes into it."""
         if "shapes" not in self.__dict__:
             return
-        acted = set()
+        acted, into = set(), self.shapes.targets()
         for n, _ in self.touched.values():
             while n.parent is not None:
                 n = n.parent
             acted.add(id(n))
+        keys, apart = {x.key for x in self.core.root.children}, set()  # what a key names among the scene's own stays that
         for end in self.shapes.ends():
             n = end
-            while n.parent is not None and n.parent is not self.core.root:
+            while n.parent is not None and n.parent is not self.core.root and id(n.parent) not in apart:
                 n = n.parent
-            if n.parent is None and n is not self.core.root and n.type_name != "Scene" and id(n) not in acted:
-                self.core.root.add(n)
+            if n.parent is None and n is not self.core.root and n.type_name != "Scene" \
+                    and (id(n) not in acted or id(end) in into):
+                if n.key is not None and n.key in keys:
+                    self.core.root.add(own := Group(type_name="End"))
+                    apart.add(id(own))
+                    own.add(n)
+                else:
+                    self.core.root.add(n)
+                    keys.add(n.key)
                 n.visible = 0.0
                 self.__dict__.setdefault("_kept_off", set()).add(id(n))
             if id(n) in self.__dict__.get("_kept_off", ()):
@@ -1441,6 +1454,9 @@ class PresenceMixin:
             step = self._step_at(ev, 0, "placement")
             if prop == "choice":  # asked for by what reads the object at one instant (`mapped._Before`)
                 self.item_of[id(step)] = item
+                if (at := self._solved_pair(ev.interval, ev.interval)) is not None:
+                    f = at[0][ev.which == "end"]
+                    self.__dict__.setdefault("_span_frames", {})[id(step)] = f, f
             held = (v, 0.0) if two else v
             n.tween(prop, start=held, to=held, during=step, site=item.site)
             current = v

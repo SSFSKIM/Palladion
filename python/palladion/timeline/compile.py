@@ -1944,7 +1944,7 @@ class Compiler(PresenceMixin):
         node = c.node
         if _draws_nothing(node):
             return
-        self._note(node, c.prop, lambda n: self.change(replace(c, node=n), interval))
+        self._note(node, c.prop, lambda n, prop=c.prop: self.change(replace(c, node=n, prop=prop), interval))
         self._touch(node)
         # A scale about a captured centre can write translation even for an
         # accent that never asked to move the object. Apply only the displacement
@@ -2183,7 +2183,7 @@ class Compiler(PresenceMixin):
             kw["during"], kw["rate"] = clock.interval, _rate_on(clock, kw.get("rate"))
         if _draws_nothing(node):
             return None
-        self._note(node, prop, lambda n: self.tween(n, prop, **kw))
+        self._note(node, prop, lambda n, prop=prop: self.tween(n, prop, **kw))
         self._touch(node)
         additive = bool(kw.get("additive"))
         release = self.released(node, prop, kw["during"], additive=additive)

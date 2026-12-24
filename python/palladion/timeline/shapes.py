@@ -518,8 +518,19 @@ class Shapes:
 
     def ends(self) -> list:
         """The nodes the build captures outlines from, which the scene keeps, off, where nothing puts them on it."""
-        return [n for s in self.all for p in s.pairs for d in (p.captured,) for n in (d.source.node, d.target.node, d.place)
-                if n is not None]
+        return [n for s in self.all for n in self._captures(s)]
+
+    @staticmethod
+    def _captures(shape: Shape) -> list:
+        return [n for p in shape.pairs for d in (p.captured,) for n in (d.source.node, d.target.node, d.place) if n is not None]
+
+    def touched(self, shape: Shape) -> set:
+        """The ids of the nodes `shape` draws in or takes outlines from."""
+        return {id(n) for n in (*shape.nodes, *(p.node for p in shape.pairs), *self._captures(shape))}
+
+    def targets(self) -> set:
+        """The ids of the nodes another object takes the form of."""
+        return {id(n) for s in self.all if s.stays for p in s.pairs if (n := p.captured.target.node) is not None}
 
     def taken(self) -> dict:
         """`id(node) -> "source" or "target"` of what a change of shape begins or ends as."""
@@ -594,13 +605,18 @@ class Shapes:
     def _shared(self) -> None:
         """What an animation writes on a leaf that has a part with no partner it writes on that too, where it acts on what
         that belongs to."""
+        from palladion.mobject.animate import fills
+
         c, taken = self.compiler, self._written
         self._written = []
         for its in self._parts.values():
             for pair in its:  # as many colours in a gradient as the leaf's
                 if len(pair.leaves) == 1 and gradients.takes_gradients(pair.leaves[0]):
                     gradients.alike(pair.node, pair.leaves[0])
+        fill = {(id(item), id(leaf)) for item, _, leaf, prop, _ in taken if prop == "fill_opacity"}
+        filled: dict[int, bool] = {}  # pair id -> whether it has a fill, for what gives an opacity to what has one
         for item, again, leaf, prop, node in taken:
+            view = self._view(item, leaf) if prop in ("fill_opacity", "stroke_opacity") else {}
             for pair in self._parts[id(leaf)]:
                 if item is pair.shape.item or self.began(item, pair.shape.item) or not self._holds(item, pair.node):
                     continue
@@ -611,9 +627,23 @@ class Shapes:
                 elif node is not leaf:
                     on = dict(zip(map(id, gradients.nodes_of(leaf)), gradients.nodes_of(on), strict=True))[id(node)]
                 c.current = item
+                has = filled.get(id(pair), pair.target.handle is None or fills(pair.target.handle))
+                if view.get("_as_filled"):
+                    if prop == "stroke_opacity" and has and (id(item), id(leaf)) not in fill:
+                        again(on, "fill_opacity")
+                    elif prop == "fill_opacity" and not has:
+                        continue
+                elif prop == "fill_opacity" and "_unfilled" in view:
+                    filled[id(pair)] = not view["_unfilled"]
                 again(on)
         self._stay_behind()
         c.current = None
+
+    @staticmethod
+    def _view(item, leaf) -> dict:
+        """What the chain `item` plays, if it does, records of the object that `leaf` draws."""
+        views = getattr(getattr(getattr(item, "target", item), "_views", None), "views", {})
+        return next((vars(v) for v in views.values() if any(n is leaf for n in (v._real.node, *v._real._paint_nodes()))), {})
 
     # -- a part of an object that is acted on alone
     def _reach(self, h, item=None) -> frozenset:
@@ -873,7 +903,7 @@ class Shapes:
                     base = base if isinstance(base, tuple) else (base,)
                     if any(isinstance(x, Expr) for x in base):
                         return None
-                    if n.clips(prop) and c.held(n, prop, at=item, alongside=beside) != tuple(map(float, base)):
+                    if n.clips(prop) and self._held(n, prop, item, beside) != tuple(map(float, base)):
                         return None
                 n = n.parent
             try:
@@ -941,7 +971,7 @@ class Shapes:
         c, item = self.compiler, shape.item
 
         def value(n, prop) -> tuple:
-            return c.held(n, prop, at=item) or tuple(n.read(prop, k, captured=True) for k in range(getattr(type(n), prop).components))
+            return self._held(n, prop, item) or tuple(n.read(prop, k, captured=True) for k in range(getattr(type(n), prop).components))
 
         for part in gradients.PARTS:
             sides = [None if role == own else leaf_of(e) or self._drawn(e, f"{part}_color", 3, item)[0]
@@ -956,7 +986,7 @@ class Shapes:
                 if not pair.own:
                     self._begin(shape, n, prop, known[0], at[0])
                 elif None in at and not live:
-                    known[at.index(None)] = c.held(n, prop, at=item)
+                    known[at.index(None)] = self._held(n, prop, item)
                 if known[0] is not None and known[0] == known[1]:
                     continue
 
@@ -976,6 +1006,13 @@ class Shapes:
         self._begins.add(id(step))
         node.progress(prop, lambda p, *cur: value, during=step, site=shape.item.site)
 
+    def _held(self, node, prop: str, item, beside: tuple = ()) -> tuple | None:
+        """What `node`'s `prop` is as `item` begins, where that is a number known here: what an updater leaves is not,
+        whose steps are written after this."""
+        c = self.compiler
+        stepped = (id(node), prop) in c.__dict__.get("_stepped", ())
+        return None if stepped else c.held(node, prop, at=item, alongside=beside)
+
     def _drawn(self, end, prop: str, k: int, item) -> tuple:
         """`(value, number)`: an end's `prop` as the change begins, a number or a read held from there, and the number
         where it is known."""
@@ -986,14 +1023,14 @@ class Shapes:
             v = style_of(end.handle)[prop]
             v = tuple(map(float, v)) if isinstance(v, tuple) else (float(v),)
             return v, v
-        number = self.compiler.held(node, prop, at=item)
+        number = self._held(node, prop, item)
         return number or tuple(node.read(prop, i, captured=True) for i in range(k)), number
 
     def _shown(self, node, item) -> dict:
         """What `node`'s opacity and its owners' come to as `item` begins: `node id -> number or read`, those of 1 left out."""
         out, c = {}, self.compiler
         while node is not None and node is not c.core.root and node.type_name != "Scene":
-            held = c.held(node, "opacity", at=item)
+            held = self._held(node, "opacity", item)
             if held != (1.0,):
                 out[id(node)] = held[0] if held is not None else node.read("opacity", captured=True)
             node = node.parent
@@ -1006,7 +1043,8 @@ class Shapes:
         that comes or goes where it stands by as much as is seen of it, from the nearest part that stays: the box
         would jump otherwise."""
         coming = {id(its[0].node): its for its in self._of.values() if any(p.in_place for p in its)}
-        if not coming and not self._gone and not self._parts:
+        parts = {id(p.node): p.node for s in self.all if s.stays for p in s.pairs if not p.own}
+        if not coming and not self._gone and not parts:
             return
         from palladion.mobject.animate import RoleBox
 
@@ -1051,8 +1089,6 @@ class Shapes:
                         bound = X.where(p.shape.moving > 0.0, bound, edge(p.leaves[-1], r))
                 out.append(bound)
             return reduce(pick, out)
-
-        parts = {id(p.node): p.node for its in self._parts.values() for p in its}
 
         def belongs(r) -> tuple:
             """What is drawn beside the leaves of `r.node` and is not `r.role`'s, by its id; and what is, and hangs elsewhere

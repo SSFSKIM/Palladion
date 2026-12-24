@@ -709,6 +709,10 @@ def _at(x) -> str:
 
 def _change(node, done, morphed: set) -> str | None:
     """What may change `node`'s path in this scene, in words; None where nothing can."""
+    mine = {id(n) for n in _subtree(node)}
+    for item, touched in done.morphs if isinstance(done, _Compiled) else ():
+        if touched is None or mine & touched:
+            return f"{type(item).__name__}{_at(item)} morphs it"
     for clip in node.clips():
         prop = getattr(clip.prop, "name", "?")
         if prop in KEEPS_GEOMETRY:
@@ -723,21 +727,18 @@ def _change(node, done, morphed: set) -> str | None:
             return f"its {prop} is not {whole:g} (a part of it is drawn)"
     if getattr(node, "dash", None) is not None:
         return "it is dashed (its dashes are placed by length)"
-    mine = {id(n) for n in _subtree(node)}
     if mine & morphed:
         return "a morph of the scene draws from it or to it"
     if done is _MISSING:
         return "the scene is being compiled and its animations were not handed to this proof (an internal error)"
-    for item, touched in done.morphs if done is not None else ():
-        if touched is None or mine & touched:
-            return f"{type(item).__name__}{_at(item)} morphs it"
     return None
 
 
 def _morphs(compiler) -> list:
     """`(item, ids of the nodes it touches)` for each item of the timeline, a group
     included, whose replacements (the compile's one answer, `compiler.replacements`) are not
-    empty: every node it names, either side, with what each draws. None where that cannot
+    empty: every node it names, either side, with what each draws, and for each change of
+    shape what it draws in and what it takes outlines from. None where that cannot
     be read (it counts as touching every node)."""
     from palladion.core import Node
 
@@ -756,7 +757,8 @@ def _morphs(compiler) -> list:
             out.append((it, {id(y) for n in nodes for y in _subtree(n)}))
         except Exception:  # noqa: BLE001 - what cannot be read counts as a change
             out.append((it, None))
-    return out
+    shapes = compiler.__dict__.get("shapes")
+    return out + ([] if shapes is None else [(s.item, shapes.touched(s)) for s in shapes.all])
 
 
 def _register() -> None:

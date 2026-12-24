@@ -20,7 +20,9 @@ from palladion.timeline import Scene, Sequential, Wait
 from palladion.timeline.tests.wiremodel import Model
 
 from . import golden, signed
+from .test_transform_owned_build import _run
 from .test_transform_typeset import keyed_pairs
+from .test_transform_typeset_build import assert_glyph_into_glyph
 
 CASES = golden.load("v5_transform_matching_typeset")
 
@@ -129,11 +131,11 @@ def _unsigned():
                               for k, st in signed.signed().structures.items()})
 
 
-def test_a_glyph_with_no_signature_is_refused_and_replacement_transform_builds(daemon, tmp_path) -> None:
+def test_a_glyph_with_no_signature_is_refused_and_replacement_transform_builds(daemon, pld_ir, tmp_path) -> None:
     """A provider that reports no signature (the daemon's recorded structures, their
     signatures removed) leaves the glyphs with no key: refused, naming the cause. The one
     remedy, `ReplacementTransform`, applied as worded to the very objects refused, builds
-    through the daemon's run: each glyph of the larger side morphs glyph into glyph."""
+    through the daemon's run: each glyph of the larger side is one of a pair, glyph into glyph."""
     from palladion import ReplacementTransform
 
     case = CASES[0]
@@ -142,10 +144,8 @@ def test_a_glyph_with_no_signature_is_refused_and_replacement_transform_builds(d
         with pytest.raises(NotImplementedError, match=NO_KEY):
             scene.to_wire()
         a, b = play.mobject, play.target_mobject  # the same scene, its play replaced
-        scene.timeline = Sequential(ReplacementTransform(a, b), Wait(1 / 30))
-        morphs = _run(scene, tmp_path)
-    assert len(morphs) == max(case["glyphs"])
-    assert {(s, t) for s, t, _, _ in morphs} == {(fb.NodeKind.Glyph, fb.NodeKind.Glyph)}
+        pairs = _built(scene, ReplacementTransform(a, b), tmp_path, pld_ir)
+    assert len(pairs) == max(case["glyphs"])
 
 
 def _rules(source: str, *rules, letters: str = ""):
@@ -352,10 +352,10 @@ def measuring(daemon, tmp_path):
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
-def test_the_daemons_run_builds_the_pairs(case, measuring, tmp_path) -> None:
+def test_the_daemons_run_builds_the_pairs(case, measuring, pld_ir, tmp_path) -> None:
     """`palladion.run` with no provider set measures through the daemon, which reports
-    each glyph's signature: the package the run built holds one morph per pair (Manim's,
-    or this side's where `NAMED` says), glyph into glyph, each end's paint baked."""
+    each glyph's signature: the package the run built changes glyph into glyph, by Manim's pairs
+    (or this side's where `NAMED` says)."""
     import palladion
 
     # a case that edits its target before the run measures it then: through the daemon's
@@ -365,22 +365,20 @@ def test_the_daemons_run_builds_the_pairs(case, measuring, tmp_path) -> None:
         _do(b, case)
         scene = Scene(fps=30)
         scene.add(a)
-        scene.timeline = Sequential(palladion.TransformMatchingShapes(a, b, key="m"), Wait(1 / 30))
-        morphs = _run(scene, tmp_path)
-    want = NAMED.get(case["name"], case)["pairs"]
-    assert len(morphs) == len(want)
-    assert {(s, t) for s, t, _, _ in morphs} <= {(fb.NodeKind.Glyph, fb.NodeKind.Glyph)}
+        got = _built(scene, palladion.TransformMatchingShapes(a, b), tmp_path, pld_ir)
+        glyphs = [[g.node for g in x.declare_glyphs()] for x in (a, b)]
+    pairs = [[glyphs[0].index(s.node), sf, glyphs[1].index(t.node), tf] for s, sf, t, tf in got]
+    assert sorted(pairs) == NAMED.get(case["name"], case)["pairs"]
 
 
-def _run(scene, tmp_path):
-    from palladion import runner
-
-    from .test_transform_typeset_build import _built
-
-    out = tmp_path / "out"
-    status = runner.run(scene, ["--build", "--out", str(out)], script=tmp_path / "cell.py")
-    assert status == runner.EXIT_OK, json.loads((out / "report.json").read_text())
-    return _built(out / "cell.pldn")
+def _built(scene, play, tmp_path, pld_ir) -> list:
+    """`play` between two frames of `scene` at rest, through `palladion.run` and the daemon: each of its pairs, where
+    it has any, is a glyph that becomes a glyph (`assert_glyph_into_glyph`). Its pairs (`golden.pairs`)."""
+    scene.timeline = Sequential(Wait(1 / 30), play, Wait(1 / 30))
+    ev = _run(scene, tmp_path, pld_ir)
+    if golden.pairs(play):
+        assert_glyph_into_glyph(ev, play, 0, len(ev.frames) - 2)
+    return golden.pairs(play)
 
 
 @pytest.fixture
@@ -407,7 +405,7 @@ def test_the_librarys_tool_reports_signatures_so_its_glyphs_pair_as_the_daemons(
     assert scene.to_wire() and _pairs(play) == NAMED.get(case["name"], case)["pairs"]
 
 
-def test_frames_of_one_outline_pair_frame_into_frame_through_the_daemon(measuring, tmp_path) -> None:
+def test_frames_of_one_outline_pair_frame_into_frame_through_the_daemon(measuring, pld_ir, tmp_path) -> None:
     """A boxed x into a boxed x scaled evenly as a whole (the frame one signature, one box
     up to the scale), built: the frame goes into the frame and x into x."""
     import palladion
@@ -417,12 +415,13 @@ def test_frames_of_one_outline_pair_frame_into_frame_through_the_daemon(measurin
         a, b = MathTex(r"\boxed{x}"), MathTex(r"\boxed{x}").scale(2)
         scene = Scene(fps=30)
         scene.add(a)
-        scene.timeline = Sequential(palladion.TransformMatchingShapes(a, b), Wait(1 / 30))
-        morphs = _run(scene, tmp_path)
-    assert len(morphs) == 2
+        pairs = _built(scene, palladion.TransformMatchingShapes(a, b), tmp_path, pld_ir)
+        ga, gb = a.declare_glyphs(), b.declare_glyphs()
+    assert len(pairs) == 2
+    assert {(ga.index(s), gb.index(t)) for s, _, t, _ in pairs} == {(0, 0), (1, 1)}
 
 
-def test_the_strike_refusals_remedy_builds_through_the_daemon(daemon, tmp_path) -> None:
+def test_the_strike_refusals_remedy_builds_through_the_daemon(daemon, pld_ir, tmp_path) -> None:
     """`\\cancel{x}` into `\\bcancel{x}`, refused by `TransformMatchingShapes` (the test
     above), built through the daemon with the remedy as worded, `ReplacementTransform`:
     stroke into stroke, x into x."""
@@ -432,12 +431,11 @@ def test_the_strike_refusals_remedy_builds_through_the_daemon(daemon, tmp_path) 
         a, b = signed.make("math", r"\cancel{x}"), signed.make("math", r"\bcancel{x}")
         scene = Scene(fps=30)
         scene.add(a)
-        scene.timeline = Sequential(palladion.ReplacementTransform(a, b), Wait(1 / 30))
-        morphs = _run(scene, tmp_path)
-    assert len(morphs) == 2
+        pairs = _built(scene, palladion.ReplacementTransform(a, b), tmp_path, pld_ir)
+    assert len(pairs) == 2 and all(s.item.rule == t.item.rule for s, _, t, _ in pairs)
 
 
-def test_the_lag_refusals_remedy_keeps_the_lag_and_builds_through_the_daemon(daemon, tmp_path) -> None:
+def test_the_lag_refusals_remedy_keeps_the_lag_and_builds_through_the_daemon(daemon, pld_ir, tmp_path) -> None:
     """`\\cancel{x}+\\bcancel{x}` into `y` under `lag_ratio=0.5` (the strokes one box
     under two signatures, on one side): refused by `TransformMatchingShapes` (the
     daemon's structures as recorded), and the remedy as worded, `ReplacementTransform`
@@ -456,9 +454,7 @@ def test_the_lag_refusals_remedy_keeps_the_lag_and_builds_through_the_daemon(dae
         a, b = signed.make("math", source), signed.make("math", "y")
         scene = Scene(fps=30)
         scene.add(a)
-        scene.timeline = Sequential(palladion.ReplacementTransform(a, b, lag_ratio=0.5), Wait(1 / 30))
-        morphs = _run(scene, tmp_path)
-    assert morphs
+        assert _built(scene, palladion.ReplacementTransform(a, b, lag_ratio=0.5), tmp_path, pld_ir)
 
 
 # -- the third read's findings ----------------------------------------------------------
@@ -602,32 +598,35 @@ def test_copies_of_one_rule_whose_keys_round_apart_in_one_cell_are_refused(rule,
     assert play("ReplacementTransform") == [[0, False, 0, False]]
 
 
-def _scaled_glyph(scale, cls_name: str):
+def _scaled_glyph(scale, cls_name: str) -> tuple:
     """`x^2 + y` into `y + x^2`, the source's first glyph scaled by `scale` in the
-    plane, played by `cls_name`."""
+    plane, by `cls_name`: the scene and the play."""
     import palladion
 
     scene = Scene(fps=30)
     a, b = signed.make("math", "x^2 + y"), signed.make("math", "y + x^2")
     a.declare_glyphs()[0].node.scale = (scale, 1.0, 1.0)
     scene.add(a)
-    scene.timeline = Sequential(getattr(palladion, cls_name)(a, b), Wait(1 / 30))
-    return scene
+    play = getattr(palladion, cls_name)(a, b)
+    scene.timeline = Sequential(play, Wait(1 / 30))
+    return scene, play
 
 
-def test_a_plane_scale_varying_in_time_is_refused_and_replacement_transform_builds(measuring, tmp_path) -> None:
+def test_a_plane_scale_varying_in_time_is_refused_and_replacement_transform_builds(measuring, pld_ir, tmp_path) -> None:
     """A glyph's scale in the plane that varies in time: refused, naming
     a number in its place and `ReplacementTransform`, each of which the daemon's build
-    builds (the package, not the wire only): one morph per pair."""
+    builds (the package, not the wire only): a pair for each glyph."""
     from palladion import expr as X
 
     with using_measure_provider(measuring):
         with pytest.raises(NotImplementedError, match=r"its node's scale is not a number Python holds .*: give it a "
                                                       r"number before the play, or morph the two objects with "
                                                       r"ReplacementTransform$"):
-            _scaled_glyph(X.time() + 1, "TransformMatchingShapes").to_wire()
-        assert len(_run(_scaled_glyph(1.0, "TransformMatchingShapes"), tmp_path / "number")) == 4
-        assert len(_run(_scaled_glyph(X.time() + 1, "ReplacementTransform"), tmp_path / "replacement")) == 4
+            _scaled_glyph(X.time() + 1, "TransformMatchingShapes")[0].to_wire()
+        assert len(_built(*_scaled_glyph(1.0, "TransformMatchingShapes"), tmp_path / "number", pld_ir)) == 4
+        scene, play = _scaled_glyph(X.time() + 1, "ReplacementTransform")
+        _run(scene, tmp_path / "replacement", pld_ir)
+        assert len(golden.pairs(play)) == 4
 
 
 # -- the key is a value (AD8; C3's ruling of wave 4) ---------------------------------------

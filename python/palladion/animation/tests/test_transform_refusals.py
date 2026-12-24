@@ -68,7 +68,7 @@ def test_path_arc_centers_is_refused_and_path_arc_builds(built) -> None:
 
 def test_a_part_of_a_replaced_object_painted_meanwhile_is_refused_and_a_transform_paints_it(built) -> None:
     """The square is off the screen while its group is replaced. In a `Transform` it is what changes,
-    and the fill it is given keeps it; the circle it is repeated for takes that fill too."""
+    and the fill it is given keeps it; the copy it is repeated as is the group's, which Manim's fill does not reach."""
     from palladion import Circle, ReplacementTransform, Square, Transform, VGroup
     from palladion.rate import smooth
     from palladion.timeline import Parallel
@@ -87,7 +87,7 @@ def test_a_part_of_a_replaced_object_painted_meanwhile_is_refused_and_a_transfor
     ev = built(both, adds=[a])
     for k in range(30):
         got = [ev.style(n, k)[3] for n in golden.drawers(morph)]
-        assert got == pytest.approx([0.5 * float(smooth(k / 30))] * 2, abs=golden.TOL), k
+        assert got == pytest.approx([0.5 * float(smooth(k / 30)), float(smooth(k / 30))], abs=golden.TOL), k
 
 
 # -- the rate functions --------------------------------------------------------------------

@@ -7,7 +7,7 @@ import palladion as P
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import using_measure_provider
 
-from . import golden
+from . import golden, morph_golden
 from .test_transform_owned_build import _run
 from .test_transform_typeset_build import daemon, release  # noqa: F401
 
@@ -109,11 +109,13 @@ def test_a_label_that_follows_changes_where_it_stands(cls, release, pld_ir, tmp_
     change = cls(a, b, rate_func=P.linear)
     s.timeline = P.Sequential(change, dot.animate.shift(P.RIGHT), P.Wait(.1))
     ev = _run(s, tmp_path, pld_ir)
-    ends = [ev.points(n, 10) for n in golden.drawers(change)]
+    kept = [n for n in golden.drawers(change) if ev.index[id(n)] in morph_golden.seen(ev, 10)]
+    ends = [ev.points(n, 10) for n in kept]
+    assert len(kept) == 3
     for f in range(11):  # the letters that stay never leave their place above the dot
-        x, equals = (ev.points(n, f) for n in golden.drawers(change)[:2])
+        x, equals = (ev.points(n, f) for n in kept[:2])
         assert abs(x[:, 0].max() - ends[0][:, 0].max()) < .1 and abs(equals[:, 1].max() - ends[1][:, 1].max()) < .1
-    for n, end in zip(golden.drawers(change), ends, strict=True):
+    for n, end in zip(kept, ends, strict=True):
         np.testing.assert_allclose(ev.points(n, 20), end + P.RIGHT, atol=2e-5)
 
 
