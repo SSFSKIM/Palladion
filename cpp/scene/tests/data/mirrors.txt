@@ -27,7 +27,7 @@
 # several sources, each with a look of its own: the writers, the memo's key and the reach of a stroke take the drawn one's
 # (SourcePrep, NodePrep::drawn). A box of one drawing (Read.drawing) waits for what that drawing reads. After its span a
 # change reruns nothing in the evaluator, where varies.cpp still runs its geometry step, whose memo gives the held path.
-frame_snapshot.cpp	933ba93908ef4c8bf7db408b04e9e23c
+frame_snapshot.cpp	5b91d9ff58c8ce5c066527a0f7865a4d
 static_path.cpp	751c03054bd024a24d49856c6f713d55
 read_dependencies	69a961e6d7b4c9be44d60e1d2b03100e
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
@@ -49,6 +49,6 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # D2 read (#811, schema 40): both also give the box a gradient lies in, which the memo and the worker carry.
 # D2 read (as frame_snapshot.cpp above): a sampling's distances are put in shares of the frame from its tolerance
 # alone, which the memo's key holds, and lie in the path, which its value holds.
-run_geometry	51edfe63700b7e5130ceee7c9f8be755
-run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
+run_geometry	1ff687f1f7ea914dbcef79ca30c1270a
+run_step's geometry case	1f5a85134a96589d5b61ce1b2c1fa3b3
 warp	4f932bc16783ca59422dd96c69fcdee8

@@ -310,10 +310,12 @@ TEST(OutlineCapture, ARandomPairMixesInTheSceneAsItsRuleSays) {
     Change with(seed, true), without(seed, false);
     const auto a = with.built(), b = without.built();
     ASSERT_TRUE(a && b);
-    const auto e = evaluator(*a), f = evaluator(*b);
-    ASSERT_TRUE(e && f);
-    const std::int64_t t0 = 4 * with.s.frame, t1 = 12 * with.s.frame;
     ir::Diagnostics d;
+    EvaluatorOptions chords;  // an outline takes a curve so
+    chords.curves_in_lines = true;
+    const auto e = evaluator(*a), f = SceneEvaluator::create(*b->container, d, chords);
+    ASSERT_TRUE(e && f) << messages(d);
+    const std::int64_t t0 = 4 * with.s.frame, t1 = 12 * with.s.frame;
     const EvaluatedScene at0 = f->evaluate(t0), at1 = f->evaluate_in(t1, InstantState::LeftLimit, d);
     // Where the ends lie in the scene when the change starts, its own as if the node stood where the change is made.
     const EvaluatedScene start = e->evaluate(t0);
@@ -1056,6 +1058,11 @@ TEST(OutlineCapture, WhatCannotBeAnEndIsRefusedByName) {
                   "is a point, which no choice draws"));
   EXPECT_TRUE(has(refused([](Film& f, R d, R a, R b) { change(f, {a}, {.node = b, .move = {f.s.b.constant(1)}}, d); }),
                   "moves by other than two values"));
+  EXPECT_TRUE(has(refused([](Film& f, R d, R a, R) {
+                    const E t = f.s.b.param(0);
+                    change(f, {a}, {f.s.curve(0, t, no_finite_point(t), 0, 1)}, d);
+                  }),
+                  "is a curve with no point at that instant"));
   EXPECT_TRUE(has(refused([](Film& f, R d, R a, R b) { f.s.base(change(f, {a}, {b}, d), P::Scale, constant({0, 1, 1})); }),
                   "is flattened at the start of the change"));
   EXPECT_TRUE(has(refused([](Film& f, R d, R a, R b) {  // a captured outline as a node's own source
