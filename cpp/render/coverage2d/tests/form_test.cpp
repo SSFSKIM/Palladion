@@ -313,6 +313,8 @@ TEST(Form, ItsShadowIsThatOfThePagesFormulas) {
   const auto unit = [&] { return std::uniform_real_distribution<double>(0, 1)(rng); };
   double most = 0, dark = 0;
   size_t count = 0;
+  Resources r;
+  const auto slant = r.image(1, 1, [](double, double, uint32_t of) { return of == 2 ? .5 : 1; });  // a stroke that leads as far along x as along y
   for (int k = 0; k < 60; ++k) {
     const Height ground{0, {capsule({80, 60, -100, 160}, {80, 60, -100, 160})}, {}};
     const bool far = k % 3 == 2;
@@ -331,10 +333,12 @@ TEST(Form, ItsShadowIsThatOfThePagesFormulas) {
     auto f = shaded(ground.pieces, lamp, far, by);
     f.shadow_reach = k % 4 ? 20 + 60 * unit() : 0, f.shadow_softness = k % 5 ? 8 * unit() : 0, f.shadow_lift = k % 2 ? 4 * unit() : 0;
     const Shade shade{f.shadow_reach, std::max(1., f.shadow_softness)};
-    const auto shot = shoot(lit(f));
+    const double way = k % 3 ? 0 : 45;
+    if (way > 0) f.strokes = slant, f.strokes_place = {double(W), 0, 0, double(H), 0, 0}, f.stroke_reach = way, f.stroke_share = .5;
+    const auto shot = shoot(lit(f), r.resources());
     for (int n = 0; n < 60; ++n) {
       const int x = int(rng() % W), y = int(rng() % H);
-      const std::array<double, 3> p{x + .5, y + .5, ground(x + .5, y + .5) + f.shadow_lift};
+      const std::array<double, 3> p{x + .5 + way / 2, y + .5 + way / 2, (ground(x + .5, y + .5) + ground(x + .5 + way, y + .5 + way)) / 2 + f.shadow_lift};
       double want = 0;
       for (const auto& c : by) want = std::max(want, shade.by(c, p, lamp, far));
       most = std::max(most, std::fabs(red(shot, x, y) - (1 - want))), dark += want, ++count;
@@ -342,6 +346,19 @@ TEST(Form, ItsShadowIsThatOfThePagesFormulas) {
   }
   EXPECT_LT(most, 2e-3);
   EXPECT_GT(dark / double(count), .05);
+}
+
+TEST(Form, WhatHasNoSizeToCastWithLeavesTheLightAlone) {
+  const auto dark = [](scene::FormCaster by, double reach = 40) {
+    auto f = shaded({capsule({80, 60, -300, 310}, {80, 60, -300, 310})}, {150, 60, 60}, false, {std::move(by)});
+    f.shadow_reach = reach;
+    return 1 - red(shoot(lit(f)), 70, 60);
+  };
+  const auto of = [](double length) { return scene::make_form(0, {capsule({80, 60, 25, 9}, {80 + length, 60, 25, 9})}); };
+  for (const double length : {0., 1e-9, 1e-7, 1e-6, 1e-5, 1e-4, 1e-2}) EXPECT_NEAR(dark({of(length), {1, 0, 0, 1, 0, 0}, 0, 1}), dark({of(0), {1, 0, 0, 1, 0, 0}, 0, 1}), 1e-2) << length;
+  EXPECT_GT(dark({of(0), {1, 0, 0, 1, 0, 0}, 0, 1}), .5);
+  EXPECT_LT(dark({of(5), {6e-17, 0, 0, 1, 80, 0}, 0, 1}), 1e-3);  // edge-on
+  EXPECT_LT(dark({of(5), {1, 0, 0, 1, 0, 0}, 0, 1}, 1e-12), 1e-3);
 }
 
 // What moves, grows or fades by a little changes its shadow by a little: at joints, through the way to the lamp, from nothing.

@@ -108,8 +108,8 @@ struct Reader {
       };
       float much = ball(0.f);
       if (const float per_axis = v(CAST_PER); per_axis != 0.f) {
-        const float level = std::max(1.f - ((turn * turn) * one) * per_axis, 0x1p-12f);  // its lean to the lamp's line, never quite along it
-        const float s = std::clamp(((turn * along - ((ox * bx + oy * by) + oz * bz)) * per_axis) * inverse(level), 0.f, 1.f);
+        const float with = turn * per_axis, level = std::max(1.f - (with * with) * one, 0x1p-12f);  // its lean to the lamp's line, never quite along it
+        const float s = std::clamp(((with * along - ((ox * bx + oy * by) + oz * bz) * per_axis) * per_axis) * inverse(level), 0.f, 1.f);
         much = std::max(std::max(much, ball(1.f)), ball(s));
       }
       most = std::max(most, v(CAST_ALPHA) * much);

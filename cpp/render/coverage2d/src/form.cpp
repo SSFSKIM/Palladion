@@ -155,7 +155,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     std::array<double, CAST_WORDS> w{};
   };
   std::vector<Cast> casts;
-  const bool shaded = std::ranges::any_of(f.lights, [](const auto& l) { return l.shadowed > 0; });
+  const bool shaded = std::ranges::any_of(f.lights, [](const auto& l) { return l.shadowed > 0; }) && fits(word(f.shadow_lift)) && !(f.shadow_reach > 0 && !fits(word(1 / (.6 * f.shadow_reach))));
   const double soft = std::max(f.shadow_softness, widths(t[0], t[1], t[2], t[3])[0]);
   if (shaded)
     for (const scene::FormCaster& c : f.casters) {
@@ -167,11 +167,12 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
         const auto on = [&](const auto& m) { return std::array{c.place[0] * m[0] + c.place[2] * m[1] + c.place[4], c.place[1] * m[0] + c.place[3] * m[1] + c.place[5]}; };
         const auto in = [&](const auto& m) { return std::array{s * (m[0] - (*q)[4]), s * (m[1] - (*q)[5]), (s * m[2] + c.rise) / p.flat, s * m[3]}; };
         const auto a = in(p.from), b = in(p.to);
-        Cast& one = casts.emplace_back(Cast{on(p.from), on(p.to), (std::max(a[3], b[3]) + .5 * soft) * stretch});
+        Cast one{on(p.from), on(p.to), (std::max(a[3], b[3]) + .5 * soft) * stretch};
         for (size_t k = 0; k < 4; ++k) one.w[CAST_TURN + k] = s * (*q)[k], one.w[CAST_FROM + k] = a[k], one.w[CAST_BY + k] = b[k] - a[k];
         const double square = one.w[CAST_BY] * one.w[CAST_BY] + one.w[CAST_BY + 1] * one.w[CAST_BY + 1] + one.w[CAST_BY + 2] * one.w[CAST_BY + 2];
-        if (square > 1e-12 * std::max({1e-12, a[3] * a[3], b[3] * b[3]})) one.w[CAST_PER] = 1 / square;
+        if (square > 1e-12 * std::max({1e-12, a[3] * a[3], b[3] * b[3]}) && fits(word(1 / std::sqrt(square)))) one.w[CAST_PER] = 1 / std::sqrt(square);
         one.w[CAST_HIGH] = 1 / p.flat, one.w[CAST_ALPHA] = c.alpha;
+        if (std::ranges::all_of(one.w, [](double v) { return fits(word(v)); })) casts.push_back(one);  // else almost edge-on
       }
     }
 
@@ -293,7 +294,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   // For each lamp whose light is shaded, by cells, the capsules that may stand between it and a place there.
   std::vector<uint32_t> casts_at(f.lights.size());
   if (!casts.empty()) {
-    const double unit = widths(t[0], t[1], t[2], t[3])[0], near = unit * (.7072 * cell + 1 + .5 * far), many = widths(placed[0], placed[1], placed[2], placed[3])[0];
+    const double unit = widths(t[0], t[1], t[2], t[3])[0], near = unit * (.7072 * cell + 1 + .7072 * far), many = widths(placed[0], placed[1], placed[2], placed[3])[0];
     const size_t of = (casts.size() + 63) / 64;
     std::vector<uint64_t> bits;
     std::vector<uint32_t> names;
@@ -313,7 +314,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
         int cx0 = 0, cy0 = 0, cx1 = columns - 1, cy1 = rows - 1;
         if (std::isfinite(most)) {
           const auto px = [&](const std::array<double, 2>& m, size_t a) { return placed[a] * m[0] + placed[2 + a] * m[1] + placed[4 + a]; };
-          const double more = most * many + cell;
+          const double more = (most + c.wide) * many + cell;  // farther off where the lamp is inside of it
           const auto range = [&](size_t a, int corner, int count) {
             const double lo = std::min(px(c.from, a), px(c.to, a)) - more, hi = std::max(px(c.from, a), px(c.to, a)) + more;
             return std::array{int(std::clamp(std::floor(lo / cell) - corner, 0., double(count))), int(std::clamp(std::floor(hi / cell) - corner, -1., double(count - 1)))};

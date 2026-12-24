@@ -121,8 +121,8 @@ struct FormReader {
             float much = ball(0.0f, from_, by, u, of, line, to);
             const float per = rest[CAST_PER % 4];
             if (per != 0.0f) {
-                const float level = max(1.0f - ((bent * bent) * one) * per, asfloat(0x39800000u));  // its lean to the lamp's line, never quite along it
-                const float s = clamp(((bent * along_ - ((of.x * by.x + of.y * by.y) + of.z * by.z)) * per) * inverse(level), 0.0f, 1.0f);
+                const float with = bent * per, level = max(1.0f - (with * with) * one, asfloat(0x39800000u));  // its lean to the lamp's line, never quite along it
+                const float s = clamp(((with * along_ - ((of.x * by.x + of.y * by.y) + of.z * by.z) * per) * per) * inverse(level), 0.0f, 1.0f);
                 much = max(max(much, ball(1.0f, from_, by, u, of, line, to)), ball(s, from_, by, u, of, line, to));
             }
             most = max(most, rest[CAST_ALPHA % 4] * much);

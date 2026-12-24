@@ -220,7 +220,7 @@
 #define CAST_TURN 0       // what x, then y, there gain by the form's x, then by its y
 #define CAST_FROM 4       // the first mark: x, y, z, r, the form's place 0 being 0 there
 #define CAST_BY 8         // the way to the second
-#define CAST_PER 12       // 1 / the square of that way's length; 0 of a ball
+#define CAST_PER 12       // 1 / that way's length; 0 of a ball
 #define CAST_HIGH 13      // what z gains by a height of the form's
 #define CAST_ALPHA 14     // how much of it is there
 // A light.

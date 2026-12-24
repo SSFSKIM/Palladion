@@ -2818,7 +2818,7 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
   EvaluatedPaint::FormCaster out;
   const auto shows = alone_of(e, c.node, user, c.common, c.placed, scene);
   const NodePrep& p = e.nodes[c.node];
-  if (!shows || !(shows->alpha > 0) || (p.switches && !p.chosen(scene.node(c.node)))) return std::nullopt;
+  if (!shows || !(shows->alpha > 0) || !p.chosen(scene.node(c.node))) return std::nullopt;
   out.alpha = shows->alpha;
   std::uint32_t form = c.form;
   std::array<double, 6> own{1, 0, 0, 1, 0, 0};
