@@ -323,7 +323,7 @@ TEST(StepTrail, WholeTrailIsDrawnByItsHashAndAPartialOneInline) {
     ASSERT_TRUE(g);
     EXPECT_EQ(std::memcmp(g->path()->bytes()->data(), prep.resource.bytes.data(), 32), 0);
   }
-  {  // inside: inline at every step, each the materialised range narrowed, the later ones with a head
+  {  // inside: inline at every step, each the materialised range narrowed, with a head past its last point
     const auto [bytes, steps] = draws(4, 4);
     ASSERT_EQ(steps.size(), 4u);
     const auto times = e->step_times(4, {4});
@@ -333,13 +333,13 @@ TEST(StepTrail, WholeTrailIsDrawnByItsHashAndAPartialOneInline) {
       ASSERT_TRUE(g) << k;
       const S::InlinePathT want = narrowed_path(*materialise_trail(*trail_range(prep, times[k])));
       ASSERT_EQ(g->verbs()->size(), want.verbs.size()) << k;
-      EXPECT_EQ(g->verbs()->size(), k == 0 ? 4u : 5u);  // points 0..3, then the head
+      EXPECT_EQ(g->verbs()->size(), 5u);  // points 0..3, then the head
       for (std::size_t j = 0; j < want.points.size(); ++j) {
         EXPECT_EQ(g->points()->Get(j)->x(), want.points[j].x());
         EXPECT_EQ(g->points()->Get(j)->y(), want.points[j].y());
       }
       // The head point narrowed alone is the path's last point.
-      if (k > 0) {
+      {
         const auto r = trail_range(prep, times[k]);
         const S::Vec2f head = narrowed_point((*r->head)[0], (*r->head)[1]);
         EXPECT_EQ(head.x(), want.points.back().x());

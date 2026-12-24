@@ -1454,8 +1454,7 @@ TEST(StaticPath, ADiscreteStepClipHoldsWithinAFrameAndAContinuousOneMoves) {
 TEST(StaticPath, DiscreteStepClips) {
   // C1's addition (C3 AD13, D2): a Visible and a Choice step clip that change at every frame,
   // baked by the step stage. The static path holds a discrete step clip from a frame's first
-  // shutter step to its last (ClipEval::holds), which is right because the steps start at the
-  // frame's start: at 2 and 8 shutter steps (same_as_reference's 1, 2 and 8) it draws what the
+  // shutter step to its last (ClipEval::holds), as it changes at a frame's start alone: at 2 and 8 shutter steps (same_as_reference's 1, 2 and 8) it draws what the
   // reference path draws on every frame, byte for byte.
   Package s;
   Spans span{s, {}};

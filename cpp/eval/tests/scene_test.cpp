@@ -1609,7 +1609,7 @@ TEST(FrameSnapshot, EachPerStepVectorCollapsesOnItsOwn) {
   EXPECT_EQ(root(one).tier1()->draws()->Get(1)->geometry_as_KernelGeometry()->params()->size(), 1u);
 }
 
-TEST(Shutter, ItsStepsCoverTheAngleFromTheFramesStart) {
+TEST(Shutter, ItsStepsStandInTheMiddleOfEqualPartsOfTheAngle) {
   Package s;
   s.path(0, unit_square());
   const auto b = build(s);
@@ -1620,7 +1620,19 @@ TEST(Shutter, ItsStepsCoverTheAngleFromTheFramesStart) {
   for (std::uint32_t angle : {1u, 90u, 180u, 359u, 360u}) {
     const auto times = e->step_times(7, {8, angle});
     ASSERT_EQ(times.size(), 8u);
-    for (std::int64_t k = 0; k < 8; ++k) EXPECT_EQ(times[std::size_t(k)], start + k * angle * length / (8 * 360)) << angle;
+    for (std::int64_t k = 0; k < 8; ++k) EXPECT_EQ(times[std::size_t(k)], start + (2 * k + 1) * angle * length / (8 * 720)) << angle;
+    EXPECT_EQ(e->step_times(7, {1, angle}), std::vector<std::int64_t>{start}) << "one step shows the frame's start";
+  }
+  EXPECT_LT(e->step_times(7, {8, 360}).back(), start + length);
+  // At a rate whose frames are no whole number of Flicks (1e9 / 7 a second) or a broadcast one, too.
+  for (const auto& [num, den] : {std::pair<std::int64_t, std::int64_t>{1'000'000'000, 7'000'000}, {24000, 1001}, {60, 1}}) {
+    const FrameGrid grid(num, den);
+    for (std::int64_t f : {0, 1, 2, 12345})
+      for (std::uint32_t steps : {2u, 3u, 8u, 64u}) {
+        EXPECT_GE(step_time(grid, f, {steps, 1}, 0), grid.frame_start(f));
+        EXPECT_LT(step_time(grid, f, {steps, 360}, steps - 1), grid.frame_start(f + 1));
+        EXPECT_EQ(grid.frame_at(step_time(grid, f, {steps, 360}, steps - 1)), f);
+      }
   }
   for (const Shutter& bad : {Shutter{0}, Shutter{8, 0}, Shutter{8, 361}}) {
     ir::Diagnostics d;
@@ -1889,11 +1901,11 @@ TEST(FrameSnapshot, ASurfaceThatSetsPlanarInWorldIsBothADrawAndACard) {
 }
 
 TEST(FrameSnapshot, OverlayStepsThatDifferOnlyInEntityIdsCollapseToTheFirst) {
-  // Two identical squares, one visible at the shutter's opening and the other at
-  // its second step: the steps' pixels are the same, so the overlay is one step,
+  // Two identical squares, one visible at the shutter's first step and the other at
+  // its second: the steps' pixels are the same, so the overlay is one step,
   // carrying the first step's entity id.
   Package s;
-  const E second = floor(s.b.time() * 120.0 + 0.5);  // 0 at step 0, 1 at step 1 (1/120 s)
+  const E second = floor(s.b.time() * 120.0);  // 0 at step 0 (1/240 s), 1 at step 1 (3/240 s)
   const auto a = s.path(0, unit_square());
   s.base(a, P::Visible, expr({(1.0 - second).id}));
   const auto b_node = s.path(0, unit_square());
@@ -2719,15 +2731,16 @@ TEST(SceneEvaluation, ACurveBeyondTheSamplingLimitsIsNamedNotDrawnInPart) {
 
 TEST(FrameSnapshot, OnlyGeometryADrawUsesMustBeResolved) {
   // A curve unresolved at a time no draw reads it: a zero-opacity overlay curve, and
-  // a card's curve at step 1 (a card's content is read at the shutter's opening).
-  // Both frames snapshot; the same card curve unresolved at step 0 does not.
+  // a card's curve at every step of the frame but not at its start (a card's content is read
+  // at the shutter's opening). Both frames snapshot; the same card curve unresolved at the
+  // frame's start does not.
   const double f = std::ldexp(std::numbers::pi, 20);
-  auto snap = [&](bool on_card, double from_step) {
+  auto snap = [&](bool on_card, double from) {
     Package s;
     s.camera();
     const E t = s.b.param(0);
-    // Unresolved from `from_step` (in 1/120 s steps) on: before it, a plain line.
-    const E on = floor(s.b.time() * 120.0 + 0.5) - (from_step - 1.0);
+    // Unresolved from `from` (0 the frame's start, 1 its first step, at 1/240 s) on: before it, a plain line.
+    const E on = floor(s.b.time() * 240.0 + 0.5) - (from - 1.0);
     const E bad = sin(t * f) * max(on, s.b.constant(0.0));
     const auto parent = on_card ? s.group(0, S::Embedding::PlanarInWorld) : 0u;
     const auto c = s.curve(parent, t, bad, 0, 1);
@@ -2738,8 +2751,131 @@ TEST(FrameSnapshot, OnlyGeometryADrawUsesMustBeResolved) {
     return e->snapshot(0, {2}, d).has_value();
   };
   EXPECT_TRUE(snap(false, 0));  // unresolved at both steps, but drawn at neither
-  EXPECT_TRUE(snap(true, 1));   // unresolved at step 1 only, read at step 0
-  EXPECT_FALSE(snap(true, 0));  // unresolved at step 0, drawn
+  EXPECT_TRUE(snap(true, 1));   // unresolved at both steps, read at the frame's start
+  EXPECT_FALSE(snap(true, 0));  // unresolved at the frame's start, drawn
+}
+
+/// Overlay draw `d` of step `k`: what it draws by.
+const S::Draw2D& overlay_draw(const std::vector<std::uint8_t>& bytes, std::uint32_t k, std::uint32_t d) {
+  const auto* steps = root(bytes).overlay()->steps();
+  return *steps->Get(std::min(k, steps->size() - 1))->draws()->Get(d);
+}
+
+TEST(FrameSnapshot, WhatChangesAtAFramesStartIsSeenByAllItsStepsAndNoOther) {
+  // A clip one frame long, frame 3 alone: a square at x = 5 while it runs, held, else at 0. And a camera that jumps as
+  // frame 5 starts: no step of frame 5 is the camera of before, no step of frame 4 the one after.
+  Package s;
+  const auto from = [&](std::int64_t frame, std::uint32_t iv) { return s.seq({s.frames(frame), iv}); };
+  const auto blip = s.frames(1);
+  const auto cut = s.elastic(0);
+  const auto n = s.path(0, unit_square());
+  s.base(n, P::FillOpacity, constant({1}));
+  s.expr_clip(n, P::Translation, blip, {s.b.constant(5).id, s.b.constant(0).id, s.b.constant(0).id});
+  s.pkg->composition->tracks.back()->clips.back()->release = true;
+  const auto cam = s.camera();
+  s.tween(cam, P::Translation, cut, constant({0, 0, 9}), constant({4, 0, 9}));
+  s.mesh(0);
+  s.t().root = s.par({from(3, blip), from(5, cut), s.frames(8)});
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  for (std::int64_t f = 0; f < 8; ++f) {
+    const auto bytes = snapshot_of(*e, f, 8);
+    ASSERT_EQ(root(bytes).overlay()->steps()->size(), 1u) << f;
+    EXPECT_EQ(overlay_draw(bytes, 0, 0).transform()->m()->Get(4), f == 3 ? 5.0f : 0.0f) << f;
+    ASSERT_EQ(root(bytes).view()->steps()->size(), 1u) << f;
+    // The camera is the origin, so the still mesh shows where it stands.
+    EXPECT_EQ(root(bytes).tier1()->draws()->Get(0)->model()->Get(0)->m()->Get(12), f < 5 ? 0.0f : -4.0f) << f;
+  }
+}
+
+TEST(FrameSnapshot, WhatIsSampledIsReadAtEachStepsInstant) {
+  // A spring, an updater's samples (mixed between frames), a held step clip whose steps follow another node, and one that
+  // follows it live: each step of a frame draws what evaluate gives at its instant, and the held one one value a frame.
+  Package s;
+  const auto lead = s.path(0, unit_square()), sprung = s.path(0, unit_square()), slid = s.path(0, unit_square()),
+             held = s.path(0, unit_square());
+  for (const auto n : {lead, sprung, slid, held}) s.base(n, P::StrokeWidth, constant({0.05}));
+  const auto iv = s.frames(6);
+  s.t().root = s.par({iv, s.frames(8)});
+  s.tween(lead, P::Translation, iv, constant({0, 0, 0}), constant({3, 0, 0}));
+  s.spring(sprung, P::Translation, iv, constant({2, 1, 0}), 120, 8);
+  auto r = std::make_unique<S::ReadT>();
+  r->node = lead;
+  r->channel = S::ReadChannel::Property;
+  r->property = P::Translation;
+  s.pkg->composition->reads.push_back(std::move(r));
+  const E x = s.b.read(0);
+  s.step(slid, P::Translation, iv, {(s.b.param(1) + 0.25).id, x.id, s.b.constant(0).id});
+  s.step(held, P::Translation, iv, {(s.b.param(1) + 0.5).id, x.id, s.b.constant(0).id});
+  s.pkg->composition->tracks.back()->clips.back()->content.AsStepClip()->sample_mode = S::SampleMode::Hold;
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::uint32_t nodes[] = {lead, sprung, slid, held};
+  for (std::int64_t f = 0; f < 8; ++f)
+    for (const Shutter& shutter : {Shutter{8, 180}, Shutter{8, 360}}) {
+      ir::Diagnostics d;
+      const auto bytes = e->snapshot(f, shutter, d);
+      ASSERT_TRUE(bytes) << messages(d);
+      const auto times = e->step_times(f, shutter);
+      const EvaluatedScene opening = e->evaluate(e->grid().frame_start(f));
+      for (std::uint32_t k = 0; k < 8; ++k) {
+        const EvaluatedScene now = e->evaluate(times[k]);
+        for (std::uint32_t j = 0; j < 4; ++j)
+          for (int axis = 0; axis < 2; ++axis)
+            EXPECT_EQ(overlay_draw(*bytes, k, j).transform()->m()->Get(std::uint32_t(4 + axis)), float(now.nodes[nodes[j]].world[std::size_t(12 + axis)]))
+                << "frame " << f << " step " << k << " node " << j;
+        EXPECT_EQ(now.nodes[held].world, opening.nodes[held].world) << "frame " << f << " step " << k;
+      }
+    }
+}
+
+TEST(FrameSnapshot, WhatAFrameHasOnceIsTheOpeningsUnderAnyShutter) {
+  // From frame 2 on a surface fades in from nothing and changes its colour, a card shows, and a square on another card goes
+  // across it. A frame of eight steps has the draws, materials and cards of the frame's start, as one of one step has: at
+  // frame 2 the surface isn't there yet, though it shows at each of the steps.
+  Package s;
+  const auto iv = s.frames(4);
+  const auto cam = s.camera();
+  s.tween(cam, P::Translation, iv, constant({0, 0, 9}), constant({3, 0, 9}));
+  const auto fading = s.mesh(0);
+  s.tween(fading, P::Opacity, iv, constant({0}), constant({1}));
+  s.tween(fading, P::BaseColor, iv, constant({0, 0, 0}), constant({1, 0.5, 0.25}));
+  const auto card = s.group(0, S::Embedding::PlanarInWorld);
+  s.tween(card, P::Translation, iv, constant({0, 0, 0}), constant({0, 2, 0}));
+  const auto crossing = s.path(card, unit_square());
+  s.base(crossing, P::FillOpacity, constant({1}));
+  s.tween(crossing, P::Translation, iv, constant({0, 0, 0}), constant({1, 0, 0}));
+  const auto late = s.group(0, S::Embedding::PlanarInWorld);
+  s.base(late, P::Visible, expr({select(lt(s.b.constant(2.0 / 60 + 1e-4), s.b.time()), s.b.constant(1), s.b.constant(0)).id}));
+  s.base(s.path(late, unit_square()), P::FillOpacity, constant({1}));
+  s.t().root = s.par({s.seq({s.frames(2), iv}), s.frames(8)});
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  for (std::int64_t f = 0; f < 8; ++f) {
+    const auto one = snapshot_of(*e, f, 1), eight = snapshot_of(*e, f, 8);
+    const auto &x = *root(one).tier1(), &y = *root(eight).tier1();
+    ASSERT_EQ(count(x.draws()), f > 2 ? 1u : 0u) << f;
+    ASSERT_EQ(count(y.draws()), count(x.draws())) << f;
+    ASSERT_EQ(count(x.cards()), f > 2 ? 2u : 1u) << f;
+    ASSERT_EQ(count(y.cards()), count(x.cards())) << f;
+    if (count(x.draws())) {
+      const auto &m = *x.draws()->Get(0)->material()->base_color(), &w = *y.draws()->Get(0)->material()->base_color();
+      EXPECT_EQ(std::memcmp(&m, &w, sizeof m), 0) << f;
+    }
+    for (std::uint32_t c = 0; c < count(x.cards()); ++c) {
+      const auto &p = *x.cards()->Get(c)->draws(), &q = *y.cards()->Get(c)->draws();
+      ASSERT_EQ(p.size(), q.size()) << f;
+      EXPECT_EQ(std::memcmp(p.Get(0)->transform(), q.Get(0)->transform(), sizeof(S::Affine2f)), 0) << f;
+    }
+    const bool moves = f >= 2 && f < 6;
+    EXPECT_EQ(y.cards()->Get(0)->plane()->size(), moves ? 8u : 1u) << f;
+  }
 }
 
 TEST(SceneEvaluation, AnUnboundedSurfaceHasInfiniteBoundsNotNone) {

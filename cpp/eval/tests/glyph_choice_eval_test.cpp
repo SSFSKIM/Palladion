@@ -434,15 +434,16 @@ TEST(GlyphChoiceEval, AWarpCapturesTheChosenItem) {
 }
 
 TEST(GlyphChoiceEval, AStepDrawnWholeInAFrameAnotherStepCutsDrawsTheChosenItemInline) {
-  // The slot at choice 3 (not choice 0, whose outline is the node's own), its trim tweened from
-  // whole: at frame 0 its first shutter step draws it whole and its second cuts it, so the
+  // The slot at choice 3 (not choice 0, whose outline is the node's own), its trim whole up to the
+  // middle of frame 0: the frame's first shutter step draws it whole and its second cuts it, so the
   // snapshot draws the first inline from its uncut outline too. That outline is the chosen
   // item's: the first step's draw is the one of a Glyph of digit 3 under the same trim.
   const Typeset ts(kDigits);
   Digits slot(ts, true), each(ts, false);
   slot.s.base(slot.glyph(), P::Choice, constant({3}));
-  slot.s.tween(slot.glyph(), P::TrimEnd, slot.s.t().root, constant({1}), constant({0.5}));
-  each.s.tween(each.glyph(3), P::TrimEnd, each.s.t().root, constant({1}), constant({0.5}));
+  const auto trim = [](Package& s) { return expr({(1.0 - max(s.b.time() * 60.0 - 0.5, s.b.constant(0.0))).id}); };
+  slot.s.base(slot.glyph(), P::TrimEnd, trim(slot.s));
+  each.s.base(each.glyph(3), P::TrimEnd, trim(each.s));
   auto a = slot.build(), b = each.build();
   ASSERT_TRUE(a && b);
   auto ea = evaluator(*a), eb = evaluator(*b);
