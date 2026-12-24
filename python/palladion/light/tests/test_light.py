@@ -54,7 +54,7 @@ def test_the_colours_are_the_painters() -> None:
     rgb = lambda h: tuple(int(h[k:k + 2], 16) / 255 for k in (1, 3, 5))  # noqa: E731
     his = {"#e8935f": ("#46263f", "#b23f1e", "#ea8a42", "#ffc684"), "#333f7b": ("#1d1946", "#40264f", "#63456f", "#a07078")}
     for flat, four in his.items():
-        got = F.colours(rgb(flat), rgb(F.LAMP), rgb(F.SHADE))
+        got = F.colours(rgb(flat), rgb("#ffcebe"), rgb(F.SHADE))
         for name, one in zip(("shade", "seam", "light", "hot"), four, strict=True):
             assert np.abs(np.subtract(got[name], rgb(one))).max() < .13, (flat, name)
     eye = F.colours(rgb("#2a1c22"), rgb(F.LAMP), rgb(F.SHADE))
@@ -110,6 +110,12 @@ def test_what_has_no_light_is_said() -> None:
         P.Text("a").set_light(lamp)
     with pytest.raises(NotImplementedError, match="fox.light.more"):
         P.Square().animate.set_light(lamp)
+    for turn in (P.Transform, P.ReplacementTransform):
+        scene, a = P.Scene(), P.Square(fill_opacity=1).set_light(lamp)
+        scene.add(a)
+        scene.play(turn(a, P.Circle(1)))
+        with pytest.raises(Exception, match="does not turn into another yet"):
+            scene.to_wire()
     scene, two = P.Scene(), P.Square(fill_opacity=1, fill_color=P.LinearGradient(P.RED, P.BLUE))
     scene.add(two.set_light(lamp))
     with pytest.warns(UserWarning, match="keep their gradient"):
