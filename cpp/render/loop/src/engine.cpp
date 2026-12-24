@@ -1589,11 +1589,16 @@ bool Engine::mayHost(const AttRt& a, Key key) const {
   if (picks == j.picks.end() || picks->second.apart) return false;
   const auto form = picks->second.forms.find(key);
   if (form == picks->second.forms.end()) return false;
-  const graph::Form* made = j.job.registry ? j.job.registry->form(form->second) : nullptr;
-  const bool together = made && made->together;
-  if (j.job.spec.cls != Class::Edit && !together) return false;
+  const auto of_many = [&](const std::string& id) {
+    const graph::Form* made = j.job.registry ? j.job.registry->form(id) : nullptr;
+    return made && made->together;
+  };
+  const bool together = of_many(form->second), edit = j.job.spec.cls == Class::Edit;
+  if (!edit && !together) return false;
   const auto f = fits_.find(form->second);
-  if (f == fits_.end()) return together;  // its parts one by one would each take scratch to learn what one retry does
+  // Not seen yet. Its parts one by one would each take scratch to learn what one retry does. And in an edit's frame that
+  // needs any such parts, a product that reads them would send them all to units of their own by having one.
+  if (f == fits_.end()) return together || (edit && std::ranges::any_of(picks->second.forms, [&](const auto& p) { return of_many(p.second); }));
   return f->second.inARow >= (f->second.overflowed ? kFitsAfterOverflow : 1);
 }
 

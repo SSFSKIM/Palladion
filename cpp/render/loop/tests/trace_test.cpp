@@ -1989,7 +1989,7 @@ struct HostRig {
   std::mutex m;
   std::map<JobId, std::vector<Made>> made;
   std::atomic<bool> overflow{false};
-  bool together = false;  // every form of the jobs' is (graph::Form::together)
+  std::size_t together = 0;  // of the plan's products, those whose form is (graph::Form::together): the last ones
   Rig r;
   explicit HostRig(bool publishAll = true) {
     r.reopen([this, publishAll](EngineOptions& o) {
@@ -2015,8 +2015,9 @@ struct HostRig {
     auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
     EngineJob j = jobAt(r, id, cls, 64, 1, 1, sink);
     j.renderEpoch = ir::blake3({reinterpret_cast<const std::uint8_t*>(&epoch), sizeof epoch});
-    if (together)
-      for (const graph::PlanProduct& p : r.plan->products) const_cast<graph::Form*>(j.registry->form(p.form))->together = true;
+    const auto& all = r.plan->products;
+    for (std::size_t q = all.size() - std::min(together, all.size()); q < all.size(); ++q)
+      const_cast<graph::Form*>(j.registry->form(all[q].form))->together = true;
     r.engine->add(std::move(j));
   }
   std::vector<Made> run(JobId id, std::uint64_t epoch, Class cls = Class::Edit) {
@@ -2071,7 +2072,7 @@ TEST(TraceLoop, AnEditsFrameWritesItsProductsItself) {
 // knows. Another frame that wants them waits for that one and draws none.
 TEST(TraceLoop, AMastersFrameWritesWhatItMakesManyOf) {
   HostRig h;
-  h.together = true;
+  h.together = ~0ull;
   const auto first = h.run(1, 1, Class::Master);
   ASSERT_EQ(first.size(), 1u);
   EXPECT_GE(first[0].hosted, 2u);
@@ -2089,6 +2090,40 @@ TEST(TraceLoop, AMastersFrameWritesWhatItMakesManyOf) {
   ASSERT_EQ(over.size(), 2u);
   EXPECT_EQ(over[1].hosted, first[0].hosted);
   EXPECT_EQ(h.run(6, 6, Class::Master).back().hosted, 0u);
+}
+
+// Where an edit's frame makes many of one form, the first ever hosts its other products too, whose sizes nobody knows
+// either: one with a unit of its own that reads the many would send each of them to one. A master's leaves them apart.
+TEST(TraceLoop, AnEditsFirstFrameWritesWhatReadsTheManyToo) {
+  const auto one = [](HostRig& h) {
+    h.together = 1;
+    std::set<std::string> forms;
+    for (const graph::PlanProduct& p : h.r.plan->products) forms.insert(p.form);
+    EXPECT_GE(forms.size(), 2u);
+  };
+  std::size_t n = 0;
+  {
+    HostRig h;
+    one(h);
+    const auto first = h.run(1, 1);
+    ASSERT_EQ(first.size(), 1u);
+    n = first[0].hosted;
+    EXPECT_GE(n, 2u);
+    EXPECT_EQ(first[0].producers, 0u);
+  }
+  {
+    HostRig h;
+    one(h), h.overflow = true;
+    const auto over = h.run(1, 1);
+    ASSERT_EQ(over.size(), 2u);
+    EXPECT_EQ(over[1].hosted, n);
+    EXPECT_EQ(h.run(2, 2).back().hosted, 0u);  // it has overflowed, and is judged by what fits from here on
+  }
+  {
+    HostRig h;
+    one(h);
+    EXPECT_LT(h.run(1, 1, Class::Master).back().hosted, n);
+  }
 }
 
 // A master whose camera moves stores none of its products. They fitted the frame they were made in, so an edit's first
