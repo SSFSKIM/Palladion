@@ -13,18 +13,19 @@ static uint tagHere;
 [[vk::binding(0, 0)]] Texture2DMS<uint> ids;
 [[vk::binding(1, 0)]] [[vk::image_format("rg32ui")]] RWTexture2D<uint2> outK;
 [[vk::binding(2, 0)]] [[vk::image_format("rg32ui")]] RWTexture2D<uint2> outS;
-[[vk::binding(3, 0)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> outTag;  // the shading normal in 22 bits, the draw's in 10: 0 the background, 1023 several
+// Two pixels compare by a tag: the shading normal in 22 bits and the draw's number in 10 (0 the background, 1023 several).
+[[vk::binding(3, 0)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> outTag;
 // Whether it has several.
 bool find(int2 p) {
     Scene* s = g.scene;
     const uint4 id = uint4(ids.Load(p, 0), ids.Load(p, 1), ids.Load(p, 2), ids.Load(p, 3));
-    if (all(id == 0)) { outK[p] = 0, outTag[p] = tagHere = 0; return false; }
+    if (all(id == 0)) { outK[p] = 0; outTag[p] = tagHere = 0; return false; }
     bool one = all(id != 0);
     if (one && any(id.yzw != id.x)) {
         const uint draw = s->chunks[(id.x - 1) >> kChunkBits].draw;
         [ForceUnroll] for (uint i = 1; i < 4; ++i) one = one && (id[i] == id.x || s->chunks[(id[i] - 1) >> kChunkBits].draw == draw);
     }
-    if (!one) { outK[p] = uint2(0, 2u << 28), outTag[p] = tagHere = ~0u; return true; }
+    if (!one) { outK[p] = uint2(0, 2u << 28); outTag[p] = tagHere = ~0u; return true; }
     const Tri v = triangleOf(s, id.x, p);
     const float3 w = v.shares(.5);
     Seen f;
@@ -45,11 +46,12 @@ bool find(int2 p) {
             now = shadingNormal(o, u), sum += now;
             one = dot(now, f.normal) > .9 && abs(dot(worldOf(o.r, o.point(u)) - at, f.flat)) < near;
         }
-        if (!one) { outK[p] = uint2(0, 2u << 28), outTag[p] = tagHere = ~0u; return true; }
+        if (!one) { outK[p] = uint2(0, 2u << 28); outTag[p] = tagHere = ~0u; return true; }
         f.normal = normalize(sum);
     }
     const uint3 k = packSurface(f);
-    outK[p] = uint2(asuint(f.depth), k.x | 1u << 28), outS[p] = k.yz, outTag[p] = tagHere = (k.y & 0x3fffffu) | (v.draw % 1021 + 1) << 22;
+    tagHere = (k.y & 0x3fffffu) | (v.draw % 1021 + 1) << 22;
+    outK[p] = uint2(asuint(f.depth), k.x | 1u << 28), outS[p] = k.yz, outTag[p] = tagHere;
     return false;
 }
 [shader("compute")]

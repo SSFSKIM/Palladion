@@ -208,3 +208,95 @@ void csDense(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     store(p, whole, e, normals, sky);
 }
+
+// The same for many triangles: a thread takes every 64th of them and leaves each place the depth of its nearest, then a second
+// look finds whose it is.
+#ifdef SWIFT
+static const uint kMost = 8;  // surfaces
+groupshared uint gNear[64], gId[64], gLeft[2], gMasks[kMost][2], gFirst[kMost], gFrom;
+groupshared int gSums[kMost][3];
+uint2 halfPlaneFast(float a, float b, float c) {
+    const float size = sqrt(a * a + b * b), d = (c + .5 * (a + b)) / size;
+    if (d >= .7072) return ~0u;
+    if (d <= -.7072) return 0u;
+    const float u = b / (abs(a) + abs(b));
+    const float turn = a >= 0 ? 1 + u : 3 - u;
+    return g.half[(uint(turn * 128 + .5) & 511) * 128 + min(uint((d + .7072) * (128 / 1.4144)), 127)];
+}
+uint2 covered(Plane t, float3 here) {
+    return halfPlaneFast(t.e0.x, t.e0.y, dot(t.e0, here)) & halfPlaneFast(t.e1.x, t.e1.y, dot(t.e1, here)) & halfPlaneFast(t.e2.x, t.e2.y, dot(t.e2, here));
+}
+float depthAt(float3 z, int2 at, uint place) { return dot(z, float3(float2(at) + float2(kG2SampleX[place], kG2SampleY[place]) / 128, 1)); }
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csCrowd(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    Scene* s = g.scene;
+    const uint q = g.pixels[s->size.x * s->size.y - 1 - gid.x];
+    const int2 p = int2(q & 0xffff, q >> 16), at = p & 7;
+    const Named t0 = g.named[uint(p.x / 8) + uint(p.y / 8) * s->tiles.x];
+    const uint bit = at.x + 8 * at.y;
+    gNear[lane] = 0, gId[lane] = 0;
+    GroupMemoryBarrierWithGroupSync();
+    [ForceUnroll] for (uint look = 0; look < 2; ++look) {
+        for (uint k = lane; k < t0.count; k += 64) {
+            if ((g.touch[t0.from + k][bit >> 5] >> (bit & 31) & 1) == 0) continue;
+            const Plane t = g.planes[t0.from + k];
+            for (uint2 m = covered(t, float3(at, 1)); any(m);) {
+                const uint i = m.x != 0 ? firstbitlow(m.x) : 32 + firstbitlow(m.y);
+                if (m.x != 0) m.x &= m.x - 1; else m.y &= m.y - 1;
+                const uint z = asuint(max(depthAt(t.z, at, i), 1e-30));
+                if (look == 0) InterlockedMax(gNear[i], z);
+                else if (z == gNear[i]) InterlockedMax(gId[i], t.id);
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    // By place from here on, as csDense.
+    uint id = gId[lane];
+    const float2 place = float2(kG2SampleX[lane], kG2SampleY[lane]) / 128;
+    if (id == 0 && t0.sky == 0) {
+        static const uint2 kNearest[4] = { NEAREST0, NEAREST1, NEAREST2, NEAREST3 };
+        for (uint i = 0; i < 4; ++i) if ((kNearest[i][lane >> 5] >> (lane & 31) & 1) != 0) id = ids.Load(p, i);
+    }
+    float3 normal = 0;
+    uint draw = ~0u;
+    if (id != 0) { const Tri v = triangleOf(s, id, p); normal = shadingNormal(v, v.shares(place)), draw = v.draw; }
+    gId[lane] = id, gNear[lane] = draw, gWay[lane] = octahedral(normal, 16);
+    if (lane < 2) gLeft[lane] = 0;
+    if (lane < kMost) gMasks[lane][0] = 0, gMasks[lane][1] = 0, gSums[lane][0] = 0, gSums[lane][1] = 0, gSums[lane][2] = 0, gFirst[lane] = 0;
+    GroupMemoryBarrierWithGroupSync();
+    if (id != 0) InterlockedOr(gLeft[lane >> 5], 1u << (lane & 31));
+    // Surfaces one after another: the first place that is left names one, and all that are of it say so together.
+    bool mine = id != 0;
+    uint whole = 0;
+    bool sky = false;
+    for (uint r = 0; r < kMost; ++r) {
+        GroupMemoryBarrierWithGroupSync();
+        const uint2 left = uint2(gLeft[0], gLeft[1]);
+        GroupMemoryBarrierWithGroupSync();
+        if (r == 0) sky = any(~left);
+        if (!any(left)) break;
+        const uint first = left.x != 0 ? firstbitlow(left.x) : 32 + firstbitlow(left.y);
+        whole = r + 1;
+        if (lane == 0) gFirst[r] = gId[first];
+        if (mine && (id == gId[first] || (draw == gNear[first] && dot(normal, fromOctahedral(gWay[first], 16)) > .9) || r == kMost - 1)) {
+            mine = false;
+            InterlockedAnd(gLeft[lane >> 5], ~(1u << (lane & 31)));
+            InterlockedOr(gMasks[r][lane >> 5], 1u << (lane & 31));
+            [ForceUnroll] for (uint c = 0; c < 3; ++c) InterlockedAdd(gSums[r][c], int(normal[c] * 1024));
+        }
+    }
+    if (lane == 0) {
+        uint from = 0;
+        if (whole == 0) outK[p] = 0;
+        else { InterlockedAdd(*g.counter, whole, from); outMore[p] = from; }
+        gFrom = from;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lane < whole && gFrom + lane < g.capacity) {
+        Rest r = { q, (lane == 0 ? 1u : 0u) | (whole > 1 || sky ? 2u : 0u) | 4u, octahedral(normalize(float3(gSums[lane][0], gSums[lane][1], gSums[lane][2])), 11), gFirst[lane],
+                   uint2(gMasks[lane][0], gMasks[lane][1]), whole, 0 };
+        g.rest[gFrom + lane] = r;
+    }
+}
+#endif

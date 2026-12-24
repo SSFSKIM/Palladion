@@ -27,9 +27,23 @@ uint surfaces(uint q, out Slot e[kSlots], out bool sky) {
     const float3 here = float3(at, 1), middle = float3(float2(at) + .5, 1);
     const float near = 3 * s->across.w;
     bool full = false;
+#ifdef MOST
+    // Which of the tile's first 128 triangles touch the pixel, all looked at together: one after another, each would wait for
+    // memory. A pixel with more than MOST of them, or with one further on, goes to csCrowd, or the others would wait for it.
+    uint4 todo = 0;
+    [ForceUnroll] for (uint k0 = 0; k0 < 128; k0 += 16) if (k0 < t0.count) todo[k0 >> 5] |= touching(t0, k0, bit) << (k0 & 16);
+    uint left = bits(todo.xy) + bits(todo.zw);
+    for (uint k0 = 128; k0 < t0.count && left <= MOST; k0 += 16) left += touching(t0, k0, bit) != 0 ? MOST + 1 : 0;
+    full = left > MOST;
+    if (full) todo = 0;
+    while (any(todo)) {
+        const uint w = todo.x != 0 ? 0 : todo.y != 0 ? 1 : todo.z != 0 ? 2 : 3, low = w == 0 ? todo.x : w == 1 ? todo.y : w == 2 ? todo.z : todo.w, k = t0.from + 32 * w + firstbitlow(low);
+        if (w == 0) todo.x &= low - 1; else if (w == 1) todo.y &= low - 1; else if (w == 2) todo.z &= low - 1; else todo.w &= low - 1;
+#else
     // Which triangles touch the pixel, sixteen looked at together: one after another, each would wait for memory.
     for (uint k0 = 0; k0 < t0.count; k0 += 16) for (uint todo = touching(t0, k0, bit); todo != 0; todo &= todo - 1) {
         const uint k = t0.from + k0 + firstbitlow(todo);
+#endif
         const Plane t = g.planes[k];
         const float3 e0 = t.e0, e1 = t.e1, e2 = t.e2;
         const float a = dot(e0, here), b = dot(e1, here), c = dot(e2, here);
@@ -62,6 +76,9 @@ uint surfaces(uint q, out Slot e[kSlots], out bool sky) {
         if (!any(m)) continue;
         const uint to = same != kSlots ? same : free;
         full = full || to == kSlots;
+#ifdef MOST
+        if (full) break;
+#endif
         [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j == to) {
             e[j].mask |= m;
             if (same == kSlots || most > e[j].most) e[j].id = id, e[j].draw = draw, e[j].most = most, e[j].z = z, e[j].flat = flat;
@@ -126,7 +143,7 @@ void csFill(uint3 thread : SV_DispatchThreadID) {
     Seen f;
     f.place = middleOf(r.mask);
     const float3 w = v.shares(f.place);
-    f.depth = depthOf(s, worldOf(v.r, v.point(w))), f.flat = flatOf(s, v), f.normal = shadingNormal(v, w), f.triangle = r.triangle;
+    f.depth = depthOf(s, worldOf(v.r, v.point(w))), f.flat = flatOf(s, v), f.normal = (r.flat & 4) != 0 ? fromOctahedral(r.normal, 11) : shadingNormal(v, w), f.triangle = r.triangle;  // csCrowd knows the mean
     const uint3 o = packSurface(f);
     if ((r.flat & 1) != 0) outK[p] = uint2(asuint(f.depth), o.x | ((r.flat & 2) != 0 ? 2u : 1u) << 28), outS[p] = o.yz;
     Rest to = { asuint(f.depth), o.x, o.y, o.z, r.mask, r.count, 64 };

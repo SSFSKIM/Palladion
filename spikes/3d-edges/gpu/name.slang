@@ -1,4 +1,8 @@
 #include "clip_common.slang"
+#ifdef FUSE
+#include "plane.slang"
+groupshared uint gKept;
+#endif
 #ifdef MORE
 #define FROM g.scene->tiles.x * g.scene->tiles.y
 #else
@@ -17,7 +21,7 @@ groupshared uint gCount[2];  // named, whether a sample sees the background
 groupshared uint gFrom, gPixels;
 static uint gTile;  // of the list
 void name(uint id) {
-    uint h = id * 2654435761u >> (HASH == 1024 ? 22 : 23);
+    uint h = id * 2654435761u >> (HASH == 1024 ? 22 : HASH == 512 ? 23 : 24);
     [loop] for (uint k = 0; k < 48; ++k, h = (h + 1) & (kHash - 1)) {
         uint was = gHash[h];
         if (was == id) return;
@@ -114,11 +118,30 @@ void csName(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         uint n;
         InterlockedAdd(g.counts.pixels, countbits(g.open[tile].x) + countbits(g.open[tile].y), n);
         gPixels = n;
+#ifdef FUSE
+        gKept = 0;
+#else
         Named t = { from, from == ~0u ? 0 : named, gCount[1], 0 };
         g.named[tile] = t;
+#endif
     }
     GroupMemoryBarrierWithGroupSync();
+#ifdef FUSE
+    // Its sides at once, and only what touches an open pixel stays.
+    for (uint k = lane; k < named && gFrom != ~0u; k += 64) {
+        uint box;
+        const Plane t = setUp(gNamed[k], corner, box);
+        const uint2 touch = t.id != 0 ? touchOf(t, box, g.open[tile]) : 0;
+        if (!any(touch)) continue;
+        uint i;
+        InterlockedAdd(gKept, 1, i);
+        g.planes[gFrom + i] = t, g.touch[gFrom + i] = touch;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lane == 0) { Named t = { gFrom, gFrom == ~0u ? 0 : gKept, gCount[1], 0 }; g.named[tile] = t; }
+#else
     for (uint k = lane; k < named && gFrom != ~0u; k += 64) { Item i = { gNamed[k], tile }; g.items[gFrom + k] = i; }
+#endif
     const uint2 open = g.open[tile];
     if ((open[lane >> 5] >> (lane & 31) & 1) != 0)
         g.pixels[gPixels + countbits(open.x & (lane < 32 ? (1u << lane) - 1 : ~0u)) + (lane < 32 ? 0 : countbits(open.y & ((1u << (lane - 32)) - 1)))] = uint(p.x) | uint(p.y) << 16;
