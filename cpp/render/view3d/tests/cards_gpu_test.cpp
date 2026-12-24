@@ -366,6 +366,9 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
                                 {"with a solid, before glass", {.cards = 0, .surfaces = false, .way = 9, .carried = true, .pane = true}},
                                 {"under overlays", {.steps = 8, .way = 6, .overlay = true}},
                                 {"under overlays, at rest", {.steps = 8, .way = .001f, .overlay = true}},
+                                {"a floor under a dolly", {.which = Shot::Kept, .cards = 2, .what = Shot::Floor, .steps = 16, .way = 3, .dolly = true, .spin = 25}},
+                                {"beside one that leans", {.cards = 5, .what = Shot::Plane, .way = 7, .lean = 60, .spin = 20}},
+                                {"that cross, under a dolly", {.which = Shot::Kept, .cards = 3, .what = Shot::Crossing, .steps = 16, .way = 3, .dolly = true, .lean = 50, .spin = 5}},
                                 {"starting to turn", {.cards = 4, .what = Shot::Turning, .steps = 16, .way = 3}}}) {
     SCOPED_TRACE(name);
     if (const char* only = std::getenv("PLD_CARDS_ONLY"); only && std::string_view(only) != name) continue;
@@ -390,7 +393,7 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .steps = few.steps, .two_views = true, .cards = Ask::Cards::Pictures}, pictures));
     EXPECT_EQ(draw.ran.contains("shutter.lookup") || draw.ran.contains("shutter.lookup.opaque"), true);
     EXPECT_EQ(draw.ran.contains("coverage2d.layer"), s.which != Shot::Drawn && s.what != Shot::Away);
-    EXPECT_EQ(draw.ran.contains("coverage2d.cards"), s.which != Shot::Kept && !s.carried && s.what != Shot::Away);
+    EXPECT_EQ(draw.ran.contains("coverage2d.cards"), s.what == Shot::Plane || s.what == Shot::Floor || (s.which != Shot::Kept && !s.carried && s.what != Shot::Away));
     const Off today = off(paths, exact[0], s.width), now = off(pictures, exact[1], s.width), two = off(pictures, paths, s.width);
     std::printf("[cards] %-20s of 255, rms / most / far: paths %.3f %.0f %zu, pictures %.3f %.0f %zu at %u,%u; between them %.3f %.0f\n", name, today.rms, today.most,
                 today.far, now.rms, now.most, now.far, now.x, now.y, two.rms, two.most);

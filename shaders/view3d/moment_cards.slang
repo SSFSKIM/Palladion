@@ -23,7 +23,7 @@ struct MomentCard {
     float2 bend[kMoments];  // of one that leans: the cells above are over 1 and this times the pixel
 };
 // One at an angle: its depth in the first view and in the second, times a pixel of the view and 1.
-struct LeaningCard { float3 depth[2]; uint card; uint pad; };
+struct LeaningCard { float4 depth[2]; uint card, pad0, pad1, pad2; };
 // Its place at a moment of the shutter, 0 to 1: straight on between two of the eight, and outside them.
 struct MomentPlace {
     float4 turn;
@@ -82,7 +82,7 @@ uint cardRank(Cards* cards, uint view, float z) {
 // Which of those that lean lie behind it, at a pixel of the view.
 uint cardsBehind(Cards* cards, uint view, float2 pixel, float z) {
     uint behind = 0u;
-    for (uint j = 0; j < cards->leaningCount; ++j) behind |= dot(cards->leaning[j].depth[view], float3(pixel, 1.0)) < z ? 1u << j : 0u;
+    for (uint j = 0; j < cards->leaningCount; ++j) behind |= dot(cards->leaning[j].depth[view].xyz, float3(pixel, 1.0)) < z ? 1u << j : 0u;
     return behind;
 }
 
