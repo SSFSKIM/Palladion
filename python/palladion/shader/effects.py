@@ -291,7 +291,7 @@ class ShaderMaterial(_Shader):
 
     def __init__(self, file, type_name: str, *, lamps=(), values=None, key: str | None = None, **fields):
         cls = type(self).__name__
-        lamps = [lamps] if isinstance(lamps, Light) else list(lamps)
+        lamps = [n.node if isinstance(n, Mobject) else n for n in ([lamps] if isinstance(lamps, (Light, Mobject)) else lamps)]
         for lamp in lamps:
             if not isinstance(lamp, Light) or lamp.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle):
                 raise TypeError(f"{cls}(lamps=...): a sun or a rectangle, `Light(kind=\"directional\")`, not " + (
