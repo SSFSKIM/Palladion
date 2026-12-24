@@ -26,7 +26,7 @@ Drawn draw(const Frame& f, int W, int H, std::shared_ptr<LayerCells> cells = {},
   if (!cells) cells = std::make_shared<LayerCells>();
   SoftStore soft;
   const auto layers = frame_layers(*f, W, H, testing::scene_images, cells, cut);
-  const CpuFrame frame(layers ? layers->drawn : f, W, H, testing::scene_images, .05f, Keys::Write, nullptr, nullptr, &soft,
+  const CpuFrame frame(layers ? layers->drawn : f, W, H, testing::scene_images, kCurveTolerance, Keys::Write, nullptr, nullptr, &soft,
                        layers ? std::shared_ptr<const std::vector<StepLayers>>(layers, &layers->read) : nullptr);
   CpuExecutor by;
   if (!layers) return {frame.sizes(0, by).finish(), 0, 0};
