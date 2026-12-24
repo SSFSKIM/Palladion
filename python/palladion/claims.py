@@ -122,6 +122,7 @@ def claim(scene, says: str, kind: str, *, about=None, source=None, model=None, v
     """`Scene.claim`."""
     from palladion.rows import Rows, RowsColumn
 
+
     if not isinstance(says, str) or not says.strip():
         raise TypeError(f"claim({says!r}): first the sentence that a viewer would believe")
     if kind not in GROUNDS:
@@ -135,7 +136,7 @@ def claim(scene, says: str, kind: str, *, about=None, source=None, model=None, v
             continue
         if isinstance(x, Rows):
             x = x.table
-        elif getattr(x, "node", None) is None:
+        elif not hasattr(x, "submobjects") and getattr(x, "node", None) is None:
             raise TypeError(f"claim(..., about={x!r}): what shows it is something of the scene, a list of them, or a column of "
                             'rows, rows["depth"]')
         subjects.append((x, WHOLE))
@@ -149,6 +150,16 @@ def claim(scene, says: str, kind: str, *, about=None, source=None, model=None, v
 def sources(scene) -> list[Source]:
     """`Scene.sources`."""
     return list(dict.fromkeys([*_read, *(s for c, _ in scene._claims for s in c.sources)]))
+
+
+def nodes_of(x) -> list:
+    """The nodes that show `x`: its own, or those of the members of a group, which has none."""
+    from palladion.core import Node
+
+    if isinstance(x, Node):
+        return [x]
+    node = getattr(x, "node", None)
+    return [node] if node is not None else [n for m in x.submobjects for n in nodes_of(m)]
 
 
 # -- the wire ------------------------------------------------------------------------------------------------------

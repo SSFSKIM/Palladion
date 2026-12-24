@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <map>
-#include <numeric>
 #include <set>
 
 #include "sweep.h"
@@ -137,20 +136,38 @@ std::string claims_listed(const Elements& e, const S::Composition& c, const std:
     if (of.empty()) put("Of nothing named on screen");
   }
 
+  // Things of which the same is said, the members of a group among them, are listed together.
+  std::vector<std::vector<std::size_t>> together;
+  std::map<std::vector<std::pair<std::uint32_t, std::vector<std::string>>>, std::size_t> alike;
+  for (std::size_t s = 0; s < subjects.size(); ++s) {
+    std::vector<std::pair<std::uint32_t, std::vector<std::string>>> said;
+    for (const std::uint32_t k : subjects[s].claims) said.emplace_back(k, parts[k][s]);
+    const auto [found, fresh] = alike.try_emplace(std::move(said), together.size());
+    if (fresh) together.emplace_back();
+    together[found->second].push_back(s);
+  }
+
   std::size_t opens = 0;
   for (const S::Claim* x : claims) opens += open(*x);
   std::string md = "\n## Claims\n\nWhat the film presents as true, by what shows it. " + std::to_string(claims.size()) +
                    (claims.size() == 1 ? " claim" : " claims") + (opens ? ", " + std::to_string(opens) + " open" : ", none open") +
                    ": an open one is said to be measured or computed, with no source and no model. Whether a claim is true is for "
                    "whoever reviews the film to judge.\n";
-  std::vector<std::size_t> order(subjects.size());
-  std::iota(order.begin(), order.end(), 0);
-  std::stable_partition(order.begin(), order.end(), [&](std::size_t s) { return subjects[s].opens; });
+  std::stable_partition(together.begin(), together.end(), [&](const auto& all) { return subjects[all[0]].opens; });
   std::vector<std::size_t> number(claims.size());
   std::size_t next = 0;
-  for (const std::size_t s : order) {
+  for (const std::vector<std::size_t>& all : together) {
+    const std::size_t s = all[0];
     Subject& x = subjects[s];
-    md += "\n### " + x.name + "\n\n";
+    md += "\n### " + x.name;
+    constexpr std::size_t kNamed = 3;
+    for (std::size_t n = 1; n < all.size(); ++n) {
+      const Subject& more = subjects[all[n]];
+      if (n < kNamed) md += " · " + more.name;
+      x.tells |= more.tells;
+      for (std::size_t d = 0; d < drawn.size(); ++d) x.cells[d] |= more.cells[d];
+    }
+    md += (all.size() > kNamed ? " and " + std::to_string(all.size() - kNamed) + " more" : "") + "\n\n";
     if (x.tells && !drawn.empty()) {
       const std::string in = cells(x.cells);
       md += in.empty() ? "No cell shows it.\n\n" : "Cells: " + in + ".\n\n";
