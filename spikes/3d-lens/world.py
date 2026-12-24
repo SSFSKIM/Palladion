@@ -118,8 +118,33 @@ GEARBOX_EYE = (4.0005, -8.8725, 1.50375)                                        
 GEARBOX = [(*(np.array(l[:3]) - GEARBOX_EYE), *l[3:]) for l in [panel((-4.8, -3., 4.8), (3.2, 3.2), 1050, (1., .9, .78), (0, 0, 0)), panel((5.2, -2.2, 1.4), (1., 5.), 310, (.62, .8, 1.), (0, 0, -.2)), panel((-6.4, -8.2, .9), (2.6, 4.2), 295, (1., .95, .88), (0, 0, 0))]]
 
 
+def lights(out, steps=9):
+    """Small bright lamps far behind the focus and a few before it, a lattice in focus, a blade near the eye; a wall behind the right half, nothing behind the left."""
+    rng = np.random.default_rng(5); tan, focus, radius = .25, 4., .06; K = 540 / tan
+    materials = [(.5, .45, .4, 0, 0, 0, 0, .6), (.05, .05, .055, 0, 0, 0, 0, .5), (.12, .3, .08, 0, 0, 0, 0, .5), (.6, .1, .06, 0, 0, 0, 0, .4)]; meshes, draws, poses = [], [], []
+    t = np.linspace(0, np.pi, 9); u = np.linspace(0, 2 * np.pi, 17); T, U = np.meshgrid(t, u, indexing="ij"); s = np.stack([np.sin(T) * np.cos(U), np.sin(T) * np.sin(U), np.cos(T)], -1).reshape(-1, 3)
+    I = np.arange(T.size).reshape(T.shape); f = np.stack([I[:-1, :-1], I[1:, :-1], I[1:, 1:], I[:-1, :-1], I[1:, 1:], I[:-1, 1:]], -1).reshape(-1, 3); meshes.append((np.hstack([s, s]), f))
+    def box(lo, hi, m):
+        lo, hi = np.array(lo, float), np.array(hi, float); v, i = [], []
+        for a in range(3):
+            for e in (0, 1):
+                n = np.zeros(3); n[a] = 2 * e - 1; b, c = (a + 1) % 3, (a + 2) % 3; o = len(v)
+                for x, y in ((0, 0), (1, 0), (1, 1), (0, 1)): q = np.zeros(3); q[a], q[b], q[c] = e, x, y; v.append((*(lo + q * (hi - lo)), *n))
+                i += [(o, o + 1, o + 2), (o, o + 2, o + 3)]
+        meshes.append((np.array(v), np.array(i))); draws.append((len(meshes) - 1, m, 1)); poses.append(np.eye(4)[:3])
+    box((1., 30, -9), (16, 30.2, 9), 0)
+    for k in range(9): x = -1.5 + .37 * k; box((x, 4., -1.2), (x + (.012 if k % 2 else .05), 4.03, 1.2), 1 if k % 3 else 3)
+    box((-2, 4., .31), (2, 4.02, .33), 1)
+    box((-.42, 1.1, -.5), (-.3, 1.11, .06), 2)
+    for k in range(170):
+        z = 1 / rng.uniform(1 / 28, 1 / 9) if k > 5 else rng.uniform(1.6, 2.2); x, y = rng.uniform(-1.7, 1.7) * tan * z, rng.uniform(-.95, .95) * tan * z; px = np.exp(rng.uniform(np.log(.35), np.log(3.)))
+        c = np.array([(1, .62, .25), (1, .8, .5), (.5, .75, 1), (1, .2, .12), (.3, 1, .5)][rng.choice(5, p=(.4, .3, .15, .1, .05))]); materials.append((0, 0, 0, 0, *(c * np.exp(rng.uniform(np.log(30), np.log(3000)))), 1.)); draws.append((0, len(materials) - 1, 1)); m = np.eye(4)[:3] * px * z / K; m[:, 3] = x, z, y; poses.append(m)
+    write(out, size=(1920, 1080), materials=materials, lamps=[(-1.5, 1., 2.5, .6, 0, 0, 0, .6, -.0, 14, 13, 12), (6, 20, 7, 3, 0, 0, 0, .8, -.9, 5, 6, 8)], sky=((0,) * 3,) * 3, cameras=[(0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, tan, focus, radius, .05)] * steps, draws=draws, poses=[poses] * steps, meshes=meshes, exposure=1.)
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
-    if a[0] == "clock": clock(a[1], int(a[2]), a[3], *map(int, a[4:]))
+    if a[0] == "lights": lights(a[1])
+    elif a[0] == "clock": clock(a[1], int(a[2]), a[3], *map(int, a[4:]))
     elif a[0] == "gearbox": moments(a[1], a[2], lamps=GEARBOX, sky=((.12, .12, .13), (.08, .08, .085), (.03, .03, .03)), focus=float(a[3]), radius=float(a[4]))
     elif a[0] == "moments": moments(a[1], a[2], focus=float(a[3]), radius=float(a[4]))

@@ -8,6 +8,7 @@
 // Pictures: OUT.NAME.f32, RGBA floats, scene light. Environment: WINDOW=W,H,X,Y (the whole picture's size, and where
 // the drawn part begins in it), SLANGC, SHADERS.
 #include "gpu.h"
+#include <chrono>
 
 struct Material { float base[3], metal, emit[3], rough; };
 struct Lamp { float v[12]; };
@@ -35,11 +36,11 @@ static_assert(sizeof(Push) == 104);
 struct Study {
   Gpu g; World w; U W, H; std::string out;
   Buffer scene; std::vector<Buffer> keep; std::vector<Structure> bottoms, tops; U moments = 0;
-  Image places, near, far, discs, sum; Image pool[24]; bool viewed = false;
+  Image places, near, far, discs, mirror, shift, own, sum; Image pool[24]; bool viewed = false;
   std::vector<std::pair<std::string, U>> marks;  // of a timed frame: what ended, and its query
   Study(const std::string& world, U W_, U H_, std::string out_) : w(world), W(W_), H(H_), out(std::move(out_)) {
     const VkFormat f32 = VK_FORMAT_R32G32B32A32_SFLOAT;
-    places = g.image(W, H, f32), near = g.image(W, H, f32), far = g.image(W, H, f32), discs = g.image(W, H, f32), sum = g.image(W, H, f32);
+    places = g.image(W, H, f32), near = g.image(W, H, f32), far = g.image(W, H, f32), discs = g.image(W, H, f32), mirror = g.image(W, H, f32), shift = g.image(W, H, f32), own = g.image(W, H, f32), sum = g.image(W, H, f32);
     build();
   }
   void build() {
@@ -106,15 +107,36 @@ struct Study {
   void view(U rays) {
     if (viewed) return;
     viewed = true;
-    if (load(places, "view.places") && load(near, "view.near") && load(far, "view.far") && load(discs, "view.discs")) return;
-    Image raw[3];
+    if (load(places, "view.places") && load(near, "view.near") && load(far, "view.far") && load(discs, "view.discs") && load(mirror, "view.mirror") && load(shift, "view.shift") && load(own, "view.own")) return;
+    Image raw[4];
     for (Image& i : raw) i = g.image(W, H, VK_FORMAT_R32G32B32A32_SFLOAT);
     Push p = push();
-    p.a[0] = places.slot, p.b[0] = raw[0].slot, p.b[1] = raw[1].slot, p.b[2] = raw[2].slot, p.c[0] = near.slot, p.c[1] = far.slot, p.c[2] = discs.slot;
+    p.a[0] = places.slot, p.b[0] = raw[0].slot, p.b[1] = raw[1].slot, p.b[2] = raw[2].slot, p.b[3] = raw[3].slot, p.c[3] = mirror.slot, p.c[0] = near.slot, p.c[1] = far.slot, p.c[2] = discs.slot;
     g.once([&](VkCommandBuffer c) { run(c, "exact.slang", "csStands", p, gx(), gy()); });
     for (U k = 0; k < rays; k += 4) { p.a[1] = 4, p.a[2] = k; g.once([&](VkCommandBuffer c) { run(c, "exact.slang", "csView", p, gx(), gy()); }); }
     g.once([&](VkCommandBuffer c) { run(c, "exact.slang", "csRest", p, gx(), gy()); });
-    save(places, "view.places"), save(near, "view.near"), save(far, "view.far"), save(discs, "view.discs");
+    { Push q = push(); q.a[0] = shift.slot, q.a[1] = places.slot, q.a[2] = own.slot; g.once([&](VkCommandBuffer c) { run(c, "exact.slang", "csShift", q, gx(), gy()); }); }
+    save(places, "view.places"), save(near, "view.near"), save(far, "view.far"), save(discs, "view.discs"), save(mirror, "view.mirror"), save(shift, "view.shift"), save(own, "view.own");
+  }
+  // The frame `times` times over in one submission each; the median and the least of every part, in ms.
+  template <class F> void timed(const std::string& name, U times, const F& frame) {
+    std::vector<std::string> parts; std::vector<std::vector<double>> ms;
+    for (U k = 0; k < times + 4; ++k) {
+      U n = 0; parts.clear();
+      g.once([&](VkCommandBuffer c) {
+        vkCmdResetQueryPool(c, g.times, 0, 32), g.barrier(c), vkCmdWriteTimestamp2(c, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, g.times, n++);
+        frame(c, [&](VkCommandBuffer d, const char* what) { vkCmdWriteTimestamp2(d, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, g.times, n++), parts.push_back(what); });
+      });
+      std::uint64_t t[32];
+      VK(vkGetQueryPoolResults(g.device, g.times, 0, n, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT));
+      if (k < 4) continue;                                                       // the clock comes up first
+      ms.resize(n);
+      for (U j = 1; j < n; ++j) ms[j - 1].push_back(double(t[j] - t[j - 1]) * g.period * 1e-6);
+      ms[n - 1].push_back(double(t[n - 1] - t[0]) * g.period * 1e-6);
+    }
+    parts.push_back("all"); std::cout << "{\"timed\":\"" << name << "\"";
+    for (std::size_t j = 0; j < ms.size(); ++j) { std::sort(ms[j].begin(), ms[j].end()); std::cout << ",\"" << parts[j] << "\":[" << ms[j][ms[j].size() / 2] << "," << ms[j][0] << "]"; }
+    std::cout << "}" << std::endl;
   }
   void form(const std::string& kind, const std::string& name, std::map<std::string, std::string>& set);
 };
@@ -124,6 +146,7 @@ int main(int argc, char** argv) try {
   if (argc < 6) fail("usage: pld-lens WORLD WIDTH HEIGHT OUT COMMAND...");
   Study s(argv[1], U(std::stoul(argv[2])), U(std::stoul(argv[3])), argv[4]);
   for (int k = 5; k < argc; ++k) {
+    const auto began = std::chrono::steady_clock::now();
     const std::string all = argv[k]; const auto colon = all.find(':'); const std::string kind = all.substr(0, colon);
     std::vector<std::string> v; std::stringstream in(colon == std::string::npos ? "" : all.substr(colon + 1));
     for (std::string x; std::getline(in, x, ',');) v.push_back(x);
@@ -134,7 +157,7 @@ int main(int argc, char** argv) try {
       for (std::size_t i = 1; i < v.size(); ++i) { const auto e = v[i].find('='); set[v[i].substr(0, e)] = e == std::string::npos ? "1" : v[i].substr(e + 1); }
       s.view(1024), s.form(kind, v.at(0), set);
     }
-    std::cout << "{\"done\":\"" << all << "\"}" << std::endl;
+    std::cout << "{\"done\":\"" << all << "\",\"s\":" << std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() << "}" << std::endl;
   }
   return 0;
 } catch (const std::exception& e) {

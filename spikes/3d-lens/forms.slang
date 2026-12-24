@@ -1,7 +1,7 @@
 #include "common.slang"
 // b: the view's near part, far part, discs
 struct Texel { float4 near; float3 far; float cn, cf; };
-Texel at(float2 q) { const int3 i = int3(clamp(int2(floor(q)), int2(0), int2(p.size) - 1), 0); const float4 d = tex[p.b.z].Load(i); return { tex[p.b.x].Load(i), tex[p.b.y].Load(i).rgb, d.x, d.y }; }
+Texel at(float2 q) { const int2 i = clamp(int2(floor(q)), int2(0), int2(p.size) - 1); const float4 d = img[p.b.z][i]; return { img[p.b.x][i], img[p.b.y][i].rgb, d.x, d.y }; }
 float2 lattice2(uint n) { return frac(float(n + 1u) * float2(0.7548776662466927, 0.5698402909980532)); }
 
 // Rays through the lens; the light of what they meet is read from the view where the view shows that point, else made anew.
@@ -18,9 +18,68 @@ void csRays(uint3 i : SV_DispatchThreadID) {
         const Ray r = rayOf(e, px, o); const Hit h = trace(w, r.from, r.way, e.near, 1e6);
         if (p.a.w == 0u) { sum += float4(h.any ? lightAt(w, h, r.from, r.way, seed) : float3(0), 1.0); continue; }
         const float c = discOf(e, h.any ? h.t : 1e6); const Texel x = at(px + o * c);
-        if (x.near.a > 0.0 && abs(x.cn - c) < p.f.x) sum += float4(x.near.rgb / x.near.a, 1.0);
+        if (x.near.a > 0.0 && abs(x.cn - c) < p.f.x) {
+            float3 l = x.near.rgb / x.near.a;
+            if (p.c.w != 0u) {                                                                    // what it mirrors, from where this point of the lens sees it
+                const float2 at_ = px + o * c; const int3 s = int3(clamp(int2(floor(at_)), int2(0), int2(p.size) - 1), 0); const float4 mine = img[p.c.z][s.xy];
+                float4 D = img[p.c.y][s.xy]; float2 g = at_, q = at_ + D.xy * o.x + D.zw * o.y;     // the place that shows what this point of the lens sees in it
+                for (uint j = 0; j < p.c.w; ++j) {
+                    const int3 t = int3(int2(floor(q)), 0); const float4 there = img[p.c.z][t.xy];
+                    if (any(q < 0.0) || any(q >= float2(p.size)) || there.x != mine.x || dot(there.yzw, mine.yzw) < p.f.y) break;     // off the mirror
+                    D = img[p.c.y][t.xy]; const float2 next = at_ + D.xy * o.x + D.zw * o.y; const float off = length(next - q);
+                    if (off < 1.0 + p.f.z * length(next - at_)) { g = q; break; }                       // it agrees with itself; else as if it lay on the surface
+                    q = next;
+                }
+                const Texel y = at(g);
+                const float4 m0 = img[p.c.x][s.xy], m1 = img[p.c.x][clamp(int2(floor(g)), int2(0), int2(p.size) - 1)];
+                l += m1.rgb / max(y.near.a, 1e-3) - m0.rgb / x.near.a;
+            }
+            sum += float4(max(l, 0.0), 1.0);
+        }
         else if (abs(x.cf - c) < p.f.x) sum += float4(x.far, 1.0);
         else if (p.a.w == 2u) sum += float4(h.any ? lightAt(w, h, r.from, r.way, seed) : float3(0), 1.0);
+    }
+    img[p.a.x][i.xy] += sum;
+}
+
+// Lens and shutter together from the one view in the middle of the shutter: a ray for a moment and a point of the lens; the point it meets
+// goes back by its thing's own pose to where it stood in the middle, and its light is read there. a: sum, rays, first, 1: mirrored light by
+// its matrix, to which a moved eye is another point of the lens; f.x: px of disc by which the depth may differ
+[shader("compute")] [numthreads(8, 8, 1)]
+void csBoth(uint3 i : SV_DispatchThreadID) {
+    if (any(i.xy >= p.size)) return;
+    uint base = seedOf(i.xy, 7u); const float4 turn = float4(rnd(base), rnd(base), rnd(base), rnd(base)); const float when = rnd(base);
+    const Eye e0 = eyeAt(0.5); float4 sum = 0.0; const float2 full = float2(p.size);
+    for (uint k = 0; k < p.a.y; ++k) {
+        const uint n = p.a.z + k; const float4 u = frac(turn + float(n + 1u) * float4(0.8566748838545029, 0.733891856627126, 0.6287067210378087, 0.5385972572236101));
+        const uint m = uint(frac(when + float(n) * 0.61803398875) * float(p.s->moments)); const When w = momentOf(m); const Eye e = eyeAt((float(m) + 0.5) / float(p.s->moments));
+        const float2 o = disc(u.zw); const Ray r = rayOf(e, float2(i.xy) + u.xy, o); const Hit h = trace(w, r.from, r.way, e.near, 1e6);
+        float3 X = r.from + r.way * (h.any ? h.t : 1e6);
+        if (h.any) {
+            const Draw d = p.s->draws[h.draw]; const MeshAt mesh = p.s->meshes[d.mesh]; const Pose q = p.s->poses[(p.s->steps / 2u) * p.s->ndraws + h.draw]; float3 a = 0.0; const float3 share = float3(1.0 - h.share.x - h.share.y, h.share);
+            for (uint c = 0; c < 3u; ++c) { float* v = mesh.v + 6u * mesh.i[3u * h.prim + c]; a += share[c] * float3(v[0], v[1], v[2]); }
+            X = float3(dot(q.r[0], float4(a, 1)), dot(q.r[1], float4(a, 1)), dot(q.r[2], float4(a, 1)));
+        }
+        const float3 to = X - e0.at; const float z = dot(to, e0.ahead), c = discOf(e0, z);
+        const float2 v = float2(dot(to, e0.right), -dot(to, e0.up)) / z * scaleOf(e0) + float2(p.s->size) * 0.5 - float2(p.s->from);
+        if (z <= 0.0 || any(v < 0.0) || any(v >= full)) continue;
+        const Texel x = at(v);
+        if (x.near.a > 0.0 && abs(x.cn - c) < p.f.x) {
+            float3 l = x.near.rgb / x.near.a;
+            if (p.a.w != 0u) {
+                const int2 s = int2(floor(v)); const float4 mine = img[p.c.z][s]; const float3 went = e.at - e0.at; const float2 way = o + float2(dot(went, e0.right), -dot(went, e0.up)) / e0.radius;
+                float4 D = img[p.c.y][s]; float2 g = v, q = v + D.xy * way.x + D.zw * way.y;
+                for (uint j = 0; j < 4u; ++j) {
+                    const int2 t = int2(floor(q)); const float4 there = img[p.c.z][t];
+                    if (any(q < 0.0) || any(q >= full) || there.x != mine.x || dot(there.yzw, mine.yzw) < p.f.y) break;
+                    D = img[p.c.y][t]; const float2 next = v + D.xy * way.x + D.zw * way.y;
+                    if (length(next - q) < 1.0 + p.f.z * length(next - v)) { g = q; break; }
+                    q = next;
+                }
+                l += img[p.c.x][clamp(int2(floor(g)), int2(0), int2(p.size) - 1)].rgb / max(at(g).near.a, 1e-3) - img[p.c.x][s].rgb / x.near.a;
+            }
+            sum += float4(max(l, 0.0), 1.0);
+        } else if (abs(x.cf - c) < p.f.x) sum += float4(x.far, 1.0);
     }
     img[p.a.x][i.xy] += sum;
 }
@@ -72,7 +131,7 @@ void csRanges(uint3 i : SV_DispatchThreadID) {
             const Texel x = at(q); const float far = length(o) * reach;
             const float wide = r + 1u == ranges ? 1e6 : 0.0, front = cuts[r] + (r > 0u ? p.g.y * max(abs(cuts[r]), 4.0) : 0.0);
             if (x.near.a > 0.0 && x.cn <= front && x.cn > cuts[r + 1u]) { const float c = max(abs(x.cn), 0.56); sum[r] += x.near * (saturate(c - far + 0.5) * each / (kPi * c * c)); }
-            const float back = 1.0; if (x.cf <= front && x.cf > cuts[r + 1u]) { const float c = max(abs(x.cf), 0.56); sum[r] += float4(x.far, 1.0) * (back * saturate(c - far + 0.5) * each / (kPi * c * c)); }
+            const float back = x.near.a > 0.0 && x.cn <= front && x.cn > cuts[r + 1u] ? 1.0 - x.near.a : 1.0; if (x.cf <= front && x.cf > cuts[r + 1u]) { const float c = max(abs(x.cf), 0.56); sum[r] += float4(x.far, 1.0) * (back * saturate(c - far + 0.5) * each / (kPi * c * c)); }
         }
     }
     float3 light = 0.0; float through = 1.0;
@@ -204,3 +263,4 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
 }
 [shader("compute")] [numthreads(8, 8, 1)]
 void csCopy(uint3 i : SV_DispatchThreadID) { if (any(i.xy >= p.size)) return; for (uint k = 0; k < 3u; ++k) img[p.c[k]][i.xy] = img[p.b[k]][i.xy]; }
+

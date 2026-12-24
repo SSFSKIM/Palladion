@@ -64,7 +64,7 @@ bool clear(When w, float3 from, float3 way, float most) {
     while (q.Proceed()) {}
     return q.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
 }
-struct Spot { float3 at, normal, flat; uint material; };
+struct Spot { float3 at, normal, flat; uint material; bool back; };       // back: the ray met the surface from inside
 Spot spotOf(When w, Hit h, float3 from, float3 way) {
     const Draw d = p.s->draws[h.draw]; const MeshAt m = p.s->meshes[d.mesh]; Pose q = p.s->poses[w.step * p.s->ndraws + h.draw];
     float3 a[3], n[3];
@@ -74,6 +74,8 @@ Spot spotOf(When w, Hit h, float3 from, float3 way) {
     o.material = d.material, o.at = from + way * h.t;
     o.flat = normalize(float3(dot(q.r[0].xyz, e), dot(q.r[1].xyz, e), dot(q.r[2].xyz, e)));
     o.normal = normalize(float3(dot(q.r[0].xyz, i), dot(q.r[1].xyz, i), dot(q.r[2].xyz, i)));
+    const float3 out_ = normalize(float3(dot(q.r[0].xyz, n[0] + n[1] + n[2]), dot(q.r[1].xyz, n[0] + n[1] + n[2]), dot(q.r[2].xyz, n[0] + n[1] + n[2])));
+    o.back = dot(dot(o.flat, out_) < 0.0 ? -o.flat : o.flat, way) > 0.0;
     if (dot(o.flat, way) > 0.0) o.flat = -o.flat;
     if (dot(o.normal, o.flat) < 0.0) o.normal = -o.normal;
     const float3 v = -normalize(way);                            // a corner's normal that looks away from the eye is bent back
@@ -90,14 +92,15 @@ float schlick(float c) { const float x = saturate(1.0 - c); return x * x * x * x
 float ggx(float nh, float a) { const float a2 = a * a, d = nh * nh * (a2 - 1.0) + 1.0; return a2 / (kPi * d * d); }
 float g1(float nv, float a) { return 2.0 * nv / (nv + sqrt(a * a + (1.0 - a * a) * nv * nv)); }
 float mirrored(Surface s, float nv) { return s.metal > 0.5 ? 1.0 : 0.25 + 0.5 * schlick(nv); }     // how often a path takes the mirrored part
-float3 scattered(Surface s, float3 v, float3 l, out float chance) {                                      // times the cosine
-    chance = 0.0;
+float3 scattered(Surface s, float3 v, float3 l, out float chance, out float3 shiny) {                    // times the cosine; `shiny`: the mirrored part of it
+    chance = 0.0, shiny = 0.0;
     const float nl = dot(s.n, l), nv = dot(s.n, v);
     if (nl <= 0.0 || nv <= 0.0) return 0.0;
     const float3 h = normalize(v + l); const float nh = saturate(dot(s.n, h)), vh = saturate(dot(v, h)), D = ggx(nh, s.a), gv = g1(nv, s.a), m = mirrored(s, nv);
     const float3 F = s.f0 + (1.0 - s.f0) * schlick(vh);
     chance = m * D * gv / (4.0 * nv) + (1.0 - m) * nl / kPi;
-    return F * D * gv * g1(nl, s.a) / (4.0 * nv) + (1.0 - F) * (1.0 - s.metal) * s.base * nl / kPi;
+    shiny = F * D * gv * g1(nl, s.a) / (4.0 * nv);
+    return shiny + (1.0 - F) * (1.0 - s.metal) * s.base * nl / kPi;
 }
 float3 along(Surface s, float3 v, inout uint seed) {
     const float3x3 f = frameOf(s.n);
@@ -121,9 +124,9 @@ float lampChance(Lamp l, float3 from, float3 way, out float t) {                
 #ifndef BOUNCES
 #define BOUNCES 5
 #endif
-// The light that comes back along `way` from where it met `h`. `far`: how far beyond the point, along the way, what a mirror shows would lie.
-float3 lightAt(When w, Hit h, float3 from, float3 way, inout uint seed) {
-    float3 sum = 0.0, by = 1.0;
+// The light that comes back along `way` from where it met `h`; `mirror`: the part of it that the surface there mirrors.
+float3 lightAt(When w, Hit h, float3 from, float3 way, inout uint seed, out float3 mirror) {
+    float3 sum = 0.0, by = 1.0, part = 0.0, shiny; mirror = 0.0;
     float widest = 0.0;
     way = normalize(way) ;
     for (uint b = 0; ; ++b) {
@@ -131,7 +134,7 @@ float3 lightAt(When w, Hit h, float3 from, float3 way, inout uint seed) {
         const Material m = p.s->materials[x.material];
         Surface s; s.n = x.normal, s.base = m.base, s.metal = m.metal, s.f0 = lerp(float3(0.04), m.base, m.metal), s.a = max(max(m.rough * m.rough, 0.002), widest);
         const float3 v = -way, off = x.at + x.flat * (1e-4 * max(1.0, length(x.at)));
-        sum += by * m.emit;
+        sum += by * m.emit; if (b > 0u) mirror += by * m.emit * part;
         const uint n = p.s->nlamps;
         if (n > 0u) {
             const uint k = min(uint(rnd(seed) * float(n)), n - 1u); const Lamp l = p.s->lamps[k];
@@ -139,23 +142,29 @@ float3 lightAt(When w, Hit h, float3 from, float3 way, inout uint seed) {
             if (dot(l.u, l.u) == 0.0) { const float c = lerp(1.0, cos(l.v.x), r0), e = sqrt(max(0.0, 1.0 - c * c)); to = normalize(mul(float3(e * cos(2.0 * kPi * r1), e * sin(2.0 * kPi * r1), c), frameOf(l.at))); }
             else to = normalize(l.at + l.u * (2.0 * r0 - 1.0) + l.v * (2.0 * r1 - 1.0) - off);
             const float picked = lampChance(l, off, to, t) / float(n);
-            float other; const float3 f = scattered(s, v, to, other);
-            if (picked > 0.0 && any(f > 0.0) && dot(to, x.flat) > 0.0 && clear(w, off, to, min(t * 0.9999, 1e6))) sum += by * f * l.light / picked * (picked * picked / (picked * picked + other * other));
+            float other; const float3 f = scattered(s, v, to, other, shiny);
+            if (picked > 0.0 && any(f > 0.0) && dot(to, x.flat) > 0.0 && clear(w, off, to, min(t * 0.9999, 1e6))) {
+                const float3 g = by * l.light / picked * (picked * picked / (picked * picked + other * other));
+                sum += g * f; if (b == 0u) mirror += g * shiny; else mirror += g * f * part;
+            }
         }
         const float3 to = along(s, v, seed);
-        float chance; const float3 f = scattered(s, v, to, chance);
+        float chance; const float3 f = scattered(s, v, to, chance, shiny);
         if (chance <= 0.0 || !any(f > 0.0) || dot(to, x.flat) <= 0.0) break;
+        if (b == 0u) part = shiny / max(f, 1e-9);
         by *= f / chance;
         if (b >= 2u) { const float q = min(0.95, max(by.x, max(by.y, by.z))); if (rnd(seed) >= q) break; by /= q; }
         widest = max(widest, s.metal > 0.5 ? s.a * 0.5 : (chance < 2.0 ? 0.15 : widest));                                     // after a rough thing a mirror needn't be sharp: no fireflies
         const Hit o = trace(w, off, to, 0.0, 1e6);
         for (uint k = 0; k < p.s->nlamps; ++k) {
             float t; const float picked = lampChance(p.s->lamps[k], off, to, t) / float(p.s->nlamps);
-            if (picked > 0.0 && t < o.t) sum += by * p.s->lamps[k].light * (chance * chance / (chance * chance + picked * picked));
+            if (picked > 0.0 && t < o.t) { const float3 g = by * p.s->lamps[k].light * (chance * chance / (chance * chance + picked * picked)); sum += g, mirror += g * part; }
         }
-        if (!o.any) { sum += by * skyOf(to); break; }
+        if (!o.any) { sum += by * skyOf(to), mirror += by * skyOf(to) * part; break; }
         if (b + 1u >= BOUNCES) break;
         h = o, from = off, way = to;
     }
+    mirror = min(mirror, 4000.0);
     return min(sum, 4000.0);
 }
+float3 lightAt(When w, Hit h, float3 from, float3 way, inout uint seed) { float3 mirror; return lightAt(w, h, from, way, seed, mirror); }

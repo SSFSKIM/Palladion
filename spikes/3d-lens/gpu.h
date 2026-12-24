@@ -198,7 +198,7 @@ struct Gpu {
     for (const auto& e : std::filesystem::directory_iterator(dir)) if (e.path().extension() == ".slang") { std::ifstream in(e.path()); std::stringstream one; one << in.rdbuf(); if (e.path().filename() == file || e.path().filename() == "common.slang") text << one.str(); }
     const std::string out = kept + std::to_string(std::hash<std::string>{}(text.str() + entry + defines)) + ".spv";
     if (!std::filesystem::exists(out)) {
-      const std::string cmd = env("SLANGC", "slangc") + " " + dir + "/" + file + " -I " + dir + " -target spirv -profile spirv_1_6 -emit-spirv-directly -O3 -fvk-use-scalar-layout -fvk-use-entrypoint-name -warnings-disable 41024,30081,41016,41012,30514 -entry " +
+      const std::string cmd = env("SLANGC", "slangc") + " " + dir + "/" + file + " -I " + dir + " -target spirv -profile spirv_1_6 -emit-spirv-directly -O3 -fvk-use-scalar-layout -fvk-use-entrypoint-name -warnings-disable 41024,41035,30081,41016,41012,30514 -entry " +
                               entry + " -stage compute " + defines + " -o " + out + ".new 1>&2 && mv " + out + ".new " + out;
       if (std::system(cmd.c_str()) != 0) fail("slangc: " + entry);
     }
