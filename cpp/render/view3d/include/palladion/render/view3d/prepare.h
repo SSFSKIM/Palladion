@@ -43,9 +43,11 @@ struct StepUniforms {
   std::uint32_t mirrored;  // 1 where the view turns front faces round
   std::uint32_t surfaces;  // how many draws are surfaces: a card's numbers follow them
   std::uint32_t records;   // the DrawRecords, after which there is a bit for each draw: whether it is display-referred
-  std::uint32_t pad[2];
+  // Written with the records (view.cpp): how many chunks the surfaces have, and after how many words of the records those
+  // of the cards read as pictures are; and the first chunk of a copy's, after them all.
+  std::uint32_t chunks, more, copied, pad[3];
 };
-static_assert(sizeof(StepUniforms) == 464);
+static_assert(sizeof(StepUniforms) == 480);
 // A matrix to the clip space of a frame of this size, to that of a picture of `to` in which the frame begins `margin` px in
 // from the upper left.
 void widen(float (&clip)[16], std::uint32_t width, std::uint32_t height, const std::array<std::uint32_t, 2>& to, std::uint32_t margin);

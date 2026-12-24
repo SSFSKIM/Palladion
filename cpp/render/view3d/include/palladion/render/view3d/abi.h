@@ -33,9 +33,9 @@ struct Raster {
   std::uint64_t glyphs, curves, words;
   std::uint64_t heads, counter, nodes;
   std::uint64_t shaded;  // of a build whose fragments light what is transparent
-  std::uint64_t opaque_depth, opaque_draw;
+  std::uint64_t opaque_depth, opaque_draw, others;
 };
-static_assert(sizeof(Raster) == 120);
+static_assert(sizeof(Raster) == 128);
 
 // shade.slang: what a view's triangles are drawn and shaded from. The same at every step.
 struct Chunk {

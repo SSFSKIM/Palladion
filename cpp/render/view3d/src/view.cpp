@@ -1088,6 +1088,14 @@ void count_draw(U vertices) {
     counts->view_triangles += vertices / 3;
   }
 }
+// Where the surfaces' chunks are in this recording, whose step's records are at `records`; 0 where they cannot be pinned.
+Bytes chunks_at(const FrameData& f, std::span<const Bytes> kept, Bytes records) {
+  return f.residence->chunks == Residence::kNowhere ? records + Records(f).chunks : f.residence->chunks < kept.size() ? kept[f.residence->chunks] : 0;
+}
+// And the copies', as if its first were the frame's: their numbers follow all others. 0 for none. `product`: engine.copies'.
+Bytes copied_chunks_at(const RecordContext& c, const FrameData& f, Bytes product) {
+  return f.view3d.list->copied.empty() ? 0 : product + Copies::of_frame(c.frame, f).head.chunks_at * sizeof(U) - Bytes(f.chunk_count()) * sizeof(abi::Chunk);
+}
 // Where all that a view's triangles are drawn and shaded from is in this recording: the head, and into `to`, which is read at
 // `at`, the meshes, the surfaces given as a formula, whose products are the pass's uses from `first` on (use_surfaces), and the
 // runs. Of `step` and of its uniforms and records at these addresses. None where something cannot be pinned: the recording is
@@ -1111,7 +1119,7 @@ std::optional<abi::Shaded> put_table(RecordContext& c, const gpu::PassEncoder& e
   const auto& ids = f.triangle_ids();
   const Copies* copies = f.view3d.list->copied.empty() ? nullptr : &Copies::of_frame(c.frame, f);
   const Bytes copied = copies ? e.address(c.uses[uses.back()][0]) : 0;
-  const abi::Shaded view{uniforms, records, at, f.residence->chunks == Residence::kNowhere ? records + in.chunks : kept[f.residence->chunks], records + in.more,
+  const abi::Shaded view{uniforms, records, at, chunks_at(f, kept, records), records + in.more,
                          copies ? copied + copies->head.chunks_at * sizeof(U) : 0, ids.bits, ids.chunks, f.pictures ? U(f.pictures->cards.size()) : 0, 0};
   for (std::size_t r = 0; r < f.view3d.runs.size(); ++r) {
     const PreparedView::Run& run = f.view3d.runs[r];
@@ -1134,6 +1142,7 @@ bool draw_chunks(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipel
   const auto view = put_table(c, e, f, first, step, push.step, push.draws, row.address, row.bytes.data());
   if (!view) return false;
   push.meshes = row.address, push.runs = view->runs, push.chunks = view->chunks, push.bits = view->bits;
+  if (view->copies) push.others = view->copies - Bytes(f.chunk_count()) * sizeof(abi::Chunk);
   constexpr Bytes kMost = UINT32_MAX / 3;  // triangles of one draw
   const auto draw = [&](gpu::Pipeline* with, U from, U to) {
     for (Bytes at = Bytes(from) << push.bits, end = Bytes(to) << push.bits; at < end; at += kMost) {
@@ -1161,7 +1170,7 @@ bool draw_chunks(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipel
   using Kind = DrawList::Copied::Kind;
   const Copies& all = Copies::of_frame(c.frame, f);
   const U product = c.uses[surface_uses(c, first).back()][0];
-  push.chunks = view->copies - Bytes(f.chunk_count()) * sizeof(abi::Chunk);
+  std::swap(push.chunks, push.others);
   for (const Kind kind : {Kind::Opaque, Kind::Holes, Kind::Fading, Kind::Glass}) {
     if (all.head.first_unit[U(kind)] == all.head.first_unit[U(kind) + 1] || !drawn(which, kind)) continue;
     const bool images = std::ranges::any_of(f.view3d.list->copied, [&](const auto& d) { return d.kind == kind && f.view3d.list->images(d.draw) != DrawList::Images::None; });
@@ -1372,6 +1381,10 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     push.curves = addr(3);
     push.words = addr(4);
     push.first = 0;
+    // What a card is in front of is a number, which leads to its draw.
+    push.chunks = chunks_at(f, f.residents() ? f.residents()->pin(c) : std::span<const Bytes>{}, push.draws), push.bits = f.triangle_ids().bits;
+    if (!push.chunks) return;
+    if (!v.list->copied.empty()) push.others = copied_chunks_at(c, f, e->address(c.uses[surface_uses(c, kBuildUses + lit).back()][0]));
     e->draw(c.pipelines[BuildCards], &push, sizeof push, U(v.glyphs.size() * 6));
     count_draw(U(v.glyphs.size() * 6));
   }
@@ -1495,8 +1508,9 @@ void upload(const void* context, U k, const Target& t, std::span<std::byte> unif
       std::memcpy(to.data() + i * sizeof(DrawRecord) + offsetof(DrawRecord, mvp), mvp, sizeof mvp);
     }
   }
-  std::memcpy(uniforms.data(), &step, sizeof step);
   const Records in(f);
+  step.chunks = f.set->ids.chunks, step.more = U(in.more / sizeof(U)), step.copied = f.chunk_count();
+  std::memcpy(uniforms.data(), &step, sizeof step);
   const auto put = [&](Bytes at, auto data) {
     if (!data.empty()) std::memcpy(to.data() + at, data.data(), data.size_bytes());
   };

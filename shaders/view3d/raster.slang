@@ -6,7 +6,7 @@ struct Raster {
     StepUniforms* step;
     DrawRec* draws;
     Run* runs;
-    Chunk* chunks;
+    Chunk* chunks;  // by a triangle's number: the surfaces', or for a command of copies theirs
     Mesh* meshes;
     uint first;  // one less than the number of the command's first triangle; of cards, the first vertex
     uint bits;
@@ -29,6 +29,7 @@ struct Raster {
 #else
     DescriptorHandle<Texture2DMS<uint>> opaqueDraw;  // VIEW_IDS: the triangles' numbers
 #endif
+    Chunk* others;  // of those two the one that `chunks` isn't
 };
 [[vk::push_constant]] ConstantBuffer<Raster> gScene;
 #define gBuild gScene
@@ -58,6 +59,14 @@ static const float4 kNowhere = float4(2.0, 2.0, 2.0, 1.0);  // outside every vie
 // In the A-buffer pass this test runs after depthPlane's derivatives, before allocation.
 // Of a draw's faces, whether its front ones are left out, 1, or its back ones, 2; 0 where both are drawn.
 uint culledFaces(Chunk c, Placed place) { return (c.places & kFlagDoubleSided) != 0u ? 0u : place.mirrored ? 1u : 2u; }
+
+// The draw of a number that the opaque raster holds, as shade.slang's drawOf says it: a card's picture and a copy have one too.
+uint drawn(uint id) {
+    const uint k = (id - 1u) >> gScene.bits, count = gScene.step->chunks, copied = gScene.step->copied;
+    if (k >= count && k < copied) return ((Chunk*)((uint*)gScene.draws + gScene.step->more))[k - count].draw;
+    const bool copies = gScene.first >> gScene.bits >= copied;  // the command is of them
+    return (copies == (k >= copied) ? gScene.chunks : gScene.others)[k].draw;
+}
 
 // A null link is zero. Node 1 occupies words [0,8) in the pool.
 uint takeNode() {

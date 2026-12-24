@@ -32,11 +32,11 @@ struct FromFirst {
     DescriptorHandle<Texture2D<uint>> more;
     DescriptorHandle<Texture2D<uint2>> wasK;
     DescriptorHandle<Texture2D<uint>> wasMore;
+    uint* turn;          // kTileHead words: of shared_rays.slang's `tiles` what csOwn takes, kTurn
     uint* copies;        // the product of engine.copies, where copies move
 };
 [[vk::push_constant]] ConstantBuffer<FromFirst> gFrom;
 
-static const uint kOwnHead = 8u, kOwnCount = 3u, kOwnRest = 4u, kOwnGiven = 6u;
 groupshared uint groupRest;
 
 float3 pointOf(SurfaceCamera c, float2 px, float depth) {
@@ -53,7 +53,7 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     if (at == 0u) groupRest = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) {
-        gFrom.own[1] = gFrom.own[2] = 1u;
+        gFrom.own[1] = gFrom.own[2] = 1u, gFrom.turn[kTurn] = 0u, gFrom.turn[kTurn + 1u] = 0u;
         gFrom.own[kOwnGiven] = f->list, gFrom.own[kOwnGiven + 1u] = f->room;
     }
     const int2 p = int2(id.xy);
@@ -119,7 +119,7 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                     uint o;
                     InterlockedAdd(gFrom.own[kOwnCount], 1u, o);
                     if (o < f->list) {
-                        if ((o & 63u) == 0u) InterlockedAdd(gFrom.own[0], 1u);
+                        if (opensGroup(o)) InterlockedAdd(gFrom.own[0], 1u);
                         gFrom.own[kOwnHead + 2u * o] = id.x | id.y << 16;
                         gFrom.own[kOwnHead + 2u * o + 1u] = k | 7u << 2 | 3u << 5;
                     }
