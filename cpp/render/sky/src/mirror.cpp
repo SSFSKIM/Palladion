@@ -27,8 +27,8 @@ namespace id_step = view3d::id_step;
 
 enum Param : U { kView, kScene, kStep, kLight, kWhole, kThrough, kReach, kSteps };  // the first three are engine.view3d's, which id_step reads
 enum Port : U { Formulas, Seen, Shares, Round, Scene, Casters, Veils };
-enum Slot : U { StepRecord, Records, Addresses, Values, Own, Rays, Report, Table };
-enum Pass : U { WriteAddresses, Clear, First, Share, OwnRays, Copy };
+enum Slot : U { StepRecord, Records, Addresses, Values, Own, Rays, Listed, More, Report, Table };
+enum Pass : U { WriteAddresses, Clear, First, Share, OwnRays, Join, Copy };
 
 // mirror.slang's.
 struct MirrorFrame {
@@ -45,7 +45,7 @@ struct MirrorTable {
 static_assert(sizeof(MirrorTable) == 184);
 constexpr A kRay = 16;
 struct Push {
-  A frame, shaded, own, rays, table;
+  A frame, shaded, own, rays, listed, more, table;
 };
 static_assert(sizeof(Push) == shaders::push::mirror::g::size && sizeof(Push) <= gpu::kPushBytes);
 constexpr A kOwnHead = 64;                                   // bytes
@@ -60,7 +60,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
   Fragment f;
   f.cpu = true;
   const auto view = id_step::slots();
-  f.slots = {view[0], view[1], view[id_step::kAddresses], {"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"own"}, {"rays"}, {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}, {"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+  f.slots = {view[0], view[1], view[id_step::kAddresses], {"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"own"}, {"rays"}, {"listed"}, {"more"}, {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}, {"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
   const auto shades = [&](PassTemplate& p) {
     auto uses = id_step::uses(n);
     uses.front().slot = SlotRef::own(Addresses);
@@ -74,17 +74,19 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
       if (!n.inputs[port].empty()) p.uses.push_back({SlotRef::input(port, 0), Read, cs});
     p.uses.push_back({SlotRef::own(Table), Read, cs}), p.table = U(Table);
   };
-  PassTemplate first{"mirror.first", gpu::PassKind::Compute}, share{"mirror.share", gpu::PassKind::Compute}, many{"mirror.own", gpu::PassKind::Compute};
-  shades(first), shades(share), shades(many);
+  PassTemplate first{"mirror.first", gpu::PassKind::Compute}, share{"mirror.share", gpu::PassKind::Compute}, many{"mirror.own", gpu::PassKind::Compute}, join{"mirror.join", gpu::PassKind::Compute};
+  shades(first), shades(share), shades(many), shades(join);
   for (const U part : {view3d::MirrorLight, view3d::MirrorSent, view3d::MirrorRest, view3d::MirrorRestSent}) {
     first.uses.push_back({SlotRef::output(graph::Port::Main, part), Write, cs}), share.uses.push_back({SlotRef::output(graph::Port::Main, part), ReadWrite, cs});
-    many.uses.push_back({SlotRef::output(graph::Port::Main, part), ReadWrite, cs});
+    join.uses.push_back({SlotRef::output(graph::Port::Main, part), ReadWrite, cs});
   }
   first.uses.push_back({SlotRef::own(Own), ReadWrite, cs}), first.uses.push_back({SlotRef::own(Rays), Write, cs});
-  share.uses.push_back({SlotRef::own(Own), ReadWrite, cs}), share.uses.push_back({SlotRef::own(Rays), Read, cs});
-  many.uses.push_back({SlotRef::own(Own), Read, cs | gpu::kStageIndirect});
+  share.uses.push_back({SlotRef::own(Own), ReadWrite, cs}), share.uses.push_back({SlotRef::own(Rays), Read, cs}), share.uses.push_back({SlotRef::own(Listed), Write, cs});
+  many.uses.push_back({SlotRef::own(Own), Read, cs | gpu::kStageIndirect}), many.uses.push_back({SlotRef::own(More), Write, cs});
+  join.uses.push_back({SlotRef::own(Own), Read, cs | gpu::kStageIndirect});
+  for (const U s : {U(Rays), U(Listed), U(More)}) join.uses.push_back({SlotRef::own(s), Read, cs});
   f.passes = {id_step::addresses_pass(n, {StepRecord, Records, Addresses}), {"mirror.clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Own), Write, copy}}, {}, {}}, std::move(first), std::move(share)};
-  if (own) f.passes.push_back(std::move(many));
+  if (own) f.passes.push_back(std::move(many)), f.passes.push_back(std::move(join));
   f.passes.push_back({"mirror.report", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Own), Read, copy}, {SlotRef::own(Report), Write, copy}}, {}, {}});
   f.judged = {{"sky mirror", {Report}}};
   f.capacities = {"own", "rest"};
@@ -127,7 +129,7 @@ Sizes sizes(const SizeContext& c, const MirrorQuality& q) {
   const auto& f = view_of(c.frame);
   const A pixels = A(c.width) * c.height, own = own_room(c), rest = rest_room(c);
   if (f.view3d.around.size() <= c.nodes[0]->params[kLight].u) s.error = "sky mirror: the frame has no light from all round";
-  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], places(*c.nodes[0], f).bytes, kOwnHead + 8 * own, kRay * q.first * (pixels + rest), kOwnHead, sizeof(MirrorTable)};
+  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], places(*c.nodes[0], f).bytes, kOwnHead + 8 * own, kRay * q.first * (pixels + rest), 4 * (pixels + rest), std::max<A>(kRay * q.own * own, 16), kOwnHead, sizeof(MirrorTable)};
   if (c.dispatch_limit && (c.width + 7) / 8 > c.dispatch_limit) s.error = "sky mirror: more tiles in a row than one dispatch covers";
   else if (q.first * (pixels + rest) > UINT32_MAX) s.error = "sky mirror: more surfaces than 32 bits count";
   else if (c.slot_bytes_limit && std::ranges::max(s.slots) > c.slot_bytes_limit) s.error = "sky mirror: a slot exceeds the contiguous byte limit";
@@ -209,9 +211,9 @@ void record(RecordContext& c, bool own) {
   to.has = (n.inputs[Casters].empty() ? 0 : 1) | (n.inputs[Veils].empty() ? 0 : 2);
   const TableRow row = c.table(*e);
   if (!row.bytes.empty()) std::memcpy(row.bytes.data(), &to, sizeof to);
-  const Push p{address(SlotRef::own(Values)), address(SlotRef::own(Addresses)), address(SlotRef::own(Own)), address(SlotRef::own(Rays)), row.address};
-  gpu::Pipeline* pipeline = pipelines[1 + (glass ? 3 : 0) + (pass - First)];
-  if (pass == OwnRays) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[find(SlotRef::own(Own))].at(0), 0);
+  const Push p{address(SlotRef::own(Values)), address(SlotRef::own(Addresses)), address(SlotRef::own(Own)), address(SlotRef::own(Rays)), address(SlotRef::own(Listed)), address(SlotRef::own(More)), row.address};
+  gpu::Pipeline* pipeline = pipelines[1 + (glass ? 4 : 0) + (pass - First)];
+  if (pass == OwnRays || pass == Join) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[find(SlotRef::own(Own))].at(0), 0);
   else e->dispatch(pipeline, &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   e->end();
 }
@@ -283,7 +285,7 @@ void register_mirror(Registry& r) {
     x.modules = {addresses.module, shaders::mirror(), shaders::mirror_glass()};
     x.pipelines = {addresses};
     for (const U glass : {1u, 2u})
-      for (const char* entry : {"csFirst", "csShare", "csOwn"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[glass], entry, std::string("sky_mirror.") + entry});
+      for (const char* entry : {"csFirst", "csShare", "csOwn", "csJoin"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[glass], entry, std::string("sky_mirror.") + entry});
     const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{shaders::mirror(), shaders::mirror_images()}, {shaders::mirror_glass(), shaders::mirror_glass_images()}};
     view3d::images_step::with_images(x, pairs);
     const bool own = quality.own != 0;

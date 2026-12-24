@@ -8,7 +8,8 @@
 //   csFirst  every surface that asks sends a ray or a few, each pixel of 4 x 4 others of one even set
 //   csShare  and takes its neighbours' too, what each has met as its own lobe sees that. Those that this leaves uncertain by
 //            as much as is seen are listed: a thin tube, whose neighbours look elsewhere; an edge in what is mirrored
-//   csOwn    and send many of their own
+//   csOwn    and send some more, further on in the same even set
+//   csJoin   and take their neighbours' anew, those too
 //
 // What a ray meets is lit as the view has it where the view shows that place, and by rays of its own elsewhere. A pixel's
 // rays are the same in every frame. Each has a moment of the shutter to itself.
@@ -64,6 +65,8 @@ struct Mirror {
     Shaded* shaded;
     uint* own;           // the list's dispatch, and the counts below; then the surfaces, two words each
     Ray* rays;           // by pixel, then by Surface::index, `first` each
+    uint* listed;        // likewise: 0, or one more than its place in the list
+    Ray* more;           // of the list, `own` each
     uint64_t table;      // MirrorTable
 };
 // What one ray of a surface that asks has brought, for that surface and those about it.
@@ -213,11 +216,6 @@ uint momentOf(uint n) {
     uint all = g.frame->mask;
     for (n %= max(countbits(all), 1u); n != 0u; --n) all &= all - 1u;
     return all & (0u - all);
-}
-// By pixel, two numbers from 0 to 1 that differ from all the neighbours'.
-float2 offsetOf(uint2 p) {
-    const float2 at = float2(p & 1023u), by = float2(.06711056, .00583715);
-    return frac(52.9829189 * frac(float2(dot(at, by), dot(at + 5.588238 * 7.0, by.yx))));
 }
 // A ray's numbers: the `i`th of its pixel's in each of as many pairs as are asked for, evenly spread over the pixel's rays.
 struct Numbers {
@@ -472,23 +470,24 @@ void hear(inout Heard o, AroundLight c, float3 fill, float3 way, float3 share, f
     const float gets = dot(share * (along * through + fill * left + sent), float3(1.0 / 3.0));
     o.weight += weight, o.squares += weight * weight, o.light += weight * gets, o.lights += weight * gets * gets;
 }
-Ray rayFor(Asking v, Mirrors m, AroundLight c, Numbers u, uint moment, out float3 way, out float3 share, out Hit hit, out float3 sent) {
+// The `i`th ray of a surface of pixel `p`: every pixel of 4 x 4 has another of each sixteen in a row.
+Ray rayFor(Asking v, Mirrors m, AroundLight c, uint2 p, uint i) {
     Ray o = (Ray)0;
-    hit = (Hit)0, sent = 0.0;
+    const uint turn = p.x & 1u | (p.y & 1u) << 1 | (p.x >> 1 & 1u | (p.y >> 1 & 1u) << 1) << 2, moment = momentOf(turn * 5u + i);
+    Numbers u = { float2(.5, .25), turn + 16u * i, 0u };
+    float3 way, share, sent = 0.0;
     const float2 lobe = u.next(), place = u.next() - .5;
     if (!wayOf(m, v.s, lobe, way, share, o.density)) {
         o.density = 0.0;
         return o;
     }
     const float3 from = v.at + v.across * place.x + v.down * place.y;
-    hit = hitOf(from, way, moment, v.s.width);
+    const Hit hit = hitOf(from, way, moment, v.s.width);
     if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, hit.far * v.s.width, moment, u);
     o.way = octahedral(way, 16), o.far = f32tof16(min(hit.far, 6e4)) | f32tof16(hit.through) << 16;
     o.sent = sharedExponent(sent);
     return o;
 }
-float leftOf(Hit h) { return g.frame->steps != 0u ? h.through : h.fill; }
-
 // As shares; where a lobe has none of the light, as `told`.
 float4 sharesOf(Heard h, float4 told) {
     return float4(select(h.all > 1e-9, h.open / max(h.all, 1e-9), told.rgb), h.fill > 1e-9 ? h.filled / h.fill : told.w);
@@ -523,7 +522,6 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
         const uint count = surfaceCount(surfaces, int2(p));
         if (count == 0u) keep(p, kFirstSurface, kNotAsked, 0.0);
         g.rays[rayAt(p, kFirstSurface)].density = -1.0;
-        const uint turn = p.x & 1u | (p.y & 1u) << 1 | (p.x >> 1 & 1u | (p.y >> 1 & 1u) << 1) << 2;
         const AroundLight c = *sky();
         for (uint k = 0; k < count; ++k) {
             const Surface f = surfaceAt(surfaces, int2(p), k);
@@ -537,12 +535,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             }
             InterlockedAdd(groupAsked, 1u);
             const Mirrors m = mirrorsOf(v.s, v.flat);
-            for (uint i = 0; i < g.frame->first; ++i) {
-                const Numbers u = { float2(.5, .25), turn + 16u * i, 0u };
-                float3 way, share, sent;
-                Hit hit;
-                g.rays[to + i] = rayFor(v, m, c, u, momentOf(turn * 5u + i), way, share, hit, sent);
-            }
+            for (uint i = 0; i < g.frame->first; ++i) g.rays[to + i] = rayFor(v, m, c, p, i);
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -567,6 +560,36 @@ void take(inout Heard h, Asking v, Mirrors m, AroundLight c, float3 fill, Ray r,
     hear(h, c, fill, way, share, through, g.frame->steps != 0u || far > 5.9e4 ? through : leaves(far, g.frame->reach), fromSharedExponent(r.sent), weight);
 }
 
+// What a surface's rays and those of the 5 x 5 about it have heard; `all`: the listed ones' further rays too.
+Heard gather(uint2 p, Surface f, Asking v, Mirrors m, bool all) {
+    const Surfaces surfaces = { t.others, t.k, t.s, t.more };
+    const AroundLight c = *sky();
+    const float3 fill = fillOf(c, v.s.normal);
+    const float near = 4.0 * surfacePixel(camera(), f);
+    Heard h = (Heard)0;
+    for (int y = -2; y <= 2; ++y)
+        for (int x = -2; x <= 2; ++x) {
+            const int2 q = int2(p) + int2(x, y);
+            const bool mine = x == 0 && y == 0;
+            if (any(q < 0) || any(q >= int2(size()))) continue;
+            const uint index = mine ? f.index : kFirstSurface, from = rayAt(uint2(q), index);
+            if (g.rays[from].density < 0.0) continue;
+            float3 at = v.s.position;
+            if (!mine) {
+                const Surface o = surfaceAt(surfaces, q, 0u);
+                at = surfacePoint(camera(), q, o);
+                if (abs(dot(at - v.s.position, v.flat)) > near) continue;
+            }
+            const float beside = (abs(x) == 2 ? .5 : 1.0) * (abs(y) == 2 ? .5 : 1.0);
+            for (uint i = 0; i < g.frame->first; ++i) take(h, v, m, c, fill, g.rays[from + i], at, beside);
+            if (!all) continue;
+            const uint place = g.listed[from / g.frame->first];
+            if (place == 0u) continue;
+            for (uint i = 0; i < g.frame->own; ++i) take(h, v, m, c, fill, g.more[(place - 1u) * g.frame->own + i], at, beside);
+        }
+    return h;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csShare(uint3 id : SV_DispatchThreadID) {
@@ -575,33 +598,15 @@ void csShare(uint3 id : SV_DispatchThreadID) {
     const uint2 p = id.xy;
     const Surfaces surfaces = { t.others, t.k, t.s, t.more };
     const uint count = surfaceCount(surfaces, int2(p));
-    const AroundLight c = *sky();
+    if (count == 0u) g.listed[p.y * size().x + p.x] = 0u;
     for (uint k = 0; k < count; ++k) {
         const Surface f = surfaceAt(surfaces, int2(p), k);
         if (k != 0u && f.index >= g.frame->room) return;
-        const uint own = rayAt(p, f.index);
+        const uint own = rayAt(p, f.index), at = own / g.frame->first;
+        g.listed[at] = 0u;
         if (g.rays[own].density < 0.0) continue;
         const Asking v = askingOf(p, f);
-        const Mirrors m = mirrorsOf(v.s, v.flat);
-        const float3 fill = fillOf(c, v.s.normal);
-        const float near = 4.0 * surfacePixel(camera(), f);
-        Heard h = (Heard)0;
-        for (int y = -2; y <= 2; ++y)
-            for (int x = -2; x <= 2; ++x) {
-                const int2 q = int2(p) + int2(x, y);
-                const bool mine = x == 0 && y == 0;
-                if (any(q < 0) || any(q >= int2(size()))) continue;
-                const uint from = mine ? own : rayAt(uint2(q), kFirstSurface);
-                if (g.rays[from].density < 0.0) continue;
-                float3 at = v.s.position;
-                if (!mine) {
-                    const Surface o = surfaceAt(surfaces, q, 0u);
-                    at = surfacePoint(camera(), q, o);
-                    if (abs(dot(at - v.s.position, v.flat)) > near) continue;
-                }
-                const float beside = (abs(x) == 2 ? .5 : 1.0) * (abs(y) == 2 ? .5 : 1.0);
-                for (uint i = 0; i < g.frame->first; ++i) take(h, v, m, c, fill, g.rays[from + i], at, beside);
-            }
+        const Heard h = gather(p, f, v, mirrorsOf(v.s, v.flat), false);
         // The even set is surer than as many rays thrown would be.
         if (h.weight > 0.0) keep(p, f.index, v, h);
         if (g.frame->own == 0u || (h.weight * h.weight > 4.0 * h.squares && offBy(v, h, 4.0) < kSeen)) continue;
@@ -610,30 +615,39 @@ void csShare(uint3 id : SV_DispatchThreadID) {
         if (o >= g.frame->list) continue;  // the frame is drawn again
         InterlockedMax(g.own[0], (o + 64u) / 64u);
         g.own[kOwnHead + 2u * o] = p.x | p.y << 16, g.own[kOwnHead + 2u * o + 1u] = k;
+        g.listed[at] = o + 1u;
     }
 }
 
+bool listedAt(uint n, out uint2 p, out Surface f) {
+    p = 0u, f = {};
+    if (n >= min(g.own[kCount], g.frame->list)) return false;
+    const uint at = g.own[kOwnHead + 2u * n];
+    p = uint2(at & 0xffffu, at >> 16);
+    const Surfaces surfaces = { t.others, t.k, t.s, t.more };
+    f = surfaceAt(surfaces, int2(p), g.own[kOwnHead + 2u * n + 1u]);
+    return true;
+}
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csOwn(uint3 id : SV_DispatchThreadID) {
     t = *(MirrorTable*)g.table;
-    if (id.x >= min(g.own[kCount], g.frame->list)) return;
-    const uint at = g.own[kOwnHead + 2u * id.x];
-    const uint2 p = uint2(at & 0xffffu, at >> 16);
-    const Surfaces surfaces = { t.others, t.k, t.s, t.more };
-    const Surface f = surfaceAt(surfaces, int2(p), g.own[kOwnHead + 2u * id.x + 1u]);
+    uint2 p;
+    Surface f;
+    if (!listedAt(id.x, p, f)) return;
     const Asking v = askingOf(p, f);
-    const AroundLight c = *sky();
     const Mirrors m = mirrorsOf(v.s, v.flat);
-    const float3 fill = fillOf(c, v.s.normal);
-    const float2 offset = offsetOf(p);
-    Heard h = (Heard)0;
-    for (uint i = 0; i < g.frame->own; ++i) {
-        const Numbers u = { offset, i, 0u };
-        float3 way, share, sent;
-        Hit hit;
-        const Ray r = rayFor(v, m, c, u, momentOf(i + uint(offset.x * 8.0)), way, share, hit, sent);
-        if (r.density > 0.0) hear(h, c, fill, way, share, hit.through, leftOf(hit), sent, 1.0);
-    }
+    const AroundLight c = *sky();
+    for (uint i = 0; i < g.frame->own; ++i) g.more[id.x * g.frame->own + i] = rayFor(v, m, c, p, g.frame->first + i);
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csJoin(uint3 id : SV_DispatchThreadID) {
+    t = *(MirrorTable*)g.table;
+    uint2 p;
+    Surface f;
+    if (!listedAt(id.x, p, f)) return;
+    const Asking v = askingOf(p, f);
+    const Heard h = gather(p, f, v, mirrorsOf(v.s, v.flat), true);
     if (h.weight > 0.0) keep(p, f.index, v, h);
 }

@@ -22,13 +22,13 @@ inline constexpr char kSkyMirror[] = "engine.sky_mirror";
 /// open, and of a fill what the nearness of things leaves. 0: what stands in the way is black.
 inline constexpr std::uint32_t kMirrorSteps = 2;
 
-/// The rays that a surface sends, which its neighbours use too, and those of one that these leave uncertain; 0: none has more. The
+/// The rays that a surface sends, which its neighbours use too, and how many more where these leave it uncertain. The
 /// preset's choice, by the group that it names for kSkyMirror.
 struct MirrorQuality {
   std::uint32_t first, own;
 };
-inline constexpr MirrorQuality kMirrorQualities[] = {{1, 16}, {1, 0}, {2, 0}, {4, 0}, {1, 8}, {1, 32}, {2, 16}, {2, 32}, {4, 32}, {4, 64}, {1, 256}};
-std::string group_of(const MirrorQuality&);  // "1.16"
+inline constexpr MirrorQuality kMirrorQualities[] = {{1, 4}, {1, 0}, {1, 2}, {1, 8}, {1, 16}, {1, 32}, {2, 0}, {2, 4}, {2, 8}, {4, 0}, {4, 16}, {16, 0}, {64, 0}};
+std::string group_of(const MirrorQuality&);  // "1.4"
 
 /// After register_sky.
 void register_mirror(graph::Registry&);
