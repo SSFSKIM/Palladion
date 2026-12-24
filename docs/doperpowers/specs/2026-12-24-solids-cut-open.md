@@ -34,6 +34,7 @@ table Cutter { shape:CutterShape (id: 0); }      // a NodeKind
   CutColor            // 3, linear: of a Surface that is a body, the colour of its cut faces
 ```
 
+- **Where a Cutter stands:** anywhere in the tree, below the node that names it too. That is the usual case: a child of the body that it cuts goes along with it.
 - **What is left** of a body is the closure of what lies in it and in none of its cutters: two half spaces that meet leave no sheet without thickness, and where a cutter's surface lies in the body's own, the body's own shows and no face. All four shapes are convex, so a ray is inside one along a single stretch that a formula gives. That is why the list ends there: a wedge is a Box, and any other shape is a subtraction of bodies, which stays `P2`'s.
 - **What is inside a body:** where its surface winds around the point more than zero times, counted in its own space before any transform, so a mirrored body stays one. A model put together from closed shells that overlap is then one body, as it looks.
 - **Which body a cut face shows** where the point lies in several: the one with the smallest volume, which for bodies inside one another is the innermost. The volume is that of its shape as stated (at rest; a formula's as the composition starts) times the size of its transform's determinant at the frame. It does not depend on where the camera stands, so nothing flips as it moves. Equal volumes: the later in the paint order.
@@ -47,7 +48,8 @@ table Cutter { shape:CutterShape (id: 0); }      // a NodeKind
 
 - *The nearest hit that is left does not tell whether there is a face.* A ray may leave the cutter inside the skin and meet the heart next, from outside: the face is the skin's. Each cut body has to be asked at the end of the ray's stretch. Candidates: a count for each body of what lies behind that point, made in one pass over the cut bodies; or a ray from the face, in the tiles where a cutter's surface is seen.
 - *Rays* (shadows, sky, mirrors) meet a cut body as something not opaque: a hit inside a cutter is passed over. With one cutter a sun's shadow needs no more, since a ray that enters by the face still meets the body's far side. With two it does (a slab left between two half spaces has a face on both sides), and so does all that goes by the distance: fill, sky near things, mirrors.
-- *Blur:* a cut face lies where the cutter is and ends where the body does, so in the 3D picture's table of poses it goes by its cutter's. A body under a moving cutter counts as a moving one for the light that is kept.
+- *What rays cost* (`3d-light`): the cut body alone is marked as not opaque, as surfaces with holes and glass are, so only rays that enter its box pay, by the triangles they cross before the first that is left. The bad case is a dense body cut near a lamp or the camera; to be timed on a million triangles before a figure is promised. A cutter that moves makes its body a moving one for the kept light of the sky, so a slow sweep through a large body is as dear as that body moving. A cut that stands still costs nothing there.
+- *Blur:* a cut face lies where the cutter is and ends where the body does, so in the 3D picture's table of poses it goes by its cutter's.
 - *What is kept* (shadows, key views, a room's light) has the cutters among its inputs.
 
 ## What an author writes
