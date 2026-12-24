@@ -36,6 +36,8 @@ def as_written(look, *things, scene=None):
     with pytest.MonkeyPatch.context() as at:
         at.setattr(light, "settle", lambda core: (settle(core), out.append(look())))
         s.to_wire()
+    if scene is None:
+        s.remove(*things)
     return out[0]
 
 
@@ -58,13 +60,13 @@ def test_each_limb_is_a_body_and_what_lies_on_it_shares_its_net() -> None:
     cuff = Limb(width=.27, color=P.GREEN)
     g.add(cuff, on="left arm")
     g.set_light(P.Lamp((2, 2)))
-    assert as_written(lambda: len(paints(g)), g) == 9
+    assert as_written(lambda: len(paints(g)), g) == 8  # her face is a ring
     bent = [m for m in g.get_family() if getattr(m, "_bent", None) is not None]
     assert {on.body for on in map(lying, bent)} == {(id(g), c) for c in ("left arm", "right arm", "left leg", "right leg", "body")}
-    sleeve = next(m for m in g["left arm"] if m is not cuff)
+    sleeve, other = next(m for m in g["left arm"] if m is not cuff), g["right arm"][0]
 
     def shares() -> None:
-        assert sleeve.node.rest is cuff.node.rest is not None and sleeve.node.rest is not g["right arm"][0].node.rest
+        assert sleeve.node.rest is cuff.node.rest is not None and sleeve.node.rest is not other.node.rest
         for m in g.get_family():
             if m.node is not None and any(isinstance(c, N.FormPaint) for c in m.node.children):
                 assert (m.node.rest is None) == (getattr(m, "_bent", None) is None) == (m.node.fill_paint.unit == "user")

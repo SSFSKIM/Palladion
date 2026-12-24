@@ -166,6 +166,7 @@ def one_of(cls: type) -> N.Node:
         N.WholePicture: lambda: N.WholePicture(N.SoftPicture(Path(*SQUARE))),
         N.ImagePaint: lambda: N.ImagePaint(np.zeros((2, 3, 4), np.uint8)),
         N.Form: lambda: N.Form([N.FormPiece("capsule", (0, 0))], [(0, 0, 0, 1)]), N.FormLamp: lambda: N.FormLamp(),
+        N.RestMesh: lambda: N.RestMesh([(0, 0), (1, 0), (0, 1)], [(0, 1, 2)], [(np.eye(3), [(1, 0), (0, 1), (E.time(), 0)])]),
         N.FormPaint: lambda: N.FormPaint(N.Form([N.FormPiece("swell", (0, 0))], [(0, 0, 0, 1)])),
         N.FormLight: lambda: N.FormLight(N.FormLamp(), N.StopList()),
         Table: lambda: a_table(),
