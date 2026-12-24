@@ -8,6 +8,15 @@ struct CutterPlace {
     float3 least(float3 far) { return 2e-6 * float3(dot(abs(rows[0]), float4(far, 1.0)), dot(abs(rows[1]), float4(far, 1.0)), dot(abs(rows[2]), float4(far, 1.0))); }
 };
 
+// Whether a place lies in a cutter by more than `least` a direction, on no screen: for rays.
+bool inCutter(uint shape, float3 q, float3 least) {
+    if (shape == 0u) return q.z > least.z;
+    const float3 left = 0.5 - abs(q) - least;  // of the box about the others
+    if (any(left <= 0.0)) return false;
+    if (shape == 1u) return true;
+    const float r = 0.5 - max(max(least.x, least.y), least.z);
+    return dot(q.xy, q.xy) + (shape == 2u ? q.z * q.z : 0.0) < r * r;
+}
 // Whether a place lies in a cutter by more than `least` a direction, and so far in that it does even a little beside its
 // place on the screen, over which it changes by `x` and `y`: the skin goes on for a 256th of a pixel, as far as the raster
 // rounds a corner, over the edge of the cut face, so that no sample falls between the two.

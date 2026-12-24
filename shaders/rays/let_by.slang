@@ -40,7 +40,7 @@ uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3 at, 
         RayCuts* cuts = (RayCuts*)(base + 16u * uint64_t(word & 0x3fffffffu));
         for (uint c = 0u; c < cuts->count; ++c) {
             const CutterPlace p = cuts->places[c];
-            if (withinCutter(cuts->shape[c], p.into(at), 0.0, 0.0, p.least(abs(at)))) return 0u;
+            if (inCutter(cuts->shape[c], p.into(at), p.least(abs(at)))) return 0u;
         }
         word = cuts->next;
         if (!imaged(word)) return word;

@@ -82,5 +82,5 @@ fix = "Take it out of the group that is cut, or name it in `leave=`; cut with fo
 
 [CUT_NOT_CLOSED]
 severity = "warning"
-summary = "A surface is said to be closed, and it bounds no volume or faces inwards."
-fix = "Take closed=True away, or turn its faces round: they are listed counter-clockwise as seen from outside."
+summary = "What is cut open gets no face there: a surface said to be closed bounds no volume or faces inwards, or the parts that bound one body together go separate ways."
+fix = "Take closed=True away, or turn the surface's faces round, counter-clockwise as seen from outside. Move, show and cut the parts of one body as a whole."

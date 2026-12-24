@@ -146,7 +146,7 @@ uint openCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size) {
         const uint shape = shapes.shape[c];
         const float3 least = to.least(max(max(abs(t.pa), abs(t.pb)), abs(t.pc)));
         // Every shape is convex.
-        if (withinCutter(shape, to.into(t.pa), 0.0, 0.0, least) && withinCutter(shape, to.into(t.pb), 0.0, 0.0, least) && withinCutter(shape, to.into(t.pc), 0.0, 0.0, least)) return 0u;
+        if (inCutter(shape, to.into(t.pa), least) && inCutter(shape, to.into(t.pb), least) && inCutter(shape, to.into(t.pc), least)) return 0u;
         const float3 x = to.way(px), y = to.way(py);
         for (uint s = 0u; s < 4u; ++s)
             if ((cover >> s & 1u) != 0u && withinCutter(shape, to.into(t.point(t.shares(float2(pixel) + kSamplePlaces[s], size))), x, y, least)) cover &= ~(1u << s);
