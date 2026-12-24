@@ -367,6 +367,24 @@ std::vector<Drawing> parted(const Drawing& whole) {
   return out;
 }
 
+/// The lowest x and y and the highest that a picture's shapes may cover, no more than `whole`.
+std::array<double, 4> reach_of(const Drawing& picture, const std::array<double, 4>& whole) {
+  std::array<double, 4> box{1e300, 1e300, -1e300, -1e300};
+  for (const Draw& d : picture.draws) {
+    const Region& r = picture.regions[d.region];
+    const double grow = r.stroke ? r.half_width * std::max(1.5, r.miter_limit) : 0;  // a miter's tip, a square cap's corner
+    const auto take = [&](P2 p) {
+      box = {std::min(box[0], p.x - grow), std::min(box[1], p.y - grow), std::max(box[2], p.x + grow), std::max(box[3], p.y + grow)};
+    };
+    for (const Contour& c : r.contours) {
+      take(c.start);
+      for (const Segment& s : c.segments)
+        for (int k = 0; k < s.degree; ++k) take(s.p[std::size_t(k)]);
+    }
+  }
+  return {std::max(box[0], whole[0]), std::max(box[1], whole[1]), std::min(box[2], whole[2]), std::min(box[3], whole[3])};
+}
+
 }  // namespace
 
 const std::map<std::string, std::string>& may_leave_out() {
@@ -626,6 +644,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         if (choices.card_paths) parts = parted(c.picture);
         else parts.push_back(std::move(c.picture));
         for (std::size_t k = 0; k < parts.size(); ++k) {
+          const auto box = parts.size() == 1 ? c.box : reach_of(parts[k], c.box);
           const std::pair key{c.node, k};
           const auto before = kept_->sheets.find(key);
           sheets[key] = before != kept_->sheets.end() && before->second->is(parts[k], c.origin, scale)
@@ -634,8 +653,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           found[c.node].push_back({.name = name_of(*nodes.Get(c.node), c.node),
                                    .node = c.node,
                                    .sheet = sheets[key],
-                                   .box = {(c.box[0] - c.origin.x) / scale, (c.origin.y - c.box[3]) / scale, (c.box[2] - c.origin.x) / scale,
-                                           (c.origin.y - c.box[1]) / scale},
+                                   .box = {(box[0] - c.origin.x) / scale, (c.origin.y - box[3]) / scale, (box[2] - c.origin.x) / scale,
+                                           (c.origin.y - box[1]) / scale},
                                    .place = Place::of(now.nodes[c.node].world),
                                    .display_referred = c.display_referred});
         }
