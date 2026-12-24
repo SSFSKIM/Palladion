@@ -130,14 +130,14 @@ TEST(CoverageNode, EveryChunkOfEveryListIsDispatchedOnce) {
           EXPECT_EQ(seen.tiles[list], all) << list;
           if (list != "flat ids") tiles += n;
         }
-        const auto passes = node_passes(u);
+        const auto passes = node_passes(u, kComposePass);
         EXPECT_EQ(passes.size(), cut ? tiles : 1u);
         // The first chunk writes; the rest keep what it wrote.
         for (size_t q = 0; q < passes.size(); ++q) {
           const gpu::PassDecl& p = u.graph.passes[passes[q]];
-          ASSERT_EQ(p.useCount, ids ? 6u : 5u);  // the overlay is two slots
+          ASSERT_EQ(p.useCount, ids ? 7u : 6u);  // the overlay is two slots
           for (uint32_t k = 0; k < p.useCount; ++k)
-            EXPECT_EQ(u.graph.uses[p.firstUse + k].access, k < 3    ? gpu::Access::Read
+            EXPECT_EQ(u.graph.uses[p.firstUse + k].access, k < 4    ? gpu::Access::Read
                                                            : q == 0 ? gpu::Access::Write
                                                                     : gpu::Access::ReadWrite);
         }
@@ -196,7 +196,7 @@ TEST(CoverageNode, TheStreamsHoldWhatTheCpuHalfWrites) {
     r = record_unit(f, *in.instance, 0);
   }
   ASSERT_TRUE(r.error.empty()) << r.error;
-  const gpu::PassDecl& p = u.graph.passes[node_passes(u).at(0)];
+  const gpu::PassDecl& p = u.graph.passes[node_passes(u, kComposePass).at(0)];
   for (uint32_t k = 0; k < 3; ++k) {
     const auto& slot = u.graph.slots[u.graph.uses[p.firstUse + k].slot];
     EXPECT_EQ(slot.memory, gpu::Memory::Stream);
@@ -381,7 +381,7 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
     const auto in = graph::instantiate(f.ic);
     ASSERT_TRUE(in.instance) << in.error;
     EXPECT_TRUE(f.fronted(*in.instance));
-    EXPECT_EQ(node_passes(in.instance->units.at(0), "coverage2d.fold").size(), opacity < 1 ? 1u : 0u);
+    EXPECT_EQ(node_passes(in.instance->units.at(0), "coverage2d.lay").size(), opacity < 1 ? 1u : 0u);
   }
   // Nor a tile's segments past what its slowest kernel is let have.
   for (const uint32_t points : {4000u, 40000u}) {

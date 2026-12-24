@@ -248,7 +248,7 @@ class JobRegistry {
 // A verifier for a job whose payload is empty or raw bytes it checks itself.
 bool any_payload(std::span<const std::uint8_t> payload) noexcept;
 
-// The daemon's own jobs: `measure` (measure.h) and `shutdown`; with `test_jobs`, also
+// The daemon's own jobs: `measure` (measure.h), `import_svg`, `trace_picture` and `shape` (vector.h), and `shutdown`; with `test_jobs`, also
 // the test-only jobs `test.echo`, `test.hold`, `test.hold_once`, `test.hold_after`, `test.patient`, `test.hang`,
 // `test.processor.echo`, `test.processor.hold`, `test.processor.hang`, `test.processor.hung`,
 // `test.pause_store` and `test.throwing_verifier` (palladiond --test-jobs).

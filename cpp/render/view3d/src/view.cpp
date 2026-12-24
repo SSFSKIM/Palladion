@@ -51,12 +51,10 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
         if (auto* shapes = lease.shapes()) return prepare_view(*source, s, resources, *shapes);
         return prepare_view(*source, s, resources);
       }()) {
-  const auto& draws = source->scene3->draws;
-  meshes_.resize(draws.size());
+  const scene::Scene3& scene = *source->scene3;
+  meshes_.resize(scene.draw_count);
   std::vector<ir::Hash> named;
-  named.reserve(draws.size());
-  for (std::size_t i = 0; i < draws.size(); ++i)
-    if (draws[i].kind == scene::Draw3::Kind::Mesh) named.push_back(view3d.meshes[i]);
+  for (const auto& placed : scene.runs) named.insert(named.end(), placed.run->meshes.begin(), placed.run->meshes.end());
   std::ranges::sort(named);
   named.erase(std::ranges::unique(named).begin(), named.end());
   first_also_ = named.size();
@@ -73,7 +71,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
   };
   std::map<Read, Shown> shown;
   for (const auto& on : view3d.images)
-    for (const scene::SurfaceMap& m : draws[on.draw].maps) shown[read_as(draws[on.draw], m)].images.push_back(m.image);
+    for (const scene::SurfaceMap& m : scene.draw(on.draw).maps) shown[read_as(scene.draw(on.draw), m)].images.push_back(m.image);
   std::size_t asked = named.size();
   for (const auto& r : also) asked += r.contents.size();
   for (auto& [read, s] : shown) {
@@ -85,24 +83,24 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
   if (named.empty() && !also.empty()) residents_ = store.request(also);
   if (!named.empty()) {
     residents_ = resident_meshes(store, named, resources, std::move(also));
-    for (std::size_t i = 0; i < draws.size(); ++i) {
-      if (draws[i].kind != scene::Draw3::Kind::Mesh) continue;
+    scene.each_draw([&](std::uint32_t i, const scene::Draw3& draw) {
+      if (draw.kind != scene::Draw3::Kind::Mesh) return;
       const std::uint32_t place = residents_->place(std::ranges::lower_bound(named, view3d.meshes[i]) - named.begin());
       meshes_[i] = {packed_mesh(residents_->layout(place)), place};
-    }
+    });
   }
   for (const auto& on : view3d.images) {
     abi::ImageHead head{};
-    if (draws[on.draw].kind == scene::Draw3::Kind::Mesh) {
+    if (scene.draw(on.draw).kind == scene::Draw3::Kind::Mesh) {
       const PackedMesh::Skin& skin = meshes_[on.draw].skin;
       head.uv[0] = skin.uv, head.uv[1] = skin.uv2, head.tangent = skin.tangent;
     } else {
-      head.across = draws[on.draw].kernel.u_samples, head.down = draws[on.draw].kernel.v_samples;
+      head.across = scene.draw(on.draw).kernel.u_samples, head.down = scene.draw(on.draw).kernel.v_samples;
     }
     heads_.emplace_back(on.first, head);
     std::uint32_t entry = on.first;
-    for (const scene::SurfaceMap& m : draws[on.draw].maps) {
-      const Shown& s = shown.at(read_as(draws[on.draw], m));
+    for (const scene::SurfaceMap& m : scene.draw(on.draw).maps) {
+      const Shown& s = shown.at(read_as(scene.draw(on.draw), m));
       const std::uint32_t place = residents_->place(s.from + std::size_t(std::ranges::lower_bound(s.images, m.image) - s.images.begin()));
       const gpu::TextureDesc& t = residents_->layout(place).texture;
       const auto wrap = [](schema::Spread s) {
@@ -115,7 +113,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
   std::vector<std::pair<std::uint32_t, std::uint32_t>> triangles;
   triangles.reserve(view3d.opaque.size());
   for (const std::uint32_t draw : view3d.opaque) triangles.emplace_back(draw, index_count(draw) / 3);
-  ids_ = number_triangles(triangles, draws.size());
+  ids_ = number_triangles(triangles, scene.draw_count);
 }
 
 void FrameData::put_images(std::span<std::byte> records) const {
@@ -186,17 +184,21 @@ regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
   const std::size_t limit = std::max<std::size_t>(64, std::size_t(data->width) * data->height / 32768);
   const bool camera = data->source->view->steps.size() > 1;
   if (camera && view.draw_count > limit) return [](std::size_t, regions::Region&) { return false; };
-  std::size_t tight = 0;  // draws below it follow their silhouettes
-  for (std::size_t moving = 0; tight < view.draw_count; ++tight) {
-    const auto& poses = tight < scene.draws.size() ? scene.draws[tight].model : scene.cards[tight - scene.draws.size()].plane;
-    if (poses.size() > 1 && ++moving > limit) break;
-  }
+  const std::size_t tight = [&]() -> std::size_t {  // draws below it follow their silhouettes
+    std::size_t moving = 0;
+    for (const auto& [run, first] : scene.runs)
+      for (std::size_t k = 0; run->steps > 1 && k < run->draws.size(); ++k)
+        if (run->draws[k].model.size() > 1 && ++moving > limit) return first + k;
+    for (std::size_t k = 0; k < scene.cards.size(); ++k)
+      if (scene.cards[k].plane.size() > 1 && ++moving > limit) return scene.draw_count + k;
+    return view.draw_count;
+  }();
   return [data = std::move(data), cards = std::move(cards), tight](std::size_t draw, regions::Region& out) {
     const auto& view = data->view3d;
     const std::size_t meshes = view.meshes.size();
     if (draw >= view.draw_count) return false;
     // Where a formula puts its surface is known on the GPU alone.
-    if (draw < meshes && data->source->scene3->draws[draw].kind != scene::Draw3::Kind::Mesh) return false;
+    if (draw < meshes && data->source->scene3->draw(std::uint32_t(draw)).kind != scene::Draw3::Kind::Mesh) return false;
     const auto& box = draw < meshes ? data->mesh(draw).bounds : cards[draw - meshes];
     if (draw >= meshes && box.lo[0] > box.hi[0]) return true;  // no glyph is drawn
     std::array<scene::Mat4, 16> clips;

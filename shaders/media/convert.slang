@@ -1,5 +1,5 @@
 // The final target's sRGB-encoded R'G'B' to 8-bit Y'CbCr 4:2:0 for a video encoder (C1 FD12). The matrix and the range
-// come from kVideoTags (cpp/media/include/palladion/media/video.h) through the uniforms; they apply to the encoded values
+// come from videoTags (cpp/media/include/palladion/media/video.h) through the uniforms; they apply to the encoded values
 // as stored. Chroma is the mean of each 2x2 block, sited at the block's centre. Two destinations: the two planes of an
 // encoder's surface (VideoToolbox's '420v'), and NV12 in a buffer (NVENC, readbacks).
 struct ConvertUniforms {

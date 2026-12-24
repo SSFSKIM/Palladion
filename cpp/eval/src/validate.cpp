@@ -788,9 +788,6 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
             refuse(ir::code("PAINT_INVALID"), i, what + "'s place holds a number that is not finite");
             break;
           }
-      if (const auto* im = image ? nodes->Get(of)->kind_as_ImagePaint() : nullptr;
-          im && (im->wrap_u() != schema::Spread::Pad || im->wrap_v() != schema::Spread::Pad))
-        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " is an image that repeats, which only one on a 3D surface does yet");
       const std::string a = soft ? " is a picture" : image ? " is an image" : " is a gradient";
       if (soft && use->unit() != schema::PaintUnit::User)
         refuse(ir::code("PAINT_INVALID"), i, what + a + ", which lies where its source lies, in no box; its unit is User");

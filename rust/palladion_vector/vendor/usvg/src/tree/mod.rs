@@ -1108,6 +1108,7 @@ pub struct Group {
     pub(crate) is_context_element: bool,
     pub(crate) mask: Option<Arc<Mask>>,
     pub(crate) filters: Vec<Arc<filter::Filter>>,
+    pub(crate) hidden: bool,
     // Calculated from `children` on first access and cached, so they must
     // only be accessed once the group is complete.
     pub(crate) bounding_boxes: OnceLock<Box<GroupBoundingBoxes>>,
@@ -1143,6 +1144,7 @@ impl Group {
             clip_path: None,
             mask: None,
             filters: Vec::new(),
+            hidden: false,
             is_context_element: false,
             bounding_boxes: OnceLock::new(),
             children: Vec::new(),
@@ -1210,6 +1212,11 @@ impl Group {
     /// Element's filters.
     pub fn filters(&self) -> &[Arc<filter::Filter>] {
         &self.filters
+    }
+
+    /// It holds an element that `display: none` keeps from being drawn and from every bounding box around it.
+    pub fn is_hidden(&self) -> bool {
+        self.hidden
     }
 
     /// Element's object bounding box.
@@ -1723,6 +1730,7 @@ pub struct Tree {
     pub(crate) fonts: std::collections::HashMap<crate::FontKey, crate::FontData>,
     pub(crate) definitions: Vec<Definition>,
     pub(crate) notes: Vec<Note>,
+    pub(crate) concealed: Vec<ElementIndex>,
     pub(crate) source: Option<String>,
     pub(crate) size_is_guessed: bool,
 }
@@ -1736,6 +1744,12 @@ impl Tree {
     /// What the source says and the tree does not.
     pub fn notes(&self) -> &[Note] {
         &self.notes
+    }
+
+    /// The elements that set `visibility` to `hidden` or `collapse` themselves, in order. Filled under
+    /// [`Options::keep_hidden`](crate::Options::keep_hidden).
+    pub fn concealed(&self) -> &[ElementIndex] {
+        &self.concealed
     }
 
     /// The text of the file, for a picture embedded in another.
@@ -2035,6 +2049,9 @@ impl Group {
     fn union_of_children(&self, f: impl Fn(&Node) -> Option<Rect>) -> Option<Rect> {
         let mut bbox = BBox::default();
         for child in &self.children {
+            if matches!(child, Node::Group(g) if g.hidden) {
+                continue;
+            }
             if let Some(c_bbox) = f(child) {
                 bbox = bbox.expand(c_bbox);
             }

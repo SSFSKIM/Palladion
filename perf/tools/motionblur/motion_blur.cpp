@@ -169,6 +169,7 @@ struct World {
   std::shared_ptr<const scene::OpenedScene> opened;
   std::map<ir::Hash, std::shared_ptr<Mesh>> meshes;
   std::shared_ptr<const scene::FrameDescription> f;
+  std::vector<const scene::Draw3*> draws;  // by number, in f's runs
   std::vector<std::shared_ptr<Mesh>> of_draw;
   int w = 0, h = 0, pad = 0;  // the picture drawn, `pad` px of margin on each side included
   double dx = 0, dy = 0;      // px the picture is moved by, to put the samples elsewhere in their pixels
@@ -179,8 +180,8 @@ struct World {
     scene::Worker worker(opened);
     f = worker.describe(i, kSteps, diag);
     if (!f || diag.has_errors()) throw std::runtime_error("cannot describe the frame");
-    of_draw.clear();
-    for (const auto& d : f->scene3->draws) {
+    draws.clear(), of_draw.clear();
+    f->scene3->each_draw([&](uint32_t, const scene::Draw3& d) {
       if (d.kind != scene::Draw3::Kind::Mesh) throw std::runtime_error("only meshes");
       auto& m = meshes[d.mesh];
       if (!m) {
@@ -196,16 +197,16 @@ struct World {
           m->normals.push_back(unit(cross(b - a, c - a)));
         }
       }
-      of_draw.push_back(m);
-    }
+      draws.push_back(&d), of_draw.push_back(m);
+    });
   }
   const scene::CameraStep& camera(int i) const {
     const auto& s = f->view->steps;
     return s[std::min(size_t(i), s.size() - 1)];
   }
   M4 model(size_t draw, int i) const {
-    const auto& m = f->scene3->draws[draw].model;
-    return of(m[std::min(size_t(i), m.size() - 1)]);
+    const auto& m = draws[draw]->model;
+    return of(scene::seen_from(m[std::min(size_t(i), m.size() - 1)], f->scene3->origin));
   }
 };
 
@@ -255,7 +256,7 @@ class Renderer {
     lens.cx += W.dx, lens.cy += W.dy;
     const M4 view = of(cam.view_from_world), world = inverse(view);
     const V3 back_axis = unit({world.r[0][2], world.r[1][2], world.r[2][2]});
-    const auto& draws = W.f->scene3->draws;
+    const auto& draws = W.draws;
     const int bands = (W.h + 15) / 16;
     std::vector<Triangle> tris;
     std::vector<std::vector<uint32_t>> solid(static_cast<size_t>(bands)), glass(static_cast<size_t>(bands));
@@ -268,7 +269,7 @@ class Renderer {
       for (const auto& t : made[k]) {
         const int lo = std::max(0, int(t.lo) / 16), hi = std::min(bands - 1, int(t.hi) / 16);
         if (t.hi < 0 || lo > hi) continue;
-        const bool see = draws[k].translucent;
+        const bool see = draws[k]->translucent;
         out.has_glass |= see;
         for (int r = lo; r <= hi; ++r) (see ? glass : solid)[size_t(r)].push_back(uint32_t(tris.size()));
         tris.push_back(t);
@@ -389,7 +390,7 @@ class Renderer {
 
   void setup(size_t k, int i, int a, int b, const Lens& lens, const M4& view, const M4& world, V3 back_axis, double near,
              std::vector<Triangle>& out, std::array<M4, 2>& to_ends) const {
-    const auto& d = W.f->scene3->draws[k];
+    const auto& d = *W.draws[k];
     const Mesh& m = *W.of_draw[k];
     const M4 model = W.model(k, i), back = inverse(model), to_view = view * model;
     const M4 local = back * world;
@@ -472,7 +473,7 @@ class Renderer {
   }
 
   Shade shade(const Triangle& t, V3 v) const {
-    const auto& d = W.f->scene3->draws[t.draw];
+    const auto& d = *W.draws[t.draw];
     const auto& m = d.material;
     Shade out{{m.base_color[0], m.base_color[1], m.base_color[2]}, d.domain == schema::RadiometricDomain::DisplayReferred, m.base_color[3]};
     if (out.display) return out;

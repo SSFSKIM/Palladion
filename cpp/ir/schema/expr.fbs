@@ -57,11 +57,11 @@ enum ExprOp : ushort {
   Mod = 39,          // a mod b, Python's % on floats (np.mod): fmod(a, b), exact where a and b share a sign;
                      // where fmod is nonzero with b's opposite sign, plus b, rounded once (so it can equal b);
                      // a zero result takes b's sign; NaN for b = 0 or an infinite a. A threshold op like Floor.
-  // A sampled function (C3 B2), evaluated on the CPU only.
+  // A sampled function (C3 B2).
   Sampled = 40,      // component `index` of the SampledFunction `resource` at `a`: NaN at a NaN or infinite a;
                      // the first sample at a <= domain_min, the last at a >= domain_max; else t = ((a - min) / (max - min))
                      // * (count - 1), i = min(floor(t), count - 2), f = t - i, and v[i] + f * (v[i+1] - v[i])
-                     // clamped between v[i] and v[i+1], each step rounded in that order. CPU only.
+                     // clamped between v[i] and v[i+1], each step rounded in that order.
   // A value of a table of rows (package.fbs Table).
   Column = 41,       // `index`: an entry of Composition.column_reads. Without `a`, of the row that is being worked out (a
                      // Column's formula) or that is copied. With `a`, of the row floor(a + 0.5): NaN where there is no such
@@ -82,10 +82,13 @@ table ExprNode {
   value:double (id: 5);   // Const only
   index:uint (id: 6);     // Param, LoopState, Loop, LoopResult, Sampled (its component), Read, Column
   args:[uint] (id: 7);    // Loop only
-  resource:ResourceRef (id: 8);  // Sampled only: a SampledFunction resource
+  resource:ResourceRef (id: 8);  // Sampled only: a SampledFunction resource; in a kernel an entry of its graph's `tables`
 }
 
 /// Also the root of an expression-kernel resource named by a FrameSnapshot.
 table ExprGraph {
   nodes:[ExprNode] (id: 0);
+  /// A kernel resource's only: the SampledFunction resources that its Sampled nodes read, by hash, so that the kernel's
+  /// own hash says what they hold.
+  tables:[Hash256] (id: 1);
 }

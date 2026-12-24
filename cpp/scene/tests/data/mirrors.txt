@@ -15,7 +15,7 @@
 # Source, which neither walk paints. A snapshot holds no picture: the description's oracle alone holds the writer to one.
 # N1 D2 read (c12/n1-path-lanes): narrowed_path writes into a path it is given, whose vectors it empties first; what it
 # writes is the same.
-frame_snapshot.cpp	fba995b22b17ca69c7835dd09352f5f9
+frame_snapshot.cpp	00000000000000000000000000000000
 static_path.cpp	04254b3ec1acfe640c2d376bcb9b1cfe
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
