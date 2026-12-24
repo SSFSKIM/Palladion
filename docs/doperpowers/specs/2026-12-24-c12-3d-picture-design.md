@@ -13,7 +13,8 @@ Asked for by the owner on 2026-12-24 ([below-package design](2026-12-11-below-pa
 - [x] (2026-12-24) Fourth draft, after C4-frame-output, C12-package-shaders and N3's lead: where the tone map stands under a finish, what a layer lets through, what lies behind a soft solid, the graph's rules. Fragments settled by measurement: depth, slopes and colour from the raster, four places, thin films blended (`reading_room` as delivered 19.9 to 7.8 and 15.8 to 6.2 ms).
 - [x] (2026-12-24) Fifth draft, after the frame loop's lead (what has to be known before a frame is drawn, and what a retry may cost) and an independent critic's first round: light that doesn't move with its surface, what a layer answers when it has depth, bloom from a small picture of its own, a budget that has to add up, fusing as a choice of the plan, rays for what the views lack (study 9). Taken out: the cone of normals, slabs cut at a layer.
 - [x] (2026-12-24) The critic's second round, C4 and 3d-light on the fifth draft: which light bypasses the look, the number of sample places, how the pixel's share is asked, where bloom's level and the exposure act. The critic has no objection left that would force a format to be redone. **Section 2 settled.**
-- [ ] The studies of section 9.
+- [x] (2026-12-24) Study 3 answered; study 1 in its main point.
+- [ ] The other studies of section 9.
 
 ## 1. What it is for
 
@@ -41,6 +42,37 @@ An author writes a lit scene with glass, glows, drawings on cards and labels, an
 | The fold: blur, look, codes | 0.6 | 0.7 | 2.3 today in `kirchhoff` for the passes it replaces |
 | **Sum** | **3.3** | **5.0** | about 4.65 and 7 or more |
 
+**Whole lit frames, measured** (3d-light, `c5/sky-line` 1836e68ee, L4 held at 1200 MHz, so about a third slower than in use; median GPU ms at 1080p with blur; `diorama` and `gearbox` have glass):
+
+| | `classroom`, one sun | `diorama` | `gearbox`, three large lamps |
+|---|---:|---:|---:|
+| Whole frame | 8.1 | 21.6 | 18.4 |
+| Lamps' shares | 2.4 | 6.1 | 4.2 |
+| Sky and fill | 1.5 | 5.6 | 5.6 |
+| The surfaces of both views, from ids to normals | 1.2 | 1.3 | 1.4 |
+| Their light | 1.2 | 1.1 | 1.2 |
+| What lies under the first surface; surfaces of glass, for its light | 0.2 | 1.2 | 1.2 |
+| Motion, tiles, lookup | 0.9 | 2.2 | 1.6 |
+| Glass over the shutter | – | 1.7 | 2.1 |
+| *The same scene without light, one fused node* | 1.6 | 4.0 | 3.6 |
+
+About half of what light adds is not light: its surfaces, shading and lookup are nodes of their own. They cost far more than what they compute or move (about 4,000 cycles a pixel for 1.2 ms), so lean kernels by tile class come first, then the light made where the triangle is fetched (gpu-driven-rendering, before the clusters).
+
+**The picture has a floor beside this budget (the owner, 2026-12-24).** Speed and quality are improved together, by better engineering, and neither is bought with the other: a form that is faster because the picture gets visibly worse isn't an improvement. So no row reaches its time by going below its floor. **The floor: at normal size and in motion, nobody notices a difference from the exact picture.**
+
+| Row | Judged against | Known today |
+|---|---|---|
+| Ids and depth: edges | `C9`'s exact picture | 3.2 to 6.1 steps of 255 at edges, all from the four places |
+| Lamps' shares | 1,024 rays a surface; 64 moments where things move | mean 0.02 to 0.10, worst hundredth 0.5 to 2.4 (OKLab times 100, 2 being just visible; #890, 4 shared rays without blur). At two rays with blur: to be stated |
+| Sky and fill | the exact light | 0.36 with key views of half the side, 0.28 with the full side |
+| Layers and fragments | sorted compositing; an integral by many steps | thin films blended out of order: 1 to 3 steps at the very worst |
+| The fold: blur | 64 to 128 moments | two views 2.5 codes RMS where scene and labels both move, eight plain steps 4.1 |
+| The whole frame, with every accepted error in it, in motion | the same, and looked at | not looked at yet: small errors add up, and shimmer, crawl and steps show only in motion |
+
+- *First values:* the worst hundredth of a frame's pixels stays under 2 on that scale, and between neighbouring frames nothing changes that the motion doesn't explain. A study that finds a better measure for its row puts it here.
+- *When time and floor can't both be held,* the default keeps the picture and takes longer. The faster form stays as an option of the preset, and the owner gets both with pictures and figures.
+- *No new gate:* each study and each offer for a landing gives its row's error beside its time, and the second set of unseen shots is judged for both.
+
 *The illustrated film* has 1.7 ms: 0.3 for the drawings that change, 1.0 for laying down cards at all their moments, 0.1 for the overlay, 0.3 for the codes. A see-through card over the whole picture costs 0.13 ms at 1080p where the processor knows the order and 0.2 where each pixel finds it, up to eight of them; from 16 on more. So eight moments of `branch`, 2.6 cards a pixel, are about 2.7 ms, and only tiles that need one or two moments bring this row to its figure (study 2). With blur and #912's cards `branch` stands at 6.3 ms, from 33.2.
 
 The sums hold for a GPU that never waits. What counts is the finished file, so processors have to describe a frame in less than its GPU time.
@@ -60,7 +92,7 @@ An L4 moves about 300 bytes a nanosecond. At 1080p, 3.3 ms are 480 bytes for eac
 
 **The rule: hand on what can still be asked at any place and any moment. Store a picture only where a later step reads its neighbours, another moment or another frame's.** Today every part hands on finished pixels at fixed moments, so each later part has to redo or reread them.
 
-**This section binds what is handed on, in which form and with which rounding. It doesn't bind what is fused.** Whether steps run as one kernel, one after another over the whole picture, or one after another in bands of a few rows of tiles is the plan's choice for each GPU and size, and the result equals the unfused form's, as `B10` asks. A chain in bands ran 1.3 to 3.9 times faster than over the whole frame at 1440p and 4K on an L4, with lean kernels and mostly without memory traffic. Study 1 times all three with the same tile classes, or the classes' gain would be credited to the fusing. Expected: still tiles with solids alone fuse; tiles that look up moments or hold many layers don't.
+**This section binds what is handed on, in which form and with which rounding. It doesn't bind what is fused.** Whether steps run as one kernel, one after another over the whole picture, or one after another in bands of a few rows of tiles is the plan's choice for each GPU and size, and the result equals the unfused form's, as `B10` asks. A chain in bands ran 1.3 to 3.9 times faster than over the whole frame at 1440p and 4K on an L4, with lean kernels and mostly without memory traffic. **Study 1's answer for the last step on an L4:** light, look and codes in one kernel; two or three lean kernels in a row take 1.1 to 2.2 times as long at 4K, and bands gain nothing. What pays is what a kernel *carries*: one that merely contains code for overlays is 1.4 to 1.9 times slower on tiles without any, though that code never runs there. So a tile is sorted by what it has (an overlay first), and code for what it lacks is left out of the pipeline; a flag is not enough.
 
 The last step, **the fold**, makes the frame. For each pixel, at each moment and sample that this pixel needs, it lays the see-through things and the overlay over the solid surface, tone-maps as root `I4` says, averages, and writes the encoder's codes. It is a family of lean kernels, one for each kind of tile, since a pixel pays for the dearest path of the kernel it runs in: splitting 2D's kernels by content made single passes 1.5 to 4 times and the whole 2D node 1.1 to 1.25 times faster on the L4 (#904; there the limit was the memory a group shares). What it reads:
 
@@ -68,7 +100,7 @@ The last step, **the fold**, makes the frame. For each pixel, at each moment and
 |---|---|---|---|
 | **Solids** | Which triangle each sample sees and its depth. For each surface in a pixel (two or three at an edge) its light **without shadow**, matte and mirrored apart | a quarter of the shutter; three quarters, in the tiles that need both views | ids and depth, 8 bytes a sample; the light, 8 bytes a surface; motion, one for a tile that moves as one, 4 bytes a pixel where both views are needed |
 | **Shares** | For each surface that crosses the pixel within the shutter, how much of the light arrives: of all lamps together, a colour for the matte part and a number for the mirrored; four numbers for sky and fill | averaged over the shutter **for the pixel, not for the surface** | inside the shares' own passes about 16 bytes a surface, whatever the number of lamps, in every lit tile, since a share is found with its neighbours' help. *Handed on:* for each surface where shares go in before the picture is put together; one number in red, green and blue for the pixel where they don't |
-| **Layers** | Every see-through thing whose place and colour a formula gives: a record each, and for each tile the list of those that touch it. The question: a ray, a moment, **from this depth to that one**. The answer: which samples it covers, the light it adds and the light it lets through, three channels each and not clamped, so adding, multiplying and tinted glass are one form. A flat thing has no thickness; air and clouds are asked between one event on the ray and the next | any place, any moment, any point of the lens, exactly | records (turn, shift and scale over the shutter, the camera apart) and tile lists, no pixels |
+| **Layers** | Every see-through thing whose place and colour a formula gives: a record each, and for each tile the list of those that touch it. The question: a ray, a moment, **from this depth to that one**. The answer: which samples it covers, the light it adds and the light it lets through, three channels each and not clamped, so adding, multiplying and tinted glass are one form. A flat thing has no thickness and cuts the ray; air and clouds are asked between one cut and the next, and there each asks how much of the others lies before it | any place, any moment, any point of the lens, exactly | records (turn, shift and scale over the shutter, the camera apart) and tile lists, no pixels |
 | **Fragments** | See-through triangles that are no layer | *still tiles:* raw, four places a pixel in the tiles that have any, and an overflow. *Moving tiles and long lists:* folded beforehand into **slabs** | raw 16 bytes a place: depth, slopes, colour, the draw and its samples; a slab 16 to 20 bytes: colour, what it lets through, its nearest depth and its motion; 8 more where it holds both kinds of light |
 | **Overlay** | A small record for each tile: nothing; one colour and alpha for all moments; or an address of drawn pixels, with a shift for each moment. A drawn pixel has the colour, and its alpha at the raster's sample places (four today) | *still:* one answer for all moments, today's stored picture, kept from frame to frame. *Moving as one:* one drawing read at each moment's place. *Changing:* colour and alpha for each moment | the drawn tiles alone, 5 to 20% of a picture; those that change within themselves are under 5% |
 
@@ -87,7 +119,7 @@ Which of these a frame has follows from its description, for the whole frame.
 
 **Two more things are handed on where a tile has them.** Nothing builds them yet; the places are kept.
 - *Reflections:* the light that a mirror-like surface shows, apart from the solid's own light and with a motion of its own, since a reflection doesn't move with its surface. A rough surface's highlight stays with its light.
-- *Air:* how much of the lamps' light reaches the air, on a coarse grid of tile by depth, filled by shadow rays. It is what makes shafts of light. A haze's own density stays a formula.
+- *Air:* how much of the lamps' light reaches the air, on a coarse grid of tile by depth, filled by shadow rays. It is what lets a thing stand in a shaft of light and shade it. A density's own form stays a formula; it reads every slice that it crosses (32 slices: 0.6% off; read at two places alone, 4 to 20%).
 
 **The scene for rays stands beside them** and the fold doesn't read it: all solids, also those the camera never sees, movers at every moment of the shutter, and layers as things that a ray can ask. Shares are made from it, later reflections and refraction too. So a layer's contract is *its opacity and colour along a ray, at a moment*, and the pixel's ray is only the commonest one. Likewise the solids' colour is a function of thing, triangle, place and moment that can be called where a ray hits.
 
@@ -153,22 +185,26 @@ A list entry per pixel and surface is the last resort, not the first form.
 
 | Kind | Form | Known |
 |---|---|---|
-| Drawings on cards | A layer: a plane, and the drawing kept as a picture in the plane's coordinates | `branch` 13.96 → 1.75 ms, sharp (#912) |
-| Flat shapes in the world: panes, discs, bars | The same layer *by formula:* a conic or a few straight edges, a colour or a gradient, tested at the pixel | Not tried. `saddle`, `kirchhoff` and `reading_room` have panes |
+| Drawings on cards | A layer: a plane, and the drawing kept as a picture in the plane's coordinates | `branch` 13.96 → 1.75 ms, sharp (#912); 31.3 → 6.0 with blur, cards still drawn into the two views. **Next: read at the shutter's moments, outside the views,** each 8-pixel tile at as many moments as its cards move by pixels: 0.43 ms for all cards of the shot, against 1.55 at eight moments everywhere (a timing trial, no picture yet) |
+| Flat shapes in the world: panes, discs, bars | One more kind of record in the same walk: a conic or a few straight edges, a colour or a gradient, tested at the pixel | After the cards, and only if unseen shots ask for it. Of five shots only `hub_gear`'s road (0.36 a pixel) would use it: the others' see-through things are curved meshes, or flat ones whose light is baked in corner by corner |
 | Text, outlines of many edges, groups on one plane that move as one | The same layer *as a kept picture,* mixed as light, where a card's drawing mixes in encoded values | `hub_gear`'s road is 56 rings edge to edge at one opacity, one layer in truth. Its author had no gradient for a flat surface; the SDK should have one |
-| Films under 1/64 opacity | Flat ones are layers by formula (study 2), and then nothing else is needed. Until then: added by the hardware's blending, no order, where the pixel has no other see-through thing; otherwise a fragment. Two in the wrong order differ by at most the product of their opacities times the difference of their colours, 0.06 of a step of 255; ten over one another are 45 pairs, 1 to 3 steps with opposite colours at the very worst | `reading_room`: 2.73 → 0.11 see-through surfaces a pixel at 4K |
-| Balls, ellipsoids, cylinders, cones | A layer: the ray's entry and exit in closed form; exact outlines, no triangles | Not tried, and after the densities: only `forces` asks for them, clouds of balls that move all the time. |
-| Glows, clouds, haze | A layer that is a density with a closed integral between two depths of a ray. At most four in a tile, the two farthest joined beyond that, evaluated from event to event, so two clouds that cross and a pane inside a haze come out right. Shafts need the air's grid (section 2) | Not tried. Authors stack translucent discs for this look today, since the library has nothing else |
+| Films under 1/64 opacity | Added by the hardware's blending, no order, where the pixel has no other see-through thing; otherwise a fragment. Two in the wrong order differ by at most the product of their opacities times the difference of their colours, 0.06 of a step of 255; ten over one another are 45 pairs, 1 to 3 steps with opposite colours at the very worst | `reading_room`: 2.73 → 0.11 see-through surfaces a pixel at 4K |
+| Glows, halos, cones of light, haze, window shafts, clouds | A density with a closed integral between two depths of a ray. Clouds are many soft balls of one colour with noise on their outlines. **Study 3: yes, and first** ([page](../ledgers/2026-12-24-3d-picture-study-3-round-layers.md)) | A glow over the whole picture: 0.03 ms at 1080p, 0.23 at eight moments; as twelve shells of triangles 63 and 134. Off by at most 0.2 of a step from small steps, a cone by 1.2. Most glows need one or two moments |
+| Balls, ellipsoids; tubes and cones after them | The ray's entry and exit in closed form; exact outlines, no triangles | One lit glass ball over the picture 0.09 ms against 4.1 (blurred 0.74 against 13.4); 100 drifting ones 0.18 against 4.1. Outlines better than 16 samples from a radius of one pixel on. Smooth skins and specks under a pixel stay triangles |
 | Curved meshes and formula surfaces | Fragments at four fixed places. The raster writes depth, slopes and colour. A number that the fold fetches and shades was tried and lost where many overlap (3.2 of 8.4 ms). Four places cost 2 to 5% more time than eight and half the memory | `reading_room` 200: 5.48 → 3.65, `hub_gear` 300: 3.27 → 2.59, whole frames, first form |
 
-**The order between them** is by depth at the pixel, for the few that are there; up to 8 a pixel is the normal range (`cats` has 1.5 to 2.8 on average, 8 at most), and above it what shares a plane is joined before anything is sorted. A layer that the engine doesn't know as one goes to the fragments, so nothing is refused.
+**Densities have no place in any order.** Flat things (shells, panes, fragments, the solid) cut the ray, in the order of their depth. Between two cuts each density asks, at two places, how much of the others lies before it: 0.3 to 0.7 of a step off where cutting at every density's edge is 3.5, and nothing jumps when two pass through each other. Densities of one colour are one group and add up without asking. The limit is eight groups a tile, the farthest joined beyond that. Glass among densities is the dear class (up to 193 ps a layer and pixel) and gets a kernel of its own.
+
+**A glow has a weight.** Root `I4` lets scene light count over the bare background only by its weight, so a glow that adds light and covers nothing would vanish there. Its weight is what it covers or, if that is more, the light it adds, which lays it over the background as `screen` does. To be looked at.
+
+**The order between the flat ones** is by depth at the pixel, for the few that are there; up to 8 a pixel is the normal range (`cats` has 1.5 to 2.8 on average, 8 at most), and above it what shares a plane is joined before anything is sorted. A layer that the engine doesn't know as one goes to the fragments, so nothing is refused.
 
 ## 4. Blur
 
 - **Layers need no second view.** They are asked at as many moments as their motion in the tile needs. A card whose *drawing* changes has one drawing for the shutter, as today; only its place is exact.
 - **Solids and fragments** are drawn at a quarter of the shutter, and at three quarters only in the tiles where things move against each other. A moment is then at most a quarter of the shutter away from a view, half of today's way, and what hides something hides it half as long. Elsewhere the moments are looked up along one motion, or copied. Labels and layers are placed and not looked up, so they are described at the opening and the close.
-- **A path may bend.** Where one view serves the whole shutter, today's path extends the first half's motion in a straight line. In one frame of `kirchhoff` that costs more than all else in its blur (0.125 of a step on average, 0.074 with both views everywhere). For a rigid thing or a camera the places at the opening, the middle and the close come from the matrices, one more vector a tile. Study 1 tries it.
-- **The lookup is what costs, not the storing** (study 1, first figures): one fused kernel takes 1.5 to 9% less than the chain with the same tile classes at 1080p, where the chain is at 0.55 to 1.3 ms. Eight reads of 16 texels along one path touch about 45 different texels where a tile moves by 5 pixels, so the number of reads should follow from the path's length.
+- **In a slow move, one view shows as rougher edges and not as a wrong path.** Where a tile moves by a fraction of a pixel, one view has four places at an edge and two views have eight, and 64 plain steps have 256: in one frame of `kirchhoff` that alone is 0.125 of a step on average against 0.074. A path through three places instead of a straight one brings 0.001 there (study 1). So better edges (section 6) are also what lets a tile live with one view.
+- **The lookup reads columns, not moments** (study 1): one filtered read for each column of texels that the path crosses, with the exact weight that the cubic filter has along the path. The weights pass into the plain pixel as the path shrinks, so nothing changes over, and no number of moments has to be chosen for a tile that moves as one. It costs 20% less than eight reads for paths under a pixel and 58% less at 1.3 to 3.6 pixels, at the same error.
 - **Moments lie in the middle of their intervals.** Eight are then as near to the exact picture as sixteen are today ([page](../ledgers/2026-12-24-speed-kept-back-for-old-pictures.md)).
 - **Light's shares stay with the pixel** where the light doesn't move with the surface (section 2). The solids' light of all lamps without shadow is one colour, looked up along the motion, and the pixel's share is one ratio in red, green and blue, light with shadows over light without, worked out over all lamps at once. One pass of rays serves both views, since each ray has its own moment. For a pixel that one surface covers through the shutter, each ray starts at the point of the surface that is under the pixel at that ray's moment. A still shadow then stays sharp on a thing that passes through it, and a shadow that moves blurs. Today's shares travel with the surface and smear. It is wrong only where the mix of lamps changes over a pixel within the shutter; such pixels can be told (a share neither 0 nor 1 on a surface that turns) and are shaded anew at the place found.
 - **Labels** are described at the opening and the close; the GPU places them between.
@@ -237,16 +273,17 @@ Each study answers one question, on a branch, against the closed 48th and the ex
 
 | | Question | Measure | Falls if |
 |---|---|---|---|
-| 0 | **Light within its budget:** what the shadows' rays read made in the pass that fetches the corners, fewer rays of a surface's own, one set of rays for both views, key views of half the side; and glass, where light is dearest today (3d-light) | `classroom` and `gearbox`, then the unseen shots, by pass, with clock, power and the error beside the time | the lamps' and the sky's rows stay above their figures. Then the owner hears what the aim costs |
+| 0 | **Light within its budget:** lean kernels for its passes by tile class, the unshadowed light made with the surfaces; what the shadows' rays read made in the pass that fetches the corners, fewer rays of a surface's own, one set of rays for both views, key views of half the side; and glass, where light is dearest today (3d-light) | `classroom` and `gearbox`, then the unseen shots, by pass, with clock, power and the error beside the time | the lamps' and the sky's rows stay above their figures with the picture at its floor (section 1). Then the owner hears what the aim costs; fewer rays below the floor are no answer |
 | 1 | **The last steps by tile class, in three forms:** one fused kernel, lean kernels over the whole picture, lean kernels in bands; against today's chain | `kirchhoff`, `container_port`, `classroom`, then `hub_gear` with slabs, as delivered, 1080p and 4K | the fold's row stays above its figure |
-| 2 | **Flat shapes as layers,** and cards within their 1.0 ms | `branch` with blur; `hub_gear`, `saddle`, `kirchhoff`, against fragments; time by layers a tile and by layers a pixel, apart | fragments are as quick at the counts films have. Else: the count at which a tile falls back to the raster |
-| 3 | **Round things and densities as layers** | `forces`; a cloud and a glow beside an integral by many steps | triangles are as quick, blur included |
+| 2 | **Cards at the shutter's moments,** within their 1.0 ms; flat shapes by formula (first answer: hardly anything to do) | `branch` with blur; `hub_gear`, `saddle`, `kirchhoff`, against fragments; time by layers a tile and by layers a pixel, apart | fragments are as quick at the counts films have. Else: the count at which a tile falls back to the raster |
+| 3 | **Round things and densities as layers. Answered: yes** | `forces`; a cloud and a glow beside an integral by many steps | triangles are as quick, blur included |
 | 4 | **Edges:** samples or areas | 3D frames against the same drawn finer, then against `C9`; ms and bytes | the error at edges doesn't halve for 0.3 ms at 1080p |
 | 5 | **Apple's tile memory** | the ten scenes on the mini, against the old renderer | a scene stays slower than both of today's forms |
 | 6 | **Shares kept to the pixel** | the sliding panes, against 64 moments: today's, the one ratio, the ratio with shading anew; a bright surface in shadow that moves over a dark one in light, at 2, 4 and 16 rays, chosen by area and by light; a lamp that starts to move from rest | the rays that miss their surface at edges cost more than the smear, or a striped thing turning under a shadow's edge looks wrong |
 | 8 | **The lens and the finish** | one lit shot with a focus pull, bloom and captions, against the same shot without them | 1.5 ms for both can't be held in an average frame |
 | 9 | **Rays for what the views lack:** at edges, and in the tiles that need both views | edges as in 4; `kirchhoff`, `forces` and a fast mover against 128 moments. Moments by masks (8) against the driver's structures that move with time | they cost more than eight samples at edges, or than the second view in its tiles, at the same error |
 | 7 | **Clusters** | `container_port`, `reading_room`: in the ordinary raster first, then mesh shaders | the raster of `container_port` doesn't halve |
+| 10 | **Light only as fine as the eye can see it:** in tiles where the shutter or the lens spreads things over several pixels, shares, sky and unshadowed light are asked on coarser cells, as games do with variable shading rates. The dearest shots would gain most, with nothing lost that shows. Proposed by progress-explainer, nothing measured; after study 0's lean kernels | a fast mover, `hub_gear` and study 8's focus pull, against the full rate and against the exact picture, in motion | the picture goes below its floor, a step shows at a tile's border, or sorting the tiles costs what the rays save |
 
 ## 10. In which order it is built
 
@@ -259,7 +296,8 @@ Every step leaves a renderer that works and is faster or better than before. A s
 | 3 | **The finished picture** in its forms (`S`, `W`, `O`; with and without the part that the share multiplies), read at all moments in tiles that move as one | incremental-animation | 2 |
 | 4 | **The pixel's share** | 3d-light | study 6; 3 |
 | 5 | **The fold by class,** with the codes as its ending; then the composed light and bloom's small picture | the winner of study 1; C4 for the second half | 2, study 1 |
-| 6 | **Layers by formula,** then densities; films by blending go | C12-cards; study 3's author | studies 2 and 3 |
+| 6 | **Cards at the shutter's moments,** then shapes by formula if they are asked for | C12-cards | 2 |
+| 6a | **Densities:** nodes for authors, the record, the tile lists, the kernels; glass balls after them; the air's grid last, with 3d-light | a lead of its own | 6 for the way layers meet the shutter |
 | 7 | **Clusters,** for raster and rays | gpu-driven-rendering | study 7 |
 | 8 | **More places at edges, and what the views lack** | the winner of studies 4 and 9 | 3, 5 |
 | 9 | **The lens** over 3D | C4-frame-output | 5, study 8 |
