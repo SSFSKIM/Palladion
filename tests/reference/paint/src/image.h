@@ -7,7 +7,9 @@ namespace palladion::reference::image {
 /// Premultiplied encoded, neither tinted nor faded. `p` is in the image's pixels, the first one from (0, 0) to (1, 1).
 class Reader {
  public:
-  explicit Reader(const Paint& paint);
+  explicit Reader(const Paint& paint) : Reader(*paint.image, paint.wrap, paint.pixelated, paint.to_gradient) {}
+  /// `m`: from the frame's pixels to the image's.
+  Reader(const Pixels& image, const std::array<Paint::Spread, 2>& wrap, bool pixelated, const std::array<double, 6>& m);
   /// The colour at a point: the pixel's it lies in, or the cubic's.
   Rgba at(P2 p) const;
   /// Of a smoothed image, what a frame's pixel with its centre at `p` takes. `level`: how finely the mean is taken.

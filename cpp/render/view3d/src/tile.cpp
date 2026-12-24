@@ -1,9 +1,10 @@
 // The view's member for Apple's GPUs that keeps the layers of its transparent surfaces and cards in tile memory
 // (shaders/view3d/tile_draw.slang, tile_fold.slang): one pass draws the solid surfaces and the layers into 32 bytes a sample
 // that no memory backs, and a kernel at its end orders and blends each sample's layers and stores what the list member
-// stores, the same bytes. A sample's second layer and those after it go to device memory (Split); where that runs out the
-// frame is drawn again with more. They take 80 bytes a pixel and layer to the list member's 32, so a view of very many
-// layers can pass the memory there is where the list member's would not.
+// stores: the same bytes but for a rounding here and there, the shading being compiled in two modules. A sample's second
+// layer and those after it go to device memory (Split); where that runs out the frame is drawn again with more. They take
+// 80 bytes a pixel and layer to the list member's 32, so a view of very many layers can pass the memory there is where the
+// list member's would not.
 //
 // The pass's targets have no memory, so a GPU whose room for the pass's geometry runs out cannot write the tiles out and
 // load them again: the command is lost. So the member takes only a frame with at most kMostGeometry, and the list member
@@ -48,14 +49,16 @@ static_assert(sizeof(abi::Raster) == DrawBlock::size && offsetof(abi::Raster, co
 static_assert(sizeof(abi::Resolve) == FoldBlock::size && offsetof(abi::Resolve, report) == FoldBlock::offset::report &&
               offsetof(abi::Resolve, ow) == FoldBlock::offset::outOW);
 
-// A tile of 32 x 16 pixels holds these 128 bytes a pixel too (DeviceFacts::tile), and takes a kernel of 512 threads.
+// A tile of 32 x 16 pixels holds these 128 bytes a pixel too (DeviceFacts::tile), and takes a kernel of 512 threads: this
+// one gets 576 on an M2 Pro, but 384 under Metal's shader validation.
 constexpr U kTileWidth = 16, kTileHeight = 16;
 
 // What the vertices of a triangle hand on, for which the GPU keeps memory until the pass ends: tile_draw.slang's VSOut and
 // TileCardOut.
 constexpr Bytes kMeshTriangle = 3 * 18 * sizeof(float), kCardTriangle = 3 * 51 * sizeof(float);
-// Provisional, until the battery's Tile.HowManyTrianglesHold has run on the Mac whose GPU has the least room.
-constexpr Bytes kMostGeometry = 192 << 20;
+// An M2 Pro with 16 GB held 3.6 GB of the first and 2.5 GB of the second, and lost twice as much (the battery's
+// Tile.HowManyTrianglesHold). A Mac with half its memory is taken to hold half.
+constexpr Bytes kMostGeometry = Bytes(1) << 30;
 
 // How `nodes` nodes are parted: three quarters over the kStripes parts, the rest for the tiles whose own part is full.
 struct Split {

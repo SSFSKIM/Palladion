@@ -252,7 +252,7 @@ TEST(FusedOutputsGpu, EveryFormWritesTheChainsBytes) {
   PLD_GPU_OPEN(dev, tk::options());
   std::printf("[outputs] device %s\n", tk::validationTag(*dev).c_str());
   // Whole words, straddling words, padded columns and rows, a frame of one block; a background alone has no input.
-  constexpr std::pair<U, U> extents[] = {{128, 72}, {1366, 11}, {1367, 13}, {1368, 11}, {65, 33}, {1, 1}, {2, 2}, {130, 7}, {17, 9}};
+  constexpr std::pair<U, U> extents[] = {{128, 72}, {1366, 35}, {1367, 37}, {1368, 11}, {65, 33}, {1, 1}, {2, 2}, {130, 7}, {17, 9}};
   constexpr Inputs inputs[] = {{true, true, "AgX"}, {true, false, "AgX"}, {false, true, "AgX"}, {false, false, "AgX"},
                                {true, true, "test:reinhard-w4"}};
   for (FusedOutput form : kFusedOutputs) {
@@ -285,7 +285,7 @@ TEST(FusedOutputsGpu, EveryFormWritesTheChainsBytes) {
             if (linear(form)) tiles = tight(tiles, form, width, height);
             EXPECT_TRUE(tiles == fused) << "from the overlay's tiles";
           }
-          if (ns && width >= 1366) EXPECT_GT(chunks, 1u);
+          if (ns && width >= 1366 && height > kChromaSquare) EXPECT_GT(chunks, 1u);
           if (in.view && width > 2) {  // of many colours, so that equal bytes say something
             EXPECT_GT(std::set<std::uint8_t>(chain.begin(), chain.end()).size(), 16u);
           }

@@ -1044,6 +1044,8 @@ public:
     virtual DeviceFacts facts() const = 0;
     // True only for the trace device's backend, which runs no kernel (detail::waiveIndirectHangRule).
     virtual bool runsNoKernel() const { return false; }
+    // Whether it was opened to report a shader's access past the end of its memory (DeviceOptions::guard).
+    virtual bool guards() const { return false; }
     // What a structure takes (Device::structureSizes), checked by the core; asked only where RayFacts::enabled.
     virtual StructureSizes structureSizes(const StructureDesc&) const { return {}; }
     // Whether it begins a render pass suspending or resuming (PassOpen::suspending, ::resuming; detail::

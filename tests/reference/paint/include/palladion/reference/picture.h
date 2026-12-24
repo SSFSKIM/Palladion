@@ -73,14 +73,86 @@ struct Pixels {
   bool operator==(const Pixels&) const = default;
 };
 
+/// A picture of numbers, 0 to 65535 standing for 0 to 1: the coefficients of a quadratic B-spline over its cells. It is read
+/// at points, no nearer to its edges than one cell: past there it goes on as it is.
+struct Numbers {
+  int width = 0, height = 0, channels = 1;  // 3 by 3 at least
+  std::vector<std::uint16_t> v;             // rows from the top
+  bool operator==(const Numbers&) const = default;
+};
+template <class T>
+bool alike(const std::shared_ptr<const T>& a, const std::shared_ptr<const T>& b) { return a == b || (a && b && *a == *b); }
+
+/// Where the points of a drawing that has been bent lay before: triangles of a net, in the drawing's own coordinates. A point
+/// is taken from the triangle it lies in, of several the later, by its shares of the three corners; one outside them all as
+/// the triangle has it that it is least outside of by its shares.
+struct Net {
+  struct Triangle {
+    std::array<P2, 3> now, rest;  // `now` has an area
+    bool operator==(const Triangle&) const = default;
+  };
+  std::vector<Triangle> triangles;  // one at least
+  bool operator==(const Net&) const = default;
+};
+
 struct Paint {
-  enum class Kind : std::uint8_t { Solid, Linear, Radial, Soft, Image };
+  enum class Kind : std::uint8_t { Solid, Linear, Radial, Soft, Image, Field, Form };
   enum class Spread : std::uint8_t { Pad, Reflect, Repeat };
   enum class Space : std::uint8_t { Encoded, Linear, OkLab };
   struct Stop {
     double place = 0;                // in [0, 1], never falling
     std::array<double, 4> color{};   // encoded, straight alpha
     bool operator==(const Stop&) const = default;
+  };
+  /// The light between the sets of some pictures of distances (2026-12-24-c2-rest-and-field-paint-design.md, 2). Its space
+  /// has the pictures from (0, 0) to (width, height), their first row along y = height. Its colours are `stops`.
+  struct Field {
+    struct Set {
+      std::shared_ptr<const Numbers> picture;
+      int distance = 0, softness = -1;  // channels; -1: none
+      double weight = 0, low = 0, high = 1, softness_high = 0;
+      bool operator==(const Set& o) const {
+        return alike(picture, o.picture) && std::tie(distance, softness, weight, low, high, softness_high) ==
+                                                std::tie(o.distance, o.softness, o.weight, o.low, o.high, o.softness_high);
+      }
+    };
+    std::vector<Set> sets;
+    double from = -0.5, to = 0.5, width = 1, height = 1, offset = 0, softness = 0;
+    double grain = 0;  // how far the image's mean colour moves t
+    bool keeps_width = true;
+    bool operator==(const Field&) const = default;
+  };
+  /// Light on a form (2026-12-24-c2-form-light-design.md, 1 and 2): `color`, and over it the lights.
+  struct Form {
+    struct Piece {
+      enum class Shape : std::uint8_t { Capsule, Swell, Picture };
+      Shape shape = Shape::Capsule;
+      std::array<double, 4> from{}, to{};  // the marks: x, y, z, r. A Swell and a Picture have `from` alone, a Picture its z
+      double flat = 1;
+      std::shared_ptr<const Numbers> picture;  // and its channel, and the heights of 0 and 1
+      int channel = 0;
+      std::array<double, 6> to_picture{1, 0, 0, 1, 0, 0};  // from the form's space to the picture's cells, rows from the top
+      double low = 0, high = 1;
+      bool operator==(const Piece& o) const {
+        return alike(picture, o.picture) && std::tie(shape, from, to, flat, channel, to_picture, low, high) ==
+                                                std::tie(o.shape, o.from, o.to, o.flat, o.channel, o.to_picture, o.low, o.high);
+      }
+    };
+    struct Light {
+      std::vector<Stop> stops;
+      Space space = Space::Encoded;
+      bool premultiplied = false;
+      bool far = false, add = false;
+      double from = -0.5, to = 0.5, cut = 0, rim_from = 0, rim_to = 0, grain = 0;
+      std::array<double, 3> lamp{};
+      double at = 0, softness = 0, gain = 1, reach = 0;
+      bool operator==(const Light&) const = default;
+    };
+    std::vector<Piece> pieces;  // those that are there; without one, or without a light, it is `color`
+    double melt = 0;
+    std::vector<Light> lights;
+    double stroke_reach = 0, stroke_share = 0;  // of the image's red and green, along the axes of the drawing at rest
+    bool operator==(const Form&) const = default;
   };
   Kind kind = Kind::Solid;
   std::array<double, 4> color{};     // a Solid's: encoded, straight alpha
@@ -90,6 +162,16 @@ struct Paint {
   bool premultiplied = false;
   std::array<double, 6> to_gradient{1, 0, 0, 1, 0, 0};  // pixels to the gradient's coordinates, SVG order
   std::array<double, 3> from{}, to{};                   // x, y, radius
+  // Of one that lies on a drawing at rest, any but a Solid and a Soft, and of every Field and Form: `to_gradient` leads to
+  // the drawing's own coordinates, in which the net's triangles lie now, the net to the rest, and `from_rest` from there to
+  // the paint's. A Form's `from_rest` leads there from now, too: only its pictures and its strokes lie at rest.
+  std::shared_ptr<const Net> net;
+  std::array<double, 6> from_rest{1, 0, 0, 1, 0, 0};
+  std::shared_ptr<const Field> field;
+  std::shared_ptr<const Form> form;
+  // A Field's grain and a Form's strokes, if any: `image`, all of whose alpha is 1, read smoothed, once for a picture's own
+  // pixel at its centre. This leads to its pixels from the drawing's coordinates, a Form's from the rest.
+  std::array<double, 6> to_image{1, 0, 0, 1, 0, 0};
   // A Soft: the picture `source`, whose coordinates `to_gradient` gives, spread by a Gaussian. `space` says which values
   // are averaged, Encoded or Linear.
   std::shared_ptr<const Picture> source;
@@ -151,11 +233,10 @@ struct Picture {
 
 inline bool Paint::operator==(const Paint& o) const {
   const auto rest = [](const Paint& p) {
-    return std::tie(p.kind, p.color, p.stops, p.spread, p.space, p.premultiplied, p.to_gradient, p.from, p.to, p.sigma, p.fade, p.bright,
+    return std::tie(p.kind, p.color, p.stops, p.spread, p.space, p.premultiplied, p.to_gradient, p.from_rest, p.to_image, p.from, p.to, p.sigma, p.fade, p.bright,
                     p.tinted, p.inverse, p.pixelated, p.pointwise, p.wrap);
   };
-  return rest(*this) == rest(o) && (source == o.source || (source && o.source && *source == *o.source)) &&
-         (image == o.image || (image && o.image && *image == *o.image));
+  return rest(*this) == rest(o) && alike(source, o.source) && alike(net, o.net) && alike(image, o.image) && alike(field, o.field) && alike(form, o.form);
 }
 
 }  // namespace palladion::reference

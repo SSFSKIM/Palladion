@@ -5,7 +5,7 @@
 // words: a header (the opaque surface's colour r | g << 16, its b | (draw + 1) << 16, how many layers arrived, the head of
 // those past the first) and the first layer (its depth, key, colour rg, colour ba). The opaque surfaces are drawn by the
 // entries here. A layer reads the sample it is drawn over, which Slang cannot say: those entries are in tile_draw.metal, for
-// storage alone; what they compute are the functions here, the list member's own, so that the two give the same bytes.
+// storage alone; what they compute are the functions here, the list member's own, so that the two give one picture.
 //
 // An entry that reads its sample runs a time a sample, but for the part in its own body that no sample decides, which runs
 // once a pixel. A call that is left in it counts as the sample's. So what a layer's entry calls here is a leaf of the text

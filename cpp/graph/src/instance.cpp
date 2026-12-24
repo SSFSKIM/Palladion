@@ -2744,20 +2744,6 @@ class Build {
     }
     return {};
   }
-  /// A use's slot by its template's name for it: an own slot by role, an output or an input by port.
-  static std::string slot_ref_name(const Fragment& f, const SlotRef& r) {
-    std::string s;
-    switch (r.space) {
-      case SlotRef::Space::Own:
-        return "own slot " + std::to_string(r.index) + (r.index < f.slots.size() ? " '" + f.slots[r.index].role + "'" : "");
-      case SlotRef::Space::Input: s = "input " + std::to_string(r.index); break;
-      case SlotRef::Space::Output: s = r.index == std::uint32_t(Port::Ids) ? "its ids output" : "its main output"; break;
-    }
-    if (r.link) s = "link " + std::to_string(r.link) + "'s " + s;
-    if (r.component != SlotRef::kAll) s += " (component " + std::to_string(r.component) + ")";
-    return s;
-  }
-
   /// The works of the unit that L4 orders abreast (Fragment::abreast), each with the first of its row. A row is works of
   /// one implementation, none of which waits on another through any chain of `succ`, the passes' dependencies, and
   /// whose own scratch comes to at most `abreast_bytes`. Its works start together: the first passes of each are made to
@@ -5052,18 +5038,22 @@ RecordContext context_of(const Unit& u, std::uint32_t p, const Work& work, std::
           work.fragment->passes[site.tmpl], site.tmpl,     site.repetition, site.count, site.uses,
           work.nodes,     work.sizes,     work.width,      work.height, work.frame,
           rec ? RecordingReach(*rec) : RecordingReach::none_needed(),
-          site.region,    site.chunk,     site.needed,     site.row};
+          site.region,    site.chunk,     site.needed,     site.row,    work.fragment};
 }
 
-/// Adds the stand-ins among `pipelines` that the pass uses to `seen`.
-void see_pass(const Unit& u, std::uint32_t p, const Work& work, std::span<gpu::Pipeline* const> pipelines,
-              const gpu::Device& device, std::vector<gpu::Pipeline*>& seen) {
+/// Adds the stand-ins among `pipelines` that the pass uses to `seen`. Returns what its callback was refused, or that it threw.
+std::string see_pass(const Unit& u, std::uint32_t p, const Work& work, std::span<gpu::Pipeline* const> pipelines,
+                     const gpu::Device& device, std::vector<gpu::Pipeline*>& seen) {
   SeeingList list(seen);
   RecordContext rc = context_of(u, p, work, pipelines, list, device, nullptr);
   try {
     work.exec->record(rc);
-  } catch (...) {  // and again when it records, where it is told
+  } catch (const std::exception& e) {
+    return std::string("it throws: ") + e.what();
+  } catch (...) {
+    return "it throws";
   }
+  return rc.refusal();
 }
 
 }  // namespace
@@ -5074,9 +5064,25 @@ std::vector<gpu::Pipeline*> unmade(const Instance& inst, const gpu::Device& devi
     for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
       if (u.passes[p].kind != PassSite::Kind::Work) continue;
       const Work& work = inst.works[u.passes[p].work];
-      if (work.unmade && work.exec->record) see_pass(u, p, work, work.pipelines, device, seen);
+      // What is refused here is refused again, and told, when it records.
+      if (work.unmade && work.exec->record) (void)see_pass(u, p, work, work.pipelines, device, seen);
     }
   return seen;
+}
+
+std::vector<std::string> record_refusals(const Instance& inst, const gpu::Device& device) {
+  std::vector<std::string> out;
+  std::vector<gpu::Pipeline*> seen;
+  for (const Unit& u : inst.units)
+    for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
+      if (u.passes[p].kind != PassSite::Kind::Work) continue;
+      const Work& work = inst.works[u.passes[p].work];
+      if (!work.exec->record) continue;
+      const std::string why = !work.warmed ? "its implementation is not in the instance's warmed pipelines"
+                                           : see_pass(u, p, work, work.pipelines, device, seen);
+      if (!why.empty()) out.push_back(pass_name(u, p) + ": " + why);
+    }
+  return out;
 }
 
 bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::Recording& rec, const gpu::Device& device,
@@ -5143,7 +5149,7 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
         now = work.pipelines;
         if (!Pipelines::fill(now)) {
           std::vector<gpu::Pipeline*> used;
-          see_pass(u, p, work, now, device, used);
+          (void)see_pass(u, p, work, now, device, used);
           if (const std::string refused = inst.pipelines->await(used); !refused.empty()) return fail(pass_name(u, p) + ": " + refused);
           Pipelines::fill(now);
           for (gpu::Pipeline*& x : now)

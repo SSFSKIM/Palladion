@@ -52,8 +52,9 @@ struct SceneParams {
 };
 ParameterBlock<SceneParams> gScene;
 
-Look lookOf(uint draw) { return gScene.draws[draw].look; }
+// Inlined, since Apple's tile passes lose their full rate to a call (tile_pixel_rate.py).
+[ForceInline] Look lookOf(uint draw) { return gScene.draws[draw].look; }
 bool displayReferred(uint draw) { return (gScene.draws[draw].look.meta.x & kFlagDisplay) != 0; }
-DrawRec cardOf(uint draw) { return gScene.draws[draw]; }
+[ForceInline] DrawRec cardOf(uint draw) { return gScene.draws[draw]; }
 // The entity-table slot of a fragment key (draw << 16 | sub-element).
 uint entitySlot(uint key) { return gScene.draws[key >> 16].look.meta.z + (key & 0xFFFFu); }
