@@ -756,7 +756,7 @@ def end_group(p: subprocess.Popen, say, grace_s: float = 10) -> None:
 
 
 def budget(s: str) -> dict:
-    """`cores=10,gb=12,gpu=1`: what the jobs on a machine may use together."""
+    """`cores=10,gb=9,gpu=1`: what the jobs on a machine may use together."""
     d = {k: float(v) for k, _, v in (x.partition("=") for x in s.split(","))}
     if set(d) != {"cores", "gb", "gpu"}:
         raise ValueError(s)
