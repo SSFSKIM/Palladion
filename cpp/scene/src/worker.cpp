@@ -211,7 +211,7 @@ bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optiona
          a->interpolation == b->interpolation && a->premultiplied == b->premultiplied && bits(a->place, b->place) &&
          bits(a->from, b->from) && bits(a->to, b->to) && a->source == b->source && bits(a->sigma, b->sigma) &&
          std::bit_cast<std::uint64_t>(a->alpha) == std::bit_cast<std::uint64_t>(b->alpha) && a->tinted == b->tinted &&
-         a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size;
+         a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size && a->wrap_u == b->wrap_u && a->wrap_v == b->wrap_v;
 }
 
 /// The first difference between a scene a worker ran steps in (`a`) and the scene evaluated in
@@ -241,11 +241,12 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
         return at + "property " + std::to_string(k);
     if (!transform_stale && ((!exempt && !bits(x.world, y.world)) || !bits(x.local, y.local))) return at + "transform";
     if ((!paint_stale && x.visible != y.visible) ||
-        (!opacity_stale && (!same(x.opacity, y.opacity) || (!exempt && !same(x.stroke_scale, y.stroke_scale)))))
+        (!opacity_stale && (!same(x.opacity, y.opacity) || !same(x.within, y.within) || (!exempt && !same(x.stroke_scale, y.stroke_scale)))))
       return at + "paint";
     if (!stale.gradient[i]) {
       if (!x.paints != !y.paints) return at + "paints";
-      if (x.paints && !(same_paint(x.paints->fill, y.paints->fill) && same_paint(x.paints->stroke, y.paints->stroke)))
+      if (x.paints && !(same_paint(x.paints->fill, y.paints->fill) && same_paint(x.paints->stroke, y.paints->stroke) &&
+                         std::ranges::equal(x.paints->maps, y.paints->maps, [](const auto& p, const auto& q) { return same_paint(p, q); })))
         return at + "gradient";
     }
     if (geometry_stale) continue;
@@ -339,8 +340,8 @@ struct Worker::State {
   // reference, on this hold's own lines, and its description keeps it.
   std::weak_ptr<const detail::ResidentHold> hold;
   std::uint64_t epoch = ~std::uint64_t(0);
-  /// D20: this worker's blocks; its last frame's, whose records its next frame may keep (Writer::keep), held until
-  /// that frame is written; and that frame's serial.
+  /// D20: this worker's blocks; its last frame's, whose 2D records its next frame may keep (Writer::keep), held until
+  /// that frame is written, and null where it wrote none; and that frame's serial.
   std::shared_ptr<FrameBlocks> blocks = std::make_shared<FrameBlocks>();
   std::shared_ptr<FrameBlock> last_block;
   std::uint64_t block_serial = 0;
@@ -720,6 +721,7 @@ Worker::StateParts Worker::state_parts() const {
                x.transform_carried.capacity() + x.paint_carried.capacity() + x.paint_vo.capacity() + x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
                (s_->rerun.capacity() + s_->fresh.capacity()) * sizeof(std::uint32_t) +
                s_->hops.capacity() * sizeof(State::Hop);
+  if (const auto h = s_->hold.lock()) out.fixed += h->held3.capacity() * sizeof(detail::Stretch3);
   for (const State::Hop& h : s_->hops) out.fixed += h.run.capacity() * sizeof(std::uint32_t);  // every hop kept, planned or not
   out.owned_nodes = s_->o.owned.size();
   out.draw_slots = s_->o.draw_slots;
@@ -809,6 +811,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     ctx.frame = frame;
     ctx.steps = shutter.steps;
     ctx.resident = hold->generation.get();
+    ctx.held3 = hold->held3;
     ctx.resident_view = &resident;
     ctx.kept = kept;
     ctx.memos = &s.memos;
@@ -826,11 +829,12 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     ctx.pictures = s.pictures;
     ctx.inline_guess = &s.inline_guess;
     detail::Writer w(o, m, step, times, ctx);
-    // The frame's block is the worker's until its next frame, whatever comes of this one: its records may be in it.
+    // The frame's block is the worker's until its next frame, whatever comes of this one, where records are in it.
     struct Last {
       std::shared_ptr<FrameBlock>&last, &made;
-      ~Last() { last = std::move(made); }
-    } last{s.last_block, ctx.block};
+      const std::uint64_t &records, before = records;
+      ~Last() { last = records == before ? nullptr : std::move(made); }
+    } last{s.last_block, ctx.block, s.counts.records_made};
     auto d = w.run(std::move(hold));
     for (std::size_t u = 0; u < w.unresolved().size(); ++u) {
       const auto& [node, time] = w.unresolved()[u];
@@ -842,8 +846,12 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
       // check names it, with its message.
       bool ok = true;
       for (const CameraStep& c : d->view->steps) ok = ok && finite(c.view_from_world);
-      for (const Draw3& x : d->scene3->draws)
-        for (const Mat4& m4 : x.model) ok = ok && finite(m4);
+      double far = 0;  // the origin's largest coordinate: within float32 of every place in a run, which then is finite
+      for (const double x : d->scene3->origin) far = std::max(far, std::fabs(x));
+      for (const Scene3::Placed& p : d->scene3->runs)
+        if (!(p.run->reach + far < 0x1p126))
+          for (const Draw3& x : p.run->draws)
+            for (const Pose& place : x.model) ok = ok && finite(seen_from(place, d->scene3->origin));
       for (const Card& c : d->scene3->cards) {
         for (const Mat4& m4 : c.plane) ok = ok && finite(m4);
         for (const Draw2& x : c.content->draws) ok = ok && finite(x.transform);

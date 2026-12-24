@@ -54,6 +54,7 @@ struct PackageFacts {
   std::array<double, 2> frame_size = {};
   std::array<std::int64_t, 2> rate = {};  // as the package has it (rate_of)
   std::vector<std::int64_t> beats = {};   // the frames where one starts or ends
+  bool light = false;                     // it has 3D that light falls on or that gives light, in some frame or none
   std::string loop_only = {};             // what it holds that only the frame loop draws (loop_only below); "": nothing
   bool sooner_by_present = false;         // the other way round, and only by time (sooner_by_present below)
   bool draws_3d = false;
@@ -69,7 +70,7 @@ std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the la
 std::string loop_only(const schema::ScenePackage&);
 // Whether the present renderer draws the package's frames in less time than the loop: where nobody named a renderer it draws
 // them then, unless loop_only finds something. By time alone, so a rough answer costs time and never a picture.
-// On a Mac, a package with 20 see-through layers in 3D or more, and more of them than surfaces given as formulas. The loop
+// On a Mac, a package with 20 see-through layers in 3D or more, and over 5 of them to 4 surfaces given as formulas. The loop
 // spends more on such a layer there; the present renderer evaluates each formula in a pass of its own at every frame, which
 // the loop shares out among a few nodes and keeps. Whole videos on an M2 Pro: from 49 layers and 1.5 a formula on the loop
 // took 1.3 to 2.4 times as long as the present renderer; at one a formula or less 0.4 to 0.5 times, and with two layers 0.2.

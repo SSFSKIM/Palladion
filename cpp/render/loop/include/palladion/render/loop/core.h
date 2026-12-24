@@ -32,6 +32,7 @@
 // stay behind the sink seam (sink.h).
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -253,6 +254,9 @@ enum class Mutation : std::uint8_t {
   LayoutEndsJob,             // a producer that finds its generation at another layout fails its job           -> product
   SpareEndsJob,              // the store's refusal of a product asked for with room to spare fails its job    -> progress
   WaitSkipsRestart,          // the winner's superseded walk holds no room until it has asked again            -> return
+  HostsOneKey,               // of the products a unit publishes only the first follows it                      -> progress
+  PrepareWhileRunning,       // a unit is prepared again on its frame once it is submitted                     -> frame data
+  DryStreamEnds,             // an open stream ends once every position it has is committed                    -> progress
   KeepFinishedClaims,        // a claim stays when its generation has ended and nobody names it                -> claims
   GenerationStartsOver,      // a key whose claim left comes back at its first generation                      -> claims
   LoadRefusedAsBudget,       // a load the device refused waits as for resident room                          -> progress
@@ -450,7 +454,10 @@ struct UnitSpec {
                                // that continues a frame: the growth it needs, charged exactly (0: none)
   std::uint32_t segments = 1;  // all submitted in one call (S3)
   std::uint64_t estimate = 0;  // estimated GPU time, ns (S6)
-  std::optional<Key> publishes;   // a producer unit: the product it publishes (the attempt's claim)
+  // The products it writes into the store, the attempt's claims: a producer's one, or those the frame's own unit hosts
+  // (graph::Unit::products). They are trusted, fail and are rejected together.
+  std::vector<Key> publishes{};
+  bool producer = false;  // made for one product, publishes' only; else the frame's own unit, whatever it publishes
   std::int32_t continues = -1;    // a retry's unit: the previous round's unit whose frame it records on
 };
 
@@ -460,6 +467,7 @@ struct RangeNeed {
   std::uint64_t bytes = 0;     // what the resident budget is charged for it
   bool staged = false;         // its memory is not mapped: a staging copy of `bytes`, charged until the copy completes
   std::uint64_t estimate = 0;  // that copy's estimated GPU time, ns
+  std::uint64_t writeNs = 0;   // how long its loader says it writes, beyond copying the bytes
 };
 // All that one frame needs resident. It is loaded, pinned and waited for as one, so a frame costs the same whatever the
 // scene's size. Two frames that need the same ranges name the same set.
@@ -472,6 +480,7 @@ struct RangeSet {
 struct StreamSpec {
   std::uint32_t positions = 0;
   std::uint32_t ring = 0;  // surfaces in the sink's ring (0: the sink reads bytes)
+  bool open = false;       // `positions` are its first ones, and Extend tells of more
 };
 
 struct JobSpec {
@@ -547,7 +556,7 @@ struct Event {
     Submitted,       // req; serial (0: refused, or skipped when every attempt was dead); value = count before;
                      // copies = the queued copies it carried
     SegmentDone,     // att, unit (round in seg's high half), serial; outcome; errors; retry, reject, demand
-    RecordingDone,   // att, unit, round; outcome; errors
+    RecordingDone,   // att, unit, round; outcome; errors; retry: a segment of it asked for one (the engine's, not read here)
     SerialFinal,     // serial; outcome; errors
     CountRead,       // value = the device's error count; tag = the core's processed-event count when read
     TrustCount,      // req; value = count after the producer's final completion
@@ -574,6 +583,7 @@ struct Event {
     HoldReleased,    // att, frame: the readback holds it kept for its output out of that (released) frame are dropped, its
                      // commit's I/O ended or DiscardHold ran; value = the charge that came back; reported after the drop
     LetGoIdle,       // every resident range that no described position names and no attempt holds is given up
+    Extend,          // job, stream (of the job); an open stream has value positions in all; flag: no more will come
   };
   Kind kind = Kind::AddJob;
   JobId job = 0;
@@ -836,8 +846,12 @@ const char* name(EditDependency);
 struct Config {
   std::uint64_t frameLimit = 0;     // the frame budget's limit (S4's view of it)
   std::uint64_t residentLimit = 0;  // the resident budget's
-  // What one Load asks for at most, unless its first range alone is more (0: no limit): a set loads on several threads.
+  // What one Load asks for at most, in bytes and in RangeNeed::writeNs, whichever ends it first, unless its first range
+  // alone is more (0: no limit): a set loads on several threads. It also bounds an edit's wait behind a master's loads
+  // (a cut that decodes its pictures): the pool takes an edit's work first and keeps a thread for it while one runs, so
+  // only an edit that comes while every thread loads waits, and then for one of these.
   std::uint64_t loadBytes = 8u << 20;
+  std::uint64_t loadNs = 2'000'000;
   std::uint64_t reportedBudget = 0;  // device's report at open: diagnostic only, not a hard limit
   std::uint64_t tq = 4'000'000;
   std::uint32_t packMax = 1;        // units per submission (S3: off by default)
@@ -953,6 +967,7 @@ class Core {
     return m;
   }
   bool quiescent() const;  // every job finished or failed, nothing held
+  bool atRest() const;  // the same but for jobs still open: a stream of theirs has run dry
   // S4's waits, as a state property (the model judges it after every step): empty while they hold, else the clause
   // broken. (leadHolds has the first clause: only the winner waits while holding.) (ii) A parked non-winner holds only
   // what is revocable or what its own submitted work uses, and one whose load was refused holds no set. (iii) While an
@@ -965,6 +980,7 @@ class Core {
   // The position that ended the job, where one did: (stream of the job, position).
   std::optional<std::pair<std::uint32_t, std::uint32_t>> failedAt(JobId) const;
   std::uint32_t committed(JobId, std::uint32_t stream) const;
+  std::uint32_t positions(JobId, std::uint32_t stream) const;  // how many it has, so far where it is open
   const Counted<std::map<Key, Claim>>& claims() const { return claims_; }
   const Ledger& ledger() const { return ledger_; }
   bool attemptDead(AttemptId) const;
@@ -1169,9 +1185,9 @@ class Core {
     // at bind while the winner held frames); its next readmission waits for room that covers the winner's next need as
     // well as its own, unless it becomes the winner. Cleared when it is readmitted.
     bool lostToWinner = false;
-    // What its units needed, learned when it lost (unit index -> bytes): a revoked attempt's charges, or a refused
+    // What its units needed, learned when it lost (unitRole -> bytes): a revoked attempt's charges, or a refused
     // bind's lower bound (its frame's charge and all the room free then, and one more). The cover rule's own need.
-    std::map<std::uint32_t, std::uint64_t> lostNeeds;
+    std::map<std::uint64_t, std::uint64_t> lostNeeds;
     // The units admitted when an attempt of it was unwound because a sibling was refused (markNoLoan), by role
     // (unitRole): each replays without a loan (Effect::noLoan) until the position records a round.
     std::set<std::uint64_t> noLoanUnits;
@@ -1188,6 +1204,7 @@ class Core {
     std::uint32_t index = 0;
     Counted<std::vector<Position>> positions;
     std::uint32_t head = 0, committed = 0;  // the first position not committed; how many are
+    bool open = false;                      // more positions may come (StreamSpec::open)
     std::uint32_t ring = 0;
     enum class Surf : std::uint8_t { Free, Held, Bound, Consumer } ;
     std::vector<Surf> surfaces;
@@ -1290,6 +1307,7 @@ class Core {
   // Handlers.
   void onAddJob(const Event&);
   void onCancel(const Event&);
+  void onExtend(const Event& e);
   void onFail(const Event&);
   void onHoldReleased(const Event&);
   void discardHold(Attempt& a);  // drops what an attempt keeps for its output (once)
@@ -1441,7 +1459,10 @@ class Core {
   int bindPark(Attempt& a, bool grow);  // 0: not parked; 1: parked, holding nothing; 2: it held frames and was unwound cold
   // Its admitted units but `refused` replay without a loan (an unwind a sibling's refusal caused).
   void markNoLoan(Attempt& a, std::optional<std::uint32_t> refused = std::nullopt);
-  static std::uint64_t unitRole(const Unit& u);  // the product a unit publishes, or ~0 for the frame's own unit
+  static std::uint64_t unitRole(const Unit& u);  // the product a producer is made for, or ~0 for the frame's own unit
+  static bool writes(const Unit& u, Key key) { return std::ranges::count(u.spec.publishes, key) > 0; }
+  // Each claim of `a` that `u` publishes and that is still its own, the generation it holds.
+  template <class Act> void eachPublished(Attempt& a, const Unit& u, Act act);
   void selfUnwind(Attempt& w);
   bool coldWithoutLoans(const Attempt&) const;
   bool jointLimit(Attempt&, const Unit&, bool reclaimed);

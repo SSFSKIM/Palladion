@@ -170,14 +170,16 @@ float tolerance(U height) { return 4 * float(height) / 2160; }  // px between mo
 constexpr U kUnder = 8;
 bool one_light(const void* frame) {
   const auto& s = *regions::FrameContext::from(frame).description->scene3;
-  const auto display = [](const auto& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; };
-  return std::ranges::none_of(s.draws, display) && std::ranges::none_of(s.cards, display);
+  const auto display = [](const auto& c) { return c.domain == schema::RadiometricDomain::DisplayReferred; };
+  return std::ranges::none_of(s.runs, [](const auto& placed) { return placed.run->display; }) && std::ranges::none_of(s.cards, display);
 }
 // Whether some transparent surface or card is display-referred.
 bool display_glass(const void* frame) {
   const auto& s = *regions::FrameContext::from(frame).description->scene3;
   const auto display = [](const auto& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; };
-  return std::ranges::any_of(s.cards, display) || std::ranges::any_of(s.draws, [&](const scene::Draw3& d) { return d.translucent && display(d); });
+  return std::ranges::any_of(s.cards, display) || std::ranges::any_of(s.runs, [&](const auto& placed) {
+    return placed.run->display && std::ranges::any_of(placed.run->draws, [&](const scene::Draw3& d) { return d.translucent && display(d); });
+  });
 }
 bool has_glass(const void* frame) {
   const auto& v = regions::FrameContext::from(frame).producers.view->view3d;
@@ -190,6 +192,12 @@ bool changes(const scene::Draw3& d) {
   for (std::size_t i = k.leaf_count; i < k.params.size(); ++i)
     if (std::memcmp(&k.params[i], &k.params[i - k.leaf_count], sizeof k.params[i])) return true;
   return false;
+}
+std::uint64_t changing_shapes(const scene::Scene3& s) {
+  std::uint64_t n = 0;
+  for (const auto& placed : s.runs)
+    if (placed.run->formula && placed.run->steps > 1) n += std::uint64_t(std::ranges::count_if(placed.run->draws, changes));
+  return n;
 }
 // draw_code.slang's: a normal half, as a float.
 float draw_code(U draw) { return std::ldexp(1.f + float(draw % 1024) / 1024, int(draw / 1024) - 14); }
@@ -649,7 +657,7 @@ void record_shapes(RecordContext& c, U view, U steps, const raster_step::Target&
   const auto& s = *f.producers.shutter;
   const auto& data = *f.producers.view;
   const gpu::Attachment targets[] = {{.use = 0}, {.use = 1, .store = false}};
-  const bool any = std::ranges::any_of(s.changing, [&](U draw) { return f.description->scene3->draws[draw].translucent == translucent; });
+  const bool any = std::ranges::any_of(s.changing, [&](U draw) { return f.description->scene3->draw(draw).translucent == translucent; });
   auto* e = c.list.render(c.pass, targets, s.changing.empty() ? gpu::RenderArea{} : gpu::RenderArea{0, 0, c.width + 2 * room.margin, c.height + 2 * room.margin});
   if (!e) return;
   const auto& list = c.nodes.front()->inputs.at(Surfaces);
@@ -657,7 +665,7 @@ void record_shapes(RecordContext& c, U view, U steps, const raster_step::Target&
   const Address nearest = under ? e->handle(c.uses.back()[0]) : 0;
   for (std::size_t i = 0; any && i < s.changing.size(); ++i) {
     const U draw = s.changing[i];
-    if (f.description->scene3->draws[draw].translucent != translucent) continue;
+    if (f.description->scene3->draw(draw).translucent != translucent) continue;
     const auto* surface = data.view3d.surface(draw);
     std::size_t same = 0;
     while (list[same].node != list[surface->group].node) ++same;
@@ -685,7 +693,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   const bool one = one_light(c.frame), glassy = member.glass && has_glass(c.frame);
   const auto glass_pipelines = [&] { return c.pipelines.subspan(GlassStep); };
   switch (pass) {
-    case Raster: return raster_step::record(c, c.pipelines[DrawView], part(view, steps).step, room);
+    case Raster: return raster_step::record(c, {c.pipelines[DrawView], c.pipelines[overlays_pipeline(member.glass) + 1]}, part(view, steps).step, room);
     case ClearHeads: return glass_step::record_clear(c);
     case InitPools: return glass_step::record_initialize(c);
     case ReportGlass: return glass_step::record_report(c);
@@ -722,7 +730,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     return it == c.tmpl.uses.end() || c.uses[std::size_t(it - c.tmpl.uses.begin())].empty() ? ~0u : c.uses[std::size_t(it - c.tmpl.uses.begin())][0];
   };
   if (pass == RasterUnder)
-    return raster_step::record_under(c, c.pipelines[DrawUnder], part(0, steps).step, room,
+    return raster_step::record_under(c, {c.pipelines[DrawUnder], c.pipelines[overlays_pipeline(member.glass) + 2]}, part(0, steps).step, room,
                                      {c.pipelines[DrawOpen], use(SlotRef::own(slot(0, Near))), use(SlotRef::own(Opened))});
   auto* e = c.open();
   if (!e) return;
@@ -875,7 +883,7 @@ bool fits(const FitContext& c) {
 }  // namespace
 
 bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
-  if (!d.scene3 || !d.view || !width || !height || d.scene3->draws.size() + d.scene3->cards.size() > kCodedDraws) return false;
+  if (!d.scene3 || !d.view || !width || !height || d.scene3->draw_count + d.scene3->cards.size() > kCodedDraws) return false;
   const U margin = most_margin(height);
   // Each sample of a pixel with glass has a texel of its own under overlays that differ.
   if (d.overlay.size() > 1 && 2 * (std::max(width, height) + 2 * margin) > 16384) return false;
@@ -897,7 +905,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data) : view(std::move
     for (const auto* draws : {&v.opaque, &v.translucent})
       for (U draw : *draws) {
         const auto& m = motions[k][draw];
-        if (still(m) && !changes(f.source->scene3->draws[draw])) continue;
+        if (still(m) && !(v.surface(draw) && changes(f.source->scene3->draw(draw)))) continue;
         if (v.surface(draw)) unknown = true;
         else longest = std::max(longest, longest_motion(f.mesh(draw).bounds, v.records[std::size_t(p.step) * v.record_count + draw].mvp, m, p.scale, f.width, f.height));
       }
@@ -925,8 +933,9 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data) : view(std::move
           for (int k = 0; k < 4; ++k) e[row][k] = float(double(e[row][k]) + double(margin) * e[2][k]);
         for (auto& row : e) row[3] = float(double(row[3]) - double(margin) * (double(row[0]) + row[1]));
       }
-  for (U draw = 0; draw < f.source->scene3->draws.size(); ++draw)
-    if (v.surface(draw) && changes(f.source->scene3->draws[draw])) changing.push_back(draw);
+  f.source->scene3->each_draw([&](U draw, const scene::Draw3& d) {
+    if (v.surface(draw) && changes(d)) changing.push_back(draw);
+  });
   for (U k = 0; k < kViews && !changing.empty(); ++k) {
     const Part p = part(k, v.steps3d);
     ends[k] = prepare_ends(*f.source, f.width, f.height, changing, p.from, p.to);
@@ -999,6 +1008,7 @@ void register_shutter(Registry& r, U most, bool under) {
       };
     }
     x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, "csOverlays", "shutter.csOverlays"});
+    x.pipelines.push_back(raster_step::cut(draw)), x.pipelines.push_back(raster_step::cut(again));
     x.plan = [member](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, member); };
     x.sizes = [member](const SizeContext& c) { return sizes(c, member); };
     x.cpu = [most, member](const CpuContext& c) { upload(c, most, member); };
@@ -1006,7 +1016,7 @@ void register_shutter(Registry& r, U most, bool under) {
       record(c, member, orders[c.nodes.front()->inputs[Overlay].size() > 1]);
     };
     x.fits = [glass](const FitContext& c) {
-      return fits(c) && (glass || (raster_step::fits(c) && c.within("surfaces that change shape", std::ranges::count_if(regions::FrameContext::from(c.frame).description->scene3->draws, changes), 0)));
+      return fits(c) && (glass || (raster_step::fits(c) && c.within("surfaces that change shape", changing_shapes(*regions::FrameContext::from(c.frame).description->scene3), 0)));
     };
     require(r.add_implementation(std::move(i), &error));
   }

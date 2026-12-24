@@ -24,5 +24,10 @@
 # 44: Composition.sounds (SoundClip): sound effects placed at events of the timeline.
 # 45: shaders the package brings with it: Shader and ShaderValue with ShaderElement and ShaderReach, their source and code
 #     as resources, Composition.effects, Baked.shaders and Baked.shader_build.
-version = 45
-fingerprint = "d612f4e3ef29eed3b3bea422c5bf29319adf5ab926746cd49360d92cb8910e06"
+# 46: ExprGraph.tables: a surface's kernel names the tables that it reads along the surface. SampledFunction.corners.
+# 47: images on surfaces: Surface.maps (SurfaceMap, SurfaceMapKind) and cut, a mesh's second u, v and its tangents, what
+#     lies past an ImagePaint's edges, and an ImagePaint's own Translation, Angle and Scale.
+# 48: a table of rows, many of one kind under one record: Table with Column and TableSamples, their numbers as resources
+#     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
+version = 48
+fingerprint = "03961d3ece09c85e4d2e6557635b6cfb899a3ba8939c49afbba8d62b84e23381"

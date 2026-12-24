@@ -323,6 +323,8 @@ bool assemble(const AssemblyRequest& q, std::string* error) {
     if (!matroska && out.extension() != ".mp4") return fail(error, q.output + ": the video's name ends in .mp4 or .mkv");
     if (q.chunks.empty() || q.frames == 0) return fail(error, "there is no chunk to assemble");
     if (q.rate.num == 0 || q.rate.den == 0) return fail(error, "frame rate " + q.rate.str() + " is not positive");
+    if (matroska && q.output_transform != ir::OutputTransform::Srgb)
+        return fail(error, "a video in " + std::string(ir::name(q.output_transform)) + " is an .mp4");
     const Temporary list(out, ".ffconcat"), file(out, matroska ? ".mkv" : ".mp4"), head(out, ".head.mp4");
     const auto finish = [&] {
         std::error_code ec;
@@ -330,7 +332,7 @@ bool assemble(const AssemblyRequest& q, std::string* error) {
         return !ec || fail(error, "renaming the video to " + out.string() + ": " + ec.message());
     };
     if (!matroska)
-        return writeMp4({.chunks = q.chunks, .frames = q.frames, .rate = q.rate, .sound = q.sound, .soundSamples = q.soundSamples,
+        return writeMp4({.chunks = q.chunks, .frames = q.frames, .rate = q.rate, .output_transform = q.output_transform, .sound = q.sound, .soundSamples = q.soundSamples,
                          .output = file.path.string(), .head = head.path.string(), .ffmpeg = q.ffmpeg}, error) && finish();
     if (!sameParameters(q, error)) return false;
     {

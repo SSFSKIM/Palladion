@@ -286,7 +286,7 @@ class Reader {
         fail(path + ".geometry: member " + std::to_string(unsigned(d.geometry_type())) + " is not one a description holds");
         return std::nullopt;
     }
-    r.model = mats(d.model());
+    for (const Mat4& m : mats(d.model())) r.model.push_back(m);  // in the view-relative world, whose origin stays zero
     const S::Material* m = need(d.material(), path + ".material");
     const S::Vec4f* base = m ? need(m->base_color(), path + ".material.base_color") : nullptr;
     const S::Vec3f* emission = m ? need(m->emission(), path + ".material.emission") : nullptr;
@@ -308,7 +308,6 @@ class Reader {
     r.domain = d.domain();
     r.double_sided = *double_sided;
     r.entity = d.entity();
-    seal(r);
     return r;
   }
 
@@ -536,7 +535,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       for (const Vec3& v : t->fill.values) s.tier1->fill->values.push_back(*vec3f(v));
       s.tier1->fill->steps = t->fill.steps;
     }
-    for (const Draw3& r : t->draws) {
+    t->each_draw([&](std::uint32_t, const Draw3& r) {
       auto draw = std::make_unique<S::Tier1DrawT>();
       draw->entity = r.entity;
       if (r.kind == Draw3::Kind::Mesh) {
@@ -555,7 +554,8 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         g.domain = vec4f(k.domain);
         draw->geometry.Set(std::move(g));
       }
-      draw->model = mat4fs(r.model);
+      if (!r.maps.empty()) throw std::invalid_argument("a snapshot holds no images on surfaces");
+      for (const Pose& p : r.model) draw->model.push_back(mat4f(seen_from(p, t->origin)));
       draw->material = std::make_unique<S::MaterialT>();
       draw->material->base_color = vec4f(r.material.base_color);
       draw->material->metalness = r.material.metalness;
@@ -575,7 +575,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       draw->double_sided = r.double_sided;
       draw->casts_shadows = r.casts_shadows;
       s.tier1->draws.push_back(std::move(draw));
-    }
+    });
     for (const Card& c : t->cards) {
       auto card = std::make_unique<S::InWorldCardT>();
       card->entity = c.entity;

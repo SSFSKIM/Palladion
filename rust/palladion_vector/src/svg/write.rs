@@ -119,6 +119,9 @@ impl Writer<'_> {
     fn open(&mut self, id: NodeId, stack: &mut Vec<Step>) {
         let doc = self.doc;
         let node = &doc.nodes[id];
+        if node.hidden.is_some() {
+            return;
+        }
         // Nothing passes a mask of no size.
         let mask = match &node.mask {
             Some(u) => match doc.masks(u, id) {
