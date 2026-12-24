@@ -134,9 +134,9 @@ class LightSteps {
       if (!n.visible) continue;
       const NodePrep& p = e_.nodes[i];
       const double scale = n[P::Illuminance][0];
-      if (p.picture) {
+      if (p.sky_image) {
         for (std::size_t k = 0; k < 3; ++k) seen.color[k] = float(n[P::LightColor][k] * scale);
-        if (!p.picture->seen && seen.color == std::array<float, 3>{}) continue;  // one that is seen is black there, and no background
+        if (!p.sky_image->seen && seen.color == std::array<float, 3>{}) continue;  // one that is seen is black there, and no background
         const auto turn = turn_of(world(i));
         for (std::size_t k = 0; k < 9; ++k) seen.turn[k] = turn ? float((*turn)[k]) : std::numeric_limits<float>::quiet_NaN();  // refused with the frame
         continue;

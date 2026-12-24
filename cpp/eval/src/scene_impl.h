@@ -573,12 +573,12 @@ struct NodePrep : SourcePrep {
     std::array<double, 3> color{};
     double area = 0;
   } surfaces;  // a Fill's
-  struct Picture {
+  struct SkyImage {
     ir::Hash image;
     bool seen = true;
     std::vector<std::array<double, 5>> caps;  // a unit direction, half an angle and a level
   };
-  std::shared_ptr<const Picture> picture;  // an Environment's
+  std::shared_ptr<const SkyImage> sky_image;  // an Environment's
 
   bool draws_2d() const {
     return kind == S::NodeKind::Path2D || kind == S::NodeKind::Text || kind == S::NodeKind::Equation ||

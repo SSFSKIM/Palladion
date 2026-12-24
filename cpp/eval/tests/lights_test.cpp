@@ -343,6 +343,78 @@ TEST(Lights, APanelThatItsParentsShearIsRefusedAndOneThatTheyTurnIsNot) {
   }
 }
 
+/// A light whose picture is `width` by `height` halves, each `value`; 0x3C00 is 1.
+void pictured(Package& s, std::uint32_t n, std::uint32_t width = 4, std::uint32_t height = 2, std::uint16_t value = 0x3C00, std::uint8_t channels = 3) {
+  light_of(s, n).picture = std::make_unique<S::ResourceRef>(s.ref(half_data(width, height, std::vector<std::uint16_t>(width * height * channels, value), channels)));
+}
+
+TEST(Lights, WhatIsWrongWithASkysPictureIsRefusedByName) {
+  const auto cap = [](S::Vec3 to, double half, double level) {
+    return [=](Package& s, std::uint32_t n) { pictured(s, n), light_of(s, n).caps = {S::SkyCap(to, half, level)}; };
+  };
+  const std::vector<std::tuple<K, std::function<void(Package&, std::uint32_t)>, std::string>> cases = {
+      {K::Sky, [](Package& s, std::uint32_t n) { pictured(s, n); }, "which an Environment can have"},
+      {K::Environment, [](Package& s, std::uint32_t n) { light_of(s, n).unseen = true; }, "and has none"},
+      {K::Environment, [](Package& s, std::uint32_t n) { pictured(s, n, 4, 3); }, "twice as wide as high"},
+      {K::Environment, [](Package& s, std::uint32_t n) { pictured(s, n, 4, 2, 0x7C00); }, "not finite or is below 0"},
+      {K::Environment, [](Package& s, std::uint32_t n) { pictured(s, n, 4, 2, 0x7E01); }, "not finite or is below 0"},
+      {K::Environment, [](Package& s, std::uint32_t n) { pictured(s, n, 4, 2, 0xBC00); }, "not finite or is below 0"},
+      {K::Environment, [](Package& s, std::uint32_t n) { pictured(s, n, 4, 2, 0x3C00, 4); }, "three 16-bit floats a pixel"},
+      {K::Environment, [](Package& s, std::uint32_t n) {
+         light_of(s, n).picture = std::make_unique<S::ResourceRef>(s.ref(image_data(2, 1, std::vector<std::uint8_t>(8, 200))));
+       }, "no picture of linear light"},
+      {K::Environment, cap({0, 0, 0}, .1, 1), "direction is none"},
+      {K::Environment, cap({0, 0, 1}, 0, 1), "at most 10 degrees"},
+      {K::Environment, cap({0, 0, 1}, .2, 1), "at most 10 degrees"},
+      {K::Environment, cap({0, 0, 1}, .1, -1), "level is not finite and at least 0"},
+      {K::Environment, [](Package& s, std::uint32_t n) { pictured(s, n), light_of(s, n).caps.assign(9, S::SkyCap({0, 0, 1}, .1, 1)); }, "8 are the most"},
+      {K::Environment, [](Package& s, std::uint32_t n) { pictured(s, n), pictured(s, s.light(0, K::Environment)); }, "a second light with a picture"},
+  };
+  for (const auto& [kind, edit, says] : cases) {
+    Package s;
+    stage(s);
+    edit(s, s.light(0, kind));
+    const std::string said = refusal(s);
+    EXPECT_NE(said.find(says), std::string::npos) << says << "\n  said: " << said;
+  }
+  // Nothing else reads such a picture, and no renderer draws one yet.
+  Package s;
+  stage(s);
+  s.image_paint(half_data(4, 2, std::vector<std::uint16_t>(24, 0x3C00)));
+  EXPECT_NE(refusal(s).find("only a sky's picture is read as"), std::string::npos);
+  Package t;
+  stage(t);
+  pictured(t, t.light(0, K::Environment));
+  EXPECT_NE(refusal(t, false).find("is lit by a picture, which is not drawn yet"), std::string::npos);
+  EXPECT_TRUE(build(t, {}, true));
+}
+
+TEST(Lights, ASkysPictureTurnsAndIsNeverShearedNorMirrored) {
+  struct Case {
+    std::vector<double> parent, own;
+    bool refused;
+  };
+  for (const Case& c : {Case{{1, 1, 1}, {1, 1, 1}, false}, {{2, 2, 2}, {.5, .5, .5}, false}, {{2, 1, 1}, {1, 1, 1}, true}, {{1, 1, 1}, {1, 2, 1}, false},
+                        {{1, 1, 1}, {-1, 1, 1}, true}, {{-1, 1, 1}, {1, 1, 1}, true}, {{1, 1, 1}, {0, 0, 0}, true}}) {
+    Package s;
+    stage(s, 30);
+    const auto over = s.group();
+    s.base(over, P::Scale, constant(c.parent));
+    const auto n = s.light(over, K::Environment);
+    pictured(s, n);
+    s.base(n, P::Scale, constant(c.own));
+    const auto turn = s.frames(30);
+    s.tween(n, P::Rotation, turn, constant({0, 0, 0, 1}), constant({0, 0, 0.38268343236508977, 0.9238795325112867}));
+    s.t().root = turn;
+    if (!c.refused) {
+      EXPECT_TRUE(build(s, {}, true)) << c.parent[0] << " " << c.own[1];
+      continue;
+    }
+    const std::string said = refusal(s);
+    EXPECT_NE(said.find("a sky's picture can only be turned"), std::string::npos) << said;
+  }
+}
+
 TEST(Lights, TheLinesOfASurfaceAreCheckedAndThoseOfAMeshRefused) {
   const auto lines = [] {
     auto l = std::make_unique<S::SurfaceLinesT>();

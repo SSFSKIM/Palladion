@@ -48,4 +48,4 @@
 # 55: copies of what a node's children draw, one for each row of a table: Copies.
 # 56: a picture as the sky: Light.picture, unseen and caps, and pictures of linear light in 16-bit floats (ImageData.halves).
 version = 56
-fingerprint = "1c8b87790f4679fe2cc00924609f7f6a7a336fdf3abfd6216f34babeb3c78500"
+fingerprint = "918be1c607bb8af522e327dc3f2112fa3d84d3e5539bb59b0e5942028b1d1f2a"

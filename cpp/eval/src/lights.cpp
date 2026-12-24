@@ -86,8 +86,8 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (l->picture()) {
       if (kind != K::Environment) wrong(kLight, "has a picture, which an Environment can have and " + name + " can not");
       if (const auto* caps = l->caps()) {
-        if (caps->size() > kMostSkyCaps)
-          wrong(kLight, "leaves " + std::to_string(caps->size()) + " spots of its picture to lamps, and " + std::to_string(kMostSkyCaps) + " are the most");
+        if (caps->size() > ir::kMostSkyCaps)
+          wrong(kLight, "leaves " + std::to_string(caps->size()) + " spots of its picture to lamps, and " + std::to_string(ir::kMostSkyCaps) + " are the most");
         for (const S::SkyCap* c : *caps) {
           const S::Vec3& to = c->direction();
           const double length = std::hypot(to.x(), to.y(), to.z());
@@ -143,7 +143,7 @@ bool check_turns(const ir::Container& package, ir::Diagnostics& d) {
   const SceneEvaluator::Impl& e = impl_of(*evaluator);
   // Only a parent whose scale differs between its axes shears what turns below it, and only a scale below 0 mirrors.
   std::erase_if(of, [&](std::uint32_t i) {
-    const bool sky = e.nodes[i].picture != nullptr;
+    const bool sky = e.nodes[i].sky_image != nullptr;
     for (std::int32_t p = sky ? std::int32_t(i) : e.nodes[i].parent; p >= 0; p = e.nodes[std::size_t(p)].parent) {
       const NodePrep& at = e.nodes[std::size_t(p)];
       const auto& scale = at.base[std::size_t(S::PropertyId::Scale)];
@@ -162,9 +162,9 @@ bool check_turns(const ir::Container& package, ir::Diagnostics& d) {
     const std::int64_t frame = count > 1 ? k * (frames - 1) / (count - 1) : 0;
     const EvaluatedScene scene = evaluator->evaluate(evaluator->grid().frame_start(frame));
     for (const std::uint32_t i : of) {
-      if (e.nodes[i].picture ? turn_of(scene.nodes[i].world).has_value() : square_sides(scene.nodes[i].world)) continue;
+      if (e.nodes[i].sky_image ? turn_of(scene.nodes[i].world).has_value() : square_sides(scene.nodes[i].world)) continue;
       refuse(d, ir::code("LIGHT_INVALID"), pkg, i,
-             e.nodes[i].picture ? "is lit by a picture that its transform shears or mirrors at frame " + std::to_string(frame) +
+             e.nodes[i].sky_image ? "is lit by a picture that its transform shears or mirrors at frame " + std::to_string(frame) +
                                       ", its parents' included; a sky's picture can only be turned"
                                 : "is a rectangle that its parents' scale shears at frame " + std::to_string(frame) +
                                       ", so that its sides are no longer at right angles; scale it on its own node, or its parents alike along every axis");

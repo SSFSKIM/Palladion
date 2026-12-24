@@ -1240,7 +1240,19 @@ class _Emitter:
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
         if isinstance(n, N.Light):
-            surfaces = self.s._fill_reads(n)
+            surfaces, picture, caps = self.s._fill_reads(n), None, None
+            if n.picture is not None:
+                picture = self._images.get(id(n.picture))
+                if picture is None:
+                    height, width, channels = n.picture.shape
+                    picture = self._images[id(n.picture)] = self.resource(self._flat_resource(fb.ImageDataStart, [
+                        (fb.ImageDataAddWidth, width), (fb.ImageDataAddHeight, height), (fb.ImageDataAddChannels, channels),
+                        (fb.ImageDataAddHalves, np.ascontiguousarray(n.picture).view(np.uint16).reshape(-1))], fb.ImageDataEnd))
+                if n.caps:
+                    fb.LightStartCapsVector(b, len(n.caps))
+                    for cap in reversed(n.caps):
+                        fb.CreateSkyCap(b, *cap)
+                    caps = b.EndVector()
             fb.LightStart(b)
             fb.LightAddKind(b, n.light_kind)
             # Each only where it is stated: the builder stores defaults, and a wire holds what its scene says.
@@ -1257,6 +1269,12 @@ class _Emitter:
                 fb.LightAddAutomatic(b, True)
                 fb.LightAddMeanColor(b, fb.CreateVec3(b, *surfaces[0]))
                 fb.LightAddArea(b, surfaces[1])
+            if picture is not None:
+                fb.LightAddPicture(b, fb.CreateResourceRef(b, picture))
+                if n.unseen:
+                    fb.LightAddUnseen(b, True)
+                if caps is not None:
+                    fb.LightAddCaps(b, caps)
             return fb.NodeKind.Light, fb.LightEnd(b)
         if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight)):
             return forms.write(self, n)

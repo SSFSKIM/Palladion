@@ -3323,7 +3323,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     t.sky = std::move(light.sky);
     t.fill = std::move(light.fill);
     if (e_.sky_picture >= 0 && !light.picture.dark()) {
-      const eval::NodePrep::Picture& of = *prep(std::uint32_t(e_.sky_picture)).picture;
+      const eval::NodePrep::SkyImage& of = *prep(std::uint32_t(e_.sky_picture)).sky_image;
       SkyPicture& sky = t.picture.emplace(SkyPicture{of.image, of.seen, {}, std::move(light.picture)});
       for (const auto& c : of.caps) sky.caps.push_back({{f32(c[0]), f32(c[1]), f32(c[2])}, f32(c[3]), f32(c[4])});
     }
