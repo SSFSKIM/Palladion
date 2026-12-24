@@ -364,8 +364,9 @@ abi::Rows abi::video_rows_block(std::uint32_t bits, ir::OutputTransform output) 
 // One dispatch a chunk (Cost::dispatches 1): record makes exactly one.
 //       linear   pack32's work into device memory instead of Readback: charged as pack32.
 //       10 bits  in either surface form 84 ps a texel at most on an L4 while chroma was a mean. Sharpened (samples10.slang) it takes
-//                up to 36 ps more (kirchhoff at both sizes, 240 frames, medians of three). apple_tile: the same scaled as
-//                the wide samples' figures are, 2.1 times, doubled.
+//                up to 8 ps more (four shots at 1080p and 4K, 240 frames, medians of three), and is charged 36, which it took while
+//                luma was held over the group's barrier. apple_tile, untimed: those 36 scaled as the wide samples' figures are,
+//                2.1 times, doubled.
 //       wide     an output beside sRGB, each texel of which takes a matrix and a table from memory. vulkan_core: nine rounds on
 //                an L4 with its clocks asked for at 2040/6251 MHz, the worst round's median 0.153 / 0.651 ms, so 78 ps
 //                a texel; PQ, whose texels are counted as often as they are coded, 41 ps. apple_tile: 164 ps at most on
