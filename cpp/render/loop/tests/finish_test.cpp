@@ -28,7 +28,7 @@ TEST(Finish, AFrameThatAsksForNoneHasNoNodeOfIt) {
     const BuildResult built = b.build();
     EXPECT_TRUE(built.graph) << (built.errors.empty() ? "" : built.errors[0].to_string());
     int n = 0;
-    for (const Node& node : built.graph->nodes) n += node.kind == kFinish;
+    for (const Node& node : built.graph->nodes()) n += node.kind->id == kFinish;
     return n;
   };
   EXPECT_EQ(nodes({}, false, false), 0);

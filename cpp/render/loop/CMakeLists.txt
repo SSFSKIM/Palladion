@@ -236,6 +236,12 @@ if(APPLE)
   set_tests_properties(pld_loop_finish_gpu_test PROPERTIES ENVIRONMENT "${_pld_loop_metal_validation}")
 endif()
 
+# The finish of a picture from a file, and what each of its passes takes (by hand, on a GPU).
+add_executable(pld-finish-run tests/finish_run.cpp)
+target_link_libraries(pld-finish-run PRIVATE ${_pld_loop_finish_deps})
+target_compile_options(pld-finish-run PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
+set_target_properties(pld-finish-run PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
 # The conversion's identity case, the one test here that links the present path (pld_media, and through it cpp/rhi), as
 # a baseline only ("Beside, not on top"): the kinds' matrix rows held to videoTags (gated), and the present Converter's
 # NV12 against the kinds' bytes on a GPU (reported, not gated).

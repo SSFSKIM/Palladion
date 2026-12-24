@@ -134,7 +134,7 @@ Light glow_defined(U width, U height, const Field& px, double bloom, double hala
     double sum = 0;
     for (int i = -reach; i <= reach; ++i) k.push_back(std::exp(-i * i / (2 * sigma * sigma))), sum += k.back();
     for (double& w : k) w /= sum;
-    Grid a(int(width), int(height)), b = a;
+    Grid a{int(width), int(height)}, b = a;
     rows(int(height), [&](int y) {
       for (int x = 0; x < int(width); ++x)
         for (int i = std::max(-reach, -x); i <= std::min(reach, int(width) - 1 - x); ++i) add(a.at(x, y), px[std::size_t(y) * width + std::size_t(x + i)], k[std::size_t(i + reach)]);
