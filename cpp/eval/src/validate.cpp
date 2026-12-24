@@ -552,6 +552,23 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
+/// Per node, whether it has a Skew other than a constant 0, of its own or from a track.
+std::vector<char> skewed_nodes(const schema::Composition& comp) {
+  constexpr auto kSkew = schema::PropertyId::Skew;
+  std::vector<char> out(comp.nodes()->size(), 0);
+  if (comp.tracks())
+    for (const schema::Track* t : *comp.tracks())
+      if (t->node() < out.size() && t->property() == kSkew && t->clips() && t->clips()->size()) out[t->node()] = 1;
+  for (std::uint32_t i = 0; i < out.size(); ++i)
+    if (const auto* props = comp.nodes()->Get(i)->properties())
+      for (const schema::Property* p : *props) {
+        if (p->id() != kSkew) continue;
+        const schema::Constant* c = p->value_as_Constant();
+        if (!c || !c->values() || std::any_of(c->values()->begin(), c->values()->end(), [](double v) { return !(v == 0); })) out[i] = 1;
+      }
+  return out;
+}
+
 // ------------------------------------------------------------------ paints, blend modes, clips and masks (C2)
 
 /// What a use, a definition and a stop may name and lie under (package.fbs), where a clip and a mask may be, and where a
@@ -598,6 +615,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   // draws blending among themselves alone, whatever blend mode it has itself, and whether it lies inside one that does.
   std::vector<std::int64_t> solid_in(count, -1), clip(count, -1), mask(count, -1);
   std::vector<char> alone(count, 0), inside(count, 0), layered(count, 0);
+  const std::vector<char> skewed = skewed_nodes(*comp);
   for (std::uint32_t i = count; i-- > 0;) {
     const std::int32_t up = parent(i);
     if (kind(i) == K::Surface || (card[i] && draws(i))) solid_in[i] = i;
@@ -769,6 +787,10 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                 break;
               }
     }
+    if (kind(i) == K::ImagePaint && skewed[i])
+      refuse(ir::code("PAINT_UNSUPPORTED"), i,
+             name(i) + " has a Skew other than a constant 0; of its own place an ImagePaint takes the Translation, Angle and "
+                       "Scale. Skew what it paints, or the place of its use");
     const bool stop = kind(i) == K::GradientStop, in_list = up >= 0 && kind(std::uint32_t(up)) == K::StopList;
     if (stop != in_list)
       refuse(ir::code("PAINT_INVALID"), i,
@@ -1883,22 +1905,13 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   // Nor a Skew other than a constant 0: the camera shows its content at one magnification in every direction, which is
   // what a stroke's width below the group and an enclosure of it are taken at (range.cpp view_group_stroke_problem).
   {
-    std::vector<char> tracked(count, 0), skewed(count, 0);
+    const std::vector<char> skewed = skewed_nodes(*comp);
+    std::vector<char> tracked(count, 0);
     if (const auto* tracks = comp->tracks())
       for (const schema::Track* t : *tracks)
-        if (t->node() < count && t->clips() && t->clips()->size() && t->property() == schema::PropertyId::Skew)
-          skewed[t->node()] = 1;
-        else if (t->property() == schema::PropertyId::Rotation && t->node() < count)
-          tracked[t->node()] = 1;
+        if (t->property() == schema::PropertyId::Rotation && t->node() < count) tracked[t->node()] = 1;
     for (std::int64_t a = g; a >= 0; a = parent(std::uint32_t(a))) {
       const std::uint32_t h = std::uint32_t(a);
-      if (const auto* props = nodes->Get(h)->properties())
-        for (const schema::Property* p : *props) {
-          if (p->id() != schema::PropertyId::Skew) continue;
-          const schema::Constant* c = p->value_as_Constant();
-          skewed[h] = skewed[h] || !c || !c->values() ||
-                      std::any_of(c->values()->begin(), c->values()->end(), [](double v) { return !(v == 0); });
-        }
       if (skewed[h])
         fail(h, (h == g ? group : name(h) + ", which holds the view group " + group + ",") +
                     " has a Skew other than a constant 0: the camera shows its content at one magnification in every "

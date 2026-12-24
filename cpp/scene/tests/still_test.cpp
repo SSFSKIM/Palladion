@@ -214,6 +214,22 @@ TEST(SceneStill, ACurveIsSampledByTheScaleItStandsAt) {
   holds(times, shown);
 }
 
+/// The scale a lean gives along one of the two directions counts as any does.
+TEST(SceneStill, ACurveIsSampledByTheLeanItStandsAt) {
+  Card c;
+  c.s.tween(c.root, P::Skew, c.span(10, 5), constant({0, 0, 0}), constant({9, 0, 0}));
+  const auto t = c.s.b.param(0);
+  const auto curve = c.s.curve(c.root, t, sin(t), 0, 3);
+  styled(c.s, curve);
+  const Opened o = opened(c.s, c.span);
+  ASSERT_TRUE(o.scene);
+  const StillTimes times = o.find({curve}, c.root);
+  EXPECT_EQ(stretches(times), (std::vector<Stretch>{{0, 10}} + each(10, 15) + std::vector<Stretch>{{15, kFrames}}));
+  const auto shown = contents(o);
+  EXPECT_NE(shown[9], shown[15]);
+  holds(times, shown);
+}
+
 /// D19 leaves a node under a view group without a step of its own where only the group moves.
 TEST(SceneStill, AViewGroupMovesWhatStandsUnderIt) {
   Package s;
