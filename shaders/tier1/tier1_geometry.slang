@@ -98,7 +98,7 @@ float3 sceneRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool fro
     MirrorShares shares = mirrorShares(nv, a);
     float3 once = mirroredOnce(shares, f0), bounces = manyBounces(shares, f0);
     float3 matte = matteShare(cDiff, once);
-    float3 L = d.emission.rgb + openLight(n.z) * (matte + withBounces(once, bounces));
+    float3 L = d.emission.rgb + openLight(n.z) * (1.0 - d.params.z) * (matte + withBounces(once, bounces));
     if (NL == kLightsDynamic) {
         for (uint k = 0; k < gScene.step.band.y; ++k) addLight(L, k, n, v, nv, a, f0, matte, bounces);
     } else {
@@ -121,12 +121,22 @@ float3 surfaceColour(DrawRec d, float place) {
     return lerp(colourEntry(d.meta.w, i), colourEntry(d.meta.w, i + 1u), at - float(i));
 }
 
+// A material's finished numbers at a point, once every image is multiplied in: what a tween or a formula carries past its
+// range is held there. Every path that shades a surface asks this before it reads them.
+[ForceInline]
+void holdMaterial(inout DrawRec d) {
+    d.base = saturate(d.base);
+    d.params.x = saturate(d.params.x);
+    d.emission = float4(max(d.emission.rgb, 0.0), saturate(d.emission.w));
+}
+
 // A fragment's premultiplied colour: display-linear for DisplayReferred, else pre-exposed radiance.
 [ForceInline]
 float4 shade<let NL : int>(VSOut i, bool front) {
     DrawRec d = gScene.draws[i.draw];
-    float alpha = d.base.a;
     d.base.rgb = surfaceColour(d, i.value);
+    holdMaterial(d);
+    float alpha = d.base.a;
     if ((d.meta.x & kFlagDisplay) != 0) return float4(d.base.rgb * alpha, alpha);
     return float4(sceneRadiance<NL>(d, i.world, i.nrm, front) * alpha, alpha);
 }

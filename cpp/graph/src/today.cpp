@@ -179,7 +179,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     for (const bool glass : {false, true}) {
       float opacity = 0;
       for (const scene::Draw3& d : s3.draws)
-        if (d.translucent && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred) opacity = std::max(opacity, d.material.base_color[3]);
+        if (d.translucent && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred) opacity = std::max(opacity, std::min(d.material.base_color[3], 1.f));
       if (!(opacity > 0)) continue;
       Params of = what;
       of.push_back(Value::u32(glass));

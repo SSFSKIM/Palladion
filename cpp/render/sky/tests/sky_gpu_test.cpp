@@ -25,6 +25,7 @@ regions::ResourceFn resources() {
 struct Box {
   std::array<float, 3> at, half;
   bool moves = false;
+  float opacity = 1;
 };
 const Box kFloor{{0, 0, -.5f}, {60, 60, .5f}};
 scene::Draw3 draw_of(const Box& b) {
@@ -32,7 +33,8 @@ scene::Draw3 draw_of(const Box& b) {
   w.mesh = meshes().cube;
   w.model = {{b.half[0], 0, 0, 0, 0, b.half[1], 0, 0, 0, 0, b.half[2], 0, b.at[0], b.at[1], b.at[2], 1}};
   w.domain = schema::RadiometricDomain::SceneReferred;
-  w.material.base_color = {.5f, .5f, .5f, 1};
+  w.material.base_color = {.5f, .5f, .5f, b.opacity};
+  w.translucent = b.opacity < 1, w.casts_shadows = true;
   return w;
 }
 /// Seen from straight above, from `high` over the floor, `tall` metres of it.
@@ -228,6 +230,70 @@ TEST(SkyGpu, TheSameBytesWhateverCameBefore) {
     }
     EXPECT_EQ(other, 0u) << "pixels of frame " << k << ", by " << most << " at most";
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Panes in a room that no sky gets into: each side of one takes its part, whatever their order in the scene, and one past
+// the ceiling takes none. More of them than a ray keeps by it.
+TEST(SkyGpu, PanesTakeTheirPartInAnyOrderAndNoneBehindAWall) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  w.width = 320, w.height = 180;
+  const auto pane = [](float z, float opacity, bool moves) { return Box{{0, 0, z}, {55, 55, .01f}, moves, opacity}; };
+  for (const int moves : {0, 1, 2}) {  // none, the panes, the ceiling
+    const auto shown = [&](const std::vector<int>& order, std::vector<Arrives>& got) {
+      const Box things[]{{{0, 0, 1.05f}, {60, 60, .05f}, moves == 2}, pane(.2f, .1f, moves == 1), pane(.4f, .2f, moves == 1), pane(.6f, .3f, moves == 1),
+                         pane(1.3f, .5f, moves == 1), pane(1.5f, .7f, moves == 1)};
+      std::vector<Box> boxes{kFloor};
+      for (const int k : order) boxes.push_back(things[k]);
+      w(frame(boxes, from(.1f, 1), {from(.1f, 1)}), resources(), got);
+    };
+    std::vector<Arrives> bare, all, turned, without;
+    ASSERT_NO_FATAL_FAILURE(shown({0}, bare));
+    ASSERT_NO_FATAL_FAILURE(shown({0, 1, 2, 3, 4, 5}, all));
+    ASSERT_NO_FATAL_FAILURE(shown({5, 3, 0, 4, 2, 1}, turned));
+    ASSERT_NO_FATAL_FAILURE(shown({2, 3, 1, 0}, without));
+    const double part = std::pow(.9 * .8 * .7, 2);
+    U other = 0, behind = 0;
+    double most = 0;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+      other += all[i] != turned[i];
+      // Where the ceiling moves, a key view has the panes without it, and rays of the frame take back what they let by.
+      for (int k = 0; k < 4; ++k) behind += std::abs(all[i][k] - without[i][k]) > (moves == 2 ? 2e-3 : 0);
+      most = std::max(most, std::abs(all[i][3] - bare[i][3] * part));
+      ASSERT_LT(all[i][0] + all[i][1], moves == 2 ? 1e-3 : 1e-9) << "pixel " << i << ", " << moves;
+    }
+    EXPECT_GT(bare[0][3], .3) << moves;
+    EXPECT_LT(most, 2e-3) << moves;
+    EXPECT_EQ(other, 0u) << "pixels, by the panes' order, " << moves;
+    EXPECT_EQ(behind, 0u) << "pixels, by what is past the ceiling, " << moves;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A block of 8 mm on a table of 5 cm is as dark at its foot as one of 40 cm in a room.
+TEST(SkyGpu, ASmallSceneIsShadedAsALargeOne) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  const auto shown = [&](float scale, std::vector<Arrives>& got) {
+    std::vector<Box> boxes{kFloor, {{0, 0, .2f}, {.4f, .4f, .2f}}};
+    for (Box& b : boxes)
+      for (int k = 0; k < 3; ++k) b.at[k] *= scale, b.half[k] *= scale;
+    auto view = from(10 * scale, 2.5f * scale);
+    view.steps[0].near *= scale;
+    w(frame(boxes, view, {view}), resources(), got);
+  };
+  std::vector<Arrives> large, small;
+  ASSERT_NO_FATAL_FAILURE(shown(1, large));
+  ASSERT_NO_FATAL_FAILURE(shown(.02f, small));
+  double mean = 0, most = 0;
+  for (std::size_t i = 0; i < large.size(); ++i) {
+    const double by = std::abs(double(large[i][0]) - small[i][0]) + std::abs(double(large[i][1]) - small[i][1]);
+    mean += by / double(large.size()), most = std::max(most, by);
+  }
+  std::printf("[sky] a scene of 5 cm beside one of 2.5 m: %.5f apart, at most %.3f\n", mean, most);
+  EXPECT_LT(mean, 1e-3);
+  EXPECT_LT(most, .06);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

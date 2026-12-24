@@ -8,11 +8,13 @@ struct Arriving : IArriving {
     LampShares shares;
     Surface at;
     int2 p;
+    bool leans;  // an image leans the surface from its normal
     float share(uint lamp) { return lampArrives(shares, p, at, lamp); }
 #ifdef VIEW_AROUND
     float4 around(Lit* lit, float up) {
         if (uint64_t(lit->aroundRest) == 0u) return float4(openSky(up), 1.0);
-        return at.index == kFirstSurface ? lit->aroundFirst.Load(int3(p, 0)) : aroundOf(lit->aroundRest[at.index]);
+        const float4 part = at.index == kFirstSurface ? lit->aroundFirst.Load(int3(p, 0)) : aroundOf(lit->aroundRest[at.index]);
+        return leans ? leantSky(part, at.normal.z, up) : part;
     }
 #endif
 };
@@ -21,17 +23,26 @@ struct Arriving : IArriving {
 float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     const Chunk chunk = chunkOf(SHADED, f.triangle);
     DrawRec d = SHADED->draws[chunk.draw];
-    if (d.meta.w != 0u) {  // coloured by value, which is linear over the triangle; the surface's point may lie past its edge
+    float3 normal = f.normal;
+    if (d.meta.w != 0u || hasImages(d)) {  // what is linear over the triangle; the surface's point may lie past its edge
         const Corners t = cornersOf(f.triangle, chunk, d);
-        float3 w = max(t.shares(float2(p) + f.place), 0.0);
-        d.base.rgb = surfaceColour(d, dot(d.base.rgb, t.point(w / (w.x + w.y + w.z))) + d.params.y);
+        if (d.meta.w != 0u) {
+            float3 w = max(t.shares(float2(p) + f.place, pictureSize()), 0.0);
+            d.base.rgb = surfaceColour(d, dot(d.base.rgb, t.point(w / (w.x + w.y + w.z))) + d.params.y);
+        }
+        float3 leant;
+        if (hasImages(d) && wearImages(d, SHADED->draws, t, float2(p) + f.place, pictureSize(), leant)) {
+            normal = normalize(leant);
+            if (t.front == (d.meta.y != 0u)) normal = -normal;
+        }
     }
+    holdMaterial(d);
     if (!f.lit) return float4(roundHalf3(d.base.rgb), 0.0);
     const float3 at = surfacePoint(lit->camera, p, f);
     const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at) : SHADED->step[0].camBack.xyz;
-    const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, f.normal, toEye);
-    const Arriving arriving = { lit->shares, f, p };
-    return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, arriving)), 1.0);
+    const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, toEye);
+    const Arriving arriving = { lit->shares, f, p, leansBy(d) };
+    return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, 1.0 - d.params.z, arriving)), 1.0);
 }
 
 // The colours of a pixel's four samples; `background`, which is display-linear, where nothing opaque is. And of the

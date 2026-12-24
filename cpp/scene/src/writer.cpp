@@ -63,6 +63,14 @@ void collapse(std::vector<Mat4>& v) {
   if (std::all_of(v.begin(), v.end(), [&](const Mat4& m) { return same_bits(m, v[0]); })) v.resize(1);
 }
 
+/// The surface's u, v on an image that `place` puts there, its first row at 0. One with no width or height is its middle.
+Affine2 to_image(const Affine2d& p) {
+  const double det = p[0] * p[3] - p[1] * p[2];
+  if (det == 0 || !std::isfinite(1 / det)) return {0, 0, 0, 0, 0.5f, 0.5f};
+  const double a = p[3] / det, b = -p[1] / det, c = -p[2] / det, d = p[0] / det;
+  return {f32(a), f32(-b), f32(c), f32(-d), f32(-(a * p[4] + c * p[5])), f32(1 + b * p[4] + d * p[5])};
+}
+
 // -- the anchor step (frame_snapshot.cpp anchor, rebase, rebased) -------------------------------
 
 std::array<double, 2> anchor(const eval::Mat4& w) {
@@ -2781,6 +2789,15 @@ std::optional<Draw3> Writer::draw3d(std::uint32_t i) {
     d.color_by = ValueColor{by.value, by.low, by.high, kept_list(make_stop_list(std::move(stops), by.interpolation, false)), share};
   }
   d.translucent = alpha < 1.0f;
+  const bool unlit = p.domain == S::RadiometricDomain::DisplayReferred;
+  for (std::size_t k = 0; k < p.maps.size(); ++k) {
+    const eval::NodePrep::MapPrep& m = p.maps[k];
+    if (unlit && m.kind != S::SurfaceMapKind::Color && m.kind != S::SurfaceMapKind::Cut) continue;
+    d.maps.push_back({m.kind, m.paint->data, to_image(n.paints->maps[k].place), m.paint->wrap_u, m.paint->wrap_v, m.paint->pixelated, m.alpha, m.uv_set, m.strength});
+    if (m.kind == S::SurfaceMapKind::Cut) d.cut = p.cut;
+    d.translucent = d.translucent || m.alpha;
+    if (m.alpha) d.material.base_color[3] = f32(n.opacity);  // held to 0 .. 1 once the image's is multiplied in
+  }
   d.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
   if (d.domain == S::RadiometricDomain::DisplayReferred) {  // drawn unlit: these show nothing
     d.material.metalness = 0;

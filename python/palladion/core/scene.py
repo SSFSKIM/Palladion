@@ -31,6 +31,7 @@ from palladion.ir.builder import builder
 from palladion.ir.diagnostics import DiagnosticError
 
 from . import lighting
+from . import meshes
 from . import nodes as N
 from . import shaders
 from . import timing as T
@@ -1090,19 +1091,44 @@ class _Emitter:
                 fb.ParametricSurfaceAddVSamples(b, n.samples[1])
                 st, src = fb.SurfaceSource.ParametricSurface, fb.ParametricSurfaceEnd(b)
             else:
-                shared = tuple(map(id, n.mesh))  # of arrays that the scene's nodes keep alive
+                # What images lie by, where there are some: the same mesh without any keeps its bytes.
+                by_normal = [m for m in n.maps if m.kind == "normal"]
+                skin = (n.uvs, n.uvs2, n.tangents if by_normal else None) if n.maps else (None, None, None)
+                made = bool(by_normal and n.tangents is None and (n.uvs, n.uvs2)[by_normal[0].uv_set] is not None)
+                # of arrays that the scene's nodes keep alive
+                shared = (*map(id, n.mesh), *(a is not None and id(a) for a in skin), made and by_normal[0].uv_set + 1)
                 r = self._mesh_index.get(shared)
                 if r is None:
                     positions, indices, normals = n.mesh
+                    if made:
+                        positions, indices, normals, *skin = meshes.with_tangents(n.mesh, skin, by_normal[0].uv_set)
                     fields = [(fb.MeshDataAddPositions, positions), (fb.MeshDataAddIndices, indices)]
                     if normals.size:  # none: no field, so a flat mesh's bytes are what they were before it
                         fields.append((fb.MeshDataAddNormals, normals))
+                    fields += [(add, a) for add, a in zip((fb.MeshDataAddUvs, fb.MeshDataAddUvs2, fb.MeshDataAddTangents), skin,
+                                                          strict=True) if a is not None]
                     r = self._mesh_index[shared] = self.resource(self._flat_resource(fb.MeshDataStart, fields,
                                                                                      fb.MeshDataEnd))
                 fb.MeshResourceStart(b)
                 fb.MeshResourceAddData(b, fb.CreateResourceRef(b, r))
                 st, src = fb.SurfaceSource.MeshResource, fb.MeshResourceEnd(b)
             by = self.color_by(n.color_by) if n.color_by is not None else None
+            maps = None
+            if n.maps:
+                each = []
+                for m in sorted(n.maps, key=lambda m: N.SURFACE_MAPS[m.kind]):
+                    use = self.paint_use(n, m.paint)
+                    fb.SurfaceMapStart(b)
+                    fb.SurfaceMapAddKind(b, N.SURFACE_MAPS[m.kind])
+                    fb.SurfaceMapAddPaint(b, use)
+                    fb.SurfaceMapAddUvSet(b, m.uv_set)
+                    fb.SurfaceMapAddStrength(b, m.strength)
+                    fb.SurfaceMapAddAlpha(b, m.alpha)
+                    each.append(fb.SurfaceMapEnd(b))
+                fb.SurfaceStartMapsVector(b, len(each))
+                for m in reversed(each):
+                    b.PrependUOffsetTRelative(m)
+                maps = b.EndVector()
             lines = None
             if n.lines is not None:
                 fb.SurfaceLinesStart(b)
@@ -1122,6 +1148,10 @@ class _Emitter:
                 fb.SurfaceAddLines(b, lines)
             if not n.casts_shadows:
                 fb.SurfaceAddCastsShadows(b, False)
+            if maps is not None:
+                fb.SurfaceAddMaps(b, maps)
+                if n.cut:
+                    fb.SurfaceAddCut(b, n.cut)
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Camera):
             fb.CameraStart(b)
@@ -1312,6 +1342,8 @@ class _Emitter:
         fb.ImagePaintAddData(b, fb.CreateResourceRef(b, r))
         fb.ImagePaintAddPixelated(b, n.pixelated)
         fb.ImagePaintAddTinted(b, n.tinted)
+        fb.ImagePaintAddWrapU(b, n.wrap[0])
+        fb.ImagePaintAddWrapV(b, n.wrap[1])
         return n.KIND, fb.ImagePaintEnd(b)
 
     def layout_table(self, table: str, members: dict) -> int:

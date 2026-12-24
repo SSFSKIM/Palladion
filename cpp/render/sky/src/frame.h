@@ -47,7 +47,8 @@ KeyPlace key_place(const scene::KeyView&, std::uint32_t width, std::uint32_t hei
 void put_points(Frame&);
 /// All that a node's kernels read in its first slot, from its context; its third is the list of surfaces that ask alone.
 void put_frame(const graph::CpuContext&, const Quality&);
-/// By draw, what a translucent caster lets through; empty where none is.
-std::vector<float> lets_through(const scene::Scene3&);
+/// By draw, what a translucent caster takes of the light that crosses a side of it: 1 << 20 for each half, 1 << 30 for all.
+/// Empty where none is.
+std::vector<std::uint32_t> taken_by(const scene::Scene3&);
 
 }  // namespace palladion::render::sky

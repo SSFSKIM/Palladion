@@ -170,7 +170,7 @@ TEST(SceneAround, GlassIsWhatIsNeverOpaque) {
   const auto pane = s.thing(0, 0, 1), late = s.thing(0, 0, 2), solid = s.thing(0, 0, 3), inside = s.thing(0, 0, 4), covered = s.thing(0, 0, 5);
   s.base(pane, P::Opacity, constant({.3})), want[pane + 1] = true;
   fades(late, .4), s.base(late, P::Opacity, constant({.4})), want[late + 1] = true;
-  fades(solid, 1), want[solid + 1] = false;
+  fades(solid, 1.25), want[solid + 1] = false;  // past one, as an overshooting ease goes: opaque there
   // Below one that fades, by its own.
   s.pkg->composition->nodes[inside]->parent = std::int32_t(solid), s.base(inside, P::Opacity, constant({.5})), want[inside + 1] = true;
   s.pkg->composition->nodes[covered]->parent = std::int32_t(solid), want[covered + 1] = false;
@@ -183,6 +183,8 @@ TEST(SceneAround, GlassIsWhatIsNeverOpaque) {
     std::size_t clear = 0;
     for (const Draw3& draw : d->scene3->draws) {
       clear += draw.translucent;
+      EXPECT_EQ(draw.translucent, draw.material.base_color[3] < 1) << f << ": " << draw.entity;
+      EXPECT_LE(draw.material.base_color[3], 1) << f << ": " << draw.entity;
       EXPECT_EQ(draw.glass, draw.translucent && want.at(draw.entity)) << f << ": " << draw.entity;
     }
     EXPECT_EQ(clear, f == 40 ? 5u : 3u);
