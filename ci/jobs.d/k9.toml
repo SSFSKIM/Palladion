@@ -73,12 +73,13 @@ timeout = 20
 
 [[job]]
 # FD15's decode-and-compare on scenes (G4), K9's entry of encode-check: every scene of
-# examples/SUPPORTED encoded by the daemon with no frame cache, under the backend's validation:
-# the hardware stream on the zero-copy path (no frame byte read on the CPU) decoded and judged
-# against the GPU conversion's NV12 under `decode-scene` (frame count and timestamps exact, every
-# plane at least 35 dB), the readback stream bit for bit the raw frames, and the negative
-# controls (a wrong frame, a dropped frame, a changed byte) caught
-# (examples/tools/encode_check.py). Streams stay on the host; the artifacts are the reports.
+# examples/SUPPORTED made into a video by `palladion master` with no frame cache, under the
+# backend's validation: the lossless video bit for bit the raw frames, the hardware one on the
+# zero-copy path (no frame byte read on the CPU) decoded and judged against the lossless one's
+# frames, converted to its samples on the CPU, under `decode-scene` (frame count and timestamps
+# exact, every plane at least 35 dB), and the negative controls (a wrong frame, a dropped frame,
+# a changed byte) caught (examples/tools/encode_check.py). Videos stay on the host; the artifacts
+# are the reports.
 name = "encode-check"
 hosts = ["mac", "l4"]
 needs = ["build"]
