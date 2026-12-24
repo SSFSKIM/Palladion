@@ -17,6 +17,7 @@
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
+#include "images_step.h"
 #include "tile_step.h"
 
 namespace palladion::render::view3d::tile_step {
@@ -216,8 +217,8 @@ void record(RecordContext& c) {
   const U surfaces = More + (ids ? 2 : 0), k = c.nodes.front()->params[2].u;
   abi::Raster push{};
   push.step = addr(StepUse), push.draws = addr(DrawsUse), push.counter = addr(CountersUse), push.nodes = addr(NodesUse);
-  if (!parts::draw_meshes(c, *e, c.pipelines[Solid], c.pipelines[SolidCut], push, f, v.opaque, surfaces, k)) return;
-  if (!parts::draw_meshes(c, *e, c.pipelines[Layer], nullptr, push, f, v.translucent, surfaces, k)) return;
+  if (!parts::draw_meshes(c, *e, images_step::of_draws(c.pipelines, Solid, SolidCut), push, f, v.opaque, surfaces, k)) return;
+  if (!parts::draw_meshes(c, *e, images_step::of_draws(c.pipelines, Layer), push, f, v.translucent, surfaces, k)) return;
   if (!v.glyphs.empty()) {
     push.glyphs = addr(GlyphsUse), push.curves = addr(CurvesUse), push.words = addr(WordsUse);
     const U vertices = U(v.glyphs.size() * 6);
@@ -284,6 +285,7 @@ Implementation member(const Implementation& like, ViewStorage storage) {
   x.cpu = upload;
   x.record = record;
   x.judge = judge;
+  images_step::with_images(x);
   return i;
 }
 
