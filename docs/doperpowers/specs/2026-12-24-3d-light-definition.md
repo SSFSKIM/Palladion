@@ -16,6 +16,7 @@ Light arrives once: no surface lights another *(choice)*. All light is multiplie
 - `B(v) = 1 + f0 (1/W − 1) √W / (1 − f0 (1 − √W))`, the light that bounces more than once between the slopes *(choice; within 0.008 of the light, rms, of rays that bounce until they leave)*. `W(v)` is what one bounce sends back of an even light with `F = 1`, the integral of `D V n·l` over the half sphere.
 - `matte = d/π · (1 − E(v))`, where `E(v)` is the integral of `mirrored` over the half sphere: the matte part gets what the first bounce leaves, for every kind of light *(choice, as OpenPBR layers a gloss over a matte base)*.
 - A surface that is not `double_sided` is not seen from behind. A mesh's front is its local front carried along by the transform, a mirroring one too (as in glTF); a formula's is that of `S_u × S_v`.
+- Base colour (each channel, linear), metalness, roughness and opacity are held to 0 to 1 and emission to 0 and up before anything else: the finished value at the point, after the tween or formula and after a corner's or an image's value is multiplied in.
 - A mesh's colours are mixed between corners in linear light, and `ColorByShare` mixes the palette's colour with `BaseColor` in linear light. A display-referred surface shows its base colour and no emission.
 - Near and far cut what the camera sees, by depth along its axis, and nothing that is in light's way. Of two opaque surfaces at one depth the later in node order is on top.
 
