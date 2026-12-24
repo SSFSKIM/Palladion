@@ -59,7 +59,7 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # presence take the same through EdgePrep::each_value).
 # C2 read (light on a painted surface): a form's light waits for the paint under it as its user would (NodePrep::each_paint
 # has both).
-read_graph	202e97afa8f3f32378c8419df252816c
+read_graph	26109924694ced95312bf774875db74b
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

@@ -172,7 +172,7 @@
 // A form's record: the header; for each square cell of pixels where its pieces begin in the list and how many they are; the
 // list, in the form's order; the pieces; and the lights. Words from the record's start; binary32 unless said. The form's
 // space is that of its marks, y up.
-#define FORM_HEADER 48
+#define FORM_HEADER 52
 #define FORM_TURN 0       // what the form's x, then y, gain by a pixel along x, then along y
 #define FORM_FROM 4       // x and y at pixel 0
 #define FORM_MELT 6
@@ -193,8 +193,11 @@
 #define FORM_COUNT 31     // of lights
 #define FORM_SHIFT 32     // a cell is 1 << that many pixels wide
 #define FORM_UNDER 33     // whole: 1 where the lights lie on a paint of its own, whose row is FORM_ROW; else on FORM_BASE
+#define FORM_CASTERS 34   // the capsules that shade it, a whole four of words
+#define FORM_CAST_LIST 35 // the list of those that LIGHT_CAST's cells name
 #define FORM_SHADE 36     // red, green and blue of what lies under all lights: that times (b + the fourth s), see LIGHT_FACTOR
 #define FORM_ROW 40       // PAINT_WORDS
+#define FORM_CAST 48      // of their shadow: 1 / its softness; what is left where the way is none, and what a unit of it takes; how high its places are lifted
 // A piece.
 #define PIECE_WORDS 16
 #define PIECE_FROM 0      // the first mark: x, y, z, r. A picture: whole, its place in fours of words, -, the height of 0, and what 1 adds
@@ -212,8 +215,16 @@
 #define FORM_STEEP_IN 5.0625f   // its square,
 #define FORM_STEEP_OUT 6.0625f  // that and one,
 #define FORM_STEEP_AT 2.46221445f  // and that one's root
+// A capsule that shades it, in its caster's space at the scale of the form's, its heights over its flattening, so that it is round.
+#define CAST_WORDS 16
+#define CAST_TURN 0       // what x, then y, there gain by the form's x, then by its y
+#define CAST_FROM 4       // the first mark: x, y, z, r, the form's place 0 being 0 there
+#define CAST_BY 8         // the way to the second
+#define CAST_PER 12       // 1 / the square of that way's length; 0 of a ball
+#define CAST_HIGH 13      // what z gains by a height of the form's
+#define CAST_ALPHA 14     // how much of it is there
 // A light.
-#define LIGHT_WORDS 20
+#define LIGHT_WORDS 24
 #define LIGHT_LAMP 0      // x, y, z
 #define LIGHT_AT 3
 #define LIGHT_SOFTNESS 4
@@ -232,6 +243,9 @@
 #define LIGHT_ADD 2u
 #define LIGHT_ON_BASE 4u   // its colour is of the paint under it; its list gives its alpha
 #define LIGHT_FACTOR 16    // that colour: red, green and blue times (b + the fourth s), b the paint's own colour in linear light, s = min(1, 20 Y(b))^2
+#define LIGHT_SHADOWED 20  // how much of it a shadow takes
+#define LIGHT_CAST 21      // whole: 0 where nothing shades it, or where the cells begin that say, for each cell of the form's, where the capsules
+                           // that can shade it from this lamp begin in the list, and how many they are
 
 // A soft edge's record: the header; for each square cell of pixels where its pieces begin in the list, and how many they are
 // << 8 | the winding at its middle + 128; the list, in the outline's order; the pieces, two ends each in pixels, y down; and
