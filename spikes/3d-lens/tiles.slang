@@ -192,7 +192,8 @@ void put(uint list, uint tile) { uint n; InterlockedAdd(box()->list[4u * list + 
 [shader("compute")] [numthreads(1, 1, 1)]
 void csCount() {
     if (p.a.x == 0u) *box()->glints = 0.0;
-    for (uint k = 0; k < 5u; ++k) { const uint per = k < 2u || k == 4u ? 256u : 256u >> (2u * (k - 1u)); if (p.a.x == 0u) box()->list[4u * k + 3u] = 0u; box()->list[4u * k] = (box()->list[4u * k + 3u] * per + 63u) / 64u, box()->list[4u * k + 1u] = 1u, box()->list[4u * k + 2u] = 1u; }
+    if (p.a.x == 1u) box()->list[23] = min(*(uint*)box()->glints, kGlints);
+    for (uint k = 0; k < 6u; ++k) { const uint per = k == 5u ? 1u : k < 2u || k == 4u ? 256u : 256u >> (2u * (k - 1u)); if (p.a.x == 0u) box()->list[4u * k + 3u] = 0u; box()->list[4u * k] = (box()->list[4u * k + 3u] * per + 63u) / 64u, box()->list[4u * k + 1u] = 1u, box()->list[4u * k + 2u] = 1u; }
 }
 uint apart1(uint v) { v &= 0x55u; v = (v | v >> 1) & 0x33u; return (v | v >> 2) & 0xfu; }                                                    // Morton's order
 bool pixel(uint t, uint list, uint side, out uint2 tile, out uint2 xy) {                                                              // the thread's tile and pixel (of `side` to a tile)
@@ -384,6 +385,9 @@ void csGlint(uint3 i : SV_DispatchThreadID, uint k : SV_GroupIndex) {
     if (k == 0u) for (uint m = 0; m < 2u; ++m) {
         if (gTop[m] == 0u) continue;
         const int2 corner = int2(i.xy), top = corner + int2(gTop[m] & 7u, gTop[m] >> 3 & 7u); const Seen t = seen(top, m == 1u);          // what the brightest pixel shows, and what stands and turns as it does
+#if MOVES == 1
+        if (m == 1u && tex[p.c.z].Load(int3(top, 0)).y > 0.0) continue;                                    // what a thing mirrors that moves by itself comes and goes
+#endif
         float3 light = 0.0; float2 at = 0.0; float3 wide = 0.0; float all = 0.0, disc = 0.0; float4 D = 0.0;
         for (uint j = 0; j < 64u; ++j) {
             if (gMuch[m][j] <= 0.0) continue;
@@ -408,21 +412,22 @@ void csGlint(uint3 i : SV_DispatchThreadID, uint k : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     for (uint m = 0; m < 2u; ++m) { const float w = gMuch[m][k] * gKeep[m]; if (w > 0.0) { const uint at = m == 1u ? p.c.x : p.b.x; const float4 x = img[at][i.xy]; img[at][i.xy] = float4(x.rgb * (1.0 - w), x.a); } }
 }
-// 11: which tiles each reaches, by way of tiles of 128 px (a.x 1: these); list 4: the tiles that have any
-static const uint kWide = 1023u;                                                                       // of a tile of 128 px
-bool reaches(uint k, float2 mid, float half_) {
-    const Glint g = *glint(k); const float3 r = g.round; const float2 reach = sqrt(float2(r.z, r.x) / (r.x * r.z - r.y * r.y)) + 0.5 + 1.8 * sqrt(g.wide.xz) + 0.5 * abs(g.way);
-    return all(abs(g.at - mid) - half_ <= reach);
-}
-uint* wide_(uint2 at) { return (uint*)(box()->glints + 1 + 5u * kGlints) + (kMost + 1u) * ((p.size.x + 15u) / 16u) * ((p.size.y + 15u) / 16u) + (kWide + 1u) * (at.y * ((p.size.x + 127u) / 128u) + at.x); }
-[shader("compute")] [numthreads(8, 8, 1)]
+// 11: which tiles each reaches. A thread a record, list 5; then (a.x 1) a thread a tile: its records in order, whatever thread came first; list 4: the tiles that have any
+[shader("compute")] [numthreads(64, 1, 1)]
 void csSow(uint3 i : SV_DispatchThreadID) {
-    const uint size = p.a.x == 1u ? 128u : 16u; if (any(i.xy >= (p.size + size - 1u) / size)) return;
-    const float2 mid = (float2(i.xy) + 0.5) * float(size); uint n = 0u;
-    if (size == 128u) { uint* to = wide_(i.xy); const uint all = min(*(uint*)box()->glints, kGlints); for (uint k = 0; k < all; ++k) if (reaches(k, mid, 64.0)) { if (n < kWide) to[1u + n] = k; ++n; } to[0] = min(n, kWide); return; }
-    uint* from = wide_(i.xy / 8u); uint* to = sown(i.xy); const uint all = from[0];
-    for (uint j = 0; j < all; ++j) { const uint k = from[1u + j]; if (reaches(k, mid, 8.0)) { if (n < kMost) to[1u + n] = k; ++n; } }
-    to[0] = n; if (n > 0u) put(4u, i.x | i.y << 16);
+    if (i.x >= min(*(uint*)box()->glints, kGlints)) return;
+    const Glint g = *glint(i.x); const float3 r = g.round; const float2 reach = sqrt(float2(r.z, r.x) / (r.x * r.z - r.y * r.y)) + 0.5 + 1.8 * sqrt(g.wide.xz) + 0.5 * abs(g.way);
+    const int2 most = int2((p.size + 15u) / 16u) - 1, from = clamp(int2(floor((g.at - reach) / 16.0)), int2(0), most), to = clamp(int2(floor((g.at + reach) / 16.0)), int2(0), most);
+    for (int y = from.y; y <= to.y; ++y) for (int x = from.x; x <= to.x; ++x) {
+        const float2 d = max(abs(g.at - (float2(x, y) * 16.0 + 8.0)) - 8.0, 0.0); const float2 h = d - min(d, 0.5 + 1.8 * sqrt(g.wide.xz) + 0.5 * abs(g.way)); if (h.x * h.x / (reach.x * reach.x) + h.y * h.y / (reach.y * reach.y) > 1.0) continue;
+        uint* its = sown(uint2(x, y)); uint n; InterlockedAdd(its[0], 1u, n); if (n < kMost) its[1u + n] = i.x;
+    }
+}
+[shader("compute")] [numthreads(8, 8, 1)]
+void csSown(uint3 i : SV_DispatchThreadID) {
+    if (any(i.xy >= (p.size + 15u) / 16u)) return;
+    uint* its = sown(i.xy); if (p.a.x == 0u) { its[0] = 0u; return; }
+    if (its[0] > 0u) put(4u, i.x | i.y << 16);
 }
 // 12: their light. a.x: out; c.w: tiles
 [shader("compute")] [numthreads(64, 1, 1)]

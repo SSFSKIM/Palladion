@@ -180,7 +180,7 @@ inline void Study::form(const std::string& kind, const std::string& name, std::m
       s.a[0] = pool[22].slot, s.f[3] = number("wide", 1), run(c, file, "csHold", s, tw, th, base); if (shut) run(c, file, "csGo", s, tw / 8 + 1, th / 8 + 1, base);
       s.a[1] = pool[19].slot, s.f[0] = number("reach", 130), s.f[1] = number("every", 8), s.f[2] = number("more", 20), run(c, file, "csReach", s, tw / 8 + 1, th / 8 + 1, base);
       std::swap(s.a[0], s.a[1]), run(c, file, "csClass", s, tw / 8 + 1, th / 8 + 1);
-      if (glint > 0) { Push z = s; z.a[0] = 1, run(c, file, "csSow", z, tw / 64 + 1, th / 64 + 1), z.a[0] = 0, run(c, file, "csSow", z, tw / 8 + 1, th / 8 + 1); }
+      if (glint > 0) { Push z = s; z.a[0] = 0, run(c, file, "csSown", z, tw / 8 + 1, th / 8 + 1), z.a[0] = 1, run(c, file, "csCount", z, 1, 1), run(c, file, "csSow", z, 5, 0), run(c, file, "csSown", z, tw / 8 + 1, th / 8 + 1); }
       run(c, file, "csCount", s, 1, 1);
       mark(c, "tiles");
       s.a[0] = pool[15].slot, s.a[1] = pool[16].slot, s.a[2] = pool[17].slot, s.step = pool[18].slot | pool[20].slot << 8 | pool[21].slot << 16;
