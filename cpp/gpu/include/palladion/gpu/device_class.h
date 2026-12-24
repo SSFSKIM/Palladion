@@ -103,6 +103,7 @@ struct RayFacts {
     uint32_t structureAlign = 0;  // a structure's offset in its slot is a multiple of it (at most 256 on Vulkan)
     uint32_t scratchAlign = 0;    // so is a build's scratch offset
     uint32_t instanceBytes = 0;   // one instance's record in a top-level build's Stream slot
+    bool absentInstances = false;  // a record of no structure is left out of a build that a kernel wrote it for (palladion.gpu.rays, writeNoInstance)
     uint32_t maxGeometries = 0;   // sets of triangles in one bottom-level structure
     uint64_t maxTriangles = 0;    // in one bottom-level structure
     uint64_t maxInstances = 0;    // in one top-level structure
