@@ -1,7 +1,7 @@
 """Corpus cases whose bare errors are named refusals (MANIM_FORM_UNSUPPORTED or
 MORPH_DUPLICATE_MEMBER) at the author's line, each with its remedy applied as worded and
-built. The scenes are the corpus's own (`gen0200`, `gen0484`, `own0351`, `gen0063`,
-`own0113`), written out."""
+built. Most are the corpus's own scenes (`gen0484`, `own0351`, `gen0063`, `own0113`),
+written out."""
 
 from __future__ import annotations
 
@@ -26,26 +26,24 @@ def _refused(build, cls, code: str, match: str, item):
     return e
 
 
-def test_two_replacements_by_one_object_at_once_name_the_start_that_builds() -> None:
+def test_two_changes_into_one_object_at_once_name_the_two_forms_that_build() -> None:
     from palladion.timeline.shapes import ShapeOrder
 
-    def case(remedy: bool):
+    def case(change, how: str):
         s = Scene(fps=30)
-        x0, x1, x2, t1, t2 = Circle(), Square(), Star(), Square(), Circle()
-        g0 = VGroup(x1)
-        s.add(x1)
-        i_a3 = LaggedStart(FadeTransform(x1, t2))
-        i_a5 = LaggedStart(ReplacementTransform(x1, x2))
-        i_a6, i_a7 = ReplacementTransform(g0, x2), TransformFromCopy(g0, x2)
-        i_a8 = Sequential(i_a6, i_a7) if remedy else AnimationGroup(i_a6, i_a7)  # the remedy as worded
-        s.timeline = Sequential(FadeTransform(x0, t1), i_a3, i_a5, i_a8)
-        return s, i_a7
+        a, b, t = Square(), Dot(), Star()
+        s.add(a, b)
+        first, second = ReplacementTransform(a, t), change(b, t.copy() if how == "a copy" else t)
+        s.timeline = Sequential(Sequential(first, second) if how == "later" else Parallel(first, second))
+        return s, second
 
-    s, item = case(False)
-    _refused(s.to_wire, ShapeOrder, "MANIM_FORM_UNSUPPORTED",
-             r"ReplacementTransform at .* and TransformFromCopy at .* begin at once and both change the shape of Star.*"
-             r"Start one of them later, or change a copy", item)
-    case(True)[0].to_wire()
+    for change in (ReplacementTransform, TransformFromCopy):
+        s, item = case(change, "at once")
+        _refused(s.to_wire, ShapeOrder, "MANIM_FORM_UNSUPPORTED",
+                 rf"ReplacementTransform at .* and {change.__name__} at .* begin at once and both change the shape of "
+                 r"Star.*Start one of them later, or change a copy", item)
+        for how in ("later", "a copy"):
+            case(change, how)[0].to_wire()
 
 
 def test_an_animation_of_an_object_never_on_screen_names_add_which_builds() -> None:
