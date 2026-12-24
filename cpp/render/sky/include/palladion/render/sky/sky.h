@@ -65,7 +65,7 @@ inline constexpr char kSkyLight[] = "engine.sky_light";
 struct Quality {
   std::uint32_t lines, shared, own;
 };
-inline constexpr Quality kQualities[] = {{1080, 4, 16}, {0, 4, 16}, {540, 4, 16}, {1080, 4, 32}, {1080, 2, 16}};
+inline constexpr Quality kQualities[] = {{1080, 4, 16}, {0, 4, 16}, {540, 4, 16}, {1080, 4, 32}, {1080, 2, 16}, {270, 4, 16}};
 std::string group_of(const Quality&);  // "1080.4.16"
 /// What the key views' sides are divided by under a preset.
 std::uint32_t divide_of(const graph::ResolvedPreset&);
