@@ -1,0 +1,91 @@
+#include "lobe.h"
+
+namespace palladion::reference::scene {
+
+Lobe::Lobe(double roughness, int places, int rings, int sectors) : alpha_(std::max(roughness * roughness, 0.002)), a2_(alpha_ * alpha_) {
+  table_.resize(std::size_t(places));
+  for (int i = 0; i < places; ++i) {
+    const double x = double(i) / (places - 1);
+    table_[std::size_t(i)] = integrate(kLeastFacing + (1 - kLeastFacing) * x * x, rings, sectors);
+  }
+}
+
+double Lobe::shape(const Vec& v, double nv, const Vec& l) const {
+  if (!(l.z > 0)) return 0;
+  const Vec h = v + l;
+  const double hh = dot(h, h);
+  if (!(hh > 0)) return 0;
+  // D = a2 / (pi ((n·h)² (a2 − 1) + 1)²), with 1 − (n·h)² taken from h's sides so that nothing cancels.
+  const double c2 = h.z * h.z / hh, s2 = (h.x * h.x + h.y * h.y) / hh, q = c2 * a2_ + s2;
+  const double d = a2_ / (kPi * q * q);
+  const double visible = 0.5 / (l.z * std::sqrt(nv * nv * (1 - a2_) + a2_) + nv * std::sqrt(l.z * l.z * (1 - a2_) + a2_));
+  return d * visible * l.z;
+}
+
+namespace {
+/// The slope's normal for a place on the unit disc.
+Vec normal_at(const Vec& v, double alpha, double t1, double t2) {
+  const Vec vh = unit({alpha * v.x, alpha * v.y, v.z});
+  const double side = vh.x * vh.x + vh.y * vh.y;
+  const Vec x = side > 0 ? Vec{-vh.y, vh.x, 0} / std::sqrt(side) : Vec{1, 0, 0}, y = cross(vh, x);
+  const double s = 0.5 * (1 + vh.z);
+  t2 = (1 - s) * std::sqrt(std::max(0.0, 1 - t1 * t1)) + s * t2;
+  const Vec n = x * t1 + y * t2 + vh * std::sqrt(std::max(0.0, 1 - t1 * t1 - t2 * t2));
+  return unit({alpha * n.x, alpha * n.y, std::max(1e-12, n.z)});
+}
+}  // namespace
+
+Vec Lobe::direction(const Vec& v, Pair p) const {
+  const double r = std::sqrt(p.a), turn = 2 * kPi * p.b;
+  const Vec h = normal_at(v, alpha_, r * std::cos(turn), r * std::sin(turn));
+  return h * (2 * dot(v, h)) - v;
+}
+
+double Lobe::density(const Vec& v, const Vec& l) const {
+  const Vec h = v + l;
+  const double hh = dot(h, h);
+  if (!(hh > 0)) return 0;
+  const double q = (h.z * h.z * a2_ + h.x * h.x + h.y * h.y) / hh;
+  // D G1(v) / (4 n·v), G1 = 2 n·v / (n·v + sqrt(a2 + (1 − a2) n·v²))
+  return a2_ / (kPi * q * q) * 0.5 / (v.z + std::sqrt(a2_ + (1 - a2_) * v.z * v.z));
+}
+
+Lobe::Sent Lobe::integrate(double nv, int rings, int sectors) const {
+  // Over the slopes seen from v: the integrand is what the density leaves, G2 / G1. The disc's radius is a sine, so that
+  // its rim is smooth, and its two halves in t1 are alike.
+  const Vec v{std::sqrt(std::max(0.0, 1 - nv * nv)), 0, nv};
+  Sent out;
+  for (int i = 0; i < rings; ++i) {
+    // Closer together towards the rim, where a narrow lobe's steepest slopes send light under the surface.
+    const auto radius = [&](double k) { return std::sin((1 - std::pow(1 - k / rings, 3)) * kPi / 2); };
+    const auto inside = [&](int k) { return radius(k) * radius(k); };
+    const double r = radius(i + 0.5), weight = (inside(i + 1) - inside(i)) / sectors;
+    for (int j = 0; j < sectors; ++j) {
+      const double turn = ((j + 0.5) / sectors - 0.5) * kPi;
+      const Vec h = normal_at(v, alpha_, r * std::cos(turn), r * std::sin(turn));
+      const double vh = dot(v, h);
+      const Vec l = h * (2 * vh) - v;
+      if (!(l.z > 0)) continue;
+      const double g = 2 * l.z * (nv + std::sqrt(a2_ + (1 - a2_) * nv * nv)) /
+                       (2 * (l.z * std::sqrt(nv * nv * (1 - a2_) + a2_) + nv * std::sqrt(l.z * l.z * (1 - a2_) + a2_)));
+      const double e = 1 - vh, e2 = e * e;
+      out.all += weight * g, out.edge += weight * g * e2 * e2 * e;
+    }
+  }
+  return out;
+}
+
+Lobe::Sent Lobe::sent(double nv) const {
+  const double x = std::sqrt(std::clamp((nv - kLeastFacing) / (1 - kLeastFacing), 0.0, 1.0)) * double(table_.size() - 1);
+  const std::ptrdiff_t n = std::ptrdiff_t(table_.size()), i = std::clamp<std::ptrdiff_t>(std::ptrdiff_t(x) - 1, 0, n - 4);
+  const double t = x - double(i);  // the cubic through four places
+  const double w[4] = {-(t - 1) * (t - 2) * (t - 3) / 6, t * (t - 2) * (t - 3) / 2, -t * (t - 1) * (t - 3) / 2, t * (t - 1) * (t - 2) / 6};
+  Sent out;
+  for (int k = 0; k < 4; ++k) {
+    const Sent& s = table_[std::size_t(i + k)];
+    out.all += w[k] * s.all, out.edge += w[k] * s.edge;
+  }
+  return out;
+}
+
+}  // namespace palladion::reference::scene

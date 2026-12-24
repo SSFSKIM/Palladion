@@ -1,0 +1,36 @@
+// A frame drawn until it states a small enough error for each pixel.
+#pragma once
+#include <cstdint>
+#include <vector>
+
+#include "look.h"
+#include "world.h"
+
+namespace palladion::reference::scene {
+
+/// The independent parts a pixel's points fall into, from whose spread its error is taken.
+inline constexpr int kBatches = 16;
+
+struct Ask {
+  int width = 0, height = 0;
+  std::uint64_t seed = 1;
+  double tolerance = 0.25;          // the standard error sought, in codes
+  std::uint32_t least = 64;         // points of a batch, at least and at most: powers of two
+  std::uint32_t most = 16384;
+  std::uint32_t times = 1;          // as many points as were found to be needed, times this
+  std::vector<std::uint8_t> only;   // one for each pixel, or empty: the pixels to draw where not all
+  int threads = 1;
+};
+
+struct Picture {
+  int width = 0, height = 0;
+  std::vector<float> value;              // RGB, sRGB-encoded, 0 to 1; NaN where not asked for
+  std::vector<float> error;              // RGB, the standard error of each in codes
+  std::vector<std::uint32_t> samples;    // points of each pixel, all batches together
+  std::uint64_t rays = 0;
+  double seconds = 0;
+};
+
+Picture draw(const Stage& stage, const Look& look, const Ask& ask);
+
+}  // namespace palladion::reference::scene

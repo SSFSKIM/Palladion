@@ -1,0 +1,167 @@
+// pld-exact-frame: the defined picture of a package's frame, drawn slowly, with its error stated.
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <numeric>
+#include <sstream>
+#include <thread>
+
+#include "../tools/cli.h"
+#include "frame.h"
+#include "package.h"
+#include "palladion/eval/opened_package.h"
+#include "palladion/reference/image.h"
+
+using namespace palladion;
+using namespace palladion::reference;
+
+namespace {
+
+/// Rises with every change of a definition or of what is drawn.
+constexpr const char* kRenderer = "exact-3d 1";
+
+const char* kUsage =
+    "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
+    "\n"
+    "Writes DIR/picture.f32 (RGB float32, row-major from the top left, sRGB-encoded, 0 to 1, not rounded),\n"
+    "DIR/error.f32 (the standard error of each value, in codes), DIR/picture.png and DIR/record.json.\n"
+    "What it does not draw it refuses by name (exit status 3).\n"
+    "\n"
+    "  --look NAME           film, vivid or soft, in place of the scene's; none: light as it is\n"
+    "  --tolerance CODES     the standard error sought (0.25)\n"
+    "  --seed N              another seed gives an independent picture (1)\n"
+    "  --samples-times N     N times the points a pixel was found to need (1; a power of two)\n"
+    "  --most N              the most points of a pixel (262144)\n"
+    "  --only FILE           one byte a pixel, non-zero: draw it; the others are written as NaN\n"
+    "  --leave-out A,B       kinds of content to draw the frame without, named in the record:\n";
+
+struct Refused : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+
+std::string joined(const std::vector<std::string>& v) {
+  std::string s;
+  for (std::size_t i = 0; i < v.size() && i < 8; ++i) s += (i ? ", " : "") + v[i];
+  return v.size() > 8 ? s + " and " + std::to_string(v.size() - 8) + " more" : s;
+}
+
+int run(int argc, char** argv) {
+  std::string file, out, look, only;
+  std::int64_t frame = -1;
+  std::set<std::string> leave_out;
+  scene::Ask ask{.threads = int(std::max(1u, std::thread::hardware_concurrency() / 2))};
+  scene::Choices choices;
+  std::uint32_t most = 262144;
+  for (int i = 1; i < argc; ++i) {
+    const std::string a = argv[i];
+    const auto next = [&]() -> std::string {
+      if (++i >= argc) throw std::invalid_argument(a + " takes a value");
+      return argv[i];
+    };
+    if (a == "--frame") frame = std::stoll(next());
+    else if (a == "--size") {
+      if (std::sscanf(next().c_str(), "%dx%d", &ask.width, &ask.height) != 2) throw std::invalid_argument("--size takes WxH");
+    } else if (a == "--out") out = next();
+    else if (a == "--look") look = next();
+    else if (a == "--tolerance") ask.tolerance = std::stod(next());
+    else if (a == "--seed") ask.seed = std::stoull(next());
+    else if (a == "--samples-times") ask.times = std::uint32_t(std::stoul(next()));
+    else if (a == "--most") most = std::uint32_t(std::stoul(next()));
+    else if (a == "--only") only = next();
+    else if (a == "--threads") ask.threads = std::stoi(next());
+    else if (a == "--fill-reach") choices.fill_reach = std::stod(next());
+    else if (a == "--fill-lean") choices.fill_lean = std::stod(next());
+    else if (a == "--leave-out") {
+      std::stringstream s(next());
+      for (std::string k; std::getline(s, k, ',');) {
+        if (!scene::may_leave_out().contains(k)) throw std::invalid_argument("--leave-out does not know '" + k + "'");
+        leave_out.insert(k);
+      }
+    } else if (a.starts_with("--") || !file.empty()) throw std::invalid_argument("does not take " + a);
+    else file = a;
+  }
+  if (file.empty() || out.empty() || frame < 0 || ask.width < 1 || ask.height < 1) throw std::invalid_argument("needs a package, --frame, --size and --out");
+  ask.most = std::max(ask.least, most / scene::kBatches);
+
+  const auto refuse_with = [&](const ir::Diagnostics& d) {
+    std::string s = "the package was refused";
+    for (const auto& i : d.items()) s += "\n  " + i.message;
+    throw std::runtime_error(s);
+  };
+  ir::Diagnostics said;
+  const auto package = eval::OpenedPackage::open(reference::read_file(file), said);
+  if (!package) refuse_with(said);
+  const eval::SceneEvaluator* evaluator = package->evaluator(said);
+  if (!evaluator) refuse_with(said);
+  if (frame >= evaluator->duration()) throw std::invalid_argument("the scene has " + std::to_string(evaluator->duration()) + " frames");
+
+  scene::Reading reading = scene::read(package->container(), *evaluator, evaluator->grid().frame_start(frame), choices);
+  std::string refused;
+  for (const auto& [kind, nodes] : reading.undrawn)
+    if (!leave_out.contains(kind)) refused += "\n  " + kind + ": " + joined(nodes);
+  if (!refused.empty()) throw Refused("this frame holds what is not drawn yet:" + refused);
+
+  const std::size_t pixels = std::size_t(ask.width) * std::size_t(ask.height);
+  if (!only.empty()) ask.only = read_raw_u8(only, ask.width, ask.height, 1).v;
+  const scene::Look view(look.empty() ? reading.world.look : look, PALLADION_AGX_OCIO);
+  std::vector<double> roughness;
+  for (const auto& b : reading.world.bodies) roughness.push_back(b.roughness);
+  const scene::Stage stage(std::move(reading.world), ask.threads);
+  const scene::Picture picture = scene::draw(stage, view, ask);
+
+  std::filesystem::create_directories(out);
+  write_raw(out + "/picture.f32", picture.value.data(), picture.value.size() * sizeof(float));
+  write_raw(out + "/error.f32", picture.error.data(), picture.error.size() * sizeof(float));
+  ImageU8 png{ask.width, ask.height, 3, std::vector<std::uint8_t>(pixels * 3)};
+  std::uint32_t fewest = 0xFFFFFFFFu, highest = 0;
+  double points = 0;
+  std::size_t drawn = 0, above = 0;
+  for (std::size_t i = 0; i < pixels; ++i) {
+    if (!picture.samples[i]) continue;
+    ++drawn, points += picture.samples[i];
+    fewest = std::min(fewest, picture.samples[i]), highest = std::max(highest, picture.samples[i]);
+    float error = 0;
+    for (std::size_t k = 0; k < 3; ++k) png.v[i * 3 + k] = to_code(picture.value[i * 3 + k]), error = std::max(error, picture.error[i * 3 + k]);
+    above += error > ask.tolerance;
+  }
+  write_png(out + "/picture.png", png);
+
+  cli::Json j;
+  j.obj();
+  j.kv("package", package->container().package_hash.hex()).kv("scene", std::filesystem::path(file).stem().string());
+  j.kv("frame", (long long)frame).kv("width", ask.width).kv("height", ask.height);
+  j.key("shutter").obj().kv("steps", 1).kv("angle", 360).end();
+  j.kv("look", view.name()).kv("held_at_opening", true).kv("renderer", kRenderer);
+  j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean);
+  j.kv("seed", (unsigned long long)ask.seed).kv("tolerance", ask.tolerance).kv("samples_times", int(ask.times));
+  j.key("samples").obj().kv("min", drawn ? int(fewest) : 0).kv("mean", drawn ? points / double(drawn) : 0).kv("max", int(highest)).end();
+  j.kv("pixels", drawn).kv("pixels_above_tolerance", above);
+  j.key("step_change").obj().end();
+  j.key("left_out").obj();
+  for (const auto& [kind, nodes] : reading.undrawn) j.kv(kind, nodes.size());
+  j.end();
+  j.kv("rays", (unsigned long long)picture.rays).kv("seconds", picture.seconds).kv("threads", ask.threads);
+  j.end();
+  write_raw(out + "/record.json", j.text().data(), j.text().size());
+  std::printf("%zu pixels in %.1f s, %.0f points each, %.1f million rays a second; %zu above %g codes\n", drawn, picture.seconds,
+              drawn ? points / double(drawn) : 0, double(picture.rays) / picture.seconds / 1e6, above, ask.tolerance);
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    return run(argc, argv);
+  } catch (const std::invalid_argument& e) {
+    std::fprintf(stderr, "pld-exact-frame: %s\n\n%s", e.what(), kUsage);
+    for (const auto& [k, what] : scene::may_leave_out()) std::fprintf(stderr, "      %-18s %s\n", k.c_str(), what.c_str());
+    return 2;
+  } catch (const Refused& e) {
+    std::fprintf(stderr, "pld-exact-frame: %s\n", e.what());
+    return 3;
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "pld-exact-frame: %s\n", e.what());
+    return 1;
+  }
+}
