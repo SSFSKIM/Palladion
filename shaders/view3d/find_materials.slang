@@ -12,7 +12,7 @@ import palladion.gpu.bump;
 #include "shade.slang"
 #ifdef VIEW_PAINTED
 #include "lamps_of.slang"
-#include "arriving_light.slang"
+#include "painted_points.slang"
 #else
 #include "surfaces.slang"
 #endif

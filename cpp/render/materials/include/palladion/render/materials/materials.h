@@ -7,7 +7,7 @@
 // run, so that a thread seldom has nothing to do and a kernel holds one author's code alone. The lighting reads their
 // records. In a frame with painted surfaces (IPaintedSurface) both are kLitMaterials' and kWideLitMaterials', whose first pass
 // writes down what light arrives at their points too, from the lamps' shares and the light from all round
-// (shaders/view3d/arriving_light.slang). All a shader is handed and hands on is in shaders/graph/palladion/graph/material_points.slang.
+// (shaders/view3d/painted_points.slang). All a shader is handed and hands on is in shaders/graph/palladion/graph/material_points.slang.
 //
 // For Vulkan alone, as engine.surfaces is.
 #pragma once

@@ -1,0 +1,62 @@
+// What arrives at a point of a painted surface (palladion.shader's Arriving), for find_materials.slang, which writes it down for
+// the kernels round the authors' code: no package's code knows how a frame keeps its lamps' shares or its light from all round.
+// How much arrives is arriving.slang's to say. The includer has SHADED.
+#pragma once
+#include "arriving.slang"
+
+static const uint kNoLamp = 255u;
+static const uint kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20;
+
+float luminanceOf(float3 v) { return dot(v, kBright); }
+Lamp* lampsOf(Lit* lit) { return (Lamp*)(lit->camera + 1); }
+float3 toLampFrom(Lamp lamp, float3 at) { return lamp.kind == kLampRectangle || lamp.kind == kLampSphere ? normalize(lamp.at - at) : lamp.at; }
+
+// What a white matte surface sends of a lamp, all of it arriving.
+float3 matteLight(Lamp lamp, float3 at, float3 normal) {
+    Scattering s = (Scattering)0;
+    s.position = at, s.normal = s.toEye = normal, s.nv = 1.0, s.diffuse = 1.0, s.width = 1.0;
+    Lobe lobe = (Lobe)0;
+    lobe.matte = 1.0;
+    return lampLight<kLitLamps>(s, lobe, lamp).diffusePart();
+}
+
+// All that arrives at surface `s` of pixel `p`, whose shader's point is `at`; `named`: the places of the lamps that its shader
+// names among the frame's, kNoLamp for one that gives no light now. What `uses` has no bit of is left 0.
+Arriving arrivingAt(Lit* lit, int2 p, Surface s, MaterialPoint at, uint uses, uint named) {
+    Arriving o = nothingArrives();
+    // Of all lamps: 1 is what the strongest alone gives a surface square to it.
+    float strongest = 0.0;
+    uint mine = 0u;    // a bit for each lamp that is named
+    float3 sum = 0.0;  // of the light by its luminance, and its slope
+    for (uint k = 0u; k < lit->lamps; ++k) {
+        const Lamp lamp = lampsOf(lit)[k];
+        const float3 to = toLampFrom(lamp, at.position), light = matteLight(lamp, at.position, to);
+        const float strong = luminanceOf(light), facing = dot(at.normal, to), falls = luminanceOf(matteLight(lamp, at.position, at.normal));
+        strongest = max(strongest, strong);
+        const uint4 which = uint4(named, named >> 8, named >> 16, named >> 24) & 255u;
+        const bool named_here = any(which == k);
+        mine |= named_here ? 1u << k : 0u;
+        if (!named_here && (falls <= 0.0 || (uses & kUsesTogether) == 0u)) continue;
+        const Amount share = lampShare(lit, p, s, k);
+        if (falls > 0.0) {
+            const float2 turns = float2(dot(at.normalX, to), dot(at.normalY, to)) * (facing > 0.0 ? strong : 0.0);
+            sum += float3(falls * share.value, falls * share.slope + turns * share.value);
+        }
+        if (!named_here) continue;
+        [ForceUnroll] for (uint j = 0u; j < kMostLamps; ++j)
+            if (which[j] == k) o.lamps[j].arrives = share, o.lamps[j].light = light, o.lamps[j].toLamp = to;
+    }
+    [ForceUnroll] for (uint j = 0u; j < kMostLamps; ++j)
+        if ((named >> (8u * j) & 255u) == kNoLamp) o.lamps[j].toLamp = -at.normal;
+    const float one = strongest > 0.0 ? 1.0 / strongest : 0.0;
+    o.together = Amount(sum.x * one, sum.yz * one);
+    if ((uses & kUsesOpen) != 0u) o.open = openness(lit, p, s);
+    if ((uses & kUsesAround) != 0u) o.around = aroundLight(lit, p, s, at.normal);
+    if ((uses & (kUsesRest | kUsesHighlight)) == 0u) return o;
+    const Look d = lookOf(chunkOf(SHADED, s.triangle));
+    const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at.position) : SHADED->step[0].camBack.xyz;
+    const Scattering own = metalRough(d.base.rgb, d.params.x, d.emission.w, 0.0, at.position, at.normal, toEye);
+    if ((uses & kUsesRest) != 0u) o.rest = restLight(lit, p, s, mine, own);
+    if ((uses & kUsesHighlight) != 0u) o.highlight = highlight(lit, p, s, own);
+    return o;
+}
