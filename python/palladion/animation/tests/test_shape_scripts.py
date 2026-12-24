@@ -60,9 +60,19 @@ def split(curves, n):
     return np.array(out)
 
 
+def stripped(c):
+    """A contour without the curves at its end that go nowhere."""
+    n = len(c)
+    while n > 1 and np.abs(c[n - 1] - c[n - 2, 3]).max() < 1e-6:
+        n -= 1
+    return c[:n]
+
+
 def aligned(p, q):
-    """Two outlines as `Transform` pairs them, point by point."""
-    a, b = contours(p), contours(q)
+    """Two outlines as `Transform` pairs them, point by point: as they are where they have as many curves."""
+    if len(p) == len(q):
+        return p, q
+    a, b = ([stripped(c) for c in contours(s)] for s in (p, q))
     out = [], []
     for i in range(max(len(a), len(b))):
         x, y = (s[i] if i < len(s) else np.full((1, 4), s[-1][-1, -1]) for s in (a, b))
@@ -135,10 +145,10 @@ class Leaf:
 class Piece:
     def __init__(self, leaf, points, paint):
         self.leaf, self.outlines, self.paint, self.until = leaf, [(-1, lambda k: points)], paint, None
-        self.nothing = False  # a change of shape left it as nothing
+        self.nothing = None  # the frame a change of shape leaves it as nothing
 
     def there(self, k):
-        return self.until is None or self.until[0] <= k < self.until[1]
+        return (self.until is None or self.until[0] <= k < self.until[1]) and (self.nothing is None or k < self.nothing)
 
     def own(self, k):
         """Its outline in the leaf's coordinates."""
@@ -203,7 +213,7 @@ class Film:
     def change(self, leaves, target, span, *, stays, arc=0., lag=0.):
         """`leaves` into `target` (a list of leaves, which stand still)."""
         s = span.start
-        sides = [p for leaf in leaves for p in leaf.pieces if p.there(s) and not p.nothing], \
+        sides = [p for leaf in leaves for p in leaf.pieces if p.there(s)], \
             [p for leaf in target for p in leaf.pieces]
         n = max(map(len, sides))
         pairs = []
@@ -232,13 +242,16 @@ class Film:
             if copy:
                 piece = Piece(host.leaf, None, begins)
                 piece.until = s, math.inf if stays else span.end
+                for prop in PROPS:  # a colour that is given at this very instant is given to it too
+                    piece.paint[prop] += [w for w in host.paint[prop] if w[0] == s and stays]
+                self.colours += [(piece, x, t) for c, x, t in self.colours if c is host and t.start == s and stays]
                 host.leaf.pieces.append(piece)
                 piece.outlines = [(s, between)]
             else:
                 piece = host
                 piece.outlines += [(s, between)] if stays else [(s, between), (span.end, piece.outlines[-1][1])]
                 piece.paint = piece.paint if stays else begins
-            piece.nothing = stays and other_copy
+            piece.nothing = span.end if stays and other_copy else None
             for x in PROPS:
                 if not any(c is piece and y == x and t.start <= s < t.end for c, y, t in self.colours):
                     self._write(piece, x, s, progress, looks[1][j][x])  # else the colour given then keeps it
@@ -298,8 +311,8 @@ class Script:
         self.objects = [self.new() for _ in range(rng.randint(1, 3))]  # [handle, leaves]: what is in its place now
         for _, leaves in self.objects:
             self.film.show(leaves)
-        self.scene.add(*(h for h, _ in self.objects))
         self.whole = P.VGroup(*(h for h, _ in self.objects)) if len(self.objects) > 1 else None
+        self.scene.add(self.whole or self.objects[0][0])  # in it, what takes an object's place takes it in the group
         self.until = {}  # (what happens to it, object) -> the frame it is over
         for start in sorted(rng.choices(range(1, FRAMES - 12), k=rng.randint(2, 6))):
             self.act(start)
@@ -330,12 +343,14 @@ class Script:
         def busy(*kinds):
             return any(self.until.get((kind, j), 0) > start for kind in kinds for j in its)
 
-        if moves and not self.overlaps and busy("move") or what == "colour" and busy("colour") or \
+        if not self.overlaps and what != "colour" and busy("move") or what == "colour" and busy("colour") or \
                 what == "replace" and busy("move", "colour", "transform") or not moves and (
                     busy("replace") or ("starts", i, start) in self.until):
             return  # refused by name, or (moves) composed by `timeline.moves`
         for j in its:
             self.until["move" if moves else what, j] = span.end
+            if what != "colour":
+                self.until["move", j] = span.end
         self.said.append((what, its, start, span.end, rate))
         if what in ("transform", "replace"):
             self.until["starts", i, start] = 0

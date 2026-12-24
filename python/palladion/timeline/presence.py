@@ -508,6 +508,8 @@ class PresenceMixin:
         def remove(h, item: Item, iv, order: int, which: str = "end") -> None:
             for top in self._nodes_at(item, h):
                 for n in _subtree(top):  # what an owner draws leaves with it: a later frame-only
+                    if n.type_name == "Unpaired":
+                        continue  # what a change of shape draws beside a leaf goes by the leaf (`Shapes.plan`)
                     add(n, _Event(0.0, iv, which, item, order))  # return of the owner brings none of it
                     removed.add(id(n))
 

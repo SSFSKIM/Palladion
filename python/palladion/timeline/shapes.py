@@ -163,6 +163,8 @@ class Shapes:
         self._carriers: dict[int, list[Shape]] = {}  # handle id -> the Transforms of it that draw it in a group of theirs
         self._parts: dict[int, list[Pair]] = {}  # leaf id -> what a Transform draws beside it
         self._written: list[tuple] = []  # (the item, a way to write it again, its node, its property)
+        self._gone: dict[int, tuple] = {}  # id of a leaf that becomes nothing -> (its choice then, the first leaf)
+        self._begins: set[int] = set()  # the instants at which a child takes the paint it begins with
         self._order: dict[tuple, bool] = {}
         for item in compiler.items:
             if (whole := item._reshapes) is not None:
@@ -539,7 +541,8 @@ class Shapes:
             return got[1]
 
         stop = None  # (frame, interval)
-        others = [clip.interval for clip in node.clips(prop) if clip.interval is not whole]
+        others = [clip.interval for clip in node.clips(prop) if clip.interval is not whole
+                  and id(clip.interval) not in self._begins]
         if any(clip.interval is whole for clip in node.clips(prop)):
             return None
         later = [p.shape for p in self._of.get(id(node), ()) if self.began(shape.item, p.shape.item)] if prop in PAINT \
@@ -714,9 +717,9 @@ class Shapes:
             return
         c = self.compiler
         step = c.core.beat(0, label="change of shape", site=shape.item.site)
+        self._begins.add(id(step))
         c.core.constrain(shape.clock.interval.start, step.start, lo=0, hi=0, label="change of shape", site=shape.item.site)
-        value = value if len(value) > 1 else value[0]
-        node.tween(prop, start=value, to=value, during=step, site=shape.item.site)
+        node.progress(prop, lambda p, *cur: value, during=step, site=shape.item.site)
 
     def _drawn(self, end, prop: str, k: int, item) -> tuple:
         """`(value, number)`: an end's `prop` as the change begins, a number or a read held from there, and the number
@@ -741,52 +744,47 @@ class Shapes:
             node = node.parent
         return out
 
-    # -- what follows a box ---------------------------------------------------------------------------
-    def bind_live_boxes(self) -> None:
-        """What is placed by the box of an object (`x.always.next_to(eq)`) follows a part that comes or goes where it
-        stands by as much as is seen of it, from the nearest part that stays: the box would jump otherwise."""
-        coming = {}
-        for its in self._of.values():
-            if any(p.in_place for p in its):
-                coming[id(its[0].node)] = its
-        if not coming:
+    # -- the boxes that are read ----------------------------------------------------------------------
+    def bind_boxes(self) -> None:
+        """A leaf that has become nothing stands, in the box of what it belongs to, where the first leaf does, which
+        always draws something. And what is placed by the box of an object (`x.always.next_to(eq)`) follows a part
+        that comes or goes where it stands by as much as is seen of it, from the nearest part that stays: the box
+        would jump otherwise."""
+        coming = {id(its[0].node): its for its in self._of.values() if any(p.in_place for p in its)}
+        if not coming and not self._gone:
             return
         from palladion.mobject.animate import RoleBox
 
         from .view import _replace_reads
 
-        above = set()
-        for its in coming.values():
-            n = its[0].node
-            while n is not None:
-                above.add(id(n))
-                n = n.parent
+        above = {id(n) for its in coming.values() for n in _above(its[0].node)}
+
+        def edge(node, r, seen=()):
+            box = node.read_box(r.channel.removesuffix("_box"), r.component, captured=r.captured, frame=r.frame)
+            nothing, first = self._gone.get(id(node), (None, None))
+            if first is None or id(first) in seen or r.frame is not None and all(n is not r.frame for n in _above(first)):
+                return box
+            return X.where(X.eq(node.read("choice", captured=r.captured), nothing), edge(first, r, (*seen, id(node))), box)
 
         def leaf(e):
             r = e.owner
-            if e.op != X.Op.Read or not isinstance(r, RoleBox) or not r.attachment or r.captured \
-                    or r.drawing is not None or id(r.node) not in above:
+            if e.op != X.Op.Read or not r.channel.endswith("_box") or r.drawing is not None:
                 return None
-            which = r.channel.removesuffix("_box")
-
-            def edge(node):
-                return node.read_box(which, r.component, frame=r.frame)
-
-            out, stack = [], [r.node]
-            while stack:
-                n = stack.pop()
-                stack.extend(n.children)
+            if not isinstance(r, RoleBox) or not r.attachment or r.captured or id(r.node) not in above:
+                return edge(r.node, r) if id(r.node) in self._gone else None
+            out = []
+            for n in _subtree(r.node):
                 if not isinstance(n, N.DRAWS):
                     continue
-                bound = edge(n)
+                bound = edge(n, r)
                 for p in self._of.get(id(n), ()):
                     share = p.shape.at(p.shape.moving, p.index)
                     if p.in_place and p.beside is not None:
                         share = X.minimum(X.maximum(share if p.source.faded else 1.0 - share, 0.0), 1.0)
-                        near = edge(p.beside)
+                        near = edge(p.beside, r)
                         bound = X.where(share <= 0.0, near, X.where(share >= 1.0, bound, near * (1.0 - share) + bound * share))
                     elif not p.own:  # before it is there, what it comes out of
-                        bound = X.where(p.shape.moving > 0.0, bound, edge(p.leaves[-1]))
+                        bound = X.where(p.shape.moving > 0.0, bound, edge(p.leaves[-1], r))
                 out.append(bound)
             return reduce(X.minimum if r.component < 3 else X.maximum, out)
 
@@ -812,6 +810,8 @@ class Shapes:
                     r = s.last(pair.index)
                     gone = pair.source.faded and r == 0.0 or pair.target.faded and r == 1.0
                     end = nothing if gone else None
+                    if gone and pair.own:
+                        self._gone[id(node)] = nothing, s.pairs[0].node
                 else:
                     end = before
                 if s.stays:

@@ -158,7 +158,7 @@ def wire(scene, *, for_build: bool = False, at=None) -> bytes:
 
             emit(scene, compiler)
             if "shapes" in compiler.__dict__:
-                compiler.shapes.bind_live_boxes()
+                compiler.shapes.bind_boxes()
             if compiler.traces():  # after the camera and the shapes have settled every read's node and frame
                 trails.bind_boxes(core.root)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
