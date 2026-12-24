@@ -1,0 +1,151 @@
+"""`Copies`: one thing, or a few, drawn once for each row of a table (C5; `core/tables.py`, package.fbs Copies)."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from palladion.core import Copies as CopiesNode
+from palladion.core import Group
+from palladion.expr import call_site
+from palladion.mobject.handle import Mobject, is_view
+from palladion.mobject.membership import to_scene
+from palladion.mobject.owner import Owner
+from palladion.mobject.values import point
+from palladion.rows import Row, Rows, of_a_row
+
+from .placing import add
+
+_WORDS = {"place": ({"place"}, (3,), "a point a row"), "turn": ({"turn"}, (4,), "an angle about z, or quaternion(angle, axis)"),
+          "size": ({"number"}, (1, 3), "one number a row, or one along each axis"),
+          "shown": ({"number", "whole"}, (1,), "true or false"), "which": ({"number", "whole"}, (1,), "a whole number a row, from 0")}
+_LATER = {"delay": "how long after the others each begins", "speed": "how fast each one's time runs"}
+
+
+def _refuse(code: str, message: str, fix: str | None = None):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    raise DiagnosticError(code, message, *call_site(), fix=fix)
+
+
+class _One(Owner):
+    """A collection that is copied as one thing."""
+
+
+class Copy:
+    """One of the copies, to read: where it stands, `field[17].get_center()`. Words stay beside it by
+    `scene.camera.label(words, at=field[17])`, and the camera follows it by `look_at=field[17]`."""
+
+    def __init__(self, copies: Copies, number):
+        self._copies, self._number = copies, number
+
+    def get_center(self) -> np.ndarray:
+        """Where its row puts the thing's origin, at each moment."""
+        copies = self._copies if is_view(self._copies) else self._copies.live
+        row = copies.rows[self._number]
+        at = np.array([list(row.place) if "place" in copies.rows.columns() else [0.0] * 3], dtype=object)
+        (a, off), = to_scene(copies, copies._member_groups(None, [(at, (None, None, None))]))
+        return point([a[0][k] if off[k] is None else add(a[0][k], off[k]) for k in range(3)])
+
+    def __getattr__(self, name: str):
+        if name.startswith("_") or not hasattr(Mobject, name) and not hasattr(Copies, name):
+            raise AttributeError(name)
+        _refuse("COPIES_INVALID", f"field[{self._number}].{name}: a copy is no object of its own, and only where it stands is read of it.",
+                "What one copy has of its own is said by a column of its rows, tint=lambda r: P.expr.where(r.number == "
+                f"{self._number}, P.RED, P.BLUE), and by the thing that is copied, lambda r: P.Sphere(color=r.tint).")
+
+
+class Copies(Owner):
+    """`Copies(P.Model("rock.glb"), rocks)`: a thing of the 3D scene, once for each row of `rows`. Tens of thousands cost a
+    script and a frame hardly more than one.
+
+    Columns of these names say where each copy stands: `place`, `turn` (about the thing's own origin), `size`, `shown`, and,
+    where a list of things is copied, `which` of them a row is, from 0. A function that makes the thing gives each copy a
+    colour, a roughness, a metalness or a light of its own: `Copies(lambda r: P.Sphere(radius=.1, color=r.tint), rows)`.
+
+    The whole moves, turns and fades as one object. `field[17]` is one copy, by its row's number, to read where it is."""
+
+    def __init__(self, thing, rows: Rows, *, key: str | None = None):
+        if not isinstance(rows, Rows):
+            raise TypeError(f"Copies(thing, rows): rows are a P.Rows(place=...), not {type(rows).__name__}")
+        made = thing
+        if callable(thing) and not isinstance(thing, Mobject):
+            with of_a_row():
+                made = thing(Row(rows))
+        things = list(made) if isinstance(made, (list, tuple)) else [made]
+        if not things or not all(isinstance(m, Mobject) for m in things):
+            raise TypeError("Copies(thing, rows): an object of the 3D scene, a list of them, or a function of a row that makes one")
+        names = rows.columns()
+        for name, (kinds, widths, what) in _WORDS.items():
+            if name in names:
+                kind, width = rows._column(name)
+                if kind not in kinds or width not in widths:
+                    _refuse("COPIES_INVALID", f"Copies: the rows' {name!r} is {what}, and here a {kind} of {width} numbers.")
+        for name, what in _LATER.items():
+            if name in names:
+                _refuse("NOT_DRAWN_YET", f"Copies: a column named {name!r} will say {what}, which is not drawn yet.",
+                        "Give a column that means something else another name; a thing that moves by a formula can take its row's "
+                        "delay itself, place=lambda r: path(P.expr.time() - r.late).")
+        if not any(name in names for name in _WORDS):
+            _refuse("COPIES_INVALID", f"Copies: no column of the rows says where a copy stands; they have {', '.join(names)}.",
+                    "Name one place=.")
+        if len(things) > 1 and "which" not in names:
+            _refuse("COPIES_INVALID", f"Copies: {len(things)} things, and no column says which of them a row is.",
+                    "Give the rows which=, whole numbers from 0.")
+        self.rows = rows
+        node = CopiesNode(rows.table, key=key, type_name="Copies", **{name: name for name in _WORDS if name in names})
+        super().__init__(node, *(m if m.node is not None else _One(Group(type_name="Thing"), m) for m in things))
+
+    def __getitem__(self, number) -> Copy:
+        self.rows._row(number)
+        return Copy(self, number)
+
+    def __iter__(self):
+        raise TypeError("copies are not gone through one by one: what differs from one to the next is a column of their rows")
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    _spread = False
+
+    def _drawn_groups(self, anchors: bool, placed: bool = False) -> list:
+        """What all copies reach: each thing's box, once for every row that has it."""
+        self._spread = True
+        try:
+            return super()._drawn_groups(anchors, placed)
+        finally:
+            self._spread = False
+
+    def _member_groups(self, member, groups: list) -> list:
+        return super()._member_groups(member, self._everywhere(member, groups) if self._spread else groups)
+
+    def _everywhere(self, member, groups: list) -> list:
+        def of(name: str, otherwise):
+            c = next((c for c in self.rows.table.columns if c.name == name), None)
+            if c is None:
+                return np.broadcast_to(np.asarray(otherwise, float), (len(self.rows), len(otherwise)))
+            if c.values is None:
+                raise TypeError(f"{self!r}: its copies stand where a function or samples put them, so they have no one place or "
+                                "size together: read one of them, field[17].get_center(), or place the whole by numbers")
+            return c.values.astype(float)
+
+        place, turn, size = of("place", (0.0,) * 3), of("turn", (0.0, 0.0, 0.0, 1.0)), of("size", (1.0,) * 3)
+        shown = of("shown", (1.0,))[:, 0] >= 0.5
+        if len(self._submobjects) > 1:
+            shown = shown & (np.floor(of("which", (0.0,))[:, 0] + 0.5) == [m is member for m in self._submobjects].index(True))
+        place, turn, size = place[shown], turn[shown], np.broadcast_to(size[shown], (int(shown.sum()), 3))
+        x, y, z, w = (turn / np.linalg.norm(turn, axis=1, keepdims=True)).T
+        M = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                      [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]).transpose(2, 0, 1) * size[:, None, :]
+        out = []
+        for a, off in groups:
+            if any(o is not None for o in off) or np.asarray(a).dtype == object:
+                raise TypeError(f"{self!r}: what is copied follows a value, so the copies have no one size together")
+            if len(a) and len(M):
+                lo, hi = a.min(0), a.max(0)
+                corners = np.array([[(lo, hi)[i >> k & 1][k] for k in range(3)] for i in range(8)])
+                out.append(((np.einsum("nij,cj->nci", M, corners) + place[:, None]).reshape(-1, 3), off))
+        return out
+
+
+__all__ = ["Copies"]

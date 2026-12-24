@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from functools import cmp_to_key
 
 from palladion.core import Node
+from palladion.core import tables as row_tables
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -1851,6 +1852,7 @@ class PresenceMixin:
         view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
         # its values (a followed centre); its clips are the camera's changes, already among extra_exprs
         mine = [] if view is None else _stated_exprs(view)
+        _bring_tables(self.core.root, self.extra_exprs + mine)
         if self.only is not None:  # those of what the frame reaches (`oneframe.py`)
             stack = [r.node for r in self.only.reads()]
         else:
@@ -2265,7 +2267,35 @@ def _stated_exprs(n: Node) -> list:
         v = getattr(n, attr, None)
         if isinstance(v, tuple):
             exprs.extend(x for x in v if isinstance(x, Expr))
+    if isinstance(n, row_tables.Table):
+        exprs.extend(n.expressions())
     return exprs
+
+
+def _bring_tables(root: Node, extra) -> None:
+    """Puts on the scene the tables that it reads or copies by, and those that they read: a table draws nothing."""
+    if not row_tables.made:
+        return
+    exprs, tables = list(extra), []
+    for n in _subtree(root):
+        exprs.extend(_stated_exprs(n))
+        if isinstance(n, row_tables.Copies):
+            tables.append(n.table)
+    seen: set[int] = set()
+    while exprs or tables:
+        tables.extend(row_tables.tables_in(exprs))
+        exprs = []
+        while tables:
+            t = tables.pop()
+            if id(t) in seen:
+                continue
+            seen.add(id(t))
+            top = t
+            while top.parent is not None:
+                top = top.parent
+            if top is not root:
+                root.add(top)
+            exprs.extend(t.expressions())
 
 
 def _read_targets(exprs) -> list:

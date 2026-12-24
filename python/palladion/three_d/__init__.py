@@ -2,6 +2,7 @@
 
 from .axes import ThreeDAxes
 from .camera import Camera
+from .copies import Copies
 from .curve import Curve3D
 from .mesh import Mesh
 from .model import Model
@@ -9,4 +10,4 @@ from .solids import Arrow3D, Box, Cone, Cube, Cylinder, Dot3D, Extrusion, Line3D
 from .surface import ParametricSurface
 
 __all__ = ["Camera", "Mesh", "Model", "ParametricSurface", "Sphere", "Dot3D", "Box", "Cube", "Prism", "Cylinder", "Cone", "Torus", "Line3D", "Extrusion",
-           "SolidOfRevolution", "Arrow3D", "Curve3D", "ThreeDAxes"]
+           "SolidOfRevolution", "Arrow3D", "Curve3D", "ThreeDAxes", "Copies"]

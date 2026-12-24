@@ -21,6 +21,7 @@ from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 from palladion.timeline.animation import Animation, Change
 
+from .copies import Copy
 from .placing import add, mul, multiplied
 from .solids import _refuse
 
@@ -31,6 +32,8 @@ def _seen_point(of):
     """A point of the scene, as numbers or as it is at each moment: a point, or an object's centre."""
     if isinstance(of, Mobject):
         of = of.get_center() if is_view(of) else of.live.get_center()
+    elif isinstance(of, Copy):
+        of = of.get_center()
     return as_point(of, "point")
 
 

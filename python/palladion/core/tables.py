@@ -17,6 +17,7 @@ from .nodes import Node
 
 KINDS = {"number": fb.ColumnKind.Number, "place": fb.ColumnKind.Place, "turn": fb.ColumnKind.Turn, "color": fb.ColumnKind.Color,
          "light": fb.ColumnKind.Light, "whole": fb.ColumnKind.Whole}
+made = False  # whether this process has made a Table: until then no expression has a Column leaf to look for
 ROW, NUMBER = 0xFFFFFFFE, 0xFFFFFFFF  # in place of a component: the row itself, the author's number of it
 
 
@@ -95,6 +96,8 @@ class Table(Node):
     READS = True
 
     def __init__(self, rows: int, *, numbers=None, step: int = 0, along=None, **kw):
+        global made
+        made = True
         super().__init__(**kw)
         self.rows, self.step = int(rows), int(step)
         self.numbers = None if numbers is None else _rows(numbers, "a table's numbers")
@@ -216,6 +219,19 @@ class Copies(Node):
         super().__init__(*children, **kw)
         self.table = table
         self.by = dict(zip(self.COLUMNS, (place, turn, size, shown, which), strict=True))
+
+
+def tables_in(exprs) -> list[Table]:
+    """The tables of the distinct Column leaves under `exprs`."""
+    seen, stack, out = set(), list(exprs), []
+    while stack:
+        e = stack.pop()
+        if id(e) not in seen and e.has_time:
+            seen.add(id(e))
+            if e.op == Op.Column:
+                out.append(e.owner.table)
+            stack.extend(e.args)
+    return out
 
 
 def _write_copies(emitter, n: Copies) -> tuple[int, int]:
