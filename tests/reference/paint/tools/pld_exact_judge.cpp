@@ -1,13 +1,17 @@
 // pld-exact-judge: a real frame's pixels by exact area against points of the definition.
 //
 //   pld-exact-judge PACKAGE --frame N --size WxH [--pixels N] [--draws D] [--seed S] [--threads N]
+//                   [--steps S --angle A]  (with a layer in the world: of the light of those layers over that shutter)
 //   pld-exact-judge PACKAGE --frame N --size WxH --tell X,Y    (what covers the middle of that pixel)
 //   pld-exact-judge PACKAGE --frame N --size WxH --screen X,Y  (the overlay of a frame with 3D, at a point)
 //   pld-exact-judge PACKAGE --frame N --cards PPU --local X,Y  (each card at a point of its own plane)
 //
 // Takes N pixels, most of them where something changes from one pixel to the next, and for each the mean of
-// 16 batches of 256 points; with --draws D, of 16 points at each of which a blurred picture is the mean over D. Exit status 1 where one is further off than the two errors allow.
+// 16 batches of 256 points; with --draws D, of 16 points at each of which a blurred picture is the mean over D. With layers in
+// the world a batch has 32 instants with 64 points of each layer, or one with 1,024 where nothing moves. Exit status 1
+// where one is further off than the two errors allow.
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -21,7 +25,9 @@
 #include "palladion/reference/image.h"
 #include "palladion/reference/overlay.h"
 #include "palladion/reference/point_picture.h"
+#include "palladion/reference/point_world.h"
 #include "palladion/reference/scene_picture.h"
+#include "palladion/reference/world.h"
 
 using namespace palladion;
 using namespace palladion::reference;
@@ -51,6 +57,77 @@ Picture near(const Picture& f, int i, int j) {
   return out;
 }
 
+struct Tally {
+  double spread = 0, worst = 0;
+  long n = 0;
+  int failed = 0;
+};
+// `batches(i, j)` gives a function that draws a mean over `points` points of pixel (i, j), again at each call.
+template <class Batches>
+Tally judge(const std::vector<double>& image, const std::vector<float>& error_of, int width, int height, int pixels, unsigned seed,
+            int threads, int points, Batches&& batches) {
+  std::mt19937_64 random(seed);
+  std::vector<std::size_t> chosen, edges;
+  for (int j = 1; j < height; ++j)
+    for (int i = 1; i < width; ++i) {
+      const std::size_t p = std::size_t(j) * std::size_t(width) + std::size_t(i);
+      double d = 0;
+      for (std::size_t q = 0; q < 3; ++q)
+        d = std::max({d, std::fabs(image[p * 3 + q] - image[p * 3 + q - 3]),
+                      std::fabs(image[p * 3 + q] - image[(p - std::size_t(width)) * 3 + q])});
+      if (d > 1.0 / 255) edges.push_back(p);
+    }
+  for (int k = 0; k < pixels; ++k)
+    chosen.push_back(k % 8 == 0 || edges.empty() ? random() % (std::size_t(width) * std::size_t(height)) : edges[random() % edges.size()]);
+  std::atomic<int> next{0};
+  std::mutex mutex;
+  double z2 = 0, worst = 0;
+  long n = 0;
+  int failed = 0;
+  std::exception_ptr stopped;
+  std::vector<std::thread> pool;
+  for (int t = 0; t < threads; ++t)
+    pool.emplace_back([&] {
+      try {
+        for (int k; (k = next.fetch_add(1)) < pixels;) {
+          std::mt19937_64 r(seed * 1000003ull + std::uint64_t(k));
+          const std::size_t p = chosen[std::size_t(k)];
+          const int i = int(p % std::size_t(width)), j = int(p / std::size_t(width));
+          const auto batch = batches(i, j);
+          double sum[3] = {}, squares[3] = {};
+          for (int b = 0; b < 16; ++b) {
+            const std::array<double, 3> part = batch(r);
+            for (std::size_t q = 0; q < 3; ++q) {
+              sum[q] += part[q] / 16;
+              squares[q] += part[q] * part[q] / 16;
+            }
+          }
+          std::scoped_lock lock(mutex);
+          for (std::size_t q = 0; q < 3; ++q) {
+            const double error = 255 * std::sqrt(std::max(0.0, squares[q] - sum[q] * sum[q]) / 15);
+            const double off = 255 * (image[p * 3 + q] - sum[q]);
+            const double bound = 6 * error + double(error_of[p * 3 + q]) + 255.0 / (16 * points);
+            if (error > 0.02) {
+              z2 += off * off / (error * error);
+              ++n;
+            }
+            worst = std::max(worst, std::fabs(off) / bound);
+            if (std::fabs(off) > bound && failed++ < 10)
+              std::printf("pixel %d,%d channel %zu: area %.6f, points %.6f, off by %.3f codes (points' error %.3f, stated %.3f)\n", i, j,
+                          q, image[p * 3 + q], sum[q], off, error, double(error_of[p * 3 + q]));
+          }
+        }
+      } catch (...) {
+        std::scoped_lock lock(mutex);
+        stopped = std::current_exception();
+        next = pixels;
+      }
+    });
+  for (auto& t : pool) t.join();
+  if (stopped) std::rethrow_exception(stopped);
+  return {n > 0 ? std::sqrt(z2 / double(n)) : 0, worst, n, failed};
+}
+
 int main(int argc, char** argv) {
   try {
     cli::Args a{{argv + 1, argv + argc}};
@@ -58,6 +135,7 @@ int main(int argc, char** argv) {
     long long frame = -1;
     int width = 0, height = 0, pixels = 400, threads = std::max(1, int(std::thread::hardware_concurrency()) / 4);
     unsigned seed = 1;
+    eval::Shutter shutter;
     int draws = 1;  // of each blurred picture at each point
     std::string tell, screen, local;
     double per_unit = 0;
@@ -65,6 +143,8 @@ int main(int argc, char** argv) {
       const std::string k = a.next("argument");
       if (k == "--frame") frame = std::stoll(a.next(k));
       else if (k == "--size") std::tie(width, height) = cli::parse_size(a.next(k));
+      else if (k == "--steps") shutter.steps = std::uint32_t(std::stoul(a.next(k)));
+      else if (k == "--angle") shutter.angle = std::uint32_t(std::stoul(a.next(k)));
       else if (k == "--pixels") pixels = std::stoi(a.next(k));
       else if (k == "--draws") draws = std::stoi(a.next(k));
       else if (k == "--tell") tell = a.next(k);
@@ -106,6 +186,26 @@ int main(int argc, char** argv) {
       }
       return 0;
     }
+    if (const Before b = before_the_camera(opened->container(), *evaluator, frame, shutter, width, height); b.in_world) {
+      OverlayOptions options;
+      options.threads = threads;
+      const WorldImage image = draw_layers(b.world, options);
+      const auto encoded = [](double v) { return v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055; };
+      std::vector<double> rgb;
+      for (double v : image.light) rgb.push_back(encoded(v));
+      const int moments = image.moments > 1 ? 32 : 1, side = image.moments > 1 ? 8 : 32;
+      const Tally t = judge(rgb, image.error, width, height, pixels, seed, threads, moments * side * side, [&](int i, int j) {
+        return [&, i, j](std::mt19937_64& r) {
+          std::uniform_real_distribution<double> unit(0, 1);
+          auto v = light_by_points(b.world, i, j, moments, side, [&] { return unit(r); }, draws);
+          for (double& c : v) c = encoded(c);
+          return v;
+        };
+      });
+      std::printf("%d pixels of %zu layers in the world: spread %.3f over %ld values (1.07 expected), worst %.2f of the bound, %d failed\n",
+                  pixels, b.world.layers.size(), t.spread, t.n, t.worst, t.failed);
+      return t.failed > 0 ? 1 : 0;
+    }
     const Picture f = picture_of(opened->container(), *evaluator, scene, width, height);
     if (!tell.empty()) {
       const std::size_t comma = tell.find(',');
@@ -131,78 +231,29 @@ int main(int argc, char** argv) {
     OverlayOptions options;
     options.threads = threads;
     const OverlayImage image = Overlay(f, options).draw(Ground::Background);
-    std::mt19937_64 random(seed);
-    std::vector<std::size_t> chosen, edges;
-    for (int j = 1; j < height; ++j)
-      for (int i = 1; i < width; ++i) {
-        const std::size_t p = std::size_t(j) * std::size_t(width) + std::size_t(i);
-        double d = 0;
-        for (std::size_t q = 0; q < 3; ++q)
-          d = std::max({d, std::fabs(image.rgba[p * 4 + q] - image.rgba[p * 4 + q - 4]),
-                        std::fabs(image.rgba[p * 4 + q] - image.rgba[(p - std::size_t(width)) * 4 + q])});
-        if (d > 1.0 / 255) edges.push_back(p);
-      }
-    for (int k = 0; k < pixels; ++k)
-      chosen.push_back(k % 8 == 0 || edges.empty() ? random() % (std::size_t(width) * std::size_t(height)) : edges[random() % edges.size()]);
     const int side = draws > 1 ? 4 : 16;  // points across a pixel, sixteen times
-    std::atomic<int> next{0};
-    std::mutex mutex;
-    double z2 = 0, worst = 0;
-    long n = 0;
-    int failed = 0;
-    std::exception_ptr stopped;
-    std::vector<std::thread> pool;
-    for (int t = 0; t < threads; ++t)
-      pool.emplace_back([&] {
-        try {
-          for (int k; (k = next.fetch_add(1)) < pixels;) {
-            std::mt19937_64 r(seed * 1000003ull + std::uint64_t(k));
-            std::uniform_real_distribution<double> unit(0, 1);
-            const std::size_t p = chosen[std::size_t(k)];
-            const int i = int(p % std::size_t(width)), j = int(p / std::size_t(width));
-            const Picture here = near(f, i, j);
-            const std::function<double()> random = [&] { return unit(r); };
-            double sum[3] = {}, squares[3] = {};
-            for (int b = 0; b < 16; ++b) {
-              double part[3] = {};
-              for (int s = 0; s < side * side; ++s) {
-                const double x = i + (s % side + unit(r)) / side, y = j + (double(s / side) + unit(r)) / side;
-                const Rgba v = at_point(here, {x, y}, true, &random, true, draws);
-                part[0] += v.r / (side * side);
-                part[1] += v.g / (side * side);
-                part[2] += v.b / (side * side);
-              }
-              for (int q = 0; q < 3; ++q) {
-                sum[q] += part[q] / 16;
-                squares[q] += part[q] * part[q] / 16;
-              }
-            }
-            std::scoped_lock lock(mutex);
-            for (std::size_t q = 0; q < 3; ++q) {
-              const double error = 255 * std::sqrt(std::max(0.0, squares[q] - sum[q] * sum[q]) / 15);
-              const double off = 255 * (image.rgba[p * 4 + q] - sum[q]);
-              const double bound = 6 * error + double(image.error[p * 4 + q]) + 255.0 / (16 * side * side);
-              if (error > 0.02) {
-                z2 += off * off / (error * error);
-                ++n;
-              }
-              worst = std::max(worst, std::fabs(off) / bound);
-              if (std::fabs(off) > bound && failed++ < 10)
-                std::printf("pixel %d,%d channel %zu: area %.6f, points %.6f, off by %.3f codes (points' error %.3f, stated %.3f)\n", i, j,
-                            q, image.rgba[p * 4 + q], sum[q], off, error, double(image.error[p * 4 + q]));
-            }
-          }
-        } catch (...) {
-          std::scoped_lock lock(mutex);
-          stopped = std::current_exception();
-          next = pixels;
+    std::vector<double> rgb;
+    std::vector<float> error;
+    for (std::size_t p = 0; p < image.rgba.size(); ++p)
+      if (p % 4 != 3) rgb.push_back(image.rgba[p]), error.push_back(image.error[p]);
+    const Tally t = judge(rgb, error, width, height, pixels, seed, threads, side * side, [&](int i, int j) {
+      return [&, i, j, here = near(f, i, j)](std::mt19937_64& r) {
+        std::uniform_real_distribution<double> unit(0, 1);
+        const std::function<double()> random = [&] { return unit(r); };
+        std::array<double, 3> part{0, 0, 0};
+        for (int s = 0; s < side * side; ++s) {
+          const double x = i + (s % side + unit(r)) / side, y = j + (double(s / side) + unit(r)) / side;
+          const Rgba v = at_point(here, {x, y}, true, &random, true, draws);
+          part[0] += v.r / (side * side);
+          part[1] += v.g / (side * side);
+          part[2] += v.b / (side * side);
         }
-      });
-    for (auto& t : pool) t.join();
-    if (stopped) std::rethrow_exception(stopped);
+        return part;
+      };
+    });
     std::printf("%d pixels of %zu regions, %zu draws: spread %.3f over %ld values (1.07 expected), worst %.2f of the bound, %d failed\n",
-                pixels, f.regions.size(), f.draws.size(), n > 0 ? std::sqrt(z2 / double(n)) : 0, n, worst, failed);
-    return failed > 0 ? 1 : 0;
+                pixels, f.regions.size(), f.draws.size(), t.spread, t.n, t.worst, t.failed);
+    return t.failed > 0 ? 1 : 0;
   } catch (const Refused& e) {
     std::cerr << "refused: " << e.what() << "\n";
     return 3;

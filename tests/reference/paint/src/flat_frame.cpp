@@ -106,6 +106,7 @@ FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& ev
   out.layers = int(b.world.layers.size());
   out.traced = int(b.flat.front().traced.size());
   out.traced_departure = b.flat.front().traced_times * height * 0x1p-16;
+  if (!b.flat.front().draws.empty()) options.tolerance_codes = 0.5 * tolerance_codes;  // two errors add up
   const WorldImage behind = draw_layers(b.world, options, only);
   out.instants = behind.moments;
   // What is flat lies on their light once a pixel; a sum is held at the brighter of white and that light.

@@ -72,7 +72,8 @@ Light light_of(const Rgba& v, bool plus) {
 
 }  // namespace
 
-std::array<double, 3> light_by_points(const World& w, int i, int j, int moments, int side, const std::function<double()>& random) {
+std::array<double, 3> light_by_points(const World& w, int i, int j, int moments, int side, const std::function<double()>& random,
+                                      int draws) {
   std::array<double, 3> mean{0, 0, 0};
   const int points = side * side;
   std::vector<bool> plus;
@@ -102,7 +103,7 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
         for (int b = 0; b < side; ++b)
           for (int a = 0; a < side; ++a) {
             const P2 q{i + (a + random()) / side, j + (b + random()) / side};
-            const Rgba c = straight ? at_point(there, q, false, &random) : at_point(*l.picture, from(map, q), false, &random);
+            const Rgba c = straight ? at_point(there, q, false, &random, true, draws) : at_point(*l.picture, from(map, q), false, &random, true, draws);
             v = {v.r + c.r / points, v.g + c.g / points, v.b + c.b / points, v.a + c.a / points};
           }
         add(light_of(v, plus[k]), 1 - soft);
@@ -113,7 +114,7 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
             // A point of the pixel, and one of the disc about it, whose radius has the square root's distribution.
             const double r = 0.5 * l.blur * std::sqrt((a + random()) / side), turn = 2 * M_PI * (b + random()) / side;
             const P2 q{i + random() + r * std::cos(turn), j + random() + r * std::sin(turn)};
-            add(light_of(at_point(*l.picture, from(map, q), false, &random, false), plus[k]), soft / points);
+            add(light_of(at_point(*l.picture, from(map, q), false, &random, false, draws), plus[k]), soft / points);
           }
       const double a = sum.a * l.opacity;
       for (int q = 0; q < 3; ++q) {

@@ -11,7 +11,6 @@
 namespace palladion::reference {
 namespace {
 
-using area::kTile;
 using area::Ready;
 using area::Window;
 using area::operator+;
@@ -35,8 +34,11 @@ double stretch(const Affine& m) { return 0.5 * (std::hypot(m[0] + m[3], m[1] - m
 
 // ---- a blurred layer: means over a disc -----------------------------------------------------------------------
 
+constexpr int kTile = 32;  // cells along a side of a tile: small, as few pixels need the finer levels
+
 // A tile of cells, each row as its sums from the left: 0, the first cell, the first two and so on.
 struct Sums {
+  static constexpr std::size_t kBytes = std::size_t(kTile) * (kTile + 1) * 4 * sizeof(double);
   std::once_flag once;
   std::vector<double> v;  // kTile rows of kTile + 1 by four; empty where all are `same`
   Rgba same;
@@ -46,7 +48,7 @@ struct Sums {
 class Lit {  // a layer's picture as light
  public:
   Lit(std::shared_ptr<const Ready> picture, double cell, double near, bool plus)
-      : cells_(std::move(picture), {cell, cell}, near, plus ? area::Means::LayerWithPlus : area::Means::Layer, 0.05) {}
+      : cells_(std::move(picture), {cell, cell}, near, plus ? area::Means::LayerWithPlus : area::Means::Layer, 0.25) {}
 
   // The ellipse of the picture that a disc of the frame covers; lengths in cells of a level.
   struct Disc {
@@ -257,10 +259,10 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
         l.fast = std::max(l.fast, way);
       }
     if (l.blurred > 0) {
-      const double cell = std::exp2(std::floor(std::log2(std::clamp(of.blur / 12, 0.125, 1.0))));
+      const double cell = std::exp2(std::round(std::log2(std::clamp(of.blur / 4, 0.125, of.blur < 12 ? 0.5 : 1.0))));
       const double large = stretch(of.seen[1]);
       l.lit = std::make_unique<Lit>(l.ready, cell / large, area::chord_tolerance(0) / large, l.plus);
-      l.points = of.blur < 4 ? 4 : of.blur < 24 ? 2 : 1;
+      l.points = of.blur < 2 ? 4 : of.blur < 6 ? 2 : 1;
     }
     if (l.moves) {
       const double apart = l.blurred < 1 ? 0.5 : std::max(0.5, of.blur / 6);  // pixels, between two moments

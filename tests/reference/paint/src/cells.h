@@ -15,6 +15,7 @@ namespace palladion::reference::area {
 inline constexpr int kTile = 128;  // cells along a side of a tile
 
 struct Tile {
+  static constexpr std::size_t kBytes = std::size_t(kTile) * kTile * sizeof(Rgba);
   std::once_flag once;
   std::vector<Rgba> v;  // a square; empty where all are `same`
   Rgba same;
@@ -26,7 +27,7 @@ struct Tiles {
   std::mutex mutex;
   std::map<std::array<std::int64_t, 3>, std::shared_ptr<T>> held;
   std::uint64_t clock = 0;
-  static constexpr std::size_t kKept = 3000;  // a tile is half a megabyte
+  static constexpr std::size_t kKept = (std::size_t(1500) << 20) / T::kBytes;
   template <class Make>
   std::shared_ptr<T> get(const std::array<std::int64_t, 3>& key, Make&& make) {
     std::shared_ptr<T> t;
