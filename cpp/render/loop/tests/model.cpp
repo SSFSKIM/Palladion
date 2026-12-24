@@ -5100,14 +5100,17 @@ std::uint32_t transitionKind(const World& w, const Action& a) {
 
 }  // namespace
 
-bool coverageRun() {
-  const char* v = std::getenv("PLD_LOOP_MODEL_COVERAGE");
+static bool on(const char* name) {
+  const char* v = std::getenv(name);
   return v && std::string(v) == "1";
 }
-bool rankCheckRun() {
-  const char* v = std::getenv("PLD_LOOP_MODEL_RANK_CHECK");
-  return v && std::string(v) == "1";
+bool rankCheckRun() { return on("PLD_LOOP_MODEL_RANK_CHECK"); }
+bool wholeRun() {
+  return on("PALLADION_LOOP_MODEL_WHOLE") || std::getenv("PLD_LOOP_MODEL_STATES") || std::getenv("PLD_LOOP_MODEL_LONG") ||
+         std::getenv("PLD_LOOP_MODEL_KINDS_WRITE") || rankCheckRun();
 }
+bool coverageRun() { return on("PLD_LOOP_MODEL_COVERAGE") || !wholeRun(); }
+bool mutantsRun() { return !on("PLD_LOOP_MODEL_COVERAGE"); }
 std::uint64_t coverageStates() {
   const char* v = std::getenv("PLD_LOOP_MODEL_COVERAGE_STATES");
   return v ? std::strtoull(v, nullptr, 10) : 30'000;
