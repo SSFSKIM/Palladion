@@ -8,10 +8,11 @@
 // boils. Kernels come in the order below; `Ask` says whose rays they are.
 //
 //   key views (Ask::All)    every surface asks
-//   a frame, what moves     csNear: tiles where a moving thing shows or can cover much of a surface's half sphere. There
-//      (Ask::Moved)         a still surface asks what is taken from it, a moving one for all of its light
-//   a frame                 csTake: what the key views before and after it hold, less what is taken; and the tiles where
-//      (Ask::Fresh)         neither holds a surface, which then asks for itself
+//   what moves (Ask::Moved) a node of its own, over every second pixel each way of a view's surfaces. csNear: tiles where a
+//                           moving thing shows or can cover much of a surface's half sphere. There a still surface asks
+//                           what is taken from it, a moving one for all of its light
+//   a frame (Ask::Fresh)    csTake: what the key views before and after it hold, less what is taken; what moves, from the
+//                           node before; and the tiles where a surface finds nothing, which then asks for itself
 //
 // after each of which come csAsk, csEdges, csAlone, csOwn, csAcross, csDown and csSettle.
 //
@@ -41,8 +42,9 @@ struct MoverBox {
 };
 static const uint kPoints = 256u, kBoxes = 64u;
 static const uint kTakes = 1u << 20, kTakesAll = 1u << 30;  // half the light; all of it
-static const uint kMoved = 1u;  // csNear and what follows it have run
+static const uint kMoved = 1u;  // something moves, and `now` holds what it takes and what arrives at it
 static const uint kOpen = 2u;   // nothing that stands still is in anything's way: there are no key views, and none is needed
+static const uint kParts = 4u;  // the product is what an open surface's light is to be multiplied by, not that light
 
 // A node's values, in stream memory; sky.h's Frame. After it, by `draws` and `through`, two tables: view3d::chunk_draws,
 // with the upper bit of a draw that moves; and what each draw takes (kTakes), where some caster is translucent.
@@ -59,8 +61,12 @@ struct SkyFrame {
     float reach;      // metres: what stands further off takes nothing of a fill
     float weight;     // of the second key view
     uint through;     // as `draws`; 0: nothing is translucent
-    uint flags;       // kMoved, kOpen
+    uint flags;       // kMoved, kOpen, kParts
+    uint by;          // the view's surfaces are those of every `by`th pixel each way
+    uint carry;       // as `draws`: three rows a draw, which take a point of its to where it was in the view that `now` is of;
+    uint pad0, pad1;  // 0: nothing has moved since
     KeyPlace key[2];
+    KeyPlace now;     // the view that holds what moves
     MoverBox box[kBoxes];
     SkyPoint point[kPoints];
 };
@@ -89,6 +95,19 @@ Found unpackFound(uint4 w) {
     return o;
 }
 
+// What csTake takes from.
+struct From {
+    uint2 keyK[2];     // a key view's product: its surfaces' k and light; and their places in `rest` by pixel, then those,
+    uint2 keyLight[2]; // k and light together
+    uint* keyRest[2];
+    uint2 nowK;        // the surfaces that `now` is of, each `nowBy`th pixel's: k, `more` and `rest`; and what it holds of them
+    uint2 nowMore;
+    uint2 nowLight;
+    uint4* nowOthers;
+    uint2* nowRest;
+    uint nowRoom;      // records of the last
+    uint nowBy;
+};
 struct Push {
     SkyFrame* frame;
     uint* lists;    // kHead words, then three lists of tiles
@@ -104,9 +123,7 @@ struct Push {
     DescriptorHandle<Texture2D<uint>> more;
     uint2 light;    // the product's first surfaces
 #ifdef TAKE
-    uint2 keyK[2];     // a key view's product: its surfaces' k and light; and their places in `rest` by pixel, then those,
-    uint2 keyLight[2]; // k and light together
-    uint* keyRest[2];
+    uint64_t from;  // From
 #elif defined(KEEP)
     uint2 keptK;
     uint* keptRest;
@@ -152,21 +169,23 @@ void setEdge(uint2 b, float2 v) { g.edge[b.y * blocks().x + b.x] = halves(v); }
 
 // ---- a pixel's surfaces -------------------------------------------------------------------------------------------
 
+int3 texel(int2 p) { return int3(p * int(g.frame->by), 0); }  // of the view's surfaces
 struct Pixel {
     uint2 first;
     uint count, more;
 };
 Pixel pixelAt(int2 p) {
+    const int3 at = texel(p);
     Pixel o;
-    o.first = g.k.Load(int3(p, 0));
+    o.first = g.k.Load(at);
     o.count = o.first.y >> 28;
-    o.more = o.count > 1u ? g.more.Load(int3(p, 0)) : 0u;
+    o.more = o.count > 1u ? g.more.Load(at) : 0u;
     return o;
 }
 uint indexIn(Pixel x, uint k) { return k == 0u ? kFirstSurface : x.more + k - 1u; }
 uint2 keyIn(Pixel x, uint k) { return k == 0u ? x.first : g.others[x.more + k - 1u].xy; }
 Surface surfaceIn(Pixel x, int2 p, uint k) {
-    if (k == 0u) return unpackSurface(x.first, g.s.Load(int3(p, 0)), kFirstSurface);
+    if (k == 0u) return unpackSurface(x.first, g.s.Load(texel(p)), kFirstSurface);
     const uint4 r = g.others[x.more + k - 1u];
     return unpackSurface(r.xy, r.zw, x.more + k - 1u);
 }
@@ -181,10 +200,11 @@ void setProduct(int2 p, uint index, float4 v) {
     if (index == kFirstSurface) setLight(p, v);
     else if (roomFor(index)) g.rest[index] = packAround(v);
 }
-bool moves(Surface s) {
+uint drawOf(Surface s) {  // the upper bit: it moves
     uint* t = after(g.frame) + g.frame->draws;
-    return (t[1u + ((s.triangle - 1u) >> t[0])] >> 31) != 0u;
+    return t[1u + ((s.triangle - 1u) >> t[0])];
 }
+bool moves(Surface s) { return drawOf(s) >> 31 != 0u; }
 
 // A ray begins as far off its surface as the greater of eight of the last bits that its place is told in and a tenth of a
 // pixel, as the lamps' do (shadows/trace.slang), or it would meet the triangle it leaves.
@@ -205,7 +225,9 @@ void sides(SurfaceCamera c, float3 way, float depth, float3 flat, out float3 acr
 }
 Spot spotOf(uint2 p, Surface s) {
     const SurfaceCamera c = g.frame->camera;
-    const float2 px = float2(p) + s.place;
+    // The view's own pixel has its middle where this one has, and is `by` times smaller.
+    const float by = float(g.frame->by);
+    const float2 px = float2(p) + (s.place + .5 * (by - 1.0)) / by;
     const float3 way = sight(c, px);
     Spot o;
     o.at = c.origin + way * s.depth;
@@ -249,13 +271,14 @@ void clearEdges(uint2 group, uint at) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csNear(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
-    if (at == 0u) groupSome = 0u;
+    if (at == 0u) groupSome = 0u, groupRest = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) openLists();
     if (all(id.xy < size())) {
         const int2 p = int2(id.xy);
         const Pixel x = pixelAt(p);
         bool some = false;
+        if (x.count > 1u) InterlockedMax(groupRest, x.more + x.count - 1u);
         if (x.count == 0u) setLight(p, 0.0);
         for (uint k = 0; k < x.count; ++k) {
             const Surface s = surfaceIn(x, p, k);
@@ -267,7 +290,10 @@ void csNear(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
     }
     GroupMemoryBarrierWithGroupSync();
     clearEdges(group.xy, at);
-    if (at == 0u && groupSome != 0u) list(kAsk, group.xy);
+    if (at == 0u) {
+        if (groupSome != 0u) list(kAsk, group.xy);
+        if (groupRest != 0u) InterlockedMax(g.own[kOwnRest], groupRest);
+    }
 }
 #endif
 
@@ -280,50 +306,126 @@ struct FromKey {
     float4 light;
     float found;
 };
-FromKey fromKey(uint j, Spot s, float tolerance) {
-    const KeyPlace v = g.frame->key[j];
-    FromKey o = {};
-    const float3 way = s.at - v.from;
+// The four pixels of a view about a point, and the plane that a surface must be on to be the point's.
+struct Corners {
+    bool some;
+    int2 first, wide;
+    float2 part;
+    float plane;
+};
+Corners cornersOf(KeyPlace v, float3 at, float3 flat) {
+    Corners o = {};
+    const float3 way = at - v.from;
     const float depth = dot(way, v.ahead.xyz);
     const bool perspective = v.camera.perspective != 0.0;
     if (perspective && depth <= 0.0) return o;
     const float2 along = float2(dot(way, v.x.xyz), dot(way, v.y.xyz));
     const float2 px = (perspective ? along / depth : along) - .5;
-    const int2 wide = int2(v.camera.width, v.camera.height);
-    if (any(px < -.5) || any(px > float2(wide) - .5)) return o;
-    const int2 b = int2(floor(px));
-    const float2 f = px - float2(b);
-    const float plane = dot(s.at - v.from, s.flat);
-    DescriptorHandle<Texture2D<uint2>> ks = DescriptorHandle<Texture2D<uint2>>(g.keyK[j]);
-    DescriptorHandle<Texture2D<float4>> lights = DescriptorHandle<Texture2D<float4>>(g.keyLight[j]);
+    o.wide = int2(v.camera.width, v.camera.height);
+    if (any(px < -.5) || any(px > float2(o.wide) - .5)) return o;
+    o.some = true;
+    o.first = int2(floor(px));
+    o.part = px - float2(o.first);
+    o.plane = dot(way, flat);
+    return o;
+}
+struct Corner {
+    int2 at;
+    float share;       // 0: it is not asked
+    float into, from;  // of its line of sight, along the plane's normal
+};
+Corner cornerOf(KeyPlace v, Corners o, uint c, float3 flat) {
+    Corner q = {};
+    q.at = o.first + int2(c & 1u, c >> 1);
+    if (any(q.at < 0) || any(q.at >= o.wide)) return q;
+    const float share = ((c & 1u) != 0u ? o.part.x : 1.0 - o.part.x) * ((c >> 1) != 0u ? o.part.y : 1.0 - o.part.y);
+    if (share < .02) return q;
+    const bool perspective = v.camera.perspective != 0.0;
+    const float2 at = float2(q.at) + .5;
+    const float3 aside = v.camera.across * at.x + v.camera.down * at.y;
+    q.share = share, q.into = dot(v.camera.ahead + (perspective ? aside : 0.0), flat), q.from = perspective ? 0.0 : dot(aside, flat);
+    return q;
+}
+// How well a surface there is the point's.
+float isIt(Corner q, Corners o, uint2 key, float3 flat, float tolerance) {
+    const float w = saturate(1.0 - abs(q.into * asfloat(key.x) + q.from - o.plane) * tolerance);
+    return w > 0.0 && dot(fromOctahedral(key.y, 14), flat) > .9 ? w : 0.0;
+}
+FromKey fromKey(uint j, Spot s, float tolerance) {
+    From* of = (From*)g.from;
+    const KeyPlace v = g.frame->key[j];
+    FromKey o = {};
+    const Corners all = cornersOf(v, s.at, s.flat);
+    if (!all.some) return o;
+    DescriptorHandle<Texture2D<uint2>> ks = DescriptorHandle<Texture2D<uint2>>(of->keyK[j]);
+    DescriptorHandle<Texture2D<float4>> lights = DescriptorHandle<Texture2D<float4>>(of->keyLight[j]);
     [ForceUnroll] for (uint c = 0; c < 4; ++c) {
-        const int2 q = b + int2(c & 1u, c >> 1);
-        if (any(q < 0) || any(q >= wide)) continue;
-        const float share = ((c & 1u) != 0u ? f.x : 1.0 - f.x) * ((c >> 1) != 0u ? f.y : 1.0 - f.y);
-        if (share < .02) continue;
-        uint2 key = ks.Load(int3(q, 0));
+        const Corner q = cornerOf(v, all, c, s.flat);
+        if (q.share == 0.0) continue;
+        const uint2 key = ks.Load(int3(q.at, 0));
         const uint n = key.y >> 28;
         if (n == 0u) continue;
-        const float2 at = float2(q) + .5;
-        const float3 aside = v.camera.across * at.x + v.camera.down * at.y;
-        const float into = dot(v.camera.ahead + (perspective ? aside : 0.0), s.flat), from = perspective ? 0.0 : dot(aside, s.flat);
-        float w = saturate(1.0 - abs(into * asfloat(key.x) + from - plane) * tolerance);
-        if (w > 0.0 && dot(fromOctahedral(key.y, 14), s.flat) > .9) {
-            o.light += lights.Load(int3(q, 0)) * (share * w), o.found += share * w;
+        float w = isIt(q, all, key, s.flat, tolerance);
+        if (w > 0.0) {
+            o.light += lights.Load(int3(q.at, 0)) * (q.share * w), o.found += q.share * w;
             continue;
         }
         if (n == 1u) continue;
-        uint* rest = g.keyRest[j];
-        const uint pixels = v.camera.width * v.camera.height, more = rest[uint(q.y) * v.camera.width + uint(q.x)];
+        uint* rest = of->keyRest[j];
+        const uint pixels = v.camera.width * v.camera.height, more = rest[uint(q.at.y) * v.camera.width + uint(q.at.x)];
         for (uint l = 0; l + 1u < n; ++l) {
             uint* r = rest + (pixels + 3u) / 4u * 4u + 4u * (more + l);
-            w = saturate(1.0 - abs(into * asfloat(r[0]) + from - plane) * tolerance);
-            if (w <= 0.0 || dot(fromOctahedral(r[1], 14), s.flat) <= .9) continue;
-            o.light += aroundOf(uint2(r[2], r[3])) * (share * w), o.found += share * w;
+            w = isIt(q, all, uint2(r[0], r[1]), s.flat, tolerance);
+            if (w <= 0.0) continue;
+            o.light += aroundOf(uint2(r[2], r[3])) * (q.share * w), o.found += q.share * w;
             break;
         }
     }
     return o;
+}
+// The same of `now`: what is taken from a still surface, or what arrives at a moving one, as kParts has it.
+FromKey fromNow(float3 at, float3 flat, float tolerance) {
+    From* of = (From*)g.from;
+    const KeyPlace v = g.frame->now;
+    FromKey o = {};
+    const Corners all = cornersOf(v, at, flat);
+    if (!all.some) return o;
+    DescriptorHandle<Texture2D<uint2>> ks = DescriptorHandle<Texture2D<uint2>>(of->nowK);
+    DescriptorHandle<Texture2D<uint>> mores = DescriptorHandle<Texture2D<uint>>(of->nowMore);
+    DescriptorHandle<Texture2D<float4>> lights = DescriptorHandle<Texture2D<float4>>(of->nowLight);
+    [ForceUnroll] for (uint c = 0; c < 4; ++c) {
+        const Corner q = cornerOf(v, all, c, flat);
+        if (q.share == 0.0) continue;
+        const int3 there = int3(q.at * int(of->nowBy), 0);
+        const uint2 key = ks.Load(there);
+        const uint n = key.y >> 28;
+        if (n == 0u) continue;
+        float w = isIt(q, all, key, flat, tolerance);
+        if (w > 0.0) {
+            o.light += lights.Load(int3(q.at, 0)) * (q.share * w), o.found += q.share * w;
+            continue;
+        }
+        if (n == 1u) continue;
+        const uint more = mores.Load(there);
+        for (uint l = 0; l + 1u < n; ++l) {
+            w = isIt(q, all, of->nowOthers[more + l].xy, flat, tolerance);
+            if (w <= 0.0 || more + l >= of->nowRoom) continue;
+            o.light += aroundOf(of->nowRest[more + l]) * (q.share * w), o.found += q.share * w;
+            break;
+        }
+    }
+    return o;
+}
+// A moving surface goes to where it was in that view.
+void carried(uint draw, inout float3 at, inout float3 flat) {
+    if (g.frame->carry == 0u) return;
+    float4* row = (float4*)(after(g.frame) + g.frame->carry) + 3u * draw;
+    const float3x3 turn = float3x3(row[0].xyz, row[1].xyz, row[2].xyz);
+    at = mul(turn, at) + float3(row[0].w, row[1].w, row[2].w);
+    // Its plane by two ways along it, which any matrix takes with it.
+    const float3 a = normalize(abs(flat.z) < .7 ? cross(flat, float3(0, 0, 1)) : cross(flat, float3(1, 0, 0))), b = cross(flat, a);
+    const float3 n = cross(mul(turn, a), mul(turn, b));
+    if (dot(n, n) > 0.0) flat = normalize(n);
 }
 
 [shader("compute")]
@@ -343,19 +445,26 @@ void csTake(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
             const Surface s = surfaceIn(x, p, k);
             float4 light = 0.0;
             if (s.lit) {
-                // csNear and what followed it have left what a still surface loses, or a moving one's whole light.
-                float4 taken = 0.0;
-                bool done = false;
+                const Spot spot = spotOf(id.xy, s);
+                float4 taken = 0.0;  // from a still surface; or a moving one's whole light
+                bool done = false, none = false;
                 if ((f->flags & kMoved) != 0u) {
-                    taken = s.index == kFirstSurface ? lightBack(p) : roomFor(s.index) ? aroundOf(g.rest[s.index]) : 0.0;
-                    done = moves(s);
+                    const uint draw = drawOf(s);
+                    done = draw >> 31 != 0u;
+                    float3 at = spot.at, flat = spot.flat;
+                    if (done) carried(draw & 0x7fffffffu, at, flat);
+                    const FromKey now = fromNow(at, flat, 1.0 / (length(spot.across) * 1.5 * float(((From*)g.from)->nowBy) + spot.off));
+                    if (now.found > .2) taken = now.light / now.found * float4(openSky(s.normal.z), 1.0);
+                    else none = done || coveredBy(spot) > kFelt;
                 }
-                if (done) {
+                if (none) {
+                    lost = true;
+                    light = float4(-1.0, 0, 0, 0);
+                } else if (done) {
                     light = taken;
                 } else if ((f->flags & kOpen) != 0u) {
                     light = max(float4(openSky(s.normal.z), 1.0) - taken, 0.0);
                 } else {
-                    const Spot spot = spotOf(id.xy, s);
                     FromKey a = {}, b = {};
                     if (f->keys != 0u) {
                         const float larger = max(float(f->camera.width) / float(f->key[0].camera.width), 1.0);
@@ -650,7 +759,7 @@ Plane planeOf(uint2 p, uint2 key, out float2 side) {
 // Which of a neighbour's surfaces is this one, and how well: its point within a pixel and a half of the plane, its normal
 // within some 25 degrees. None: false.
 bool matching(Plane m, int2 p, out uint index, out float weight) {
-    const uint2 first = g.k.Load(int3(p, 0));
+    const uint2 first = g.k.Load(texel(p));
     const uint n = first.y >> 28;
     index = kFirstSurface;
     weight = 0.0;
@@ -658,7 +767,7 @@ bool matching(Plane m, int2 p, out uint index, out float weight) {
     weight = saturate(1.0 - abs(along(m, float2(p) + .5, asfloat(first.x)) - m.at) * m.tolerance);
     if (weight > 0.0 && dot(fromOctahedral(first.y, 14), m.flat) > .9) return true;
     if (n == 1u) return false;
-    const uint more = g.more.Load(int3(p, 0));
+    const uint more = g.more.Load(texel(p));
     for (uint j = 0; j + 1u < n; ++j) {
         const uint2 key = g.others[more + j].xy;
         weight = saturate(1.0 - abs(along(m, float2(p) + .5, asfloat(key.x)) - m.at) * m.tolerance);
@@ -692,7 +801,7 @@ Found lent(bool all, int2 p, uint index, uint2 key, bool between) {
     if (!roomFor(index)) return (Found)0;
     return unpackFound(g.work[between ? betweenAt(p, index) : workAt(p, index)]);
 }
-uint2 keyOf(int2 p, uint index) { return index == kFirstSurface ? g.k.Load(int3(p, 0)) : g.others[index].xy; }
+uint2 keyOf(int2 p, uint index) { return index == kFirstSurface ? g.k.Load(texel(p)) : g.others[index].xy; }
 bool waits(bool all, int2 p, uint index) { return roomFor(index) && (all || productAt(p, index).x < 0.0); }
 
 #ifndef KEEP
@@ -833,7 +942,8 @@ float4 settled(Found v, float up) {
     const float all = v.asked.x + v.asked.y + v.asked.z, out = v.out.x + v.out.y + v.out.z;
     if (all <= 0.0) return 0.0;
     const float k = 1.0 / 64.0;
-    return float4(openSky(up) * saturate((v.out + k * out) / (v.asked + k * all)), saturate(v.free / max(v.whole, 1e-3)));
+    const float3 part = saturate((v.out + k * out) / (v.asked + k * all));
+    return float4((g.frame->flags & kParts) != 0u ? part : openSky(up) * part, saturate(v.free / max(v.whole, 1e-3)));
 }
 void settle(bool all, uint2 id) {
     if (any(id >= size())) return;

@@ -43,7 +43,7 @@ TEST(Package, Times) {
     auto& s = *preset.settings;
     s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = steps, s.shutter_angle = steps > 1 ? 180 : s.shutter_angle;
     for (auto& line : preset.class_preferences)
-      if (line->node == kSkyLight || line->node == kKeyLight) line->implementations = {group};
+      if (line->node == kSkyLight || line->node == kSkyNow || line->node == kKeyLight) line->implementations = {group};
   }, parts);
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,

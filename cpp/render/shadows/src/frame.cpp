@@ -214,6 +214,14 @@ bool moved(const scene::Scene3& s, std::uint32_t step, std::uint32_t from) {
   return std::ranges::any_of(s.draws, [&](const scene::Draw3& d) { return moves(d, step, from); });
 }
 
+void put_carries(const scene::Scene3& s, std::uint32_t step, std::uint32_t from, std::byte* to) {
+  for (const scene::Draw3& d : s.draws) {
+    float rows[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};  // one that has no way back asks for itself
+    if (moves(d, step, from)) carry(at_step(d, step), at_step(d, from), rows);
+    std::memcpy(to, rows, sizeof rows), to += sizeof rows;
+  }
+}
+
 void put_was(const view3d::SurfaceCamera& first, const scene::Scene3& s, std::uint32_t step, std::uint32_t from,
              std::span<const std::uint32_t> chunks, std::byte* to) {
   Was w{};
@@ -230,11 +238,7 @@ void put_was(const view3d::SurfaceCamera& first, const scene::Scene3& s, std::ui
   w.moves = moved(s, step, from), w.draws = w.moves ? std::uint32_t(s.draws.size()) : 0;
   std::memcpy(to, &w, sizeof w), to += sizeof w;
   if (!w.moves) return;
-  for (const scene::Draw3& d : s.draws) {
-    float rows[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};  // one that has no way back asks for itself
-    if (moves(d, step, from)) carry(at_step(d, step), at_step(d, from), rows);
-    std::memcpy(to, rows, sizeof rows), to += sizeof rows;
-  }
+  put_carries(s, step, from, to), to += 48 * s.draws.size();
   std::memcpy(to, chunks.data(), chunks.size_bytes());
 }
 
