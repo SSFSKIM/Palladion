@@ -30,3 +30,5 @@ make("find1q", "find1.slang", "csFind1", "compute", "-DQUICK"), make("spread", "
 for steps, name in ((0, "name0q"), (1, "nameq")): make(name, "name.slang", "csName", "compute", "-DLEAN", "-DQUICK", "-DHASH=512", f"-DSTEPS={steps}")
 make("name3q", "name.slang", "csName", "compute", "-DRING", "-DLEAN", "-DQUICK", "-DSTEPS=3")
 make("spreadd", "spread.slang", "csSpread", "compute", "-DDIFFER")
+make("swift4", "swift.slang", "csSwift", "compute", "-DKEY=.97", "-DSLOTS=4"), make("swift3", "swift.slang", "csSwift", "compute", "-DKEY=.97", "-DSLOTS=3")
+make("namef", "name.slang", "csName", "compute", "-DRING", "-DLEAN", "-DQUICK", "-DHASH=512", "-DLATER"), make("namem", "name.slang", "csName", "compute", "-DRING", "-DLEAN", "-DQUICK", "-DSTEPS=3", "-DMORE")

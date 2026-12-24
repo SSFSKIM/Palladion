@@ -169,10 +169,12 @@ void csDense(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const float3 at = float3(float2(p & 7) + place, 1);
     uint which = 0, id = 0;
     float best = 0;
-    for (uint k = 0; k < t0.count; ++k) {
 #ifdef SWIFT
-        const uint bit = (p.x & 7) + 8 * (p.y & 7);
-        if ((g.touch[t0.from + k][bit >> 5] >> (bit & 31) & 1) == 0) continue;
+    const uint bit = (p.x & 7) + 8 * (p.y & 7);
+    for (uint k0 = 0; k0 < t0.count; k0 += 16) for (uint todo = touching(t0, k0, bit); todo != 0; todo &= todo - 1) {
+        const uint k = k0 + firstbitlow(todo);
+#else
+    for (uint k = 0; k < t0.count; ++k) {
 #endif
         const Plane t = g.planes[t0.from + k];
         if (t.id == 0 || min(dot(t.e0, at), min(dot(t.e1, at), dot(t.e2, at))) < 0) continue;

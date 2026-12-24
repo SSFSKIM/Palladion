@@ -10,7 +10,7 @@
 struct Item { uint id, tile; };  // setup.slang puts in the tile's place which of its pixels the triangle may reach
 struct Plane { float3 e0, e1, e2, z; uint id, draw, flat, pad; };  // a side's worth at (x, y, 1), px from the tile's corner; id 0: it doesn't reach the tile
 struct Named { uint from, count, sky, pad; };                      // a tile's triangles among the items
-struct Counts { uint3 setup; uint items; uint3 areas; uint pixels; uint3 dense; uint cut; uint3 fill; uint pad; };  // four indirect dispatches
+struct Counts { uint3 setup; uint items; uint3 areas; uint pixels; uint3 dense; uint cut; uint3 fill; uint pad; uint3 later; uint pad1; };  // five indirect dispatches
 struct Push {
     Scene* scene; Rest* rest; uint* counter; uint2* open; uint* list; uint2* half;
     Item* items; Plane* planes; Named* named; uint* pixels; Counts* counts;
@@ -23,3 +23,11 @@ struct Push {
 [[vk::binding(2, 0)]] [[vk::image_format("rg32ui")]] RWTexture2D<uint2> outS;
 [[vk::binding(3, 0)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> outMore;
 int2 cornerOf(uint tile) { return int2(tile % g.scene->tiles.x, tile / g.scene->tiles.x) * 8; }
+// Which of sixteen of a tile's triangles, from the k0th on, touch a pixel of it.
+uint touching(Named t, uint k0, uint bit) {
+    uint found = 0;
+    uint* word = (uint*)(g.touch + t.from + k0) + (bit >> 5);
+    const uint most = min(t.count - k0, 16u);
+    [ForceUnroll] for (uint i = 0; i < 16; ++i) found |= (word[2 * min(i, most - 1)] >> (bit & 31) & 1) << i;
+    return found & ((1u << most) - 1);
+}

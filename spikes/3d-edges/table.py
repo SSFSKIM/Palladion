@@ -5,6 +5,10 @@ print(f"{'':20s}"+"".join(f"{f[:9]:>10s}" for f in forms))
 for r in rows:
     if "error" not in r: continue
     print(f"{r['file'].split('/')[-1]:20s}"+"".join(f"{r['error'][f][0]:10.3f}" for f in forms))
+if "visible" in rows[0]:
+    print("OKLab x 100: the worst hundredth of a frame's pixels / of the pixels with an edge begins at")
+    for r in rows:
+        if "visible" in r: print(f"{r['file'].split('/')[-1]:20s}"+"".join(f"{r['visible'][f][0]:5.1f}{r['visible'][f][2]:5.1f}" for f in forms if f != "truth"))
 print("to mean of shown / own stats")
 for r in rows:
     if "error" not in r: continue

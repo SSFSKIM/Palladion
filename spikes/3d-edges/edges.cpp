@@ -413,7 +413,7 @@ class Study {
       visible(work[t], px, py, list, 4);
       std::copy_n(work[t].id, 4, four.begin() + std::ptrdiff_t(4 * at(px, py)));
     });
-    two4.assign(n, 0);
+    two4.assign(n, 0), edge.assign(n, 0);
     // Whether a pixel's four see two surfaces, and with that which tiles have an edge.
     over_tiles([&](int px, int py, const std::vector<U>&, unsigned) { two4[at(px, py)] = two_surfaces(px, py); });
     tile_edge.assign(std::size_t((s.width + 7) / 8) * ((s.height + 7) / 8), 0);
@@ -434,6 +434,7 @@ class Study {
   }
   Picture out;
   Counts counts;
+  std::vector<std::uint8_t> edge;  // the pixels with more than one surface
 
  private:
   Frame f;
@@ -797,7 +798,7 @@ class Study {
       for (const float v : w64) c.shades64 += v > 0;
       for (const float v : w8) c.shades8 += v > 0;
     }
-    c.edge4 += two4[at(px, py)], c.edge_true += seen > 1, c.near_open += open;
+    c.edge4 += two4[at(px, py)], c.edge_true += seen > 1, c.near_open += open, edge[at(px, py)] = seen > 1;
 
     // Areas from named triangles.
     U shown[256];
@@ -1056,6 +1057,51 @@ struct Error {
     return t;
   }
 };
+// How visible it is: distances in OKLab times 100, where 2 is just visible (the design's floor: a frame's worst hundredth of
+// pixels under 2). Here also at the pixels that an edge runs through alone, since a frame with few edges hides them.
+F3 oklab(F3 codes) {
+  const auto line = [](float v) { v = std::clamp(v / 255, 0.f, 1.f); return v <= .04045f ? v / 12.92f : std::pow((v + .055f) / 1.055f, 2.4f); };
+  const float r = line(codes.x), g = line(codes.y), b = line(codes.z);
+  const float l = std::cbrt(.4122214708f * r + .5363325363f * g + .0514459929f * b), m = std::cbrt(.2119034982f * r + .6806995451f * g + .1073969566f * b),
+              s = std::cbrt(.0883024619f * r + .2817188376f * g + .6299787005f * b);
+  return F3{.2104542553f * l + .7936177850f * m - .0040720468f * s, 1.9779984951f * l - 2.4285922050f * m + .4505937099f * s, .0259040371f * l + .7827717662f * m - .8086757660f * s} * 100;
+}
+struct Visible {
+  static constexpr U kSteps = 2000;  // of 1/40, up to 50
+  std::array<double, kSteps + 1> all{}, edge{};
+  void take(F3 d, bool at_edge) {
+    const U k = std::min(U(std::sqrt(dot(d, d)) * 40), kSteps);
+    ++all[k];
+    if (at_edge) ++edge[k];
+  }
+  void operator+=(const Visible& o) { for (U k = 0; k <= kSteps; ++k) all[k] += o.all[k], edge[k] += o.edge[k]; }
+  static std::array<double, 2> read(const std::array<double, kSteps + 1>& h) {  // the worst hundredth begins here; % over 2
+    double n = 0, over = 0, sum = 0;
+    for (U k = 0; k <= kSteps; ++k) n += h[k], over += k >= 80 ? h[k] : 0;
+    U k = kSteps;
+    for (; k > 0 && (sum += h[k]) < .01 * n; --k) {}
+    return {double(k) / 40, n > 0 ? 100 * over / n : 0};
+  }
+  std::string text() const {
+    const auto a = read(all), e = read(edge);
+    char t[100];
+    std::snprintf(t, sizeof t, "[%.3f,%.3f,%.3f,%.3f]", a[0], a[1], e[0], e[1]);
+    return t;
+  }
+};
+// Of `count` pictures against the first; with `before`, of their changes since then.
+template <class Get>
+std::vector<Visible> look_at(U width, U height, U count, const std::vector<std::uint8_t>& edge, Get&& get, bool changes) {
+  std::vector<std::vector<Visible>> part(std::max(1u, std::thread::hardware_concurrency()), std::vector<Visible>(count));
+  parallel(height, [&](U y, unsigned t) {
+    for (std::size_t i = std::size_t(y) * width; i < std::size_t(y + 1) * width; ++i) {
+      const F3 right = changes ? oklab(get(i, 0, false)) - oklab(get(i, 0, true)) : oklab(get(i, 0, false));
+      for (U k = 1; k < count; ++k) part[t][k].take((changes ? oklab(get(i, k, false)) - oklab(get(i, k, true)) : oklab(get(i, k, false))) - right, edge[i] != 0);
+    }
+  });
+  for (std::size_t t = 1; t < part.size(); ++t) for (U k = 0; k < count; ++k) part[0][k] += part[t][k];
+  return std::move(part[0]);
+}
 }  // namespace
 
 int main(int argc, char** argv) try {
@@ -1084,6 +1130,7 @@ int main(int argc, char** argv) try {
   std::unique_ptr<Look> look;
   Picture before;
   std::array<Error, Forms> moving{}, changing{};
+  std::vector<Visible> flicker(Forms);
   const U frames = panned ? panned : U(files.size());
   U width = 0;
   for (U n = 0; n < frames; ++n) {
@@ -1102,6 +1149,11 @@ int main(int argc, char** argv) try {
         e[k].take(px[i][k] - px[i][kTruth], i), shown[k].take(px[i][k] - px[i][kMeanOfShown], i);
         if (n) moving[k].take((px[i][k] - before.px[i][k]) - (px[i][kTruth] - before.px[i][kTruth]), i), changing[k].take(px[i][k] - before.px[i][k], i);
       }
+    const auto visible = look_at(scene->width, scene->height, Forms, study.edge, [&](std::size_t i, U k, bool) { return px[i][k]; }, false);
+    if (n) {
+      const auto now = look_at(scene->width, scene->height, Forms, study.edge, [&](std::size_t i, U k, bool old) { return old ? before.px[i][k] : px[i][k]; }, true);
+      for (U k = 0; k < Forms; ++k) flicker[k] += now[k];
+    }
     for (const U k : raw) {
       std::ofstream file(out + "." + kNames[k] + "." + std::to_string(n) + ".rgb", std::ios::binary);
       const U w = crop[2] ? crop[2] : scene->width, h = crop[3] ? crop[3] : scene->height;
@@ -1141,6 +1193,7 @@ int main(int argc, char** argv) try {
       }
     row << "},\"error\":{";
     for (U k = 1; k < Forms; ++k) row << (k > 1 ? "," : "") << '"' << kNames[k] << "\":" << e[k].text(width);
+    std::string also_seen;
     for (const std::string& name : also) {
       std::ifstream in(name, std::ios::binary);
       std::vector<float> v(px.size() * 8);
@@ -1160,10 +1213,13 @@ int main(int argc, char** argv) try {
         for (std::size_t i = 0; i < codes.size(); ++i) bytes[3 * i] = std::uint8_t(codes[i].x + .5f), bytes[3 * i + 1] = std::uint8_t(codes[i].y + .5f), bytes[3 * i + 2] = std::uint8_t(codes[i].z + .5f);
         std::ofstream(name + ".rgb", std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
       }
+      also_seen += ",\"" + name + "\":" + look_at(scene->width, scene->height, 2, study.edge, [&](std::size_t i, U k, bool) { return k ? codes[i] : px[i][kTruth]; }, false)[1].text();
       for (U i = 0; i < px.size(); ++i) far[0].take(codes[i] - px[i][kTruth], i), far[1].take(codes[i] - px[i][kShadeOnce], i), far[2].take(codes[i] - px[i][kLit4], i);
       row << ",\"" << name << "\":" << far[0].text(width) << ",\"" << name << " to shade_once\":" << far[1].text(width) << ",\"" << name << " to lit4\":" << far[2].text(width);
     }
-    row << "},\"to_mean_of_shown\":{\"today\":" << shown[kToday].text(width) << ",\"truth\":" << shown[kTruth].text(width) << ",\"area16\":" << shown[kArea16].text(width) << "}}";
+    row << "},\"visible\":{";
+    for (U k = 1; k < Forms; ++k) row << (k > 1 ? "," : "") << '"' << kNames[k] << "\":" << visible[k].text();
+    row << also_seen << "},\"to_mean_of_shown\":{\"today\":" << shown[kToday].text(width) << ",\"truth\":" << shown[kTruth].text(width) << ",\"area16\":" << shown[kArea16].text(width) << "}}";
     json << row.str() << std::endl;
     std::fprintf(stderr, "%s %u: %.1f s\n", files[panned ? 0 : n].c_str(), n, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     before = std::move(study.out);
@@ -1171,6 +1227,8 @@ int main(int argc, char** argv) try {
   if (frames > 1) {
     json << "{\"file\":\"" << files[0] << "\",\"frames\":" << frames << ",\"pan\":[" << pan[0] << "," << pan[1] << "],\"motion\":{";
     for (U k = 0; k < Forms; ++k) json << (k ? "," : "") << '"' << kNames[k] << "\":" << (k ? moving[k] : changing[k]).text(width);
+    json << "},\"flicker\":{";
+    for (U k = 1; k < Forms; ++k) json << (k > 1 ? "," : "") << '"' << kNames[k] << "\":" << flicker[k].text();
     json << "}}" << std::endl;
   }
   return 0;

@@ -1,4 +1,9 @@
 #include "clip_common.slang"
+#ifdef MORE
+#define FROM g.scene->tiles.x * g.scene->tiles.y
+#else
+#define FROM 0
+#endif
 #ifndef HASH
 #define HASH 1024
 #endif
@@ -9,7 +14,7 @@ static const uint kHash = HASH, kNamed = HASH * 7 / 8;
 groupshared uint gHash[kHash];
 groupshared uint gNamed[kNamed];
 groupshared uint gCount[2];  // named, whether a sample sees the background
-groupshared uint gFrom;
+groupshared uint gFrom, gPixels;
 static uint gTile;  // of the list
 void name(uint id) {
     uint h = id * 2654435761u >> (HASH == 1024 ? 22 : 23);
@@ -59,8 +64,8 @@ void namePixel(int2 p) {
 [numthreads(64, 1, 1)]
 void csName(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     Scene* s = g.scene;
-    gTile = gid.x;
-    const uint tile = g.list[4 + gid.x];
+    gTile = FROM + gid.x;
+    const uint tile = g.list[4 + FROM + gid.x];
     const int2 corner = cornerOf(tile), p = corner + int2(lane & 7, lane >> 3);
     [ForceUnroll] for (uint k = 0; k < kHash / 64; ++k) gHash[lane * (kHash / 64) + k] = 0;
     if (lane < 2) gCount[lane] = 0;
@@ -73,6 +78,12 @@ void csName(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     uint done = 0, seen = min(gCount[0], kNamed);
     const bool crowded = seen >= 24;
+#ifdef LATER  // left to the kernel with more steps and a larger table: its list grows down from the end of the tiles'
+    if (crowded) {
+        if (lane == 0) { uint n; InterlockedAdd(g.counts.later.x, 1, n); g.list[4 + s->tiles.x * s->tiles.y + n] = tile; }
+        return;
+    }
+#endif
     // Beside what is seen; with STEPS again and again beside what that added, where triangles are small.
     [ForceUnroll] for (uint step = 0; step < STEPS; ++step) {
         GroupMemoryBarrierWithGroupSync();
@@ -100,17 +111,17 @@ void csName(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         InterlockedAdd(g.counts.items, named, from);
         if (from + named > g.itemCapacity) from = ~0u;
         gFrom = from;
+        uint n;
+        InterlockedAdd(g.counts.pixels, countbits(g.open[tile].x) + countbits(g.open[tile].y), n);
+        gPixels = n;
         Named t = { from, from == ~0u ? 0 : named, gCount[1], 0 };
         g.named[tile] = t;
     }
     GroupMemoryBarrierWithGroupSync();
-    if (gFrom == ~0u) return;
-    for (uint k = lane; k < named; k += 64) { Item i = { gNamed[k], tile }; g.items[gFrom + k] = i; }
-    if ((g.open[tile][lane >> 5] >> (lane & 31) & 1) != 0) {
-        uint n;
-        InterlockedAdd(g.counts.pixels, 1, n);
-        g.pixels[n] = uint(p.x) | uint(p.y) << 16;
-    }
+    for (uint k = lane; k < named && gFrom != ~0u; k += 64) { Item i = { gNamed[k], tile }; g.items[gFrom + k] = i; }
+    const uint2 open = g.open[tile];
+    if ((open[lane >> 5] >> (lane & 31) & 1) != 0)
+        g.pixels[gPixels + countbits(open.x & (lane < 32 ? (1u << lane) - 1 : ~0u)) + (lane < 32 ? 0 : countbits(open.y & ((1u << (lane - 32)) - 1)))] = uint(p.x) | uint(p.y) << 16;
 }
 [shader("compute")]
 [numthreads(1, 1, 1)]

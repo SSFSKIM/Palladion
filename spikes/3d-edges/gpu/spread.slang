@@ -15,12 +15,9 @@ uint rowOf(int2 tile, int y) {  // ten bits: a row with a pixel of the tile on e
     if (tile.x + 1 < int(g.scene->tiles.x)) row |= (at[tile.x + 1][word] >> shift & 1) << 9;
     return row;
 }
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csSpread(uint3 at : SV_DispatchThreadID) {
+uint2 spread(uint at) {
     const uint2 tiles = g.scene->tiles;
-    if (at.x >= tiles.x * tiles.y) return;
-    const int2 tile = int2(at.x % tiles.x, at.x / tiles.x);
+    const int2 tile = int2(at % tiles.x, at / tiles.x);
     uint2 open = 0;
     uint a = rowOf(tile, -1), b = rowOf(tile, 0);
     [ForceUnroll] for (int y = 0; y < 8; ++y) {
@@ -29,7 +26,7 @@ void csSpread(uint3 at : SV_DispatchThreadID) {
         a = b, b = c;
     }
 #ifdef DIFFER
-    open |= g.several[at.x + tiles.x * tiles.y];
+    open |= g.several[at + tiles.x * tiles.y];
     // Across the tile's own border.
     const int2 corner = tile * 8, last = int2(g.scene->size) - 1;
     [ForceUnroll] for (int k = 0; k < 32; ++k) {
@@ -39,6 +36,17 @@ void csSpread(uint3 at : SV_DispatchThreadID) {
         if (differ(a, b)) open[q.y >> 2] |= 1u << ((q.y & 3) * 8 + q.x);
     }
 #endif
-    g.open[at.x] = open;
-    if (any(open)) { uint n; InterlockedAdd(g.list[0], 1, n); g.list[4 + n] = at.x; }
+    g.open[at] = open;
+    return open;
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csSpread(uint3 at : SV_DispatchThreadID) {
+    const uint2 tiles = g.scene->tiles;
+    const uint2 open = at.x < tiles.x * tiles.y ? spread(at.x) : 0;
+    const uint all = WaveActiveCountBits(any(open)), before = WavePrefixCountBits(any(open));
+    uint n = 0;
+    if (WaveIsFirstLane() && all != 0) InterlockedAdd(g.list[0], all, n);
+    n = WaveReadLaneFirst(n) + before;
+    if (any(open)) g.list[4 + n] = at.x;
 }

@@ -2,7 +2,10 @@
 // keeps up to six surfaces in registers and joins a triangle to one of them as it comes, and csFill makes each surface's
 // point and normal, a thread for each. What needs more than six goes to csDense.
 #include "clip_common.slang"
-static const uint kSlots = 6;
+#ifndef SLOTS
+#define SLOTS 6
+#endif
+static const uint kSlots = SLOTS;
 uint2 halfPlane(float a, float b, float c) {
     const float size = sqrt(a * a + b * b), d = (c + .5 * (a + b)) / size;
     if (d >= .7072) return ~0u;
@@ -13,33 +16,31 @@ uint2 halfPlane(float a, float b, float c) {
 }
 uint bits(uint2 m) { return countbits(m.x) + countbits(m.y); }
 struct Slot { uint2 mask; uint id, draw, most; float3 z, flat; };
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csSwift(uint3 thread : SV_DispatchThreadID) {
-    if (thread.x >= g.counts.pixels) return;
+// Returns how many surfaces the pixel has to store.
+uint surfaces(uint q, out Slot e[kSlots], out bool sky) {
     Scene* s = g.scene;
-    const uint q = g.pixels[thread.x];
     const int2 p = int2(q & 0xffff, q >> 16), at = p & 7;
     const Named t0 = g.named[uint(p.x / 8) + uint(p.y / 8) * s->tiles.x];
-    Slot e[kSlots];
+    sky = false;
     [ForceUnroll] for (uint j = 0; j < kSlots; ++j) e[j].mask = 0, e[j].id = 0, e[j].draw = ~0u, e[j].most = 0, e[j].z = 0, e[j].flat = 0;
     const uint bit = at.x + 8 * at.y;
     const float3 here = float3(at, 1), middle = float3(float2(at) + .5, 1);
     const float near = 3 * s->across.w;
     bool full = false;
-    for (uint k = t0.from; k < t0.from + t0.count; ++k) {
-        if ((g.touch[k][bit >> 5] >> (bit & 31) & 1) == 0) continue;
-        Plane* t = g.planes + k;
-        const float3 e0 = t->e0, e1 = t->e1, e2 = t->e2;
+    // Which triangles touch the pixel, sixteen looked at together: one after another, each would wait for memory.
+    for (uint k0 = 0; k0 < t0.count; k0 += 16) for (uint todo = touching(t0, k0, bit); todo != 0; todo &= todo - 1) {
+        const uint k = t0.from + k0 + firstbitlow(todo);
+        const Plane t = g.planes[k];
+        const float3 e0 = t.e0, e1 = t.e1, e2 = t.e2;
         const float a = dot(e0, here), b = dot(e1, here), c = dot(e2, here);
         uint2 m = ~0u;
         if (a + min(e0.x, 0) + min(e0.y, 0) < 0) m &= halfPlane(e0.x, e0.y, a);
         if (b + min(e1.x, 0) + min(e1.y, 0) < 0) m &= halfPlane(e1.x, e1.y, b);
         if (c + min(e2.x, 0) + min(e2.y, 0) < 0) m &= halfPlane(e2.x, e2.y, c);
         if (!any(m)) continue;
-        const float3 z = t->z;
-        const uint id = t->id, draw = t->draw;
-        const float3 flat = fromOctahedral(t->flat, 14);
+        const float3 z = t.z;
+        const uint id = t.id, draw = t.draw;
+        const float3 flat = fromOctahedral(t.flat, 14);
         const float zm = dot(z, middle);
         const uint most = bits(m);
         uint same = kSlots, free = kSlots;
@@ -70,7 +71,7 @@ void csSwift(uint3 thread : SV_DispatchThreadID) {
         uint n;
         InterlockedAdd(g.counts.dense.x, 1, n);
         g.pixels[s->size.x * s->size.y - 1 - n] = q;
-        return;
+        return 0;
     }
     // What none covers: the background if the tile sees it, else to the surface that has most.
     uint2 none = ~0u;
@@ -81,13 +82,26 @@ void csSwift(uint3 thread : SV_DispatchThreadID) {
         if (n > best) best = n, big = j;
         whole += n != 0 ? 1 : 0;
     }
-    const bool sky = any(none) && t0.sky != 0;
+    sky = any(none) && t0.sky != 0;
     if (any(none) && !sky) [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j == big) e[j].mask |= none;
-    if (whole == 0) { if (sky) outK[p] = 0; return; }
-    if (whole == 1 && !sky && outK[p].y >> 28 == 1) return;  // find1.slang's stands
-    uint from;
-    InterlockedAdd(*g.counter, whole, from);
-    outMore[p] = from;
+    if (whole == 0) { if (sky) outK[p] = 0; return 0; }
+    if (whole == 1 && !sky && outK[p].y >> 28 == 1) return 0;  // find1.slang's stands
+    return whole;
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csSwift(uint3 thread : SV_DispatchThreadID) {
+    uint whole = 0, q = 0;
+    Slot e[kSlots];
+    bool sky = false;
+    if (thread.x < g.counts.pixels) q = g.pixels[thread.x], whole = surfaces(q, e, sky);
+    // One addition for a whole wave: single ones at one address wait for each other.
+    const uint all = WaveActiveSum(whole), before = WavePrefixSum(whole);
+    uint from = 0;
+    if (WaveIsFirstLane() && all != 0) InterlockedAdd(*g.counter, all, from);
+    from = WaveReadLaneFirst(from) + before;
+    if (whole == 0) return;
+    outMore[int2(q & 0xffff, q >> 16)] = from;
     uint n = 0;
     [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (any(e[j].mask) && from + n < g.capacity) {
         Rest r = { q, (n == 0 ? 1u : 0u) | (whole > 1 || sky ? 2u : 0u), 0, e[j].id, e[j].mask, whole, 0 };

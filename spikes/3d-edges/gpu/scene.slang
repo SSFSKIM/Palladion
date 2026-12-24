@@ -107,5 +107,6 @@ struct Rest { uint depth, flat, normal, triangle; uint2 mask; uint count, places
 // Of two pixels' tags (find1.slang): another draw, or another way it faces.
 bool differ(uint a, uint b) {
     if (a == b) return false;
+    if ((a >> 22) == (b >> 22) && abs(int(a & 2047) - int(b & 2047)) < 180 && abs(int(a >> 11 & 2047) - int(b >> 11 & 2047)) < 180) return false;  // no more than about 20 degrees
     return (a >> 22) != (b >> 22) || dot(fromOctahedral(a & 0x3fffffu, 11), fromOctahedral(b & 0x3fffffu, 11)) < .9;
 }
