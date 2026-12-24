@@ -268,9 +268,38 @@ PassTemplate parts::places_pass(gpu::DeviceClass device_class, uint32_t paints, 
   p.uses = {{SlotRef::own(paints), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::own(places), gpu::Access::Write, gpu::kStageCompute}};
   return p;
 }
+uint64_t parts::picture_table_bytes(const DrawnLayers& all) {
+  uint64_t n = 0;
+  for (const auto& p : all.pictures()) n += 8 * p.reads.size();
+  return std::max<uint64_t>(n, 8);
+}
+std::vector<uint64_t> parts::write_picture_products(const RecordContext& c, const gpu::PassEncoder& e, const DrawnLayers& all) {
+  std::vector<uint64_t> out(all.pictures().size());
+  if (all.names().empty()) return out;
+  const TableRow row = c.table(e);
+  const size_t first = c.uses.size() - all.names().size();  // they are its last uses
+  size_t k = 0;
+  for (size_t i = 0; i < out.size(); ++i) {
+    out[i] = row.address + 8 * k;
+    for (const uint32_t n : all.pictures()[i].reads) {
+      const uint64_t at = e.address(c.uses[first + n][0]);
+      std::memcpy(row.bytes.data() + 8 * k++, &at, 8);
+    }
+  }
+  return out;
+}
+const DrawnLayers& parts::drawn_layers(const regions::FrameContext& ctx) {
+  const auto& all = frame_data(ctx).pictures();
+  if (!all) throw std::invalid_argument("coverage2d: the frame has no pictures of layers");
+  return *all;
+}
 void parts::record_places(RecordContext& c, const PaintTable& table, uint64_t at, gpu::Pipeline* pipeline, bool residents) {
+  const PlacesOf one{&table, at, 0};
+  record_places(c, {&one, 1}, pipeline, residents);
+}
+void parts::record_places(RecordContext& c, std::span<const PlacesOf> all, gpu::Pipeline* pipeline, bool residents) {
   std::vector<uint64_t> resident;
-  if (table.places.empty()) {  // every pass is opened
+  if (std::ranges::all_of(all, [](const PlacesOf& p) { return p.table->places.empty(); })) {  // every pass is opened
     if (gpu::PassEncoder* e = c.open()) e->end();
     return;
   }
@@ -282,18 +311,21 @@ void parts::record_places(RecordContext& c, const PaintTable& table, uint64_t at
       }
   gpu::PassEncoder* e = c.open();
   if (!e) return;
-  PlacesPush p;
-  p.from = e->address(c.uses[0][0]) + at, p.to = e->address(c.uses[1][0]);
-  const uint64_t own = p.from + table.places.size() * sizeof table.places[0];
-  const auto send = [&] {
-    if (p.count) e->dispatch(pipeline, &p, sizeof p, 1);
-    p.first += p.count, p.count = 0;
-  };
-  for (size_t i = 0; i < table.places.size(); ++i) {
-    std::ranges::copy(table.addresses(i, own, resident), p.at.begin() + PLACE_ADDRESSES * p.count);
-    if (++p.count == 4) send();
+  for (const PlacesOf& of : all) {
+    const PaintTable& table = *of.table;
+    PlacesPush p;
+    p.from = e->address(c.uses[0][0]) + of.at, p.to = e->address(c.uses[1][0]) + of.to;
+    const uint64_t own = p.from + table.places.size() * sizeof table.places[0];
+    const auto send = [&] {
+      if (p.count) e->dispatch(pipeline, &p, sizeof p, 1);
+      p.first += p.count, p.count = 0;
+    };
+    for (size_t i = 0; i < table.places.size(); ++i) {
+      std::ranges::copy(table.addresses(i, own, resident), p.at.begin() + PLACE_ADDRESSES * p.count);
+      if (++p.count == 4) send();
+    }
+    send();
   }
-  send();
   e->end();
 }
 uint32_t parts::point_samples() {
