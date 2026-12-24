@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from palladion import InWorld, Mobject, ParametricFunction, Scene, Square, Wait
-from palladion.core import Camera, ColorBy, ImagePaint, Light, PaintUse, Surface
+from palladion.core import Camera, ColorBy, ImagePaint, Light, PaintUse, Path, Surface
 from palladion.core.nodes import SurfaceMap
 from palladion.ir import schema_fb as fb
 
@@ -26,7 +26,7 @@ def camera():
 
 
 def sun(lux=2.0):
-    s = Light(kind="directional", key="sun", angular_size=0.0)
+    s = Light(kind="directional", key="sun", angular_size=0.0, casts_shadows=True)
     s.color, s.illuminance = (1.0, 1.0, 1.0), lux
     return s
 
@@ -186,12 +186,19 @@ def test_what_is_left_out_is_named(tmp_path):
 
 
 def test_what_is_not_drawn_is_refused_by_name(tmp_path):
-    image = pictured(np.full((2, 2, 4), 255))  # not drawn in 2D yet
+    line = Mobject(Path([0, 1], [(-3, 0), (3, 0)], widths=(1.0, 0.5), key="line"))
+    line.node.stroke_color, line.node.stroke_opacity, line.node.stroke_width = (1.0, 1.0, 1.0), 1.0, 0.4
+    run, picture, _ = draw(tmp_path, sheet(), line, sun(), camera(), size=WIDE)
+    assert run.returncode == 3 and "overlay: " in run.stderr and picture is None
+
+
+def test_an_image_in_an_overlay(tmp_path):
+    # Laid from 0 to 1 of the frame's units, whose colours change at 0.5: a pixel and an eighth right of the middle.
+    image = pictured([[[255, 0, 0, 255], [0, 255, 0, 255]]], pixelated=True)
     painted = square()
     painted.node.fill_paint = PaintUse(image)
-    content = [sheet(), painted, Mobject(image), sun(), camera()]
-    run, picture, _ = draw(tmp_path, *content, size=WIDE)
-    assert run.returncode == 3 and "overlay: " in run.stderr and picture is None
+    _, picture, _ = draw(tmp_path, sheet(), painted, Mobject(image), sun(), camera(), size=WIDE)
+    assert np.allclose(picture[8, 16], [1, 0, 0], atol=1e-6) and np.allclose(picture[8, 17], [0.125, 0.875, 0], atol=1e-6)
 
 
 def test_a_frame_without_3d(tmp_path):
@@ -289,14 +296,13 @@ def test_what_does_not_show_is_no_reason_to_refuse(tmp_path):
 
 @pytest.mark.parametrize("shutter", [("--shutter", "4"), ("--shutter", "exact", "--instants", "32")])
 def test_a_shutter(tmp_path, shutter):
-    # The sun goes from 0 to 4 lux over the first frame: the mean over its steps, or 2.
+    # The sun goes from 0 to 4 lux over the first frame, and each step shows its middle: 2 over the whole.
     from palladion.expr import time
 
     lamp = sun()
     lamp.illuminance = 4 * 60 * time()
     _, picture, record = draw(tmp_path, sheet(), lamp, camera(), options=shutter)
-    lux = 4 * np.mean([0, 0.25, 0.5, 0.75]) if shutter[1] == "4" else 2
-    assert np.allclose(picture, encoded(0.5 * lux / math.pi), atol=1e-4)
+    assert np.allclose(picture, encoded(0.5 * 2 / math.pi), atol=1e-4)
     assert record["shutter"] == ("exact" if shutter[1] == "exact" else {"steps": 4, "angle": 360})
     assert record["held_at_opening"] is False
 
@@ -336,3 +342,27 @@ def test_a_formula_that_grows_or_ends(tmp_path):
 def test_an_unknown_name_is_refused(tmp_path):
     run, _, _ = draw(tmp_path, sheet(), sun(), camera(), options=("--leave-out", "clouds"))
     assert run.returncode == 2 and "clouds" in run.stderr
+
+
+def test_the_lens(tmp_path):
+    # A sheet with its rim in the middle, 3 metres ahead: moved by 2 of the frame's 8 units, 4.5 of 18 pixels, and with a
+    # lens focused at half its distance, evenly lit where the rim's disc is whole.
+    half = lambda: sheet(positions=[(0, -9, 0), (9, -9, 0), (9, 9, 0), (0, 9, 0)])
+
+    def lens(**kw):
+        c = camera()
+        c.lens_shift = (2.0, 0.0)
+        for name, value in kw.items():
+            setattr(c, name, value)
+        return c
+
+    lit = encoded(0.5 * 2 / math.pi)
+    _, picture, record = draw(tmp_path, half(), sun(), lens(), size=WIDE)
+    assert record["aperture"] == 0 and np.all(picture[:, :20] == 0) and np.allclose(picture[:, 21:], lit, atol=1e-4)
+    assert np.allclose(picture[:, 20], encoded(0.5 * 0.5 * 2 / math.pi), atol=2e-3)
+    _, picture, record = draw(tmp_path, half(), sun(), lens(aperture=0.5, focus_distance=1.5), size=WIDE)
+    radius = 0.5 * (9 / math.tan(float(camera().vertical_fov) / 2)) * 1.5 / (3 * 1.5) / 2
+    assert (record["aperture"], record["focus_distance"]) == (0.5, 1.5) and 1 < radius < 11
+    first, last = math.floor(20.5 - radius), math.ceil(20.5 + radius)
+    assert np.all(picture[:, :first] == 0) and np.allclose(picture[:, last:], lit, atol=1e-3)
+    assert np.all(picture[:, first + 1:last - 1] > 0.01) and np.all(picture[:, first + 1:last - 1] < lit - 1e-3)
