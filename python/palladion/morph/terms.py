@@ -46,6 +46,8 @@ class TransformMatchingTex(Transform):
     Equal parts match in reading order, with repeated atoms splitting or
     merging. To disambiguate occurrences, supply pairs of zero-based part
     indices, e.g. term_pairs=[(0, 4)] sends the first part to the fifth.
+    A part in several pairs splits, [(0, 0), (0, 2)], and several with one target merge. A sum
+    sent to an integral goes sign to sign and limit to limit.
     None in place of an index keeps a part out of the match: (6, None) fades the
     source's seventh part out where it is, (None, 4) fades the target's fifth in.
     Indices refer to the formulas displayed when this rewrite begins.
@@ -69,8 +71,13 @@ class TransformMatchingTex(Transform):
             if i is None and j is None or not all(k is None or type(k) is int and k >= 0 for k in (i, j)):
                 raise ValueError(f"term_pairs: {(i, j)} must index an existing part on each side, or hold None for "
                                  "one of them, which fades the other")
-            if any(i is not None and i == a or j is not None and j == b for a, b in pins):
-                raise ValueError("term_pairs cannot assign a part twice")
+            of_i, of_j = ([b for a, b in pins if a == i] if i is not None else [],
+                          [a for a, b in pins if b == j] if j is not None else [])
+            if of_i and None in (j, *of_i) or of_j and None in (i, *of_j):
+                raise ValueError(f"term_pairs: {(i, j)} and an earlier pair both fade a part and send it on: keep one")
+            if of_i and of_j:
+                raise ValueError(f"term_pairs: {(i, j)} adds nothing. A part may go to several, or several to one, and "
+                                 "these two parts both have a pair already")
             pins.append((i, j))
         self.term_pairs = tuple(pins)
 
