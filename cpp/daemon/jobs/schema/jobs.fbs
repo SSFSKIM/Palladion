@@ -528,14 +528,6 @@ table ChunkPlanReply {
   bits: ubyte;           // of the video's samples: 8 or 10
 }
 
-// chunk_encode: makes `chunks` (of a plan of the same package, settings, sink and bits) entries of the
-// directory `out` (media/store.h), which is there and the caller's own, and of the store at `store` too when one is given. One that
-// either already holds is not made again. A chunk is published when all its frames were delivered
-// and the backend reported no error, and stays when a later one fails, or the daemon goes.
-// When another job waits, the job returns after the chunk it is on: the client asks for the rest.
-// Replay::Yes: every effect is content-addressed.
-// The chunks of a film's shots are one request, each shot's plan having been asked for (chunk_plan) with the same settings
-// and sink: neither the frame loop nor its encoder stops at a cut then. The present renderer takes one package a request.
 // A part of a film (chunk_encode's `parts`): a shot's frames, or a passage's.
 table ChunkPart {
   package: uint;         // whose frames, by the request's `packages`
@@ -559,6 +551,15 @@ table PlannedPart {
   frame_keys: [ubyte];
   chunks: [ChunkSpec];
 }
+
+// chunk_encode: makes `chunks` (of a plan of the same package, settings, sink and bits) entries of the
+// directory `out` (media/store.h), which is there and the caller's own, and of the store at `store` too when one is given. One that
+// either already holds is not made again. A chunk is published when all its frames were delivered
+// and the backend reported no error, and stays when a later one fails, or the daemon goes.
+// When another job waits, the job returns after the chunk it is on: the client asks for the rest.
+// Replay::Yes: every effect is content-addressed.
+// The chunks of a film's shots are one request, each shot's plan having been asked for (chunk_plan) with the same settings
+// and sink: neither the frame loop nor its encoder stops at a cut then. The present renderer takes one package a request.
 table ChunkEncodeRequest {
   jobs_schema: string;
   package: string;
