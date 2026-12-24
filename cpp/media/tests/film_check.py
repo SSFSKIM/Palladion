@@ -308,9 +308,9 @@ def main() -> int:
                 # And one elsewhere in the film leaves that shot to the present renderer, on the film's sheet too.
                 around = film("around", [dense, quiet, curved], passages=[{"after": 0, "kind": "dissolve", "frames": 20}])
                 cells = [[str(scratch / x["package"]), x["package_hash"], 50, x["name"]] for x in (dense, quiet, curved)]
-                for more in (mb, 1.25 * mb, 1.5 * mb, 2 * mb):
+                for more in (18, 22, 24, 28, 32, 40, 48, 64):  # room for two pictures and their mix, and not for that shot
                     shutil.rmtree(scratch / "tight", ignore_errors=True)
-                    tight["PALLADION_LOOP_FRAMES_MB"] = str(int(more))
+                    tight["PALLADION_LOOP_FRAMES_MB"] = str(more)
                     try:
                         p = subprocess.run(bench.command(around, mixed), env=tight, capture_output=True, text=True)
                         drawn = [s["renderer"] for s in json.loads(Path(f"{mixed}.json").read_text())["shots"]] if p.returncode == 0 else p.stderr[-300:]
@@ -318,11 +318,11 @@ def main() -> int:
                                             json.dumps([cells[:1], cells[:2], cells[1:2], cells[2:]])], env=tight, capture_output=True, text=True)
                     finally:
                         subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=tight, capture_output=True)
-                    if p.returncode == 0:
+                    sheet = json.loads(s.stdout) if s.returncode == 0 else {}
+                    if p.returncode == 0 and (sheet or drawn[2] == "loop"):
                         break
-                sheet = json.loads(s.stdout) if s.returncode == 0 else {}
                 hold(drawn == ["loop", "loop", "present"] and sheet.get("ok") and sheet["renderer"] == "both",
-                     f"with one elsewhere, in {int(more)} MB, the shots are drawn by {drawn}, and the sheet by {sheet.get('renderer') or s.stderr[-300:]}")
+                     f"with one elsewhere, in {more} MB, the shots are drawn by {drawn}, and the sheet by {sheet.get('renderer') or s.stderr[-300:]}")
 
         # Sound effects, each a second of noise of its own, over shots that are silent.
         (scratch / "struck").mkdir()

@@ -364,7 +364,7 @@ class LoopChunks final : public ChunkPath {
   // For the one registry that a job has.
   LoopRequest::Making made_with(Bring brought) {
     std::erase_if(brought, [](const source::Brought& b) { return !b.formulas; });
-    return by_.make(source::join(brought), a_.mixed);
+    return by_.make(source::join(brought));
   }
 
   static void count(const ChunkFile& f, ChunkCounts& out) {

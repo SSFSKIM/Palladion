@@ -19,8 +19,6 @@ FilmSource::FilmSource(std::vector<Shot> shots, With with, std::vector<Passage> 
 }
 
 std::uint32_t FilmSource::append(std::vector<Shot> shots, std::vector<Passage> passages) {
-  if (!passages.empty() && !with_.registry->kind(loop::kMix))
-    throw std::invalid_argument("a film with passages is drawn with a registry that mixes pictures (add_mix)");
   const std::lock_guard l(m_);
   const std::size_t had = shots_.size(), all = had + shots.size();
   std::vector<std::vector<std::int64_t>> asked(shots.size());

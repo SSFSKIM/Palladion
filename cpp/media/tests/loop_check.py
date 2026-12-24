@@ -108,6 +108,22 @@ BOWL = '''
 s.add(P.ParametricSurface(lambda u, v: (u, v, 0.1 * (u * u + v * v) - 1), u_range=(-3, 3), v_range=(-2, 2),
                           resolution=(48, 32), color=P.GREEN, key="bowl"))
 '''
+LOOK = '''
+import palladion.shader;
+struct Ink : IFrameEffect {
+    struct Params { [Range(0, 1)] float amount; [Color] float3 to; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return float4(lerp(c.xyz, p.to, p.amount), c.w); }
+};
+'''
+INKED = '''
+import palladion as P
+
+s = P.Scene(fps=60)
+dot = P.Circle(radius=1, color="#e0a030")
+s.add(dot)
+s.camera.add_effects(P.ShaderEffect("look.slang", "Ink", amount=.4, to="#30a060"))
+s.play(dot.animate.shift(P.RIGHT * 3), run_time=1)
+'''
 RUN = '''
 if __name__ == "__main__":
     P.run(s)
@@ -192,8 +208,10 @@ def main() -> int:
         starts, keys = {c["first"] for c in chunks}, [f["render_key"] for f in listing["frames"]]
         return sum(k in starts or keys[k] != keys[k - 1] for k in range(len(keys)))
 
-    def scene(name: str, text: str) -> Path:
+    def scene(name: str, text: str, **files: str) -> Path:
         (scratch / name).mkdir()
+        for file, its in files.items():
+            (scratch / name / file).write_text(its)
         (scratch / name / "scene.py").write_text(text)
         return b.build(scratch / name)
 
@@ -438,6 +456,23 @@ def main() -> int:
         mixed, _, _ = film.master(scratch / "mixed.film.json", video, "--sink", "readback", "--no-cache")
         hold(mixed["encode"]["jobs"] == 1 and np.array_equal(pixels(video, *small_at), np.concatenate([flat, shown])),
              f"a film of the two is each of them, in {mixed['encode']['jobs']} job")
+        # A dissolve, as a finished film has it: a flat shot, which has no shutter, into one in 3D through it; and of a film
+        # that is flat throughout into a shot with a shader of its author's.
+        packages["inked"], lengths["inked"] = scene("inked", INKED + RUN, **{"look.slang": LOOK}), 60
+        _, _, inked = finished("inked")
+        hold(np.abs(inked[-1].astype(int) - inked[-1][0, 0]).max() > 50 and inked[0][0, 0, 1] > 60, "a shader draws a finished video's flat frames")
+        n = 30
+        w = (np.arange(n) + 1)[:, None, None, None] / (n + 1)
+        for name, after in (("both", shown), ("inked", inked)):
+            (scratch / "mixed.film.json").write_text(json.dumps({"format": "palladion.film/2", "rate": [60, 1], "music": [],
+                "passages": [{"after": 0, "kind": "dissolve", "frames": n}], "shots": [
+                {"name": x, "package": os.path.relpath(packages[x], scratch), "package_hash": package_hash(packages[x]),
+                 "first": 0, "end": lengths[x]} for x in ("shapes", name)]}))
+            mixed, _, _ = film.master(scratch / "mixed.film.json", video, "--sink", "readback", "--no-cache")
+            seen = pixels(video, *small_at)
+            off = np.abs(seen[len(flat) - n:len(flat)] - (flat[-n:] * (1 - w) + after[:n] * w)).max()
+            hold(mixed["encode"]["jobs"] == 1 and off <= 2 and np.array_equal(seen[:len(flat) - n], flat[:-n]) and np.array_equal(seen[len(flat):], after[n:]),
+                 f"a dissolve from shapes into {name}: each of its frames is the two videos' mixed, off by {off:.2f}, and the others are theirs")
         png = scratch / "blurred.png"
         p = run("frame", packages["both"], "--preset", "preview", "--size", small, "--shutter-angle", 90, "--frame", 30, "--png", png)
         hold(p.returncode == 0 and np.array_equal(picture(png), shots["--shutter-angle 90"][2][30]),
