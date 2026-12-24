@@ -219,3 +219,66 @@ def test_a_spaced_less_than_in_a_run_is_literal(tool) -> None:
     """`\\text{a < b}` sets its three characters, each with its own range (before K3.f the
     `<` and `b` carried the whole run's range, not a generated item)."""
     literal(Tex("a < b"), "b")
+
+
+@pytest.mark.parametrize("make, logo, letters", [
+    (lambda: Tex(r"\LaTeX"), slice(None), "LATEX"), (lambda: Tex(r"$\LaTeX$"), slice(None), "LATEX"),
+    (lambda: MathTex(r"\LaTeX"), slice(None), "LATEX"), (lambda: Tex(r"\TeX{} is"), slice(3), "TEX"),
+    (lambda: Tex(r"in $x$ and \LaTeX\ too"), slice(-8, -3), "LATEX"),
+])
+def test_latex_and_tex_are_drawn_as_their_logos(tool, make, logo, letters) -> None:
+    """The A raised and small, the E lowered, all closer than a word's letters: before, a paragraph
+    refused the command and mathematics set the letters of "LATEX" on one line."""
+    eq = make()
+    drawn = [g.item for g in eq.declare_glyphs() if g.item.ink is not None][logo]
+    assert "".join(eq.node.source.encode()[a:b].decode()[-1] for a, b in (i.source for i in drawn)) == letters
+    bottom, top = ({c: i.ink[k] for c, i in zip(letters, drawn, strict=True)} for k in (1, 3))
+    assert bottom["E"] < bottom["T"] - .1 and bottom["X"] == pytest.approx(bottom["T"], abs=.02)
+    assert drawn[-2].ink[0] < drawn[-3].ink[2], "the E goes under the T's arm"
+    if letters == "LATEX":
+        assert bottom["A"] > bottom["T"] + .1 and top["A"] == pytest.approx(top["T"], abs=.02)
+
+
+def test_a_logo_is_found_by_its_name_and_a_longer_command_is_left_alone(tool) -> None:
+    t = Tex(r"written in \LaTeX, not \TeX")
+    assert [len(t.select_tex(name)) for name in (r"\LaTeX", r"\TeX")] == [5, 3]
+    assert t.tex_string == r"written in \LaTeX, not \TeX"
+    assert MathTex(r"\LaTeX", engine="tex").tex_string == r"\LaTeX", "LaTeX itself knows its name"
+    with pytest.raises(Exception, match="LaTeXe"):
+        Tex(r"\LaTeXe").width
+
+
+def test_a_logo_is_found_among_the_words_it_stands_in(tool) -> None:
+    t = Tex(r"The \LaTeX{} way, $x + \TeX$, and ", r"\TeX")
+    found = {r"The \LaTeX": 8, r"\LaTeX{} way": 8, r"x + \TeX": 5, r"$x + \TeX$, and": 9, r"\TeX": 3}
+    assert {tex: len(t.get_part_by_tex(tex)) for tex in found} == found
+    assert t.get_part_by_tex(r"\TeX") is t[1] and t.get_part_by_tex(r"The \TeX") is None
+    assert [len(p) for p in t] == [21, 3] and t[1].get_tex_string() == r"\TeX"
+    m = MathTex(r"\LaTeX", "=", r"\TeX", substrings_to_isolate=[r"\TeX"])
+    assert [len(p) for p in m] == [5, 1, 3]
+    red = Tex(r"on \LaTeX here", tex_to_color_map={r"\LaTeX": RED})
+    assert [g.get_color() == Color(RED) for g in red[0]] == [False] * 2 + [True] * 5 + [False] * 4
+
+
+@pytest.mark.parametrize("make, before", [
+    (lambda: MathTex(r"x = \text{by \LaTeX, not $y$ but \TeX}"), 4), (lambda: Tex(r"\textbf{by \LaTeX}"), 2),
+    (lambda: Tex(r"$x \text{ by \LaTeX}$"), 3), (lambda: Tex(r"\textit{a {b} \LaTeX}"), 2),
+    (lambda: Tex("in $x", r"+ \LaTeX$"), 4)])
+def test_a_logo_is_drawn_in_words_within_mathematics_and_the_other_way_about(tool, make, before) -> None:
+    eq = make()
+    glyphs = [g.item for g in eq.declare_glyphs() if g.item.ink is not None][before:before + 5]
+    top = [i.ink[3] for i in glyphs]
+    assert top[1] == pytest.approx(top[0], abs=.03) and glyphs[1].ink[1] > glyphs[0].ink[1] + .1, "the A raised"
+    assert glyphs[3].ink[1] < glyphs[2].ink[1] - .1, "the E lowered"
+
+
+def test_what_cannot_be_set_beside_a_logo_is_said_with_its_name(tool) -> None:
+    """The message showed what the logo is spelled as."""
+    from palladion.tex.source import Source, as_written
+
+    for tex in (r"$$\LaTeX$$", r"\underline{by \TeX}"):  # display mathematics and \underline are not set in a paragraph
+        with pytest.raises(ValueError) as said:
+            Tex(tex).select_tex(tex)[0]
+        assert repr(tex) in str(said.value) and "raisebox" not in str(said.value)
+    for tex in (r"\LaTeX.", r"$x \TeX$ and \LaTeX, \TeX", r"\LaTeX now"):
+        assert as_written(Source([tex], "", paragraph=True).source) == tex

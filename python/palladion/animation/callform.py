@@ -56,6 +56,7 @@ class _Record:
     from palladion.mobject.animate import _View as _V
 
     _box = _V._box
+    _edits_so_far = _V._edits_so_far
     _turned_box = _V._turned_box
     _owner_views = _V._owner_views
     _shift_own = _V._shift_own

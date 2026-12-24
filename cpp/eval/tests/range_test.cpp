@@ -491,8 +491,12 @@ void contain(const Built& b, const SceneEvaluator& e, const RangeEvaluator& r, c
             // On screen; in the group's units below the view group (its magnification divided out).
             const double half = strokes ? std::abs(double(float(stroke_width(en)))) / 2 / o.units(sc, n) : 0;
             if (en.geometry.path && !en.geometry.path->complete) continue;
-            const auto p = o.path(sc, m);
+            auto p = o.path(sc, m);
             if (!p) continue;
+            // Of a curve, the points its verbs end at, which are its own: between them it is within its
+            // tolerance, and its cubics' control points are not drawn.
+            EvaluatedPath ends;
+            if (impl_of(o.e).nodes[m].curve) p->points = (ends = in_chords(*en.geometry.path)).points;
             const Mat4 w = o.in_view[n] ? o.placed(sc, m) : sc.nodes[m].world;  // n's frame, for all of it
             for (std::size_t k = 0; 2 * k + 1 < p->points.size(); ++k) {
               const double x = p->points[2 * k], y = p->points[2 * k + 1];
@@ -1018,6 +1022,22 @@ std::unique_ptr<Package> generate(std::uint32_t seed, Later& later) {
     }
     if (!std::count(groups.begin(), groups.end(), n) && spick(3) == 0)
       s.base(n, P::StrokeWidth, constant({sreal(0.05, 0.5)}));
+  }
+  // Skews, from a stream of their own too: constant, tweened, an expression of time, an expression clip.
+  std::mt19937 slant(seed ^ 0x51ed270bu);
+  auto kpick = [&](std::uint32_t n) { return std::uint32_t(slant() % n); };
+  auto kreal = [&](double lo, double hi) { return lo + (hi - lo) * (double(slant() % 10000) / 10000.0); };
+  for (std::uint32_t n : drawn) {
+    const std::uint32_t iv = ivs[kpick(std::uint32_t(ivs.size()))];
+    switch (kpick(6)) {
+      case 0: s.base(n, P::Skew, constant({kreal(-2, 2), kreal(-1, 1), kreal(-1, 1)})); break;
+      case 1: s.tween(n, P::Skew, iv, constant({kreal(-2, 2), 0, 0}), constant({kreal(-2, 2), 0, 0})); break;
+      case 2: s.base(n, P::Skew, expr({sin(s.b.time() * kreal(1, 4)).id, s.b.constant(0).id, s.b.constant(0).id})); break;
+      case 3:
+        s.expr_clip(n, P::Skew, iv, {(kreal(-1, 1) + sin(s.b.param(0) * kreal(1, 6))).id, s.b.constant(0).id, s.b.constant(0).id});
+        break;
+      default: break;
+    }
   }
   std::vector<Pose> list;
   for (std::uint32_t n : paths)
@@ -2997,9 +3017,9 @@ TEST(RangeEvaluator, AFootprintReachesTheStrokeAsDrawnUnderAnInheritedScale) {
   EXPECT_FALSE(answered->empty());
 }
 
-/// Each segment of the evaluator's realized polyline of `n` at instants inside each
+/// Each segment of the evaluator's realized path of `n` (a cubic in 16) at instants inside each
 /// frame (at its ends and 3 points between) lies in a box of the node's footprint over
-/// that frame; returns the polyline's point count at each frame start.
+/// that frame; returns the path's point count at each frame start.
 std::vector<std::size_t> realized_inside(Subject& t, std::uint32_t n, std::int64_t f, std::int64_t frames,
                                          std::size_t& checks) {
   Oracle o(*t.built, *t.e);
@@ -3017,9 +3037,10 @@ std::vector<std::size_t> realized_inside(Subject& t, std::uint32_t n, std::int64
         ADD_FAILURE() << "node " << n << " at " << t0 << ": no realized curve";
         continue;
       }
-      const auto& pts = en.geometry.path->points;
-      const auto& verbs = en.geometry.path->verbs;
-      if (t0 == k * f) counts.push_back(pts.size() / 2);
+      if (t0 == k * f) counts.push_back(en.geometry.path->points.size() / 2);
+      const EvaluatedPath chords = in_chords(*en.geometry.path, 16);
+      const auto& pts = chords.points;
+      const auto& verbs = chords.verbs;
       const Mat4& w = en.world;
       auto inside = [&](double x, double y) {
         const double wx = w[0] * x + w[4] * y + w[12], wy = w[1] * x + w[5] * y + w[13];
@@ -3081,7 +3102,8 @@ TEST(RangeEvaluator, FunctionCurveFootprint) {
   for (std::uint32_t n : {wave, parabola, circle, fixed, turned, grown}) {
     const auto counts = realized_inside(t, n, s.frame, 23, checks);
     ASSERT_FALSE(counts.empty());
-    if (n != fixed && n != turned) EXPECT_LT(counts.front(), counts.back()) << n << ": realized at one scale only";
+    if (n != fixed && n != turned && n != parabola)  // a parabola is one cubic at every scale
+      EXPECT_LT(counts.front(), counts.back()) << n << ": realized at one scale only";
   }
   EXPECT_GT(checks, 100000u);
   ir::Diagnostics d;
@@ -3766,6 +3788,36 @@ TEST(RangeEvaluator, PresenceFollowsVisibleAndTheAncestors) {
   EXPECT_EQ(at(20 * f, 30 * f), (std::pair{true, true}));
 }
 
+/// A node drawn beside another is hidden where that one's parent is: it is claimed always shown only while its order
+/// picks none, and never shown only by its own Visible and its parents'.
+TEST(RangeEvaluator, PresenceIsNotClaimedWhereAnOrderMayHide) {
+  Package s;
+  const auto other = s.group();
+  const auto named = s.path(other, unit_square());
+  const auto a = s.path(0, unit_square());
+  s.pkg->composition->nodes[a]->order_by.emplace_back(named, S::OrderSide::InFront);
+  const auto beside = s.fixed(0), back = s.fixed(0);
+  s.t().root = s.seq({s.frames(10), beside, s.frames(10), back, s.frames(10)});
+  s.base(other, P::Visible, constant({0}));
+  s.tween(a, P::Order, beside, constant({1}), constant({1}));
+  s.tween(a, P::Order, back, constant({0}), constant({0}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  auto at = [&](std::int64_t t0, std::int64_t t1) {
+    auto p = t.r->visible(a, t0, t1, d);
+    EXPECT_TRUE(p) << messages(d);
+    return p ? std::pair{p->may, p->always} : std::pair{false, false};
+  };
+  EXPECT_EQ(at(0, 10 * f), (std::pair{true, true}));
+  EXPECT_FALSE(at(10 * f, 20 * f).second);
+  EXPECT_FALSE(at(5 * f, 15 * f).second);
+  EXPECT_EQ(at(20 * f, 30 * f), (std::pair{true, true}));
+  for (std::int64_t k = 0; k < 30; ++k)
+    EXPECT_EQ(t.e->evaluate(k * f).nodes[a].visible, k < 10 || k >= 20) << k;
+}
+
 TEST(RangeEvaluator, PresenceCarriesAVisibleThatMayBeNaN) {
   // Visible = sqrt(time - 0.1): NaN before a tenth of a second (shown: NaN is not 0),
   // a number after. Presence says which.
@@ -4090,6 +4142,18 @@ TEST(RangeViewGroup, TheGroupsStrokeScaleIsCheckedByStructure) {
       {"a stroke scale held at 1 under a zoom",
        [](Package& s, std::uint32_t g, std::uint32_t) { s.base(g, P::Scale, constant({2, 2, 1})); },
        "is not its scale's x"},
+      {"a skew (unvalidated)",
+       [=](Package& s, std::uint32_t g, std::uint32_t) {
+         s.base(g, P::Skew, constant({0.5, 0, 0}));
+         sdk(s, g);
+       },
+       "skew is not a constant 0", true},
+      {"a skew on a track (unvalidated)",
+       [=](Package& s, std::uint32_t g, std::uint32_t span) {
+         s.tween(g, P::Skew, span, constant({0, 0, 0}), constant({0.5, 0, 0}));
+         sdk(s, g);
+       },
+       "skew is not a constant 0", true},
       {"an uneven scale",
        [=](Package& s, std::uint32_t g, std::uint32_t) {
          s.base(g, P::Scale, constant({2, 0.5, 1}));
@@ -4861,7 +4925,7 @@ TEST(RangeViewGroup, ACurveUnderAZoomOutDepartsWithinTheNamedBound) {
         const double bound = 1.5 * tolerance / zoom;
         const double half = std::abs(double(float(stroke_width(en)))) / 2 / zoom;
         const Mat4 w = o.placed(sc, curve);
-        const EvaluatedPath& path = *en.geometry.path;
+        const EvaluatedPath path = in_chords(*en.geometry.path, 16);
         auto at = [&](std::size_t k) {
           const double px = path.points[2 * k], py = path.points[2 * k + 1];
           return std::array<double, 2>{w[0] * px + w[4] * py + w[12], w[1] * px + w[5] * py + w[13]};
