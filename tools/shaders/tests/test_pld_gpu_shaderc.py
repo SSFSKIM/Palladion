@@ -77,7 +77,7 @@ def gpu_compile(tmp_path: Path, text: str, name: str = "mod", ns: str = "palladi
     src = tmp_path / f"{name}.slang"
     src.write_text(text)
     out = tmp_path / "out"
-    shaderc.compile_gpu_module(src, out, ns, [], SLANGC, SPIRV_VAL, str(tmp_path / f"{name}.d"), no_contract)
+    shaderc.compile_gpu_module(src, out, ns, [str(GPU_MODULES)], SLANGC, SPIRV_VAL, str(tmp_path / f"{name}.d"), no_contract)
     return out, (out / f"{name}.gen.cpp").read_text()
 
 
@@ -90,7 +90,7 @@ def entries_of(cpp: str) -> list[tuple]:
 def pointers_of(cpp: str) -> dict[str, dict[str, int]]:
     """Entry -> the pointers of its pushed block that must not be null, name -> byte."""
     return {m.group(1): {n: int(at) for at, n in re.findall(r'\{(\d+), "([^"]+)"\}', m.group(2))}
-            for m in re.finditer(r'\{"(\w+)", EntryStage::.*?u, \d+u, PushPointers\{(.*?)\}\},\n', cpp)}
+            for m in re.finditer(r'\{"(\w+)", EntryStage::.*?u, \d+u, PushPointers\{(.*?)\}(?:, true)?\},\n', cpp)}
 
 
 def dis(path: Path) -> str:
@@ -368,6 +368,114 @@ def test_a_block_whose_targets_differ_is_refused_naming_the_block_and_the_field(
     with pytest.raises(shaderc.ShaderError, match=r"pushed block g: 16 bytes aligned to 8 in SPIR-V but 24 aligned to 8"):
         shaderc.gpu_block_layouts("mod", spv, block_reflection([("a", 0, 8), ("b", 8, 4)], 24, 8))
     assert shaderc.gpu_block_layouts("mod", spv, spv)[0]["size"] == 16
+
+
+# A module with a hand-written Metal file: a fragment and a tile kernel, each with the module's second block.
+TILED = """
+//! metal mod_tile.metal
+//! metal-entry fragment fsAdd gDraw
+//! metal-entry tile tkFold gDraw
+struct Other { uint* other; };
+[[vk::push_constant]] ConstantBuffer<Other> gOther;
+struct DrawPush { uint* d; float z; uint n; };
+[[vk::push_constant]] ConstantBuffer<DrawPush> gDraw;
+export uint mixed(uint a, uint b) { return a * 31u + b; }
+[shader("compute")] [numthreads(1, 1, 1)] void csOther(uint3 t : SV_DispatchThreadID) { gOther.other[0] = 1; }
+[shader("vertex")] float4 vsMain(uint vid : SV_VertexID) : SV_Position { return float4(0, 0, gDraw.z, 1); }
+"""
+TILED_METAL = """
+#include <metal_imageblocks>
+struct At { uint4 a [[color(0), raster_order_group(0)]]; };
+struct Block { uint4 a [[color(0)]]; };
+// kernel void notThis(uint x [[buffer(7)]])
+fragment Block fsAdd(At at, DrawPush_0 constant* gDraw [[buffer(1)]]) {
+    Block o; o.a = uint4(mixed_0(at.a.x, gDraw->n_0)); return o;
+}
+kernel void tkFold(imageblock<Block, imageblock_layout_implicit> b, ushort2 at [[thread_position_in_threadgroup]],
+                   DrawPush_0 constant* gDraw [[buffer(1)]]) {
+    gDraw->d_0[0] = b.read(at, 0, imageblock_data_rate::sample).a.x;
+}
+"""
+
+
+def tiled(tmp_path, module=TILED, metal=TILED_METAL, **kw):
+    (tmp_path / "mod_tile.metal").write_text(metal)
+    return gpu_compile(tmp_path, module, **kw)
+
+
+def test_a_metal_file_is_appended_and_its_entries_declared(tmp_path):
+    out, cpp = tiled(tmp_path, no_contract=True)
+    assert '{"fsAdd", EntryStage::Fragment, {1, 1, 1}, 1, 0x2u, 16u, PushPointers{}, true},' in cpp
+    assert '{"tkFold", EntryStage::Tile, {1, 1, 1}, 1, 0x2u, 16u, PushPointers{{0, "d"}}, true},' in cpp
+    assert [e[0] for e in entries_of(cpp)] == ["csOther", "vsMain", "fsAdd", "tkFold"]
+    text = (out / "mod.metal").read_text()
+    assert text.startswith("#pragma METAL fp contract(off)") and text.index("mixed_0") < text.index("tkFold")
+    assert "tkFold" not in dis(out / "mod.spv")
+    assert "mod_tile.metal" in (tmp_path / "mod.d").read_text()
+    if shutil.which("xcrun"):
+        subprocess.run(["xcrun", "-sdk", "macosx", "metal", "-std=metal3.0", "-c", str(out / "mod.metal"), "-o",
+                        str(tmp_path / "mod.air")], check=True)
+
+
+@pytest.mark.parametrize("module, metal, message", [
+    (lambda s: s.replace("tkFold gDraw", "tkFold gOther"), lambda s: s, "takes buffers"),
+    (lambda s: s.replace("tkFold gDraw", "tkFold gNone"), lambda s: s, "no pushed block"),
+    (lambda s: s.replace("//! metal-entry tile tkFold gDraw\n", ""), lambda s: s, "declared by no"),
+    (lambda s: s.replace("tile tkFold", "tile tkGone"), lambda s: s, "has no kernel function"),
+    (lambda s: s.replace("fragment fsAdd", "tile fsAdd"), lambda s: s, "has no kernel function"),
+    (lambda s: s.replace("//! metal mod_tile.metal\n", ""), lambda s: s, "no `//! metal"),
+    (lambda s: s.replace("mod_tile.metal", "gone.metal"), lambda s: s, "no Metal file"),
+    (lambda s: "//! targets spirv\n" + s, lambda s: s, "without a Metal target"),
+    (lambda s: s, lambda s: s.replace("ushort2 at [[", "threadgroup uint* t [[threadgroup(0)]], ushort2 at [["), "threadgroup"),
+    (lambda s: s, lambda s: s.replace("ushort2 at [[", "texture2d<float> t [[texture(0)]], ushort2 at [["), "texture argument"),
+])
+def test_a_metal_file_that_breaks_the_layers_rules_is_refused(tmp_path, module, metal, message):
+    with pytest.raises(shaderc.ShaderError, match=message):
+        tiled(tmp_path, module(TILED), metal(TILED_METAL))
+
+
+# What a Metal entry reads of its block lies behind a function of the module's own, behind one of the file's that names the
+# block otherwise, and in the entry itself.
+READING = """
+//! metal mod_tile.metal
+//! metal-entry fragment fsCalls gDraw
+//! metal-entry fragment fsNone gDraw
+//! metal-entry tile tkOwn gDraw
+//! metal-entry tile tkWhole gDraw
+import palladion.gpu.push;
+struct Pair { uint* near; uint n; uint* far; };
+struct DrawPush { uint* d; Pair pair; uint* deep; uint* own; };
+[[vk::push_constant]] ConstantBuffer<DrawPush> gDraw;
+uint deeper(uint i) { return gDraw.deep[i]; }
+export uint within(uint i) { return deeper(i) + gDraw.pair.near[i]; }
+[shader("vertex")] float4 vsMain(uint vid : SV_VertexID) : SV_Position { return float4(gDraw.d[vid]); }
+"""
+READING_METAL = """
+#include <metal_imageblocks>
+struct Block { uint4 a [[color(0)]]; };
+static uint named(DrawPush_0 constant* its) { return its->own_0[1]; }
+static uint all(DrawPush_0 constant* its) { const DrawPush_0 copy = *its; return copy.own_0[1]; }
+fragment float4 fsCalls(float4 pos [[position]], DrawPush_0 constant* gDraw [[buffer(0)]]) {
+    KernelContext_0 kernelContext;
+    kernelContext.gDraw_0 = gDraw;
+    return float4(within_0(uint(pos.x), &kernelContext));  // and not gDraw->d_0
+}
+fragment float4 fsNone(float4 pos [[position]], DrawPush_0 constant* gDraw [[buffer(0)]]) { return pos * float(gDraw->pair_0.n_0); }
+kernel void tkOwn(imageblock<Block, imageblock_layout_implicit> b, DrawPush_0 constant* gDraw [[buffer(0)]]) {
+    if (gDraw->d_0) gDraw->d_0[0] = named(gDraw);
+}
+kernel void tkWhole(imageblock<Block, imageblock_layout_implicit> b, DrawPush_0 constant* gDraw [[buffer(0)]]) { gDraw->d_0[0] = all(gDraw); }
+"""
+
+
+def test_the_pointers_that_a_metal_entrys_functions_read_are_recorded(tmp_path):
+    _, cpp = tiled(tmp_path, READING, READING_METAL)
+    # A field that is a struct counts whole, as does a block that is taken so.
+    assert pointers_of(cpp) == {"vsMain": {"d": 0}, "fsCalls": {"pair.near": 8, "pair.far": 24, "deep": 32},
+                                "fsNone": {"pair.near": 8, "pair.far": 24}, "tkOwn": {"d": 0, "own": 40},
+                                "tkWhole": {"d": 0, "pair.near": 8, "pair.far": 24, "deep": 32, "own": 40}}
+    _, cpp = tiled(tmp_path, READING.replace("uint* d;", '[MayBeNullIn("tkOwn")] uint* d;'), READING_METAL)
+    assert pointers_of(cpp)["tkOwn"] == {"own": 40}
 
 
 def test_header_declares_every_module(tmp_path):
