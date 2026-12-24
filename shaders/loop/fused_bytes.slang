@@ -80,19 +80,20 @@ void fusedBlocks10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 
     const uint pair = low(g.chunk) + t.y;
     const VideoRows rows = videoRows(512.0);
     const bool mine = blockInside(t);
-    Block42 b;
+    Kept42 kept;
     if (mine) {
+        Block42 b;
         float3 linear;
         if (flatAbout(uint2(t.x * 4u, pair * 2u), video.topLeft(), linear)) b = flat42(video.encoded(linear));
         else b = block42(picture, source(), video.topLeft(), t.x * 4u, pair * 2u);
-        keep42<64>(rows, b, place);
+        kept = keep42<64>(rows, b, place, g.bytes, stride(), pair, t.x);
     }
     GroupMemoryBarrierWithGroupSync();
     uint2 part = uint2(0u);
     if (mine) {
         const int2 first = int2(uint2(t.x * 2u, pair) - place * uint2(2u, 1u)), whole = int2(even() / 2u);
         uint2 words[3];
-        write42<64>(rows, b, place, first, whole, g.bytes, stride(), even().y * stride(), pair, t.x, words);
+        write42<64>(kept, place, first, whole, g.bytes, stride(), even().y * stride(), pair, t.x, words);
         part = cellPart10(uint2(t.x, pair), words);
     }
     const uint across = (even().x + 127u) / 128u, row = low(g.chunk) / 2u + 4u * group.y;
@@ -149,16 +150,13 @@ void shadedBlocks10(ShadedPicture picture, uint2 group, uint lane) {
     uint2 t, part = uint2(0u);
     const bool mine = blockOf(group, lane, t);
     const uint pair = low(g.chunk) + t.y;
-    Block42 b;
-    if (mine) {
-        b = block42(picture, source(), false, t.x * 4u, pair * 2u);
-        keep42<8>(rows, b, place);
-    }
+    Kept42 kept;
+    if (mine) kept = keep42<8>(rows, block42(picture, source(), false, t.x * 4u, pair * 2u), place, g.bytes, stride(), pair, t.x);
     GroupMemoryBarrierWithGroupSync();
     if (mine) {
         const int2 first = int2(uint2(t.x * 2u, pair) - place * uint2(2u, 1u)), whole = int2(even() / 2u);
         uint2 words[3];
-        write42<8>(rows, b, place, first, whole, g.bytes, stride(), even().y * stride(), pair, t.x, words);
+        write42<8>(kept, place, first, whole, g.bytes, stride(), even().y * stride(), pair, t.x, words);
         part = cellPart10(uint2(t.x, pair), words);
     }
     closeCell<SQUARE * SQUARE / 8u>(g.cells, part, lane, squareOf(group));

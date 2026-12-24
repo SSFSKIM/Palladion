@@ -73,11 +73,18 @@ float2 neighbours<let ACROSS : uint>(Place p, int2 one, uint at, float2 own, flo
     if (high && at == CHROMA_SQUARE / 2u - 1u) after = lesser(rise, -before);
     return before + after;
 }
-// The CbCr word of a 2x2 block, `v` its R'G'B' row by row. One whose neighbours have the same chroma keeps it to the bit.
-uint chroma10<let ACROSS : uint>(VideoRows m, float3 v[4], Place p) {
+// What a block keeps for its chroma while its neighbours are made: the change over a block's width across it, and down it.
+struct Rises {
+    float2 across, down;
+};
+Rises risesOf(VideoRows m, float3 v[4]) {  // R'G'B' row by row
+    return { chromaChange(m, (v[1] + v[3]) - (v[0] + v[2])), chromaChange(m, (v[2] + v[3]) - (v[0] + v[1])) };
+}
+// The CbCr word of a 2x2 block. One whose neighbours have the same chroma keeps it to the bit.
+uint chroma10<let ACROSS : uint>(Rises rises, Place p) {
     const float2 own = keptChroma<ACROSS>(int2(p.at));
-    const float2 more = neighbours<ACROSS>(p, int2(1, 0), p.at.x % (CHROMA_SQUARE / 2u), own, chromaChange(m, (v[1] + v[3]) - (v[0] + v[2])))
-                      + neighbours<ACROSS>(p, int2(0, 1), p.at.y % (CHROMA_SQUARE / 2u), own, chromaChange(m, (v[2] + v[3]) - (v[0] + v[1])));
+    const float2 more = neighbours<ACROSS>(p, int2(1, 0), p.at.x % (CHROMA_SQUARE / 2u), own, rises.across)
+                      + neighbours<ACROSS>(p, int2(0, 1), p.at.y % (CHROMA_SQUARE / 2u), own, rises.down);
     const float2 sharp = own - more * 0.125;
     return sample10(sharp.x) | (sample10(sharp.y) << 16);
 }
@@ -120,25 +127,35 @@ Block42 flat42(float3 v) {
     b.sum[0] = b.sum[1] = (v + v) + (v + v);
     return b;
 }
-// Before the group's barrier: the block's two chroma samples, for their neighbours. `place`: the block's, in 4x2 blocks of the
-// group.
-void keep42<let ACROSS : uint>(VideoRows m, Block42 b, uint2 place) {
-    for (uint i = 0; i < 2; ++i) keepChroma<ACROSS>(uint2(2u * place.x + i, place.y), chromaOf(m, b.sum[i]));
+// Block t of row pair p has four luma words and two CbCr words, in rows `stride` words apart, the CbCr rows from word `chroma`.
+// Before the group's barrier: its luma, and its two chroma samples for their neighbours. So that little is held over the
+// barrier, only what this returns. `place`: the block's, in 4x2 blocks of the group.
+struct Kept42 {
+    uint2 top, bottom;  // its luma words
+    Rises rises[2];
+};
+Kept42 keep42<let ACROSS : uint>(VideoRows m, Block42 b, uint2 place, uint* bytes, uint stride, uint p, uint t) {
+    Kept42 k;
+    for (uint i = 0; i < 2; ++i) {
+        const float3 v[4] = { b.v[2u * i], b.v[2u * i + 1u], b.v[2u * i + 4u], b.v[2u * i + 5u] };
+        k.top[i] = luma10(m, v[0]) | (luma10(m, v[1]) << 16);
+        k.bottom[i] = luma10(m, v[2]) | (luma10(m, v[3]) << 16);
+        k.rises[i] = risesOf(m, v);
+        const uint to = t * 2u + i;
+        bytes[2u * p * stride + to] = k.top[i];
+        bytes[(2u * p + 1u) * stride + to] = k.bottom[i];
+        keepChroma<ACROSS>(uint2(2u * place.x + i, place.y), chromaOf(m, b.sum[i]));
+    }
+    return k;
 }
-// After it, `first` and `whole` as Place has them: block t of row pair p, four luma words and two CbCr words, in rows `stride`
-// words apart, the CbCr rows from word `chroma`. Returns them: its top, bottom and CbCr ones.
-void write42<let ACROSS : uint>(VideoRows m, Block42 b, uint2 place, int2 first, int2 whole, uint* bytes, uint stride,
-                                uint chroma, uint p, uint t, out uint2 words[3]) {
+// After it: its CbCr words. Returns all of them, the top, the bottom and the CbCr ones. `first` and `whole` as Place has them.
+void write42<let ACROSS : uint>(Kept42 k, uint2 place, int2 first, int2 whole, uint* bytes, uint stride, uint chroma, uint p,
+                                uint t, out uint2 words[3]) {
+    words[0] = k.top, words[1] = k.bottom;
     for (uint i = 0; i < 2; ++i) {
         const Place at = { uint2(2u * place.x + i, place.y), first, whole };
-        const float3 v[4] = { b.v[2u * i], b.v[2u * i + 1u], b.v[2u * i + 4u], b.v[2u * i + 5u] };
-        words[0][i] = luma10(m, v[0]) | (luma10(m, v[1]) << 16);
-        words[1][i] = luma10(m, v[2]) | (luma10(m, v[3]) << 16);
-        words[2][i] = chroma10<ACROSS>(m, v, at);
-        const uint to = t * 2u + i;
-        bytes[2u * p * stride + to] = words[0][i];
-        bytes[(2u * p + 1u) * stride + to] = words[1][i];
-        bytes[chroma + p * stride + to] = words[2][i];
+        words[2][i] = chroma10<ACROSS>(k.rises[i], at);
+        bytes[chroma + p * stride + t * 2u + i] = words[2][i];
     }
 }
 
@@ -177,8 +194,12 @@ Block22 flat22(float3 v) {
 // 65535 at most, so the store's own rounding gives the sample back.
 float unorm16Value(uint stored) { return float(stored) * (1.0 / 65535.0); }
 float2 unorm16Pair(uint cc) { return float2(unorm16Value(cc & 0xffffu), unorm16Value(cc >> 16)); }
-// After the group's barrier, its chroma being kept at `place.at` before it.
-void write22(VideoRows m, Block22 b, Place place, RWTexture2D<float> luma, RWTexture2D<float2> chroma, uint2 block) {
+// Before the group's barrier, and after it, as keep42 and write42.
+Rises keep22(VideoRows m, Block22 b, uint2 place, RWTexture2D<float> luma, uint2 block) {
     for (uint k = 0; k < 4; ++k) luma[block * 2u + uint2(k & 1u, k >> 1u)] = unorm16Value(luma10(m, b.v[k]));
-    chroma[block] = unorm16Pair(chroma10<8>(m, b.v, place));
+    keepChroma<8>(place, chromaOf(m, b.sum));
+    return risesOf(m, b.v);
+}
+void write22(Rises rises, Place place, RWTexture2D<float2> chroma, uint2 block) {
+    chroma[block] = unorm16Pair(chroma10<8>(rises, place));
 }

@@ -41,16 +41,17 @@ void fusedPlanes10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 
     const bool mine = t.y < high(g.chunk) && t.x * 2u < even().x;
     const uint2 block = uint2(t.x, low(g.chunk) + t.y);
     const VideoRows rows = videoRows(512.0);
-    Block22 b;
+    Rises rises;
     if (mine) {
+        Block22 b;
         float3 linear;
         if (flatAbout(block * 2u, video.topLeft(), linear)) b = flat22(video.encoded(linear));
         else b = block22(picture, source(), video.topLeft(), block);
-        keepChroma<8>(place, chromaOf(rows, b.sum));
+        rises = keep22(rows, b, place, g.luma, block);
     }
     GroupMemoryBarrierWithGroupSync();
     const Place at = { place, int2(block - place), int2(even() / 2u) };
-    if (mine) write22(rows, b, at, g.luma, g.chroma, block);
+    if (mine) write22(rises, at, g.chroma, block);
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]

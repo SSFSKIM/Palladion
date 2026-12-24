@@ -129,17 +129,17 @@ void csPack32(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thre
 void pack10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 group, uint2 place, uint thread) {
     const uint stride = gNv12.pitch / 4u, pair = gNv12.pair0 + t.y;
     const bool mine = blockInside(t, 7u);
-    Block42 b;
+    Kept42 kept;
     if (mine) {
-        b = block42(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), video.topLeft(), t.x * 4u, pair * 2u);
-        keep42<64>(gNv12.rows, b, place);
+        const Block42 b = block42(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), video.topLeft(), t.x * 4u, pair * 2u);
+        kept = keep42<64>(gNv12.rows, b, place, gNv12.bytes, stride, pair, t.x);
     }
     GroupMemoryBarrierWithGroupSync();
     uint2 part = uint2(0u);
     if (mine) {
         const uint2 first = uint2(t.x * 2u, pair) - place * uint2(2u, 1u), whole = uint2(gNv12.width, gNv12.height) / 2u;
         uint2 words[3];
-        write42<64>(gNv12.rows, b, place, int2(first), int2(whole), gNv12.bytes, stride, gNv12.height * stride, pair, t.x, words);
+        write42<64>(kept, place, int2(first), int2(whole), gNv12.bytes, stride, gNv12.height * stride, pair, t.x, words);
         part = cellPart10(uint2(t.x, pair), words);
     }
     const uint across = (gNv12.width + 127u) / 128u, row = gNv12.pair0 / 2u + 4u * group.y;
@@ -196,14 +196,14 @@ void csPlanes(uint3 t : SV_DispatchThreadID) {
 void planes10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 place) {
     const bool mine = t.y < gPlanes.pairs && t.x * 2u < gPlanes.width;
     const uint2 block = uint2(t.x, gPlanes.pair0 + t.y);
-    Block22 b;
+    Rises rises;
     if (mine) {
-        b = block22(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), video.topLeft(), block);
-        keepChroma<8>(place, chromaOf(gPlanes.rows, b.sum));
+        const Block22 b = block22(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), video.topLeft(), block);
+        rises = keep22(gPlanes.rows, b, place, gPlanes.luma, block);
     }
     GroupMemoryBarrierWithGroupSync();
     const Place at = { place, int2(block - place), int2(uint2(gPlanes.width, gPlanes.height) / 2u) };
-    if (mine) write22(gPlanes.rows, b, at, gPlanes.luma, gPlanes.chroma, block);
+    if (mine) write22(rises, at, gPlanes.chroma, block);
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
