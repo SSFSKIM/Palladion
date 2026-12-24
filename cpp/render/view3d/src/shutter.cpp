@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -737,6 +738,9 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   }
   Push p;
   p.flags = f.view() << 8 | 1 | (under ? kUnder : 0) | overlays << 16;
+  // Trial (scratch/3d-rays): PLD_SHOW_KINDS=1 paints each tile by its kind.
+  static const bool show_kinds = std::getenv("PLD_SHOW_KINDS") != nullptr;
+  if (show_kinds) p.flags |= 128;
   if (glassy) {
     const bool display = display_glass(c.frame);
     p.flags |= (display ? kDisplayGlass : 0) | (one ? kSharpOne : 0);

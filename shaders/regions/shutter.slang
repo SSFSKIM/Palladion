@@ -1012,6 +1012,10 @@ float2 partOf(uint k, uint tile) { return (g.kinds[tile] & kOne) != 0u ? float2(
 void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     const uint2 out = xy - g.p->margin, extent = g.p->size - 2u * g.p->margin;
     if (any(xy < g.p->margin) || any(out >= extent)) return;
+    if ((g.flags & 128u) != 0u) {  // trial (scratch/3d-rays): the tile's kind, as a colour
+        g.picture[out] = float4(kind == STILL ? float3(0) : kind == PLAIN ? float3(0, 1, 0) : kind == GENERAL ? float3(1, 0, 0) : kind == GLASS ? float3(1, 0, 1) : float3(0, 1, 1), 1);
+        return;
+    }
     uint4 raw = uint4(0u);
     if (overlays() > 1u) {
         raw = overlayOf(0u, out, extent.x);

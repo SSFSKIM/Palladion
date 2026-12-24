@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstdlib>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -72,6 +73,21 @@ std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t 
   return worker_.describe(frame, blur.shutter, diagnostics);
 }
 
+// Trial (scratch/3d-rays): PLD_SOLIDS=1 leaves a frame its opaque solids, its camera and its light: no labels, cards, glass.
+static std::shared_ptr<const scene::FrameDescription> solids_alone(std::shared_ptr<const scene::FrameDescription> d) {
+  static const bool asked = std::getenv("PLD_SOLIDS") != nullptr;
+  if (!asked || !d || !d->scene3 || !d->view) return d;
+  scene::DescriptionBuilder b;
+  b.view(*d->view);
+  for (const auto& l : d->scene3->lamps) b.lamp(l);
+  b.sky(d->scene3->sky), b.fill(d->scene3->fill);
+  for (const auto& x : d->scene3->draws) if (!x.translucent) b.draw3(x);
+  b.overlay_step({});
+  for (const auto& p : d->pins) b.pin(p);
+  b.pin(d);
+  return b.finish();
+}
+
 std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, const Blur& blur,
                                                                      ir::Diagnostics& diagnostics) {
   std::optional<Describer> worker;
@@ -84,7 +100,7 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
   }
   if (!worker) worker.emplace(scene);
   // Don't return a worker that threw partway through advancing the scene.
-  auto description = worker->describe(frame, blur, diagnostics);
+  auto description = solids_alone(worker->describe(frame, blur, diagnostics));
   {
     std::lock_guard lock(mutex_);
     idle_.push_back(std::move(*worker));

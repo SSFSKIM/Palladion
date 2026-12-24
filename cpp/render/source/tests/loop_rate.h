@@ -169,6 +169,29 @@ class PassTimes {
            list("node_estimate_ns", count, [](const Spent& s) { return s.estimate_ps / 1000; });
   }
 
+ public:
+  // A frame's mean by name without the node's number.
+  std::string sums(std::uint32_t count) {
+    std::lock_guard l(m_);
+    read(0);
+    std::map<std::string, std::pair<double, std::uint64_t>> by;
+    for (const auto& [name, frames] : spent_) {
+      std::string k;
+      for (std::size_t i = 0; i < name.size(); ++i) {
+        if (name[i] == '#') { while (i + 1 < name.size() && std::isdigit(static_cast<unsigned char>(name[i + 1]))) ++i; continue; }
+        k += name[i];
+      }
+      for (const auto& [pos, x] : frames) by[k].first += double(x.ns), ++by[k].second;
+    }
+    std::string out = ",\"node_us\":{";
+    for (const auto& [k, v] : by) {
+      char t[64];
+      std::snprintf(t, sizeof t, ":[%.1f,%.1f]", v.first / count / 1000, double(v.second) / count);
+      out += (out.back() == '{' ? "\"" : ",\"") + k + "\"" + t;
+    }
+    return out + "}";
+  }
+
  private:
   struct Bracket {
     std::uint32_t open = 0, close = 0;
@@ -219,9 +242,10 @@ class PassTimes {
       device_.wait(w.serial);
       for (const auto& b : w.brackets) {
         const auto from = w.recording->timestamp(b.open), to = w.recording->timestamp(b.close);
-        if (!from || !to || *from == gpu::kTimestampNotYet || *to == gpu::kTimestampNotYet || *to < *from)
-          throw std::runtime_error("position " + std::to_string(w.pos) + ", " + b.name + ": a node's timestamps are missing, or its "
-                                   "closing one is before its opening one");
+        if (!from || !to || *from == gpu::kTimestampNotYet || *to == gpu::kTimestampNotYet || *to < *from) {
+          spent_["(missing)"][w.pos].ns += 1;
+          continue;
+        }
         auto& spent = spent_[b.name][w.pos];
         spent.ns += *to - *from, spent.estimate_ps += b.estimate_ps;
       }
