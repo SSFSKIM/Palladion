@@ -18,7 +18,7 @@
 # C4 read (schema 46): a draw's brightness beside its opacity (static_path.cpp, writer.cpp painted); the layers of
 # Node.world, whose instants, maps and order both writers take from cpp/eval/src/frame_layers.h, and what they show
 # (writer.cpp content_walk, world_layers, apart_draws). What a Seen or a PlaceIn read waits for: varies.cpp has both.
-frame_snapshot.cpp	48771d892ebdb8d031e3387b7de96beb
+frame_snapshot.cpp	c861fd5147832a5fbd7e83df44a30e14
 static_path.cpp	15984c5890b5eb42e6d5679962ca0707
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
@@ -28,7 +28,7 @@ progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
 facts_through_reads	96f52c4618a2869465d7f670be122c69
 # N1 D2 read (c12/n1-eval-open): read_graph orders its steps through earliest_ready_order, the heap's order exactly,
 # and walks only the roots that reach a read; every edge, every step's reads and the order are the same.
-read_graph	f3745929e10d75615ce068a8f4d14f4e
+read_graph	2c5913e568b1a3714f4b22df1571a70b
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
