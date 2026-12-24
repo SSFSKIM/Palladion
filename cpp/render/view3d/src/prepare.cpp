@@ -354,7 +354,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       entries += uint32_t(maps.size()) + 1;
     }
   p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
-  if (entries && p.record_count > (1u << 24) / kImagesARecord) throw std::invalid_argument("view3d: too many images on surfaces");
+  if (entries && p.record_count > (1u << (32 - kFirstImageFrom)) / kImagesARecord) throw std::invalid_argument("view3d: too many images on surfaces");
   p.records.resize(size_t(p.steps3d) * p.record_count);
   for (uint32_t k = 0; k < p.steps3d; ++k)
     for (const auto& on : p.images) {
@@ -406,8 +406,8 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       r.meta[2] = i;
     }
     for (const auto& on : p.images) {
-      for (const scene::SurfaceMap& m : s.draws[on.draw].maps) records[on.draw].meta[0] |= 4u << uint32_t(m.kind);
-      records[on.draw].meta[0] |= on.first << 8;
+      for (const scene::SurfaceMap& m : s.draws[on.draw].maps) records[on.draw].meta[0] |= 1u << kImageKindsFrom << uint32_t(m.kind);
+      records[on.draw].meta[0] |= on.first << kFirstImageFrom;
     }
 
     // All glyphs of a card share its depth at a sample, so its layers tie exactly. Compose

@@ -8,7 +8,7 @@
 #include "half16.slang"
 
 static const uint kFlagTranslucent = 1u;
-static const uint kFlagGlass = 4u;      // Translucent, and never opaque in the whole scene
+static const uint kFlagGlass = 256u;    // Translucent, and never opaque in the whole scene
 static const uint kFlagDisplay = 2u;    // DisplayReferred: base colour as display-linear, unlit
 static const uint kNoDraw = 0xFFFFFFFFu;
 static const float kPi = 3.14159265358979;
