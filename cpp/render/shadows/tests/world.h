@@ -146,7 +146,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     const auto chunks = view3d::chunk_draws(*frame.producers.view);
     std::ranges::fill(f.glass_lo, -1e30f), std::ranges::fill(f.glass_hi, 1e30f);  // asked everywhere: it is what the box is checked by
     f.solid = v.taken.words.empty() || c.nodes[0]->inputs.at(1).size() == 2;
-    put_after(d, frame.producers.view.get(), ask->step, v.taken, v.m, chunks, f, c.stream[0].data());
+    put_after(d, frame.producers.view.get(), ask->step, v.taken, v.m, chunks, nullptr, f, c.stream[0].data());
     std::memcpy(c.stream[0].data(), &f, sizeof f);
     Looks l{};
     const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));

@@ -35,6 +35,11 @@ severity = "warning"
 summary = "The scene's lamps cast shadows, or things stand in the way of its sky, its environment or its fill, and the renderer that made this picture draws no shadow: only the frame loop does, on a render host's NVIDIA GPU; on a Mac it does not yet. Without shadows all of a lamp's light arrives, and all of the light from all round. A film of the scene made on a render host shows the shadows that are missing here."
 fix = "Judge the light on a picture that the frame loop drew on a render host's NVIDIA GPU. A scene that is to look the same everywhere states casts_shadows=False on its lamps, its sky and its environment, and has no fill (fill_light=0)."
 
+[COPIES_INVALID]
+severity = "error"
+summary = "Copies of an object cannot be made as stated: the table is none, a column for the place, the turn, the size, which is shown or which child is copied is of another kind or width than that needs, there is nothing to copy, or several things and no column that says which. The message names the node and the column."
+fix = "Give a table with a place (3 numbers a row), and where they are wanted a turn (a quaternion, 4), a size (1 or 3), shown (0 or 1) and which (the number of the thing copied, from 0)."
+
 [SOLID_INVALID]
 severity = "error"
 summary = "A ready-made solid, or the 3D camera, was given a size, a direction or a value it cannot have: a length of 0 or less, a direction without a length, a line whose ends are one point, or a value that changes where only a number can stand. The message names it as it was written."

@@ -293,6 +293,42 @@ def test_a_fill_without_a_colour_reads_the_surfaces_by_their_area():
     assert not t.Automatic() and t.MeanColor() is None
 
 
+def test_copies_count_once_for_each_row_that_shows_them():
+    from palladion import expr as X
+    from palladion.core import Copies, Table
+
+    table = Table(1000, step=1)
+    table.constant("size", np.where(np.arange(1000) % 2, 2.0, 1.0))
+    table.constant("which", np.arange(1000) % 2)
+    table.sampled("shown")
+    table.sample({"shown": np.ones(1000)})
+    table.formula("green", X.where(table.row() < 500, 1.0, 0.0))
+    small, large = surface(), surface()
+    small.base_color, large.base_color = (1, 0, 0), (0, table.read("green"), 0)
+    field = Copies(table, small, Group(large), size="size", which="which", shown="shown")
+    ((t, _),) = written(table, field, Light(kind="fill"))
+    c = t.MeanColor()  # of 500 small ones, and of 500 four times as large, half of them green
+    assert t.Area() == pytest.approx(2500, rel=0.03)
+    lifted = 0.35 / (0.2126 * 0.2 + 0.7152 * 0.4)  # as light as a fill's mean is at least
+    assert (c.X(), c.Y(), c.Z()) == pytest.approx((0.2 * lifted, 0.4 * lifted, 0), abs=0.02)
+
+
+def test_the_light_that_nobody_states_is_placed_by_where_copies_stand():
+    from palladion.core import Copies, Table
+    from palladion.core.lighting import _seen, preorder, surfaces
+
+    table = Table(400, step=1)
+    x = np.linspace(-30, 30, 400)
+    table.constant("place", np.stack([x, 0 * x, 5 + 0 * x], axis=1))
+    group = Group(Copies(table, surface(), place="place"))
+    group.translation = (0, 100, 0)
+    order = preorder(group)
+    _, area, middle, reach = surfaces(order)
+    assert area == pytest.approx(400) and middle == pytest.approx((0, 100, 5), abs=1) and 30 < reach < 32
+    at, size = _seen(order)
+    assert tuple(at) == pytest.approx((0, 100, 5), abs=1) and 30 < size < 32
+
+
 def test_metal_sends_nothing_on_evenly_and_dark_things_as_much_as_a_grey():
     def mean(*nodes):
         ((t, _),) = written(*nodes, Light(kind="fill"))

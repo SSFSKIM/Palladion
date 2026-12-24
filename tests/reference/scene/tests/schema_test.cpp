@@ -38,7 +38,7 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                 "id", "embedding", "domain",  // as evaluated
                 "provenance", "layout_item", "avoid", "mask_kind",
                 "order_by", "world"}},
-      {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut"}},
+      {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader"}},
       {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high"}},
       {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
       {"MeshResource", {"data"}},
@@ -64,7 +64,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"NodeKind",
        {"NONE", "Group", "FlexContainer", "GridContainer", "Tracker", "Camera", "Light", "Surface", "Path2D", "Text", "Equation", "Glyph",
         "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
-        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh",
+        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies",
         "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode"}},  // refused
       {"PropertyId",
        {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "LightColor",
@@ -74,7 +74,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
         "ZIndex", "FillColor", "FillOpacity", "StrokeColor", "StrokeOpacity", "StrokeWidth", "Value", "StrokeScale", "TrimStart", "TrimEnd",
         "DashOffset", "MorphProgress", "Geometry", "Choice", "PaintRank", "StopOffset", "GradientFrom", "GradientTo", "BlurSigma",
         "ShaderElement", "ShaderReach", "Order", "FieldOffset", "FieldSoftness", "FieldWeight", "FormMelt", "LampReach", "LightGain", "LightAt",
-        "LightSoftness", "WorldChoice", "Distance", "Brightness"}},
+        "LightSoftness", "WorldChoice", "Distance", "Brightness", "EdgeSoftness", "Grain"}},
   };
   for (const auto& [name, names] : known) EXPECT_EQ(values(name), names) << name;
 }

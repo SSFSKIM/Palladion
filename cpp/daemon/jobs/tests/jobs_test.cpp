@@ -24,8 +24,10 @@
 #include "frame_keys.h"
 #include "jobs_fixture.h"
 #include "mixed.h"
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/graph/key.h"
 #include "palladion/ir/keys.h"
+#include "palladion/scene/frame_program.h"
 
 namespace {
 
@@ -781,6 +783,38 @@ TEST(Jobs, AReusedFrameIsALinkOrItsOwnBytes) {
   EXPECT_FALSE(fs::exists(daemon.dir / "000002.rgba.link.tmp"));
 }
 
+// The text that is compiled round an author's (ShaderBuild.generator) is in the key of what it draws, and in no other's.
+TEST(Keys, WhoWroteTheKernelsIsInTheKeysOfWhatTheyDraw) {
+  const auto keyed = [](int wears) {
+    et::Package s;
+    const std::uint32_t mesh = s.mesh(0);
+    s.light(0, S::LightKind::Directional);
+    s.camera();
+    s.t().root = s.frames(2);
+    if (wears == 2) {
+      const std::uint32_t grade = s.shader(S::ShaderPoint::FrameEffect, "Plain", "import palladion.shader;\nstruct Plain : IFrameEffect { struct Params { float x; }; static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return c * p.x; } };");
+      s.shader_value(grade, "x", {0.5});
+      s.pkg->composition->effects = {grade};
+    } else if (wears == 1) {
+      const std::uint32_t stone = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "import palladion.shader;\nstruct Stone : ISurfaceMaterial { struct Params { float x; }; static const uint reads = 0u; static Material eval(Params p, MaterialPoint at) { return metalRough(float3(p.x), 0.0, 0.5); } };");
+      s.shader_value(stone, "x", {0.5});
+      s.pkg->composition->nodes[mesh]->kind.AsSurface()->shader = stone;
+    }
+    ir::Diagnostics d;
+    auto built = palladion::daemon::jobs::build_package(s.wire(), d);
+    if (!built) return ADD_FAILURE() << et::messages(d), false;
+    const auto scene = palladion::scene::OpenedScene::open(std::move(built->file), d);
+    if (!scene) return ADD_FAILURE() << et::messages(d), false;
+    palladion::scene::Worker worker(scene);
+    const auto frame = worker.describe(0, {}, d);
+    if (!frame) return ADD_FAILURE() << et::messages(d), false;
+    return palladion::daemon::jobs::detail::shown_by(*scene, *frame).key != palladion::scene::sections_digest(*frame);
+  };
+  EXPECT_FALSE(keyed(0));
+  EXPECT_TRUE(keyed(1));
+  EXPECT_TRUE(keyed(2));
+}
+
 // What sends a package to the frame loop for its `render` and `keys` too: each kind of thing that it alone
 // draws, by the node that holds it. Nothing where there is none, or every scene's keys would change.
 TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
@@ -804,6 +838,10 @@ TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
   EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::Brightness, et::constant({0.5})); }).find("has a brightness"), std::string::npos);
   EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).world.push_back(std::make_unique<S::WorldLayerT>()); }), "");
   EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.paint_with(i, false, 0); }).find("is painted by"), std::string::npos);
+  EXPECT_EQ(what([](et::Package& p, std::uint32_t) { p.mesh(0); }), "");
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t) { node(p, p.mesh(0)).kind.AsSurface()->shader = 0; }).find("wears a shader"),
+            std::string::npos);
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).kind.Set(S::CopiesT{}); }).find("('it') draws copies"), std::string::npos);
   EXPECT_NE(what([](et::Package& p, std::uint32_t) { p.light(0, S::LightKind::Rectangle); }).find("is a rectangle that shines"), std::string::npos);
   EXPECT_NE(what([&](et::Package& p, std::uint32_t) {
               node(p, p.mesh(0)).kind.AsSurface()->lines = std::make_unique<S::SurfaceLinesT>();
