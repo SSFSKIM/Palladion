@@ -374,8 +374,10 @@ class Queue:
         return Slot(self, i, f, who, mark)
 
     def ends(self, r: dict) -> float:
-        """When a job ends at the latest, by its limit: one that has not begun as if it began now."""
-        return max(self.now(), float(r.get("began") or self.now()) + 60 * float(r.get("limit_min") or 0))
+        """When a job ends at the latest, by its limit: one that has not begun as if it began now, but a
+        sharer, which waits for nothing in its share, from when it took it."""
+        began = r.get("began") or (r.get("uses") and r.get("since")) or self.now()
+        return max(self.now(), float(began) + 60 * float(r.get("limit_min") or 0))
 
     def fits(self, run: list[dict], uses: dict | None) -> bool:
         """Whether a job of `uses` may run beside those of `run`."""
