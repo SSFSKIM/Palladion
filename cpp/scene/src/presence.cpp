@@ -566,7 +566,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
           for (std::uint32_t stop : use.stops)
             for (P q : eval::kStopProps) of(stop, q);
         });
-        for (std::uint32_t v : p.shader_values) at(prop_step[std::size_t(v) * K + std::size_t(P::ShaderElement)]);
+        for (std::uint32_t v : p.shader_values) at(prop_step[std::size_t(v) * K + std::size_t(eval::given_by(e_.nodes[v].kind))]);
         break;
     }
   };

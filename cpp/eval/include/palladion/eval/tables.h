@@ -1,7 +1,8 @@
-// Tables of rows (package.fbs Table): what a package may state of one, and what a row holds at an instant. This is the
+// Tables of rows (package.fbs Table), and the grids that are tables of their places (SampledField): what a package may state of one, and what a row holds at an instant. This is the
 // definition of a table's values, in 64 bits, for one row at a time: what a label or a camera that follows a row reads,
 // and what the GPU's own mixing of every row is tested against.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -31,11 +32,51 @@ bool check_column_reads(const schema::ScenePackage& package, const Graph& graph,
 /// What is wrong with the resources of a table, the first thing found; empty for none.
 std::string table_data_problem(const schema::Table& table, const PackageResources& resources);
 
+/// Every SampledField node by what it says of itself (FIELD_INVALID), as check_tables does.
+bool check_fields(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+/// What is wrong with the resources of one, the first thing found; empty for none.
+std::string field_data_problem(const schema::SampledField& field, const PackageResources& resources);
+/// How many places its grid has: the product of its axes' counts.
+std::uint32_t places(const schema::SampledField& field);
+
+/// How one sample of a grid's column lies in a texture, for whoever reads it on a GPU (shaders/package/palladion/shader.slang
+/// Grid): along one or two axes as it is, an axis longer than a texture in pieces beside the other; along three each plane of the third
+/// after the last, `across` of them beside one another.
+struct GridTexture {
+  static constexpr std::uint32_t kMost = 16384;  // texels a side, on every device
+  std::array<std::uint32_t, 3> count{1, 1, 1};
+  std::uint32_t across = 1;
+  std::uint32_t width = 1, height = 1;
+
+  /// None where it is larger than a texture.
+  static std::optional<GridTexture> of(const schema::SampledField& field);
+  /// Of counts that one was found for.
+  static GridTexture of(const std::array<std::uint32_t, 3>& count);
+  std::array<std::uint32_t, 2> texel(std::uint32_t x, std::uint32_t y, std::uint32_t z) const {
+    if (count[2] > 1) return {x + count[0] * (z % across), y + count[1] * (z / across)};
+    return {x % kMost + count[0] * (y / kMost), y % kMost + count[1] * (x / kMost)};
+  }
+};
+
+/// A float of 16 bits.
+float half_value(std::uint16_t bits);
+
+/// What a table and a grid have alike.
+struct RowSource {
+  std::uint32_t rows = 0;
+  const schema::ResourceRef* numbers = nullptr;
+  const flatbuffers::Vector<flatbuffers::Offset<schema::Column>>* columns = nullptr;
+  const flatbuffers::Vector<flatbuffers::Offset<schema::TableSamples>>* samples = nullptr;
+  std::int64_t step = 0;
+};
+
 /// The constants and samples of a table. It keeps views of the package's resources, which outlive it.
 class RowTable {
  public:
   /// Of a table that passed check_tables and table_data_problem.
   RowTable(const schema::Table& table, const PackageResources& resources);
+  /// Of a grid that passed check_fields and field_data_problem: a row is a place, the first axis' the fastest.
+  RowTable(const schema::SampledField& field, const PackageResources& resources);
 
   /// Where a moment lies along the samples: at sample k, or on the way from k to the next, `share` of it.
   struct Moment {
@@ -44,8 +85,23 @@ class RowTable {
   };
   /// The moment `flicks` along the samples.
   Moment at(std::int64_t flicks) const;
+  /// The one `s` seconds along them, to the nearest flick, so that a sample asked for by its time is itself.
+  Moment after(double s) const;
+  double seconds() const;  // from one sample to the next
 
   std::uint32_t rows() const { return rows_; }
+  bool sampled(std::uint32_t column) const { return columns_[column].sampled != kNone; }
+  /// Where one sample of a column that has every row lies in the package, or a constant column (`k` is not read).
+  enum class Width : std::uint8_t { Half, Single, Double };
+  struct Part {
+    ir::Hash hash;               // of its values
+    std::uint32_t resource = 0;  // a ColumnData
+    std::uint64_t first = 0;     // its first number there
+    Width width = Width::Single;
+  };
+  Part part(std::uint32_t column, std::uint32_t k) const;
+  /// Whether all its values there are 0; of a sampled column.
+  bool zero(std::uint32_t column, std::uint32_t k) const { return slice(columns_[column], k).zero; }
   std::uint32_t number(std::uint32_t row) const { return numbers_.empty() ? row : numbers_[row]; }
   bool there(std::uint32_t row, Moment m) const { return samples() == 0 || place(m.k, row) != kNone; }
   /// The values of a Constant or a Sampled column at a row that is there, as many as it is wide.
@@ -64,7 +120,9 @@ class RowTable {
   struct Numbers {  // a ColumnData's
     const float* f = nullptr;
     const double* d = nullptr;
-    double operator[](std::size_t i) const { return f ? double(f[i]) : d[i]; }
+    const std::uint16_t* h = nullptr;
+    std::uint32_t resource = 0;
+    double operator[](std::size_t i) const { return f ? double(f[i]) : d ? d[i] : double(half_value(h[i])); }
   };
   struct Column {
     schema::ColumnKind kind;
@@ -85,12 +143,12 @@ class RowTable {
     ir::Hash hash;
     bool zero = false;
   };
+  RowTable(const RowSource& source, const PackageResources& resources);
   std::uint32_t samples() const { return samples_; }
   const Entry& entry(std::uint32_t k) const;
   /// Where row `row` stands in sample k, or kNone.
   std::uint32_t place(std::uint32_t k, std::uint32_t row) const;
   Slice slice(const Column& c, std::uint32_t k) const;
-  double seconds() const;  // from one sample to the next
 
   std::uint32_t rows_ = 0, samples_ = 0;
   std::int64_t step_ = 0;

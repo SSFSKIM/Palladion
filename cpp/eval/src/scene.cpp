@@ -822,6 +822,7 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::FormPaint:
     case S::NodeKind::FormLight:
     case S::NodeKind::Table:
+    case S::NodeKind::SampledField:
       return true;
     case S::NodeKind::Form: {  // its marks, as an ExprPath's points
       ExprPathPrep& x = p.expr_path;
@@ -884,6 +885,7 @@ bool Preparer::paints(std::uint32_t i) {
     for (const std::uint32_t s : shaders_of(*comp_, shader))
       for (const std::uint32_t c : e_.nodes[s].children)
         if (e_.nodes[c].kind == S::NodeKind::ShaderValue) p.shader_values.push_back(c);
+    for (const std::uint32_t f : fields_of(*comp_, shader)) p.shader_values.push_back(f);
     std::sort(p.shader_values.begin(), p.shader_values.end());
   }
   if (!path && !(surface && surface->maps())) return true;
@@ -2758,7 +2760,7 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
   if (const auto& use = drawing.fill_paint) out->fill = of(*use);
   if (const auto& use = drawing.stroke_paint) out->stroke = of(*use);
   for (const NodePrep::MapPrep& m : e.nodes[i].maps) out->maps.push_back(of(*m.paint));
-  for (const std::uint32_t v : e.nodes[i].shader_values) out->shader.push_back(scene.node(v)[S::PropertyId::ShaderElement]);
+  for (const std::uint32_t v : e.nodes[i].shader_values) out->shader.push_back(scene.node(v)[given_by(e.nodes[v].kind)]);
   return out;
 }
 

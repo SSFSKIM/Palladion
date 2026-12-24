@@ -43,5 +43,7 @@
 # 52: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
 # 53: a fill's lean (snapshot.fbs FillLight.lean) and a 3D draw that lets light through wherever it is (Draw.glass).
 # 54: a surface's material by a shader: ShaderPoint.SurfaceMaterial and Surface.shader.
-version = 54
-fingerprint = "0eb1a0b5612e347149699e667e9bdf5032aeb098d768b713f45fc68bcc9441fa"
+# 55: numbers on a grid: SampledField with its FieldAxis, SampleTime, a shader's field that reads one (ShaderTexture.column,
+#     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
+version = 55
+fingerprint = "892a69dc69f85ccf76e38da9e5334a33b504eb16e33b0a1906622afcc04c8070"

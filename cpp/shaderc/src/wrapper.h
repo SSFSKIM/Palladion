@@ -10,7 +10,7 @@ namespace palladion::shaderc {
 
 /// The values of schema::ShaderFieldType, ShaderPoint and TexelFormat (cpp/ir/schema/package.fbs), which the build job
 /// asserts are these.
-enum FieldType : std::uint8_t { kFloat, kInt, kUint, kBool, kTexture, kTextureUint, kSampler };
+enum FieldType : std::uint8_t { kFloat, kInt, kUint, kBool, kTexture, kTextureUint, kSampler, kField1, kField2, kField3 };
 enum Point : std::uint8_t { kDataTexel, kFrameEffect, kFrameFilter, kMaterial };
 enum Format : std::uint8_t { kHalf, kHalf2, kHalf4, kFloat1, kFloat2, kFloat4, kUint1, kUint2, kUint4 };
 
@@ -27,7 +27,13 @@ enum Format : std::uint8_t { kHalf, kHalf2, kHalf4, kFloat1, kFloat2, kFloat4, k
 /// A surface's material runs in one of two kernels. The one that is shipped shades points of many surfaces at once, whose values
 /// and handles, those of its textures too, are in memory (material_points.slang). The one that is examined shades one point,
 /// whose numbers it is pushed (kPointParts), and runs on no GPU.
+///
+/// A field that is numbers on a grid is given in words, which follow those of the numbers (scene::field_words), and four
+/// textures, whose handles stand with the samplers': the package holds them, so a frame knows them before it is recorded.
 constexpr std::uint32_t kPushedWords = 32;
+constexpr std::uint32_t kGridTextures = 4;
+constexpr std::uint32_t grid_axes(std::uint8_t type) { return type >= kField1 ? type - kField1 + 1u : 0u; }
+constexpr std::uint32_t grid_words(std::uint8_t type) { return 3 * grid_axes(type) + 4; }
 enum RepeatWord : std::uint32_t { kOwnExtent = 4, kResultExtent, kRepeatSeed, kBeforeExtent, kPassIndex, kPassCount, kRepeatWords };
 constexpr struct {
   const char* name;
@@ -40,7 +46,7 @@ enum PointWord : std::uint32_t { kPointFront = 33, kPointUv = 34, kPointUv2 = 40
 struct Block {
   bool repeats = false, material = false;
   std::uint32_t words = 0;    // of numbers, with one unused where their count is odd
-  std::uint32_t handles = 0, textures = 0;  // the textures among them
+  std::uint32_t handles = 0, textures = 0;  // the textures among them that a frame may have made
   bool far = false;
   std::uint32_t wrapper_words() const { return material ? kPointWords : repeats ? kRepeatWords : 8; }
   std::uint32_t wrapper_handles() const { return repeats ? 3 : 2; }

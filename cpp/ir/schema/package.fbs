@@ -110,6 +110,7 @@ enum PropertyId : ushort {
   LightGain = 50,     // 1: of a FormLamp and of a FormLight, multiplied: how strong it is before `cut`. Base 1
   LightAt = 51,       // 1: of a FormLight, where between -1 and 1 its border lies (FormPaint's q)
   LightSoftness = 52, // 1: of a FormLight, how wide that border is, in q. Below 0 counts as 0
+  SampleTime = 53,    // 1: of a SampledField, the seconds along its samples, the first at 0. Unread where it has none
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -724,12 +725,14 @@ enum TextureWrap : ubyte { Clamp = 0, Repeat = 1, Mirror = 2 }
 /// is drawn at, or pixels of whatever size is drawn.
 enum ReachUnit : ubyte { Frame = 0, Pixel = 1 }
 
-/// The texture a field of a shader's Params reads: an image, or what a DataTexel Shader node makes; one of the two.
+/// The texture a field of a shader's Params reads: an image, or what a DataTexel Shader node makes; one of the two. Or, for a
+/// Field1, Field2 or Field3 of it, a column of the SampledField that `node` is.
 /// Whether an image holds colours or numbers is the field's own mark, so it is in the source.
 table ShaderTexture {
   field:string (id: 0);
   image:ResourceRef (id: 1);      // an ImageData
   node:uint = 4294967295 (id: 2);
+  column:uint = 4294967295 (id: 3);  // of a SampledField; else 0xFFFFFFFF
 }
 
 /// The sampler a field of a shader's Params holds.
@@ -1155,6 +1158,33 @@ table Table {
   sample_time:ExprRef (id: 5);    // one output: seconds along the samples, the first at 0; absent: the scene's time
 }
 
+/// One axis of a SampledField's grid: sample i lies at first + i * step, i from 0 to count - 1. Past its ends Pad keeps the
+/// end sample, Repeat starts again after `count` steps (so a longitude closes on itself), Reflect runs back from it.
+table FieldAxis {
+  count:uint (id: 0);             // 1 at least
+  past:Spread (id: 1);
+  first:double (id: 2);           // in units of its author's
+  step:double (id: 3);            // not 0; below 0 where the first sample is the last place
+}
+
+/// Numbers on a regular grid, still or over time: a Table whose rows are the places of the grid. It is a definition, as a
+/// Table is, and says nothing of what its numbers are for or where it lies: its coordinates are its own, and whoever reads
+/// it works out the place it asks for.
+///
+/// Between places the samples round one are mixed along the first axis, then the second, then the third, by the column's
+/// kind as two samples in time are; a Whole is the nearest place's, and of a Light whose mixed alpha is 0 the colour is 0. Between two moments a column is mixed as a Table's is.
+/// With a `flow` it is followed: the value at x, a share w of the way through a step of h seconds, is the mix by w of
+/// sample k at x - v w h and of sample k + 1 at x + v' (1 - w) h, v and v' the flow at x in k and in k + 1.
+table SampledField {
+  axes:[FieldAxis] (id: 0);       // 1 to 3; along the first the values follow one another
+  columns:[Column] (id: 1);       // Constant or Sampled; Number, Color, Light or Whole
+  samples:[TableSamples] (id: 2); // every place in each. Where they lie along time is the node's SampleTime
+  sample_step:long (id: 3);       // a Table's
+  /// The Sampled Number column that holds how fast the stuff itself moves, along each axis in the axis' units per second
+  /// along the samples, as wide as there are axes; 0xFFFFFFFF for none. No column has a `rate` beside it.
+  flow:uint = 4294967295 (id: 4);
+}
+
 /// What a Column leaf (expr.fbs) reads, a component of a column. A component of 0xFFFFFFFE is the row itself and one of
 /// 0xFFFFFFFF its author's number, of any column.
 table ColumnRead {
@@ -1177,6 +1207,7 @@ union NodeKind {
   SubdivMesh, VolumeField, PointSplatCloud, ImplicitExpr, Sliced4D, SpaceDescriptor, AudioStemNode,
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
+  SampledField,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -1907,7 +1938,8 @@ table LayoutTravel {
 struct ColorRange { node:uint; low:double; high:double; }
 
 /// What a field of a shader's Params holds.
-enum ShaderFieldType : ubyte { Float = 0, Int = 1, Uint = 2, Bool = 3, Texture = 4, TextureUint = 5, Sampler = 6 }
+/// Field1 to Field3: numbers on a grid of as many axes, `size` to a place.
+enum ShaderFieldType : ubyte { Float = 0, Int = 1, Uint = 2, Bool = 3, Texture = 4, TextureUint = 5, Sampler = 6, Field1 = 7, Field2 = 8, Field3 = 9 }
 
 /// A field of a shader's Params, as the compiler read it.
 table ShaderField {

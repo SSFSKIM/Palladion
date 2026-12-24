@@ -318,7 +318,7 @@ struct EvaluatedPaint {
 struct NodePaints {
   std::optional<EvaluatedPaint> fill, stroke;
   std::vector<EvaluatedPaint> maps;
-  std::vector<std::array<double, 4>> shader;  // the values its shader is given: by NodePrep::shader_values
+  std::vector<std::array<double, 4>> shader;  // what its shader is given (given_by): by NodePrep::shader_values
 };
 
 struct EvaluatedNode {
