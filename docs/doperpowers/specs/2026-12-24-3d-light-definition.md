@@ -59,3 +59,12 @@ As `C12-cards` states them (2026-12-24). A card's content is evaluated where the
 - *It casts nothing today:* no card, opaque or not, is in a lamp's, the sky's or the fill's way, which is the one exception to "every opaque surface" above. By design it will cast where its author says `casts_shadows`, in the shape of its content's alpha.
 - *A display-referred card* gives its colour unlit, as display-linear light in `O`, in its order and depth as any surface.
 - Paths of one card tie in depth and lie in paint order.
+
+## The lens
+
+As `C4-frame-output` states it (2026-12-24, `c4/world-layers`; no picture is judged by it yet). A perspective camera's `Aperture` is the diameter of its lens in units, 0 for none; `FocusDistance` is how far ahead of the eye it is sharp, along the view's axis, and counts as the near clip where it is less.
+
+- The lens is an even, round disc about the eye, parallel to the picture. A pixel's rays start on it and pass through the point of the plane of focus that the ray from the eye would meet. So a thing at depth `z` under focus `s` has a disc of `A · K · |z − s| / (z · s)` on the screen, `K = (H / 2) / tan(fov / 2)`. No blades, no darkening or squeezing towards the corners, and no change of brightness; `LensShift` moves the picture and leaves the disc.
+- Everything that stands in the world goes through it: solids, glass, cards, text in the world, and flat layers with a distance, each at its anchor's depth facing the picture. What is flat or fixed to the frame does not.
+- Each ray meets what is see-through where it passes, takes its cover and colour there and goes on, so two soft layers hide each other by the place on the lens.
+- The mean over lens and shutter together is of light, not clamped, `S` through the look afterwards and `O` beside it. The engine holds a disc to 0.32 of the picture's height; this page does not.
