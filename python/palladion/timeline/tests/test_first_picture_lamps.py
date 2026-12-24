@@ -12,7 +12,7 @@ from palladion.ir import schema_fb as fb
 from palladion.timeline import Animation
 
 
-@pytest.mark.parametrize("late, lamps", [("a lamp", 0), ("the surface", 4)])
+@pytest.mark.parametrize("late, lamps", [("a lamp", 0), ("the surface", 3)])
 def test_a_script_s_first_picture_is_lit_as_its_film_is(late, lamps, needs_solver):
     def scene():
         s = P.Scene()

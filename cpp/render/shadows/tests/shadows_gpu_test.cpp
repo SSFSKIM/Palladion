@@ -396,6 +396,54 @@ TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+/// A panel whose middle is `at`, turned about y by `lean` and then about z by `turn`; without a lean it shines down.
+scene::LampValue stands(std::array<float, 3> at, float lean, float turn) {
+  const float a = std::cos(lean), b = std::sin(lean), c = std::cos(turn), s = std::sin(turn);
+  return {{}, {a * c, a * s, -b, 0, -s, c, 0, 0, b * c, b * s, a, 0, at[0], at[1], at[2], 1}, {1, 1, 1}, 100};
+}
+
+// Panels as a scene may have them, in a heap whose glass is seen through, beside many rays a surface: one stands upright in
+// the middle, cuts the floor and what is about it and shines both ways; one goes by and turns within the shutter; one is
+// wide and low. At two moments of the shutter, and over the whole of it.
+TEST(ShadowsGpu, PanelsThatStandMoveAndCutAreNearWhatManyRaysFind) {
+  PLD_SHADOWS_OPEN(dev);
+  auto upright = panel(0, 1.6f, 1), passing = panel(1.5f, .8f, .5f), low = panel(1.4f, 2, 1.2f, -.6f);
+  upright.two_sided = true;
+  upright.value.values = {stands({.2f, .1f, .3f}, float(M_PI / 2), .4f)};
+  std::vector<scene::LampValue> way;
+  for (U k = 0; k < 4; ++k) way.push_back(stands({-1.f + .15f * float(k), -.5f + .05f * float(k), 1.5f}, -.4f - .1f * float(k), .2f * float(k)));
+  passing.value = decltype(passing.value)::of(way);
+  const auto heaped = heap(23, 4, 0);
+  scene::DescriptionBuilder b;
+  b.view(*heaped->view);
+  for (const auto& l : {upright, passing, low}) b.lamp(l);
+  for (const auto& w : heaped->scene3->draws) b.draw3(w);
+  const auto d = b.finish();
+  for (const bool whole : {false, true}) {
+    World w(*dev);
+    w.ask->width = 960, w.ask->height = 540, w.ask->exact = 1024, w.ask->whole = whole;
+    ASSERT_NO_FATAL_FAILURE(w.open(4));
+    for (const U step : {0u, 3u}) {
+      w.ask->step = step;
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+      for (U j = 0; j < 3; ++j) {
+        double mean = 0, bias = 0;
+        U far = 0;
+        for (const Seen& s : w.seen) {
+          const double a = s.arrives[j] - s.arrived[j];
+          mean += std::abs(a), bias += a, far += std::abs(a) > .25;
+        }
+        const double n = double(w.seen.size());
+        std::printf("[shadows] %s step %u, panel %u: %.4f off, %+.5f on the whole, %u of %.0f by a quarter\n", whole ? "whole," : "at", step, j, mean / n, bias / n, far, n);
+        EXPECT_LT(mean / n, .02);
+        EXPECT_LT(std::abs(bias / n), .003);
+        EXPECT_LT(far, n / 1000);
+      }
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // The second view of a shutter, of a camera and things that move between the two: it is as near as the first, and few of its
 // surfaces ask for themselves.
 TEST(ShadowsGpu, ASecondViewTakesTheFirstOnesLight) {

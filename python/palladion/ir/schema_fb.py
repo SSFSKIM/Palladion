@@ -12171,8 +12171,32 @@ class FillLight(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         return o == 0
 
+    # A vector for each value: a surface of normal n gets value * max(1 + dot(lean, n), 0). Absent where all are 0.
+    # FillLight
+    def Lean(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 12
+            obj = Vec3f()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # FillLight
+    def LeanLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # FillLight
+    def LeanIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
 def FillLightStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(3)
 
 def FillLightAddValues(builder, values):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(values), 0)
@@ -12185,6 +12209,12 @@ def FillLightAddSteps(builder, steps):
 
 def FillLightStartStepsVector(builder, numElems):
     return builder.StartVector(2, numElems, 2)
+
+def FillLightAddLean(builder, lean):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(lean), 0)
+
+def FillLightStartLeanVector(builder, numElems):
+    return builder.StartVector(12, numElems, 4)
 
 def FillLightEnd(builder):
     return builder.EndObject()
@@ -12698,8 +12728,16 @@ class Tier1Draw(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # Of a translucent scene-referred one: at no time in the whole scene is it opaque. False for one that only fades now.
+    # Tier1Draw
+    def Glass(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def Tier1DrawStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def Tier1DrawAddEntity(builder, entity):
     builder.PrependUint32Slot(0, entity, 0)
@@ -12730,6 +12768,9 @@ def Tier1DrawAddDoubleSided(builder, doubleSided):
 
 def Tier1DrawAddCastsShadows(builder, castsShadows):
     builder.PrependBoolSlot(8, castsShadows, 0)
+
+def Tier1DrawAddGlass(builder, glass):
+    builder.PrependBoolSlot(9, glass, 0)
 
 def Tier1DrawEnd(builder):
     return builder.EndObject()
