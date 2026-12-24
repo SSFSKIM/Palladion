@@ -1,0 +1,16 @@
+# on-l4.sh [--timed] COMMAND...: on a machine with the card. Builds what changed, then runs the commands (several, apart by " ++ ") in line for the
+# card, ten minutes at most each. Sources and stages lie in ~/film-light.
+cd ~/film-light; mkdir -p bin out ~/locks; [ -e ~/.local/share/palladion/nvidia/env.sh ] && . ~/.local/share/palladion/nvidia/env.sh
+timed=; [ "$1" = --timed ] && { timed="bash src/mark.sh --guard"; shift; }
+D=$(ls -d ~/.local/share/palladion-deps/linux-x86_64/pkgs/vulkan-sdk-*/include | head -1); export SLANGC=$(ls ~/.local/share/palladion-deps/linux-x86_64/pkgs/slang-*/bin/slangc | head -1)
+export SHADERS=$HOME/film-light/src LOOK=$HOME/film-light/src/agx_film_contrast.spi1d
+h=$(cat src/light.cpp src/gpu.h | md5sum | cut -c1-12); B=bin/pld-film-light.$h
+[ -x $B ] || clang++-20 -std=c++23 -O2 -isystem $D src/light.cpp -o $B -L$D/../lib/VulkanLoader/lib -Wl,-rpath,$D/../lib/VulkanLoader/lib -lvulkan || exit 1
+export KEPT=$HOME/film-light/spv/$(cat src/*.slang src/kernel.sh | md5sum | cut -c1-12); mkdir -p $KEPT
+while read -r f e d; do o=$KEPT/$e$(echo "$d" | tr ' =' '__').spv; [ -e $o ] || echo "$o $f $e${d:+ $d}"; done < src/kernels.txt | xargs -r -P 8 -L 1 bash src/kernel.sh || exit 1
+[ $# = 0 ] && exit 0
+export FL=$HOME/film-light/$B
+all="$*"; while [ -n "$all" ]; do one=${all%% ++ *}; [ "$one" = "$all" ] && all= || all=${all#* ++ }
+  for k in 1 2 3 4 5 6 7 8; do rc=0; flock -w 3000 ~/locks/measure $timed timeout 600 bash -c "$one" || rc=$?; [ $rc = 75 ] || break; sleep 10; done
+  [ $rc = 0 ] || echo "rc $rc: $one"
+done

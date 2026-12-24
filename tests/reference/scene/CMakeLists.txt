@@ -25,3 +25,9 @@ set_tests_properties(pld_exact_frame_python PROPERTIES LABELS reference
 add_test(NAME pld_exact_frame_apart
   COMMAND "${PALLADION_PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/apart.py" "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}")
 set_tests_properties(pld_exact_frame_apart PROPERTIES LABELS reference)
+
+# The light study's exporter (spikes/film-light/stage.md).
+add_executable(pld-film-stage "${CMAKE_SOURCE_DIR}/spikes/film-light/stage.cpp")
+target_link_libraries(pld-film-stage PRIVATE pld_reference_scene pld_reference_paint_scene pld_eval pld_reference)
+target_include_directories(pld-film-stage PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+set_target_properties(pld-film-stage PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

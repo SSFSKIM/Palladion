@@ -1,0 +1,15 @@
+light csTruth
+light csTruth -DCOUNT=1
+light csShow
+light csSee
+light csRays -DKIND=0
+light csRays -DKIND=1
+light csRays -DKIND=2
+light csRays -DKIND=3
+light csRays -DKIND=4
+film csGeo
+film csLight
+film csLight -DPARTED=1
+film csWindow
+film csOver
+film csPicture
