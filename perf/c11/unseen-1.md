@@ -94,7 +94,7 @@ taken apart within the day. Two of the causes change how this page is read, and 
   whose daemon has made such a shot. With #869 `orbits` takes 5.2 s after it.
 
 - **The first video of a scene takes longer than these figures,** which are for one made before: five minutes of mathematics 27 s and not 14, of
-  science 86, of 3D 194; the film the same. [The later page](unseen-1-48.md#the-first-time-takes-longer-and-it-is-what-one-gets) says why.
+  science 86; the film the same. [The later page](unseen-1-48.md#the-first-time-takes-longer-and-it-is-what-one-gets) says why.
 
 [All thirteen on the forty-eighth](unseen-1-48.md) are read since.
 

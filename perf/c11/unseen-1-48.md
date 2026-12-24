@@ -46,8 +46,10 @@ scene, and only the parts of the old video that it leaves alone are kept.
 |---|---:|---:|---:|---:|
 | mathematics | 27 | 14 | 62 | 32 |
 | science | 86 | 63 | 73 | 61 |
-| 3D with light | 194 | 154 | 256 | 220 |
+| 3D with light | – | 154 | 256 | 220 |
 | illustrated film | 457 | 458 | 490 | 475 |
+
+The forty-seventh's 3D has no figure for the first time: `reading_room`'s whole command and its videos are from two passes.
 
 Before it draws, the daemon describes every frame once to plan the video, and then each again to draw it. That doubles `ivt` (31.7 s, then
 15.0) and `fourier` (7.1, 3.6), where describing is most of the work, and adds 8 to 11 s to `saddle` and `container_port`.
@@ -70,7 +72,9 @@ planned](../../docs/doperpowers/plans/2026-12-14-p1-c12-n4-frame-loop.md) is bei
 - **Flat shots stand about where they stood,** `accumulation` 12% quicker and `vector_spaces` 14% slower
   at 1080p. At 4K all five are 5 to 11% quicker.
 
-- **`kirchhoff` is slower right after heavy 3D.** Without blur, eight videos of it in a row take 3.3 to 3.6 s each after the first. After
+- **Made once more after all the others,** `accumulation` takes 2.2 s and not 2.0, `hub_gear` 33.9 and not 30.2, `kirchhoff` less than before, and the other
+  ten stay within a tenth. Without blur `kirchhoff` and `forces`, which there come soon after `cats`, take 6.2 s and not 3.5, and 8.4 and not 5.7.
+- **[A 3D shot is slower right after heavier 3D](used-daemon.md).** Without blur, eight videos of it in a row take 3.3 to 3.6 s each after the first. After
   one of `cats` and one of `container_port` in the same daemon it takes 5.2, 5.4 and 4.2; `forces` and `accumulation` stay within 4%
   ([record](used-daemon.json), on the forty-ninth's line, the host quiet).
 

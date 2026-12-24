@@ -18,9 +18,9 @@ range at all.
 
 | From | To | Does it carry? |
 |---|---|---|
-| a video | the same video again, host and tree unchanged | Within 4% in one sitting. Between passes ten of twelve shots agree within a tenth and [two were 38 and 40% apart](unseen-1.md#how-it-was-read), so a figure that a decision hangs on is read twice |
+| a video | the same video again, host and tree unchanged | Within 4% one right after the other, but for one pair 7% apart. Between passes ten of twelve shots agree within a tenth and [two were 38 and 40% apart](unseen-1.md#how-it-was-read), so a figure that a decision hangs on is read twice |
 | a later video of a scene | the first one, which is what somebody gets | No: [five minutes of mathematics 62 s, then 32; 3D 256, then 220](unseen-1-48.md#the-first-time-takes-longer-and-it-is-what-one-gets) |
-| a shot alone | the same shot after others | For flat shots yes. [One shot in 3D](used-daemon.md) takes half as long again for three videos after a heavy one |
+| a shot | the same shot after all the others, in one daemon | Ten of thirteen within a tenth, [two are 12 and 14% slower](unseen-1-48.md#shot-by-shot). A shot in 3D right after a heavier one takes [half as long again](used-daemon.md) |
 | shots we tuned on | shots we didn't | Mostly: [4.2 times as fast against 3.3](renderer-transfer.md) |
 | our library | a new author's scene | No: [2 to 16 times off](unseen-1.md) |
 | 1080p | 4K | No fixed ratio: 1.0 to 3.9 times among the thirteen |

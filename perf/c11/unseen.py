@@ -173,16 +173,16 @@ def shot(source, directory, env, size, watched=False, flags=()):
 
 
 @contextmanager
-def warm(directory, size):
-    """The environment of a private daemon that has made one short film: its root is `TMPDIR` there."""
+def warm(directory, size, blobs):
+    """The environment of a private daemon that has made one short film: its root is `TMPDIR` there. What stands in for the shots' speech
+    is kept in `blobs`, which outlives the daemon, since another one masters the same packages. That film's speech was recorded, and is in the host's store."""
     from . import executor, film
     with tempfile.TemporaryDirectory(prefix="c11-unseen-", dir="/tmp") as root:
         env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_DAEMON=str(suite.BIN/"palladiond"), PALLADION_DAEMON_IDLE_EXIT="600")
         try:
             (directory/"film").mkdir(parents=True)
             film.finish(film.stage(directory/"film", ("area_scale_native",))[0], directory/"out", env, size, "--no-cache")
-            # What stands in for the shots' speech goes with the reading; that film's was recorded, and is in the host's store.
-            yield dict(env, PALLADION_BLOB_ROOT=f"{root}/blobs", TMPDIR=root)
+            yield dict(env, PALLADION_BLOB_ROOT=str(blobs), TMPDIR=root)
         finally:
             executor.stop_private(suite.BIN/"palladion", env)
 
@@ -199,7 +199,7 @@ def read(which, directory, sizes, names=None, watched=False, sharp=False):
     for size in sizes:
         rows, at = record["sizes"].setdefault(size, {}), directory/size
         again = lambda env, name: video(at/name/"written"/rows[name]["package"], at/name/"master.mp4", env, size, *flags)
-        with warm(at/"warm", size) as env:
+        with warm(at/"warm", size, directory/"blobs") as env:
             for name in chosen["shots"]:
                 own = Path(env["TMPDIR"])/"own"/name  # a script may keep its work in the system's temporary directory: its first run finds nothing there
                 own.mkdir(parents=True)
@@ -212,7 +212,7 @@ def read(which, directory, sizes, names=None, watched=False, sharp=False):
                 rows[name]["used"] = again(env, name)
                 print(size, name, "after all the others", rows[name]["used"]["seconds"], flush=True)
         if made:  # what an author gets of a scene just written: a running daemon that has made others, and never this one
-            with warm(at/"warm-again", size) as env:
+            with warm(at/"warm-again", size, directory/"blobs") as env:
                 for name in made:
                     rows[name]["first"] = again(env, name)
                     print(size, name, "the first time", rows[name]["first"]["seconds"], flush=True)
@@ -341,16 +341,18 @@ def newly(row):
 
 
 def firsts(*records):
-    """Five minutes of each family, the first time and again, in one reading after another."""
+    """Five minutes of each family, the first time and again, in one reading after another. No first time where a shot's whole command
+    is of another pass than its videos."""
     out = []
     for family in AIMS:
         cells = []
         for record in records:
             rows = [r for n, r in record["sizes"]["1920x1080"].items() if record["shots"][n]["family"] == family and five_minutes(r)]
+            mixed = [n for n in record.get("waits_of_the_first_pass", ()) if record["shots"][n]["family"] == family]
             if rows:
-                cells += [18000*sum(map(newly, rows))/sum(r["masters"][0]["frames"] for r in rows), score(record, "1920x1080")[family]["seconds"]]
+                cells += ["–" if mixed else f"{18000*sum(map(newly, rows))/sum(r['masters'][0]['frames'] for r in rows):.0f}", f"{score(record, '1920x1080')[family]['seconds']:.0f}"]
         if cells:
-            out.append(f"| {family} | " + " | ".join(f"{c:.0f}" for c in cells) + " |")
+            out.append(f"| {family} | " + " | ".join(cells) + " |")
     return out
 
 

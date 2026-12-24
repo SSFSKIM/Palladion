@@ -222,11 +222,50 @@ def test_the_first_time_is_told_from_the_later_ones():
     assert "\n".join(lines) in unseen.SETS.with_name("unseen-1-48.md").read_text()
     maths, science, solid, film = ([c.strip() for c in line.split("|")[2:-1]] for line in lines)
     assert f"takes {maths[2]} s for five minutes of mathematics, not {maths[3]}, and {science[2]} for science, {solid[2]} for 3D and {film[2]} for the film" in pages["unseen-1-48.md"]
-    assert f"mathematics {maths[0]} s and not {maths[1]}, of science {science[0]}, of 3D {solid[0]}; the film the same" in pages["unseen-1.md"]
-    assert f"mathematics | {maths[2]}, made again {maths[3]} |" in pages["README.md"] and f"3D | {solid[2]}, again {solid[3]}, and" in pages["README.md"]
+    assert f"mathematics {maths[0]} s and not {maths[1]}, of science {science[0]}; the film the same" in pages["unseen-1.md"]
+    assert f"mathematics | {maths[2]}, made again {maths[3]} |" in pages["README.md"] and f"3D | {solid[2]}, again {solid[3]}; again" in pages["README.md"]
     assert f"mathematics {maths[2]} s, then {maths[3]}; 3D {solid[2]}, then {solid[3]}" in pages["confidence.md"]
     rows = records[1]["sizes"]["1920x1080"]
     longer = lambda n: (unseen.newly(rows[n]), sum(m["seconds"] for m in rows[n]["masters"])/2)
     assert "`ivt` ({:.1f} s, then {:.1f})".format(*longer("ivt")) in pages["unseen-1-48.md"] and "`fourier` ({:.1f}, {:.1f})".format(*longer("fourier")) in pages["unseen-1-48.md"]
     assert [round(a-b) for a, b in map(longer, ("container_port", "saddle"))] == [8, 11]
     assert unseen.newly(dict(first=dict(seconds=3.), nothing=dict(plan_s=9.))) == 3.
+
+
+def test_a_shots_first_video_is_another_daemons_who_finds_what_stands_in_for_its_speech(tmp_path, monkeypatch):
+    from perf.c11 import executor, film
+    sets, said, stopped = tmp_path/"sets", [], []
+    (sets/"9").mkdir(parents=True)
+    (sets/"9/set.json").write_text(json.dumps(dict(shots=dict(a=dict(family="science"), b=dict(family="science")))))
+    monkeypatch.setattr(unseen, "SETS", sets)
+    monkeypatch.setattr(film, "host", lambda: dict(commit="c", gpu="g"))
+    monkeypatch.setattr(film, "stage", lambda root, names: [root/"scene.py"])
+    monkeypatch.setattr(film, "finish", lambda *a: None)
+    monkeypatch.setattr(executor, "stop_private", lambda program, env: stopped.append(env["PALLADION_RUNTIME_DIR"]))
+
+    def shot(source, directory, env, size, watched, flags):
+        silence = Path(env["PALLADION_BLOB_ROOT"])/directory.name
+        silence.parent.mkdir(exist_ok=True)
+        silence.write_text("")
+        return dict(package="scene.pldn", masters=[dict(seconds=1.)]*2)
+
+    def video(package, out, env, size, *flags):
+        assert (Path(env["PALLADION_BLOB_ROOT"])/out.parent.name).exists()
+        said.append((out.parent.name, env["PALLADION_RUNTIME_DIR"]))
+        return dict(seconds=float(len(said)))
+    monkeypatch.setattr(unseen, "shot", shot)
+    monkeypatch.setattr(unseen, "video", video)
+    unseen.read("9", tmp_path/"new", ["1920x1080"])
+    rows, (one, other) = json.loads((tmp_path/"new/reading.json").read_text())["sizes"]["1920x1080"], stopped
+    assert said == [("a", one), ("a", one), ("b", one), ("b", one), ("a", other), ("b", other)] and one != other
+    assert [(r["used"]["seconds"], r["first"]["seconds"]) for r in rows.values()] == [(2., 5.), (4., 6.)]
+
+
+def test_the_page_says_which_shots_the_others_before_them_slow():
+    later, sharp = (json.loads((unseen.SETS/"1"/f"{n}.json").read_text()) for n in ("reading-48", "reading-48-sharp"))
+    page, slow = " ".join(unseen.SETS.with_name("unseen-1-48.md").read_text().split()), unseen.slowed(later)
+    assert set(slow) == {"accumulation", "hub_gear", "kirchhoff"} and slow["kirchhoff"][1] < slow["kirchhoff"][0]
+    assert "`accumulation` takes {1:.1f} s and not {0:.1f}, `hub_gear` {3:.1f} and not {2:.1f}".format(*slow["accumulation"], *slow["hub_gear"]) in page
+    bare = lambda n: (sharp["sizes"]["1920x1080"][n]["used"]["seconds"], sharp["sizes"]["1920x1080"][n]["masters"][-1]["seconds"])
+    assert "take {:.1f} s and not {:.1f}, and {:.1f} and not {:.1f}".format(*bare("kirchhoff"), *bare("forces")) in page
+    assert "two are {:.0f} and {:.0%} slower".format(*(100*(slow["hub_gear"][1]/slow["hub_gear"][0]-1), slow["accumulation"][1]/slow["accumulation"][0]-1)) in unseen.SETS.with_name("confidence.md").read_text()

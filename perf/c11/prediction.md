@@ -14,7 +14,7 @@ b forecast "$DEVELOPMENT" "$HOLDOUT_SPEC" "$NEW_DIRECTORY"
 b score "$DEVELOPMENT" "$NEW_DIRECTORY"
 ```
 
-Development and evaluation use the [normal plan and observations](README.md).
+Development and evaluation use the [normal plan and observations](trials.md).
 One representative or production file per project, no concurrent offers,
 one common pair of arms. Set `split` to development or holdout, plus:
 

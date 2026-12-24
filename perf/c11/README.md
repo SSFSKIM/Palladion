@@ -2,23 +2,26 @@
 
 C11's record: what was timed and compared, on which scenes, and how far it carries.
 
-**What somebody gets on one NVIDIA L4 at 1080p, as of the forty-eighth landing (2026-12-24):**
+**What somebody gets on one NVIDIA L4 at 1080p.** On the forty-eighth landing (2026-12-24), unless a row says another:
 
 | | Seconds | Measured on |
 |---|---:|---|
-| Five minutes of a new author's mathematics | 62, made again 32 | [four shots nobody here had seen](unseen-1-48.md) |
+| Five minutes of a new author's mathematics | 62, made again 32 | [four shots](unseen-1-48.md) |
 | of their science | 73, again 61 | four |
-| of their 3D | 256, again 220, and without motion blur 84 | four |
-| of their illustrated film | 490, again 475, and without motion blur 208 | one film |
+| of their 3D | 256, again 220; again without motion blur 84 | four |
+| of their illustrated film | 490, again 475; again without motion blur 208 | one film |
 | Five minutes of our own library's mathematics, science, 3D and film | 7.5, 10.3, 16 to 31, 28 | [its shots](library/README.md) on the forty-seventh, whose 3D had neither blur nor lamps |
-| An edit, until its picture is there | 0.1 to 0.3 | [three scenes](edit-during-master.md) |
-| the same while a film is being made | 0.1 to 0.5 | the same, beside three films |
+| An edit, until its picture is there, on the forty-seventh | 0.1 to 0.3 | [three scenes](edit-during-master.md), medians |
+| the same while a film is being made | 0.1 to 0.5, the slowest of 120 0.9 | the same, beside three films |
 | An edit to a five-minute film, until the finished file is there again | 0.9; if it moves or changes the sound 1.6 to 1.7 | [six of the library's shots](film-edit.md) |
 | Eleven minutes with narration, from nothing | 16 | [eleven of them](film.md), on the forty-seventh |
 
 *Five minutes* are 18,000 frames at 60 a second, from the built package to the closed file, by a running
 daemon that sees the scene for the first time. *Again* is the same video once more, which nobody asks for but which most figures of this record are, the
-library's among them. The last three rows are whole commands, at 30 frames a second.
+library's among them. The two rows on a long film are whole commands, at 30 frames a second.
+
+The thirteen shots were unseen when [the forty-seventh](unseen-1.md) was read. What slowed them has been worked on since, `kirchhoff`, `container_port` and
+`cats` most of all, so the next new author will likely get less than the table says. A second set decides that.
 
 **The pictures.** In flat shots 99.9% of the pixels are within 3 of 255 codes of
 the exact picture ([C9's comparison](../../docs/doperpowers/plans/2026-12-24-p1-c9-exact-renderer.md), six of the new
@@ -35,7 +38,8 @@ kind of figure carries](confidence.md) has the rest, and what nothing here cover
 
 | Kind | Question | Page |
 |---|---|---|
-| **Scenes nobody here had seen** | What does a new author get? | [the first thirteen](unseen-1.md), [again on the forty-eighth](unseen-1-48.md), [how they are drawn, written and read](unseen.md) |
+| **Scenes by new authors** | What does somebody get whose scene nobody here has seen? | [thirteen shots on the forty-seventh](unseen-1.md), [how such a set is drawn, written and read](unseen.md) |
+| | What did a landing change for them, once they were known? | [the same on the forty-eighth](unseen-1-48.md) |
 | **Our own scenes** | What is in the library, and what does each shot ask of a renderer? | [library](library/README.md) |
 | | Does the present renderer's lead hold on shots it wasn't tuned on? | [43 shots](renderer-transfer.md) |
 | | Are its pictures as good, before and after encoding? | [22 shots against the exact area](renderer-quality.md) |
