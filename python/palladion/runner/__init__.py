@@ -173,6 +173,7 @@ EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON, EXIT_UNBOUND = 0, 1, 2, 3, 4
 # In the environment of a film's scenes (palladion/film/run.py). Where the film has a video: "first" for those it waits
 # for, "again" for one that seems not to have changed; else "1".
 FILM_SHOT = "PALLADION_FILM_SHOT"
+FILM_FRAME = "PALLADION_FILM_FRAME"  # of the one that seems to show the film's `--at`: the film's picture, which it draws
 
 # Seconds a build may run before its daemon is taken for hung and killed, which ends every job on it. A
 # 30-minute film built in 2 minutes on a 16-core host. The daemon itself bounds each typesetting call, the
@@ -879,7 +880,7 @@ class Runner:
         built = next(j for j in reversed(self.report["jobs"]) if j["job"] == "build")
         rate = Fraction(*built["rate"])
         index, end = _frame_at(at, built["frames"], rate), built["frames"] / rate
-        if at > end:
+        if at > end and not os.environ.get(FILM_FRAME):  # then it is no time that the author gave
             print(f"palladion: --at {float(at):g} is past the scene's end ({float(end):g} s): this is its last frame",
                   file=sys.stderr)
         b = flatbuffers.Builder(256)
@@ -1700,6 +1701,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     want_encode = flags.encode or flags.all
     cache = not flags.no_cache
     size, strip = _size(flags.size), _strip(flags.strip)
+    of_film = os.environ.get(FILM_FRAME)
+    picture = Path(of_film) if of_film else out / f"{stem}.frame.png"
     core = getattr(scene, "core", scene)  # the vocabulary's scene holds the core one
     if core.look is None:
         core.look = os.environ.get(FILM_LOOK) or None
@@ -1754,7 +1757,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if measuring is not None and runner.client is not None:  # connected by the plays, maybe before it
                 runner._same_build(runner.client)
             if flags.at is not None and (runner.first is None or runner.first.failed()):  # else begun by the plays
-                runner.first_frame(scene, script_path, out / f"{stem}.frame.png", flags.preset, size, flags.at, cache=cache)
+                runner.first_frame(scene, script_path, picture, flags.preset, size, flags.at, cache=cache)
             t0 = time.perf_counter()
             wire = to_wire()
         _tell_the_time(runner.report)
@@ -1767,9 +1770,15 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         if not runner.build(wire, package):
             status = EXIT_ERROR
         else:
-            if flags.at is not None and not runner.frame_again(package, out / f"{stem}.frame.png", flags.preset, size,
-                                                               flags.at, cache=cache):
-                status = EXIT_ERROR
+            if flags.at is not None:
+                try:
+                    drawn = runner.frame_again(package, picture, flags.preset, size, flags.at, cache=cache)
+                except DaemonError:
+                    if not of_film:
+                        raise
+                    drawn = False
+                if not drawn and not of_film:  # a film asks for its picture again, once it knows what it shows
+                    status = EXIT_ERROR
             runner.report["generated"] = _generated_keys(wire)
             if want_lint and not runner.lint(package, out / f"{stem}.lint.json", script_path.with_name(runner.report["script"]),
                                              strict=flags.strict):
