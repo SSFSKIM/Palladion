@@ -210,10 +210,28 @@ def main() -> int:
         y, x = gap + k // columns * (ch + gap), gap + k % columns * (cw + gap)
         return sheet[y:y + ch, x:x + cw]
 
-    def parts(p: np.ndarray, across: int = 16, down: int = 9) -> np.ndarray:
-        """The mean colours of a picture's 16 by 9 equal parts."""
-        h, w = p.shape[0] // down, p.shape[1] // across
-        return p[:h * down, :w * across, :3].reshape(down, h, across, w, 3).mean((1, 3))
+    def filtered(p: np.ndarray, high: int, wide: int) -> np.ndarray:
+        """A picture as a sheet's cell has it (box_filter.h): each pixel the rounded mean of the whole pixels it stands for."""
+        v = p[..., :3].astype(np.int64)
+        for axis, n in ((0, high), (1, wide)):
+            first = np.arange(n) * p.shape[axis] // n
+            many = np.maximum(first + 1, np.arange(1, n + 1) * p.shape[axis] // n) - first
+            sums = np.concatenate([np.zeros_like(v.take([0], axis)), v.cumsum(axis)], axis)
+            v = sums.take(first + many, axis) - sums.take(first, axis)
+            count = many if axis == 0 else np.multiply.outer(count, many)[..., None]
+        return ((v + count // 2) // count).astype(np.uint8)
+
+    def unlike(a: np.ndarray, b: np.ndarray) -> str:
+        """Empty for the same frames, or which are not, and by how much."""
+        if a.shape != b.shape:
+            return f": {len(a)} frames and {len(b)}"
+        where = [k for k in range(len(a)) if not np.array_equal(a[k], b[k])]
+        said = []
+        for k in where[:3]:
+            by = np.abs(a[k].astype(np.int16) - b[k]).max(-1)
+            y, x = np.unravel_index(int(by.argmax()), by.shape)
+            said.append(f"frame {k} in {int((by > 0).sum())} pixels, by {int(by.max())} at {x}, {y}")
+        return f": {len(where)} frames differ, " + "; ".join(said) if where else ""
 
     def rows(listing: dict, chunks: list[dict]) -> int:
         """Rows of frames of one key, a new one at the start of each of `chunks`."""
@@ -241,10 +259,10 @@ def main() -> int:
             oracle = scratch / f"{name}.rgba"
             out_of([ROOT / "build/release/bin/pld-source-runs", package, width, height, 1, 0, count, oracle],
                    env={**env, "PALLADION_GPU_ADAPTER": result["encode"]["device"].split(" ", 1)[1]})
-            hold(len(listing["frames"]) == count and (name != "shapes" or len(listing["chunks"]) > 1) and
-                 drawn[name].tobytes() == oracle.read_bytes() and len(np.unique(drawn[name][-1].reshape(-1, 4), axis=0)) > 2,
+            wrong = unlike(drawn[name], np.fromfile(oracle, np.uint8).reshape(-1, height, width, 4))
+            hold(len(listing["frames"]) == count and (name != "shapes" or len(listing["chunks"]) > 1) and not wrong and len(np.unique(drawn[name][-1].reshape(-1, 4), axis=0)) > 2,
                  f"{name}: {result['encode']['rendered']} frames drawn for {count} in {len(listing['chunks'])} chunks: "
-                 f"the bytes of the loop's own program ({result['encode']['seconds']:.2f} s)")
+                 f"the bytes of the loop's own program ({result['encode']['seconds']:.2f} s){wrong}")
             measured[name] = result["encode"]
             hold(result["encode"]["rendered"] == rows(listing, listing["chunks"]) and
                  (name != "clock" or [result["encode"]["rendered"], len(listing["chunks"])] == [3, 2]),
@@ -252,8 +270,9 @@ def main() -> int:
             before = pid(env)
             shutil.rmtree(b.store())
             again, _, _ = b.master(package, lossless, "--sink", "readback")
-            hold(again["encode"]["kept"] == 0 and pid(env) == before and np.array_equal(pixels(lossless), drawn[name]),
-                 f"{name}: asked for again, the same frames from the same daemon ({again['encode']['seconds']:.2f} s)")
+            wrong = unlike(pixels(lossless), drawn[name])
+            hold(again["encode"]["kept"] == 0 and pid(env) == before and not wrong,
+                 f"{name}: asked for again, the same frames from the same daemon ({again['encode']['seconds']:.2f} s){wrong}")
 
             finished = scratch / f"{name}.mp4"
             p = run("master", package, "--size", a.size, "--out", finished, "--json")
@@ -309,11 +328,11 @@ def main() -> int:
             result, listing, _ = Bench(scratch, other, "preview", a.size).master(packages[name], video, "--sink", "readback")
             its = pixels(video)[60]
             again, back, _ = b.master(packages[name], video, "--sink", "readback")
+            wrong = unlike(pixels(video), drawn[name])
             hold(result["encode"]["kept"] == 0 and not any(c["made"] for c in back["chunks"]) and pid(env) == before and
                  listing["render_epoch"] != ours["render_epoch"] == back["render_epoch"] and
                  not {f["render_key"] for f in listing["frames"]} & {f["render_key"] for f in ours["frames"]} and
-                 np.array_equal(pixels(video), drawn[name]),
-                 f"{name}: two 2D functions from one daemon and one store, and each function's chunks and keys its own")
+                 not wrong, f"{name}: two 2D functions from one daemon and one store, and each function's chunks and keys its own{wrong}")
             png = scratch / f"{name}-other.png"
             p = run("frame", packages[name], "--preset", "preview", "--size", a.size, "--frame", 60, "--png", png, env=other)
             hold(p.returncode == 0 and np.array_equal(picture(png), its), f"{name}: `frame` draws with the other too {p.stderr.strip()[-200:]}")
@@ -355,9 +374,9 @@ def main() -> int:
                 hold(False, f"{name}: render: {p.stderr.strip()[-300:]}")
                 continue
             frames = json.loads((raw / "frames.json").read_text())["frames"]
-            hold(f"rendered {len(set(keys))} of {count} " in p.stdout and [f["render_key"] for f in frames] == keys and
-                 all((raw / f["file"]).read_bytes() == drawn[name][k].tobytes() for k, f in enumerate(frames)),
-                 f"{name}: `render` writes the video's {count} frames, {len(set(keys))} of them drawn, under its keys")
+            wrong = unlike(np.stack([np.fromfile(raw / f["file"], np.uint8).reshape(height, width, 4) for f in frames]), drawn[name])
+            hold(f"rendered {len(set(keys))} of {count} " in p.stdout and [f["render_key"] for f in frames] == keys and not wrong,
+                 f"{name}: `render` writes the video's {count} frames, {len(set(keys))} of them drawn, under its keys{wrong}")
             at = [count - 1, count // 2, 0, count // 2]
             (scratch / "frames.json").write_text(json.dumps([{"v": 1, "frame": k} for k in at]))
             p = run("keys", package, "--preset", "preview", "--size", a.size, "--frames", scratch / "frames.json")
@@ -367,14 +386,17 @@ def main() -> int:
             p = run("frame", package, "--preset", "preview", "--size", a.size, "--frame", at[1], "--png", png)
             shown = p.returncode == 0 and pixels(png)
             hold(shown is not False and np.array_equal(shown[0], drawn[name][at[1]]),
-                 f"{name}: `frame` is the video's frame {at[1]} {p.stderr.strip()[-200:]}")
-            sheet, off = scratch / f"{name}-sheet.png", 255.0
+                 f"{name}: `frame` is the video's frame {at[1]} {p.stderr.strip()[-200:]}{'' if shown is False else unlike(shown, drawn[name][at[1]][None])}")
+            sheet, wrong, cells = scratch / f"{name}-sheet.png", [], []
             p = run("sheet", package, "--preset", "preview", "--size", a.size, "--out", sheet, "--no-cache")
             if p.returncode == 0:
                 cells = json.loads(Path(f"{sheet}.json").read_text())["cells"]
-                off = max(np.abs(parts(cell_of(picture(sheet), c["cell"])) - parts(drawn[name][c["frame"]])).max() for c in cells)
-            hold(off <= 1 and len(cells) == 12, f"{name}: `sheet` shows twelve of them, each part of a cell {off:.2f} codes from its frame's at "
-                 f"most {p.stderr.strip()[-200:]}")
+                whole = picture(sheet)
+                for c in cells:
+                    cell = cell_of(whole, c["cell"])[..., :3]
+                    wrong += [f"frame {c['frame']}"] * (not np.array_equal(cell, filtered(drawn[name][c["frame"]], *cell.shape[:2])))
+            hold(not wrong and len(cells) == 12, f"{name}: `sheet` shows twelve of them, each the video's frame made smaller "
+                 f"{'(not: ' * bool(wrong) + ', '.join(wrong) + ')' * bool(wrong)}{p.stderr.strip()[-200:]}")
         odd = scratch / "odd.png"
         p = run("frame", packages["both"], "--preset", "preview", "--size", "854x480", "--frame", 60, "--png", odd)
         hold(p.returncode == 0 and picture(odd).shape == (480, 854, 4),
@@ -405,7 +427,7 @@ def main() -> int:
         turns = [answer(k, env) == new[k] != b"" for k in (*range(len(asked)), *reversed(range(len(asked))))]
         hold(all(turns) and len(set(new)) == len(new) and pid(env) == before,
              f"pictures, sheets and a video of four packages in turn, one of them edited, are a new daemon's ({turns.count(True)} of "
-             f"{len(turns)})")
+             f"{len(turns)}; not: {', '.join(f'{asked[k][0]} {asked[k][1].parent.parent.name}' for k, ok in zip((*range(len(asked)), *reversed(range(len(asked)))), turns) if not ok)})")
         for command in (("render", packages["shapes"], "--entity", "--out", scratch / "ids"),
                         ("pick", packages["shapes"], "--frame", 0, "--at", "5,5")):
             p = run(*command)

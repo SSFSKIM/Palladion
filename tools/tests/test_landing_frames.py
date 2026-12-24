@@ -218,9 +218,13 @@ def test_a_frame_that_is_not_drawn_fails(tmp_path, run):
     assert code == 1 and {r["state"] for r in rows.values()} == {"new"} and "nothing was compared" in failures[0]
 
 
-def test_a_scene_may_await_what_is_not_built(tmp_path, run):
+def test_a_scene_whose_script_changed_with_the_sdk_says_so(tmp_path, run):
     said = json.loads((tmp_path / "set.json").read_text())
-    said["scenes"]["newer"]["awaits"] = "its feature"
+    script, (a, b) = LANDING / "scenes/paints.py", (landing(tmp_path / "a", form=1), landing(tmp_path / "b"))
+    said["scenes"] = {"held": {**said["scenes"]["held"], "script": str(script.relative_to(LANDING.parents[1]))}}
     (tmp_path / "set.json").write_text(json.dumps(said))
-    code, rows, failures = run(landing(tmp_path / "a", form=1), landing(tmp_path / "b", form=1))
-    assert rows["newer-3-64x36"]["state"] == "drawn by neither" and code == 0 and not failures
+    for at in (a, b):  # the present script runs with neither SDK; each landing holds one that does
+        (at / "tests/landing/scenes").mkdir(parents=True)
+        (at / "tests/landing/scenes/paints.py").write_text(SCENE if at is b else SCENE.replace('"green": GREEN', '"green": 50'))
+    code, rows, _ = run(a, b)
+    assert rows["held-3-64x36"]["by"] == "another script" and code == 0

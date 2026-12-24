@@ -17,8 +17,7 @@ of one frame for each scene that looks different, first the frame whose mean bri
 dark or empty is met at once) and, for changed frames, DIR/pictures/<frame>/: before.png,
 after.png, difference.png (mid grey where nothing changed, 16 steps for each code) and close.png, the place that changed
 most, enlarged. Exit status: 1 where a changed frame is clearly further from the exact picture than before
-(pictures.py says what that is), and where the job couldn't do its work: a frame that this landing doesn't draw (but a
-scene that set.json says it `awaits` something for), no frame at all from the landing before, an exact renderer that is
+(pictures.py says what that is), and where the job couldn't do its work: a frame that this landing doesn't draw, no frame at all from the landing before, an exact renderer that is
 missing or breaks. That something changed is no failure.
 """
 from __future__ import annotations
@@ -79,6 +78,7 @@ class Tree:
     work: Path
     runtime: Path
     env: dict[str, str] = field(init=False)
+    other_scripts: set[str] = field(default_factory=set)  # the scenes it made with the script it holds, not the new landing's
 
     def __post_init__(self) -> None:
         self.bin = self.root / "build/release/bin"
@@ -108,6 +108,7 @@ class Tree:
         done = self.run("python3", self.scripts() / about["script"], *about.get("args", ()), "--build", "--out", out, **NO_GPU)
         if done.returncode and (own := self.root / about["script"]).exists() and own.read_bytes() != (ROOT / about["script"]).read_bytes():
             shutil.rmtree(out, ignore_errors=True)  # a script changed with the SDK: this landing has the one that goes with it
+            self.other_scripts.add(name)
             done = self.run("python3", own, *about.get("args", ()), "--build", "--out", out, **NO_GPU)
         package = next((out / about.get("shot", "")).glob("*.pldn"), None)  # a film has a directory for each shot
         return (package, "") if done.returncode == 0 and package else (None, tail(done.stderr or done.stdout))
@@ -384,6 +385,8 @@ def report(a: argparse.Namespace, scenes: dict, trees: dict[str, Tree], scratch:
                                      "the SDK" if across == row["before"] else "the renderer" if across == row["after"] else "both")
                     else:
                         row["by"] = "the renderer"
+                    if any(ask.scene in tree.other_scripts for tree in trees.values()):
+                        row["by"] = "another script"
                     changed[row["name"]] = pool.submit(compared, (ask, f, old["files"][f], new["files"][f], made["after", ask.scene][0], tool,
                                                                   trees["after"].env, scratch / "pictures" / row["name"]))
         for row in rows:
@@ -410,7 +413,7 @@ def report(a: argparse.Namespace, scenes: dict, trees: dict[str, Tree], scratch:
                 r["pictures_left_out"] = True
     device = next((d["device"] for d in [device_of(trees["after"])] if d), "")
     said = {"before": trees["before"].commit, "after": trees["after"].commit, "device": device, "seconds": clock, "rows": rows,
-            "failures": failures(rows, {n for n, s in scenes.items() if "awaits" in s}, tool)}
+            "failures": failures(rows, tool)}
     (a.out / "report.json").write_text(json.dumps(said, indent=1) + "\n")
     text = table(said, first)
     (a.out / "report.md").write_text(text)
@@ -433,7 +436,7 @@ def sheets(first: list[dict], at: Path, out: Path) -> int:
     return size
 
 
-def failures(rows: list[dict], awaiting: set[str], tool: Path | None) -> list[str]:
+def failures(rows: list[dict], tool: Path | None) -> list[str]:
     """Why the job fails, in words."""
     def names(some: list[dict]) -> str:
         return ", ".join(r["name"] for r in some[:12]) + (f" and {len(some) - 12} more" if len(some) > 12 else "")
@@ -441,7 +444,7 @@ def failures(rows: list[dict], awaiting: set[str], tool: Path | None) -> list[st
     out = []
     if some := [r for r in rows if r.get("verdict") == "clearly further"]:
         out.append(f"clearly further from the exact picture than before: {names(some)}")
-    if some := [r for r in rows if r["state"] == "lost" or r["state"] == "drawn by neither" and r["scene"] not in awaiting]:
+    if some := [r for r in rows if r["state"] in ("lost", "drawn by neither")]:
         out.append(f"not drawn by this landing: {names(some)}")
     if not any(r["state"] in ("same", "changed", "lost") for r in rows):
         out.append("the landing before drew nothing, so nothing was compared")
@@ -482,6 +485,8 @@ def table(said: dict, changed: list[dict]) -> str:
                        f"{r['shows_most']} at {r['at'][0]}, {r['at'][1]} | {r['by']} | {exact}{seen} | {r.get('verdict') or 'no exact picture: ' + r['no_exact'][:90]} |")
         if any(r["by"] == "not told apart" for r in changed):
             out.append("\nNot told apart: the new renderer doesn't open the packages of the landing before, so a change is the renderer's or the SDK's.")
+        if any(r["by"] == "another script" for r in changed):
+            out.append("\nAnother script: the landing before can't run the scene's present script, so it drew the one it holds.")
     for state, title in (("lost", "Drawn before and not now"), ("new", "Not drawn before"), ("drawn by neither", "Drawn by neither")):
         if some := [r for r in rows if r["state"] == state]:
             why: dict[str, list[str]] = {}
