@@ -560,7 +560,7 @@ void register_measure_job(JobRegistry& registry) {
     JobReply reply;
     reply.payload.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
     return reply;
-  });
+  }, Lane::Processor);
 }
 
 }  // namespace palladion::daemon

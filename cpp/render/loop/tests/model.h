@@ -15,6 +15,7 @@
 // modelled arena rule (a growth that fits in aggregate whose bind is refused); histories longer than its depth.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -79,7 +80,15 @@ struct PositionPlan {
   std::optional<UnitPlan> least{};  // ... made with the implementations that need the least (Effect::lastAsk)
   std::vector<Key> reads;          // products it reads: produced in its own instance when the resolver says Publish
   std::vector<Key> beside{};       // ... of these, the ones its frame unit does not read (an ids root's product)
+  // The frame's unit where it hosts what the position publishes of these, by the graph's rules (instance.h, L4) and where
+  // it fits a frame; `own`, those it may not host (graph::Resolution::own_unit). Absent: it may host none.
+  struct Hosting {
+    UnitPlan unit;
+    std::set<Key> own{};
+  };
+  std::optional<Hosting> hosting{};
   std::vector<RangeNeed> ranges;   // the resident ranges it needs, its set
+  bool describedLate = false;      // its description ends at any point, not where it is asked for
   bool refuseBeforeRecordOnce = false;  // its first prepare is refused (short of its reservation)
   bool bindRefusedAfterGrowth = false;  // a growth granted in aggregate whose bind is refused (no arena of the kind)
 };
@@ -88,7 +97,9 @@ enum class Consumer : std::uint8_t { Eager, Withhold, Never };
 
 struct JobPlan {
   JobSpec spec;
-  std::vector<PositionPlan> positions;  // every stream of the job has these positions
+  // Every stream of the job has these positions. An open one starts with the spec's count of them, gets each other at any
+  // step and is closed at any, before it has them all too.
+  std::vector<PositionPlan> positions;
   Consumer consumer = Consumer::Eager;
   // Arrives at any point of a run (an action), not at its start. Late jobs come after the others in `jobs` and arrive
   // in that order (the core numbers streams as jobs arrive).
@@ -107,6 +118,7 @@ struct WorldConfig {
   std::uint32_t idleErrors = 0;        // with nothing live or outstanding: the next submission carries it
   std::uint32_t doneFaults = 0;        // final settlement: counted inside onDone, after its submission's outcome
   std::uint32_t earlyRooms = 0;        // a room waiter called inside whenRoom (a ticket the layer no longer keeps)
+  std::uint32_t resizes = 0;           // an admission answered that its instance is to be made again (Event::outgrown)
   std::uint32_t revokes = 0;           // external revocations (another stream's winner)
   std::uint32_t cancels = 0;           // attempts discarded and their positions produced again
   std::uint32_t loadSpikes = 0;        // a load sample above core.loadCeiling (a lower one follows while it is high)
@@ -220,6 +232,9 @@ struct Action {
     ForeignResident,  // another owner's resident memory comes back (WorldConfig::foreignResident)
     EndQuiet,  // editQuietNs pass since the last edit job, at any point while a master job runs
     LetGoIdle,  // Engine::letGoResidents (WorldConfig::letGoes)
+    SchedOutgrown,  // an admission finds that its instance's sizes have been outgrown (WorldConfig::resizes)
+    Extend,  // an open stream of a job (index: the job's place << 8 | the stream) gets one position more
+    Close,   // ... will get no more
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -229,7 +244,7 @@ const char* name(Action::Kind);
 // What a run saw (a named case's witness that its interleaving was reached).
 struct Witness {
   std::uint64_t gateRefusals = 0, staleRefusals = 0, stopRefusals = 0, earlyRooms = 0, growBeforeReturn = 0,
-                bindRefusals = 0, prepareRefusals = 0, takeovers = 0, abandoned = 0, colds = 0, revocations = 0,
+                bindRefusals = 0, prepareRefusals = 0, takeovers = 0, abandoned = 0, colds = 0, revocations = 0, resizes = 0,
                 drains = 0, drainFailures = 0, flushes = 0, debtCarriedByOther = 0, trustWithheld = 0, packs = 0,
                 packRejections = 0, idleSettled = 0, failClosed = 0, countBeforeDelivery = 0, parkedPrepares = 0,
                 parkedSubmits = 0, retries = 0, commits = 0, failedJobs = 0, completedJobs = 0, readerWaits = 0,
@@ -284,6 +299,8 @@ struct Witness {
                 deviceLoadWaits = 0, budgetLoadWaits = 0,  // ... loads, and those the resident budget refused
                 evictions = 0, reloads = 0, badWrites = 0,
                 lastAsks = 0,          // instances made as a position's last ask
+                hostings = 0, hostedAgain = 0, hostsNothingAgain = 0,  // frame's units that host: made, a retry's, given up in one
+                extendedDry = 0, closedDry = 0,  // an open stream with every position committed: got more, got its end
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
@@ -335,6 +352,7 @@ class World {
   std::string describe(const Core& core) const;  // the state, for a violation's report
 
   // ---- The model's state (public for the cases' filters) ----
+  using Generation = std::pair<Key, std::uint64_t>;
   struct Frame {
     AttemptId att = 0;
     std::uint64_t bytes = 0;
@@ -364,7 +382,7 @@ class World {
     bool waiting = false;  // a refused Wait placement, never a Yield
   };
   // The third form's open needs, by owner: (0, position key, unit role) an admission's handle (the role: the product
-  // the unit publishes, or ~0 for the frame's own), (1, frame, unit) a refused placement's, (2, frame, 0) a waiting
+  // a producer is made for, or ~0 for the frame's own), (1, frame, unit) a refused placement's, (2, frame, 0) a waiting
   // growth's.
   // Frame-owned needs carry the frame in the third place and an empty position.
   using NeedKey = std::tuple<std::uint8_t, Core::PositionKey, std::uint64_t>;
@@ -389,9 +407,9 @@ class World {
     enum class State : std::uint8_t { Recording, Submitted, Done, Refused, Dropped } state = State::Recording;
     std::uint32_t pendingErrors = 0;  // counted, not yet delivered
     bool failed = false;              // a segment failed or was rejected: the rest are Invalidated
-    std::optional<Key> publishes;
-    std::uint64_t gen = 0;
-    std::vector<std::pair<Key, std::uint64_t>> reads;
+    bool producer = false;
+    std::vector<Generation> writes;
+    std::vector<Generation> reads;  // ... of what it does not write itself
     bool overflow = false;
     std::uint64_t demand = 0;
     std::uint64_t holdChunk = 0;
@@ -414,6 +432,7 @@ class World {
     Outcome outcome = Outcome::Completed;
     std::set<JobId> jobs;
     std::set<AttemptId> atts;
+    std::set<AttemptId> rejectedBy;  // whose units were rejected in it
     std::uint64_t estimate = 0;  // the master estimates it carries (truth for the credit check)
     bool master = false;         // it carries a master's units (a copy alone does not make it one)
   };
@@ -449,12 +468,23 @@ class World {
   struct Inst {  // what the world instantiated for an attempt's round
     bool cold = false;
     bool learned = false;  // its walk, not over yet, reads the learned sizes
-    std::vector<std::optional<Key>> publishes;
-    std::vector<UnitPlan> plans;
+    struct Made {
+      bool producer = false;           // a unit made for one product; else the frame's
+      std::vector<Generation> writes;  // what it publishes, at the generation it claimed
+    };
+    std::vector<Made> units;
+    std::vector<UnitPlan> plans;  // per unit, as the next
     std::vector<std::int32_t> continues;
     std::vector<std::pair<Key, std::uint64_t>> reads;  // the frame unit's reads (external and own)
     std::vector<bool> external;                        // per read: produced in another instance
-    std::vector<std::uint64_t> gens;                   // per unit: the generation it claimed (publishers)
+    void add(UnitPlan plan, Made of, std::int32_t on = -1) {
+      plans.push_back(std::move(plan)), units.push_back(std::move(of)), continues.push_back(on);
+    }
+    bool makes(Key k) const {
+      return std::ranges::any_of(units, [&](const Made& u) {
+        return std::ranges::any_of(u.writes, [&](const Generation& g) { return g.first == k; });
+      });
+    }
   };
   struct Guard {
     bool stopped = false;
@@ -515,6 +545,11 @@ class World {
   bool serveDue = false;             // memory came back: served after the planner has run (not state: within an action)
   std::set<NeedKey> overtaken;       // owners a younger admission overtook while they waited, not yet served
   std::uint32_t lateAdded = 0;              // late jobs that have arrived
+  struct Open {
+    std::uint32_t positions = 0;
+    bool closed = false;
+  };
+  std::map<std::pair<JobId, std::uint32_t>, Open> open;  // the streams that were open at first, by job and stream of it
   // Frame-budget admissions waiting, with what each asks. The layer calls a waiter only once its retry gets further
   // (gpu.h, Budget::whenRoom), never on every return.
   std::vector<std::pair<Req, std::uint64_t>> roomWaiters;
@@ -528,11 +563,12 @@ class World {
   std::vector<Rec> recs;
   std::vector<Sub> subs;  // by serial - 1
   std::map<std::pair<Key, std::uint64_t>, Product> products;
-  using Generation = std::pair<Key, std::uint64_t>;
   std::map<Req, std::vector<Generation>> workerTails;
   std::map<Req, std::vector<Generation>> asked;  // prefix through the first refusal
   std::map<Req, std::uint64_t> refusedBytes;     // ... whose size was this
   bool learned = false;  // Action::Learn was taken
+  std::set<AttemptId> remade;  // told to be made again, and not yet answered otherwise: once a turn
+  std::set<Core::PositionKey> untaught;  // sent cold after an overflow, with no retry made: the engine knows no size yet
   std::set<std::pair<std::uint32_t, std::uint32_t>> bare;  // stream, position: made for a last ask, with nothing to spare since
   std::set<Req> productWaiters;
   // The attempts instantiated without a word that it was their position's last ask (Effect::lastAsk). The core's digest has
@@ -579,7 +615,7 @@ class World {
   std::set<AttemptId> cancelTaken;
   std::vector<std::pair<Req, Serial>> markTrusts;  // onComplete(mark()) waiting: the mark's serial
   std::map<Req, RangeId> markRanges;               // ... of a range's copy
-  std::uint32_t usedSubmissionFaults = 0, usedLateFaults = 0, usedRecordingErrors = 0, usedIdle = 0, usedEarly = 0,
+  std::uint32_t usedSubmissionFaults = 0, usedLateFaults = 0, usedRecordingErrors = 0, usedIdle = 0, usedEarly = 0, usedResizes = 0,
                 usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0, usedJobCancels = 0, usedLetGoes = 0, usedLoadSpikes = 0, usedSyncGrow = 0;
   bool loadHigh = false;  // the last load sample the world gave was above the ceiling
   bool spun = false;      // WorldConfig::spin's bit
@@ -639,6 +675,9 @@ class World {
   void moved(Scope scope, const Core::PositionKey* from = nullptr);
   std::uint64_t productSize(Key key, bool large, bool spare) const;  // what a walk asks for
   std::uint64_t productUsed() const;
+  bool mayHost(const Core&, const Inst&) const;  // every product the instance reads from the store is trusted
+  bool host(const Core&, Inst&, const PositionPlan::Hosting&) const;  // the frame's unit takes over its producers
+  void ownUnits(Inst&) const;                                         // ... and gives them back
   bool workerPin(Generation kg) const;
   void leaveProduct(Generation kg);
   std::uint64_t heldBytes(Generation kg, std::uint64_t otherwise) const;  // what the store holds it at
@@ -654,13 +693,15 @@ class World {
   std::string finalError(const Core&, const Ticket&) const;
   void post(Event e);
   void absorb(std::vector<Effect>& out);
-  void execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoint = false);
+  void execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoint = false, bool outgrown = false);
   void applyGuard(const Effect& e);
   void execPool(Core& core, const Effect& e);
   void endPrepare(Core& core, const Effect& e);
   void execStream(Core& core, const Effect& e);
   void deliver(Core& core);
   void finalize(Core& core);
+  bool endedForRetry(const Sub& s, AttemptId att) const;
+  void lostCheck(const Core& core, AttemptId att);
   void finishFrame(FrameId f);
   bool holdOutputs(const Rec& r, Frame& f);  // the hook's holds; false: one was refused
   std::uint64_t announcedCharge(const OutHold& h) const;
@@ -670,6 +711,8 @@ class World {
   void creditBound(std::uint64_t work, bool copy);
   void editStep(const Core& core, const Event& e, const std::vector<Effect>& out);  // Config::mastersAhead, at each step
   bool lateToCome() const;  // a late job has not arrived yet
+  std::string checkNothingHeld(const Core& core) const;
+  std::string checkDry(const Core& core) const;
   // A committed copy's master estimate: its range's (r.copy names the copy, set once), 0 for an edit job's range.
   std::uint64_t copyEstimate(Req c) const;
   std::uint64_t rangeEstimate(RangeId id) const;
@@ -688,9 +731,11 @@ class World {
     std::map<Core::PositionKey, Stamps> positions;  // each position record's timestamps
     std::vector<std::pair<AttemptId, AttemptRecord>> attempts;
     std::vector<Failure> failures;                          // per cfg.jobs
+    std::vector<Generation> standing;                       // the claims' generations that have not ended
   };
   RecordsBefore recordsBefore(const Core& core) const;
   std::string recordStep(const Core& core, const RecordsBefore& before, std::optional<std::uint64_t> eventNs) const;
+  std::string passedStep(Core& core, const RecordsBefore& before) const;
   std::string deviceFinality(const Core& core, const JobPlan& jp) const;
   void digestRecord(std::vector<std::uint64_t>& w, const Core& core) const;
   bool lastCoreStep = false;                      // the action just applied was a core step (not state: no digest)

@@ -36,11 +36,12 @@ struct Instants {
 };
 
 /// Runs `work(k, own)` once for each k in [0, count), on at most eight threads and half the
-/// machine's, `own` made by `make()` once per thread. The first exception is rethrown here.
+/// machine's and one for each `share` of them, `own` made by `make()` once per thread. The first
+/// exception is rethrown here.
 template <class Make, class Work>
-void in_parallel(std::size_t count, const Make& make, const Work& work) {
+void in_parallel(std::size_t count, const Make& make, const Work& work, std::size_t share = 16) {
   const std::size_t threads =
-      std::min<std::size_t>({std::max(1u, std::thread::hardware_concurrency() / 2), 8, count / 16 + 1});
+      std::min<std::size_t>({std::max(1u, std::thread::hardware_concurrency() / 2), 8, count / share + 1});
   std::atomic<std::size_t> next{0};
   std::exception_ptr failed;
   std::mutex mutex;

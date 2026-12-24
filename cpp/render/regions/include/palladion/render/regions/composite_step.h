@@ -6,6 +6,7 @@
 #include "palladion/graph/exec.h"
 #include "palladion/render/regions/regions.h"
 
+namespace palladion::render::regions { class CompositeFrame; }
 namespace palladion::render::regions::composite_step {
 
 /// Each context's first node is the composite: a form with links before it hands a copy without them.
@@ -20,8 +21,10 @@ std::vector<graph::UseTemplate> uses(U slot, const graph::NodeShape& composite);
 std::vector<graph::UseTemplate> raster_uses(U slot, graph::SlotRef raster, const graph::NodeShape& composite, U link);
 /// The bytes of that one slot, or why this frame cannot be composed.
 graph::Sizes sizes(const graph::SizeContext&);
-/// The form's CPU work.
-void upload(const graph::CpuContext&, U slot);
+/// The bytes of that slot for this frame's view transform, where a kernel that has one adds up the exposure itself.
+std::uint64_t table_bytes(const CompositeFrame&);
+/// The form's CPU work. `spare`: bytes at the slot's end that the form added to it, for itself.
+void upload(const graph::CpuContext&, U slot, std::uint64_t spare = 0);
 /// The values the kernel's push block holds (compose_step.slang says which it names).
 struct Inputs {
   std::uint64_t tables = 0, samples = 0, overlay = 0, overlay_tiles = 0;

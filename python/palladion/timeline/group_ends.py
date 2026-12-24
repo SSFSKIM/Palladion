@@ -181,4 +181,4 @@ def settle(c, got):
             table.constrain(T.SCENE_START, iv.end, hi=T.Flicks(solved[id(iv)][1] * table.frame), site=iv.site)
         least = _least(c, lengths(frames(solve.solved_frames(table.timing_wire()))))
     bound(c.core, least, actions)
-    return solve.solved_frames(c.core.timing_wire())
+    return c.table_frames()

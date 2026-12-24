@@ -1,8 +1,9 @@
-"""A number that follows a value is no layout item: its ink changes with the value, and the
-build's layout stage would measure it as one box over every character it can show. A
-static read of its layout tree and the hand-over refuse it, directly or inside a group
-item, naming the remedy; a following number outside a layout, out of the flow, or a
-number of one value in the flow is not refused."""
+"""A number that follows a value and does not say how far it goes (`value_range`) is no layout item:
+its ink changes with the value, and the build's layout stage would measure it as one box over every
+character it can show. A static read of its layout tree and the hand-over refuse it, directly or
+inside a group item, naming the remedy; a following number outside a layout, out of the flow, or a
+number of one value in the flow is not refused. One that says its range has a room
+(`layout/tests/test_changing_items.py`)."""
 
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ from palladion.table import MobjectTable
 from palladion.tex import DecimalNumber
 from palladion.theme import RIGHT
 
-REFUSED = r"follows a value.*Flex '\w+'.*next_to.*in_flow=False"
+REFUSED = r"follows a value.*Flex '\w+'.*value_range=.*next_to.*in_flow=False"
 
 
 class Answering:
@@ -60,7 +61,7 @@ def test_a_static_read_of_a_tree_holding_a_following_number_is_refused(layouts) 
     with pytest.raises(NotImplementedError, match=r"Flex 'row'"):
         sq.get_x()
     col = Flex(VGroup(DecimalNumber(expr.time()), Square(side_length=.5)), direction="column", key="col")
-    with pytest.raises(NotImplementedError, match=REFUSED):  # a plain collection gives its members as items
+    with pytest.raises(NotImplementedError, match=REFUSED):  # a group is one item over the number
         col.height
     table = MobjectTable([[DecimalNumber(expr.time())]])
     beside = Flex(table, Square(side_length=1), key="beside")  # one object: one Group item over the number

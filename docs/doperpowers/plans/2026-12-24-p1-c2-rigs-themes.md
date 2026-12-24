@@ -1,0 +1,96 @@
+# C2, Rigs and Themes: execution plan (2026-12-24)
+
+> **Cites:** `docs/doperpowers/specs/2026-12-05-phase1-studio-visual-core.md`, child `C2`, its **Rigs** and **Themes** items and the owner's rulings of 2026-12-23 beside them. What an author writes is agreed with `C3` in `docs/doperpowers/specs/2026-12-23-c2-rigs-authoring.md`; the engine member it stands on is `docs/doperpowers/specs/2026-12-23-linear-outline-design.md`.
+
+## Purpose
+
+An agent that writes a film needs figures that act: that stand, turn, walk, reach, wave and look, drawn by any hand or by an image model, in motion that reads as animation and not as a puppet's. The owner set the bar at 2D feature film, not at explainer video. When this is done an author gives a figure's drawings and joints, says poses and moments, and gets that; and a theme changes a scene's colours, lines and type without touching what is in it.
+
+## Decisions
+
+**D1. Drawings first, bones second.** A figure's part is a drawing, and it may have several (three views of a head, an open hand and a closed one). Marks or joints bend a drawing a short way; past that another drawing is shown, from one frame to the next. No smooth motion of rigid pieces alone holds up beside the films named (the ledger `2026-12-23-c2-rigs-needs.md`, last section).
+
+**D2. Every bend is a constant matrix times a few values.** Marks (`bend`), a chain of joints (`chain`), one joint (`skin`) and drawings that go over into each other (`drawings`) all give weights a point, once, at build. A frame computes only the values. So one engine member, `LinearPath`, draws them all, one edited limb changes that limb's outlines only, and a painted mesh will take the same weights.
+
+**D3. A walk is one table along `q`, the steps taken so far.** Feet, hips, back and arms are worked out in numpy from the figure's legs, the gait's numbers and the ground. `q` may follow any ease, and a foot on the ground stays where it is. A gait's lengths are shares of the leg, so it fits any figure; two gaits mix, and one can be pushed. A walk's numbers are added to a pose, so a figure walks and waves.
+
+**D4. What has memory is stepped at build** (springs, loose chains) and read as samples, so a frame alone, a shard and the whole job have the same bytes.
+
+**D5. Rigs on the SDK wait for `C3`'s first two core steps** (order; places, turns and outlines that follow values), on the owner's word: "avoid building from imperfact base". What is below them, `python/palladion/rig/`, needs the core's nodes only and is written now.
+
+## What is there (`c2/drawings` is in `c3/core`; the rest on `c2/face` above it)
+
+| Module of `palladion.rig` | Gives |
+|---|---|
+| `bend`, `drawings` | Outlines bent by named marks; several drawings of one thing, one shown, bent towards the next |
+| `chain`, `skin` | What bends along joints; what lies on one joint, and one drawing that goes over from one way of bending to another |
+| `skeleton`, `pose` | Joints that carry one another, two sides from one, figures from the side, hands and feet that reach; poses as values, acts |
+| `walk`, `stance` | Fourteen ways to walk and run, over hills and up stairs, a gait a step, from one way of standing into another; breathing, and a body that answers its arms |
+| `form`, `face` | A head as a rounded form that turns some 15 to 25 degrees either way; eyes, brows and mouths fitted to a character's marks, twenty-five expressions as poses |
+| `light` | Light drawn on a part for several places of a lamp, made into numbers that mix (`2026-12-24-c2-light-between.md`) |
+| `net` | The triangles under a drawing that bends, for paints that lie on it |
+| `spring`, `loose` | A value that comes after another; a sash, a braid, a tail |
+
+Development scenes: `perf/tools/rigs/scholar.py` (a head in five drawings), `perf/tools/rigs/boy.py` (a whole figure cut from one picture walks, stops, waves and runs), `perf/tools/rigs/portrait.py` (his face and one hand through ten expressions and seven signs), `perf/tools/rigs/light_fields.py` (his portrait under one lamp at four places and between them, in numpy).
+
+Measured on 2026-12-24 on palladion-cpu, whose load was 60 to 80 of 64 cores:
+
+| The boy: 216 shapes, 4,231 curves, 5,803 once cut to bend, nearly all moving in every frame | |
+|---|---|
+| Describing a frame | 0.61 ms (0.34 ms the values and outlines, 0.25 ms the list of draws) |
+| Package, for 9 s | 3.0 MB |
+| Drawn whole, in three parts and one frame alone (software Vulkan, 960x540, no cache) | 216 of 216 frames the same bytes |
+| Bending one elbow otherwise | changes that arm's 11 outlines and no other |
+
+Not measured: what drawing him costs a GPU.
+
+## Milestones
+
+**M1. The author layer: figures.** `P.Rig`, `P.Limb`, `P.Drawings`, `P.Act`, `reach`, `P.Walk`, springs: scripts 1, 2, 3 and 4 of the authoring page run as they stand there. *Begins* when `C3`'s steps `core-order` and `core-values` are in `c3/core`. Accepted when:
+- the four scripts give the pictures they describe, and `Scene.to_wire(at=)` of each equals the whole build at every tenth frame;
+- the boy and the scholar are written with it, in at most a quarter of their present lines, and move as they do now;
+- parts come from an imported SVG, from `P.trace` and from code alike, and stay where they are in their file's tree;
+- a joint, a chain, a drawing or a pose that doesn't exist is refused at the author's line with the nearest names;
+- an act moves as animation does unless told otherwise: it goes back before it goes, past where it stops, and its parts come one after another. The owner chose the pushed way of moving as the default (2026-12-24), of two clips shown side by side. How much is one number an author sets.
+
+**M2. Face and hands.** Brows, lids, eyes that look, mouths and hands as parts of a pose; a blink that hides a change of drawing; expressions mixed from others. Accepted when one head carries eight expressions an onlooker names without being told, and goes between any two of them without a fold.
+
+**M2b. Light that lies on a figure.** It comes before themes and creatures, since the owner chose painterly light as the look to finish first and, among four stills of it, "Drawn light" (2026-12-24): clean shapes with lamplight over them as a few large shapes, hard in one place and soft in another. Two ways, one paint (`light-transport`'s `FieldPaint`, author's side by `C2-shapes-svg`):
+- *painted*: the part is drawn under a lamp in a few places, and what stands between is mixed. Made (`light`), and seen in numpy over a face; four places some 40 degrees apart look drawn;
+- *from the part's form*: for limbs and cloth that nobody painted under a lamp, and for a figure that moves: the lamp's direction is taken in the part's own frame, so an arm that lifts turns its lit side away.
+
+The light lies on the drawing at rest and bends with it by a `RestMesh` (`net`). It is cut by the part it lies on. Where a light has one simple shape, an ellipse on a head or a band along a limb (`rigmath.py`'s `terminator`), an outline with a soft edge does as well and is sharp at any size.
+
+Accepted when a lamp goes round a figure that turns its head and lifts an arm, and no light jumps, leaves its part or lags behind it; and when the portrait's film from the engine looks like the one from numpy.
+
+**M3. Themes.** Scripts 5 and 6's tokens: colour, line, corner, type; and a film's own shadow and glow (strength, softness, direction, colour), so that `shadow=True` and `glow=True` give the film's and an object may still set its own (the names agreed with `C2-shapes-svg`). *Begins* with M1, and needs `C2-shapes-svg`'s gradients for tuples of colours. Accepted when one scene is drawn in three themes with no line of it changed, a dusk falls over it as an animation, and a constant theme costs a frame nothing.
+
+**M4. Painted layers on the same rig.** An image that bends, by the weights of D2. *Begins* when `light-transport`'s paint through a mesh is there (need 5 of the ledger).
+
+**M5. Creatures.** Four legs with their gaits (walk, trot, gallop as when each foot is down), wings, tails, fish. The walk's table takes more feet; the chain is there.
+
+Speech is `P2`'s.
+
+## The shot that judges them
+
+A character nobody here has drawn, acting for 12 to 20 seconds in a place that reads as a film's: it walks, stops, handles something that resists, reacts with face and hands, and something on it hangs loose.
+
+- **The brief** is written by `cinematic-2d` and shown to no one who builds rigs before M1 and M2 are frozen, so that nothing is built to it.
+- **It is made** by a session that has not worked on rigs, from the brief and the SDK's own documentation, with its own drawings from an image model. What it asks and where it stumbles is written down and is worth as much as the shot.
+- **The owner judges it** by looking: whether it holds up beside the films named. There is no number for that. A refusal names what is wrong, and the next shot is another character's.
+
+It is also the 2D animation row of the spec's set of works not seen before. The scholar, the boy and the market are development scenes and count for nothing here.
+
+## Later, behind what is built
+
+| What | Expected | Why later |
+|---|---|---|
+| Weights stored without their zeros: a point on a chain uses about 9 values of 26 to 83 | Not measured; the outlines are part of the 0.34 ms | Inside `LinearPath`'s evaluation; no author sees it |
+| Shapes of one part described as one draw | At most the 0.25 ms the list of draws takes | `C12`'s, with its kept layers |
+| Going from a walk into a run within a step | A figure that breaks into a run mid-stride | A gait a step is there; within one step the falls of the feet would have to change |
+| Arms that reach round what is in the way; a back that helps a reach | Reaches beyond the arm's length | Two bones cover what the authoring page asks |
+| `perf/tools/rigs/rigmath.py`'s light on a round limb, a drawing on a turning globe, exposures | Light on form, eyes on a turning head | They come with M2; the file goes when nothing of it is left |
+
+## Open
+
+- Nothing. How far the usual walk is exaggerated is decided (the owner, 2026-12-24): "Between (Recommended)", natural pushed to about 1.3 times, and "Also let the scene author be able to choose. We'll need broad ranges of expresions". So `USUAL` is the default, every manner can be pushed or mixed, and there are fourteen manners of walking and twenty-five expressions of a face to begin from.

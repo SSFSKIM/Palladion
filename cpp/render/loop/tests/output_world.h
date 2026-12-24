@@ -54,7 +54,7 @@ inline graph::BuildResult picture_graph(const graph::RegistrySnapshot& s, const 
   graph::GraphBuilder b(s);
   const std::array<float, 2> size{float(width), float(height)};
   const graph::NodeRef comp =
-      b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0.f, 0.f, 0.f}), graph::Value::f32s(size)},
+      b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0.f, 0.f, 0.f}), graph::Value::f32s(size), graph::Value::u32(0)},
             {{graph::Input::absent()}, {graph::Input::absent()}});
   b.picture(comp);
   for (graph::OutputKind k : kinds)

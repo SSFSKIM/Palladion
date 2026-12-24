@@ -45,8 +45,9 @@ uint32_t Feeder::errors() const { return uint32_t(device_->errorCount()); }
 bool Feeder::write(gpu::Device& d, uint32_t index, std::span<const uint8_t> frame) {
     using namespace gpu;
     const std::shared_ptr<Surface> surface = sink_->surface(index);
-    const uint32_t w = format_.width, h = format_.height, pitch = render::loop::surface_pitch(w);
-    const uint64_t bytes = render::loop::linear_surface_bytes(w, h);
+    const uint32_t w = format_.width, h = format_.height, pitch = render::loop::surface_pitch(w, format_.bits);
+    const uint32_t line = w * (format_.bits > 8 ? 2 : 1);
+    const uint64_t bytes = render::loop::linear_surface_bytes(w, h, format_.bits);
     testing::Builder b;
     constexpr uint32_t kKey = 1;
     const uint32_t from = b.stream(bytes, kKey);
@@ -69,7 +70,7 @@ bool Feeder::write(gpu::Device& d, uint32_t index, std::span<const uint8_t> fram
     const std::span<std::byte> into = a.frame->stream(kKey, bytes).bytes;
     if (into.empty()) return why_ = "no stream memory", false;
     for (uint32_t row = 0; row < h * 3 / 2; ++row)
-        std::memcpy(into.data() + size_t(row) * pitch, frame.data() + size_t(row) * w, w);
+        std::memcpy(into.data() + size_t(row) * pitch, frame.data() + size_t(row) * line, line);
     Bindings bind;
     bind.slots.resize(g.slots.size());
     for (uint32_t p = 0; p < to.size(); ++p) bind.slots[to[p]].surface = surface, bind.slots[to[p]].plane = p;
@@ -109,7 +110,7 @@ uint32_t Feeder::run(std::span<const uint8_t> nv12, const std::string& output, F
         ready.push_back(i);
         freed.notify_one();
     });
-    const size_t size = size_t(format_.width) * format_.height * 3 / 2;
+    const size_t size = size_t(format_.width) * format_.height * 3 / 2 * (format_.bits > 8 ? 2 : 1);
     const uint32_t frames = uint32_t(nv12.size() / size);
     std::string broken;
     uint32_t position = 0;

@@ -56,6 +56,17 @@ inline SurfaceCase make_case(std::string name, pe::Builder&& b, std::array<std::
   return c;
 }
 
+/// Samples of (sin 3x, cos 5x) over [-1, 1].
+inline std::shared_ptr<const pe::SampledTable> wave_table(std::uint32_t count, bool corners = false) {
+  auto t = std::make_shared<pe::SampledTable>();
+  t->domain_min = -1, t->domain_max = 1, t->dims = 2, t->corners = corners;
+  for (std::uint32_t k = 0; k < count; ++k) {
+    const double x = -1 + 2.0 * k / (count - 1);
+    t->values.insert(t->values.end(), {std::sin(3 * x), std::cos(5 * x)});
+  }
+  return t;
+}
+
 inline std::vector<SurfaceCase> op_surfaces() {
   using E = pe::Builder::E;
   struct Op {
@@ -112,6 +123,11 @@ inline std::vector<SurfaceCase> op_surfaces() {
        }},
       {"Select", -1, 1, [](pe::Builder& b, E x) { return pe::select(pe::lt(x, b.constant(0)), pe::exp(x), 1.0 + x); }},
       {"Read", -1, 1, [](pe::Builder& b, E x) { return x * b.read(0) + pe::sin(b.read(1) * x); }},
+      {"Sampled", -1.25, 1.25,
+       [](pe::Builder& b, E x) {
+         return b.sampled(wave_table(17), 0, x, 1) + 0.5 * b.sampled(wave_table(17), 0, x, 0) + b.sampled(wave_table(400), 1, x * x) +
+                b.sampled(wave_table(9, true), 2, x);
+       }},
       {"Loop", -1, 1,
        [](pe::Builder& b, E x) {
          return b.loop(6, {b.constant(0), x}, [&](E k, std::span<const E> s) {
@@ -280,6 +296,17 @@ inline std::array<SurfaceCase, 2> two_orders() {
   c.outputs = {y.id, x.id, z.id};
   c.leaves = leaves_at(leaf_count_of(c), {0.6f});
   return {a, c};
+}
+
+/// The surfaces of one frame at 4 shutter steps, each too small for a node of its own: of many grids and kernels, with
+/// leaves that change inside the shutter, with leaves that do not, and without any, the seam's cases among them.
+inline std::vector<SurfaceCase> many_surfaces() {
+  std::vector<SurfaceCase> out = seam_surfaces();
+  std::erase_if(out, [](const SurfaceCase& c) { return streams_layout(c.u, c.v, steps_of(c)).bytes() >= kAloneBytes; });
+  for (SurfaceCase& c : two_orders()) out.push_back(std::move(c));
+  std::vector<SurfaceCase> ops = op_surfaces();
+  for (std::size_t i = 0; i < ops.size(); i += 4) out.push_back(std::move(ops[i]));
+  return out;
 }
 
 }  // namespace palladion::render::exprnodes::test

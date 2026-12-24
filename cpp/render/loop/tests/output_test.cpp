@@ -23,12 +23,15 @@
 
 #include "exec_kinds.h"
 #include "frame_context.h"
+#include "output_planes.h"
 #include "output_reference.h"
 #include "no_load_guard.h"
 #include "output_world.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/plan.h"
+#include "palladion/graph/preset.h"
+#include "palladion/ir/hash.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
@@ -78,7 +81,7 @@ namespace {
 using namespace std::chrono_literals;
 using graph::OutputKind;
 using U = std::uint32_t;
-constexpr OutputKind kKinds[] = {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface};
+constexpr OutputKind kKinds[] = {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface, OutputKind::Surface10};
 constexpr gpu::DeviceClass kClasses[] = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
 
 // ---- The world ----------------------------------------------------------------------------------------------------
@@ -114,9 +117,10 @@ struct World {
     EXPECT_TRUE(pipelines) << e;
   }
   // "preview" at the extent, with `dispatch_ns` when given (0: the class's default).
-  std::optional<graph::ResolvedPreset> preset(U width, U height, std::uint64_t dispatch_ns = 0, U steps = 1) const {
+  std::optional<graph::ResolvedPreset> preset(U width, U height, std::uint64_t dispatch_ns = 0, U steps = 1, bool timed = false) const {
     std::vector<std::pair<std::string, std::uint64_t>> tuning;
     if (dispatch_ns) tuning.push_back({"dispatch_ns", dispatch_ns});
+    if (timed) tuning.push_back({"timed", 1});
     std::string e;
     auto p = graph::test::preset_for(r, cls, tuning, steps, width, height, &e);
     EXPECT_TRUE(p) << e;
@@ -146,23 +150,23 @@ Planned plan_of(const World& w, const graph::ResolvedPreset& p, const std::set<O
   return out;
 }
 
-// A two-plane surface of the even extent, as an encoder's NV12 surface (R8 luma, RG8 CbCr at half size).
-std::shared_ptr<gpu::Surface> nv12_surface(gpu::trace::TraceDevice& td, U width, U height, U luma_width = 0) {
+// A two-plane surface of the even extent, as an encoder's NV12 surface (R8 luma, RG8 CbCr at half size), or its P010 one.
+std::shared_ptr<gpu::Surface> nv12_surface(gpu::trace::TraceDevice& td, U width, U height, U bits = 8, U luma_width = 0) {
   const Extent e = even_extent(width, height);
   gpu::PlaneDesc luma, chroma;
-  luma.texture = {gpu::Format::R8Unorm, luma_width ? luma_width : e.width, e.height, 1, 1, 1, gpu::kTexStorage};
-  chroma.texture = {gpu::Format::RG8Unorm, (luma_width ? luma_width : e.width) / 2, e.height / 2, 1, 1, 1, gpu::kTexStorage};
+  luma.texture = {bits > 8 ? gpu::Format::R16Unorm : gpu::Format::R8Unorm, luma_width ? luma_width : e.width, e.height, 1, 1, 1, gpu::kTexStorage};
+  chroma.texture = {bits > 8 ? gpu::Format::RG16Unorm : gpu::Format::RG8Unorm, (luma_width ? luma_width : e.width) / 2, e.height / 2, 1, 1, 1, gpu::kTexStorage};
   auto a = td.surface({luma, chroma}, "nv12 surface");
   EXPECT_TRUE(a.surface) << a.what;
   return a.surface;
 }
 
 // The surface engine.out.surface writes on a class: the two planes, or on vulkan_core NVENC's one padded buffer.
-std::shared_ptr<gpu::Surface> encoder_surface(gpu::trace::TraceDevice& td, U width, U height) {
-  if (td.device().deviceClass() == gpu::DeviceClass::AppleTile) return nv12_surface(td, width, height);
+std::shared_ptr<gpu::Surface> encoder_surface(gpu::trace::TraceDevice& td, U width, U height, U bits = 8) {
+  if (td.device().deviceClass() == gpu::DeviceClass::AppleTile) return nv12_surface(td, width, height, bits);
   gpu::PlaneDesc p;
   p.kind = gpu::SlotKind::Bytes;
-  p.bytes = linear_surface_bytes(width, height);
+  p.bytes = linear_surface_bytes(width, height, bits);
   auto a = td.surface({p}, "linear nv12 surface");
   EXPECT_TRUE(a.surface) << a.what;
   return a.surface;
@@ -176,9 +180,41 @@ TEST(OutputKinds, ModuleIsPinned) {
   const auto m = shaders::outputs();
   ASSERT_TRUE(m);
   EXPECT_TRUE(m->noContract) << "shaders/loop/outputs.slang must be built with NO_CONTRACT";
-  for (const char* entry : {"csRgba8", "csRgba32", "csNv12", "csPack32", "csPlanes"}) {
+  for (const char* entry : {"csRgba8", "csRgba32", "csNv12", "csPack32", "csPack10", "csPlanes", "csPlanes10"}) {
     EXPECT_TRUE(std::ranges::any_of(m->entries, [&](const gpu::ShaderEntry& e) { return e.name == entry; })) << entry;
     EXPECT_NE(gpu::pushBytesOf(*m, entry), gpu::kPushBytesUnknown) << entry;
+  }
+}
+
+// A band's hash is the sum of its cells': a cell that changes changes its band's and no other, and the last band is short.
+TEST(OutputKinds, BandsAreTheSumsOfTheirCells) {
+  constexpr U width = 1366, height = 41;  // 11 cells across, 42 even rows: 11 down in bands of 4, 4 and 3
+  ASSERT_EQ(row_cells_bytes(kWideCells, width, height), 8u * 11 * 11);
+  std::vector<std::uint64_t> cells(121);
+  for (std::size_t i = 0; i < cells.size(); ++i) cells[i] = 0x9E3779B97F4A7C15ull * (i + 1);
+  const auto fold = [&] { return fold_row_cells(kWideCells, std::as_bytes(std::span(cells)), width, height); };
+  const RowHashes before = fold();
+  ASSERT_EQ(before.size(), 3u);
+  for (const std::size_t cell : {0u, 43u, 44u, 87u, 88u, 120u}) {
+    cells[cell] += 1ull << 40;
+    const RowHashes after = fold();
+    for (std::size_t b = 0; b < 3; ++b) EXPECT_EQ(after[b] != before[b], b == cell / 44) << cell << " band " << b;
+    cells[cell] -= 1ull << 40;
+  }
+  EXPECT_THROW(fold_row_cells(kWideCells, std::as_bytes(std::span(cells).first(120)), width, height), std::invalid_argument);
+}
+
+// Two passes with groups of other shapes give a picture one hash: a band's is the sum of its blocks' parts.
+TEST(OutputKinds, ABandsHashIsTheSameInEveryShapeOfCells) {
+  constexpr U width = 1366, height = 41;
+  for (const U bits : {8u, 10u}) {
+    std::vector<std::uint8_t> plane(linear_surface_bytes(width, height, bits));
+    for (std::size_t i = 0; i < plane.size(); ++i) plane[i] = std::uint8_t(i * 2654435761u >> 24);
+    const auto hashes = [&](const RowCells& of) {
+      const auto cells = test::cells_of(plane, width, height, bits, of);
+      return fold_row_cells(of, std::as_bytes(std::span(cells)), width, height);
+    };
+    EXPECT_EQ(hashes(kWideCells), hashes(kSquareCells)) << bits;
   }
 }
 
@@ -190,10 +226,12 @@ TEST(OutputKinds, GroupSizesAreTheKernels) {
   const struct { const gpu::ShaderModule* module; const char* name; const U* group; } kernels[] = {
       {outputs.get(), "csRgba8", abi::kRgba8Group},           {outputs.get(), "csRgba32", abi::kWideGroup},
       {outputs.get(), "csNv12", abi::kNv12Group},             {outputs.get(), "csPack32", abi::kWideGroup},
+      {outputs.get(), "csPack10", abi::kWideGroup},          {bytes.get(), "csFusedBlocks10", abi::kFusedWideGroup},
       {outputs.get(), "csPlanes", abi::kPlanesGroup},         {bytes.get(), "csFusedRgba8", abi::kFusedRgba8Group},
       {bytes.get(), "csFusedRgba32", abi::kFusedWideGroup},   {bytes.get(), "csFusedBlocks", abi::kFusedBlocksGroup},
       {bytes.get(), "csFusedBlocks32", abi::kFusedWideGroup}, {bytes.get(), "csFusedWords", abi::kFusedWordsGroup},
-      {planes.get(), "csFusedPlanes", abi::kFusedPlanesGroup}};
+      {planes.get(), "csFusedPlanes", abi::kFusedPlanesGroup}, {planes.get(), "csFusedPlanes10", abi::kFusedPlanesGroup},
+      {outputs.get(), "csPlanes10", abi::kPlanesGroup}};
   for (const auto& [module, name, group] : kernels) {
     const auto e = std::ranges::find_if(module->entries, [&](const gpu::ShaderEntry& x) { return x.name == name; });
     ASSERT_NE(e, module->entries.end()) << name;
@@ -233,10 +271,10 @@ TEST(OutputKinds, EverySetOfRootsPlans) {
     World w(cls);
     auto p = w.preset(64, 48);
     ASSERT_TRUE(p);
-    for (U set = 0; set < 8; ++set)
+    for (U set = 0; set < 1u << std::size(kKinds); ++set)
       for (bool cache : {false, true}) {
         std::set<OutputKind> kinds;
-        for (U k = 0; k < 3; ++k)
+        for (U k = 0; k < std::size(kKinds); ++k)
           if (set & (1u << k)) kinds.insert(kKinds[k]);
         const Planned pl = plan_of(w, *p, kinds, 64, 48, cache);
         ASSERT_TRUE(pl.plan) << gpu::className(cls) << " set " << set << " cache " << cache << ": " << pl.error;
@@ -277,6 +315,7 @@ class CaptureEncoder final : public gpu::PassEncoder {
   std::uint64_t address(std::uint32_t use) const override { return 0x10000 + use; }
   std::uint64_t handle(std::uint32_t use) const override { return 0x20000 + use; }
   gpu::Location location(std::uint32_t) const override { return {}; }
+  std::span<std::byte> stream(std::uint32_t) const override { return {}; }
   void dispatch(gpu::Pipeline* pipeline, const void* push, std::uint32_t bytes, U x, U y, U z) override {
     Dispatch d;
     d.pipeline = pipeline;
@@ -290,6 +329,11 @@ class CaptureEncoder final : public gpu::PassEncoder {
   void drawIndirect(gpu::Pipeline*, const void*, std::uint32_t, std::uint32_t, std::uint64_t) override { ++indirect; }
   void drawIndexed(gpu::Pipeline*, const void*, std::uint32_t, const gpu::IndexSource&, U, U) override { ++indirect; }
   void bump(const gpu::BumpPool&) override {}
+  void buildBottom(std::span<const gpu::BottomBuild>) override {}
+  void buildTop(const gpu::TopBuild&) override {}
+  void references(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
+  void compactedSizes(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
+  void compact(const gpu::StructurePlace&, const gpu::StructurePlace&) override {}
   void* native() override { return nullptr; }
   void end() override { ++ends; }
   U indirect = 0, ends = 0;
@@ -302,6 +346,7 @@ class CaptureList final : public gpu::List {
   gpu::PassEncoder* native(std::uint32_t, gpu::NativeSafety) override { return nullptr; }
   bool copy(std::uint32_t, std::uint64_t, std::uint64_t, std::uint64_t, std::uint32_t, std::uint32_t) override { return false; }
   bool fill(std::uint32_t, std::uint64_t, std::uint64_t, std::uint32_t) override { return false; }
+  gpu::PassEncoder* build(std::uint32_t) override { return nullptr; }
   bool handOff(std::uint32_t) override { return false; }
   bool timestamp(std::uint32_t) override { return false; }
   bool end() override { return true; }
@@ -352,18 +397,20 @@ void drift(gpu::DeviceClass cls, const Case& c) {
     std::lock_guard l(m);
     counted[pass].push_back(n);
   };
-  if (c.kind == OutputKind::Surface) ctx.surfaces = {encoder_surface(*w.td, c.width, c.height)};
+  const bool ten = c.kind == OutputKind::Surface10;
+  if (ten || c.kind == OutputKind::Surface) ctx.surfaces = {encoder_surface(*w.td, c.width, c.height, ten ? 10 : 8)};
   graph::Instantiated inst = graph::instantiate(ctx);
   ASSERT_TRUE(inst.instance) << inst.error;
   const graph::Instance& I = *inst.instance;
   ASSERT_EQ(I.units.size(), 1u);
   const graph::Unit& unit = I.units[0];
 
-  // Its work, and the Cost it declared on this class. On vulkan_core engine.out.surface is the linear buffer.
-  const bool linear = cls == gpu::DeviceClass::VulkanCore && c.kind == OutputKind::Surface;
+  // Its work, and the Cost it declared on this class. On vulkan_core a surface kind is the linear buffer.
+  const bool linear = cls == gpu::DeviceClass::VulkanCore && (ten || c.kind == OutputKind::Surface);
+  const char* implementation = !linear ? output_implementation(c.kind) : ten ? kLinearSurface10Implementation : kLinearSurfaceImplementation;
   const graph::Work* work = nullptr;
   for (U wi : unit.works)
-    if (I.works[wi].implementation == (linear ? kLinearSurfaceImplementation : output_implementation(c.kind))) work = &I.works[wi];
+    if (I.works[wi].implementation == implementation) work = &I.works[wi];
   ASSERT_TRUE(work);
   ASSERT_EQ(work->fragment->passes.size(), 1u);
   const graph::PassTemplate& tmpl = work->fragment->passes[0];
@@ -372,7 +419,8 @@ void drift(gpu::DeviceClass cls, const Case& c) {
   EXPECT_EQ(*tmpl.cost, declared);
   ASSERT_TRUE(tmpl.cut);
   EXPECT_EQ(tmpl.cut->extent, output_axis(c.kind));
-  EXPECT_EQ(tmpl.cut->finest, 1u);
+  const U finest = linear ? kWideCells.pairs() : 1;  // a cell has one writer
+  EXPECT_EQ(tmpl.cut->finest, finest);
   ASSERT_EQ(work->cuts.size(), 1u);
   const graph::PassCut& cut = work->cuts[0];
   const Extent even = even_extent(c.width, c.height);
@@ -402,8 +450,8 @@ void drift(gpu::DeviceClass cls, const Case& c) {
       const std::uint64_t f = declared.fixed.value() + declared.counts[0].price.value() * std::min(total, e * worst);
       return (f + 999) / 1000;
     };
-    most = 1;
-    while (most < units && ps(most + 1) <= bound_ps) ++most;
+    most = std::min(units, finest);
+    while (most < units && ps(std::min<std::uint64_t>(units, most + finest)) <= bound_ps) most = std::min<std::uint64_t>(units, most + finest);
   }
   EXPECT_EQ(cut.most, most);
 
@@ -447,7 +495,7 @@ void drift(gpu::DeviceClass cls, const Case& c) {
       EXPECT_EQ(d.y, vk ? (count + 1) / 2 : (count + 7) / 8);
     } else if (c.kind == OutputKind::Nv12 || linear) {
       const abi::Nv12 q = push_of<abi::Nv12>(d);
-      if (packed || linear) EXPECT_EQ(q.pitch, linear ? surface_pitch(c.width) : even.width);
+      if (packed || linear) EXPECT_EQ(q.pitch, linear ? surface_pitch(c.width, ten ? 10 : 8) : even.width);
       EXPECT_EQ(q.pair0, s.chunk.begin);
       EXPECT_EQ(q.pairs, count);
       EXPECT_EQ(q.width, even.width);
@@ -496,7 +544,7 @@ void drift(gpu::DeviceClass cls, const Case& c) {
 // (a fixed term past the bound: over-bound chunks, one unit each) and of several, the last chunk short.
 TEST(OutputKinds, CostMatchesWhatThePassDispatches) {
   for (gpu::DeviceClass cls : kClasses)
-    for (OutputKind k : kKinds)
+    for (OutputKind k : {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface, OutputKind::Surface10})
       for (const auto& [wd, ht] : std::vector<std::pair<U, U>>{{64, 48}, {1366, 11}, {1367, 13}, {1368, 11},
                                                                {65, 33}, {1, 1}, {130, 7}})
         for (std::uint64_t ns : {0, 7'000, 9'000, 20'000}) {
@@ -508,11 +556,13 @@ TEST(OutputKinds, CostMatchesWhatThePassDispatches) {
 // ---- The surface binding and its HandOff ------------------------------------------------------------------------
 
 TEST(OutputKinds, SurfaceIsBoundAndHandedOff) {
-  for (gpu::DeviceClass cls : kClasses) {
+  for (const auto& [cls, timed] : {std::pair{kClasses[0], false}, {kClasses[1], false}, {kClasses[0], true}, {kClasses[1], true}}) {
+    SCOPED_TRACE(std::string(gpu::className(cls)) + (timed ? " timed" : ""));
     World w(cls);
-    auto p = w.preset(65, 33);
+    auto p = w.preset(65, 33, 0, 1, timed);
     ASSERT_TRUE(p);
-    const Planned pl = plan_of(w, *p, {OutputKind::Surface, OutputKind::Rgba8}, 65, 33);
+    // A timed frame is taken node by node, and here in an order that puts the other output last.
+    const Planned pl = plan_of(w, *p, timed ? std::set{OutputKind::Surface} : std::set{OutputKind::Surface, OutputKind::Rgba8}, 65, 33);
     ASSERT_TRUE(pl.plan) << pl.error;
     graph::LocalResolver resolver(w.td->device(), w.td->device().derivedBudget());
     resolver.policy = [](const graph::ProductRequest&) { return graph::Answer::Keep; };
@@ -566,6 +616,7 @@ TEST(OutputKinds, SurfaceIsBoundAndHandedOff) {
     }
     EXPECT_GE(last_write, 0);
     EXPECT_GT(handoff, last_write);
+    EXPECT_EQ(unit.graph.segments.size(), 1u) << "the hand-off is a submission of its own";
     // It records and submits on the trace device.
     auto a = w.td->device().admit(w.td->device().frameBudget(), unit.reservation);
     ASSERT_TRUE(a.frame) << a.what;
@@ -602,7 +653,7 @@ void refuses_planes_of_another_extent(const World& w) {
   ctx.device = &w.td->device();
   const auto frame = test::frame_context(0);
   ctx.frame = frame->context();
-  ctx.surfaces = {nv12_surface(*w.td, 64, 64, /*luma_width=*/128)};
+  ctx.surfaces = {nv12_surface(*w.td, 64, 64, 8, /*luma_width=*/128)};
   graph::Instantiated inst = graph::instantiate(ctx);
   ASSERT_TRUE(inst.instance) << inst.error;
   const graph::Unit& unit = inst.instance->units.at(0);
@@ -657,6 +708,7 @@ class SurfaceSink final : public Sink {
       for (U k = 0; k < o.count; ++k) committed_.push_back(o.position + k);
       used_.push_back(o.surface);
       if (o.surface < 0) return;
+      rows_.push_back(o.rows ? *o.rows : RowHashes{});
       if (const auto& s = surfaces_.at(U(o.surface))) given_ += s->state() == gpu::SurfaceState::ConsumerHeld;
       held_.push_back(U(o.surface));
     }
@@ -694,6 +746,10 @@ class SurfaceSink final : public Sink {
     std::lock_guard l(m_);
     return released_;
   }
+  std::vector<RowHashes> rows() const {  // of each commit; empty where it had none
+    std::lock_guard l(m_);
+    return rows_;
+  }
 
  private:
   // Releases the oldest held surfaces down to `keep`: the surface first, then the ring's wake. Whether any was.
@@ -722,6 +778,7 @@ class SurfaceSink final : public Sink {
   std::function<void(std::uint32_t)> wake_;
   std::vector<std::uint32_t> committed_;
   std::vector<std::int32_t> used_;
+  std::vector<RowHashes> rows_;
   U given_ = 0, released_ = 0;
 };
 
@@ -735,7 +792,7 @@ class Source final : public JobSource {
   std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
     while (open_ && pos >= from_ && !*open_) std::this_thread::sleep_for(50us);
     auto d = std::make_shared<Described>();
-    d->context = test::frame_context(pos);
+    d->contexts = {test::frame_context(pos)};
     d->graph = g_;
     d->canonical = c_;
     d->plan = p_;
@@ -777,6 +834,7 @@ struct EngineRun {
   std::vector<std::uint32_t> committed;
   std::vector<std::int32_t> used;
   U given = 0, released = 0, drains = 0;
+  std::vector<RowHashes> rows;
   std::vector<gpu::SurfaceState> ring;  // at the end
 };
 
@@ -846,7 +904,16 @@ EngineRun run_stepped(gpu::DeviceClass cls, U ring, U positions,
   for (U i = 0; i < ring; ++i) surfaces.push_back(encoder_surface(*w.td, 65, 33));
   const auto sink = std::make_shared<SurfaceSink>(surfaces);
   {
-    EngineTestPeer::Sync s(w.td->device(), {});
+    EngineOptions options;
+    options.onSubmitted = [&](gpu::Serial, const std::vector<SubmittedSegment>& segments) {
+      for (const SubmittedSegment& x : segments)  // the GPU's part: position p's cells are p + 1 each
+        for (const U slot : x.readbacks) {
+          const std::span<std::byte> cells = w.td->bytes(*x.recording, slot);
+          const std::uint64_t cell = x.pos + 1;
+          for (std::size_t at = 0; at + 8 <= cells.size(); at += 8) std::memcpy(cells.data() + at, &cell, 8);
+        }
+    };
+    EngineTestPeer::Sync s(w.td->device(), options);
     s.stepped = [&] { stepped(s, surfaces); };
     EngineJob job;
     job.spec.id = 1;
@@ -871,12 +938,13 @@ EngineRun run_stepped(gpu::DeviceClass cls, U ring, U positions,
   out.given = sink->given();
   out.ring = sink->states();
   out.released = sink->released();
+  out.rows = sink->rows();
   return out;
 }
 
 // A pool thread that finds the store full lets go of every attempt the core is done with, and it can come between the step
 // that ends an attempt's frame and the frame's release, which is where the surface is given: it is the consumer's all the
-// same when its commit comes.
+// same when its commit comes, which has what the pass that wrote it said of its rows.
 TEST(OutputKinds, AnAttemptTakenOutBeforeItsFramesReleaseStillGivesItsSurface) {
   for (gpu::DeviceClass cls : kClasses) {
     SCOPED_TRACE(gpu::className(cls));
@@ -886,6 +954,9 @@ TEST(OutputKinds, AnAttemptTakenOutBeforeItsFramesReleaseStillGivesItsSurface) {
     EXPECT_EQ(r.given, 6u);
     EXPECT_EQ(r.released, 6u);
     for (gpu::SurfaceState s : r.ring) EXPECT_EQ(s, gpu::SurfaceState::Free);
+    ASSERT_EQ(r.rows.size(), 6u);
+    for (std::uint64_t p = 0; p < 6; ++p)  // 34 rows of one cell across: bands of four cells, four and one
+      EXPECT_EQ(r.rows[p], cls == gpu::DeviceClass::VulkanCore ? RowHashes({4 * (p + 1), 4 * (p + 1), p + 1}) : RowHashes{}) << p;
   }
 }
 
@@ -1021,7 +1092,7 @@ TEST(OutputKinds, ASurfaceSinkWithoutASurfaceRootFailsByName) {
     SCOPED_TRACE(gpu::className(cls));
     const EngineRun none = run_engine(World(cls), {OutputKind::Rgba8}, 2, false, 2);
     EXPECT_NE(none.failure, Failure::None);
-    EXPECT_NE(none.text.find("the plan has no engine.out.surface root"), std::string::npos) << none.text;
+    EXPECT_NE(none.text.find("the plan has no engine.out.surface or engine.out.surface10 root"), std::string::npos) << none.text;
     EXPECT_TRUE(none.committed.empty());
   }
 }
@@ -1073,6 +1144,31 @@ TEST(OutputKinds, SurfaceThatDoesNotFitFailsByName) {
   }
 }
 
+// The surfaces of an encoder that takes the kind.
+MakeSurface ring(OutputKind k) {
+  return [bits = k == OutputKind::Surface10 ? 10u : 8u](gpu::trace::TraceDevice& td, U width, U height) { return encoder_surface(td, width, height, bits); };
+}
+
+// An encoder of 10-bit samples: a job in 10 bits has its surfaces, and neither depth takes the other's ring: its planes
+// are of another format, and in one linear plane rows of more than 128 samples are longer in 10 bits.
+TEST(OutputKinds, AnotherDepthsSurfaceFailsByName) {
+  for (gpu::DeviceClass cls : kClasses) for (U kind : {8u, 10u})
+    for (U surface : {8u, 10u}) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + ", " + std::to_string(kind) + " bits into a ring of " + std::to_string(surface));
+      const EngineRun r = run_engine(World(cls), {kind == 10 ? OutputKind::Surface10 : OutputKind::Surface},
+                                     2, false, 3, ring(surface == 10 ? OutputKind::Surface10 : OutputKind::Surface), 0, 0, {}, 130, 34);
+      if (kind == surface) {
+        EXPECT_EQ(r.failure, Failure::None) << r.text;
+        EXPECT_EQ(r.given, 3u);
+        continue;
+      }
+      EXPECT_NE(r.failure, Failure::None);
+      const std::string why = cls == gpu::DeviceClass::AppleTile ? "is of format" : "of rows " + std::string(kind == 10 ? "512" : "256") + " bytes apart";
+      EXPECT_NE(r.text.find(why), std::string::npos) << r.text;
+      EXPECT_TRUE(r.committed.empty());
+    }
+}
+
 // ---- The composite and an output kind in one pass (fused_outputs.h) -------------------------------------------------
 
 // Production's composite, output kinds and fused forms, counting how often each one's record callback runs.
@@ -1101,12 +1197,16 @@ struct FusedWorld {
     };
     add(*production.implementation("engine.composite", "motion.composite"), counts->composite);
     for (OutputKind k : {OutputKind::Rgba8, OutputKind::Nv12}) add(output_implementation_of(k), counts->output);
-    for (graph::Implementation i : {linear_surface_implementation(), output_implementation_of(OutputKind::Surface)}) {
-      counted(i.exec, counts->output);
-      ASSERT_TRUE(r.add_implementation(i, &e)) << e;
+    for (OutputKind k : {OutputKind::Surface, OutputKind::Surface10}) {
+      graph::Implementation planes = output_implementation_of(k), one = linear_surface_implementation(k == OutputKind::Surface10 ? 10 : 8);
+      for (graph::Implementation* i : {&planes, &one}) {
+        counted(i->exec, counts->output);
+        ASSERT_TRUE(r.add_implementation(*i, &e)) << e;
+      }
+      ASSERT_TRUE(r.prefer(planes.kind, gpu::DeviceClass::AppleTile, {planes.id}, &e)) << e;
+      ASSERT_TRUE(r.prefer(planes.kind, gpu::DeviceClass::VulkanCore, {one.id}, &e)) << e;
     }
-    ASSERT_TRUE(r.prefer("engine.out.surface", gpu::DeviceClass::AppleTile, {output_implementation(OutputKind::Surface)}, &e)) << e;
-    ASSERT_TRUE(r.prefer("engine.out.surface", gpu::DeviceClass::VulkanCore, {kLinearSurfaceImplementation}, &e)) << e;
+    for (bool one_plane : {false, true}) ASSERT_TRUE(r.add_implementation(wide_surface_implementation(one_plane), &e)) << e;
     for (FusedOutput o : kFusedOutputs) {
       graph::FusedForm f = fused_output(o);
       counted(f.exec, counts->fused);
@@ -1116,8 +1216,9 @@ struct FusedWorld {
 };
 
 FusedOutput form_of(OutputKind k, gpu::DeviceClass cls) {
-  if (k != OutputKind::Surface) return k == OutputKind::Rgba8 ? FusedOutput::Rgba8 : FusedOutput::Nv12;
-  return cls == gpu::DeviceClass::VulkanCore ? FusedOutput::Linear : FusedOutput::Planes;
+  for (FusedOutput o : kFusedOutputs)
+    if (kind_of(o) == k && (cls == gpu::DeviceClass::VulkanCore ? !planar(o) : !linear(o))) return o;
+  throw std::logic_error("no form of this kind");
 }
 
 // What the graph takes a form for: one step and one reader of the picture. The rest is the chain's.
@@ -1147,10 +1248,11 @@ TEST(FusedOutputs, TheEnginesFramesTakeTheForm) {
       for (Class of : {Class::Master, Class::Edit}) {
         SCOPED_TRACE(std::string(gpu::className(cls)) + " " + name(form_of(k, cls)) + (of == Class::Edit ? " edit" : " master"));
         const FusedWorld f(cls);
-        const EngineRun r = run_engine(f.w, {k}, k == OutputKind::Surface ? 2 : 0, false, 3, {}, 0, 0, {}, 64, 64, of);
+        const bool surface = k == OutputKind::Surface || k == OutputKind::Surface10;
+        const EngineRun r = run_engine(f.w, {k}, surface ? 2 : 0, false, 3, surface ? ring(k) : MakeSurface{}, 0, 0, {}, 64, 64, of);
         EXPECT_EQ(r.failure, Failure::None) << r.text;
         EXPECT_EQ(r.committed.size(), 3u);
-        if (k == OutputKind::Surface) EXPECT_EQ(r.given, 3u);  // the form's surfaces are the consumer's before its commits
+        if (surface) EXPECT_EQ(r.given, 3u);  // the form's surfaces are the consumer's before its commits
         EXPECT_GE(f.counts->fused, 3u);
         EXPECT_EQ(f.counts->composite, 0u);
         EXPECT_EQ(f.counts->output, 0u);
@@ -1218,8 +1320,8 @@ TEST(OutputReference, RoundingWitnesses) {
 // ---- engine.out.rgba8's threshold table, proved against the reference ---------------------------------------------
 
 // The table the shader compiles (shaders/loop/srgb_thresholds.slang), read from the file.
-std::vector<std::uint32_t> table() {
-  std::ifstream in(PLD_LOOP_SRGB_THRESHOLDS);
+std::vector<std::uint32_t> table(const char* path = PLD_LOOP_SRGB_THRESHOLDS) {
+  std::ifstream in(path);
   std::stringstream ss;
   ss << in.rdbuf();
   const std::string text = ss.str();
@@ -1306,6 +1408,154 @@ TEST(OutputReference, RuleEqualsReferenceAtEveryFloat) {
               (unsigned long long)walked.load(), kStride, s, threads, (unsigned long long)wrong.load());
   EXPECT_EQ(wrong.load(), 0u) << "first at bits 0x" << std::hex << first_wrong.load();
   EXPECT_EQ(walked.load(), (std::uint64_t(kLast) + kStride) / kStride);
+}
+
+// ---- engine.out.surface10's encoding ------------------------------------------------------------------------------
+
+// The table the shader compiles is the reference's chords, by the reference's own values at each one's two ends; and the
+// encoding is the sRGB curve to 0.025 of a 10-bit code, rising everywhere, with both ends exact.
+TEST(OutputReference, ChordsAreTheCurveToAFractionOfACode) {
+  const std::vector<std::uint32_t> t = table(PLD_LOOP_SRGB_SEGMENTS);
+  ASSERT_EQ(t.size(), 2u * 9 * 32);
+  const std::uint32_t first = std::bit_cast<std::uint32_t>(std::ldexp(1.0f, -9)) >> 18;
+  const auto rule = [&](float v) {
+    const float x = v > 0.0f ? std::min(v, 1.0f) : 0.0f;
+    const int i = std::clamp(int(std::bit_cast<std::uint32_t>(x) >> 18) - int(first), 0, 9 * 32 - 1);
+    return x * as_float(t[2 * std::size_t(i)]) + as_float(t[2 * std::size_t(i) + 1]);
+  };
+  double most = 0;
+  float before = 0;
+  constexpr std::uint32_t kStep = 1021;
+  for (std::uint32_t b = 0; b <= 0x3F800000u; b += kStep) {
+    const float x = as_float(b), y = rule(x);
+    ASSERT_EQ(y, reference::srgb_value(x)) << x;
+    ASSERT_GE(y, before - 1.2e-7f) << x;
+    before = y;
+    const double curve = x <= 0.0031308 ? 12.92 * x : 1.055 * std::pow(double(x), 1.0 / 2.4) - 0.055;
+    most = std::max(most, std::abs(double(y) - curve));
+  }
+  std::printf("[outputs] the chords against the sRGB curve: at most %.2e, %.3f of a 10-bit code\n", most, most * 1023);
+  EXPECT_LT(most * 1023, 0.025);
+  for (float x : {-0.0f, -1.0f, -std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+    EXPECT_EQ(rule(x), 0.0f);
+    EXPECT_EQ(reference::srgb_value(x), 0.0f);
+  }
+  for (float x : {1.0f, 2.0f, std::numeric_limits<float>::infinity()}) {
+    EXPECT_NEAR(rule(x), 1.0f, 1.2e-7f);
+    EXPECT_EQ(rule(x), reference::srgb_value(x));
+  }
+  reference::Picture white{2, 2, std::vector<float>(16, 1.0f)}, black{2, 2, std::vector<float>(16, 0.0f)};
+  EXPECT_EQ(reference::p010(white), (std::vector<std::uint16_t>{940 << 6, 940 << 6, 940 << 6, 940 << 6, 512 << 6, 512 << 6}));
+  EXPECT_EQ(reference::p010(white, reference::SumOrder::Rows), reference::p010(white));
+  EXPECT_EQ(reference::p010(black), (std::vector<std::uint16_t>{64 << 6, 64 << 6, 64 << 6, 64 << 6, 512 << 6, 512 << 6}));
+}
+
+// ---- The outputs beside sRGB --------------------------------------------------------------------------------------
+
+constexpr ir::OutputTransform kBeside[] = {ir::OutputTransform::Rec709, ir::OutputTransform::DisplayP3, ir::OutputTransform::Pq};
+
+// What the kernels are given is the reference's own derivation, by its values at each segment's two ends, and the encoding
+// so made is within 0.05 of a 10-bit code of the curve's definition, rising everywhere.
+TEST(OutputReference, TheOtherOutputsTablesAreTheirCurves) {
+  for (const auto t : kBeside) {
+    SCOPED_TRACE(std::string(ir::name(t)));
+    const std::span<const float> block = output_block(t);
+    const int first = int(std::bit_cast<U>(block[10])), count = int(std::bit_cast<U>(block[11]));
+    ASSERT_EQ(block.size(), std::size_t(kOutputBlockHead) + 2 * std::size_t(count));
+    const auto rule = [&](float r, float g, float b, int i) {
+      const float light = (r * block[3 * i] + g * block[3 * i + 1]) + b * block[3 * i + 2];
+      const float x = light > 0.0f ? std::min(light, block[9]) : 0.0f;
+      const int at = std::clamp(int(std::bit_cast<U>(x) >> 18) - first, 0, count - 1);
+      return x * block[kOutputBlockHead + 2 * at] + block[kOutputBlockHead + 2 * at + 1];
+    };
+    // Greys, which every matrix but its rounding leaves alone.
+    double most = 0, at_most = 0, before = 0;
+    for (U b = 0; b <= std::bit_cast<U>(8.0f); b += 1021) {
+      const float x = as_float(b), grey[3] = {x, x, x};
+      const auto want = reference::output_value(t, grey);
+      const auto exact = reference::exact_output_value(t, grey);
+      for (int i = 0; i < 3; ++i) {
+        ASSERT_EQ(rule(x, x, x, i), want[i]) << x << " channel " << i;
+        if (const double by = std::abs(double(want[i]) - exact[i]); by > most) most = by, at_most = x;
+      }
+      ASSERT_GE(want[1], before - 2.4e-7) << x;
+      before = want[1];
+    }
+    std::uint64_t s = 7;
+    for (U k = 0; k < 200'000; ++k) {
+      float v[3];
+      for (float& c : v) {
+        s = s * 6364136223846793005ull + 1442695040888963407ull;
+        c = std::ldexp(float(s >> 40) / float(1 << 24) * 1.25f - .25f, int(s >> 32 & 31) % 20 - 16);
+      }
+      const auto want = reference::output_value(t, v);
+      const auto exact = reference::exact_output_value(t, v);
+      for (int i = 0; i < 3; ++i) {
+        ASSERT_EQ(rule(v[0], v[1], v[2], i), want[i]);
+        if (const double by = std::abs(double(want[i]) - exact[i]); by > most) most = by, at_most = v[i];
+      }
+    }
+    std::printf("[outputs] %s: %d segments, at most %.2e from its curve, %.3f of a 10-bit code, at %.3g\n",
+                std::string(ir::name(t)).c_str(), count, most, most * 1023, at_most);
+    EXPECT_LT(most * 1023, 0.05);
+  }
+  EXPECT_THROW((void)output_block(ir::OutputTransform::Srgb), std::logic_error);
+}
+
+// Built where the engine runs, the blocks are the same bits on every host.
+TEST(OutputReference, TheBlocksArePinned) {
+  const auto hash = [](ir::OutputTransform t) {
+    const auto b = output_block(t);
+    return ir::blake3({reinterpret_cast<const std::uint8_t*>(b.data()), b.size_bytes()}).hex().substr(0, 16);
+  };
+  EXPECT_EQ(hash(ir::OutputTransform::Rec709), "e587c90f401eb629");
+  EXPECT_EQ(hash(ir::OutputTransform::DisplayP3), "4c2aa0ca5d744c4c");
+  EXPECT_EQ(hash(ir::OutputTransform::Pq), "e4f59d736f49a5a8");
+}
+
+// White is where each output has it: Rec.709's and Display P3's at the top of the range, PQ's at 203 cd/m2 with its peak
+// at 1,000.
+TEST(OutputReference, WhiteAndPeakOfEveryOutput) {
+  const auto grey = [](float v, ir::OutputTransform t) {
+    const auto samples = reference::p010({2, 2, std::vector<float>(16, v)}, reference::SumOrder::Columns, t);
+    EXPECT_EQ(samples[4], 512 << 6) << v;
+    EXPECT_EQ(samples[5], 512 << 6) << v;
+    return samples[0] >> 6;
+  };
+  for (const auto t : {ir::OutputTransform::Rec709, ir::OutputTransform::DisplayP3}) {
+    EXPECT_EQ(grey(1, t), 940);
+    EXPECT_EQ(grey(4, t), 940);
+    EXPECT_EQ(grey(0, t), 64);
+  }
+  // ST 2084 by its published values: 0.5807 at 203 cd/m2 and 0.7518 at 1,000, of 876 codes from 64.
+  EXPECT_EQ(grey(1, ir::OutputTransform::Pq), int(std::lround(64 + 876 * 0.58069)));
+  EXPECT_EQ(grey(1000.f / 203, ir::OutputTransform::Pq), int(std::lround(64 + 876 * 0.75183)));
+  EXPECT_EQ(grey(100, ir::OutputTransform::Pq), int(std::lround(64 + 876 * 0.75183)));
+  EXPECT_EQ(grey(0, ir::OutputTransform::Pq), 64);
+}
+
+// A preset asks for its output by name, and its lines then name the kinds that draw it. sRGB's stay what they were.
+TEST(OutputKinds, APresetsLinesNameItsOutputsKinds) {
+  graph::Registry r;
+  test::world(r, fixture);
+  const auto snapshot = r.freeze();
+  for (const char* output : {"sRGB", "Rec.709", "Display P3", "PQ"}) {
+    SCOPED_TRACE(output);
+    auto p = graph::builtin_preset("preview", *snapshot);
+    ASSERT_TRUE(p);
+    p->settings->output_transform = output;
+    choose_output(*p);
+    const bool srgb = output == std::string("sRGB");
+    for (gpu::DeviceClass cls : kClasses) {
+      const auto line = std::ranges::find_if(p->class_preferences, [&](const auto& l) {
+        return l->node == "engine.out.surface10" && (l->device_class == schema::DeviceClass::vulkan_core) == (cls == gpu::DeviceClass::VulkanCore);
+      });
+      ASSERT_NE(line, p->class_preferences.end());
+      std::vector<std::string> want{srgb ? "loop.out.surface10" : kWideSurface10Implementation};
+      if (cls == gpu::DeviceClass::VulkanCore) want.insert(want.begin(), srgb ? kLinearSurface10Implementation : kWideLinearSurface10Implementation);
+      EXPECT_EQ((*line)->implementations, want);
+    }
+  }
 }
 
 }  // namespace

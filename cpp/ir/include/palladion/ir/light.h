@@ -1,0 +1,96 @@
+// What a frame's light holds (snapshot.fbs Lamp, SkyLight, FillLight), as plain values: the evaluator makes them once
+// for a FrameSnapshot and for a frame description.
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <span>
+#include <vector>
+
+namespace palladion::ir {
+
+/// The real sun's disc, radians across: Light.angular_size where none is stated.
+inline constexpr double kSunAngularSize = 0.0093;
+
+/// A lamp's light at one shutter step (snapshot.fbs LampValue).
+struct LampValue {
+  std::array<float, 3> direction{};  // a Directional's: unit, towards the light
+  std::array<float, 16> place{};     // a Rectangle's: local -> view-relative world, column-major
+  std::array<float, 3> color{};      // linear
+  float strength = 0;                // lux of a Directional, lumens of a Rectangle
+};
+
+/// The sky's radiances at one step; the same three for a constant environment.
+struct SkyValue {
+  std::array<float, 3> overhead{}, horizon{}, ground{};
+};
+
+template <class V>
+bool same_light(const V& a, const V& b) {
+  static_assert(sizeof(V) % sizeof(float) == 0 && alignof(V) == alignof(float), "floats alone: no padding");
+  return std::memcmp(&a, &b, sizeof(V)) == 0;
+}
+
+template <class V>
+bool finite_light(const V& v) {
+  static_assert(sizeof(V) % sizeof(float) == 0 && alignof(V) == alignof(float), "floats alone: no padding");
+  std::array<float, sizeof(V) / sizeof(float)> x;
+  std::memcpy(x.data(), &v, sizeof v);
+  return std::all_of(x.begin(), x.end(), [](float f) { return std::isfinite(f); });
+}
+
+/// Whether a panel's sides are at right angles where `place` puts it. The build tests this at instants it samples; a
+/// frame's own shows here.
+inline bool square_panel(const std::array<float, 16>& place) {
+  double along = 0, across = 0, up = 0;
+  for (std::size_t k = 0; k < 3; ++k) {
+    const double a = place[k], b = place[4 + k];
+    along += a * b, across += a * a, up += b * b;
+  }
+  return !(along * along > 1e-9 * across * up);
+}
+
+/// What a light is within the shutter: its distinct values, in the order in which the steps first take them, and each
+/// step's place among them, empty where there is one.
+template <class V>
+struct Within {
+  std::vector<V> values{V{}};
+  std::vector<std::uint16_t> steps;
+
+  const V& at(std::size_t step) const { return values[steps.empty() ? 0 : steps[step]]; }
+  /// It gives no light at any step.
+  bool dark() const { return values.size() == 1 && same_light(values[0], V{}); }
+
+  static Within of(std::span<const V> per_step) {
+    Within out;
+    out.values.clear();
+    for (const V& v : per_step) {
+      const auto it = std::find_if(out.values.begin(), out.values.end(), [&](const V& x) { return same_light(x, v); });
+      out.steps.push_back(std::uint16_t(it - out.values.begin()));
+      if (it == out.values.end()) out.values.push_back(v);
+    }
+    if (out.values.size() == 1) out.steps.clear();
+    return out;
+  }
+
+  /// Why it is not in that one form for a shutter of `n` steps, or null.
+  const char* problem(std::size_t n) const {
+    if (values.empty()) return "no value";
+    if (values.size() == 1) return steps.empty() ? nullptr : "steps beside one value, which holds for all of them";
+    if (steps.size() != n) return "not one place a shutter step";
+    std::size_t taken = 0;
+    for (const std::uint16_t s : steps) {
+      if (s > taken) return "values that are not in the order in which the steps first take them";
+      taken += s == taken;
+    }
+    if (taken != values.size()) return "a value that no step takes";
+    for (std::size_t i = 0; i < values.size(); ++i)
+      for (std::size_t j = i + 1; j < values.size(); ++j)
+        if (same_light(values[i], values[j])) return "one value twice";
+    return nullptr;
+  }
+};
+
+}  // namespace palladion::ir

@@ -92,6 +92,10 @@ def dump(path: Path) -> dict:
     return json.loads(run("dump", str(path)).stdout)
 
 
+# A node that blends normally, is its parent's content and shows as no group of its own (package.fbs Node).
+NODE_DEFAULTS = {"blend": 0, "part": 0, "isolate": 0, "mask_kind": 1}
+
+
 def strip_build_outputs(d):
     """The wire and the package differ only by what the build writes: node ids,
     resource hashes, resource indices (sorted by hash), the baked results and the
@@ -103,8 +107,10 @@ def strip_build_outputs(d):
                 and not (d.get("_type") == "ResourceEntry" and k == "hash")
                 and not (d.get("_type") == "PathResource" and k == "data")
                 # The build stores every default (one encoding); the SDK writes no view group
-                # where the scene names none (package.fbs Composition.view_group).
-                and not (d.get("_type") == "Composition" and k == "view_group" and v == 0xFFFFFFFF)}
+                # where the scene names none (package.fbs Composition.view_group), and no look but another than film.
+                and not (d.get("_type") == "Composition" and k == "look" and v == 0)
+                and not (d.get("_type") == "Composition" and k == "view_group" and v == 0xFFFFFFFF)
+                and not (d.get("_type") == "Node" and k in NODE_DEFAULTS and v == NODE_DEFAULTS[k])}  # nor these
     if isinstance(d, list):
         return [strip_build_outputs(x) for x in d]
     return d

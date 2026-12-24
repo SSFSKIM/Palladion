@@ -93,6 +93,8 @@ PLD_ARM(Runs, runs_at_sizes)
 
 PLD_ARM(DefinedByAnother, defined_arm)
 
+PLD_ARM(TableAPassWritesAsItIsRecorded, table_arm)
+
 // The recycling row's GPU cells (recycle_cells.h) on real kernels: recycled against staged at zero tolerance, the
 // overflows at the first and the last step retried, recycling applied in every attempt (recycle_arm).
 void recycle_cells(const Exec& ex) { recycle_arm(ex); }
@@ -267,7 +269,7 @@ TEST(GraphCheck, SaltedCopyUnderValidation) {
     EXPECT_EQ(u.error, "");
     EXPECT_EQ(v.error, "");
     EXPECT_EQ(v.held, u.held);
-    EXPECT_EQ(v.distinct, v.held);
+    EXPECT_EQ(v.distinct, sx.pipelines->created());  // what two items declare alike is made once
     EXPECT_EQ(v.by_all, v.held);
     EXPECT_TRUE(v.undispatched.empty()) << v.undispatched.size() << " salted pipelines no run dispatched";
     EXPECT_EQ(v.digest, u.digest) << "the salted class wrote other bytes than the shipped one";

@@ -159,10 +159,10 @@ def test_the_position_control_sees_one_picture_in_other_draws_and_not_a_shifted_
         at_rest = last(still(0.0))
         assert grid.drawn_alike(pld_ir, at_rest, last(still(0.0))) == "structure"
         # draws that read differently and draw the same picture: the pixels decide
-        assert grid.drawn_alike(pld_ir, dict(at_rest, picture="other draws"), at_rest) == "pixels"
-        assert grid.drawn_alike(pld_ir, dict(last(still(0.02)), picture="other draws"), at_rest) is None  # ~1.4 px off
+        assert grid.drawn_alike(pld_ir, dict(at_rest, picture='"other draws"'), at_rest) == "pixels"
+        assert grid.drawn_alike(pld_ir, dict(last(still(0.02)), picture='"other draws"'), at_rest) is None  # ~1.4 px off
         assert grid.drawn_alike(pld_ir, last(still(0.02)), at_rest) is None
         # Write ends with the text where the still scene draws it, by either route
         assert grid.drawn_alike(pld_ir, last(cells.scene_for("Write", "text")), at_rest) in ("structure", "pixels")
         with pytest.raises(grid._Uncompared):  # an image that cannot be had is no verdict
-            grid.drawn_alike(pld_ir, dict(at_rest, picture="other draws", package=b"no package"), at_rest)
+            grid.drawn_alike(pld_ir, dict(at_rest, picture='"other draws"', package=b"no package"), at_rest)

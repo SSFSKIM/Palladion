@@ -86,7 +86,7 @@ JobReply solve_job(const JobRequest& q) {
 
 void register_solve_job(JobRegistry& registry) {
   // Yes: it writes nothing, so running it again leaves what running it once leaves.
-  registry.add_flatbuffer<W::SolveRequest>("solve", Replay::Yes, solve_job);
+  registry.add_flatbuffer<W::SolveRequest>("solve", Replay::Yes, solve_job, Lane::Processor);
 }
 
 }  // namespace

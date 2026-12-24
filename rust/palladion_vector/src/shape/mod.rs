@@ -27,7 +27,7 @@ impl FillRule {
 
 /// A filled region: a path and the rule that fills it. An open subpath is closed by a line, as a
 /// fill closes it.
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Region {
     pub path: BezPath,
     pub rule: FillRule,

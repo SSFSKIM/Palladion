@@ -30,11 +30,13 @@ struct VerifyMode {
   std::uint32_t memo_cap = 0;      // entries per memo, 0 for WorkerOptions' default
   bool memos = true;               // false: every memo off
   bool empty_memos = false;        // each worker's memos emptied between its frames
+  bool formulas = true;            // WorkerOptions::formulas
+  std::uint32_t expect = 0;        // a worker is told its next this many frames at a time (Worker::expect)
 };
 
 /// The ten runs of `--all-modes` (the plan's Acceptance section): 1 and 8 shutter steps, each in
 /// order, shuffled and at random access; 8 steps at random access on 4 threads with every memo
-/// capped at one entry; 1 step with every step treated as varying on 3 threads; 1 step with the
+/// capped at one entry; those of 1 step in order and shuffled, and of 8 at random, name their next frames; 1 step with every step treated as varying on 3 threads; 1 step with the
 /// repeat-frame shortcut off; 8 steps in order with the memos off. The threaded variants deal the
 /// frames in turn, so a run asks every worker the same frames each time.
 std::vector<VerifyMode> all_modes();

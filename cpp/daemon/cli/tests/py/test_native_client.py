@@ -428,10 +428,14 @@ def test_a_job_that_loses_a_second_daemon_is_not_run_a_third_time(rt):
         k3.wait_for(marker.exists, "the job to start")
         marker.unlink()
         victims.append(the_daemon(rt))
+        for log in rt.dir.rglob("*.log"):
+            with open(log, "a") as f:
+                f.write("palladiond: drawing with the package's shaders Grade, Paper\n[gpu] device lost: vulkan x (y/-4)\n")
         os.kill(victims[-1], signal.SIGKILL)
         k3.wait_dead(victims[-1])
     r = c.result()
     assert r["kind"] == "DaemonDied", r
+    assert "; it lost the GPU while it drew with the shaders Grade, Paper ([gpu] device lost: vulkan x (y/-4))" in r["error"]
     assert f"palladiond pid {victims[1]} went away while running job test.hold" in r["error"]
     assert f"palladiond pid {victims[0]} went away running" in r["error"]
     assert not marker.exists()  # not run a third time
@@ -1084,6 +1088,7 @@ def test_a_sheet_of_a_run_of_frames_or_of_a_list(rt, given, asked):
         submit.Init(body.Bytes, body.Pos)
         q = J.SheetRequest.GetRootAs(submit.PayloadAsNumpy().tobytes(), 0)
         got.append(([q.Frames(i) for i in range(q.FramesLength())], q.FirstFrame(), q.LastFrame(), q.Cells(), q.Captions()))
+        assert q.Renderer() == b"present"
         b = flatbuffers.Builder(64)
         J.OutcomeStart(b)
         J.OutcomeAddOk(b, True)
@@ -1095,7 +1100,8 @@ def test_a_sheet_of_a_run_of_frames_or_of_a_list(rt, given, asked):
 
     done = k3.fake_daemon(rt.socket, script)
     ran = subprocess.run([DAEMON.with_name("palladion"), "sheet", package, *given], capture_output=True, text=True,
-                         env={**os.environ, "PALLADION_RUNTIME_DIR": str(rt.dir)}, timeout=WAIT)
+                         env={**os.environ, "PALLADION_RUNTIME_DIR": str(rt.dir), "PALLADION_FRAME_PATH": "present"},
+                         timeout=WAIT)
     done()
     assert ran.returncode == 0, ran.stderr
     assert got == [asked]

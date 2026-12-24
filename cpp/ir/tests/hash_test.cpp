@@ -1,7 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstring>
 #include <limits>
+#include <span>
+#include <vector>
 
 #include "palladion/ir/hash.h"
 #include "test_support.h"
@@ -21,6 +24,18 @@ TEST(Hash, HexRoundTrip) {
   EXPECT_EQ(Hash::from_hex(h.hex()), h);
   EXPECT_FALSE(Hash::from_hex("00"));
   EXPECT_FALSE(Hash::from_hex(std::string(63, '0') + "G"));
+}
+
+TEST(Hash, EachOfManyPartsIsItsOwn) {
+  EXPECT_TRUE(blake3_each({}).empty());
+  std::vector<std::uint8_t> bytes((std::size_t(9) << 20) + 5);  // enough for several threads
+  for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = std::uint8_t(i * 131 + (i >> 9));
+  std::vector<std::span<const std::uint8_t>> parts{std::span(bytes).first(0), std::span(bytes).first(std::size_t(4) << 20)};
+  for (std::size_t at = std::size_t(4) << 20, n = 1; at < bytes.size(); at += n, n = n * 5 % 90'001 + 1)
+    parts.push_back(std::span(bytes).subspan(at, std::min(n, bytes.size() - at)));
+  const std::vector<Hash> each = blake3_each(parts);
+  ASSERT_EQ(each.size(), parts.size());
+  for (std::size_t i = 0; i < parts.size(); ++i) EXPECT_EQ(each[i], blake3(parts[i])) << i;
 }
 
 TEST(SchemaVersion, Fingerprint) {

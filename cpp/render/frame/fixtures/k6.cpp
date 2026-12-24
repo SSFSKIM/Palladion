@@ -20,6 +20,7 @@
 //                                 tone-mapped by OpenColorIO's CPU processor (tone_map()).
 #include <cmath>
 
+#include <palladion/ir/snapshot.h>
 #include "palladion/reference/closedform_kit.h"
 
 namespace palladion::reference::closedform {
@@ -114,11 +115,7 @@ Built grey_card() {
   const double albedo = 0.18, lux = 1000.0;
   const std::uint32_t entity = 9;
   s.draw(s.quad_mesh(card, 5.0), entity, RadiometricDomain::SceneReferred, false, {albedo, albedo, albedo}, 1, kBlack);
-  auto light = std::make_unique<palladion::schema::DirectionalLightT>();
-  light->direction = std::make_unique<palladion::schema::Vec3f>(0.0f, 0.0f, 1.0f);
-  light->color = std::make_unique<palladion::schema::Vec3f>(1.0f, 1.0f, 1.0f);
-  light->illuminance = float(lux);
-  s.snapshot().tier1->lights.push_back(std::move(light));
+  s.snapshot().tier1->lamps.push_back(palladion::ir::still_sun({0.0f, 0.0f, 1.0f}, {1.0f, 1.0f, 1.0f}, float(lux)));
   s.snapshot().view->exposure_ev100 = 6.0f;
   Built b;
   s.finish(b, kView, kSamples);

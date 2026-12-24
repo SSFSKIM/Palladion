@@ -35,6 +35,7 @@ curve::Path path_data(std::span<const std::uint8_t> bytes, const std::string& at
   flatbuffers::Verifier verifier(bytes.data(), bytes.size());
   if (!verifier.VerifyBuffer<S::PathData>(nullptr)) fail(at, "its PathData resource does not verify");
   const S::PathData* d = flatbuffers::GetRoot<S::PathData>(bytes.data());
+  if (d->widths()) fail(at, "has a line whose width varies, which Tier 0 does not draw");
   std::span<const std::uint8_t> verbs;
   if (d->verbs()) verbs = {d->verbs()->data(), d->verbs()->size()};
   std::vector<curve::Point> pts;
@@ -108,6 +109,8 @@ void display_list(const scene::OverlayStep& step, std::uint32_t index, const sce
   const float s = float(width) / frame_size[0];
   const curve::Affine view_px{s, 0, 0, -s, float(width) * 0.5f, float(height) * 0.5f};
   const std::string step_at = "overlay.steps[" + std::to_string(index) + "]";
+  if (step.base) fail(step_at, "lies on a base, for draws that blend, which Tier 0 does not draw");
+  if (!step.groups.empty()) fail(step_at, "holds groups of draws, which Tier 0 does not draw");
   std::uint32_t di = 0;  // the draw's index in the snapshot's step, after composing
   for (const scene::Draw2* record : step.draws) {
     std::optional<scene::Draw2> composed;
@@ -117,6 +120,10 @@ void display_list(const scene::OverlayStep& step, std::uint32_t index, const sce
     }
     const scene::Draw2& d = composed ? *composed : *record;
     const std::string at = step_at + ".draws[" + std::to_string(di++) + "]";
+    if (d.picture) fail(at, "is painted by a picture; Tier 0 draws solid paints only");
+    if (d.gradient) fail(at, "is painted by a gradient; Tier 0 draws solid paints only");
+    if (d.blend != schema::BlendMode::Normal)
+      fail(at, std::string("blends by ") + schema::EnumNameBlendMode(d.blend) + "; Tier 0 draws Normal alone");
 
     const curve::Path* local = nullptr;
     if (d.geometry.kind == scene::GeometryRef::Kind::Resource) {
@@ -125,6 +132,7 @@ void display_list(const scene::OverlayStep& step, std::uint32_t index, const sce
     } else {
       std::vector<curve::Point> pts;
       if (d.geometry.path) {
+        if (!d.geometry.path->widths.empty()) fail(at, "has a line whose width varies, which Tier 0 does not draw");
         pts.reserve(d.geometry.path->points.size());
         for (const scene::Vec2& p : d.geometry.path->points) pts.push_back({p[0], p[1]});
         out.paths.push_back(from_arrays(d.geometry.path->verbs, pts, at));

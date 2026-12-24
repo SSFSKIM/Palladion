@@ -42,18 +42,23 @@
  * outline has no glyph id, and its PLD_TS_ITEM_RULE flag is clear, which tells it apart
  * from a rule.
  *
- * Fonts. Three families are linked: "Palladion Math" (equations), "Palladion Text"
+ * Fonts. Seven families are linked: "Palladion Math" (equations), "Palladion Text"
  * (Latin Modern Roman 10 with the kerns of Computer Modern's cmr10, cmbx10, cmti10 and
  * cmbxti10, renamed: regular, bold, italic, bold italic), which is the default text
  * family and the face of text inside equations (\text, \textrm, \textbf, \textit and
- * kin), and "Noto Serif" (Noto Serif 2.004, unmodified: regular, bold, italic, bold
- * italic), the face of Manim's Pango text, which a text request names. Equations,
+ * kin); "Noto Serif" (Noto Serif 2.004, unmodified: regular, bold, italic, bold italic),
+ * the face of Manim's Pango text; "Noto Sans" (the same four) and "Noto Sans Mono"
+ * (regular, bold); and "Noto Sans Symbols 2" and "Noto Sans Math", one face each. A text
+ * request names one of them, or "serif", "sans-serif" (or "sans") or "monospace" for the
+ * first three of the Noto families; another name fails it with PLD_TS_ERR_INVALID. Equations,
  * \text{} and text in a LaTeX family are set against the two LaTeX faces alone, so they
- * never draw from Noto Serif: a character the chosen face lacks is taken from the other
- * when that has it (Greek small letters in \text{} come from Palladion Math). Noto Serif
- * text takes a character it lacks from a LaTeX face (a minus sign). A character no face
+ * never draw from the others: a character the chosen face lacks is taken from the other
+ * when that has it (Greek small letters in \text{} come from Palladion Math). Text in any
+ * other family takes a character it lacks from the first of these that has it: Noto Sans,
+ * Noto Sans Mono (a bold text's mathematical operators alone), Noto Sans Symbols 2, Noto
+ * Sans Math, Palladion Math. A character no face
  * the request can draw from has fails the request with PLD_TS_ERR_GLYPH instead of
- * drawing an empty box. The LaTeX faces cover Latin scripts and Greek; Noto Serif covers
+ * drawing an empty box. The LaTeX faces cover Latin scripts and Greek; the Noto text faces cover
  * Latin, Greek and Cyrillic; no linked face covers CJK.
  * In text in a LaTeX face (a PLD_TS_TEXT request in Palladion Text or Palladion Math,
  * and \text{} and its kin), a character Unicode

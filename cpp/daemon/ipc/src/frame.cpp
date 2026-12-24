@@ -1,8 +1,13 @@
 #include "palladion/daemon/ipc/frame.h"
 
-#include <cstring>
+#include <algorithm>
+#include <utility>
 
 namespace palladion::daemon::ipc {
+
+namespace {
+constexpr std::size_t kReserve = 256u << 20;  // of a body before it comes: a longer one grows as it does
+}
 
 std::array<std::uint8_t, kHeaderSize> encode_header(FrameType type, std::uint32_t length) {
   return {static_cast<std::uint8_t>(length), static_cast<std::uint8_t>(length >> 8),
@@ -20,6 +25,11 @@ std::vector<std::uint8_t> encode_frame(FrameType type, std::span<const std::uint
 }
 
 void FrameReader::feed(std::span<const std::uint8_t> bytes) {
+  if (filling_) {
+    const auto mine = bytes.first(std::min(bytes.size(), length_ - partial_.body.size()));
+    partial_.body.insert(partial_.body.end(), mine.begin(), mine.end());
+    bytes = bytes.subspan(mine.size());
+  }
   // Drop what has been consumed before growing, so a long connection's buffer stays
   // the size of the frames in flight.
   if (pos_ > 0 && (pos_ == buf_.size() || pos_ >= (1u << 20))) {
@@ -33,6 +43,12 @@ FrameReader::Status FrameReader::next(Frame& out, std::string& error, const Head
   if (broken_) {
     error = "the stream already broke the framing";
     return Status::Malformed;
+  }
+  if (filling_) {
+    if (partial_.body.size() < length_) return Status::NeedMore;
+    filling_ = false;
+    out = std::exchange(partial_, {});
+    return Status::Frame;
   }
   if (buffered() < kHeaderSize) return Status::NeedMore;
   const std::uint8_t* h = buf_.data() + pos_;
@@ -62,9 +78,18 @@ FrameReader::Status FrameReader::next(Frame& out, std::string& error, const Head
       return Status::Malformed;
     }
   }
-  if (buffered() - kHeaderSize < length) return Status::NeedMore;
-  out.type = static_cast<FrameType>(type);
   const std::uint8_t* body = h + kHeaderSize;
+  if (const std::size_t here = buffered() - kHeaderSize; here < length) {
+    partial_.type = static_cast<FrameType>(type);
+    partial_.body.reserve(std::min<std::size_t>(length, kReserve));
+    partial_.body.assign(body, body + here);
+    length_ = length;
+    buf_.clear();
+    pos_ = 0;
+    filling_ = true;
+    return Status::NeedMore;
+  }
+  out.type = static_cast<FrameType>(type);
   out.body.assign(body, body + length);
   pos_ += kHeaderSize + length;
   return Status::Frame;

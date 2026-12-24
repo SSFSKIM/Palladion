@@ -21,7 +21,7 @@
 #define BATCHED 0
 #endif
 #include "coverage2d_fine_common.slang"
-#include "coverage2d_pair.slang"
+#include "coverage2d_area.slang"
 
 #define ENTRIES 32  // a batch; bits of one word
 #define EDGED 16    // of them with segments
@@ -29,7 +29,6 @@
 #define PAIRS 512   // (segment, pixel) in visible pixels; at most 1023
 #define SLOTS 512   // (entry, edge pixel), visible; at most 1024
 static const uint kEnd = 1023u;
-static const float kInvGrid = 1.0f/float(G2_GRID);
 
 groupshared uint sKey[G2_MAX_ENT];  // the sort's keys, then the items
 #define sItem sKey
@@ -63,62 +62,9 @@ groupshared uint sLink[PAIRS];      // what to compute; then next | negative << 
 uint sums(uint v) { return v*0x01010101u + 0x80808080u; }
 int digit(uint biased, uint c) { return int((biased >> (8u*c)) & 255u) - 128; }
 
-float area_right(float xa, float xb, float j) {
-  float u0 = (j+1.0f)-xa, u1 = (j+1.0f)-xb, du = u1-u0;
-  if (abs(du) < 1e-6f) {
-    float u = 0.5f*(u0+u1);
-    return u <= 0.0f ? 0.0f : (u >= 1.0f ? 1.0f : u);
-  }
-  float F1 = u1 <= 0.0f ? 0.0f : (u1 >= 1.0f ? u1-0.5f : (0.5f*u1)*u1);
-  float F0 = u0 <= 0.0f ? 0.0f : (u0 >= 1.0f ? u0-0.5f : (0.5f*u0)*u0);
-  return divide(F1-F0,du);
-}
-uint cov_of(int a, uint rule) {
-  a = abs(a);
-  if (rule != 0u) {
-    a &= 131071;
-    return uint(a > 65536 ? 131072-a : a);
-  }
-  return uint(min(a,65536));
-}
-
 int4 segment(uint q, uint j, int2 origin) {
   const uint b = at(R_SEGT,G2_SEG_WORDS,sBase[q]+j,0u);
   return int4(int(gWork[b]),int(gWork[b+1u]),int(gWork[b+2u]),int(gWork[b+3u])) - origin.xyxy;
-}
-
-// floor(n / d) for d > 0 where it lies in the tile's columns; elsewhere a
-// value on the same side of them.
-int floorIn(int64_t n, int64_t d) { return floorNear(n,d,18.0f); }
-
-// l's term of the pixel's winding integral, 2^-16 of a pixel (oracle.cpp's
-// analytic branch: the same float operations in the same order).
-int area(Line l, int2 corner) {
-  int a = 0;
-  if (l.p.x < corner.x && l.p.y > corner.y) a -= clamp(corner.y+kG-l.p.y,0,kG)*G2_AREA_UNIT;
-  if (l.p.z < corner.x && l.p.w > corner.y) a += clamp(corner.y+kG-l.p.w,0,kG)*G2_AREA_UNIT;
-  if (l.dir == 0) return a;
-  const int ya = max(l.yt,corner.y), yb = min(l.yt+l.dy,corner.y+kG);
-  if (ya >= yb) return a;
-  const int64_t x = int64_t(l.xt-corner.x)*int64_t(l.dy);
-  const int64_t na = x+int64_t(ya-l.yt)*int64_t(l.dx), nb = x+int64_t(yb-l.yt)*int64_t(l.dx);
-  if (max(na,nb) <= 0) return a+l.dir*(yb-ya)*G2_AREA_UNIT;
-  if (min(na,nb) >= int64_t(kG)*int64_t(l.dy)) return a;
-  const float slope = divide(float(l.dx),float(l.dy));
-  float xa, xb;
-  if (ya-l.yt <= l.yt+l.dy-yb) {
-    const float x0 = float(l.xt-corner.x);
-    xa = x0+float(ya-l.yt)*slope;
-    xb = x0+float(yb-l.yt)*slope;
-  } else {
-    const float x1 = float(l.xt+l.dx-corner.x);
-    xa = x1-float(l.yt+l.dy-ya)*slope;
-    xb = x1-float(l.yt+l.dy-yb)*slope;
-  }
-  const float h = float(yb-ya)*kInvGrid;
-  // Not a literal 0: Slang would fold (1-a)-(1-b) to b-a, another float.
-  const float v = h*area_right(xa*kInvGrid,xb*kInvGrid,asfloat(g.zero));
-  return a+l.dir*int(floor(v*65536.0f+0.5f));
 }
 
 // Is this pixel's list one open chain, linked end to start inside the closed
@@ -191,11 +137,6 @@ void leave(uint lid, uint tile, uint why) {
   left[3u+i] = tile|(why<<24);
 }
 
-// The 3D pattern's four positions, of a mask.
-uint pointsOf(uint2 m) {
-  return ((m.x>>8)&1u)|(((m.x>>24)&1u)<<1)|(((m.y>>8)&1u)<<2)|(((m.y>>24)&1u)<<3);
-}
-
 // A tile is one batch, or many, counted and then drawn.
 static const uint kOnly = 0u, kCensus = 1u, kDraw = 2u;
 
@@ -208,7 +149,11 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
 #else
   const uint tile = gWork[at(R_TLIST,1u,group.x,0u)];
 #endif
-  const uint first = gWork[at(R_TOFF,1u,tile,0u)], n = gWork[at(R_TOFF,1u,tile+1u,0u)]-first;
+#if !BATCHED
+  if (folded(tile)) return;
+#endif
+  const Entries of = entriesOf(tile);
+  const uint first = of.first, n = of.n;
   const uint2 p = pixelOf(tile,lid);
   const int2 origin = int2(p & ~15u)*kG;
   const uint row = lid>>4, col = lid&15u;
@@ -218,8 +163,11 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   GroupMemoryBarrierWithGroupSync();
   for (uint i=lid; i<n; i+=256u) {  // draws are distinct within a tile
     const uint k = sKey[i];
-    uint rank = 0u;
-    for (uint j=0u; j<n; ++j) rank += sKey[j] < k ? 1u : 0u;
+    uint rank = i;
+    if (!of.ordered) {
+      rank = 0u;
+      for (uint j=0u; j<n; ++j) rank += sKey[j] < k ? 1u : 0u;
+    }
     sOrd[rank] = i;
     const uint e = at(R_ENT,G2_ENT_WORDS,first+i,0u);
     const bool solid = gWork[at(R_PT,G2_PT_WORDS,gWork[e+1u],0u)] == 0u;
@@ -227,6 +175,12 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   }
   GroupMemoryBarrierWithGroupSync();
   const uint cut = sCut, entries = n-cut;
+#if FOLDS
+  const uint lowest = at(R_ENT,G2_ENT_WORDS,first+sOrd[cut],0u);
+  const bool allOpaque = opaqueTile(gWork[lowest],gWork[at(R_PT,G2_PT_WORDS,gWork[lowest+1u],0u)] == 0u);
+#else
+  const bool allOpaque = false;
+#endif
 
 #if BATCHED
   // The batch is [from, from + take) of the tile's entries. These three are
@@ -242,13 +196,13 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   }
 #endif
   uint start = 0u, touching = 0u;  // this pixel's first shown entry and its edged ones, over all batches
-  float4 keep = float4(1.0f);
+  float4 keep = float4(baseKeep());
   uint entity = 0u;
   bool edges = false;
-  uint4 colour = uint4(0u);
+  uint4 colour = baseColor();
   Fragments fragments;
 #if BATCHED
-  fragments.reset();
+  fragments.reset(colour);
   while (from < entries)
 #endif
   {
@@ -425,7 +379,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       continue;
     }
 #endif
-    const bool complex = touching >= 2u;
+    const bool complex = touching >= 2u;  // two edges make a pixel complex
     const uint shown = start <= from ? ~0u : (start-from < 32u ? ~0u<<(start-from) : 0u);
     visible &= shown;
     covered &= shown;
@@ -543,28 +497,28 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
 
     // ------------------------------------------------ in paint order
 #if !BATCHED
-    if (complex) fragments.reset();
+    if (complex) fragments.reset(colour);
 #endif
     uint at = slot;
     for (uint b=visible|covered; b!=0u; b&=b-1u) {
       const uint s = firstbitlow(b);
-      const uint4 c = sColor[s];
+      const Drawn d = solidOf(sColor[s],sKeep[s],0u);
       uint points = 15u;
       if (((visible>>s)&1u) == 0u) {
-        if (complex) fragments.applyAll(c);
-        else colour = over(colour,c);
+        if (complex) fragments.applyAll(d);
+        else colour = blend(d.mode,colour,d.color);
       } else if (complex) {
         const uint2 mask = uint2(sSlotA[at],sSlotB[at]);
         ++at;
-        fragments.apply(mask,c);
+        fragments.apply(mask,d);
         points = pointsOf(mask);
       } else {
         const uint v = sSlotA[at++];
-        colour = over(colour,scaled(c,v&0x1ffffu));
+        colour = blend(d.mode,colour,scaled(d.color,v&0x1ffffu));
         points = v>>17;
       }
       if ((points&1u) != 0u) entity = gDraws[sEnt[s].x+15u];
-      const float f = sKeep[s];
+      const float f = d.keep.x;
       keep *= float4((points&1u) != 0u ? f : 1.0f,(points&2u) != 0u ? f : 1.0f,
                      (points&4u) != 0u ? f : 1.0f,(points&8u) != 0u ? f : 1.0f);
     }
@@ -577,7 +531,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   uint4 y5 = packY5(touching >= 2u ? fragments.mean() : colour,keep);
   if (g.fault != 0u && edges && all(p == uint2(0u))) {
     if (g.fault == 1u) return;
-    y5.x ^= 1u;
+    y5.x ^= 4u;  // more than the one unit that the comparison allows KosmicKrisp
   }
-  writePixel(tile,lid,p,y5,entity);
+  writePixel(tile,lid,p,y5,entity,allOpaque);
 }

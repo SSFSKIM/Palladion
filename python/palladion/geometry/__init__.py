@@ -18,7 +18,9 @@ from .polygram import *  # noqa: F401,F403
 from .polygram import __all__ as _polygram
 from .shape_matchers import *  # noqa: F401,F403
 from .shape_matchers import __all__ as _shape_matchers
+from .shapes import *  # noqa: F401,F403
+from .shapes import __all__ as _shapes
 from .tips import *  # noqa: F401,F403
 from .tips import __all__ as _tips
 
-__all__ = [*_arc, *_line, *_polygram, *_tips, *_shape_matchers, *_frame, *_labeled, *_brace, *_dashed]
+__all__ = [*_arc, *_line, *_polygram, *_tips, *_shape_matchers, *_frame, *_labeled, *_brace, *_dashed, *_shapes]

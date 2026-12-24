@@ -1,8 +1,7 @@
-"""A collection that is one object (a table, a matrix, a brace label: its class sets
-`ONE_OBJECT`) given to a `Flex` or `Grid` is laid out as one item (C3 AD11): the container
-makes a grouping owner over it, whose plain `Group` node the build lays out as one item
-over its subtree, while the author's view stays the object's. A plain collection is still
-a list of items."""
+"""A collection given to a `Flex` or `Grid` (a table, a matrix, a brace label, a group) is
+laid out as one item (C3 AD11): the container makes a grouping owner over it, whose plain
+`Group` node the build lays out as one item over its subtree, while the author's view stays
+the collection's. What the layout then does with a group is in `test_group_items.py`."""
 
 from __future__ import annotations
 
@@ -16,7 +15,7 @@ from palladion.core.nodes import ITEM_ALIGN
 from palladion.ir import schema_fb as fb
 from palladion.layout import Flex, Grid
 from palladion.layout.measure import RecordedLayout, layout_request
-from palladion.mobject import VGroup, using_measure_provider
+from palladion.mobject import Group, VGroup, using_measure_provider
 from palladion.mobject.membership import owner_of, placed_by_layout, to_scene
 from palladion.table.table import Table
 from palladion.tex.brace_label import BraceLabel
@@ -257,7 +256,7 @@ def test_the_object_on_a_scene_without_its_container_is_refused_by_the_kernel() 
     t = table()
     Flex(rect(key="a"), t, key="row")
     s = TL.Scene(fps=30)
-    with pytest.raises(ValueError, match="is a member of Table 't', which is not added with it"):
+    with pytest.raises(ValueError, match="is in Table 't', an item of Flex 'row', which is not added with it: add the Flex"):
         s.add(t)
 
 
@@ -272,35 +271,33 @@ def test_the_object_beside_its_container_on_the_scene_is_drawn_once_with_it() ->
         [alone.comp.Nodes(i).Parent() for i in range(len(alone.keys))]
 
 
-# -- a plain collection, and an object inside one ---------------------------------------------------------
+# -- a group, and an object inside one ----------------------------------------------------------------------
 
-def test_a_plain_collection_gives_its_members_as_items() -> None:
-    a, b = rect(), rect()
-    row = Flex(VGroup(a, b), key="row")
-    assert a.node.parent is row.node and b.node.parent is row.node
-
-
-def test_an_object_inside_a_plain_collection_is_refused_naming_the_way_in() -> None:
-    t = table()
-    with pytest.raises(TypeError, match=r"Table 't', inside VGroup.*one item only when it is given to the container"):
-        Grid(VGroup(rect(), t), columns=2)
-    group = VGroup(rect())
-    row = Flex(group, key="held")
-    with pytest.raises(TypeError, match="one item only when it is given to the container"):
-        group.add(table("t2"))  # the group is held live: its edit settles the row
-    assert len(row.node.children) == 1
-    path = rect()
-    path.add(table("t3"))  # a path with its parts is one item itself, whatever they are
-    assert len(Grid(path, columns=2).node.children) == 1
+def test_a_group_is_one_item_and_its_star_gives_its_members() -> None:
+    a, b = rect(key="a"), rect(key="b")
+    g = VGroup(a, b)
+    row = Flex(g, key="row")
+    (item,) = row.node.children
+    assert item.type_name == "VGroup" and item.key is None and [n.key for n in item.children] == ["a", "b"]
+    row.remove(g)
+    assert [n.key for n in Flex(*g, key="star").node.children] == ["a", "b"]
 
 
-def test_deeply_nested_plain_groups_still_give_their_members() -> None:
+def test_an_object_inside_a_group_is_laid_out_with_it() -> None:
+    t, group = table(), VGroup(rect(key="a"))
+    grid = Grid(VGroup(rect(key="b"), t), group, columns=2)
+    assert [n.key for n in grid.node.children[0].children] == ["b", *pieces(t)]
+    group.add(late := table("t2"))  # the group is held live: its edit settles the grid
+    assert [n.key for n in grid.node.children[1].children] == ["a", *pieces(late)]
+
+
+def test_deeply_nested_groups_are_one_item() -> None:
     a = rect()
     g = a
     for _ in range(500):
         g = VGroup(g)
-    Flex(g, key="deep")
-    assert a.node.parent is not None and a.node.parent.TABLE == "FlexContainer"
+    row = Flex(g, key="deep")
+    assert a.node.parent.parent is row.node
 
 
 # -- copies and pickles ---------------------------------------------------------------------------------------
@@ -482,15 +479,15 @@ def test_f4_a_member_that_is_also_a_piece_of_an_object_is_refused() -> None:
     with pytest.raises(ValueError, match=r"is an item of Flex 'other' and a piece of Table 't2'"):
         t2 = table("t2")
         Flex(t2, t2.get_entries((1, 1)), key="other")
-    with pytest.raises(ValueError, match="and a piece of Table 't'"):
+    with pytest.raises(ValueError, match="is a piece of Table 't' and of VGroup of 1"):
         row.add(VGroup(entry))
     assert row.submobjects == [t, a]
 
 
-def test_f5_an_object_added_to_a_plain_member_is_refused_at_that_add() -> None:
+def test_f5_an_item_added_to_another_is_refused_at_that_add() -> None:
     t, g = table(), VGroup()
     row = Flex(g, t, key="row")
-    with pytest.raises(TypeError, match="one item only when it is given to the container"):
+    with pytest.raises(ValueError, match="Table 't' is an item of Flex 'row' and a piece of VGroup of 1"):
         g.add(t)
     assert g.submobjects == [] and row.submobjects == [g, t]
     row.remove(t)
@@ -504,12 +501,12 @@ def test_f6_an_objects_piece_replacing_the_object_is_one_reversible_change() -> 
     row.submobjects = [entry]
     assert [n.key for n in row.node.children] == ["t.entry.1.1"] and row._item_groups == []
     assert all(n.parent is None for n in t.family_nodes() if n is not entry.node)
-    with pytest.raises(TypeError, match="one item only when it is given to the container"):
-        row.submobjects = [t, VGroup(table("t3"))]  # refused after the group was released: taken back
+    with pytest.raises(TypeError, match="cannot hold a layout"):
+        row.submobjects = [t, Group(Flex(key="in"))]  # refused after the group was released: taken back
     assert [n.key for n in row.node.children] == ["t.entry.1.1"]
     row2 = Flex(t2 := table("t2"), key="row2")
-    with pytest.raises(TypeError, match="one item only when it is given to the container"):
-        row2.submobjects = [VGroup(table("t4"))]
+    with pytest.raises(TypeError, match="cannot hold a layout"):
+        row2.submobjects = [Group(Flex(key="in2"))]
     assert [n.key for n in row2.node.children] == ["t2"] and row2._group_of(t2) is not None
     assert row2.node.children[0].children[0].parent is row2.node.children[0]
 
@@ -652,11 +649,12 @@ def test_f3_an_object_joined_while_an_alias_of_its_piece_is_on_the_scene_is_show
 def test_base_slots_expose_authors_items_not_the_private_owner_or_its_descendants(provider):
     a, b, c = rect(key="a"), rect(key="b"), rect(key="c")
     m = matrix()
-    row = Flex(VGroup(a, b), m, c, key="row")
-    row.layout(b, in_flow=False)
+    g = VGroup(a, b)
+    row = Flex(g, c, m, key="row")
+    row.layout(c, in_flow=False)
     slots = row.base_slots()
-    assert [h for h, box in slots] == [a, m, c]
-    assert [box.origin_x for h, box in slots] == [1, 2, 3]
+    assert [h for h, box in slots] == [g, m]
+    assert [box.origin_x for h, box in slots] == [1, 2]
     assert len(provider.asked) == 1
 
 

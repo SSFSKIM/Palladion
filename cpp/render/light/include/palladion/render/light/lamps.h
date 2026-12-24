@@ -1,0 +1,55 @@
+// Lamps as shaders/light/lamps.slang reads them, made from what a scene states: lux, lumens, radians and metres become
+// pre-exposed light and places relative to the view. Colours are scene-linear and multiply the stated amount.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <span>
+
+namespace palladion::render::light {
+
+using Vec3 = std::array<float, 3>;
+using Matrix = std::array<float, 16>;  // columns, as scene::Mat4
+
+// lamps.slang's Lamp, field for field.
+struct LampRecord {
+  Vec3 at{};
+  std::uint32_t kind = 0;
+  Vec3 x{};
+  float size = 0;
+  Vec3 y{};
+  std::uint32_t flags = 0;
+  Vec3 light{};
+  float unused = 0;
+  friend bool operator==(const LampRecord&, const LampRecord&) = default;
+};
+static_assert(sizeof(LampRecord) == 64);
+
+enum Kind : std::uint32_t { kDirectional, kSun, kRectangle, kSky, kEven, kSphere };
+inline constexpr std::uint32_t kTwoSided = 1;
+
+// What luminance is multiplied by before anything is stored: 1 / (1.2 2^ev100).
+double exposure(double ev100);
+
+// `lux` on a surface that faces it. `angle` is the whole width of its disc in radians; 0 is a direction without a
+// width, whose light has the bits of today's.
+LampRecord directional(Vec3 toward, Vec3 colour, double lux, double angle, double exposure);
+
+// Shines along its local -Z, evenly bright, with `lumens` in all (over both sides when two-sided). `place` takes its
+// local space to view-relative world; its scale counts towards the size. Without an area it gives no light.
+LampRecord rectangle(const Matrix& place, double width, double height, bool two_sided, Vec3 colour, double lumens,
+                     double exposure);
+
+// A ball at `middle` giving `lumens` in all.
+LampRecord sphere(Vec3 middle, double radius, Vec3 colour, double lumens, double exposure);
+
+// Luminances overhead, at the horizon and below it.
+LampRecord sky(Vec3 overhead, Vec3 horizon, Vec3 below, double exposure);
+// One luminance from every side: the environment, a fill.
+LampRecord even(Vec3 luminance, double exposure);
+
+// The table a shader's ILobeTable reads: kLobeCells x kLobeCells cells of 16 bytes, 16 KiB.
+inline constexpr std::uint32_t kLobeCells = 32;
+std::span<const std::uint16_t> lobe_table();
+
+}  // namespace palladion::render::light

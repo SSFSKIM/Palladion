@@ -35,6 +35,7 @@ curve::Path path_data(std::span<const uint8_t> bytes, const std::string& at) {
   flatbuffers::Verifier verifier(bytes.data(), bytes.size());
   if (!verifier.VerifyBuffer<S::PathData>(nullptr)) fail(at, "its PathData resource does not verify");
   const S::PathData* d = flatbuffers::GetRoot<S::PathData>(bytes.data());
+  if (d->widths()) fail(at, "has a line whose width varies, which Tier 0 does not draw");
   std::span<const uint8_t> verbs;
   if (d->verbs()) verbs = {d->verbs()->data(), d->verbs()->size()};
   std::vector<curve::Point> pts;
@@ -100,13 +101,18 @@ void overlay_lists(const S::FrameSnapshot& snap, int width, int height, const Pa
     const S::OverlayStep* step = ov->steps()->Get(si);
     const std::string step_at = "overlay.steps[" + std::to_string(si) + "]";
     if (!step) fail(step_at, "absent");
+    if (step->base()) fail(step_at, "lies on a base, for draws that blend, which Tier 0 does not draw");
+    if (step->groups() && step->groups()->size()) fail(step_at, "holds groups of draws, which Tier 0 does not draw");
     if (!step->draws()) continue;
     for (uint32_t di = 0; di < step->draws()->size(); ++di) {
       const S::Draw2D* d = step->draws()->Get(di);
       const std::string at = step_at + ".draws[" + std::to_string(di) + "]";
       if (!d->transform()) fail(at, "has no transform");
+      if (d->blend())
+        fail(at, std::string("blends by ") + S::EnumNameBlendMode(*d->blend()) + "; Tier 0 draws Normal alone");
       const S::SolidPaint* paint = d->paint_as_SolidPaint();
-      if (!paint || !paint->color()) fail(at, "has no solid paint (Tier 0 in C1 draws solid paints only)");
+      if (!paint && d->paint()) fail(at, "is painted by a gradient; Tier 0 draws solid paints only");
+      if (!paint || !paint->color()) fail(at, "has no solid paint (Tier 0 draws solid paints only)");
       const S::Vec4f& c = *paint->color();
       for (float v : {c.x(), c.y(), c.z(), c.w(), d->opacity()})
         if (!(std::isfinite(v) && v >= 0 && v <= 1)) fail(at, "has a colour or opacity outside [0, 1]");
@@ -123,6 +129,7 @@ void overlay_lists(const S::FrameSnapshot& snap, int width, int height, const Pa
         }
         local = it->second;
       } else if (const S::InlinePath* g = d->geometry_as_InlinePath()) {
+        if (g->widths()) fail(at, "has a line whose width varies, which Tier 0 does not draw");
         std::span<const uint8_t> verbs;
         if (g->verbs()) verbs = {g->verbs()->data(), g->verbs()->size()};
         std::vector<curve::Point> pts;

@@ -98,7 +98,12 @@ WALKS_BUILT_SHAPE = ("MoveAlongPath walks its path's points as they were built, 
 class MoveAlongPath(ManimAnimation):
     """Moves `mobject`'s centre along `path`, from the path's start to its end at the rate
     function of progress. Manim's `interpolate_mobject` applies `rate_func(alpha)` itself,
-    so `lag_ratio` and `reverse_rate_function` reach nothing, as there."""
+    so `reverse_rate_function` reaches nothing, as there, and a `lag_ratio`, which would
+    reach nothing either, is refused."""
+
+    _NO_LAG = ("the subject travels as one, its centre on the path, so a lag starts nothing later; send its members "
+               "along the path one after another as `LaggedStart(*(MoveAlongPath(m, path) for m in group), "
+               "lag_ratio=...)`")
 
     def __init__(self, mobject, path, suspend_mobject_updating: bool = False, **kwargs):
         _handles_only((path,), type(self).__name__)

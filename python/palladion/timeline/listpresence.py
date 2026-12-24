@@ -169,7 +169,7 @@ class Step:
     index: int
     drawn: list
     play: list
-    copies: dict = field(default_factory=dict)  # id(a fade's SDK item) -> its copy's place (`_drawn_and_copies`)
+    copies: dict = field(default_factory=dict)  # id(a fade's SDK item) -> its copy's place (`_Tops.drawn`)
 
 
 @dataclass
@@ -335,9 +335,10 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         out.fact = "an owner's members were edited where Manim's replace kept them"
         return out
 
-    arm = getattr(compiler, "arm", None) not in (None, TREE)  # the drawn sets: what the model's arm draws
-    out.initial = _drawn(sl, root_node) if arm else []
-    if (alone := _part_alone(sl, root_node)) is not None:
+    arm = getattr(compiler, "arm", None) not in (None, TREE, TREE_ONLY)  # the drawn sets: what the model's arm draws
+    tops = _Tops(sl, root_node)
+    out.initial = tops.drawn()[0] if arm else []
+    if (alone := tops.alone()) is not None:
         _stop_part_alone(out, alone, "before the timeline")
         return out
     solved = compiler.model_frames()  # the build's solved frames, where the compile read them (the solve page)
@@ -424,10 +425,10 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         out.reached |= _reached(ev, compiler)
         if ev.kind == "begin" and ev.play is plays:
             out.reached.add((id(played(root)), "begin"))
-        if (alone := _part_alone(sl, root_node)) is not None:
+        if (alone := tops.alone()) is not None:
             _stop_part_alone(out, alone, f"after the {ev.kind} of {_play_name(ev)}")
             return out
-        step = _step(ev, sl, root_node, compiler, arm)
+        step = _step(ev, tops, compiler, arm)
         if step is not None:
             out.steps.append(step)
         if watch is not None:
@@ -543,79 +544,88 @@ def _name(out: Verdicts, nodes) -> None:
         out.named.setdefault(id(n), n)
 
 
-def _part_alone(sl, root_node):
-    """A mobject the model's lists hold whose node is a part below an owner's node, where no
-    entry holds that owner's own handle: `(part, owner's top node)`, else None. Manim draws
-    such a part alone (a remover's subject never on screen, a member its owner's removal left
-    on the list); presence draws an owner's node whole, below it today's visibility (AD17
-    binding 1), so it would draw the owner's other members and not the part: a stop."""
-    fam: list = []
-    for m in SL.list_update(sl.mobjects, sl.foreground_mobjects):
-        fam.extend(sl.get_family(m))
-    whole, parts = set(), {}
-    for h in fam:
-        n = None if isinstance(h, SL.Made) else getattr(h, "node", None)
-        if n is None:
-            continue
-        top = n
-        while top.parent is not None and top.parent is not root_node:
-            top = top.parent
-        if top.parent is None and top.type_name == "Scene" and top is not root_node:
-            continue  # another scene's
-        if top is n:
-            whole.add(id(top))
-        else:
-            parts.setdefault(id(top), (h, top))
-    for tid, got in parts.items():
-        if tid not in whole:
-            return got
-    return None
+class _Tops:
+    """What the top nodes of the model's lists are, asked after every event. An event leaves nearly every entry of the
+    lists as it was, so what an entry's family gives is kept with that family (`SceneList._family_list`)."""
 
+    def __init__(self, sl, root_node):
+        self.sl, self.root, self.of = sl, root_node, {}  # id(entry) -> (its family, `_entry`'s answer)
 
-def _drawn(sl, root_node) -> list:
-    """The top nodes the model's lists draw now, in paint order (each at its last place):
-    Manim's renderer draws `list_update(mobjects, foreground_mobjects)`, the scene list
-    without its foreground entries and then the whole foreground in its order."""
-    return _drawn_and_copies(sl, root_node)[0]
+    def _entries(self) -> list:
+        out = []
+        for m in SL.list_update(self.sl.mobjects, self.sl.foreground_mobjects):
+            family = self.sl._family_list(m)
+            kept = self.of.get(id(m))
+            if kept is None or kept[0] is not family:
+                kept = self.of[id(m)] = family, self._entry(family)
+            out.append(kept[1])
+        return out
 
+    def _entry(self, family) -> tuple:
+        """`(whole, parts, places)` of a family: the ids of the top nodes it holds the own handles of; by the id of
+        any other top node, the first part below it (`alone`); and what it draws by key, each at its last place
+        (`drawn`)."""
+        whole, parts, places = set(), {}, {}
+        for h in family:
+            if isinstance(h, SL.Made):
+                if h.kind == "copy" and isinstance(h.animation, SL.FadeTransform) \
+                        and getattr(h.animation, "item", None) is not None:
+                    places.pop(id(h), None)
+                    places[id(h)] = None, id(h.animation.item)
+                continue
+            n = getattr(h, "node", None)
+            if n is None:
+                continue
+            top = n
+            while top.parent is not None and top.parent is not self.root:
+                top = top.parent
+            if top.parent is None and top.type_name == "Scene" and top is not self.root:
+                continue  # another scene's
+            if top is n:
+                whole.add(id(top))
+            else:
+                parts.setdefault(id(top), (h, top))
+            places.pop(id(top), None)
+            places[id(top)] = top, None
+        return whole, {tid: part for tid, part in parts.items() if tid not in whole}, places
 
-def _drawn_and_copies(sl, root_node) -> tuple[list, dict]:
-    """`_drawn`, and where each open fade's copy draws among those top nodes: by its SDK
-    item's id, the top node drawn just below it (None: below them all). Manim's
-    `FadeTransform` plays `Group(source, target.copy())` (transform.py:846), which the play's
-    begin appends to the scene list (`Scene.add`, scene.py:509-514); the camera draws the
-    families of `list_update(mobjects, foreground_mobjects)` with each object at its last
-    place (`extract_mobject_family_members`, `remove_list_redundancies`: family.py,
-    iterables.py:257). So the copy draws at its group's place, and its source at the source's
-    last place: directly below the copy where nothing later holds the source, above it where
-    the foreground or a later entry does."""
-    fam: list = []
-    for m in SL.list_update(sl.mobjects, sl.foreground_mobjects):
-        fam.extend(sl.get_family(m))
-    place: dict = {}
-    for k, h in enumerate(SL._remove_list_redundancies(fam)):
-        if isinstance(h, SL.Made) and h.kind == "copy" and isinstance(h.animation, SL.FadeTransform) \
-                and getattr(h.animation, "item", None) is not None:
-            place[("copy", id(h.animation.item))] = None
-            continue
-        n = None if isinstance(h, SL.Made) else getattr(h, "node", None)
-        if n is None:
-            continue
-        top = n
-        while top.parent is not None and top.parent is not root_node:
-            top = top.parent
-        if top.parent is None and top.type_name == "Scene" and top is not root_node:
-            continue  # another scene's
-        place.pop(id(top), None)
-        place[id(top)] = top
-    drawn, copies, below = [], {}, None
-    for key, top in place.items():
-        if top is None:
-            copies[key[1]] = below
-        else:
-            drawn.append(top)
-            below = top
-    return drawn, copies
+    def alone(self):
+        """A mobject the model's lists hold whose node is a part below an owner's node, where no
+        entry holds that owner's own handle: `(part, owner's top node)`, else None. Manim draws
+        such a part alone (a remover's subject never on screen, a member its owner's removal left
+        on the list); presence draws an owner's node whole, below it today's visibility (AD17
+        binding 1), so it would draw the owner's other members and not the part: a stop."""
+        got, parts = self._entries(), {}
+        for _, some, _ in got:
+            for tid, part in some.items():
+                parts.setdefault(tid, part)
+        return next((part for tid, part in parts.items() if not any(tid in whole for whole, *_ in got)), None)
+
+    def drawn(self) -> tuple[list, dict]:
+        """The top nodes the model's lists draw now, in paint order (each at its last place):
+        Manim's renderer draws `list_update(mobjects, foreground_mobjects)`, the scene list
+        without its foreground entries and then the whole foreground in its order. And where each
+        open fade's copy draws among them: by its SDK item's id, the top node drawn just below it
+        (None: below them all). Manim's `FadeTransform` plays `Group(source, target.copy())`
+        (transform.py:846), which the play's begin appends to the scene list (`Scene.add`,
+        scene.py:509-514); the camera draws the families of `list_update(mobjects,
+        foreground_mobjects)` with each object at its last place (`extract_mobject_family_members`,
+        `remove_list_redundancies`: family.py, iterables.py:257). So the copy draws at its group's
+        place, and its source at the source's last place: directly below the copy where nothing
+        later holds the source, above it where the foreground or a later entry does."""
+        place: dict = {}
+        for *_, some in self._entries():
+            for key, got in some.items():
+                place.pop(key, None)
+                place[key] = got
+        drawn, copies, below = [], {}, None
+        for top, copied in place.values():
+            if top is None:
+                copies.setdefault(copied, below)
+            else:
+                drawn.append(top)
+                below = top
+        return drawn, copies
 
 
 def _sdk_items(animations) -> list:
@@ -687,11 +697,11 @@ def _reached(ev, compiler) -> set:
     return {(id(x), at) for x in items if x is not None}
 
 
-def _step(ev, sl, root_node, compiler, arm: bool = True) -> Step | None:
+def _step(ev, tops, compiler, arm: bool = True) -> Step | None:
     edge = _edge(ev, compiler)
     if edge is None:
         return None
-    drawn, copies = _drawn_and_copies(sl, root_node) if arm else ([], {})
+    drawn, copies = tops.drawn() if arm else ([], {})
     return Step("frame" if ev.kind == "frame" else ev.kind, edge[0], "end" if edge[1] == "end" else "start",
                 ev.index, drawn, _sdk_items(ev.play.animations), copies)
 

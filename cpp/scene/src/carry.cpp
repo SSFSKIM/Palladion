@@ -17,7 +17,7 @@ namespace {
 using C = S::ReadChannel;
 
 /// Validation's allow-list under the view group (validate.cpp check_view_group): groups, 2D draws,
-/// trackers and layout containers, Screen content all.
+/// trackers, definitions and layout containers, Screen content all.
 bool allowed_under_group(const eval::NodePrep& p) {
   switch (p.kind) {
     case S::NodeKind::Group:
@@ -26,6 +26,15 @@ bool allowed_under_group(const eval::NodePrep& p) {
     case S::NodeKind::Equation:
     case S::NodeKind::Glyph:
     case S::NodeKind::Tracker:
+    case S::NodeKind::GradientStop:
+    case S::NodeKind::StopList:
+    case S::NodeKind::LinearGradient:
+    case S::NodeKind::RadialGradient:
+    case S::NodeKind::SoftPicture:
+    case S::NodeKind::ImagePaint:
+    case S::NodeKind::Shader:
+    case S::NodeKind::ShaderValue:
+    case S::NodeKind::Table:
     case S::NodeKind::FlexContainer:
     case S::NodeKind::GridContainer:
       return p.embedding == S::Embedding::Screen;

@@ -94,3 +94,20 @@ def test_a_group_of_live_views_reads_its_members_boxes_as_the_live_group_does() 
     assert "Min" in str(got[0]) and "-2" in str(got[0])
     with pytest.raises(NotImplementedError, match="points"):  # a read of points stays refused
         M.VGroup(a.live, b.live).get_all_points()
+
+
+def test_a_views_private_attributes_hold_views_of_its_family_alone() -> None:
+    """What a view copies of its handle: a handle anywhere but in a private attribute as its view, there only one of the
+    family (a private attribute may keep another's handle); a later value again, one unchanged not."""
+    part, other, icon = square(), square(), square()
+    whole = M.VGroup(part)
+    whole.name, whole.icon, whole._first, whole._other, whole._pair = "w", icon, part, other, [part, other]
+    views = whole.animate._views
+    v = views.view(whole)
+    assert v.name == "w" and v.icon is views.view(icon) and v._first is views.view(part) and v._other is other
+    assert v._pair == [views.view(part), other] and v._made_from["_pair"] is whole._pair
+    made = v._made_from
+    v.__dict__.update(name="own", icon=None)
+    whole._other, whole.size, whole.late = part, 3, icon
+    views._bind(v, whole, dict(whole.__dict__), made)
+    assert (v.name, v.icon) == ("own", None) and v._other is views.view(part) and v.size == 3 and v.late is views.view(icon)

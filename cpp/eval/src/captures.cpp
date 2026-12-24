@@ -75,13 +75,14 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
   geometry_track_.assign(node_count, -1);
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> preds;
   for (const Predecessor& p : predecessors) preds[{p.track, p.clip}] = p.predecessor;
+  const std::vector<char> reading = reading_nodes(graph);
   // The reads an expression reaches, live or captured (out of range left to validation).
   auto split = [&](const std::vector<std::uint32_t>& roots, std::vector<std::uint32_t>* live,
                    std::vector<std::uint32_t>* captured) {
     std::vector<std::uint32_t> in_range;
     for (std::uint32_t o : roots)
       if (o < graph.nodes.size()) in_range.push_back(o);
-    for (std::uint32_t r : reads_of(graph, in_range)) {
+    for (std::uint32_t r : reads_of(graph, in_range, reading)) {
       if (!reads || r >= reads->size()) continue;
       if (!reads->Get(r)->captured())
         live->push_back(r);
@@ -588,10 +589,7 @@ std::shared_ptr<const EvaluatedPath> points_of(const SceneEvaluator::Impl& e, co
   if (n.geometry.kind == NodeGeometry::Kind::Path) return n.geometry.path;
   const S::PathData* data = e.nodes[i].path_data_at(n);  // a Glyph's chosen item's (C3 AD9)
   if (n.geometry.kind != NodeGeometry::Kind::PathResource || data == nullptr) return nullptr;
-  auto out = std::make_shared<EvaluatedPath>();
-  if (data->verbs()) out->verbs.assign(data->verbs()->begin(), data->verbs()->end());
-  if (data->points()) out->points.assign(data->points()->begin(), data->points()->end());
-  return out;
+  return std::make_shared<EvaluatedPath>(evaluated_path(*data));
 }
 
 /// Node i's transform into its embedding's coordinates: its world transform for

@@ -36,7 +36,6 @@ std::unique_ptr<S::FrameSnapshotT> snapshot() {
   s->view->background = std::make_unique<S::Vec3f>(0, 0, 0);
   s->view->frame_size = std::make_unique<S::Vec2f>(14.2f, 8);
   s->tier1 = std::make_unique<S::Tier1SectionT>();
-  s->tier1->environment = std::make_unique<S::Vec3f>();
   s->overlay = std::make_unique<S::OverlaySectionT>();
   s->overlay->steps.push_back(std::make_unique<S::OverlayStepT>());
   return s;

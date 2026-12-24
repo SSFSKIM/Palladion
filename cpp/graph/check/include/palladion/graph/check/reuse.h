@@ -88,6 +88,7 @@ struct Subject {
   const void* data = nullptr;                                // InstanceContext::frame
   std::function<const void*(std::int32_t offset)> data_at;  // InstanceContext::frame_at
   CapacityTable* capacities = nullptr;                       // InstanceContext::capacities
+  std::vector<InstanceContext::Context> contexts = {};       // InstanceContext's
 };
 
 /// Holds the delivery of what is submitted with it: every segment's hook waits while it is closed, and the layer settles
@@ -129,7 +130,7 @@ struct Answered {
   std::vector<std::uint32_t> asked_split;   // ProductRequest::split
   std::vector<std::uint32_t> stored_split;  // the split the product is bound at (the request's where it was published)
   bool elided = false;                      // ProductAnswer::elided
-  bool hosted = false;                      // ProductAnswer::hosted
+  bool hosted = false;                      // Instance::hosts
   std::weak_ptr<gpu::Product> held;         // Read and Publish: the product bound
 };
 

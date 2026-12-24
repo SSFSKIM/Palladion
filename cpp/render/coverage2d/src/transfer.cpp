@@ -159,10 +159,14 @@ Picture composite(uint32_t width,uint32_t height,std::span<const std::span<const
       auto count=uint32_t(end-start);
       const float weight=divide_count(float(count),uint32_t(steps.size()));
       const float a=from_half(uint16_t(state[1]>>16));
+      std::array<float,3> over;
+      for (int k=0;k<3;++k) over[k]=from_half(uint16_t(state[k/2]>>(16*(k%2))));
+      const bool none=a==0 && over==std::array<float,3>{}, light=std::ranges::any_of(over,[&](float o) { return o>a; });
       for (int k=0;k<3;++k) {
-        float o=from_half(uint16_t(state[k/2]>>(16*(k%2))));
+        const float o=over[k];
         float b=divide_count(sum[k],count);
-        float v=a==0 ? b : a==1 ? decode(o) : decode(o+(1-a)*encode(b));
+        const float all=o+(1-a)*encode(b);
+        float v=none ? b : a==1 ? decode(o) : decode(light ? std::min(all,1.f) : all);
         color[k]+=weight*v;
       }
     }

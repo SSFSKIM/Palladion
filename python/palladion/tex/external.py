@@ -178,6 +178,12 @@ def page(eq):
         script = invocation.scene_script()
         if script is None:
             raise _cold(eq, call_site(), "no scene lock selected")
+        from palladion.runner import FlagError, main_flags
+
+        try:  # measured before `run` reads the flags: `--scene` names the lock directory too
+            script = invocation.named(script, main_flags(strict=False).scene)
+        except FlagError:  # run reports it
+            pass
         bind([eq], script, BlobStore.default(), compile_missing=False, site=call_site())
     return eq.node._tex_page
 

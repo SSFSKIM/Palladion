@@ -59,6 +59,19 @@ class Reads:
         self._items = {} if compiler is None else {
             id(iv): item for item in compiler.items if (iv := compiler.intervals.get(id(item))) is not None}
 
+    def rows(self, key, make) -> tuple[list, object]:
+        """What `make(reads)` measures of `key`, a part: arrays with a row for each set of the values it
+        follows, and what else it says. A kind of `Reads` that is asked at many sets keeps them."""
+        return make(self)
+
+    def once(self, key, make):
+        """What `make()` gives, which a kind of `Reads` may keep."""
+        return make()
+
+    def mark(self, key, name: str, parts, room) -> Mark:
+        """`mark_of`, which a kind of `Reads` may keep."""
+        return mark_of(name, parts, self, room)
+
     def _in_turn(self, a, b) -> bool:
         """Whether clip `a` is known to be over when `b` starts."""
         a, b = self._items.get(id(a.interval)), self._items.get(id(b.interval))
@@ -335,14 +348,18 @@ def _placed(part) -> tuple[list[list], bool]:
 def _swept(part, reads: Reads, room=None) -> tuple[np.ndarray, bool, float]:
     """A part's points, `(values, points, 2)`, whether they are the corners of an outline, and how
     far it can be from them at another value (`room` given)."""
-    groups, corners = _placed(part)
-    if not groups:
-        return np.zeros((1, 0, 2)), corners, 0.
-    out, slack = zip(*[reads.swept(g, room=room) if room is not None else
-                       (reads.over(g).reshape(-1, len(g) // 2, 2), 0.) for g in groups])
-    n = max(map(len, out))
-    return np.concatenate([a if len(a) == n else np.concatenate([a, np.repeat(a[-1:], n - len(a), axis=0)])
-                           for a in out], axis=1), corners, max(slack)
+    def make(reads):
+        groups, corners = _placed(part)
+        if not groups:
+            return [np.zeros((1, 0, 2))], (corners, 0.)
+        out, slack = zip(*[reads.swept(g, room=room) if room is not None else
+                           (reads.over(g).reshape(-1, len(g) // 2, 2), 0.) for g in groups])
+        n = max(map(len, out))
+        return [np.concatenate([a if len(a) == n else np.concatenate([a, np.repeat(a[-1:], n - len(a), axis=0)])
+                                for a in out], axis=1)], (corners, max(slack))
+
+    (points,), more = reads.rows(part, make)
+    return points, *more
 
 
 def _runs(points: np.ndarray, corners: bool) -> list[np.ndarray]:
@@ -368,6 +385,11 @@ def _joined(points: np.ndarray) -> list[np.ndarray]:
 def _traced(curve, reads: Reads, room=None):
     """A curve given by a formula: each of its pieces at points along it, `(values, along, 2)`, as
     it stands in the scene, with how far it can be from them at another value (`room` given)."""
+    pieces, slack = reads.rows(curve, lambda reads: tuple(map(list, zip(*_pieces_of(curve, reads, room)))))
+    return zip(pieces, slack)
+
+
+def _pieces_of(curve, reads: Reads, room):
     node = curve.node
     row = np.array([[*node.components[:2], 0.]], dtype=object)
     try:

@@ -289,9 +289,12 @@ class MockAdapter:
             text = call.spec["text"]
             n = len(text)
             samples = int((SECONDS_PER_CHAR * n + Decimal("0.1")) * SAMPLE_RATE)
-            level = 200 + seed[0]
+            # Each half wave has a level of its own from the seed: one level for the whole sound made two takes the same
+            # bytes once in 256.
             pcm = b"".join(
-                int(level if (i // 40) % 2 else -level).to_bytes(2, "little", signed=True) for i in range(samples)
+                int(level if (i // 40) % 2 else -level).to_bytes(2, "little", signed=True)
+                for i in range(samples)
+                for level in (200 + seed[(i // 40) % len(seed)],)
             )
             alignment = {
                 "characters": list(text),

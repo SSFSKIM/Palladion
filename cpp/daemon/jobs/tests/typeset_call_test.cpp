@@ -372,9 +372,19 @@ std::int32_t held(const PldTsRequest* requests, std::size_t count, PldTsResults*
   while (!g_release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
   return pld_typeset_batch(requests, count, out);
 }
-std::size_t the_second(const PldTsRequest*, std::uint32_t* indices, std::size_t) {
-  indices[0] = 1;
+std::size_t the_second(const PldTsRequest*, std::uint32_t* indices, std::size_t cap) {
+  if (cap) indices[0] = 1;
   return 1;
+}
+// One whose requests wait for the library's threads for four times the limit, and are then set.
+std::atomic<int> g_waits{0};
+std::int32_t held_a_while(const PldTsRequest* requests, std::size_t count, PldTsResults** out) {
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  return pld_typeset_batch(requests, count, out);
+}
+std::size_t none(const PldTsRequest*, std::uint32_t*, std::size_t) {
+  ++g_waits;
+  return 0;
 }
 
 TEST(TypesetCall, ACallThatDoesNotEndIsReportedByWhatItIsSettingAndItsStageStops) {
@@ -398,6 +408,17 @@ TEST(TypesetCall, ACallThatDoesNotEndIsReportedByWhatItIsSettingAndItsStageStops
   EXPECT_NE(said.find("did not end within 0.05 s"), std::string::npos) << said;
   EXPECT_NE(said.find("x^2"), std::string::npos) << said;
   EXPECT_EQ(said.find(";"), std::string::npos) << "only the one it is setting: " << said;
+
+  // The wait for the library's threads, which other calls keep, is not the call's.
+  detail::set_typeset_call(&held_a_while, &none);
+  said.clear();
+  std::optional<ir::PackageBuild> waiting = ir::PackageBuild::from_wire(p.wire(), d);
+  {
+    const detail::HangReport hang(&report);
+    EXPECT_TRUE(jobs::typeset_stage(*waiting, d));
+  }
+  EXPECT_EQ(said, "");
+  EXPECT_GT(g_waits, 0);
 
   // One that ends in time is reported by nobody.
   detail::set_typeset_call(nullptr);

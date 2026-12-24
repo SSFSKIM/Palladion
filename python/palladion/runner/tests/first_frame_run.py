@@ -11,7 +11,7 @@ from palladion import runner
 from palladion.timeline import solve
 
 
-def render_key(self, package, preset, size, index):
+def render_key(self, package, preset, size, index, renderer=""):
     self.report["jobs"].append({"job": "keys", "ok": True})
     return json.loads(subprocess.run([solve.tool(), "keys", str(package), "--frames", f"{index}:{index + 1}"],
                                      capture_output=True, text=True, check=True).stdout)["frame_key"]

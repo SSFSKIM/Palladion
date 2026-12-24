@@ -43,7 +43,6 @@ Scene::Scene(std::uint32_t width, std::uint32_t height, std::uint32_t steps) : w
   cam->far = 1000.0f;
   snap_.view->steps.push_back(std::move(cam));
   snap_.tier1 = std::make_unique<S::Tier1SectionT>();
-  snap_.tier1->environment = std::make_unique<S::Vec3f>(0.0f, 0.0f, 0.0f);
   overlay_.resize(steps);
 }
 

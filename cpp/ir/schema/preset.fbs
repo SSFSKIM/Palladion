@@ -19,7 +19,7 @@ table PresetSettings {
   output_height:uint (id: 1);
   samples_3d:uint (id: 2);
   shutter_steps:uint (id: 3);
-  view_transform:string (id: 4);     // e.g. "AgX", "ACES 2.1"
+  view_transform:string (id: 4);     // e.g. "AgX": over each package's own look; empty for those (palladion/ir/look.h)
   output_transform:string (id: 5);   // e.g. "sRGB"
   expr_evaluator:ExprEvaluator (id: 6);
   tier0_mode:Tier0Mode (id: 7);

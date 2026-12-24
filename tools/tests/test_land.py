@@ -181,6 +181,8 @@ def test_commits_on_main_that_touch_only_docs_do_not_force_a_retest(world):
     world.green(head)
     write(world.main, "docs/notes.md", "more notes\n")
     world.commit(world.main, "docs only")
+    write(world.main, "CLAUDE.md", "a rule for agents\n")
+    world.commit(world.main, "the root's CLAUDE.md, which nothing reads")
     sh("git", "push", "-q", "origin", "main", cwd=world.main)
     r = world.land(wt, "a")
     assert r.returncode == 0, r.stderr

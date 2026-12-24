@@ -75,7 +75,7 @@ class _ZRefused(NotImplementedError):
 
 
 def _z_refused(name: str) -> _ZRefused:
-    return _ZRefused(f"{name}: a 3D curve (z set) needs Curve3D, which is not evaluated yet")
+    return _ZRefused(f"{name}: a curve that leaves the plane (its z is not 0) is a P.Curve3D(function, t_range=...), or ax.plot_parametric_curve of a P.ThreeDAxes")
 
 
 def _planar(p, name: str) -> tuple:
@@ -284,7 +284,7 @@ class ParametricFunction(Mobject):
         self._init_style(**style)
 
     def _init_style(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
-                    stroke_width=None, *, color=None, z_index=0) -> None:
+                    stroke_width=None, *, color=None, z_index=0, blend: str = "normal", shadow=None, glow=None) -> None:
         """VMobject's keywords and defaults (the current theme's paint)."""
         theme = current_theme()
         self.set_color(theme.color if color is None else color, family=False)
@@ -293,6 +293,7 @@ class ParametricFunction(Mobject):
                         theme.stroke_opacity if stroke_opacity is None else stroke_opacity, family=False)
         if z_index:
             self.z_index = z_index
+        self._first_effects(shadow, glow, blend)
 
     # -- the node ------------------------------------------------------------------------
     def _boundary_times(self) -> list:
@@ -407,6 +408,13 @@ class ParametricFunction(Mobject):
                 rows.append((float(x), float(y)))
         return SampledCurve(lambda i: rows[int(i)], (0, len(rows) - 1), len(rows), key=key, type_name=name,
                             **stroke)
+
+    def _settle_form(self, compiler) -> None:
+        """Settles nothing: says of a filled curve the engine would fill in pieces."""
+        if isinstance(self.node, CoreCurve):
+            from ._area_edge import check_fill
+
+            check_fill(self, compiler)
 
     # -- the reveal (C3 AD8; the kernel's `_reveal`, V5's reveals) -------------------------
     def _has_own_points(self) -> bool:

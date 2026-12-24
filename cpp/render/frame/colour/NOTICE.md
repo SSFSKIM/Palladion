@@ -10,7 +10,8 @@ beside this file):
   columns);
 - the log2 range `AgxMinEv` = −12.47393 and `AgxMaxEv` = 4.026069;
 - the coefficients of the polynomial fit `agxDefaultContrastApprox`, which
-  `make_agx_contrast.py` evaluates into the table `agx_contrast.spi1d`.
+  `make_agx_contrast.py` evaluates into the table `agx_contrast.spi1d` and, to the power of 1.2,
+  into `agx_film_contrast.spi1d`.
 
 What changed: the numbers are arranged as OpenColorIO transforms (matrices, ranges, a log, a 1D
 table, an exponent), the polynomial is sampled into a 4096-entry table, and the conversions

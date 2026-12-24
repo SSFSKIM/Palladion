@@ -58,17 +58,14 @@ float div_rn(float a, float b) {
   return pack_f32(sign, uint(Q64), ea - eb - int(sh), hc, r != 0u);
 }
 
-// a/b as div_rn rounds it, for normal a, b and quotient (else div_rn). The
+// a/b as div_rn rounds it, for normal a or zero, and normal b and quotient. The
 // native quotient may be 2.5 ulp off, so the 24-bit quotient taken from it
 // is within 4 and the integer remainder, below 2^27, settles it.
-float divide(float a, float b) {
-  if (a == 0.0f) return div_rn(a,b);
-  const uint ua = asuint(a), ub = asuint(b);
-  const int ea = int((ua>>23)&255u), eb = int((ub>>23)&255u);
+float divideNormal(float a, float b) {
+  const uint ua = asuint(a), ub = asuint(b), sign = (ua^ub)&0x80000000u;
   const uint ma = (ua&0x7fffffu)|0x800000u, mb = (ub&0x7fffffu)|0x800000u;
   const uint sh = ma >= mb ? 23u : 24u;
-  const int e = ea-eb-int(sh)+150;
-  if (ea == 0 || eb == 0 || ea == 255 || eb == 255 || e < 1 || e > 253) return div_rn(a,b);
+  const int e = int((ua>>23)&255u)-int((ub>>23)&255u)-int(sh)+150;
   uint q = uint(float(ma)/float(mb)*(sh==23u ? 8388608.0f : 16777216.0f));
   int r = int((ma<<sh) - q*mb);
   [ForceUnroll] for (uint i=0u; i<5u; ++i) {
@@ -76,7 +73,15 @@ float divide(float a, float b) {
     else if (r >= int(mb)) { q += 1u; r -= int(mb); }
   }
   if (2*r > int(mb) || (2*r == int(mb) && (q&1u) != 0u)) q += 1u;
-  return asfloat(((ua^ub)&0x80000000u) | ((uint(e-1)<<23)+q));  // q's leading bit, or a carry, steps the exponent
+  return asfloat(a == 0.0f ? sign : sign | ((uint(e-1)<<23)+q));  // q's leading bit, or a carry, steps the exponent
+}
+// The same of any.
+float divide(float a, float b) {
+  const int ea = int((asuint(a)>>23)&255u), eb = int((asuint(b)>>23)&255u);
+  const uint ma = asuint(a)&0x7fffffu, mb = asuint(b)&0x7fffffu;
+  const int e = ea-eb+(ma >= mb ? 127 : 126);
+  if (a == 0.0f || ea == 0 || eb == 0 || ea == 255 || eb == 255 || e < 1 || e > 253) return div_rn(a,b);
+  return divideNormal(a,b);
 }
 
 float sqrt_rn(float x) {

@@ -43,6 +43,7 @@ from palladion.ir import schema_fb as fb
 from .frame import add, authored, frame_of
 from .membership import scene_linear
 from .handle import Mobject, _guard_edit, is_view
+from .slots import in_slot
 from .stepping import guard_score
 from .values import is_expr
 from .vector import VectorFamily
@@ -395,8 +396,13 @@ class Typeset(VectorFamily, Mobject):
         build refuses here."""
 
     def _in_container(self) -> bool:
+        """Whether a layout says where this stands: an item out of the flow stands by itself, unless
+        a pose puts it in the flow, whose slot it has from the start (`slots.to_slot`)."""
         p = self.node.parent
-        return p is not None and p.KIND in _CONTAINERS
+        if p is None or p.KIND not in _CONTAINERS:
+            return False
+        item = self.node.layout_item
+        return item is None or item.get("in_flow", True) or in_slot(self)
 
     def _typeset_frame(self):
         """The node's transform, centred on the ink box at first need, as Manim centres.

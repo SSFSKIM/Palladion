@@ -330,6 +330,7 @@ name = "pld-svg-compare"
 version = "0.0.0"
 dependencies = [
  "resvg",
+ "skrifa",
 ]
 
 [[package]]

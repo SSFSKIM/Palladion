@@ -1,6 +1,11 @@
 // What P6's kernels share: the pushed block, the bins' accessors, the output.
+// With FOLDS a step's tiles were folded (bin_layout.h, "Groups"): the entries of one can be cut, the draws can lie on a
+// base, and tiles without transparency say so. What P6 is left of such a step are solid draws of normal blending.
 #pragma once
-#include "coverage2d_arith.slang"
+#ifndef FOLDS
+#define FOLDS 0
+#endif
+#include "coverage2d_paint.slang"
 #include "coverage2d_bin_float.slang"
 #include "overlay_record.slang"
 #include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/bin_layout.h"
@@ -13,6 +18,7 @@ struct FinePush {
   uint4* pixels;  // motion.overlay.v2: 256 a tile, those of the tiles drawn here
   uint4* tiles;   // and a record a tile
   uint* pattern;
+  uint* cover;  // of a step with groups (bin_layout.h)
   uint width, height, hard, fault, writeIds, zero;
   DescriptorHandle<WTexture2D<uint>> ids;
 };
@@ -39,14 +45,43 @@ uint2 pixelOf(uint tile, uint lid) {
   uint tx = cU(C_TX);
   return 16u*uint2(tile%tx,tile/tx) + uint2(lid&15u,lid>>4);
 }
+// The entries of a tile, which folding can have cut. Then they lie in paint order.
+struct Entries {
+  uint first, n;
+  bool ordered;
+};
+Entries entriesOf(uint tile) {
+  Entries e;
+  e.first = gWork[at(R_TOFF,1u,tile,0u)];
+#if FOLDS
+  const uint w = gWork[at(R_TCNT,1u,tile,0u)];
+  e.n = w&0xffffu;
+  e.ordered = (w&G2_ORDERED) != 0u;
+#else
+  e.n = gWork[at(R_TOFF,1u,tile+1u,0u)]-e.first;
+  e.ordered = false;
+#endif
+  return e;
+}
+// Whether folding took a tile of R_TLIST from P6: it has one value after all, or is held.
+bool folded(uint tile) { return FOLDS != 0 && (gWork[at(R_TCNT,1u,tile,0u)]&(G2_FLAT|G2_HELD)) != 0u; }
 uint placeOf(uint tile) { return 256u*tile; }
 void writeId(uint2 p, uint entity) {
   if (g.writeIds != 0u && p.x < g.width && p.y < g.height) g.ids.Store(p,entity);
 }
-void writePixel(uint tile, uint lid, uint2 p, uint4 y5, uint entity) {
-  g.pixels[placeOf(tile)+lid] = y5;
+void writePixel(uint tile, uint lid, uint2 p, uint4 y5, uint entity, bool opaque) {
+  if (opaque) ((uint2*)(g.pixels+placeOf(tile)))[lid] = y5.xy;
+  else g.pixels[placeOf(tile)+lid] = y5;
   writeId(p,entity);
 }
+// The colour that the draws lie on; its alpha is none where they lie on nothing.
+uint4 baseColor() { return FOLDS != 0 ? uint4(cU(C_BASE),cU(C_BASE+1),cU(C_BASE+2),cU(C_BASE+3)) : uint4(0u); }
+float baseKeep() { return FOLDS != 0 && cU(C_BASE+3) != 0u ? 0.0f : 1.0f; }
+// Whether all of a tile is opaque, whose shown entries begin with `solid`: a draw that covers it, or none.
+bool opaqueTile(uint draw, bool solid) {
+  return FOLDS != 0 && (cU(C_BASE+3) != 0u || (solid && (gDraws[draw*G2_DRAW_WORDS+10u]&2u) != 0u));
+}
+uint whatOf(uint db) { return PAINTS != 0 ? gDraws[db+10u]>>8 : 0u; }  // PAINT_WHAT's word
 // Four raw premultiplied channels. Add the rounding bit only after
 // conversion: adding .5 to a float above 2^23 can change an exact integer.
 uint4 fixedColor(uint db) {

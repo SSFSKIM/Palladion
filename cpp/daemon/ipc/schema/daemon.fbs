@@ -16,6 +16,7 @@ table Hello {
   build_id: string;  // the engine build id the client expects, 64 lowercase hex digits
   protocol: string;  // SHA-256 of this file and measure.fbs, 64 lowercase hex digits
   client: string;    // free text for the daemon's log (program and pid)
+  no_edit: bool;     // nobody waits for a picture of what it asks for: no master gives way to it
 }
 
 // The daemon's answer when the build and the protocol match.
@@ -65,7 +66,8 @@ table Withdraw {
   request: uint64;
 }
 
-// Daemon to client: the request is queued; `ahead` jobs run or wait before it.
+// Daemon to client: the request is queued; `ahead` jobs run or wait before it in its lane
+// (jobs.h, Lane). With 0 it starts at once; in a lane of several workers it may with more.
 table Queued {
   request: uint64;
   ahead: uint32;
@@ -75,10 +77,10 @@ table Queued {
 // and from the end of each turn it sends, to the first byte of the daemon's next frame:
 // only while the daemon holds the turn (a session's Call hands the turn to the client).
 // The job runs only once this whole frame is written to its client's socket, so a
-// client that reads no Started knows its job ran nothing. The serial worker admits a job
-// only after the previous worker job's Result has begun to be written to that client's
+// client that reads no Started knows its job ran nothing. A worker takes its next job
+// only after its previous job's Result has begun to be written to that client's
 // socket, so a client whose deadline passes with any byte of its next frame received has
-// it coming. A session job gives up the worker at its first Call and is then parked
+// it coming. A session job gives up its worker at its first Call and is then parked
 // beside it, so another client's job may run on a parked job's time (contract Y8).
 table Started {
   request: uint64;

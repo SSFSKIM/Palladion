@@ -54,24 +54,27 @@ def test_the_recorded_costs_are_the_pages():
 
 
 def test_the_recorded_files_are_the_pages():
-    record = json.loads((suite.ROOT/"perf/c11/film-files.json").read_text())
+    record = json.loads(film.RECORD.read_text())
     page = (suite.ROOT/"perf/c11/film.md").read_text()
-    sizes, kinds = ("1920x1080", "3840x2160"), ("film", "alone")
-    edits = {(size, kind): [record[kind][size]["rows"][f"edit-{s}"] for s in film.SHOTS] for size in sizes for kind in kinds}
-    def stated(row):
-        return [float(c.split()[0]) for c in next(l for l in page.splitlines() if l.startswith(f"| {row} |")).split("|")[2:-1] if c.strip() != "–"]
-    def first(size, kind):
-        rows = record[kind][size]["rows"]
-        return rows["first"]["wall_s"] if kind == "film" else sum(rows[f"first-{s}"]["wall_s"] for s in film.SHOTS)
-    assert stated("from nothing") == pytest.approx([first(*at) for at in edits], abs=.6)
-    for row, pick in (("after one shot's edit, median", median), ("the quickest edit", min), ("the slowest edit", max)):
-        assert stated(row) == pytest.approx([pick(r["wall_s"] for r in rows) for rows in edits.values()], abs=.051), row
-    assert stated("nothing changed") == pytest.approx([record["film"][s]["rows"]["again"]["wall_s"] for s in sizes], abs=.051)
-    parts = dict([("chunk plan", "plan_s"), ("draw and encode", "draw_s"), ("the SDK's compile", "script_s"), ("build job", "build_s"), ("join", "join_s")])
-    for row, field in parts.items():
-        assert stated(row) == pytest.approx([median(r[field] for r in edits["1920x1080", k]) for k in kinds], abs=.051), row
-    rest = [median(r["wall_s"] - sum(r[f] for f in parts.values()) for r in edits["1920x1080", k]) for k in kinds]
-    assert stated("the scripts, Python's start and exit") == pytest.approx(rest, abs=.051)
+    assert "\n".join(film.tables(record)) == "\n\n".join(p.strip("\n") for p in page.split("\n\n") if p.startswith("| Seconds"))
+    said = " ".join(page.replace("*", "").split())
+    def whole(landing, kind, *names):
+        return [round(x, 1 if x < 9.5 else None) for x in film.seconds(record[landing][kind]["1920x1080"]["rows"], *names)]
+    assert "takes {} to {} s from its scripts to a finished 1080p file, and {} s after an edit".format(*whole("47th", "list", "first", "whole", "median")) in said
+    assert "it took {} s and {} s. So".format(*whole("old", "film", "first", "median")) in said
+    assert "one long scene it takes {} to {} s, and {} after an edit".format(*whole("47th", "film", "whole", "first", "median")) in said
+    takes = record["47th"]["list"]["3840x2160"]["takes"]
+    edits = [median(takes[f"edit-{s}"][i] for s in film.SHOTS) for i in range(3)]
+    assert "{:.1f} to {:.1f} s from nothing, {:.1f} to {:.1f} for the median edit".format(min(takes["first"]), max(takes["first"]), min(edits), max(edits)) in said
+    shares = {size: [r["draw_s"]/r["wall_s"] for r in (record["47th"]["list"][size]["rows"][f"edit-{s}"] for s in film.SHOTS) if r["rendered"] > 1000] for size in film.PRESETS}
+    assert len(shares["1920x1080"]) == 4 and .22 < min(shares["1920x1080"]) and max(shares["1920x1080"]) < .31 and round(max(shares["3840x2160"]), 1) == .4
+    def alone(landing):
+        rows = record[landing]["alone"]["1920x1080"]["rows"]
+        return round(sum(rows[f"first-{s}"]["wall_s"] for s in film.SHOTS)), round(median(rows[f"edit-{s}"]["wall_s"] for s in film.SHOTS), 1)
+    assert "took {} s from nothing and {} s after an edit on the old renderer, and {} s and {} s at".format(*alone("old"), *alone("46th")) in said
+    drawn = [record["old"][kind]["1920x1080"]["rows"] for kind in ("film", "alone")]
+    assert "took it {} s in the film and {} s in the shots alone".format(
+        round(drawn[0]["first"]["draw_s"]), round(sum(drawn[1][f"first-{s}"]["draw_s"] for s in film.SHOTS))) in said
 
 
 @needs_tools
@@ -103,6 +106,21 @@ def test_keys_taken_in_stretches_are_the_whole_videos():
         assert film.keys(built.film, 625, 3) == film.keys(built.film, 625, 1)
 
 
+@needs_takes
+def test_the_edits_of_the_sound_move_the_lines_after_or_change_one(tmp_path):
+    names, lines = ("recap_native", "worked", "physics"), {}
+    for name, how in dict(before={}, longer=dict(longer=30), words=dict(words=True)).items():
+        (tmp_path/name).mkdir()
+        film.stage(tmp_path/name, names, form="list", **how)
+        lines[name] = json.loads((tmp_path/name/"film.json").read_text())["narration"]
+    at = lambda name, *keys: [tuple(n[k] for k in keys) for n in lines[name]]
+    assert [b - a for (a,), (b,) in zip(at("before", "frame"), at("longer", "frame")) if a >= 1439] == [30]*sum(n["frame"] >= 1439 for n in lines["before"])
+    assert at("words", "frame") == at("before", "frame")
+    changed = [(a, b) for a, b in zip(lines["before"], lines["words"]) if a != b]
+    (a, b), = changed
+    assert a["take"] != b["take"] and a["text"] != b["text"]
+
+
 def test_a_timed_run_needs_the_compiled_sdk(tmp_path):
     script = tmp_path/"scene.py"
     script.write_text("import json, pathlib, sys\nout = pathlib.Path(sys.argv[sys.argv.index('--out') + 1]); out.mkdir()\n"
@@ -112,17 +130,37 @@ def test_a_timed_run_needs_the_compiled_sdk(tmp_path):
         film.finish(script, tmp_path/"out", None, "1920x1080")
 
 
+@needs_tools
+@needs_takes
+def test_every_shot_of_the_list_is_the_shot_alone():
+    """All eleven, those that set a timeline and those that play."""
+    with film.Built(film.SHOTS, form="list") as built:
+        for name, _, frames in built.spans():
+            assert film.keys(built.placed(name), frames, 4) == film.keys(built.package(name), frames, 4), name
+
+
+@needs_tools
+@needs_takes
+def test_a_shot_of_a_list_is_the_same_wherever_it_stands():
+    """`physics` reads the clock: in one scene with another shot before it, it gives other frames."""
+    names = ("recap_native", "physics")
+    with film.Built(names, form="list") as built, film.Built(names, form="list", alone=False, longer=10) as longer:
+        plan = json.loads(built.film.read_text())
+        assert [(s["name"], s["first"], s["end"]) for s in plan["shots"]] == [("recap_native", 0, 1439), ("physics", 0, 1110)]
+        assert longer.placed("physics").read_bytes() == built.placed("physics").read_bytes()
+        held = film.keys(longer.placed("recap_native"), 1449, 4)
+        assert held[:1439] == film.keys(built.package("recap_native"), 1439, 4) and set(held[1439:]) == {held[1438]}
+
+
 def test_the_new_renderers_film_is_what_the_page_says():
     record, page = (suite.ROOT/"perf/c11/film-master.json").read_text(), (suite.ROOT/"perf/c11/film.md").read_text()
     record = json.loads(record)
     wall = {p: {t: median(v) for t, v in turns.items()} for p, turns in record["master"]["wall_s"].items()}
-    assert "| 182 s | 26.1 s | **19.6 s** |" in page and [round(wall[p]["again"], 1) for p in ("present", "loop", "n5")] == [181.9, 26.1, 19.6]
-    assert "| 183 s | 27.9 s | 21.6 s |" in page and [round(wall[p]["first"], 1) for p in ("present", "loop", "n5")] == [183.2, 27.9, 21.6]
+    assert "in 19.6 s\nwhere the old one took 182, and in 1.1 times" in page and [round(wall[p]["again"], 1) for p in ("present", "n5")] == [181.9, 19.6]
     alone = json.loads(gzip.decompress(renderer_transfer.RECORD.read_bytes()))["master-1080p"]
     alone = [alone[n.removesuffix("_native")] for n in film.SHOTS]
     assert sum(s["frames"] for s in alone) == record["master"]["frames"]
-    assert "| 61 s | 24.0 s | 17.6 s |" in page
-    assert [round(sum(mean(s["seconds"][p]["again"]) for s in alone), 1) for p in ("present", "loop", "n5")] == [61.2, 24.0, 17.6]
+    assert round(wall["n5"]["again"]/sum(mean(s["seconds"]["default"]["again"]) for s in alone), 1) == 1.1
     pictures = record["pictures"]
     assert pictures["compared"] == 20271 and (pictures["least_db"], round(pictures["median_db"])) == (50.31, 66)
     assert round(1 - pictures["bytes"]["loop"]/pictures["bytes"]["today"], 2) == .04

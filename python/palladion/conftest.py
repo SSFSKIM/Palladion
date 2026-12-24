@@ -2,13 +2,14 @@
 the test and restored after it, so the factory `import palladion` registers (the runner's
 `default_measure_provider`, which reaches a daemon) is never asked by accident, and a
 provider a test sets does not outlive it. A test that needs the import-time factory asks for
-`import_time_factory`."""
+`import_time_factory`. And a script that a test began and did not hand over ends with the test, so
+the next one's reads are not answered from it."""
 
 from __future__ import annotations
 
 import pytest
 
-from palladion.mobject import typeset as _typeset
+from palladion.mobject import plain_reads as _plain_reads, typeset as _typeset
 
 # What importing the SDK registered, read once here, before any test module is collected
 # (a test module importing something that registers later cannot pass for it).
@@ -23,6 +24,7 @@ def _measure_slot_emptied():
         yield
     finally:
         _typeset._factory, _typeset._provider = saved
+        _plain_reads.HOOK[0] = None
 
 
 @pytest.fixture

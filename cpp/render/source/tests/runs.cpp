@@ -2,8 +2,8 @@
 // first those the scene proves and then those the descriptions' digests show, as the daemon passes them. The bytes and
 // the frame key of every frame have to be the same. Prints the positions, the frames and the time of each, and how many
 // frames equal the one before, by their bytes, that no run of either kind covers.
-//   pld-source-runs PACKAGE WIDTH HEIGHT STEPS[/ANGLE] [FIRST COUNT [RGBA]]
-// ANGLE: the shutter's length in degrees, 360 when not given.
+//   pld-source-runs PACKAGE WIDTH HEIGHT STEPS[/ANGLE[/two]] [FIRST COUNT [RGBA]]
+// ANGLE: the shutter's length in degrees, 360 when not given; `two`: from two views, where the 3D moves (engine.shutter).
 // RGBA: a file for the bytes of the first drawing, one frame after another. On Mesa's CPU driver, or the device that
 // $PALLADION_GPU_ADAPTER names.
 #include <chrono>
@@ -23,6 +23,7 @@
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/shutter.h"
 
 namespace {
 using namespace palladion;
@@ -34,13 +35,13 @@ void require(bool ok, const std::string& message) {
   if (!ok) throw std::runtime_error(message);
 }
 
-loop::EngineJob prepare(gpu::Device& d, U width, U height, const eval::Shutter& shutter, const ir::Hash& build) {
+loop::EngineJob prepare(gpu::Device& d, U width, U height, const eval::Shutter& shutter, bool two_views, const ir::Hash& build) {
   return source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
     preset.settings->output_width = width;
     preset.settings->output_height = height;
     preset.settings->shutter_steps = shutter.steps;
     preset.settings->shutter_angle = shutter.angle;
-  });
+  }, {.two_views = two_views});
 }
 
 struct Frame {
@@ -78,7 +79,7 @@ std::vector<Frame> draw(gpu::Device& device, const loop::EngineJob& base, const 
   std::vector<std::int64_t> asked(count);
   std::iota(asked.begin(), asked.end(), first);
   auto source = std::make_shared<source::PackageSource>(workers, std::move(asked), base.registry, base.preset, engine.residents(),
-                                                        graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
+                                                        graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, !base.preset->group(view3d::kShutter).empty()},
                                                         source::ViewBounds::Whole, positions, keys);
   std::vector<Frame> out(count);
   media::LoopRawSinkOptions raw;
@@ -112,7 +113,7 @@ std::vector<Frame> draw(gpu::Device& device, const loop::EngineJob& base, const 
 }  // namespace
 
 int main(int argc, char** argv) try {
-  require(argc == 5 || argc == 7 || argc == 8, "usage: pld-source-runs PACKAGE WIDTH HEIGHT STEPS[/ANGLE] [FIRST COUNT [RGBA]]");
+  require(argc == 5 || argc == 7 || argc == 8, "usage: pld-source-runs PACKAGE WIDTH HEIGHT STEPS[/ANGLE[/two]] [FIRST COUNT [RGBA]]");
   const auto number = [&](int i) { return std::stol(argv[i]); };
   ir::Diagnostics diag;
   auto scene = scene::OpenedScene::open_file(argv[1], diag);
@@ -131,7 +132,7 @@ int main(int argc, char** argv) try {
   auto device = gpu::Device::create(options, &why);
   require(device != nullptr, why);
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());
-  const loop::EngineJob base = prepare(*device, width, height, shutter, build);
+  const loop::EngineJob base = prepare(*device, width, height, shutter, std::string_view(argv[4]).ends_with("/two"), build);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
   using enum source::Positions;
   std::FILE* rgba = argc == 8 ? std::fopen(argv[7], "wb") : nullptr;

@@ -1,0 +1,16 @@
+[package]
+name = "pld-svg-judge"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "SVG files as resvg draws them."
+
+[[bin]]
+name = "pld-svg-judge"
+path = "main.rs"
+
+# A package of its own: resvg as published, without palladion_vector's patch to usvg.
+[dependencies]
+resvg = "=0.51.0"
+
+[workspace]

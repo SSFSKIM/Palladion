@@ -51,6 +51,9 @@ struct StepUniforms {
 };
 static_assert(sizeof(StepUniforms) == 352 && sizeof(StepUniforms) <= kUniformStride);
 
+/// The light of the section at a shutter step, times the exposure: env, lightDir, lightE and how many lamps.
+void light_uniforms(const schema::Tier1Section& t, std::uint32_t step, double exposure, StepUniforms& u);
+
 struct DrawRecord {
   float mvp[16];
   float model[16];

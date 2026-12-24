@@ -641,13 +641,16 @@ class Materializer:
     def scope(self, project: str, scene: str, lock_dir: str | os.PathLike[str], *, record: bool = True) -> None:
         """C6-D6's project rule for a lock directory this invocation would write, before any
         reservation or lock write: the ``palladion.json`` above it names ``project``
-        (``PROJECT_NOT_FOUND`` otherwise), its ``lock.json``, when present, names ``project``
-        and ``scene``, and it is the one lock directory the ledger knows for ``(project,
+        (``PROJECT_NOT_FOUND`` otherwise), it is named ``<scene>.lock``, its ``lock.json``, when
+        present, names ``project`` and ``scene``, and it is the one lock directory the ledger knows for ``(project,
         scene)``, compared relative to the project root, so that checkouts of one project
         share it and a second place inside one is refused (``PROJECT_MISMATCH``). With
         ``record``, the first lock directory of a scene is remembered."""
         LockDirectory(lock_dir).refuse_headerless()  # as given: the path a write will create at, before anything is recorded
         path = Path(os.path.realpath(lock_dir))
+        if path.name != scene + ".lock":  # its build would not read what is bound there
+            raise MaterializerError(PROJECT_MISMATCH, f"{path.name} is scene {path.name.removesuffix('.lock')}'s lock "
+                                    f"directory; scene {scene}'s is {scene}.lock, beside its script", str(path))
         found = project_of_directory(path.parent)
         if found.id != project:
             raise MaterializerError(
@@ -719,12 +722,8 @@ class Materializer:
 
     def _scope_existing(self, lock: LockDirectory) -> None:
         """``scope`` for a command that names only a lock directory (import, prune): it exists with a
-        header (``LOCK_INVALID``), and its name is its scene's (``<scene>.lock``)."""
+        header (``LOCK_INVALID``)."""
         header = lock.header()
-        if lock.path.name != header["scene"] + ".lock":
-            raise MaterializerError(PROJECT_MISMATCH, f"lock.json names scene {header['scene']}, but the directory is "
-                                    f"{lock.path.name}, which is scene {lock.path.name.removesuffix('.lock')}'s",
-                                    str(lock.header_path))
         self.scope(header["project"], header["scene"], lock.path)
 
     # --- materialize --------------------------------------------------------------

@@ -189,27 +189,6 @@ bool simpleArc(uint pp,uint base,uint n,gc x,gc y) {
   }
   return k==15u;
 }
-// 64 counts below 2^32, bit by bit.
-struct Counter {
-  uint2 bits[32];
-  uint used;
-  [mutating] void reset() {
-    for (uint b=0u; b<32u; ++b) bits[b]=uint2(0u);
-    used=0u;
-  }
-  // 2^b more where `where` is set
-  [mutating] void add(uint b, uint2 where) {
-    for (; b<32u && any(where!=uint2(0u)); ++b) {
-      const uint2 carry = bits[b]&where;
-      bits[b] ^= where;
-      where = carry;
-      used = max(used,b+1u);
-    }
-  }
-  [mutating] void addAll(uint v) {
-    for (uint b=0u; b<32u && (v>>b)!=0u; ++b) if (((v>>b)&1u)!=0u) add(b,uint2(~0u));
-  }
-};
 void solvePixel(uint s,uint pp,uint ntq,int64_t Kq,gc x,gc y,uint rule) {
   uint base = sBase[s];
   bool listed = ntq<=8u;
@@ -246,7 +225,7 @@ void solvePixel(uint s,uint pp,uint ntq,int64_t Kq,gc x,gc y,uint rule) {
     const uint slot = base+(listed ? sTL[pp*8u+i] : i);
     const int4 points = raw_at(slot);
     if (!listed && !meets(edge_of(points),x,x+G2_GRID,y,y+G2_GRID)) continue;
-    const Pair r = pair(line_of(points-origin.xyxy),int2(0));
+    const Pair r = pairAny(line_of(points-origin.xyxy),int2(0));
     if (r.negative) down.add(0u,r.mask);
     else up.add(0u,r.mask);
   }
@@ -262,7 +241,9 @@ void solvePixel(uint s,uint pp,uint ntq,int64_t Kq,gc x,gc y,uint rule) {
 void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   if (failed()) return;
   const uint t = g.hard != 0u ? g.report[K_HARD+3u+group.x]&0xffffffu : gWork[at(R_TLIST,1u,group.x,0u)];
-  const uint base = gWork[at(R_TOFF,1u,t,0u)], n = gWork[at(R_TOFF,1u,t+1u,0u)] - base;
+  if (g.hard == 0u && folded(t)) return;
+  const Entries of = entriesOf(t);
+  const uint base = of.first, n = of.n;
   const uint2 p = pixelOf(t,lid);
   const gc L = gc(p.x & ~15u)*G2_GRID, top = gc(p.y & ~15u)*G2_GRID;
   if (lid < 64u) {
@@ -270,7 +251,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     sSX[lid] = int(xy&65535u);
     sSY[lid] = int(xy>>16);
   }
-  if (lid==0u) sCut=0;
+  if (lid==0u) sCut=0u;
   sFirst[lid] = 0xffffffffu;
   if (lid == 0u) sQN = 0u;
   sCx[lid] = 0u;
@@ -287,8 +268,11 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   }
   GroupMemoryBarrierWithGroupSync();
   for (uint i = lid; i < n; i += 256u) {  // rank sort: draws are distinct within a tile
-    uint k = sKey[i], rank = 0u;
-    for (uint j = 0u; j < n; ++j) rank += sKey[j] < k ? 1u : 0u;
+    uint k = sKey[i], rank = i;
+    if (!of.ordered) {
+      rank = 0u;
+      for (uint j = 0u; j < n; ++j) rank += sKey[j] < k ? 1u : 0u;
+    }
     sOrd[rank] = i;
   }
   GroupMemoryBarrierWithGroupSync();
@@ -316,6 +300,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   }
   GroupMemoryBarrierWithGroupSync();
   const uint cut = sCut;
+  const bool allOpaque = opaqueTile(sDraw[cut],sCnt[cut] == 0u);
   // complexity: two different edged entries meeting a pixel make it complex
   if (sEdged >= 2u) {
     const uint total = sSegPre[n];
@@ -333,16 +318,16 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   }
 
   const bool complex = sCx[lid]!=0u;
-  uint4 sc=uint4(0u);
+  uint4 sc=baseColor();
   Fragments fr;
-  if (complex) fr.reset();
-  float4 tr = float4(1.0f);
+  if (complex) fr.reset(sc);
+  float4 tr = float4(baseKeep());
   uint entity=0u, buf=0u;
   bool touched=false;
   for (uint s=cut; s<n; ++s) {
     const uint db=sDraw[s]*G2_DRAW_WORDS, flags=gDraws[db+10u], rule=flags&1u;
-    const uint4 fx = fixedColor(db);
-    const float om = 1.0f-asfloat(gDraws[db+14u]);
+    const Drawn one = solidOf(fixedColor(db),1.0f-asfloat(gDraws[db+14u]),whatOf(db));
+    const float om = one.keep.x;
     const uint cnt=sCnt[s];
     uint cov = 65536u, bits = 15u;
     uint2 M = uint2(0xffffffffu, 0xffffffffu);
@@ -426,9 +411,9 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       buf ^= 1u;
     }
     if (complex) {
-      if (mask) fr.apply(M,fx);
-      else if (cov!=0u) fr.applyAll(fx);
-    } else if (cov!=0u) sc=over(sc,scaled(fx,cov));
+      if (mask) fr.apply(M,one);
+      else if (cov!=0u) fr.applyAll(one);
+    } else if (cov!=0u) sc=blend(one.mode,sc,scaled(one.color,cov));
     if ((bits&1u)!=0u) {
       entity=gDraws[db+15u];
       tr.x*=om;
@@ -440,7 +425,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   uint4 y5=packY5(complex ? fr.mean() : sc,tr);
   if (g.fault!=0u && touched && all(p==uint2(0u))) {
     if (g.fault==1u) return;
-    y5.x ^= 1u;
+    y5.x ^= 4u;  // more than the one unit that the comparison allows KosmicKrisp
   }
-  writePixel(t,lid,p,y5,entity);
+  writePixel(t,lid,p,y5,entity,allOpaque);
 }

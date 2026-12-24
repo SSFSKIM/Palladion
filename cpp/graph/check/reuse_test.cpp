@@ -39,11 +39,11 @@ class Trace : public ::testing::TestWithParam<gpu::DeviceClass> {
 TEST_P(Trace, ReuseEqualsRenderingAgain) {
   std::vector<std::vector<std::uint8_t>> captures;
   reuse_arm(ex_, false, &captures);
-  // The last twelve are hosted_ids' three frames, the picture and three planes of ids each.
+  // The last twenty are hosted_ids' five frames, the picture and three planes of ids each.
   ASSERT_GT(captures.size(), 100u);
   for (std::size_t k = 0; k < captures.size(); ++k) {
     const std::size_t from_end = captures.size() - k;
-    EXPECT_EQ(captures[k].size(), from_end > 12 || from_end % 4 == 0 ? 64u * 64 * 16 : 64u * 64 * 4) << k;
+    EXPECT_EQ(captures[k].size(), from_end > 20 || from_end % 4 == 0 ? 64u * 64 * 16 : 64u * 64 * 4) << k;
   }
 }
 
@@ -56,9 +56,9 @@ TEST_P(Trace, ReuseEqualsRenderingAgainUnderTheFill) {
 TEST_P(Trace, OtherFrames) {
   std::vector<std::vector<std::uint8_t>> captures;
   other_frames_arm(ex_, false, &captures);
-  // Six frames alone, in order, shuffled, and in the two shards of each of five boundaries; and with each neighbour in
-  // turn another picture, of which the six windows hold 2, 3, 4, 4, 3 and 2.
-  EXPECT_EQ(captures.size(), 8u * 6 + 18);
+  // Six frames alone, in order and shuffled, each twice, and in the two shards of each of five boundaries; and with each
+  // neighbour in turn another picture, of which the six windows hold 2, 3, 4, 4, 3 and 2.
+  EXPECT_EQ(captures.size(), 10u * 6 + 18);
 }
 
 // The comparison, given less than it needs, says so by name.

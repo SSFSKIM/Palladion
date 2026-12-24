@@ -1,0 +1,57 @@
+{
+ "expr_surface": {
+  "frames": 540,
+  "1080": {
+   "least_db": 70.4,
+   "worst": 12
+  },
+  "2160": {
+   "least_db": 76.3,
+   "worst": 10
+  }
+ },
+ "foundation_seams": {
+  "frames": 1696,
+  "1080": {
+   "least_db": 69.5,
+   "worst": 12
+  },
+  "2160": {
+   "least_db": 74.4,
+   "worst": 9
+  }
+ },
+ "cube_shell": {
+  "frames": 180,
+  "1080": {
+   "least_db": 95.3,
+   "worst": 1
+  },
+  "2160": {
+   "least_db": 95.1,
+   "worst": 1
+  }
+ },
+ "volume": {
+  "frames": 1103,
+  "1080": {
+   "least_db": 68.5,
+   "worst": 11
+  },
+  "2160": {
+   "least_db": 75.1,
+   "worst": 16
+  }
+ },
+ "classroom": {
+  "frames": 300,
+  "1080": {
+   "least_db": 105.1,
+   "worst": 1
+  },
+  "2160": {
+   "least_db": 108.1,
+   "worst": 1
+  }
+ }
+}

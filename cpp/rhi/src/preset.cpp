@@ -1,6 +1,7 @@
 // Pass variants and the render preset (C1 FD8).
 #include "palladion/rhi/preset.h"
 
+
 #include <algorithm>
 #include <cstdio>
 #include <map>
@@ -82,7 +83,6 @@ std::optional<schema::PresetT> builtinPreset(std::string_view name, const Varian
         p.settings->output_height = b.height;
         p.settings->samples_3d = 4;
         p.settings->shutter_steps = 1;
-        p.settings->view_transform = "AgX";
         p.settings->output_transform = "sRGB";
         p.settings->expr_evaluator = b.evaluator;
         p.settings->tier0_mode = schema::Tier0Mode::Hybrid64;

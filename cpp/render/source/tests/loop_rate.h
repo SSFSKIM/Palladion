@@ -421,7 +421,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
     std::vector<std::int64_t> frames(n);
     std::iota(frames.begin(), frames.end(), std::int64_t(start));
     return std::make_shared<PackageSource>(workers, std::move(frames), base.registry, base.preset, engine.residents(),
-        graph::TodayRoots{{surface ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole,
+        graph::TodayRoots{{surface ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, arm.ends_with("views2") || arm.ends_with("views2-"), arm.ends_with("lit")}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole,
         Positions::Frames);
   };
   {
@@ -431,8 +431,8 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
       auto frame = preload->describe(0, i);
       if (!frame->refusal.empty()) throw std::runtime_error(frame->refusal);
       if (i >= warm) {
-        local += frame->context->local();
-        single += frame->context->single_run();
+        local += frame->contexts[0]->local();
+        single += frame->contexts[0]->single_run();
       }
     }
     std::cerr << arm << " preflight: " << count << " frames, local folds=" << local

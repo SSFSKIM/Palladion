@@ -91,11 +91,17 @@ if [ "$(uname -s)" = Darwin ]; then
   fi
 elif command -v nvidia-smi > /dev/null; then
   # A query that fails reads "?", so an empty list ("none") is a list that was read.
-  if g=$(nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader,nounits 2> /dev/null); then
-    g=$(echo "$g" | tr -d ' ' | paste -sd'+' -)
-  else
-    g='?'
-  fi
+  # The lock changes hands the moment a job ends, and the driver's utilization is an average over what was still
+  # running then: before a start, wait up to ten seconds for a number to come down. A tenant's stays up.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if g=$(nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader,nounits 2> /dev/null); then
+      g=$(echo "$g" | tr -d ' ' | paste -sd'+' -)
+    else
+      g='?'
+    fi
+    if [ "$edge" != --before ] || ! [[ "+$g" =~ \+([6-9]|[1-9][0-9]+), ]]; then break; fi
+    sleep 1 || exit 76
+  done
   if raw=$(nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader,nounits 2> /dev/null); then
     a=$(echo "$raw" | tr -d ' ' | while IFS=, read -r pid mib; do
       [ -n "$pid" ] && echo "$pid:$(ps -o comm= -p "$pid" 2> /dev/null || echo '?'):$mib"; done | paste -sd'+' -)

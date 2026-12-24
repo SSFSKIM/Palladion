@@ -28,9 +28,13 @@
 //    alphas = 1 - ordered product of (1 - paint alpha) at each point.
 //    The last draw covering point zero supplies the current entity, even
 //    if zero. Never recover these point results from area colour.
+//  * A gradient has one colour a pixel, and a blend its own sum (paint.h).
+//    A step that lies on a base starts from it, with point alphas of one.
+//  * Groups, clips and masks: groups.h.
 // See record.h for X2. Background, shutter fold and output encoding
 // follow this boundary, even when a kernel elides the physical store.
 #pragma once
+#include "palladion/render/coverage2d/groups.h"
 #include "palladion/render/coverage2d/last_map.h"
 #include "palladion/render/coverage2d/record.h"
 #include "palladion/render/tier0/display_list.h"
@@ -60,19 +64,26 @@ struct OracleEntry {
 };
 using OracleBins = std::vector<std::vector<OracleEntry>>;
 
+// Off: every isolated group stays a level, for checking that folding changes no
+// picture. Not a picture's own option.
+enum class Folding { On, Off };
+
 class Model {
  public:
   explicit Model(t0::ThreadPool& pool) : pool_(pool) {}
   // Demand: empty or a byte per tile, nonzero requests its complete sidecar.
   // Maps: empty (each draw's transform as it is) or one per draw, which
-  // then takes the transform's place.
+  // then takes the transform's place. Paints: a display list knows solid
+  // colours alone; where given, these are the draws' paints, and the list's
+  // alpha says only which draws are there.
   void render(const t0::DisplayList&, Output&, std::span<const uint8_t> demand = {}, float tolerance = 0.05f,
-              std::span<const LastMap> maps = {});
+              std::span<const LastMap> maps = {}, const Paints* paints = nullptr, Folding folding = Folding::On);
 
   OracleBins bins(const t0::DisplayList&, std::span<const LastMap> maps = {}, float tolerance = .05f);
 
  private:
-  void run(const t0::DisplayList&, Output&, std::span<const uint8_t>, float, std::span<const LastMap>, OracleBins*);
+  void run(const t0::DisplayList&, Output&, std::span<const uint8_t>, float, std::span<const LastMap>, const Paints*, Folding,
+           OracleBins*);
   t0::ThreadPool& pool_;
 };
 

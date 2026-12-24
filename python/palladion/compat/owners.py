@@ -63,7 +63,7 @@ FAMILY_CHILD = {
     ("methods", "layers"): "V3-M3",  # paint order by z_index, then by introduction: M3's paint slots
     ("methods", "scene-tree"): "V3",
     ("methods", "sections"): "V3-marks",
-    ("methods", "sound"): "V3-marks",
+    ("methods", "sound"): "C7",
     ("methods", "anim"): "V3-M3",
     ("methods", "camera2d"): "V7",
     ("methods", "background"): "V7",
@@ -73,8 +73,8 @@ FAMILY_CHILD = {
     ("scenes", "Scene: tree"): "V3",
     ("scenes", "Scene: plays"): "V3",
     ("scenes", "Scene: layers"): "V3-M3",
-    ("scenes", "Scene: marks"): "V3-marks",  # sections, sounds, subcaptions: marks and assets M3 did not build
-    ("scenes", "Scene: sound"): "V3-marks",
+    ("scenes", "Scene: marks"): "V3-marks",  # sections and subcaptions: marks M3 did not build
+    ("scenes", "Scene: sound"): "C7",
     ("scenes", "VectorScene: vectors"): "V7",
     ("scenes", "LinearTransformationScene: transforms"): "V7",
     ("animate", "animate-place"): "V3-M3",
@@ -297,9 +297,10 @@ EXTRA = [
 
 # Texts the generated table exports beside its rows, by name, for a raiser outside the table
 # (V7's `CameraFrame` raises SAVE_STATE_FRAME for `save_state` and `Restore`: the general
-# `Restore` row's text speaks of a mobject on screen and a copy, which the frame has neither).
+# `Restore` row's text speaks of a mobject on screen).
 TEXTS = {
     "SAVE_STATE_FRAME": "`save_state` and `Restore` on the camera frame raise MANIM_IDIOM. Keep the centre and height "
                         "to come back to (`c, h = frame.get_center(), frame.height`) and play "
-                        "`frame.animate.move_to(c).set(height=h)`.",
+                        "`frame.animate.move_to(c).set(height=h)`, or keep `saved = frame.copy()` and play "
+                        "`Transform(frame, saved)`: both come back to the frame as the plays so far left it.",
 }

@@ -20,16 +20,28 @@ struct Motion : testing::Test {
     preset.output_height = 100;
     preset.shutter_steps = 3;
     view->steps.resize(1);
-    scene3->draws.resize(2);
-    for (auto& draw : scene3->draws) draw.model.resize(1);
+    hold(draws);
     frame.view = view;
     frame.scene3 = scene3;
     frame.overlay.resize(1);
   }
+  /// The frame's draws, a run of the first and one of the second.
+  scene::BlockArray<scene::Draw3> draws{still(), still()};
+  static scene::Draw3 still() {
+    scene::Draw3 d;
+    d.model.resize(1);
+    return d;
+  }
+  void hold(const scene::BlockArray<scene::Draw3>& of) {
+    scene3->runs.clear();
+    scene3->draw_count = 0;
+    for (const auto& d : of) scene3->add(scene::make_run3({d}));
+  }
 };
 
 TEST_F(Motion, VisitsOnlyMoversAndIncludesOldAndIntermediateFootprints) {
-  scene3->draws[1].model.resize(3);
+  draws[1].model.resize(3);
+  hold(draws);
   Region poses{{3, 1, 5, 6}, {94, 2, 100, 7}, {8, 2, 15, 5}};
   U calls = 0;
   auto c = changes(frame, preset, [&](size_t i, Region& out) {
@@ -63,8 +75,9 @@ TEST_F(Motion, CameraMotionIsIndependentOfResidentDraws) {
 
 TEST_F(Motion, NoBoundsOrDeformationForcesWhole) {
   auto offscreen = [](size_t, Region&) { return true; };
-  auto& d = scene3->draws[0];
+  auto& d = draws[0];
   d.model.resize(3);
+  hold(draws);
   EXPECT_TRUE(changes(frame, preset, offscreen).backdrop.empty());
   EXPECT_EQ(changes(frame, preset, {}).backdrop, full);
   EXPECT_EQ(changes(frame, preset, [](size_t, Region&) { return false; }).composite, full);
@@ -72,15 +85,15 @@ TEST_F(Motion, NoBoundsOrDeformationForcesWhole) {
   d.kind = scene::Draw3::Kind::Kernel;
   d.kernel.leaf_count = 2;
   d.kernel.params.resize(6);
+  hold(draws);
   EXPECT_EQ(changes(frame, preset, offscreen).backdrop, full);
 }
 
 // A pixel no draw or card reaches at any pose is the background at every pose. View and Scene3
-// have one background, environment and light list for the whole shutter; a per-step one would
-// break this, and needs the full path.
+// have one background for the whole shutter, and light that varies within it is a change of the
+// whole frame; a background per step would break this, and needs the full path.
 TEST_F(Motion, MovingCameraChangesOnlyWhatSomeDrawOrCardReaches) {
   static_assert(std::is_same_v<decltype(scene::View::background), scene::Vec3>);
-  static_assert(std::is_same_v<decltype(scene::Scene3::environment), scene::Vec3>);
   view->steps.resize(3);
   scene3->cards.resize(1);
   scene3->cards[0].plane.resize(3);
@@ -108,6 +121,27 @@ TEST_F(Motion, MovingCameraChangesOnlyWhatSomeDrawOrCardReaches) {
   scene3->cards.clear();
   view->steps.resize(2);
   EXPECT_EQ(changes(frame, preset, at).backdrop, full);
+}
+
+// What a lamp, the sky or the fill gives may fall anywhere.
+TEST_F(Motion, LightThatVariesWithinTheShutterChangesTheWholeFrame) {
+  const auto nowhere = [](size_t, Region&) { return true; };
+  scene::Lamp sun;
+  sun.value.values = {{{0, 0, 1}, {}, {1, 1, 1}, 3}, {{0, 1, 0}, {}, {1, 1, 1}, 3}};
+  scene3->lamps = {sun};
+  scene3->lamps[0].value.values.resize(1);
+  EXPECT_TRUE(changes(frame, preset, nowhere).composite.empty());
+  sun.value.steps = {0, 1, 1};
+  scene3->lamps = {sun};
+  EXPECT_EQ(changes(frame, preset, nowhere).backdrop, full);
+  scene3->lamps.clear();
+  scene3->sky.values = {{{1, 1, 1}, {}, {}}, {{2, 1, 1}, {}, {}}};
+  scene3->sky.steps = {0, 1, 0};
+  EXPECT_EQ(changes(frame, preset, nowhere).backdrop, full);
+  scene3->sky = {};
+  scene3->fill.values = {{0, 0, 0}, {1, 1, 1}};
+  scene3->fill.steps = {0, 0, 1};
+  EXPECT_EQ(changes(frame, preset, nowhere).backdrop, full);
 }
 
 // Random boxes under perspective, at one to four poses from a slow drift to a jump: every vertex a

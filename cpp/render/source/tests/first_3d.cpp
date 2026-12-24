@@ -154,6 +154,9 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
               const fs::path& out, U first, U count, const media::VideoFormat& format, U steps,
               std::string_view mode, const ir::Hash& build, std::string_view arm, U pool, U window, U queueMs, U ahead) {
   source::Parts parts;
+  parts.under = !arm.ends_with("views2-");
+  parts.two_views = !parts.under || arm.ends_with("views2");
+  parts.lit = arm.ends_with("lit");
   if (arm == "regions") parts.reads = regions::ViewReads::ActiveTiles;
   // The controls restore the arithmetic of the composite or the output, which a form holds in one kernel of its own.
   if (mode == "default-contraction" || mode == "both") {
@@ -164,13 +167,14 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   // Every view stored and read back, whatever a frame of one step could do without it.
   if (arm.ends_with("stored"))
     parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r); };
+  if (const char* overlay = std::getenv("PLD_OVERLAY")) parts.overlay = overlay;  // as in tests/warm.cpp
   // No persistent cache. The witness binary embeds its shader pack and colour code.
   loop::EngineJob job = source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
     auto& settings = *preset.settings;
     settings.output_width = format.width;
     settings.output_height = format.height;
     settings.shutter_steps = steps;
-    require(settings.samples_3d == 4 && settings.view_transform == "AgX" && settings.output_transform == "sRGB",
+    require(settings.samples_3d == 4 && settings.view_transform.empty() && settings.output_transform == "sRGB",
             "expected 4x AgX to sRGB");
     if (mode == "passes") source::rate::time_nodes(preset);
   }, parts);
@@ -194,12 +198,12 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   scene::Worker oracle(scene);
   for (U pos = 0; pos < count; ++pos) {
     auto value = oracle.describe_oracle(frames[pos], {steps});
-    require(value && !value->scene3->draws.empty(), "expected a Classroom view");
+    require(value && !value->scene3->runs.empty(), "expected a Classroom view");
     expected.push_back(value->digest);
     auto desc = source->describe(0, pos);
     require(desc->refusal.empty(), desc->refusal);
-    require(desc->residents && desc->residents->size() && desc->context->producers.view &&
-            desc->context->description->digest == expected.back(), "preflight differs from N1");
+    require(desc->residents && desc->residents->size() && desc->contexts[0]->producers.view &&
+            desc->contexts[0]->description->digest == expected.back(), "preflight differs from N1");
   }
   std::cerr << "package=" << scene->package_hash().hex() << " preset=" << job.preset->key.hex()
             << " preview 4x AgX sRGB " << format.width << 'x' << format.height << " shutter_steps=" << steps
@@ -209,7 +213,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   auto head = source->describe(0, 0);
   auto tail = last.get();
   require(head->refusal.empty() && tail->refusal.empty() &&
-          head->context->description->digest == expected.front() && tail->context->description->digest == expected.back()
+          head->contexts[0]->description->digest == expected.front() && tail->contexts[0]->description->digest == expected.back()
           && head->frameKey != tail->frameKey, "position order changed a frame or its key");
   head.reset();
   tail.reset();
@@ -258,6 +262,9 @@ int main(int argc, char** argv) try {
   const bool control = mode == "default-contraction" || mode == "old-encode" || mode == "both";
   // stored: each view is stored, whatever a frame of one step could do without it. surface, surface-stored: the frames
   // stay on the device, as an encoder there takes them, with no encoder running.
+  // views2, surface-views2: a moving shutter from two views and a lookup in place of one view for every step. With a -:
+  // what both views hide is not looked for.
+  // lit, surface-lit: each view shaded from its surfaces, with no shadow.
   const std::string_view arm = argc >= 10 ? argv[9] : "";
   const bool set = argc == 14;
   const U pool = set ? number(argv[10]) : 3, window = set ? number(argv[11]) : 3, queueMs = set ? number(argv[12]) : 4,
@@ -269,7 +276,7 @@ int main(int argc, char** argv) try {
   const bool lengthy = mode == "long";
   require(argc == 9 ? trace || mode == "lavapipe" || mode == "hardware" || control
             : lengthy ? (arm == "plain" || arm == "kept") && count >= 4 * source::rate::kLongEnds
-                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions" || arm == "stored" ||
+                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions" || arm == "stored" || arm == "views2" || arm == "views2-" || arm == "lit" ||
                                                                                           (timed && arm.starts_with("surface"))),
           "unknown executor or rate arm");
   require(media::validate(format).empty() && count >= 3 && steps, "invalid movie settings");

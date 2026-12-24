@@ -163,6 +163,8 @@ Comparison compare_with_production(const FrameDescription& got, std::span<const 
     // A copy of the step with each composed value that is within the bound taken from the snapshot,
     // then compared byte for byte (the step expanded where one side collapsed).
     S::OverlayStepT patched;
+    if (x.base) patched.base = std::make_unique<S::Vec3f>(*x.base);
+    patched.groups = x.groups;
     for (std::size_t j = 0; j < x.draws.size(); ++j)
       patched.draws.push_back(std::unique_ptr<S::Draw2DT>(new S::Draw2DT(*x.draws[j])));
     for (std::size_t j = 0; j < shown.size(); ++j) {
@@ -225,8 +227,8 @@ std::string compare_with_oracle(const FrameDescription& got, const FrameDescript
         if (c[j].content->draws[x].entity != d[j].content->draws[x].entity)
           return "card " + std::to_string(j) + ", draw " + std::to_string(x) + ": its entity differs from the oracle's";
   }
-  for (std::size_t j = 0; j < std::min(got.scene3->draws.size(), oracle.scene3->draws.size()); ++j)
-    if (got.scene3->draws[j].entity != oracle.scene3->draws[j].entity)
+  for (std::uint32_t j = 0; j < std::min(got.scene3->draw_count, oracle.scene3->draw_count); ++j)
+    if (got.scene3->draw(j).entity != oracle.scene3->draw(j).entity)
       return "3D draw " + std::to_string(j) + ": its entity differs from the oracle's";
   return {};
 }

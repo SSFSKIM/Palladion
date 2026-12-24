@@ -827,7 +827,11 @@ So neither member is the faster one for every video. The front passes ask
 has that frame's coverage almost for nothing, because most tiles are kept
 from the frame before.
 
-**A step goes to the front passes from 12,000 path points on** (its drawn
+**Since 2026-12-23 the front passes draw every step, unless the frame has a 3D
+view or the job asks for the rows that changed** ([why](#every-step-on-the-gpu)).
+What follows is the rule for those two.
+
+A step goes to the front passes from 12,000 path points on (its drawn
 paths' points, a path once a draw; `CostRow::front_from`). It is read from the
 description before either member's input is made, in 1 to 70 µs. It is not a
 time, a count of cores or what a store holds, so a render repeats the choice;
@@ -872,6 +876,225 @@ changes member once, the others never. A video that did would pay the full
 price of the first CPU step after each GPU stretch, which has no tiles to
 keep. The number is for the L4's 16-core host; with fewer cores the front
 passes pay from fewer points on.
+
+### Every step on the GPU
+
+The four films above have no shot whose coverage is dear at few points. A film of
+eleven of C11's shots has four. CPU time of a changed frame at 1080p, one thread,
+in order with reuse (`pld-n5-reuse choice`, palladion-eng3):
+
+| | Points, median | Coverage by the CPU | Front passes' input |
+|---|---:|---:|---:|
+| `worked` | 3,563 | 0.35 ms | 0.10 ms |
+| `physics` | 3,774 | **6.5** | 0.18 |
+| `squeeze` | 9,885 | **5.4** | 0.57 |
+| `standing_wave` | 5,459 | **3.9** | 0.36 |
+| `area_scale` | 1,418 | **3.9** | 0.16 |
+| the other six | 2,743–8,549 | 0.37–1.0 | 0.08–0.14 |
+
+At 4K the coverage takes 1.5 to 2 times as long. So points don't tell the dear from
+the cheap. While the film was drawn, the CPU's threads were full and the GPU was 7
+to 15% busy in those shots.
+
+Seconds inside the encode job of `palladion master`, second videos of a daemon, on
+a quiet to moderately loaded L4, runs alternated:
+
+| | From 12,000 points | Every step |
+|---|---:|---:|
+| the film at 1080p, no encoder | 7.8 | 5.15 |
+| the film at 1080p | 9.39–9.59 | **8.25–8.38** |
+| the film at 4K | 17.2–18.0 | 16.6–17.2 |
+| linearity, 1080p | 0.78–0.89 | 0.79–0.81 |
+| projectile, 1080p | 1.44–1.52 | 1.41–1.48 |
+| linearity, 4K | **1.31–1.33** | 1.49–1.50 |
+| projectile, 4K | **1.68–1.71** | 1.87–1.89 |
+| `volume`, 3D under a moving overlay, 1080p | **0.64–0.78** | 0.80–1.42 |
+
+The two exceptions are its two losses:
+
+- **A 3D view.** The GPU is what such a frame waits for.
+- **The rows that changed,** which strips at 4K are chosen by. The CPU's tiles
+  name them closely; the front passes' step is judged by its draws' boxes. With
+  them linearity encoded 1,231 pictures and not 1,184, and the film made 9,405 of
+  its pictures from strips and not 10,128. Rows as close as the CPU's, from what
+  the front passes wrote, would let a 4K film have both.
+
+**The rule itself, both exceptions in it** (a loaded L4 at 7 to 14, alternated): the
+film at 1080p 8.42–8.64 s against 9.38–9.78, the same film as one long scene
+9.89–10.08 against 11.59–12.10, `volume` 0.67–0.72 against 0.68–0.80. The film at 4K
+asks for rows, so nothing changes there.
+
+**Motion blur is not an exception, though cheap shots lose by it.** Each of the eight
+shutter steps is a run of the front passes, on the one GPU. Seconds at 1080p with
+`--shutter-angle 180`:
+
+| | From 12,000 points | Every step |
+|---|---:|---:|
+| the film | 37.4–37.5 | **27.4–27.6** |
+| `physics` | 12.0 | **4.2–4.3** |
+| linearity | **1.28–1.35** | 2.27–2.32 |
+| projectile | **2.2–2.5** | 4.4–4.7 |
+
+(Without three runs on a busier host: `physics` at 20 and 24 s, projectile at 5.7,
+all from 12,000 points.) The film gains 10 s, so the GPU keeps these too. To win the cheap shots back, lay out and bin once
+what the steps share; most of a blurred frame's draws are the same in all eight.
+
+The source decides it for each frame (`LightSteps`, `frame_data.h`), from the
+frame's graph and the job, so a render still repeats the choice.
+
+## Groups, clips and masks
+
+C2's child G. The rules every executor follows are in `groups.h`. Both
+members draw them.
+
+- **Most groups cost nothing on the GPU.** The CPU folds a tile's groups
+  first (`fold.cpp`): a clip that covers the tile, a mask that is one solid
+  there, a group of one entry or of normal draws at opacity 1 leave a plain
+  list. A folded entry has another paint, computed ahead, so records, keys
+  and kernels know nothing of it.
+- **Clips never make a level.** They narrow the samples of the draws inside,
+  so a tile with clips alone runs the kernels it always did.
+- **What is left has four kernels of its own** (`coverage2d_levels.slang`):
+  up to two levels, which stay in registers, and up to 16, each for simple
+  and complex pixels. A tile that folds to more than 16 is refused by name.
+- **A pixel is complex from one touching draw on** where the tile holds a
+  luminance mask or a blend that isn't linear (plus, darken, lighten,
+  overlay, soft light). A mean below such a blend gives a wrong edge.
+
+**Against resvg 0.51.0** (`tests/svg/run.sh`, its own suite, each file at
+its size and at 600 pixels): masking 100 of 100, blend modes, isolation and
+opacity 22 of 22, structure 200 of 208, gradients 130 of 132; 21 files need
+what isn't drawn (images, patterns, nine blend modes, a mask in linear
+light). At most 20 pixels off by more than 2 codes away from edges, 0.1% of
+the picture off by more than 64 at them. None of the ten that fail holds a
+group. Eight are slanted edges, where resvg is up to 88 codes off the mean of
+1,024 samples over the pixel and ours at most 6; one is a repeating gradient
+whose hard stop resvg reads at the pixel's middle; the last, a radial
+gradient between two equal circles, the suite itself calls undefined.
+
+**On a third L4 host**, shared and with free clocks, so read these for their
+order (medians of 15, the records member's node, microseconds; `pld-n5-compose-times
+15 - paint:NAME`). Forty large shapes in gradients over a sky:
+
+| | 1080p | 4K |
+|---|---|---|
+| as they are (`hills`) | 353 | 1,207 |
+| in tens under a clip | 184 | 626 |
+| in tens under a luminance mask, at 0.6 | 272 | 845 |
+| in tens at opacity 0.6 | 601 | 1,938 |
+| adding light, no groups (`glows`) | 537 | 1,587 |
+
+A clip or a mask hides most of its shapes, so those rows are cheaper than the
+plain one. A level over nearly the whole frame costs 1.7 times the same shapes
+without it. `glows` was 403 and 1,360 before a pixel under added light became
+complex from one draw on. The four kernels add 5.3 s to the 37 s that the
+frame loop's other 73 pipelines take there from cold on one thread.
+
+### Groups in the front passes
+
+A step whose groups clip or set draws apart has a member of its own,
+`coverage2d.front.groups`: the front passes with four more. Other steps don't
+run them, and pay nothing.
+
+- **`foldTiles` folds a tile's groups on the GPU,** by the CPU's rules
+  (`fold.cpp`), one lane a tile. A tile left with neither a level nor a clip's
+  edge goes on to the kernels it always had, with its entries cut and in
+  paint order.
+- **`coverDraws` takes the coverage of one path in one tile by itself.** So
+  no number of draws, clips or segments in a tile is a limit there, and a
+  clip's coverage is taken once for all that lies under it.
+- **`layTiles` lays the clips over it and writes the tile's record** in the
+  records member's own form, and that member's kernels composite it. There is
+  one definition of what a level does, not two.
+- **What it needs is proven beforehand,** as for the other passes. A path
+  that goes `s` pixels without a break, both axes together, meets at most
+  4 (s + 1) pixels, so its length bounds its edges' pixels. A bound by its
+  segments was 1.5 to 2.5 times looser.
+- **A step is the CPU's** where groups lie more than 16 levels or 32 groups
+  deep, where a tile can have more than 1,024 entries and borders, or where
+  the slot would pass 256 MB.
+- **NVIDIA's compiler (615.71) gives up on `coverDraws`** ("NVVM compilation
+  failed: 3") with the general correctly rounded division in it. The kernel
+  uses the form without denormals, which its operands never are.
+
+**Of 880 illustrations** (50 from Wikimedia Commons, 830 emoji, as
+`pld-n5-illustrations` reads them at 1080p), 191 hold a group that clips or
+sets draws apart, and 33 have 12,000 points or more. Of those 33, 19 hold such
+a group, so all 19 went to the CPU's records. Now every one of the 880 is the
+front passes' but two, for their number of draws or segments in one tile, and
+in none does laying out the input cost the CPU more than the coverage did. At
+4K one is refused, for its draws in a tile.
+
+The dearest with groups, at 1080p. CPU: one thread's milliseconds for a picture
+with nothing kept, on `palladion-cpu`. GPU: least of 11 on a third L4 host,
+shared and with free clocks, milliseconds.
+
+| | CPU, records | CPU, front | GPU, records | GPU, front | of that the four passes |
+|---|---|---|---|---|---|
+| Human tooth | 56.5 | 8.1 | 0.37 | 2.32 | 1.48 |
+| Reverse genetics | 52.8 | 4.1 | 0.20 | 1.46 | 0.30 |
+| Mercury | 50.1 | 2.8 | 0.39 | 1.40 | 0.69 |
+| Subduction | 48.6 | 2.7 | 0.36 | 3.60 | 0.84 |
+| College of Arms | 43.1 | 2.3 | 0.18 | 1.42 | 0.17 |
+| Culex, life cycle | 40.0 | 5.0 | 0.59 | 1.97 | 0.37 |
+
+Where few large shapes fill the frame (`paint:groups` above: 41 draws) the
+CPU's coverage is cheap and the front passes ask the GPU for 1.03 ms at 1080p
+where the records member asks for 0.52.
+
+The three new kernels add 1.2 s to a cold compile of 38 s on one thread; the
+levels' kernels are the records member's and are compiled once.
+
+**A moving film of them.** Six of the illustrations with groups, drifting over each
+other at their own sizes: 300 pictures, all different (its tool needs #816), drawn
+without an encoder by 14 workers on the third L4 host. Least of six runs at 1080p and of
+five at 4K, in seconds; the host was shared, so read them for their order:
+
+| | 1080p | 4K |
+|---|---|---|
+| CPU's records: the film, and its CPU time | 10.2, 133 | 16.8, 215 |
+| front passes: the film, and its CPU time | 3.1, 10.4 | 4.5, 14.5 |
+
+With validation both give the same bytes at both sizes. At 4K the front passes take
+2.7 GB of GPU memory for the 26 pictures on their way.
+
+### A lighter input for the front passes
+
+Where the GPU draws a step, the CPU still reads the frame's draws, builds stroke
+outlines, packs paths and proves the passes' sizes. On `raindrop` that held the film
+back, not the GPU. One thread on palladion-cpu, least of five, µs a picture:
+
+| | before | now |
+|---|---|---|
+| `raindrop` | 1,925 | 1,152 |
+| `illustration` | 526 | 405 |
+| linearity | 88 | 80 |
+| projectile | 71 | 62 |
+| recap | 96 | 76 |
+
+- **An outline is quadratics where its path curves.** It used to be the short lines a
+  tolerance of 0.01 px asks for. `raindrop`'s outlines went from 45,938 points a picture
+  to 25,992, and its packed paths from 1.33 to 0.74 MB. A fifth of the tolerance is left
+  to the fit; the kernels flatten the rest as they do any curve. Of 32,676 fitted random
+  curves nine stray by more than 1.2 of the tolerance, the worst by 1.62. A step that
+  is straight, stops, or turns near the half width keeps its lines. Tier 0 keeps them too,
+  so its bytes are unchanged.
+- **Chords take a curve's area.** Flattened as any curve, the outlines lay further in than
+  the short lines had: 6 to 7 codes of a full-contrast edge for 4, seen when N4 compared the
+  two renderers' pictures with ones drawn four times as large. The inner ends of every curve's
+  chords, fills' too, now lie off it by what makes the area between them nothing
+  (`chord_end`). `DrawnEdges` in `outline_test.cpp` holds edges to where the path says: over 18
+  sides of strokes their mean place is off by 0.0002 px at most (the short lines': 0.0045), their
+  rms is 0.012 px as theirs, and they take 15% fewer segments.
+- **The path store has no lock for a lookup.** With 16 workers its lock cost
+  about 2,900 kilocycles a picture. A path made for one picture is kept only when it is
+  asked for again; until then it lies in chunks that go round.
+- **Curves are bounded, and a path's groups made, in lanes** (AVX2, or plain).
+
+The trap: a curve wholly out of view is *one chord* to the kernels. A bound that cut
+such a curve into its flattening steps promised fewer visits to a row than the kernel
+makes, and the kernel would have refused the frame. The review found it, and a test now
+draws such curves on the GPU.
 
 ## What gets admitted
 

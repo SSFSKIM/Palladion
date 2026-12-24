@@ -13,7 +13,7 @@ import pytest
 from palladion.expr import Expr, Op, const, read, time
 from palladion.mobject.typeset import TypesetRequest
 from palladion.tex import DecimalNumber, Integer, Variable
-from palladion.tex.arrangement import GLYPHS, lay_out
+from palladion.tex.arrangement import GLYPHS, Cell, lay_even, lay_out
 from palladion.tex.digits import NUMBERS, ExprOps, NumberFormat
 from palladion.tex.following import CHOICE, TrackerRegisters, compose, items_by_candidate
 
@@ -63,6 +63,60 @@ def test_the_expression_form_equals_the_number_form() -> None:
             assert [float(c) for c in got.box] == list(want.box)
             compared += 1
     assert compared == 1800
+
+
+def random_cells(rng, tabular: bool) -> tuple[dict, dict]:
+    """What a font might give each glyph, and where a build might set each slot's."""
+    def cell(wide):
+        left, right = wide * rng.uniform(.02, .3), wide * rng.uniform(.7, .98)
+        return Cell(wide, left, rng.uniform(-.1, .1), right, rng.uniform(.2, .7))
+
+    cells = {g: cell(.5 if tabular and g.isdigit() else rng.uniform(.3, .7)) for g in GLYPHS}
+    set_at = {("digit", i): {float(d): i + (.05 * d if tabular else rng.uniform(0, 1)) for d in range(10)} for i in range(15)}
+    set_at |= {("separator", i): {None: rng.uniform(5, 9)} for i in range(15)}
+    set_at |= {(r, -1): {s: rng.uniform(5, 9) for s in (None, 0., 1.)} for r in ("mark", "sign", "point", "dots", "unit")}
+    return cells, set_at
+
+
+@pytest.mark.parametrize("tabular", [True, False], ids=["one advance", "proportional"])
+def test_figures_of_one_width_stand_by_the_count_of_digits_alone(tabular) -> None:
+    """`lay_even`, over random formats, fonts and values: its two forms agree, the box is the ink's, and the span
+    and every glyph but the digits themselves stand where the sign and the count of digits put them."""
+    rng, compared = random.Random(7), 0
+    for _ in range(80):
+        fmt, _ = random_format(rng)
+        cells, set_at = random_cells(rng, tabular)
+        cells = {g: c for g, c in cells.items() if (g != "-" or fmt.negatives) and (g != "+" or fmt.include_sign)}
+        kw = dict(spread=rng.choice([0., .03]), unit_gap=rng.choice([0., .2]), anchor=(.3, -1.2), edge=rng.choice([-1., 0., 1.]))
+        places, top = {}, 10. ** fmt.int_slots
+        for _ in range(20):
+            v = rng.choice([rng.uniform(-top, top) * 10. ** -rng.randrange(fmt.int_slots), 0., -top * 1.5, top * 7])
+            want = lay_even(NUMBERS, v, fmt, cells, set_at, **kw)
+            got = lay_even(WITH_FMOD, const(v), fmt, cells, set_at, store=evaluated, **kw)
+            for w, g in zip(want.placed, got.placed, strict=True):
+                shown = bool(float(g.shown))
+                assert (w.role, w.slot, bool(w.shown)) == (g.role, g.slot, shown)
+                if shown:
+                    assert w.state is g.state is None or w.state == float(g.state)
+                    assert (float(g.x), float(g.y)) == pytest.approx((w.x, w.y), abs=1e-12)
+            for a, b in ((want.span, got.span), (want.box, got.box)):
+                assert a == pytest.approx([float(c) for c in b], abs=1e-12)
+
+            def ink(p) -> tuple:
+                g = {"digit": lambda: str(int(p.state)), "sign": lambda: "-+"[int(p.state)], "mark": lambda: "><"[int(p.state)],
+                     "separator": lambda: ",", "point": lambda: "."}.get(p.role, lambda: p.role)()
+                x = p.x + set_at[p.role, p.slot if p.role in ("digit", "separator") else -1][p.state]
+                return x, x + cells[g].left, x + cells[g].right, p.y + cells[g].bottom, p.y + cells[g].top
+
+            shown = [p for p in want.placed if p.shown]
+            at = np.array([ink(p) for p in shown])
+            assert want.box == pytest.approx((at[:, 1].min(), at[:, 2].max(), at[:, 3].min(), at[:, 4].max()), abs=1e-9)
+            signs = tuple((p.role, p.state) for p in shown if p.role in ("mark", "sign"))
+            others = [x for p, (x, *_) in zip(shown, at, strict=True) if tabular or p.role != "digit"]
+            stood = places.setdefault((signs, len(shown)), (others, want.span))
+            assert others == pytest.approx(stood[0], abs=1e-9) and want.span == pytest.approx(stood[1], abs=1e-9)
+            compared += 1
+    assert compared == 1600
 
 
 def leaves(e: Expr) -> set[int]:

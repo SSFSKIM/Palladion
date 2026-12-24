@@ -24,7 +24,7 @@ public:
 
     ReadbackSink(Device& dev, const VideoFormat& format, FrameLayout layout, uint32_t buffers, Consumer consume)
         : dev_(dev), format_(format), consume_(std::move(consume)) {
-        if (std::string why = validate(format); !why.empty()) {
+        if (std::string why = validateEightBits(format); !why.empty()) {
             error_ = why;
             return;
         }
@@ -164,7 +164,7 @@ private:
 class FfmpegSink final : public FrameSink {
 public:
     FfmpegSink(Device& dev, const ReadbackSinkOptions& o) : format_(o.format) {
-        if (std::string why = validate(o.format); !why.empty()) {
+        if (std::string why = validateEightBits(o.format); !why.empty()) {
             error_ = why;
             return;
         }

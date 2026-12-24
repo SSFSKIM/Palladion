@@ -14,7 +14,7 @@
 namespace palladion::gpu::testing {
 
 struct GenSlot {
-    enum Role : uint8_t { Scratch, Readback, Stream, Texture, Depth, Carried, ProductRead, ProductMade, Surface };
+    enum Role : uint8_t { Scratch, Readback, Stream, Texture, Depth, Carried, ProductRead, ProductMade, Surface, Structure };
     Role role = Scratch;
     bool carriedTexture = false;  // Carried: a texture (else bytes)
     uint32_t key = 0;             // frame-local
@@ -34,6 +34,7 @@ struct GenOptions {
     bool surfaces = true;
     bool timestamps = true;
     bool indirectFromStreamOnly = false;  // a mutated Apple device's rule (gpu.h, Mutation)
+    bool builds = false;  // two acceleration structures, Build passes and the kernels that ask them (a device's rays)
 };
 
 struct GenGraph {
@@ -56,6 +57,8 @@ inline GenGraph randomGraph(std::mt19937& rng, const GenOptions& o) {
         s.transient = (s.role == GenSlot::Texture || s.role == GenSlot::Depth) && coin(15);
         slots.push_back(s);
     }
+    if (o.builds)
+        for (int i = 0; i < 2; ++i) slots.push_back({.role = GenSlot::Structure});
     for (GenSlot& s : slots)
         if (s.role != GenSlot::ProductRead && s.role != GenSlot::ProductMade && s.role != GenSlot::Surface &&
             s.role != GenSlot::Carried)
@@ -78,6 +81,7 @@ inline GenGraph randomGraph(std::mt19937& rng, const GenOptions& o) {
             case GenSlot::ProductRead: d.own = Ownership::SharedDerived; break;
             case GenSlot::ProductMade: d.own = Ownership::SharedDerived, d.produced = true; break;
             case GenSlot::Surface: d.own = Ownership::EncoderSurface; break;
+            case GenSlot::Structure: d.kind = SlotKind::Structure; break;
             default: break;
         }
         if (isTexture(s)) {
@@ -106,6 +110,7 @@ inline GenGraph randomGraph(std::mt19937& rng, const GenOptions& o) {
         return !done[s] && gs.role != GenSlot::Stream && gs.role != GenSlot::ProductRead;
     };
     auto byteSlot = [&](uint32_t s) { return g.slots[s].kind == SlotKind::Bytes; };
+    auto structure = [&](uint32_t s) { return g.slots[s].kind == SlotKind::Structure; };
     auto indirectOk = [&](uint32_t s) { return !o.indirectFromStreamOnly || slots[s].role == GenSlot::Stream; };
     const uint32_t passes = o.minPasses + pick(o.maxPasses - o.minPasses + 1);
     // Required slots must be used: visit them first in random passes.
@@ -129,15 +134,31 @@ inline GenGraph randomGraph(std::mt19937& rng, const GenOptions& o) {
             const uint32_t c = pick(3);
             return int(c == 0 ? Access::Read : c == 1 ? Access::Write : Access::ReadWrite);
         };
-        const uint32_t kind = pick(o.timestamps ? 12 : 11);
-        if (kind <= 3) {  // compute: 1 to 3 uses at the compute stage, maybe indirect arguments
+        const bool build = o.builds && coin(30);
+        const uint32_t kind = build ? 12 : pick(o.timestamps ? 12 : 11);
+        if (build) {  // one structure or both, from byte slots, with scratch, or one read by the other's build
+            pd.kind = PassKind::BuildStructures;
+            if (coin(50)) pd.flags = kPassBuildPinned;
+            for (uint32_t s = 0; s < n; ++s) {
+                if (!structure(s) || !coin(70)) continue;
+                const int a = access(s, true);
+                uses.push_back({s, Access(a), kStageStructure});
+            }
+            for (uint32_t k = 0, m = pick(3); k < m && !uses.empty(); ++k) {
+                const uint32_t s = pick(n);
+                if (has(s) || !byteSlot(s)) continue;
+                const int a = access(s, true);
+                if (a < 0) continue;
+                uses.push_back({s, Access(a), Access(a) == Access::Write && coin(30) ? uint32_t(kStageCopy) : uint32_t(kStageStructure)});
+            }
+        } else if (kind <= 3) {  // compute: 1 to 3 uses at the compute stage, maybe indirect arguments
             pd.kind = PassKind::Compute;
             if (coin(10)) pd.flags = kPassNoAddress;
             for (uint32_t k = 0, m = 1 + pick(3); k < m; ++k) {
                 const uint32_t s = pick(n);
                 if (has(s) || slots[s].role == GenSlot::Depth || slots[s].transient) continue;
                 if ((pd.flags & kPassNoAddress) && byteSlot(s)) continue;
-                const int a = access(s, true);
+                const int a = access(s, !structure(s));
                 if (a < 0) continue;
                 uint32_t stages = kStageCompute;
                 if (Access(a) == Access::Read && byteSlot(s) && coin(25) && indirectOk(s)) stages |= kStageIndirect;
@@ -161,7 +182,7 @@ inline GenGraph randomGraph(std::mt19937& rng, const GenOptions& o) {
             }
             for (uint32_t k = 0, m = pick(3); k < m; ++k) {
                 const uint32_t s = pick(n);
-                if (has(s) || slots[s].role == GenSlot::Depth || slots[s].transient) continue;
+                if (has(s) || slots[s].role == GenSlot::Depth || slots[s].transient || structure(s)) continue;
                 const uint32_t st = pick(3);
                 uint32_t stages = st == 0 ? kStageVertex : st == 1 ? kStageFragment : kStageVertex | kStageFragment;
                 const int a = access(s, true);
@@ -172,7 +193,7 @@ inline GenGraph randomGraph(std::mt19937& rng, const GenOptions& o) {
         } else if (kind == 7) {  // copy
             pd.kind = PassKind::Copy;
             const uint32_t a = pick(n), b = pick(n);
-            if (a != b && mayRead(a) && mayWrite(b) && (byteSlot(a) || byteSlot(b)) && !slots[a].transient &&
+            if (a != b && !structure(a) && !structure(b) && mayRead(a) && mayWrite(b) && (byteSlot(a) || byteSlot(b)) && !slots[a].transient &&
                 !slots[b].transient && slots[a].role != GenSlot::Depth && slots[b].role != GenSlot::Depth) {
                 uses.push_back({a, Access::Read, kStageCopy});
                 uses.push_back({b, Access::Write, kStageCopy});
@@ -186,7 +207,7 @@ inline GenGraph randomGraph(std::mt19937& rng, const GenOptions& o) {
             const bool render = coin(50);
             for (uint32_t k = 0, m = 1 + pick(3); k < m; ++k) {
                 const uint32_t s = pick(n);
-                if (has(s) || slots[s].transient) continue;
+                if (has(s) || slots[s].transient || structure(s)) continue;
                 const bool depth = slots[s].role == GenSlot::Depth;
                 int a = access(s, true);
                 if (a < 0) continue;
@@ -228,6 +249,13 @@ inline GenGraph randomGraph(std::mt19937& rng, const GenOptions& o) {
             g.uses.push_back({s, Access::Write, gs.role == GenSlot::Depth ? uint32_t(kStageDepthTarget) : uint32_t(kStageColorTarget)});
             g.passes.push_back(pd);
         } else {
+            if (gs.role == GenSlot::Structure) {
+                PassDecl pd{PassKind::BuildStructures, uint32_t(g.uses.size()), 1, 0};
+                g.uses.push_back({s, Access::Write, kStageStructure});
+                g.passes.push_back(pd);
+                used[s] = true;
+                continue;
+            }
             const int a = mayRead(s) && !mayWrite(s) ? int(Access::Read)
                           : (!written[s] && gs.role != GenSlot::Carried) ? int(Access::Write)
                           : int(pick(3));

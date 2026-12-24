@@ -20,6 +20,7 @@
 #include "mux.h"
 #include "palladion/gpu/gpu.h"
 #include "palladion/gpu/import.h"
+#include "palladion/media/hevc_messages.h"
 #include "palladion/media/hevc_repeats.h"
 #include "palladion/media/loop_encoder.h"
 #include "palladion/media/loop_encoder_testing.h"
@@ -90,6 +91,13 @@ bool madeToFail(testing::LoopOpening o) {
     return true;
 }
 
+// At one Quality a stream of 10 bits is about twice as large as one of 8, for 10 dB more. One tenth lower it is a little
+// smaller than the 8-bit one and still nearer to its frames, in luma and in chroma, on each of the shots tried
+// (docs/doperpowers/plans/2026-12-24-c12-n4-encoder-quality.md). PQ, with fewer codes for the same colours, keeps its Quality.
+double qualityOf(const LoopEncoderOptions& o) {
+    const bool finer = o.format.bits == 10 && o.format.output != ir::OutputTransform::Pq;
+    return finer ? std::max(0.0, o.quality - 0.1) : o.quality;
+}
 uint32_t keyInterval(const LoopEncoderOptions& o) {
     return o.keyframeInterval ? o.keyframeInterval : std::max(1u, 2 * o.format.rate.num / o.format.rate.den);
 }
@@ -242,9 +250,11 @@ public:
         deliver_ = std::move(deliver);
         format_ = o.format;
         const VideoFormat& f = format_;
+        const bool ten = f.bits == 10;
         NSDictionary* spec = @{(id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder : @YES};
         NSDictionary* surfaces = @{
-            (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+            (id)kCVPixelBufferPixelFormatTypeKey : @(ten ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+                                                               : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
             (id)kCVPixelBufferWidthKey : @(f.width),
             (id)kCVPixelBufferHeightKey : @(f.height),
             (id)kCVPixelBufferIOSurfacePropertiesKey : @{},
@@ -258,19 +268,20 @@ public:
             session_ = nullptr;
             return failed("VTCompressionSessionCreate (HEVC, hardware)", s);
         }
-        primaries_ = CVColorPrimariesGetStringForIntegerCodePoint(kVideoTags.primaries);
-        transfer_ = CVTransferFunctionGetStringForIntegerCodePoint(kVideoTags.transfer);
-        matrix_ = CVYCbCrMatrixGetStringForIntegerCodePoint(kVideoTags.matrix);
-        if (!primaries_ || !transfer_ || !matrix_) return "CoreVideo names no tag for one of kVideoTags' code points";
+        const ColourTags& tags = videoTags(f.output);
+        primaries_ = CVColorPrimariesGetStringForIntegerCodePoint(tags.primaries);
+        transfer_ = CVTransferFunctionGetStringForIntegerCodePoint(tags.transfer);
+        matrix_ = CVYCbCrMatrixGetStringForIntegerCodePoint(tags.matrix);
+        if (!primaries_ || !transfer_ || !matrix_) return "CoreVideo names no tag for one of the video's code points";
         // vt_sink.mm's, with its reasons and measurements (B18): speed priority on, real-time off, no reordering.
         const std::pair<CFStringRef, CFTypeRef> properties[] = {
             {kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue},
             {kVTCompressionPropertyKey_RealTime, kCFBooleanFalse},
-            {kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_HEVC_Main_AutoLevel},
+            {kVTCompressionPropertyKey_ProfileLevel, ten ? kVTProfileLevel_HEVC_Main10_AutoLevel : kVTProfileLevel_HEVC_Main_AutoLevel},
             {kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse},
             {kVTCompressionPropertyKey_ExpectedFrameRate, (__bridge CFTypeRef) @(double(f.rate.num) / f.rate.den)},
             {kVTCompressionPropertyKey_MaxKeyFrameInterval, (__bridge CFTypeRef) @(interval)},
-            {kVTCompressionPropertyKey_Quality, (__bridge CFTypeRef) @(o.quality)},
+            {kVTCompressionPropertyKey_Quality, (__bridge CFTypeRef) @(qualityOf(o))},
             {kVTCompressionPropertyKey_ColorPrimaries, primaries_},
             {kVTCompressionPropertyKey_TransferFunction, transfer_},
             {kVTCompressionPropertyKey_YCbCrMatrix, matrix_},
@@ -278,6 +289,12 @@ public:
         for (const auto& [key, value] : properties)
             if (OSStatus e = VTSessionSetProperty(session_, key, value); e != noErr)
                 return failed([(__bridge NSString*)key UTF8String], e);
+        // The stream's own messages are hevc_messages.h's, so the encoder adds none.
+        if (f.output == ir::OutputTransform::Pq)
+            if (OSStatus e = VTSessionSetProperty(session_, kVTCompressionPropertyKey_HDRMetadataInsertionMode,
+                                                  kVTHDRMetadataInsertionMode_None);
+                e != noErr)
+                return failed("kVTCompressionPropertyKey_HDRMetadataInsertionMode", e);
         if (OSStatus e = VTCompressionSessionPrepareToEncodeFrames(session_); e != noErr)
             return failed("VTCompressionSessionPrepareToEncodeFrames", e);
         // Read back, so that a session that silently drops either never encodes a master.
@@ -337,12 +354,14 @@ public:
         if (CVReturn r = CVPixelBufferCreateWithIOSurface(kCFAllocatorDefault, memory, nullptr, buffer.out());
             r != kCVReturnSuccess)
             return failed("CVPixelBufferCreateWithIOSurface", r);
+        const CFStringRef sits = videoTags(format_.output).chromaLocation == 2 ? kCVImageBufferChromaLocation_TopLeft
+                                                                               : kCVImageBufferChromaLocation_Center;
         const std::pair<CFStringRef, CFTypeRef> tags[] = {
             {kCVImageBufferColorPrimariesKey, primaries_},
             {kCVImageBufferTransferFunctionKey, transfer_},
             {kCVImageBufferYCbCrMatrixKey, matrix_},
-            {kCVImageBufferChromaLocationTopFieldKey, kCVImageBufferChromaLocation_Center},
-            {kCVImageBufferChromaLocationBottomFieldKey, kCVImageBufferChromaLocation_Center},
+            {kCVImageBufferChromaLocationTopFieldKey, sits},
+            {kCVImageBufferChromaLocationBottomFieldKey, sits},
         };
         for (const auto& [name, value] : tags)
             CVBufferSetAttachment(buffer.get(), name, value, kCVAttachmentMode_ShouldPropagate);
@@ -422,7 +441,6 @@ public:
 
     const VideoFormat& format() const override { return o_.format; }
     uint32_t ring() const override { return uint32_t(slots.size()); }
-    bool takesRows() const override { return false; }
     bool repeats() const { return o_.repeats && noRepeats.empty(); }  // after opened()
     bool strips() const { return o_.strips; }  // asked for; this encoder has none
     std::string opened() override {
@@ -631,11 +649,19 @@ public:
             // it may place one early (VTCompressionProperties.h, MaxKeyFrameInterval), at a scene's cut say.
             const bool force = key && submitted_;
             const Queued q{index, count, at + count == o.count, first + count == partEnd_, key};
+            // The source draws every position of a time in which something may change, also where nothing does.
+            if (!at && !key && encoder_->repeats() && shows(o)) {
+                hold(q);
+                if (q.last) return;
+                continue;
+            }
             {
                 std::lock_guard l(m_);  // before its output can come
                 queue_.push_back(q);
-                stats_.mostQueued = std::max(stats_.mostQueued, uint32_t(queue_.size()));
+                stats_.mostQueued = std::max(stats_.mostQueued, ++encoding_);
             }
+            shownKey_ = o.frameKey;
+            shownRows_ = o.rows;
             const auto t = Clock::now();
             const uint64_t cpu = threadCpu();
             @autoreleasepool {
@@ -650,7 +676,7 @@ public:
             if (why.empty()) {
                 if (q.last) return;
             } else {
-                queue_.pop_back();  // no output of it comes, and this thread alone adds to the queue
+                queue_.pop_back(), --encoding_;  // no output of it comes, and this thread alone adds to the queue
                 if (failure_.empty()) failure_ = "position " + std::to_string(first) + ": " + why;
             }
         }
@@ -732,7 +758,22 @@ private:
         bool last = true;               // the surface goes back once this picture is out
         bool ends = false;              // its part
         bool key = false;               // a stream can begin with it
+        bool equal = false;             // no picture for the encoder, and no surface: `count` more of the one before
     };
+
+    // Whether a commit shows what the last picture does.
+    bool shows(const render::loop::Output& o) const {
+        return (o.frameKey && o.frameKey == shownKey_) || (o.rows && shownRows_ && *o.rows == *shownRows_);
+    }
+    // The last picture stands for these frames too, and their own surface is free at once. The committer's own.
+    void hold(Queued q) {
+        if (q.last) free(q.index);  // else a later part of the same run is a key frame made from it
+        q.equal = true;
+        std::lock_guard l(m_);
+        ++stats_.equal;
+        queue_.push_back(q);
+        work_.notify_one();
+    }
 
     // Waits until another picture of the run may be queued. False once the stream has failed. No other thread flushes
     // the encoder meanwhile (this one is the stream's), so where it gives none out by itself, it is made to here.
@@ -771,21 +812,49 @@ private:
         opened_.notify_all();
     }
 
+    // The collecting thread: where the queue's next are frames equal to the picture before them, writes their repeats.
+    bool heldNext(bool& open) {
+        Queued q;
+        bool good = false;
+        {
+            std::lock_guard l(m_);
+            if (queue_.empty() || !queue_.front().equal) return false;
+            q = queue_.front();
+            queue_.pop_front();
+            good = failure_.empty();
+        }
+        freed_.notify_all();
+        if (!good) return true;
+        bool ok = repeats_.more(q.count);
+        if (ok && q.ends) ok = repeats_.endPart(), open = false;
+        if (ok && q.ends) partWritten();
+        std::lock_guard l(m_);
+        if (!ok) fail();
+        return true;
+    }
+    void partWritten() {
+        if (written_) written_(writing_);
+        ++writing_;
+    }
+
     // The collecting thread: one picture after another, in the order they were queued. After a failure it still takes
     // what comes, so that every surface comes back, and writes nothing more.
     void collect() {
-        std::vector<uint8_t> bytes;
+        std::vector<uint8_t> bytes, told;
         bool open = false;  // the writer's part
-        for (uint64_t picture = 0;; ++picture) {
+        for (uint64_t picture = 0;;) {  // taken so far
+            if (heldNext(open)) continue;
             Queued q;
             Coded c;
             const auto t = Clock::now();
             {
                 std::unique_lock l(m_);
-                work_.wait(l, [&] { return !coded_.empty() || allOut_; });
+                const auto held = [&] { return !queue_.empty() && queue_.front().equal; };
+                work_.wait(l, [&] { return held() || !coded_.empty() || allOut_; });
+                if (held()) continue;
                 if (coded_.empty()) break;
                 c = std::move(coded_.front());
-                coded_.pop_front();
+                coded_.pop_front(), ++picture;
                 stats_.waitNs += since(t);
                 if (queue_.empty()) {  // of a picture encode() refused
                     if (failure_.empty()) failure_ = "the encoder gave out a picture it was not given";
@@ -798,7 +867,7 @@ private:
             @autoreleasepool {
                 if (c.status != noErr) why = failed("the encoder", c.status);
                 else if (!c.sample.get()) why = "the encoder dropped a picture";
-                else if (c.picture != picture) why = "the encoder's pictures came out of order";
+                else if (c.picture != picture - 1) why = "the encoder's pictures came out of order";
                 else why = annexB(c.sample.get(), bytes, opens);
                 if (why.empty() && q.key && !opens) why = kNoOpening;
                 c.sample = {};
@@ -808,12 +877,12 @@ private:
                 std::lock_guard l(m_);
                 if (!why.empty() && failure_.empty()) failure_ = why;  // known before the loop hears of the surface
                 last = queue_.front().last;  // a commit that broke off may have made it the surface's last since
-                if (!last) queue_.pop_front();
+                if (!last) queue_.pop_front(), --encoding_;
             }
             if (last) free(q.index);  // before the write: a slow muxer holds no surface
             {
                 std::lock_guard l(m_);
-                if (last) queue_.pop_front();
+                if (last) queue_.pop_front(), --encoding_;
                 write = failure_.empty();
                 stats_.coded += write;
             }
@@ -821,6 +890,7 @@ private:
             if (!write) continue;
             const auto w = Clock::now();
             // Without repeats the encoder's own bytes, which the writer might refuse.
+            if (withDisplayMessages(encoder_->format().output, bytes, told)) bytes.swap(told);
             const std::span<const uint8_t> whole = bytes;
             bool ok = true;
             if (encoder_->repeats()) {
@@ -830,10 +900,7 @@ private:
             } else {
                 ok = putOut({{&whole, 1}, bytes.size()});
             }
-            if (ok && q.ends) {
-                if (written_) written_(writing_);
-                ++writing_;
-            }
+            if (ok && q.ends) partWritten();
             std::lock_guard l(m_);
             stats_.writeNs += since(w);
             if (!ok) fail();
@@ -915,12 +982,15 @@ private:
     mutable std::mutex m_;
     std::condition_variable work_, freed_, opened_;
     std::function<void(std::uint32_t)> wake_;
-    std::deque<Queued> queue_;  // pictures with the encoder, oldest first
+    std::deque<Queued> queue_;  // pictures with the encoder and frames equal to one of them, oldest first
+    uint32_t encoding_ = 0;     // of them, pictures
     std::deque<Coded> coded_;   // their outputs, not yet taken by the collecting thread
     uint32_t next_ = 0;
     // The committer's own: the pictures queued, and the first frames of the last key picture and of the last picture.
     uint64_t submitted_ = 0;
     uint32_t key_ = 0, last_ = 0;
+    uint64_t shownKey_ = 0;  // the last picture's, as its commit gave them; the committer's own, as the next
+    std::shared_ptr<const render::loop::RowHashes> shownRows_;
     uint32_t part_ = 0, partEnd_;  // the committer's own: the part it is in, and the first frame after it
     uint32_t writing_ = 0;         // the collecting thread's own: the part it is in
     HevcRepeats repeats_;  // the collecting thread's
@@ -941,9 +1011,9 @@ std::string streamSettings(const LoopEncoderOptions& o) {
     size_t size = sizeof build;
     if (sysctlbyname("kern.osversion", build, &size, nullptr, 0)) std::snprintf(build, sizeof build, "?");
     char quality[32];
-    std::snprintf(quality, sizeof quality, "%.17g", o.quality);
-    return std::string("loop/1 videotoolbox ") + build + " hevc speed quality " + quality + " key " +
-           std::to_string(keyInterval(o)) + (o.repeats ? " repeats" : " every");
+    std::snprintf(quality, sizeof quality, "%.17g", qualityOf(o));
+    return std::string("loop/2 videotoolbox ") + build + " hevc speed quality " + quality + " key " +
+           std::to_string(keyInterval(o)) + (o.format.bits == 10 ? " main10" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every");
 }
 
 std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device& d, std::string* error) {

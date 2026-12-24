@@ -6,6 +6,9 @@
 //   install(schema_fb)     replaces the module's one-call field functions by compiled ones; each keeps the function it
 //                          replaces and calls it when it is given any other builder (flatbuffers' own)
 //   schema_module          SHA-256 of the schema_fb.py the field table was read from
+//   unit_normals(normals, positions, triangles)
+//                          core/meshes.py's work on an author's normals, `normals` changed in place (normals.h): (the
+//                          first vertex without one or -1, how far the triangles agree with them, and at most could)
 //
 // Refusals are the Python Builder's: its exception classes, and its TypeError for a number out of a field's range.
 #define PY_SSIZE_T_CLEAN
@@ -26,6 +29,7 @@
 
 #include "palladion/pywire/builder.h"
 #include "palladion/pywire/expr_record.h"
+#include "palladion/pywire/normals.h"
 
 namespace {
 
@@ -412,8 +416,8 @@ PyObject* prepend_offsets(Builder& b, PyObject* const* a) {
 
 struct Bytes {
   Py_buffer v{};
-  explicit Bytes(PyObject* o) {
-    if (PyObject_GetBuffer(o, &v, PyBUF_SIMPLE) != 0) throw Raised{};
+  explicit Bytes(PyObject* o, int flags = PyBUF_SIMPLE) {
+    if (PyObject_GetBuffer(o, &v, flags) != 0) throw Raised{};
   }
   ~Bytes() { PyBuffer_Release(&v); }
   Bytes(const Bytes&) = delete;
@@ -597,7 +601,34 @@ PyObject* install(PyObject*, PyObject* module) {
   return failed ? nullptr : none();
 }
 
-PyMethodDef module_methods[] = {{"install", install, METH_O, nullptr}, {nullptr, nullptr, 0, nullptr}};
+/// The numbers of a contiguous array of `T`, by its size and kind; `flags` as PyObject_GetBuffer takes them.
+template <class T>
+struct Numbers : Bytes {
+  Numbers(PyObject* o, char format, int flags = 0) : Bytes(o, PyBUF_ND | PyBUF_C_CONTIGUOUS | PyBUF_FORMAT | flags) {
+    std::string_view kind = v.format ? v.format : "";
+    if (!kind.empty() && std::string_view("@=<").find(kind[0]) != std::string_view::npos) kind.remove_prefix(1);  // the order here, stated
+    if (v.itemsize != sizeof(T) || kind != std::string_view(&format, 1)) {
+      PyErr_Format(PyExc_TypeError, "unit_normals takes arrays of float64, float64 and uint32");
+      throw Raised{};  // the base releases the buffer
+    }
+  }
+  std::span<T> all() const { return {static_cast<T*>(v.buf), std::size_t(v.len) / sizeof(T)}; }
+};
+
+PyObject* unit_normals(PyObject*, PyObject* const* a, Py_ssize_t n) {
+  if (n != 3) return PyErr_Format(PyExc_TypeError, "unit_normals takes the normals, the positions and the triangles");
+  return checked([&]() -> PyObject* {
+    const Numbers<double> normals(a[0], 'd', PyBUF_WRITABLE), positions(a[1], 'd');
+    const Numbers<std::uint32_t> triangles(a[2], 'I');
+    const auto found = palladion::pywire::unit_normals(normals.all(), positions.all(), triangles.all());
+    const Py_ssize_t zero = found.zero == palladion::pywire::NormalsFound::kNone ? -1 : Py_ssize_t(found.zero);
+    return Py_BuildValue("ndd", zero, found.agree, found.whole);
+  });
+}
+
+PyMethodDef module_methods[] = {{"install", install, METH_O, nullptr},
+                                {"unit_normals", as_method<unit_normals>(), METH_FASTCALL, nullptr},
+                                {nullptr, nullptr, 0, nullptr}};
 PyModuleDef definition = {PyModuleDef_HEAD_INIT, "_palladion_wire", nullptr, -1, module_methods, nullptr, nullptr, nullptr, nullptr};
 
 }  // namespace

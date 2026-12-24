@@ -79,7 +79,7 @@ std::uint32_t node_seed(const ir::Hash& node_hash);
 
 /// What the harness gives every record callback and CPU work as the frame's data (InstanceContext::frame).
 struct CheckFrame {
-  std::uint32_t width = 0, height = 0;  // the frame's extent (CPU work has no raster of its own: CpuContext)
+  std::uint32_t width = 0, height = 0;  // the frame's extent
 };
 
 // ---- Threads per group -------------------------------------------------------------------------------------------
@@ -137,6 +137,10 @@ inline constexpr std::uint64_t kFitOwnPs = 25'000'000'000;
 ///                     others are left unwritten, as the form says (Component::defined_by)
 ///   g.inked           {in, ink}: in + ink where the ink's tile is stored, in elsewhere
 ///   g.inked.false     the same without the test (the negative control)
+///   g.sum             {pictures: a list}: their sum, in one Write cut like g.cutstage's, over shaders/graph/
+///                     table.slang; each chunk's range and the pictures' handles are in its row of the pass's table
+///                     (PassTemplate::table)
+///   g.sum.false       the same, a word its kernel adds left out of every row (the negative control)
 void register_lifetime(Registry& r);
 /// What g.ink {seed} says of a texel of a picture `width` wide: the ink of a stored tile, zeros in an empty one.
 std::array<float, 4> ink_texel(std::uint32_t x, std::uint32_t y, std::uint32_t width, std::uint32_t seed);

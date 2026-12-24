@@ -34,6 +34,29 @@ Program compile(const ReferenceExpr& e) {
   return std::move(*p);
 }
 
+/// A caller with the graph's facts gets the program that one without them gets, or its refusal.
+TEST(Program, WithTheGraphsFactsIsTheSameProgram) {
+  for (const ReferenceExpr& e : testing::reference_expressions()) {
+    std::string error, again;
+    const std::vector<NodeFacts> facts = validate(e.graph, error);
+    ASSERT_EQ(facts.size(), e.graph.nodes.size()) << e.id << ": " << error;
+    const auto p = Program::compile(e.graph, e.outputs, e.params, error);
+    const auto q = Program::compile(e.graph, e.outputs, e.params, again, facts);
+    ASSERT_TRUE(p && q) << e.id << ": " << error << again;
+    const std::vector<double> params(std::max<std::size_t>(e.params, 1), 0.375);
+    std::vector<double> a(p->output_count()), b(q->output_count());
+    p->evaluate(Point{0.7, params}, a);
+    q->evaluate(Point{0.7, params}, b);
+    ASSERT_EQ(a.size(), b.size());
+    for (std::size_t k = 0; k < a.size(); ++k) EXPECT_TRUE(same(a[k], b[k])) << e.id;
+    if (e.params) {
+      EXPECT_FALSE(Program::compile(e.graph, e.outputs, 0, error)) << e.id;
+      EXPECT_FALSE(Program::compile(e.graph, e.outputs, 0, again, facts)) << e.id;
+      EXPECT_EQ(error, again);
+    }
+  }
+}
+
 /// Ridders' extrapolation of central differences (Numerical Recipes' dfridr):
 /// the derivative of `f` at `x` from steps h, h/1.4, ..., and an error estimate.
 double ridders(const std::function<double(double)>& f, double x, double h, double& err) {

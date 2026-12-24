@@ -21,7 +21,12 @@ if [ -f "$HOME/samples" ]; then
 fi
 echo '"Device Utilization %"='"${UTIL:-3}"
 """,
-        "nvidia-smi": """case "$1" in
+        "nvidia-smi": """if [ "${1#--query-gpu=}" != "$1" ] && [ -s "$HOME/nv" ]; then
+  NV=$(head -1 "$HOME/nv")
+  tail -n +2 "$HOME/nv" > "$HOME/rest"
+  mv "$HOME/rest" "$HOME/nv"
+fi
+case "$1" in
  --query-gpu=*) echo "${NV:-0, 1}";;
  *) if [ "$APPS" = fail ]; then exit 1; else echo "$APPS"; fi;;
 esac""",
@@ -70,6 +75,15 @@ def test_busy_or_unreadable_graphics_gpu_not_in_compute_apps(run):
     for value in ("99, 1200", "[N/A], 1", "0, 1\n90, 5"):
         assert run(MARK, "--before", OS="Linux", NV=value).returncode == 76
     assert run(MARK, "--edge", OS="Linux", NV="99, 1").returncode == 0
+
+
+def test_the_trace_of_the_last_job_under_the_lock_is_waited_for(run, tmp_path):
+    left = tmp_path/"nv"
+    left.write_text("77, 12445\n6, 300\n5, 1\n90, 1\n")
+    r = run(MARK, "--before", OS="Linux")
+    assert r.returncode == 0 and "gpu 5,1 " in r.stdout and left.read_text() == "90, 1\n"
+    left.write_text("100, 1\n"*10)  # a tenant's
+    assert run(MARK, "--before", OS="Linux").returncode == 76
 
 
 def test_after_competitor_invalidates_successful_command(run, tmp_path):

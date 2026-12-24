@@ -250,12 +250,17 @@ def test_a_paint_of_the_equation_alone_draws_on_none_of_its_glyphs(read) -> None
         np.testing.assert_allclose(pl.prop(g, P.FillColor, 30), tuple(RED), atol=1e-6)
 
 
-def test_a_stagger_orders_the_glyphs_of_an_equation_inside_a_group() -> None:
-    eq = MathTex("x", "y")
-    pl = play(M.VGroup(eq), M.VGroup(eq).animate(lag_ratio=1.0).set_color(RED))
-    g0, g1 = eq.declare_glyphs()
-    assert pl.prop(g0, P.FillColor, 15) == pytest.approx(tuple(RED))
-    assert pl.prop(g1, P.FillColor, 15) == pytest.approx(tuple(WHITE))
+@pytest.mark.parametrize("declared", [False, True])
+def test_a_stagger_takes_an_equation_inside_a_group_whole(declared) -> None:
+    first, second = MathTex("x", "y"), MathTex("a", "b")
+    if declared:
+        first.declare_glyphs(), second.declare_glyphs()
+    group = M.VGroup(first, second)
+    pl = play(group, group.animate(lag_ratio=1.0).set_color(RED))
+    assert first.glyphs_declared == declared  # the stagger declares neither
+    for eq, color in ((first, RED), (second, WHITE)):
+        for g in eq.declare_glyphs() if declared else [eq]:
+            assert pl.prop(g, P.FillColor, 15) == pytest.approx(tuple(color))
 
 
 @pytest.mark.parametrize("taken", [False, True])

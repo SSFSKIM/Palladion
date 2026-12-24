@@ -91,7 +91,7 @@ rhi::ResolvedPreset preview(const rhi::Caps& caps, std::uint32_t width, std::uin
   auto preset = rhi::builtinPreset("preview", dl::registry());
   if (!preset || !preset->settings) throw std::runtime_error("no built-in preview preset");
   auto& settings = *preset->settings;
-  if (settings.samples_3d != 4 || settings.view_transform != "AgX" || settings.output_transform != "sRGB")
+  if (settings.samples_3d != 4 || !settings.view_transform.empty() || settings.output_transform != "sRGB")
     throw std::runtime_error("preview no longer uses 4x AgX to sRGB");
   settings.output_width = width;
   settings.output_height = height;

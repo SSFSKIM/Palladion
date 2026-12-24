@@ -16,7 +16,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from .blobstore.local import BlobStore, blob_root
 from .blobstore.remote import RemoteError, hydrate, open_remote, push
@@ -28,18 +28,22 @@ from .formats.lockfile import lock_dir_for
 from .formats.manifest import load_manifest
 
 
-def _lock_dir(args: argparse.Namespace) -> Path:
+def _lock_dir(args: argparse.Namespace, manifest: Mapping[str, Any] | None = None) -> Path:
     if getattr(args, "lock_dir", None):
         return Path(args.lock_dir)
     if getattr(args, "scene", None):
-        return lock_dir_for(args.scene)
+        script = Path(args.scene)
+        if manifest is not None and manifest["scene"].startswith(script.stem + "."):  # one scene of a film's script
+            script = script.with_name(manifest["scene"] + ".py")
+        return lock_dir_for(script)
     raise UsageError("name the checkout's lock directory with --lock-dir or --scene")
 
 
 def _scene_args(p: argparse.ArgumentParser, manifest: bool = False) -> None:
     g = p.add_mutually_exclusive_group()
     g.add_argument("--lock-dir", help="the scene's lock directory (<scene>.lock)")
-    g.add_argument("--scene", help="the scene script; its lock directory is <scene>.lock beside it")
+    g.add_argument("--scene", help="the scene script; its lock directory is <scene>.lock beside it (one scene "
+                                     "of a film's script: the script with --manifest, else <stem>.NAME.py)")
     if manifest:
         p.add_argument("--manifest", required=True, help="the build's request manifest (requests.json)")
 
@@ -120,7 +124,11 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--ttl", type=int, default=3600)
 
     s = sub.add_parser("run", help="take a scene script to locked speech and a closed package (root I2's order)")
-    s.add_argument("script", help="the scene script; its lock directory is <script stem>.lock beside it")
+    s.add_argument("script", help="the scene script; its lock directory is <script stem>.lock beside it. A film's: "
+                                  "each of its scenes in turn, a scene's output in <out>/<scene>")
+    s.add_argument("--scene", dest="film_scene", metavar="NAME",
+                   help="one scene of a film's script only; everything named after the script's stem is then named after "
+                        "<stem>.NAME")
     s.add_argument("--out", help="the build's output directory (default <script stem>.out beside the script)")
     s.add_argument("--python", help="the interpreter of the scene script (default $PALLADION_PYTHON, else the first "
                                     "python3 on PATH outside this tool's environment)")
@@ -198,7 +206,8 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
     if args.cmd == "run":
         return _run(args, m)
     if args.cmd == "plan":
-        items = m.plan(load_manifest(args.manifest, m.capabilities), _lock_dir(args))
+        manifest = load_manifest(args.manifest, m.capabilities)
+        items = m.plan(manifest, _lock_dir(args, manifest))
         _out(args, items, "\n".join(
             f"{i['id']:32} {i['status']:20} would {i['would']}"
             + (f" {i['tier']} attempt {i['attempt']} est {i['estimate']['amount']} {i['estimate']['unit']}" if i["would"] == "call" else "")
@@ -207,7 +216,8 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
         ))
         return 0
     if args.cmd == "materialize":
-        rep = m.materialize(load_manifest(args.manifest, m.capabilities), _lock_dir(args),
+        manifest = load_manifest(args.manifest, m.capabilities)
+        rep = m.materialize(manifest, _lock_dir(args, manifest),
                             ids=args.ids or None, kinds=args.kind, regenerate=args.regenerate)
         return _outcomes(args, rep.outcomes, rep.walked)
     if args.cmd == "go-ahead":
@@ -234,7 +244,8 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
     if args.cmd == "reject":
         return _outcomes(args, [m.reject(args.asset, args.blob, args.by, _lock_dir(args), args.note)])
     if args.cmd == "accept":
-        return _outcomes(args, [m.accept(load_manifest(args.manifest, m.capabilities), args.asset, args.by, _lock_dir(args))])
+        manifest = load_manifest(args.manifest, m.capabilities)
+        return _outcomes(args, [m.accept(manifest, args.asset, args.by, _lock_dir(args, manifest))])
     if args.cmd == "reconcile":
         rep = m.walk()
         return _outcomes(args, rep.walked)
@@ -304,7 +315,9 @@ def _run(args: argparse.Namespace, m: Materializer) -> int:
     script = Path(os.path.realpath(args.script))
     if not script.is_file():
         raise UsageError(f"no scene script at {args.script}")
-    out = Path(args.out).resolve() if args.out else script.with_name(f"{script.stem}.out")
+    # What the scene's things are named after: under --scene a path that need not exist, as the builder's.
+    named = script if args.film_scene is None else script.with_name(f"{script.stem}.{args.film_scene}.py")
+    out = Path(args.out).resolve() if args.out else named.with_name(f"{named.stem}.out")
     out.mkdir(parents=True, exist_ok=True)
     # One run per output directory: its manifest, report and package authorize what the run
     # spends, from the first build to the last step.
@@ -315,29 +328,52 @@ def _run(args: argparse.Namespace, m: Materializer) -> int:
         held.close()
         raise UsageError(f"another palladion-materializer run is using {out}; wait for it, or name another --out")
     try:
-        return _run_locked(args, m, script, out)
+        return _run_locked(args, m, script, named, out)
     finally:
         held.close()
 
 
-def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, out: Path) -> int:
-    from .engine import PackageFrames, ScriptBuilder, palladion_cli, script_python
+def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: Path, out: Path) -> int:
+    from .engine import EXIT_OK, EXIT_UNBOUND, EngineError, PackageFrames, ScriptBuilder, film_scenes, palladion_cli, \
+        script_python
+    from .formats.jsonio import dump_bytes
     from .formats.lockfile import lock_dir_for
-    from .orchestrate import run
+    from .orchestrate import RunLog, run
 
     env = _engine_env(args, m)
-    builder = ScriptBuilder(script, out, script_python(args.python), env)
 
-    def frames(package: Path) -> PackageFrames:
-        return PackageFrames(palladion_cli(script, args.palladion), package, args.conditioning_preset, env)
+    def one(script: Path, scene: str | None, named: Path, out: Path, env: Mapping[str, str]) -> RunLog:
+        builder = ScriptBuilder(script, out, script_python(args.python), env, scene=scene)
+        return run(builder, m, lock_dir_for(named), frames=lambda package: PackageFrames(
+            palladion_cli(script, args.palladion), package, args.conditioning_preset, env))
 
-    log = run(builder, m, lock_dir_for(script), frames=frames)
-    from .formats.jsonio import dump_bytes
+    def keep(where: Path, report: dict) -> None:
+        where.mkdir(parents=True, exist_ok=True)
+        (where / "materialize.json").write_bytes(dump_bytes(report))
 
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "materialize.json").write_bytes(dump_bytes(log.as_json()))
-    _out(args, log.as_json(), "\n".join(log.lines()))
-    return 0 if log.ok else 1
+    log = one(script, args.film_scene, named, out, env)
+    scenes = film_scenes(script, out) if args.film_scene is None and log.package is None and \
+        [b["status"] for b in log.builds] in ([EXIT_OK], [EXIT_UNBOUND]) else []
+    if not scenes:
+        keep(out, log.as_json())
+        _out(args, log.as_json(), "\n".join(log.lines()))
+        return 0 if log.ok else 1
+    # A film: each scene has a lock directory of its own, so each is a run of its own. One that has to wait, for a
+    # person's go-ahead say, holds up none of the others.
+    logs: dict[str, RunLog] = {}
+    for s in scenes:
+        try:
+            logs[s.name] = one(s.script, s.scene, s.named, out / s.name, {**env, **s.environment})
+        except (UsageError, ConfigError, EngineError, MaterializerError, RemoteError) as e:
+            logs[s.name] = RunLog(code=getattr(e, "code", None)).stop(str(e))
+        keep(out / s.name, logs[s.name].as_json())
+        keep(out, {"ok": all(x.ok for x in logs.values()) and len(logs) == len(scenes),
+                   "scenes": {name: x.as_json() for name, x in logs.items()}})
+        if not args.json:
+            print("\n".join(f"{s.name}: {line}" for line in logs[s.name].lines()), flush=True)
+    if args.json:
+        print((out / "materialize.json").read_text())
+    return 0 if all(x.ok for x in logs.values()) else 1
 
 
 def _blob(args: argparse.Namespace, store: BlobStore, remote: Any, env: dict) -> int:

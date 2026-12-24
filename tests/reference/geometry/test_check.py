@@ -91,3 +91,20 @@ def test_a_hole_inside_a_stroked_curve_fails():
     assert check.judge(case, ref, cov, ref, edges)['checks']['inside and outside']['pass']
     verdict = check.judge(case, ref, cov, cand, edges)['checks']['inside and outside']
     assert not verdict['pass'] and verdict['at'] == [x, y]
+
+
+def test_a_little_outside_a_round_cap_passes_and_outside_a_butt_one_fails():
+    """The exporter's outline of a round cap is chords, the renderer's is curves; a butt one is a line in both."""
+    passes = {}
+    for cap in ('round', 'butt'):
+        d = cases.draw([{'p': [100, 100], 'segs': [[200, 100]], 'closed': False}],
+                       stroke={'width': 40, 'cap': cap, 'join': 'miter', 'miter': 4})
+        edges = np.zeros((0, 4, 2)), np.linspace((200, 80), (200, 120), 4)[None]
+        cov = np.zeros((cases.H, cases.W))
+        cov[80:120, 100:200] = 1
+        ref = np.repeat(cov[..., None], 4, axis=2)
+        cand = ref.copy()
+        cand[100, 200, :3] = 3 / 255
+        case = {'id': cap, 'family': 'stroked-scribble', 'judge': 'coverage-dense', 'draws': [d]}
+        passes[cap] = check.judge(case, ref, cov, cand, edges)['checks']['inside and outside']['pass']
+    assert passes == {'round': True, 'butt': False}

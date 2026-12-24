@@ -6,9 +6,11 @@ property."""
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
-from palladion.core import Equation, Glyph, Scene
+from palladion import expr as X
+from palladion.core import Equation, Glyph, Scene, Tracker
 from palladion.core.properties import UNSET
 from palladion.ir import schema_fb as fb
 
@@ -78,3 +80,23 @@ def test_a_name_that_is_not_a_property_changes_nothing() -> None:
     for read in (lambda: eq.stored("nope"), lambda: eq.clips("nope")):
         with pytest.raises(AttributeError):
             read()
+
+
+def test_a_tweens_ends_are_stored_as_every_value_is() -> None:
+    from palladion.core.nodes import FROM_CURRENT, Path, coerce
+
+    n, t = Path([0, 1], [[0, 0], [1, 1]]), Tracker()
+    x = t.read("value", 0)
+    given = [1., -0., 2, True, np.float64(2.), (1.,), [1.], (1., 2., 3.), (1., 2, 3.), [1., 2., 3.], np.ones(3), (x, 1., 2.), x, (1., 2.),
+             FROM_CURRENT, "1", None, len, (x * 0 + 1, 1., X.const(2.))]
+
+    def said(f) -> tuple:
+        try:
+            return tuple((type(v), v if isinstance(v, X.Expr) else repr(v)) for v in f()) if (got := f()) is not FROM_CURRENT else (got,)
+        except Exception as e:  # noqa: BLE001 - compared
+            return type(e), str(e)
+
+    for prop in ("opacity", "translation", "scale", "rotation"):
+        p = n._prop(prop)
+        for v in given:
+            assert said(lambda: n._as_stored(p, v)) == said(lambda: coerce(v, p.components, f"Path.{prop}")), (prop, v)  # noqa: B023

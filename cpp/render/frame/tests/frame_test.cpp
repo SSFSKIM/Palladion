@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "palladion/ir/diagnostics.h"
+#include "palladion/ir/look.h"
 #include "palladion/reference/closedform.h"
 #include "palladion/render/frame/view_transform.h"
 #include "palladion/shaders/pld_frame_shaders.h"
@@ -37,20 +38,26 @@ int code_of(double linear) { return int(std::floor(255.0 * cf::srgb_encode(std::
 }  // namespace
 
 TEST(ViewTransforms, TheTableHoldsTheFormulaAndTheOpenColorIOViews) {
-  ASSERT_EQ(fr::view_transforms().size(), 3u);
+  ASSERT_EQ(fr::view_transforms().size(), 5u);
   const fr::ViewTransformEntry* e = fr::find_view_transform("test:reinhard-w4");
   ASSERT_NE(e, nullptr);
   EXPECT_EQ(e->kind, fr::ViewTransformKind::Formula);
   EXPECT_EQ(e->shader_id, 1u);
   uint32_t id = 2;  // composite_common.slang's ids, in the build's order
-  for (const char* n : {"AgX", "ACES 2.1"}) {
+  for (const char* n : {"AgX", "ACES 2.1", "AgX film"}) {
     const fr::ViewTransformEntry* v = fr::find_view_transform(n);
     ASSERT_NE(v, nullptr) << n;
     EXPECT_EQ(v->kind, fr::ViewTransformKind::OpenColorIO) << n;
     EXPECT_EQ(v->shader_id, id++) << n;
     EXPECT_NE(v->definition.find("OpenColorIO "), std::string_view::npos) << v->definition;
   }
+  const fr::ViewTransformEntry* neutral = fr::find_view_transform("Khronos PBR Neutral");
+  ASSERT_NE(neutral, nullptr);
+  EXPECT_EQ(neutral->kind, fr::ViewTransformKind::Formula);
+  EXPECT_EQ(neutral->shader_id, id);
   EXPECT_EQ(fr::find_view_transform("no-such-view"), nullptr);
+  for (const palladion::ir::Look& l : palladion::ir::kLooks) EXPECT_NE(fr::find_view_transform(l.view_transform), nullptr) << l.name;
+  EXPECT_FALSE(palladion::ir::shown_by({}, palladion::schema::Look::Film).empty());
   // The config named from the checkout's root, so nothing generated names a local directory.
   EXPECT_NE(fr::find_view_transform("AgX")->definition.find("config cpp/render/frame/colour/agx.ocio,"), std::string_view::npos);
   EXPECT_FALSE(fr::colour_configuration_hash().is_zero());
@@ -109,6 +116,8 @@ TEST(ViewTransforms, TheBuildRebuildsTheViewsWhenAFileAConfigReadsChanges) {
   EXPECT_NE(d.find("view_transforms.slang:"), std::string::npos) << d;
   EXPECT_NE(d.find("cpp/render/frame/colour/agx.ocio"), std::string::npos) << d;
   EXPECT_NE(d.find("cpp/render/frame/colour/agx_contrast.spi1d"), std::string::npos) << d;
+  EXPECT_NE(d.find("cpp/render/frame/colour/agx_film_contrast.spi1d"), std::string::npos) << d;
+  EXPECT_NE(d.find("shaders/frame/pbr_neutral.slang"), std::string::npos) << d;
 }
 
 // Every path in the depfile, target and prerequisites, is one word of a Makefile rule: a space and

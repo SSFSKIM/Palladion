@@ -1,0 +1,498 @@
+// How a surface answers light: what a material returns (Scattering), and what one lamp, the sky or an even light gives
+// a surface that is described so (lampLight and the functions under it). For any kernel or fragment shader: nothing here
+// takes a derivative, reads shared memory or names a binding.
+//
+// The rules of use
+// - A caller loops over its lamps and multiplies each by how much of it arrives; nothing here knows of shadow or
+//   occlusion. LampLight keeps the diffuse and the mirrored part apart, for what darkens them differently.
+// - Everything about the surface alone is found once: Scattering, and Lobe where a rectangle or a sky is lit. Lobe reads
+//   the table (four reads of 16 bytes), lamps read nothing.
+// - All light is pre-exposed: a Lamp's `light` is multiplied by the camera's exposure where it is written
+//   (cpp/render/light, lamps.h, which writes these records from lumens, lux and metres).
+//
+// The model is the renderer's: GGX with height-correlated Smith visibility, Schlick's Fresnel with the half vector, and
+// Lambert times 1 - F. A Directional lamp gives the bits of tier1_geometry.slang's addLight, an Even one those of its
+// constant environment.
+#pragma once
+
+static const float kLampPi = 3.14159265358979;
+
+// ---- the surface ---------------------------------------------------------------------------------------------------
+
+// What a pixel covers of the surface: how its position and its unit normal change from this pixel to the next.
+struct Footprint {
+    float3 positionX, positionY;
+    float3 normalX, normalY;
+};
+
+// A surface point's scattering and emission: what a material returns, and all that a lamp needs of it.
+struct Scattering {
+    float3 position;  // in the space the lamps are in
+    float3 normal;    // unit, on the viewer's side
+    float3 toEye;     // unit
+    float nv;         // of the two, at least 1e-4
+    float3 diffuse;   // the share scattered evenly, before 1 - F
+    float3 f0;        // the share mirrored at normal incidence
+    float width;      // GGX's alpha, at least 0.002
+    float3 emitted;   // radiance, pre-exposed
+};
+
+// The metal and roughness material of today's surfaces.
+[ForceInline]
+Scattering metalRough(float3 base, float metal, float roughness, float3 emitted, float3 position, float3 normal, float3 toEye) {
+    Scattering s;
+    s.position = position;
+    s.normal = normal;
+    s.toEye = toEye;
+    s.nv = max(dot(normal, toEye), 1e-4);
+    s.diffuse = base * (1.0 - metal);
+    s.f0 = lerp(float3(0.04), base, metal);
+    s.width = max(roughness * roughness, 0.002);
+    s.emitted = emitted;
+    return s;
+}
+
+// The width of the highlight once the normals inside the pixel are averaged into it (Tokuyoshi and Kaplanyan, "Improved
+// Geometric Specular Antialiasing", 2019): a bent, polished surface then holds still instead of sparkling. A flat one
+// keeps its width, bit for bit.
+[ForceInline]
+float widthInPixel(float width, Footprint f) {
+    float spread = 0.31830989 * (dot(f.normalX, f.normalX) + dot(f.normalY, f.normalY));
+    return spread > 0.0 ? sqrt(min(width * width + min(spread, 0.18), 1.0)) : width;
+}
+
+// ---- a lamp --------------------------------------------------------------------------------------------------------
+
+static const uint kLampDirectional = 0u;  // a sun without a width
+static const uint kLampSun = 1u;          // with one
+static const uint kLampRectangle = 2u;
+static const uint kLampSky = 3u;
+static const uint kLampEven = 4u;    // the constant environment, and the fill: equal on all sides
+static const uint kLampSphere = 5u;  // no scene states one yet; it is the sun's function at another direction per point
+
+static const uint kLampTwoSided = 1u;
+
+// One lamp, 64 bytes; lamps.h's LampRecord. A sky's height above the horizon is along +Z.
+struct Lamp {
+    float3 at;     // Directional, Sun: unit, towards the lamp. Rectangle, Sphere: its middle
+    uint kind;
+    float3 x;      // Rectangle: from the middle to the edge along its local X. Sky: the colour at the horizon
+    float size;    // Sun: the disc's radius as a chord of the unit sphere, 2 sin(angle / 4). Sphere: its radius
+    float3 y;      // Rectangle: the same along local Y. Sky: the colour below the horizon
+    uint flags;
+    float3 light;  // Directional, Sun: illuminance. Rectangle: luminance. Sky: the colour overhead. Even: its radiance.
+                   // Sphere: illuminance at one metre
+    float unused;
+};
+
+// What one lamp gives, unblocked: (diffuse + mirrored) * light * cosine.
+struct LampLight {
+    float3 diffuse;
+    float3 mirrored;
+    float3 light;
+    float cosine;
+
+    [ForceInline] float3 total() { return (diffuse + mirrored) * light * cosine; }
+    [ForceInline] float3 diffusePart() { return diffuse * light * cosine; }
+    [ForceInline] float3 mirroredPart() { return mirrored * light * cosine; }
+};
+[ForceInline]
+LampLight noLight() {
+    LampLight o;
+    o.diffuse = o.mirrored = o.light = float3(0.0);
+    o.cosine = 0.0;
+    return o;
+}
+
+// ---- directions: the sun, today's lamp, a sphere -------------------------------------------------------------------
+
+[ForceInline]
+float ggxHeight(float nh, float a) {
+    float a2 = a * a;
+    float d = nh * nh * (a2 - 1.0) + 1.0;
+    return a2 / (kLampPi * d * d);
+}
+// Height-correlated Smith visibility, 1 / (4 nl nv) folded in.
+[ForceInline]
+float ggxVisible(float nv, float nl, float a) {
+    float a2 = a * a;
+    float gv = nl * sqrt(nv * nv * (1.0 - a2) + a2);
+    float gl = nv * sqrt(nl * nl * (1.0 - a2) + a2);
+    return 0.5 / max(gv + gl, 1e-7);
+}
+
+// Light from one direction. The operations and their order are addLight's (tier1_geometry.slang). Without a branch: a
+// compiler that may contract joins a product and the sum it goes into only where no branch lies between them, and
+// addLight's sum has none.
+[ForceInline]
+LampLight directionLight(Scattering s, float3 l, float3 illuminance) {
+    float nl = dot(s.normal, l);
+    bool behind = nl <= 0.0;
+    l = select(behind, s.normal, l);  // any direction in front: finite, and its cosine is taken as zero
+    float3 h = normalize(s.toEye + l);
+    float nh = saturate(dot(s.normal, h));
+    float vh = saturate(dot(s.toEye, h));
+    float3 F = s.f0 + (1.0 - s.f0) * pow(1.0 - vh, 5.0);
+    LampLight o;
+    o.diffuse = (1.0 - F) * s.diffuse / kLampPi;
+    o.mirrored = F * (ggxHeight(nh, s.width) * ggxVisible(s.nv, nl, s.width));
+    o.light = illuminance;
+    o.cosine = behind ? 0.0 : nl;
+    return o;
+}
+
+// GGX over a disc of directions round l: the mean of D V nl over the disc, so that a polished surface shows the disc and
+// a rough one the highlight of a point. `vh` is that of the half vector in the middle of the light that comes back.
+//
+// The half vectors toEye + l of a disc of directions l end on a flat disc. GGX is the cosine lobe with its slopes shrunk
+// by `a`, so stretching space by 1 / a along the surface makes of D the plain cosine lobe and of the disc an ellipse,
+// and what D holds between the half vectors is the light of that ellipse on a surface. It is found at the root mu of
+//   p' (M + mu)^-1 p + away^2 / mu = 1   (M the ellipse's shape, p and away the origin beside and before its plane),
+// by three steps, each through the circle that agrees with the ellipse at the last mu; exact for a circle. This keeps a
+// low sun's streak its true length: along the plane of view half vectors lie closer than across it.
+// V and nl are taken where the light comes from in the middle. The disc's part below the horizon is cut away. For
+// the real sun all of it is within 3% of the highlight's middle; a disc far wider loses light at views lower than its
+// radius (0.2 wide, seen at 3 degrees: 13%), and never sends back more than it gets.
+[ForceInline]
+float ggxOverDisc(Scattering s, float3 l, float nl, float chord, out float vh) {
+    const float3 n = s.normal;
+    float3 v = s.toEye + n * (s.nv - dot(n, s.toEye));
+    float3 flat = l - n * nl;
+    float level2 = dot(flat, flat);
+    float3 g = level2 > 1e-10 ? flat * rsqrt(level2)
+                              : normalize(abs(n.x) < 0.7 ? float3(0.0, n.z, -n.y) : float3(-n.z, 0.0, n.x));
+    // Below the horizon by more than half of nv: the smaller disc that reaches from there to the same top, counted wider.
+    float up = nl, c = chord, wider = 1.0;
+    if (nl - chord < -0.5 * s.nv) {
+        float top = nl + chord;
+        up = 0.5 * top - 0.25 * s.nv;
+        c = 0.5 * top + 0.25 * s.nv;
+        wider = chord / c;
+    }
+    float level = sqrt(max(1.0 - up * up, 0.0));
+    float c2 = c * c, sine = c * sqrt(1.0 - 0.25 * c2), cosine = 1.0 - 0.5 * c2;
+
+    // The middle and two half axes, stretched.
+    float inverse = 1.0 / s.width;
+    float3 p = v + (g * level + n * up) * cosine;
+    float pn = dot(n, p);
+    p = (p - n * pn) * inverse + n * pn;
+    float3 a1 = g * (-up * sine * inverse) + n * (level * sine);
+    float3 a2 = cross(n, g) * (sine * inverse);
+    float3 area = cross(a1, a2);
+    float size = sqrt(max(dot(area, area), 1e-30));
+    float3 facing = area / size;
+    float away = dot(p, facing), away2 = away * away;
+    float3 beside = p - facing * away;
+    float trace = dot(a1, a1) + dot(a2, a2), square = size * size;
+    float3 q = beside * trace - a1 * dot(a1, beside) - a2 * dot(a2, beside);
+
+    float off2 = dot(beside, beside), radius2 = 0.5 * trace, mu = 1.0, scale = 1.0;
+    float3 w = 0.0;
+    [ForceUnroll] for (int i = 0; i < 4; ++i) {
+        float b = radius2 - away2 - off2;
+        float root = sqrt(b * b + 4.0 * radius2 * away2);
+        mu = max(b < 0.0 ? 0.5 * (root - b) : 2.0 * radius2 * away2 / max(b + root, 1e-30), 1e-20);
+        scale = 1.0 / (mu * mu + mu * trace + square);
+        w = (q + beside * mu) * scale;
+        if (i < 3) {
+            float value = dot(beside, w), k = value / max(dot(w, w), 1e-30);
+            off2 = value * k;
+            radius2 = max(k - mu, 0.0);
+        }
+    }
+    w += facing * (away / mu);
+    float wn = dot(n, w);
+    float share = size * abs(away * wn) * sqrt(scale) / (mu * max(dot(w, w), 1e-30));
+
+    // Back from the stretched space: the half vector in the middle of that light, and the direction it mirrors.
+    float3 h = normalize(((w - n * wn) * s.width + n * wn) * (wn < 0.0 ? -1.0 : 1.0));
+    float nh = max(dot(n, h), 1e-6);
+    vh = saturate(dot(v, h));
+    float from = 2.0 * vh * nh - s.nv;
+    // That direction near the horizon stands for a spread of them, of which only those above count.
+    float spread = c * sqrt(mu / (mu + radius2));
+    if (from < spread) {
+        float above = max(from + spread, 0.0);
+        from = above * above / (4.0 * spread);
+    }
+    // No more than all of the light.
+    float back = share * wider * 4.0 * vh * from * ggxVisible(s.nv, from, s.width) / nh;
+    return min(back, 1.0) / (kLampPi * chord * chord);
+}
+
+// Light from a disc of directions round l: a sun, a sphere lamp. `chord` is the disc's radius, `illuminance` what a
+// surface facing it gets. It sets through the horizon over the disc's width.
+[ForceInline]
+LampLight discLight(Scattering s, float3 l, float chord, float3 illuminance) {
+    chord = max(chord, 1e-4);  // a point is a disc too small to tell from one
+    float up = dot(s.normal, l);
+    if (up <= -chord) return noLight();
+    float above = up + chord;
+    float nl = up < chord ? above * above / (4.0 * chord) : up;
+    float vh;
+    float mirrored = ggxOverDisc(s, l, up, chord, vh);
+    float g = 1.0 - vh, g2 = g * g;
+    float3 F = s.f0 + (1.0 - s.f0) * (g2 * g2 * g);
+    LampLight o;
+    o.diffuse = (1.0 - F) * s.diffuse * (nl / kLampPi);
+    o.mirrored = F * mirrored;
+    o.light = illuminance;
+    o.cosine = 1.0;
+    return o;
+}
+
+// ---- the lobe: what rectangles and the sky read of a rough reflection ----------------------------------------------
+
+// The table fit_lobes.py writes, kLobeCells x kLobeCells of 16 bytes, wherever the includer keeps it.
+interface ILobeTable {
+    uint4 cell(uint index);
+};
+struct LobeTableAt : ILobeTable {
+    uint4* cells;
+    uint4 cell(uint index) { return cells[index]; }
+};
+static const uint kLobeCells = 32u;
+static const float kLobeRange = 2.5;
+
+// The reflected lobe as a linearly transformed cosine: directions l are spread as the clamped cosine lobe of
+// (row0 . l, row1 . l, row2 . l), and the lobe's light is `reflected` of what comes in along it.
+struct Lobe {
+    float3 row0, row1, row2;
+    float3 reflected;
+    float whole;  // `reflected` for a perfect mirror's f0 = 1: below one by the light that a single bounce loses
+    float mean;   // the length of the mean direction: 1 narrow, 2/3 widest
+    float below;  // the share of the fitted lobe that lies under the surface, where GGX sends nothing: up to a hundredth
+};
+
+[ForceInline]
+float4 lobeCorner(uint4 w, out float4 share) {
+    int4 lo = asint(uint4(w.x << 16, w.x, w.y << 16, w.y)) >> 16;
+    share = float4(float(w.z & 0xFFFFu), float(w.z >> 16), float(w.w & 0xFFFFu), 0.0);
+    return float4(lo);
+}
+
+[ForceInline]
+Lobe lobeOf<T : ILobeTable>(Scattering s, T table) {
+    const float last = float(kLobeCells - 1u);
+    float2 at = sqrt(saturate(float2(s.nv, s.width))) * last;
+    float2 low = min(floor(at), last - 1.0);
+    float2 f = at - low;
+    uint first = uint(low.y) * kLobeCells + uint(low.x);
+    float4 s00, s10, s01, s11;
+    float4 x00 = lobeCorner(table.cell(first), s00);
+    float4 x10 = lobeCorner(table.cell(first + 1u), s10);
+    float4 x01 = lobeCorner(table.cell(first + kLobeCells), s01);
+    float4 x11 = lobeCorner(table.cell(first + kLobeCells + 1u), s11);
+    float4 x = lerp(lerp(x00, x10, f.x), lerp(x01, x11, f.x), f.y) * (kLobeRange / 32767.0);
+    float4 share = lerp(lerp(s00, s10, f.x), lerp(s01, s11, f.x), f.y) * (1.0 / 65535.0);
+
+    // t towards the eye along the surface, b across. Seen straight on, the lobe is round and any t will do.
+    float nv = min(s.nv, 1.0);
+    float3 along = s.toEye - s.normal * dot(s.normal, s.toEye);
+    float a2 = dot(along, along);
+    float3 t = a2 > 1e-10 ? along * rsqrt(a2)
+                          : normalize(abs(s.normal.x) < 0.7 ? float3(0.0, s.normal.z, -s.normal.y) : float3(-s.normal.z, 0.0, s.normal.x));
+    float sine = sqrt(1.0 - nv * nv);
+    float3 r = s.normal * nv - t * sine;
+    float3 q = t * nv + s.normal * sine;
+    Lobe o;
+    o.row0 = q * x.x + r * (x.y * sine * s.width);
+    o.row1 = cross(s.normal, t);
+    o.row2 = (r * x.z + q * (x.w * sine)) * s.width;
+    o.reflected = s.f0 * (share.x - share.y) + share.y;
+    o.whole = share.x;
+    o.mean = share.z;
+    float2 plane = float2(nv * x.x - sine * sine * x.y * s.width, sine * (nv * x.w - x.z) * s.width);  // row0 . t, row2 . t
+    o.below = 0.5 - 0.5 * plane.x * rsqrt(max(dot(plane, plane), 1e-30));
+    return o;
+}
+
+// What to multiply the sum of the mirrored parts by for the light that bounces more than once between the slopes of a
+// rough surface (Turquin, "Practical multiple scattering compensation for microfacet models", 2019). Today's model
+// leaves it out: rough metal then sends back as little as 0.31 of what it gets. One for smooth surfaces.
+[ForceInline]
+float3 manyBounces(Scattering s, Lobe lobe) { return 1.0 + s.f0 * (1.0 / lobe.whole - 1.0); }
+
+// ---- the rectangle -------------------------------------------------------------------------------------------------
+
+// The angle between two vectors, 0 to pi, from the length of their cross product and their dot product: to 5e-6 of itself.
+[ForceInline]
+float4 angleOf(float4 crossed, float4 dotted) {
+    float4 c = abs(dotted);
+    float4 t = min(crossed, c) / max(max(crossed, c), 1e-30);
+    float4 t2 = t * t;
+    float4 y = t + t * t2 * (-0.333088999 + t2 * (0.196183083 + t2 * (-0.122514978 + t2 * (0.058770209 - 0.013955081 * t2))));
+    y = select(crossed > c, 1.57079633 - y, y);
+    return select(dotted < 0.0, 3.14159265 - y, y);
+}
+
+// The light of an evenly bright parallelogram `c` +- `x` +- `y` seen from the origin, as a vector: along any unit n it is
+// the share, 0 to 1, of the cosine-weighted half-sphere round n that the parallelogram fills. Positive on the side that
+// cross(x, y) points away from. All of it must be above the horizon of n (Lambert's formula, an edge at a time).
+[ForceInline]
+float3 parallelogramFlux(float3 c, float3 x, float3 y) {
+    float3 xy = cross(x, y), cx = cross(c, x), cy = cross(c, y);
+    // Half the cross product of each edge's ends. From the parts, so that a small lamp far away keeps its digits.
+    float3 e0 = xy + cx, e1 = xy + cy, e2 = xy - cx, e3 = xy - cy;
+    float4 square = max(float4(dot(e0, e0), dot(e1, e1), dot(e2, e2), dot(e3, e3)), 1e-30);
+    float xx = dot(x, x), yy = dot(y, y);
+    float sum = dot(c, c), px = 2.0 * dot(c, x), py = 2.0 * dot(c, y);
+    float4 dots = float4(sum + yy - xx - py, sum + xx - yy + px, sum + yy - xx + py, sum + xx - yy - px);
+    float4 one = rsqrt(square);
+    float4 weight = angleOf(2.0 * square * one, dots) * one * (0.5 / kLampPi);
+    return e0 * weight.x + e1 * weight.y + e2 * weight.z + e3 * weight.w;
+}
+
+// The same for one that the horizon of `n` cuts; h holds the heights of c, x and y above it. What lies below is cut away
+// exactly: an edge keeps its plane and loses angle, and one more edge runs along the horizon from where the outline goes
+// down to where it comes up.
+float3 parallelogramFluxCut(float3 c, float3 x, float3 y, float3 h, float3 n) {
+    float3 xy = cross(x, y), cx = cross(c, x), cy = cross(c, y);
+    const float3 e[4] = { xy + cx, xy + cy, xy - cx, xy - cy };
+    const float3 edge[4] = { 2.0 * x, 2.0 * y, -2.0 * x, -2.0 * y };
+    const float rise[4] = { 2.0 * h.y, 2.0 * h.z, -2.0 * h.y, -2.0 * h.z };
+    float3 from = c - x - y;
+    const float first = h.x - h.y - h.z;
+    float low = first;
+    float3 down = 0.0, up = 0.0, sum = 0.0;
+    [ForceUnroll] for (int i = 0; i < 4; ++i) {
+        // The last edge ends at the very height the first began with, so that every way down has its way up.
+        float high = i == 3 ? first : low + rise[i];
+        float t0 = low < 0.0 ? saturate(low / (low - high)) : 0.0;
+        float t1 = high < 0.0 ? saturate(low / (low - high)) : 1.0;
+        if (low >= 0.0 || high >= 0.0) {
+            float3 a = from + edge[i] * t0, b = from + edge[i] * t1;
+            if (low < 0.0) up = a;
+            if (high < 0.0) down = b;
+            float square = max(dot(e[i], e[i]), 1e-30), one = rsqrt(square);
+            sum += e[i] * (angleOf(float4(2.0 * (t1 - t0) * square * one), float4(dot(a, b))).x * one);
+        }
+        from += edge[i];
+        low = high;
+    }
+    float turn = dot(n, cross(down, up));
+    sum += n * ((turn < 0.0 ? -1.0 : 1.0) * angleOf(float4(abs(turn)), float4(dot(down, up))).x);
+    return sum * (0.5 / kLampPi);
+}
+
+[ForceInline]
+float3 fluxAbove(float3 c, float3 x, float3 y, float3 h, float3 n) {
+    float reach = abs(h.y) + abs(h.z);
+    if (h.x >= reach) return parallelogramFlux(c, x, y);
+    if (h.x <= -reach) return float3(0.0);
+    return parallelogramFluxCut(c, x, y, h, n);
+}
+
+// A rectangle of even luminance, one-sided (light leaves it against cross(x, y)) or two-sided.
+//   Diffuse: exact but for Fresnel, which is taken at the middle of the light that arrives, as a lamp there would have it.
+//   Mirrored: the lobe over the rectangle, exact for the lobe (fit_lobes.py says how near that is to GGX).
+[ForceInline]
+LampLight rectangleLight(Scattering s, Lobe lobe, float3 middle, float3 x, float3 y, bool twoSided, float3 luminance) {
+    float3 c = middle - s.position;
+    float side = dot(c, cross(x, y));
+    float3 h = float3(dot(s.normal, c), dot(s.normal, x), dot(s.normal, y));
+    float reach = abs(h.y) + abs(h.z), top = h.x + reach;
+    if ((side <= 0.0 && !twoSided) || top <= 0.0) return noLight();
+    if (side < 0.0) { x = -x; h.y = -h.y; }
+    LampLight o;
+    o.light = luminance;
+    o.cosine = 1.0;
+    o.diffuse = float3(0.0);
+    if (any(s.diffuse > 0.0)) {
+        float3 flux = fluxAbove(c, x, y, h, s.normal);
+        float vl = dot(s.toEye, flux) * rsqrt(max(dot(flux, flux), 1e-30));
+        float g = 1.0 - sqrt(saturate(0.5 + 0.5 * vl)), g2 = g * g;
+        o.diffuse = (1.0 - s.f0) * (1.0 - g2 * g2 * g) * s.diffuse * max(dot(s.normal, flux), 0.0);
+    }
+    float3 lc = float3(dot(lobe.row0, c), dot(lobe.row1, c), dot(lobe.row2, c));
+    float3 lx = float3(dot(lobe.row0, x), dot(lobe.row1, x), dot(lobe.row2, x));
+    float3 ly = float3(dot(lobe.row0, y), dot(lobe.row1, y), dot(lobe.row2, y));
+    float3 flux = fluxAbove(lc, lx, ly, float3(lc.z, lx.z, ly.z), float3(0.0, 0.0, 1.0));
+    // Of a lamp that has set, the fitted lobe still holds up to lobe.below. That much goes over the last eighth of the
+    // lamp, so that nothing ends in a line there; a polished lobe has next to nothing below and keeps its edges.
+    o.mirrored = lobe.reflected * saturate(flux.z - lobe.below * (1.0 - saturate(4.0 * top / max(reach, 1e-30))));
+    return o;
+}
+
+// ---- light from all round ------------------------------------------------------------------------------------------
+
+// Equal from every side: today's constant environment, and a fill. It reads no lobe.
+[ForceInline]
+LampLight evenLight(Scattering s, float3 radiance) {
+    LampLight o;
+    o.diffuse = s.diffuse * (1.0 - s.f0);
+    o.mirrored = s.f0;
+    o.light = radiance;
+    o.cosine = 1.0;
+    return o;
+}
+
+// The sky a ray sees: one colour below the horizon; above it, from the horizon's to the one overhead evenly with the
+// sine of the height.
+[ForceInline]
+float3 skyRadiance(float up, float3 overhead, float3 horizon, float3 below) {
+    return up < 0.0 ? below : lerp(horizon, overhead, up);
+}
+
+// Two thirds of this is the mean over a cosine lobe of the height above a horizon, nothing where below it, for a lobe
+// whose axis stands at the sine `c` above that horizon: (sqrt(1 - c^2) + c acos(-c)) / pi, within 1.2e-4.
+[ForceInline]
+float heightOverHorizon(float c) {
+    float c2 = c * c;
+    return max(0.5 * c + 0.318422727 + c2 * (0.154850434 + c2 * (0.03902692 + c2 * (-0.046159983 + c2 * 0.033747063))), 0.0);
+}
+
+// The whole sky. Diffuse: exact for the sky above, times what the mirrored part leaves, so that a white surface in a
+// white sky is white (Fresnel taken with the half vector would add up to more at grazing views). Mirrored: how much of
+// the lobe lies above the horizon is exact for the lobe; the mean height there is close.
+[ForceInline]
+LampLight skyLight(Scattering s, Lobe lobe, float3 overhead, float3 horizon, float3 below) {
+    float n = s.normal.z;
+    float3 even = lerp(below, horizon, 0.5 + 0.5 * n) + (overhead - horizon) * (2.0 / 3.0 * heightOverHorizon(n));
+    // The horizon's plane carried into the lobe's space (cofactors of the rows: their determinant only scales it).
+    float3 g = float3(cross(lobe.row1, lobe.row2).z, cross(lobe.row2, lobe.row0).z, cross(lobe.row0, lobe.row1).z);
+    float3 axis = cross(lobe.row0, lobe.row1);  // the lobe's own axis, out of its space
+    float c = clamp(g.z * rsqrt(max(dot(g, g), 1e-30)), -1.0, 1.0);
+    // Height above less height below is the height of the mean direction; that sets the scale.
+    float up = lobe.mean * sqrt(dot(g, g) / max(dot(axis, axis), 1e-30)) * heightOverHorizon(c);
+    float3 mirrored = lerp(below, horizon, 0.5 + 0.5 * c) + (overhead - horizon) * up;
+    LampLight o;
+    o.diffuse = s.diffuse * (1.0 - lobe.reflected) * even;
+    o.mirrored = lobe.reflected * mirrored;
+    o.light = float3(1.0);
+    o.cosine = 1.0;
+    return o;
+}
+
+// ---- any lamp ------------------------------------------------------------------------------------------------------
+
+// A set of kinds, for a kernel built for the lamps a frame has: 1 << kLampSun | 1 << kLampRectangle.
+static const uint kLampAll = 0x3Fu;
+// Whether a set of kinds needs a Lobe. Where it does not, any value will do.
+bool lampsNeedLobe(uint kinds) { return (kinds & (1u << kLampRectangle | 1u << kLampSky)) != 0u; }
+
+[ForceInline]
+bool isLamp<let KINDS : uint>(Lamp lamp, uint kind) {
+    const uint bit = 1u << kind;
+    return (KINDS & bit) != 0u && (KINDS == bit || lamp.kind == kind);
+}
+
+// The light of one lamp. KINDS names the kinds that can come; the others cost nothing. With one kind alone nothing is
+// asked of lamp.kind.
+[ForceInline]
+LampLight lampLight<let KINDS : uint>(Scattering s, Lobe lobe, Lamp lamp) {
+    if (isLamp<KINDS>(lamp, kLampDirectional)) return directionLight(s, lamp.at, lamp.light);
+    if (isLamp<KINDS>(lamp, kLampSun)) return discLight(s, lamp.at, lamp.size, lamp.light);
+    if (isLamp<KINDS>(lamp, kLampRectangle))
+        return rectangleLight(s, lobe, lamp.at, lamp.x, lamp.y, (lamp.flags & kLampTwoSided) != 0u, lamp.light);
+    if (isLamp<KINDS>(lamp, kLampSky)) return skyLight(s, lobe, lamp.light, lamp.x, lamp.y);
+    if (isLamp<KINDS>(lamp, kLampEven)) return evenLight(s, lamp.light);
+    if (isLamp<KINDS>(lamp, kLampSphere)) {
+        float3 to = lamp.at - s.position;
+        float d2 = max(dot(to, to), max(lamp.size * lamp.size * 1.0001, 1e-12)), one = rsqrt(d2);
+        float sine2 = lamp.size * lamp.size * one * one;
+        return discLight(s, to * one, sqrt(2.0 * sine2 / (1.0 + sqrt(1.0 - sine2))), lamp.light * (one * one));
+    }
+    return noLight();
+}

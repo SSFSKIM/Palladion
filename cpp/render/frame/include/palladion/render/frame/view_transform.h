@@ -2,8 +2,11 @@
 // pre-exposed scene radiance (radiance in nits times 1 / (1.2 x 2^EV100)), giving display-linear
 // colour. An entry is a formula or an OpenColorIO view, whose GPU code and tables OpenColorIO
 // generates at build time from the config (shaders/frame/CMakeLists.txt): `AgX` from the config
-// Palladion writes (cpp/render/frame/colour/), `ACES 2.1` from OpenColorIO's built-in config. Each
-// is within one 8-bit code of OpenColorIO's CPU processor on K4's patch set (frame_gpu_test).
+// Palladion writes (cpp/render/frame/colour/) and `AgX film` beside it, `ACES 2.1` from
+// OpenColorIO's built-in config. `Khronos PBR Neutral` is a formula of the build's table
+// (shaders/frame/pbr_neutral.slang). What an author names is a look (palladion/ir/look.h). Each is
+// within one 8-bit code of OpenColorIO's CPU processor, or of its formula in float64, on K4's patch
+// set (frame_gpu_test).
 #pragma once
 #include <cstdint>
 #include <span>
@@ -28,8 +31,8 @@ std::span<const ViewTransformEntry> view_transforms();
 const ViewTransformEntry* find_view_transform(std::string_view name);
 
 // The colour configuration hash of FD6's render epoch (palladion/ir/keys.h, RenderEpochInputs::
-// colour_config): BLAKE3 over each OpenColorIO view's config as written, the GPU code generated
-// from it and its tables.
+// colour_config): BLAKE3 over each of the build's views: its config as written, the GPU code
+// generated from it and its tables, or the file it is written in.
 ir::Hash colour_configuration_hash();
 
 // `test:reinhard-w4`, S3's stand-in that the closed-form fixtures name: per channel

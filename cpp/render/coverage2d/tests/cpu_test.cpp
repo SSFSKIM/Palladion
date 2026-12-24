@@ -1,4 +1,5 @@
 #include "palladion/render/coverage2d/cpu.h"
+#include "palladion/render/coverage2d/soft.h"
 
 #include <flatbuffers/flatbuffers.h>
 #include <gtest/gtest.h>
@@ -9,6 +10,8 @@
 #include <future>
 
 #include "boundary_cases.h"
+#include "paint_scenes.h"
+#include "streams_check.h"
 #include "stroke_lists.h"
 #include "palladion/render/coverage2d/oracle.h"
 
@@ -93,6 +96,102 @@ TEST(CoverageCpu, ViewStrokeEvenOddDeepAndEmptyReuseOneWorker) {
         EXPECT_EQ(step.view().tile(0)[0], 515u);
       }
     }
+  }
+}
+
+// The scalar model, given the same paints by draw, on lists that carry no colour of their own.
+TEST(CoverageCpu, GradientsAndBlendsAreTheModels) {
+  size_t gradients = 0, inside = 0, based = 0, pictures = 0;
+  SoftStore soft;
+  for (const auto& scene : testing::PaintScenes::all()) {
+    SCOPED_TRACE(scene.name);
+    const auto& from = *scene.frame->overlay.at(0);
+    std::vector<Draw2> bare;
+    std::vector<Paint> draws;
+    std::vector<PlacedGradient> placed;
+    std::vector<PlacedPicture> seen;
+    const float px = float(scene.width) / scene.frame->view->frame_size[0];
+    for (const auto* d : from.draws) {
+      const auto map = to_pixels(*d, from.header, px, scene.width, scene.height);
+      draws.push_back(d->picture ? paint_picture(*d, map, scene.width, scene.height, testing::scene_images, soft, seen, from.over_scene) : paint_of(*d, map, scene.width, scene.height, placed));
+      if (draws.back().kind() == PAINT_PICTURE) {
+        const auto& at = seen[draws.back().gradient].reach;
+        const auto box = picture_box(*d, map, testing::scene_images);
+        ASSERT_TRUE(box);
+        for (size_t k = 0; k < 2; ++k)
+          EXPECT_TRUE(at[k] >= at[k + 2] || ((*box)[k] <= at[k] && at[k + 2] <= (*box)[k + 2])) << at[k] << " " << at[k + 2] << " " << (*box)[k] << " " << (*box)[k + 2];
+      }
+      auto& b = bare.emplace_back(*d);
+      if (d->geometry.kind == GeometryRef::Kind::Whole) {
+        scene::Path32 path;
+        if (draws.back().kind() == PAINT_PICTURE) path = whole_path(seen[draws.back().gradient]);
+        for (auto& p : path.points) p = {p[0] - .5f * float(scene.width), .5f * float(scene.height) - p[1]};
+        b.geometry = GeometryRef::generated(make_path32({path.verbs.begin(), path.verbs.end()}, {path.points.begin(), path.points.end()})), b.transform = {1, 0, 0, 1, 0, 0};
+      }
+      b.picture = nullptr, b.gradient = nullptr, b.paint = PaintKind::Solid, b.blend = schema::BlendMode::Normal, b.color = {0, 0, 0, d->color[3]};
+    }
+    DescriptionBuilder db;
+    db.view(*scene.frame->view);
+    db.overlay_step(std::move(bare));
+    const auto plain = db.finish();
+    t0::OverlayLists lists;
+    testing::tier0_lists(*plain, scene.width, scene.height, {}, .05f, lists);
+    std::vector<std::vector<LastMap>> maps;
+    testing::n5_lists(*plain, scene.width, scene.height, {}, .05f, lists, maps);
+    t0::ThreadPool pool(1);
+    Output expected;
+    const Paints paints(draws, placed, from.base ? std::optional(base_colour(*from.base)) : std::nullopt, nullptr, seen);
+    Model(pool).render(lists.steps.at(0), expected, {}, .05f, maps.at(0), &paints);
+
+    CpuExecutor worker(2);
+    CpuFrame frame(scene.frame, scene.width, scene.height, testing::scene_images);
+    const auto& step = frame.sizes(0, worker);
+    for (size_t t = 0; t < step.view().index.size(); ++t) {
+      ASSERT_EQ(step.view().index[t].key, expected.index[t].key) << t;
+      ASSERT_EQ(canonical(step.view().tile(t)), canonical(expected.view().tile(t))) << t;
+      inside += step.view().index[t].length && !step.counts()[t].edged && !one_value(step, t);
+    }
+    const auto result = step.finish();
+    ASSERT_EQ(result.pixels, expected.pixels);
+    ASSERT_EQ(result.entity, expected.entity);
+    ASSERT_NO_THROW(testing::check_streams(step));
+    gradients += step.paints().gradients.size(), based += from.base.has_value(), pictures += seen.size();
+  }
+  EXPECT_GT(pictures, 60u);
+  EXPECT_GT(gradients, 100u);
+  EXPECT_GT(inside, 100u);
+  EXPECT_GT(based, 5u);
+}
+
+TEST(CoverageCpu, AChangeOfPaintAloneDrawsNoCoverage) {
+  testing::PaintScenes make(41);
+  const auto scene = make.scene("", 160, 90, 12, true);
+  const auto& from = *scene.frame->overlay.at(0);
+  std::vector<Draw2> first, second, third;
+  for (const auto* d : from.draws) {
+    auto& a = first.emplace_back(*d);
+    a.opacity = std::min(a.opacity, .9f);  // nothing hides what is below it, in any of the three
+    if (!linear_blend(uint32_t(a.blend))) a.blend = schema::BlendMode::Screen;  // whose pixels would want samples
+    auto& b = second.emplace_back(a);
+    b.gradient = make.gradient(false, 40), b.paint = PaintKind::Linear, b.color = {0, 0, 0, 1};
+    auto& c = third.emplace_back(a);
+    c.gradient = nullptr, c.paint = PaintKind::Solid, c.color = {.3f, .6f, .1f, 1}, c.blend = schema::BlendMode::Multiply;
+  }
+  auto reuse = std::make_shared<CpuReuse>(CpuReuse::Mode::Copy);
+  CpuExecutor worker;
+  size_t frames = 0;
+  for (auto* draws : {&first, &first, &second, &third}) {
+    DescriptionBuilder db;
+    db.view(*scene.frame->view);
+    db.overlay_step(*draws, std::nullopt, scene.frame->view->background);
+    const auto f = db.finish();
+    CpuFrame kept(f, scene.width, scene.height, {}, .05f, Keys::Write, reuse), fresh(f, scene.width, scene.height);
+    const auto &a = kept.sizes(0, worker), &b = fresh.sizes(0, worker);
+    size_t busy = 0;
+    for (const auto& ix : b.view().index) busy += ix.length != 0;
+    if (frames++) { EXPECT_EQ(a.reused(), busy); }
+    if (frames > 2) { EXPECT_EQ(a.reused_draws(), draws->size()); }
+    EXPECT_EQ(a.finish().pixels, b.finish().pixels);
   }
 }
 
@@ -719,6 +818,34 @@ TEST(CoverageCpu, ResourceOnceAcrossConcurrentSizingAndExactCopy) {
   EXPECT_EQ(std::memcmp(p.data(), step->paints().data(), p.size()), 0);
   EXPECT_THROW(step->copy_to(i, {}, p), std::invalid_argument);
   EXPECT_GE(frame.retained_bytes(), sizeof(CpuFrame) + sizeof(CpuStep) + sizes.index + sizes.words + sizes.paint);
+}
+
+TEST(CoverageCpu, AResourcesWidthsAreItsStrokes) {
+  schema::PathDataT path;
+  path.verbs = {0, 1, 1}, path.points = {-4, -3, 3.25, -2.875, 5.75, 2}, path.widths = {0, 1, .25f};
+  flatbuffers::FlatBufferBuilder buf;
+  buf.Finish(schema::PathData::Pack(buf, &path));
+  std::span<const uint8_t> data(buf.GetBufferPointer(), buf.GetSize());
+  auto words = [&](const GeometryRef& g, float opacity = 1) {
+    auto d = shape();
+    d.geometry = g, d.stroke = Stroke{1.5f, schema::LineJoin::Round, schema::LineCap::Round, 4}, d.opacity = opacity;
+    DescriptionBuilder db;
+    View view;
+    view.frame_size = {18, 9};
+    db.view(view);
+    db.overlay_step({d});
+    auto f = db.finish();
+    CpuFrame frame(f, 180, 90, [&](const ir::Hash&) { return data; });
+    CpuExecutor ex(2);
+    (void)frame.sizes(0, ex);
+    const auto v = frame.prepared(0).view();
+    return std::vector<uint32_t>(reinterpret_cast<const uint32_t*>(v.words.data()), reinterpret_cast<const uint32_t*>(v.words.data()) + v.words.size_bytes() / 4);
+  };
+  const std::vector<Vec2> points{{-4, -3}, {3.25f, -2.875f}, {5.75f, 2}};
+  const auto got = words(GeometryRef::resource(ir::blake3(data)));
+  EXPECT_FALSE(got.empty());
+  EXPECT_EQ(got, words(GeometryRef::generated(make_path32({0, 1, 1}, points, {0, 1, .25f}))));
+  EXPECT_NE(got, words(GeometryRef::generated(make_path32({0, 1, 1}, points))));
 }
 }  // namespace
 }  // namespace palladion::render::coverage2d

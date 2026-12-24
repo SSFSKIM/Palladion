@@ -17,6 +17,9 @@
 // (a LUT) OpenColorIO reads while making a view's processor, recorded through a ConfigIOProxy on
 // the processor's context, so a changed LUT rebuilds and rehashes the views.
 //
+// A view whose config is a .slang file is written by hand, for a transform OpenColorIO has no operators for: the file
+// goes into the output as it is, under the same table, ids and hash.
+//
 // What it emits is OpenColorIO's own code and data (BSD-3-Clause; LICENSE-OpenColorIO.txt and
 // NOTICE-OpenColorIO.md beside this file), and it ships in the engine image.
 //
@@ -169,12 +172,30 @@ class RecordingIO : public OCIO::ConfigIOProxy {
 };
 
 struct Generated {
+  std::string function;  // float4 -> float4, or a hand-written view's float3 -> float3
+  bool ocio = true;
   std::string slang;  // the view's function and its texture declarations
   std::string source;  // what the record states: OCIO version, config, display, view, input
   ir::Hash hash;
 };
 
+// A view written by hand (config: a .slang file of this checkout, view: its function): the file as it is.
+Generated written(const std::string& root, const ViewArg& v, std::set<std::string>& read) {
+  const std::string path = root + "/" + v.config, text = read_file(path);
+  read.insert(path);
+  if (text.find("float3 " + v.view + "(float3 ") == std::string::npos) throw std::runtime_error(v.name + ": no function " + v.view + " in " + v.config);
+  Generated g;
+  g.function = v.view;
+  g.ocio = false;
+  g.source = "Palladion, " + v.config + ", function " + v.view + ", display '" + v.display + "', from '" + v.input + "'";
+  g.slang = "\n// " + v.name + ": " + g.source + "\n" + text;
+  const std::string key = "palladion.view.v1\n" + v.name + "\n" + g.source + "\n" + text;
+  g.hash = ir::blake3({reinterpret_cast<const std::uint8_t*>(key.data()), key.size()});
+  return g;
+}
+
 Generated generate(const std::string& root, const ViewArg& v, int index, std::vector<float>& table, std::set<std::string>& read) {
+  if (v.config.ends_with(".slang")) return written(root, v, read);
   // The optimisation level is this tool's, not the environment's.
   unsetenv(OCIO::OCIO_OPTIMIZATION_FLAGS_ENVVAR);
   const bool builtin = v.config.starts_with("ocio://");
@@ -245,6 +266,7 @@ Generated generate(const std::string& root, const ViewArg& v, int index, std::ve
     throw std::runtime_error(v.name + ": OpenColorIO's code declares a resource this tool does not emulate");
 
   Generated g;
+  g.function = fn;
   g.source = "OpenColorIO " + std::string(OCIO::GetVersion()) + ", config " + v.config + ", display '" + v.display + "', view '" +
              v.view + "', from '" + v.input + "'";
   g.slang = "\n// " + v.name + ": " + g.source + "\n" + text;
@@ -286,7 +308,7 @@ int main(int argc, char** argv) {
     slang += "\n// The view of shader id `id` (2, 3, ...) at scene-linear x: its display's encoded values.\n"
              "float3 ocioViewTransform(uint id, float3 x) {\n    switch (id) {\n";
     for (size_t k = 0; k < views.size(); ++k)
-      slang += "    case " + std::to_string(k + 2) + "u: return ocioView" + std::to_string(k) + "(float4(x, 1.0)).rgb;\n";
+      slang += "    case " + std::to_string(k + 2) + "u: return " + gen[k].function + (gen[k].ocio ? "(float4(x, 1.0)).rgb;\n" : "(x);\n");
     slang += "    default: return float3(0.0);\n    }\n}\n";
 
     std::string all;
@@ -303,7 +325,7 @@ int main(int argc, char** argv) {
     if (table.empty()) c << "0.0f";
     c << "\n};\n\nconst OcioViewRecord kOcioViews[" << views.size() << "] = {\n";
     for (size_t k = 0; k < views.size(); ++k)
-      c << "    {" << quoted(views[k].name) << ", " << (k + 2) << ", " << quoted(gen[k].source) << ", " << quoted(gen[k].hash.hex()) << "},\n";
+      c << "    {" << quoted(views[k].name) << ", " << (k + 2) << ", " << (gen[k].ocio ? "true" : "false") << ", " << quoted(gen[k].source) << ", " << quoted(gen[k].hash.hex()) << "},\n";
     c << "};\n\nconst OcioViews kOcio = {kOcioViews, " << views.size() << ", kOcioTable, " << table.size() << ", "
       << quoted(config_hash.hex()) << "};\n\n}  // namespace palladion::render::frame::detail\n";
 

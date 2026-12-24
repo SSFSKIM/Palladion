@@ -12,7 +12,8 @@ std::vector<JobRegistrar>& registrars() {
 
 }  // namespace
 
-void JobRegistry::add(std::string name, Replay replay, PayloadVerifier verify, JobFunction run, Calls calls) {
+void JobRegistry::add(std::string name, Replay replay, PayloadVerifier verify, JobFunction run, Calls calls,
+                      Patient patient, Lane lane) {
   if (name.empty()) throw std::logic_error("a job needs a name");
   if (!verify || !run) throw std::logic_error("job " + name + " needs a verifier and a function");
   if (jobs_.contains(name)) throw std::logic_error("job " + name + " is registered twice");
@@ -21,7 +22,7 @@ void JobRegistry::add(std::string name, Replay replay, PayloadVerifier verify, J
   if (calls == Calls::Yes && replay == Replay::Yes) {
     throw std::logic_error("job " + name + " calls its client, so it cannot be Replay::Yes");
   }
-  jobs_.emplace(std::move(name), Job{replay, std::move(verify), std::move(run), calls});
+  jobs_.emplace(std::move(name), Job{replay, std::move(verify), std::move(run), calls, patient, lane});
 }
 
 const JobRegistry::Job* JobRegistry::find(std::string_view name) const {
@@ -45,9 +46,9 @@ std::vector<std::string> JobRegistry::replayable_names() const {
 
 bool any_payload(std::span<const std::uint8_t>) noexcept { return true; }
 
-static std::atomic<bool> at_once{false};
-void end_at_once() noexcept { at_once = true; }
-bool ends_at_once() noexcept { return at_once; }
+static std::atomic<int> at_once{0};
+void end_at_once(bool so) noexcept { at_once += so ? 1 : -1; }
+bool ends_at_once() noexcept { return at_once > 0; }
 
 int add_registrar(JobRegistrar registrar) noexcept {
   registrars().push_back(registrar);

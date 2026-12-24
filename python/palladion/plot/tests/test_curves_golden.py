@@ -10,7 +10,10 @@ import pytest
 
 from .golden import golden, run_case
 
-CASES = golden("v7_curves") + golden("v7_regions")
+# Under a pole Manim's polygon runs through the handles of its spline, and holds two fifths of the area in
+# the frame: ours is the curve drawn (test_curves, `test_an_area_under_a_pole_...`).
+OURS = {"area under 1/x"}
+CASES = [c for c in golden("v7_curves") + golden("v7_regions") if c["name"] not in OURS]
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])

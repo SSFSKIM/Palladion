@@ -201,3 +201,16 @@ P.run(s)
     p = subprocess.run([sys.executable, str(scene), "--strict", "--out", str(tmp_path / "out")], cwd=tmp_path,
                        capture_output=True, text=True)
     assert p.returncode == 0, p.stderr
+
+
+def test_of_several_scenes_only_this_ones_unused_comments_count(script, tmp_path):
+    """Its function may be in another file than the script that lists it."""
+    shots = tmp_path / "shots.py"
+    text = "def a():\n    f()  # lint: ok TEXT_STRUCK one\ndef b():\n    f()  # lint: ok TEXT_STRUCK two\n"
+    shots.write_text(text)
+    script.write_text(text)
+    for file, name in ((script, "scene.py"), (shots, "shots.py")):
+        for own, line in ((range(1, 3), 2), (range(3, 5), 4)):
+            other = {**found("TEXT_OVERLAP", 1), "file": "shots.py"}  # so that both files are read
+            out = accept([other], script, (file.resolve(), own))[1:]
+            assert [(d["code"], Path(d["file"]).name, d["line"]) for d in out] == [("ACCEPTANCE_UNUSED", name, line)]

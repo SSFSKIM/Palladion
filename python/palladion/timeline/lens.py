@@ -90,6 +90,7 @@ class Lens:
         self._restore: list[tuple] = []
         self._bound: list[tuple] = []
         self._versions: dict[int, list[_Version]] = {}
+        self._asked: dict[tuple, tuple] = {}  # (item, handle) -> (item, versions there were, the one it reads)
         self._origins: dict[int, tuple] = {}
         self._strict: dict[int, list] = {}
         self._readers: dict[int, set] = {}
@@ -122,16 +123,23 @@ class Lens:
             f"{type(item).__name__} first to use the original, or start the later one `.at(first.end)`.")
 
     def _version(self, item, h):
-        for play in self._pending.get(id(h), ()):
-            if id(play) in self._published or not self._prior(item, play):
-                continue
-            self.compiler.plan(play)
-            if id(play) not in self._published:
-                raise RuntimeError(f"{_site(play)} has not given results before {_site(item)}")
-        for version in reversed(self._versions.get(id(h), ())):
-            if self._prior(item, version.play):
-                return version
-        return None
+        waiting = self._pending.get(id(h))
+        if waiting:
+            for play in list(waiting):
+                if id(play) in self._published or not self._prior(item, play):
+                    continue
+                self.compiler.plan(play)
+                if id(play) not in self._published:
+                    raise RuntimeError(f"{_site(play)} has not given results before {_site(item)}")
+            self._pending[id(h)] = [play for play in waiting if id(play) not in self._published]
+        versions = self._versions.get(id(h), ())
+        key = (id(item), id(h))
+        asked = self._asked.get(key)  # the same question of the same history
+        if asked is not None and asked[1] == len(versions):
+            return asked[2]
+        found = next((v for v in reversed(versions) if self._prior(item, v.play)), None)
+        self._asked[key] = item, len(versions), found
+        return found
 
     def give(self, transform, tree, records, *, positional=True):
         """Publish an aligned tree atomically, in the same preorder as its pairs.
@@ -577,6 +585,8 @@ class Lens:
         for node in nodes:
             if node.parent is not None and node.parent.type_name == "MorphPoints":
                 continue  # an invisible point or a copy the bake samples
+            if node.casts is not None or node.parent is not None and node.parent.casts is not None:
+                continue  # an object's shadow, which leaves with the drawing it reads
             check(node, _stated_exprs(node), drawn_by.get(id(node)))
             for clip in node.clips():
                 fields = (clip.start, clip.end, clip.rate, clip.expr, clip.spring)

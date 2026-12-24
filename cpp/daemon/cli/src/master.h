@@ -17,8 +17,10 @@ struct MasterOptions {
   std::filesystem::path cache_root;    // chunks/ beneath it keeps what is encoded (media/store.h)
   std::string package_hash;            // refused unless the file holds this package; empty: whatever it holds
   std::string build_id;                // refused through a daemon of another build; empty: any
-  std::string preset, sink;
+  std::string preset, look, sink;
   std::uint32_t width = 0, height = 0;
+  std::uint32_t bits = 0;    // of the picture's samples (PictureOptions::bits)
+  std::string output_transform;  // of the video; empty: sRGB
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // as given; 0: not
   bool cache = true;         // false: neither the frame cache nor the chunk store is read or written
   bool cache_write = false;  // frames too, as `encode` has it
@@ -26,6 +28,9 @@ struct MasterOptions {
   std::vector<std::filesystem::path> chunk_dirs;  // of chunks made elsewhere (PictureOptions::from)
   std::vector<std::string> accepted_builds;       // and the engine builds they may be of
   bool json = false;  // print the result as one JSON object, in place of the line for a reader
+  // Everything is made, but the finished files get their names only at the line "publish" on standard input, which stays
+  // open after it. Any other line, or its end before they have them, is a refusal: the run stops, and `out` stays as it was.
+  bool hold = false;
 };
 
 /// Writes `out`, `out`.json (its frames' render keys, as the encode job lists them, and its chunks)

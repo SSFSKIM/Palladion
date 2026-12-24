@@ -1,0 +1,267 @@
+// Frames of gradients and blends for the executors' tests: every kind, spread and mode, over edges, whole tiles and one
+// another, squeezed below a pixel and stretched past the frame.
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <memory>
+#include <numbers>
+#include <random>
+#include <span>
+#include <string>
+#include <vector>
+
+#include <flatbuffers/flatbuffers.h>
+
+#include "palladion/scene/description.h"
+#include "palladion/scene/pictures.h"
+
+namespace palladion::render::coverage2d::testing {
+
+// Images that the scenes name: noise, stripes and a disc with a soft edge, opaque and not, from one pixel to a few hundred.
+inline std::span<const uint8_t> scene_images(const ir::Hash& hash) {
+  static const auto all = [] {
+    constexpr std::array<std::array<uint32_t, 2>, 8> sizes{{{1, 1}, {7, 5}, {64, 64}, {33, 90}, {200, 3}, {257, 129}, {300, 200}, {512, 400}}};
+    std::vector<std::vector<uint8_t>> out;
+    std::mt19937 rng(7);
+    for (size_t n = 0; n < sizes.size(); ++n) {
+      const auto [w, h] = sizes[n];
+      std::vector<uint8_t> v(size_t(w) * h * 4);
+      for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = 0; x < w; ++x) {
+          uint8_t* p = v.data() + 4 * (size_t(y) * w + x);
+          const double r = std::hypot((x + .5) / w - .5, (y + .5) / h - .5);
+          const uint32_t noise = rng();
+          for (size_t k = 0; k < 3; ++k) p[k] = uint8_t(n % 3 == 0 ? noise >> (8 * k) : (x / 3 + y / (k + 2)) % 2 ? 230 - 40 * k : 20 + 60 * k);
+          p[3] = uint8_t(n % 2 ? std::clamp(255 * (6 - 14 * r), 0., 255.) : 255);
+        }
+      flatbuffers::FlatBufferBuilder b;
+      b.Finish(schema::CreateImageData(b, w, h, b.CreateVector(v)));
+      out.emplace_back(b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize());
+    }
+    return out;
+  }();
+  constexpr uint8_t kMark = 0xa5;
+  return hash.bytes[1] == kMark && hash.bytes[0] < all.size() ? std::span<const uint8_t>(all[hash.bytes[0]]) : std::span<const uint8_t>{};
+}
+inline ir::Hash scene_image(uint32_t n) {
+  ir::Hash h{};
+  h.bytes[0] = uint8_t(n), h.bytes[1] = 0xa5;
+  return h;
+}
+
+struct PaintScene {
+  std::string name;
+  std::shared_ptr<const scene::FrameDescription> frame;
+  int width, height;
+};
+
+class PaintScenes {
+ public:
+  explicit PaintScenes(uint32_t seed) : rng_(seed) {}
+
+  std::shared_ptr<const scene::StopList> list() {
+    std::vector<scene::GradientStop> stops;
+    const int n = 1 + int(pick(5));
+    std::vector<float> places;
+    for (int i = 0; i < n; ++i) places.push_back(i && !pick(3) ? places.back() : float(unit()));  // a third are hard
+    std::ranges::sort(places);
+    const bool opaque = pick(2);
+    for (const float p : places) stops.push_back({p, colour(opaque)});
+    return scene::make_stop_list(std::move(stops), schema::Interpolation(pick(3)), pick(2));
+  }
+  std::shared_ptr<const scene::Gradient> gradient(bool radial, float size) {
+    auto g = std::make_shared<scene::Gradient>();
+    g->stops = !lists_.empty() && !pick(3) ? lists_[pick(uint32_t(lists_.size()))] : lists_.emplace_back(list());
+    g->spread = schema::Spread(pick(3));
+    g->from = {signed_(size), signed_(size)}, g->to = {signed_(size), signed_(size)};
+    if (radial) {
+      g->to_radius = size * unit(), g->from_radius = pick(3) ? 0 : size * unit();
+      if (!pick(3)) g->from = g->to;
+    }
+    // Now and then so small that a period is less than a pixel, or far larger than the frame.
+    const double s = !pick(4) ? std::exp2(signed_(8)) : 1, turn = unit() * 6;
+    g->place = {s * std::cos(turn), s * std::sin(turn), -.7 * s * std::sin(turn), .7 * s * std::cos(turn), signed_(size), signed_(size)};
+    return g;
+  }
+  scene::Draw2 draw(float half_width, bool blends) {
+    scene::Draw2 d;
+    std::vector<scene::Vec2> p;
+    std::vector<uint8_t> v;
+    const float r = half_width * float(.1 + 1.3 * unit()), turn = float(unit() * 6);
+    const int n = 3 + int(pick(9));
+    for (int i = 0; i < n; ++i) {
+      const float a = turn + float(i * 2 * std::numbers::pi / n), k = i % 2 && pick(2) ? .5f * r : r;
+      v.push_back(i ? 1 : 0), p.push_back({k * std::cos(a), k * std::sin(a)});
+    }
+    v.push_back(4);
+    d.geometry = scene::GeometryRef::generated(scene::make_path32(std::move(v), std::move(p)));
+    d.transform = {1, 0, 0, 1, float(signed_(half_width)), float(signed_(half_width))};
+    d.fill_rule = schema::FillRule(pick(2));
+    if (!pick(4)) d.fill_rule = schema::FillRule::NonZero, d.stroke = scene::Stroke{r * .3f, schema::LineJoin::Round, schema::LineCap::Round, 4};
+    d.opacity = pick(2) ? 1 : float(.2 + .8 * unit());
+    d.entity = ++entity_;
+    if (pick(4)) {
+      d.paint = pick(2) ? scene::PaintKind::Linear : scene::PaintKind::Radial;
+      d.gradient = gradient(d.paint == scene::PaintKind::Radial, r);
+      d.color = {0, 0, 0, pick(3) ? 1 : float(unit())};
+    } else d.color = colour(pick(2));
+    if (blends && pick(2)) d.blend = schema::BlendMode(1 + pick(7));
+    return d;
+  }
+  // Paints `d` with a blurred picture of a few draws, now and then with one inside: from far below a pixel to a third of
+  // the frame, round, oblong or along one axis alone, in either light, its own colours, a tint or an inverse, turned,
+  // sheared and squeezed.
+  void soften(scene::Draw2& d, float half_width, int deep = 0) {
+    std::vector<scene::Draw2> content;
+    for (int i = 0, n = 1 + int(pick(3)); i < n; ++i) {
+      content.push_back(draw(half_width * .6f, deep == 0));
+      if (deep < 2 && !pick(4)) soften(content.back(), half_width * .5f, deep + 1);
+      else if (images_ && pick(2)) image(content.back(), half_width * .5f);
+    }
+    const bool tinted = pick(2), inverse = tinted && !pick(4);
+    const double sigma = half_width * std::exp2(-9 * unit()), other = !pick(4) ? 0 : pick(2) ? sigma : sigma * std::exp2(signed_(5));
+    const auto soft = scene::make_soft_picture(scene::make_picture_content(std::move(content)), {sigma, other},
+                                               pick(2) ? schema::Interpolation::Linear : schema::Interpolation::Encoded, tinted);
+    const double turn = pick(2) ? unit() * 6 : 0, squeeze = pick(3) ? .5 + unit() : unit() * .02;
+    if (!inverse && !pick(3)) d.geometry = scene::GeometryRef::whole(), d.stroke.reset();
+    d.gradient = nullptr;
+    scene::paint_with(d, soft, {std::cos(turn), std::sin(turn), -squeeze * std::sin(turn), squeeze * std::cos(turn), signed_(half_width) * .3, signed_(half_width) * .3},
+                      tinted ? std::optional(colour(pick(2))) : std::nullopt, pick(2) ? 1.f : float(unit()), inverse);
+  }
+  // Paints `d` with an image, from a pixel as large as a part of the frame to one of a hundredth of the frame's, turned,
+  // sheared, squeezed and mirrored, now and then again and again, its alpha alone, its pixels as squares, or just as large as the frame's.
+  void image(scene::Draw2& d, float half_width) {
+    auto u = std::make_shared<scene::PictureUse>();
+    const uint32_t n = pick(8);
+    u->image = scene_image(n);
+    const double s = pick(4) ? std::exp2(-7 + 10 * unit()) : 1, turn = pick(2) ? unit() * 6 : 0, squeeze = !pick(3) ? std::exp2(-6 * unit()) : 1;
+    u->place = {s * std::cos(turn), s * std::sin(turn), s * squeeze * std::sin(turn), -s * squeeze * std::cos(turn), signed_(half_width), signed_(half_width)};
+    if (!pick(4)) u->place[4] = std::round(u->place[4]), u->place[5] = std::round(u->place[5]);
+    if (pick(2)) u->wrap_u = schema::Spread(pick(3)), u->wrap_v = schema::Spread(pick(3));
+    u->tinted = !pick(4), u->inverse = u->tinted && pick(2), u->pixelated = !pick(3);
+    const float alpha = pick(2) ? 1.f : float(unit());
+    d.color = u->tinted ? colour(pick(2)) : scene::Vec4{0, 0, 0, alpha};
+    d.gradient = nullptr, d.paint = scene::PaintKind::Picture, d.picture = std::move(u);
+  }
+  // `three`: as over a 3D scene, plus alone and no base. `soft`: two draws of three are painted by blurred pictures;
+  // `images`: by images, and some of those blurred.
+  PaintScene scene(std::string name, int width, int height, int draws, bool blends, bool three = false, bool soft = false, bool images = false) {
+    std::vector<scene::Draw2> all;
+    bool any = false;
+    images_ = images;
+    for (int i = 0; i < draws; ++i) {
+      all.push_back(draw(.5f * float(width), blends));
+      if (soft && pick(3)) soften(all.back(), .5f * float(width));
+      if (images && pick(3)) image(all.back(), .5f * float(width));
+      auto& b = all.back().blend;
+      if (three && b != schema::BlendMode::Normal) b = schema::BlendMode::Plus;
+      any |= b != schema::BlendMode::Normal;
+    }
+    scene::DescriptionBuilder db;
+    scene::View view;
+    view.background = {.1f, .3f, .2f};
+    view.frame_size = {float(width), float(height)};
+    db.view(view);
+    db.overlay_step(std::move(all), std::nullopt, any && !three ? std::optional(view.background) : std::nullopt, {}, three);
+    return {std::move(name), db.finish(), width, height};
+  }
+
+  // For timing: "sky", one linear gradient over the frame; "sun", a radial one; "oklab", one of many entries; "hills",
+  // a sky and forty large shapes in gradients; "glows", the same shapes adding light; "groups", "clips" and "masks",
+  // the hills with their shapes in tens at 0.6, under a clip or a luminance mask. `solid`: with one colour each, no groups.
+  std::shared_ptr<const scene::FrameDescription> timed(const std::string& name, int width, int height, bool solid) {
+    const float w = .5f * float(width), h = .5f * float(height);
+    std::vector<scene::Draw2> all;
+    const bool sun = name == "sun", many = name == "oklab", hills = name == "hills", glows = name == "glows";
+    const bool clips = name == "clips", masks = name == "masks", groups = clips || masks || name == "groups";
+    if (!sun && !many && !hills && !glows && !groups && name != "sky") return nullptr;
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-w - 9, -h - 9}, {w + 9, -h - 9}, {w + 9, h + 9}, {-w - 9, h + 9}}));
+    d.transform = {1, 0, 0, 1, 0, 0};
+    d.color = {0, 0, 0, 1}, d.opacity = 1, d.entity = 1;
+    scene::Gradient g;
+    g.stops = scene::make_stop_list({{0, {.05f, .08f, .3f, 1}}, {.35f, {.4f, .2f, .5f, 1}}, {.7f, {.9f, .5f, .4f, 1}}, {1, {1, .85f, .5f, 1}}},
+                                    many ? schema::Interpolation::OkLab : schema::Interpolation::Encoded, false);
+    g.from = {0, h}, g.to = {many ? .5 * w : 0, -h};
+    if (sun) g.from = g.to = {0, -.3 * h}, g.to_radius = 2 * h;
+    d.paint = sun ? scene::PaintKind::Radial : scene::PaintKind::Linear;
+    d.gradient = std::make_shared<scene::Gradient>(g);
+    all.push_back(d);
+    std::vector<scene::DrawGroup> in;
+    for (int i = 0; i < (hills || glows || groups ? 40 : 0); ++i) {
+      auto s = draw(h * .5f, false);
+      if (!s.gradient) s.gradient = gradient(i % 2, h * .4f), s.paint = i % 2 ? scene::PaintKind::Radial : scene::PaintKind::Linear;
+      s.color = {0, 0, 0, 1};
+      s.transform[4] *= w / h;
+      if (glows) s.blend = schema::BlendMode::Plus;
+      all.push_back(s);
+      if (!groups) continue;
+      if (i % 10 == 0) in.push_back({.first = uint32_t(all.size() - 1), .clipped = clips, .opacity = .6f});
+      auto& last = in.back();
+      last.last = uint32_t(all.size());
+      if (masks && i % 10 == 9) last.mask = scene::MaskKind::Luminance, last.mask_first = last.last - 1;
+    }
+    if (solid)
+      for (auto& s : all) s.gradient = nullptr, s.paint = scene::PaintKind::Solid, s.blend = schema::BlendMode::Normal, s.color = {.3f, .5f, .7f, s.color[3]};
+    scene::DescriptionBuilder db;
+    scene::View view;
+    view.frame_size = {float(width), float(height)};
+    db.view(view);
+    if (solid) in.clear();
+    db.overlay_step(std::move(all), std::nullopt, glows && !solid ? std::optional(view.background) : std::nullopt, std::move(in));
+    return db.finish();
+  }
+
+  static std::vector<PaintScene> all() {
+    std::vector<PaintScene> out;
+    for (uint32_t i = 0; i < 24; ++i)
+      out.push_back(PaintScenes(i + 1).scene("paints " + std::to_string(i), 90 + 7 * int(i), 70 + 3 * int(i), i % 4 == 3 ? 60 : 9, i % 3 != 0, i % 3 == 1));
+    out.push_back(PaintScenes(99).scene("paints, deep", 60, 50, 400, true));
+    for (uint32_t i = 0; i < 16; ++i)
+      out.push_back(PaintScenes(200 + i).scene("soft " + std::to_string(i), 100 + 9 * int(i), 80 + 5 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, true));
+    for (uint32_t i = 0; i < 20; ++i)
+      out.push_back(PaintScenes(300 + i).scene("images " + std::to_string(i), 100 + 9 * int(i), 80 + 5 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, i % 5 == 4, true));
+    // Alone over the whole frame, and nothing but a blend above an empty rest.
+    for (const auto kind : {scene::PaintKind::Linear, scene::PaintKind::Radial}) {
+      scene::Draw2 d;
+      d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-300, -300}, {300, -300}, {300, 300}, {-300, 300}}));
+      d.transform = {1, 0, 0, 1, 0, 0};
+      d.color = {0, 0, 0, 1}, d.opacity = 1, d.entity = 5, d.paint = kind;
+      scene::Gradient g;
+      g.stops = scene::make_stop_list({{0, {.1f, .2f, .5f, 1}}, {1, {1, .7f, .3f, 1}}}, schema::Interpolation::OkLab, false);
+      g.from = {0, 70}, g.to = {0, -70}, g.to_radius = kind == scene::PaintKind::Radial ? 200 : 0;
+      d.gradient = std::make_shared<scene::Gradient>(g);
+      scene::DescriptionBuilder db;
+      scene::View view;
+      view.frame_size = {200, 120};
+      db.view(view);
+      db.overlay_step({d});
+      out.push_back({kind == scene::PaintKind::Linear ? "a sky" : "a sun", db.finish(), 200, 120});
+    }
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 4}, {{-20, -20}, {20, -20}, {0, 25}}));
+    d.transform = {1, 0, 0, 1, 40, 0};
+    d.color = {.9f, .8f, .5f, .5f}, d.opacity = 1, d.entity = 6, d.blend = schema::BlendMode::Multiply;
+    scene::DescriptionBuilder db;
+    scene::View view;
+    view.background = {.4f, .5f, .6f};
+    view.frame_size = {200, 120};
+    db.view(view);
+    db.overlay_step({d}, std::nullopt, view.background);
+    out.push_back({"a lone shade", db.finish(), 200, 120});
+    return out;
+  }
+
+ private:
+  uint32_t pick(uint32_t n) { return rng_() % n; }
+  double unit() { return double(rng_() >> 8) * 0x1p-24; }
+  double signed_(double k) { return k * (2 * unit() - 1); }
+  scene::Vec4 colour(bool opaque) { return {float(unit()), float(unit()), float(unit()), opaque ? 1 : float(unit())}; }
+  std::mt19937 rng_;
+  std::vector<std::shared_ptr<const scene::StopList>> lists_;
+  uint32_t entity_ = 0;
+  bool images_ = false;
+};
+
+}  // namespace palladion::render::coverage2d::testing

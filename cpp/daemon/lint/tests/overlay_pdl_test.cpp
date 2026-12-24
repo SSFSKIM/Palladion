@@ -54,7 +54,6 @@ struct Snapshot {
     f.view->background = std::make_unique<S::Vec3f>(background[0], background[1], background[2]);
     f.view->frame_size = std::make_unique<S::Vec2f>(16.f, 9.f);
     f.tier1 = std::make_unique<S::Tier1SectionT>();
-    f.tier1->environment = std::make_unique<S::Vec3f>();
     f.overlay = std::make_unique<S::OverlaySectionT>();
     f.overlay->steps.push_back(std::make_unique<S::OverlayStepT>());
   }
@@ -398,6 +397,11 @@ TEST(OverlayPdl, Refusals) {
   {
     Snapshot s;
     s.draw(square(), {0.3f, -0.1f, 0, 1});
+    EXPECT_THROW(s.pdl_bytes(), std::invalid_argument);
+  }
+  {
+    Snapshot s;
+    s.draw(square(), {1, 1, 1, 1}).blend = S::BlendMode::Plus;
     EXPECT_THROW(s.pdl_bytes(), std::invalid_argument);
   }
   {

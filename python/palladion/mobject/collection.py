@@ -23,6 +23,7 @@ from __future__ import annotations
 from collections.abc import Hashable, Iterable, Mapping
 
 from .handle import Mobject
+from .in_frame import goes_with
 from .vector import VectorFamily
 from .vmobject import VMobject
 
@@ -51,7 +52,8 @@ class VGroup(VectorFamily, Group):
     """Objects moved, sized, coloured and shown as one: `VGroup(a, b).arrange(P.DOWN)`, `group[0]`.
 
     It holds paths, text and equations; a layout goes beside them in a `Group`. What it is told its
-    members do, so each is still an object of its own, and may be in several groups."""
+    members do, so each is still an object of its own, and may be in several groups. Given to a
+    `Flex` or a `Grid` it is one item, arranged as it is; `Flex(*group)` gives its members."""
 
     _BOUNDARY_ANCHORS = True
     _VECTOR = True
@@ -130,9 +132,10 @@ class VDict(VGroup):
         return self.submob_dict[key]
 
     def __setitem__(self, key: Hashable, value) -> None:
-        if key in self.submob_dict:
-            self.remove(key)
+        old = self.submob_dict.get(key)
         self.add([(key, value)])
+        if old is not None and old is not value:  # after it: a layout moves what is left when a member goes
+            super().remove(old)
 
     def __delitem__(self, key: Hashable) -> None:
         del self.submob_dict[key]  # Manim's: the member stays in the family
@@ -166,6 +169,7 @@ class CurvesAsSubmobjects(VGroup):
             part._set_points(tup)
             part.match_style(vmobject)
             self.add(part)
+        goes_with(self, vmobject)
 
     def point_from_proportion(self, alpha: float):
         """The point at proportion `alpha` of the parts' total arc length."""

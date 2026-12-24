@@ -17,14 +17,9 @@ def _builds(item, *mobjects) -> None:
     s.to_wire()
 
 
-def test_an_off_plane_animate_rotation_names_the_transform_to_a_rotated_copy_which_builds() -> None:
+def test_a_flat_shape_turned_out_of_the_plane_builds() -> None:
     sq = P.Square()
-    with pytest.raises(NotImplementedError) as e:
-        sq.animate.rotate(1.0, P.UP)
-    want = f"write ReplacementTransform({sq!r}, {sq!r}.copy().rotate(angle, axis)) instead"
-    assert want in str(e.value), str(e.value)
-    sq = P.Square()
-    _builds(P.ReplacementTransform(sq, sq.copy().rotate(1.0, P.UP)), sq)  # as worded
+    _builds(sq.animate.rotate(1.0, P.UP), sq)
 
 
 def test_an_animate_keyword_of_no_one_animation_keeps_the_general_text() -> None:

@@ -26,6 +26,18 @@ OUT = np.array((0.0, 0.0, 1.0))
 DOWN = np.array((0.0, -1.0, 0.0))
 
 
+_ANCHORS: dict[int, np.ndarray] = {}
+
+
+def anchor_rows(n: int) -> np.ndarray:
+    """The rows of a path's `n` points that are its curves' ends, each curve's two in turn."""
+    rows = _ANCHORS.get(n)
+    if rows is None:
+        first = np.arange(0, n - n % 4, 4)
+        rows = _ANCHORS[n] = np.stack([first, first + 3], axis=1).reshape(-1)
+    return rows
+
+
 # -- space_ops -------------------------------------------------------------------------
 
 def normalize(vect, fall_back=None) -> np.ndarray:

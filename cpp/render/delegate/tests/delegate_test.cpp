@@ -6,6 +6,7 @@
 #include <set>
 #include <tuple>
 
+#include "../../../eval/src/scene_impl.h"
 #include "palladion/render/delegate/delegate.h"
 #include "palladion/render/frame/view_transform.h"
 #include "skeleton_package.h"
@@ -185,6 +186,23 @@ TEST(Delegate, PackageSideRefusesWhatIsNotABuiltPackage) {
   ir::Diagnostics d;
   EXPECT_EQ(dl::PackageFrames::open(std::vector<std::uint8_t>{1, 2, 3}, d), nullptr);
   EXPECT_TRUE(d.contains("PACKAGE_INVALID"));
+}
+
+TEST(Delegate, AKeptPackageKeepsNoFramesStorageOfARequest) {
+  ir::Diagnostics d;
+  const auto kept = palladion::eval::OpenedPackage::open(dl::test::skeleton_package(), d);
+  ASSERT_TRUE(kept && kept->evaluator(d)) << dl::test::et::messages(d);
+  const auto& e = palladion::eval::impl_of(*kept->evaluator(d));
+  std::optional<std::vector<std::uint8_t>> first;
+  for (int request = 0; request < 2; ++request) {
+    const auto pkg = dl::PackageFrames::open(kept, d);
+    const auto frame = pkg->snapshot(3, {8}, d);
+    ASSERT_TRUE(frame);
+    if (!first) first = frame;
+    EXPECT_EQ(frame, first);
+    EXPECT_FALSE(e.step_scratch.free.empty() || e.builder_scratch.free.empty()) << "for the request's next frame";
+  }
+  EXPECT_TRUE(e.step_scratch.free.empty() && e.builder_scratch.free.empty());
 }
 
 TEST(Delegate, PackageSideGivesSnapshotsAndTheirResources) {

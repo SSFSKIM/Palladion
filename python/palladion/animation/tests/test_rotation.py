@@ -6,7 +6,8 @@ import pytest
 
 from . import golden
 
-CASES = golden.load("v5_rotation")
+# Manim's `Rotating` ignores a lag; here it starts the members one after another (`test_lag.py`).
+CASES = [c for c in golden.load("v5_rotation") if "Manim's turn takes none" not in c["name"]]
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])

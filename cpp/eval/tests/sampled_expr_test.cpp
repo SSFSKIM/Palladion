@@ -249,6 +249,66 @@ TEST(SampledExpr, AnIntervalDerivativeHoldsBothSidesOfACorner) {
   }
 }
 
+/// On a sample, and one ulp to either side, the bound is that sample and the slopes on its two
+/// sides: nothing of the segment after them. (A read of the clock lands on a sample at most frames
+/// of a film whose table holds one or more a frame; a bound a whole step wide there cost a curve
+/// up to a thousand times its chords.)
+TEST(SampledExpr, ABoundOnASampleHoldsNothingPastItsNeighbours) {
+  std::vector<double> falling, mixed, film(6061);
+  for (int k = 0; k < 9; ++k) falling.push_back(20.0 - k * k), mixed.push_back((k * 37) % 11 - 5.0);
+  for (int k = 0; k < 6061; ++k) film[std::size_t(k)] = std::sin(k * 0.11) + ((k * 7919) % 13) * 0.1;
+  const std::vector<std::shared_ptr<SampledTable>> tables = {
+      table(0, 8, 1, falling), table(-1, 1, 1, falling), table(0, 8, 1, mixed),
+      table(-0.7, 5.3, 1, mixed), table(3e5, 3e5 + 8, 1, mixed), table(0, 50.5, 1, film)};  // the last: 120 a second
+  for (const auto& t : tables) {
+    const One o = program(t);
+    const std::uint32_t last = t->count() - 1;
+    auto sample = [&](std::uint32_t k) { return t->values[k]; };
+    const double step = (t->domain_max - t->domain_min) / last;
+    auto slope = [&](std::int64_t k) {  // 0 outside the domain
+      return k < 0 || k >= last ? 0.0 : (sample(std::uint32_t(k) + 1) - sample(std::uint32_t(k))) / step;
+    };
+    auto enclosed = [&](double lo, double hi) {
+      const Interval box[1] = {Interval::of(lo, hi)};
+      std::vector<IntervalDual> iv(1);
+      o.p.evaluate(Box{Interval::point(0), box}, iv);
+      return iv[0];
+    };
+    int failures = 0;
+    for (std::uint32_t k = 0; k <= last && failures < 3; ++k) {
+      const double knot = k == last ? t->domain_max : t->domain_min + k * step;
+      const double left = slope(std::int64_t(k) - 1), right = slope(k), steepest = std::max(std::fabs(left), std::fabs(right));
+      // A few ulps of the argument, times the slope, and the value's own rounding.
+      const double near = 1e-15 * (std::fabs(t->domain_min) + std::fabs(t->domain_max)) * 8 * steepest + 1e-14 * 21;
+      const double flat = 1e-9 * (1 + steepest);
+      for (const double x : {down(knot), knot, up(knot)}) {
+        const IntervalDual e = enclosed(x, x);
+        const Dual d = dual_at(o.p, x);
+        const bool holds = e.v.contains(d.v) && e.d.contains(d.d[0]);
+        const bool narrow = e.v.lo >= sample(k) - near && e.v.hi <= sample(k) + near &&
+                            e.d.lo >= std::min({left, right}) - flat && e.d.hi <= std::max({left, right}) + flat;
+        // On the sample itself: a corner, both of its slopes.
+        const bool corner = x != knot || (e.d.lo <= std::min(left, right) + flat && e.d.hi >= std::max(left, right) - flat);
+        if ((!holds || !narrow || !corner) && ++failures <= 3)
+          ADD_FAILURE() << "sample " << k << " of " << last + 1 << " over [" << t->domain_min << ", " << t->domain_max
+                        << "], x " << x << ": [" << e.v.lo << ", " << e.v.hi << "] for " << sample(k) << ", slopes ["
+                        << e.d.lo << ", " << e.d.hi << "] for " << left << " and " << right;
+      }
+      if (k == 0) continue;
+      // From one sample to the next: the two, whichever way the table runs.
+      const double before = t->domain_min + (k - 1) * step;
+      const IntervalDual e = enclosed(before, knot);
+      const double lo = std::min(sample(k - 1), sample(k)), hi = std::max(sample(k - 1), sample(k));
+      const double both = 1e-15 * (std::fabs(t->domain_min) + std::fabs(t->domain_max)) * 8 *
+                              std::max({std::fabs(slope(std::int64_t(k) - 2)), steepest}) + 1e-14 * 21;
+      if (!(e.v.lo <= lo + both && e.v.lo >= lo - both && e.v.hi >= hi - both && e.v.hi <= hi + both) && ++failures <= 3)
+        ADD_FAILURE() << "samples " << k - 1 << " to " << k << ": [" << e.v.lo << ", " << e.v.hi << "] for [" << lo
+                      << ", " << hi << "]";
+    }
+    EXPECT_EQ(failures, 0);
+  }
+}
+
 TEST(SampledExpr, AProgramRefusesAnUnboundOrNarrowTable) {
   Builder b;
   const E x = b.param(0);
@@ -275,6 +335,38 @@ TEST(SampledExpr, AProgramRefusesAnUnboundOrNarrowTable) {
   const std::uint32_t out3[1] = {w.id};
   EXPECT_FALSE(Program::compile(b.graph, out3, 1, error));
   EXPECT_NE(error.find("not bound"), std::string::npos) << error;
+}
+
+/// The evaluator checks a graph before its tables are bound and binds them after (validate.h CheckedExpressions): what
+/// validate finds of the graph with its tables is what it found without them, and sampled_error's word, the first node's.
+TEST(SampledExpr, AGraphCheckedBeforeItsTablesAreBoundIsCheckedAsWithThem) {
+  Builder b;
+  const E x = b.time() * 2.0;
+  const E good = b.sampled(nullptr, 4, x, 1);
+  const E first = b.sampled(nullptr, 7, good + b.param(0), 3);  // of a function of two components
+  b.sampled(nullptr, 4, first, 5);                              // and a later one of three
+  Graph bound = b.graph;
+  bound.tables.emplace(4, table(0, 1, 3, {0, 1, 2, 3, 4, 5}));
+  std::string error;
+  const std::vector<NodeFacts> before = validate(b.graph, error);
+  ASSERT_EQ(before.size(), b.graph.nodes.size()) << error;
+  EXPECT_EQ(sampled_error(b.graph), "");  // no table: a program's to refuse
+  const std::string late = sampled_error(bound);
+  EXPECT_NE(late.find("reads component 5 of a sampled function of 3"), std::string::npos) << late;
+  EXPECT_TRUE(validate(bound, error).empty());
+  EXPECT_EQ(error, late);
+  bound.tables.emplace(7, table(0, 1, 2, {0, 1, 2, 3}));
+  EXPECT_TRUE(validate(bound, error).empty());
+  EXPECT_EQ(error, sampled_error(bound));
+  EXPECT_NE(error.find("reads component 3 of a sampled function of 2"), std::string::npos) << error;
+  bound.tables[4] = table(0, 1, 6, std::vector<double>(12, 0.5));
+  bound.tables[7] = table(0, 1, 4, std::vector<double>(8, 0.5));
+  EXPECT_EQ(sampled_error(bound), "");
+  const std::vector<NodeFacts> after = validate(bound, error);
+  ASSERT_EQ(after.size(), before.size()) << error;
+  for (std::size_t i = 0; i < after.size(); ++i)
+    EXPECT_EQ(std::tie(after[i].has_time, after[i].has_read, after[i].free, after[i].params, after[i].states),
+              std::tie(before[i].has_time, before[i].has_read, before[i].free, before[i].params, before[i].states));
 }
 
 /// The cost of one evaluation beside Add's (reported, not asserted): the value

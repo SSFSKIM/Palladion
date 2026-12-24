@@ -1,0 +1,33 @@
+Japanese Classroom, geometry only (geometry.json.gz in this directory)
+
+Original work: "Japanese Classroom" by NovaZeeke,
+  http://www.blendswap.com/blends/view/75940
+Mitsuba 3 version: Benedikt Bitterli, https://benedikt-bitterli.me/resources/
+  (archive https://benedikt-bitterli.me/resources/mitsuba/classroom.zip,
+   SHA-256 a421390a9e37e844ae43b43c76d7a94b0ba34c295a4f411406aaa73ff57803f0)
+Licence: Creative Commons Attribution 3.0 (CC BY 3.0),
+  https://creativecommons.org/licenses/by/3.0/
+
+This is a modified version. convert.py in this directory made it from the archive above:
+- the triangle meshes of all 79 shapes of scene_v3.xml, each shape's to_world baked in
+  and converted from Y-up to right-handed Z-up, (x, y, z) -> (x, -z, y), in metres; vertex
+  positions, winding and triangle order kept; normals and texture coordinates dropped;
+- each material reduced to one linear RGB colour (the first rgb value of its BSDF); the three
+  image textures are not included and are replaced by fixed flat colours;
+- the camera, environment map, textures and reference renders are not included.
+
+The upstream LICENSE.txt follows (trailing whitespace trimmed).
+
+----------------------------------------------------------------------------------------------
+This is the Mitsuba version of 'Japanese Classroom' by NovaZeeke, downloaded from https://benedikt-bitterli.me/resources/
+
+The original file may be obtained here: http://www.blendswap.com/blends/view/75940
+
+This scene was released under a CC-BY license.
+It may be copied, modified and used commercially without permission, as long as:
+
+  * Appropriate credit is given to the original author
+  * A link to the license is provided
+
+For more information about the license, please see
+https://creativecommons.org/licenses/by/3.0/

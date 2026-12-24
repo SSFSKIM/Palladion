@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import bisect
 import math
-from collections.abc import Callable, Iterable, Mapping
+import numbers
+import re
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from fractions import Fraction
 from typing import NamedTuple
 
 import numpy as np
@@ -104,7 +107,7 @@ def _tidy(v: float, step: float) -> float:
     return short if abs(short - v) <= 1e-6 * step else v
 
 
-def data_range(values, zero: bool = False, *, over=None, headroom: float = 0.) -> DataRange:
+def data_range(values, zero: bool = False, *, over=None, headroom: float = 0., margin: float = 0.) -> DataRange:
     """Round `(low, high, step)` that contain the data, for an axis's range.
 
     `values` is a list of numbers, or several (lists of lists, a dict's values), or a
@@ -124,9 +127,21 @@ def data_range(values, zero: bool = False, *, over=None, headroom: float = 0.) -
     for a label over it, and with `zero=True` below the least too where that is negative:
 
         P.data_range([3.92], zero=True)                 # (0.0, 4.0, 1.0)
-        P.data_range([3.92], zero=True, headroom=.1)    # (0.0, 5.0, 1.0)"""
-    if not (isinstance(headroom, (int, float)) and 0 <= headroom < math.inf):
-        raise ValueError(f"data_range(headroom={headroom!r}): the share of the data's extent to leave free, as .1")
+        P.data_range([3.92], zero=True, headroom=.1)    # (0.0, 5.0, 1.0)
+
+    `margin=.1` leaves that much at both ends, for a curve whose least value is labelled as
+    its greatest is, or data with labels on both sides:
+
+        P.data_range(P.expr.sin, over=(0, 6), headroom=.1)   # (-1.0, 1.5, 0.5), and a label under -1 is on the axis
+        P.data_range(P.expr.sin, over=(0, 6), margin=.1)     # (-1.5, 1.5, 0.5)
+
+    With `zero=True` neither passes 0 where no value does: bars stand on it."""
+    for name, share in (("headroom", headroom), ("margin", margin)):
+        if isinstance(share, bool) or not (isinstance(share, (int, float)) and 0 <= share < math.inf):
+            raise ValueError(f"data_range({name}={share!r}): the share of the data's extent to leave free, as .1")
+    if headroom and margin:
+        raise ValueError(f"data_range(headroom={headroom:g}, margin={margin:g}): headroom= leaves room over the data and "
+                         "margin= over and under them: give one")
     found, functions = [], []
     _collect(values, found, functions)
     if over is not None:
@@ -155,8 +170,9 @@ def data_range(values, zero: bool = False, *, over=None, headroom: float = 0.) -
             size = abs(low)
             pad = max(min(1., size), .05 * size) or 1.
             low, high = low - pad, high + pad
-    room = headroom * (high - low)
-    low, high = low - room if zero and low < 0 else low, high + room if high > 0 or not zero else high
+    room = (headroom or margin) * (high - low)
+    low = low - room if low < 0 and zero or margin and not zero else low
+    high = high + room if high > 0 or not zero else high
     try:
         step = round_step((high - low) / STEPS)
         while True:
@@ -219,4 +235,81 @@ def _extremes(f, a: float, b: float) -> list[float]:
     return out
 
 
-__all__ = ["data_range"]
+_ESCAPED = re.compile(r"\\[%#&$_{} ]")   # a character of a unit's name, written as TeX has it
+_SPECIAL = re.compile(r"(?<!\\)[%#&$ ]")  # one that TeX would not set as it is; ^ and _ make m^2 and CO_2
+
+
+class multiples_of:
+    r"""Writes the numbers of an axis as multiples of `unit`, named by `symbol`: π/2, π, 3π/2, or
+    45°, 90°, or 20%, 40%. Given as `numbers=` of either axis, whether its range stays or is a `LiveRange`:
+
+        P.Axes(x_range=(0, P.TAU, P.PI / 2), numbers=(P.multiples_of(P.PI, r"\pi"), True), ...)
+        P.Axes(x_range=(0, P.TAU), numbers=(P.multiples_of(P.DEGREES, "°"), True), ...)  # an axis in radians
+        P.Axes(y_range=(0, 1), numbers=(True, P.multiples_of(.01, "%")), ...)            # a share of 1
+
+    The axis then steps by round multiples of the unit where the range leaves it the step.
+    `symbol` is TeX for a constant (`r"\pi"`), counted in fractions, or a unit's name (`"°"`, `"%"`, `"cm"`,
+    `"m^2"`), counted in decimals. `P.multiples_of(1, "°")` is for an axis whose values are in degrees."""
+
+    def __init__(self, unit: float, symbol: str):
+        if not isinstance(unit, numbers.Real) or isinstance(unit, bool) or not (math.isfinite(unit) and unit > 0):
+            raise ValueError(f"multiples_of({unit!r}, ...): the unit is a number above 0, as P.PI")
+        given = re.sub(r"^[ $]+|(?<!\\)[ $]+$", "", symbol) if isinstance(symbol, str) else ""
+        if not given:
+            raise ValueError(f"multiples_of({unit!r}, {symbol!r}): name the unit, as r\"\\pi\" or \"°\"")
+        self.unit, self.symbol = float(unit), given
+        self.turns = given in ("°", r"^\circ", r"\degree")
+        self.fractions = not self.turns and "\\" in _ESCAPED.sub("", given)
+        name = _SPECIAL.sub(lambda c: "\\" + c[0], given)
+        apart = "" if name.startswith(r"\%") else r"\,"  # as people set them: 45° and 50% closed up, 5 cm not
+        self._after = r"^\circ" if self.turns else rf"{apart}\mathrm{{{name}}}"
+
+    def __repr__(self) -> str:
+        return f"multiples_of({self.unit!r}, {self.symbol!r})"
+
+    def __call__(self, v: float) -> str:
+        n = float(v) / self.unit
+        if not self.fractions:
+            text = f"{round(n, 9) + 0.:.9f}".rstrip("0").rstrip(".")
+            return f"${text}{self._after}$"
+        q = Fraction(n).limit_denominator(64)
+        if abs(float(q) - n) > 1e-9 * max(1., abs(n)):
+            raise ValueError(f"{self!r}: {float(v):g} is {n:.6g} of the unit, no simple fraction of it: give the axis a step "
+                             "that is a multiple of the unit, or a half or a quarter of it")
+        if not q:
+            return "$0$"
+        times = "" if abs(q.numerator) == 1 else f"{abs(q.numerator)}"
+        over = "" if q.denominator == 1 else f"/{q.denominator}"
+        return f"${'-' * (q < 0)}{times}{self.symbol}{over}$"
+
+    def rungs(self, small: float, large: float, nested: bool = False) -> list[Fraction]:
+        """The round steps from `small` to `large`, coarsest first, in units; with `nested`, each a
+        multiple of the next. For a unit counted in fractions, or for degrees."""
+        first, decade, ten = [1, 2, 5], [1, 2, 5], 10
+        if self.turns:
+            first, decade, ten = [1, 2, 5, 10, 15, 30, 45, 90, 180, 360], [1, 5], 720
+        if nested:
+            first, decade = ([1, 5, 15, 45, 90, 180, 360], [1, 5]) if self.turns else ([1, 2], [1, 2])
+        out = [Fraction(n) for n in first]
+        while out[-1] * self.unit < large:
+            out += [Fraction(n * ten) for n in decade]
+            ten *= 10
+        while out[0] * self.unit > small:  # halves again and again; of a degree, a half and then a tenth
+            out = [*([out[0] / 10] if self.turns else []), out[0] / 2, *out]
+        return [n for n in reversed(out) if small <= n * self.unit * (1 + 1e-12) and n * self.unit <= large * (1 + 1e-12)]
+
+    def steps(self, low: float, high: float) -> Iterator[tuple[float, list[float]]]:
+        """Each round step of a range and its ticks, finest first."""
+        a, b = low / self.unit, high / self.unit
+        if self.fractions or self.turns:
+            sizes = [(float(n), lambda k, n=n: float(k * n)) for n in reversed(self.rungs((high - low) / 10, high - low))]
+        else:
+            tens = list(dict.fromkeys(round_step((b - a) / count) for count in range(10, 0, -1)))
+            sizes = [(multiple(1, t), lambda k, t=t: multiple(k, t)) for t in tens]
+        for size, at in sizes:
+            first, last = math.ceil(a / size - 1e-9), math.floor(b / size + 1e-9)
+            if last > first:
+                yield size * self.unit, [at(k) * self.unit for k in range(first, last + 1)]
+
+
+__all__ = ["data_range", "multiples_of"]

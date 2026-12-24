@@ -1,0 +1,180 @@
+// Groups that show as one, from a package's nodes to pixels: the package is built, opened and described as the engine
+// does, and the CPU executor draws the description.
+#include <gtest/gtest.h>
+
+#include "palladion/render/coverage2d/cpu.h"
+#include "palladion/render/coverage2d/transfer.h"
+#include "palladion/scene/frame_program.h"
+#include "scene_build.h"
+
+namespace palladion::render::coverage2d {
+namespace {
+using namespace eval::test;
+using P = S::PropertyId;
+using Color = std::array<double, 4>;  // encoded, premultiplied
+
+struct Art : Package {
+  S::NodeT& node(std::uint32_t n) { return *pkg->composition->nodes[n]; }
+  std::uint32_t group_at(std::uint32_t parent, double x) {
+    const auto n = group(parent);
+    base(n, P::Translation, constant({x, 0, 0}));
+    return n;
+  }
+  // Two units wide and high, about (x, 0) of its parent.
+  std::uint32_t square(std::uint32_t parent, std::array<double, 3> color, double x = 0, double opacity = 1, double scale = 1) {
+    const auto n = path(parent, unit_square());
+    base(n, P::Translation, constant({x, 0, 0}));
+    base(n, P::Scale, constant({scale, scale, 1}));
+    base(n, P::FillColor, constant({color[0], color[1], color[2]}));
+    base(n, P::FillOpacity, constant({opacity}));
+    base(n, P::StrokeOpacity, constant({0}));
+    return n;
+  }
+  std::uint32_t part(std::uint32_t n, S::Part p) {
+    node(n).part = p;
+    return n;
+  }
+};
+
+struct Pixels {
+  int width, height;
+  std::vector<Y5> pixels;
+  // The pixel over a point of the scene.
+  Color at(double x, double y = 0) const {
+    const double unit = height / 8.0;
+    const Y5& p = pixels.at(std::size_t(height / 2.0 - y * unit) * std::size_t(width) + std::size_t(width / 2.0 + x * unit));
+    return {from_half(std::uint16_t(p[0])), from_half(std::uint16_t(p[0] >> 16)), from_half(std::uint16_t(p[1])),
+            from_half(std::uint16_t(p[1] >> 16))};
+  }
+};
+
+// The frames of a package, 320 by 180.
+std::vector<Pixels> drawn(Package& s, std::int64_t frames = 1) {
+  if (s.t().intervals.empty()) s.t().root = s.frames(frames);
+  const auto built = build(s);
+  if (!built) return {};
+  ir::Diagnostics d;
+  const auto opened = scene::OpenedScene::open(built->file, d);
+  EXPECT_TRUE(opened) << messages(d);
+  if (!opened) return {};
+  scene::Worker worker(opened);
+  CpuExecutor executor;
+  std::vector<Pixels> out;
+  for (std::int64_t f = 0; f < frames; ++f) {
+    const auto description = worker.describe(f, {1}, d);
+    EXPECT_TRUE(description) << messages(d);
+    if (!description) return {};
+    CpuFrame frame(description, 320, 180, [&](const ir::Hash& h) { return opened->evaluator().resource(h).value(); });
+    out.push_back({320, 180, frame.sizes(0, executor).finish().pixels});
+  }
+  return out;
+}
+
+void expect(const Pixels& p, double x, const Color& want, const char* what) {
+  const Color got = p.at(x);
+  for (std::size_t c = 0; c < 4; ++c) EXPECT_NEAR(got[c], want[c], 0.004) << what << ", channel " << c;
+}
+
+TEST(PackageGroups, FadeClipMaskAndBlendAsOne) {
+  Art s;
+  // Red under blue, faded together: no red shows through.
+  const auto faded = s.group_at(0, -5);
+  s.square(faded, {1, 0, 0}, -0.5), s.square(faded, {0, 0, 1}, 0.5);
+  s.base(faded, P::LayerOpacity, constant({0.5}));
+  // Green, clipped to its right half by a square that is no colour itself.
+  const auto cut = s.group_at(0, -2);
+  s.square(cut, {0, 1, 0});
+  s.part(s.square(cut, {1, 0, 1}, 1, 0.1), S::Part::Clip);
+  // White under a mask, by its alpha and by its grey.
+  for (const bool alpha : {true, false}) {
+    const auto masked = s.group_at(0, alpha ? 1 : 3.2);
+    s.square(masked, {1, 1, 1}, 0, 1, 0.8);
+    const auto mask = s.part(s.group(masked), S::Part::Mask);
+    s.square(mask, {0.6, 0.6, 0.6}, -0.4, alpha ? 0.25 : 1, 0.4);
+    s.node(masked).mask_kind = alpha ? S::MaskKind::Alpha : S::MaskKind::Luminance;
+  }
+  // Magenta over cyan multiplied as one with the yellow below: cyan does not dim magenta.
+  s.square(0, {1, 1, 0}, 5.8);
+  const auto times = s.group_at(0, 5.8);
+  s.square(times, {0, 1, 1}, 0, 1, 0.8), s.square(times, {1, 0, 1}, 0.4, 1, 0.4);
+  s.node(times).blend = S::BlendMode::Multiply;
+
+  const auto frames = drawn(s);
+  ASSERT_EQ(frames.size(), 1u);
+  // Something blends with the ground, so the black background lies under all of it, opaque.
+  const Pixels& p = frames[0];
+  expect(p, -6.2, {0.5, 0, 0, 1}, "red, faded");
+  expect(p, -5, {0, 0, 0.5, 1}, "blue over red, faded");
+  expect(p, -2.5, {0, 0, 0, 1}, "clipped away");
+  expect(p, -1.5, {0, 1, 0, 1}, "inside the clip");
+  expect(p, -0.5, {0, 0, 0, 1}, "inside the clip, past the green");
+  expect(p, 0.6, {0.25, 0.25, 0.25, 1}, "under the alpha mask");
+  expect(p, 1.5, {0, 0, 0, 1}, "beside the alpha mask");
+  expect(p, 2.8, {0.6, 0.6, 0.6, 1}, "under the luminance mask");
+  expect(p, 3.7, {0, 0, 0, 1}, "beside the luminance mask");
+  expect(p, 4.9, {1, 1, 0, 1}, "yellow alone");
+  expect(p, 5.4, {0, 1, 0, 1}, "cyan times yellow");
+  expect(p, 6.2, {1, 0, 0, 1}, "magenta times yellow");
+}
+
+TEST(PackageGroups, OpacityFadesWholeWhatIsolatesAndEachDrawOfTheRest) {
+  Art s;
+  for (const bool isolate : {true, false}) {
+    const auto g = s.group_at(0, isolate ? -3 : 3);
+    s.square(g, {1, 0, 0}, -0.5), s.square(g, {0, 0, 1}, 0.5);
+    s.base(g, P::Opacity, constant({0.5}));
+    s.node(g).isolate = isolate;
+  }
+  const Pixels p = drawn(s)[0];
+  expect(p, -3, {0, 0, 0.5, 0.5}, "blue over red, as one");
+  expect(p, 3, {0.25, 0, 0.5, 0.75}, "red through blue");
+}
+
+TEST(PackageGroups, AMaskMovesAndAFadeEnds) {
+  Art s;
+  const auto g = s.group();
+  s.square(g, {1, 1, 1}, 0, 1, 3);
+  const auto mask = s.part(s.group(g), S::Part::Mask);
+  s.square(mask, {0, 0, 0});
+  s.t().root = s.frames(4);
+  s.tween(mask, P::Translation, s.t().root, constant({0, 0, 0}), constant({4, 0, 0}));  // frame f at f
+  const auto h = s.group_at(0, -5);
+  s.square(h, {1, 0, 0});
+  s.tween(h, P::LayerOpacity, s.t().root, constant({1}), constant({0}));
+  const auto frames = drawn(s, 4);
+  ASSERT_EQ(frames.size(), 4u);
+  for (int f = 0; f < 4; ++f) {
+    const std::string what = "frame " + std::to_string(f);
+    if (f < 3) expect(frames[std::size_t(f)], f, {1, 1, 1, 1}, what.c_str());
+    if (f > 0) expect(frames[std::size_t(f)], f - 1.2, {0, 0, 0, 0}, what.c_str());
+    const double left = 1 - f / 4.0;
+    expect(frames[std::size_t(f)], -5, {left, 0, 0, left}, what.c_str());
+  }
+}
+
+// The shadow of a square moves with it, tinted and faded by half; a blur in place is its source, blurred.
+TEST(PackagePictures, AShadowFollowsItsSourceAndABlurInPlaceShowsItAlone) {
+  Art s;
+  const auto stage = s.group();
+  const auto shadow = s.whole_picture(stage, 0, 0.5);
+  const auto walker = s.group_at(stage, -4);
+  s.square(walker, {1, 0, 0});
+  s.paint_with(shadow, true, s.soft_picture(walker, {0.2, 0.2}, true), S::PaintUnit::User, std::array<double, 6>{1, 0, 0, 1, 3, 0});
+  s.base(shadow, P::FillColor, constant({0, 0, 1}));
+  s.t().root = s.frames(2);
+  s.tween(walker, P::Translation, s.t().root, constant({-4, 0, 0}), constant({-3, 0, 0}));
+  const auto badge = s.group_at(stage, 5);
+  const auto ink = s.part(s.square(badge, {0, 1, 0}), S::Part::Source);
+  s.whole_picture(badge, s.soft_picture(ink, {0.2, 0.2}));
+  const auto frames = drawn(s, 2);
+  ASSERT_EQ(frames.size(), 2u);
+  expect(frames[0], -4, {1, 0, 0, 1}, "the walker");
+  expect(frames[0], -1, {0, 0, 0.5, 0.5}, "its shadow, three to the right");
+  EXPECT_NEAR(frames[0].at(-2 + 1.0 / 45)[3], 0.25, 0.03) << "the shadow's edge";
+  expect(frames[1], -0.5, {0, 0, 0.5, 0.5}, "its shadow a frame on");
+  expect(frames[0], 5, {0, 1, 0, 1}, "the badge");
+  EXPECT_NEAR(frames[0].at(4 + 1.0 / 45)[1], 0.5, 0.06) << "the badge's edge";
+}
+
+}  // namespace
+}  // namespace palladion::render::coverage2d

@@ -24,9 +24,10 @@ public:
     };
 
     // `cut`: the strips' heights from the top down. `ahead`: how many pictures behind a key frame the choice looks at,
-    // which is also the most it holds back beside the key frame.
-    StripRule(uint32_t width, uint32_t height, const std::vector<uint32_t>& cut, uint32_t ahead)
-        : bands_((height + render::loop::kRowBand - 1) / render::loop::kRowBand), ahead_(ahead), wholeCost_(cost(width, height)) {
+    // which is also the most it holds back beside the key frame. `under`: strips are chosen where they cost less than so
+    // many tenths of whole pictures.
+    StripRule(uint32_t width, uint32_t height, const std::vector<uint32_t>& cut, uint32_t ahead, uint32_t under)
+        : bands_((height + render::loop::kRowBand - 1) / render::loop::kRowBand), ahead_(ahead), under_(under), wholeCost_(cost(width, height)) {
         for (uint32_t top = 0; const uint32_t rows : cut) {
             strips_.push_back({top / render::loop::kRowBand, (top + rows + render::loop::kRowBand - 1) / render::loop::kRowBand, cost(width, rows)});
             top += rows;
@@ -59,11 +60,14 @@ public:
         held_.push_back({std::move(picture), key, false, changed});
         if (!choosing_ || ends || held_.size() > ahead_) decide(out);
     }
+    // Whether the pictures seen since the key frame speak for strips so far: time to have their sessions opened, which
+    // takes longer than the choice. It opens none for a video whose pictures all move everywhere, and decides nothing.
+    bool leans() const { return choosing_ && !refused_ && speak(); }
     // From now on every picture is whole, those still held included.
     void refuse() { refused_ = true, inStrips_ = false; }
     // Decides over what there is: at the stream's end.
     void decide(std::vector<Planned>& out) {
-        if (std::exchange(choosing_, false)) inStrips_ = !refused_ && 10 * seenStrips_ < 7 * seenWhole_;
+        if (std::exchange(choosing_, false)) inStrips_ = !refused_ && speak();
         for (Planned& p : held_) {
             p.strips = inStrips_;
             out.push_back(std::move(p));
@@ -85,6 +89,7 @@ private:
     static uint64_t cost(uint32_t width, uint32_t rows) { return 160000 + uint64_t(width) * rows; }
 
     bool strips() const { return inStrips_ && !choosing_; }
+    bool speak() const { return 10 * seenStrips_ < under_ * seenWhole_; }
     uint32_t all() const { return (1u << strips_.size()) - 1; }
     uint32_t changes(const render::loop::RowHashes* rows) const {
         if (!rows || !last_) return all();
@@ -101,7 +106,7 @@ private:
     }
 
     std::vector<Strip> strips_;
-    const uint32_t bands_, ahead_;
+    const uint32_t bands_, ahead_, under_;
     const uint64_t wholeCost_;
     uint64_t allCost_ = 0;
     Rows last_;  // the last picture's

@@ -665,6 +665,7 @@ def test_publish_overlap_one_destination(rt):
         t.join(WAIT)
         assert not isinstance(out[0], BaseException), out
     assert len({tuple(transcript(out[0].payload)) for _, out in runs}) == 3  # three different packages
+    wait_for(lambda: seen[0], "the reader's first package")  # a busy host may not have given it a turn yet
     stop.set()
     reader.join(WAIT)
     assert seen[0] > 0

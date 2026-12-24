@@ -216,9 +216,10 @@ void two_splits(const Bench& bench, std::vector<std::vector<std::uint8_t>>* capt
 }
 
 /// g.shapes.shared > g.blur.shared > g.warp > g.encode with the ids of all three demanded, over a store that keeps the
-/// shared two, publishes each from a unit of its own, or has the frame's unit host them: one picture and one plane of
-/// ids each. The frame's unit draws a kept or a hosted one once, for both its products; one published from its own unit
-/// it draws again for its ids.
+/// shared two, publishes each from a unit of its own, or has the frame's unit host them, or one alone: one picture and
+/// one plane of ids each. The frame's unit draws a kept or a hosted one once, for both its products; one published from
+/// its own unit it draws again for its ids. The shapes hosted with the blur in a unit of its own is a wish the instance
+/// does not follow: that unit reads them, so they have one too.
 void hosted_ids(const Exec& base, const ReuseWorld& w, std::vector<std::vector<std::uint8_t>>* captures) {
   Exec ex = base;
   ex.registry = w.registry;
@@ -237,22 +238,32 @@ void hosted_ids(const Exec& base, const ReuseWorld& w, std::vector<std::vector<s
   };
   std::vector<Capture> want;
   std::uint64_t passes = 0;
-  for (const char* how : {"kept", "separate", "hosted"}) {
-    const std::string h = how;
+  const struct {
+    const char* name;
+    bool shapes_own, blur_own;  // Resolution::own_unit
+    std::uint32_t producers;    // units before the frame's
+  } hows[] = {{"kept", true, true, 0}, {"separate", true, true, 2}, {"hosted", false, false, 0}, {"the blur hosted", true, false, 1},
+              {"the shapes hosted under a blur of its own", false, true, 2}};
+  for (const auto& how : hows) {
+    const std::string h = how.name;
     r.name = "ids, " + h;
     ex.policy = [h](const ProductRequest&) { return h == "kept" ? Answer::Keep : Answer::Publish; };
-    ex.own_unit = [h](const ProductRequest&) { return h == "separate"; };
+    std::vector<std::string> asked;  // the blur, then the shapes it reads
+    ex.own_unit = [&](const ProductRequest& q) {
+      asked.push_back(q.label);
+      return asked.size() == 1 ? how.blur_own : how.shapes_own;
+    };
     const Outcome o = execute(ex, r);
     ASSERT_EQ(o.error, "");
-    EXPECT_EQ(o.units, h == "separate" ? 3u : 1u) << r.name;
+    EXPECT_EQ(asked.size(), 2u) << r.name;
+    EXPECT_EQ(o.units, how.producers + 1) << r.name;
     // Both shared kinds are drawn once by the frame's unit in every form: hosted for the picture and the ids at once,
     // separate for the ids alone. A per-lifetime fill is a pass too, named for what it fills, and a stored product has none.
     if (!ex.lifetime_fill) {
       EXPECT_EQ(o.count(".shapes"), 1u) << r.name;
       EXPECT_EQ(o.count(".blur"), 1u) << r.name;
       if (h == "kept") passes = o.all_passes;
-      EXPECT_EQ(o.all_passes, passes + (h == "separate" ? 2 : 0))
-          << r.name << ": the shared two are drawn again only where separate";
+      EXPECT_EQ(o.all_passes, passes + how.producers) << r.name << ": the shared two are drawn again only where separate";
     }
     ASSERT_EQ(o.captures.size(), 4u) << r.name;
     for (std::size_t k = 0; k < 4; ++k) {
@@ -331,12 +342,14 @@ struct Scene {
 };
 
 /// `order` over a store of its own, each frame's graph built again; `in_flight`: every frame recorded, then submitted,
-/// before any is delivered.
+/// before any is delivered; `permitted`: the store permits each frame's unit to write what it publishes
+/// (Resolution::own_unit), which it does unless the frame reads what an undelivered one made.
 void run_shard(const Bench& bench, Scene& scene, const std::string& name, const std::vector<std::int64_t>& order,
-               bool in_flight, std::vector<std::vector<std::uint8_t>>* captures) {
+               bool in_flight, std::vector<std::vector<std::uint8_t>>* captures, bool permitted = false) {
   SCOPED_TRACE(name);
   gpu::Device& d = *bench.device;
   LocalResolver store(d, d.derivedBudget());
+  store.own_unit = [permitted](const ProductRequest&) { return !permitted; };
   reuse::Gate gate;
   std::vector<Subject> built;
   for (const std::int64_t f : order) {
@@ -373,7 +386,9 @@ void run_shard(const Bench& bench, Scene& scene, const std::string& name, const 
     const std::set<std::int64_t> window = window_of(f);
     reached.insert(window.begin(), window.end());
     std::set<std::int64_t> asked;
+    const bool hosts = permitted && (!in_flight || !x.count(Answer::Read));
     for (const Answered& a : x.answered()) {
+      EXPECT_EQ(a.hosted, hosts && a.answer == Answer::Publish) << at << ", frame " << f + a.frame << "'s product";
       const std::int64_t g = f + a.frame;
       EXPECT_TRUE(asked.insert(g).second) << at << " asked for frame " << g << " twice";
       EXPECT_EQ(a.place, "src") << at;
@@ -482,6 +497,8 @@ void other_frames_arm(const Exec& base, bool submit_waits, std::vector<std::vect
   std::iota(in_order.begin(), in_order.end(), 0);
   run_shard(bench, scene, "in order, all in flight", in_order, true, captures);
   run_shard(bench, scene, "shuffled", {3, 0, 5, 1, 4, 2}, false, captures);
+  run_shard(bench, scene, "in order, all in flight, hosting permitted", in_order, true, captures, true);
+  run_shard(bench, scene, "shuffled, hosting permitted", {3, 0, 5, 1, 4, 2}, false, captures, true);
   for (std::int64_t cut = 1; cut < kWindowFrames; ++cut)
     for (const bool second : {false, true})
       run_shard(bench, scene, std::string(second ? "the second" : "the first") + " of two shards split at frame " + std::to_string(cut),
@@ -505,7 +522,8 @@ void other_frames_arm(const Exec& base, bool submit_waits, std::vector<std::vect
     if (bench.kernels)
       EXPECT_GT(words_apart(scene.alone[3], f.picture()), 0u) << "another frame's product in a neighbour's place left the picture as it was";
   }
-  std::printf("graph-check other frames: %u frames, window %d, in order with all in flight%s, shuffled, and in two shards "
+  std::printf("graph-check other frames: %u frames, window %d, in order with all in flight%s and shuffled, "
+              "each also with hosting permitted, and in two shards "
               "at each of %u boundaries: products made %u, read %u; the arm %.0f ms\n", kWindowFrames, kWindowReach,
               submit_waits ? " (delivered as submitted: submit waits here)" : "", kWindowFrames - 1, scene.productions, scene.reads,
               ms_since(begun));

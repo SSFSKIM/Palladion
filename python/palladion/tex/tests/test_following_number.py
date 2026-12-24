@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import random
+import warnings
 
 import numpy as np
 import pytest
@@ -460,3 +461,16 @@ def test_a_live_colour_reaches_every_digit_and_on_the_numbers_own_node_is_warned
     with pytest.warns(UnseenColorWarning, match=r"DecimalNumber: its node's fill_color follows a value, but the node "
                                                 r"draws nothing.*`mob\.set_color\(\.\.\.\)`"):
         e._hand_over()
+
+
+@pytest.mark.parametrize("then", [lambda t: [part.set_color(RED) for part in t], lambda t: t[:].set_color(RED),
+                                  lambda t: t.set_color_by_gradient(RED, BLUE)])
+def test_letters_coloured_after_a_live_colour_of_the_whole_are_not_warned_of(fake, then) -> None:
+    t = ValueTracker(0)
+    for text in (MathTex("ab"), MathTex("a", "b")):
+        text.set_color(interpolate_color(RED, BLUE, t.value))
+        then(text)
+        for made in (text, text.copy()):
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                made._hand_over()

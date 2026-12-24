@@ -32,7 +32,7 @@ pub(crate) struct FontCache {
 
 pub(crate) struct LoadedFont {
     data: FontData,
-    font: skrifa::Font,
+    pub(crate) font: skrifa::Font,
     instances: HashMap<Vec<FontVariation>, FontInstance>,
     instance_key: Vec<FontVariation>,
     svg: HashMap<GlyphId, Option<Node>>,

@@ -29,7 +29,7 @@ import numpy as np
 
 from palladion.core import Node
 
-from .frame import add, authored, frame_of
+from .frame import frame_of
 from .handle import Mobject
 from .membership import _PROBE, drawn_through, held, register_owner
 
@@ -118,12 +118,18 @@ class Owner(Mobject):
         nodes): that owner reads and moves it, through its transform."""
         return skip if self.RIGID else skip | drawn_through(self)
 
+    def _boxed(self, member: Mobject) -> bool:
+        """Whether `member`, a handle this owner's node holds, counts in its box: a layer's clip and mask do not."""
+        return True
+
     def _drawn_groups(self, anchors: bool, placed: bool = False) -> list:
         """The point groups of what this owner's node holds, each mapped through
         `_member_groups`: in the coordinates this owner is drawn in. `placed`: as
         placement reads take them, a member that gives a box (`_base_box`) by its box."""
         out = []
         for h in held(self):
+            if not self._boxed(h):
+                continue
             if not (h._owns_members() and not h.RIGID) and not (h._reads_own(anchors) if placed else h._carries()):
                 continue
             out.extend(self._read_member(h, anchors, placed))
@@ -155,10 +161,10 @@ class Owner(Mobject):
 
     def _gives_boxes(self) -> bool:
         """Its own box, or one a member it draws gives (through grouping owners)."""
-        return super()._gives_boxes() or any(h._gives_boxes() for h in held(self))
+        return super()._gives_boxes() or any(h._gives_boxes() for h in held(self) if self._boxed(h))
 
     def _has_own_points(self) -> bool:
-        return self.RIGID and any(h._carriers() for h in held(self))
+        return self.RIGID and any(h._carriers() for h in held(self) if self._boxed(h))
 
 
 class LayoutOwner(Owner):
@@ -181,46 +187,12 @@ class LayoutOwner(Owner):
         """A slot is a translation: a vector maps through the container's node alone."""
         return frame_of(self).M
 
+    def _placed_local_groups(self, anchors: bool) -> list:
+        """Its own box, padding and stated size in it, whatever its items give."""
+        return self._point_groups(anchors)
+
     def _has_own_points(self) -> bool:
         return bool(self._submobjects)
-
-
-def note_place(handle, v) -> None:
-    """Records that `v` of where `handle` stands was given to it as a place (an area's, or the
-    place of the item it copies), not written by its author as a move. A path needs no record:
-    a container boxes its points wherever they are."""
-    from .typeset import Typeset
-
-    if isinstance(handle, Typeset) or (handle._owns_members() and handle.RIGID):
-        old = handle.__dict__.get("_place_given", (0.0, 0.0, 0.0))
-        handle._place_given = tuple(add(a, b) for a, b in zip(old, v, strict=True))
-
-
-def take_place_off(handle):
-    """Takes off the place `note_place` recorded, for a container that is about to say where
-    `handle` stands: what is left is its author's own offset. Returns the undo, or None."""
-    v = handle.__dict__.pop("_place_given", None)
-    if v is None:
-        return None
-    from .typeset import Typeset
-
-    node, typeset = handle.node, isinstance(handle, Typeset)
-    t, centring = authored(node, "translation"), handle._correction_now() if typeset else None
-
-    def put(translation) -> None:
-        node.translation = translation
-        if centring is not None:
-            handle._correction = (centring, handle._mark())
-
-    def undo() -> None:
-        if lines is not None:
-            lines()
-        put(t)
-        handle._place_given = v
-
-    put(tuple(add(a, -b) for a, b in zip(t, v, strict=True)))
-    lines = handle._join_container() if typeset else None
-    return undo
 
 
 __all__ = ["Owner", "LayoutOwner"]

@@ -78,6 +78,7 @@ struct TileVaryings {
     float4 clip [[user(CLIPPOS)]];
     float3 world [[user(WORLDPOS)]];
     float3 nrm [[user(NORMAL)]];
+    float value [[user(VALUEAT)]];
     uint draw [[user(DRAWIDX), flat]];
 };
 
@@ -132,10 +133,10 @@ static inline uint tilePush(uint4 w, uint head, device atomic_uint* stripes, dev
 [[fragment]] TileHeader fsTileOpaque(TileVaryings in [[stage_in]], bool front [[front_facing]], SceneParams_default_0 constant* gScene [[buffer(0)]]) {
     thread KernelContext_0 kc; kc.gScene_0 = gScene;
     uint2 w;
-    if (tileLights == 0) w = tileOpaqueL0_0(in.world, in.nrm, in.draw, front, &kc);
-    else if (tileLights == 1) w = tileOpaqueL1_0(in.world, in.nrm, in.draw, front, &kc);
-    else if (tileLights == 2) w = tileOpaqueL2_0(in.world, in.nrm, in.draw, front, &kc);
-    else w = tileOpaque_0(in.world, in.nrm, in.draw, front, &kc);
+    if (tileLights == 0) w = tileOpaqueL0_0(in.world, in.nrm, in.value, in.draw, front, &kc);
+    else if (tileLights == 1) w = tileOpaqueL1_0(in.world, in.nrm, in.value, in.draw, front, &kc);
+    else if (tileLights == 2) w = tileOpaqueL2_0(in.world, in.nrm, in.value, in.draw, front, &kc);
+    else w = tileOpaque_0(in.world, in.nrm, in.value, in.draw, front, &kc);
     TileHeader o; o.h = uint4(w.x, w.y, 0u, 0u);
     return o;
 }
@@ -170,10 +171,10 @@ static inline TileOut tileAppend(TileIn fb, float zs, uint draw, uint3 t, device
     const float2 slope = float2(dfdx(nz), dfdy(nz));  // here, not in a callee (tier1_tile.slang, tileCentreDepth)
     const float zc = tileCentreDepth_0(in.clip, slope, int2(pos.xy), &kc);
     uint3 t;
-    if (tileLights == 0) t = tileTranslucentL0_0(pos, in.clip, in.world, in.nrm, in.draw, front, &kc);
-    else if (tileLights == 1) t = tileTranslucentL1_0(pos, in.clip, in.world, in.nrm, in.draw, front, &kc);
-    else if (tileLights == 2) t = tileTranslucentL2_0(pos, in.clip, in.world, in.nrm, in.draw, front, &kc);
-    else t = tileTranslucent_0(pos, in.clip, in.world, in.nrm, in.draw, front, &kc);
+    if (tileLights == 0) t = tileTranslucentL0_0(pos, in.clip, in.world, in.nrm, in.value, in.draw, front, &kc);
+    else if (tileLights == 1) t = tileTranslucentL1_0(pos, in.clip, in.world, in.nrm, in.value, in.draw, front, &kc);
+    else if (tileLights == 2) t = tileTranslucentL2_0(pos, in.clip, in.world, in.nrm, in.value, in.draw, front, &kc);
+    else t = tileTranslucent_0(pos, in.clip, in.world, in.nrm, in.value, in.draw, front, &kc);
     return tileAppend(fb, tileSampleDepth_0(zc, slope, sid), in.draw, t, stripes, nodes, pos.xy, &kc);
 }
 

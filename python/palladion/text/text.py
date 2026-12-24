@@ -29,7 +29,9 @@ when a pose declared there gives the width. Declaring the letters is not refused
 hand-over writes such a text on the lines the build gives it (`palladion.layout.lettered`),
 so its letters are written, morphed and animated where those lines put them.
 
-**Its face.** `font` names a linked family ("Noto Serif", "Palladion Text"); left empty,
+**Its face.** `font` names a linked family ("Noto Serif", "Noto Sans", "Noto Sans Mono",
+"Palladion Text"; "serif", "sans-serif" and "monospace" mean the first three, and another
+name is refused at the build with the list of those there are); left empty,
 the text takes the current theme's `font` when it is built (`palladion.theme.default`),
 Noto Serif unless a project set another: the face Manim's own default resolves to where
 the owner's videos were rendered. The family is written into the node, so a text's face
@@ -95,7 +97,8 @@ class Text(GlyphTypeset):
                  "out of what a later animation acts on, use a VGroup of the letters wanted")
 
     def __init__(self, text: str, *, font_size: float = 48, color=WHITE, font: str = "", weight=NORMAL,
-                 slant=NORMAL, key: str | None = None, glyph_trim_mode: str = "proportion", **manim):
+                 slant=NORMAL, key: str | None = None, glyph_trim_mode: str = "proportion", shadow=None, glow=None,
+                 blend: str = "normal", **manim):
         for name in manim:  # Manim's other arguments: refused, by the form here where there is one
             form = f": write {_MANIM_ARGUMENTS[name]}" if name in _MANIM_ARGUMENTS else ""
             raise TypeError(f"Text takes no {name}={form}")
@@ -116,6 +119,7 @@ class Text(GlyphTypeset):
         self._parts = []
         self._selections_hear = True
         self._self_ref = Ref(self)
+        self._first_effects(shadow, glow, blend)
 
     # -- the lazy base's seams (`palladion.glyphs.typeset`) ------------------------------------
     def _typeset_source(self) -> str:

@@ -30,6 +30,18 @@ uint64_t rowsAbove(int v) {
   return n >= 64u ? ~0ull : (1ull<<n)-1ull;
 }
 
+// The oracle's test of the 64 samples in 64 bits, for a segment too long for `pair`'s own.
+uint2 rightOfLong(Line l, int64_t e) {
+  uint2 right = uint2(0u);
+  [loop] for (uint k=0u; k<64u; ++k) {
+    const int64_t s = e + 8*(int64_t(kG2SampleX[k])*int64_t(l.dy) - int64_t(kG2SampleY[k])*int64_t(l.dx));
+    if (s > 0) {
+      if (k < 32u) right.x |= 1u<<k;
+      else right.y |= 1u<<(k-32u);
+    }
+  }
+  return right;
+}
 // What segment l adds to the winding in the pixel at `corner`, against the
 // winding at that corner. With t(sample) = the crossing, less one below a
 // start left of the pixel, plus one below an end left of it, t takes the
@@ -43,7 +55,7 @@ struct Pair {
   bool negative;
   int corner;
 };
-Pair pair(Line l, int2 corner) {
+Pair pairIn<let LONG : bool>(Line l, int2 corner) {
   const int y = l.yt-corner.y;
   const int64_t e = int64_t(corner.x-l.xt)*int64_t(l.dy) + int64_t(y)*int64_t(l.dx);
   // sign(e + 8 q) = sign(ceil(e/8) + q); |q| < 2^30 by admission, so the
@@ -57,6 +69,7 @@ Pair pair(Line l, int2 corner) {
     if (k < 32u) right.x |= s<<k;
     else right.y |= s<<(k-32u);
   }
+  if (LONG && uint(abs(l.dx))+uint(l.dy) > (1u<<23)) right = rightOfLong(l,e);
   uint64_t m = 0ull;
   Pair r;
   r.corner = 0;
@@ -75,3 +88,27 @@ Pair pair(Line l, int2 corner) {
   r.mask = uint2(uint(m),uint(m>>32));
   return r;
 }
+// Of a segment whose extents sum to 2^23 at most, and of any.
+Pair pair(Line l, int2 corner) { return pairIn<false>(l,corner); }
+Pair pairAny(Line l, int2 corner) { return pairIn<true>(l,corner); }
+// 64 counts below 2^32, bit by bit.
+struct Counter {
+  uint2 bits[32];
+  uint used;
+  [mutating] void reset() {
+    for (uint b=0u; b<32u; ++b) bits[b]=uint2(0u);
+    used=0u;
+  }
+  // 2^b more where `where` is set
+  [mutating] void add(uint b, uint2 where) {
+    for (; b<32u && any(where!=uint2(0u)); ++b) {
+      const uint2 carry = bits[b]&where;
+      bits[b] ^= where;
+      where = carry;
+      used = max(used,b+1u);
+    }
+  }
+  [mutating] void addAll(uint v) {
+    for (uint b=0u; b<32u && (v>>b)!=0u; ++b) if (((v>>b)&1u)!=0u) add(b,uint2(~0u));
+  }
+};

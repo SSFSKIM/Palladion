@@ -6,18 +6,25 @@
 //! another file or a site is reported.
 mod clip;
 pub mod document;
+mod fonts;
 mod import;
+pub mod lower;
+pub mod nodes;
+mod noise;
+pub mod parts;
+pub(crate) mod pixels;
 mod print;
+mod raise;
 mod source;
 mod sweep;
+mod wire;
 mod write;
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 pub use clip::{ClipPart, Clips};
 pub use document::*;
-use usvg::fontdb;
+use usvg;
 
 /// Something in the file that the document doesn't carry, or carries otherwise. The codes are in
 /// `cpp/ir/diagnostics/c2.toml`.
@@ -49,39 +56,60 @@ pub struct Import {
     pub reports: Vec<Report>,
 }
 
-/// The fonts text is set in. Text in a family that isn't among them is set in the first one's.
+/// The fonts text is set in: Liberation's and Noto's stand in for a family that isn't among them (`fonts::Faces`).
 #[derive(Debug)]
-pub struct Fonts {
-    resolver: usvg::FontdbResolver,
-    families: HashSet<String>,
-}
+pub struct Fonts(fonts::Faces);
+
+/// `fonts/`, each file by its name.
+pub const LIBERATION: [(&str, &[u8]); 8] = [
+    ("LiberationSans-Bold.ttf", include_bytes!("../../fonts/LiberationSans-Bold.ttf")),
+    ("LiberationSans-BoldItalic.ttf", include_bytes!("../../fonts/LiberationSans-BoldItalic.ttf")),
+    ("LiberationSans-Italic.ttf", include_bytes!("../../fonts/LiberationSans-Italic.ttf")),
+    ("LiberationSans-Regular.ttf", include_bytes!("../../fonts/LiberationSans-Regular.ttf")),
+    ("LiberationSerif-Bold.ttf", include_bytes!("../../fonts/LiberationSerif-Bold.ttf")),
+    ("LiberationSerif-BoldItalic.ttf", include_bytes!("../../fonts/LiberationSerif-BoldItalic.ttf")),
+    ("LiberationSerif-Italic.ttf", include_bytes!("../../fonts/LiberationSerif-Italic.ttf")),
+    ("LiberationSerif-Regular.ttf", include_bytes!("../../fonts/LiberationSerif-Regular.ttf")),
+];
 
 impl Fonts {
     pub fn new(files: impl IntoIterator<Item = Vec<u8>>) -> Self {
-        let mut db = fontdb::Database::new();
-        files.into_iter().for_each(|f| db.load_font_data(f));
-        let families: Vec<String> = db.faces().flat_map(|f| f.families.iter().map(|(n, _)| n.clone())).collect();
-        if let Some(first) = families.first() {
-            db.set_serif_family(first);
-            db.set_sans_serif_family(first);
-            db.set_monospace_family(first);
-            db.set_cursive_family(first);
-            db.set_fantasy_family(first);
-        }
-        let db = Arc::new(db);
-        Fonts { resolver: usvg::FontdbResolver::new(move || db), families: families.into_iter().collect() }
+        Fonts(fonts::Faces::new(files))
+    }
+
+    /// Of files that are a part of the program.
+    pub fn built_in(files: impl IntoIterator<Item = &'static [u8]>) -> Self {
+        Fonts(fonts::Faces::of(files.into_iter().map(|f| Arc::new(f) as fonts::File)))
     }
 }
 
 /// The nesting a stack must hold: usvg's converter goes this deep before it refuses.
 const STACK: usize = 256 << 20;
 
+/// Runs `f` on a stack that holds a file's nesting.
+fn deep<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, f).expect("a thread");
+        worker.join().unwrap_or_else(|fault| std::panic::resume_unwind(fault))
+    })
+}
+
 /// Reads an SVG file, compressed or not.
 pub fn import(data: &[u8], fonts: &Fonts) -> Result<Import, Unreadable> {
+    reads(data, fonts, false)
+}
+
+/// [`import`], with what the file hides (`display: none`, `visibility: hidden`, an opacity of 0) as nodes that say so
+/// ([`Node::hidden`]). A file that is unreadable for what it hides comes without that.
+pub fn import_parts(data: &[u8], fonts: &Fonts) -> Result<Import, Unreadable> {
+    reads(data, fonts, true).or_else(|_| import(data, fonts))
+}
+
+fn reads(data: &[u8], fonts: &Fonts, parts: bool) -> Result<Import, Unreadable> {
     std::thread::scope(|scope| {
         let worker = std::thread::Builder::new()
             .stack_size(STACK)
-            .spawn_scoped(scope, || read(data, fonts))
+            .spawn_scoped(scope, || read(data, fonts, parts))
             .map_err(|e| Unreadable(format!("no thread to read it on: {e}")))?;
         worker.join().unwrap_or_else(|_| Err(Unreadable("the reader stopped on a fault of its own".into())))
     })
@@ -93,7 +121,7 @@ fn parse(text: &str) -> Result<usvg::roxmltree::Document<'_>, usvg::roxmltree::E
     usvg::roxmltree::Document::parse_with_options(text, options)
 }
 
-fn read(data: &[u8], fonts: &Fonts) -> Result<Import, Unreadable> {
+fn read(data: &[u8], fonts: &Fonts, parts: bool) -> Result<Import, Unreadable> {
     let unreadable = |e: &dyn std::fmt::Display| Unreadable(e.to_string());
     let unpacked;
     let data = if data.starts_with(&[0x1f, 0x8b]) {
@@ -110,17 +138,18 @@ fn read(data: &[u8], fonts: &Fonts) -> Result<Import, Unreadable> {
             resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
             resolve_string: Box::new(|_, _, _| None),
         },
-        font: &fonts.resolver,
+        font: &fonts.0,
     };
-    let tree = usvg::Tree::from_xmltree(&xml, &usvg::Options::default(), &resolvers).map_err(|e| unreadable(&e))?;
+    let options = usvg::Options { keep_hidden: parts, ..Default::default() };
+    let tree = usvg::Tree::from_xmltree(&xml, &options, &resolvers).map_err(|e| unreadable(&e))?;
 
     let names = source::names(&xml);
-    let document = sweep::sweep(import::document(&tree, &names));
+    let document = sweep::sweep(import::document(&tree, &names, parts));
     if !document.is_finite() {
         return Err(Unreadable("a number in it is too large".into()));
     }
     let mut reports = source::Reports::default();
-    fonts.gather(&xml, &tree, None, &mut reports);
+    fonts.gather(&xml, &tree, None, options, &mut reports);
     Ok(Import { document, reports: reports.finish() })
 }
 
@@ -175,6 +204,7 @@ impl Fonts {
         xml: &usvg::roxmltree::Document,
         tree: &usvg::Tree,
         inside: Option<u32>,
+        options: usvg::Options,
         out: &mut source::Reports,
     ) {
         let names = source::names(xml);
@@ -198,13 +228,13 @@ impl Fonts {
                 Part::Picture(tree, element) => {
                     let text = tree.source().unwrap_or("");
                     if let Ok(xml) = parse(text) {
-                        self.gather(&xml, tree, Some(line_of(element)), &mut reports);
+                        self.gather(&xml, tree, Some(line_of(element)), usvg::Options::default(), &mut reports);
                     }
                 }
             }
         }
         let styles = source::style_texts(xml);
-        source::account(xml, &styles, &mut reports);
+        source::account(xml, &styles, options, &mut reports);
         out.take(reports, inside);
     }
 
@@ -212,10 +242,9 @@ impl Fonts {
     /// no font has.
     fn missing(&self, t: &usvg::Text, line: u32, reports: &mut source::Reports) {
         for font in t.chunks().iter().flat_map(|c| c.spans()).map(|s| s.font()) {
-            let named = font.families().iter().map(|f| f.to_string().trim_matches('"').to_string());
-            let named: Vec<String> = named.collect();
-            if let Some(first) = named.first().filter(|_| !named.iter().any(|n| self.families.contains(n))) {
-                reports.add("SVG_FONT_SUBSTITUTED", first, "", line);
+            if let (Some(first), Some(name)) = (font.families().first(), self.0.instead(font.families())) {
+                let set_in = format!("set in {name}");
+                reports.add("SVG_FONT_SUBSTITUTED", first.to_string().trim_matches('"'), &set_in, line);
             }
         }
         let glyphs = t.layouted().iter().flat_map(|s| &s.positioned_glyphs);

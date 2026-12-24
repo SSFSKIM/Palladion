@@ -14,7 +14,7 @@ import pytest
 
 from palladion import RED, RIGHT, UP, Circle, FadeIn, FadeOut, Group, ReplacementTransform, Square
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject import Mobject, RecordedBoxes, using_measure_provider
+from palladion.mobject import Mobject, RecordedBoxes, handle, using_measure_provider
 from palladion.timeline import Scene, Sequential, Wait
 
 
@@ -44,6 +44,21 @@ def test_a_second_handle_on_a_read_only_node_is_refused_naming_the_owner() -> No
         s.to_wire()
     assert (e.value.file, e.value.line) == writer.site
     morph.live.get_center()  # the remedy the message names: others read it
+
+
+@pytest.mark.parametrize(("mark", "code"), [
+    (lambda a, by: handle.read_only(a, owner=by, why="it is drawn"), "READ_ONLY_HANDLE"),
+    (lambda a, by: handle.take([a], by), "BASE_EDIT_AFTER_TIMELINE"),
+])
+def test_one_mark_on_a_node_is_enough(monkeypatch, mark, code) -> None:
+    """The guard looks no further where that node never was marked."""
+    a = Square()
+    monkeypatch.setattr(handle, "_TAKEN_NODES", weakref.WeakKeyDictionary())
+    monkeypatch.setattr(handle, "_READ_ONLY_NODES", weakref.WeakKeyDictionary())
+    Mobject(a.node).shift(UP)
+    mark(a, Wait(1))
+    with pytest.raises(DiagnosticError, match=code):
+        Mobject(a.node).shift(RIGHT)
 
 
 def test_a_handle_on_a_morphs_pair_node_is_refused() -> None:
@@ -400,3 +415,10 @@ def test_a_one_pair_morphs_drawn_handle_kept_alone_stays_read_only() -> None:
     with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE"):
         drawn.shift(RIGHT)
     assert tuple(drawn.node.translation) == before
+
+
+def test_the_owner_of_a_read_only_node_is_found_once_it_is_marked() -> None:
+    a, b = Square(), Square()
+    assert handle.read_only_node(a.node) is None
+    handle.read_only(a, owner=Wait(1), why="it is drawn")
+    assert handle.read_only_node(a.node) is a and handle.read_only_node(b.node) is None

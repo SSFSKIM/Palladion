@@ -9,6 +9,8 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <thread>
 #include <tuple>
@@ -619,6 +621,51 @@ TEST(ReadFile, GivesTheBytesOfAnyKindOfFile) {
   EXPECT_FALSE(read_file(dir, error));
   EXPECT_EQ(error, "cannot read " + dir.string());
   std::filesystem::remove_all(dir);
+}
+
+TEST(MoveOver, PutsAFileWhereNoneOneOrALinkWasAndLeavesNothingBeside) {
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("pld-move-over-" + std::to_string(::getpid()));
+  std::filesystem::create_directories(dir / "made" / "kept");
+  std::ofstream(dir / "elsewhere") << "elsewhere";
+  std::filesystem::create_symlink(dir / "elsewhere", dir / "link");
+  const auto content = [](const std::filesystem::path& p) {
+    return std::string(std::istreambuf_iterator<char>(std::ifstream(p).rdbuf()), {});
+  };
+  for (const char* to : {"file", "file", "link"}) {
+    std::ofstream(dir / "new") << "new for " << to;
+    ASSERT_TRUE(move_over(dir / "new", dir / to)) << to;
+    EXPECT_EQ(content(dir / to), std::string("new for ") + to);
+    EXPECT_FALSE(std::filesystem::is_symlink(dir / to)) << to;
+    EXPECT_FALSE(std::filesystem::exists(dir / "new")) << to;
+  }
+  EXPECT_EQ(content(dir / "elsewhere"), "elsewhere");  // a link is replaced, not what it names
+  std::ofstream(dir / "new") << "new";
+  EXPECT_FALSE(move_over(dir / "new", dir / "made"));  // a directory is refused as rename refuses it, and stays
+  EXPECT_TRUE(std::filesystem::is_directory(dir / "made" / "kept"));
+  EXPECT_EQ(content(dir / "new"), "new");
+  std::filesystem::remove_all(dir);
+}
+
+TEST(FileHolds, IsWhetherTheFileIsTheseBytes) {
+  const std::filesystem::path path = std::filesystem::temp_directory_path() / ("pld-file-holds-" + std::to_string(::getpid()));
+  std::string error;
+  for (const std::size_t size : {std::size_t(1), std::size_t(1) << 18, std::size_t(700'001)}) {  // around what it reads at once
+    std::vector<std::uint8_t> bytes(size);
+    for (std::size_t i = 0; i < size; ++i) bytes[i] = std::uint8_t(i * 31 + i / 251);
+    ASSERT_TRUE(write_file_atomic(path, bytes, error)) << error;
+    EXPECT_TRUE(file_holds(path, bytes)) << size;
+    for (const std::size_t at : {std::size_t(0), size / 2, size - 1}) {
+      std::vector<std::uint8_t> other = bytes;
+      other[at] ^= 1;
+      EXPECT_FALSE(file_holds(path, other)) << size << " at " << at;
+    }
+    EXPECT_FALSE(file_holds(path, std::span(bytes).first(size - 1)));
+    bytes.push_back(0);
+    EXPECT_FALSE(file_holds(path, bytes));
+  }
+  std::filesystem::remove(path);
+  EXPECT_FALSE(file_holds(path, {}));
+  EXPECT_FALSE(file_holds(path.parent_path(), {}));  // a directory gives no bytes, and is no empty file
 }
 
 }  // namespace

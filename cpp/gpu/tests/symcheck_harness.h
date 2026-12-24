@@ -36,6 +36,7 @@ struct Config {
     // Off: the reclaim step runs only where the test calls Device::reclaim (the enumerator's sequences are replayed
     // exactly, so nothing may run on a thread of the device's own).
     bool reclaimThread = true;
+    bool rays = false;
 };
 inline const Config kVulkan{sc::Api::Vulkan, false}, kVulkanTransfer{sc::Api::Vulkan, true}, kMetal{sc::Api::Metal, false};
 inline const char* nameOf(const Config& c) {
@@ -55,6 +56,7 @@ inline uint32_t vkStages(uint32_t s) {
     if (s & kStageIndirect) v |= sc::vk::DrawIndirect;
     if (s & detail::kStageHost) v |= sc::vk::Host;
     if (s & kStageIndex) v |= sc::vk::IndexInput;
+    if (s & kStageStructure) v |= sc::vk::StructureBuild;
     return v;
 }
 inline uint32_t vkAccess(uint32_t a) {
@@ -70,6 +72,8 @@ inline uint32_t vkAccess(uint32_t a) {
     if (a & detail::kAccIndirectRead) v |= sc::vk::IndirectCommandRead;
     if (a & detail::kAccHostRead) v |= sc::vk::HostRead;
     if (a & detail::kAccIndexRead) v |= sc::vk::IndexRead;
+    if (a & detail::kAccStructureRead) v |= sc::vk::StructureRead;
+    if (a & detail::kAccStructureWrite) v |= sc::vk::StructureWrite;
     return v;
 }
 inline uint32_t mtlStages(uint32_t s) {
@@ -81,6 +85,9 @@ inline uint32_t mtlStages(uint32_t s) {
     if (s & kStageIndirect) m |= sc::mtl::Dispatch | sc::mtl::Vertex;
     if (s & kStageTile) m |= sc::mtl::Tile;
     if (s & kStageIndex) m |= sc::mtl::Vertex;  // the model's M7
+    // A build is an encoder's command at a stage of its own (MTLStageAccelerationStructure) in the compute encoder; the
+    // model needs only that it is neither the dispatches' nor the copies'.
+    if (s & kStageStructure) m |= sc::mtl::StructureBuild;
     return m;
 }
 
@@ -94,6 +101,7 @@ public:
         o.sync = c.sync;
         o.transferQueue = c.transfer;
         o.reclaimThread = c.reclaimThread;
+        o.rays = c.rays;
         o.budgets.frame = 1024 * KiB, o.budgets.resident = 256 * KiB, o.budgets.derived = 256 * KiB;
         o.budgets.surface = 256 * KiB;
         const DeviceClass cls = c.api == sc::Api::Metal ? DeviceClass::AppleTile : DeviceClass::VulkanCore;
@@ -118,6 +126,7 @@ public:
         EXPECT_EQ(t_->badFrees(), 0u) << "the core freed an allocation that was not alive";
     }
     Device& d() { return t_->device(); }
+    bool rays() const { return cfg_.rays; }
     TraceDevice& trace() { return *t_; }
 
     std::shared_ptr<Frame> admit(std::vector<std::shared_ptr<Surface>> surfaces = {}) {
@@ -171,6 +180,7 @@ public:
                         if (e) e->end();
                         break;
                     }
+                    case PassKind::BuildStructures: list->build(p)->end(); break;
                     case PassKind::Copy: list->copy(p, 0, 0, 16); break;
                     case PassKind::Fill: list->fill(p, 0, 16, 0); break;
                     case PassKind::HandOff: list->handOff(p); break;
@@ -262,7 +272,7 @@ private:
 };
 
 // The op of one access, at a layer stage bit, in the model's stage and access types. `family`: what a shader reaches it
-// as (0 bytes, 1 a sampled or storage texture); a target stage is an attachment, a copy stage a transfer.
+// as (0 bytes, 1 a sampled or storage texture, 2 an acceleration structure); a target stage is an attachment, a copy stage a transfer.
 inline void Harness::op(std::vector<sc::Command>& out, int res, uint32_t stage, bool write, uint32_t family, int passId) {
     sc::Command c;
     c.kind = sc::Command::Access;
@@ -280,6 +290,7 @@ inline void Harness::op(std::vector<sc::Command>& out, int res, uint32_t stage, 
             case kStageCopy: c.op.stage = fill_ ? sc::vk::Clear : sc::vk::Copy; break;
             case kStageIndirect: c.op.stage = sc::vk::DrawIndirect; break;
             case kStageIndex: c.op.stage = sc::vk::IndexInput; break;
+            case kStageStructure: c.op.stage = sc::vk::StructureBuild; break;
             default: break;
         }
         if (stage == kStageColorTarget) c.op.access = write ? sc::vk::ColorAttachmentWrite : sc::vk::ColorAttachmentRead;
@@ -287,6 +298,8 @@ inline void Harness::op(std::vector<sc::Command>& out, int res, uint32_t stage, 
         else if (stage == kStageCopy) c.op.access = write ? sc::vk::TransferWrite : sc::vk::TransferRead;
         else if (stage == kStageIndirect) c.op.access = sc::vk::IndirectCommandRead;
         else if (stage == kStageIndex) c.op.access = sc::vk::IndexRead;
+        else if (family == 2 || (stage == kStageStructure && write))  // a build's scratch is written as a structure is
+            c.op.access = write ? sc::vk::StructureWrite : sc::vk::StructureRead;
         else c.op.access = write ? sc::vk::ShaderStorageWrite : family ? sc::vk::ShaderSampledRead : sc::vk::ShaderStorageRead;
     }
     out.push_back(c);
@@ -312,7 +325,9 @@ inline void Harness::passOps(std::vector<sc::Command>& out, const detail::Segmen
         if (!place.buffer) continue;  // memoryless
         const int res = resource(place.buffer, place.offset);
         if (u.stages & kStageIndirect) indirect_.insert(res);
-        const uint32_t family = g.slots[u.slot].kind == SlotKind::Texture ? 1 : 0;
+        const uint32_t family = g.slots[u.slot].kind == SlotKind::Texture     ? 1
+                                : g.slots[u.slot].kind == SlotKind::Structure ? 2
+                                                                              : 0;
         const bool r = u.access != Access::Write, w = u.access != Access::Read;
         // Rule 3's claim, which is the lowering's: a slot whose contents are dead when the graph starts (frame-local and
         // not carried, a product produced here, a surface) is read only where the graph wrote it, so its first writing
@@ -322,7 +337,7 @@ inline void Harness::passOps(std::vector<sc::Command>& out, const detail::Segmen
                           (sd.own == Ownership::SharedDerived && sd.produced) || sd.own == Ownership::EncoderSurface;
         const bool firstWrite = w && dead && writtenInGraph_.insert({seg.recording, u.slot}).second;
         bool forced = false;
-        for (uint32_t bit = 1; bit <= kStageTile; bit <<= 1) {
+        for (uint32_t bit = 1; bit <= kStageStructure; bit <<= 1) {
             if (!(u.stages & bit)) continue;
             bool runs = ran;
             bool optional = true;  // a shader's access may be skipped
@@ -360,6 +375,9 @@ inline void Harness::passOps(std::vector<sc::Command>& out, const detail::Segmen
                 if (pd.kind == PassKind::Render && !vertices) continue;
                 op(reads, resource(range, 0), stage, false, 0, passId);
             }
+    if (ran && (pd.flags & kPassBuildPinned))  // a build's vertices, indices and transforms
+        for (uint64_t range : pinned)
+            if (chance(40)) op(reads, resource(range, 0), kStageStructure, false, 0, passId);
     out.insert(out.end(), reads.begin(), reads.end());
     out.insert(out.end(), writes.begin(), writes.end());
     fill_ = false;

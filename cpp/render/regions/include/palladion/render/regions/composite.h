@@ -1,6 +1,7 @@
 // C12 N4: the per-frame data and executable for engine.composite. No cached image or
 // previous frame participates. Set InstanceContext::frame to this frame's CompositeFrame.
 #pragma once
+#include "palladion/ir/output_transform.h"
 #include "palladion/render/regions/regions.h"
 
 namespace palladion::graph { struct Form; class Registry; }
@@ -17,12 +18,14 @@ inline constexpr char kOverlay[] = "motion.overlay.v1";
 //   tiles   one record for each kOverlayTile-square tile, row after row, ceil(width / kOverlayTile) a row, all of them
 //           written. Either v1's record of every pixel of the tile (zeros: nothing drawn), or a stored tile's
 //           {kOverlayStored, first, 0, 0}: its pixel (x, y) is pixels[first + kOverlayTile * y + x], x and y counted from
-//           its corner. No finite record begins with that word.
+//           its corner. Or, where every pixel of the tile is opaque, {kOverlayOpaque, first, 0, 0}: then only RG and BA
+//           are held, two pixels in a record, that pixel's from byte 16 first + 8 (kOverlayTile y + x) on. No finite
+//           record begins with either word.
 // Every other place of `pixels` is undefined (those of a stored tile past the picture's edge too), and the producer may
 // put stored tiles in any order at any places: a reader takes no address from anything but the tile's record, and names
 // both components. shaders/regions/overlay_record.slang is that read.
 inline constexpr char kOverlayTiled[] = "motion.overlay.v2";
-inline constexpr U kOverlayTile = 16, kOverlayStored = ~0u;
+inline constexpr U kOverlayTile = 16, kOverlayStored = ~0u, kOverlayOpaque = ~1u;
 enum OverlayComponent : U { OverlayPixels, OverlayTiles };
 constexpr std::uint64_t overlay_tiles(U width, U height) {
   return (std::uint64_t(width) + kOverlayTile - 1) / kOverlayTile * ((std::uint64_t(height) + kOverlayTile - 1) / kOverlayTile);
@@ -35,6 +38,10 @@ constexpr std::uint64_t overlay_pixel_bytes(U width, U height) {
 /// The form as register_composite adds it, for a producer that is registered without the composite.
 graph::Form overlay_tiled_form();
 inline constexpr char kPicture[] = "motion.display-linear.v1";  // RGBA32Float
+// What a package's effect makes of the picture (cpp/render/package), RGBA16Float: whoever reads the picture reads either.
+inline constexpr char kPackagePicture[] = "package.picture.v1";
+/// Its form, for whoever writes or reads it: once in a registry, whichever of them is registered first.
+void add_package_picture(graph::Registry& r);
 inline constexpr char kPicking[] = "motion.picking.v1";         // uint32 Readback
 
 // Only a Tier 0 resolve with the same settings across the shutter may
@@ -55,6 +62,7 @@ class CompositeFrame {
   U height() const { return height_; }
   U steps() const { return steps_; }
   U view() const { return view_; }
+  ir::OutputTransform output() const { return output_; }  // the video's, which the output kinds alone read
   bool single_run() const { return single_run_; }
   bool local() const { return !tiles_.empty(); }
   U active() const { return active_; }
@@ -68,6 +76,7 @@ class CompositeFrame {
 
  private:
   U width_, height_, steps_, view_, active_ = 0;
+  ir::OutputTransform output_ = ir::OutputTransform::Srgb;
   bool single_run_ = false;
   Rect middle_{};
   std::vector<U> tiles_;  // one-based run slots by tile, then compact tile indices

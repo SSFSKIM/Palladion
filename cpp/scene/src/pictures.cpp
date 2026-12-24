@@ -1,0 +1,133 @@
+#include "palladion/scene/pictures.h"
+
+#include <stdexcept>
+
+#include "palladion/scene/hashes.h"
+
+namespace palladion::scene {
+namespace {
+
+/// What of a draw can be seen in its content's picture.
+enum class Seen : std::uint8_t { Shown, Alpha, Colour };  // Alpha: a clip's, or in a mask by alpha. Colour: in one by luminance
+
+std::vector<Seen> seen_of(const PictureContent& c) {
+  std::vector<Seen> seen(c.draws.size(), Seen::Shown);
+  for (const DrawGroup& g : c.groups) {
+    if (g.clipped && seen[g.first] == Seen::Shown) seen[g.first] = Seen::Alpha;
+    if (g.mask == MaskKind::None) continue;
+    // Whatever a mask by alpha holds only its alpha counts there; inside one by luminance, all of it does.
+    for (std::size_t i = g.mask_first; i < g.last; ++i)
+      if (seen[i] == Seen::Shown) seen[i] = g.mask == MaskKind::Luminance ? Seen::Colour : Seen::Alpha;
+  }
+  return seen;
+}
+
+/// The one colour of all that shows, if there is one and it stays what it is (a blend that is not Normal mixes even
+/// equal colours into another).
+std::optional<Vec3> one_colour(const PictureContent& c, const std::vector<Seen>& seen) {
+  std::optional<Vec3> one;
+  for (std::size_t i = 0; i < c.draws.size(); ++i) {
+    const Draw2& d = c.draws[i];
+    if (seen[i] != Seen::Shown) continue;
+    if (d.blend != schema::BlendMode::Normal) return std::nullopt;
+    if (d.color[3] == 0 || d.opacity == 0) continue;
+    if (d.paint != PaintKind::Solid && !(d.picture && d.picture->tinted)) return std::nullopt;
+    const Vec3 colour{d.color[0], d.color[1], d.color[2]};
+    if (one && *one != colour) return std::nullopt;
+    one = colour;
+  }
+  for (const DrawGroup& g : c.groups)
+    if (g.blend != schema::BlendMode::Normal) return std::nullopt;
+  return one ? one : std::optional(Vec3{});
+}
+
+/// The content for its alpha alone. No blend mode reads a colour for it.
+std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureContent>& c, const std::vector<Seen>& seen) {
+  std::vector<Draw2> draws = c->draws;
+  bool same = true;
+  for (std::size_t i = 0; i < draws.size(); ++i) {
+    if (seen[i] == Seen::Colour) continue;
+    Draw2& d = draws[i];
+    same = same && d.color[0] == 0 && d.color[1] == 0 && d.color[2] == 0;
+    d.color = {0, 0, 0, d.color[3]};
+    if (d.gradient) {
+      auto g = std::make_shared<Gradient>(*d.gradient);
+      std::vector<GradientStop> stops = g->stops->stops;
+      for (GradientStop& s : stops) s.color = {0, 0, 0, s.color[3]};
+      g->stops = make_stop_list(std::move(stops), schema::Interpolation::Encoded, false);
+      same = same && g->stops->hash == d.gradient->stops->hash;
+      d.gradient = std::move(g);
+    }
+    if (d.picture && d.picture->soft && !d.picture->tinted) {
+      auto u = std::make_shared<PictureUse>(*d.picture);
+      u->soft = make_soft_picture(u->soft->content, u->soft->sigma, u->soft->light, true).picture;
+      u->tinted = true;
+      d.picture = std::move(u);
+      same = false;
+    } else if (d.picture && !d.picture->tinted) {
+      auto u = std::make_shared<PictureUse>(*d.picture);
+      u->tinted = true;
+      d.picture = std::move(u);
+      same = false;
+    }
+  }
+  return same ? c : make_picture_content(std::move(draws), c->groups);
+}
+
+}  // namespace
+
+std::shared_ptr<const PictureContent> make_picture_content(std::vector<Draw2> draws, std::vector<DrawGroup> groups) {
+  auto c = std::make_shared<PictureContent>();
+  c->draws = std::move(draws);
+  c->groups = std::move(groups);
+  c->hash = picture_content_hash(*c);
+  return c;
+}
+
+SoftPaint make_soft_picture(std::shared_ptr<const PictureContent> content, std::array<double, 2> sigma,
+                            schema::Interpolation light, bool tinted) {
+  const std::vector<Seen> seen = seen_of(*content);
+  SoftPaint out;
+  if (!tinted) out.colour = one_colour(*content, seen);
+  auto p = std::make_shared<SoftPicture>();
+  p->alpha = tinted || out.colour;
+  p->content = p->alpha ? black(content, seen) : std::move(content);
+  for (double& s : sigma) s = s == 0 ? 0 : s;  // -0 is 0
+  p->sigma = sigma;
+  p->light = p->alpha || sigma == std::array<double, 2>{} ? schema::Interpolation::Encoded : light;
+  p->hash = soft_picture_hash(*p);
+  out.picture = std::move(p);
+  return out;
+}
+
+void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const std::optional<Vec4>& tint, float alpha,
+                bool inverse, float kept) {
+  if (paint.picture->alpha ? !tint && !paint.colour : tint.has_value())
+    throw std::invalid_argument("a blurred picture made to be tinted, or not, and painted the other way");
+  if (inverse && !tint) throw std::invalid_argument("the inverse of a blurred picture without a tint");
+  auto u = std::make_shared<PictureUse>();
+  u->soft = paint.picture;
+  u->place = place;
+  u->tinted = paint.picture->alpha;
+  u->inverse = inverse;
+  u->kept = kept;
+  d.paint = PaintKind::Picture;
+  if (tint) {
+    d.color = {(*tint)[0], (*tint)[1], (*tint)[2], (*tint)[3] * alpha};
+  } else {
+    const Vec3 c = paint.colour.value_or(Vec3{});
+    d.color = {c[0], c[1], c[2], alpha};
+  }
+  d.gradient = nullptr;
+  d.picture = std::move(u);
+}
+
+bool reads_kept(const Affine2d& m) {
+  constexpr double kEven = 1e-3;
+  const double scale = std::hypot(m[0], m[1]), other = std::hypot(m[2], m[3]);
+  if (!(scale > 0 && other > 0) || !std::isfinite(scale) || !std::isfinite(other)) return false;
+  if (std::fabs(m[0] * m[2] + m[1] * m[3]) > kEven * scale * other) return false;
+  return std::fabs(scale - other) <= kEven * scale || std::min(std::fabs(m[0]), std::fabs(m[1])) <= kEven * scale;
+}
+
+}  // namespace palladion::scene

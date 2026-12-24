@@ -56,13 +56,15 @@ if(EXISTS "${CMAKE_BINARY_DIR}/cargo")
 endif()
 file(WRITE "${_pld_epoch_stamp}" "${PALLADION_BUILD_EPOCH}")
 
+# A sanitizer's report names functions and lines, which the line tables hold. All of Debug's debug information makes a
+# test binary 150 to 950 MB, and a tree of them over 30 GB.
 if(PALLADION_SANITIZE)
   set(_pld_san -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
-  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:${_pld_san};-O1>")
+  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:${_pld_san};-O1;-gline-tables-only>")
   add_link_options(-fsanitize=address,undefined)
 endif()
 if(PALLADION_THREAD_SANITIZE)
-  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-fsanitize=thread;-fno-omit-frame-pointer;-O1>")
+  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-fsanitize=thread;-fno-omit-frame-pointer;-O1;-gline-tables-only>")
   add_link_options(-fsanitize=thread)
 endif()
 

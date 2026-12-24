@@ -12,13 +12,13 @@ namespace {
 namespace tk = gpu::testkit;
 
 // The linear plane without what its rows hold past the even width, which is unspecified.
-std::vector<std::uint8_t> tight(const std::vector<std::uint8_t>& plane, U width, U height) {
+std::vector<std::uint8_t> tight(const std::vector<std::uint8_t>& plane, U bits, U width, U height) {
   const loop::Extent e = loop::even_extent(width, height);
-  const U pitch = loop::surface_pitch(width);
+  const U pitch = loop::surface_pitch(width, bits), row = e.width * (bits > 8 ? 2 : 1);
   std::vector<std::uint8_t> out;
   for (std::size_t at = 0; at + pitch <= plane.size(); at += pitch)
-    out.insert(out.end(), plane.begin() + at, plane.begin() + at + e.width);
-  EXPECT_EQ(out.size(), std::size_t(e.width) * e.height * 3 / 2);
+    out.insert(out.end(), plane.begin() + at, plane.begin() + at + row);
+  EXPECT_EQ(out.size(), std::size_t(row) * e.height * 3 / 2);
   return out;
 }
 
@@ -33,12 +33,18 @@ void draw(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, co
     ask.fused = on;
     Frame f;
     ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, ask, f));
-    ASSERT_EQ(f.ran().contains(raster_output_id(ask.form, d.deviceClass())), on);
-    ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, on ? out.fused : out.chain));
+    const bool whole = ask.output != std::string("PQ");  // (raster_test.cpp, PqIsNotComposedWithItsView)
+    ASSERT_EQ(f.ran().contains(raster_output_id(ask.form, d.deviceClass())), on && whole);
+    loop::RowHashes rows;
+    auto& bytes = on ? out.fused : out.chain;
+    ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, bytes, nullptr, nullptr, &rows));
+    if (!linear(ask.form)) continue;
+    const auto cells = loop::test::cells_of(bytes, ask.width, ask.height, bits_of(ask.form));
+    EXPECT_EQ(rows, loop::fold_row_cells(loop::kWideCells, std::as_bytes(std::span(cells)), ask.width, ask.height)) << "fused " << on;
   }
   ASSERT_FALSE(out.chain.empty());
-  if (ask.form == FusedOutput::Linear)
-    for (auto* bytes : {&out.chain, &out.fused}) *bytes = tight(*bytes, ask.width, ask.height);
+  if (linear(ask.form))
+    for (auto* bytes : {&out.chain, &out.fused}) *bytes = tight(*bytes, bits_of(ask.form), ask.width, ask.height);
   ASSERT_EQ(out.fused.size(), out.chain.size());
 }
 // How many bytes differ, and the most that one does.
@@ -66,28 +72,28 @@ TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
   constexpr Look looks[] = {{{}, "AgX"}, {{.overlay = true}, "AgX"}, {{.empty = true}, "AgX"}, {{.overlay = true}, "test:reinhard-w4"},
                             {{.overlay = true, .formula = true}, "AgX"}};
   for (FusedOutput form : loop::kFusedOutputs) {
-    if (form == FusedOutput::Linear && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
-    const auto reg = registry(form == FusedOutput::Linear);
+    if (linear(form) && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
+    const auto reg = registry(linear(form));
     std::string why;
     const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
     ASSERT_TRUE(pl) << why;
-    const auto tiled = registry(form == FusedOutput::Linear, true, true);
+    const auto tiled = registry(linear(form), true, true);
     const auto tiled_pl = Pipelines::warm(*tiled, *dev, nullptr, &why);
     ASSERT_TRUE(tiled_pl) << why;
     U shown = 0;  // frames in which the overlay's or the scene's many colours reach the bytes
-    for (const Look& look : looks)
+    for (const char* output : outputs_of(form)) for (const Look& look : looks)
       for (const auto& [width, height] : extents)
         for (A ns : {0, 20'000}) {
-          SCOPED_TRACE(std::string(loop::name(form)) + (look.scene.overlay ? " overlay" : "") + (look.scene.empty ? " empty" : "") + (look.scene.formula ? " formula" : "") + " " +
+          SCOPED_TRACE(std::string(loop::name(form)) + " " + output + (look.scene.overlay ? " overlay" : "") + (look.scene.empty ? " empty" : "") + (look.scene.formula ? " formula" : "") + " " +
                        look.transform + " " + std::to_string(width) + "x" + std::to_string(height) + " dispatch_ns " + std::to_string(ns));
           Pair p;
           ASSERT_NO_FATAL_FAILURE(draw(*dev, reg, pl, meshes, store, look.scene,
-                                       {.form = form, .width = width, .height = height, .dispatch_ns = ns, .transform = look.transform}, p));
+                                       {.form = form, .width = width, .height = height, .dispatch_ns = ns, .transform = look.transform, .output = output}, p));
           EXPECT_TRUE(same(p));
           if (look.scene.overlay) {
             Pair t;
             ASSERT_NO_FATAL_FAILURE(draw(*dev, tiled, tiled_pl, meshes, store, look.scene,
-                                         {.form = form, .width = width, .height = height, .dispatch_ns = ns, .transform = look.transform}, t));
+                                         {.form = form, .width = width, .height = height, .dispatch_ns = ns, .transform = look.transform, .output = output}, t));
             EXPECT_TRUE(same({p.chain, t.fused})) << "from the overlay's tiles";
             EXPECT_TRUE(same({p.chain, t.chain})) << "the chain from the overlay's tiles";
           }
@@ -106,13 +112,14 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
   namespace reuse = graph::check::reuse;
   const Meshes meshes;
   TestStore store(*dev);
-  for (const bool linear : {false, true}) {
-    if (linear && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
-    const auto reg = registry(linear);
+  for (const auto& [one_plane, output] : {std::pair{false, "sRGB"}, {true, "sRGB"}, {false, "Rec.709"}, {true, "Display P3"}}) {
+    if (one_plane && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
+    const auto reg = registry(one_plane, true, false, 64, true, false, output != std::string("sRGB"));
     std::string why;
     const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
     ASSERT_TRUE(pl) << why;
-    const Ask size{.width = 130, .height = 74};
+    // The linear plane's rows without padding at either depth: nobody writes it, and here every byte is compared.
+    const Ask size{.width = one_plane ? 256u : 130u, .height = 74, .output = output};
     std::deque<Frame> frames;
     reuse::Bench bench{.device = dev.get(), .registry = reg, .pipelines = pl, .kernels = true};
     bench.preset = [&](const reuse::Tuning& extra, std::string*) {
@@ -124,7 +131,7 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
     };
     std::vector<reuse::Case> cases;
     for (const FusedOutput form : loop::kFusedOutputs) {
-      if (form == (linear ? FusedOutput::Planes : FusedOutput::Linear)) continue;
+      if ((one_plane ? planar(form) : linear(form)) || std::ranges::count(outputs_of(form), std::string(output)) == 0) continue;
       const auto subject = [&](float camera) {
         Ask ask = size;
         ask.form = form;
@@ -167,6 +174,44 @@ TEST(RasterOutputsGpu, AMovingCameraOverTrianglesSmallerThanAPixel) {
       EXPECT_TRUE(same(p));
       EXPECT_GT(std::set<std::uint8_t>(p.chain.begin(), p.chain.end()).size(), 128u);
     }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Whichever kernel sorts the lists of 9 to 128 links, the frame has the same bytes.
+TEST(TransparentListsGpu, EitherSortGivesOnePicture) {
+  PLD_GPU_OPEN(dev, tk::options());
+  std::printf("[lists] device %s\n", tk::validationTag(*dev).c_str());
+  const Meshes meshes;
+  TestStore store(*dev);
+  const auto reg = registry(false, false, false, 64, true, true);
+  std::string why;
+  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+  ASSERT_TRUE(pl) << why;
+  constexpr U width = 128, height = 72;
+  for (const U pile : {30u, 128u}) {
+    SCOPED_TRACE(pile);
+    const auto desc = describe(meshes, {.pile = pile}, width, height);
+    Pair p;
+    for (const TailSort sort : {TailSort::Serial, TailSort::Parallel}) {
+      Ask ask{.width = width, .height = height, .view = tail_implementation(dev->deviceClass(), CountLinks::Granted, sort)};
+      ask.pools = {{"nodes", A(width) * height * pile}, {"tail32", 1}, {"tail128", 1}};
+      auto& bytes = sort == TailSort::Serial ? p.chain : p.fused;
+      std::map<std::string, A> lists;
+      for (std::size_t known = 0; known != ask.pools.size();) {
+        known = ask.pools.size();
+        Frame f;
+        ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, reg, pl, desc, meshes, store, ask, f));
+        ASSERT_TRUE(f.ran().contains(ask.view));
+        ASSERT_NO_FATAL_FAILURE(run(*dev, nullptr, f, bytes, nullptr, &ask.pools));
+      }
+      for (const auto& [name, records] : ask.pools) lists[name] = std::max(lists[name], records);
+      std::printf("[lists] %u cubes: %u lists of 9 to 32 links, %u of 33 to 128\n", pile, U(lists["tail32"]), U(lists["tail128"]));
+      EXPECT_GT(lists["tail32"], 500u);
+      if (pile > 32) EXPECT_GT(lists["tail128"], 500u);
+    }
+    EXPECT_TRUE(same(p));
+    EXPECT_GT(std::set<std::uint8_t>(p.chain.begin(), p.chain.end()).size(), 32u);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

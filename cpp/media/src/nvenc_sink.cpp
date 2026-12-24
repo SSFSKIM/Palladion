@@ -5,6 +5,7 @@
 #include "convert.h"
 #include "output.h"
 #include "palladion/media/sink.h"
+#include "quantizer.h"
 
 #include <ffnvcodec/dynlink_loader.h>
 
@@ -20,10 +21,16 @@ using namespace palladion::rhi;
 
 namespace {
 
+// What the GPU writes: the renderer's pictures have 8 bits whatever the video's samples have.
+VideoFormat eightBits(VideoFormat f) {
+    f.bits = 8;
+    return f;
+}
+
 class NvencSink final : public FrameSink {
 public:
     NvencSink(Device& dev, const HardwareSinkOptions& o)
-        : dev_(dev), o_(o), pitch_((o.format.width + 255) / 256 * 256), convert_(dev, o.format, pitch_) {
+        : dev_(dev), o_(o), pitch_((o.format.width + 255) / 256 * 256), convert_(dev, eightBits(o.format), pitch_) {
         if (!convert_.ok()) {
             fail(convert_.error);
             return;
@@ -210,27 +217,33 @@ private:
             return false;
         const uint32_t gop = o_.keyframeInterval ? o_.keyframeInterval : std::max(1u, 2 * f.rate.num / f.rate.den);
         NV_ENC_CONFIG& c = pc.presetCfg;
-        c.profileGUID = NV_ENC_HEVC_PROFILE_MAIN_GUID;
+        // A video of 10 bits: NVENC reads the NV12 and codes each sample as four times its value.
+        const bool ten = f.bits == 10;
+        c.profileGUID = ten ? NV_ENC_HEVC_PROFILE_MAIN10_GUID : NV_ENC_HEVC_PROFILE_MAIN_GUID;
         c.gopLength = gop;
         c.frameIntervalP = 1;  // I and P only: frames leave in presentation order
         c.rcParams.rateControlMode = NV_ENC_PARAMS_RC_CONSTQP;
-        c.rcParams.constQP = {o_.qp, o_.qp, o_.qp};
+        const Quantizer q = quantizer(o_.qp, f);
+        c.rcParams.constQP = {q.qp, q.qp, q.qp};
+        c.rcParams.cbQPIndexOffset = c.rcParams.crQPIndexOffset = q.chroma;
         c.rcParams.enableLookahead = 0;
         auto& h = c.encodeCodecConfig.hevcConfig;
         h.idrPeriod = gop;
         h.repeatSPSPPS = 1;  // parameter sets before every IDR: the elementary stream stands alone
         h.chromaFormatIDC = 1;
-        h.inputBitDepth = h.outputBitDepth = NV_ENC_BIT_DEPTH_8;
+        h.inputBitDepth = NV_ENC_BIT_DEPTH_8;
+        h.outputBitDepth = ten ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
+        const ColourTags& tags = videoTags(f.output);
         auto& v = h.hevcVUIParameters;
         v.videoSignalTypePresentFlag = 1;
         v.videoFormat = NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED;
-        v.videoFullRangeFlag = kVideoTags.fullRange ? 1 : 0;
+        v.videoFullRangeFlag = tags.fullRange ? 1 : 0;
         v.colourDescriptionPresentFlag = 1;
-        v.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES(kVideoTags.primaries);
-        v.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC(kVideoTags.transfer);
-        v.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS(kVideoTags.matrix);
+        v.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES(tags.primaries);
+        v.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC(tags.transfer);
+        v.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS(tags.matrix);
         v.chromaSampleLocationFlag = 1;
-        v.chromaSampleLocationTop = v.chromaSampleLocationBot = kVideoTags.chromaLocation;
+        v.chromaSampleLocationTop = v.chromaSampleLocationBot = tags.chromaLocation;
         NV_ENC_INITIALIZE_PARAMS ip{NV_ENC_INITIALIZE_PARAMS_VER};
         ip.encodeGUID = codec;
         ip.presetGUID = preset;

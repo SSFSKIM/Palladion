@@ -244,4 +244,24 @@ TEST(Overlay, RefusesWhatTier0CannotDrawNamingTheDraw) {
     s.step().draws.push_back(std::move(d));
     refused(s, "has no solid paint");
   }
+  // C2's gradients and blend modes: this renderer draws neither, and never draws them as something else.
+  {
+    SnapshotScene s(16, 9);
+    auto d = inline_draw(Outline().move(0, 0).line(1, 0).line(0, 1).close(), {1, 1, 1, 1}, 1, 1);
+    d->paint.Set(S::LinearPaintT{});
+    s.step().draws.push_back(std::move(d));
+    refused(s, "overlay.steps[0].draws[0]: is painted by a gradient");
+  }
+  {
+    SnapshotScene s(16, 9);
+    auto d = inline_draw(Outline().move(0, 0).line(1, 0).line(0, 1).close(), {1, 1, 1, 1}, 1, 1);
+    d->blend = S::BlendMode::Plus;
+    s.step().draws.push_back(std::move(d));
+    refused(s, "overlay.steps[0].draws[0]: blends by Plus");
+  }
+  {
+    SnapshotScene s(16, 9);
+    s.step().base = std::make_unique<S::Vec3f>(0.5f, 0.5f, 0.5f);
+    refused(s, "overlay.steps[0]: lies on a base");
+  }
 }

@@ -53,11 +53,13 @@ inline double half_stroke(const eval::EvaluatedNode& n) {
   return eval::stroke_shows(width, n[schema::PropertyId::StrokeOpacity][0]) ? width / 2 : 0;
 }
 
+/// The scene at an instant as a viewer has it: each node's opacity with the LayerOpacity of the groups it shows in.
+eval::EvaluatedScene seen_at(const eval::SceneEvaluator& evaluator, const schema::Composition& c, std::int64_t flicks);
+
 /// Flattens resources once each. One per thread.
 class Ink {
  public:
-  Ink(const eval::SceneEvaluator& evaluator, const schema::Composition& c)
-      : evaluator_(evaluator), composition_(c), nodes_(*c.nodes()) {}
+  Ink(const eval::SceneEvaluator& evaluator, const schema::Composition& c);
   /// Node `i`'s outline in frame units, a trail's the part drawn by then (snapshot's range). Empty
   /// for a node with no 2D outline at hand (a mesh, a surface, an empty path).
   Outline outline(const eval::EvaluatedScene& s, std::uint32_t i);
@@ -72,7 +74,13 @@ class Ink {
   std::vector<std::uint32_t> cover(const eval::EvaluatedScene& s, std::uint32_t i,
                                    std::vector<std::pair<std::uint32_t, Box>>& under);
 
+  /// How much of what lies under it node `i`'s fill hides where it lies, from 0 to 1: nothing where it blends or a
+  /// gradient paints nothing, and under a gradient what its thinnest stop hides; nor in a group that is clipped, masked,
+  /// faded or blended as one, which may leave out any of it.
+  double hiding(const eval::EvaluatedScene& s, std::uint32_t i) const;
+
  private:
+  std::vector<char> thinned_;  // per node: it, or a group around it, is one of those
   const eval::SceneEvaluator& evaluator_;
   const schema::Composition& composition_;
   const flatbuffers::Vector<flatbuffers::Offset<schema::Node>>& nodes_;
@@ -90,6 +98,8 @@ std::vector<Point> ink_points(const Contour& letter, const Outline& text);
 /// Whether the ink of contour `a` of text `A` meets that of contour `b` of text `B`: they cross, or
 /// one lies in the other's fill.
 bool ink_meets(const Contour& a, const Outline& A, const Contour& b, const Outline& B);
+/// Whether some of the lines of `shape` comes within `reach` of `p`.
+bool passes(const Outline& shape, const Point& p, double reach);
 /// Whether a line along `path`, `half` its width, passes through a letter of `text`: into the middle
 /// three fifths of its box, and there over its ink, or from the counter there over the ink around it.
 /// A line that grazes a serif does not, nor one that stays in the counter.

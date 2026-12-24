@@ -7,10 +7,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <set>
+#include <system_error>
 #include <thread>
 #include <utility>
 
-#include "frame_keys.h"
+#include "loop_seam.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/outline.h"
@@ -25,14 +27,10 @@ using namespace std::chrono_literals;
 // An engine has nothing left to do once its jobs ended, so one that has not settled by then never will.
 constexpr auto kSettles = 60s;
 
-std::string setting(const char* name) {
-  const char* v = std::getenv(name);
-  return v ? v : "";
-}
-
 // The folder under the first request's cache root for the pipelines of the daemons to come, made here. Every build's are in
 // it, since most of one build's are the last one's too; past the bound all go, and the next daemon compiles once more.
-// They are saved with a preset's, once a daemon as a rule: a file rewritten for each formula edited is worth less.
+// They are saved with a preset's, once a daemon as a rule: a file rewritten for each formula edited is worth less. Until a
+// preset's are all made, each request that ends saves what there is (~LoopRequest), for a daemon may end any time.
 std::string pipelines_folder([[maybe_unused]] const std::filesystem::path& cache_root) {
 #ifndef __APPLE__  // whose system keeps a program's by itself, and whose layer would save them only at a close
   constexpr std::uintmax_t kBound = 32u << 20;  // a preset's are 5 MB, and the driver reads all at a daemon's start
@@ -90,8 +88,9 @@ void rest(LoopGpu& g) {
   for (auto next = kIdle;;) {
     std::this_thread::sleep_for(next);
     next = kIdle;
-    const std::unique_lock l(g.requests, std::try_to_lock);
-    if (!l || g.last_request == std::chrono::steady_clock::time_point{}) continue;
+    if (!g.presence.try_alone(false)) continue;
+    const std::shared_ptr<void> over(nullptr, [&](void*) { g.presence.over(); });
+    if (g.last_request == std::chrono::steady_clock::time_point{}) continue;
     const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g.last_request);
     if (since < kIdle) {
       next = kIdle - since;
@@ -101,8 +100,8 @@ void rest(LoopGpu& g) {
     if (!empty(g)) continue;
     g.last_request = {};
     std::fprintf(stderr, "palladiond: no request for %lld s: the frame loop gives its idle device memory back, and keeps %.1f MB "
-                         "of outlines and paths\n", (long long)(kIdle / 1s),
-                 double(g.overlay.outlines->bytes() + g.overlay.paths->bytes()) / 1e6);
+                         "of outlines, paths and pictures\n", (long long)(kIdle / 1s),
+                 double(g.overlay.bytes()) / 1e6);
   }
 }
 
@@ -114,6 +113,7 @@ LoopGpu& loop_state() {
 // The daemon's one device on this path. Never destroyed, as gpu()'s is not: the process's end releases it.
 LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   LoopGpu& g = loop_state();
+  const std::lock_guard l(g.m);
   if (g.device) return g;
   gpu::DeviceOptions o;
 #ifdef __APPLE__
@@ -151,19 +151,42 @@ std::string overlay_of(const W::RenderSettings* s) {
   return asked.empty() ? render::coverage2d::kGroup : asked;
 }
 
+// How a request's motion blur is drawn. An angle asks for it, however it is drawn best: from two views of a frame on
+// Vulkan. So does a video of a finished preset of which nothing is said (the owner, 2026-12-22, Phase 1 spec), by
+// kFilmAngle and of 3D alone: a frame with nothing in the 3D pass stays sharp, and is drawn as ever. Every such video is
+// one drawing's, with 3D or without, so that a film of both is one job. A number of steps is just that, and one step is no
+// blur.
+constexpr std::uint32_t kFilmAngle = 180;
+LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const W::RenderSettings* s) {
+  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps())) return {};
+  if (s && s->shutter_angle()) return {.two_views = true};
+  const bool film = what == LoopRequest::For::Video && finished(s);
+  return {.two_views = film, .only_3d = film};
+}
+
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
-Drawing& drawing_of(LoopGpu& g, const std::string& overlay) {
-  if (const auto it = g.drawings.find(overlay); it != g.drawings.end()) return it->second;
+Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views) {
+  const Drawing* const steps = two_views ? &drawing_of(g, overlay, false) : nullptr;  // whose implementations the other shares
+  const std::lock_guard l(g.m);
+  if (const auto it = g.drawings.find({overlay, two_views}); it != g.drawings.end()) return it->second;
+  if (steps) {
+    Drawing d;
+    d.two_views = true;
+    d.registry = source::add_two_views(*steps->registry);
+    d.plain = source::add_kernels(*d.registry, std::make_shared<const render::exprnodes::Package>());
+    return g.drawings.emplace(std::pair(overlay, true), std::move(d)).first->second;
+  }
   // Not one of N5's members either: the epoch does not tell them apart.
   if (overlay != ipc::kTodaysOverlay && overlay != render::coverage2d::kGroup)
     throw JobError(std::string(ipc::kOverlayVar) + "=" + overlay.substr(0, 40) + " names no 2D function: \"" +
                    render::coverage2d::kGroup + "\" is N5's, which unset is too, and \"" + ipc::kTodaysOverlay + "\" today's");
   source::Parts parts;
   parts.overlay = overlay;
+  if (loop_parts_edit()) loop_parts_edit()(parts);
   Drawing d;
   d.registry = source::make_registry(g.device->deviceClass(), parts);
   d.plain = source::add_kernels(*d.registry, std::make_shared<const render::exprnodes::Package>());
-  return g.drawings.emplace(overlay, std::move(d)).first->second;
+  return g.drawings.emplace(std::pair(overlay, false), std::move(d)).first->second;
 }
 
 // Into the log: what the backend reported since it had counted `before` errors.
@@ -173,41 +196,43 @@ void tell_errors(const gpu::Device& device, std::uint64_t before) {
     if (told++ < 20) std::fprintf(stderr, "palladiond: backend error: %s: %s\n", i.codeName.c_str(), i.text.c_str());
 }
 
-// A preset's pipelines: started, or started again where that failed. The driver's reason is in the log, since the request
-// that meets the failure may count its errors from after it.
-Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<const graph::ResolvedPreset>& preset) {
-  std::string groups;
-  for (const auto& i : preset->table.implementations) groups += i->node + "=" + i->group + ";";
-  // Where they are there; null while they are made, or where that failed.
-  const auto made_by = [](const Drawing::Pipelines& p) -> std::shared_ptr<const graph::Pipelines> {
-    if (p.wait_for(0s) == std::future_status::ready) try {
-        return p.get();
-      } catch (const std::exception&) {
-      }
-    return nullptr;
-  };
-  if (const auto it = by.pipelines.find(groups);
-      it != by.pipelines.end() && (it->second.wait_for(0s) != std::future_status::ready || made_by(it->second)))
-    return it->second;
-  std::shared_ptr<const graph::Pipelines> base;  // another preset's, for what both use
-  for (const auto& [_, other] : by.pipelines)
-    if (!base) base = made_by(other);
-  return by.pipelines[groups] = std::async(std::launch::async, [&g, plain = by.plain, preset, base] {
-    const auto start = std::chrono::steady_clock::now();
-    const std::uint64_t before = g.device->errorCount();
-    try {
-      auto made = source::warm_pipelines(*plain, *preset, *g.device, base.get());
-      std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made\n", made->size(),
-                   seconds_since(start), made->created());
-      tell_errors(*g.device, before);
-      if (!g.kept_in.empty() && !g.device->savePipelines())
-        std::fprintf(stderr, "palladiond: the pipelines could not be kept in %s\n", g.kept_in.c_str());
-      return made;
-    } catch (...) {
-      tell_errors(*g.device, before);
-      throw;
-    }
+// Has the log say so once a set is made, or that it can't be. The driver's reasons are there too, since the request that
+// meets a failure may count its errors from after it: they are those after `before`.
+void when_made(const LoopGpu& g, const graph::Pipelines& set, std::uint64_t before, std::function<void(double seconds)> well) {
+  set.settled([&g, before, well = std::move(well),
+               start = std::chrono::steady_clock::now()](const std::string& refused) {
+    tell_errors(*g.device, before);
+    if (refused.empty()) return well(seconds_since(start));
+    std::fprintf(stderr, "palladiond: %s\n", refused.c_str());
   });
+}
+
+void keep(const LoopGpu& g) {
+  if (!g.kept_in.empty() && !g.device->savePipelines())
+    std::fprintf(stderr, "palladiond: the pipelines could not be kept in %s\n", g.kept_in.c_str());
+}
+
+// A preset's pipelines, on their way since the first request for them, and begun again where one of them was refused.
+std::shared_ptr<const graph::Pipelines> pipelines_for(LoopGpu& g, Drawing& by, const graph::ResolvedPreset& preset) {
+  const std::lock_guard l(g.m);
+  std::string groups;
+  for (const auto& i : preset.table.implementations) groups += i->node + "=" + i->group + ";";
+  if (const auto it = by.pipelines.find(groups); it != by.pipelines.end() && !it->second->refused()) return it->second;
+  // Beside those of every preset and drawing before: most of one's are another's too, made by now or not.
+  const graph::Pipelines* base = nullptr;
+  for (const auto& [_, drawing] : g.drawings)
+    for (const auto& [__, other] : drawing.pipelines) base = other.get();
+  const std::uint64_t before = g.device->errorCount();
+  auto set = source::begin_pipelines(*by.plain, preset, *g.device, base);
+  when_made(
+      g, *set, before,
+      [&g, size = set->size(), made = set->created(), overlay = std::string(preset.group("engine.overlay2d")),
+       formulas = schema::EnumNameExprEvaluator(preset.table.settings->expr_evaluator)](double seconds) {
+        std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made: %s, formulas by %s\n",
+                     size, seconds, made, overlay.c_str(), formulas);
+        keep(g);
+      });
+  return by.pipelines[groups] = std::move(set);
 }
 
 [[noreturn]] void end_daemon(const JobRequest& q, const std::string& why) {
@@ -219,73 +244,152 @@ Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<
 
 }  // namespace
 
-Running::~Running() {
-  if (last_) {
-    bool well = true, learned = true;
-    for (loop::JobId id = first_; id <= last_; ++id) {
-      const bool ended = engine.wait(id, 0ms);
-      if (!ended) engine.cancel(id);
-      well &= ended && engine.failure(id) == loop::Failure::None;
-    }
-    // Of a job that ended well nothing is left that could fail. Any other may have frames on the device yet, whose errors
-    // would be the next request's.
-    if (!well) settle();
-    for (loop::JobId id = first_; id <= last_; ++id) {
-      const loop::Failure failure = engine.failure(id);
-      learned &= failure != loop::Failure::Impossible && failure != loop::Failure::Instantiation;
-    }
-    engine.requestEnded(learned);
+std::string setting(const char* name) {
+  const char* v = std::getenv(name);
+  return v ? v : "";
+}
+
+LoopPartsEdit& loop_parts_edit() {
+  static LoopPartsEdit edit;
+  return edit;
+}
+
+void Presence::enter(bool video) {
+  std::unique_lock l(m_);
+  cv_.wait(l, [&] { return !alone_ && !wanted_; });
+  ++in_;
+  if (video) ++videos_;
+}
+
+void Presence::leave(bool video) {
+  {
+    const std::lock_guard l(m_);
+    --in_;
+    if (video) --videos_;
   }
-  by_.g.held = nullptr;
+  cv_.notify_all();
+}
+
+bool Presence::try_alone(bool inside) {
+  const std::lock_guard l(m_);
+  if (alone_ || wanted_ || in_ != (inside ? 1u : 0u)) return false;
+  return alone_ = true;
+}
+
+bool Presence::alone_but_for_videos() {
+  std::unique_lock l(m_);
+  ++wanted_;
+  cv_.wait(l, [&] { return videos_ || (!alone_ && !in_); });
+  --wanted_;
+  const bool got = !videos_;
+  if (got) alone_ = true;
+  l.unlock();
+  cv_.notify_all();  // where a video is in the way, for those who waited to come in
+  return got;
+}
+
+void Presence::over() {
+  {
+    const std::lock_guard l(m_);
+    alone_ = false;
+  }
+  cv_.notify_all();
+}
+
+void Presence::step_out() {
+  std::unique_lock l(m_);
+  --in_, ++wanted_;
+  cv_.notify_all();
+  cv_.wait(l, [&] { return !alone_ && !in_; });
+  --wanted_, alone_ = true;
+}
+
+void Presence::step_in() {
+  std::unique_lock l(m_);
+  cv_.wait(l, [&] { return !alone_ && !wanted_; });
+  ++in_;
+}
+
+Running::~Running() {
+  if (jobs_.empty()) return;
+  bool well = true, learned = true;
+  for (const loop::JobId id : jobs_) {
+    const bool ended = engine.wait(id, 0ms);
+    if (!ended) engine.cancel(id);
+    well &= ended && engine.failure(id) == loop::Failure::None;
+  }
+  // Of a job that ended well nothing is left that could fail. Any other may have frames on the device yet, whose errors
+  // would be the next request's.
+  if (!well) settle();
+  for (const loop::JobId id : jobs_) {
+    const loop::Failure failure = engine.failure(id);
+    learned &= failure != loop::Failure::Impossible && failure != loop::Failure::Instantiation;
+  }
+  // Where others are under way, what their frames needed so far counts as an earlier request's from here on.
+  engine.requestEnded(learned);
+  const char* mine = by_.job;
+  by_.g.held.compare_exchange_strong(mine, nullptr);
 }
 
 loop::JobId Running::add(loop::EngineJob job) {
   const bool guarded = job.spec.cls == loop::Class::Master;
-  job.spec.id = last_ = ++by_.g.last_job;
-  if (!first_) first_ = last_, faults_ = engine.faults();
-  for (const auto& s : job.spec.streams) by_.g.positions += s.positions;
-  by_.g.held = guarded ? by_.job : nullptr;
+  {
+    const std::lock_guard l(by_.g.m);
+    jobs_.push_back(job.spec.id = ++by_.g.last_job);
+    for (const auto& s : job.spec.streams) by_.g.positions += s.positions;
+  }
+  if (guarded) by_.g.held = by_.job;
   bool paused = false;
   engine.read([&](const loop::Core& c) { paused = c.loadPaused(); });
   if (guarded && paused) std::fprintf(stderr, "palladiond: %s waits: the host's load is above PALLADION_LOAD_CEILING=%s\n",
                                       by_.job, setting("PALLADION_LOAD_CEILING").c_str());
   engine.add(std::move(job));
-  return last_;
+  return jobs_.back();
 }
 
 void Running::wait() {
-  while (!engine.wait(last_, 1h)) {}
+  while (!engine.wait(jobs_.back(), 1h)) {}
 }
 
 void Running::settle() {
-  if (!engine.settle(kSettles)) end_daemon(by_.q, "the frame loop did not settle after a job; the daemon ends");
+  for (const loop::JobId id : jobs_)
+    if (!engine.settle(id, kSettles)) end_daemon(by_.q, "the frame loop did not settle after a job; the daemon ends");
 }
 
 void Running::refuse_failure(loop::JobId id) const {
-  if (!id) id = last_;
+  if (!id) id = jobs_.back();
   const loop::Failure failure = engine.failure(id);
   if (failure == loop::Failure::None) return;
-  if ((failure == loop::Failure::Impossible || failure == loop::Failure::Instantiation) && engine.faults() == faults_)
+  if ((failure == loop::Failure::Impossible || failure == loop::Failure::Instantiation) && !engine.faulted(id))
     throw LoopRefusal(engine.failureText(id));
   throw JobError(engine.failureText(id));
 }
 
-LoopRequest::LoopRequest(const JobRequest& request, const char* name, const dl::PackageFrames& package,
-                         const W::RenderSettings* settings, Laps* laps)
-    : q(request), job(name), g(loop_gpu(q.roots.cache)), alone(g.requests), drawing(drawing_of(g, overlay_of(settings))), package_(package),
-      settings_(settings), laps_(laps), errors_(g.device->errorCount()) {
+namespace {
+template <class T>
+T& timed(Laps* laps, const char* part, T& made) {
+  if (laps) (*laps)(part);
+  return made;
+}
+}  // namespace
+
+LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::RenderSettings* settings, For what, Laps* laps,
+                         bool draws_3d)
+    : q(request), job(name), g(timed(laps, "device", loop_gpu(q.roots.cache))), in(g.presence, what), settings(settings),
+      how(blur_of(*g.device, what, settings)), drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), how.two_views))),
+      laps_(laps), draws_3d_(draws_3d), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
     throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
   render_epoch = source::render_epoch(build_id(q), *drawing.registry, *g.device);
   device = gpu::backendName(g.device->facts().backend) + (" " + g.device->facts().adapter);
-  shutter = eval::Shutter::of(*preset->table.settings);
+  blur = {eval::Shutter::of(*preset->table.settings), how.only_3d, source::keeps_layers(*preset)};
   lap("preset");
 }
 
-std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph::RegistrySnapshot& registry) const {
-  const std::uint32_t w = settings_ ? settings_->width() : 0, h = settings_ ? settings_->height() : 0;
-  const std::string named = preset_name(settings_);
+std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph::RegistrySnapshot& registry, bool flat) const {
+  const std::uint32_t w = settings ? settings->width() : 0, h = settings ? settings->height() : 0;
+  const std::string named = preset_name(settings);
   try {
     return source::make_preset(named, registry, *g.device, [&](schema::PresetT& p) {
       std::uint32_t &width = p.settings->output_width, &height = p.settings->output_height;
@@ -293,47 +397,89 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       if (const std::uint32_t most = g.device->facts().limits.maxTextureExtent; !width || !height || width > most || height > most)
         throw std::runtime_error("output size " + std::to_string(width) + "x" + std::to_string(height) + " is outside this "
                                  "device's 2D texture limit: each side from 1 to " + std::to_string(most) + " pixels");
-      set_shutter(*p.settings, settings_);
+      set_shutter(*p.settings, settings);
+      if (how.only_3d) eval::choose_shutter(*p.settings, flat ? 1 : 0, kFilmAngle);
+      set_look(*p.settings, settings);
+      set_output(*p.settings, settings);
     });
   } catch (const std::runtime_error& e) {
     throw LoopRefusal("preset " + named + ": " + e.what());
   }
 }
 
-void LoopRequest::warm() { pipelines_for(g, drawing, preset); }
-
-const std::shared_ptr<source::SceneWorkers>& LoopRequest::scene() {
-  if (!scene_) scene_ = std::make_shared<source::SceneWorkers>(opened_scene(package_));
-  return scene_;
+std::shared_ptr<const graph::Pipelines> LoopRequest::pipelines() const {
+  if (!how.only_3d || draws_3d_) return pipelines_for(g, drawing, *preset);
+  // No frame of it is drawn from two views, whose pipelines are as many again and take longer than all the others.
+  Drawing& steps = drawing_of(g, overlay_of(settings), false);
+  return pipelines_for(g, steps, *preset_on(*steps.plain, true));
 }
 
-LoopRequest::Making LoopRequest::make() {
-  const Drawing::Pipelines pipelines = pipelines_for(g, drawing, preset);
-  const source::SceneWorkers& from = *scene();
-  lap("scene");
+void open_ahead(const std::filesystem::path& cache_root, std::string_view build_id) {
+  if (ipc::renderer_from_env() == "present") return;
+  end_at_once();  // the daemon may end while a driver's library is still being opened
+  std::thread([roots = Roots{.cache = cache_root}, id = std::string(build_id)] {
+    try {
+      const JobRequest q{"the first job", roots, {}, {}, id};
+      LoopRequest(q, "the first job", nullptr, LoopRequest::For::Pictures).warm();
+    } catch (const std::exception&) {
+    }
+    end_at_once(false);  // a device that is open has said so for itself
+  }).detach();
+}
+
+void LoopRequest::warm() { pipelines(); }
+
+LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   Making out;
-  out.pipelines = pipelines.get();  // throws what the compile threw
+  out.pipelines = pipelines();
   lap("pipelines");
   out.registry = drawing.plain, out.preset = preset;
-  if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !from.formulas->surfaces().empty()) {
-    const auto start = std::chrono::steady_clock::now();
-    out.registry = source::add_kernels(*drawing.registry, from.formulas);
+  if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !brought.formulas->surfaces().empty()) {
+    out.registry = source::add_kernels(*drawing.registry, brought.formulas);
     out.preset = preset_on(*out.registry);  // the same key: a preset names the kernels' group, whichever scene's
-    out.pipelines = source::warm_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
-    std::fprintf(stderr, "palladiond: the formulas' %zu pipelines were ready in %.3f s\n", out.pipelines->created(),
-                 seconds_since(start));
+    const std::uint64_t before = g.device->errorCount();
+    out.pipelines = source::begin_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
+    when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
+      std::fprintf(stderr, "palladiond: the formulas' %zu pipelines were ready in %.3f s\n", made, seconds);
+    });
     lap("formulas");
   }
+  out.epoch = render::package::render_epoch(render_epoch, brought.shaders.get());
+  if (brought.shaders) {
+    out.registry = source::add_shaders(*out.registry, brought.shaders);
+    out.preset = preset_on(*out.registry);
+    // As in pipelines(): for frames that are all flat, by a preset that names no two views.
+    const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*source::add_shaders(*drawing_of(g, overlay_of(settings), false).plain, brought.shaders), true) : out.preset;
+    const std::uint64_t before = g.device->errorCount();
+    out.pipelines = source::begin_pipelines(*out.registry, *drawn, *g.device, out.pipelines.get());
+    when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
+      std::fprintf(stderr, "palladiond: the package's shaders' %zu pipelines were ready in %.3f s\n", made, seconds);
+    });
+    lap("shaders");
+    std::string names;
+    std::set<std::string> had;
+    for (const auto& s : brought.shaders->shaders())
+      if (had.insert(s.name).second) names += (names.empty() ? "" : ", ") + s.name;
+    std::fprintf(stderr, "palladiond: drawing with the package's shaders %s\n", names.c_str());  // the clients read it (lost_the_gpu)
+  }
+  if (how.only_3d) out.flat = preset_on(*out.registry, true);
   return out;
 }
 
 loop::Engine& LoopRequest::engine() {
   // The engine remembers a little of every position it ever had: another in its place now and then costs less than that.
   constexpr std::uint64_t kPositions = 200'000;
-  if (g.engine && g.positions > kPositions) {
-    let_go();
-    g.engine.reset();
+  const auto old = [&] {
+    const std::lock_guard l(g.m);
+    return g.engine && g.positions > kPositions;
+  };
+  if (old() && g.presence.try_alone(true)) {
+    const bool emptied = empty(g);
+    if (emptied) g.engine.reset();
+    g.presence.over();
+    if (!emptied) end_daemon(q, "the frame loop did not settle; the daemon ends");
   }
+  const std::lock_guard l(g.m);
   if (g.engine) return *g.engine;
   loop::EngineOptions o;
   o.poolThreads = loop::defaultPoolThreads(loop::usableCpus());
@@ -349,30 +495,41 @@ loop::Engine& LoopRequest::engine() {
 }
 
 bool LoopRequest::let_go() {
-  if (!empty(g)) end_daemon(q, "the frame loop did not settle; the daemon ends");
-  return std::exchange(g.last_request, {}) != std::chrono::steady_clock::time_point{};
+  bool left = false;
+  g.presence.alone([&] {
+    if (!empty(g)) end_daemon(q, "the frame loop did not settle; the daemon ends");
+    left = std::exchange(g.last_request, {}) != std::chrono::steady_clock::time_point{};
+  });
+  return left;
 }
 
 LoopRequest::~LoopRequest() {
+  const std::lock_guard l(g.m);
   bool keeps = g.engine != nullptr;
 #ifdef PLD_LOOP_ENCODER
-  keeps |= g.encoders[0] != nullptr;
+  keeps |= in.video && g.encoders[0] != nullptr;  // which a video's request alone may touch
 #endif
   if (keeps) g.last_request = std::chrono::steady_clock::now();
+  // On a thread that neither the answer nor the process's end waits for.
+  const auto unfinished = [](const auto& d) { return std::ranges::any_of(d.second.pipelines, [](const auto& p) { return !p.second->complete(); }); };
+  if (!g.kept_in.empty() && std::ranges::any_of(g.drawings, unfinished)) try {
+      std::thread([&g = g] { keep(g); }).detach();
+    } catch (const std::system_error&) {  // the set's end saves them
+    }
 }
 
 std::uint32_t LoopRequest::window() { return loop::defaultWindow(loop::defaultPoolThreads(loop::usableCpus()), 1); }
 
-loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<source::PackageSource> from,
+loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobSource> from, std::uint32_t positions,
                                     std::shared_ptr<loop::Sink> sink, loop::Class cls) const {
   loop::EngineJob out;
   out.registry = by.registry;
   out.preset = by.preset;
   out.pipelines = by.pipelines;
-  out.renderEpoch = render_epoch;
+  out.renderEpoch = by.epoch;
   out.spec.cls = cls;
-  out.spec.window = std::min(window(), from->positions());
-  out.spec.streams.push_back({from->positions(), 0});
+  out.spec.window = std::min(window(), positions);
+  out.spec.streams.push_back({positions, 0});
   out.source = std::move(from);
   out.sinks.push_back(std::move(sink));
   return out;
@@ -396,10 +553,28 @@ void LoopRequest::refuse(const std::runtime_error& e) const {
 
 void drop_loop_memory() {
   LoopGpu& g = loop_state();
-  const std::lock_guard l(g.requests);
-  if (g.last_request == std::chrono::steady_clock::time_point{}) return;
-  drop_encoders(g);
-  if (empty(g)) g.last_request = {};
+  if (!g.presence.alone_but_for_videos()) return;  // it draws, and needs what it holds
+  if (g.last_request != std::chrono::steady_clock::time_point{}) {
+    drop_encoders(g);
+    if (empty(g)) g.last_request = {};
+  }
+  g.presence.over();
 }
+
+bool loop_draws_pictures() {
+  // One command asks for its video in several requests, with work of its own between them.
+  constexpr auto kBetween = 5s;
+  const LoopGpu& g = loop_state();
+  if (g.presence.videos()) return true;
+  const auto last = g.last_video.load();
+  return last != std::chrono::steady_clock::duration{} && std::chrono::steady_clock::now().time_since_epoch() - last < kBetween;
+}
+
+namespace {
+std::atomic<bool> next_video{true};  // whether it is expected to be the loop's
+}
+void loop_makes_videos(bool so) { next_video = so; }
+
+Beside loop_beside() { return loop_state().presence.videos() ? Beside::Now : next_video ? Beside::Soon : Beside::No; }
 
 }  // namespace palladion::daemon::jobs::detail

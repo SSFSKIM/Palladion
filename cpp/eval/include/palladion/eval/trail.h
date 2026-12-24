@@ -169,7 +169,7 @@ class TrailReach {
   const schema::ScenePackage* package_ = nullptr;
   std::vector<char> trails_;  // per node: a StepTrail; empty without one
   Graph graph_;
-  std::vector<std::vector<std::uint32_t>> children_;
+  std::vector<std::vector<std::uint32_t>> content_;  // each node's children but for clips and masks
   std::unique_ptr<const ValueRoots> roots_;
 };
 

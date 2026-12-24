@@ -29,6 +29,10 @@ message: its length (8 bytes, little endian), then strings that each end in a NU
 working directory; the descriptors' numbers; the signals the caller ignores, `;`, those it
 blocks; the script as the caller wrote it; the number of arguments; the arguments; and the
 environment's `NAME=value` entries.
+
+A film's run (palladion/copies.py) starts this file too, for all its scenes: its line also gives
+`CHANNEL`, the descriptor's number, and `EACH`, how each run it sends is run (`_serve`). Where the
+spare is given a film's script, it makes that process first, as a copy of itself (`_for_its_scenes`).
 """
 import fcntl
 import gc
@@ -38,10 +42,13 @@ import os
 import signal
 import socket
 import sys
+import tempfile
 import time
 import types
 
 FRESH: set  # the keeper's line gives it
+CHANNEL: int  # only a film's line gives these two
+EACH: str
 
 # What a run imports after `import palladion` and the runner, over the supported examples. One
 # missing here is loaded from disk when it is asked for; one too many costs only memory.
@@ -50,8 +57,11 @@ EXTRAS = ("palladion.runner.measure", "palladion.runner.first", "palladion.timel
           "palladion.animation.live_copies", "palladion.plot.camera",
           "palladion.generation", "palladion.generation.lock", "palladion.expr.containers", "palladion.narration",
           "palladion.timeline.lens", "palladion.animation.running", "palladion.animation.entropy",
-          "palladion.animation.bake", "palladion.mobject.copying", "palladion.graph", "palladion.chart",
-          "palladion_materializer.formats", "palladion_materializer.blobstore")
+          "palladion.animation.bake", "palladion.animation.callform", "palladion.timeline.script_state",
+          "palladion.timeline.order", "palladion.timeline.settled", "palladion.layout.moving_in", "ctypes.util",
+          "palladion.mobject.copying", "palladion.graph", "palladion.chart",
+          "palladion_materializer.formats", "palladion_materializer.blobstore",
+          "palladion.copies", "palladion.film.ahead", "palladion.film.run", "palladion.results.store")
 
 
 def _ours(name):
@@ -202,6 +212,7 @@ class _Kept:
         self._give(self.group_of[name])
         if name == "palladion" and self.loading is None:
             module._install_exit_hook()  # in front of the hook the script has by now
+            module._watch_the_script()
 
 
 def _stamps(modules, data, since):
@@ -216,6 +227,7 @@ def _stamps(modules, data, since):
 
 
 def _load(channel):
+    gc.disable()  # what a load leaves behind is little, and looking for it takes a tenth of the load
     since = time.time_ns() - 50_000_000  # a file system's clock runs up to a tick behind this one
     hook, kept = sys.excepthook, _Kept()
     sys.meta_path.insert(0, kept)
@@ -227,8 +239,9 @@ def _load(channel):
     sys.excepthook = hook  # the SDK's goes in when the script imports it
     loaded = [m for group, _, _ in kept.groups.values() for m in group.values()]
     lines = _stamps([*loaded, *sys.modules.values()], data, since)
-    gc.collect()
+    sys.stdout.flush()  # what the load printed: the other end looks for it at `ready`
     gc.freeze()
+    gc.enable()
     channel.sendall(("".join(lines) + "ready\n").encode("utf-8", "surrogateescape"))
     return kept
 
@@ -236,29 +249,33 @@ def _load(channel):
 class _Run:
     """What the keeper sent: one caller's `python3 scene.py ...`, which this process becomes."""
 
-    def __init__(self, channel):
-        """Waits for it; ends the process when the keeper goes without sending one."""
-        data, received, _, _ = socket.recv_fds(channel, 1 << 16, 64)
+    def __init__(self, channel, gone):
+        """Waits for it; `gone()`, which ends the process, when the sender goes without sending one."""
+        data, self.received, _, _ = socket.recv_fds(channel, 1 << 16, 64)
         while data and (len(data) < 8 or len(data) < 8 + int.from_bytes(data[:8], "little")):
             more = channel.recv(1 << 16)
             data = data + more if more else b""
         if not data:
-            os._exit(0)
-        channel.close()
+            gone()
         self.cwd, fds, signals, self.script, count, *rest = (os.fsdecode(s) for s in data[8:].split(b"\0")[:-1])
         self.arguments, entries = rest[:int(count)], rest[int(count):]
         self.environment = dict(e.split("=", 1) for e in entries)
         self.ignored, self.blocked = ([int(n) for n in part.split()] for part in signals.split(";"))
-        self._take(received, [int(n) for n in fds.split()])
+        self.numbers = [int(n) for n in fds.split()]
+        self.path = self.script if self.script.startswith("/") else f"{self.cwd.rstrip('/')}/{self.script}"
+        self.scenes = None  # what `_for_its_scenes` made
 
-    @staticmethod
-    def _take(received, numbers):
-        """Gives the caller's descriptors their numbers."""
-        above = max(numbers) + 1  # out of the way of every number that is still to be given
-        moved = [fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, above) for fd in received]
-        for fd in received:
+    def let_go(self):
+        for fd in self.received:
             os.close(fd)
-        for fd, number in zip(moved, numbers, strict=True):
+
+    def take(self, channel):
+        """Gives the caller's descriptors their numbers, one of which may be the channel's."""
+        channel.close()
+        above = max(self.numbers) + 1  # out of the way of every number that is still to be given
+        moved = [fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, above) for fd in self.received]
+        self.let_go()
+        for fd, number in zip(moved, self.numbers, strict=True):
             os.dup2(fd, number)
             os.close(fd)
 
@@ -273,19 +290,115 @@ class _Run:
         os.chdir(self.cwd)
         sys.argv = [self.script, *self.arguments]
         sys.orig_argv = [sys.orig_argv[0], *sys.argv]
-        path = self.script if self.script.startswith("/") else f"{self.cwd.rstrip('/')}/{self.script}"
         if not sys.flags.safe_path:
-            sys.path.insert(0, os.path.dirname(os.path.realpath(path)))
+            sys.path.insert(0, os.path.dirname(os.path.realpath(self.path)))
         for finder in filter(None, sys.path_importer_cache.values()):
             finder.invalidate_caches()  # a directory listed during the load may have gained a file
         signal.pthread_sigmask(signal.SIG_SETMASK, self.blocked)
         gc.set_threshold(200_000, 20, 100)  # as `run` does, before the script makes its objects: they stay
         main = types.ModuleType("__main__")
-        main.__loader__ = importlib.machinery.SourceFileLoader("__main__", path)
-        main.__dict__.update(__builtins__=sys.modules["builtins"], __annotations__={}, __file__=path, __cached__=None)
+        main.__loader__ = importlib.machinery.SourceFileLoader("__main__", self.path)
+        main.__dict__.update(__builtins__=sys.modules["builtins"], __annotations__={}, __file__=self.path, __cached__=None)
         sys.modules["__main__"] = main
         kept.groups["palladion"][0]["palladion.core.invocation"].taken = time.perf_counter()
+        if self.scenes is not None:
+            kept.groups["palladion.copies"][0]["palladion.copies"].begun_by_the_spare(*self.scenes)
         return main.__dict__
+
+    def start(self):
+        """Becomes a Python started on that run's script."""
+        for n in self.ignored:
+            signal.signal(n, signal.SIG_IGN)
+        os.chdir(self.cwd)
+        signal.pthread_sigmask(signal.SIG_SETMASK, self.blocked)
+        flags = sys.orig_argv[1:sys.orig_argv.index("-c")]
+        os.execve(sys.executable, [sys.executable, *flags, self.script, *self.arguments], self.environment)
+
+
+def _serve(channel):
+    """Runs every run it is sent, each in a copy (`fork`) of this process, which holds no scene and
+    never does: returns in the copy, with its run. What it says of each is `started <pid>`, then
+    `exit <pid> <wait status>`; the next is sent only after the first of them.
+
+    The film's process put this one at the head of a process group. When that process is gone,
+    however it went, the group is killed: this process, the copies and what they started."""
+    def gone():
+        os.killpg(0, signal.SIGKILL)
+
+    def say(line):
+        try:
+            channel.sendall(line.encode())
+        except OSError:
+            gone()
+
+    def ended(*_):
+        while True:
+            try:
+                pid, status = os.waitpid(-1, os.WNOHANG)
+            except ChildProcessError:
+                return
+            if not pid:
+                return
+            say(f"exit {pid} {status}\n")
+
+    signal.signal(signal.SIGCHLD, ended)
+    while True:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGCHLD])
+        run = _Run(channel, gone)
+        signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGCHLD])  # `started` before `exit`
+        pid = os.fork()  # it may warn of numpy's threads, to where nobody reads: numpy provides for a fork
+        if not pid:
+            signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+            return run
+        run.let_go()
+        say(f"started {pid}\n")
+
+
+def _for_its_scenes(run, channel):
+    """Where the script is a film's: the process that its scenes will run in copies of, made now, since
+    this one is to run the film's own script. It is what palladion/copies.py starts otherwise, but that
+    it is loaded: the head of a process group that goes when this process does, with none of the
+    caller's descriptors. Returns that process's side of it: the channel; and None in this one, where
+    `run.scenes` has the other."""
+    if any(a.startswith("--scene") for a in run.arguments):
+        return None
+    try:
+        with open(run.path, "rb") as f:
+            if b"Film(" not in f.read():
+                return None
+    except OSError:
+        return None
+    mine, its = socket.socketpair()
+    printed = tempfile.TemporaryFile()
+    tempfile.tempdir = None  # that was by the keeper's environment; the run finds its own by the caller's
+    above = max(run.numbers) + 1  # as in `take`, out of whose way they are
+    kept = [fcntl.fcntl(f.fileno(), fcntl.F_DUPFD_CLOEXEC, above) for f in (mine, printed)]
+    pid = os.fork()
+    if pid:
+        for f in (mine, its, printed):
+            f.close()
+        os.setpgid(pid, pid)  # both do it, so that neither goes on before it is so
+        run.scenes = pid, socket.socket(fileno=kept[0]), os.fdopen(kept[1], "w+b")
+        return None
+    os.setpgid(0, 0)
+    channel.close()
+    mine.close()
+    for fd in kept:
+        os.close(fd)
+    run.let_go()
+    os.dup2(printed.fileno(), 1), os.dup2(printed.fileno(), 2)
+    printed.close()
+    sys.orig_argv[0] = sys.executable  # as copies.py starts one
+    its.sendall(b"ready\n")
+    return its
+
+
+def _draw_anew(kept):
+    """Seeds numpy's own generator, as a fresh Python does while it loads numpy: the copies of one
+    process would all draw the same. (Python's own is seeded by `fork`.)"""
+    for modules, _, _ in kept.groups.values():
+        if "numpy.random.mtrand" in modules:
+            modules["numpy.random.mtrand"].seed()
 
 
 def _hide_these_frames():
@@ -303,9 +416,24 @@ def _hide_these_frames():
 if __name__ == "__main__":  # the keeper's line; imported by whatever walks the package, it does nothing
     if not sys.flags.safe_path:
         del sys.path[0]  # `-c` put the working directory there
-    with socket.socket(fileno=3) as _channel:
+    with socket.socket(fileno=globals().get("CHANNEL", 3)) as _channel:
+        if globals().get("EACH") == "started":  # nothing is loaded: each run is a Python of its own
+            _channel.sendall(b"ready\n")
+            _run = _serve(_channel)
+            _run.take(_channel)
+            _run.start()
         _kept = _load(_channel)
-        _scene = _Run(_channel).begin(_kept)
+        if "EACH" in globals():
+            _run = _serve(_channel)
+            _draw_anew(_kept)
+        else:
+            _run = _Run(_channel, lambda: os._exit(0))
+            if (_its := _for_its_scenes(_run, _channel)) is not None:
+                _channel = _its
+                _run = _serve(_channel)
+                _draw_anew(_kept)
+        _run.take(_channel)
+        _scene = _run.begin(_kept)
     try:
         with open(_scene["__file__"], "rb") as _source:
             _code = _source.read()

@@ -28,9 +28,10 @@ from types import FunctionType, MappingProxyType
 
 import numpy as np
 
+from palladion.core import meshes
 from palladion.core.properties import UNSET
 from palladion.core.timing import site_of
-from palladion.expr import Expr, Op, call_site, lift, param, read, trace
+from palladion.expr import Expr, Op, call_site, lift, maximum, param, read, trace
 from palladion.ir import schema_fb as fb
 
 P = fb.PropertyId
@@ -53,6 +54,9 @@ hint only, so an access in a thread outside the call still takes the full `_STEP
 _PROP_NAMES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _PROPS: dict[tuple[type, str], Prop] = {}  # `Node._prop`'s answers
 _LINEAR = P.Rotation, P.Angle, P.Scale
+_NUMBERS = frozenset((float, int))
+_FLOAT = frozenset((float,))
+_PLACED = P.Translation, P.Rotation, P.Angle, P.Scale
 
 
 class FromCurrent:
@@ -116,7 +120,65 @@ class Prop:
     def __set__(self, node, value):
         if _ANY and (call := _STEPPING.get()) is not None:
             call.reached(node, self.name, "writes")
-        node._props[self.pid] = coerce(value, self.components, f"{type(node).__name__}.{self.name}")
+        kind = type(value)  # the usual ones here, as `coerce` has them
+        if kind is float and self.components == 1:
+            node._props[self.pid] = (value,)
+        elif isinstance(value, tuple) and len(value) == self.components and _NUMBERS.issuperset(map(type, value)):
+            node._props[self.pid] = tuple([float(v) for v in value])
+        else:
+            node._props[self.pid] = coerce(value, self.components, f"{type(node).__name__}.{self.name}")
+
+    def taken(self, value, what: str):
+        """`value`, as an author writes it, as it is stored."""
+        return coerce(value, self.components, what)
+
+    def traced(self, fn: Callable) -> Callable:
+        """`fn`, which gives an author's values, giving stored ones."""
+        return fn
+
+
+class LightColor(Prop):
+    """A light's colour, stored linear. A colour as the rest of the SDK takes one (`P.BLUE`, "#58C4DD", a mix of
+    two) is converted; three plain numbers are linear already, and may go beyond 1."""
+
+    @staticmethod
+    def _linear(value):
+        from palladion.expr import where
+        from palladion.theme.colors import Color, LiveColor, color, srgb_to_linear
+
+        if isinstance(value, LiveColor):
+            return tuple(where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4) if isinstance(c, Expr) else
+                         srgb_to_linear((c,))[0] for c in value)
+        return tuple(srgb_to_linear(color(value))) if isinstance(value, (str, Color)) else value
+
+    def __set__(self, node, value):
+        super().__set__(node, self._linear(value))
+
+    def taken(self, value, what: str):
+        return super().taken(self._linear(value), what)
+
+    def traced(self, fn: Callable) -> Callable:
+        return functools.wraps(fn)(lambda *a: self._linear(fn(*a)))
+
+
+class SkySide(LightColor):
+    """The horizon's or the ground's colour of a sky: the one stated, else the one `of` makes of the colour overhead,
+    which it follows."""
+
+    def __init__(self, pid: int, of: Callable):
+        super().__init__(pid, 3)
+        self.of = of
+
+    def __get__(self, node, owner=None):
+        if node is None or node.light_kind != fb.LightKind.Sky or self.pid in node._props or any(
+                c.prop is self for c in node._clips):
+            return super().__get__(node, owner)
+        return Components(self.followed(node))
+
+    def followed(self, node) -> tuple:
+        over = node.color
+        return coerce(tuple(self.of(over if isinstance(over, Components) else [node.read("color", k) for k in range(3)])),
+                      3, f"Light.{self.name}")
 
 
 class Components(tuple):
@@ -293,13 +355,18 @@ def deferring():
         _DEFER[0] = before
 
 
+def one_frame() -> bool:
+    """Whether the compile under way is one frame's (`deferring`), which leaves what only refuses to the whole one."""
+    return _DEFER[0]
+
+
 class DeferredClip(Clip):
     """A clip whose `expr` (`rate`, for a tween) is traced at its first read. `made(first)`
     traces it, with `first` in the progress's place when given."""
 
     def __init__(self, *args, made: Callable | None = None, **kw):
         self._made, self._own = made, {}
-        super().__init__(*args, **kw)
+        super().__init__(*args, **kw)  # sets `rate` and `expr` to what is empty, which leaves `made`
 
     def _read(self, field: str, empty):
         if field not in self._own:
@@ -336,7 +403,7 @@ def _copied_value(v):
     """`v` with its containers and arrays new, nested ones included; anything else
     (an Expr, a number, a frozen style, a node it names) shared."""
     if isinstance(v, np.ndarray):
-        return v.copy()
+        return v.copy() if v.flags.writeable else v  # one nobody writes (a picture's pixels) is shared
     if isinstance(v, list):
         return [_copied_value(x) for x in v]
     if isinstance(v, dict):
@@ -366,6 +433,23 @@ class Node:
     # presence pass (Manim's place in the scene list), not an authoring name.
     paint_rank = Prop(P.PaintRank, 1)
     stroke_scale = Prop(P.StrokeScale, 1)
+    layer_opacity = Prop(P.LayerOpacity, 1)  # of the picture the node and its subtree make, as one
+
+    # How that picture meets what lies below it, what the node is to its parent, whether what it draws blends
+    # among itself alone, and what of its mask counts (package.fbs Node). A node that states none writes none.
+    blend = fb.BlendMode.Normal
+    group_part = fb.Part.Content
+    isolate = False
+    mask_kind = fb.MaskKind.Alpha
+    # The attributes that name other nodes by a PaintUse or by themselves; a copy names the copies of those it copied.
+    NAMES: tuple[str, ...] = ()
+    # Whether it holds expressions of its own that read nodes: it has `copied(made)`, which a copy is told what was copied by.
+    READS = False
+    # Whether what brings its owner on leaves it off until something brings it on by itself (what an imported picture
+    # hides). Its `visible` is 0 till then: the timeline's presence reads that as presence and not as the author's mask.
+    waits = False
+    # Of a picture of another object laid beside it (`mobject/effects.py`): "shadow", "glow" or "blur".
+    casts: str | None = None
 
     def __init__(self, *children: Node, key: str | None = None, type_name: str | None = None,
                  label: str = "", embedding: str = "inherit", domain: str = "inherit"):
@@ -415,6 +499,7 @@ class Node:
         and a scene that copies nothing emits what it did before."""
         site = call_site()
         stack, out = [(self, None)], None
+        made, naming, readers = {}, [], []
         while stack:  # iterative: a deep tree copies without a frame per level
             n, parent = stack.pop()
             c = object.__new__(type(n))
@@ -428,8 +513,32 @@ class Node:
                 out = c
             else:
                 parent.children.append(c)
+            made[id(n)] = c
+            if c.NAMES:
+                naming.append(c)
+            if c.READS:
+                readers.append(c)
             stack.extend((ch, c) for ch in reversed(n.children))
+        for c in naming:
+            for name in c.NAMES:
+                named = getattr(c, name)
+                if isinstance(named, PaintUse):
+                    if (new := made.get(id(named.node))) is not None:
+                        setattr(c, name, replace(named, node=new))
+                elif isinstance(named, tuple):  # a surface's images
+                    setattr(c, name, tuple(replace(m, paint=replace(m.paint, node=made.get(id(m.paint.node), m.paint.node)))
+                                           for m in named))
+                elif named is not None and (new := made.get(id(named))) is not None:
+                    setattr(c, name, new)
+        for c in readers:
+            c.copied(made)
         return out
+
+    def named(self) -> list[Node]:
+        """The nodes this one names in `NAMES`."""
+        held = [getattr(self, name) for name in self.NAMES]
+        uses = [u for h in held for u in ([m.paint for m in h] if isinstance(h, tuple) else [h])]
+        return [h.node if isinstance(h, PaintUse) else h for h in uses if h is not None]
 
     def add(self, *children: Node) -> Node:
         """Appends children (in paint order); returns self. While a scene's `compiling()`
@@ -534,6 +643,14 @@ class Node:
         _PROPS[cls, name] = p
         return p
 
+    def _as_stored(self, p: Prop, value):
+        """`value` as the property `p` stores it (`Prop.taken`); nearly every end of a tween is stored as it comes."""
+        if type(value) is float and p.components == 1:
+            return (value,)
+        if value is FROM_CURRENT or type(value) is tuple and len(value) == p.components and _FLOAT.issuperset(map(type, value)):
+            return value
+        return p.taken(value, f"{type(self).__name__}.{p.name}")
+
     def tween(self, prop: str, *, to, during, start=None, rate: Callable | None = None,
               additive: bool = False, release: bool = False, site=None) -> Clip:
         """Tweens `prop` from `start` to `to` over the solved span of `during`. An
@@ -551,16 +668,14 @@ class Node:
         are an absolute clip with `release`: the expression resumes at its end. A
         released clip that solves to zero length is refused at build."""
         p = self._prop(prop)
-        what = f"{type(self).__name__}.{prop}"
         if start is None:
             start = p.neutral if additive else FROM_CURRENT
         elif additive and isinstance(start, FromCurrent):
-            raise ValueError(f"{what}: an additive tween starts from an offset, not FROM_CURRENT")
-        ends = coerce(start, p.components, what), coerce(to, p.components, what)
+            raise ValueError(f"{type(self).__name__}.{prop}: an additive tween starts from an offset, not FROM_CURRENT")
+        ends = self._as_stored(p, start), self._as_stored(p, to)
         kw = {"additive": additive, "release": bool(release), "site": site_of(site)}
-        if _DEFER[0]:
-            made = None if rate is None else lambda first=None: trace(rate, first=first)[0]
-            clip = DeferredClip(p, during, "tween", *ends, made=made, **kw)
+        if _DEFER[0] and rate is not None:
+            clip = DeferredClip(p, during, "tween", *ends, made=lambda first=None: trace(rate, first=first)[0], **kw)
         else:
             clip = Clip(p, during, "tween", *ends, rate=None if rate is None else trace(rate)[0], **kw)
         self._clips.append(clip)
@@ -570,7 +685,7 @@ class Node:
                site=None) -> Clip:
         """Drives `prop` over `during` by `fn(t)`, t being clip-local seconds, traced."""
         p = self._prop(prop)
-        out = trace(fn)
+        out = trace(p.traced(fn))
         if len(out) != p.components:
             raise ValueError(f"{prop}: expected {p.components} component(s), got {len(out)}")
         clip = Clip(p, during, "expr", expr=out, additive=additive, release=bool(release), site=site_of(site))
@@ -598,6 +713,11 @@ class Node:
         if call is None:
             return self.base(prop)
         return call.current(self, prop)
+
+    def is_unplaced(self) -> bool:
+        """Whether the node states no translation, rotation, angle or scale, outside a stepped bake's call (whose
+        frame's values `current` gives): its transform is the identity."""
+        return self._props.keys().isdisjoint(_PLACED) and not (_ANY and _STEPPING.get() is not None)
 
     def is_unturned(self) -> bool:
         """Whether `current` gives the identity for the rotation, the angle and the scale."""
@@ -643,6 +763,15 @@ class Node:
             return tuple(self._clips)
         p = self._prop(prop)
         return tuple(c for c in self._clips if c.prop is p)
+
+    def give(self, other: Node, names) -> None:
+        """Moves what the node holds of the properties `names`, their base and their clips, to `other`."""
+        for name in names:
+            prop = self._prop(name)
+            if prop.pid in self._props:
+                other._props[prop.pid] = self._props.pop(prop.pid)
+            other._clips += self.clips(name)
+            self._clips = [c for c in self._clips if c.prop is not prop]
 
     def drop_clip(self, clip: Clip) -> None:
         """Takes off `clip`, one of the node's own."""
@@ -709,7 +838,7 @@ class Node:
         arity = 1 + p.components + (1 if _takes_one_more(fn, 1 + p.components) else 0)
 
         def made(first=None):
-            out = trace(fn, arity, first=first)
+            out = trace(p.traced(fn), arity, first=first)
             if len(out) != p.components:
                 raise ValueError(f"{prop}: expected {p.components} component(s), got {len(out)}")
             return out
@@ -766,7 +895,7 @@ class Node:
         value = tuple(param(1 + j) for j in range(n))
         progress, elapsed, dt = param(0), param(n + 1), param(n + 2)
         for f in fns:
-            out = f(StepState(Components(value), dt, elapsed, progress))
+            out = p.traced(f)(StepState(Components(value), dt, elapsed, progress))
             out = tuple(lift(o) for o in out) if isinstance(out, (tuple, list, np.ndarray)) else (lift(out),)
             if len(out) != n:
                 raise ValueError(f"{prop}: expected {n} component(s), got {len(out)}")
@@ -783,7 +912,7 @@ class Node:
         """Follows `target` with spring dynamics over `during`: a stateful domain,
         baked at build. `target` may vary with time."""
         p = self._prop(prop)
-        clip = Clip(p, during, "spring", end=coerce(target, p.components, f"{type(self).__name__}.{prop}"),
+        clip = Clip(p, during, "spring", end=p.taken(target, f"{type(self).__name__}.{prop}"),
                     spring=(float(stiffness), float(damping), float(mass)), release=bool(release),
                     site=site_of(site))
         self._clips.append(clip)
@@ -848,6 +977,143 @@ class Dash:
         object.__setattr__(self, "pattern", tuple(float(x) for x in self.pattern))
 
 
+SPREADS = {"pad": fb.Spread.Pad, "reflect": fb.Spread.Reflect, "repeat": fb.Spread.Repeat}
+MIXES = {"oklab": fb.Interpolation.OkLab, "srgb": fb.Interpolation.Encoded, "linear": fb.Interpolation.Linear}
+UNITS = {"user": fb.PaintUnit.User, "box": fb.PaintUnit.Box}
+
+
+@dataclass(frozen=True)
+class PaintUse:
+    """A use of a gradient, a SoftPicture or an ImagePaint as a path's fill or stroke (package.fbs PaintUse): `node`
+    lies in the user's box (`unit="box"`: (0, 0) to (1, 1), from its lowest x and y) or in its own coordinates, after
+    `place`, six numbers as `Affine2d` has them, or a function of the user that gives them as the package is written."""
+
+    node: Node
+    place: tuple[float, ...] | Callable | None = None
+    unit: str = "user"
+
+    def __post_init__(self):
+        if not isinstance(self.node, _Paint):
+            raise TypeError(f"a paint is a gradient, a SoftPicture or an ImagePaint, not {type(self.node).__name__}")
+        if self.unit not in UNITS:
+            raise ValueError(f'unit is "user" or "box", not {self.unit!r}')
+        if not (self.place is None or callable(self.place)):
+            object.__setattr__(self, "place", self._six(self.place))
+
+    @staticmethod
+    def _six(given) -> tuple[float, ...]:
+        place = tuple(float(v) for v in given)
+        if len(place) != 6 or not all(map(math.isfinite, place)):
+            raise ValueError(f"place is six finite numbers, not {given!r}")
+        return place
+
+    def placed(self, user: Node) -> tuple[float, ...] | None:
+        """`place` for the node it paints."""
+        return self._six(self.place(user)) if callable(self.place) else self.place
+
+
+SURFACE_MAPS = {"color": fb.SurfaceMapKind.Color, "metal_rough": fb.SurfaceMapKind.MetalRoughness,
+                "normal": fb.SurfaceMapKind.Normal, "occlusion": fb.SurfaceMapKind.Occlusion,
+                "emission": fb.SurfaceMapKind.Emission, "cut": fb.SurfaceMapKind.Cut}
+
+
+@dataclass(frozen=True)
+class SurfaceMap:
+    """An image on a surface (package.fbs SurfaceMap): `kind` one of SURFACE_MAPS, `paint` the use of an ImagePaint in
+    the plane of the surface's own (u, v), `uv_set` a mesh's `uvs` (0) or `uvs2` (1)."""
+
+    kind: str
+    paint: PaintUse
+    uv_set: int = 0
+    strength: float = 1.0
+    alpha: bool = False
+
+    def __post_init__(self):
+        if self.kind not in SURFACE_MAPS:
+            raise ValueError(f"an image on a surface is one of {', '.join(SURFACE_MAPS)}, not {self.kind!r}")
+
+
+class _Paint(Node):
+    """A definition: what paths are painted with. It paints nothing by itself, wherever it stands."""
+
+
+class GradientStop(Node):
+    """A colour at a place of a gradient, under a StopList: `offset`, `fill_color` (encoded sRGB) and `opacity`."""
+
+    KIND = fb.NodeKind.GradientStop
+    offset = Prop(P.StopOffset, 1)
+    fill_color = Prop(P.FillColor, 3)
+
+
+class StopList(Node):
+    """The colours of gradients: its GradientStop children, in order."""
+
+    KIND = fb.NodeKind.StopList
+
+
+class _Gradient(_Paint):
+    """Its colours are its StopList child's, or those of `stops`, another's. `ends`: x, y and radius of coordinate 0
+    and of coordinate 1."""
+
+    NAMES = ("stops",)
+    start = Prop(P.GradientFrom, 3)
+    end = Prop(P.GradientTo, 3)
+
+    def __init__(self, *children: Node, stops: StopList | None = None, spread: str = "pad", mix: str = "oklab",
+                 premultiplied: bool = False, **kw):
+        super().__init__(*children, **kw)
+        self.stops = stops
+        self.spread, self.mix, self.premultiplied = SPREADS[spread], MIXES[mix], bool(premultiplied)
+
+    def stop_list(self) -> StopList | None:
+        return self.stops if self.stops is not None else next(
+            (c for c in self.children if isinstance(c, StopList)), None)
+
+    def named(self) -> list[Node]:
+        stops = self.stop_list()
+        return [] if stops is None else [stops, *stops.children]
+
+
+class LinearGradient(_Gradient):
+    KIND = fb.NodeKind.LinearGradient
+
+
+class RadialGradient(_Gradient):
+    KIND = fb.NodeKind.RadialGradient
+
+
+class SoftPicture(_Paint):
+    """The picture of what `source` and its subtree draw, blurred by `blur_sigma`, as a paint (package.fbs SoftPicture)."""
+
+    KIND = fb.NodeKind.SoftPicture
+    NAMES = ("source",)
+    blur_sigma = Prop(P.BlurSigma, 2)
+
+    def __init__(self, source: Node, *children: Node, tinted: bool = False, inverse: bool = False, mix: str = "srgb",
+                 **kw):
+        super().__init__(*children, **kw)
+        if mix not in ("srgb", "linear"):
+            raise ValueError(f'a blur mixes in "srgb" or "linear", not {mix!r}')
+        self.source, self.tinted, self.inverse, self.mix = source, bool(tinted), bool(inverse), MIXES[mix]
+
+
+class ImagePaint(_Paint):
+    """An image as a paint, from (0, 0) to (1, 1) of its own space, upright: `pixels` is height by width by 4, 8 bits
+    of encoded sRGB and straight alpha, the first row the top one. `wrap`: what lies past its edges across and along, two
+    of SPREADS; its translation, angle and scale move it before a use's place."""
+
+    KIND = fb.NodeKind.ImagePaint
+
+    def __init__(self, pixels, *children: Node, pixelated: bool = False, tinted: bool = False,
+                 wrap: tuple[str, str] = ("pad", "pad"), **kw):
+        super().__init__(*children, **kw)
+        self.wrap = tuple(SPREADS[w] for w in wrap)
+        pixels = np.asarray(pixels)
+        if pixels.dtype != np.uint8 or pixels.ndim != 3 or pixels.shape[2] != 4 or not pixels.size:
+            raise ValueError(f"an image is height by width by 4 bytes, not {pixels.shape} of {pixels.dtype}")
+        self.pixels, self.pixelated, self.tinted = np.ascontiguousarray(pixels), bool(pixelated), bool(tinted)
+
+
 class _Path2D(_Shape):
     """What every Path2D source shares: the stroke's join, cap and miter limit, the
     visible range (TrimStart, TrimEnd, measured by `trim_mode`), a dash pattern,
@@ -857,6 +1123,10 @@ class _Path2D(_Shape):
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
     dash_offset = Prop(P.DashOffset, 1)
+    NAMES = ("fill_paint", "stroke_paint")
+    # What paints it in place of its fill_color and its stroke_color.
+    fill_paint: PaintUse | None = None
+    stroke_paint: PaintUse | None = None
 
     def __init__(self, *children: Node, fill_rule: str = "nonzero", join: str = "miter", cap: str = "butt",
                  miter_limit: float = 4.0, trim_mode: str = "proportion", dash: Dash | None = None, **kw):
@@ -875,14 +1145,27 @@ class _Path2D(_Shape):
 
 class Path(_Path2D):
     """A static 2D path: verbs (PathVerb values) and points (n x 2, local units).
-    The arrays travel as a resource of the package, not inside the IR."""
+    The arrays travel as a resource of the package, not inside the IR. `widths` has
+    the stroke's width at each point, control points included, as a share of
+    stroke_width; between them it goes as the curve does."""
 
-    def __init__(self, verbs, points, *children: Node, **kw):
+    widths: np.ndarray | None = None
+
+    def __init__(self, verbs, points, *children: Node, widths=None, **kw):
         super().__init__(*children, **kw)
+        self.widths = None if widths is None else _array(widths, np.float32, "widths")
         self.verbs = _array(verbs, np.uint8, "verbs")
         self.points = _array(points, np.float64, "points").reshape(-1)
         if self.points.size % 2:
             raise ValueError("points are (x, y) pairs")
+
+
+class WholePicture(_Path2D):
+    """A SoftPicture painted whole, as far as it reaches: a path without a source of its own."""
+
+    def __init__(self, picture: SoftPicture, *children: Node, **kw):
+        super().__init__(*children, **kw)
+        self.fill_paint = PaintUse(picture)
 
 
 class ExprPath(_Path2D):
@@ -1449,22 +1732,65 @@ class LayoutPose:
     site: tuple
 
 
+@dataclass(frozen=True)
+class ColorBy:
+    """A surface's colour by the number at each of its points (package.fbs `ColorBy`), in place of `base_color`."""
+
+    value: str | Expr  # "x", "y", "z" (its own, before its transform), or an expression of param(0) = u, param(1) = v
+    stops: tuple[tuple[tuple[float, float, float], float], ...]  # (sRGB-encoded colour, place 0 to 1), places rising
+    range: tuple[float, float] | None = None  # what places 0 and 1 mean; None: the build's, one for the scene
+
+
+@dataclass(frozen=True)
+class SurfaceLines:
+    """Thin lines on a function's surface (package.fbs `SurfaceLines`): `u` lines of constant u and `v` of constant v,
+    evenly spaced with the ends of the range among them."""
+
+    u: int
+    v: int
+    color: tuple[float, float, float] = (1.0, 1.0, 1.0)  # sRGB-encoded
+    opacity: float = 1.0
+    width: float = 0.01  # frame units, as a stroke's
+
+
 class Surface(Node):
     """A lit surface: `fn(u, v) -> (x, y, z)` traced to ExprIR over a grid of `samples`
     (grid vertices along u and along v, at least 2 each way: `samples - 1` faces, which is
     what Manim's `Surface(resolution=)` and the SDK's `ParametricSurface(resolution=)`
     count), or a mesh (positions n x 3, indices m x 3) as a resource. `resolution=` is
     taken as `samples=` with a warning (SURFACE_RESOLUTION_KEYWORD): that name counts faces
-    everywhere else."""
+    everywhere else.
+
+    A function's surface is shaded by the derivatives of its function. A mesh is shaded flat, a
+    normal for each triangle, unless it brings `normals=` (one for each position, as an imported
+    model has them) or `normals="smooth"`, which has them computed: an edge is shaded as round where its
+    two sides turn by at most `crease` radians, 30 degrees unless stated, and stays sharp beyond
+    ("flat" is what a mesh without any is). A mesh keeps its shape: what should bend or grow over time is a
+    function that reads time() or a tracker.
+
+    `casts_shadows` False: it throws no shadow.
+
+    `maps`: the images on it (SurfaceMap), in the order of SURFACE_MAPS, each on an ImagePaint that is in the scene, as a
+    child of the surface is. A mesh lies them by `uvs`, two numbers for each position, v upwards, or by `uvs2`; a normal's
+    image needs `tangents`, four numbers each (resources.fbs), which are worked out from the coordinates where none come.
+    `cut`: beside a map "cut", the alpha under which there is a hole."""
 
     KIND = fb.NodeKind.Surface
+    NAMES = ("maps",)
+    maps: tuple[SurfaceMap, ...] = ()
+    cut = 0.0
+    uvs = uvs2 = tangents = None  # of a mesh, flat arrays
     base_color = Prop(P.BaseColor, 3)
     metalness = Prop(P.Metalness, 1)
     roughness = Prop(P.Roughness, 1)
     emission = Prop(P.Emission, 3)
+    color_by_share = Prop(P.ColorByShare, 1)  # of its colour, what `color_by` gives; the rest is `base_color`
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
-                 samples=None, positions=None, indices=None, double_sided: bool = False, resolution=None, **kw):
+                 samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
+                 mesh: tuple | None = None, double_sided: bool = False, color_by: ColorBy | None = None,
+                 lines: SurfaceLines | None = None, casts_shadows: bool = True, resolution=None, uvs=None, uvs2=None,
+                 tangents=None, **kw):
         if resolution is not None:
             if samples is not None:
                 raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
@@ -1473,7 +1799,17 @@ class Surface(Node):
             _warn_resolution_keyword(f"Surface(resolution={resolution!r})")
         super().__init__(*children, **kw)
         self.double_sided = bool(double_sided)
-        if fn is not None:
+        self.color_by = color_by
+        self.lines = lines
+        self.casts_shadows = bool(casts_shadows)
+        if mesh is not None:  # checked by its maker, and shared: many surfaces hold the same three arrays
+            self.mesh, self.uvs, self.uvs2, self.tangents = mesh, uvs, uvs2, tangents
+        elif fn is not None:
+            if any(v is not None for v in (uvs, uvs2, tangents)):
+                raise TypeError("Surface: uvs= and tangents= belong to a mesh; a function's surface has its own u and v")
+            if normals is not None or crease is not None or positions is not None or indices is not None:
+                raise TypeError("Surface: normals= and crease= belong to a mesh (positions=, indices=); a function's "
+                                "surface is shaded by its derivatives, and is one or the other")
             self.components = trace(fn, 2)
             if len(self.components) != 3:
                 raise ValueError("a surface has 3 components")
@@ -1482,8 +1818,25 @@ class Surface(Node):
             self.samples = surface_counts((32, 32) if samples is None else samples, 2, "samples")
             self.mesh = None
         else:
-            self.mesh = (_array(positions, np.float64, "positions").reshape(-1),
-                         _array(indices, np.uint32, "indices").reshape(-1))
+            if positions is None or indices is None:
+                raise TypeError("Surface: a function fn(u, v), or a mesh as positions= and indices=")
+            if isinstance(normals, str) and normals not in ("smooth", "flat"):
+                raise ValueError(f'Surface(normals={normals!r}): "smooth", "flat", or one normal for each position')
+            smooth = isinstance(normals, str) and normals == "smooth"
+            if crease is not None and not smooth:
+                raise TypeError('Surface: crease= is how sharp an edge normals="smooth" still shades as round: write both')
+            points = meshes.numbers(positions, "positions", 3, "x, y, z for each position")
+            corners = meshes.triangles(indices, len(points))
+            n = np.zeros(0)  # none: flat
+            skin = [None if a is None else meshes.per_vertex(a, what, each, len(points))
+                    for a, what, each in ((uvs, "uvs", 2), (uvs2, "uvs2", 2), (tangents, "tangents", 4))]
+            if normals is not None and not isinstance(normals, str):
+                n = meshes.author_normals(normals, points, corners)
+            elif smooth:
+                points, corners, n, source = meshes.smoothed(points, corners, meshes.crease_angle(crease))
+                skin = [None if a is None else a[source] for a in skin]
+            self.mesh = (points.reshape(-1), corners.reshape(-1), n.reshape(-1))
+            self.uvs, self.uvs2, self.tangents = (None if a is None else a.reshape(-1) for a in skin)
 
     @property
     def resolution(self) -> tuple[int, int]:
@@ -1563,19 +1916,95 @@ class Camera(Node):
         self.projection = fb.Projection.Orthographic if orthographic else fb.Projection.Perspective
 
 
-class Light(Node):
-    KIND = fb.NodeKind.Light
-    color = Prop(P.LightColor, 3)
-    illuminance = Prop(P.Illuminance, 1)
+# What an author calls each kind of light.
+LIGHT_KINDS = {"directional": fb.LightKind.Directional, "environment": fb.LightKind.Environment,
+               "rectangle": fb.LightKind.Rectangle, "sky": fb.LightKind.Sky, "fill": fb.LightKind.Fill}
+SUN_SIZE = 0.0093  # the real sun's, radians across (package.fbs Light.angular_size)
 
-    def __init__(self, *children: Node, kind: str = "directional", **kw):
+
+def _horizon(over) -> list:
+    most = functools.reduce(maximum, over) if any(isinstance(c, Expr) for c in over) else max(over)
+    return [c + (most - c) * 2 / 3 for c in over]
+
+
+class Light(Node):
+    """A light, by its `kind`. Its colours are taken as the rest of the SDK's are, `P.BLUE` or "#58C4DD"; three plain
+    numbers are linear, and may go beyond 1.
+
+    - "directional": a sun, shining along its local -Z, `illuminance` in lux. `angular_size` is how wide it looks, in
+      radians, the real sun's unless stated.
+    - "rectangle": an evenly bright panel of `size=(width, height)` metres, shining along its local -Z, and along +Z too
+      with `two_sided=True`; `power` in lumens, the whole panel's. `aim` turns it and finds the power.
+    - "environment": the same light from every side, `color` times `illuminance`.
+    - "sky": `color` overhead, `horizon` at the horizon and `ground` from below it, times `illuminance`. Of a blue
+      alone it makes a day's sky: not stated, the horizon is two thirds of the way from `color` to a grey as bright as
+      its strongest part, so paler and brighter, and the ground is what a grey floor sends back, three tenths of the
+      mean of the two. Both follow `color`.
+    - "fill": an artist's light, the same from every side, which only what is near darkens. Without a `color` it is what
+      the scene's surfaces send on of its lamps' light.
+
+    A scene has one sky or environments, and one fill. `casts_shadows` False: what a sun or a rectangle lights has no
+    shadows of it."""
+
+    KIND = fb.NodeKind.Light
+    color = LightColor(P.LightColor, 3)
+    illuminance = Prop(P.Illuminance, 1)
+    power = Prop(P.Power, 1)
+    horizon = SkySide(P.HorizonColor, _horizon)
+    ground = SkySide(P.GroundColor, lambda over: [0.15 * (c + h) for c, h in zip(over, _horizon(over), strict=True)])
+
+    def __init__(self, *children: Node, kind: str = "directional", color=None, size=None, two_sided: bool = False,
+                 angular_size: float | None = None, horizon=None, ground=None, casts_shadows: bool = True, **kw):
+        if kind not in LIGHT_KINDS:
+            raise ValueError(f"Light(kind={kind!r}): a light is one of {', '.join(map(repr, LIGHT_KINDS))}")
+        only = (("size", size is not None, ("rectangle",)), ("two_sided", two_sided, ("rectangle",)),
+                ("angular_size", angular_size is not None, ("directional",)), ("horizon", horizon is not None, ("sky",)),
+                ("ground", ground is not None, ("sky",)), ("casts_shadows=False", not casts_shadows, ("directional", "rectangle")))
+        for what, stated, kinds in only:
+            if stated and kind not in kinds:
+                raise TypeError(f"Light(kind={kind!r}): {what} is of a {' or '.join(kinds)} light")
+        if kind == "rectangle":
+            try:
+                size = tuple(float(v) for v in size)
+            except TypeError:
+                size = ()
+            if len(size) != 2 or not all(math.isfinite(v) and v > 0 for v in size):
+                raise ValueError('Light(kind="rectangle"): size=(width, height), two finite lengths above 0, in metres')
+        if angular_size is not None and not 0 <= angular_size <= math.pi:
+            raise ValueError(f"Light(angular_size={angular_size!r}): how wide the sun looks, from 0 to pi radians")
         super().__init__(*children, **kw)
-        self.light_kind = {"directional": fb.LightKind.Directional, "environment": fb.LightKind.Environment}[kind]
+        self.light_kind = LIGHT_KINDS[kind]
+        self.angular_size = SUN_SIZE if angular_size is None else float(angular_size)
+        self.size = size
+        self.two_sided, self.casts_shadows = bool(two_sided), bool(casts_shadows)
+        if color is not None:
+            self.color = color
+        if horizon is not None:
+            self.horizon = horizon
+        if ground is not None:
+            self.ground = ground
+
+    @property
+    def automatic(self) -> bool:
+        """A fill nobody gave a colour."""
+        pid = Light.color.pid
+        return self.light_kind == fb.LightKind.Fill and pid not in self._props and not any(
+            c.prop.pid == pid for c in self._clips)
+
+    def aim(self, point, *, illuminance: float | None = None) -> Light:
+        """Turns a rectangle or a sun to shine at `point`, given as the light's own position is, a rectangle's width
+        level. With `illuminance`, a surface at that point which faces the light gets as many lux: a sun's own, or the
+        `power` a rectangle needs for it, also in a group that is scaled. Both are worked out for where the light and the
+        point stand at this call."""
+        from .lighting import aim
+
+        aim(self, point, illuminance)
+        return self
 
 
 def _array(values, dtype, what: str) -> np.ndarray:
-    a = np.asarray(values)
-    if a.dtype == object or not (np.issubdtype(a.dtype, np.number) or a.dtype == np.bool_):
+    a = meshes.as_array(values, 2)
+    if a.dtype.kind not in "iufcmb":  # numbers (of time, too) and bools
         raise TypeError(f"{what}: a numeric array (the package stores numbers, never objects)")
     return np.ascontiguousarray(a, dtype=dtype)
 
@@ -1600,4 +2029,4 @@ def _markers(markers) -> tuple[int, ...]:
 __all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",
            "Equation", "TextStyle", "Glyph", "Tracker", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface",
            "SurfaceKeywordWarning", "Camera",
-           "Light", "FROM_CURRENT", "Clip", "Prop", "ReadTarget"]
+           "Light", "SurfaceLines", "FROM_CURRENT", "Clip", "Prop", "ReadTarget"]

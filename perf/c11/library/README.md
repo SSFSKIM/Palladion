@@ -213,7 +213,9 @@ Keep fidelity issues visible when picking shots:
 - [area_scale](area_scale/scene.py) applies a matrix to a group containing
   a plane. [row_swap](row_swap/scene.py) uses replacement arcs; paint order
   leaves the white turn arc tinted pink from 39.67 s. Number placement
-  and morph interiors also differ.
+  and morph interiors also differ, and its area readout stays yellow where the
+  original's turns red: the colour is on a node that draws nothing. Frozen
+  records hold the scene by its digest, so it is left as it is.
 - [projectile](projectile/scene.py) and [standing_wave](standing_wave/scene.py)
   use sampled clocks. Their expressions keep moving during fades where
   the originals freeze: the ball can reappear at the opposite end of the

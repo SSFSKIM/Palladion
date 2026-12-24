@@ -1,0 +1,351 @@
+"""The lights, the looks and what a surface says of them: the names an author writes, and what the package holds."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+import palladion as P
+import palladion.expr as E
+from palladion.core import Camera, ColorBy, Group, Light, Scene, Surface, SurfaceLines
+from palladion.core import lighting
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.runner import LOOKS
+from palladion.theme.colors import srgb_to_linear
+
+
+def surface(**kw):
+    return Surface(lambda u, v: (u, v, 0.0), **kw)
+
+
+def package(scene, **kw):
+    return fb.ScenePackage.GetRootAs(container.read(scene.to_wire(**kw)).ir)
+
+
+def written(*nodes, kind=fb.NodeKind.Light, **kw) -> list:
+    """The tables of `kind` that a scene of `nodes` holds, each with its node."""
+    s = Scene(**kw)
+    s.add(*nodes)
+    c = package(s).Composition()
+    out = []
+    for n in (c.Nodes(i) for i in range(c.NodesLength())):
+        if n.KindType() == kind:
+            t = fb.Light() if kind == fb.NodeKind.Light else fb.Surface()
+            t.Init(n.Kind().Bytes, n.Kind().Pos)
+            out.append((t, n))
+    return out
+
+
+def constants(node) -> dict:
+    out = {}
+    for p in (node.Properties(i) for i in range(node.PropertiesLength())):
+        if p.ValueType() == fb.Value.Constant:
+            c = fb.Constant()
+            c.Init(p.Value().Bytes, p.Value().Pos)
+            out[p.Id()] = tuple(c.ValuesAsNumpy())
+    return out
+
+
+def test_each_kind_is_written_with_what_it_states():
+    sun, panel, sky, fill = (
+        Light(angular_size=0.0, casts_shadows=False), Light(kind="rectangle", size=(3, 2), two_sided=True),
+        Light(kind="sky", color=(0, 0, 1)), Light(kind="fill", color=(1, 1, 1)))
+    panel.power = 1200
+    got = written(surface(), sun, panel, sky, fill)
+    assert [t.Kind() for t, _ in got] == [fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Sky,
+                                         fb.LightKind.Fill]
+    (a, _), (b, at_b), _, (d, _) = got
+    assert (a.AngularSize(), a.CastsShadows()) == (0.0, False)
+    assert (b.Width(), b.Height(), b.TwoSided(), b.CastsShadows()) == (3, 2, True, True)
+    assert constants(at_b)[fb.PropertyId.Power] == (1200,)
+    assert not d.Automatic()
+
+
+def test_what_is_not_stated_is_not_in_the_wire_and_reads_as_the_schemas_own():
+    for kind in ("directional", "environment"):
+        (t, _), = written(surface(), Light(kind=kind))
+        assert not any(t._tab.Offset(at) for at in range(6, 22, 2))  # no field after the kind
+        assert (t.AngularSize(), t.Width(), t.Height(), t.TwoSided(), t.CastsShadows(), t.Automatic(), t.Area()) == (
+            0.0093, 0, 0, False, True, False, 0)
+    (t, _), = written(surface(), kind=fb.NodeKind.Surface, default_lights=False)
+    assert t.Lines() is None and t.CastsShadows()
+
+
+@pytest.mark.parametrize("kw, what", [
+    (dict(kind="lamp"), "'directional', 'environment', 'rectangle', 'sky', 'fill'"),
+    (dict(kind="rectangle"), "size="), (dict(kind="rectangle", size=(1, 0)), "above 0"),
+    (dict(kind="rectangle", size=3), "size="), (dict(size=(1, 1)), "of a rectangle light"),
+    (dict(kind="sky", two_sided=True), "of a rectangle light"), (dict(angular_size=4), "pi radians"),
+    (dict(kind="fill", angular_size=0.1), "of a directional light"), (dict(horizon=(1, 1, 1)), "of a sky light"),
+    (dict(kind="environment", ground=(1, 1, 1)), "of a sky light"),
+    (dict(kind="sky", casts_shadows=False), "of a directional or rectangle light")])
+def test_a_light_of_no_such_kind_or_with_anothers_member_is_refused(kw, what):
+    with pytest.raises((TypeError, ValueError), match=what):
+        Light(**kw)
+
+
+def test_a_colour_is_taken_as_the_sdk_takes_one_and_plain_numbers_are_linear():
+    blue = srgb_to_linear(P.BLUE)
+    assert tuple(Light(color=P.BLUE).color) == tuple(Light(color="#58C4DD").color) == pytest.approx(blue)
+    lamp = Light(color=(2.0, 0.5, 0.25))
+    assert tuple(lamp.color) == (2.0, 0.5, 0.25)
+    lamp.color = P.BLUE
+    assert tuple(lamp.color) == pytest.approx(blue)
+    lamp.color = lamp.color  # what it reads as is linear
+    assert tuple(lamp.color) == pytest.approx(blue)
+    s = Scene()
+    s.timeline = s.beat(1)
+    clip = lamp.tween("color", start=P.BLACK, to=P.RED, during=s.timeline)
+    assert clip.end == pytest.approx(srgb_to_linear(P.RED)) and clip.start == (0, 0, 0)
+    followed = Light()
+    followed.follow("color", lambda t: E.where(t > 0.5, P.RED, P.BLUE), during=s.timeline)
+    mixed = Light(color=P.interpolate_color(P.BLUE, P.RED, 0.5 + 0 * E.time()))
+    start = lighting._Start()
+    want = srgb_to_linear(P.interpolate_color(P.BLUE, P.RED, 0.5))
+    assert [start.component(mixed, fb.PropertyId.LightColor, k) for k in range(3)] == pytest.approx(want)
+    green = followed.clips("color")[0].expr[1]
+    for t, color in (0.25, P.BLUE), (0.75, P.RED):
+        assert lighting._AtPoint(t, 0.0).at_start(green) == pytest.approx(srgb_to_linear(color)[1])
+
+
+def test_a_sky_of_one_blue_is_paler_at_the_horizon_and_dim_below_and_follows_it():
+    sky = Light(kind="sky", color=(0.1, 0.25, 0.65))
+    over, horizon, ground = (np.array(tuple(c)) for c in (sky.color, sky.horizon, sky.ground))
+    light = lambda c: c @ (0.2126, 0.7152, 0.0722)
+    assert np.ptp(horizon) < np.ptp(over) / 2 and light(horizon) > 1.5 * light(over)
+    assert light(ground) < light(over) and ground.max() - ground.min() < np.ptp(over) / 2
+    assert horizon.argmax() == ground.argmax() == 2  # blue still
+    (_, node), = written(surface(), sky)
+    held = constants(node)
+    assert held[fb.PropertyId.HorizonColor] == pytest.approx(tuple(horizon))
+    assert held[fb.PropertyId.GroundColor] == pytest.approx(tuple(ground))
+    sky.color = "#FF8000"
+    assert tuple(sky.horizon) != pytest.approx(tuple(horizon))
+    sky.horizon = P.WHITE
+    assert tuple(sky.horizon) == (1, 1, 1)
+    s = Scene()
+    s.timeline = s.beat(1)
+    sky = Light(kind="sky", color=(0, 0, 1))
+    sky.tween("color", to=(1, 0, 0), during=s.timeline)
+    assert all(isinstance(c, E.Expr) for c in sky.horizon)  # as the colour is at each time
+
+
+def lit(lamp, point) -> np.ndarray:
+    """The lux a rectangle gives a surface at `point` that faces it, summed over the panel."""
+    n = 200
+    x, y = ((np.arange(n) + 0.5) / n - 0.5) * lamp.size[0], ((np.arange(n) + 0.5) / n - 0.5) * lamp.size[1]
+    px, py = np.meshgrid(x, y)
+    a, b, c, w = lamp.rotation
+    turn = np.array([[1 - 2 * (b * b + c * c), 2 * (a * b - c * w), 2 * (a * c + b * w)],
+                     [2 * (a * b + c * w), 1 - 2 * (a * a + c * c), 2 * (b * c - a * w)],
+                     [2 * (a * c - b * w), 2 * (b * c + a * w), 1 - 2 * (a * a + b * b)]])
+    at = np.stack([px, py, 0 * px], -1) @ turn.T + np.array(tuple(lamp.translation))
+    to = np.array(point, float) - at
+    d2 = (to * to).sum(-1)
+    along = to @ -turn[:, 2] / np.sqrt(d2)
+    luminance = lamp.power / (math.pi * lamp.size[0] * lamp.size[1] * (2 if lamp.two_sided else 1))
+    facing = np.array(tuple(lamp.translation)) - point
+    facing = facing / np.linalg.norm(facing)
+    there = (-to @ facing) / np.sqrt(d2)
+    return luminance * (along * there / d2).sum() * lamp.size[0] * lamp.size[1] / n**2
+
+
+@pytest.mark.parametrize("two_sided", [False, True])
+def test_aim_turns_a_panel_to_a_point_and_gives_it_the_power_for_the_light_there(two_sided):
+    lamp = Light(kind="rectangle", size=(3, 2), two_sided=two_sided)
+    lamp.translation = 1, -2, 3
+    assert lamp.aim((0, 0.5, 0), illuminance=250) is lamp
+    assert lit(lamp, (0, 0.5, 0)) == pytest.approx(250, rel=1e-3)
+    x, y, z, w = lamp.rotation
+    assert 2 * (x * z - w * y) == pytest.approx(0, abs=1e-12)  # its width is level
+
+
+def test_aim_turns_a_sun_and_refuses_what_moves_and_what_comes_from_all_round():
+    sun = Light()
+    sun.translation = 0, 0, 5
+    sun.aim((0, 0, 0), illuminance=3)
+    x, y, z, w = sun.rotation
+    assert (2 * (x * z + w * y), 2 * (y * z - w * x), w * w + z * z - x * x - y * y) == pytest.approx((0, 0, 1))
+    assert sun.illuminance == 3
+    with pytest.raises(TypeError, match="add the lamp to that thing's own node"):
+        sun.aim((E.time(), 0, 0))
+    with pytest.raises(ValueError, match="stands at the point"):
+        sun.aim((0, 0, 5))
+    for kind in ("sky", "environment", "fill"):
+        with pytest.raises(TypeError, match="from all round"):
+            Light(kind=kind).aim((0, 0, 0))
+    s = Scene()
+    s.timeline = s.beat(1)
+    sun.tween("translation", to=(1, 0, 5), during=s.timeline)
+    with pytest.raises(TypeError, match="animated"):
+        sun.aim((0, 0, 0))
+
+
+@pytest.mark.parametrize("scales, lux", [((2.0,), 100), ((2.0, 0.25), 100), ((-3.0,), 7)])
+def test_the_light_asked_for_is_there_in_a_group_that_is_scaled(scales, lux):
+    lamp = Light(kind="rectangle", size=(2, 1))
+    lamp.translation = 0, 0, 4
+    lamp.aim((0, 1, 0), illuminance=lux)
+    alone, held = lamp.power, lamp
+    for k in scales:
+        held = Group(held)
+        held.scale = k
+    _, node = written(surface(), held)[0]
+    size = abs(math.prod(scales))
+    assert constants(node)[fb.PropertyId.Power] == pytest.approx((alone * size**2,))
+    assert lamp.power == alone
+    # The panel as the world has it, by the sum over it: as far and as large as the groups make it.
+    there = Light(kind="rectangle", size=(2 * size, size))
+    there.translation = 0, 0, 4 * size
+    there.aim((0, size, 0))
+    there.power = constants(node)[fb.PropertyId.Power][0]
+    assert lit(there, (0, size, 0)) == pytest.approx(lux, rel=1e-3)
+    lamp.power = 5  # stated after: as it is
+    held.parent.children.clear()
+    held.parent = None
+    assert constants(written(surface(), held)[0][1])[fb.PropertyId.Power] == (5,)
+
+
+def test_a_group_that_makes_the_light_asked_for_impossible_is_refused_by_name():
+    def scene(edit, **kw):
+        s = Scene()
+        s.timeline = s.beat(1)
+        lamp = Light(kind="rectangle", size=(1, 1))
+        lamp.translation = 0, 0, 2
+        lamp.aim((0, 0, 0), **kw)
+        s.add(surface(), g := Group(lamp))
+        edit(g, s)
+        return s
+
+    def stretched(g, s): g.scale = 1, 2, 1
+    def grows(g, s): g.tween("scale", to=(2, 2, 2), during=s.timeline)
+    def follows(g, s): g.scale = 1 + E.time()
+
+    for edit, what in ((stretched, "same along every axis"), (grows, "changes its scale"), (follows, "changes its scale")):
+        with pytest.raises(DiagnosticError, match=what) as e:
+            scene(edit, illuminance=10).to_wire()
+        assert e.value.code == "LIGHT_INVALID" and e.value.file == __file__
+        scene(edit).to_wire()  # no light asked for, no power to find
+
+
+@pytest.mark.parametrize("edit, point, error, what", [
+    (lambda n: setattr(n, "scale", (1, 0, 1)), (0, 0, 0), ValueError, "pressed flat"),
+    (lambda n: None, (math.inf, 0, 0), ValueError, "the point is .*three finite numbers"),
+    (lambda n: None, (math.nan, 0, 0), ValueError, "the point is .*three finite numbers"),
+    (lambda n: setattr(n, "translation", (0, math.nan, 5)), (0, 0, 0), ValueError, "the lamp's translation is"),
+    (lambda n: None, (1.7e308, 1.7e308, 0), ValueError, "further from the lamp")])
+def test_aim_names_what_it_cannot_aim_by(edit, point, error, what):
+    for kind in (dict(), dict(kind="rectangle", size=(1, 1))):
+        lamp = Light(**kind)
+        lamp.translation = 0, 0, 5
+        edit(lamp)
+        with pytest.raises(error, match=what):
+            lamp.aim(point, illuminance=3)
+
+
+def test_aim_refuses_a_lamp_that_a_clip_turns_or_brightens():
+    s = Scene()
+    s.timeline = s.beat(1)
+    for prop, to in (("rotation", (0, 0, 1, 0)), ("angle", 1.0), ("power", 5.0)):
+        lamp = Light(kind="rectangle", size=(1, 1))
+        lamp.translation = 0, 0, 5
+        lamp.tween(prop, to=to, during=s.timeline)
+        with pytest.raises(TypeError, match=f"the lamp's {prop} is animated already"):
+            lamp.aim((0, 0, 0), illuminance=3)
+        if prop == "power":
+            lamp.aim((0, 0, 0))  # which leaves the power alone
+
+
+def test_a_mirrored_lamp_shines_at_the_point_too():
+    lamp = Light(kind="rectangle", size=(1, 1))
+    lamp.translation, lamp.scale = (0, 0, 5), (1, 1, -1)
+    lamp.aim((0, 0, 0))
+    back = lighting._Start().linear(lamp)[:, 2]  # its light goes along the other way
+    assert tuple(-back) == pytest.approx((0, 0, -1))
+
+
+def test_a_fill_without_a_colour_reads_the_surfaces_by_their_area():
+    red, white = surface(), surface()
+    red.base_color, white.base_color = (1, 0, 0), (1, 1, 1)
+    red.scale = 2.0  # four times the area
+    ink = surface(domain="display")
+    ((t, _),) = written(red, Group(white), ink, Light(kind="fill"))
+    assert t.Automatic() and t.Area() == pytest.approx(5)
+    c = t.MeanColor()
+    assert (c.X(), c.Y(), c.Z()) == pytest.approx((1, 0.2, 0.2))
+    ((t, _),) = written(surface(), Light(kind="fill", color=(1, 1, 1)))
+    assert not t.Automatic() and t.MeanColor() is None
+
+
+@pytest.mark.parametrize("share, want", [(0.0, (1, 0, 0)), (0.25, (0.75, 0.25, 0.25)), (1.0, (0, 1, 1)), (3.0, (0, 1, 1))])
+def test_a_colour_by_value_counts_by_its_share(share, want):
+    sheet = surface(color_by=ColorBy("z", (((0.0, 1.0, 1.0), 0.0), ((0.0, 1.0, 1.0), 1.0))))
+    sheet.base_color, sheet.color_by_share = (1, 0, 0), share
+    ((t, _),) = written(sheet, Light(kind="fill"))
+    c = t.MeanColor()
+    assert (c.X(), c.Y(), c.Z()) == pytest.approx(want)
+
+
+def test_a_frame_alone_reads_the_surfaces_of_the_whole_scene():
+    def scene():
+        s = Scene()
+        first, then = s.beat(1), s.beat(1)
+        s.timeline = s.seq(first, then)
+        late = Group(*(surface() for _ in range(40)))
+        late.visible = 0.0
+        late.tween("visible", to=1.0, start=1.0, during=then)
+        s.add(Camera(), surface(), late, Light(kind="fill"))
+        return s
+
+    def fill(wire):
+        c = fb.ScenePackage.GetRootAs(container.read(wire).ir).Composition()
+        n, = [n for n in (c.Nodes(i) for i in range(c.NodesLength())) if n.KindType() == fb.NodeKind.Light]
+        t = fb.Light()
+        t.Init(n.Kind().Bytes, n.Kind().Pos)
+        return t.Area(), t.MeanColor().X()
+
+    whole, one = scene().to_wire(), scene().to_wire(at=0)
+    assert len(one) < len(whole) and fill(one) == fill(whole) and fill(whole)[0] == pytest.approx(41)
+
+
+def test_no_fill_is_added_until_one_is_drawn_and_a_scene_can_do_without():
+    lamp = lambda **kw: [t.Kind() for t, _ in written(surface(), Light(), **kw)]
+    assert lamp() == lamp(fill_light=0) == [fb.LightKind.Directional]
+    with pytest.raises(TypeError, match="fill_light=0"):
+        Scene(fill_light=0.5)
+
+
+def test_with_a_fill_by_default_a_scene_of_suns_and_panels_gets_one(monkeypatch):
+    monkeypatch.setattr(lighting, "DEFAULT_FILL", True)
+    kinds = lambda *lamps, **kw: [t.Kind() for t, _ in written(surface(), *lamps, **kw)]
+    assert kinds(Light()) == [fb.LightKind.Directional, fb.LightKind.Fill]
+    assert kinds(Light(), fill_light=0) == [fb.LightKind.Directional]
+    assert kinds(Light(), Light(kind="environment")) == [fb.LightKind.Directional, fb.LightKind.Environment]
+    assert kinds(Light(kind="sky")) == [fb.LightKind.Sky]
+
+
+def test_lines_and_the_shadow_a_surface_throws():
+    ((t, _),) = written(surface(lines=SurfaceLines(8, 4, color=(0, 0, 0), opacity=0.5), casts_shadows=False),
+                        kind=fb.NodeKind.Surface, default_lights=False)
+    lines = t.Lines()
+    assert (lines.U(), lines.V(), lines.Opacity(), lines.Color().X()) == (8, 4, 0.5, 0) and not t.CastsShadows()
+    handle = P.ParametricSurface(lambda u, v: (u, v, 0))
+    assert handle.casts_shadows
+    handle.casts_shadows = False
+    assert not handle.node.casts_shadows
+    assert not P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)], casts_shadows=False).casts_shadows
+
+
+def test_a_scene_states_its_look():
+    look = lambda **kw: package(Scene(**kw)).Composition().Look()
+    assert [look(), look(look="film"), look(look="vivid"), look(look="soft")] == [
+        fb.Look.Film, fb.Look.Film, fb.Look.Vivid, fb.Look.Soft]
+    assert Scene().to_wire() == Scene(look="film").to_wire()
+    assert P.Scene(look="vivid").core.look == "vivid"
+    with pytest.raises(ValueError, match="'film', 'vivid', 'soft'"):
+        Scene(look="noir")
+    assert tuple(lighting.LOOKS) == LOOKS

@@ -138,3 +138,21 @@ def test_a_grow_holds_an_arrow_whose_end_follows_whole(pld_ir, tmp_path) -> None
             assert np.allclose(a[e], b[e], atol=1e-5), (frame, e, a, b)
     end = moving[3]
     assert min(box[2] for box in end.values()) == pytest.approx(-0.5, abs=1e-5)  # released: the tip at the value
+
+
+def test_a_mark_faded_out_while_its_range_moves_leaves_no_later_than_its_plot_point(pld_ir, tmp_path):
+    """What the moving range does to its opacity goes on under the fade, and after the mark is back."""
+    import palladion as P
+
+    view = P.LiveRange((0, 4), (0, 1))
+    ax = P.Axes(view, (0, 4), x_length=8, y_length=4, tips=False)
+    plain, faded = P.Dot(ax.c2p(2, 2), key="plain"), P.Dot(ax.c2p(2, 2), key="faded")
+    s = P.Scene(fps=30)
+    s.add(plain, faded)
+    s.timeline = P.Sequential(P.Parallel(view.to(1), P.FadeOut(faded)), P.Wait(.2), P.Parallel(P.Add(faded), view.to(0)))
+    ev = golden.Evaluated(pld_ir, s, tmp_path, "film")
+    was = [ev.prop("plain", "opacity", k)[0] for k in range(len(ev.frames))]
+    now = [ev.prop("faded", "opacity", k)[0] for k in range(len(ev.frames))]
+    assert was[0] == 1 and was[25] == 0
+    np.testing.assert_allclose(now[:30], [a * (1 - float(P.smooth(k / 30))) for k, a in enumerate(was[:30])], atol=1e-9)
+    np.testing.assert_allclose(now[37:], was[37:], atol=1e-9)

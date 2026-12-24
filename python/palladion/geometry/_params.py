@@ -10,7 +10,7 @@ its own parameters exactly once:
   built. Given an expression that varies, it raises AD3's guard at the author's line;
   given a constant expression, it is passed on as the number it is.
 - `targets`: mobjects the shape is sized or placed from; a live read (`target.live`)
-  makes the shape follow them (AD4 item 5).
+  makes the shape follow them (AD4 item 5). The shape is held in the frame with them.
 - `passed`: handed on to a superclass's constructor (or to the pieces the shape is
   built from), whose own classification applies; one that varies makes the shape an
   expression path too, as its pieces are.
@@ -31,6 +31,7 @@ import numpy as np
 from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import Mobject, VMobject
+from palladion.mobject.in_frame import goes_with
 from palladion.mobject.style import STYLE_KEYWORDS
 from palladion.mobject.values import fold
 
@@ -64,16 +65,16 @@ def _refuse_mobject(cls_name: str, name: str, decides: str) -> None:
         "give one built from numbers, and move or scale the shape as a whole", file, line)
 
 
-def _refuse(cls_name: str, name: str, decides: str, value: Expr) -> None:
+def _refuse(cls_name: str, name: str, decides: str, value: Expr, instead: str = "") -> None:
     """AD3's guard, at the author's line: a parameter that decides structure was given a
-    value that varies with time or has no single value."""
+    value that varies with time or has no single value. `instead` is what to write, where a class has it."""
     if value.has_time:
         file, line = call_site()
         raise DiagnosticError(
             "TIME_VARYING_READ",
             f"{cls_name}'s `{name}` is given a value that varies with time, but it decides {decides}, which is "
             f"fixed when the shape is built: give it a number. For a shape whose {decides} changes as the scene "
-            "runs, build one per value and animate from one to the next", file, line)
+            "runs, build one per value and animate from one to the next" + instead, file, line)
     raise TypeError(f"{cls_name}'s `{name}` decides {decides} and needs one number; it was given an expression "
                     "of a domain parameter or loop variable, which has none")
 
@@ -127,6 +128,23 @@ def _constants(v):
     return v, False
 
 
+_PLAIN = frozenset((int, float, bool, str, type(None), np.float64, np.int64))
+
+
+def _number_like(v) -> bool:
+    """Whether `v` holds no expression and no mobject, by its type alone."""
+    kind = type(v)
+    if kind in _PLAIN:
+        return True
+    if kind is tuple or kind is list:
+        return _PLAIN.issuperset(map(type, v)) or all([type(x) in _PLAIN or _array_of_numbers(x) for x in v])
+    return _array_of_numbers(v)
+
+
+def _array_of_numbers(v) -> bool:
+    return isinstance(v, np.ndarray) and v.dtype != object
+
+
 class _Varies(Exception):
     def __init__(self, expr: Expr) -> None:
         self.expr = expr
@@ -143,9 +161,29 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
         sig = inspect.signature(init)
         var_kw = next((p.name for p in sig.parameters.values() if p.kind is inspect.Parameter.VAR_KEYWORD), None)
         following = (*params.expression, *params.targets, *params.passed)  # a piece that varies, the whole too
+        kinds = {p.name: p.kind for p in sig.parameters.values()}
+        _, *in_order = [n for n, k in kinds.items() if k is inspect.Parameter.POSITIONAL_OR_KEYWORD]
+        rest = next((n for n, k in kinds.items() if k is inspect.Parameter.VAR_POSITIONAL), None)
+        checked = {*params.structural, *following}
+        named = frozenset(kinds) - {var_kw, rest}
+        assert inspect.Parameter.POSITIONAL_ONLY not in kinds.values(), "`constant` takes every parameter by name"
+
+        def constant(args, kwargs) -> bool:
+            """Whether what is looked at below is plain numbers, words and points of numbers, so that nothing there
+            would be changed or refused, and the arguments fit (the binding says how they do not)."""
+            if var_kw is None and not named.issuperset(kwargs) or rest is None and len(args) > len(in_order):
+                return False
+            for name, v in zip(in_order, args):
+                if name in kwargs or name in checked and not _number_like(v):
+                    return False
+            return all([_number_like(v) for name, v in kwargs.items() if name in checked]) and (
+                rest not in checked or all(map(_number_like, args[len(in_order):])))
 
         @functools.wraps(init)
         def __init__(self, *args, **kwargs):
+            if constant(args, kwargs):
+                init(self, *args, **kwargs)
+                return
             ba = sig.bind_partial(self, *args, **kwargs)
             changed = False
             for name, decides in params.structural.items():
@@ -157,7 +195,7 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
                     else:
                         varies = None
                     if varies is not None:  # raised outside the handler: no chained traceback
-                        _refuse(type(self).__name__, name, decides, varies)
+                        _refuse(type(self).__name__, name, decides, varies, getattr(self, "_INSTEAD", ""))
                     given = ba.arguments[name]
                     for m in (given if isinstance(given, (list, tuple)) else (given,)):
                         if isinstance(m, Mobject) and _follows(m):
@@ -180,6 +218,10 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
                 init(*ba.args, **ba.kwargs)
             else:
                 init(self, *args, **kwargs)
+            for name in params.targets:  # held in the frame with what it is made about
+                given = ba.arguments.get(name)
+                goes_with(self, *(m for m in (given if isinstance(given, (list, tuple)) else (given,))
+                                  if isinstance(m, Mobject)))
 
         return __init__
 
@@ -188,7 +230,7 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
 
 # What a piece's configuration holds that paints it and does not move a point.
 _PAINT = frozenset((*STYLE_KEYWORDS, "background_stroke_color", "background_stroke_width", "background_stroke_opacity",
-                    "sheen_factor", "sheen_direction", "z_index", "key"))
+                    "sheen_factor", "sheen_direction", "z_index", "blend", "key"))
 
 
 def _shaping(v):

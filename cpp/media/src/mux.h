@@ -13,7 +13,7 @@ namespace palladion::media {
 
 // An ffmpeg child that reads an HEVC Annex B elementary stream (frames in presentation order: the encoders reorder
 // nothing) on its standard input and writes `output` as MP4: one timestamp per frame on the format's rate, the colour
-// tags of kVideoTags in the bitstream's VUI and in the container, the 'hvc1' sample entry.
+// tags of videoTags in the bitstream's VUI and in the container, the 'hvc1' sample entry.
 std::unique_ptr<ChildProcess> startMp4Muxer(const std::string& ffmpeg, const VideoFormat&, const std::string& output,
                                             std::string* error);
 

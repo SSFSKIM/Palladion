@@ -43,6 +43,10 @@ void expect_same(const Size& s, const Bytes& rgba) {
   box_filter(rgba, s.w, s.h, s.cw, s.ch, got, sheet_w, x0, y0);
   // The whole sheet: nothing outside the cell is written.
   EXPECT_TRUE(got == want) << s.w << "x" << s.h << " to " << s.cw << "x" << s.ch;
+  std::ranges::fill(got, 48);
+  box_filter(rgba, s.w, s.h, s.cw, s.ch, got, sheet_w, x0, y0, s.ch / 3);
+  box_filter(rgba, s.w, s.h, s.cw, s.ch, got, sheet_w, x0, y0, 0, s.ch / 3);
+  EXPECT_TRUE(got == want) << s.w << "x" << s.h << " to " << s.cw << "x" << s.ch << ", in two parts";
 }
 
 TEST(BoxFilter, MatchesItsDefinition) {

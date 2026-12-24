@@ -72,7 +72,6 @@ struct SnapshotScene {
     cam->view_from_world = std::make_unique<S::Mat4f>(flatbuffers::span<const float, 16>(id));
     f.view->steps.push_back(std::move(cam));
     f.tier1 = std::make_unique<S::Tier1SectionT>();
-    f.tier1->environment = std::make_unique<S::Vec3f>();
     f.overlay = std::make_unique<S::OverlaySectionT>();
   }
 

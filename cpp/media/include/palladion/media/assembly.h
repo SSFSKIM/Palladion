@@ -7,13 +7,17 @@
 #include "palladion/media/video.h"
 
 #include <cstdint>
+#include <memory>
+#include <new>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace palladion::media {
 
-// A piece of recorded sound: any file the pinned ffmpeg decodes. Its first sample plays at `start` (`from` 0), rounded to the
-// mix's 48 kHz sample; every whole frame at 24, 25, 30, 50 and 60 fps is one exactly.
+// A piece of recorded sound: any file the pinned ffmpeg decodes (decodeSound's is read without it). Its first sample
+// plays at `start` (`from` 0), rounded to the mix's 48 kHz sample; every whole frame at 24, 25, 30, 50 and 60 fps is one
+// exactly.
 struct Stem {
     std::string file;
     int64_t start = 0;                // Flicks from the video's first frame, >= 0
@@ -22,22 +26,42 @@ struct Stem {
     double gainDb = 0;                // on top of what the whole mix gets
     int64_t fadeIn = 0, fadeOut = 0;  // Flicks, linear
     std::string name;                 // for messages; `file` when empty
+    bool effect = false;              // a sound effect: heard in the mix, and no part of what its gain is worked out from
 };
 
-// The whole mix takes one gain to `loudness`, then a true-peak limiter: nothing in it moves against the rest. A mix
-// with no measurable loudness takes none, and none takes more than `mostGainDb`, so a near-silent track is not raised into noise.
+// The whole mix takes one gain, then a true-peak limiter: nothing in it moves against the rest. The gain is the one that
+// brings all but the effects to `loudness`, so a sound effect added or taken away leaves the speech at its level. Without a
+// measurable loudness there (effects alone, silence) there is none, and none takes more than `mostGainDb`, so a near-silent
+// track is not raised into noise.
 struct MixOptions {
     double loudness = -14;     // LUFS, integrated
     double truePeakDb = -1;    // dBTP, before the audio codec
     double mostGainDb = 30;
 };
 
+// Leaves what a vector grows by as it is: a long track is as much memory as a film's pictures, and is written in parallel.
+template <class T>
+struct Unfilled : std::allocator<T> {
+    template <class U>
+    struct rebind {
+        using other = Unfilled<U>;
+    };
+    using std::allocator<T>::allocator;
+    template <class U>
+    void construct(U* p) noexcept { ::new (static_cast<void*>(p)) U; }
+    template <class U, class... A>
+    void construct(U* p, A&&... a) { ::new (static_cast<void*>(p)) U(std::forward<A>(a)...); }
+};
+using Samples = std::vector<float, Unfilled<float>>;
+
 struct Mix {
-    std::vector<float> samples;  // interleaved, 48 kHz
+    Samples samples;             // interleaved, 48 kHz
     uint32_t channels = 1;       // 2 when a stem has more than one
-    double loudnessIn = -1e9, loudness = -1e9;  // LUFS before and after; -1e9 for silence
+    double loudnessIn = -1e9;    // LUFS of all but the effects before the gain; -1e9 for silence
+    double loudness = -1e9;      // LUFS of the whole mix
     double gainDb = 0;           // the one gain
     double limitedDb = 0;        // the most the limiter took, <= 0
+    std::vector<double> played;  // seconds each stem's file had for its place
     uint64_t frames() const { return samples.size() / channels; }
 };
 
@@ -46,18 +70,23 @@ struct Mix {
 bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions&, Mix* out, std::string* error,
          const std::string& ffmpeg = pinnedTool("ffmpeg"));
 
-// Encodes a mix as the sound track assemble() copies: `output` ends in .m4a (AAC, for an .mp4) or .mka (FLAC, for an
-// .mkv). Always two channels.
+// Decodes a sound into the form mix() reads in place, a WAV of 32-bit floats at the mix's rate: for a file used again.
+bool decodeSound(const std::string& file, const std::string& wav, std::string* error,
+                 const std::string& ffmpeg = pinnedTool("ffmpeg"));
+
+// Encodes a mix as the sound track assemble() copies: `output` ends in .aac (AAC in ADTS, for an .mp4) or .mka (FLAC, for
+// an .mkv). Always two channels.
 bool encodeSound(const Mix&, const std::string& output, std::string* error,
                  const std::string& ffmpeg = pinnedTool("ffmpeg"));
 
 struct AssemblyRequest {
     // The encoded chunks in order, each closed (its first frame a key frame, nothing in it referring outside it, its
-    // frames in presentation order) and of one codec, size and set of codec parameters: MP4, Matroska, or an HEVC
-    // elementary stream (.hevc), which gets kVideoTags.
+    // frames in presentation order) and of one codec, size and set of codec parameters. For an .mp4 HEVC elementary
+    // streams (Annex B), which get the tags of `output_transform`; for an .mkv files that ffmpeg reads.
     std::vector<std::string> chunks;
     uint64_t frames = 0;          // of all of them together
     Rate rate;
+    ir::OutputTransform output_transform = ir::OutputTransform::Srgb;  // of the chunks' samples; an .mkv is sRGB
     std::string sound;            // encodeSound's; empty: no audio track
     uint64_t soundSamples = 0;    // its length at 48 kHz (Mix::frames)
     std::string output;           // .mp4 or .mkv; written beside it and renamed over it at the end
@@ -65,8 +94,8 @@ struct AssemblyRequest {
 };
 
 // Joins the chunks and the sound into `output`. Frame n is stamped n / rate, whatever the chunks' own clocks say (in
-// Matroska to its 1 ms). The file is read back before it takes its name: the frame count, every timestamp and the
-// audio's length must be what was asked. False, with the reason and `output` as it was, otherwise.
+// Matroska to its 1 ms), and the frames and the sound are as many as was asked: an .mp4's index is written here, and an
+// .mkv, ffmpeg's, is read back before it takes its name. False, with the reason and `output` as it was, otherwise.
 bool assemble(const AssemblyRequest&, std::string* error);
 
 }  // namespace palladion::media

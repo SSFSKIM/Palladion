@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "frame_keys.h"
+#include "palladion/render/source/package.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/hash.h"
@@ -24,14 +26,17 @@ struct ChunkMaker {
   std::string backend, device;
   std::string stream;  // streamSettings: files of equal streams join
   media::VideoFormat format;
-  eval::Shutter shutter;  // as it is drawn
+  render::source::Blur blur;  // as it is drawn
 };
 
 struct ChunkFile {
-  std::int64_t first = 0, count = 0;  // frames
+  std::int64_t first = 0, count = 0;  // frames of its package
   std::filesystem::path path;         // where it goes; its directory is there
   std::span<const ir::Hash> keys;     // of its frames: equal ones show the same picture
   std::vector<W::ChunkFrameSource> sources;  // where each frame came from: draw() writes it
+  std::uint32_t package = 0;          // of the request's
+  // Where not empty, `count` frames each made of two pictures (mixed.h), and `first` and `package` say nothing.
+  std::span<const W::MixedFrame> mixed;
 };
 
 struct ChunkCounts {
@@ -41,6 +46,7 @@ struct ChunkCounts {
 
 struct ChunkOrder {
   std::span<ChunkFile> files;  // at least one
+  std::span<const PackagePlan> plans;  // by package; null for one that no file is of
   bool cache = true, cache_write = false;
   // Called on draw()'s thread for each file once it is whole, in any order, but the first before make_room is asked. The
   // backend had reported no error by then, and the file stays good whatever comes after it.
@@ -62,13 +68,30 @@ class ChunkPath {
   virtual ChunkCounts draw(const ChunkOrder&, ir::Diagnostics&) = 0;
 };
 
+struct ChunkPackage {
+  PackageFile file;
+  PackageFacts facts;
+};
+
 struct ChunkAsk {
   const JobRequest& q;
   const char* job;  // which opens the messages
-  const dl::PackageFrames& package;
+  std::span<const ChunkPackage> packages;  // at least one, all at one rate; the present renderer takes one
   const W::RenderSettings* settings;
   std::string sink;  // "hardware" or "readback"
+  std::uint32_t bits = 8;  // of the video's samples: 8, 10 for the loop's hardware sink alone, or 0 for path_of's choice
+  bool mixed = false;      // some of its frames are made of two pictures: the loop's alone
+  bool passages = false;   // it is a shot of a film that has such frames
 };
+// Whether the loop is the first asked for a request that names no renderer.
+struct Usual {
+  bool needed = false;             // it alone draws what a package holds, or the bits asked for
+  bool cache_write = false;        // the frame cache is the present renderer's
+  bool sooner_by_present = false;  // of every package
+  // A passage takes both its pictures from the loop, and is refused beside a shot of the other's: time is no reason here.
+  bool passages = false;
+};
+inline bool the_loops(const Usual& u) { return u.needed || !(u.cache_write || (u.sooner_by_present && !u.passages)); }
 std::unique_ptr<ChunkPath> present_chunks(const ChunkAsk&);
 std::unique_ptr<ChunkPath> loop_chunks(const ChunkAsk&);
 

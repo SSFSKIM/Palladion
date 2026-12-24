@@ -24,7 +24,7 @@ inline std::vector<ir::Hash> digests(SceneWorkers& workers, std::int64_t first, 
       continue;
     }
     ir::Diagnostics diag;
-    const auto shown = workers.describe(first + k, shutter, diag);
+    const auto shown = workers.describe(first + k, {shutter}, diag);
     if (!shown) throw std::runtime_error("frame " + std::to_string(first + k) + " has no description");
     out[k] = scene::sections_digest(*shown);
   }

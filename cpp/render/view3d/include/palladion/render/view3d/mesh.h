@@ -9,17 +9,26 @@
 
 namespace palladion::render::view3d {
 
-// What the range of a packed mesh holds: its vertices, then its indices from `index_offset` on.
+// What the range of a packed mesh holds: its vertices, then its indices from `index_offset` on, then what images on it lie
+// by, for each of its vertices.
 struct PackedMesh {
+  struct Skin {
+    std::uint32_t uv = 0, uv2 = 0;  // two floats a vertex, in words from the range's start; 0 for none
+    std::uint32_t tangent = 0;      // four
+    std::uint32_t words = 0;        // of the whole range
+  };
   std::uint64_t index_offset;
   std::uint32_t index_count;
   regions::Box bounds;
+  Skin skin;
 };
 PackedMesh packed_mesh(const loop::ResidentLayout&);
 
 // The packed meshes of these resources, each named once. `resources` is kept while anything may load them again, so it
 // owns what it reads. A resource that is no mesh is refused by its name: here when it is first named, by
 // std::runtime_error.
-std::shared_ptr<const loop::ResidentSet> resident_meshes(loop::ResidentStore&, std::vector<ir::Hash>, const ResourceFn& resources);
+/// The meshes, and after them what else the frame reads (`also`): a frame reads one set.
+std::shared_ptr<const loop::ResidentSet> resident_meshes(loop::ResidentStore&, std::vector<ir::Hash>, const ResourceFn& resources,
+                                                         std::vector<loop::ResidentRequest> also = {});
 
 }  // namespace palladion::render::view3d

@@ -58,6 +58,7 @@ import math
 import numpy as np
 
 from palladion import expr as X
+from palladion.mobject.lag import lagged
 from palladion.rate import smooth
 
 from ._base import ManimAnimation
@@ -243,7 +244,7 @@ class _PointwiseWarp(ManimAnimation):
                 "copies it when the animation begins: where the timeline changed mob before this animation, make "
                 "the same changes on the copy before mapping it (after `mob.animate.shift(v)`, "
                 "`target = mob.copy().shift(v)`)", *self.site)
-        return warped(self, self.mobject.family_members_with_points())
+        return lagged(self.mobject, warped(self, self.mobject.family_members_with_points()), self.lag_ratio)
 
     def _remedy_map(self) -> str:
         """The map, as the call that applies it to a copy's members (the smoothing refusal)."""
@@ -284,9 +285,8 @@ class _PointwiseWarp(ManimAnimation):
                                       "warp with a Homotopy, whose map Manim applies at every frame")
         image = captured(self._image)
         path = path_map(image, self.path_arc, self._sign)
-        n = len(members)
-        for i, member in enumerate(members):
-            def fn(p, x, y, i=i, member=member):  # the traced path, its progress the member's alpha
+        for member, i, n in members:
+            def fn(p, x, y, i=i, n=n, member=member):  # the traced path, its progress the member's alpha
                 return point_map(path, member, x, y, {2: self.alpha(p, i, n)}, type(self).__name__)
 
             compiler.warp(member.node, fn, during=compiler.clock(self))
