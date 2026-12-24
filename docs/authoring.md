@@ -670,8 +670,13 @@ scene.play(look.animate.set(amount=.8))
 | put changing numbers in a line of words that stands still | `P.Readout("angle ", P.DecimalNumber(v.value, num_decimal_places=0, value_range=(0, 180)), "°")` |
 | show one changing number | `P.DecimalNumber(v.value, value_range=(0, 100), edge_to_fix=P.RIGHT)`; placed in an area or given to a `Flex`, it keeps the room of its widest value, and its digits stand still as it counts |
 | set text on a background | `P.Text(...).add_background_rectangle()`; for a number `include_background_rectangle=True` |
-| make a table or a matrix | `P.Table(rows, col_labels=[...])`, `.get_rows()`, `.get_cell((2, 1))`; `P.Matrix(rows)`, `.get_entries()`, `.get_columns()`; for a list to reveal by rows, `P.Grid(*cells, columns=2)` |
+| make a table or a matrix | `P.Table(rows, col_labels=[...])`, `.get_rows()`, `.get_cell((2, 1))`, drawn on by `scene.play(table.create())`; `P.Matrix(rows)`, `.get_entries()`, `.get_columns()`; for a list to reveal by rows, `P.Grid(*cells, columns=2)` |
 | set a typeface, a file of your own too | `P.set_theme(font="fonts/Outfit", number_font="fonts/Mono.ttf")` for the scene, `P.Text("…", font="fonts/Recoleta.otf", weight=600)` for one text; a folder holds a family's weights |
+| style words within a text | `P.Text("the whole truth", t2c={"whole": P.YELLOW}, t2w={"truth": P.BOLD})`, or tags: `P.MarkupText('the <b>whole</b> truth, x<sup>2</sup>')`; later `text.select("whole")` is those letters |
+| set several lines | `P.Text("one\ntwo", align="right")`; as lines to act on, `p = P.Paragraph("one", "two", alignment="center")`, `p[1]` |
+| show a program | `code = P.Code("sort.py")`, or `P.Code(code_string="...", language="python")`; `code.line(3)`, `code.select("pivot")`, `code.band(2, 4)` a strip over lines, `code.animate.focus(3)` dims the others |
+| change a program | `new = code.with_code("...")`, `P.ReplacementTransform(code, new)`: what stays moves, the rest fades |
+| type a text | `P.TypeWithCursor(text)` with a bar, `P.UntypeWithCursor(text, typed.cursor)` back; `P.AddTextLetterByLetter(text)`, `P.AddTextWordByWord(text)`; of a program its `code.code_lines` |
 | **Equations** | |
 | take a part | `P.MathTex("a^2", "+", "b^2")[0]`, one part for each string, or for each `{{…}}` in one string (with a space before it); `eq.select_tex("b^2")` anywhere, inside a fraction too |
 | colour, frame, point at a part | `eq[0].set_color(P.RED)`, `P.SurroundingRectangle(eq[0], buff=.1)`, `P.Indicate(eq.select_tex("b^2"))` |
@@ -688,6 +693,9 @@ scene.play(look.animate.set(amount=.8))
 | cut holes, moving ones too | `P.Cutout(plate, hole)` |
 | draw through measured points | `ax.plot_line_graph(xs, ys)` |
 | draw a grid | `P.NumberPlane()` |
+| show a flow | `lines = P.StreamLines(lambda p: ...)`, `scene.play(lines.create())`; running, `lines.start_animation(flow_speed=1.5)` until `scene.play(lines.end_animation())` |
+| show chances as areas | `space = P.SampleSpace()`, `space.divide_horizontally(p.value)`, `space[0].divide_vertically(q.value)`; by a tracker's value the parts and their braces follow it |
+| run a coloured line round a thing | `scene.add(P.AnimatedBoundary(card, colors=[P.BLUE, P.YELLOW]))` |
 | bend a grid | `plane = P.NumberPlane(...).prepare_for_nonlinear_transform()`, `P.ApplyPointwiseFunction(f, plane)`; back: `P.Transform(plane, flat)` with `flat = plane.copy()` made before |
 | fill or stroke with a gradient, light a scene | `fill_color=P.LinearGradient(a, b)`, `P.RadialGradient(a, (a, 0))`, `blend="screen"`: [above](#paint-with-light) |
 | give a shape paper, cloth, a photograph, a brush's texture | `fill_color=P.ImagePaint("paper.png", width=3)`: [above](#paper-cloth-a-photograph-on-a-shape) |
