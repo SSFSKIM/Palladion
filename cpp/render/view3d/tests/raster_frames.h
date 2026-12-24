@@ -266,6 +266,7 @@ struct Ask {
   FusedOutput form = FusedOutput::Rgba8;
   U width = 128, height = 72, steps = 1;
   A dispatch_ns = 0;
+  A slot_bytes = 0;    // the most that a slot holds, where not the device's
   bool fused = true;  // off: every link by itself
   bool ids = false;
   bool two_views = false;  // a moving shutter by engine.shutter (shutter.h)
@@ -334,6 +335,7 @@ inline void preset_of(const gpu::Device& d, const RegistrySnapshot& reg, const A
     p->tuning->entries.push_back(std::move(t));
   };
   if (ask.dispatch_ns) tune("dispatch_ns", ask.dispatch_ns);
+  if (ask.slot_bytes) tune("slot_bytes_limit", ask.slot_bytes);
   tune("unfused", !ask.fused);
   for (auto& line : p->class_preferences)
     if (line->node == kShutter) line->implementations = {ask.shutter};

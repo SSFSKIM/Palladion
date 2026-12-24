@@ -17,6 +17,15 @@ graph::Implementation member(const graph::Implementation& like, ViewStorage stor
 /// The fewest nodes that hold what the tiles of each part asked for, and let few of them ask twice: the counter that all
 /// share is the one every core waits for. At most four times what was asked for, however uneven.
 std::uint64_t nodes_needed(std::span<const std::uint64_t> asked);
+/// In how many bands a frame is drawn that wants room for `wanted` nodes over all of them, and the room of one of them,
+/// which holds at most `most_bytes` (0: no limit). A fourth more of them than would do if all rows had as many layers; none
+/// where kMostBands are too few.
+struct Bands {
+  std::uint32_t count;
+  std::uint64_t nodes;
+};
+inline constexpr std::uint32_t kMostBands = 8;
+Bands bands_of(std::uint64_t wanted, std::uint64_t most_bytes);
 }  // namespace tile_step
 
 namespace parts {
