@@ -187,5 +187,5 @@ void csFindSurfaces(uint3 t : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
 [numthreads(64, 1, 1)]
 void csFindLeft(uint3 t : SV_DispatchThreadID) {
     int2 p;
-    if (leftPixel(g.left, t.x, p)) find(p);
+    if (leftPixel(g.left, t.xy, p)) find(p);
 }

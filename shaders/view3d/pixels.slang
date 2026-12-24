@@ -49,7 +49,7 @@ void resolvePixel(int2 p, bool alone = false) {
 [numthreads(64, 1, 1)]
 void csLeftPixels(uint3 t : SV_DispatchThreadID) {
     int2 p;
-    if (leftPixel(gRes.left, t.x, p)) resolvePixel(p);
+    if (leftPixel(gRes.left, t.xy, p)) resolvePixel(p);
 }
 #else
 #ifdef VIEW_LIT
