@@ -102,8 +102,12 @@ class Area:
         with a warning, however much that takes; one that fits keeps its size.
 
         `scene.play(mob.animate.place_in(area))` does the same in motion, from where the object is."""
+        from palladion.mobject import at_line
+
         from .fitting import place
 
+        if at_line.plays(mob, lambda: mob.animate(run_time=0).place_in(self, align, breaks=breaks)):
+            return mob
         return place(self, mob, align, breaks)
 
     @property

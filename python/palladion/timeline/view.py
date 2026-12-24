@@ -481,6 +481,14 @@ def _followed(g: Node) -> bool:
     return all(isinstance(x, X.Expr) and x.op == ExprOp.Mul and x.args[0] is neg for x in t[:2])
 
 
+def refuse_pan(scene) -> None:
+    """Refuses to move the centre of a camera that follows a value."""
+    if (g := scene.__dict__.get("_view")) is not None and _followed(g):
+        raise ValueError(
+            "The camera already follows a live centre. To pan while following, add a ValueTracker "
+            "offset to that centre and animate the offset; to zoom alone, omit move_to or shift.")
+
+
 def frame_changes(scene, *, center=None, height=None, factor=None, by=None, rate=None) -> list:
     """The changes that take the camera's frame from where it is when they start to
     centre `center` and height `height` (either kept where not given), as Manim's
@@ -511,10 +519,8 @@ def frame_changes(scene, *, center=None, height=None, factor=None, by=None, rate
     c1 = None if center is None else (float(center[0]), float(center[1]))
     f1 = None if factor is None else _factor(factor)
     d1 = None if by is None else (float(by[0]), float(by[1]))
-    if (c1 is not None or d1 is not None) and _followed(g):
-        raise ValueError(
-            "The camera already follows a live centre. To pan while following, add a ValueTracker "
-            "offset to that centre and animate the offset; to zoom alone, omit move_to or shift.")
+    if c1 is not None or d1 is not None:
+        refuse_pan(scene)
     if h1 is not None:
         _magnification(scene, h1)
     zooms = h1 is not None or f1 is not None

@@ -1122,14 +1122,16 @@ def test_do_cannot_edit_the_score_through_an_existing_object(pld_ir, edit):
     assert s.requests == []
 
 
-def test_a_saved_scene_add_is_still_a_scene_edit_in_a_do(pld_ir):
+def test_a_scene_add_in_a_do_happens_there(pld_ir, tmp_path):
     d, extra = dot("d"), dot("extra")
     d.add_updater(_runner(SimpleNamespace(v=1.0)))
     s = Scene(fps=FPS)
     s.add(d)
     s.timeline = Sequential(Wait(0.2), Do(s.add, extra), Wait(0.2))
-    with pytest.raises(DiagnosticError, match="BAKE_MAKES_MOBJECT"):
-        bake.record(s)
+    baked(s)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    at = round(.2 * FPS)
+    assert [ev.drawn(f) for f in (at - 1, at)] == [["d"], ["d", "extra"]]
 
 
 def test_a_do_cannot_change_defaults_for_the_next_build(pld_ir):

@@ -49,7 +49,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp, NodeKind
 
 from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, played
-from .composition import AnimationGroup, Succession, _finish_of, _has_sequence, _reads_live, _written
+from .composition import AnimationGroup, Succession, _called, _finish_of, _has_sequence, _reads_live, _written
 from .fixed_points import FixedPoints
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
@@ -59,7 +59,7 @@ from . import mapped
 from . import owners
 from . import solve
 from . import moments, trails
-from .presence import PresenceMixin, _Event, _name
+from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
 from palladion.expr import Expr
 from palladion.mobject.handle import read_only_by, read_only_node, refuse_read_only
@@ -199,6 +199,8 @@ class _Write(Enum):
     PERSIST = auto()   # retain the result after the clip
     OVERRIDE = auto()  # take over until release
     OFFSET = auto()    # add the local displacement to the binding until release
+    SET = auto()       # the binding from here on (`mapped.Bindings`)
+    KEEP = auto()      # persist, in the binding: a line gives the property another one later
 
 
 class Compiler(PresenceMixin):
@@ -231,9 +233,11 @@ class Compiler(PresenceMixin):
         self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
         self._group_conflict = None
         self.maps = mapped.Maps()
+        self.bindings = mapped.Bindings(self)
         self.only = None  # the one frame this compile writes (`oneframe.OneFrame`); None: the scene
         self._linear_changes: dict[tuple, set] = {}  # (writer id, node id) -> channels sharing a pivot
         self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end, begin) per clip
+        self.bound: dict[tuple, int] = {}  # (node id, property) -> how many of `written` are edits of a binding, no clip
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
         self.order = 0  # the timeline's order of events, for paint slots
         self.current: Item | None = None
@@ -1289,7 +1293,10 @@ class Compiler(PresenceMixin):
         item = self.current
         if item is not None and self._is_live(node, prop, item):
             return _Write.SKIP
-        if item is None or not resumes_binding(node, prop):
+        said = None if item is None else self.bindings.at(node, prop, item)
+        if said is not None and (said.sets or not said.live):
+            return _Write.SET if said.sets else _Write.KEEP if said.later else _Write.PERSIST
+        if said is None and (item is None or not resumes_binding(node, prop)):
             return _Write.PERSIST
         writers = by or (item,)
         moves = by is not None and any(mapped.maps(w, prop) for w in writers)
@@ -1521,6 +1528,16 @@ class Compiler(PresenceMixin):
         if prop is None:
             return any(nid == id(node) and xid in scope for nid, _, xid in live)
         return any((id(node), prop, xid) in live for xid in scope)
+
+    def followed(self, node: Node, item: Item) -> list[str]:
+        """The properties of `node` that follow an expression when `item` plays: those it was made with (`_followed`),
+        unless a line has given them another value since, and those a line gave one to follow (`mapped.Bindings`)."""
+        made = _followed(node)
+        given = [p for (nid, p) in self.bindings.of if nid == id(node)]
+        if not given:
+            return made
+        said = {p: self.bindings.at(node, p, item) for p in dict.fromkeys([*made, *given])}
+        return [p for p, at in said.items() if (p in made if at is None else at.live)]
 
     def freeze_unwritten(self) -> None:
         """Holds the followed properties a suspending leaf's frozen nodes have and it does
@@ -1762,7 +1779,7 @@ class Compiler(PresenceMixin):
             for n in self._expression_holds(item).values():
                 if not self._suspends(item, iv, n):  # brief, or a read-only node's follow (its owner's)
                     continue
-                for prop in _followed(n):
+                for prop in self.followed(n, item):
                     if prop == "z_index" or (live and self._is_live(n, prop, item)):
                         continue
                     if prop == "geometry" and not self._moves_during(n, item):
@@ -1947,7 +1964,8 @@ class Compiler(PresenceMixin):
                     planar=c.level or c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]),
                     by=c.by)
         site = self.current.site if self.current is not None else None
-        if c.tween is not None and not relative and mode is not _Write.MAP:
+        inside = mode in (_Write.MAP, _Write.SET, _Write.KEEP)  # the edit is the binding's, no clip
+        if c.tween is not None and not relative and not inside:
             start, end, rate = c.tween
             clip = node.tween(c.prop, start=start, to=end, during=interval, rate=rate, release=release, site=site)
             self._exprs(clip)
@@ -1974,13 +1992,14 @@ class Compiler(PresenceMixin):
                                  f"{len(out)}")
             return out
 
-        if mode is _Write.MAP:
-            self.maps.record(self, c, interval, fn)
+        if inside:
+            self.maps.record(self, c, interval, fn, mode.name)
+            self.bound[id(node), c.prop] = self.bound.get((id(node), c.prop), 0) + 1
         else:
             clip = self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
             if relative:
                 self.maps.offsets.append((node, clip, clip.expr and delta))  # `fn` leaves delta where it is traced
-        self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
+        self._clip_written(node, c.prop, c.by, None if release and mode is not _Write.KEEP else (lambda cur: fn(1.0, *cur)))
 
     def _comes_back(self, c: Change) -> None:
         """Notes that a paint which follows a value shows it again when `c` ends (`_say_what_comes_back`), where
@@ -2418,7 +2437,7 @@ class Compiler(PresenceMixin):
         while n is not None:
             chain.append(n)
             n = n.parent
-        if any(_follows(x, prop) for x in chain for prop in ("translation", "rotation", "angle", "scale")):
+        if any(p in _PLACE for x in chain for p in self.followed(x, item)):
             return True
         ids = {id(x) for x in chain}
         mine = set()  # item, the groups that hold it and the members it holds
@@ -2455,7 +2474,8 @@ class Compiler(PresenceMixin):
     def recorded(self, node: Node, prop: str) -> bool:
         """Whether every clip on this property was recorded by the timeline,
         including clips written inside a group but not a raw core tween."""
-        return len(node.clips(prop)) == len(self.written.get((id(node), prop), ()))
+        key = id(node), prop
+        return len(node.clips(prop)) == len(self.written.get(key, ())) - self.bound.get(key, 0)
 
     def stepped_over(self, clip, clock, start, end, site) -> None:
         """An updater's clip runs from `start` to `end`, points of its schedule (`clock`)."""
@@ -2584,7 +2604,8 @@ class Compiler(PresenceMixin):
         return out
 
     def _touch(self, node: Node) -> None:
-        self.touched.setdefault(id(node), (node, self.current))
+        if id(node) not in self.touched or _at_line(self.touched[id(node)][1]):
+            self.touched[id(node)] = node, self.current
         self._enroll(node)
 
     def _enroll(self, node: Node) -> None:
@@ -2672,7 +2693,7 @@ class Compiler(PresenceMixin):
                     beside = "" if self.before(others[0], a) else (
                         " Or, to stretch it first: " + self.put_in_order(a, others[0]))
                     raise NotImplementedError(
-                        f"{type(a).__name__} stretches {_name(node)} unevenly, and {type(others[0]).__name__} turns "
+                        f"{_called(a)} stretches {_name(node)} unevenly, and {_called(others[0])} turns "
                         "it: along the scene's axes the stretch of a turned node is a shear, which a node's transform "
                         "cannot hold. Stretch it before the timeline (a base edit), or write the shear as a warp "
                         f"(ApplyMatrix, V5).{beside}")
@@ -2702,7 +2723,7 @@ class Compiler(PresenceMixin):
                 if later:
                     whose = "its rotation" if n is node else f"the rotation of {_name(n)}, which draws it"
                     raise NotImplementedError(
-                        f"{type(a).__name__} {what.format(_name(node))}, and {type(later[0]).__name__} writes "
+                        f"{_called(a)} {what.format(_name(node))}, and {_called(later[0])} writes "
                         f"{whose}, which may turn it out of the plane, before it or beside it: that change of a "
                         "node turned out of the plane is not available yet (its angle would turn it about its own "
                         "normal, its depth scale stretch it along a tilted axis). Make the change before the "
@@ -2722,8 +2743,8 @@ class Compiler(PresenceMixin):
 
         def refuse(inner, node, outer, owner, what):
             raise NotImplementedError(
-                f"{type(inner).__name__} {what[0].format(_name(node))}, drawn inside {_name(owner)}, and "
-                f"{type(outer).__name__} {what[1].format(_name(owner))}: through the owner's transform the member's "
+                f"{_called(inner)} {what[0].format(_name(node))}, drawn inside {_name(owner)}, and "
+                f"{_called(outer)} {what[1].format(_name(owner))}: through the owner's transform the member's "
                 "change is a shear, which its node cannot hold. Change the member first in a Sequential, or animate "
                 "the owner")
 
@@ -3316,6 +3337,9 @@ def _function_reads(node: Node) -> list[str]:
         if got not in out:
             out.append(got)
     return out or ["what it reads"]
+
+
+_PLACE = frozenset(("translation", "rotation", "angle", "scale"))
 
 
 def _bends_at_its_end(warp) -> bool:

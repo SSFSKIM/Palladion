@@ -96,7 +96,7 @@ from palladion.core import Text as CoreText
 from palladion.expr import Expr, Type, call_site
 from palladion.glyphs.structure import ask_structure
 from palladion.glyphs.typeset import _restore, _snapshot
-from palladion.mobject import plain_reads
+from palladion.mobject import at_line, plain_reads
 from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
@@ -961,6 +961,7 @@ class DecimalNumber(SingleStringMathTex):
         # new base value would show from the first frame.
         taken = next((h for h in (self, *self._companions(), *(self._glyphs or ())) if is_taken(h)), None)
         if taken is not None:
+            at_line.stop()
             raise NotImplementedError(
                 f"{type(self).__name__} showing {self._describe()}: its value is set after the timeline took "
                 f"{'it' if taken is self else repr(taken)}, which would show the new value from the first frame: "
@@ -968,6 +969,7 @@ class DecimalNumber(SingleStringMathTex):
                 "before the timeline names it")
         if self.__dict__.get("_follow") is not None:  # the value tracker's base
             if is_taken(self._follow.value):
+                at_line.stop()
                 raise NotImplementedError(
                     f"{type(self).__name__} showing {self._describe()}: its value is set after the timeline took its "
                     "value tracker, which would show the new value from the first frame: change it on the timeline "

@@ -719,17 +719,15 @@ def test_a_captured_control_follows_its_driver_only_until_the_cut(pld_ir):
     assert pose == pytest.approx(.9)
 
 
-def test_an_implicit_control_cannot_rewrite_the_base_used_for_a_snapshot():
+def test_an_implicit_control_set_at_a_line_leaves_the_film_before_it():
     t = P.ValueTracker(.25)
     a = P.Dot((t.value, 0, 0))
     s = P.Scene(fps=10)
     s.add(a)
     s.wait(.5)
     assert a.get_x() == pytest.approx(.25)
-    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
-        t.set_value(.8)
-    s.play(t.animate.set_value(.8))
-    assert a.get_x() == pytest.approx(.8)
+    t.set_value(.8)
+    assert a.get_x() == pytest.approx(.8) and t.node.base("value")[0] == .25
 
 
 def test_unknown_background_paint_refuses_only_its_own_opacity():
@@ -837,8 +835,8 @@ def test_a_mixed_selection_does_not_take_an_offstage_control(moved):
     assert isinstance(point[0], P.expr.Expr)
     s.play(P.Add(b))
     assert b.get_x() == pytest.approx(3)
-    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
-        t.set_value(4)
+    t.set_value(4)  # the film's now, and set at this line
+    assert b.get_x() == pytest.approx(4) and t.node.base("value")[0] == 3
 
 
 def test_implicit_dependency_follows_the_scene_not_other_selection_members():
@@ -854,5 +852,6 @@ def test_implicit_dependency_follows_the_scene_not_other_selection_members():
     assert all(isinstance(v, P.expr.Expr) for v in point[:2])
     extra.set_value(4)
     assert a.get_x() == pytest.approx(.5)
-    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
-        t.set_value(.4)
+    assert extra.node.base("value")[0] == 4  # the film does not read it
+    t.set_value(.4)
+    assert a.get_x() == pytest.approx(.8) and t.node.base("value")[0] == .25
