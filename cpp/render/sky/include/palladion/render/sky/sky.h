@@ -14,7 +14,7 @@
 //   const Lit lit = Lit::of(description, preset);  // throws std::invalid_argument for one that cannot be drawn
 //   roots.around = [&](GraphBuilder& b, NodeRef surfaces, std::uint32_t step, bool whole, float opacity) { return lit.add(b, surfaces, step, whole, opacity); };
 //   ... build the graph, make the frame's data, then
-//   described.others = lit.contexts(graph, view, resources, formulas, kept);
+//   described.others = lit.contexts(graph, view, resources, formulas, rows, kept);
 //
 // The kinds are Vulkan's alone, on a device with rays.
 #pragma once
@@ -74,10 +74,10 @@ class Lit {
   /// `opacity`: the most of any of these surfaces: a thin veil asks fewer rays.
   std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1);
   /// The data of the nodes that are not made from the frame's own (loop::Described::others), once the graph is built.
-  /// `formulas`: the scene's, for the key views' own surfaces. `kept`: the key views' data by what they are of, for frames near one another to share.
+  /// `formulas`: the scene's, for the key views' own surfaces; `rows`: the values of the frame's tables, the key views' among them, or none. `kept`: the key views' data by what they are of, for frames near one another to share.
   using Contexts = std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>>;
   Contexts contexts(const graph::Graph&, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn&,
-                    const std::shared_ptr<const exprnodes::Package>& formulas, KeptViews&) const;
+                    const std::shared_ptr<const exprnodes::Package>& formulas, const std::shared_ptr<const rows::FrameData>& rows, KeptViews&) const;
 
  private:
   struct Key {

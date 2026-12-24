@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "palladion/eval/tables.h"
+#include "palladion/graph/graph.h"
 #include "palladion/graph/registry.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/view.h"
@@ -57,6 +58,8 @@ struct Copies {
   bool looks = false;  // whether some copies have their own
 };
 
+/// The node for a view of a description that copies something, of a picture of this size, with the tables' values that it reads.
+graph::NodeRef add_copies(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t margin);
 /// Declares the kind and its form.
 void register_copies_kind(graph::Registry&);
 void register_copies(graph::Registry&);

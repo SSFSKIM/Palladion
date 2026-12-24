@@ -324,7 +324,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::vector<loop::ResidentRequest> also;
   std::shared_ptr<rows::Residents> tables;
   std::size_t before_tables = 0;
-  const auto works = description->scene3 ? rows::works_of(*description->scene3) : std::vector<std::shared_ptr<const eval::RowWork>>{};
+  auto works = description->scene3 ? rows::works_of(*description->scene3) : std::vector<std::shared_ptr<const eval::RowWork>>{};
+  if (description->around)  // and what the views from other times show (sky.h)
+    for (const scene::KeyView& k : description->around->keys)
+      for (const auto& w : rows::works_of(*k.seen->scene3))
+        if (std::ranges::none_of(works, [&](const auto& x) { return x->hash == w->hash; })) works.push_back(w);
   try {
     if (!description->effects.empty() && shaders) also = package::pictures(*description, *shaders, resources);
     for (const auto& r : also) before_tables += r.contents.size();
@@ -356,10 +360,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // How far past the picture's edges its views reach: known where it was asked above, else the most.
   const std::uint32_t margin = data.shutter ? data.shutter->margin : scene::moving_steps(*description) > 1 ? view3d::most_margin(settings.output_height) : 0;
   roots.copies = [&](graph::GraphBuilder& b) {
-    std::vector<graph::Input> rows;
-    for (const auto& w : works) rows.push_back(graph::Input::of(b.add(rows::kKind, {graph::Value::of(w->hash)})));
-    return b.add(view3d::kCopies, {graph::Value::of(description->view->hash), graph::Value::of(description->scene3->hash), graph::Value::u32(settings.output_width),
-                                   graph::Value::u32(settings.output_height), graph::Value::u32(margin)}, {rows});
+    return view3d::add_copies(b, *description, settings.output_width, settings.output_height, margin);
   };
   graph::BuildResult built;
   try {
@@ -424,7 +425,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_);
     const std::array both{first, data.coverage ? data.coverage->residents() : nullptr};
     result->residents = store_->join(both);
-    if (lit) result->others = lit->contexts(*built.graph, data.view, resources, brought.formulas, *key_views_);
+    if (lit) result->others = lit->contexts(*built.graph, data.view, resources, brought.formulas, data.rows, *key_views_);
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
     result->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),

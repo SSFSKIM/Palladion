@@ -11,6 +11,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_sky_shaders.h"
@@ -461,6 +462,8 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
         k.formulas = twin->formulas, k.surfaces = twin->surfaces, k.scene = twin->scene, k.light = twin->light;
       } else {
         k.formulas = formula_surfaces(b, *k.seen->scene3);
+        if (std::ranges::any_of(k.seen->scene3->runs, [](const auto& p) { return p.run->copied; }))
+          k.formulas.push_back(Input::of(view3d::add_copies(b, *k.seen, (settings_.output_width + divide_ - 1) / divide_, (settings_.output_height + divide_ - 1) / divide_, 0)));
         k.surfaces = b.add(view3d::key_surfaces(divide_), {Value::of(k.seen->view->hash), Value::of(k.seen->scene3->hash), Value::u32(0)}, {k.formulas});
         k.scene = rays::add_scene(b, *k.casters);
         k.light = b.add(kKeyLight, {Value::of(through_hash(*k.seen->scene3)), Value::f32(d_->around->reach)},
@@ -483,7 +486,7 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
 }
 
 Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn& resources,
-                            const std::shared_ptr<const exprnodes::Package>& formulas, KeptViews& kept) const {
+                            const std::shared_ptr<const exprnodes::Package>& formulas, const std::shared_ptr<const rows::FrameData>& rows, KeptViews& kept) const {
   Contexts out;
   const auto hash_of_node = [&](NodeRef n) { return g.nodes()[g.resolved(n)].hash; };
   // The meshes' and the formulas' own structures too: no lamp of the frame need cast anything, or the same things.
@@ -504,7 +507,7 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
     if (moving_ && still_) own.emplace_back(moving_, *moving_at_), own.emplace_back(still_, *still_at_);
     for (const auto& [casters, node] : own) {
       regions::Producers data;
-      data.view = view, data.rays = rays_of(casters, view);
+      data.view = view, data.rays = rays_of(casters, view), data.rows = rows;
       give(node, std::make_shared<const regions::FrameContext>(d_, settings_, resources, std::move(data)));
     }
   }
@@ -522,12 +525,17 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
       small.shutter_steps = 1;
       regions::Producers data;
       data.view = std::make_shared<const view3d::FrameData>(k.seen, small, resources, *view);
-      data.rays = rays_of(k.casters, data.view);
+      data.rays = rays_of(k.casters, data.view), data.rows = rows;
+      if (!data.view->view3d.list->copied.empty()) data.copies = view3d::Copies::of(data.view, 0);
       if (!k.formulas.empty()) data.expressions = exprnodes::FrameData::make(*k.seen, formulas);
       return std::make_shared<const regions::FrameContext>(k.seen, small, resources, std::move(data));
     });
     for (const NodeRef n : {*k.surfaces, *k.light}) out.emplace(hash_of_node(n), data);
-    for (const Input& n : k.formulas) out.emplace(hash_of_node(n.node), data);
+    for (const Input& n : k.formulas) {
+      out.emplace(hash_of_node(n.node), data);
+      for (const auto& port : g.nodes()[g.resolved(n.node)].inputs)  // the rows that copies stand on
+        for (const Input& part : port) out.emplace(g.nodes()[part.node.index].hash, data);
+    }
     give(*k.scene, data);
   }
   return out;
