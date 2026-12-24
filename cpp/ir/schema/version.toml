@@ -31,4 +31,4 @@
 #     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
 # 49: a stroke's width at each point of a path (PathData.widths, InlinePath.widths).
 version = 49
-fingerprint = "508e29ae34c9d5648919c2fec25008670dfbbde9bb848fc4c2e7c96165c38990"
+fingerprint = "e90d8006050f62c304f2c73f09019adb8db1284d0cd4edc2399cb8317956a6de"
