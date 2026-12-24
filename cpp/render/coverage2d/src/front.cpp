@@ -239,6 +239,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   p.uses = {{SlotRef::own(Report), gpu::Access::Read, stage}, {SlotRef::own(Found), gpu::Access::Write, stage}};
   f.passes.push_back(std::move(p));
   f.judged = {{"front passes", {Found}}};
+  f.abreast = what == What::Step;  // a shutter's steps; of layers the scratch of one serves the next (layer_sizes)
   if (layer) plan_pack(f, pc, folds);
   if (several)
     for (PassTemplate& each : f.passes) {
@@ -637,7 +638,7 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
   p.count = UINT32_MAX, p.columns = 1;
   p.points = point_samples();
   if (const U* w = &u.constants[C_WINDOW]; w[2]) p.empties = w[0] | w[1] << 16, p.flats = w[2] - w[0];
-  p.base = (u.constants[C_BASE + 3] ? u.constants[C_ROWS] + u.rows + 1 : 0) | U(ids) << 31;
+  p.base = (u.constants[C_BASE + 3] ? u.constants[C_ROWS] + u.rows + 1 : 0) | (u.constants[C_ABOVE] ? COMPOSE_ABOVE : 0) | U(ids) << 31;
   p.ends = u.constants[C_ENDS];
   const U tiles = u.constants[C_TX] * u.constants[C_TY];
   const auto draw = [&](Kernel k, U args, U list) {

@@ -108,17 +108,18 @@ def author_normals(normals, positions: np.ndarray, tri: np.ndarray) -> np.ndarra
 
 
 def per_vertex(values, what: str, each: int, vertices: int) -> np.ndarray:
-    a = numbers(values, what, each, "u, v for each position" if each == 2 else "x, y, z and 1 or -1 for each position")
+    a = numbers(values, what, each, {"values": "a number for each position", "tangents": "x, y, z and 1 or -1 for each position",
+                                     "colors": "red, green and blue for each position"}.get(what, "u, v for each position"))
     if len(a) != vertices:
-        refuse(f"Surface({what}=...) has {len(a)} rows for {vertices} positions: give one for each. A corner that lies in two "
-               "places on an image is a position written twice")
+        refuse(f"Surface({what}=...) has {len(a)} rows for {vertices} positions: give one for each" +
+               (". A corner that lies in two places on an image is a position written twice" if what.startswith("uvs") else ""))
     return a
 
 
 def with_tangents(mesh, skin, uv_set: int):
     """`mesh` and its `(uvs, uvs2, tangents)`, flat arrays, with the tangents worked out from the coordinates of `uv_set`:
-    `(positions, indices, normals, uvs, uvs2, tangents)`. The rule is MikkTSpace's, which normal maps are made by
-    (Mikkelsen 2008): at a corner the way in which u grows over its triangle, laid into the plane across the corner's
+    `(positions, indices, normals, uvs, uvs2, tangents)`, and after them whatever else `skin` has for each vertex.
+    The rule is MikkTSpace's, which normal maps are made by (Mikkelsen 2008): at a corner the way in which u grows over its triangle, laid into the plane across the corner's
     normal; a vertex has the mean over its triangles, by the corners' angles, of those whose image lies the same way
     round. A vertex between two ways round is written twice, and one of a flat mesh for each triangle."""
     positions, tri, normals = mesh[0].reshape(-1, 3), mesh[1].reshape(-1, 3).astype(np.int64), mesh[2].reshape(-1, 3)
@@ -160,7 +161,8 @@ def with_tangents(mesh, skin, uv_set: int):
     t[lost] = _unit(np.cross(np.cross(n[lost], aside), n[lost]))
     old = [None if a is None else a.reshape(-1, k)[source].reshape(-1) for a, k in ((skin[0], 2), (skin[1], 2))]
     return (positions[source].reshape(-1), name.astype(np.uint32).reshape(-1), normals[source].reshape(-1) if len(normals) else mesh[2],
-            *old, np.column_stack([t, turn]).reshape(-1))
+            *old, np.column_stack([t, turn]).reshape(-1),
+            *(None if a is None else a.reshape(len(positions), -1)[source].reshape(-1) for a in skin[3:]))
 
 
 def crease_angle(crease) -> float:
