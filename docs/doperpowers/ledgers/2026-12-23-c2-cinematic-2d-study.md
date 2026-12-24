@@ -2,7 +2,7 @@
 
 A study for `C2` in `docs/doperpowers/specs/2026-12-05-phase1-studio-visual-core.md`, made on 2026-12-23 after the owner raised the bar from "Kurzgesagt-class" to "how cinematic 2D animations would need". The owner had just named four kinds of film to hold it up beside: lit and painterly (Klaus), living hand-drawn line (Wolfwalkers, Ghibli), bold graphic action (Spider-Verse, Arcane's 2D effects), refined design in motion.
 
-**Status:** the owner judged the clips on 2026-12-24: three of the four shots reach the bar, the painterly one does not (last section). It is being made again.
+**Status:** the owner judged the clips on 2026-12-24: all four shots reach the bar (last section).
 
 ## In short
 
@@ -138,17 +138,18 @@ Names are proposals; `C3` settles them.
 
 ## The owner's answers
 
-On 2026-12-24, by choosing among options. The options' wording is the study's; the owner added no words.
+On 2026-12-24, by choosing among options. The options' wording is the study's; the owner's own words are in quotation marks where there are any.
 
 | Asked | Chosen |
 |---|---|
-| Which shots reach the bar | "Storm at the lighthouse", "Noon in Syene", "Shadow to diagram". **Not** "Scholar by lamplight" |
+| Which shots reach the bar | All four. The scholar was first left out and then restored, in the owner's words: "scholar in [...] 0-the-film.mp4 is great. this does reach the bar. this is what I'd call good. [...] first version well met the bar (as an instance)" |
 | Which look is finished first; all four will be built | "Painterly light" |
 | The style of Phase 1's illustrated video, planned as "Kurzgesagt-like" | "Painterly + design": scenes lit and painted, explanations like the diagram shot |
 | Whether the engine gets the camera and finish shown on shots 2 and 3, at about 5 ms a frame at 1080p and 20 ms at 4K on an L4 where a shot uses it | "All four": camera and lens first, then motion blur, then light above white and the finish. Drawn figures stay sharp while scenery blurs, a default the owner did not object to |
 
 **What follows:**
 
-- Shots 1, 3 and 4 are targets. They are development scenes too, so whatever is tuned on them is judged on others.
-- **The look that comes first has a direction and no target yet.** Of four stills of the same moment (drawn light, oil, line and gouache, chalk) the owner chose "Drawn light" on 2026-12-24: clean shapes with lamplight laid over them as a few large shapes, sharp in one place and soft in another, the light following the lamp. Shot 2 is being made again in it and goes back to the owner; nothing should be tuned to match the old one. The needs it named (painted pictures as layers, light shapes on a part, bent drawings) stand until a better shot changes them.
-- The likely fault, by this study's own finding: the scholar's light is computed from a rough form of him and roughened with brush marks, which is the way Klaus's makers tried and dropped. Beside a painted room he reads as a cut-out with texture on it. Asked what they saw, the owner picked all four things offered: the light on him, the drawing of him, his movement ("it doesn't read as acting"), and the whole picture, room and colours included. Nothing of that clip is a reference any more.
+- All four shots are targets. They are development scenes too, so whatever is tuned on them is judged on others.
+- **The painterly look, which comes first, has the scholar as its target,** and with him the way he is lit. A remake in another manner (light painted by hand for each place of the lamp) was begun while his shot stood as refused, and dropped on the owner's word: "the reamke is much more wierd [...] original one was great".
+- **His light is computed, and that is good enough for the bar.** Each part has a rough form of balls and tapered capsules between the rig's marks; the lamp's place against it gives one value a pixel; that value reads a palette of shade, warm seam, light and hot light, through an edge of grain that is wide on round forms and narrow on tight ones; brush marks stick to the part, and what stands in front throws a hard shadow (`src/s2_light.py`). This study had taken Klaus's makers' word that such light must be drawn by hand. For an author the computed way is also the shorter one: a lamp and the marks a rig has anyway, with no second painting.
+- Row 5 of the table of what the engine lacks should be read so: the light's *value* may come from a form and a lamp as well as from a drawn shape; what both need is the palette read through a grained edge, and the part's own coordinates.
