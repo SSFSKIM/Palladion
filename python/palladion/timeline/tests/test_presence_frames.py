@@ -344,22 +344,6 @@ def test_removes_is_asked_only_after_the_animation_planned(nested) -> None:
     assert asked and all(asked)
 
 
-def test_replaces_is_asked_once_in_a_compile() -> None:
-    asked: list = []
-
-    class Once(TL.Animation):
-        def replaces(self):
-            asked.append(self)
-            return []
-
-    s = TL.Scene(fps=FPS)
-    x = P.Square(key="x")
-    s.add(x)
-    s.timeline = TL.Sequential(Once(x, run_time=1), TL.Wait(1))
-    s.to_wire()
-    assert len(asked) == 1
-
-
 class Check(TL.Animation):
     """`_prepare` makes state that `_check` consumes, reading a time expression as a float."""
 

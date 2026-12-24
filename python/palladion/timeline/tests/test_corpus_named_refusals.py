@@ -166,7 +166,7 @@ def test_a_succession_whose_clock_maps_a_morph_names_the_sequential_which_builds
 
 def test_a_drawable_held_twice_names_its_copy_which_builds() -> None:
     from palladion.morph.family import DuplicateMember
-    from palladion.timeline.owners import OwnerRefused
+    from palladion.ir.diagnostics import DiagnosticError
 
     def case(copies: int, *, independent=False):
         s = Scene(fps=30)
@@ -203,9 +203,8 @@ def test_a_drawable_held_twice_names_its_copy_which_builds() -> None:
     # A different ambiguity remains in the prefix: the same square
     # cannot be replaced twice simultaneously and then addressed as a
     # member. Use an independent square for the second transform too.
-    with pytest.raises(OwnerRefused, match="slots cannot be resolved") as err:
+    with pytest.raises(DiagnosticError, match="one thing goes over to one"):
         case(2)[0].to_wire()
-    assert err.value.kind == "unresolved"
     case(2, independent=True)[0].to_wire()
 
 

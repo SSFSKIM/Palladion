@@ -1,0 +1,325 @@
+"""What stands for an object at a moment of the film, and who is in a group then.
+
+From where `ReplacementTransform(a, b)` begins, `b` stands for `a`, until `a` is brought on again by name. A script's
+names, its groups and what follows an object all ask that here, at the moment an action begins: the compile by the times
+it has worked out (`lens.py`), the script by the plays before its line (`script_state.py`).
+
+**A place in a group** that `b` took over is `b`'s from then on, on the screen or off. **A name**, and what is given to a
+group after the replacement, means `b` while that is on the screen, and else `a`; and `a` itself for what brings it on or
+takes it off as `scene.remove` does.
+
+**Several at once** (`ReplacementTransform(VGroup(a, c), b)`): where the two sides have as many members each goes over to
+its own. Else a group that holds all that went has `b` at the first one's place, and one that holds some of it keeps the
+rest, and no action can say what it means there while `b` is on the screen. A group that has `b` already stays as it is.
+
+**At one moment** each replacement finds what was there before it, so `R(a, b)` beside `R(b, c)` sends each on by one, and
+all else that begins then finds what they brought.
+"""
+
+from __future__ import annotations
+
+import bisect
+from dataclasses import dataclass, field
+
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.membership import members_now
+
+
+class WhichOne(DiagnosticError, NotImplementedError):
+    """An action on what stands for two things at once (MANIM_FORM_UNSUPPORTED)."""
+
+
+@dataclass(eq=False, slots=True)
+class Change:
+    """`target` takes the place of `source`, by `item`, which the script made at `line`; with no source it only comes on
+    by its name. The rest is worked out from who stood where before it (`Members.take`)."""
+
+    item: object
+    source: object
+    target: object
+    line: int
+    pairs: bool = True  # whether its members go over to the target's, where there are as many
+    over: dict = None  # id of what goes -> what takes its place
+    went: list = field(default_factory=list)  # the same as `(what goes, what takes its place)`
+    several: tuple = ()  # (the ids of what goes and draws, the ids of that and of what holds it, what takes its place)
+    came: frozenset = frozenset()  # the ids of what is on the screen by its own name from here on
+
+
+class Moment:
+    """The changes that begin at one time."""
+
+    def __init__(self):
+        self.changes: list[Change] = []
+        self.over: dict[int, Change] = {}  # id of what goes -> the change by which it goes
+        self.came: frozenset = frozenset()
+
+
+@dataclass(eq=False, slots=True)
+class Place:
+    """A place in a group: what stands there, the places it took over, by what change, and what stood there until what
+    had been there before it came back by its name. `given`: by a name that meant this already."""
+
+    h: object
+    was: tuple = ()
+    by: Change = None
+    beside: object = None
+    given: bool = False
+
+    def ever(self):
+        """What stood here."""
+        stack = [self]
+        while stack:
+            p = stack.pop()
+            yield p.h
+            stack.extend(p.was)
+
+
+def swaps(item) -> list[tuple]:
+    """`(what goes, what takes its place)` of an animation after which another object stands for its own."""
+    from palladion.morph.fade import FadeTransform
+    from palladion.morph.matching import TransformMatchingShapes
+    from palladion.morph.transform import ReplacementTransform
+
+    from .animation import Animation
+    from .composition import AnimationGroup
+
+    if isinstance(item, (ReplacementTransform, FadeTransform, TransformMatchingShapes)):
+        return [(item.mobject, item.target_mobject)]
+    if not isinstance(item, Animation) or isinstance(item, AnimationGroup) or type(item).replaces is Animation.replaces:
+        return []
+    return [(source, h) for h, source in item.replaces()]
+
+
+def _pairs(item) -> bool:
+    """Whether what goes and what comes are taken member by member, each to its own."""
+    from palladion.morph.fade import FadeTransform, FadeTransformPieces
+    from palladion.morph.matching import TransformMatchingShapes
+
+    return isinstance(item, FadeTransformPieces) or not isinstance(item, (FadeTransform, TransformMatchingShapes))
+
+
+class Members:
+    """The changes of who stands for whom, in time. `when` is asked which of them have begun (`counts`) and whether an
+    object is on the screen (`there`), and refuses what has no answer (`refuse`)."""
+
+    def __init__(self):
+        self.moments: list[Moment] = []
+        self._of: dict[int, list[int]] = {}  # id of an object -> the moments at which it went or came
+        self._named: set[int] = set()  # the ids of what ever went
+
+    def begin(self) -> None:
+        """The changes taken from here on begin at a time of their own."""
+        self.moments.append(Moment())
+
+    def take(self, item, source, target, when) -> None:
+        """`target` in the place of `source` (None: it only comes on), from where `item` begins, asked by `when`: what
+        only comes on is taken after the replacements of its moment."""
+        now = self.moments[-1]
+        change = Change(item, source, target, vars(item).get("_made_seq") or 0, _pairs(item))
+        change.came = frozenset(_family(target, lambda x: self.members(x, when, itself=True)))
+        ids = change.came
+        if source is not None:
+            change.over, several = {}, []
+
+            def goes(s, t) -> None:
+                if id(s) in change.came:
+                    return  # it is in what comes
+                change.over[id(s)] = t
+                change.went.append((s, t))
+                a, b = self.members(s, when), self.members(t, when, itself=True)
+                if a and change.pairs and len(a) == len(b):
+                    for x, y in zip(a, b):
+                        goes(x, y)
+                elif a:
+                    those = _family(s, lambda x: self.members(x, when))
+                    several.append((frozenset(_drawn(those)) - change.came, frozenset(those) - {id(s)} - change.came, t))
+
+            goes(self.name(source, when), target)
+            change.several = tuple(several)
+            went = change.over.keys() | {k for _, those, _ in several for k in those}
+            for i in went:
+                if (other := now.over.setdefault(i, change)) is not change:
+                    when.refuse(f"puts {which(target)} in the place of what {_said(other.item)} puts {which(other.target)} in "
+                                "the place of, at the same time, and one thing goes over to one. Write "
+                                "`TransformFromCopy(a, b)` beside `ReplacementTransform(a, c)`, or start one of them later")
+            self._named |= went
+            ids = went | change.came
+        now.changes.append(change)
+        now.came |= change.came
+        k = len(self.moments) - 1
+        for i in ids:
+            if k not in (at := self._of.setdefault(i, [])):
+                at.append(k)
+
+    def touches(self, h) -> bool:
+        """Whether something that stands for `h`, or for what it holds, could be another object."""
+        return bool(self._named) and any(k in self._named for k in _family(h))
+
+    # -- the question ----------------------------------------------------------------------------
+    def name(self, h, when, *, itself: bool = False):
+        """What the name `h` means then. `itself`: to what brings it on or takes it off."""
+        if itself or id(h) not in self._named:
+            return h
+        places, lacks = self._after([Place(h)], when, group=False)
+        self._refuse_part(h, lacks, when)
+        now = places[0].h
+        return now if now is h or when.there(now) else h
+
+    def members(self, h, when, *, itself: bool = False) -> list:
+        """What is in `h` then."""
+        return [p.h for p in self.places(h, when, itself=itself)[0]]
+
+    def places(self, h, when, *, itself: bool = False) -> tuple[list[Place], list]:
+        """The places in `h` then, and `(what it holds, what took the place of that and more)` for each it holds in part."""
+        its = members_now(h)
+        if not self._named or all(id(m) not in self._named for m in its):
+            return [Place(m) for m in its], []
+        line = vars(h).get("_made_turn")
+        return self._after([Place(self.name(m, when, itself=itself), given=True) if self._went(m, line) else Place(m)
+                            for m in its], when)
+
+    def _went(self, h, line: int | None) -> bool:
+        """Whether the script had put another in the place of `h` by that line, so that `h`, given there, is a name."""
+        return line is not None and any((c := self.moments[k].over.get(id(h))) is not None and c.line < line
+                                        for k in self._of.get(id(h), ()))
+
+    def acts(self, h, when) -> list:
+        """What is in `h` for an action on all of it: refused where that is not known."""
+        places, lacks = self.places(h, when)
+        self._refuse_part(h, lacks, when)
+        out = []
+        for p in places:
+            now, other = p.h, p.beside
+            if other is not None and when.there(other) and not when.leaves(other):
+                if when.there(now):
+                    when.refuse(f"reaches {which(h)}, which held {which(now)} until {which(other)} took its place. The first is "
+                                "back, and the second is still there, so either could be meant. Name the two apart from "
+                                "the group, or take one off first")
+                now = other
+            out.append(now)
+        return out
+
+    def replaced(self, h, when) -> list | None:
+        """What stands for `h` then, where another object stands for every part of it; else None."""
+        if (now := self.name(h, when)) is not h:
+            return [now]
+        out, its = [], {id(m) for m in members_now(h)}
+        for p in self.places(h, when)[0] if its else ():
+            now = [p.h] if p.was or id(p.h) not in its else self.replaced(p.h, when)
+            if now is None:
+                return None
+            out += now
+        return out or None
+
+    # -- the walk --------------------------------------------------------------------------------
+    def _family(self, h, when, end: int) -> dict:
+        """`{id: object}` of `h` and what it holds at any depth, before the moment `end`."""
+        def its(x) -> list:
+            held = members_now(x)
+            if all(id(m) not in self._named for m in held):
+                return held
+            return [p.h for p in self._after([Place(m) for m in held], when, end=end)[0]]
+
+        return _family(h, its)
+
+    def _after(self, places: list[Place], when, *, group: bool = True, end: int | None = None) -> tuple[list[Place], list]:
+        """`places` after the changes that have begun (`end`: of those before that moment), in turn: only what is named by a
+        change is looked at."""
+        lacks, k = [], -1
+        while (k := min((n for p in places if not p.given for h in p.ever() if (n := self._next(h, k)) is not None),
+                        default=None)) is not None:
+            if end is not None and k >= end:
+                break
+            if when.counts(self.moments[k].changes[0]):
+                places, lacks = self._go(places, lacks, self.moments[k], when, group, k)
+        return places, lacks
+
+    def _next(self, h, k: int) -> int | None:
+        at = self._of.get(id(h), ())
+        i = bisect.bisect_right(at, k)
+        return at[i] if i < len(at) else None
+
+    def _go(self, places: list, lacks: list, now: Moment, when, group: bool, k: int) -> tuple[list, list]:
+        def has(target, but) -> bool:  # a group that holds it already, and keeps it
+            return group and id(target) not in now.over and any(
+                id(target) in self._family(p.h, when, k) for p in places if all(p is not q for q in but))
+
+        for p in places:
+            change = now.over.get(id(p.h))
+            if p.given or change is None or (target := change.over.get(id(p.h))) is None or has(target, [p]):
+                continue
+            those = {id(target)} | ({id(m) for m in members_now(target)} if len(p.was) > 1 else set())
+            back = p.was and all(id(w.h) in those for w in p.was)  # there and back again
+            its = p.was if back else (Place(target, (p,), change),)
+            places = [x for q in places for x in (its if q is p else (q,))]
+        for change in now.changes:
+            for went, those, target in change.several:
+                its = [p for p in places if id(p.h) in those and p.by not in now.changes and not p.given]
+                if not its or has(target, its):
+                    continue
+                if went <= {i for p in its for i in _drawn(self._family(p.h, when, k))}:
+                    one = Place(target, tuple(its), change)
+                    places = [one if p is its[0] else p for p in places if p is its[0] or all(p is not q for q in its)]
+                else:
+                    lacks = [*lacks, ([p.h for p in its], target, change)]
+        for p in places:
+            for change in now.changes if _back(p, now.came) is not None else ():
+                if id(p.h) in change.came or (back := _back(p, change.came)) is None:
+                    continue
+                if not any(id(q.h) in self._family(o.h, when, k) for q in back for o in places if o is not p):
+                    its = [Place(q.h, q.was, q.by, p.h) for q in back]
+                    places = [x for q in places for x in (its if q is p else [q])]
+                break
+        return places, [x for x in lacks if all(id(h) not in now.came for h in x[0])]
+
+    def _refuse_part(self, h, lacks: list, when) -> None:
+        for its, target, change in lacks:
+            now = self.name(target, when)
+            if when.there(now):
+                what = which(its[0]) if len(its) == 1 else f"{len(its)} objects"
+                reach = f"reaches {what}" if h is its[0] else f"reaches {which(h)}, which holds {what}"
+                when.refuse(f"{reach}, and {_said(change.item)} put {which(now)} in the place of that and of more, all at "
+                            "once, so it is not known what is meant. Name what came, or give each its own in the "
+                            "replacement: a group of as many as went")
+
+
+def _back(place: Place, came) -> tuple | None:
+    """The places that `place` took over among which something came back by its name."""
+    stack = [place.was]
+    while stack:
+        was = stack.pop()
+        if any(id(p.h) in came for p in was):
+            return was
+        stack.extend(p.was for p in was)
+    return None
+
+
+def _family(h, its=members_now) -> dict:
+    """`{id: object}` of `h` and what it holds at any depth, by `its(x)`, what is in an object."""
+    out, stack = {}, [h]
+    while stack:
+        if id(x := stack.pop()) not in out:
+            out[id(x)] = x
+            stack.extend(its(x))
+    return out
+
+
+def _drawn(family: dict) -> set:
+    """The ids of what draws among `family`: what holds nothing, and what draws something beside what it holds."""
+    return {k for k, x in family.items() if not members_now(x) or x._has_own_points() and not x._owns_members()}
+
+
+def which(h) -> str:
+    """`h` as a message names it: what it is, and the line that made it."""
+    site = vars(h).get("_made_at") if h.node is None else h.node.site
+    return f"{h!r} (line {site[1]})" if site is not None and site[1] > 0 else repr(h)
+
+
+def _said(item) -> str:
+    from palladion.mobject.animate import AnimationBuilder
+
+    path, line = item.site[:2]
+    return f"{'`.animate`' if isinstance(item, AnimationBuilder) else type(item).__name__} at {path}:{line}"
+
+
+__all__ = ["Change", "Members", "Moment", "Place", "WhichOne", "swaps", "which"]

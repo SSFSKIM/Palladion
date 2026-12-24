@@ -22,19 +22,20 @@
 | an updater beside a `Circumscribe` of something else | refused if that plays before its object comes on; else it runs on after the object has gone, **no message** | while the object is there |
 | its object comes back later | refused | goes on from where it was |
 | `x.always.next_to(g)`, `R(a, b)` | refused; if `g` was never added, follows the old members, **no message** | follows `b` and `c` |
+| `R(a, b)` beside `R(b, c)`, or beside `R(b, a)` | what `b` or `a` turns into is lost, or starts from elsewhere, **no message** | each starts from what was there |
 | `R(p, b)` of a part of a layer, then the layer moves | refused; if it moves by following something, `b` stays behind, **no message** | `b` moves with it |
 
 Only Manim's are three of its rules: that it matters whether the *group* was added or its members; that a replacement counts from its end; that an unknown play stops everything.
 
 ## What stands for what
 
-1. **The old name** means what took its place for what is seen: `a.animate`, `Indicate(a)`, `FadeOut(a)` (`b` fades out), another `R(a, d)`, `x.next_to(a)`. It means `a` itself for bringing on (`FadeIn(a)`, `scene.add(a)`, `R(b, a)`) and for `scene.remove(a)`. While nothing that stands for `a` is on the screen, the name is `a` too.
+1. **The old name** means what took its place for what is seen: `a.animate`, `Indicate(a)`, `FadeOut(a)` (`b` fades out), another `R(a, d)`, `x.next_to(a)`, `MoveAlongPath(x, a)`, an updater put on `a`. It means `a` itself for bringing on (`FadeIn(a)`, `scene.add(a)`, `R(b, a)`) and for `scene.remove(a)`. While nothing that stands for `a` is on the screen, the name is `a` too.
 2. **`scene.remove`** of what has all been replaced takes nothing off, and warns in one line: "`a` was replaced by `b`, which stays; `s.remove(b)` takes it off". Of a group that holds `b` beside others, `b` goes with them.
 3. **`a` back while `b` is there:** both are there, and the name is `a` again. A group that held it is refused by name while both are. If a line moved `b` by the name `a` before, that line warns and says how to place `a` before it returns.
 4. **Several at once** (`R(g[0:2], b)`): where source and target pair member by member, each goes over to its own. Else a group that holds all of the replaced has `b` at the first one's index. One that holds some keeps the rest, and an action on it is refused by name while `b` is there; `scene.remove` takes off the rest.
 5. **A group** that already holds `b` stays as it is, so `steps[i]` goes on meaning step `i` in `R(steps[0], steps[1])`. After the play `g[0]`, `len(g)` and a loop over `g` give `b`. So `R(g[0], b)`, then `R(b, g[0])`, is `R(b, b)`: refused by name.
 6. **What is drawn as one** (an equation, axes, a layer) never changes its `[]`, `len` and loops: `for i in range(n): R(eq1[i], eq2[i])` stays right. `eq1[1]` names the part that went, and what stands for it when an action asks. A `b` that is a part of `num` stays `num`'s, and doesn't move with `eq1`.
-7. **When.** At its beginning. `FadeTransform` and `TransformMatchingShapes` draw something else until they end: an action on `a` or `b` that overlaps them reaches that too, or is refused by name. What the timeline puts in an order keeps it (a line directly before the play comes before it); at one instant without an order the replacement comes first. Where two have no order and it matters: refused by name.
+7. **When.** At its beginning. `FadeTransform` and `TransformMatchingShapes` draw something else until they end: an action on `a` or `b` that overlaps them reaches that too, or is refused by name. What the timeline puts in an order keeps it (a line directly before the play comes before it); at one instant without an order the replacement comes first. Replacements that begin together, and what starts as a copy (`TransformFromCopy(a, c)`), each find what was there before all of them; two of one thing at once are refused by name, with the copy as the way out. Where two have no order and it matters: refused by name.
 
 In the owner's 1,429 Manim scripts, 3,947 replacements by a name: 42 then place something by the old name; 9 go there and back, all by name; 20 tidy up with `remove`, and none of them wants `b` gone; none acts on `a` by its old name, or edits it by a line before it returns. So `FadeOut(a)` rests on rule 1 alone.
 

@@ -269,10 +269,6 @@ class TransformMatchingShapes(ManimAnimation):
     """Transforms the members of `mobject` into the members of `target_mobject` that have
     the same shape, and fades the rest (the module's docstring)."""
 
-    # The inner morphs and copies declare their presence at hand-over.
-    # An item-time re-key would leave that declaration on the old parts.
-    _requires_authored_family = True
-
     key_map = ScoreValue()
     _member = ScoreValue()
 

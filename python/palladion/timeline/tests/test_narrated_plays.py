@@ -371,9 +371,7 @@ def _after(rewrite, then):
     (P.Transform, lambda a, b, c: [P.ReplacementTransform(b, c)], "b", "a"),
     (P.Transform, lambda a, b, c: [b.animate.shift(P.UP)], "b", "a"),
     (P.Transform, lambda a, b, c: [P.FadeOut(P.VGroup(b, c))], "b", "a"),
-    (P.ReplacementTransform, lambda a, b, c: [P.FadeOut(a)], "a", "b"),
-    (P.FadeTransform, lambda a, b, c: [P.FadeOut(a)], "a", "b"),
-], ids=["fade", "transform", "replace", "move", "fade in a group", "fade the replaced", "fade the faded"])
+], ids=["fade", "transform", "replace", "move", "fade in a group"])
 def test_acting_on_the_object_a_rewrite_did_not_leave_is_warned_of(rewrite, then, acts, stays):
     (said,) = _warned(_after(rewrite, then))
     assert f"key='{acts}'>, which is not on screen" in said and f"<{'Square' if stays == 'a' else 'Circle'}" in said, said
@@ -388,11 +386,13 @@ def test_acting_on_the_object_a_rewrite_did_not_leave_is_warned_of(rewrite, then
     _after(P.Transform, lambda a, b, c: [P.FadeIn(b)]),
     _after(P.Transform, lambda a, b, c: [P.VGroup(a, b).animate.shift(P.UP)]),
     _after(P.ReplacementTransform, lambda a, b, c: [P.FadeOut(b)]),
+    _after(P.ReplacementTransform, lambda a, b, c: [P.FadeOut(a)]),  # what took its place
+    _after(P.FadeTransform, lambda a, b, c: [P.FadeOut(a)]),
     _after(P.TransformFromCopy, lambda a, b, c: [P.FadeOut(a, b)]),
     lambda s: (lambda a: (s.play(P.FadeIn(a)), s.play(P.FadeOut(a)), s.play(P.FadeOut(a))))(P.Square()),
     lambda s: (lambda t: (s.add(t), s.play(P.FadeOut(t[0]))))(P.VGroup(P.Square(), P.Circle())),
     lambda s: (lambda g: (s.play(P.LaggedStart(*map(P.FadeIn, g))), s.play(P.FadeOut(g))))(P.VGroup(P.Dot(), P.Dot())),
-], ids=range(11))
+], ids=range(13))
 def test_no_warning_where_the_object_is_there_or_both_go(play):
     assert _warned(play) == []
 

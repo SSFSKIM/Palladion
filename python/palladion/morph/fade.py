@@ -351,6 +351,9 @@ class FadeTransformPieces(FadeTransform):
     (Manim's `align_submobjects`), each member of one ghosted onto the member at its place
     in the other (the module's docstring)."""
 
+    def _members_needed(self) -> list:
+        return [self.mobject]
+
     def _ghosts(self) -> list[_Ghost]:
         from palladion.tex.matching import _distribute
 

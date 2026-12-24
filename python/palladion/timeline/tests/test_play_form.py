@@ -380,14 +380,16 @@ def _owners_pair():
     return s
 
 
-@pytest.mark.parametrize("route", ["solved", "windows"])
-def test_a_replacement_beside_a_remover_of_the_group_holding_its_source_is_refused(route, request):
-    from palladion.timeline.owners import OwnerRefused
-    from palladion.timeline.scenelist import OrderRefused
+def test_a_replacement_beside_a_remover_of_the_group_holding_its_source(pld_ir, tmp_path, request):
+    """The group has what took its member's place, from the start: nothing of either is left at the end."""
+    from palladion.animation.tests.golden import Evaluated
 
-    if route == "windows":
-        request.getfixturevalue("windows_route")
-    with pytest.raises((OrderRefused, OwnerRefused)):
+    s = _owners_pair()
+    s.wait(.2)
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    assert len(ev.drawn(5)) == 2 and ev.drawn(-1) == []
+    request.getfixturevalue("windows_route")  # with no solver nothing says which of the two begins first
+    with pytest.raises(NotImplementedError, match="does not say which begins first"):
         _owners_pair().to_wire()
 
 

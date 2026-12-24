@@ -1809,25 +1809,19 @@ def test_an_updater_on_a_replaced_source_across_its_play_is_refused_and_the_reme
         scene(d, timeline=Sequential(ReplacementTransform(d, sq), Wait(0.5))).to_wire()
 
 
-def test_an_updater_on_a_replaced_source_after_its_play_emits_nothing(suspending, steps):
-    """The read knows the source left at the replacement's end: Manim never calls an updater
-    attached to it after the play, and nothing is emitted. A stateful one there is the
-    floor's: the floor reads every suspender of the carrier in the scene, with no window."""
-    d, sq = dot("d"), Square(0.5)
-    scene(d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(d, _placing()), Wait(0.5))).to_wire()
-    assert steps == []
-    d, sq = dot("d"), Square(0.5)
-    with pytest.raises(UpdaterRefused, match=_floor("<Dot key='d'>", "the updater move", "<Dot key='d'>",
-                                                    "ReplacementTransform")):
-        scene(d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(d, mover()), Wait(0.5))).to_wire()
-
-
-def test_a_follower_on_a_replaced_source_after_its_play_emits_nothing(suspending, steps):
-    """A stateless follower too: the read knows the source left at the replacement's end."""
-    t, d, sq = _level(), dot("d"), Square(0.5)
-    scene(t, d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(d, lambda m: m.set_x(t.get_value())),
-                                    Wait(0.5))).to_wire()
-    assert not any(s_[0] is d.node for s_ in steps)
+@pytest.mark.parametrize("what", [lambda t: _placing(), lambda t: mover(), lambda t: lambda m: m.set_x(t.get_value())],
+                         ids=["placing", "stateful", "following"])
+def test_an_updater_put_on_what_was_replaced_is_one_of_what_took_its_place(what, steps):
+    """The old name means what took its place, for an updater as for an animation."""
+    wires = []
+    for named in (False, True):
+        t, d, sq = _level(), dot("d"), Square(0.5)
+        scene(t, d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(sq if named else d, what(t)),
+                                        Wait(0.5))).to_wire()
+        wires.append([(s_[0] is sq.node, s_[1]) for s_ in steps])
+        assert all(on for on, _ in wires[-1])
+        steps.clear()
+    assert wires[0] == wires[1]
 
 
 # -- reads of what another node draws: refused where a stateful write keeps them ---------

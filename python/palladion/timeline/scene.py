@@ -1039,6 +1039,8 @@ class Scene:
         from palladion.mobject.handle import settling
         from palladion.mobject.membership import reachable
 
+        from .lens import members_needed, prepare_items
+
         camera = self.__dict__.get("_camera_handle")
         if camera is not None and camera._posed and not any(m is camera for m in self._handles):
             self._handles.append(camera)  # there from the first frame, as the scene's own camera is
@@ -1057,7 +1059,7 @@ class Scene:
                         adopted.append(item)
             # decided once, from the whole timeline, before any item prepares: each handle is
             # declared before its members are read, so a view's members are its handle's now
-            stack = [h for item in self._timeline_items() for h in item._members_needed()][::-1]
+            stack = members_needed(self._timeline_items())[::-1]
             seen: set[int] = set()
             while stack:
                 m = stack.pop()
@@ -1075,8 +1077,6 @@ class Scene:
             for m in handles:
                 if (seen := getattr(m, "_seen_by", None)) is not None:  # words that face the camera
                     seen(camera if camera is not None and camera._posed else None)
-            from .lens import prepare_items
-
             prepare_items(self._timeline_items())
             handles = _emitted(list(self._handles) + self._timeline_handles())  # with what a prepare declared
         for m in handles:

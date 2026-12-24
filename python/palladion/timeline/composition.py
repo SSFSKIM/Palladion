@@ -144,7 +144,7 @@ class AnimationGroup(Animation):
             group = Succession(*members, group=self.group, run_time=self.run_time,
                                rate_func=self.rate_func, lag_ratio=1, key=self.key)
             group._at, group._until, group.site = self._at, self._until, self.site
-            for flag in ("introducer", "remover", "_authored_args"):
+            for flag in ("introducer", "remover"):
                 if flag in vars(self):
                     setattr(group, flag, vars(self)[flag])
         elif self._linear() and self.length[0] == "fixed" and self.lag_ratio == 0 and any(
@@ -456,9 +456,6 @@ class LaggedStartMap(LaggedStart):
         key = anim_kwargs.pop("key", None)
         animations = [animation_class(*args, **anim_kwargs) for args in args_list]
         super().__init__(*animations, run_time=run_time, lag_ratio=lag_ratio, key=key)
-        # what the author mapped over, which the members' handles are made from when this
-        # is written (the owners' refusal reads it: `owners._operands`)
-        self._authored_args = {"mobject": mobject}
 
 
 class Succession(AnimationGroup):

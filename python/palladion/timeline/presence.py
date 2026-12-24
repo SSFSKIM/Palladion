@@ -34,6 +34,7 @@ from palladion.ir.diagnostics import DiagnosticError
 
 from .animation import Animation, Item, Parallel, Sequential, played
 from .composition import AnimationGroup, Succession, _called, _written
+from .members import which
 from palladion.expr import Expr, reads_in
 
 
@@ -99,6 +100,16 @@ def _warn_off(item, h, rewrite=None, here=None) -> None:
         said = (f"{what} acts on {_spoken(h)}, which is not on screen: the {_called(rewrite)} at line {rewrite.site[1]} {how}. "
                 f"Give this animation the {'first' if here is rewrite.mobject else 'second'}, which else stays "
                 f"there{then}")
+    warnings.warn_explicit(OffScreenWarning(said), OffScreenWarning, *_site(item))
+
+
+def _warn_stays(item, h, stays: list) -> None:
+    """`item`, a `scene.remove`, takes `h` off, and what took its place stays."""
+    import warnings
+
+    now = which(stays[0]) if len(stays) == 1 else f"{len(stays)} others"
+    said = (f"{which(h)} was replaced by {now}, which {'stays' if len(stays) == 1 else 'stay'}: `scene.remove` "
+            f"{'that one' if len(stays) == 1 else 'those'} to take {'it' if len(stays) == 1 else 'them'} off")
     warnings.warn_explicit(OffScreenWarning(said), OffScreenWarning, *_site(item))
 
 
@@ -380,7 +391,8 @@ class PresenceMixin:
     def _comings_of(self, item: Item, start_iv, end_iv, start_order: int, end_order: int) -> list[_Coming]:
         swaps = self._declared(item, "replaces")  # at the start, the source off and the handle on in its slot
         start, end = self.item_of[id(start_iv)], self.item_of[id(end_iv)]
-        return [_Coming(kind, at, edge, order, item, hs, [n for h in hs for n in self._nodes_at(item, h)], *own)
+        return [_Coming(kind, at, edge, order, item, hs, [n for h in hs for n in self._nodes_at(item, h)] if (kind, edge) !=
+                        ("out", "end") else self._taken_off(item, hs), *own)
                 for kind, at, edge, order, hs, *own in (
                     ("out", start, "start", start_order, [source for _, source in swaps]),
                     ("in", start, "start", start_order, [h for h, _ in swaps], (end, "end")),
@@ -388,6 +400,12 @@ class PresenceMixin:
                                                          *getattr(item, "_comes_on", tuple)()]),
                     ("in", end, "end", end_order, [h for h, _ in self._declared(item, "introduces_at_end")]),
                     ("out", end, "end", end_order, self._declared(item, "removes"))) if hs]
+
+    def _taken_off(self, item, objects) -> list[Node]:
+        """What `item` takes off at its end: not what it put in the place of that, which may hold a part of it."""
+        nodes = [n for h in objects for n in self._nodes_at(item, h)]
+        kept = {id(n) for _, target in self.lens.swaps(item) for top in self._nodes_at(item, target) for n in _subtree(top)}
+        return [n for n in nodes if id(n) not in kept] if kept else nodes
 
     def _declared(self, item, name: str) -> list:
         """What `item` says of who is there (`name`, one of its presence methods)."""
@@ -506,12 +524,7 @@ class PresenceMixin:
         """Draw what the handle names at this item, never its future state (a node: itself)."""
         if isinstance(handle, Node):
             return [handle]
-        lens = self.__dict__.get("lens")
-        if lens is not None:
-            return lens.at(item, handle).nodes
-        from palladion.mobject.handle import family_nodes
-
-        return family_nodes([handle], type(item).__name__)
+        return self.lens.at(item, handle).nodes
 
     def presence(self) -> None:
         """AD5's presence and paint slots (see the module's docstring)."""
@@ -598,8 +611,8 @@ class PresenceMixin:
                             placements.append(_Placement(top_a, _Event(0.0, iv, which, item, order), slot, inner))
                         introduced.add(id(top_a))
 
-        def remove(h, item: Item, iv, order: int, which: str = "end") -> None:
-            for top in self._nodes_at(item, h):
+        def remove(tops: list[Node], item: Item, iv, order: int, which: str = "end") -> None:
+            for top in tops:
                 for n in _subtree(top):  # what an owner draws leaves with it: a later frame-only
                     if n.type_name == "Unpaired":
                         continue  # what a change of shape draws beside a leaf goes by the leaf (`Shapes.plan`)
@@ -712,7 +725,7 @@ class PresenceMixin:
                                     f"place of the {type(group).__name__}, which plays as two plays do",
                                     *_site(item))
                         x = x.parent
-                remove(source, item, start_iv, start_order, "start")
+                remove(src, item, start_iv, start_order, "start")
                 introduce(h, item, start_iv, "start", start_order, source)
             for h in getattr(item, "_comes_on", tuple)():  # what a change of shape puts on, where it isn't there yet
                 for n in self._nodes_at(item, h):
@@ -734,8 +747,7 @@ class PresenceMixin:
                     for n in self._nodes_at(item, h):
                         deferred.setdefault(id(n), []).append((item, group))
                 introduce(h, item, end_iv, "end", end_order, source or whose, stays=source is None and whose is not None)
-            for h in of(item, "removes"):
-                remove(h, item, end_iv, end_order)
+            remove(self._taken_off(item, of(item, "removes")), item, end_iv, end_order)
             said = _Event(0.0, getattr(item, "during", None) or start_iv, "start", item, start_order)
             for what, h, value in item._said():  # a group's member says it at its own start
                 say(what, h, value, said)
@@ -860,9 +872,11 @@ class PresenceMixin:
             return not self.before(x, y) and not self.before(y, x)
 
         for item, start_iv, _, order, _ in self.presence_items:
-            if not isinstance(item, Animation) or _at_line(item):
+            for h, stays in (told := self.lens.left_by(item)):
+                _warn_stays(item, h, stays)
+            if told or not isinstance(item, Animation) or _at_line(item):
                 continue
-            now = ("out", self.item_of[id(start_iv)], "start", order)
+            now = ("at", self.item_of[id(start_iv)], "start", order)
             for h in item.mobjects:
                 rewritten = isinstance(item, rewrites)
                 fades = not rewritten and any(x is h for x in of(item, "removes"))
@@ -915,7 +929,10 @@ class PresenceMixin:
                     return  # it comes on while this plays, or in an order the timeline leaves open
                 if comes is None or self.before(ev.item, comes):
                     comes = ev.item
-            elif self.before(ev.item, item) and (gone is None or self.before(gone, ev.item)):
+            elif not self.before(ev.item, item):
+                if not self.before(item, ev.item):
+                    return  # it goes as this begins
+            elif gone is None or self.before(gone, ev.item):
                 gone = ev.item
         if edges:
             _warn_unseen(item, h, gone, comes)
@@ -985,7 +1002,7 @@ class PresenceMixin:
         instant shared by branches, phase then authored order (`as_written`: what ends, then the
         rest as authored, an instant edit no sooner than a start). Across branches
         compare their proved windows or the build's solved frames."""
-        (_, x, xe, xo), (_, y, ye, yo) = e, f
+        (xk, x, xe, xo), (yk, y, ye, yo) = e, f
         if x is y:
             if xe == ye:
                 return -1 if xo < yo else 1 if xo > yo else 0
@@ -1016,15 +1033,16 @@ class PresenceMixin:
                     if wb[1] < wa[0]:
                         return 1
                 return 0
-        left, right = self._phase(iv, xe), self._phase(jv, ye)
+        left, right = self._phase(iv, xe, xk), self._phase(jv, ye, yk)
         left, right = ((left > 0, xo), (right > 0, yo)) if as_written else ((left, xo), (right, yo))
         return (left > right) - (left < right)
 
-    def _phase(self, iv, edge: str) -> int:
-        """Visibility and placement see one cut: releases, instant edits, starts."""
+    def _phase(self, iv, edge: str, kind: str = "in") -> int:
+        """Visibility and placement see one cut: releases, instant edits, what a replacement takes off as it begins (which
+        another may bring on then), starts."""
         if id(iv) in self.instant_ivs:
             return 1
-        return 0 if edge == "end" else 2
+        return 0 if edge == "end" else 2 if kind == "out" else 3
 
     def _instant_of(self, item: Item, edge: str) -> tuple:
         """The instant the tree places `item`'s `edge` at (`canonical`), cached."""
@@ -1405,8 +1423,9 @@ class PresenceMixin:
 
         first = {"out": 0, "own z": 0, "z": 1, "front": 1, "in": 3}  # at one edge of one item; a placement is 2
 
-        def place(e: tuple) -> tuple:
-            return e[0].order, first[e[1]] if isinstance(e[1], str) else 2
+        def place(e: tuple) -> tuple:  # what one replacement takes off as it begins, another may bring on
+            goes = e[1] == "out" and e[0].which == "start"
+            return not goes, e[0].order, first[e[1]] if isinstance(e[1], str) else 2
 
         out: list[list] = []
         for g in sorted(groups.values(), key=cmp_to_key(compare)):
@@ -1642,7 +1661,7 @@ class PresenceMixin:
                       and (x.item is group or self._holds(group, x.item))]
             if inside:
                 return (1, max(inside), 1, ev.order)
-        return (self._phase(ev.interval, ev.which), ev.order, 0, 0)
+        return (self._phase(ev.interval, ev.which, "in" if ev.value else "out"), ev.order, 0, 0)
 
     def canonical(self, ev: _Event) -> tuple:
         """The instant the tree places `ev` at (`_canonical`), one name for the start and

@@ -5,7 +5,6 @@ import pytest
 
 import palladion as P
 from palladion.animation.tests.golden import Evaluated
-from palladion.timeline.owners import OwnerRefused
 
 
 def _follow(which):
@@ -122,14 +121,3 @@ def test_an_equation_read_before_its_parts_are_declared_also_refuses():
         s.timeline = P.Sequential(P.ReplacementTransform(eq[0], P.Triangle()), P.Wait(1))
         with pytest.raises(NotImplementedError, match="LIVE_OWNER.*MathTex"):
             s.to_wire()
-
-
-def test_matching_still_requires_its_original_collection():
-    p, r, t = P.Square(), P.Circle(), P.Triangle()
-    owner = P.VGroup(p, r)
-    scene = P.Scene(fps=10)
-    scene.add(owner)
-    match = P.TransformMatchingShapes(owner, P.VGroup(P.Triangle(), P.Circle()))
-    scene.timeline = P.Sequential(P.ReplacementTransform(p, t), match)
-    with pytest.raises(OwnerRefused, match="TransformMatchingShapes"):
-        scene.to_wire()

@@ -636,19 +636,10 @@ class Compiler(PresenceMixin):
             if self.only is not None:
                 self.only.leave_the_rest()
             return
-        # The solve page's B1: where the solve is read, the owners' table (the model's first
-        # order question) and its refusal come after it (below); where none is read (nothing
-        # to order, no solver), they come first, so a refusal of the owners' table keeps its
-        # precedence over the intervals'.
-        solving = self._will_solve()
-        if self.for_build and not solving and _needs_solve(self.root_item):
-            # a build whose order needs the solve, with no solver: refused before the owners'
-            # table, which on the windows route could tell the author to change a valid scene
+        if self.for_build and _needs_solve(self.root_item) and not self._will_solve():
+            # a build whose order needs the solve, with no solver
             self.__dict__["_asked_solve"] = True
             raise solve.NoSolverAnswered(solve.why_missing())
-        if not solving:
-            self.__dict__["_owners"] = owners.table(self)
-            owners.refuse(self)
         self.present = self._present_now()
         self.leaves: list = []  # (animation, interval) whose emit writes its clips
         self._fractional_groups: list = []  # (group, beat, windows at its shorter and longer legal lengths)
@@ -673,16 +664,11 @@ class Compiler(PresenceMixin):
             if id(stand) in self.intervals:
                 self.intervals[wid] = self.intervals[id(stand)]
         self.pins()
-        # The solve page's B1: the solve of the table as it stands, then the owners' table (the
-        # model's first order question) and its refusal.
         self._solve_now()
         for group, beat, short, long in self._fractional_groups:
             start, end = self._interval_frames(beat, self.require_solve())
             n = end - start
             self._member_clocks(group, beat, n, short if n * self.core.frame == beat.min else long)
-        if solving:
-            self.__dict__["_owners"] = owners.table(self)
-            owners.refuse(self)
         for h in self._declaring_handles():  # what stays live under an animation, before any clip is written
             declare = getattr(h, "_declare_live", None)
             if declare is not None:

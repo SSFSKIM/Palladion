@@ -649,15 +649,6 @@ def _b5_scene(into_e: bool):
     return s, E, write
 
 
-def test_b5_written_owner_uses_the_solved_occupants(monkeypatch, needs_solver) -> None:
-    s, E, write = _b5_scene(into_e=True)
-    _, comp = _compiled(monkeypatch, s)
-    assert needs_solver[-1].order_route == "solved"
-    held = comp.owners.held(write, E)
-    assert held.changed and held.members[0] is held.edges[-1].target
-    assert held.members[1] is E[1]
-
-
 @pytest.mark.parametrize("into_e", [True, False])
 def test_b5_a_defaulted_writes_count_is_the_authored_count_in_either_order(monkeypatch, needs_solver,
                                                                            into_e) -> None:
@@ -674,9 +665,9 @@ def test_b5_a_defaulted_writes_count_is_the_authored_count_in_either_order(monke
 
 
 def test_b5_on_the_windows_route_the_two_edits_are_refused_for_their_order(windows_route) -> None:
-    """With no solver, today's refusal: the tree proves no order between the two edits."""
+    """With no solver, a refusal: the tree proves no order between the two edits."""
     s, E, write = _b5_scene(into_e=True)
-    with pytest.raises(SL.OrderRefused):
+    with pytest.raises(NotImplementedError, match="does not say which begins first"):
         s.to_wire()
 
 

@@ -20,7 +20,6 @@ from palladion.layout.item_checks import GroupItemWarning
 from palladion.layout.tests.test_item_animations import centre, films, same_picture  # noqa: F401
 from palladion.layout.tests.test_number_items import measured  # noqa: F401
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
-from palladion.timeline.owners import OwnerRefused
 
 pytestmark = [needs_daemon, pytest.mark.usefixtures("measured")]
 
@@ -645,7 +644,7 @@ def test_a_pose_after_a_members_morph_says_what_to_write(morph) -> None:
     s = P.Scene(fps=8)
     s.add(row)
     s.timeline = P.Sequential(morph(g[0], P.Circle(.4).move_to(centre(g[0]))), row.animate.layout(gap=1))
-    with pytest.raises((NotImplementedError, OwnerRefused), match=r"`item.animate.shift\(...\)`"):
+    with pytest.raises(NotImplementedError, match=r"`item.animate.shift\(...\)`"):
         s.to_wire()
 
 
