@@ -153,10 +153,10 @@ void compare_pixels(const Result& expected, const Result& actual) {
     U delta = 0;
     for (U k = i * 4; k < i * 4 + 4; ++k)
       delta = std::max(delta, U(std::abs(int(expected.rgba8[k]) - int(actual.rgba8[k]))));
-    if (delta > most) ++changed;
+    if (delta) ++changed;
     worst = std::max(worst, delta);
     if (expected.entity[i] != actual.entity[i]) ++wrong_ids;
-    if (delta > most || expected.entity[i] != actual.entity[i]) first = std::min(first, i);
+    if (delta || expected.entity[i] != actual.entity[i]) first = std::min(first, i);
   }
   if (first != count) {
     ADD_FAILURE() << changed << " pixels differ, largest code delta " << worst << ", " << wrong_ids
