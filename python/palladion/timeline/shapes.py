@@ -39,6 +39,7 @@ from palladion.core import timing as T
 from palladion.expr import Expr, reads_in
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.handle import Mobject
+from palladion.mobject.membership import members_now
 from palladion.paint import node as gradients
 
 from .animation import Change
@@ -232,13 +233,14 @@ class Shapes:
                 self.compiler.plan(play)
         return next((v for v in reversed(self._versions.get(id(h), ())) if self.began(v.shape.item, item)), None)
 
-    def _members(self, item, h) -> tuple:
+    def _members(self, item, h, lazy: bool = False) -> tuple:
         """`(what h is made of as item finds it, its members then)`; a line of the script may have changed the members
-        since the last change of shape, which knows a stand-in with those of its time (`timeline.regroup`)."""
+        since the last change of shape, which knows a stand-in with those of its time (`timeline.regroup`). `lazy`: a text
+        that has not declared its letters has none."""
         from .owners import held_selection
 
         held = held_selection(h, lambda x: self.compiler.owners.held(item, x))
-        now = tuple(h.submobjects) if held is None else held.members
+        now = held.members if held is not None else tuple(members_now(h) if lazy else h.submobjects)
         if (v := self._version(item, h)) is None:
             for then in reversed(vars(h).get("_stood", ())):
                 if (v := self._version(item, then)) is not None:
@@ -250,7 +252,7 @@ class Shapes:
             return v, now
         return v, tuple(m for m, there in v.members if there or not self.over(v.shape.item, item))
 
-    def tree(self, item, handle, what: str, site=None):
+    def tree(self, item, handle, what: str, site=None, lazy: bool = False):
         """The family of `handle` as `item` finds it (`morph.family._Mob`): what a replacement put in its members'
         places, what an earlier change of shape added, and without what that left as nothing."""
         from palladion.morph.family import _Mob, duplicate
@@ -258,7 +260,7 @@ class Shapes:
         seen = {}
 
         def walk(h, path: str):
-            v, members = self._members(item, h)
+            v, members = self._members(item, h, lazy)
             points = bool(h._has_own_points()) if v is None else v.points[self.over(v.shape.item, item)]
             if points:
                 if id(h) in seen:
@@ -660,7 +662,7 @@ class Shapes:
         out, seen, stack = set(), set(), [h]
         if item is not None:
             try:
-                at = [self.tree(item, h, "it")]
+                at = [self.tree(item, h, "it", lazy=True)]
                 while at:
                     m = at.pop()
                     stack.append(m.handle)
@@ -673,7 +675,7 @@ class Shapes:
                 seen.add(id(x))
                 if isinstance(x, _Drawn):
                     out.add(id(x.node))
-                stack += [*x.submobjects, *vars(x).get("_stood", ()), *(m for v in self._versions.get(id(x), ()) for m, _ in v.members)]
+                stack += [*members_now(x), *vars(x).get("_stood", ()), *(m for v in self._versions.get(id(x), ()) for m, _ in v.members)]
         got = self._reached[key] = frozenset(out)
         return got
 

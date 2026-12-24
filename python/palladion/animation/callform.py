@@ -57,6 +57,7 @@ class _Record:
 
     _box = _V._box
     _turned_box = _V._turned_box
+    _paths_drawn = _V._paths_drawn
     _owner_views = _V._owner_views
     _shift_own = _V._shift_own
     _affine_own = _V._affine_own
@@ -543,7 +544,7 @@ class Call:
                        for n, v in r._paint.items()]
             targets += list(r._values.items())
             got += _toward_changes(self.builder, 0, 1, node, targets)
-            if got:
+            if got := [c for c in got if not c.silent]:
                 out.append((r._real, got))
         return out
 

@@ -73,7 +73,7 @@ from palladion.theme.default import current_theme
 from . import guards
 from . import manim_math as mm
 from .frame import (Frame, Placed, Turned, add, add_column, affine_vector, hand, inverse, is_live, less, linear_of, map_rows,
-                    matrix_quaternion, moved_place, mul, numbers, tilts, unrounded)
+                    matrix_quaternion, moved_place, mul, numbers, stand_plain, tilts, unrounded)
 from .handle import Mobject, _guard_edit
 from .membership import is_item_group, member_read, owner_of, scene_affine, to_scene
 from .placement import _stack
@@ -463,8 +463,7 @@ class VMobject(VectorFamily, Mobject):
         # the same cut needn't multiply that path by the same matrix again.
         if "_cut_view" in self.__dict__:
             held = self._cut_view
-            key = (self._pts, node.stored("translation"), node.stored("angle"),
-                   node.stored("rotation"), node.stored("scale"))
+            key = (self._pts, *map(node.stored, PLACING))
             if held is not None and all(x is y for x, y in zip(held[0], key)):
                 return held[1]
         if self._live:
@@ -487,7 +486,7 @@ class VMobject(VectorFamily, Mobject):
         if node.is_unplaced():
             return
         if not _identity(node):
-            node.rotation, node.angle, node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
+            stand_plain(node)
         T, constant_part = [], False
         for v in node.base("translation"):
             e, c = split_constant(v)
@@ -666,7 +665,7 @@ class VMobject(VectorFamily, Mobject):
         points = self._admit(points)  # refused before anything changes
         if not self._in_layout() and (self._live or self._T != _NONE3):
             _guard_edit(self)
-            self.node.rotation, self.node.angle, self.node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
+            stand_plain(self.node)
             self.node.translation = (0.0, 0.0, 0.0)
         return self._set_points(points)
 
@@ -880,7 +879,7 @@ class VMobject(VectorFamily, Mobject):
             P = map_rows(P, L) if objects else func(P.astype(float))
             T = tuple(affine_vector(L, list(node.base("translation")), about))
             self._learn(P, mixes_z=True)
-            node.rotation, node.angle, node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
+            stand_plain(node)
             self._pts = P
             node.translation = T
             self._lower_to_node()

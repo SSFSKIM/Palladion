@@ -61,6 +61,10 @@ class EndElsewhere(DiagnosticError, ValueError):
     refusal of it was."""
 
 
+class NoOutline(DiagnosticError, NotImplementedError):
+    """An end whose node carries its members' geometry, with no outline of its own (SUBJECT_GEOMETRY_UNAVAILABLE)."""
+
+
 class Morphing(ManimAnimation):
     """The form (the module's docstring), as `ReplacementTransform` has it: the target draws the change, in the source's
     place. A subclass says which two families are aligned (`_families`) and each pair's progress (`_progress`)."""
@@ -166,7 +170,7 @@ class Morphing(ManimAnimation):
                 if not end.point and isinstance(node, CoreGroup):
                     from palladion.animation._warp import NO_GEOMETRY
 
-                    raise DiagnosticError(
+                    raise NoOutline(
                         NO_GEOMETRY, f"{type(item).__name__}: {end.handle!r} draws its members' geometry through its own "
                         "node, which holds no control points to move: fade it into the target (FadeTransform), or make "
                         "its members a VGroup, which goes member by member", *item.site[:2])

@@ -397,16 +397,9 @@ def _bake(orig, memo: dict, edits: list, held) -> None:
 
     new = memo[id(orig)]
     if new._carries():
-        try:
-            for A, b in edits:
-                new._affine_own(lambda points, A=A: points @ A.T, A, np.zeros(3))
-                new._shift_own(point(b))
-        except TypeError as e:
-            if "shear" not in str(e):
-                raise
-            raise TypeError(f"{type(orig).__name__}.copy(): the composed transform of the owners above it and its "
-                            "own node has a shear, which a node's transform cannot hold: copy the outer owner "
-                            "instead") from e
+        for A, b in edits:
+            new._affine_own(lambda points, A=A: points @ A.T, A, np.zeros(3))
+            new._shift_own(point(b))
         note_shift(new)
     elif new._owns_members():  # a grouping owner holds no transform: its members take the mapping
         for h in held(orig):

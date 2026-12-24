@@ -5,8 +5,12 @@ its moment (`timeline.mapped.Bindings`), worked out on a copy of the object as i
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import SimpleNamespace
 
-from palladion.core.properties import PLACING
+import numpy as np
+
+from palladion.core.properties import LINEAR, PLACING
+from palladion.mobject.frame import add, affine_vector, carried, inverse, linear_of, matmul3
 from palladion.timeline.animation import Change
 
 from ._base import ManimAnimation
@@ -45,11 +49,14 @@ class Follows(ManimAnimation):
                 self._sets_of.append((n, prop, _from(value)))
                 compiler.bindings.say(self, n, prop, [v.by if isinstance(v, From) else v for v in value])
         for node, value, had in redrawn.values():
-            for prop, fn in self._carried(node, value, had).items():
+            goes = self._carried(compiler, node, value, had)
+            whole = [v for p in LINEAR for v in value[p]]
+            for prop, fn in goes.items():
                 self._sets_of.append((node, prop, fn))
-                compiler.bindings.say(self, node, prop, [v.by if isinstance(v, From) else v for v in value[prop]])
+                by = whole if len(goes) == len(PLACING) and prop in LINEAR else value[prop]  # each part reads the whole map
+                compiler.bindings.say(self, node, prop, [v.by if isinstance(v, From) else v for v in by])
 
-    def _carried(self, node, value: dict, had: dict) -> dict:
+    def _carried(self, compiler, node, value: dict, had: dict) -> dict:
         """What `node`, which draws another shape than it was made with, goes by where the copy that was edited, made of
         that shape, goes by `value` instead of `had`: each moved by the same map of the scene. (What followed something
         before goes on with it in both, `cur` and `had`, so it is gone from what they are apart.)"""
@@ -57,30 +64,53 @@ class Follows(ManimAnimation):
 
         k = tuple(v / w for v, w in zip(value["scale"], had["scale"]))
         out, turned, sized = {}, not _one(value["angle"], had["angle"]), not _one(k, (1.0, 1.0, 1.0))
-        if not all(_one(value[p], had[p]) for p in ("rotation", "skew")) or sized and not (
-                _one(k[:1], k[1:2]) or _one(had["angle"], (0.0,)) and not turned):
-            raise NotImplementedError(
-                f"{self._method}(...) turns {self.mobject!r} out of its plane or stretches it by a value from this line on, "
-                "and it has taken another shape in a play before: have it follow that before the change of shape, or write "
-                "ReplacementTransform(x, y) for the change, and give y the value")
-        if turned:
-            a = value["angle"][0] - had["angle"][0]
-            out["angle"] = lambda p, cur: (cur[0] + a,)
-        if sized:
-            out["scale"] = lambda p, cur: tuple(c * x for c, x in zip(cur, k))
+        a = value["angle"][0] - had["angle"][0] if turned else 0.0
+        if not all(_one(value[p], had[p]) for p in ("rotation", "skew")) or sized and not _one(k[:1], k[1:2]):
+            A = self._map(compiler, node, value, had)
+            out = {p: self._under(node, p, A, a) for p in LINEAR}
+        else:
+            c, s = (cos(a), sin(a)) if turned else (1.0, 0.0)
+            A = ((k[0] * c, -k[1] * s, 0.0), (k[0] * s, k[1] * c, 0.0), (0.0, 0.0, k[2]))
+            if turned:
+                out["angle"] = lambda p, cur: (cur[0] + a,)
+            if sized:
+                out["scale"] = lambda p, cur: tuple(c * x for c, x in zip(cur, k))
 
         def place(p, cur):
             if any(isinstance(v, From) for v in value["translation"]):
                 return tuple(c + v.by if isinstance(v, From) else v + c - w
                              for v, c, w in zip(value["translation"], cur, had["translation"]))
-            x, y, z = (c - w for c, w in zip(cur, had["translation"]))
-            x, y, z = x * k[0], y * k[1], z * k[2]
-            if turned:
-                x, y = x * cos(a) - y * sin(a), x * sin(a) + y * cos(a)
-            return tuple(v + w for v, w in zip(value["translation"], (x, y, z)))
+            return tuple(add(x, y) for x, y in zip(affine_vector(
+                np.array(A, dtype=object), [c - w for c, w in zip(cur, had["translation"])], (0.0, 0.0, 0.0)),
+                value["translation"], strict=True))
 
         out["translation"] = place
         return out
+
+    def _map(self, compiler, node, value: dict, had: dict) -> np.ndarray:
+        """The map of the scene that takes an object with `had`'s turn, lean and size to `value`'s."""
+        from palladion.timeline.compile import resumes_binding
+
+        if any(resumes_binding(node, p) for p in LINEAR):
+            raise NotImplementedError(
+                f"{self._method}(...) stretches {self.mobject!r} or turns it out of its plane by a value from this line on, "
+                "and it has taken another shape in a play before and turns or sizes by another value: have it follow this "
+                "one before the change of shape too, or write ReplacementTransform(x, y) for the change, and give y both")
+        now, was = (linear_of(SimpleNamespace(current=lambda name, v=v: v[name] if name != "angle" else v[name][0]))
+                    for v in (value, had))
+        return matmul3(now, inverse(was))
+
+    @staticmethod
+    def _under(node, prop: str, A, turn):
+        """What `node`'s `prop` becomes under the map `A`, from how it stands at that moment."""
+        def fn(p, cur):
+            held = {name: tuple(node.read(name, i, captured=True) for i in range(getattr(type(node), name).components))
+                    if name != prop else tuple(cur) for name in LINEAR}
+            parts = dict(zip(LINEAR, carried(held["rotation"], held["angle"][0], held["skew"], held["scale"], A, turn=turn),
+                             strict=True))
+            return (parts["angle"],) if prop == "angle" else tuple(parts[prop])
+
+        return fn
 
     def changes(self) -> list:
         return [Change(node, prop, fn) for node, prop, fn in self._sets_of]

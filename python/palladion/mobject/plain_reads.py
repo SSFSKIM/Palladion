@@ -637,10 +637,10 @@ def _within(compiler, h, w) -> bool:
                     return False
                 factor, n = 1.0, node.parent
                 while n is not None:
-                    sc = _numbers(n.base("scale"), 3)
-                    if sc is None:
+                    sc, lean = _numbers(n.base("scale"), 3), _numbers(n.base("skew"), 3)
+                    if sc is None or lean is None:
                         return False
-                    factor *= max(abs(c) for c in sc)
+                    factor *= max(abs(c) for c in sc) * (1.0 + sum(abs(c) for c in lean))
                     n = n.parent
                 if float(np.linalg.norm(np.subtract(e, start))) * factor > TOLERANCE:
                     return False
