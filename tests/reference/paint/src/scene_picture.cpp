@@ -1254,7 +1254,7 @@ struct Maker {
   }
 
   void begin() {
-    out.background = {c.background()->x(), c.background()->y(), c.background()->z()};
+    if (const S::Vec3* b = c.background()) out.background = {b->x(), b->y(), b->z()};
     for (double& v : out.background) v = std::clamp(v, 0.0, 1.0);
     if (c.generated() && c.generated()->size() > 0) throw Refused("a generated clip");
     const std::uint32_t count = c.nodes()->size();
