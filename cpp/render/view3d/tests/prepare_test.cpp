@@ -345,6 +345,44 @@ TEST(View3dPrepare, EmptyOutlinesKeepTheirSlotsAndMapsRetainSubpixelPrecision) {
   }
 }
 
+// Under a camera that stands, a thing that stands has the records of the first step: those that each step would give it.
+TEST(View3dPrepare, WhatStandsHasOneStepsRecordsAtEach) {
+  const auto records = [](bool apart, std::uint32_t which) {
+    scene::DescriptionBuilder b;
+    auto view = ortho();
+    view.steps[0].projection = schema::Projection::Perspective, view.steps[0].vertical_fov = 0.7f;
+    b.view(view);
+    auto moved = identity, tilt = identity;
+    moved[12] = 0.25f, tilt[2] = 0.3f, tilt[14] = 0.125f;
+    const auto stands = [&](const scene::Mat4& m) { return std::vector<scene::Mat4>(apart ? 2 : 1, m); };
+    for (std::uint32_t k = 0; k < 3; ++k) {
+      scene::Draw3 d;
+      d.mesh = ir::blake3(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(&k), sizeof k));
+      if (k == which) d.model.push_back(identity), d.model.push_back(moved);
+      else for (const auto& m : stands(tilt)) d.model.push_back(m);
+      d.material.base_color = {float(k) / 4, 0.5f, 0.25f, 1};
+      b.draw3(std::move(d));
+    }
+    auto second = square();
+    second.transform[4] = 1;
+    for (std::uint32_t c = 0; c < 3; ++c)
+      b.card(c == which ? std::vector<scene::Mat4>{identity, moved} : stands(tilt), RadiometricDomain::DisplayReferred, {square(), second}, 42);
+    b.overlay_step({});
+    return prepare_view(*b.finish(), preset(), {});
+  };
+  for (std::uint32_t which = 0; which < 3; ++which) {
+    const auto got = records(false, which), want = records(true, which);
+    ASSERT_EQ(got.steps3d, 2u);
+    ASSERT_EQ(got.records.size(), want.records.size());
+    EXPECT_EQ(std::memcmp(got.records.data(), want.records.data(), got.records.size() * sizeof got.records[0]), 0) << which;
+    ASSERT_EQ(got.glyphs.size(), 6u);
+    EXPECT_EQ(std::memcmp(got.glyphs.data(), want.glyphs.data(), got.glyphs.size() * sizeof got.glyphs[0]), 0) << which;
+    const auto* second = got.records.data() + got.record_count;
+    EXPECT_NE(std::memcmp(&second[which], &got.records[which], sizeof got.records[0]), 0);
+    EXPECT_NE(std::memcmp(&second[3 + which], &got.records[3 + which], sizeof got.records[0]), 0);
+  }
+}
+
 // The analytic filter sees the whole pixel, not four point samples of the
 // outline. The proxy must launch it at every lane of this positive pixel.
 // Check the prepared vertex inputs, not a second implementation of padding.

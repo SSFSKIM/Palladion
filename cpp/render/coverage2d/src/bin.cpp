@@ -1059,14 +1059,30 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     for (auto& table : kept->find(names,paths,older)) u.held.push_back(std::move(table));
     for (U i : older) paths[i] = made.copy(*paths[i]);  // into the present table
   }
-  for (size_t i=0; i<paths.size(); ++i) {
+  const auto generated = [&](U i) { return scene::GeometryRef::Kind(names[i].words[0]) != scene::GeometryRef::Kind::Resource; };
+  const auto outlined = [&](U i, Chunks& to) {
+    outline_key(names[i],outline);
+    paths[i] = to.pack(names[i],outline_contours(outline,*sources[i],stroker));
+    if (kept) kept->strokes().outlined.fetch_add(1,std::memory_order_relaxed);
+  };
+  Outlining strokes(kept);
+  for (U i=0; i<paths.size(); ++i) {
     if (paths[i]) continue;
-    const bool generated = scene::GeometryRef::Kind(names[i].words[0]) != scene::GeometryRef::Kind::Resource;
-    Chunks& to = kept && generated && !kept->again(names[i]) ? once : made;
     if (is_stroke(names[i])) {
-      outline_key(names[i],outline);
-      paths[i] = to.pack(names[i],outline_contours(outline,*sources[i],stroker));
+      if (!strokes.mine(names[i],i)) continue;
+      if (kept) {  // another may have kept it since it was looked for
+        std::vector<U> before;
+        auto held = kept->find({&names[i],1},{&paths[i],1},before);
+        if (paths[i]) {
+          strokes.made(paths[i],u.held.emplace_back(std::make_shared<PathStore::Held>(std::move(held))));
+          continue;
+        }
+      }
+      Chunks& to = kept && generated(i) && !kept->again(names[i]) ? once : made;
+      outlined(i,to);
+      strokes.made(paths[i],to.all().back());
     } else {
+      Chunks& to = kept && generated(i) && !kept->again(names[i]) ? once : made;
       const scene::Path32* src = sources[i];
       if (!src) {
         ir::Hash hash;
@@ -1076,8 +1092,18 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
       paths[i] = to.pack(names[i],*src);
     }
   }
+  for (const auto& other : strokes.others()) {
+    if (!other.take()) {
+      outlined(other.path,made);
+      continue;
+    }
+    paths[other.path] = other.one->entry;
+    if (u.held.empty() || u.held.back() != other.one->in) u.held.push_back(other.one->in);
+  }
+  for (const PathEntry* e : strokes.asked(once.all())) made.copy(*e);
   for (const Chunks* in : {&made,&once}) u.held.insert(u.held.end(),in->all().begin(),in->all().end());
   if (kept) kept->keep(made);
+  strokes.end();
 
   Summary summary(u,width,height,tolerance,lanes,counts);
   constexpr U kNone = UINT32_MAX;

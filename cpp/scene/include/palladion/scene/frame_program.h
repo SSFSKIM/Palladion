@@ -262,9 +262,14 @@ struct WorkerCounts {
   /// Frames written again from their first step: a resource under path operations drawn inline at a
   /// later shutter step only, which the first writing did not know (Writer::run).
   std::uint64_t frames_written_again = 0;
-  /// D21, of the 3D runs its frames held: those it had from its last frame, those another worker had made, those it made
-  /// for all, and those a frame wrote for itself, with their draws.
-  std::uint64_t runs3_kept = 0, runs3_found = 0, runs3_made = 0, runs3_written = 0, draws3_written = 0;
+  /// Of the 3D runs its frames held (D21), and of what their cards show (D24): those it had from its last frame, those
+  /// another worker had made, those it made for all, and those a frame wrote for itself; with the draws of such runs.
+  struct Shared {
+    std::uint64_t kept = 0, found = 0, made = 0, written = 0;
+    bool operator==(const Shared&) const = default;
+  };
+  Shared runs3, cards;
+  std::uint64_t draws3_written = 0;
   std::uint64_t scene_maps_kept = 0;  // scene maps taken from the previous instant, not made again
   /// Geometry steps run past the memo by its gate (worker.cpp's State::Gate): their node missed it eight times running.
   std::uint64_t memo_gated = 0;

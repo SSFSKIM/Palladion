@@ -383,8 +383,11 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
 
     const M4 pv = mul(projection(cam, aspect), v);
     auto* records = p.records.data() + size_t(k) * p.record_count;
+    // What stands while the camera does has the records of the first step.
+    const auto* first = k && view.steps.size() == 1 ? p.records.data() : nullptr;
     s.each_draw([&](uint32_t i, const scene::Draw3& d) {
       auto& r = records[i];
+      if (first && d.model.size() == 1) return void(r = first[i]);
       transform(r, v, pv, seen_from(at_step(d.model, k), s.origin));
       const auto& mat = d.material;
       std::copy_n(mat.base_color.data(), 4, r.base);
@@ -413,6 +416,11 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       const auto& card = s.cards[c];
       const auto draw = s.draw_count + c;
       auto& r = records[draw];
+      if (first && card.plane.size() == 1) {
+        r = first[draw], records[p.draw_count + c] = first[p.draw_count + c];
+        for (; next < p.glyphs.size() && p.glyphs[next].meta[0] == draw; ++next) records[p.glyphs[next].loc[3]] = first[p.glyphs[next].loc[3]];
+        continue;
+      }
       const M4 clip = transform(r, v, pv, at_step(card.plane, k));
       if (pictured)
         for (size_t col = 0; col < 4; ++col) r.mvp[4 * col + 2] = float(r.mvp[4 * col + 2] * pictured(c).nearer);
