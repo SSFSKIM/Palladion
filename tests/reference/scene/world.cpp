@@ -547,18 +547,18 @@ double Stage::neighbours(const Spot& s, const Vec& way, const Point& point, std:
   std::vector<Met>& met = kept[std::size_t(steps)];
   met.clear();
   const Ray ray{s.at, way};
+  const Eye eye = s.eye.mirrored(s.at, -s.frame.out(s.v), way);
   double end = 1e300;
   walk(ray, end, [&](const Meeting& m, double& reach) {
     if (own_grain(s, way, m)) return;
     const Body& body = world_.bodies[m.body];
-    const double o = opacity(body, m);
+    const double o = seen_opacity(body, m, eye);
     if (!(o > 0)) return;
     met.push_back({m.at, body.node, m.body, false, m, 0, 0, o});
     if (o >= 1) reach = end = std::min(end, m.at * (1 + kSame));
   });
   put_cards(ray, end, true, met);
   double left = 1;
-  const Eye eye = s.eye.mirrored(s.at, -s.frame.out(s.v), way);
   for (std::size_t i = 0; i < met.size() && left > 0; ++i) {
     double opacity;
     bool display;
@@ -640,9 +640,18 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
   return out;
 }
 
-double Stage::inked(const Body& body, const std::array<double, 2>& place, const Eye& eye) const {
+double Stage::seen_opacity(const Body& body, const Meeting& m, const Eye& eye) const {
+  const double o = opacity(body, m);
+  return !body.lines || o >= body.fade ? o : o + (body.fade - o) * inked(body, m, eye);
+}
+
+double Stage::inked(const Body& body, const Meeting& m, const Eye& eye) const {
   const SurfaceLines& lines = *body.lines;
   const Shape& shape = *body.shape;
+  const auto& corner = shape.triangles[m.triangle->index];
+  const auto &pa = shape.places[corner[0]], &pb = shape.places[corner[1]], &pc = shape.places[corner[2]];
+  const auto along = [&](std::size_t k) { return pa[k] * (1 - m.b - m.c) + pb[k] * m.b + pc[k] * m.c; };
+  const std::array place{along(0), along(1)};
   const auto moves = shape.formula->moves(place[0], place[1]);
   const Vec to = body.place.point(moves[0]) - eye.at;
   // How the place in the picture, in its heights, changes with u and with v.
@@ -671,7 +680,7 @@ double Stage::inked(const Body& body, const std::array<double, 2>& place, const 
     }
     if (here > 0) clear *= 1 - here;
   }
-  return 1 - clear;
+  return (1 - clear) * lines.opacity;
 }
 
 /// The point of a surface that `v` looks at.
@@ -733,7 +742,11 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
     else if (i.kind == Kind::Occlusion) s.shaded = 1 - i.strength * (1 - t[0]);
     else if (i.kind == Kind::MetalRoughness) s.own.emplace(std::clamp(body.roughness * t[1], 0.0, 1.0), *widths_), metalness *= t[2];
   }
-  if (body.lines) s.color += (body.lines->color - s.color) * (body.lines->opacity * inked(body, s.place, eye));
+  if (body.lines)
+    if (const double ink = inked(body, hit, eye); ink > 0) {
+      const double own = body.fade > 0 ? std::min(opacity(body, hit) / body.fade, 1.0) : 1;  // what of the surface is stated to be there
+      s.color = (s.color * ((1 - ink) * own) + body.lines->color * ink) / (own + (1 - own) * ink);
+    }
   // The matte part alone takes it as stated: brighter than white, or outside sRGB's primaries (made_of).
   if (body.display_referred) s.color = held(s.color);
   s.emission = {std::max(s.emission.x, 0.0), std::max(s.emission.y, 0.0), std::max(s.emission.z, 0.0)};
@@ -784,6 +797,7 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
   thread_local std::vector<Met> met;
   met.clear();
   const Ray seen{ray.from + ray.along * cam.near, ray.along};
+  const Eye eye{cam.place.at, cam.place.x, cam.place.y, cam.place.z};
   double end = cam.far - cam.near;
   walk(seen, end, [&](const Meeting& m, double& reach) {
     const Body& body = world_.bodies[m.body];
@@ -792,7 +806,7 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
       const auto& p = body.shape->points;
       if (!(dot(body.place.normal(cross(p[t[1]] - p[t[0]], p[t[2]] - p[t[0]])), ray.along) < 0)) return;
     }
-    const double o = opacity(body, m);
+    const double o = seen_opacity(body, m, eye);
     if (!(o > 0)) return;
     met.push_back({m.at, body.node, m.body, false, m, 0, 0, o});
     if (o >= 1) reach = end = std::min(end, m.at * (1 + kSame));
@@ -806,7 +820,7 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
     double opacity;
     bool display;
     Spot s;
-    if (!shown(m, seen, v, Eye{cam.place.at, cam.place.x, cam.place.y, cam.place.z}, s, opacity, display)) continue;
+    if (!shown(m, seen, v, eye, s, opacity, display)) continue;
     const double share = left * opacity;
     if (display) out.display += s.color * share;
     else {

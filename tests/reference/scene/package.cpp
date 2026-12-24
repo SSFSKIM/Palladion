@@ -402,12 +402,24 @@ const std::map<std::string, std::string>& may_leave_out() {
       {"card", "2D in the world"},
       {"mirrored-card", "with --mirror neighbours: 2D in the world as surfaces mirror it"},
       {"curve-in-space", "lines in the world that face the viewer"},
+      {"fading-lines", "surfaces with lines whose own opacity is another than stated: the package does not say what of it fades the lines"},
       {"frame-effect", "shaders over the whole frame"},
   };
   return kinds;
 }
 
 namespace {
+/// The node's own Opacity as it is stated, or none where that is a formula.
+std::optional<double> stated_opacity(const schema::Node& n) {
+  if (n.properties())
+    for (const schema::Property* p : *n.properties())
+      if (p->id() == PropertyId::Opacity) {
+        const schema::Constant* c = p->value_as_Constant();
+        return c && c->values() && c->values()->size() ? std::optional(c->values()->Get(0)) : std::nullopt;
+      }
+  return 1;
+}
+
 bool draws_flat(schema::NodeKind k) {
   return k == schema::NodeKind::Path2D || k == schema::NodeKind::Text || k == schema::NodeKind::Equation || k == schema::NodeKind::Glyph;
 }
@@ -573,7 +585,13 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::Surface: {
         const schema::Surface& surface = *node.kind_as_Surface();
         const eval::EvaluatedNode& m = then[i];  // its material
-        if (!eval::opacity_shows(m.opacity)) break;
+        // Lines cover by themselves on a surface that is stated to be see-through, and fade with one that fades.
+        const double fade = surface.lines() && node.parent() >= 0 ? then[std::size_t(node.parent())].opacity : 1;
+        if (!eval::opacity_shows(surface.lines() ? fade : m.opacity)) break;
+        if (const double own = m[PropertyId::Opacity][0]; surface.lines() && own < 1 && own != stated_opacity(node)) {
+          out.undrawn["fading-lines"].push_back(name);
+          break;
+        }
         bool drawn = true;
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
@@ -587,7 +605,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
                   .emission = vec(m[PropertyId::Emission]),
                   .double_sided = surface.double_sided(),
                   .casts_shadows = surface.casts_shadows()};
-        body.opacity = m.opacity, body.cut = surface.cut();
+        body.opacity = m.opacity, body.fade = fade, body.cut = surface.cut();
         for (std::uint32_t k = 0; surface.maps() && k < surface.maps()->size(); ++k)
           body.images.push_back(image_of(*surface.maps()->Get(k), m.paints->maps.at(k), [&](const ir::Hash& h) -> std::shared_ptr<const Image>& { return kept_->images[h]; }, evaluator));
         body.display_referred = e.domain == schema::RadiometricDomain::DisplayReferred;

@@ -1018,6 +1018,34 @@ TEST(ExactScene, LinesOnASurface) {
     w.bodies[0].lines->pixel = 0.8 / 200;
     EXPECT_NEAR(ink(Stage(w), 0.5, 0.5 + 0.8 / 200), 0, 1e-9);
   }
+  {  // On what is see-through the ink covers by itself: half of it over a surface of 0.4 that fades by 0.7, over white.
+    SurfaceLines l = white;
+    l.count = {3, 0}, l.opacity = 0.5, l.color = {0.6, 0, 0};
+    w.bodies = {board({-0.4, -0.4, -1}, {0.8, 0, 0}, {0, 0.8, 0}, l)};
+    w.bodies[0].color = {0, 0.5, 0}, w.bodies[0].fade = 0.7, w.bodies[0].opacity = 0.4 * 0.7;
+    w.background = {1, 1, 1};
+    const double all = 0.4 + 0.6 * 0.5, through = 1 - all * 0.7;
+    for (const bool lit : {false, true}) {
+      w.bodies[0].display_referred = !lit, w.bodies[0].emission = {};
+      const Stage::Seen on = Stage(w).see(0.5, 0.4, 1, Point(1, 0), {}), beside = Stage(w).see(0.63, 0.4, 1, Point(1, 0), {});
+      EXPECT_NEAR(on.display.z, through, 1e-9);
+      EXPECT_NEAR(beside.display.z, 1 - 0.28, 1e-9);
+      if (lit) {
+        EXPECT_NEAR(on.scene, all * 0.7, 1e-9);
+        continue;
+      }
+      EXPECT_NEAR(on.display.x, through + 0.7 * 0.5 * 0.6, 1e-9);
+      EXPECT_NEAR(on.display.y, through + 0.7 * 0.5 * 0.4 * 0.5, 1e-9);
+    }
+    // Light finds the surface without them: a lamp behind it lights a floor through it as through 0.28 everywhere.
+    Body floor = quad("floor", {0, 0, -3}, {9, 0, 0}, {0, 9, 0});
+    floor.color = {1, 1, 1};
+    w.bodies.push_back(floor), w.surfaces = Surfaces::Matte, w.lamps = {{.to = {0, 0, 1}, .lux = 1}};
+    w.bodies[0].double_sided = true;
+    w.camera.place.at = {0, 0, -1.5};
+    EXPECT_NEAR(Stage(w).see(0.5, 0.45, 1, Point(1, 0), {}).radiance.x, (1 - 0.28) / kPi, 1e-6);
+    w.camera.place.at = {}, w.background = {}, w.lamps.clear(), w.surfaces = Surfaces::Defined;
+  }
   {  // In a mirror as wide as so far away, whichever way the mirror stands.
     SurfaceLines l = white;
     l.count = {0, 3};

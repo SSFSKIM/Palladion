@@ -64,7 +64,8 @@ struct SurfaceImage {
   std::array<double, 4> at(double u, double v) const;
 };
 
-/// Lines of constant u and of constant v on a formula's surface (package.fbs SurfaceLines): ink in the surface.
+/// Lines of constant u and of constant v on a formula's surface (package.fbs SurfaceLines): ink in the surface, which
+/// covers by itself where that is see-through, for the eye and in mirrors; in no light's way.
 struct SurfaceLines {
   std::array<std::uint32_t, 2> count{};  // evenly over the range that they are counted over, both ends among them
   double from = 0, to = 1;               // where in that range of u the surface's own begins and ends
@@ -105,6 +106,7 @@ struct Body {
   bool double_sided = false, casts_shadows = true;
   std::vector<SurfaceImage> images;  // color, metalness, roughness, emission and opacity are held to their range after them
   std::optional<SurfaceLines> lines;
+  double fade = 1;                   // the part of `opacity` that fades lines too: not stated of the surface but of all above it
   double cut = 0;                    // where a Cut's alpha is under it there is no surface
 };
 
@@ -284,7 +286,9 @@ class Stage {
   Vec lamp_light(const Spot& spot, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density) const;
   Spot spot(const Meeting& meeting, const Vec& v, const Eye& eye) const;
   /// How much of a formula surface's place the ink of its lines covers.
-  double inked(const Body& body, const std::array<double, 2>& place, const Eye& eye) const;
+  double inked(const Body& body, const Meeting& meeting, const Eye& eye) const;
+  /// How opaque a body is where the eye meets it, its lines' ink included.
+  double seen_opacity(const Body& body, const Meeting& meeting, const Eye& eye) const;
   Spot spot(const Card& card, const Vec& at, const Vec& color, const Vec& v) const;
   /// The rest of a spot that has its place, normals, colour and lobe.
   void made_of(Spot& spot, const Vec& shading_normal, const Vec& v, double metalness) const;

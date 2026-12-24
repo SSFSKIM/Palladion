@@ -369,6 +369,8 @@ def test_the_lens(tmp_path):
 
 
 def test_lines_on_a_surface(tmp_path):
+    from palladion.expr import time
+
     # The middle one of three, through the middle of the picture: black and 2 of its 18 rows wide, then red, half there and 1
     # wide over halves of two rows.
     def ruled(**kw):
@@ -391,3 +393,12 @@ def test_lines_on_a_surface(tmp_path):
     assert np.allclose(picture, lit, atol=1e-4)
     run, _, _ = draw(tmp_path, ruled(lines=SurfaceLines(3, 0, (0.0, 0.0, 0.0), 1.0, 0.1)), sun(), camera(), options=("--grid",))
     assert run.returncode == 3 and "--grid" in run.stderr
+    # On a surface stated to be see-through the ink covers by itself, one that fades is refused, and a group fades both.
+    clear = ruled(lines=SurfaceLines(3, 0, (0.0, 1.0, 0.0), 1.0, 8 / 9))
+    clear.opacity = 0.25
+    _, picture, _ = draw(tmp_path, clear, sun(), camera(), size=WIDE)
+    assert np.allclose(picture[:, 15:17, 1], encoded(2 / math.pi), atol=1e-4) and np.all(picture[:, :14, 1] < 0.4)
+    clear = ruled(lines=SurfaceLines(3, 0, (0.0, 1.0, 0.0), 1.0, 8 / 9))
+    clear.opacity = 0.25 + time()
+    run, _, _ = draw(tmp_path, clear, sun(), camera(), size=WIDE)
+    assert run.returncode == 3 and "fading-lines" in run.stderr
