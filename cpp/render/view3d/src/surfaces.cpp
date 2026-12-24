@@ -35,7 +35,7 @@ enum Slot : U { Initial = id_step::kSlots, Pool, Report, Left };
 constexpr U kOpen = 1, kNear = 2;  // a wide view's ports after engine.view3d's
 template <class N>
 bool opened(const N& node) { return node.inputs.size() > kOpen && !node.inputs[kOpen].empty(); }
-enum Pass : U { Addresses, Numbers, Initialize, ClearLeft, FindSurfaces, FindLeft, Keep };
+enum Pass : U { Addresses, Numbers, Initialize, ClearLeft, FindSurfaces, FindLeft, FindWhole, Keep };
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
@@ -56,11 +56,13 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of) {
   left.name = "surfaces left";
   left.uses[1] = {SlotRef::own(Left), Read, cs | gpu::kStageIndirect}, left.uses[2].access = ReadWrite;
   left.uses.push_back({SlotRef::own(Pool), ReadWrite, cs});
+  PassTemplate whole = left;
+  whole.name = "surfaces whole";
   find.cut = CutAxis{"rows", 1, std::nullopt};
   f.passes = {id_step::addresses_pass(nodes.front()), id_step::pass(pc.device_class, nodes.front()),
               {"initialize pool", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Initial), Read, copy}, {SlotRef::own(Pool), Write, copy}}, {}, {}},
               {"clear left", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Left), Write, copy}}, {}, {}},
-              std::move(find), std::move(left),
+              std::move(find), left, whole,
               {"report", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Pool), Read, copy}, {SlotRef::own(Report), Write, copy}}, {}, {}}};
   if (opened(nodes.front())) f.passes[Numbers].uses.push_back({SlotRef::input(kOpen, 0, OpenTiles), Read, gpu::kStageIndirect | gpu::kStageVertex});
   if (of == Of::Under) f.passes[Numbers].uses.push_back({SlotRef::input(kNear, 0, OpenNear), Read, gpu::kStageFragment});
@@ -125,14 +127,15 @@ void record(RecordContext& c, Of of) {
   auto* e = c.open();
   if (!e) return;
   const auto& out = c.uses[2];
-  const bool left = c.template_index == FindLeft;
+  const bool left = c.template_index >= FindLeft, whole = c.template_index == FindWhole;
   const U begin = left ? 0 : U(c.chunk.begin), end = left ? c.height : U(c.chunk.end), pool = c.uses.back()[0];
-  if (left) e->bump({pool, 0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 3 * kRecordWords, 0, gpu::BumpForm::Guarded});
+  if (left && !whole) e->bump({pool, 0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 3 * kRecordWords, 0, gpu::BumpForm::Guarded});
   U from = 1;  // the first number that it looks for
   if (of == Of::Front) from = front_of(c).count ? (front_of(c).first << data_of(c.frame).triangle_ids().bits) + 1 : UINT32_MAX;
-  const Find push{e->address(c.uses[3][0]), left ? e->address(pool) : 0, e->address(out[SurfacesRest]), e->address(c.uses[1][0]), {0, begin}, {c.width, end}, from, 0,
+  const Find push{e->address(c.uses[3][0]), left && !whole ? e->address(pool) : 0, e->address(out[SurfacesRest]), e->address(c.uses[1][0]), {0, begin}, {c.width, end}, from, 0,
                   e->handle(c.uses[0][0]), e->handle(out[SurfacesK]), e->handle(out[SurfacesS]), e->handle(out[SurfacesMore])};
-  if (left) e->dispatchIndirect(c.pipelines.back(), &push, sizeof push, c.uses[1][0], 0);
+  if (whole) e->dispatch(c.pipelines[c.pipelines.size() - 2], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
+  else if (left) e->dispatchIndirect(c.pipelines.back(), &push, sizeof push, c.uses[1][0], 0);
   else e->dispatch(c.pipelines[2], &push, sizeof push, (c.width + 7) / 8, (end - begin + 7) / 8);
   e->end();
 }
@@ -249,6 +252,7 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
   }
   x.pipelines.push_back(raster_step::cut(std::get<gpu::RenderPipelineDesc>(x.pipelines[1])));
   if (wide) x.pipelines.push_back(id_step::open_pipeline("surfaces.open"));
+  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[2], "csFindWhole", "surfaces.find.whole"});
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[2], "csFindLeft", "surfaces.find.left"});
   x.plan = [of](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, of); };
   x.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{0, 0, 0, rest_records(c) * 16}}; };

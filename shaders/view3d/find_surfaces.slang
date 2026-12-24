@@ -189,3 +189,14 @@ void csFindLeft(uint3 t : SV_DispatchThreadID) {
     int2 p;
     if (leftPixel(g.left, t.xy, p)) find(p);
 }
+
+// TRIAL: each tile written as a whole once more, so that what reads it finds it compressed.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csFindWhole(uint3 t : SV_DispatchThreadID) {
+    const int2 p = int2(t.xy);
+    if (any(p >= int2(g.end))) return;
+    const DescriptorHandle<RWTexture2D<uint2>> k = DescriptorHandle<RWTexture2D<uint2>>(g.k), s = DescriptorHandle<RWTexture2D<uint2>>(g.s);
+    const uint2 a = k.Load(p), b = s.Load(p);
+    g.k.Store(p, a), g.s.Store(p, b);
+}
