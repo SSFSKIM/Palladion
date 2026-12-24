@@ -29,7 +29,8 @@ constexpr const char* kRenderer = "exact-3d 12";
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
     "\n"
-    "Writes DIR/picture.f32 (RGB float32, row-major from the top left, sRGB-encoded, 0 to 1, not rounded),\n"
+    "Writes DIR/picture.f32 (RGB float32, row-major from the top left, sRGB-encoded, not rounded; 0 to 1, but the light of\n"
+    "layers in the world above it where it is above white, which bent.f32 and the PNG show as a screen does),\n"
     "DIR/error.f32 (the standard error of each value, in codes), DIR/points.u32, DIR/picture.png and\n"
     "DIR/record.json.\n"
     "What it does not draw it refuses by name (exit status 3).\n"
@@ -355,11 +356,12 @@ int run(int argc, char** argv) {
       }
       of = std::move(some);
     };
-    cut(picture.value, 3), cut(picture.error, 3), cut(picture.samples, 1), cut(picture.radiance, 3), cut(picture.radiance_error, 3);
+    cut(picture.value, 3), cut(drawing.bent, 3), cut(picture.error, 3), cut(picture.samples, 1), cut(picture.radiance, 3), cut(picture.radiance_error, 3);
     pixels = std::size_t(crop[2]) * std::size_t(crop[3]), ask.width = crop[2], ask.height = crop[3];
   }
   std::filesystem::create_directories(out);
   write_raw(out + "/picture.f32", picture.value.data(), picture.value.size() * sizeof(float));
+  if (!drawing.bent.empty()) write_raw(out + "/bent.f32", drawing.bent.data(), drawing.bent.size() * sizeof(float));
   write_raw(out + "/error.f32", picture.error.data(), picture.error.size() * sizeof(float));
   write_raw(out + "/points.u32", picture.samples.data(), picture.samples.size() * sizeof(std::uint32_t));
   if (linear) {
@@ -369,13 +371,14 @@ int run(int argc, char** argv) {
   ImageU8 png{ask.width, ask.height, 3, std::vector<std::uint8_t>(pixels * 3)};
   std::uint32_t fewest = 0xFFFFFFFFu, highest = 0;
   double points = 0;
+  const std::vector<float>& shown = drawing.bent.empty() ? picture.value : drawing.bent;
   std::size_t drawn = 0, above = 0, broken = 0;
   for (std::size_t i = 0; i < pixels; ++i) {
     if (!picture.samples[i]) continue;
     ++drawn, points += picture.samples[i];
     fewest = std::min(fewest, picture.samples[i]), highest = std::max(highest, picture.samples[i]);
     float error = 0;
-    for (std::size_t k = 0; k < 3; ++k) png.v[i * 3 + k] = std::isfinite(picture.value[i * 3 + k]) ? to_code(picture.value[i * 3 + k]) : 255, error = std::max(error, picture.error[i * 3 + k]);
+    for (std::size_t k = 0; k < 3; ++k) png.v[i * 3 + k] = std::isfinite(shown[i * 3 + k]) ? to_code(shown[i * 3 + k]) : 255, error = std::max(error, picture.error[i * 3 + k]);
     bool whole = true;
     for (std::size_t k = 0; k < 3; ++k) whole &= std::isfinite(picture.value[i * 3 + k]) && std::isfinite(picture.error[i * 3 + k]);
     broken += !whole, above += !whole || error > ask.tolerance;
@@ -400,9 +403,12 @@ int run(int argc, char** argv) {
       if (corners.empty() ? past(b.color) : std::any_of(corners.begin(), corners.end(), [&](const scene::Vec& c) { return past(b.color * c); })) past_range.insert(b.node);
     }
   j.kv("surfaces_stated_past_range", past_range.size());
-  if (!flat) {
-    const scene::Camera& c = all.stages[0]->world().camera;
-    j.kv("aperture", c.aperture).kv("focus_distance", c.focus);
+  if (flat) j.kv("world_layers", drawing.layers);
+  else {  // the lens at the first instant and at the last
+    const scene::Camera &a = all.stages.front()->world().camera, &z = all.stages.back()->world().camera;
+    const auto both = [&](const char* name, double first, double last) { j.key(name).arr().val(first).val(last).end(); };
+    both("aperture", a.aperture, z.aperture), both("focus_distance", std::max(a.focus, a.near), std::max(z.focus, z.near));
+    both("lens_shift_x", a.shift[0], z.shift[0]), both("lens_shift_y", a.shift[1], z.shift[1]);  // of the picture's height
   }
   j.kv("mirror", neighbours ? "neighbours" : "sky").kv("mirror_steps", choices.mirror_steps);
   if (ask.places.empty()) j.kv("pixel", "whole");

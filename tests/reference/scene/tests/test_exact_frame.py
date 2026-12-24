@@ -358,11 +358,11 @@ def test_the_lens(tmp_path):
 
     lit = encoded(0.5 * 2 / math.pi)
     _, picture, record = draw(tmp_path, half(), sun(), lens(), size=WIDE)
-    assert record["aperture"] == 0 and np.all(picture[:, :20] == 0) and np.allclose(picture[:, 21:], lit, atol=1e-4)
+    assert record["aperture"] == [0, 0] and record["lens_shift_x"] == [0.25, 0.25] and np.all(picture[:, :20] == 0) and np.allclose(picture[:, 21:], lit, atol=1e-4)
     assert np.allclose(picture[:, 20], encoded(0.5 * 0.5 * 2 / math.pi), atol=2e-3)
     _, picture, record = draw(tmp_path, half(), sun(), lens(aperture=0.5, focus_distance=1.5), size=WIDE)
     radius = 0.5 * (9 / math.tan(float(camera().vertical_fov) / 2)) * 1.5 / (3 * 1.5) / 2
-    assert (record["aperture"], record["focus_distance"]) == (0.5, 1.5) and 1 < radius < 11
+    assert (record["aperture"], record["focus_distance"]) == ([0.5, 0.5], [1.5, 1.5]) and 1 < radius < 11
     first, last = math.floor(20.5 - radius), math.ceil(20.5 + radius)
     assert np.all(picture[:, :first] == 0) and np.allclose(picture[:, last:], lit, atol=1e-3)
     assert np.all(picture[:, first + 1:last - 1] > 0.01) and np.all(picture[:, first + 1:last - 1] < lit - 1e-3)

@@ -605,6 +605,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
             if (!bytes) throw std::runtime_error(name + ": a mesh the package does not hold");
             const schema::MeshData& mesh = *flatbuffers::GetRoot<schema::MeshData>(bytes->data());
             auto shape = shape_of(mesh);
+            // The format refuses the two together, and does not say how they would mix.
+            if (by && !shape->colors.empty()) throw Refused("a palette on a mesh with colours of its corners");
             if (by)  // a coordinate in the surface's own space, or the mesh's numbers
               for (std::uint32_t k = 0; k < shape->points.size(); ++k)
                 shape->values.push_back(numbers ? shape->points[k][int(by->value())] : (*mesh.values())[k]);
