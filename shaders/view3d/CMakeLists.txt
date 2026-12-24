@@ -10,8 +10,14 @@ foreach(name opaque build_metal card_build_metal resolve
              tail_32 tail_128 tail_512 tail_4096 tail_parallel32 tail_parallel128 coded motion under open shape
              glass_see glass_cards glass_lists glass_tail_32 glass_tail_128 glass_tail_512 glass_tail_4096
              see cards ids shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128
-             lit opaque_lit shade_cards shade_air shade_cards_air opaque_shade_air cards_air card_ids)
+             lit opaque_lit shade_cards shade_air shade_cards_air opaque_shade_air see_air cards_air card_ids)
   list(APPEND _modules "${_gen}/view_${name}.slang")
+endforeach()
+# bind.py's SHADES, but for the two that are exact.
+foreach(name opaque coded under see glass_see shade_cards lit opaque_lit shaded_lists
+             count_build_metal requested_build_metal see_air shade_air shade_cards_air opaque_shade_air
+             shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128)
+  list(APPEND _modules "${_gen}/view_${name}_images.slang")
 endforeach()
 list(APPEND _modules "${_gen}/find_surfaces.slang" "${_gen}/sort_cards.slang")
 foreach(name opaque build card_build resolve card card_map depth list scene geometry abuf)
@@ -19,7 +25,8 @@ foreach(name opaque build card_build resolve card card_map depth list scene geom
 endforeach()
 list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang")
 # Contraction off: a form that reads the raster in this module's place (view3d/raster_outputs.h) gives the same bits.
-set(_exact "${_gen}/view_opaque_resolve.slang" "${_gen}/view_opaque_shade.slang" "${_gen}/view_shade.slang")
+set(_exact "${_gen}/view_opaque_resolve.slang" "${_gen}/view_opaque_shade.slang" "${_gen}/view_shade.slang"
+           "${_gen}/view_opaque_shade_images.slang" "${_gen}/view_shade_images.slang")
 set(_poison "${_gen}/view_poison.slang")
 set(_poison_shade "${_gen}/view_poison_shade.slang")
 # What the kernels of pld_view3d_fused_shaders include: named, or a build that changes it compiles them only the next time.
@@ -43,7 +50,7 @@ pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::vie
 # The composite and an output kind in one pass over a view's triangle numbers (shaders/loop, raster_*): the same shading.
 get_directory_property(_views_gen DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/regions" DEFINITION _gen)
 pld_gpu_shader_library(pld_view3d_fused_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT
-  SOURCES shaded_bytes.slang shaded_planes.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${_views_gen}" "${_gen}")
+  SOURCES shaded_bytes.slang shaded_planes.slang shaded_bytes_images.slang shaded_planes_images.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${_views_gen}" "${_gen}")
 add_dependencies(pld_view3d_fused_shaders pld_motion_shaders pld_view3d_shaders)
 
 pld_gpu_shader_library(pld_view3d_control_shaders NAMESPACE palladion::render::view3d::check

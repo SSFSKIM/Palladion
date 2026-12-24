@@ -7,6 +7,12 @@ from pathlib import Path
 import sys
 
 
+# The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
+SHADES = ["opaque", "coded", "under", "see", "glass_see", "shade", "shade_cards", "opaque_shade", "lit", "opaque_lit", "shaded_lists",
+          "count_build_metal", "requested_build_metal", "see_air", "shade_air", "shade_cards_air", "opaque_shade_air",
+          *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
+
+
 def replace(text, old, new):
     if text.count(old) != 1:
         raise ValueError(f"expected one Tier 1 binding: {old!r}")
@@ -101,13 +107,8 @@ uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     for name in ("surfaces", "find_surfaces", "lit", "corners", "images"):
         emit(name, (here / f"{name}.slang").read_text())
-    opaque = replace(read("opaque"), "    d.base.rgb = surfaceColour(d, i.value);\n", "    d.base.rgb = surfaceColour(d, i.value);\n    if (Worn != 0) wearAt(d, i);\n")
-    opaque = replace(opaque, "OpaqueOut opaque<let NL : int>(", "OpaqueOut opaque<let NL : int, let Worn : int>(")
-    opaque = replace(opaque, "return opaque<NL>(i, front);", "return opaque<NL, 0>(i, front);")
+    opaque = replace(read("opaque"), "    d.base.rgb = surfaceColour(d, i.value);\n", "    d.base.rgb = surfaceColour(d, i.value);\n    wearAt(d, i);\n")
     opaque = opaque.replace("i.draw", "gScene.draw") + """
-// With images on it.
-[shader("fragment")]
-OpaqueOut fsWorn(VSOut i, bool front : SV_IsFrontFace) { return opaque<kLightsDynamic, 1>(i, front); }
 struct CutOut {
     float4 color : SV_Target0;
     uint draw : SV_Target1;
@@ -118,7 +119,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     CutOut o;
     o.cover = coverAt(i.triangle, i.pos);
     if (o.cover == 0u) discard;
-    const OpaqueOut c = opaque<kLightsDynamic, 1>(i, front);
+    const OpaqueOut c = opaque<kLightsDynamic>(i, front);
     o.color = c.color;
     o.draw = c.draw;
     return o;
@@ -261,6 +262,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_shade_cards_air", "#define VIEW_CARDS\n" + airy + shallow)
     emit("view_opaque_shade_air", "#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
     emit("view_cards_air", "#define VIEW_AIR\n" + ids + cards)
+    emit("view_see_air", "#define VIEW_AIR\n" + ids + (here / "see_through.slang").read_text())
     layout = here / "../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"
     emit("layer_layout", layout.read_text())
     emit("coverage2d_layer", replace((here / "../coverage2d/coverage2d_layer.slang").read_text(),
@@ -292,6 +294,9 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_glass_tail_32", "#define VIEW_GLASS\n#define VIEW_PLACES\n" + fours)
     emit("view_glass_tail_128", "#define VIEW_GLASS\n#define VIEW_PLACES\n" + middle)
     emit("view_glass_lists", "#define VIEW_GLASS\n#define VIEW_PLACES\n#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
+    # What shades, once more for the surfaces with images (images.slang).
+    for name in SHADES:
+        (out / f"view_{name}_images.slang").write_text("#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())
 
 
 if __name__ == "__main__":

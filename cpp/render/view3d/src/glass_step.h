@@ -39,14 +39,16 @@ void upload(const graph::CpuContext&, U views, const Own&);
 graph::Judgement judge(U views, std::span<const std::byte> report);
 
 /// The pipelines: a mesh's and a card's fragments, the arguments', then a queue's each: four classes and the short lists.
-inline constexpr U kPipelines = 11;  // the films' the ninth, then those of surfaces and films with images on them
+inline constexpr U kPipelines = 9;  // and last the films'
 using ExecPipeline = std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>;
 std::vector<ExecPipeline> pipelines();
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules();
 
 void record_clear(graph::RecordContext&), record_initialize(graph::RecordContext&), record_report(graph::RecordContext&);
-void record_build(graph::RecordContext&, std::span<gpu::Pipeline* const>, U view, U step, const raster_step::Target&, bool blended);
-void record_films(graph::RecordContext&, std::span<gpu::Pipeline* const>, U view, U step, const raster_step::Target&, bool blended);
+/// `meshes`: of pipelines()' first, `cards` the second.
+void record_build(graph::RecordContext&, const raster_step::Pipelines& meshes, gpu::Pipeline* cards, U view, U step, const raster_step::Target&, bool blended);
+/// With pipelines()' last.
+void record_films(graph::RecordContext&, const raster_step::Pipelines&, U view, U step, const raster_step::Target&, bool blended);
 void record_arguments(graph::RecordContext&, std::span<gpu::Pipeline* const>, U view);
 /// Says to an encoder that its kernel, which routes the pixels, takes tickets of the view's queues.
 void declare_queues(gpu::PassEncoder&, U use, U view, const graph::Sizes&);

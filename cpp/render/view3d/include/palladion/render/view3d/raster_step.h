@@ -20,10 +20,9 @@ graph::PassTemplate pass(gpu::DeviceClass, const graph::NodeShape& view);
 gpu::RenderPipelineDesc pipeline(std::string label);
 /// The one beside a pipeline of an opaque raster, for the draws with holes (PreparedView::cut).
 gpu::RenderPipelineDesc cut(gpu::RenderPipelineDesc);
-/// And the one for draws with other images on them, which the first does not look for (PreparedView::worn).
-gpu::RenderPipelineDesc worn(gpu::RenderPipelineDesc);
+/// For the draws without images, those with holes and the others with images (images_step.h, of_draws).
 struct Pipelines {
-  gpu::Pipeline *whole, *cut = nullptr, *worn = nullptr;  // null: `whole` draws those too
+  gpu::Pipeline *whole, *cut, *images;
 };
 
 /// Each context is the form's own, its first node the view's.

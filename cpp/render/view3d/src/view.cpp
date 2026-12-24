@@ -17,6 +17,7 @@
 #include "palladion/render/pictures/pictures.h"
 #include "palladion/render/regions/worker.h"
 #include "id_step.h"
+#include "images_step.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "lit_step.h"
 #include "palladion/render/view3d/abi.h"
@@ -480,7 +481,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
         {own(Step, Read, cs), own(Draws, Read, cs), own(Heads, ReadWrite, cs), own(Nodes, ReadWrite, cs), own(Counters, ReadWrite, cs),
          own(Shaded, Read, cs), own(DrawId, Read, cs), own(Depth, Read, cs), own(Runs, Read, cs)}, {}, {}};
       use_surfaces(join, nodes.front(), cs, kPicturePort);
-      join.cost = resolve.cost;
+      join.cost = shades.cost;
       f.passes.insert(f.passes.begin() + Resolve + 1, std::move(join));
       f.passes.insert(f.passes.begin(), std::move(sort));
       f.passes.insert(f.passes.begin(), PassTemplate{"clear bins", Fill, 0, Axis::None, {own(Runs, Write, copy)}, {}, {}});
@@ -875,18 +876,17 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipel
       push.indices = pin.address + mesh.index_offset;
     }
     const U indices = f.index_count(draw);
-    e.draw(pipelines.cut && v.cut(draw) ? pipelines.cut : pipelines.worn && v.worn(draw) ? pipelines.worn : pipelines.whole, &push, sizeof push, indices);
+    e.draw(v.cut(draw) ? pipelines.cut : v.has_images(draw) ? pipelines.images : pipelines.whole, &push, sizeof push, indices);
     count_draw(indices);
   }
   return true;
 }
 
-enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, FoldLists = FirstTail + 4, LimitedResolve, ListedResolve, CutMesh, BlendFilms, WornMesh, WornFilms,
-                    AirMesh, AirWornMesh, AirFilms, AirWornFilms, AirCards, AirResolve,  // the last as CardResolve
-                    WornOpaque = CutMesh + 1,  // where no kernel shades, in the films' place
+enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, FoldLists = FirstTail + 4, LimitedResolve, ListedResolve, CutMesh, BlendFilms,
+                    AirMesh, AirFilms, AirCards, AirResolve,  // of a frame whose air holds something; the last as CardResolve
                     SortTiles = AirResolve + 3, CardSurfaces, JoinLists, CardResolve,  // the last with its other two, as ResolveLists, LimitedResolve, ListedResolve
                     AirJoinLists = CardResolve + 3, AirCardResolve,
-                    OpaqueCutMesh = 4, OpaqueWornMesh = 5, OpaqueAirResolve = 5 };
+                    OpaqueCutMesh = 4, OpaqueAirResolve };
 
 // The threads of a view's resolve: four a pixel, one a sample, for Apple's opaque member alone, where the other has not
 // been timed.
@@ -933,6 +933,8 @@ void join_cards(RecordContext& c) {
 void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit, TileResolve choice, Threads threads) {
   const bool pictures = shaded && lists && reads_pictures(*c.nodes.front(), lit);
   const U pass = pass_of(c.template_index, shaded, lists, lit, pictures);
+  const auto pipelines = c.pipelines;
+  c.pipelines = images_step::of_frame(c, !frame(c.frame).view3d.images.empty());
   switch (pass) {
     case WriteAddresses: return id_step::record_addresses(c, c.pipelines.back(), lit, pictures);
     case ClearBins: c.list.fill(c.pass, 0, bin_bytes(frame(c.frame)), 0); return;
@@ -1077,13 +1079,8 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     e->end();
     return;
   }
-  // Triangles' numbers are the same whatever lies on them, and Metal's build looks for images itself.
-  const auto pipeline = [&](bool have, U i) { return have ? c.pipelines[i] : nullptr; };
-  const raster_step::Pipelines pipelines = films ? raster_step::Pipelines{c.pipelines[airy ? AirFilms : BlendFilms], nullptr, c.pipelines[airy ? AirWornFilms : WornFilms]}
-      : build && airy ? raster_step::Pipelines{c.pipelines[AirMesh], nullptr, c.pipelines[AirWornMesh]}
-      : build ? raster_step::Pipelines{c.pipelines[BuildMesh], nullptr, pipeline(shaded, WornMesh)}
-      : raster_step::Pipelines{c.pipelines[OpaqueMesh], c.pipelines[lists ? CutMesh : OpaqueCutMesh], pipeline(!shaded, lists ? WornOpaque : OpaqueWornMesh)};
-  if (!draw_meshes(c, *e, pipelines, push, f,
+  const U mesh = films ? (airy ? AirFilms : BlendFilms) : airy ? AirMesh : BuildMesh;
+  if (!draw_meshes(c, *e, build ? images_step::of_draws(pipelines, mesh) : images_step::of_draws(pipelines, OpaqueMesh, lists ? CutMesh : OpaqueCutMesh), push, f,
                    films ? v.films : !build ? v.opaque : blended ? v.listed : v.translucent,
                    build ? kBuildUses + shaded - films : kOpaqueUses - shaded, c.nodes.front()->params[2].u)) return;
   if (build && !films && !v.glyphs.empty()) {
@@ -1219,11 +1216,6 @@ void upload(const void* context, U k, const Target& t, std::span<std::byte> unif
 gpu::RenderPipelineDesc cut(gpu::RenderPipelineDesc p) {
   p.fragment = p.fragment == "fsId" ? "fsIdCut" : "fsCut";
   p.label += ".cut";
-  return p;
-}
-gpu::RenderPipelineDesc worn(gpu::RenderPipelineDesc p) {
-  p.fragment = p.fragment == "fsOpaque" ? "fsWorn" : p.fragment + "Worn";
-  p.label += ".worn";
   return p;
 }
 
@@ -1529,7 +1521,6 @@ std::vector<ExecPipeline> pipelines() {
   film.module = m[0], film.vertex = "vsSee", film.fragment = "fsFilm", film.depth = gpu::Format::Undefined;
   film.colors = {{gpu::Format::RGBA16Float, true, gpu::BlendFactor::One, gpu::BlendFactor::OneMinusSrcAlpha, 0x7}};  // the draw's code stays
   out.push_back(film);
-  out.push_back(raster_step::worn(std::get<gpu::RenderPipelineDesc>(out[0]))), out.push_back(raster_step::worn(film));
   return out;
 }
 
@@ -1537,7 +1528,7 @@ void record_clear(RecordContext& c) { c.list.fill(c.pass, 0, c.sizes.slots[c.tmp
 void record_initialize(RecordContext& c) { c.list.copy(c.pass, 0, 0, c.sizes.slots[c.tmpl.uses[0].slot.index]); }
 void record_report(RecordContext& c) { record_initialize(c); }
 
-void record_films(RecordContext& c, std::span<gpu::Pipeline* const> pipelines, U view, U step, const raster_step::Target& t, bool blended) {
+void record_films(RecordContext& c, const raster_step::Pipelines& pipelines, U view, U step, const raster_step::Target& t, bool blended) {
   const auto& f = frame(c.frame);
   const gpu::Attachment target{.use = 0, .load = true};
   auto* e = c.list.render(c.pass, {&target, 1}, {0, 0, c.width + 2 * t.margin, c.height + 2 * t.margin});
@@ -1547,11 +1538,11 @@ void record_films(RecordContext& c, std::span<gpu::Pipeline* const> pipelines, U
   push.step = addr(1), push.draws = addr(2), push.opaque_depth = e->handle(c.uses[3][0]);
   push.heads = addr(4), push.counter = addr(5) + view * sizeof(Header), push.nodes = addr(6);
   e->bump({5, view * sizeof(Header), pool_words(c.sizes, c.tmpl.uses[6].slot.index), 8, 0, gpu::BumpForm::Guarded});
-  if (blended && !draw_meshes(c, *e, {pipelines[8], nullptr, pipelines[10]}, push, f, f.view3d.films, 7, step)) return;
+  if (blended && !draw_meshes(c, *e, pipelines, push, f, f.view3d.films, 7, step)) return;
   e->end();
 }
 
-void record_build(RecordContext& c, std::span<gpu::Pipeline* const> pipelines, U view, U step, const raster_step::Target& t, bool blended) {
+void record_build(RecordContext& c, const raster_step::Pipelines& meshes, gpu::Pipeline* cards, U view, U step, const raster_step::Target& t, bool blended) {
   const auto& f = frame(c.frame);
   const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
   auto* e = c.list.render(c.pass, {&extent, 1}, {0, 0, c.width + 2 * t.margin, c.height + 2 * t.margin});
@@ -1562,12 +1553,12 @@ void record_build(RecordContext& c, std::span<gpu::Pipeline* const> pipelines, U
   push.opaque_depth = e->handle(c.uses[5][0]), push.opaque_draw = e->handle(c.uses[6][0]);
   push.heads = addr(7), push.counter = addr(8) + view * sizeof(Header), push.nodes = addr(9);
   e->bump({8, view * sizeof(Header), pool_words(c.sizes, c.tmpl.uses[9].slot.index), 8, 0, gpu::BumpForm::Guarded});
-  if (!draw_meshes(c, *e, {pipelines[0], nullptr, pipelines[9]}, push, f, blended ? f.view3d.listed : f.view3d.translucent, kGlassUses, step)) return;
+  if (!draw_meshes(c, *e, meshes, push, f, blended ? f.view3d.listed : f.view3d.translucent, kGlassUses, step)) return;
   if (!f.view3d.glyphs.empty()) {
     push.glyphs = addr(2), push.curves = addr(3), push.words = addr(4);
     push.draw = 0;
     const U vertices = U(f.view3d.glyphs.size() * 6);
-    e->draw(pipelines[1], &push, sizeof push, vertices);
+    e->draw(cards, &push, sizeof push, vertices);
     count_draw(vertices);
   }
   e->end();
@@ -1692,19 +1683,14 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     film.module = x.modules[1], film.vertex = "vsSee", film.fragment = "fsFilm", film.label = "view3d.films", film.depth = gpu::Format::Undefined;
     film.colors = {{gpu::Format::RGBA16Float, true, gpu::BlendFactor::One, gpu::BlendFactor::OneMinusSrcAlpha}};
     x.pipelines.push_back(film);
-    x.pipelines.push_back(raster_step::worn(std::get<gpu::RenderPipelineDesc>(x.pipelines[BuildMesh]))), x.pipelines.push_back(raster_step::worn(film));
-  } else {
-    x.pipelines.push_back(raster_step::worn(std::get<gpu::RenderPipelineDesc>(x.pipelines[OpaqueMesh])));
   }
   if (shaded && !lit) {
-    const auto air = [&](U from, const char* entry) {
+    x.modules.push_back(shaders::view_see_air()), x.modules.push_back(shaders::view_cards_air());
+    for (const U from : {BuildMesh, BlendFilms, BuildCards}) {
       auto q = std::get<gpu::RenderPipelineDesc>(x.pipelines[from]);
-      q.fragment = entry, q.label = std::string("view3d.") + entry;
+      q.module = x.modules[x.modules.size() - (from == BuildCards ? 1 : 2)], q.label += ".air";
       x.pipelines.push_back(std::move(q));
-    };
-    air(BuildMesh, "fsSeeAir"), air(WornMesh, "fsSeeWornAir"), air(BlendFilms, "fsFilmAir"), air(WornFilms, "fsFilmWornAir"), air(BuildCards, "fsCardBuild");
-    x.modules.push_back(shaders::view_cards_air());
-    std::get<gpu::RenderPipelineDesc>(x.pipelines.back()).module = x.modules.back(), std::get<gpu::RenderPipelineDesc>(x.pipelines.back()).label = "view3d.fsCardBuild.air";
+    }
     x.modules.push_back(shaders::view_shade_air());
     for (const char* entry : {"csPixels", "csPixelsLimited", "csTilePixels"})
       x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules.back(), entry, std::string("view3d.resolve.air.") + entry});
@@ -1759,7 +1745,6 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixels" : "csResolve", "view3d.resolve.opaque"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixelsLimited" : "csLimited", "view3d.resolve.opaque.limited"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}, x.pipelines[CutMesh]};
-      if (!shaded) exec.pipelines.push_back(x.pipelines[WornOpaque]);
       if (shaded && !lit) {
         exec.modules.push_back(shaders::view_opaque_shade_air());
         for (const char* entry : {"csPixels", "csPixelsLimited", "csTilePixels"})
@@ -1767,6 +1752,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       }
       if (shaded) exec.modules.push_back(shaders::addresses()), exec.pipelines.push_back(id_step::addresses_pipeline());
     }
+    images_step::with_images(exec);
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   };
   add(i, false);
@@ -1799,6 +1785,7 @@ void register_other_tail_sort(graph::Registry& r, CountLinks counts) {
     const auto sort = device_tail_sort(cls) == TailSort::Parallel ? TailSort::Serial : TailSort::Parallel;
     member.group = own->group_id();
     member.id = tail_implementation(cls, counts, sort);
+    images_step::without_images(member.exec);
     auto& modules = member.exec.modules;
     U at = FirstTail;
     for (const auto& other : {tail32_pipeline(sort, shades(cls)), tail128_pipeline(sort, shades(cls))}) {
@@ -1809,6 +1796,7 @@ void register_other_tail_sort(graph::Registry& r, CountLinks counts) {
       pipeline = other;
     }
     member.exec.pipelines.at(MakeArguments) = arguments_pipeline(sort);
+    images_step::with_images(member.exec);
     std::string error;
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   }
