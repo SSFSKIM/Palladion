@@ -66,6 +66,8 @@ class Describer {
  public:
   explicit Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options = {});
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur&, ir::Diagnostics&);
+  // The memory of its descriptions, to count once it is gone too.
+  std::shared_ptr<const scene::FrameBlocks> blocks() const { return worker_.blocks(); }
 
  private:
   std::shared_ptr<const scene::OpenedScene> scene_;
@@ -78,9 +80,12 @@ class Describer {
 // the high-water mark of concurrent evaluations survives for reuse.
 class SceneWorkers final {
  public:
+  // A frame's description by who made it ahead, or null.
+  using Ahead = std::function<std::shared_ptr<const scene::FrameDescription>(std::int64_t frame)>;
   // `made`: brought_by() the same scene, by who has it already. `name`: what its frames are sized as (loop::Described),
-  // the same for the scene before an edit and after; none: its bytes' hash.
-  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {}, std::string name = {});
+  // the same for the scene before an edit and after; none: its bytes' hash. `ahead`: asked before a frame is described
+  // here; it has them under the blur that describe() is asked for.
+  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {}, std::string name = {}, Ahead ahead = {});
   const std::shared_ptr<const scene::OpenedScene> scene;
   const std::string name;
   // brought_by(scene), once.
@@ -88,6 +93,7 @@ class SceneWorkers final {
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics);
 
  private:
+  const Ahead ahead_;
   std::mutex mutex_;
   std::vector<Describer> idle_;
 };

@@ -281,15 +281,13 @@ LoopPartsEdit& loop_parts_edit() {
 void Presence::enter(bool video) {
   std::unique_lock l(m_);
   cv_.wait(l, [&] { return !alone_ && !wanted_; });
-  ++in_;
-  if (video) ++videos_;
+  ++in_, ++(video ? videos_ : pictures_);
 }
 
 void Presence::leave(bool video) {
   {
     const std::lock_guard l(m_);
-    --in_;
-    if (video) --videos_;
+    --in_, --(video ? videos_ : pictures_);
   }
   cv_.notify_all();
 }
@@ -364,6 +362,14 @@ loop::JobId Running::add(loop::EngineJob job) {
                                       by_.job, setting("PALLADION_LOAD_CEILING").c_str());
   engine.add(std::move(job));
   return jobs_.back();
+}
+
+void Running::extend(loop::JobId id, std::uint32_t had, loop::StreamMore more) {
+  {
+    const std::lock_guard l(by_.g.m);
+    by_.g.positions += more.positions - had;
+  }
+  engine.extend(id, 0, std::move(more));
 }
 
 void Running::wait() {
@@ -609,6 +615,8 @@ void drop_loop_memory() {
   }
   g.presence.over();
 }
+
+bool loop_draws_for_authors() { return loop_state().presence.pictures() != 0; }
 
 bool loop_draws_pictures() {
   // One command asks for its video in several requests, with work of its own between them.
