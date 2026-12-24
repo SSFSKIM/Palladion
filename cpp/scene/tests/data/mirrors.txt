@@ -38,7 +38,7 @@
 # which writer.cpp and view_forms.cpp give); a snapshot refuses an Edge and a gradient's grain by name.
 # N6 read (schema 58): a snapshot of a scene whose surface wears a shader is refused, as one with an effect is.
 frame_snapshot.cpp	9cd814e4f70e60ed87e1b398800d8353
-static_path.cpp	8fb08cecbdc7de399834687a7e86beef
+static_path.cpp	8a02a0debba1e314d03eaf3b09f36c26
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
@@ -73,6 +73,8 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # no step evaluates that yet.
 # C2 read (schema 50): a Form's marks and a RestMesh's corners are their step's, which no memo holds: they draw nothing.
 # N1 D2 read (c12/n1-shots): a surface's bounds convert the reads the surface has, not all of the scene's; same bounds.
+# C5 (schema 59): read_at_opening also names CutColor, which one frame has one value of, as a surface's other colours; no
+# rule changes.
 run_geometry	11563abc9280188f0969bc987366421c
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

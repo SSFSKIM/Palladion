@@ -1123,7 +1123,8 @@ table Surface {
 /// to nothing, takes nothing away.
 ///
 /// What is left of a body is the closure of what lies in it and in none of its Cutters. A cut face has the body's
-/// Roughness, Metalness and Opacity, its CutColor and no images, and looks towards the Cutter. Where a point lies in several
+/// Roughness, Metalness and Opacity, its CutColor and no images, and looks towards the Cutter. It glows as the skin does: by
+/// the body's Emission times the mean of its Emission image, and where CutColor is stated by that times the largest of the three. Where a point lies in several
 /// bodies that one Cutter cuts, the one of the smallest volume shows there: the volume of its shape as stated, times its
 /// transform's determinant at the frame; of equal ones the later in the paint order.
 enum CutterShape : ubyte {

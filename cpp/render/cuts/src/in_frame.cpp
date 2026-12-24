@@ -292,8 +292,8 @@ Meshes make(schema::CutterShape shape, std::span<const Part> parts, const Finene
   return out;
 }
 
-const scene::SurfaceMap* colour_map(const Draw3& d) {
-  const auto at = std::ranges::find(d.maps, schema::SurfaceMapKind::Color, &scene::SurfaceMap::kind);
+const scene::SurfaceMap* map_of(const Draw3& d, schema::SurfaceMapKind kind) {
+  const auto at = std::ranges::find(d.maps, kind, &scene::SurfaceMap::kind);
   return at == d.maps.end() ? nullptr : &*at;
 }
 }  // namespace
@@ -325,8 +325,21 @@ struct Faced::Impl {
       for (std::size_t k = 0; k < 3; ++k) c[k] *= by[k];
     };
     if (d.vertex_colors) times(mean(d.mesh, [&] { return mean_of_corners(mesh_of(resources, d.mesh)); }));
-    if (const scene::SurfaceMap* m = colour_map(d)) times(mean(m->image, [&] { return mean_of_image(resources, m->image); }));
+    if (const scene::SurfaceMap* m = map_of(d, schema::SurfaceMapKind::Color)) times(mean(m->image, [&] { return mean_of_image(resources, m->image); }));
     return c;
+  }
+
+  /// A glowing body glows inside too: as its skin does on the whole, or as strongly in the colour that its faces have.
+  scene::Vec3 glow(const Draw3& d, const ResourceFn& resources) {
+    scene::Vec3 e = d.material.emission;
+    if (e == scene::Vec3{}) return e;
+    if (const scene::SurfaceMap* m = map_of(d, schema::SurfaceMapKind::Emission)) {
+      const scene::Vec3 by = mean(m->image, [&] { return mean_of_image(resources, m->image); });
+      for (std::size_t k = 0; k < 3; ++k) e[k] *= by[k];
+    }
+    if (!d.cut_color) return e;
+    const float strength = std::max({e[0], e[1], e[2]});
+    return {(*d.cut_color)[0] * strength, (*d.cut_color)[1] * strength, (*d.cut_color)[2] * strength};
   }
 
   struct Added {
@@ -480,6 +493,7 @@ struct Faced::Impl {
         const scene::Vec3 c = colour(w, resources);
         face.material.base_color = {c[0], c[1], c[2], w.material.base_color[3]};
         face.material.roughness = w.material.roughness, face.material.metalness = w.material.metalness;
+        face.material.emission = glow(w, resources);
         face.translucent = w.translucent, face.glass = w.glass, face.domain = w.domain;
         face.double_sided = w.translucent, face.casts_shadows = w.casts_shadows, face.entity = w.entity;
         out.of.push_back(f.draw), out.brings.push_back(f.mesh);
