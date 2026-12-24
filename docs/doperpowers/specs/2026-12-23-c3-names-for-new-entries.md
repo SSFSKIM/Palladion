@@ -39,6 +39,9 @@ Each has cost us wrong pictures or stuck authors when it was not kept.
 | `set_order(...)` | an object's place among those that lie over and under it; `z_index` is Manim's number for the same |
 | `attach_to`, `detach` | goes along with something that isn't its group |
 | `frames_held` | how many frames a drawing is held |
+| `at_distance`, `stand_on` | puts a drawing into the world and leaves its look as it is (`stand_on(ground, at=)` alone sets his size too) |
+| `lay_flat`, `lay_on` | puts a plan on a plane, one unit drawn being one unit there |
+| `strength` | how bright light that adds is, 1 as it comes; `opacity` is for what covers |
 | `delay`, `speed`, `loop`, `drawings`, `time` | a thing's own time: seconds later, how many times as fast, seconds a round, pictures a round is held to, any formula of the scene's time |
 | `place`, `turn`, `size`, `shown`, `which` | a copy's own, one row each, in `P.Rows` |
 | `reach` | what a limb does (rigs), and how far beyond an object an author's shader draws |
@@ -71,8 +74,39 @@ crowd = P.Copies(walker, P.Rows(place=spots, delay=lags, speed=paces))
 
 **3D content** (agreed with C5-3d-content on 2026-12-23). Manim's solids by Manim's names and sizes, and `P.Box(width, depth, height, bevel=)`, of which `Prism` is Manim's spelling. A solid made from a shape is a noun, since a capital verb is an animation: `P.Extrusion(outline, depth)`, `P.SolidOfRevolution(profile, axis=, angle=)`. `scene.camera.project(point_or_object)` is the live point of the frame, by which 2D words and arrows stand beside 3D things. **Many copies as one object** (2026-12-24, 2D and 3D alike): `P.Copies(what, rows)`, where `rows = P.Rows(place=, turn=, size=, shown=, which=, ...)` holds arrays with a row each or formulas of the row; further columns are the author's, read in `P.Copies(lambda leaf: P.Dot(color=leaf.tint), rows)`. `field[17]` is one copy's place, followed. (`P.Table` is Manim's table of cells.) A picture's holes: `P.ImagePaint("leaf.png", alpha_cutoff=.5)`. Proposed: `P.Model("robot.glb", height=2)` with parts by name and its own motions as animations, `scene.play(robot.motion("walk", run_time=3))`; the material words are the surface's own (`roughness`, `metallic`, a `color` that takes an image).
 
+**Numbers on a grid** (2026-12-24; not built): `P.Field(heights, y=(-90, 90), x=(-180, 180))`, its axes in the array's own order, read as `relief(u, v)` in any formula; `P.Field.from_samples(24, dict(heat=t, velocity=v), ...)` over time. [The page](2026-12-24-sampled-field.md#what-a-script-says) has the rest.
+
 **One camera, and layers at a distance** (C4's page `2026-12-23-c4-one-camera-design.md`). `scene.camera` has `look_at`, `distance`, `azimuth`, `elevation`, `fov`, `focus`, `aperture` and `frame`; `P.Camera(...)` is another one, and `page.area("inset").place(P.View(camera))` shows the scene through it. `hills.at_distance(90)` lays a layer out and keeps its look; `figure.animate.move_to_distance(12)` moves it, and it grows. The word is `distance`, since Manim's `depth` is an extent along z. What has no distance is flat, so `hills.at_distance(None)` takes it out of the world again, where it is seen. A thing on the glass is `fix_in_frame()`.
 
+**Drawings on planes** (agreed with C4 on 2026-12-24; C4's page `2026-12-24-c4-leaning-layers-design.md`; not built). One rule: `at_distance` and `stand_on` never change what is seen; `lay_flat` and `lay_on` take a plan and put it there in true size; a card turns by Manim's `rotate`.
+
+```python
+houses.at_distance(left=6, right=60)            # as seen: a wall
+floor.at_distance(below=1.6)                    # as seen: a level floor painted in perspective, 1.6 under the eye (above=3: a ceiling)
+shadow.at_distance(on=square)                   # as seen, on the square's plane
+square = paving.lay_flat(below=1.6, near=2)     # a plan: its bottom edge 2 ahead, its up away from us
+cover.lay_on(square)                            # a plan, in the square's own drawing
+boy.stand_on(square)                            # upright, at the distance of the ground under his foot
+girl.stand_on(square, at=(3, 12))               # at a place of the plan, in her own size
+ground = P.Ground(below=1.6)                    # a plane that shows nothing, to stand and lie on
+scene.play(door.animate.rotate(80 * P.DEGREES, axis=P.UP, about_edge=P.LEFT))
+```
+
+A read of a thing on a plane is that of its picture in the frame, and `square.point_at((3, 12))` is a spot on it, which a label, an arrow or the focus can follow.
+
+**Light and mist that fill space** (words agreed with C12-densities and C5 on 2026-12-24; not built). `glow=True` or `P.Glow(...)` is the object's own word in 3D as in 2D, on a lamp too; `P.Halo(radius=, color=)` is light round a bare point; `P.Light(..., beam=True)` and `lamp.set_beam()` show its light in the air; `P.LightShaft(window, direction=, length=)`, `P.LightCone(at, to, radius)`; `P.Haze(half_at=40, color=)` covers half of what is 40 away; `P.Cloud(points, radius=)`. `unlit=True` gives a surface its colour as written.
+
 **Shaders an author writes** (agreed with C12-package-shaders on 2026-12-23, for the 49th). `P.ShaderTexture(...)` is a paint and goes wherever a colour goes; `P.ShaderEffect(..., reach=, reach_unit="frame" | "pixels", values={...})` changes a picture, on an object, a layer or the camera (`scene.camera.add_effects(...)`, `remove_effects`; one put back takes its old place). `effect.value("name")` is animated like a tracker. `P.ShaderSampler(smooth=, wrap=)` says how it reads an image.
+
+**The finish of the picture** (words agreed with C4 on 2026-12-24; being built by C4). They are the camera's, plain or animated, and the same words serve a whole film where `look` is given:
+
+```python
+scene.camera.set(bloom=1, halation=.5, grain=1)                    # 0 is none, 1 the natural amount
+scene.camera.set(exposure=-.5, contrast=1.1, saturation=.9)        # exposure in stops, over the whole picture
+scene.camera.set(tint_darks=P.BLUE_E, tint_lights=P.YELLOW_A, tint=.3)
+scene.play(scene.camera.animate.set(bloom=2.5, exposure=1))        # animated like any number
+```
+
+`bloom` goes a little over 3.5, and `bloom_from=1` is the brightness it starts from; `contrast_around=` is the grey that a contrast leaves alone; a tint colours and brings no brightness of its own. A `P.View` has none of them and refuses them: the finish is one for the frame.
 
 **Outputs** (P3, PQ) are chosen on the command line and not in the script: the same film can be made both ways. What a script says about it is a colour outside sRGB.

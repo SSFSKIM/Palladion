@@ -21,7 +21,8 @@ It is also where the engine's shading gets the form that later steps need: refle
 - [x] (2026-12-23) The scene as a ray structure in the frame graph (`c5/ray-scene`), reviewed once; its hits agree with a CPU's in the four scenes and in a field of 16,000 moving rocks.
 - [ ] Soft lamp shadows in the engine (`c5/soft-shadows`): the first pictures of the classroom and the diorama cannot be told from 1,024 rays by eye. In progress: through the lit view (`engine.lit3d`, gpu-driven-rendering), as films, with speed; the diorama's speed counts as the classroom's does (Palladion-advisor).
 - [x] (2026-12-23) On `main` with the 47th landing (c590f888a): the looks with film by default, a mesh's normals, the stand-in lamps, the four scenes.
-- [ ] The sky and the fill from key views in the engine (`c5/sky-key-views`). The classroom's and the diorama's stills, drawn by the frame loop with sun, sky and fill, match the middle column at normal size; error against 1,024 rays 0.38 and 0.22 (OKLab times 100), about 2 % of the pixels above 2. Open: things that move, the automatic fill, stretches of time, films, quiet times.
+- [ ] The sky and the fill from key views in the engine (`c5/sky-key-views`), with things that move, glass, holes and the automatic fill. All four scenes of the middle column are drawn by the frame loop under their true lamps and accepted as stills (2026-12-24). Against the exact pictures two faults were left in them, both cured on the branch: metal mirrored a sky that things in the way should have hidden (gearbox, away from edges: 4.5 to 1.55 codes), and blotches on dark walls (classroom's board: about 1 code at 1080p). Open: the same in motion, and thin lines of sun where wall and ceiling meet.
+- [ ] The parts joined with the 49th on `c5/soft-shadows` (51e78f2a6); a row of the 50th once its tests on the card, the exact stretch and the table of speeds are there.
 - [x] (2026-12-23) `L6`'s first form: the four scenes on the SDK, moving, with today's light (draft #805). 1080p / 4K frames a second as whole files without blur: classroom 814 / 336, ripple 886 / 391, diorama 468 / 149, gearbox 478 / 123 (the last to be taken again).
 - [x] (2026-12-23) Architectural review, once: sound, ten places of the text changed (what a kept product covers, lamps per shutter step, the blur's own part, the defaults as a table, the material as a description of scattering).
 - [x] (2026-12-23) `L1`'s first half: the three looks through the preset and `--look`, film by default (#806, frozen at 004ed50f6). Every look is within one 8-bit code of its reference on the L4; Metal is run with the landing's tree.
@@ -33,7 +34,7 @@ It is also where the engine's shading gets the form that later steps need: refle
 ## Acceptance
 
 1. **The four scenes are drawn by the engine.** The classroom, the ripple, the diorama and the gearbox are scenes under `examples/`, written on the SDK, and `palladion master` draws them moving, at 1080p60 and 4K60 with motion blur at its two-view form (which still waits for glass, cards and changing shapes; until it draws them, a scene that has them takes plain steps). Beside `png/first-step.png` an agent and then the owner accept them. Where the middle column was made with something this step does not have (its shadows and occlusion are path-traced), the picture may differ and must not look worse at normal size. The clear coat on the ripple's surface is not in this step and is an allowed difference; its parameter lines are.
-2. **It holds still, and it blurs together.** No frame reads another frame, so nothing hides grain. On a slow camera move and on a slow lamp move through each scene, matte surfaces do not shimmer, shadow edges do not crawl or step, and occlusion does not pop when a blocker leaves the picture; a still shot repeats its bytes. Stated as a number per scene (the change between neighbouring frames beyond what the motion explains) and looked at in motion. The shadow of a thing that moves within the shutter is blurred as the thing is: against 64 moments of the shutter, a spinning part's shadow on a still floor shows no double edge, and neither does its contact darkness. Nothing steps when a thing starts or stops moving.
+2. **It holds still, and it blurs together.** No frame reads another frame, so nothing hides grain. On a slow camera move and on a slow lamp move through each scene, matte surfaces do not shimmer, shadow edges do not crawl or step, and occlusion does not pop when a blocker leaves the picture; a still shot repeats its bytes. Stated as a number per scene (the change between neighbouring frames beyond what the motion explains) and looked at in motion. The shadow of a thing that moves within the shutter is blurred as the thing is: against 64 moments of the shutter, a spinning part's shadow on a still floor shows no double edge, and neither does its contact darkness. Nothing steps when a thing starts or stops moving. The bar is the owner's (2026-12-24): at normal size and in motion nobody notices a difference from the exact picture. It is told by two numbers over 24 neighbouring frames that `C9` draws exactly: the difference, and how much that difference changes from one frame to the next. Rays or key views are saved only where neither moves.
 3. **Looks are a choice.** `film`, `vivid` and `soft` are named looks of a video, `film` by default; one command draws the same scene in another. Flat 2D colours are the same bytes in all three.
 4. **A 3D scene with no lamps is lit well.** It gets the clean set of panel B in `strips/c-maths.png`: lit, on black, with no floor, no staging and no glow. Those are three large lamps, so the set is finished with `L5`; until then the nearest set of plain directional lamps stands in, for scenes that are black today. A surface given by a formula and no colour is coloured by its height and carries thin parameter lines. An author who states a lamp or a colour gets what they state.
 5. **Speed in finished files**, on the L4 with motion blur at its default. The classroom under one sun reaches at least 300 frames a second at 1080p and 75 at 4K; under three large lamps at least 200 and 50. These come from the estimate the owner approved (a five-minute 1080p60 video in about a minute) and are reported beside the measured time of each part. A scene that uses nothing of this step is no slower than before it. A 2D scene pays nothing. The figures are at the two-view form, and the three-lamp ones hold only where shadow and occlusion, too, serve both views (table below). The other three scenes' speeds are reported beside the classroom's, with no target. A row that misses is explained, not gated (`P1-D8`).
@@ -42,6 +43,21 @@ It is also where the engine's shading gets the form that later steps need: refle
 8. **By name.** A lamp, a material or a combination outside this step is refused at build by name, never drawn otherwise.
 9. **The units are true.** Light under a rectangle lamp, the width of a sun's soft edge at a known distance and a grey card at a known exposure agree with their closed forms.
 10. **New scenes decide.** The four scenes choose and tune, so by Phase 1's rule on evidence they close nothing by themselves. Once the step is frozen, scenes that nobody who built it has seen are drawn and held to 1, 2 and 5: at least one interior, one outdoor scene and one object or mathematics scene, made by someone else. One that forces a change of the engine becomes a regression scene, and another takes its place.
+
+### How far from the exact picture, place by place
+
+`benchmark-evidence-audit` scores the frames beside `C9`'s exact ones as a fitted model of people's sight would (ColorVideoVDP; 10 is no difference, 9.75 the first floor at the worst place, a tile of 90 pixels). This table gives the order of work: what is lowest is cured next, before any speed in the same part. Twelve stills of four frames a scene and two of `hub_gear`, 480 x 270, sharp; the line before the sky's cure (70b9ef0e7) and with it (`c5/sky-key-views` dfcfb2201, a trial head).
+
+| Place | Before | Now | Cause | Who |
+|---|---:|---:|---|---|
+| `classroom`, tubes of the front chairs | 5.8 to 6.8 | 6.5 to 7.2 | polished metal: whether the mirrored direction is open changes sharply, eight numbers about the normal give an even grey | rays along the mirrored lobe, being built |
+| `classroom`, board and wall | 6.8 to 7.1 | 7.9 | blotches, cured to 1 or 2 codes; a rim along the frame about 5 codes too bright | the sky's branch |
+| `gearbox`, ring, axles, wheels behind the glass | 7.7 | 8.2 to 8.6 | the same polished metal | rays along the mirrored lobe |
+| `gearbox`, spare gear | 6.1 to 6.5 | 9.4 | cured: the mirrored sky was darkened by what is open about the normal | |
+| `hub_gear`, bright spokes on near-black | | 9.2 to 9.4 | edges; its light alone scores 9.99 | study 4 of the 3D picture |
+| `diorama` | 9.5 | 9.6 | edges; its light alone scores 9.96 | study 4 |
+
+Not in it yet: films with blur, 1080p, and what the exact picture leaves out itself (a mirror shows black where something stands, not that thing).
 
 ## Grounding
 
@@ -98,7 +114,7 @@ The integral that all of this approximates is on [a page of its own](2026-12-24-
 
 | The author states | Light | Shadow and fill |
 |---|---|---|
-| No lamp | the clean set | the set's own |
+| No lamp | the clean set: three rectangles fitted to what the camera first sees, and a weak fill from all round | the key lamp alone casts; the fill is darkened by occlusion (`fill_light=0` leaves it out) |
 | A lamp | that lamp | it casts; an automatic fill, darkened by occlusion (`fill_light=0` turns it off) |
 | A lamp and `Light(kind="environment")` | both; the environment is a sky equal on all sides | the lamp casts, occlusion darkens the sky; no automatic fill |
 | `Light(kind="environment")` alone | that sky | occlusion darkens it |
@@ -202,7 +218,7 @@ After this step the order follows what authors reach for, not the study's order.
 2. **Reflections by ray**: one mirrored its scene under the road by hand, another its ceiling in a polished floor.
 3. **Water and glass; light kept for a room.** The reading room's author also baked what the tables throw back.
 
-Textures and depth of field are C5-3d-content's. Haze and shafts wait for a scene that asks.
+Textures and depth of field are C5-3d-content's. Haze, glows, clouds and shafts of light are built as densities (`C12`'s [3D picture](2026-12-24-c12-3d-picture-design.md), step 6a), the shadows in lit air with `3d-light`; the owner names shafts of light among what a video must be able to show (2026-12-24).
 
 ### Local lamps: what is wanted, and what is open
 
@@ -212,7 +228,19 @@ Textures and depth of field are C5-3d-content's. Haze and shafts wait for a scen
 - **The first idea to try: weak lamps from key views.** How much of a still lamp arrives at a still surface doesn't change with the camera, as with the sky, and it is one 8-bit number a lamp, which leaves a lamp's level and colour free to change for nothing. Near and strong lamps get rays in the frame, where their shadow edges are sharp; the others are read from the key views, which are half the side. A list for each tile says which is which, by how much a lamp gives there against all the light there, faded over so that nothing steps. Picking a few lamps by chance in each pixel is the other candidate; without earlier frames to lean on it would crawl.
 - **It needs a change of the schema**: the two kinds, a cone, a radius, and the bound on their number.
 
-**What the next change of the schema gathers from this design:** the local lamps above; `Card.casts_shadows`, false when absent, with a card's picture for light made at a size that follows from the card alone (C12-cards, rule 10 of its design); in the render preset, the rays, the side of the key views and their spacing, which are constants of the engine until then.
+**What the next change of the schema gathers from this design:** the local lamps above; the reach of the fill, 1.2 m until then whatever the scene's size, which is wrong inside a clock or a cell; a reach for a lamp's shadow, unlimited unless stated: what blocks from further off fades out over the last part of it (asked for by science-animation, whose packed molecules go black under honest shadows, and it keeps the rays short); `Card.casts_shadows`, false when absent, with a card's picture for light made at a size that follows from the card alone (C12-cards, rule 10 of its design); in the render preset, the rays, the side of the key views and their spacing, which are constants of the engine until then.
+
+### A picture as the sky
+
+Asked for on 2026-12-24 (palladion-architecture-design): C5-3d-content takes the record, the picture in 16-bit floats, its import and what the camera sees; the light from it is `3d-light`'s. To be agreed between the two and written into the light's definition for `C9`:
+
+- **What it is.** The radiance from each direction, by latitude and longitude, turned as its node is turned, about any axis, times a strength and a tint; all of them may change over time. It is blocked by what stands in the way as today's sky is, and it takes that sky's place.
+- **What is bright and small becomes a lamp.** A real sky's sun gives most of the light from some 0.2 % of the picture; as a part of a sky it would be noise and have no shadow worth the name. So the import finds such spots, takes them out of the light's picture and states each as a sun with a direction, a width and a strength, which cast soft shadows by the way there is. They are ordinary directional lamps, children of the sky's node, so they turn with it and an author can dim or remove one. No light counts twice: the camera sees the whole picture; the matte light and every mirrored part read the picture without the spots, and the lamp's own highlight is the sun in the mirror. The author can turn the splitting off.
+- **The matte part** from the rest, by a few numbers a colour (spherical harmonics up to the second or third order), each multiplied by what is open there. The openness that the sky keeps today is by three bands of height, so it has to tell sides too; its eight numbers for the mirrored part are the first candidate.
+- **The mirrored part** from smaller copies of the picture, one for each width of the lobe, times what the lobe finds open; polished metal by the rays along the mirrored lobe, which read the picture where they meet nothing.
+- The numbers and the smaller copies follow from the picture alone, so they stand in the build's part of the package, or are made as the picture is loaded if that is quick; a frame pays for reads alone.
+
+It comes after the mirrored rays, which it needs, and beside the local lamps.
 
 ## Contracts this touches
 
@@ -292,6 +320,12 @@ Proposed by `3d-light`, 2026-12-23; read by palladion-e4, incremental-animation 
 - (2026-12-23, `3d-light` and Palladion-advisor) The review's ten changes, each as the sections above now read.
 - (2026-12-24, `3d-light`) After two reviews of the merged line: a surface that changes shape within the shutter must ask for its shadow from its own place at the ray's moment (it shaded itself); the filter of the sky's light never lends between a thing that moves and one that stands still. Both are properties to test, not only faults cured.
 - (2026-12-24, `3d-light`) For the new design of the whole 3D picture (`2026-12-24-c12-3d-picture-design.md`): shares of a fixed size a surface whatever the number of lamps, kept to the pixel and multiplied onto light stored without shadow; layers answer along any ray.
+- (2026-12-24, `3d-light`) The clean set has a fill from all round of 0.2 lux beside its three lamps. Without it, what faced away from all three was pure black and read as a hole. A fourth lamp from below was tried and left a dark band.
+- (2026-12-24, `3d-light`) An automatic fill counts of a rectangle's light only what reaches the surfaces: near or among them its lumens over their area, far off a quarter of what a facing surface in their middle gets (as for a sun), and evenly from one to the other between one and two radii of their bounds. All its lumens were counted before, and small things under panels went pale. The bounds are stored beside the surfaces' colour and area.
+- (2026-12-24, `3d-light`) A surface asks rays of its own only where less than half of its filter's window is open or too few neighbours lie on it. The rule before, that light through a slit always asks 64, is gone: over 24 frames of the classroom and the gearbox neither number moved by more than 0.002 on average (OKLab times 100), in a made-up scene of wires the difference went from 0.008 to 0.014, and a surface's own rays, with a better sharing of threads, take between an eighth and a third of the time.
+- (2026-12-24, `3d-light`) Up to eight lamps in a view keep today's form. The form for many lamps (which remembers what may arrive, and picks among lamps) is for more than eight: with `hub_gear`'s eight suns it took half the time at four to six times the error, with 27 and 61 lamps it takes a third and a fifth of the time.
+- (2026-12-24, `3d-light`) A preview on a Mac makes its key views at a quarter of the side (0.18 codes off on average against 0.11), which takes about an eighth of the time; finished videos keep the full side.
+- (2026-12-24, `3d-light`) A kernel that only contains the code for glass pays for it in registers at every pixel, so glass and holes get passes of their own over the tiles whose rays can meet them.
 
 ## Outcomes & Retrospective
 
