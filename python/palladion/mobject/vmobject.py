@@ -261,8 +261,8 @@ class VMobject(VectorFamily, Mobject):
     expression_points = False  # a class whose points are expressions sets it (AD6)
 
     def __init__(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
-                 stroke_width=None, *, color=None, z_index=0, blend: str = "normal", key: str | None = None,
-                 expression_points: bool | None = None):
+                 stroke_width=None, *, color=None, z_index=0, blend: str = "normal", shadow=None, glow=None,
+                 key: str | None = None, expression_points: bool | None = None):
         """Paint not given is the current theme's (Manim's defaults in the default theme:
         white, no fill, strokes of width 4 at full opacity, mitred at a limit of 10 with
         butt caps, as Cairo leaves them). As in Manim (`init_colors` after
@@ -286,8 +286,7 @@ class VMobject(VectorFamily, Mobject):
                           stroke_opacity)
         if z_index:
             self.z_index = z_index
-        if blend != "normal":
-            self.set_blend(blend)
+        self._first_effects(shadow, glow, blend)
         self.generate_points()
         if self._submobjects:
             self._paint_members()
@@ -930,6 +929,14 @@ class VMobject(VectorFamily, Mobject):
     def _started(self) -> np.ndarray:
         """The points without a new path's lone start (which the next curve repeats)."""
         return self._points[:-1] if self.has_new_path_started() else self._points
+
+    def round_corners(self, radius: float = .5) -> VMobject:
+        """Rounds the corners of the shape, whatever its curves are: one too tight for `radius` takes the largest that
+        fits."""
+        from palladion.geometry.shapes import round_corners
+
+        round_corners(self, radius)
+        return self
 
     def set_points_as_corners(self, points) -> VMobject:
         points = self._local_array(points)

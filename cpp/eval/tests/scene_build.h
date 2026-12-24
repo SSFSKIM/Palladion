@@ -28,12 +28,13 @@ std::vector<std::uint8_t> finish(flatbuffers::FlatBufferBuilder& fbb, flatbuffer
   return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
 }
 
-inline std::vector<std::uint8_t> path_data(const std::vector<S::PathVerb>& verbs, const std::vector<double>& points) {
+inline std::vector<std::uint8_t> path_data(const std::vector<S::PathVerb>& verbs, const std::vector<double>& points,
+                                           const std::vector<float>& widths = {}) {
   flatbuffers::FlatBufferBuilder fbb;
   fbb.ForceDefaults(true);
   std::vector<std::uint8_t> v;
   for (S::PathVerb x : verbs) v.push_back(std::uint8_t(x));
-  return finish(fbb, S::CreatePathDataDirect(fbb, &v, &points));
+  return finish(fbb, S::CreatePathDataDirect(fbb, &v, &points, widths.empty() ? nullptr : &widths));
 }
 
 /// A PathVerbs resource (an ExprPath's verbs).

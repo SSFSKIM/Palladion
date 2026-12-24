@@ -313,6 +313,150 @@ def test_a_job_moved_up_goes_before_earlier_ones_but_after_landings_and_short_jo
         assert q.show().count("moved up") == 1 and "of up (limit 30 min, moved up)" in q.show()
 
 
+SHARE = {"cores": 10, "gb": 12, "gpu": 1}
+
+
+def job(clock, run, cores=0.0, gb=1.0, gpu=0, limit=30.0, **kw) -> mq.Who:
+    """A waiter that states its use, or with no `cores` one that wants the whole machine."""
+    uses = {"cores": cores, "gb": gb, "gpu": gpu} if cores else None
+    return mq.Who(run, "j", limit, arrived=clock.now(), uses=uses, **kw)
+
+
+def begun(q, w) -> mq.Slot | None:
+    """What `w` gets if it looks now, started."""
+    with q.ticket(w, q.goes_first(w)) as own:
+        s, _ = q.admit(w, own, q.waiting(own))
+    if s is not None:
+        s.begin()
+    return s
+
+
+def test_jobs_that_state_their_use_run_side_by_side_within_the_budget(tmp_path, clock):
+    q = queue(tmp_path, clock, share=SHARE)
+    a, b = begun(q, job(clock, "a", 4, 4, gpu=1)), begun(q, job(clock, "b", 4, 4))
+    assert a and b and [r["run"] for r in q.running()] and len(q.running()) == 2
+    assert not begun(q, job(clock, "cores", 3, 1)) and not begun(q, job(clock, "memory", 1, 5))
+    assert not begun(q, job(clock, "gpu", 1, 1, gpu=1)) and not begun(q, job(clock, "whole"))
+    assert not begun(q, job(clock, "timed", 1, 1, timed=True)), "a timed job has the machine to itself"
+    c = begun(q, job(clock, "c", 2, 4))
+    assert c and not begun(q, job(clock, "d", 1, 1))
+    for s in (a, b, c):
+        s.close()
+    whole = begun(q, job(clock, "whole"))
+    assert whole and not begun(q, job(clock, "d", 1, 1)) and len(q.running()) == 1
+    whole.close()
+    assert q.running() == [] and not list(q.q.glob("share-*"))
+
+
+def test_a_later_job_passes_a_waiting_one_only_if_that_one_finds_room_no_later(tmp_path, clock):
+    q = queue(tmp_path, clock, share=SHARE)
+    long = begun(q, job(clock, "long", 4, 4, limit=60))
+    clock.sleep(600)
+    with q.ticket(job(clock, "whole")):
+        clock.sleep(1)
+        assert not begun(q, job(clock, "too long", 2, 2, limit=51))
+        fill = begun(q, job(clock, "fits", 2, 2, limit=49))
+        assert fill
+        fill.close()
+    with q.ticket(job(clock, "big", 8, 4)):  # it needs what `long` has, and leaves 2 cores
+        clock.sleep(1)
+        beside = begun(q, job(clock, "beside", 2, 2, limit=600))
+        assert beside and not begun(q, job(clock, "in its way", 1, 1, limit=600))
+        beside.close()
+    with q.ticket(job(clock, "first", 5, 5)):  # it could start now, and has not looked yet
+        clock.sleep(1)
+        assert not begun(q, job(clock, "takes its room", 2, 2, limit=600)) and begun(q, job(clock, "other", 1, 1))
+    long.close()
+
+
+def test_a_checkout_that_knows_no_sharing_never_runs_beside_a_sharer_and_keeps_its_place(tmp_path, clock):
+    new, old = queue(tmp_path, clock, share=SHARE), queue(tmp_path, clock)
+    s = begun(new, job(clock, "s", 1, 1, limit=30))
+    assert old.try_slot(who(clock, "old")) is None
+    with old.ticket(who(clock, "old")):  # its ticket says nothing of its use
+        clock.sleep(1)
+        assert not begun(new, job(clock, "long", 1, 1, limit=60))
+    s.close()
+    held = old.try_slot(who(clock, "old"))
+    assert held and not begun(new, job(clock, "s", 1, 1))
+    held.close()
+
+
+def test_a_sharer_whose_process_is_gone_holds_nothing(tmp_path, clock):
+    q = queue(tmp_path, clock, share=SHARE)
+    child = ("import sys, os; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import machine_queue as mq\n"
+             f"q = mq.Queue(Path(sys.argv[2]), share={SHARE})\n"
+             "s = q.join(mq.Who('r', 'j', 1, uses={'cores': 10, 'gb': 1}))\nprint('in', flush=True); sys.stdin.read()\n")
+    p = subprocess.Popen([sys.executable, "-c", child, str(REPO / "tools/lib"), str(tmp_path / "slots")],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    assert p.stdout.readline() == "in\n" and not begun(q, job(clock, "next", 1, 1))
+    p.kill()
+    p.wait()
+    assert begun(q, job(clock, "whole"))
+
+
+def test_what_a_killed_process_leaves_behind_blocks_nobody(tmp_path, clock):
+    (tmp_path / "d").mkdir()
+    q = queue(tmp_path, clock, share=SHARE, announce_file=str(tmp_path / "d/palladion"))
+    (q.q / "running-0").write_text(json.dumps({**who(clock, "killed").said(), "pid": 1}))  # its pid is in use again
+    line = tmp_path / "d/palladion.4242"
+    line.write_text(f"{stamp(clock.now() - 60)} {stamp(clock.now() + 1200)} killed\n")
+    (q.q / "share-4242-ab").write_text(json.dumps(job(clock, "killed", 10, 1).said()))
+    assert mq.lines_in_force(str(tmp_path / "d/other"), clock.now()), "an older checkout would obey it"
+    s = begun(q, job(clock, "next", 10, 1))
+    assert s and [r["run"] for r in q.running()] == ["next"] and not line.exists()
+    s.close()
+
+
+def test_a_job_that_would_run_past_the_other_cis_turn_does_not_pass_a_waiting_one(tmp_path, clock):
+    q = queue(tmp_path, clock, share=SHARE, turn={"after_min": 30, "max_min": 30, "jobs": "x"}, jobs=lambda _: [])
+    long = begun(q, job(clock, "long", 4, 4, limit=60))
+    clock.sleep(60)
+    with q.ticket(job(clock, "first", 8, 4)):  # 2 cores are free beside it, but at its turn it needs all
+        clock.sleep(1)
+        assert not begun(q, job(clock, "past the end", 2, 2, limit=600))
+        assert begun(q, job(clock, "within", 2, 2, limit=50))
+    long.close()
+
+
+def test_short_jobs_that_overlap_do_not_keep_a_whole_machine_job_out(tmp_path, clock):
+    q = queue(tmp_path, clock, share=SHARE)
+    t = clock.now()
+    run, whole = [(begun(q, job(clock, "short", 2, 1, limit=2)), t + 100)], job(clock, "whole")
+    while clock.now() - t < 3600:
+        for s in [s for s, end in run if end <= clock.now()]:
+            s.close()
+        run = [(s, end) for s, end in run if end > clock.now()]
+        with q.ticket(whole) as own:
+            if (s := q.admit(whole, own, q.waiting(own))[0]):
+                break
+            if len(run) < 3 and (x := begun(q, job(clock, "short", 2, 1, limit=2))):
+                run.append((x, clock.now() + 100))
+        clock.sleep(20)
+    assert s and 300 < clock.now() - t < mq.SHORT_RUN_S + 300, clock.now() - t
+
+
+def test_a_turn_of_the_other_ci_needs_the_whole_machine_and_costs_its_giver_no_place(tmp_path, clock):
+    seen = []
+    q = queue(tmp_path, clock, share=SHARE, turn={"after_min": 30, "max_min": 30, "jobs": "x"},
+              jobs=lambda _: seen.append(len(q.running())) or [])
+    long = begun(q, job(clock, "long", 2, 2, limit=60))
+    clock.sleep(31 * 60)
+    giver = job(clock, "giver", 2, 2)
+    with q.ticket(giver) as own:  # due, but the machine is not empty: it waits, and only a job of minutes passes it
+        assert q.admit(giver, own, q.waiting(own)) == (None, "the machine is busy")
+        clock.sleep(1)
+        assert not begun(q, job(clock, "20 min", 1, 1, limit=20))
+        short = begun(q, job(clock, "10 min", 1, 1, limit=10))
+        assert short
+        short.close()
+    long.close()
+    said = []
+    s = q.take(giver, said.append)
+    assert s.mark is not None and any("a turn for the other projects' CI" in x for x in said) and set(seen) == {1}
+    assert begun(q, job(clock, "after", 1, 1)), "the turn is over"
+
+
 def test_show_names_what_runs_what_waits_and_the_longest_wait(tmp_path, clock):
     q = queue(tmp_path, clock)
     assert q.show() == "running  nothing\nwaiting  nobody"
@@ -352,6 +496,25 @@ def test_a_command_outside_the_gate_holds_the_slot_and_the_line_only_while_it_ru
     assert line.endswith("Z lanes=vm maws: load run") and json.loads(running)["limit_min"] == 1
     assert json.loads(running)["landing"] and not (tmp_path / "slots/queue/landing").exists()
     assert not (tmp_path / "d/palladion").exists() and mq.Queue(tmp_path / "slots").try_slot() is not None
+
+
+def test_two_commands_that_state_their_use_run_at_once_each_with_its_own_line(tmp_path):
+    (tmp_path / "d").mkdir()
+    a = cli(tmp_path, "--limit", "1", "--cores", "2", "--gb", "1")
+    at = a.index("run")
+    a[at:at] = ["--share", "cores=4,gb=4,gpu=1"]
+    # each ends once it has seen both lines, so one after the other they would both run into their limit
+    d = tmp_path / "d"
+    see = f"until [ $(ls {d}/palladion.* | wc -l) -eq 2 ]; do sleep 0.1; done; sleep 2; cat {d}/palladion.$PPID"
+    ps = [subprocess.Popen([*a, "--", "sh", "-c", see], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+          for _ in range(2)]
+    for out, err in [p.communicate(timeout=60) for p in ps]:
+        assert out.endswith("Z maws: load run\n") and "it used at most about" in err, (out, err)
+    assert [p.returncode for p in ps] == [0, 0] and not list((tmp_path / "d").iterdir())
+    for bad, why in [(["--gb", "1"], "states both"), (["--cores", "5", "--gb", "1"], "share 4 cores, 4 GB"),
+                     (["--cores", "1", "--gb", "1", "--alone"], "--alone takes the whole machine")]:
+        r = subprocess.run([*a[:-4], *bad, "--", "true"], capture_output=True, text=True, timeout=60)
+        assert r.returncode == 2 and why in r.stderr, r
 
 
 def test_a_measured_command_holds_both_lanes_until_it_starts(tmp_path):

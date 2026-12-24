@@ -23,7 +23,9 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
+#include "palladion/render/loop/residency.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/scene/hashes.h"
@@ -170,6 +172,8 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
   today.line = false;
   overlay2d::register_overlay2d(r, today);
   register_coverage2d(r, o);
+  register_layer2d(r, o);
+  if (!r.prefer(kLayerKind, gpu::DeviceClass::VulkanCore, {kGroup}, &error)) throw std::logic_error(error);
   for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
     if (std::ranges::any_of(r.members(kKind, group), [&](const auto* m) { return m->runs_on(c); }) && !r.prefer(kKind, c, {group}, &error)) throw std::logic_error(error);
   return r.freeze();
@@ -179,7 +183,7 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
 // the overlay alone. The frame context keeps the description itself.
 inline Frame overlay_only(const Frame& d) {
   const scene::Scene3& s3 = *d->scene3;
-  if (s3.draws.empty() && s3.cards.empty() && !scene::lit(s3)) return d;
+  if (s3.runs.empty() && s3.cards.empty() && !scene::lit(s3)) return d;
   auto p = std::make_shared<scene::FrameDescription>(*d);
   auto empty = std::make_shared<scene::Scene3>();
   empty->hash = scene::scene3_hash(*empty);
@@ -210,14 +214,17 @@ struct NodeFrame {
   graph::InstanceContext ic;
   std::string error;
   bool ids;
-  // Whether the front passes drew it (all steps have one pick here or fail).
+  std::shared_ptr<LayerStore> kept;
+  size_t parts = 0;  // of kept layers that its steps read
+  // Whether the front passes drew it (all steps have one pick here or fail), or any run of a step that is cut.
   bool fronted(const graph::Instance& in) const;
 
   NodeFrame(gpu::Device& dev, std::shared_ptr<const graph::RegistrySnapshot> reg, Frame frame,
             regions::ResourceFn paths, Size size = {}, uint32_t steps = 1, const Tuning& tuning = {},
             graph::Chooser* chooser = nullptr, std::shared_ptr<const graph::Pipelines> warmed = {}, bool with_ids = true,
-            LightSteps light = LightSteps::Cpu)
-      : device(dev), d(std::move(frame)), pipelines(std::move(warmed)), ids(with_ids) {
+            LightSteps light = LightSteps::Cpu, loop::ResidentStore* store = nullptr, std::shared_ptr<LayerStore> layer_store = {})
+      : device(dev), d(std::move(frame)), pipelines(std::move(warmed)), ids(with_ids),
+        kept(layer_store ? std::move(layer_store) : std::make_shared<LayerStore>()) {
     if (!pipelines) pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
     if (!pipelines) return;
     auto p = graph::builtin_preset("preview", *reg);
@@ -237,12 +244,24 @@ struct NodeFrame {
     settings = *p->settings;
     preset = graph::resolve_preset(*p, *reg, device.deviceClass(), device.facts(), &error);
     if (!preset) return;
-    data = FrameData::make(d, nullptr, nullptr, nullptr, light);
+    FrameReads reads;  // where the class makes any, else they are drawn as others are
+    if (preset->group(kLayerKind) == kGroup) reads = read_layers(*d, int(size.width), int(size.height), paths, kept);
+    const auto& layers = reads.layers;
+    std::vector<graph::LayeredStep> read;
+    PictureHistory history;
+    std::optional<KeepPictures> keep;
+    if (store) keep.emplace(*store, history, int(size.width), int(size.height), paths);
     regions::Producers producers;
+    if (layers) {
+      read = layered_steps(*layers), parts = layers->parts();
+      if (std::ranges::any_of(layers->steps, [](const auto& s) { return s.stack != nullptr; })) ids = false;  // such a step has none
+      producers.layers = reads.data;
+    }
+    data = FrameData::make(d, nullptr, nullptr, nullptr, light, nullptr, keep ? &*keep : nullptr, layers);
     if (preset->group(kKind) == kGroup) producers.coverage = data;
     else producers.overlay = overlay2d::FrameData::make(*d);
     context = std::make_unique<regions::FrameContext>(d, settings, std::move(paths), std::move(producers));
-    auto built = graph::build_today(*overlay_only(d), *reg, {{}, false, ids});
+    auto built = graph::build_today(*overlay_only(d), *reg, {{}, false, ids}, read);
     if (!built.graph) {
       error = built.errors.at(0).to_string();
       return;
@@ -274,9 +293,10 @@ struct NodeFrame {
 struct Pixels {
   uint32_t width = 0, height = 0, steps = 0;
   std::vector<uint32_t> y5;   // four words a pixel, step after step
-  std::vector<uint32_t> records;  // and a tile, of N5's: motion.overlay.v2's
+  std::vector<uint32_t> records;  // and a tile, of N5's: motion.overlay.v2's; none where a step reads kept layers
   std::vector<uint32_t> ids;  // of the first step
   std::vector<std::vector<uint32_t>> found;  // the check build's, a slot each
+  uint64_t layer_words = 0;  // a kept layer took more words than its first size had: this many, and the frame is to be run again
   uint32_t passes = 0;        // of the node, all steps
   // Of a frame recorded with the graph's timing on: each bracket's passes,
   // by the first one's label, and its GPU time.
@@ -284,17 +304,17 @@ struct Pixels {
   bool operator==(const Pixels& o) const { return y5 == o.y5 && records == o.records && ids == o.ids; }
 };
 
-// The graph passes of the node in `u`, by the name's start.
+// The graph passes of the node in `u`, by the name's start. A kept layer is made by the same passes, as its own node.
 inline std::vector<uint32_t> node_passes(const graph::Unit& u, std::string_view name = "coverage2d.") {
   std::vector<uint32_t> out;
   for (uint32_t p = 0; p < u.labels.passes.size(); ++p)
-    if (u.labels.passes[p].find(name) != std::string::npos) out.push_back(p);
+    if (u.labels.passes[p].find(name) != std::string::npos && !u.labels.passes[p].starts_with(kLayerKind)) out.push_back(p);
   return out;
 }
 
 inline bool NodeFrame::fronted(const graph::Instance& in) const {
   const size_t front = node_passes(in.units.at(0), "coverage2d.draws").size(), other = node_passes(in.units[0], kComposePass).size();
-  if (front && other) throw std::logic_error("two members drew one frame");
+  if (front && other && node_passes(in.units[0], kStackPass).empty()) throw std::logic_error("two members drew one frame");
   return front != 0;
 }
 
@@ -344,6 +364,7 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
   }
   const graph::Unit& u = in.units[0];
   p.passes = uint32_t(node_passes(u).size());
+  const bool stack = !node_passes(u, kStackPass).empty();
   Recorded r = record_unit(f, in, 0, keep ? std::move(*keep) : nullptr);
   const auto release = [&] {
     if (keep) *keep = r.frame;
@@ -368,8 +389,16 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
       const auto bytes = raw->readback(i);
       if (bytes.empty()) continue;
       taken[i] = 1;
-      if (u.slots[i].role == graph::SlotSite::Role::Own && bytes.size() == 4 * K_WORDS && f.fronted(in)) {
-        const auto said = f.ic.registry->implementation(kKind, kFront)->exec.judge(0, std::span(&bytes, 1));
+      const bool of_layer = u.labels.slots[i].starts_with(kLayerKind);
+      if (of_layer && bytes.size() == 4 * LAYER_REPORT_WORDS) {
+        gpu::BumpCounterWords pack;
+        std::memcpy(&pack, bytes.data(), sizeof pack);
+        if (pack.overflowed(gpu::BumpForm::Unguarded)) p.layer_words = std::max(p.layer_words, pack.demand(gpu::BumpForm::Unguarded));
+      } else if (u.slots[i].role == graph::SlotSite::Role::Own && bytes.size() == 4 * K_WORDS && (of_layer || f.fronted(in))) {
+        const gpu::BumpCounterWords fits{};  // a layer's judge asks for the pack pass's report too, which is read above
+        const std::array words{bytes, std::as_bytes(std::span(&fits, 1))};
+        const auto said = of_layer ? f.ic.registry->implementation(kLayerKind, "coverage2d.layer")->exec.judge(0, words)
+                                   : f.ic.registry->implementation(kKind, kFront)->exec.judge(0, std::span(&bytes, 1));
         if (said.broken)
           judged = std::string(said.broken->what.text()) + ": " + std::to_string(said.broken->reported) + " for " +
                    std::to_string(said.broken->promised);
@@ -391,6 +420,7 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
     const gpu::Completion done = f.device.wait(last);
     if (done.outcome != gpu::Outcome::Completed) error = "not completed: " + done.what;
     else if (!judged.empty()) error = judged;
+    else if (p.layer_words) error = "a kept layer needs more room";
     else if (captured != (f.ids ? 3 : 1)) error = "not captured";
   } catch (const std::exception& e) {
     error = std::string("not completed: ") + e.what();
@@ -414,6 +444,8 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
     else error = "no time for " + u.labels.passes[open + 1];
     open = UINT32_MAX;
   }
+  // The pass of kept layers says more of a tile than the CPU's records do; the pixels above were read by its own.
+  if (stack) p.records.clear();
   release();
   // The thread that delivers a completion may hold the recording a little longer, and a test closes its device next.
   try {
@@ -423,17 +455,25 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
   }
   return p;
 }
+inline void room_for_layers(NodeFrame& f, uint64_t words) {
+  for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) f.ic.demands[{kLayerKind, member, "words", f.preset->key}] = words;
+}
 inline Pixels run(NodeFrame& f, std::string& error) {
   if (!f.error.empty()) {
     error = f.error;
     return {};
   }
-  const graph::Instantiated in = graph::instantiate(f.ic);
-  if (!in.instance) {
-    error = in.error;
-    return {};
+  for (bool again = false;; again = true) {
+    const graph::Instantiated in = graph::instantiate(f.ic);
+    if (!in.instance) {
+      error = in.error;
+      return {};
+    }
+    Pixels p = run(f, *in.instance, error);
+    if (!p.layer_words || again) return p;
+    room_for_layers(f, p.layer_words);
+    error.clear();
   }
-  return run(f, *in.instance, error);
 }
 
 // The same pixels from P, which finishes every step without a GPU. An
@@ -448,6 +488,11 @@ inline Pixels finished(const NodeFrame& f) {
   p.ids.assign(plane, 0);  // and stay so if none are asked for
   for (uint32_t k = 0; k < p.steps && !f.d->overlay.empty(); ++k) {
     const auto& step = f.d->overlay[f.d->overlay.size() == 1 ? 0 : k];
+    if (step && f.data->cut(step->hash)) {
+      const auto o = f.data->laid(step->hash, *f.context);
+      if (o) std::memcpy(p.y5.data() + plane * 4 * k, o->pixels.data(), plane * sizeof(Y5));
+      continue;
+    }
     if (step) f.data->build(step->hash, *f.context);  // the member that ran may not have
     const Overlay* o = step ? f.data->finished(step->hash) : nullptr;
     if (!o) continue;
@@ -493,7 +538,7 @@ inline constexpr uint64_t kFinestNs = 8'000'000;
 inline Options finest(Options o = {}) {
   graph::Cost c;
   c.unit = graph::Cost::Fs::fs(kFinestNs * 1'000'000);
-  c.dispatches = 8;
+  c.dispatches = 9;
   o.costs = {{gpu::DeviceClass::AppleTile, c}, {gpu::DeviceClass::VulkanCore, c}};
   return records(std::move(o));
 }

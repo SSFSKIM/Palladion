@@ -432,8 +432,8 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
       auto frame = preload->describe(0, i);
       if (!frame->refusal.empty()) throw std::runtime_error(frame->refusal);
       if (i >= warm) {
-        local += frame->context->local();
-        single += frame->context->single_run();
+        local += frame->contexts[0]->local();
+        single += frame->contexts[0]->single_run();
       }
     }
     std::cerr << arm << " preflight: " << count << " frames, local folds=" << local

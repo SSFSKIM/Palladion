@@ -114,7 +114,7 @@ TEST(SceneAround, AThingIsStillWhileItRests) {
   const auto n = s.thing(-3, 0, 1);
   s.slide(n, 60, 60, {-3, 0, 1}, {3, 0, 1});
   const auto d = all(s.open(180));
-  const auto held = [&](std::size_t f) { return d[f]->around->keys.at(0).seen->scene3->draws.size(); };
+  const auto held = [&](std::size_t f) { return d[f]->around->keys.at(0).seen->scene3->draw_count; };
   EXPECT_EQ(held(0), 2u);
   EXPECT_EQ(held(90), 1u);
   EXPECT_EQ(held(179), 2u);
@@ -237,16 +237,17 @@ TEST(SceneAround, GlassIsWhatIsNeverOpaque) {
     const auto d = w.describe(f, {1}, x);
     ASSERT_TRUE(d) << messages(x);
     std::size_t clear = 0;
-    for (const Draw3& draw : d->scene3->draws) {
+    d->scene3->each_draw([&](std::uint32_t, const Draw3& draw) {
       clear += draw.translucent;
       EXPECT_EQ(draw.translucent, draw.material.base_color[3] < 1) << f << ": " << draw.entity;
       EXPECT_LE(draw.material.base_color[3], 1) << f << ": " << draw.entity;
       EXPECT_EQ(draw.glass, draw.translucent && want.at(draw.entity)) << f << ": " << draw.entity;
-    }
+    });
     EXPECT_EQ(clear, f == 40 ? 5u : 3u);
     const auto back = describe_snapshot(to_snapshot(*d), x);
     ASSERT_TRUE(back) << messages(x);
-    EXPECT_EQ(back->scene3->hash, d->scene3->hash);
+    ASSERT_EQ(back->scene3->draw_count, d->scene3->draw_count);
+    d->scene3->each_draw([&](std::uint32_t i, const Draw3& draw) { EXPECT_EQ(back->scene3->draw(i).glass, draw.glass) << f << ": " << draw.entity; });
   }
 }
 

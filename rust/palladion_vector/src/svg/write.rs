@@ -119,6 +119,9 @@ impl Writer<'_> {
     fn open(&mut self, id: NodeId, stack: &mut Vec<Step>) {
         let doc = self.doc;
         let node = &doc.nodes[id];
+        if node.hidden.is_some() {
+            return;
+        }
         // Nothing passes a mask of no size.
         let mask = match &node.mask {
             Some(u) => match doc.masks(u, id) {
@@ -213,6 +216,9 @@ impl Writer<'_> {
         if let Some(s) = &p.stroke {
             self.paint("stroke", &s.paint, s.opacity, id);
             self.attr("stroke-width", s.width);
+            if let Some(widths) = &s.widths {
+                self.numbers("data-widths", &widths.iter().map(|&w| f64::from(w)).collect::<Vec<_>>());
+            }
             if !s.dash.is_empty() {
                 self.numbers("stroke-dasharray", &s.dash);
                 self.attr("stroke-dashoffset", s.dash_offset);

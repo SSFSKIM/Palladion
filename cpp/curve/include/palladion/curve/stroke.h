@@ -34,7 +34,16 @@ struct StrokeStyle {
   Join join = Join::Miter;
   // SVG's: a miter join whose length over the width exceeds the limit is bevelled; below 1 is 1.
   float miter_limit = 4;
+  // The width at each of the path's points, control points included, as a share of `width`; empty:
+  // whole everywhere, and the outline is the one it is without this field, bit for bit.
+  std::span<const float> widths{};
 };
+
+// A line whose width varies is what a round pen draws that is pressed more and less: the union of
+// the circles along the centre line, whose diameters go from point to point as the curves of
+// `widths` do. Its sides are the circles' common tangent lines, so a side leans where the width
+// grows; joins and caps stand on the sides, and a butt or a square cap cuts across at the end. A
+// closed subpath whose width at its end is not that at its start is not joined there.
 
 // The outline of `path` stroked with `style`, in the path's own units, made of lines only and
 // within `tolerance` of the exact stroke. A subpath whose points all coincide draws a dot with

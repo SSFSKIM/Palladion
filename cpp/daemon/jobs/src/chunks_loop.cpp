@@ -12,6 +12,7 @@
 
 #include "chunk_path.h"
 #include "loop_request.h"
+#include "mixed.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/media/sink.h"
 #include "palladion/render/frame/view_transform.h"
@@ -105,7 +106,7 @@ class LoopChunks final : public ChunkPath {
       : a_(a), by_(a.q, a.job, a.settings, LoopRequest::For::Video, nullptr,
                    std::ranges::any_of(a.packages, [](const ChunkPackage& p) { return p.facts.draws_3d; })), g_(by_.g) {
     m_.format = video_format(a.packages[0].facts.rate, *by_.preset->table.settings, a.job);
-    m_.format.bits = a.bits;
+    m_.format.bits = a.bits, m_.format.output = output_name(a.settings);
     m_.stream = a.sink == "hardware" ? hardware_stream() : readback_stream();
     m_.render_epoch = by_.render_epoch;
     m_.preset_key = by_.preset->key;
@@ -140,7 +141,11 @@ class LoopChunks final : public ChunkPath {
         // It may be the daemon's own that holds the memory: its other renderer, or what earlier requests left in the engine.
         bool freed = false;
         if (!again) freed = drop_present_renderers(), freed |= by_.let_go();
-        if (!freed) throw LoopRefusal(by_.in_job(e), e.package, e.of_bits);
+        if (!freed) {
+          LoopRefusal said(by_.in_job(e), e.package, e.of_bits);
+          said.file = e.file;
+          throw said;
+        }
         std::fprintf(stderr, "palladiond: the frame loop tries again without what earlier jobs left: %s\n", e.what());
         if (out.frames) {  // as if it made room: the next request asks for the rest
           g_.last_video = std::chrono::steady_clock::now().time_since_epoch();
@@ -192,7 +197,8 @@ class LoopChunks final : public ChunkPath {
     const auto same = [&](const media::LoopEncoder& e, const media::LoopEncoderOptions& o) {
       const media::VideoFormat& f = e.format();
       return f.width == o.format.width && f.height == o.format.height && f.rate.num == o.format.rate.num &&
-             f.rate.den == o.format.rate.den && f.bits == o.format.bits && e.ring() == o.ring;
+             f.rate.den == o.format.rate.den && f.bits == o.format.bits &&
+             f.output == o.format.output && e.ring() == o.ring;
     };
     bool refused = false;
     for (auto& e : g_.encoders)
@@ -237,13 +243,17 @@ class LoopChunks final : public ChunkPath {
   struct Film {
     std::shared_ptr<source::FilmSource> source;
     std::vector<std::uint32_t> packages;  // of each of its shots
+    std::vector<std::size_t> file;        // by position, which of the order's files its first frame is in
     // As Running's; a refusal is about the package of the position that met it.
     void refuse_failure(const Running& run, loop::JobId id) const {
       try {
         run.refuse_failure(id);
       } catch (const LoopRefusal& e) {
         const std::optional<std::uint32_t> at = run.engine.failedAt(id);
-        throw LoopRefusal(e.what(), packages[at ? source->shot_at(*at) : 0], e.of_bits);
+        const std::size_t shot = at ? source->shot_at(*at) : 0;
+        LoopRefusal said(e.what(), shot < packages.size() ? packages[shot] : 0, e.of_bits);  // a colour alone is of none
+        if (at) said.file = file.at(*at);
+        throw said;
       }
     }
   };
@@ -252,34 +262,51 @@ class LoopChunks final : public ChunkPath {
                graph::OutputKind kind) {
     Film out;
     std::vector<source::Shot> shots;
+    std::vector<source::Passage> passages;
+    // The shot at `from` or after it that is of the package, or one more: a passage takes its pictures from the shots it
+    // stands between.
+    const auto shot = [&](std::uint32_t package, std::size_t from) {
+      for (std::size_t i = from; i < shots.size(); ++i)
+        if (out.packages[i] == package) return std::uint32_t(i);
+      const ChunkPackage& of = a_.packages[package];
+      source::Shot& s = shots.emplace_back();
+      if (a_.packages.size() > 1) s.name = of.file.path.string();
+      s.duration = of.facts.frames;
+      s.open = [scenes = scenes_, package, of, brought = order.plans[package]->brought] {
+        return scenes->get(package, of, brought);
+      };
+      out.packages.push_back(package);
+      return std::uint32_t(shots.size() - 1);
+    };
+    std::size_t end = 0;    // of the shots, those that have frames so far
+    bool passage = false;   // the last file is one's
     for (const ChunkFile& f : files) {
-      const ChunkPackage& of = a_.packages[f.package];
-      if (shots.empty() || out.packages.back() != f.package) {
-        source::Shot s;
-        if (a_.packages.size() > 1) s.name = of.file.path.string();
-        s.duration = of.facts.frames;
-        s.open = [scenes = scenes_, package = f.package, of, brought = order.plans[f.package]->brought] {
-          return scenes->get(package, of, brought);
-        };
-        shots.push_back(std::move(s));
-        out.packages.push_back(f.package);
+      const std::size_t last = end ? end - 1 : 0;
+      if (!f.mixed.empty()) {
+        source::Passage& p = passages.emplace_back(std::uint32_t(end));
+        for (const W::MixedFrame& m : f.mixed) p.frames.push_back(mix_of(m, [&](std::uint32_t package) { return shot(package, last); }));
+        passage = true;
+        continue;
       }
-      source::Shot& s = shots.back();
-      for (std::int64_t k = 0; k < f.count; ++k) s.frames.push_back(f.first + k);
-      s.keys.insert(s.keys.end(), f.keys.begin(), f.keys.end());
+      const std::uint32_t i = shot(f.package, passage ? end : last);
+      for (std::int64_t k = 0; k < f.count; ++k) shots[i].frames.push_back(f.first + k);
+      shots[i].keys.insert(shots[i].keys.end(), f.keys.begin(), f.keys.end());
+      end = i + 1, passage = false;
     }
     source::FilmSource::With with;
     with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
     with.roots = {{kind}, false, false, by_.drawing.two_views};
     with.kept = g_.overlay;
-    out.source = std::make_shared<source::FilmSource>(std::move(shots), std::move(with));
+    out.source = std::make_shared<source::FilmSource>(std::move(shots), std::move(with), std::move(passages));
     // Where each file's frames came from: a run of equal frames is drawn at its first.
     std::size_t file = 0;
-    for (std::uint32_t pos = 0; pos < out.source->positions(); ++pos)
+    for (std::uint32_t pos = 0; pos < out.source->positions(); ++pos) {
       for (std::uint32_t k = 0; k < out.source->frames(0, pos); ++k) {
         while (std::int64_t(files[file].sources.size()) == files[file].count) ++file;
+        if (!k) out.file.push_back(std::size_t(&files[file] - order.files.data()));
         files[file].sources.push_back(k ? W::ChunkFrameSource::Reused : W::ChunkFrameSource::Rendered);
       }
+    }
     return out;
   }
 
@@ -422,7 +449,7 @@ class LoopChunks final : public ChunkPath {
     for (const Share& s : shares) {
       const loop::Failure failure = run.engine.failure(s.id);
       if (failure == loop::Failure::Sink && !s.encoder.opened().empty())
-        throw LoopRefusal(run.engine.failureText(s.id), s.film.packages[0], a_.bits == 10);
+        throw LoopRefusal(run.engine.failureText(s.id), s.film.packages.empty() ? 0 : s.film.packages[0], a_.bits == 10);
       if (!stopped || failure != loop::Failure::Cancelled) s.film.refuse_failure(run, s.id);
     }
     for (const Share& s : shares) {

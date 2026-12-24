@@ -46,7 +46,7 @@ image options:
   --heatmap OUT.png
 checks (any number):
   --profile within-1|xbackend-3d|psnr-48|f-abut-white   (C1 FD15; xbackend-3d excepts an isolated
-                      pixel from "none beyond 8": no in-image neighbour beyond 1 code; every pixel
+                      pixel from "none beyond 8": no in-image neighbour beyond 8 too; every pixel
                       beyond 8 is listed under "isolated_pixels" or "clustered_pixels"; compare.h
                       states the trade)
   --max-code N  --min-psnr X  --max-fraction-over T:X   (pixels beyond T codes / all <= X)

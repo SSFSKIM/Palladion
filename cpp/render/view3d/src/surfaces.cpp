@@ -160,7 +160,7 @@ void add_kind(Registry& r, std::string id, Grid grid, Reuse reuse, bool wide = f
   NodeKind k;
   k.id = std::move(id);
   k.stage = Stage::Data;
-  k.inputs = view->inputs;
+  k.inputs = {view->inputs.at(0)};  // no pictures of cards
   k.params = view->params;
   Raster raster;
   raster.grid = grid;

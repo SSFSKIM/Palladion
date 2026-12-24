@@ -62,7 +62,7 @@ scene::SurfaceMap on(Kind kind, ir::Hash image) {
 scene::Draw3 sheet(ir::Hash mesh, bool lit = true) {
   scene::Draw3 d;
   d.mesh = mesh;
-  d.model = {{1.5f, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, 1}};
+  d.model = {scene::Mat4{1.5f, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, 1}};
   d.domain = lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
   d.material = {{1, 1, 1, 1}, lit ? 1.f : 0.f, lit ? 1.f : 0.f, {}};
   d.double_sided = true;
@@ -80,7 +80,7 @@ std::shared_ptr<const scene::FrameDescription> show(std::vector<scene::Draw3> dr
   b.view(v);
   b.light({{.3f, .5f, 1}, {1, .9f, .8f}, 3});  // from in front
   b.environment({.35f * sky, .3f * sky, .4f * sky});
-  for (auto& d : draws) scene::seal(d), b.draw3(d);
+  for (auto& d : draws) b.draw3(d);
   return b.finish();
 }
 
@@ -303,8 +303,8 @@ TEST(ImagesGpu, ANormalLeansTheSurface) {
         SCOPED_TRACE(std::string(path.name) + " " + std::to_string(strength) + " turned " + std::to_string(turned));
         scene::Draw3 a = sheet(mesh);
         a.material = {{.9f, .5f, .3f, 1}, .3f, .4f, {}};
-        if (turned == 1) a.model[0][0] = -1.5f, a.model[0][10] = -1.5f;  // about y: seen from behind
-        if (turned == 2) a.model[0][0] = -1.5f;                          // mirrored
+        if (turned == 1) a.model[0].turn[0] = -1.5f, a.model[0].turn[10] = -1.5f;  // about y: seen from behind
+        if (turned == 2) a.model[0].turn[0] = -1.5f;                          // mirrored
         a.translucent = path.lists;
         scene::Draw3 b = a;
         b.mesh = s.square({x * strength, y * strength, z}, false);
@@ -342,8 +342,8 @@ TEST(ImagesGpu, ANormalLeansAStretchedSurfaceAsFarAndTurnsWithItsImage) {
       a.material = {{.9f, .5f, .3f, 1}, .3f, .4f, {}};
       a.translucent = path.lists;
       scene::Draw3 b = a;
-      a.model[0][0] = 2, a.model[0][5] = 1.1f, a.model[0][10] = .1f;
-      b.model[0][0] = 2, b.model[0][5] = 1.1f, b.model[0][10] = 1;
+      a.model[0].turn[0] = 2, a.model[0].turn[5] = 1.1f, a.model[0].turn[10] = .1f;
+      b.model[0].turn[0] = 2, b.model[0].turn[5] = 1.1f, b.model[0].turn[10] = 1;
       // The corners' normals are taken through the inverse of the stretch.
       b.mesh = s.square({lie.x * 2, lie.y * 1.1, z}, false);
       auto m = on(Kind::Normal, image);
@@ -369,9 +369,9 @@ TEST(ImagesGpu, AnImageCutsHoles) {
     a.material = {{.9f, .5f, .3f, 1}, .3f, .4f, {}};
     a.translucent = path.lists;
     scene::Draw3 behind = sheet(mesh);
-    behind.model[0][14] = -1, behind.material.base_color = {.1f, .6f, .2f, 1};
+    behind.model[0].at[2] = -1, behind.material.base_color = {.1f, .6f, .2f, 1};
     scene::Draw3 half = a;
-    half.model[0][0] = .75f, half.model[0][12] = .75f;
+    half.model[0].turn[0] = .75f, half.model[0].at[0] = .75f;
     a.cut = .5f;
     a.maps.push_back(on(Kind::Cut, image));
     EXPECT_LE(most(films.picture(s, {a, behind}, path.how), films.picture(s, {half, behind}, path.how)), 1);
@@ -383,7 +383,7 @@ TEST(ImagesGpu, AnImageCutsHoles) {
     m.to_image = {6, 0, 0, -6, 0, 0}, m.wrap_u = m.wrap_v = schema::Spread::Repeat;
     far.maps.push_back(m);
     scene::Draw3 black = sheet(mesh, false);
-    black.model[0][14] = -1, black.material.base_color = {0, 0, 0, 1};
+    black.model[0].at[2] = -1, black.material.base_color = {0, 0, 0, 1};
     const auto light = [&](std::vector<scene::Draw3> draws) {
       const Bytes got = films.picture(s, std::move(draws), path.how);
       double sum = 0;
@@ -393,7 +393,7 @@ TEST(ImagesGpu, AnImageCutsHoles) {
     };
     EXPECT_NEAR(light({far, black}), .25, .02);
     scene::Draw3 farther = far, third = far;  // each layer lets as much through of what is behind it
-    farther.model[0][14] = -.3f, third.model[0][14] = -.6f;
+    farther.model[0].at[2] = -.3f, third.model[0].at[2] = -.6f;
     EXPECT_NEAR(light({far, farther, black}), 1 - .75 * .75, .03);
     EXPECT_NEAR(light({far, farther, third, black}), 1 - .75 * .75 * .75, .03);
     // Of two surfaces at one depth the later one is in front, whichever has holes.
@@ -414,7 +414,7 @@ TEST(ImagesGpu, AFormulasSurfaceHasItsOwnPlaces) {
   scene::Draw3 d;
   d.kind = scene::Draw3::Kind::Kernel;
   d.kernel = {s.ring, s.ring_outputs, 1, {.4f}, 65, 17, {0, 1, 0, 1}};
-  d.model = {{1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1}};
+  d.model = {scene::Mat4{1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1}};
   d.domain = schema::RadiometricDomain::DisplayReferred;
   d.material = {{1, 1, 1, 1}, 0, 0, {}};
   d.double_sided = true;
@@ -437,6 +437,39 @@ TEST(ImagesGpu, AFormulasSurfaceHasItsOwnPlaces) {
       }
     EXPECT_GT(upper, 300u);
     EXPECT_GT(lower, 300u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A range given backwards turns the ways that a normal's image leans along, and not the normal: with the opposite lean the
+// surface is as it was.
+TEST(ImagesGpu, AFormulasRangeGivenBackwardsTurnsItsImage) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto ring = [&](std::array<float, 4> domain, U x, U y) {
+    scene::Draw3 d;
+    d.kind = scene::Draw3::Kind::Kernel;
+    d.kernel = {s.ring, s.ring_outputs, 1, {.4f}, 65, 17, {domain[0], domain[1], domain[2], domain[3]}};
+    d.model = {scene::Mat4{1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1}};
+    d.domain = schema::RadiometricDomain::SceneReferred;
+    d.material = {{1, 1, 1, 1}, 0, 1, {}};
+    d.double_sided = true;
+    d.maps.push_back(on(Kind::Normal, s.plain(x, y, 218)));
+    return d;
+  };
+  for (const Path& path : paths(*dev)) {
+    SCOPED_TRACE(path.name);
+    const auto picture = [&](scene::Draw3 d) {
+      d.translucent = path.lists;
+      return films.picture(s, {d}, path.how);
+    };
+    const Bytes as = picture(ring({0, 1, 0, 1}, 128, 218)), back = picture(ring({0, 1, 1, 0}, 128, 37)), wrong = picture(ring({0, 1, 1, 0}, 128, 218));
+    ASSERT_EQ(as.size(), back.size());
+    U apart = 0, far = 0;
+    for (std::size_t k = 0; k < as.size(); ++k) apart += std::abs(int(as[k]) - int(back[k])) > 4, far += std::abs(int(as[k]) - int(wrong[k])) > 4;
+    EXPECT_LT(apart, as.size() / 100);
+    EXPECT_GT(far, as.size() / 20);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

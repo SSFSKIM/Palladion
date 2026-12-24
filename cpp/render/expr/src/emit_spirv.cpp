@@ -22,7 +22,7 @@ enum : std::uint32_t {
   OpTypeRuntimeArray = 29, OpTypeStruct = 30, OpTypePointer = 32, OpTypeFunction = 33, OpConstantTrue = 41,
   OpConstantFalse = 42, OpConstant = 43, OpFunction = 54, OpFunctionEnd = 56, OpVariable = 59, OpLoad = 61,
   OpStore = 62, OpAccessChain = 65, OpDecorate = 71, OpMemberDecorate = 72, OpCompositeExtract = 81,
-  OpConvertUToF = 112, OpBitcast = 124, OpFNegate = 127, OpIAdd = 128, OpIMul = 132, OpUDiv = 134,
+  OpConvertFToU = 109, OpConvertUToF = 112, OpBitcast = 124, OpFNegate = 127, OpIAdd = 128, OpIMul = 132, OpUDiv = 134,
   OpUMod = 137, OpIsNan = 156, OpIsInf = 157, OpLogicalOr = 166, OpLogicalAnd = 167, OpLogicalNot = 168,
   OpSelect = 169, OpIEqual = 170, OpULessThan = 176, OpShiftRightLogical = 194, OpBitwiseAnd = 199,
   OpINotEqual = 171, OpLoopMerge = 246, OpSelectionMerge = 247, OpLabel = 248, OpBranch = 249,
@@ -153,6 +153,7 @@ class Spirv final : public Target {
       }
       case Un::FAbs: return ext(GlslFAbs, {a.id});
       case Un::UToF: return inst(OpConvertUToF, Ty::F, {a.id});
+      case Un::FToU: return inst(OpConvertFToU, Ty::U, {a.id});
       case Un::FloatBits: return inst(OpBitcast, Ty::U, {a.id});
       case Un::BitsFloat: return inst(OpBitcast, Ty::F, {a.id});
     }

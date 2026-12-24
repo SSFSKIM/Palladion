@@ -21,6 +21,13 @@ namespace {
 // PLD_TS_NODE_SCALE), 2^-16 to 2^16.
 constexpr double kMinScale = 1.0 / 65536, kMaxScale = 65536;
 
+// Whether a node under a group item counts in the group's box: a clip and a mask do not, nor does a whole SoftPicture
+// (a shadow, a glow), whose own turn and size say where it falls and may follow the scene.
+bool has_room(const S::Node& n) {
+  const S::Path2D* path = n.kind_as_Path2D();
+  return eval::takes_room(n.part()) && !(path && path->source_type() == S::PathSource::NONE);
+}
+
 }  // namespace
 
 ir::Diagnostic& at_node(ir::Diagnostics& d, const S::ScenePackage& pkg, std::uint32_t i, std::string message) {
@@ -357,6 +364,7 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
     case S::NodeKind::ImagePaint:
     case S::NodeKind::Shader:
     case S::NodeKind::ShaderValue:
+    case S::NodeKind::Table:
     case S::NodeKind::AudioStemNode: break;  // nothing drawn of its own
     default: ok = false;
   }
@@ -370,7 +378,7 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
                 ": make that node an item of its own, or place the group by its transform outside the container");
   }
   for (const std::uint32_t k : children_[node]) {
-    if (!eval::takes_room(pkg_.composition()->nodes()->Get(k)->part())) continue;  // a clip or a mask takes no room
+    if (!has_room(*pkg_.composition()->nodes()->Get(k))) continue;
     const bool glyph = pkg_.composition()->nodes()->Get(k)->kind_as_Glyph() != nullptr;
     if (glyph && children_[k].empty()) continue;
     const S::TypesetResult* t = glyph ? typeset_[node] : nullptr;
@@ -449,7 +457,8 @@ std::optional<Extent> Items::measure(std::uint32_t node, ir::Diagnostics& d) {
   if (n.kind_type() == S::NodeKind::Group) {
     Bounds b;
     bool ok = true;
-    for (const std::uint32_t k : children_[node]) ok = contribute(node, k, m * transform(k, true, d), b, d) && ok;
+    for (const std::uint32_t k : children_[node])
+      if (has_room(*pkg_.composition()->nodes()->Get(k))) ok = contribute(node, k, m * transform(k, true, d), b, d) && ok;
     if (!ok || refused_) return std::nullopt;
     return b.extent();
   }

@@ -285,6 +285,7 @@ enum class LayerRule : int64_t {
     FeedbackLate = 9,            // Metal: a submission's commit feedback did not arrive within its bound
     TimestampsUnwritten = 10,    // a submission's timestamps were not all written
     Injected = 11,               // a test's injection with no native code
+    TurnLost = 12,               // Metal: a submission's acceleration structure builds ran out of their order
 };
 const char* incidentScopeName(IncidentScope);
 const char* incidentSourceName(IncidentSource);
@@ -1711,8 +1712,8 @@ struct IndexSource {
 // memory can feed them. So memory passes from one use to another by kind and size as it does without rays. Every such
 // buffer starts at a multiple of structureAlign, and so does every slot and component in it.
 //
-// On Metal, when it is built: a structure is an object placed in a heap, not a range of a buffer, which is why it is
-// named by place and never by address, why its alignment is a fact, and why no pass copies or fills it.
+// On Metal a structure is an object placed in a heap, not a range of a buffer, which is why it is named by place and
+// never by address, why its alignment is a fact, and why no pass copies or fills it.
 
 // Why a device with these facts has no rays, by name (empty where it has them): for a pass that states its need of them
 // as its preset is resolved, and the text of every refusal above.
@@ -1724,7 +1725,8 @@ struct TriangleDesc {
     uint32_t triangles = 0;
     uint32_t stride = 12;    // bytes from a vertex to the next, a multiple of 4; its position is its first three floats
     bool indexed = true;     // three uint32 indices a triangle; else its vertices in order
-    bool transformed = false;  // its positions go through a transform of its own as it is built (TriangleData::transform)
+    // Its positions go through a transform of its own as it is built (TriangleData::transform): RayFacts::setTransforms.
+    bool transformed = false;
     bool opaque = true;      // false: every query sees the triangle as a candidate, and says itself whether it is hit
     bool operator==(const TriangleDesc&) const = default;
 };
@@ -1796,9 +1798,10 @@ struct Instance {
     Opacity opacity = Opacity::AsBuilt;
     StructurePlace structure;  // a bottom-level one, of an earlier pass or graph: a Read use of this pass
 };
-// An instance as the device's build reads it (RayFacts::instanceBytes), for a graph whose own passes write the records:
-// some thousands of instances are sooner written by a kernel than one by one here. On Vulkan it is
-// VkAccelerationStructureInstanceKHR.
+// An instance as a Vulkan device's build reads it (VkAccelerationStructureInstanceKHR). Metal reads the same in a
+// layout of its own, the transform by its columns, RayFacts::instanceBytes each. A graph whose own passes write the records
+// (some thousands are sooner written by a kernel than one by one here) sizes them by that, and its kernel writes them
+// through palladion.gpu.rays (shaders/gpu/palladion/gpu/rays.slang), which knows both.
 struct InstanceRecord {
     float transform[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};  // Instance::transform
     uint32_t index = 0;      // Instance::index, and the mask in its upper 8 bits
@@ -1821,7 +1824,7 @@ struct TopBuild {
     uint32_t records = 0;
     uint64_t recordsOffset = 0;
     std::span<const Instance> instances;  // at most desc->instances; none is a structure no ray meets
-    // In place of `instances`: `count` InstanceRecords that an earlier pass of the graph wrote, in any memory a pass may
+    // In place of `instances`: `count` records (InstanceRecord) that an earlier pass of the graph wrote, in any memory a pass may
     // read, whose structures are all among `named`. The layer sees no record: one that names another is the caller's
     // breach, with no defined result.
     uint32_t count = 0;

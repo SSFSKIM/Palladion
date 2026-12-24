@@ -33,20 +33,11 @@ static const uint kEnd = 1023u;
 groupshared uint sKey[G2_MAX_ENT];  // the sort's keys, then the items
 #define sItem sKey
 groupshared uint sOrd[G2_MAX_ENT];
-#if PAINTS && !BATCHED
-groupshared uint sTop;  // one past the last edged entry
-#endif
-#if PAINTS
-groupshared uint sSampled;  // one past the last entry whose blend is not linear
-#endif
 groupshared uint sCut, sHard, sItems, sSlots, sFront, sBack, sEdgedCount, sSolid, sTake;
 groupshared uint4 sEnt[ENTRIES];    // its draw's words, segment count, first segment, edged ordinal
 groupshared int sBackdrop[ENTRIES];
-groupshared uint4 sColor[ENTRIES];  // or a gradient's words
+groupshared uint4 sColor[ENTRIES];
 groupshared float sKeep[ENTRIES];   // 1 - alpha
-#if PAINTS
-groupshared uint sWhat[ENTRIES];
-#endif
 groupshared uint sEdge[EDGED];      // edged ordinal -> entry | even/odd << 8 | opaque << 9
 groupshared uint sBase[EDGED];
 groupshared uint sPrefix[EDGED+1];  // segments before
@@ -168,12 +159,6 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   const uint row = lid>>4, col = lid&15u;
 
   if (lid == 0u) sCut = 0u;
-#if PAINTS && !BATCHED
-  if (lid == 0u) sTop = 0u;
-#endif
-#if PAINTS
-  if (lid == 0u) sSampled = 0u;
-#endif
   for (uint i=lid; i<n; i+=256u) sKey[i] = gWork[at(R_ENT,G2_ENT_WORDS,first+i,0u)];
   GroupMemoryBarrierWithGroupSync();
   for (uint i=lid; i<n; i+=256u) {  // draws are distinct within a tile
@@ -187,38 +172,14 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     const uint e = at(R_ENT,G2_ENT_WORDS,first+i,0u);
     const bool solid = gWork[at(R_PT,G2_PT_WORDS,gWork[e+1u],0u)] == 0u;
     if (solid && (gDraws[k*G2_DRAW_WORDS+10u]&2u) != 0u) InterlockedMax(sCut,rank);
-#if PAINTS && !BATCHED
-    if (!solid) InterlockedMax(sTop,rank+1u);
-#endif
-#if PAINTS
-    if (!linearBlend(PAINT_BLEND(whatOf(k*G2_DRAW_WORDS)))) InterlockedMax(sSampled,rank+1u);
-#endif
   }
   GroupMemoryBarrierWithGroupSync();
   const uint cut = sCut, entries = n-cut;
-#if PAINTS
+#if FOLDS
   const uint lowest = at(R_ENT,G2_ENT_WORDS,first+sOrd[cut],0u);
   const bool allOpaque = opaqueTile(gWork[lowest],gWork[at(R_PT,G2_PT_WORDS,gWork[lowest+1u],0u)] == 0u);
-  const uint many = sSampled > cut ? 1u : 2u;  // edges that make a pixel complex
 #else
   const bool allOpaque = false;
-  const uint many = 2u;
-#endif
-#if PAINTS && !BATCHED
-  if (sTop <= cut) {  // nothing but draws that cover it: each pixel by itself
-    uint4 c = baseColor();
-    float k = baseKeep();
-    uint last = 0u;
-    for (uint s=cut; s<n; ++s) {
-      const uint db = sKey[sOrd[s]]*G2_DRAW_WORDS;
-      const Drawn d = drawn(gDraws,paintWords(db),1.0f-asfloat(gDraws[db+14u]),whatOf(db),p);
-      c = blend(d.mode,c,d.color);
-      k *= d.keep;
-      last = gDraws[db+15u];
-    }
-    writePixel(tile,lid,p,packY5(c,float4(k)),last,allOpaque);
-    return;
-  }
 #endif
 
 #if BATCHED
@@ -255,10 +216,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       const uint db = gWork[e]*G2_DRAW_WORDS, pt = at(R_PT,G2_PT_WORDS,gWork[e+1u],0u);
       sEnt[lid] = uint4(db,gWork[pt],gWork[pt+3u],0u);
       sBackdrop[lid] = int(gWork[pt+2u]);
-      sColor[lid] = paintWords(db);
-#if PAINTS
-      sWhat[lid] = whatOf(db);
-#endif
+      sColor[lid] = fixedColor(db);
       sKeep[lid] = 1.0f-asfloat(gDraws[db+14u]);
     }
     GroupMemoryBarrierWithGroupSync();
@@ -421,7 +379,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       continue;
     }
 #endif
-    const bool complex = touching >= many;
+    const bool complex = touching >= 2u;  // two edges make a pixel complex
     const uint shown = start <= from ? ~0u : (start-from < 32u ? ~0u<<(start-from) : 0u);
     visible &= shown;
     covered &= shown;
@@ -544,24 +502,8 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     uint at = slot;
     for (uint b=visible|covered; b!=0u; b&=b-1u) {
       const uint s = firstbitlow(b);
-#if PAINTS
-      const Drawn d = drawn(gDraws,sColor[s],sKeep[s],sWhat[s],p);
-#else
-      const Drawn d = drawn(gDraws,sColor[s],sKeep[s],0u,p);
-#endif
+      const Drawn d = solidOf(sColor[s],sKeep[s],0u);
       uint points = 15u;
-#if PAINTS
-      uint2 mask = uint2(0xffffffffu,0xffffffffu);
-      uint v = 65536u;
-      if (((visible>>s)&1u) != 0u) {
-        if (complex) mask = uint2(sSlotA[at],sSlotB[at]);
-        else v = sSlotA[at];
-        ++at;
-        points = complex ? pointsOf(mask) : v>>17;
-      }
-      if (complex) fragments.apply(mask,d);
-      else colour = blend(d.mode,colour,scaled(d.color,v&0x1ffffu));
-#else
       if (((visible>>s)&1u) == 0u) {
         if (complex) fragments.applyAll(d);
         else colour = blend(d.mode,colour,d.color);
@@ -575,9 +517,8 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
         colour = blend(d.mode,colour,scaled(d.color,v&0x1ffffu));
         points = v>>17;
       }
-#endif
       if ((points&1u) != 0u) entity = gDraws[sEnt[s].x+15u];
-      const float f = d.keep;
+      const float f = d.keep.x;
       keep *= float4((points&1u) != 0u ? f : 1.0f,(points&2u) != 0u ? f : 1.0f,
                      (points&4u) != 0u ? f : 1.0f,(points&8u) != 0u ? f : 1.0f);
     }
@@ -587,7 +528,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     if (from < entries) GroupMemoryBarrierWithGroupSync();
 #endif
   }
-  uint4 y5 = packY5(touching >= many ? fragments.mean() : colour,keep);
+  uint4 y5 = packY5(touching >= 2u ? fragments.mean() : colour,keep);
   if (g.fault != 0u && edges && all(p == uint2(0u))) {
     if (g.fault == 1u) return;
     y5.x ^= 1u;

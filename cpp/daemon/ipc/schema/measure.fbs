@@ -218,4 +218,65 @@ table LayoutReply {
   text_ink: [LayoutInk];
 }
 
+// The read-only import_svg job. Resource 0 is an SVG file's bytes. The reply has no payload; its
+// resources are the picture as JSON, the verbs of all its outlines, their points (little-endian
+// doubles, x and y in turn), then the pixels of each of its images
+// (python/palladion/client/vector.py says what each part means).
+table SvgRequest {
+  // How large what the file draws is to be, in scene units: one of the two, or neither (both 0) for
+  // a height of 2.
+  width: double;
+  height: double;
+}
+
+// A part to group a traced picture's shapes in.
+table TracePart {
+  name: string;
+  area: [double];   // x, y, width and height in the picture's pixels
+  color: [ubyte];   // or the red, green and blue it has in the picture of labels
+}
+
+// The read-only trace_picture job: a picture as shapes. Resource 0 is a PNG, JPEG, WebP or GIF
+// file; resource 1, if there, a picture of labels of the same size. The reply has no payload; its
+// one resource is an SVG file.
+table TraceRequest {
+  lines: ubyte;         // whether thin dark shapes become strokes: 0 by the look of the picture, 1 yes, 2 no
+  most_colors: uint;    // 0 for as many as can be told apart
+  colors: [ubyte];      // these alone, three bytes each
+  ground: [ubyte];      // the paper's colour, which goes
+  crop: [uint];         // x, y, width and height of what to take of it
+  tolerance: double;    // how far a curve may be from what is drawn, in pixels
+  parts: [TracePart];   // from the back to the front
+}
+
+enum ShapeOp : ubyte {
+  Union = 1,
+  Intersection = 2,
+  Difference = 3,  // the first path without the others
+  Exclusion = 4,   // what an odd number of the paths hold
+  Outset = 5,      // of one path
+  Round = 6,       // of one path
+}
+
+enum ShapeJoin : ubyte { Round = 0, Bevel = 1, Miter = 2 }
+
+// A filled path, as PathData has it (cpp/ir/schema/resources.fbs).
+table ShapePath {
+  verbs: [ubyte];
+  points: [double];  // x and y in turn
+  even_odd: bool;    // else filled by the non-zero rule
+}
+
+// The read-only shape job. The reply has no payload; its resources are the resulting path's verbs and
+// points, and for Round the radius that each corner got and where each corner was, all but the
+// verbs as little-endian doubles.
+table ShapeRequest {
+  op: ShapeOp = Union;
+  paths: [ShapePath];
+  distance: double;         // Outset: negative is inward
+  join: ShapeJoin = Round;  // Outset
+  miter_limit: double = 4;  // Outset with Miter
+  radii: [double];          // Round: one for all corners, or one for each
+}
+
 root_type MeasureRequest;

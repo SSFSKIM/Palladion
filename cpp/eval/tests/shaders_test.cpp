@@ -51,7 +51,8 @@ std::string refused(const std::function<void(Look&)>& change, bool undrawn = tru
   Look l = look();
   change(l);
   ir::Diagnostics d;
-  auto pb = ir::PackageBuild::from_wire(l.s.wire(), d);
+  const std::vector<std::uint8_t> wire = l.s.wire();  // the build reads its resources in it
+  auto pb = ir::PackageBuild::from_wire(wire, d);
   if (!pb) return messages(d);
   pb->allow_undrawn = undrawn;
   if (ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) {

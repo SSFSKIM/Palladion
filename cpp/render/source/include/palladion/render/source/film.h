@@ -1,15 +1,18 @@
 // A film: frames of several packages as one stream of the loop's, so that neither the GPU nor the encoder stops at a cut
 // (docs/doperpowers/specs/2026-12-22-film-of-shots-design.md). The loop knows positions only; here each belongs to a
-// shot, and a shot's frames are its package's PackageSource's, under the keys they have alone.
+// shot, and a shot's frames are its package's PackageSource's, under the keys they have alone. Between two shots there may
+// be a passage, whose frames are mixed of finished pictures ("Passages between shots" there).
 //
 // What a film holds doesn't grow with its number of shots: a shot is opened when the loop comes near it, and let go once
 // its last position has been described. Frames still being drawn keep what they read.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -20,7 +23,8 @@
 
 namespace palladion::render::source {
 
-// One run of frames of one package. The same package may stand in several shots.
+// One run of frames of one package. The same package may stand in several shots. Its frames may be none where a passage
+// shows one of its scene.
 struct Shot {
   std::string name;  // opens what is said about its frames, such as "shot area"; none for a film of one
   std::int64_t duration = 0;  // its scene's
@@ -29,6 +33,23 @@ struct Shot {
   // Its scene. Called on any thread, as a rule once, and again only for a frame asked for after the shot was let go. What
   // it throws ends the job, under the shot's name.
   std::function<std::shared_ptr<SceneWorkers>()> open;
+};
+
+// A frame of the film that shows two pictures, or one and a colour, mixed (loop/mix.h). A picture is a shot's whole frame,
+// as it is alone.
+struct Mix {
+  struct Frame {
+    std::uint32_t shot = 0;
+    std::int64_t frame = 0;  // its scene's, whether or not it is among the shot's own
+  };
+  std::optional<Frame> first, second;  // none: the colour
+  std::array<float, 3> colour = {};    // sRGB-encoded
+  std::uint32_t weight = 1, of = 2;    // the second one's: over 0, and 1 at most, which shows it alone and mixes nothing
+};
+// Frames of the film between two of its shots, or before or after them all.
+struct Passage {
+  std::uint32_t before = 0;  // the shot it comes before; as many as there are shots: after the last
+  std::vector<Mix> frames;
 };
 
 class FilmSource final : public loop::JobSource {
@@ -46,26 +67,50 @@ class FilmSource final : public loop::JobSource {
     std::uint32_t ahead = 64;
     std::uint32_t shots = 4;  // and no more than so many of them ahead: a still one is a single position
   };
-  FilmSource(std::vector<Shot> shots, With with);
+  // Throws std::invalid_argument for a passage that is none, as for a shot that is no shot.
+  FilmSource(std::vector<Shot> shots, With with, std::vector<Passage> passages = {});
   ~FilmSource() override;  // waits for a shot that is being opened
 
   std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
   std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override;
-  // No position holds frames of two shots.
+  // Each is a run of equal frames of one shot, or one mix.
   std::uint32_t positions() const { return ends_.empty() ? 0 : ends_.back(); }
-  // The index of the shot that a position shows.
+  // The index of the shot that a position shows, of two the first; of a colour alone, the one it leads to.
   std::size_t shot_at(std::uint32_t pos) const;
 
  private:
-  using Opening = std::shared_future<std::shared_ptr<PackageSource>>;
+  struct Opened {
+    std::shared_ptr<PackageSource> own, mixed;  // the shot's frames, and those that a passage shows
+  };
+  using Opening = std::shared_future<Opened>;
+  // What stands one after another in the film: a shot's own frames, or a passage.
+  struct Part {
+    bool passage = false;
+    std::uint32_t index = 0;
+  };
+  struct At {
+    Part part;
+    std::uint32_t place = 0;  // of the position in it
+  };
+  At at(std::uint32_t pos) const;
   Opening opening(std::size_t shot);  // under m_
-  std::shared_ptr<PackageSource> open(std::size_t shot) const;
+  void open_ahead(std::uint32_t pos, std::size_t next);  // likewise: shots from `next` on that are soon needed
+  Opened open(std::size_t shot) const;
+  // A frame of a shot, which the shot is let go of after its last.
+  std::shared_ptr<loop::Described> frame_of(std::size_t shot, bool mixed, std::uint32_t place, std::uint32_t pos);
+  std::shared_ptr<loop::Described> mixed(const Passage&, std::uint32_t place, std::uint32_t pos);
 
   const std::vector<Shot> shots_;
   const With with_;
+  std::vector<Passage> passages_;
   const std::shared_ptr<graph::PlanMemo> plans_ = std::make_shared<graph::PlanMemo>();
-  std::vector<std::uint32_t> ends_;     // the position after each shot's last
+  std::vector<Part> parts_;
+  std::vector<std::uint32_t> ends_;     // the position after each part's last
   std::vector<std::uint32_t> lengths_;  // of each position's run
+  std::vector<std::vector<std::int64_t>> asked_;  // by shot, the frames of it that passages show
+  // By passage and frame, where among those its two pictures are.
+  std::vector<std::vector<std::array<std::uint32_t, 2>>> places_;
+  std::vector<std::uint32_t> needed_;   // by shot, the first position that shows it
   std::mutex m_;
   std::vector<Opening> open_;        // by shot; none where it is not open
   std::vector<std::uint32_t> left_;  // the positions of each not described yet
