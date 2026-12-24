@@ -1700,7 +1700,11 @@ TEST(FrameSnapshot, AFrameWithNoTier1ContentHoldsTheEmptySection) {
   // Rotated a quarter turn about +X, the sun's +Z (towards it) points along -Y.
   EXPECT_NEAR(snap2.tier1()->lamps()->Get(0)->values()->Get(0)->direction()->y(), -1.0f, 1e-6);
   const S::SkyValue& sky = *snap2.tier1()->sky()->values()->Get(0);
-  for (const S::Vec3f& side : {sky.overhead(), sky.horizon(), sky.ground()}) EXPECT_TRUE(side.x() == 1.0f && side.y() == 2.0f);
+  const S::Vec3f& sent = *snap2.tier1()->fill()->values()->Get(0);  // what things send on of it
+  for (const S::Vec3f& side : {sky.overhead(), sky.horizon(), sky.ground()}) {
+    EXPECT_FLOAT_EQ(side.x() + sent.x(), 1);
+    EXPECT_FLOAT_EQ(side.y() + sent.y(), 2);
+  }
 }
 
 TEST(FrameSnapshot, PaintOrderFollowsZIndexAmongSiblings) {
@@ -2106,7 +2110,7 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
     s.tween(all_round, P::Illuminance, all, constant({1}), constant({2}));
     if (kind != S::LightKind::Fill) continue;
     auto& fill = *s.pkg->composition->nodes[all_round]->kind.AsLight();  // that leans as the lamps shine
-    fill.automatic = true, fill.mean_color = std::make_unique<S::Vec3>(0.5, 0.5, 0.5), fill.area = 20;
+    fill.automatic = true, fill.mean_color = std::make_unique<S::Vec3>(0.5, 0.5, 0.5), fill.area = 20, fill.middle = std::make_unique<S::Vec3>(0, 0, 0), fill.reach = 3;
   }
   const E u = s.b.param(0), v = s.b.param(1);
   const auto valued = s.surface(0, u, v, sin(u * 0.5 + s.b.time()));
@@ -2144,7 +2148,7 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   const auto pressed = s.path(0, path_data({V::MoveTo, V::LineTo, V::LineTo}, {0, 0, 1, 0, 1, 1}, {0.5f, 1, 0.25f}));
   s.base(pressed, P::TrimEnd, constant({0.75}));  // cut, so its points are the frame's
   s.pkg->composition->background = std::make_unique<S::Vec3>(0.1, 0.2, 0.3);
-  b = build(s, {}, true);
+  b = build(s);
   if (!b) return {};
   e = evaluator(*b);
   if (!e) return {};

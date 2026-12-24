@@ -12,14 +12,20 @@ from palladion.core import nodes as N
 from palladion.expr import Expr, Op, _Eval
 from palladion.ir import schema_fb as fb
 
-# Each lamp by where it stands as the camera first sees the scene: degrees round the vertical from the camera (to its
-# right), degrees above the ground, or above the camera for the fill; its colour, in linear light, and its illuminance in
-# lux. The fill shines from beside the camera, so it reaches every side the camera sees and none shows where a lamp's
-# light ends over the dark; the rim, from behind, takes the edge alone.
-LAMPS = (("key", -80.0, 42.0, (1.0, 0.94, 0.86), 3.5),
-         ("rim", 160.0, 14.0, (0.50, 0.70, 1.0), 1.9),
-         ("fill", 0.0, 12.0, (0.70, 0.78, 1.0), 0.9))
-AMBIENT = (0.55, 0.68, 1.0), 0.10
+# The clean set, three large lamps that shine at the middle of what the camera first sees: where each stands, in degrees
+# round the vertical from the camera (to its right), degrees above the ground, or for the fill above the camera, and how
+# many times as far off as that is large (from its middle to its rim); its width and height in the same measure; its colour,
+# in linear light; the lux it gives there; and whether it casts shadows. The fill shines from beside the camera, so it
+# reaches every side the camera sees, and the shadows that it does not throw would lie behind things; the rim, from behind,
+# takes the edge alone.
+#
+# None of the three reaches what faces away from them all: the underside of a thing, seen as a camera goes round it, which
+# a floor would light. For it there is ROUND, a colour and the lux of a fill from all round, darker where things are close.
+# Less than about .15 leaves a black that is read as a hole; at .3 the shaded side of a surface loses its shape.
+LAMPS = (("key", -141.0, 57.0, 2.5, (1.4, 1.4), (1.0, 0.94, 0.86), 4.0, True),
+         ("rim", 110.0, 20.0, 2.5, (1.5, 0.6), (0.50, 0.70, 1.0), 1.7, False),
+         ("fill", 15.0, -8.0, 3.9, (2.1, 1.25), (0.70, 0.78, 1.0), 1.0, False))
+ROUND = (0.92, 0.95, 1.0), 0.2
 KEY = "palladion.default_light."
 
 # The looks of a scene: how its light becomes colour (cpp/ir's look.h).
@@ -34,6 +40,11 @@ def look(name) -> str | None:
 
 
 _FLAT = {fb.NodeKind.Path2D, fb.NodeKind.Text, fb.NodeKind.Equation, fb.NodeKind.Glyph}
+
+
+def _drawing_in_light(n: N.Node, embedding: int, domain: int) -> bool:
+    """Whether `n` draws on a card in the world on which light falls."""
+    return (domain == fb.RadiometricDomain.SceneReferred and n.KIND in _FLAT and embedding == fb.Embedding.PlanarInWorld)
 
 
 def preorder(root: N.Node) -> list[tuple[N.Node, int]]:
@@ -68,8 +79,7 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) ->
         embedding, domain = n.embedding or above[0], n.domain or above[1]
         inherited.append((embedding, domain))
         if lit is None and (domain != fb.RadiometricDomain.DisplayReferred if isinstance(n, N.Surface) else
-                            domain == fb.RadiometricDomain.SceneReferred and n.KIND in _FLAT
-                            and embedding == fb.Embedding.PlanarInWorld):
+                            _drawing_in_light(n, embedding, domain)):
             lit = n
     if lit is None:
         return []
@@ -80,16 +90,20 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) ->
         automatic.site = lit.site
         return [automatic]
     turn, height = _camera_stands(order)
+    middle, size = _seen(order)
     out = []
-    for name, azimuth, elevation, color, lux in LAMPS:
-        lamp = N.Light(kind="directional", key=KEY + name)
-        above = math.radians(elevation) + (height if name == "fill" else 0.0)
-        lamp.rotation = _shining_from(math.radians(azimuth) + turn, min(above, math.pi / 2))
-        lamp.color, lamp.illuminance = color, lux
+    for name, azimuth, elevation, away, (width, tall), color, lux, casts in LAMPS:
+        lamp = N.Light(kind="rectangle", size=(width * size, tall * size), casts_shadows=casts, key=KEY + name)
+        around, above = math.radians(azimuth) + turn, math.radians(elevation) + (height if name == "fill" else 0.0)
+        above = min(above, math.pi / 2)
+        side = away * size * math.cos(above)
+        lamp.translation = tuple(float(v) for v in middle + (side * math.cos(around), side * math.sin(around), away * size * math.sin(above)))
+        lamp.color = color
+        out.append(lamp.aim(middle, illuminance=lux))
+    if fill != 0:
+        lamp = N.Light(kind="fill", key=KEY + "round")
+        lamp.color, lamp.illuminance = ROUND
         out.append(lamp)
-    sky = N.Light(kind="environment", key=KEY + "sky")
-    sky.color, sky.illuminance = AMBIENT
-    out.append(sky)
     for lamp in out:
         lamp.site = lit.site  # a report on one names the surface it is there for
     return out
@@ -172,6 +186,13 @@ class _Start(_Eval):
             raise _Unknown
         return self.at_start(values[k]) if isinstance(values[k], Expr) else np.float64(values[k])
 
+    def placed(self, node: N.Node) -> np.ndarray:
+        """Its whole transform, 4 x 4."""
+        out = np.eye(4)
+        out[:3, :3] = self.linear(node)
+        out[:3, 3] = [self.component(node, N.P.Translation, k) for k in range(3)]
+        return out
+
     def linear(self, node: N.Node) -> np.ndarray:
         """`node`'s own transform without its translation: its rotation, its angle about Z, its skew and its scale, as
         the evaluator has it (cpp/eval/src/properties.cpp, linear_part)."""
@@ -190,13 +211,6 @@ class _Start(_Eval):
             if xy or xz or yz:
                 turned = turned @ np.array([[1, xy, xz], [0, 1, yz], [0, 0, 1]])
             return turned * scale
-
-
-def _shining_from(azimuth: float, elevation: float) -> tuple[float, float, float, float]:
-    """The rotation that turns local +Z to that direction, whose light then falls along -Z: about Y by what is left
-    to the vertical, then about Z."""
-    y, z = (math.pi / 2 - elevation) / 2, azimuth / 2
-    return (-math.sin(y) * math.sin(z), math.sin(y) * math.cos(z), math.cos(y) * math.sin(z), math.cos(y) * math.cos(z))
 
 
 def _facing(z: np.ndarray) -> tuple[float, float, float, float]:
@@ -297,37 +311,123 @@ def aim(lamp: N.Light, point, illuminance: float | None) -> None:
     lamp._props[strength.pid] = AimedPower((float(luminance * math.pi * width * height * (2 if lamp.two_sided else 1)),))
 
 
-def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float], float]:
-    """What an automatic fill reads of the surfaces of `order`, as the scene starts and whether they show then or not:
-    the mean of their colours by area, in linear light, and their area in square metres. One whose size or colour the
-    authored values do not give is left out."""
-    start, turns, domains = _Start(), [], []
-    total, light = 0.0, np.zeros(3)
+def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
+    """The middle and the size, from there to the rim, of the lit surfaces that the first camera has in its picture as the
+    scene starts: of all of them where none is, or where the authored values do not say what it sees. One that they do not
+    place is left out. With none at all, the middle of the drawings that light falls on, whose sizes are not known here: as
+    large as half the camera's picture is at their distance."""
+    start, places, inherited, points, drawn, camera = _Start(), [], [], [], [], None
+    for n, parent in order:
+        above = inherited[parent] if parent >= 0 else (0, 0)
+        inherited.append((n.embedding or above[0], n.domain or above[1]))
+        try:
+            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
+        except (_Unknown, RecursionError, TypeError):
+            place = None
+        places.append(place)
+        if camera is None and isinstance(n, N.Camera):
+            camera = n, place
+        if place is not None and _drawing_in_light(n, *inherited[-1]):
+            drawn.append(place[:3, 3])
+        if place is None or not isinstance(n, N.Surface) or inherited[-1][1] == fb.RadiometricDomain.DisplayReferred:
+            continue
+        try:
+            own = n.mesh[0].reshape(-1, 3) if n.mesh is not None else _grid(n)[0]
+        except (_Unknown, RecursionError):
+            continue
+        with np.errstate(all="ignore"):
+            points.append(own[::len(own) // 4096 + 1] @ place[:3, :3].T + place[:3, 3])  # enough of a large mesh to tell its size
+    inside = None
+    try:
+        node, place = camera
+        back = np.linalg.inv(place)
+        wide = node.projection == fb.Projection.Orthographic
+        half = float(start.component(node, N.P.OrthoHeight, 0)) / 2 if wide else math.tan(float(start.component(node, N.P.VerticalFov, 0)) / 2)
+        inside = lambda at: _in_picture(at @ back[:3, :3].T + back[:3, 3], half, wide)  # noqa: E731
+    except (TypeError, _Unknown, RecursionError, np.linalg.LinAlgError):
+        place = None
+    at = np.concatenate(points) if points else np.zeros((0, 3))
+    at = at[np.isfinite(at).all(axis=1)]
+    if inside is not None and (seen := inside(at)).any():
+        at = at[seen]
+    if len(at):
+        middle = (at.min(axis=0) + at.max(axis=0)) / 2
+        size = float(np.sqrt(((at - middle) ** 2).sum(axis=1).max()))
+        if size > 0 and math.isfinite(size):
+            return middle, size
+    else:
+        middle = (np.min(drawn, axis=0) + np.max(drawn, axis=0)) / 2 if drawn else np.zeros(3)
+    if place is not None and np.isfinite(place).all():
+        size = half * (1.0 if wide else float(np.linalg.norm(place[:3, 3] - middle)))
+        if size > 0 and math.isfinite(size):
+            return middle, size
+    return middle, 1.0
+
+
+def _in_picture(at: np.ndarray, half: float, wide: bool) -> np.ndarray:
+    """Which of these points, in the camera's own space, a picture of 16 to 9 has."""
+    with np.errstate(all="ignore"):
+        tall = np.where(wide, 1.0, -at[:, 2]) * half
+        return (at[:, 2] < 0) & (np.abs(at[:, 1]) <= tall) & (np.abs(at[:, 0]) <= tall * 16 / 9)
+
+
+# What the rest of a scene's surfaces sends on is not taken darker than this luminance: among dark things what no lamp reaches
+# would be black. It is chosen, on pictures.
+FILL_LEAST = 0.35
+
+
+def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float], float, tuple[float, float, float], float]:
+    """What an automatic fill reads of the surfaces of `order`, as the scene starts and whether they show then or not: what
+    they send on evenly of the light on them, the mean of their colours by area, in linear light, metal counting as black, for
+    it throws light back one way and lights nothing else evenly; their area in square metres, the middle of the box about them and how far
+    from it the farthest of their points is. One whose size or colour the authored values do not give is left out; one whose
+    place they do not give counts as if its groups stood at the world's middle."""
+    start, places, domains = _Start(), [], []
+    total, dull, light = 0.0, 0.0, np.zeros(3)
+    corners = []
     for n, parent in order:
         domain = n.domain or (domains[parent] if parent >= 0 else 0)
         domains.append(domain)
         try:
-            turn = start.linear(n) if parent < 0 else turns[parent] @ start.linear(n)
+            place = np.eye(4)
+            place[:3, :3] = start.linear(n)
+            try:
+                place = start.placed(n)
+            except (_Unknown, RecursionError, TypeError):
+                pass
+            place = place if parent < 0 else places[parent] @ place
         except (_Unknown, RecursionError, TypeError):
-            turn = None
-        turns.append(turn)
-        if turn is None or not isinstance(n, N.Surface) or domain == fb.RadiometricDomain.DisplayReferred:
+            place = None
+        places.append(place)
+        if place is None or not isinstance(n, N.Surface) or domain == fb.RadiometricDomain.DisplayReferred:
             continue
         try:
-            color = _mean_color(start, n)
-            points, corners = (n.mesh[0].reshape(-1, 3), n.mesh[1].reshape(-1, 3)) if n.mesh is not None else _grid(n)
+            color, matte = _mean_color(start, n), 1 - _metal(start, n)
+            points, sides = (n.mesh[0].reshape(-1, 3), n.mesh[1].reshape(-1, 3)) if n.mesh is not None else _grid(n)
         except (_Unknown, RecursionError):
             continue
         with np.errstate(all="ignore"):
-            a, b, c = (points[corners[:, k]] @ turn.T for k in range(3))
+            at = points @ place[:3, :3].T + place[:3, 3]
+            a, b, c = (at[sides[:, k]] for k in range(3))
             cross = np.cross(b - a, c - a)
             each = np.sqrt((cross * cross).sum(axis=1)) / 2
         area = float(each[np.isfinite(each)].sum())
         if math.isfinite(area) and np.isfinite(color).all():
             total += area
-            light += area * color
-    mean = light / total if total > 0 else np.zeros(3)
-    return tuple(float(v) for v in np.maximum(mean, 0.0)), total
+            dull += area * matte
+            light += area * matte * color
+            if len(at := at[np.isfinite(at).all(axis=1)]):
+                corners.append(at)
+    mean = np.zeros(3)
+    if dull > 0:
+        mean = np.maximum(light, 0.0) / dull
+        bright = float(mean @ (0.2126, 0.7152, 0.0722))
+        mean = (mean * max(1.0, FILL_LEAST / bright) if bright > 0 else np.full(3, FILL_LEAST)) * (dull / total)
+    middle, reach = np.zeros(3), 0.0
+    if corners:
+        middle = (np.min([at.min(axis=0) for at in corners], axis=0) + np.max([at.max(axis=0) for at in corners], axis=0)) / 2
+        reach = max(float(np.sqrt(((at - middle) ** 2).sum(axis=1).max())) for at in corners)
+    return tuple(float(v) for v in mean), total, tuple(float(v) for v in middle), reach
 
 
 def mean_light(pixels: np.ndarray, alpha: bool, cut: float = 0.0) -> np.ndarray:
@@ -343,7 +443,17 @@ def mean_light(pixels: np.ndarray, alpha: bool, cut: float = 0.0) -> np.ndarray:
     return np.array([(light * np.bincount(pixels[..., k].reshape(-1), minlength=256)).sum() for k in range(3)]) / weight.size
 
 
+def _metal(start: _Start, n: N.Surface) -> float:
+    """How much of `n` is metal, from 0 to 1."""
+    metal = min(max(float(start.component(n, N.P.Metalness, 0)), 0.0), 1.0)
+    for m in n.maps:
+        if m.kind == "metal_rough":  # in its blue, a plain number
+            metal *= float(m.paint.node.pixels[..., 2].mean()) / 255
+    return metal
+
+
 def _mean_color(start: _Start, n: N.Surface) -> np.ndarray:
+    """What the surface sends on of the light on it, for each colour: from nothing to all, also of one stated past that."""
     share = 0.0 if n.color_by is None else min(max(float(start.component(n, N.P.ColorByShare, 0)), 0.0), 1.0)
     mean = np.zeros(3)
     if share < 1:
@@ -351,10 +461,12 @@ def _mean_color(start: _Start, n: N.Surface) -> np.ndarray:
         for m in n.maps:
             if m.kind == "color":
                 mean = mean * mean_light(m.paint.node.pixels, m.alpha, n.cut)
+        if n.colors is not None:
+            mean = mean * n.colors.reshape(len(n.mesh[0]) // 3, -1)[:, :3].mean(axis=0)
     if share > 0:
         stops = np.array([c for c, _ in n.color_by.stops])
         mean = mean + share * np.where(stops <= 0.04045, stops / 12.92, ((stops + 0.055) / 1.055) ** 2.4).mean(axis=0)
-    return mean
+    return np.clip(mean, 0.0, 1.0)
 
 
 class _AtPoint(_Start):
@@ -375,7 +487,23 @@ def _grid(n: N.Surface, cells: int = 8) -> tuple[np.ndarray, np.ndarray]:
         for v in np.linspace(*n.v_range, cells + 1):
             for u in np.linspace(*n.u_range, cells + 1):
                 here = _AtPoint(u, v)
-                points.append([float(here.at_start(c)) for c in n.components])
+                points.append([float(here.at_start(c)) for c in (n.whole or n.components)[:3]])
     at = np.arange((cells + 1) ** 2).reshape(cells + 1, -1)
     a, b, c, d = (at[i:i - 1 or None, j:j - 1 or None].ravel() for i, j in ((0, 0), (0, 1), (1, 0), (1, 1)))
     return np.array(points), np.concatenate([np.stack([a, b, d], axis=1), np.stack([a, d, c], axis=1)])
+
+
+def curve_lengths(n: N.Surface, cells: int = 8) -> tuple[float, float, float]:
+    """Of a function's surface as the scene starts: how long its curves along u are and those along v, on average, and the
+    longest side of the box about it. ValueError where the authored values do not say."""
+    try:
+        at = _grid(n, cells)[0].reshape(cells + 1, cells + 1, 3)  # by v, then u
+    except (_Unknown, RecursionError):
+        raise ValueError("a surface whose shape other values decide") from None
+    with np.errstate(all="ignore"):
+        each = [np.sqrt((np.diff(at, axis=a) ** 2).sum(axis=2)).sum(axis=a) for a in (1, 0)]
+    lengths = [float(e[np.isfinite(e)].mean()) if np.isfinite(e).any() else 0.0 for e in each]
+    points = at.reshape(-1, 3)
+    points = points[np.isfinite(points).all(axis=1)]
+    size = float(np.ptp(points, axis=0).max()) if len(points) else 0.0
+    return *lengths, size
