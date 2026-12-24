@@ -143,12 +143,14 @@ bool faces(CastLamp l, Spot s) {
 }
 // A point of a rectangle that is evenly spread as the surface sees it, by solid angle (Urena, Fajardo, King 2013), and not
 // over the lamp: near a long lamp one end gives many times the light of the other, and a share of two rays that weigh so
-// differently is wrong on average, not only by chance. `at`: the rectangle's middle, its third the distance to its plane.
+// differently is wrong on average, not only by chance. `at`: the rectangle's middle, its third the distance to its plane;
+// `all`: the angle.
 static const float kLarge = .2;  // half a lamp, of its distance: beyond that a point is as good as another
-float2 seenEvenly(float3 at, float2 half, float2 on) {
+float2 seenEvenly(float3 at, float2 half, float2 on, out float all) {
     const float z = at.z, zz = z * z, x0 = at.x - half.x, x1 = at.x + half.x, y0 = at.y - half.y, y1 = at.y + half.y;
     const float n0 = -y0 / sqrt(zz + y0 * y0), n1 = x1 / sqrt(zz + x1 * x1), n2 = y1 / sqrt(zz + y1 * y1), n3 = -x0 / sqrt(zz + x0 * x0);
-    const float k = 2.0 * 3.14159265 - acos(-n2 * n3) - acos(-n3 * n0), all = acos(-n0 * n1) + acos(-n1 * n2) - k;
+    const float k = 2.0 * 3.14159265 - acos(-n2 * n3) - acos(-n3 * n0);
+    all = acos(-n0 * n1) + acos(-n1 * n2) - k;
     const float turn = (on.x * .5 + .5) * all + k, f = (cos(turn) * n0 - n2) / sin(turn);
     const float c = clamp((f > 0.0 ? 1.0 : -1.0) / sqrt(f * f + n0 * n0), -1.0, 1.0);
     const float x = clamp(c * z / sqrt(max(1.0 - c * c, 1e-12)), x0, x1), d = sqrt(x * x + zz);
@@ -167,10 +169,12 @@ float3 towards(CastLamp l, float3 from, float2 on, float3 normal, out float far,
     float3 d = l.at - from;
     const float off = dot(d, l.away);
     if (max(l.halfU, l.halfV) > kLarge * length(d) && abs(off) > 1e-3 * length(d)) {
-        const float2 at = seenEvenly(float3(dot(d, l.u), dot(d, l.v), abs(off)), float2(l.halfU, l.halfV), on);
+        float all;
+        const float2 at = seenEvenly(float3(dot(d, l.u), dot(d, l.v), abs(off)), float2(l.halfU, l.halfV), on, all);
         d = l.u * at.x + l.v * at.y + l.away * off;
         far = length(d), d /= far;
-        weight = l.kind == kCastTwoSided || off < 0.0 ? max(dot(normal, d), 0.0) : 0.0;
+        // In the unit of the others, which count by the lamp's area: rays of one surface can be of both sorts.
+        weight = l.kind == kCastTwoSided || off < 0.0 ? max(dot(normal, d), 0.0) * all / (4.0 * l.halfU * l.halfV) : 0.0;
         return d;
     }
     d += aside;
