@@ -3,7 +3,7 @@
 //   pld-film-light STAGE WIDTHxHEIGHT OUT COMMAND...
 //
 // See study.md for the commands. Environment: PALLADION_GPU_ADAPTER, SLANGC, SHADERS (this directory), TIMED (seconds of each timed
-// row), CHOICES (1 sky, 2 fill, 4 what surfaces send back), BOUNCES.
+// row), CHOICES (1 sky, 2 fill, 4 what surfaces send back), BOUNCES, PLACES (a pixel's area is averaged after the look, in so many parts a side: 4).
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
@@ -63,6 +63,7 @@ struct Tracer {
   Gpu& g;
   Stage stage;
   SceneRec rec{};
+  const U places = U(std::stoul(env("PLACES", "4")));  // parts of a pixel's side, each developed by itself
   Buffer scene, scaled[8];  // scaled: the same with a view an n-th as large
   std::vector<Structure> shapes;
   std::vector<Structure> tops;  // by slot
@@ -82,7 +83,7 @@ struct Tracer {
     if (look.size() != 4096) fail("the look's table");
     holds.push_back(g.upload(look)), rec.look = holds.back().a;
     rec.nbodies = U(stage.bodies.size()), rec.nlamps = stage.lamps, rec.moments = stage.moments, rec.frames = stage.frames, rec.width = w, rec.height = h;
-    rec.bounces = U(std::stoul(env("BOUNCES", "64"))), rec.choices = U(std::stoul(env("CHOICES", "5")));
+    rec.bounces = U(std::stoul(env("BOUNCES", "64"))), rec.choices = U(std::stoul(env("CHOICES", "5"))) | places << 8;
     scene = g.upload(std::vector<SceneRec>{rec});
     for (U k : {2u, 4u}) { SceneRec r = rec; r.width /= k, r.height /= k; scaled[k] = g.upload(std::vector<SceneRec>{r}); }
     top_of.assign(stage.frames, -1);
@@ -189,6 +190,7 @@ struct Tracer {
   }
   U across() const { return (rec.width + 7) / 8; }
   U down() const { return (rec.height + 7) / 8; }
+  std::size_t sums() const { return pixels() * places * places * 32; }
   std::size_t pixels() const { return std::size_t(rec.width) * rec.height; }
 };
 
@@ -218,7 +220,7 @@ void truth(Tracer& t, const std::string& out, const std::vector<std::string>& a)
   const U moment = a.size() < 4 || a[3] == "all" ? ~0u : U(std::stoul(a[3]));
   const bool center = a.size() > 4 && a[4] == "center";
   Gpu& g = t.g;
-  Buffer sum = g.buffer(t.pixels() * 32), shown = g.buffer(t.pixels() * 12), back = g.buffer(t.pixels() * 12, true), lin = g.buffer(t.pixels() * 32, true);
+  Buffer sum = g.buffer(t.sums()), shown = g.buffer(t.pixels() * 12), back = g.buffer(t.pixels() * 12, true), lin = g.buffer(t.sums(), true);
   const VkPipeline k = t.kernel("csTruth"), show = t.kernel("csShow");
   std::filesystem::create_directories(out + "/" + a[0]);
   for (U f = from; f <= to; ++f) {
@@ -240,12 +242,12 @@ void truth(Tracer& t, const std::string& out, const std::vector<std::string>& a)
     q.p[0] = sum.a, q.p[1] = shown.a;
     g.once([&](VkCommandBuffer c) {
       t.run(c, show, q, U((t.pixels() + 63) / 64)), Gpu::barrier(c);
-      VkBufferCopy r{0, 0, t.pixels() * 12}, r2{0, 0, t.pixels() * 32};
+      VkBufferCopy r{0, 0, t.pixels() * 12}, r2{0, 0, t.sums()};
       vkCmdCopyBuffer(c, shown.b, back.b, 1, &r), vkCmdCopyBuffer(c, sum.b, lin.b, 1, &r2);
     });
     const std::string name = out + "/" + a[0] + "/" + std::to_string(t.stage.first + f);
     write(name + ".f32", back.p, t.pixels() * 12);
-    if (!env("LINEAR").empty()) write(name + ".sum", lin.p, t.pixels() * 32);
+    if (!env("LINEAR").empty()) write(name + ".sum", lin.p, t.sums());
     std::printf("{\"truth\":\"%s\",\"frame\":%u,\"paths\":%u,\"ms\":%.1f,\"ms_a_path\":%.3f,\"structure_ms\":%.3f,\"moving\":%u,\"instances\":%u}\n", a[0].c_str(), t.stage.first + f, paths, ms, ms / paths, t.structure_ms, t.moving, t.instances);
     std::fflush(stdout);
   }
@@ -674,7 +676,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
     return shines[at] = b;
   };
 
-  const std::string refs = env("REFS", "/tmp/film-light-refs") + "/" + std::to_string(std::hash<std::string>{}(t.stage.dir + std::to_string(t.rec.width) + "x" + std::to_string(t.rec.height) + "b" + std::to_string(t.rec.bounces) + "c" + std::to_string(t.rec.choices))) + "s-" + std::to_string(ref);
+  const std::string refs = env("REFS", "/tmp/film-light-refs") + "/" + std::to_string(std::hash<std::string>{}(t.stage.dir + std::to_string(t.rec.width) + "x" + std::to_string(t.rec.height) + "b" + std::to_string(t.rec.bounces) + "c" + std::to_string(t.rec.choices & 255))) + "s-" + std::to_string(ref);
   std::filesystem::create_directories(refs), std::filesystem::create_directories(out + "/" + name), std::filesystem::create_directories(out + "/ref");
   Buffer sum = g.buffer(px * kSum), shown = g.buffer(px * 12), back = g.buffer(px * kSum, true);
   for (U f = from; f <= to; ++f) {
@@ -687,7 +689,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
       if (f % every) for (const Lit& l : mine) of.push_back({l, 1.f});
       const std::vector<Rec> r = recs(f, of);
       cells_for(f), g.write(cells_at, &cells, sizeof cells);
-      Buffer rs = g.upload(r), sums = g.buffer(px * 32), bright = g.buffer(px * 12);
+      Buffer rs = g.upload(r), sums = g.buffer(t.sums()), bright = g.buffer(px * 12);
       g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, sums.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, bright.b, 0, VK_WHOLE_SIZE, 0); });
       double ms = 0, taken = samples;
       const U most = std::max(samples, num("most"));

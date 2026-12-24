@@ -475,22 +475,22 @@ void csFilm(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= uint2(S->width, S->height))) return;
     const uint i = pixelOf(t.xy);
 #endif
-    float4* sum = (float4*)p.a + 2u * i;
     float3 asShown = 0.0;
     const Cells cells = *(Cells*)p.d;
-    float4 light = 0.0, shown = 0.0;
     const uint first = alongZ(t.xy) * p.z + p.seed;
     [loop] for (uint k = 0; k < p.n; ++k) {
         Rng rng = rngOf(t.xy, p.seed + k, p.frame ^ 0x7f4a7c15u);
         // The moments follow each other through a pixel's samples, so each is met as often as another.
         const uint moment = (first + k + pcg(p.frame)) % S->moments, instant = p.frame * S->moments + moment;
         const Camera c = S->cameras[instant];
-        const Eye e = eyeOf(c, float2(t.xy) + evenly(first + k, pcg(p.frame)), evenly(first + k, pcg(p.frame ^ 0x33u)));
+        const float2 within = evenly(first + k, pcg(p.frame));
+        float4* sum = (float4*)p.a + sumOf(i, within);
+        const Eye e = eyeOf(c, float2(t.xy) + within, evenly(first + k, pcg(p.frame ^ 0x33u)));
         const float size = length(e.way);
         const Hit h = closest(S, p.slot, instant, moment, e.from, e.way / size, c.near * size, 1e30, true, rng);
-        if (!h.any()) { shown += float4(S->skies[instant].background.rgb, 1.0); asShown += brightness(S->skies[instant].background.rgb); continue; }
+        if (!h.any()) { sum[1] += float4(S->skies[instant].background.rgb, 1.0); asShown += brightness(S->skies[instant].background.rgb); continue; }
         const Surface at = surfaceOf(S, instant, h.body, h.prim, h.bary, -e.way / size);
-        if (at.unlit) { shown += float4(at.base, 1.0); asShown += brightness(at.base); continue; }
+        if (at.unlit) { sum[1] += float4(at.base, 1.0); asShown += brightness(at.base); continue; }
         Surface m = at;
         m.s.gloss = 1.0;
         Answer how;
@@ -508,10 +508,9 @@ void csFilm(uint3 t : SV_DispatchThreadID) {
         if (r.sum > 0.0) round = r.matte / r.sum / c.exposure;
         else aroundAt(cells, at, h, rng, round);
         whole += round * at.s.matte;
-        if (all(whole == whole)) light += float4(whole * c.exposure, 1.0), asShown += brightness(agxFilm(whole * c.exposure));
-        shown.w += 1.0;
+        if (all(whole == whole)) sum[0] += float4(whole * c.exposure, 1.0), asShown += brightness(agxFilm(whole * c.exposure));
+        sum[1].w += 1.0;
     }
-    sum[0] += light, sum[1] += shown;
     ((float3*)p.b)[i] += asShown;
 }
 
@@ -704,19 +703,20 @@ void csResolve(uint3 t : SV_DispatchThreadID) {
     const uint i = pixelOf(t.xy);
     const Cells cells = *(Cells*)p.d;
     const Frame around = ((Frame*)p.c)[0], shine = ((Frame*)p.c)[1];
-    float4 light = 0.0, shown = 0.0;
     uint missed = 0u;
     const uint first = alongZ(t.xy) * p.z + p.seed;
     [loop] for (uint k = 0; k < p.n; ++k) {
         Rng rng = rngOf(t.xy, p.seed + k, p.frame ^ 0x7f4a7c15u);
         const uint moment = (first + k + pcg(p.frame)) % S->moments, instant = p.frame * S->moments + moment;
         const Camera c = S->cameras[instant];
-        const Eye e = eyeOf(c, float2(t.xy) + evenly(first + k, pcg(p.frame)), evenly(first + k, pcg(p.frame ^ 0x33u)));
+        const float2 within = evenly(first + k, pcg(p.frame));
+        float4* sum = (float4*)p.a + sumOf(i, within);
+        const Eye e = eyeOf(c, float2(t.xy) + within, evenly(first + k, pcg(p.frame ^ 0x33u)));
         const float size = length(e.way);
         const Hit h = closest(S, p.slot, instant, moment, e.from, e.way / size, c.near * size, 1e30, true, rng);
-        if (!h.any()) { shown += float4(S->skies[instant].background.rgb, 1.0); continue; }
+        if (!h.any()) { sum[1] += float4(S->skies[instant].background.rgb, 1.0); continue; }
         const Surface at = surfaceOf(S, instant, h.body, h.prim, h.bary, -e.way / size);
-        if (at.unlit) { shown += float4(at.base, 1.0); continue; }
+        if (at.unlit) { sum[1] += float4(at.base, 1.0); continue; }
         Vis v;
         v.body = h.body, v.prim = h.prim, v.bary = h.bary;
         const bool about = dot(placeAt(v, instant).n, at.n) < 0.0, own = at.s.width < sharpest();
@@ -739,10 +739,8 @@ void csResolve(uint3 t : SV_DispatchThreadID) {
             if (lampsAsked() || !found_ || own) whole += lamp * how.mirrored * weight * c.exposure;
         }
         if (own || !found_) whole += at.s.mirrored * mirroredRay(cells, at, p.slot, instant, moment, evenly(first + k, pcg(p.frame ^ 0x55u)), rng, reach) * c.exposure;
-        if (all(whole == whole)) light += float4(whole, 1.0);
-        shown.w += 1.0;
+        if (all(whole == whole)) sum[0] += float4(whole, 1.0);
+        sum[1].w += 1.0;
     }
-    float4* sum = (float4*)p.a + 2u * i;
-    sum[0] += light, sum[1] += shown;
     if (missed > 0u) InterlockedAdd(((uint*)p.h)[0], missed);
 }

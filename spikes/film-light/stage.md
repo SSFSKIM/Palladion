@@ -80,4 +80,4 @@ Checked on 2026-12-25: `transmission`, `ior`, `absorption`, `thin`, `coat`, imag
 
 ## Exposure, for one who compares
 
-`truth:` with `LINEAR=1` writes `.sum`: per pixel `(Σ light, n lit)` and `(Σ shown, n)`. The linear picture is `(Σ light + Σ shown) / n`. `from_blender.py` writes Blender's radiances, Cycles' film exposure as `exposure` and the world, so exposed, as `background`: that picture is then Blender's linear one, with no factor between them.
+`truth:` with `LINEAR=1` writes `.sum`: for each of a pixel's `PLACES` x `PLACES` parts (env, 4; each is developed by the look by itself) `(Σ light, n lit)` and `(Σ shown, n)`. The linear picture is `(Σ light + Σ shown) / n`. `from_blender.py` writes Blender's radiances, Cycles' film exposure as `exposure` and the world, so exposed, as `background`: that picture is then Blender's linear one, with no factor between them.

@@ -1,7 +1,7 @@
 # on-l4.sh [--now | --timed] COMMAND...: on a machine with the card. Builds what changed, then runs the commands (several, apart by " ++ ") in line for the
 # card, ten minutes at most each. Sources and stages lie in ~/film-light.
 cd ~/film-light; mkdir -p bin out ~/locks; [ -e ~/.local/share/palladion/nvidia/env.sh ] && . ~/.local/share/palladion/nvidia/env.sh
-line="flock -w 3000 $HOME/locks/measure"; [ "$1" = --now ] && { line=; shift; }  # --now: beside whatever runs (tests on a card of our own)
+line="flock -w 28000 $HOME/locks/measure"; [ "$1" = --now ] && { line=; shift; }  # --now: beside whatever runs (tests on a card of our own)
 timed=; [ "$1" = --timed ] && { timed="bash src/mark.sh --guard"; shift; }
 D=$(ls -d ~/.local/share/palladion-deps/linux-x86_64/pkgs/vulkan-sdk-*/include | head -1); export SLANGC=$(ls ~/.local/share/palladion-deps/linux-x86_64/pkgs/slang-*/bin/slangc | head -1)
 export SHADERS=$HOME/film-light/src LOOK=$HOME/film-light/src/agx_film_contrast.spi1d

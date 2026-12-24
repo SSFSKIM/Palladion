@@ -15,6 +15,9 @@ struct Push {
 #define S p.s
 
 uint pixelOf(uint2 xy) { return xy.y * S->width + xy.x; }
+// A pixel's area is averaged after the look, the lens and the shutter before it: a pixel's sums are kept for places() x places() parts of it.
+uint places() { return max(S->choices >> 8, 1u); }
+uint sumOf(uint i, float2 within) { const uint n = places(); const uint2 q = min(uint2(within * float(n)), n - 1u); return 2u * (i * n * n + q.y * n + q.x); }
 
 struct Eye { float3 from, way; };
 Eye eyeOf(Camera c, float2 px, float2 lens) {
@@ -141,27 +144,25 @@ Parts pathFrom(Surface at, uint slot, uint instant, uint moment, uint most, inou
 [numthreads(8, 8, 1)]
 void csTruth(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= uint2(S->width, S->height))) return;
-    float4* sum = (float4*)p.a + 2u * pixelOf(t.xy);
-    float4 light = 0.0, shown = 0.0;
     [loop] for (uint k = 0; k < p.n; ++k) {
         Rng rng = rngOf(t.xy, p.seed + k, p.frame);
         const uint moment = p.moment == ~0u ? min(uint(rng.one() * float(S->moments)), S->moments - 1u) : p.moment;
         const uint instant = p.frame * S->moments + moment;
         const Camera c = S->cameras[instant];
         const float2 within = p.x != 0u ? float2(0.5) : rng.two();
+        float4* sum = (float4*)p.a + sumOf(pixelOf(t.xy), within);
         const Eye e = eyeOf(c, float2(t.xy) + within, p.y != 0u ? float2(0.0) : rng.two());
         const float size = length(e.way);
         counted(2);
         const Hit h = closest(S, p.slot, instant, moment, e.from, e.way / size, c.near * size, 1e30, true, rng);
-        if (!h.any()) { shown += float4(S->skies[instant].background.rgb, 1.0); continue; }
+        if (!h.any()) { sum[1] += float4(S->skies[instant].background.rgb, 1.0); continue; }
         const Surface at = surfaceOf(S, instant, h.body, h.prim, h.bary, -e.way / size);
-        if (at.unlit) { shown += float4(at.base, 1.0); continue; }
+        if (at.unlit) { sum[1] += float4(at.base, 1.0); continue; }
         const Parts q = pathFrom(at, p.slot, instant, moment, S->bounces, rng);
         const float3 whole = (at.emitted + q.lampMatte + q.lampMirrored + q.roundMatte + q.roundMirrored) * c.exposure;
-        if (all(whole == whole)) light += float4(whole, 1.0);
-        shown.w += 1.0;
+        if (all(whole == whole)) sum[0] += float4(whole, 1.0);
+        sum[1].w += 1.0;
     }
-    sum[0] += light, sum[1] += shown;
 }
 
 // ---- the look ---------------------------------------------------------------------------------------------------------------
@@ -185,10 +186,15 @@ float3 encoded(float3 c) { c = saturate(c); return select(c <= 0.0031308, 12.92 
 [numthreads(64, 1, 1)]
 void csShow(uint3 t : SV_DispatchThreadID) {
     if (t.x >= S->width * S->height) return;
-    float4* sum = (float4*)p.a + 2u * t.x;
-    const float n = max(sum[1].w, 1.0);
-    const float3 light = sum[0].rgb / max(sum[0].w, 1.0);
-    ((float3*)p.b)[t.x] = encoded(sum[1].rgb / n + sum[0].w / n * agxFilm(light));
+    const uint parts = places() * places();
+    float3 o = 0.0;
+    float weight = 0.0;
+    [loop] for (uint k = 0; k < parts; ++k) {
+        float4* sum = (float4*)p.a + 2u * (t.x * parts + k);
+        if (sum[1].w <= 0.0) continue;
+        o += sum[1].rgb / sum[1].w + sum[0].w / sum[1].w * agxFilm(sum[0].rgb / max(sum[0].w, 1.0)), weight += 1.0;
+    }
+    ((float3*)p.b)[t.x] = encoded(o / max(weight, 1.0));
 }
 
 // ---- what a pixel's middle sees: a: Vis --------------------------------------------------------------------------------------
