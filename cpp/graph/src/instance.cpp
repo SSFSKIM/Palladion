@@ -713,6 +713,7 @@ class Build {
     for (const auto& [k, ids] : ctx_.preset->runnable) runnable_.emplace(k, &ids);
     permitted_.assign(Q, 0);
     hosted_.assign(Q, 0);
+    bound_.assign(Q, 0);
     if (std::string e = choose_hosts(); !e.empty()) return fail(e);
     if (std::string e = units(); !e.empty()) return fail(e);
     // Each chunk emitted, per repetition, of a pass over the bound at its finest chunk (PassCut::over) whose own single
@@ -1521,8 +1522,11 @@ class Build {
       todo.push_front({kFrameUnit, std::move(f)});
     } else {
       // The frame's unit completed: only the producers that did not are made again.
-      for (const auto& [id, ui] : carry_->continues)
-        if (id != kFrameUnit) todo.push_back({id, {id}});
+      for (const auto& [id, ui] : carry_->continues) {
+        if (id == kFrameUnit) continue;
+        if (!I_.only) todo.push_back({id, {id}});
+        else if (std::string e = come_to(id); !e.empty()) return e;  // a unit only where it is to be published (left)
+      }
     }
     for (const auto& t : todo) queued.insert(t.first);
     std::vector<std::uint8_t> made(P.products.size(), 0);  // per product: the walk went below it in the unit that writes it
@@ -1554,8 +1558,8 @@ class Build {
         if (hosted_[q] && unit != kFrameUnit) apart(q, "the unit of " + product_text(unit) + " reads it");
         if (a.asked && a.answer == Answer::Publish && !hosted_[q] && queued.insert(q).second) todo.push_back({q, {q}});
         if (read_here(q, unit)) {
-          for (const std::uint32_t in : named_by(q)) bound(in);  // rays asked of it read those too
-          bound(q);
+          for (const std::uint32_t in : named_by(q)) bound_[in] = 1;  // rays asked of it read those too
+          bound_[q] = 1;
           continue;
         }
         if (carried_in(unit, q) || seen[v]) continue;
@@ -1570,13 +1574,6 @@ class Build {
       }
     }
     return {};
-  }
-
-  /// A unit reads product `q`.
-  void bound(std::uint32_t q) {
-    ProductAnswer& a = I_.answers[q];
-    a.left_out = false;
-    if (early_.contains(q) && !untrusted_) untrusted_ = q;
   }
 
   std::string product_text(std::uint32_t q) const { return "product " + std::to_string(q) + " of " + who(ctx_.plan->products[q].node); }
@@ -1603,8 +1600,9 @@ class Build {
       unsettled_ = false;
       std::ranges::fill(reached_, 0);
       if (std::string e = walk(); !e.empty()) return e;
-      if (untrusted_ && any())  // so that a frame which hosts waits for no other's product, and no circle of waits closes
-        none_hosted("the instance reads " + product_text(*untrusted_) + ", which is not trusted yet (Resolution::trusted)");
+      const auto untrusted = std::ranges::find_if(early_, [&](std::uint32_t q) { return bound_[q] != 0; });
+      if (untrusted != early_.end() && any())  // so that a frame which hosts waits for no other's product, and no circle of waits closes
+        none_hosted("the instance reads " + product_text(*untrusted) + ", which is not trusted yet (Resolution::trusted)");
       if (unsettled_) continue;
       take_chains();
       if (std::string e = works(); !e.empty()) return e;
@@ -1704,8 +1702,7 @@ class Build {
     a.asked = true;
     a.answer = r.answer;
     a.product = r.product;
-    a.left_out = r.answer == Answer::Read;  // until a unit reads it (bound)
-    if (a.left_out && !r.trusted) early_.insert(q);
+    if (r.answer == Answer::Read && !r.trusted) early_.push_back(q);
     if (r.answer == Answer::Publish && I_.only) main_side_.clear();  // another start
     if (r.answer == Answer::Publish && !r.own_unit) {
       permitted_[q] = 1;
@@ -2077,22 +2074,26 @@ class Build {
     return hosts_hold();
   }
 
-  /// An internal check of the walk, on the finished units: none reads a product whose answer says that none does
-  /// (ProductAnswer::left_out: its caller doesn't wait for it), nor, where one hosts, a product that is not trusted.
+  /// What the finished units read: of an instance for chosen products, what was answered Read and none reads is left out
+  /// (ProductAnswer::left_out), with no hold on it here. And an internal check of choose_hosts: where the frame's unit
+  /// hosts, no unit reads a product that is not trusted.
   std::string reads_hold() {
-    const bool hosts = std::ranges::find(hosted_, 1) != hosted_.end();
+    std::vector<std::uint8_t> read(I_.answers.size(), 0);
     for (const Unit& u : I_.units)
-      for (std::uint32_t s = 0; s < u.slots.size(); ++s) {
-        if (u.slots[s].role != SlotSite::Role::Product || u.graph.slots[s].own != gpu::Ownership::SharedDerived || u.graph.slots[s].produced) continue;
-        const std::uint32_t q = u.slots[s].index;
-        if (!I_.answers[q].left_out && !(hosts && early_.contains(q))) continue;
-        return refuse(Refusal::Kind::Defect, ctx_.plan->products[q].node,
-                      "internal: a unit reads " + product_text(q) + (I_.answers[q].left_out
-                          ? ", which its answer says none does (ProductAnswer::left_out)"
-                          : ", which is not trusted yet, and the frame's unit hosts others"));
-      }
-    for (ProductAnswer& a : I_.answers)
-      if (a.left_out) a.product.reset();  // the store may drop it
+      for (std::uint32_t s = 0; s < u.slots.size(); ++s)
+        if (u.slots[s].role == SlotSite::Role::Product && u.graph.slots[s].own == gpu::Ownership::SharedDerived)
+          read[u.slots[s].index] = 1;
+    if (std::ranges::find(hosted_, 1) != hosted_.end())
+      for (std::uint32_t q : early_)
+        if (read[q])
+          return refuse(Refusal::Kind::Defect, ctx_.plan->products[q].node,
+                        "internal: a unit reads " + product_text(q) + ", which is not trusted yet, and the frame's unit hosts others");
+    if (I_.only)
+      for (std::uint32_t q = 0; q < I_.answers.size(); ++q)
+        if (ProductAnswer& a = I_.answers[q]; a.asked && a.answer == Answer::Read && !read[q]) {
+          a.left_out = true;
+          a.product.reset();
+        }
     return {};
   }
 
@@ -4154,8 +4155,8 @@ class Build {
   std::vector<std::uint8_t> permitted_;           // answered publish, with no unit of its own asked for
   std::vector<std::uint8_t> hosted_;              // of those, still hosted
   std::map<std::uint32_t, std::string> apart_;    // of those, why it has a unit of its own
-  std::set<std::uint32_t> early_;                 // answered Read, not trusted
-  std::optional<std::uint32_t> untrusted_;        // the first of those that a unit reads
+  std::vector<std::uint32_t> early_;              // answered Read and not trusted, in the order asked
+  std::vector<std::uint8_t> bound_;               // per product: a walk came to a unit that reads it
   std::vector<std::uint32_t> made_alone_;         // of Instance::only, those answered Publish (walk)
   bool unsettled_ = false;                        // a rule changed `hosted_` since the walk began
   std::optional<std::vector<std::uint32_t>> frame_works_;  // where anything is hosted: the frame unit's works

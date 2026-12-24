@@ -775,7 +775,7 @@ struct Instance {
   std::vector<Work> works;
   std::vector<ProductAnswer> answers;  // per plan product
   /// The products it was made for alone (InstanceContext::only), a retry's less those that the attempts before it left
-  /// out; none: the frame's own instance.
+  /// out or made; none: the frame's own instance.
   std::optional<std::vector<std::uint32_t>> only;
   std::vector<std::uint32_t> chains;   // the plan's matches it took, in the plan's order
   std::vector<std::uint32_t> picks;    // per canonical node: the plan's member picked, in this attempt or an earlier one (0: none)

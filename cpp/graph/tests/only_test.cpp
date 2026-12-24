@@ -660,6 +660,31 @@ TEST(Only, ARetryAsksForNothingOfAPackThatCompleted) {
   run.release();
 }
 
+// Of units of their own that failed beside a pack that completed, one that another frame is making by now is left out of the
+// retry: no unit is made for it, and it holds nothing of it.
+TEST(Only, ARetryLeavesOutWhatAnotherFrameMakesByThen) {
+  Frame f;
+  f.res.own_unit = [&](const ProductRequest& r) { return r.key == f.key(f.c) || r.key == f.key(f.d); };
+  Runner run(*f.w.td);
+  const Instantiated in = f.make({f.b, f.c, f.d});
+  ASSERT_TRUE(in.instance) << in.error;
+  std::vector<UnitOutcome> out = ran(f, *in.instance, run);
+  std::size_t failed = 0;
+  for (std::uint32_t ui = 0; ui < in.instance->units.size(); ++ui)
+    if (const auto& q = in.instance->units[ui].product; q == f.c || q == f.d) out[ui][0].submitted = false, ++failed;
+  ASSERT_EQ(failed, 2u);
+  f.res.forget(f.key(f.d));
+  f.res.trusted = [&](const ProductRequest& r) { return r.key != f.key(f.c); };
+  const Instantiated rt = f.again(*in.instance, out);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  ASSERT_EQ(rt.instance->units.size(), 1u) << rt.instance->print();
+  EXPECT_EQ(rt.instance->units[0].product, f.d);
+  EXPECT_EQ(rt.instance->answers[f.c].answer, Answer::Read);
+  EXPECT_TRUE(rt.instance->answers[f.c].left_out && !rt.instance->answers[f.c].product);
+  EXPECT_FALSE(rt.instance->answers[f.e].left_out);
+  run.release();
+}
+
 // ---- What is refused --------------------------------------------------------------------------------------------------------
 
 TEST(Only, WhatThePlanDoesNotStoreIsRefusedByName) {
