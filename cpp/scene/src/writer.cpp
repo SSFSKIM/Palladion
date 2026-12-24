@@ -844,11 +844,50 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
     d.picture = std::move(use);
     return true;
   }
-  std::vector<GradientStop> stops;
-  stops.reserve(g.stops.size());
-  for (const auto& s : g.stops)
-    stops.push_back({f32(s.place), {f32(s.color[0]), f32(s.color[1]), f32(s.color[2]), f32(s.color[3])}});
-  auto list = kept_list(make_stop_list(std::move(stops), g.interpolation, g.premultiplied));
+  const auto listed = [&](const std::vector<eval::EvaluatedPaint::Stop>& from, S::Interpolation interpolation, bool premultiplied) {
+    std::vector<GradientStop> stops;
+    stops.reserve(from.size());
+    for (const auto& s : from)
+      stops.push_back({f32(s.place), {f32(s.color[0]), f32(s.color[1]), f32(s.color[2]), f32(s.color[3])}});
+    return kept_list(make_stop_list(std::move(stops), interpolation, premultiplied));
+  };
+  if (g.kind == K::Form) {
+    using Shape = FormPiece::Shape;
+    const eval::EvaluatedPaint::Form& from = *g.form;
+    const std::vector<double>& marks = from.marks->points;
+    std::vector<FormPiece> pieces;
+    for (const auto& q : *from.pieces) {
+      if (!q.there(marks)) continue;
+      const auto mark = [&](std::uint32_t m) { return std::array{marks[4 * m], marks[4 * m + 1], marks[4 * m + 2], marks[4 * m + 3]}; };
+      FormPiece p;
+      p.shape = q.shape == S::FormShape::Capsule ? Shape::Capsule : q.shape == S::FormShape::Swell ? Shape::Swell : Shape::Picture;
+      p.from = p.to = mark(q.from), p.flat = q.flat;
+      if (p.shape == Shape::Capsule) p.to = mark(q.to);
+      if (p.shape == Shape::Picture) {
+        p.from = p.to = {0, 0, p.from[2], 0};
+        p.picture = q.picture, p.channel = q.channel, p.place = q.place, p.width = q.width, p.height = q.height, p.low = q.low, p.high = q.high;
+      }
+      pieces.push_back(p);
+    }
+    FormUse f;
+    f.form = make_form(from.melt, std::move(pieces));
+    f.place = g.place;
+    f.base = {f32(g.color[0]), f32(g.color[1]), f32(g.color[2]), f32(g.color[3])};
+    for (const auto& l : from.lights)
+      if (!l.stops.empty() && l.gain > l.cut)  // the rest are nowhere
+        f.lights.push_back({listed(l.stops, l.interpolation, l.premultiplied), l.from, l.to, l.far, l.add, l.lamp, l.at, l.softness, l.gain, l.cut, l.far ? 0 : l.reach, l.rim_from, l.rim_to, l.grain});
+    if (!from.strokes.is_zero()) {
+      f.strokes = from.strokes, f.strokes_place = of_pixels(from.strokes_place, from.strokes_size);
+      f.strokes_u = from.strokes_u, f.strokes_v = from.strokes_v, f.stroke_reach = from.stroke_reach, f.stroke_share = from.stroke_share;
+    }
+    if (q0)
+      for (std::size_t k = 0; k < 2; ++k) f.place[4 + k] -= (*q0)[k], f.strokes_place[4 + k] -= (*q0)[k];
+    d.paint = PaintKind::Form;
+    d.color = {0, 0, 0, alpha};
+    d.form = make_form_use(std::move(f));
+    return true;
+  }
+  auto list = listed(g.stops, g.interpolation, g.premultiplied);
   if (g.kind == K::Field) {
     const eval::EvaluatedPaint::Field& from = g.field;
     FieldUse f;

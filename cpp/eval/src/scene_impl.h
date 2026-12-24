@@ -380,6 +380,16 @@ struct NodePrep {
     std::vector<std::uint32_t> stops;  // its GradientStop nodes
     EvaluatedPaint::Field light;       // a FieldPaint's, but for its weights, offset and softness
     std::vector<std::uint32_t> sets;   // its FieldSet nodes, as `light` has them
+    /// A FormLight of a FormPaint, with what of it no instant changes.
+    struct LightPrep {
+      std::uint32_t node = 0, lamp = 0;
+      std::int32_t common = -1;  // the nearest node above the lamp and the user, or the one that holds the other; -1 for none
+      std::vector<std::uint32_t> stops;
+      EvaluatedPaint::FormLight light;
+    };
+    std::uint32_t form = 0xFFFFFFFFu;  // a FormPaint's Form
+    std::vector<LightPrep> lights;
+    EvaluatedPaint::Form lit;          // its pieces and its strokes
     bool radial = false, box = false, premultiplied = false;
     S::Spread spread = S::Spread::Pad;
     S::Interpolation interpolation = S::Interpolation::Encoded;
@@ -397,6 +407,11 @@ struct NodePrep {
   };
   std::vector<MapPrep> maps;
   float cut = 0;
+  /// What its fill or stroke takes from elsewhere in the scene, so that its Gradient step follows what it waits for (PictureWaits).
+  bool paints_from_scene() const {
+    const auto from = [](const auto& use) { return use && (use->soft || use->form != 0xFFFFFFFFu); };
+    return from(fill_paint) || from(stroke_paint);
+  }
   bool uses_paint() const { return fill_paint || stroke_paint || !maps.empty(); }
   template <class F>
   void each_paint(F&& f) const {
@@ -461,7 +476,7 @@ bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
   return follows;
 }
 
-/// What a Content step, or a Gradient step whose node paints with a SoftPicture, waits for: the steps (places in
+/// What a Content step, or a Gradient step whose node paints with a SoftPicture or a FormPaint, waits for: the steps (places in
 /// Impl::order), and the nodes whose place a layout pose or a travel may move, which no step holds.
 struct PictureWaits {
   std::vector<std::uint32_t> steps, placed;

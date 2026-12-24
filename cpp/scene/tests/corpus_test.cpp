@@ -235,6 +235,92 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
   }
 }
 
+// Light worked out from a form and a lamp (C2): the form's marks follow the time and another node, the lamp moves by itself
+// and with the group that holds it, one lamp lights two parts of which one stands, lights change, a piece goes away, and
+// all of it is under a view group that zooms.
+TEST(SceneCorpus, LightFromAFormAndALamp) {
+  for (const std::string name : {"forms", "forms-zoomed"}) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    if (name == "forms-zoomed") {
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
+    }
+    const auto body = s.group(view), flame = s.group(view);
+    const auto arm = s.path(body, unit_square()), face = s.path(view, unit_square()), wall = s.path(view, unit_square());
+    styled(s, arm), styled(s, face), styled(s, wall);
+    s.base(wall, P::Translation, constant({4, 0, 0}));
+    const E zero = s.b.constant(0), one = s.b.constant(1), t = s.b.time();
+    using Shape = S::FormShape;
+    S::FormPieceT limb, cheek, heights;
+    limb.from = 0, limb.to = 1, limb.flat = 0.8;
+    cheek.shape = Shape::Swell, cheek.from = 2;
+    heights.shape = Shape::Picture, heights.from = 3;
+    heights.picture = std::make_unique<S::ResourceRef>(s.ref(eval::test::line_data(8, 2, 1)));
+    heights.low = -0.2, heights.high = 0.2;
+    // The hand turns with the time; the swell is gone from the 14th frame on.
+    const auto form = s.form({zero.id, zero.id, zero.id, one.id, sin(t * 3.0).id, cos(t * 3.0).id, (t * 0.5).id, s.b.constant(0.4).id,
+                              s.b.constant(0.3).id, zero.id, s.b.constant(-0.2).id, (s.b.constant(13.5 / 60) - t).id, zero.id, zero.id, zero.id, zero.id},
+                             {limb, cheek, heights}, view);
+    const auto ball = s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}});
+    const auto lamp = s.form_lamp({1, 1, 2}, flame), moon = s.form_lamp({-0.5, 0.5, 0.7}, 0, S::FormLampKind::Far);
+    const auto stops = s.stop_list({{0, {1, 1, 0.8}}, {0.5, {1, 0.5, 0.2}}, {1, {0.1, 0.1, 0.3}, 0}});
+    const auto skin = s.form_paint(form, {0.6, 0.4, 0.3}, view), plain = s.form_paint(ball, {0.2, 0.2, 0.3}), still = s.form_paint(ball, {0.2, 0.2, 0.4});
+    const auto warm = s.form_light(skin, lamp, stops, 0.2, 0.1), cold = s.form_light(skin, moon, stops, 0.5);
+    s.form_light(plain, lamp, stops, 0.1, 0.3), s.form_light(still, moon, stops);
+    auto& paint = *s.pkg->composition->nodes[skin]->kind.AsFormPaint();
+    paint.strokes = std::make_unique<S::PaintUseT>();
+    paint.strokes->node = s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 255}));
+    paint.stroke_reach = 0.3, paint.stroke_share = 0.5;
+    s.paint_with(arm, true, skin, S::PaintUnit::User, std::array<double, 6>{0.5, 0, 0, 0.5, 0.1, 0});
+    s.paint_with(face, true, plain), s.paint_with(wall, true, still);
+    s.base(lamp, P::LampReach, constant({3}));
+    s.tween(lamp, P::Translation, span(2, 4), constant({1, 1, 2}), constant({-1, 1, 2}));
+    s.tween(flame, P::Translation, span(7, 3), constant({0, 0, 0}), constant({1, 0, 0}));
+    s.tween(body, P::Translation, span(10, 3), constant({0, 0, 0}), constant({2, 1, 0}));
+    s.tween(warm, P::LightGain, span(13, 2), constant({1}), constant({0.5}));
+    s.tween(cold, P::LightAt, span(15, 2), constant({0.5}), constant({0.1}));
+    s.tween(form, P::FormMelt, span(17, 2), constant({0}), constant({0.4}));
+    span.finish(20);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    const auto at = [&](std::int64_t f) {
+      const auto desc = w.describe(f, {1}, d);
+      EXPECT_TRUE(desc) << messages(d);
+      std::vector<FormUse> out;
+      if (desc)
+        for (const Draw2* x : desc->overlay[0]->draws)
+          if (x->form) out.push_back(*x->form);
+      return out;
+    };
+    const auto first = at(0), lit = at(6), held = at(10), moved = at(13), late = at(19);
+    for (const auto* x : {&first, &lit, &held, &moved, &late}) ASSERT_EQ(x->size(), 3u);
+    ASSERT_EQ(first[0].lights.size(), 2u);
+    EXPECT_EQ(first[0].form->pieces.size(), 3u);
+    EXPECT_EQ(late[0].form->pieces.size(), 2u);
+    EXPECT_NEAR(late[0].form->melt, 0.4, 1e-12);
+    // The paint's place takes a half of its user's lengths, so the lamp is twice as far there.
+    EXPECT_EQ(first[0].lights[0].lamp, (std::array<double, 3>{1.8, 2, 4}));
+    EXPECT_EQ(first[1].lights[0].lamp, (std::array<double, 3>{1, 1, 2}));
+    EXPECT_EQ(first[0].lights[0].reach, 6);
+    EXPECT_NEAR(lit[1].lights[0].lamp[0], -1, 1e-12);
+    EXPECT_NEAR(held[1].lights[0].lamp[0], 0, 1e-12);
+    EXPECT_NEAR(moved[1].lights[0].lamp[0], 0, 1e-12);   // the body moves, not the face
+    EXPECT_NEAR(moved[0].lights[0].lamp[0], -4.2, 1e-12);
+    EXPECT_NEAR(late[0].lights[0].gain, 0.5, 1e-12);
+    EXPECT_EQ(first[0].lights[1].lamp, (std::array<double, 3>{-0.5, 0.5, 0.7}));
+    EXPECT_EQ(first[2].hash, late[2].hash);  // the wall under the moon stays as it is
+    EXPECT_NE(first[0].hash, lit[0].hash);
+  }
+}
+
 // Light between the places of a lamp (C2): the lamp goes from one to the next, the light swells and goes soft, the shape
 // it lies on moves, a second one uses the same light, and all of it is under a view group that zooms.
 TEST(SceneCorpus, LightBetweenPlacesOfALamp) {

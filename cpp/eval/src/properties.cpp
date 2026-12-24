@@ -64,6 +64,11 @@ constexpr PropertyInfo kRows[] = {
     {P::FieldOffset, "field_offset", 1, {0}},
     {P::FieldSoftness, "field_softness", 1, {0}},
     {P::FieldWeight, "field_weight", 1, {1}},
+    {P::FormMelt, "form_melt", 1, {0}},
+    {P::LampReach, "lamp_reach", 1, {0}},
+    {P::LightGain, "light_gain", 1, {1}},
+    {P::LightAt, "light_at", 1, {0}},
+    {P::LightSoftness, "light_softness", 1, {0}},
 };
 
 constexpr bool in_order() {

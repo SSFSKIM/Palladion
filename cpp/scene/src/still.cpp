@@ -96,7 +96,9 @@ void StillFinder::follow(std::uint32_t slot) {
       for (const auto& use : {p.fill_paint, p.stroke_paint}) {
         if (!use) continue;
         if (use->box) take_of(n, [](const EvalStep& s) { return s.kind == Kind::Geometry; });
-        take_properties(use->node, eval::kGradientProps);
+        take_properties(use->node, use->image ? std::span<const P>(eval::kImageProps) : std::span<const P>(eval::kGradientProps));
+        if (use->field) take_properties(use->node, eval::kFieldProps);
+        for (std::uint32_t set : use->sets) take_properties(set, eval::kSetProps);
         for (std::uint32_t stop : use->stops) take_properties(stop, eval::kStopProps);
       }
       break;

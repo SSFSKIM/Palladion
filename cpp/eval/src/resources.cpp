@@ -137,13 +137,27 @@ std::string number_data_problem(std::span<const std::uint8_t> bytes) {
   return {};
 }
 
-std::string field_set_problem(const S::FieldSet& set, std::span<const std::uint8_t> bytes) {
+namespace {
+std::string spline_problem(std::span<const std::uint8_t> bytes, std::uint8_t channel, std::uint8_t other) {
   if (std::string p = number_data_problem(bytes); !p.empty()) return p;
   const auto* image = flatbuffers::GetRoot<S::ImageData>(bytes.data());
   if (image->width() < 3 || image->height() < 3 || image->width() > 65535 || image->height() > 65535)
-    return "is " + std::to_string(image->width()) + " x " + std::to_string(image->height()) + "; a set's has 3 to 65535 a side";
-  if (set.distance() >= image->channels() || (set.softness() != 255 && set.softness() >= image->channels()))
+    return "is " + std::to_string(image->width()) + " x " + std::to_string(image->height()) + "; one that is read as a surface has 3 to 65535 a side";
+  if (channel >= image->channels() || (other != 255 && other >= image->channels()))
     return "has " + std::to_string(image->channels()) + " channels, and not the one it names";
+  return {};
+}
+}  // namespace
+
+std::string field_set_problem(const S::FieldSet& set, std::span<const std::uint8_t> bytes) { return spline_problem(bytes, set.distance(), set.softness()); }
+
+std::string form_picture_problem(const S::FormPiece& piece, std::span<const std::uint8_t> bytes) { return spline_problem(bytes, piece.channel(), 255); }
+
+std::string strokes_problem(std::span<const std::uint8_t> bytes) {
+  if (std::string p = image_data_problem(bytes); !p.empty()) return p;
+  const auto* pixels = flatbuffers::GetRoot<S::ImageData>(bytes.data())->pixels();
+  for (std::uint32_t k = 3; k < pixels->size(); k += 4)
+    if (pixels->Get(k) != 255) return "has alpha; a strokes' image is read as numbers, and a hole would be one too";
   return {};
 }
 
@@ -233,6 +247,14 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       if (ok)
         if (const std::string p = field_set_problem(*set, resource(set->data()->index())); !p.empty())
           refuse("FieldSet (node " + std::to_string(i) + "): its picture resource " + p);
+    } else if (const S::Form* form = n.kind_as_Form(); form && form->pieces()) {
+      for (const S::FormPiece* q : *form->pieces()) {
+        if (q->shape() != S::FormShape::Picture) continue;
+        check(q->picture(), "picture", number_data_problem);
+        if (ok)
+          if (const std::string p = form_picture_problem(*q, resource(q->picture()->index())); !p.empty())
+            refuse("Form (node " + std::to_string(i) + "): its picture resource " + p);
+      }
     } else if (const S::Table* table = n.kind_as_Table()) {
       if (const std::string why = table_data_problem(*table, {resource, count}); !why.empty()) {
         ir::Diagnostic& d = diagnostics.add(ir::code("TABLE_INVALID"), (n.type_name() ? n.type_name()->str() : "Table") +

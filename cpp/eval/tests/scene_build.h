@@ -220,6 +220,45 @@ struct Package : Scene {
     base(i, S::PropertyId::FieldWeight, constant({weight}));
     return i;
   }
+  /// A Form of `pieces` whose marks are `values`, four numbers each; a lamp at (x, y, z), or a direction; a FormPaint of a
+  /// form; and a light of it from `lamp` by `stops` (package.fbs).
+  std::uint32_t form(std::vector<std::uint32_t> values, const std::vector<S::FormPieceT>& pieces, std::uint32_t parent = 0) {
+    S::FormT f;
+    f.values = std::make_unique<S::ExprRefT>();
+    f.values->outputs = std::move(values);
+    for (const S::FormPieceT& p : pieces) f.pieces.push_back(std::make_unique<S::FormPieceT>(p));
+    S::NodeKindUnion k;
+    k.Set(std::move(f));
+    return add(std::move(k), parent, "Form");
+  }
+  std::uint32_t form_lamp(std::array<double, 3> at, std::uint32_t parent = 0, S::FormLampKind kind = S::FormLampKind::Near) {
+    S::FormLampT l;
+    l.kind = kind;
+    S::NodeKindUnion k;
+    k.Set(std::move(l));
+    const std::uint32_t i = add(std::move(k), parent, "FormLamp");
+    base(i, S::PropertyId::Translation, constant({at[0], at[1], at[2]}));
+    return i;
+  }
+  std::uint32_t form_paint(std::uint32_t form, std::array<double, 3> color, std::uint32_t parent = 0) {
+    S::FormPaintT p;
+    p.form = form;
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    const std::uint32_t i = add(std::move(k), parent, "FormPaint");
+    base(i, S::PropertyId::FillColor, constant({color[0], color[1], color[2]}));
+    return i;
+  }
+  std::uint32_t form_light(std::uint32_t paint, std::uint32_t lamp, std::uint32_t stops, double at = 0, double softness = 0) {
+    S::FormLightT l;
+    l.lamp = lamp, l.stops = stops;
+    S::NodeKindUnion k;
+    k.Set(std::move(l));
+    const std::uint32_t i = add(std::move(k), paint, "FormLight");
+    base(i, S::PropertyId::LightAt, constant({at}));
+    base(i, S::PropertyId::LightSoftness, constant({softness}));
+    return i;
+  }
   /// A path without a source, filled with a whole SoftPicture.
   std::uint32_t whole_picture(std::uint32_t parent, std::uint32_t picture, double alpha = 1) {
     S::NodeKindUnion k;

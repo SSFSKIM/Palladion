@@ -11,6 +11,6 @@ set_tests_properties(pld_render_rays_gpu_test PROPERTIES TIMEOUT 600)
 # A package's own frames: rays against the CPU's answer, and what each part costs. Run by hand (tests/scene_main.cpp).
 add_executable(pld-scene-rays tests/scene_main.cpp)
 target_include_directories(pld-scene-rays PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
-target_link_libraries(pld-scene-rays PRIVATE pld_render_rays pld_rays_check_shaders pld_exprnodes pld_motion_composite pld_package_source
+target_link_libraries(pld-scene-rays PRIVATE pld_render_rays pld_coverage2d_node pld_rays_check_shaders pld_exprnodes pld_motion_composite pld_package_source
   pld_gpu_trace pld_gpu_testkit GTest::gtest pld_gpu_test_guard)
 set_target_properties(pld-scene-rays PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

@@ -60,7 +60,7 @@ Hash form_use_hash(const FormUse& f, Bytes* preimage) {
     for (const double v : {l.from, l.to, l.at, l.softness, l.gain, l.cut, l.reach, l.rim_from, l.rim_to, l.grain}) real(v);
   }
   e.hash(f.strokes);
-  if (!f.strokes.is_zero()) e.raw(f.strokes_place.data(), sizeof f.strokes_place), real(f.stroke_reach), real(f.stroke_share);
+  if (!f.strokes.is_zero()) e.u8(std::uint8_t(f.strokes_u)).u8(std::uint8_t(f.strokes_v)).raw(f.strokes_place.data(), sizeof f.strokes_place), real(f.stroke_reach), real(f.stroke_share);
   return e.done();
 }
 

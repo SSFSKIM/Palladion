@@ -8,8 +8,8 @@ fix = "Move or simplify one of the shapes slightly: curves that double back on t
 
 [PAINT_INVALID]
 severity = "error"
-summary = "A paint names a node that is no gradient, SoftPicture, ImagePaint or FieldPaint, a gradient names a node that is no list of stops, a stop lies outside a list, or a SoftPicture is of a node that draws nothing or holds its own user, or a FieldPaint's numbers do not fit together."
-fix = "Point fill_paint and stroke_paint at a LinearGradient, a RadialGradient, a SoftPicture, an ImagePaint or a FieldPaint, a gradient's stops at a StopList, and put every GradientStop, and nothing else, directly under a StopList. Give a picture a source that draws in 2D and does not hold the path painted with it; only a tinted one has an inverse. Put every FieldSet directly under a FieldPaint, whose grain is an ImagePaint."
+summary = "A paint names a node that is no gradient, SoftPicture, ImagePaint, FieldPaint or FormPaint, a gradient names a node that is no list of stops, a stop lies outside a list, or a SoftPicture is of a node that draws nothing or holds its own user, or a FieldPaint's numbers, or a Form's or a FormLight's, do not fit together."
+fix = "Point fill_paint and stroke_paint at a LinearGradient, a RadialGradient, a SoftPicture, an ImagePaint, a FieldPaint or a FormPaint, a gradient's stops at a StopList, and put every GradientStop, and nothing else, directly under a StopList. Give a picture a source that draws in 2D and does not hold the path painted with it; only a tinted one has an inverse. Put every FieldSet directly under a FieldPaint, whose grain is an ImagePaint. Give a Form four values a mark and pieces that name those marks, put every FormLight directly under a FormPaint, and name a FormLamp and a StopList in it."
 
 [PAINT_UNSUPPORTED]
 severity = "error"

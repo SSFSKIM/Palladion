@@ -257,6 +257,7 @@ struct FormUse {
   std::vector<FormLight> lights;
   Hash strokes;
   Affine2d strokes_place{1, 0, 0, 1, 0, 0};
+  schema::Spread strokes_u = schema::Spread::Pad, strokes_v = schema::Spread::Pad;  // past their edges
   double stroke_reach = 0, stroke_share = 0;
   Hash hash;
 };

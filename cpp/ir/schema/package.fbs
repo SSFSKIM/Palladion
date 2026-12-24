@@ -97,6 +97,11 @@ enum PropertyId : ushort {
   FieldOffset = 43,   // 1: of a FieldPaint, what is added to the distance, in its own lengths: below 0 the light swells
   FieldSoftness = 44, // 1: of a FieldPaint, what is added to the softness, in its own lengths
   FieldWeight = 45,   // 1: of a FieldSet, how much of the mix it is. Base 1
+  FormMelt = 46,      // 1: of a Form, how far apart two pieces' heights may be and still melt into one. Below 0 counts as 0
+  LampReach = 47,     // 1: of a FormLamp, how far from it, in its own units, its light is half as strong. 0: it doesn't fall off
+  LightGain = 48,     // 1: of a FormLamp and of a FormLight, multiplied: how strong it is before `cut`. Base 1
+  LightAt = 49,       // 1: of a FormLight, where between -1 and 1 its border lies (FormPaint's q)
+  LightSoftness = 50, // 1: of a FormLight, how wide that border is, in q. Below 0 counts as 0
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -556,6 +561,85 @@ table FieldSet {
   softness_high:double (id: 5);
 }
 
+/// What a piece of a Form is.
+enum FormShape : ubyte {
+  Capsule = 0,  // a ball drawn from one mark to another, its radius and height going from the one's to the other's
+  Swell = 1,    // z (1 - d^2 / r^2)^3 added to what is there, d the distance from its mark: a cheek, or a hollow where z < 0
+  Picture = 2,  // heights from a picture of numbers, added to its mark's z
+}
+
+/// A piece of a Form. `from` and `to` are places in the form's list of marks; a ball has one mark twice, a Swell and a
+/// Picture have `from` alone (a Picture only its z). One whose mark has a radius below 0 isn't there.
+table FormPiece {
+  shape:FormShape (id: 0);
+  from:uint (id: 1);
+  to:uint (id: 2);
+  flat:double = 1 (id: 3);        // of a Capsule: how high it stands, in its radius; above 0
+  picture:ResourceRef (id: 4);    // an ImageData of numbers, whose 0 and 1 stand for `low` and `high`
+  channel:ubyte (id: 5);
+  place:Affine2d (id: 6);         // takes (0, 0) to (width, height), its first row along y = height, to the form's space
+  width:double = 1 (id: 7);
+  height:double = 1 (id: 8);
+  low:double (id: 9);
+  high:double = 1 (id: 10);
+}
+
+/// The form of a part of a drawing, a height over it at each of its places: the pieces in their order, each melted into
+/// those before it (docs/doperpowers/specs/2026-12-24-c2-form-light-design.md has the formulas). Two pieces that meet name
+/// one mark. A definition as a gradient is; FormPaints light it.
+table Form {
+  pieces:[FormPiece] (id: 0);
+  values:ExprRef (id: 1);  // four outputs a mark, in the marks' order: x, y, z and r, in the coordinates of who paints with it
+}
+
+enum FormLampKind : ubyte {
+  Near = 0,  // it is at its node's origin, whose z is a height over the picture
+  Far = 1,   // it shines from its Translation as a direction, whose length is its strength; the node's other properties
+             // place nothing
+}
+
+/// Where light comes from, for the forms of a drawing. A definition with a place: it is moved, animated, read and held by
+/// a group as any node, and one lamp lights every part that names it. A height counts the square root of the area that a
+/// map gives a unit square, and so do a reach and a direction on their way into a part.
+table FormLamp {
+  kind:FormLampKind (id: 0);
+}
+
+/// A colour under the lights of a form: FillColor, its alpha Opacity, and over it its FormLight children in their order. At
+/// a place P of the form, n its normal there,
+///   q = n . (lamp - P) / |lamp - P|, or n . direction of a Far lamp
+///   t = (LightAt - q) / LightSoftness
+/// and a light's colour is its StopList's, whose offset 0 stands for t = `from` and 1 for t = `to`, as the mean over the
+/// pixel, times
+///   clamp(gain / (1 + (|lamp - P| / reach)^2) - cut, 0, 1)     and, unless both are 0,
+///   clamp((1 - n.z - rim_from) / (rim_to - rim_from), 0, 1).
+/// PaintUse.place takes the form and the lamp's place in the user on; its unit is User. A number that is not finite paints
+/// the colour alone. It is a definition as a gradient is.
+table FormPaint {
+  form:uint = 4294967295 (id: 0);  // a Form
+  /// An ImagePaint, of which only the image and its sides count, read as numbers: red and green are the way from a place to
+  /// the middle of the stroke that covers it, 128 none and 127 more `stroke_reach` along the user's axes; blue is the
+  /// hairs. n is then the place's own and `stroke_share` of the middle's. Its unit is User, and it has no alpha.
+  strokes:PaintUse (id: 1);
+  stroke_reach:double (id: 2);
+  stroke_share:double (id: 3);
+}
+
+/// A light of the FormPaint it lies under.
+table FormLight {
+  lamp:uint = 4294967295 (id: 0);   // a FormLamp
+  stops:uint = 4294967295 (id: 1);  // a StopList, its own or another's
+  from:double = -0.5 (id: 2);
+  to:double = 0.5 (id: 3);
+  interpolation:Interpolation (id: 4);
+  premultiplied:bool (id: 5);
+  cut:double (id: 6);
+  rim_from:double (id: 7);
+  rim_to:double (id: 8);
+  grain:double (id: 9);             // how far the strokes' blue moves t within the edge
+  add:bool (id: 10);                // added to what is there, not laid over it
+}
+
 /// Where the engine calls a shader of the package: each is an interface of the module authors import (palladion.shader,
 /// shaders/package/). A point the reader does not know is refused by name.
 enum ShaderPoint : ubyte {
@@ -1008,7 +1092,7 @@ union NodeKind {
   Group, Path2D, Text, Equation, FlexContainer, GridContainer, Surface, Camera, Light,
   SubdivMesh, VolumeField, PointSplatCloud, ImplicitExpr, Sliced4D, SpaceDescriptor, AudioStemNode,
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
-  Shader, ShaderValue, Table, FieldPaint, FieldSet,
+  Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
