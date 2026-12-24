@@ -130,7 +130,7 @@ class PaintScenes {
                       tinted ? std::optional(colour(pick(2))) : std::nullopt, pick(2) ? 1.f : float(unit()), inverse);
   }
   // Paints `d` with an image, from a pixel as large as a part of the frame to one of a hundredth of the frame's, turned,
-  // sheared, squeezed and mirrored, now and then its alpha alone, its pixels as squares, or just as large as the frame's.
+  // sheared, squeezed and mirrored, now and then again and again, its alpha alone, its pixels as squares, or just as large as the frame's.
   void image(scene::Draw2& d, float half_width) {
     auto u = std::make_shared<scene::PictureUse>();
     const uint32_t n = pick(8);
@@ -138,6 +138,7 @@ class PaintScenes {
     const double s = pick(4) ? std::exp2(-7 + 10 * unit()) : 1, turn = pick(2) ? unit() * 6 : 0, squeeze = !pick(3) ? std::exp2(-6 * unit()) : 1;
     u->place = {s * std::cos(turn), s * std::sin(turn), s * squeeze * std::sin(turn), -s * squeeze * std::cos(turn), signed_(half_width), signed_(half_width)};
     if (!pick(4)) u->place[4] = std::round(u->place[4]), u->place[5] = std::round(u->place[5]);
+    if (pick(2)) u->wrap_u = schema::Spread(pick(3)), u->wrap_v = schema::Spread(pick(3));
     u->tinted = !pick(4), u->inverse = u->tinted && pick(2), u->pixelated = !pick(3);
     const float alpha = pick(2) ? 1.f : float(unit());
     d.color = u->tinted ? colour(pick(2)) : scene::Vec4{0, 0, 0, alpha};
