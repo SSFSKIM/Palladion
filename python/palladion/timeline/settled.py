@@ -94,6 +94,9 @@ class Cut:
             return record[key]
         if not t.captured:
             return None  # resolve live controls together, including those in captured boxes
+        if t.channel == "property" and t.node.type_name == "Joint":  # a figure's: nothing but its expressions
+            node = self.state.memo.get(id(t.node)) or t.node
+            return X.lift(_components(node.base(node.property_names()[t.property]))[t.component])
         h = self.handles.get(id(t.node)) or getattr(t.node, "_palladion_owner", None)  # an owner read for its place alone
         if h is None:
             raise _UNKNOWN

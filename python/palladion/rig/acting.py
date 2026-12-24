@@ -15,7 +15,8 @@ from palladion.rate import linear
 from palladion.timeline.animation import Animation, Change
 
 from . import walk as G
-from .figure import Rig, current_value, now
+from .figure import Rig
+from .reads import current_value, now
 from .pose import Pose, act
 from .skeleton import _list
 

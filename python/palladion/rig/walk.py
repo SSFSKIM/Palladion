@@ -408,8 +408,8 @@ class Limbs:
             out[f"{name} knee"] = float(self.of.bends(leg[2]))
         return out
 
-    def said(self, row, m=X, *, alive=None) -> Moves:
-        """What a walk's numbers at a moment add to a pose."""
+    def said(self, row, m=X, *, alive=None, much: float = 1.0) -> Moves:
+        """What a walk's numbers at a moment add to a pose; `alive`, the scene's seconds, lets the figure breathe, so `much`."""
         s, turn, swing, shift, reaches = self.of, {}, {}, {}, []
         spine = [j for j in s.own[self.back] if s.parent[j]] if self.back else []
         for k, j in enumerate(spine):
@@ -433,10 +433,10 @@ class Limbs:
                 shift[hip] = ((-1 if name == "left" else 1) * s.side[hip] * HIPS * self.leg * row["twist"], row[f"{name} hip"])
         out = Moves(turn, swing, {}, shift, tuple(reaches), (row["x"], row["y"]))
         if alive is not None and self.back:
-            out = out + breathing(s, alive, row["still"], back=self.back, arms=self.arm_chains, m=m)
+            out = out + breathing(s, alive, much * row["still"], back=self.back, arms=self.arm_chains, m=m)
             # The hips are never still either, over feet that are.
             drift = m.sin(.9 * alive) + .6 * m.sin(1.7 * alive + 1.3)
-            out = out + Moves(at=(.004 * self.leg * drift * row["still"] * row["slack"], 0.0))
+            out = out + Moves(at=(.004 * much * self.leg * drift * row["still"] * row["slack"], 0.0))
         return out
 
 

@@ -17,6 +17,7 @@ from .skeleton import SIDES, Skeleton, _list
 
 #: A control's value where nothing says otherwise.
 _REST = {"turn": 0.0, "swing": 0.0, "stretch": 1.0}
+_OUT = {"x": 0.0, "y": 0.0}  # of a mark
 
 
 class Controls:
@@ -29,6 +30,7 @@ class Controls:
         self.skeleton = Skeleton({"root": (0, 0)}) if skeleton is None else skeleton
         self.drawings = {p: tuple(d) for p, d in (drawings or {}).items()}
         self.pairs, self.whole = {n: tuple(p) for n, p in (pairs or {}).items()}, dict(whole or {})
+        self.marks: tuple[str, ...] = ()  # places a drawing bends by: a pose says how far each is out of its own
         if both := {*self.drawings, *self.pairs, *self.whole} & {*self.skeleton.rest, *self.skeleton.chains}:
             raise ValueError(f"{sorted(both)[0]!r} is a joint or a chain and a part with drawings: a pose would not say which it means")
 
@@ -50,6 +52,11 @@ class Controls:
             if name in self.drawings:
                 out.update(self._drawing(name, v))
                 continue
+            if name in self.marks:
+                if isinstance(v, (str, _Mapping)) or np.shape(v) not in ((2,), (3,)):
+                    raise TypeError(f"{name!r} is a mark, and a pose says how far it is out of its place, (x, y), not {v!r}")
+                out.update({(name, k): _number(name, x) for k, x in zip("xy", v)})
+                continue
             v = dict(v) if isinstance(v, _Mapping) else {"turn": v}
             if odd := set(v) - {"turn", "stretch"}:
                 raise ValueError(f"{name!r}: a pose says its turn (a number alone) and its stretch, not {sorted(odd)[0]!r}")
@@ -68,6 +75,8 @@ class Controls:
         """The joints and parts a name stands for, any name a pose may say."""
         if name in self.whole:
             return tuple(self.drawings)
+        if name in self.marks:
+            return (name,)
         if name in self.pairs or name in self.drawings:
             return self.pairs.get(name, (name,))
         self._known(name)
@@ -88,7 +97,7 @@ class Controls:
             try:
                 self.skeleton.find(name)
             except KeyError as e:
-                parts = f"; the parts with drawings are {_list(self.drawings)}" if self.drawings else ""
+                parts = "".join(f"; the {what} are {_list(n)}" for what, n in (("parts with drawings", self.drawings), ("marks", self.marks)) if n)
                 raise KeyError(e.args[0] + parts) from None
 
     def _drawing(self, part: str, v) -> dict:
@@ -107,13 +116,14 @@ class Controls:
     def rest(self) -> "Pose":
         """Every control as the figure was drawn."""
         out = {(j, k): v for j in self.skeleton.order for k, v in _REST.items()}
+        out |= {(n, k): 0.0 for n in self.marks for k in "xy"}
         for p in self.drawings:
             out |= self._drawing(p, self.drawings[p][0])
         return Pose(out, self)
 
     def value_at_rest(self, control) -> float:
         name, what = control
-        return _REST[what] if isinstance(what, str) else float(self.drawings[name][0] == what[1])
+        return {**_REST, **_OUT}[what] if isinstance(what, str) else float(self.drawings[name][0] == what[1])
 
 
 class Pose(_Mapping):
@@ -163,14 +173,15 @@ class Pose(_Mapping):
             for a, b in (SIDES, SIDES[::-1]):
                 if name.startswith(a + " "):
                     other = b + name[len(a):]
-                    if other in self.of.skeleton.rest or other in self.of.drawings:
+                    if other in self.of.skeleton.rest or other in self.of.drawings or other in self.of.marks:
                         return other
             return name
 
         out = {}
         for (name, what), v in self._says.items():
             to = swapped(name)
-            out[to, what] = -v if to == name and what in ("turn", "swing") and not self.of.skeleton.profile else v
+            other_way = what == "x" or to == name and what in ("turn", "swing")
+            out[to, what] = -v if other_way and not self.of.skeleton.profile else v
         return Pose(out, self.of)
 
     def __repr__(self) -> str:

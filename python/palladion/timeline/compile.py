@@ -58,7 +58,7 @@ from . import late_cues
 from . import mapped
 from . import owners
 from . import solve
-from . import moments, trails
+from . import moments, stepped, trails
 from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
 from palladion.expr import Expr
@@ -723,6 +723,7 @@ class Compiler(PresenceMixin):
         self._walk_presence(root, None)
         self.presence()
         self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
+        stepped.emit(self)
         if self.traces():
             trails.emit(self)  # after presence, which says when a trail starts, and every clip its point reads
         self.never_on_screen()

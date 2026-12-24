@@ -227,10 +227,12 @@ class Skeleton:
     def solve(self, turn: Mapping[str, object] | None = None, *, swing: Mapping[str, object] | None = None,
               stretch: Mapping[str, object] | None = None, shift: Mapping[str, Sequence] | None = None,
               reaches: Sequence[Reach] = (), at: Sequence = (0.0, 0.0), m=X,
-              keep: Callable[[str, str, tuple], tuple] = lambda kind, joint, v: v) -> dict[str, Placed]:
+              keep: Callable[[str, str, tuple], tuple] = lambda kind, joint, v: v,
+              loose: Mapping[str, Callable] | None = None) -> dict[str, Placed]:
         """Where every joint is. The angles are the figure's (a right arm's mirrored), `at` how far the root stands from its
         rest. Later reaches may stand on earlier ones' limbs. `keep(kind, joint, values)` is handed each "turn" and "place"
-        once it is made and gives back what to go on with: a tracker's reads, so that nothing is worked out twice."""
+        once it is made and gives back what to go on with: a tracker's reads, so that nothing is worked out twice. `loose`: for a
+        joint whose bone hangs loose, its turn from where the bone is held, what carries it, and how the pose has it lie on that."""
         turn, swing, stretch, shift = turn or {}, swing or {}, stretch or {}, shift or {}
         for given in (turn, swing, stretch, shift):
             if odd := [j for j in given if j not in self.rest]:
@@ -269,7 +271,7 @@ class Skeleton:
                 place, base = (self.rest[j][0] + at[0], self.rest[j][1] + at[1]), 0.0
             else:
                 up, (bx, by) = out[p], self.bone(j)
-                base = aimed.get(j, up.turn + angle(j, swing))
+                base = aimed.get(j, up.turn + angle(j, swing)) if not loose or j not in loose else loose[j](up, angle(j, swing))
                 long, c, s = length.get(j, stretch.get(j, 1.0)), _cos(base, m), _sin(base, m)
                 place = up.x + long * (c * bx - s * by), up.y + long * (s * bx + c * by)
                 if j in shift:
