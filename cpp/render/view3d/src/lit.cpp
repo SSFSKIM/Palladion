@@ -181,7 +181,8 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   if (!in.at(Seen).empty()) lit.surfaces = surfaces(Seen, 0);
   lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
   if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
-  if (in.size() > Materials && !in[Materials].empty()) {
+  // A kind that has these ports and others of its own (engine.shutter's glass) has something else there.
+  if (in.size() > Materials && !in[Materials].empty() && c.nodes.front()->kind->inputs[Materials].name == kMaterialsPort) {
     const U rest = use(Materials, 0, MaterialsRest);
     lit.material_rest = e.address(rest), lit.material_first = e.handle(use(Materials, 0, MaterialsFirst)), lit.material_room = U(bytes_of(rest) / 16);
   }
@@ -244,7 +245,7 @@ void register_lit_kind(Registry& r) {
   NodeKind wide = k, shaded = k;
   require(r.add_kind(std::move(k), &error));
   PortDecl materials;
-  materials.name = "materials", materials.list = true;
+  materials.name = lit_step::kMaterialsPort, materials.list = true;
   shaded.id = kMaterialLit;
   shaded.inputs.push_back(materials);
   const NodeKind* surfaces = r.kind(kWideSurfaces);

@@ -30,6 +30,10 @@ std::string executor();
 // Whether the device runs kernels, as the device itself states it (the trace device's backend says it runs none): a
 // case checks the bytes it reads back only where it does.
 bool runsKernels(const Device&);
+// Whether the device is in the guard mode (gpu.h, DeviceOptions::guard), which makes and frees a buffer for every slot,
+// range and component: a case that counts those calls says nothing there.
+bool guards(const Device&);
+inline constexpr const char* kGuarded = "the guard mode makes and frees a buffer for every slot";
 // A case that compares bytes a kernel, fill or copy writes against what the CPU knows they must be declares it
 // (PLD_GPU_COMPARES_KERNEL_BYTES): on a device that runs no kernels it is a reported skip with this reason, and
 // run_battery.sh, whose executors all run kernels, fails a run in which any case skipped for it.
