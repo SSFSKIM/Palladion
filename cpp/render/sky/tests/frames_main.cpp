@@ -45,6 +45,7 @@ int main(int argc, char** argv) try {
   std::string why;
   gpu::DeviceOptions options;
   options.validation = false, options.rays = true;
+  if (const char* name = std::getenv("ADAPTER")) options.adapter = name;  // llvmpipe: a processor's, for a picture where no GPU is free
   auto device = gpu::Device::create(options, &why);
   require(device != nullptr, why);
   require(device->facts().rays.enabled, gpu::rayRefusal(device->facts()));
