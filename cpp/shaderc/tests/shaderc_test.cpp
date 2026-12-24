@@ -713,7 +713,7 @@ TEST(Shaderc, APaintedSurfaceIsTriedInEveryLight) {
   EXPECT_EQ(surface_says(painted("return shown(light.lamps[0].lit.held(0.0, 1.0).power(p.x).value * at.base);")), "");
   // What only a dark place, or a place turned from the lamp, brings out.
   const std::string dark = surface_says(painted("return shown(light.rest / max(light.rest.x, max(light.rest.y, light.rest.z)));", "0"));
-  EXPECT_NE(dark.find("no finite number"), dark.npos) << dark;
+  EXPECT_NE(dark.find("division of 0 by 0"), dark.npos) << dark;
   const std::string behind = surface_says(painted("return shown(sqrt(light.lamps[0].facing.value));"));
   EXPECT_NE(behind.find("NaN"), behind.npos) << behind;
 }
