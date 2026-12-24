@@ -82,7 +82,7 @@ from .placement import _stack
 from . import stepping as _stepping
 from .stepping import CALL
 from .vector import VectorFamily
-from .values import Static, Vector, as_point, fold, is_expr, objects, pack, point, split_constant, static
+from .values import Static, Vector, all_numbers, as_point, fold, is_expr, objects, pack, point, split_constant, static
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -726,6 +726,9 @@ class VMobject(VectorFamily, Mobject):
         """The subpaths Cairo is told, as (start, end) index pairs of whole curves: a curve
         continues the last where its first point is the last's end (2D, `_same`). Whether a
         stroked subpath closes is the engine's, in scene units (C3 AD4)."""
+        if P.dtype == object and all_numbers(P):  # of a path whose place alone follows a value
+            numbers = P.astype(float)
+            P = numbers if np.isfinite(numbers).all() else P
         return _subpaths(P, self._breaks, self.tolerance_for_point_equality, self._alias)
 
     def _learned(self, new: np.ndarray, mixes_z: bool) -> tuple[set, set]:
@@ -736,7 +739,7 @@ class VMobject(VectorFamily, Mobject):
         rule could decide (not two numbers, not one object) are the aliases it gives, under
         the structure's rule and, for a subpath's ends, under the smoother's."""
         P = self._pts
-        if len(P) < 4 or np.asarray(new).dtype != object:  # numbers are decided afresh where they land
+        if len(P) < 4 or np.asarray(new).dtype != object or all_numbers(new):  # decided afresh where they land
             return set(), set()
         spans, drawn = self._subpath_spans(), self._structure(P)
         P, new = P.tolist(), np.asarray(new).tolist()
@@ -807,8 +810,12 @@ class VMobject(VectorFamily, Mobject):
     def _takes_points(self) -> bool:
         """Whether a constructor may give this path its points as numbers all at once, for the edits that make them:
         nothing but the points is there yet to be edited, and no edit is the class's own."""
-        return self._pts.dtype != object and not self._submobjects and self.node.parent is None \
-            and self.node.is_unplaced() and not _own_way(type(self), _EDITED_BY)
+        return self._pts.dtype != object and self._is_new()
+
+    def _is_new(self) -> bool:
+        """`_takes_points` of a path whose place, size or points may follow a value too."""
+        return not self._submobjects and self.node.parent is None and self.node.is_unplaced() \
+            and not _own_way(type(self), _EDITED_BY)
 
     def _put_at_once(self, curr_start, start, size, angle, axis) -> bool:
         if _IN_CALL or not self._takes_points() or _own_way(type(self), _PUT_BY):

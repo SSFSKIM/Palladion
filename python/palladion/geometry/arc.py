@@ -384,14 +384,23 @@ class Arc(TipableVMobject):
 
     def _made_of_numbers(self) -> bool:
         """The three steps of `generate_points` in one where all is numbers, by the same arithmetic in the same order:
-        the arc of the unit circle, which many shapes share, scaled about the origin and shifted."""
+        the arc of the unit circle, which many shapes share, scaled about the origin and shifted. Where the radius or
+        the centre follows a value, the steps that are numbers."""
         given = self.start_angle, self.angle, self.num_components
         centre = self.arc_center
-        if (type(self.radius) not in _REAL or centre.shape != (3,) or centre.dtype.kind not in "fi"
-                or type(given[0]) not in _REAL or type(given[1]) not in _REAL or type(given[2]) is not int
-                or not self._takes_points()
+        if (centre.shape != (3,) or type(given[0]) not in _REAL or type(given[1]) not in _REAL
+                or type(given[2]) is not int or not self._is_new()
                 or any([getattr(type(self), n) is not getattr(TipableVMobject, n) for n in ("scale", "shift")])
                 or type(self)._set_pre_positioned_points is not Arc._set_pre_positioned_points):
+            return False
+        sized = type(self.radius) in _REAL
+        if self._expression_path:
+            self._set_points(_arc_of_numbers(*given, self.radius if sized else 1.0))
+            if not sized:
+                self.scale(self.radius, about_point=ORIGIN)
+            self.shift(centre)
+            return True
+        if not sized or centre.dtype.kind not in "fi":
             return False
         self._set_points(_arc_of_numbers(*given, self.radius, centre))
         return True

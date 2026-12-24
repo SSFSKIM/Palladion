@@ -42,6 +42,14 @@ def fold(v):
     return float(v) if isinstance(v, (int, float, np.integer, np.floating)) else v
 
 
+_NUMBERS = frozenset((float, int, np.float64))
+
+
+def all_numbers(a: np.ndarray) -> bool:
+    """Whether an array of objects holds numbers alone, none of them an expression, a constant one included."""
+    return _NUMBERS.issuperset(map(type, a.reshape(-1).tolist()))
+
+
 def is_expr(v) -> bool:
     return isinstance(v, Expr)
 
