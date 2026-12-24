@@ -1257,6 +1257,70 @@
       "loop_refused": null
      }
     ]
+   },
+   "reading_room": {
+    "package": "scene.pldn",
+    "first": {
+     "seconds": 249.783,
+     "others": 0.03,
+     "fps": 60.0,
+     "frames": 3360,
+     "rendered": 3360,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "masters": [
+     {
+      "seconds": 248.986,
+      "others": 0.03,
+      "fps": 60.0,
+      "frames": 3360,
+      "rendered": 3360,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 250.088,
+      "others": 0.05,
+      "fps": 60.0,
+      "frames": 3360,
+      "rendered": 3360,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ]
+   },
+   "cats": {
+    "package": "scene.film.json",
+    "first": {
+     "seconds": 448.953,
+     "others": 0.02,
+     "fps": 60.0,
+     "frames": 4386,
+     "rendered": 4386,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "masters": [
+     {
+      "seconds": 451.208,
+      "others": 0.02,
+      "fps": 60.0,
+      "frames": 4386,
+      "rendered": 4386,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 450.901,
+      "others": 0.02,
+      "fps": 60.0,
+      "frames": 4386,
+      "rendered": 4386,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ]
    }
   }
  },

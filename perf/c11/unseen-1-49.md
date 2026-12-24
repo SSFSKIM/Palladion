@@ -10,8 +10,8 @@ are development shots by now, so nothing here shows that an aim is met by what a
 |---|---:|---:|---:|---:|---:|---:|---:|
 | mathematics | 6 | 61.6 | **36.6** | 21.6 | has none | 47.7 | 33.0 |
 | science | 10 | 72.7 | **55.2** | 45.0 | 27.8 | 147 | 139 |
-| 3D with light | 60 and 90 | 256 | **229** | 210 | 90.4 | – | – |
-| illustrated film | 30 | 490 | **479** | 470 | 213 | – | – |
+| 3D with light | 60 and 90 | 256 | **229** | 210 | 90.4 | 692 | 681 |
+| illustrated film | 30 | 490 | **479** | 470 | 213 | 1842 | 1851 |
 
 Seconds of `palladion master` for five minutes at 60 frames a second, 1080p unless it says 4K, on an NVIDIA L4 with 16 processors.
 *The first time* is a scene's first video by a running daemon that has made others and never this one: what somebody gets who has just written it, or changed
@@ -30,9 +30,9 @@ baked their light, since the library had no lamp that casts a shadow, so nothing
 | `rotation` | 2.2 | **2.3** | 1.8 | has none | 5.6 | 5.1 |
 | `saddle` | 47.7 | **38.0** | 33.1 | 15.0 | 93.0 | 89.5 |
 | `hub_gear` | 34.4 | **31.8** | 28.1 | 10.7 | 96.1 | 94.1 |
-| `reading_room` | 76.9 | **74.5** | 71.8 | 32.1 | – | – |
+| `reading_room` | 76.9 | **74.5** | 71.8 | 32.1 | 250 | 250 |
 | `container_port` | 33.2 | **27.9** | 24.4 | 10.1 | 80.7 | 78.2 |
-| `cats` | 119 | **117** | 115 | 51.9 | – | – |
+| `cats` | 119 | **117** | 115 | 51.9 | 449 | 451 |
 
 ## What made it quicker
 

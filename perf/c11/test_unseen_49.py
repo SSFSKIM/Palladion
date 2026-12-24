@@ -48,7 +48,8 @@ def sentences():
         ],
         "README.md": [f"mathematics | {maths[1]}, made again {round(family(now, 'mathematics', later))} |", f"of their science | {science[1]}, again {round(family(now, 'science', later))} |",
                       f"of their 3D | {solid[1]}, again {round(family(now, '3D with light', later))}; again without motion blur {round(five(dict(sizes={SMALL: {**now['sizes'][SMALL], **sharp['sizes'][SMALL]}}), [n for n, a in now['shots'].items() if a['family'] == '3D with light'], later))} |",
-                      f"of their illustrated film | {film[1]}, again {round(family(now, 'illustrated film', later))}; again without motion blur {round(five(sharp, ['cats'], later))} |"],
+                      f"of their illustrated film | {film[1]}, again {round(family(now, 'illustrated film', later))}; again without motion blur {round(five(sharp, ['cats'], later))} |",
+                      "the same four at 4K | {}, {}, {} and {:,} |".format(*(round(five(now, [n for n, a in now["shots"].items() if a["family"] == f], unseen.newly, LARGE)) for f in unseen.AIMS))],
         "confidence.md": [f"mathematics {maths[1]} s, then {round(family(now, 'mathematics', later))}; 3D {solid[1]}, then {round(family(now, '3D with light', later))}"],
     }
 

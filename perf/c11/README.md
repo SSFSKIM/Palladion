@@ -10,6 +10,7 @@ C11's record: what was timed and compared, on which scenes, and how far it carri
 | of their science | 55, again 45 | four |
 | of their 3D | 229, again 210; again without motion blur 82 | four, their light baked |
 | of their illustrated film | 479, again 470; again without motion blur 208 | one film |
+| the same four at 4K | 48, 147, 692 and 1,842 | the same page |
 | Five minutes of our own library's mathematics, science, 3D and film | 7.5, 10.3, 16 to 31, 28 | [its shots](library/README.md) on the forty-seventh, whose 3D had neither blur nor lamps |
 | An edit, until its picture is there, on the forty-seventh | 0.1 to 0.3 | [three scenes](edit-during-master.md), medians |
 | the same while a film is being made | 0.1 to 0.5, the slowest of 120 0.9 | the same, beside three films |
