@@ -19,7 +19,7 @@
 // CODES, 8 or 10: a frame that nobody reads but an encoder ends in its samples of so many bits, and not in a picture first
 // (engine.out.surface's linear plane, shaders/loop). The tiles that one read at a time answers and no overlay touches are
 // written so by csStill, csAlong and csAlongGlass, all others by csCodes from the picture that their kernels stored. The
-// samples are the same either way.
+// samples are the same either way, but for a code here and there where a driver rounds one kernel's last places otherwise.
 #ifdef MOTION
 #define GIVEN
 #endif
@@ -1139,7 +1139,7 @@ static const bool kFinishes = false;  // nobody stores the finished picture of a
 static const bool kFinishes = true;
 #endif
 struct Filter { DescriptorHandle<SamplerState> between; };  // after the overlays' records
-static const int kColumns = 128;
+static const int kColumns = 512;  // kFarthest's, and what the filter has past both ends
 // What a kernel leaves of a pixel.
 #ifdef CODES
 groupshared float3 groupPicture[kTile * kTile];
@@ -1197,12 +1197,12 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, out float
 #ifndef GIVEN
     r.ow.GetDimensions(room.x, room.y);
 #endif
-    const float2 texel = 1.0 / float2(room);
+    const float2 texel = 1.0 / float2(room), edge = float2(g.p->size - 1u);  // the textures may have more than the view, which nobody wrote
     Read sum = reading();
     for (int k = first; k <= last; ++k) {
         const float column = float(k), w = (integral(high - column) - integral(low - column)) * over;
         const float place = row + slope * (clamp(column, low, high) - low);
-        const float2 on = ((steep ? float2(place, column) : float2(column, place)) + 0.5) * texel;
+        const float2 on = (clamp(steep ? float2(place, column) : float2(column, place), float2(0.0), edge) + 0.5) * texel;
 #ifdef GIVEN
         const float4 c = oneLight() ? r.s.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0);
 #else

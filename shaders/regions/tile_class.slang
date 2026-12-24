@@ -28,11 +28,13 @@ uint kindIn(uint word) { return word >> kKindAt & 0xfu; }
 
 // px that a thing may move over the whole shutter in a tile that is copied, and px between two motions that count as one.
 static const float kHolds = 0.125, kAlike = 1.0;
+// The longest way over the whole shutter, px, that one read goes along: it takes each column of texels on the way.
+static const float kFarthest = 500.0;
 // Whether one view is enough for a tile: kHeld, kOne or 0. Of all that its reads meet in it at every moment of the shutter:
 // the longest motion and how far two of them are apart, px over all of it; and whether a read goes past the view's edge.
 uint enoughIn(float longest, float apart, bool leaves) {
     if (longest < kHolds) return kHeld;
-    return !leaves && apart < kAlike ? kOne : 0u;
+    return !leaves && apart < kAlike && longest <= kFarthest ? kOne : 0u;
 }
 // The kind of a tile by its word so far. Asked only where one view is not enough: that nothing moves after all, and, with a
 // second view, that each has one motion there, whose reads stay inside it.

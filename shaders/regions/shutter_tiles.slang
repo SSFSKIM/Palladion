@@ -489,7 +489,7 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
     if (enough != 0u) {
         InterlockedOr(forNeed.kinds[tile], enough);
         if (enough == kHeld || layers < 2u || forNeed.finished == nullptr) return;
-        Finishing finish;  // three pixels past the way: a read's filter, and what kAlike allows between the motions
+        Finishing finish;  // four pixels past the way: a read's filter, and what kAlike allows between the motions
         for (uint layer = 0; layer < layers; ++layer) {
             const TileList all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];
             for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) along(forNeed.p, time, tile, unpacked(all.v[m]), 4.0, finish);
