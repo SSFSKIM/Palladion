@@ -522,8 +522,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
         return p;
       }
       case CardAddresses: {
-        Uses uses{own(cards + moment_step::Ref, Write, cs)};
-        for (U s : {moment_step::Stream, moment_step::Bins, moment_step::Tiles, moment_step::Light, moment_step::Spans}) uses.push_back(own(cards + s, Read, cs));
+        // Those that later passes fill are written as far as the graph is told: from here on they have to stay where they are.
+        Uses uses{own(cards + moment_step::Stream, Read, cs)};
+        for (U s : {moment_step::Ref, moment_step::Bins, moment_step::Tiles, moment_step::Light, moment_step::Spans}) uses.push_back(own(cards + s, Write, cs));
         for (U e = 0; e < pictures.size(); ++e)
           if (pictures[e].first_same == e) uses.push_back({SlotRef::input(Pictures, std::int32_t(e)), Read, cs});
         return compute(std::move(uses), 8 + U(pictures.size() + CardPictures::kMost) / 14, 0);
