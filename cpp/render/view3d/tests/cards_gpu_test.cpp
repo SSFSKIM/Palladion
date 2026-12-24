@@ -208,7 +208,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
       std::vector<scene::Draw2> draws{shape({box(-half, -half, half, half)}, {.85f, .8f, .7f, 1}), shape(squares, {.25f, .3f, .45f, 1})};
       for (int k = 0; k < 12; ++k) draws.push_back(shape({box(-half, half * (k / 6.f - .97f), half, half * (k / 6.f - .97f) + .006f + .004f * float(k % 4))}, {.9f, .3f, .1f, 1}));
       auto letters = content(3);
-      const scene::Vec3 at = s.what == Shot::Floor ? scene::Vec3{0, -1.6f, -6} : scene::Vec3{0, 0, 0};
+      const scene::Vec3 at = s.what == Shot::Floor ? scene::Vec3{0, -1.6f, -6} : scene::Vec3{0, 0, s.way > 0 && s.what == Shot::Plane ? -5.f : 0.f};  // with a shutter behind the others
       const double lean = s.what == Shot::Floor ? 90 : s.lean;
       leaning(lean, s.spin, at, std::move(draws), 510);
       leaning(lean, s.spin, at, std::move(letters), 511);  // in one plane
@@ -399,7 +399,8 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
     EXPECT_EQ(draw.ran.contains("shutter.lookup") || draw.ran.contains("shutter.lookup.opaque"), true);
     EXPECT_EQ(draw.ran.contains("coverage2d.layer"), s.which != Shot::Drawn && s.what != Shot::Away);
     EXPECT_EQ(draw.ran.contains("coverage2d.cards"), s.what == Shot::Plane || s.what == Shot::Floor || (s.which != Shot::Kept && !s.carried && s.what != Shot::Away));
-    const Off today = off(paths, exact[0], s.width), now = off(pictures, exact[1], s.width), two = off(pictures, paths, s.width);
+    const auto& wanted = exact[s.what != Shot::Crossing];  // cards that go through one another keep to their paths in such a frame
+    const Off today = off(paths, exact[0], s.width), now = off(pictures, wanted, s.width), two = off(pictures, paths, s.width);
     std::printf("[cards] %-20s of 255, rms / most / far: paths %.3f %.0f %zu, pictures %.3f %.0f %zu at %u,%u; between them %.3f %.0f\n", name, today.rms, today.most,
                 today.far, now.rms, now.most, now.far, now.x, now.y, two.rms, two.most);
     // Neighbouring tiles choose their moments by themselves: no line may show between them.
@@ -408,7 +409,7 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
       if (i % 4 == 3) continue;
       const U x = U(i / 4 % s.width) % 16, y = U(i / 4 / s.width) % 16;
       const bool beside = x == 0 || x == 15 || y == 0 || y == 15;
-      const double by[2] = {double(paths[i]) - exact[0][i], double(pictures[i]) - exact[1][i]};
+      const double by[2] = {double(paths[i]) - exact[0][i], double(pictures[i]) - wanted[i]};
       for (int read = 0; read < 2; ++read) border[read][beside] += by[read] * by[read];
       ++count[beside];
     }
@@ -416,7 +417,7 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
     std::printf("[cards] %-20s beside the tiles' borders %.3f, inside %.3f; the paths' %.3f, %.3f\n", name, rms(1, 1), rms(1, 0), rms(0, 1), rms(0, 0));
     EXPECT_LE(rms(1, 1), std::max(1.25 * rms(1, 0), rms(0, 1)) + .15);  // where edges happen to lie along borders the paths have it too
     if (const char* to = std::getenv("PLD_CARDS_OUT"))
-      for (const auto& [what, bytes] : {std::pair{"exact", &exact[1]}, {"exact-paths", &exact[0]}, {"paths", &paths}, {"pictures", &pictures}}) {
+      for (const auto& [what, bytes] : {std::pair{"exact", &wanted}, {"exact-paths", &exact[0]}, {"paths", &paths}, {"pictures", &pictures}}) {
         std::string file = std::string(to) + "/blur-" + name + "." + what + ".ppm";
         std::ranges::replace(file, ' ', '-');
         if (FILE* f = std::fopen(file.c_str(), "wb")) {

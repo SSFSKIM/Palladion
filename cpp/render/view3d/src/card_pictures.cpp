@@ -214,6 +214,18 @@ struct Lying {
   std::array<double, 3> depth;
 };
 using Outline = std::vector<std::array<double, 2>>;
+// Its part where a linear function is not below 0.
+template <typename Over>
+Outline clipped(const Outline& at, const Over& over) {
+  Outline in;
+  for (std::size_t i = 0; i < at.size(); ++i) {
+    const auto &a = at[i], &b = at[(i + 1) % at.size()];
+    const double va = over(a), vb = over(b);
+    if (va >= 0) in.push_back(a);
+    if ((va < 0) != (vb < 0)) in.push_back({std::lerp(a[0], b[0], va / (va - vb)), std::lerp(a[1], b[1], va / (va - vb))});
+  }
+  return in;
+}
 // What a frame of the size, and a little more, shows of it, in pixels.
 Outline outline_of(const Lying& o, U width, U height) {
   Outline at{{o.box[0], o.box[1]}, {o.box[2], o.box[1]}, {o.box[2], o.box[3]}, {o.box[0], o.box[3]}};
@@ -225,17 +237,7 @@ Outline outline_of(const Lying& o, U width, U height) {
     auto& high = keep.emplace_back();
     for (std::size_t k = 0; k < 3; ++k) high[k] = (size + more) * o.map.w[k] - (*axis)[k];
   }
-  for (const auto& row : keep) {
-    const auto over = [&](const std::array<double, 2>& p) { return row[0] * p[0] + row[1] * p[1] + row[2]; };
-    Outline in;
-    for (std::size_t i = 0; i < at.size(); ++i) {
-      const auto &a = at[i], &b = at[(i + 1) % at.size()];
-      const double va = over(a), vb = over(b);
-      if (va >= 0) in.push_back(a);
-      if ((va < 0) != (vb < 0)) in.push_back({std::lerp(a[0], b[0], va / (va - vb)), std::lerp(a[1], b[1], va / (va - vb))});
-    }
-    at = std::move(in);
-  }
+  for (const auto& row : keep) at = clipped(at, [&](const auto& p) { return row[0] * p[0] + row[1] * p[1] + row[2]; });
   for (auto& p : at) {
     const auto of = [&](const auto& row) { return row[0] * p[0] + row[1] * p[1] + row[2]; };
     const double w = of(o.map.w);
@@ -249,31 +251,30 @@ double area(const Outline& o) {
   for (std::size_t i = 0; i < o.size(); ++i) sum += o[i][0] * o[(i + 1) % o.size()][1] - o[(i + 1) % o.size()][0] * o[i][1];
   return sum / 2;
 }
+// Whether there is more to see of it than a sliver a quarter of a pixel wide.
+bool shows(const Outline& o) {
+  double longest = 0;
+  for (const auto& a : o)
+    for (const auto& b : o) longest = std::max(longest, std::hypot(a[0] - b[0], a[1] - b[1]));
+  return std::fabs(area(o)) > .25 * std::max(longest, 1.);
+}
 // Whether the one is before the other somewhere, and behind it. Neither: nowhere over one another, or in one plane, which
-// `meet` tells apart.
+// `meet` tells apart. A card whose foot is hardly in the floor that it stands on is before it.
 struct Order { bool before = false, behind = false, meet = false; };
 Order order_of(const Lying& a, Outline at, const Lying& b, const Outline& other) {
   const double turn = area(other) < 0 ? -1 : 1;
   for (std::size_t i = 0; i < other.size() && !at.empty(); ++i) {
     const auto &p = other[i], &q = other[(i + 1) % other.size()];
-    const auto over = [&](const std::array<double, 2>& o) { return turn * ((q[0] - p[0]) * (o[1] - p[1]) - (q[1] - p[1]) * (o[0] - p[0])); };
-    Outline in;
-    for (std::size_t k = 0; k < at.size(); ++k) {
-      const auto &c = at[k], &e = at[(k + 1) % at.size()];
-      const double vc = over(c), ve = over(e);
-      if (vc >= 0) in.push_back(c);
-      if ((vc < 0) != (ve < 0)) in.push_back({std::lerp(c[0], e[0], vc / (vc - ve)), std::lerp(c[1], e[1], vc / (vc - ve))});
-    }
-    at = std::move(in);
+    at = clipped(at, [&](const auto& o) { return turn * ((q[0] - p[0]) * (o[1] - p[1]) - (q[1] - p[1]) * (o[0] - p[0])); });
   }
   Order out;
-  if (other.empty() || std::fabs(area(at)) < 1e-2) return out;  // px
+  if (other.empty() || !shows(at)) return out;
   out.meet = true;
-  for (const auto& p : at) {
-    const auto of = [&](const std::array<double, 3>& d) { return d[0] * p[0] + d[1] * p[1] + d[2]; };
-    const double za = of(a.depth), zb = of(b.depth), about = 4 * kPlane * std::max(std::fabs(za), std::fabs(zb));
-    out.before = out.before || za > zb + about, out.behind = out.behind || za < zb - about;
-  }
+  const auto of = [](const std::array<double, 3>& d, const auto& p) { return d[0] * p[0] + d[1] * p[1] + d[2]; };
+  double about = 0;  // so near they are one plane
+  for (const auto& p : at) about = std::max(about, 4 * kPlane * std::max(std::fabs(of(a.depth, p)), std::fabs(of(b.depth, p))));
+  out.before = shows(clipped(at, [&](const auto& p) { return of(a.depth, p) - of(b.depth, p) - about; }));
+  out.behind = shows(clipped(at, [&](const auto& p) { return of(b.depth, p) - of(a.depth, p) - about; }));
   return out;
 }
 using Clip = std::array<double, 16>;

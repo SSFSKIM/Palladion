@@ -917,14 +917,14 @@ Samples samplesAmong(uint2 xy, uint tile) {
     CardsTo cards = CardsTo();
     const float near = sheet.x;
     const CardPlaces places = CardPlaces(all_, xy - g.p->margin, CardWord(all_->tiles[tile]).until());
-    const uint glass = near > 0.0 ? places.of(cardRankOf(all_, 0u, near), cardsBehind(all_, 0u, float2(xy), cardDepthOf(all_, 0u, near))) : kRankMask;
+    const uint glass = near > 0.0 ? places.of(cardRankOf(all_, 0u, near), cardsBehind(all_, 0u, float2(xy), cardDepthOf(all_, 0u, near)), 0.5) : kRankMask;
     if (near > 0.0) cards.ask(glass);
     uint rank[4];
     for (uint j = 0; j < 4u; ++j) {
         rank[j] = places.until;
         if (loadMS(r.raster, int2(xy), int(j)).w != 0.0) {
             const float z = loadMS(depth, int2(xy), int(j));
-            rank[j] = places.of(cardRank(all_, 0u, z), cardsBehind(all_, 0u, float2(xy), z));
+            rank[j] = places.of(cardRank(all_, 0u, z), cardsBehind(all_, 0u, float2(xy), z), 0.5);
         }
         cards.ask(rank[j]);
     }

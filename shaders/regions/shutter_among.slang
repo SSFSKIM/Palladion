@@ -8,29 +8,33 @@
 #ifndef GIVEN  // such a frame's cards are all in its views
 
 // Where a part lies: the pixel's next card behind it, or `until` where there is none that is seen. So what no card of this
-// pixel lies between has one place.
+// pixel lies between has one place. Where cards lean, those are left out that have nothing at the pixel then: the cards' order
+// is that of what lies over one another, and says nothing of a floor and what is seen above its horizon.
 struct CardPlaces {
     Cards* cards;
     uint* at;
+    uint2 pixel;
     uint words, until;
-    __init(Cards* all_, uint2 pixel, uint seen) {
-        cards = all_;
+    __init(Cards* all_, uint2 of, uint seen) {
+        cards = all_, pixel = of;
         at = cards->bins + cards->stride() * (pixel.y / 8u * ((cards->size.x + 7u) / 8u) + pixel.x / 8u);
         words = cards->words, until = seen;
     }
     bool has(uint k) { return (at[words == 1u ? 0u : 1u + k / 32u] >> (k & 31u) & 1u) != 0u; }
-    // `behind`: of the cards that lean those behind it.
-    uint of(uint rank, uint behind) {
+    bool shows(uint k, float t) {
+        MomentCard* card = cards->of + k;
+        const float2 q = MomentPlace(card, t).at(float2(pixel));
+        if (!(q.x >= 0.0 && q.y >= 0.0)) return false;
+        return (cardTile(cards, (uint4*)(cards->places + card->place), uint2(q) / uint(LAYER_TILE)).word & 7u) != LAYER_EMPTY;
+    }
+    // At `t` of the shutter. `behind`: of the cards that lean those behind it.
+    uint of(uint rank, uint behind, float t) {
         uint k = next(rank);
         if (cards->leaningCount == 0u) return k;
-        [loop] while (k < until) {
-            const uint own = cards->of[k].leans;
-            if (own == 0u || (behind >> (own - 1u) & 1u) != 0u) break;
-            k = next(k + 1u);
-        }
-        for (uint left = behind; left != 0u; left &= left - 1u) {
+        [loop] while (k < until && (cards->of[k].leans != 0u || !shows(k, t))) k = next(k + 1u);
+        [loop] for (uint left = behind; left != 0u; left &= left - 1u) {
             const uint own = cards->leaning[firstbitlow(left)].card;
-            if (own < k && has(own)) k = own;
+            if (own < k && has(own) && shows(own, t)) k = own;
         }
         return k;
     }
@@ -89,7 +93,7 @@ struct Side {
     float3 display() { return goes > 1e-3 ? clamp(s / goes, lowS, highS) : float3(0); }
 };
 bool innermost(uint j) { return j == 5u || j == 6u || j == 9u || j == 10u; }  // of a cubic read's pixels, the four about the place
-void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
+void partsOf(Found found, uint v, float t, CardPlaces places, out Parts to) {
     const ViewRef r = g.views[v];
     const CardsRef::View among = cardsRef()->views[v];
     Cards* cards = cardsOf();
@@ -112,8 +116,8 @@ void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
         if (any(kept != last)) {
             last = kept;
             const uint one = kept.x & kRankMask, two = kept.x >> kRankBits & kRankMask, a = kept.y & 0xffffu, b = kept.y >> 16u;
-            its.x = places.of(one, a);
-            its.y = one == two && a == b ? its.x : places.of(two, b);
+            its.x = places.of(one, a, t);
+            its.y = one == two && a == b ? its.x : places.of(two, b, t);
             its.z = kept.x >> 2u * kRankBits;
         }
         pixels[j] = its;
@@ -126,7 +130,7 @@ void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
     uint sheet = low;
     if (front > 0.0) {
         const uint of = found.over == Over.Found ? found.seen : min(v, 1u);
-        sheet = min(places.of(cardRankOf(cards, of, front), cardsBehind(cards, of, there - 0.5, cardDepthOf(cards, of, front))), high);
+        sheet = min(places.of(cardRankOf(cards, of, front), cardsBehind(cards, of, there - 0.5, cardDepthOf(cards, of, front)), t), high);
     }
     to.first = 2u;
     to.place[0] = sheet, to.place[1] = low, to.place[2] = high;
@@ -261,7 +265,7 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
                         continue;
                     }
                     [loop] for (uint v = 0; v < (again ? 3u : 2u); ++v)
-                        if (v == found.v) partsOf(found, v, places, parts[i]);
+                        if (v == found.v) partsOf(found, v, t, places, parts[i]);
                 }
             }
         }
