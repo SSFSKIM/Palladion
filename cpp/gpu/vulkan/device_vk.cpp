@@ -1126,6 +1126,8 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         F.rays.structureAlign = 256;
         F.rays.scratchAlign = std::max(4u, pRay.minAccelerationStructureScratchOffsetAlignment);
         F.rays.instanceBytes = sizeof(VkAccelerationStructureInstanceKHR);
+        // lavapipe (Mesa 25.3) loses other instances beside one that has no structure, or no bit in its mask.
+        F.rays.absentInstances = driver.driverID != VK_DRIVER_ID_MESA_LLVMPIPE;
         F.rays.maxGeometries = uint32_t(std::min<uint64_t>(pRay.maxGeometryCount, ~0u));
         F.rays.maxTriangles = pRay.maxPrimitiveCount;
         F.rays.maxInstances = pRay.maxInstanceCount;

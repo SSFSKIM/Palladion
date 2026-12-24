@@ -36,14 +36,15 @@ public void writeInstance(uint* records, uint i, uint rows[12], uint indexAndMas
     }
 }
 
-// One that no ray meets, in place of a thing that is not there. Vulkan leaves it out of the build. Metal takes it as an
-// instance of `structure` that no mask reaches, a millionth in size, `at` a place among the others'.
-public void writeNoInstance(uint* records, uint i, float3 at, uint64_t structure) {
+// One that no ray meets, in place of a thing that is not there. `absent`: DeviceFacts::rays.absentInstances: the device leaves
+// one without a structure out of the build. Another takes it as an instance of `structure` a millionth in size, `at` a place
+// among the others'.
+public void writeNoInstance(uint* records, uint i, float3 at, uint64_t structure, bool absent) {
     uint rows[12];
     for (uint k = 0; k < 12; ++k) rows[k] = asuint(k % 5 == 0 ? 1e-6 : k % 4 == 3 ? at[k / 4] : 0.0);
     __target_switch {
     case spirv:
-        writeInstance(records, i, rows, 0, 0, 0);
+        writeInstance(records, i, rows, absent ? 0u : 0xFF000000u, 0, absent ? 0 : structure);
         return;
     case metal:
         writeInstance(records, i, rows, 0, 0, structure);

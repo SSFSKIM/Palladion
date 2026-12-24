@@ -30,6 +30,7 @@ struct PlacePush {
 };
 struct CopiesPush {
   std::uint64_t of, rows, structures, records;
+  std::uint32_t absent, pad = 0;
 };
 struct CornersPush {
   std::uint64_t points, indices, to, flags;
@@ -480,7 +481,7 @@ void record(RecordContext& c) {
       p.count = std::uint32_t(k.placed.size());
       if (p.count) e->dispatch(c.pipelines[0], &p, sizeof p, (p.count + kGroup - 1) / kGroup);
       for (std::size_t j = 0; j < k.copies.size(); ++j) {
-        const CopiesPush q{p.placed + copies_at(k) + j * sizeof(CopiesOf), e->address(c.uses[3 + k.copies[j].work][0]), p.structures, p.records};
+        const CopiesPush q{p.placed + copies_at(k) + j * sizeof(CopiesOf), e->address(c.uses[3 + k.copies[j].work][0]), p.structures, p.records, c.device.facts().rays.absentInstances};
         e->dispatch(c.pipelines[1], &q, sizeof q, (k.copies[j].rows + kGroup - 1) / kGroup);
       }
       break;

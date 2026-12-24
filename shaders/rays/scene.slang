@@ -38,6 +38,8 @@ struct CopiesPush {
     uint* rows;            // a product of engine.rows
     uint64_t* structures;
     uint* records;
+    uint absent;           // DeviceFacts::rays.absentInstances
+    uint pad;
 };
 [[vk::push_constant]] ConstantBuffer<CopiesPush> gCopies;
 
@@ -91,7 +93,7 @@ void csCopies(uint3 id: SV_DispatchThreadID) {
             return;
         }
     }
-    writeNoInstance(gCopies.records, of.first + row, float3(of.space[3], of.space[7], of.space[11]), structure);
+    writeNoInstance(gCopies.records, of.first + row, float3(of.space[3], of.space[7], of.space[11]), structure, gCopies.absent != 0u);
 }
 
 struct CornersPush {
