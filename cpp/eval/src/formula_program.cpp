@@ -34,16 +34,16 @@ FormulaProgram::Writer::Name& FormulaProgram::Writer::slot(const Program& p, std
   return n.free ? (*f.slots)[i] : main_[n.graph_index];
 }
 
-FormulaProgram::Writer::Name FormulaProgram::Writer::written(ExprOp op, std::uint8_t count, std::uint32_t index,
-                                                             const SampledTable* table, const Name* in, double value) {
+FormulaProgram::Writer::Name FormulaProgram::Writer::written(ExprOp op, std::uint8_t count, const OpContext& context, const Name* in) {
   bool constant = true;
   for (int k = 0; k < count; ++k) constant = constant && in[k].at == Name::At::Constant;
   if (constant) {  // folded by the rule itself
-    const double x[3] = {count > 0 ? in[0].value : 0, count > 1 ? in[1].value : 0, count > 2 ? in[2].value : 0};
-    return {Name::At::Constant, 0, op_row(op).value(x, OpContext{value, index, -1, table})};
+    double x[kMostOperands] = {};
+    for (int k = 0; k < count; ++k) x[k] = in[k].value;
+    return {Name::At::Constant, 0, op_row(op).value(x, context)};
   }
   if (op == ExprOp::Select && in[0].at == Name::At::Constant) return in[in[0].value != 0 ? 1 : 2];
-  Written w{op, count, index, table, {}};
+  Written w{op, count, context, {}};
   for (int k = 0; k < count; ++k) w.in[k] = in[k];
   ops_.push_back(w);
   return {Name::At::Op, std::uint32_t(ops_.size() - 1), 0};
@@ -102,9 +102,9 @@ void FormulaProgram::Writer::node(const Program& p, std::uint32_t i, const Frame
     case ExprOp::Read: out = of(leaves.read(n.index)); break;
     case ExprOp::Param: out = of(leaves.param(n.index)); break;
     default: {
-      Name x[3];
+      Name x[kMostOperands];
       for (std::uint32_t k = 0; k < n.count; ++k) x[k] = slot(p, p.operands_[n.first + k], f);
-      out = written(n.op, std::uint8_t(n.count), n.index, n.table, x, n.value);
+      out = written(n.op, std::uint8_t(n.count), n.context(), x);
     }
   }
   if (!refused_) slot(p, i, f) = out;
@@ -157,6 +157,7 @@ Kernel kernel_of(ExprOp op, bool first_constant, bool second_constant) {
     case ExprOp::Or: return Kernel::Or;
     case ExprOp::Select: return Kernel::Select;
     case ExprOp::Sampled: return Kernel::General;
+    case ExprOp::Field: return Kernel::Several;
     default: return op_row(op).arity == 1 ? Kernel::Call1 : Kernel::General;
   }
 }
@@ -259,7 +260,7 @@ FormulaProgram FormulaProgram::Writer::make(std::size_t input_count) {
     // The order within the chunk: always the kernel with the most operations whose operands are ready,
     // all of them and those they make ready, so that a switch between kernels is rare.
     readers.assign(end - begin, {});
-    std::array<std::vector<std::uint32_t>, std::size_t(ExprOp::Sampled) * 4 + 4> ready;
+    std::array<std::vector<std::uint32_t>, std::size_t(ExprOp::Field) * 4 + 4> ready;
     const auto queue_of = [&](std::uint32_t i) {
       const Written& w = ops_[i];
       const bool a = w.count > 0 && w.in[0].at == Name::At::Constant, b = w.count > 1 && w.in[1].at == Name::At::Constant;
@@ -296,6 +297,11 @@ FormulaProgram FormulaProgram::Writer::make(std::size_t input_count) {
           const bool first = w.in[0].at == Name::At::Constant;
           op.a = row_of(w.in[first ? 1 : 0]);
           op.b = constant(w.in[first ? 0 : 1].value);
+        } else if (kernel == Kernel::Several) {
+          lanes::GeneralOp g{op_row(w.op).value, w.context, {}, w.count};
+          for (int k = 0; k < w.count; ++k) g.in[k] = row_of(w.in[k]);
+          op.a = std::uint32_t(out.general_.size());
+          out.general_.push_back(g);
         } else {
           op.a = row_of(w.in[0]);
           if (w.count > 1) op.b = row_of(w.in[1]);
@@ -303,7 +309,7 @@ FormulaProgram FormulaProgram::Writer::make(std::size_t input_count) {
           if (kernel == Kernel::General) {
             if (w.count < 2) op.b = op.a;
             op.c = std::uint32_t(out.general_.size());
-            out.general_.push_back({op_row(w.op).value, OpContext{0, w.index, -1, w.table}});
+            out.general_.push_back({op_row(w.op).value, w.context, {}, 0});
           }
         }
         row[i] = kept[i] ? kKept | kept_rows++ : local++;
@@ -348,6 +354,8 @@ FormulaProgram FormulaProgram::Writer::make(std::size_t input_count) {
       settle(op.a);
       if (!takes_constant(r.kernel)) settle(op.b);
       if (r.kernel == Kernel::Select) settle(op.c);
+      if (r.kernel == Kernel::Several)
+        for (std::uint32_t& in : out.general_[op.a].in) settle(in);
     }
   for (std::uint32_t& r : out.output_rows_) settle(r);
   out.input_row_ = local_rows;
