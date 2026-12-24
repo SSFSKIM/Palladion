@@ -203,6 +203,19 @@ TEST(Form, PicturesOfHeightMeltInAndTurnWithTheNet) {
   EXPECT_LT(most, .012);
 }
 
+// A form of pictures alone has one list for the whole frame. With a swell far off it has its lists by cells.
+TEST(Form, ItsListsByCellsChangeNoPixel) {
+  Resources r;
+  const auto picture = r.numbers(40, 40, 1, [](double x, double y, uint32_t) { return .5 + .4 * std::sin(x / 5) * std::cos(y / 7); });
+  FormPiece p{.shape = Shape::Picture, .from = {0, 0, 0, 0}, .picture = picture, .place = {double(W) / 40, 0, 0, double(H) / 40, 0, 0}, .width = 40, .height = 40, .low = 0, .high = 30};
+  FormUse f;
+  f.form = scene::make_form(6, {p}), f.lights = {shows_q({100, 20, 60}, false)};
+  const auto one = shoot(lit(f), r.resources());
+  f.form = scene::make_form(6, {p, swell({-1e5, -1e5, 9, 10})});
+  EXPECT_TRUE(std::ranges::equal(one, shoot(lit(f), r.resources())));
+  EXPECT_GT(std::ranges::max(one, {}, [](const auto& c) { return c[0]; })[0], .5);
+}
+
 TEST(Form, StrokesReadTheNormalAtTheirMiddle) {
   Resources r;
   // One stroke: every place's way goes to x = 60, up to 40 of the drawing's units, along x alone.
