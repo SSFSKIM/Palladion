@@ -182,8 +182,10 @@ TEST(ImagesGpu, AColourIsTheImageAtEachPlace) {
                   want += (k & 1 ? fx : 1 - fx) * (k & 2 ? fy : 1 - fy) * linear_of(texel(wrapped(wrap, i + (k & 1)), wrapped(wrap, j + (k >> 1)), c) / 255.);
                 want = encoded(want);
               }
-              const double have = got[(std::size_t(y) * kWidth + std::size_t(x)) * 4 + std::size_t(c)] / 255., code = .75 / 255;
-              // Half a code, and in linear light the filter's weights, of 8 bits each way.
+              const double have = got[(std::size_t(y) * kWidth + std::size_t(x)) * 4 + std::size_t(c)] / 255.;
+              // Half a code, and in linear light the filter's weights, of 8 bits each way. What is see-through keeps its colour's
+              // root in nine bits: up to a quarter more, which with a driver's own rounding can show the next code.
+              const double code = (path.lists ? 1.25 : .75) / 255;
               const double room = squares ? 0 : 1 / 256.;
               worst += have > encoded(linear_of(want) + room) + code || have < encoded(std::max(linear_of(want) - room, 0.)) - code;
             }
