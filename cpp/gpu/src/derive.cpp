@@ -2,6 +2,8 @@
 #include "derive.h"
 
 #include <algorithm>
+#include <array>
+#include <utility>
 
 namespace palladion::gpu::detail {
 
@@ -35,6 +37,7 @@ struct Group {
 struct SlotState {
     Group group[kOrigins];
     bool seedWrites = false, seedReads = false;
+    int32_t lastWrite = -1, lastUse = -1;  // the last passes that wrote and used it
     // Coverage: (stages, access) pairs a dependency naming every write so far has reached, in the current scope.
     struct Visible {
         uint32_t stages, access;
@@ -55,6 +58,33 @@ struct SlotState {
     }
     bool writes() const {
         return seedWrites || group[0].writeStages || group[1].writeStages || group[2].writeStages;
+    }
+};
+
+// The barriers recorded last on Vulkan. Each is over all memory, and its second half reaches every later command, so it
+// serves every slot whose obligations it names and that nothing has used since: passes that wait on different things and
+// follow one another wait once. A pass looks this far back, which bounds the work of a graph.
+class Recorded {
+public:
+    void add(int32_t pass, const Dep& d) {
+        if (d.any()) last_[next_++ % last_.size()] = {pass, d};
+    }
+    // Whether one of them, recorded after pass `after`, does what `d` asks.
+    bool does(const Dep& d, int32_t after) const {
+        for (const auto& [pass, r] : last_)
+            if (pass > after && !(d.srcStages & ~r.srcStages) && !(d.srcAccess & ~r.srcAccess) && !(d.dstStages & ~r.dstStages) &&
+                !(d.dstAccess & ~r.dstAccess))
+                return true;
+        return false;
+    }
+
+private:
+    std::array<std::pair<int32_t, Dep>, 16> last_ = none();
+    size_t next_ = 0;
+    static std::array<std::pair<int32_t, Dep>, 16> none() {
+        std::array<std::pair<int32_t, Dep>, 16> out;
+        out.fill({-1, {}});
+        return out;
     }
 };
 
@@ -88,6 +118,7 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api) {
             d.segmentOfList[l] = s;
 
     std::vector<SlotState> st(nSlots);
+    Recorded recorded;
     for (uint32_t s = 0; s < nSlots; ++s) {
         const SlotDecl& sd = g.slots[s];
         if (sd.own == Ownership::FrameLocal && sd.carried) st[s].seedWrites = st[s].seedReads = true;
@@ -141,28 +172,37 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api) {
                 const bool structure = g.slots[u.slot].kind == SlotKind::Structure;
                 const uint32_t access = accessOf(u.stages, read, write, structure);
                 SlotState& s = st[u.slot];
+                const bool covered = !write && s.covers(u.stages, access);
+                // Not a copy's or a fill's, whose barrier is directly before it: in that place alone #343's rule
+                // (computeSrc) has been seen to hold against a driver fault that nobody has explained. Nor on Metal,
+                // until a Mac has run it.
+                const bool shares = api == Api::Vulkan && !(u.stages & kTransferStages);
+                for (int o = 0; o < kOrigins && !covered; ++o) {
+                    const Group& left = s.group[o];
+                    if (!left.writeStages && !(write && left.readStages)) continue;
+                    const Dep need{left.writeStages | (write ? left.readStages : 0), left.writeAccess, u.stages, access};
+                    if (!shares || !recorded.does(need, write ? s.lastUse : s.lastWrite)) ps.dep[o].merge(need);
+                }
                 if (write) {
-                    for (int o = 0; o < kOrigins; ++o)
-                        if (s.group[o].any())
-                            ps.dep[o].merge({s.group[o].writeStages | s.group[o].readStages, s.group[o].writeAccess,
-                                             u.stages, access});
                     if (s.seedWrites || s.seedReads)
                         d.seeds.push_back({u.slot, s.seedWrites, s.seedReads, u.stages, access});
-                } else if (s.writes() && !s.covers(u.stages, access)) {
-                    for (int o = 0; o < kOrigins; ++o)
-                        if (s.group[o].writeStages)
-                            ps.dep[o].merge({s.group[o].writeStages, s.group[o].writeAccess, u.stages, access});
+                } else if (s.writes() && !covered) {
                     if (s.seedWrites) d.seeds.push_back({u.slot, true, false, u.stages, access});
                     s.addVisible(u.stages, access);
                 }
             }
             ps.seedCount = uint32_t(d.seeds.size()) - ps.firstSeed;
+            Dep all = ps.dep[kSameEncoder];
+            all.merge(ps.dep[kEarlierEncoder]), all.merge(ps.dep[kEarlierList]);
+            recorded.add(int32_t(p), all);  // on Vulkan the pass's one barrier
             for (uint32_t i = pd.firstUse; i < pd.firstUse + pd.useCount; ++i) {
                 const UseDecl& u = g.uses[i];
                 if (u.stages == 0) continue;
                 const bool read = u.access != Access::Write, write = u.access != Access::Read;
                 SlotState& s = st[u.slot];
+                s.lastUse = int32_t(p);
                 if (write) {
+                    s.lastWrite = int32_t(p);
                     s.group[kSameEncoder].writeStages |= u.stages;
                     s.group[kSameEncoder].writeAccess |=
                         accessOf(u.stages, false, true, g.slots[u.slot].kind == SlotKind::Structure) & kAccWrites;
