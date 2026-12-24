@@ -105,6 +105,8 @@ void AroundTimes::cut(const OpenedScene::Impl& o, std::int64_t frames) {
     for (std::size_t i = j; i-- > 0;) {
       add(during[i]);
       if (i + 1 < j) add(at[i + 1]);
+      // What changes in a shorter one moves in a longer. The ends of the scene may be short, so that there is a way.
+      if (cuts[j] - cuts[i] < rules_.least && i > 0 && j + 1 < cuts.size()) continue;
       const double cost = rules_.rest + double(things) * double(cuts[j] - cuts[i]) * per_frame_;
       if (cost >= best[j]) break;
       if (best[i] + cost < best[j]) best[j] = best[i] + cost, from[j] = i;
@@ -165,26 +167,30 @@ void AroundTimes::place_keys(const OpenedScene::Impl& o) {
   const auto wider = [](const Camera& a, const Camera& b) { return a.lens > 0 && b.lens > 0 ? std::max(a.lens / b.lens, b.lens / a.lens) : 1.0; };
   for (Stretch& s : stretches_) {
     if (!s.any) continue;
-    std::int64_t key = s.first;
+    std::int64_t key = s.first, last_cut = s.first - rules_.least;
     Camera at_key = camera(key), before = at_key, now = at_key;
     double far = std::max(distance(boxes, at_key.at), 1e-9);
     const auto cut_between = [&](const Camera& a, const Camera& b) {
       return length(minus(a.at, b.at)) > rules_.jump * far || turned(a, b) < jump || wider(a, b) > rules_.lens;
     };
-    bool jumped = false;  // from `before` to `now`
+    bool jumped = false, due = false;  // from `before` to `now`; what asks for a key view came too soon after the last
     now = s.first + 1 < s.end ? camera(s.first + 1) : now;
-    if (s.first + 1 < s.end) jumped = cut_between(at_key, now);
+    if (s.first + 1 < s.end && cut_between(at_key, now)) jumped = true, last_cut = s.first + 1;
     for (std::int64_t f = s.first + 1; f < s.end; ++f) {
       const bool more = f + 1 < s.end;
       const Camera next = more ? camera(f + 1) : now;
-      const bool came = !(before == now), goes = !(now == next), jumps = goes && cut_between(now, next);
-      bool here = came != goes || jumped || jumps;
+      const bool came = !(before == now), goes = !(now == next), jumps = goes && f + 1 - last_cut >= rules_.least && cut_between(now, next);
+      bool here = came != goes || due;
       if (!here && goes) {
         const double gone = double(f + 1 - key) * per_frame_;
         here = gone > rules_.most || gone * length(minus(at_key.at, next.at)) > rules_.way * far || turned(at_key, next) < turn ||
                wider(at_key, next) > rules_.lens;
       }
-      if (here) {
+      // The next stretch opens with a key view of its own.
+      due = here && (f - key < rules_.least || (s.end - f < rules_.least && &s != &stretches_.back()));
+      if (jumps) last_cut = f + 1;
+      if ((here && !due) || jumped || jumps) {
+        due = false;
         s.keys.push_back(f);
         key = f, at_key = now;
         far = std::max(distance(boxes, now.at), 1e-9);

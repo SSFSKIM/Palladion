@@ -187,6 +187,36 @@ TEST(SceneAround, AnotherColourIsNoOtherKeyView) {
   }
 }
 
+// A key view costs many frames' time, so whatever changes, however often, there is none for each frame of it: things that come
+// one after another, a book whose leaf is another surface in every frame, a camera that goes in jerks, one that leaps about.
+TEST(SceneAround, NothingAsksForAKeyViewInEveryFrame) {
+  for (const int what : {0, 1, 2, 3}) {
+    Room s;
+    for (std::int64_t k = 0; k < 90; ++k) {
+      if (what == 0) s.slide(s.thing(double(k % 10), double(k / 10), 1), 30 + k, 20, {double(k % 10), 0, -5}, {double(k % 10), 0, 1});
+      if (what == 1)
+        for (int i = 0; i < 4; ++i) {
+          const auto n = s.thing(i, 0, 1);
+          s.base(n, P::Visible, constant({0}));
+          s.tween(n, P::Visible, s.span(30 + k, 1), constant({1}), constant({1}));
+          s.tween(n, P::Visible, s.span(31 + k, 1), constant({0}), constant({0}));
+        }
+      if (what == 2 && k % 2 == 0) s.slide(s.eye, 30 + k, 1, {double(k), 0, 10}, {double(k + 2), 0, 10});
+      if (what == 3) s.slide(s.eye, 30 + k, 1, {k % 2 ? 0. : 40., 0, 10}, {k % 2 ? 40. : 0., 0, 10});
+    }
+    const auto d = all(s.open(150));
+    std::size_t made = 0;
+    std::vector<ir::Hash> had;
+    for (const auto& f : d) {
+      const auto now = keys_of(*f->around);
+      for (const ir::Hash& h : now) made += std::ranges::find(had, h) == had.end();
+      had = now;
+    }
+    EXPECT_GE(made, 1u) << what;
+    EXPECT_LE(made, 150u / 12 + (what == 3 ? 150u / 12 : 0) + 3) << what;
+  }
+}
+
 // A cut costs key views, so what moves in many short parts, one after another, does not cut the scene at each.
 TEST(SceneAround, ShortRestsAreNotStretchesOfTheirOwn) {
   Room s;

@@ -30,6 +30,10 @@ struct AroundRules {
   double turn = 25;    // degrees
   double lens = 1.25;  // how much wider or narrower
   double most = 64;    // frames
+  /// The fewest frames from one key view to the next, whatever changes: a key view costs many times a frame. What comes sooner
+  /// waits for the next, and what a frame shows that no key view of it does, it asks for itself. A cut has two, right before
+  /// and after it, unless another cut is as near.
+  std::int64_t least = 12;
   double jump = .25;   // distances from one frame to the next that are a cut; or half of `turn`
   double rest = 12;    // the frames of one changing thing that a cut in time is worth
   double reach = 1.2;  // Around::reach, metres
