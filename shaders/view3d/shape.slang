@@ -2,11 +2,11 @@
 // no matrix: each of the view's samples of them gets, beside its depth and its draw's code, how far the place it shows goes
 // on the screen over the view's part of the shutter, from where the surface's formula puts its corners at the two ends.
 #include "draw_code.slang"
-struct Ends {  // object space to (x px, y px, 1) times w
-    float4 from[3], to[3];
+struct Ends {
+    float4 clip[4];         // the draw's matrix to clip, column after column
+    float4 from[3], to[3];  // object space to (x px, y px, 1) times w
 };
 struct ShapePush {
-    float4* clip;  // the draw's matrix, column after column
     Ends* ends;
     float* now;    // six floats a corner: the view's step, and the two ends
     float* from;
@@ -39,7 +39,7 @@ Corner vsShape(uint v : SV_VertexID) {
     const uint i = g.indices[v];
     const float3 p = at(g.now, i);
     Corner o;
-    o.pos = g.clip[0] * p.x + g.clip[1] * p.y + g.clip[2] * p.z + g.clip[3];
+    o.pos = g.ends->clip[0] * p.x + g.ends->clip[1] * p.y + g.ends->clip[2] * p.z + g.ends->clip[3];
     o.from = there(g.from, i, p, g.ends->from);
     o.to = there(g.to, i, p, g.ends->to);
     return o;

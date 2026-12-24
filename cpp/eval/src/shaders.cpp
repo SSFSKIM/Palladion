@@ -154,8 +154,9 @@ class Check {
   void against(std::uint32_t i, const S::Shader& s, const S::BakedShader& b) {
     if (b.point() != s.point()) return wrong(i, std::string("is a ") + S::EnumNameShaderPoint(s.point()) + ", and was built as a " + S::EnumNameShaderPoint(b.point()));
     // Whether an effect reads the pixels round its own is known once its type is read.
-    if (const bool reach = states(i, S::PropertyId::ShaderReach); reach != (s.point() == P::FrameFilter) && s.point() != P::DataTexel)
-      wrong(i, reach ? "states a reach, and its type is an IFrameEffect, which reads no pixel round its own"
+    if (const bool reach = states(i, S::PropertyId::ShaderReach); reach != (s.point() == P::FrameFilter && !b.passes()) && s.point() != P::DataTexel)
+      wrong(i, reach ? b.passes() ? "states a reach, and its type is an IFramePasses, which may read the whole frame"
+                                  : "states a reach, and its type is an IFrameEffect, which reads no pixel round its own"
                      : "states no reach, and its type is an IFrameFilter; how far from a pixel does it read?");
     struct Given {
       std::uint32_t node;

@@ -27,7 +27,7 @@ void csSortCards(uint3 t : SV_DispatchThreadID) {
     if (all(t == 0u)) draws->bins = g.bins;
     const uint first = g.shown.x + kRun * t.x, y = g.shown.y + t.y;
     if (y >= g.shown.w || first >= g.shown.z) return;
-    uint* words = ((MeshWords*)(g.shaded + 1))[card.products + g.product].words;
+    uint* words = ((Words*)(g.shaded + 1))[card.products + g.product].words;
     const uint2 size = g.shaded->step[0].size.xy;
     const uint end = min(first + kRun, g.shown.z), perBin = draws->words, wide = (size.x + 7u) / 8u, bit = 1u << (g.card & 31u);
     uint kind = 0u, from = first;

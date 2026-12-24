@@ -123,7 +123,8 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   const bool loop_alone = ipc::frame_path_from_env() == ipc::FramePath::Loop;
   const std::string overlay = overlay_name(a.settings);
   const bool its_overlay = !overlay.empty() && overlay != ipc::kTodaysOverlay;  // a 2D function asked for by name: the loop's or nobody's
-  const bool needed = std::ranges::any_of(a.packages, [&](const ChunkPackage& p) {
+  // What only the loop draws goes to it whether or not a frame cache is asked for, and of a film's shots those that hold it.
+  const bool needed = by.empty() && std::ranges::any_of(a.packages, [&](const ChunkPackage& p) {
     return !the_loops_alone(p.facts, [&] { return loop_traces_rays(a.q.roots.cache); }).empty();
   });
   const bool ten = a.sink == "hardware" && finished(a.settings);  // its samples' bits, unless the request says
@@ -250,6 +251,10 @@ JobReply chunk_plan_job(const JobRequest& q) {
     if (!plan && !mixing && (pkg || (pkg = open_package(q, r, d)))) plan = plan_of(*pkg, maker.blur, d);  // known, but not under this shutter
     if (!plan) return refused();
     plans.push_back(std::move(plan));
+  }
+  for (std::uint32_t i = 0; i < packages.size(); ++i) {
+    const auto [from, to] = mixing ? frames_shown(i, mixed) : std::pair(first, end);
+    report_loose(packages[i].file, plans[i]->loose, d, from, to);
   }
   const std::vector<ir::Hash> made = keys_of(mixed, plans);
   const std::span<const ir::Hash> keys =

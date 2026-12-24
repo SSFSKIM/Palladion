@@ -5812,12 +5812,13 @@ struct Reading {
   }
   void check(graph::RecordContext& c, const ResidentSet& of) {
     const ResidentSet* set = &of;
-    const std::vector<gpu::Pin> pins = set->pin(c);
+    const std::span<const std::uint64_t> pins = set->pin(c);
     ASSERT_EQ(pins.size(), set->size());
     for (std::uint32_t p = 0; p < set->size(); ++p) {
       const auto range = EngineTestPeer::resident(*engine, *set, p);
       ASSERT_NE(range, nullptr);
       EXPECT_EQ(range->usage(), set->key(p).usage);
+      EXPECT_NE(pins[p], 0u);
       const Made made = madeOf(set->key(p).content);
       EXPECT_EQ(range->bytes(), made.bytes);
       const bool texture = set->layout(p).texture.format != gpu::Format::Undefined;

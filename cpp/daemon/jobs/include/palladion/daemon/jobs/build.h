@@ -44,9 +44,10 @@ std::uint64_t typeset_calls_on_this_thread();
 /// returned, so equal outlines are one resource), its transform from outline units to frame
 /// units (the library's times the font size), its key (source range and the ordinal of
 /// eval::item_keys) and its flags. A request the library refuses is a TYPESET_* error naming
-/// the node and its source line, with the library's message. The one writer of
-/// `baked.typeset`.
-bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
+/// the node and its source line, with the library's message. The font files that a text's style
+/// names come from the blob store at `blobs` (font_files.h); one that isn't there is a LOCK_BLOB_*
+/// error at the node's line. The one writer of `baked.typeset`.
+bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics, const std::filesystem::path& blobs = {});
 
 /// Binds every declared Glyph to its item (C3 AD9): per Text or Equation with Glyph children,
 /// the children's keys in node order, each child's own key then its alternates', against its

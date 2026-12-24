@@ -414,7 +414,8 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
         if (alike(k, 0, tile)) code |= 1u << (16u + 2u * k);
         else plain = false;
         if (see && alike(k, 1, tile)) code |= 2u << (16u + 2u * k);
-        const float reach = longest[k] * 0.5 + 1.0;
+        const float4 time = g.views[k].time;
+        const float reach = longest[k] * max(time.x - time.y, time.z - time.x) / (time.z - time.y) + 1.0;
         if (any(float2(lo) < reach) || any(float2(hi) + reach > float2(g.p->size))) plain = false;
         code |= clamp(instantsOver(longest[k], g.p->least), 1u, 255u) << (8u * k);
     }
