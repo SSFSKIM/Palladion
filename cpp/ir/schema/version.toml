@@ -54,4 +54,4 @@
 #     A formula reads one (ExprOp.Field).
 # 60: a picture as the sky: Light.picture, unseen and caps, and pictures of linear light in 16-bit floats (ImageData.halves).
 version = 60
-fingerprint = "226be74df1e7772cde86eb1b87f65faa7c6181fb5fa73d9caf2bf795ca02ed3c"
+fingerprint = "f8f2b7bc4ef135fc7ef12004233d27ad2d972d49cf7d848f2f03c1d811b9068c"
