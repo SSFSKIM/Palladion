@@ -43,9 +43,22 @@ class TestStore final : public loop::ResidentStore {
         set->places.push_back(std::uint32_t(at - set->entries.begin()));
         if (at == set->entries.end()) set->entries.push_back(e);
       }
-    std::vector<std::shared_ptr<gpu::ResidentRange>> ranges;
-    for (const auto& e : set->entries) ranges.push_back(e->range);
-    if (std::string why; !ranges.empty() && !(set->group = device_.group(ranges, &why))) throw std::runtime_error(why);
+    grouped(*set);
+    return set;
+  }
+  std::shared_ptr<const loop::ResidentSet> join(std::span<const std::shared_ptr<const loop::ResidentSet>> parts) override {
+    std::vector<std::shared_ptr<const loop::ResidentSet>> some;
+    for (const auto& p : parts)
+      if (p) some.push_back(p);
+    if (some.size() < 2) return some.empty() ? nullptr : some[0];
+    auto set = std::make_shared<Set>();
+    for (const auto& p : some)
+      for (const auto& e : dynamic_cast<const Set&>(*p).entries) {
+        const auto at = std::ranges::find(set->entries, e);
+        set->places.push_back(std::uint32_t(at - set->entries.begin()));
+        if (at == set->entries.end()) set->entries.push_back(e);
+      }
+    grouped(*set);
     return set;
   }
   std::shared_ptr<const loop::ResidentSet> join(std::span<const std::shared_ptr<const loop::ResidentSet>> parts) override {
@@ -69,6 +82,11 @@ class TestStore final : public loop::ResidentStore {
   void clear() { entries_.clear(); }  // a frame's set and a recording's pins keep theirs
 
  private:
+  void grouped(Set& set) {
+    std::vector<std::shared_ptr<gpu::ResidentRange>> ranges;
+    for (const auto& e : set.entries) ranges.push_back(e->range);
+    if (std::string why; !ranges.empty() && !(set.group = device_.group(ranges, &why))) throw std::runtime_error(why);
+  }
   std::shared_ptr<const Entry> entry(const loop::ResidentKey& key, const loop::ResidentLoader& loader) {
     auto& e = entries_[key];
     if (e) return e;
