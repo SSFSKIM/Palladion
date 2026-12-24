@@ -424,8 +424,12 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     from palladion.timeline.mapped import _apart, _numbers, _Some
     from palladion.timeline.presence import _subtree
 
+    from .spin import lie_flat
+
     if name == "set_value" and isinstance(h, DecimalNumber):  # it goes by its tracker
         h = h.value_tracker or ChangeDecimalToValue(h, h.number, run_time=0).tracker
+    for x in h.get_family():
+        lie_flat(x, False)
     state = script()
     if name in _CASTS:  # what it casts lies beside it, and a chain makes that
         chain = getattr(h.animate(run_time=0), name)(*args, **kwargs)
