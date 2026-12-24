@@ -39,6 +39,8 @@ from .solids import _refuse
 _NEAREST = 1e-3  # of what lies beside or behind the camera, so that it is drawn far outside the frame
 _LINES = 1080  # of the picture in which `sharp_between` leaves its ends one pixel soft
 _WIDEST = 0.32  # of the frame's height: no blur is wider (cpp/eval/src/world_layers.cpp, lens_disc)
+_NEAR_BY, _FAR_OFF = 5.0, 40.0  # from what is looked at: within these what a camera draws as it is made is enough
+_AWAY = 0.25e12  # how far one from farther off draws: a sky is drawn at four times that, and at 1e12 at the most
 _PASSING = 40  # px, how wide a far light may grow while two things that are to be sharp pass each other
 
 
@@ -152,7 +154,8 @@ class Camera(FrameCamera, Mobject):
 
     `at` puts it at a place of the world instead: `Camera(at=(0, -10, 2), look_at=ship)`. There it stays and turns after what
     it looks at. `scene.camera.animate.set(at=(4, -6, 3))` goes there straight, a move of the angles goes round, and each
-    goes on from where the one before it ended. Straight above, the azimuth stated last says which way is up, as if the
+    goes on from where the one before it ended. A move that comes nearer, by `at` or by `distance`, does so by ratio: from
+    1000 to 1 it is at 32 halfway, so that a flight through powers of ten takes as long for each. Straight above, the azimuth stated last says which way is up, as if the
     camera had come from that side: with none stated x runs to the right. On its way over the top the picture turns
     gradually, as long as no other move of the camera goes on there at the same time. `roll` turns the picture
     counterclockwise, on top of all else. For a camera that was flown or tracked,
@@ -200,9 +203,11 @@ class Camera(FrameCamera, Mobject):
         node.rotation = L.quaternion(self.azimuth, self.elevation, 0.0)
         self._posed = True  # stated by an author who made it; `_of_scene` makes a scene's own
         if at is not None or turn is not None:
-            made = dict(look_at=(look_at, C.ORIGIN), distance=(distance, 20), azimuth=(azimuth, self._LEVEL["azimuth"][0]),
+            made = dict(distance=(distance, 20), azimuth=(azimuth, self._LEVEL["azimuth"][0]),
                         elevation=(elevation, self._LEVEL["elevation"][0]))
-            said = {k: v for k, (v, unsaid) in made.items() if v is not unsaid and not (np.ndim(v) == 0 and _same(v, unsaid))}
+            said = {k: v for k, (v, unsaid) in made.items() if not _same(v, unsaid)}
+            if look_at is not C.ORIGIN:
+                said["look_at"] = look_at
             self._said_together({**said, **{k: v for k, v in (("at", at), ("roll", roll), ("turn", turn)) if v is not None}})
         stated = at is not None and turn is None and azimuth is not self._LEVEL["azimuth"][0]
         up = {"azimuth": azimuth} if stated else {}
@@ -690,10 +695,30 @@ class Camera(FrameCamera, Mobject):
                 tracker.node.value = at, 0.0
         if self._scene.timeline is not None:
             self._told_of_focus()
+        self._reach_out()
         steps = self._join()
         if self._came is not None and steps is not None:
             self._count(steps)
         self._finish.write(self._scene.core, self._own_moves())
+
+    def _reach_out(self) -> None:
+        """What is drawn is no nearer than `near` and no farther than `far`. Where none of them is said, they leave room for how
+        near and how far the camera comes, as far as the script tells: a picture's depths are kept as ratios, so that the
+        room costs nothing."""
+        node, far = self.node, self._values["distance"]
+        if node.near != 0.1 or node.far != 1000.0:
+            return
+        moves = self._own_moves()
+        known = [self._stated_base(far), *(m._ends[far][0] for m in moves if far in m._ends)]
+        for m in moves:
+            if m._to_place is not None:
+                to = [m._ends[t][0] if t in m._ends else self._stated_base(t) for t in self._target]
+                known.append(L.ratio(X.sqrt, L.dot(*[tuple(map(L.sub, m._to_place, to))] * 2)))
+        known = [v for v in map(fold, known) if not is_expr(v) and v > 0]
+        if min(known, default=20) < _NEAR_BY:
+            node.near = 0.1 * min(known) / _NEAR_BY
+        if max(known, default=20) > _FAR_OFF:
+            node.far = max(_AWAY, 4.0 * max(known))
 
     def _starts(self, angles) -> list:
         """Where the point it looks at is on the first frame, what it travels before that included, the way it looks then."""
