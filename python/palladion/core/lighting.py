@@ -20,7 +20,8 @@ from palladion.ir import schema_fb as fb
 # takes the edge alone.
 #
 # None of the three reaches what faces away from them all: the underside of a thing, seen as a camera goes round it, which
-# a floor would light. For it there is ROUND, a colour and the lux of a fill from all round, darker where things are close.
+# a floor would light. For it there is ROUND, the colour and the lux of an environment. It arrives everywhere, also where
+# things are close, unless DEFAULT_SKY_SHADOWS: every 3D scene without lamps has it, and darkening it takes 1 to 8 ms a frame.
 # Less than about .15 leaves a black that is read as a hole; at .3 the shaded side of a surface loses its shape.
 LAMPS = (("key", -141.0, 57.0, 2.5, (1.4, 1.4), (1.0, 0.94, 0.86), 4.0, True),
          ("rim", 110.0, 20.0, 2.5, (1.5, 0.6), (0.50, 0.70, 1.0), 1.7, False),
@@ -104,7 +105,7 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) ->
         lamp.color = color
         out.append(lamp.aim(middle, illuminance=lux))
     if fill != 0:
-        lamp = N.Light(kind="fill", key=KEY + "round")
+        lamp = N.Light(kind="environment", key=KEY + "round")
         lamp.color, lamp.illuminance = ROUND
         out.append(lamp)
     for lamp in out:

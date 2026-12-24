@@ -7,7 +7,7 @@ import math
 import pytest
 
 import palladion.expr as E
-from palladion.core import Camera, Group, Light, Path, Scene, Surface, Tracker
+from palladion.core import Camera, Group, Light, Path, Scene, Surface, Tracker, lighting
 from palladion.core.lighting import KEY
 from palladion.core.tests.test_compiling import SQUARE
 from palladion.ir import container
@@ -180,15 +180,18 @@ def test_the_lamps_fit_what_the_camera_first_sees():
     assert set_of(1.0, (0.0, 0.0, 0.0), behind) == one
 
 
-def test_the_key_alone_casts_shadows():
+@pytest.mark.parametrize("darkened", [False, True])
+def test_the_key_alone_casts_shadows_and_the_light_from_all_round_as_an_environment_does(monkeypatch, darkened):
+    monkeypatch.setattr(lighting, "DEFAULT_SKY_SHADOWS", darkened)
     s = Scene()
     s.add(Camera(), surface())
     casts = {}
     for n in lamps(s):
         light = fb.Light()
         light.Init(n.Kind().Bytes, n.Kind().Pos)
-        casts[n.Key().decode()] = light.Kind() == fb.LightKind.Rectangle and light.CastsShadows()
-    assert casts == {KEY + "key": True, KEY + "rim": False, KEY + "fill": False, KEY + "round": False}
+        casts[n.Key().decode().removeprefix(KEY)] = light.Kind(), light.CastsShadows()
+    panel = fb.LightKind.Rectangle
+    assert casts == {"key": (panel, True), "rim": (panel, False), "fill": (panel, False), "round": (fb.LightKind.Environment, darkened)}
 
 
 def test_the_lamps_fit_the_whole_of_a_surface_that_create_uncovers():
