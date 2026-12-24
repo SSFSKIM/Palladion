@@ -229,8 +229,9 @@ class Drawings(Posed):
         self._free = moved
         size = max(np.ptp(np.concatenate([list(p.values()) for p in self._keys.places.values()]), axis=0).max(), 1e-3)
         sets = [self._weights, *(late for *_, late in self._late)]
-        for h, d, verbs, pts, M, t in self._paths:
-            o = self._keys.outline(d, verbs, pts, late=[names for names, *_ in self._late], hands=moved, tolerance=min(TOLERANCE, size / 21600))
+        made = [o for d in self.names for o in self._keys.outlines(d, [(verbs, pts) for _, of, verbs, pts, *_ in self._paths if of == d], hands=moved,
+                                                                   late=[names for names, *_ in self._late], tolerance=min(TOLERANCE, size / 21600))]
+        for (h, d, _, _, M, t), o in zip(self._paths, made):
             columns, values = [], []
             for way, (g, e) in zip(o.ways, o.at):
                 w = sets[g][e].node.read("value", 0)
@@ -418,9 +419,13 @@ def _marks(marks, given: Mapping) -> dict:
 
 
 def _out_of_its_picture(d: Mobject) -> None:
-    """Takes a drawing out of the picture it is a part of."""
+    """Takes a drawing, or the parts one is put together of, out of the picture it is a part of."""
     from palladion.mobject.membership import owner_of
 
+    if d.node is None:
+        for m in d._submobjects:
+            _out_of_its_picture(m)
+        return
     top = owner_of(d)
     if top is not None and (holder := next((h for h in top.get_family() if any(m is d for m in h._submobjects)), None)) is not None:
         holder.remove(d)

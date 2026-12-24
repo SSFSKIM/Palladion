@@ -27,7 +27,7 @@ from palladion.core import Group, LinearPath, Tracker
 from palladion.core.linear import AT_REST, outline_columns
 from palladion.expr import eq, lift, where
 
-from .bend import TOLERANCE, Bendable, Marks, bendable, once
+from .bend import TOLERANCE, Bendable, Marks, bendables, once
 
 Place = Sequence[float]
 
@@ -117,6 +117,11 @@ class DrawnKeys:
         """One outline of a drawing, in the marks' space, ready to follow the weights. `late`: sets of marks that take
         weights of their own. `hands`: the marks that are moved by hand besides, as far as `reach` (a quarter of the marks'
         spread unless given)."""
+        return self.outlines(drawing, [(verbs, points)], late=late, hands=hands, reach=reach, tolerance=tolerance)[0]
+
+    def outlines(self, drawing: str, of: Sequence[tuple], *, late: Sequence[Iterable[str]] = (), hands: Sequence[str] = (),
+                 reach: float | None = None, tolerance: float = TOLERANCE) -> list["DrawnOutline"]:
+        """`outline` of many, (verbs, points) each, worked out together."""
         bend, own = self._bends[drawing], self.shown(drawing)
         groups = [frozenset(g) for g in late]
         for g in (*groups, frozenset(hands)):
@@ -125,20 +130,17 @@ class DrawnKeys:
         for a, g in enumerate(groups):
             if any(g & h for h in groups[:a]):
                 raise ValueError("a mark comes late in one way: it is in two of the sets")
-        of = np.array([next((g + 1 for g, names in enumerate(groups) if m in names), 0) for m in own])
+        when = np.array([next((g + 1 for g, names in enumerate(groups) if m in names), 0) for m in own])
         others = [e for e in self.names if e != drawing]
-        moves = [np.where(of[:, None] == g, self.moves(drawing, e), 0) for g in range(len(groups) + 1) for e in others]
+        moves = [np.where(when[:, None] == g, self.moves(drawing, e), 0) for g in range(len(groups) + 1) for e in others]
         held = [(m, own.index(m)) for m in hands if m in own]
         reach = bend.spread / 4 if reach is None else reach
         by_hand = [np.eye(len(own))[k][:, None] * (np.array(way) * reach) for _, k in held for way in ((1, 0), (0, 1))]
         whole = [sum(moves[g * len(others) + e] for g in range(len(groups) + 1)) for e in range(len(others))]
-        b = bendable(verbs, points, bend, moves=[m for m in (*moves, *whole, *by_hand) if np.any(m)], tolerance=tolerance)
-        columns, at = [], []
-        for i, m in enumerate(moves):
-            if np.any(m):
-                columns.append(b.weights @ m)
-                at.append((i // len(others), others[i % len(others)]))
-        return DrawnOutline(drawing, b, columns, at, {m: b.weights[:, k] for m, k in held}, frozenset(hands))
+        going = [(i, m) for i, m in enumerate(moves) if np.any(m)]
+        at = [(i // len(others), others[i % len(others)]) for i, _ in going]
+        return [DrawnOutline(drawing, b, [b.weights @ m for _, m in going], at, {m: b.weights[:, k] for m, k in held}, frozenset(hands))
+                for b in bendables(of, bend, moves=[m for m in (*moves, *whole, *by_hand) if np.any(m)], tolerance=tolerance)]
 
 
 @dataclass(frozen=True)
