@@ -315,17 +315,18 @@ def settle_shadows(scene) -> None:
     while stack:
         nodes.append(n := stack.pop())
         stack.extend(n.children)
+    thrown_by, drawn_for = ({id(n): v for n, v in d.items()} for d in (_THROWN, _STANDS))  # by identity: a node may have no hash
     on, after = {id(n) for n in nodes}, {}
     for n in nodes:
-        if (of := _STANDS.get(n)) is not None and (source := of[0]()) is not None:
+        if (of := drawn_for.get(id(n))) is not None and (source := of[0]()) is not None:
             after.setdefault(id(source), []).append((n, None if of[1] is None else of[1]()))
     for n in nodes:
-        thrown = [s for s in _THROWN.get(n, ()) if id(s.node) in on]
+        thrown = [s for s in thrown_by.get(id(n), ()) if id(s.node) in on]
         more, seen = [n], {id(n)}
         for x in more if thrown else ():
             for stand, then in after.get(id(x), ()):
                 for y in (stand, then):
-                    if y is not None and id(y) not in seen and not (y is then and any(id(s.node) in on for s in _THROWN.get(y, ()))):
+                    if y is not None and id(y) not in seen and not (y is then and any(id(s.node) in on for s in thrown_by.get(id(y), ()))):
                         seen.add(id(y))
                         more.append(y)
         for s in thrown:
