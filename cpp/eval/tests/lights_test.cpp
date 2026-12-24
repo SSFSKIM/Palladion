@@ -74,8 +74,10 @@ TEST(Lights, APackageThatStatesNoneOfItHoldsWhatItDid) {
   EXPECT_EQ(of(*l.values()->Get(0)->direction()), (Floats{0, 0, 1}));
   EXPECT_EQ(l.values()->Get(0)->strength(), 3);
   const S::SkyValue& sky = *t.sky()->values()->Get(0);
-  for (const S::Vec3f& side : {sky.overhead(), sky.horizon(), sky.ground()}) EXPECT_EQ(of(side), (Floats{0.75, 0.75, 1}));
-  EXPECT_EQ(t.fill(), nullptr);
+  // What things send on of it is a fill; the two are what it was.
+  const double open = 1 - kSkySentOn;
+  for (const S::Vec3f& side : {sky.overhead(), sky.horizon(), sky.ground()}) EXPECT_EQ(of(side), (Floats{float(0.75 * open), float(0.75 * open), float(open)}));
+  EXPECT_EQ(of(*t.fill()->values()->Get(0)), (Floats{float(0.75 * kSkySentOn), float(0.75 * kSkySentOn), float(kSkySentOn)}));
   EXPECT_EQ(root(bytes).view()->look(), S::Look::Film);
   EXPECT_TRUE(t.draws()->Get(0)->casts_shadows());
 }
@@ -209,6 +211,51 @@ TEST(Lights, APanelFillsByWhatOfItReachesTheSurfaces) {
   for (double away = 2; away < 5; away += .001) EXPECT_NEAR(from(away), from(away + .001), 1e-4);
   EXPECT_LE(lands({true, {}, 1000, {}, .001}, {0, 0, .01}, {0, 0, -1}, false), 1 / 1000.) << "never more than there is";
   EXPECT_EQ(lands({true, {}, 0, {}, 0}, {0, 0, 1}, {0, 0, -1}, false), 0);
+}
+
+// In the open an environment is what is stated and so is a sky, whose underside gets no less than what things send on of its
+// mean; where all of the sky is shut out, that is left.
+TEST(Lights, WhatThingsSendOnOfTheSkyIsAFill) {
+  const Floats overhead{0.4, 0.62, 1}, horizon{0.72, 0.84, 1};
+  for (const bool sky : {false, true})
+    for (const float below : {0.9f, 0.02f}) {
+      Package s;
+      stage(s);
+      const auto n = s.light(0, sky ? K::Sky : K::Environment);
+      s.base(n, P::LightColor, constant({overhead[0], overhead[1], overhead[2]}));
+      if (sky) s.base(n, P::HorizonColor, constant({horizon[0], horizon[1], horizon[2]})), s.base(n, P::GroundColor, constant({below, below, below}));
+      s.base(n, P::Illuminance, constant({2}));
+      const auto b = build(s);
+      ASSERT_TRUE(b);
+      const auto bytes = frame(*b);
+      const S::Tier1Section& t = *root(bytes).tier1();
+      const S::SkyValue& open = *t.sky()->values()->Get(0);
+      const Floats shut = of(*t.fill()->values()->Get(0));
+      EXPECT_EQ(t.fill()->lean(), nullptr);  // the same on all sides
+      for (std::size_t k = 0; k < 3; ++k) {
+        const float mean = sky ? (overhead[k] + horizon[k]) / 2 + below : 2 * overhead[k];  // twice it, of 2 lux
+        EXPECT_FLOAT_EQ(shut[k], float(kSkySentOn) * mean);
+        EXPECT_GT(shut[k], 0);
+        const auto all = [&](const S::Vec3f& side) { return of(side)[k] + shut[k]; };
+        EXPECT_FLOAT_EQ(all(open.overhead()), std::max(2 * overhead[k], shut[k]));
+        EXPECT_FLOAT_EQ(all(open.horizon()), std::max(2 * (sky ? horizon : overhead)[k], shut[k]));
+        EXPECT_FLOAT_EQ(all(open.ground()), std::max(2 * (sky ? below : overhead[k]), shut[k]));
+      }
+    }
+  // Beside an automatic fill, which leans as the lamps shine, by its share of the two.
+  Package s;
+  stage(s);
+  s.base(s.light(), P::Illuminance, constant({8}));
+  s.light(0, K::Environment);
+  S::LightT& l = light_of(s, s.light(0, K::Fill));
+  l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(0.5, 0.5, 0.5), l.area = 20, l.middle = std::make_unique<S::Vec3>(0, 0, 0), l.reach = 1;
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto bytes = frame(*b);
+  const auto& fill = *root(bytes).tier1()->fill();
+  const double sent = 1 / std::numbers::pi;
+  EXPECT_FLOAT_EQ(of(*fill.values()->Get(0))[1], float(sent + kSkySentOn));
+  EXPECT_FLOAT_EQ(of(*fill.lean()->Get(0))[2], float(-kFillLean * sent / (sent + kSkySentOn)));
 }
 
 TEST(Lights, InkThrowsNoShadowWhateverHoldsIt) {
