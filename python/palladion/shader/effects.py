@@ -1,4 +1,4 @@
-"""`ShaderEffect` and `ShaderTexture` (C12 N6): objects without a place, as a `ValueTracker` is, whose values are the fields
+"""`ShaderEffect`, `ShaderMaterial` and `ShaderTexture` (C12 N6): objects without a place, as a `ValueTracker` is, whose values are the fields
 of a Slang type's `Params`. A field that holds numbers is a tracker over a node of its own (`core/shaders.py`), one for each
 row of a matrix, so whatever moves a tracker moves it. Pictures, textures and samplers hold for the whole film."""
 
@@ -78,7 +78,7 @@ def _rows(value, what: str) -> tuple[str, list[tuple]]:
 
 
 class _Shader(Mobject):
-    """What an effect and a texture share."""
+    """What an effect, a material and a texture share."""
 
     def __init__(self, file, type_name: str, values, fields: dict, *, key, **core):
         cls = type(self).__name__
@@ -103,14 +103,16 @@ class _Shader(Mobject):
                 textures[name] = source.checked(value, what)
             elif isinstance(value, ShaderSampler):
                 samplers[name] = value._core
-            elif isinstance(value, ShaderEffect):
-                raise TypeError(f"{what}: an effect is done to a picture; what a shader reads is a ShaderTexture")
+            elif isinstance(value, _Shader):
+                raise TypeError(f"{what}: {'an effect is done to a picture' if isinstance(value, ShaderEffect) else 'a material is what a surface is made of'}"
+                                "; what a shader reads is a ShaderTexture")
             else:
                 kinds[name], given = _rows(value, what)
                 rows[name] = tuple(_Row(name, k, r) for k, r in enumerate(given))
         super().__init__(Shader(made, type_name, *(r.node for of in rows.values() for r in of), textures=textures,
                                 samplers=samplers, key=key, type_name=cls, label=type_name, **core))
         self.__dict__.update(_kinds=kinds, _reads=reads, fields=rows)
+        self.node._from = self  # of a surface's node, the material an author gave it
 
     # The reach of an effect: the node's own value (`tracker.py`).
     _get_tracked, _set_tracked = ValueTracker._get_tracked, ValueTracker._set_tracked
@@ -151,6 +153,7 @@ class _Shader(Mobject):
         """One with fields of its own; the textures it reads are the same ones."""
         new = super().copy()
         new.__dict__["_reads"] = self._reads
+        new.node._from = new
         return new
 
     def set(self, values=None, **fields):
@@ -257,6 +260,27 @@ class ShaderEffect(_Shader):
         return new
 
 
+class ShaderMaterial(_Shader):
+    """What a 3D surface is made of, by a shader of your own: `type_name`, an ISurfaceMaterial of the Slang file `file`, which
+    is found from the script's directory. It gives each point its colour, how much of it is metal, how rough it is, the light
+    it sends out and the way it faces; the engine lights it, shadows it and blurs it as it does its own.
+
+        marble = P.ShaderMaterial("look.slang", "Marble", grain=.4, vein="#6b7a8f")
+        scene.add(P.Sphere(material=marble), P.Torus(material=marble))
+        scene.play(marble.animate.set(grain=.8))
+
+    Any solid, `Mesh`, `ParametricSurface` or part of a `Model` takes one, as `material=` or later as `surface.material`, and
+    many may share it: a field that moves then moves on all of them, and one that should go its own way takes a `copy()`. The
+    fields are given and animated as a `ShaderEffect`'s.
+
+    It is the whole look: a surface that wears one takes no `color_by=`, no image, no `roughness=`. A `color=` beside it is the
+    one colour that the light it throws back onto its neighbours has; left out, that is the mean of the material's colours.
+    The surface keeps its shape and its shadow, and is opaque."""
+
+    def __init__(self, file, type_name: str, *, values=None, key: str | None = None, **fields):
+        super().__init__(file, type_name, values, fields, key=key, material=True)
+
+
 class _On:
     """An effect of a scene's picture: whether it is on at the script's line, and once it has come or gone at a moment,
     the tracker that says so."""
@@ -273,7 +297,8 @@ def turn(scene, effects, on: bool) -> None:
     for e in effects:
         if not isinstance(e, ShaderEffect) or is_view(e):
             raise TypeError(f"{what} takes ShaderEffects, not {type(e).__name__}" + (
-                ": give it to the effect that reads it, as the field that is a Tex2D" if isinstance(e, ShaderTexture) else ""))
+                ": give it to the effect that reads it, as the field that is a Tex2D" if isinstance(e, ShaderTexture) else
+                ": give it to a surface, as its material=" if isinstance(e, ShaderMaterial) else ""))
         if not on and not (id(e) in held and held[id(e)].on):
             raise ValueError(f"{what}: {e!r} is not on this scene's camera here")
         for n in _makers(e.node):
@@ -316,7 +341,10 @@ def refuse_as_object(what: str, mobjects) -> None:
             raise TypeError(f"{what}({m!r}): an effect is done to the picture: `scene.camera.add_effects(effect)`, "
                             "`scene.camera.remove_effects(effect)`")
         if isinstance(m, ShaderTexture):
-            raise TypeError(f"{what}({m!r}): a texture draws nothing: give it to the ShaderEffect that reads it")
+            raise TypeError(f"{what}({m!r}): a texture draws nothing: give it to the shader that reads it")
+        if isinstance(m, ShaderMaterial):
+            raise TypeError(f"{what}({m!r}): a material draws nothing of its own: give it to a surface, "
+                            "`P.Sphere(material=...)`, and add that")
 
 
 def _makers(node) -> list:

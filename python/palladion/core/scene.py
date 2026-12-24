@@ -1104,9 +1104,10 @@ class _Emitter:
                 fb.ParametricSurfaceAddVSamples(b, n.samples[1])
                 st, src = fb.SurfaceSource.ParametricSurface, fb.ParametricSurfaceEnd(b)
             else:
-                # What images lie by, where there are some: the same mesh without any keeps its bytes.
+                # What images and a shader lie by, where there are some: the same mesh without any keeps its bytes.
                 by_normal = [m for m in n.maps if m.kind == "normal"]
-                skin = (n.uvs, n.uvs2, n.tangents if by_normal else None) if n.maps else (None, None, None)
+                laid = n.maps or n.shader is not None
+                skin = (n.uvs, n.uvs2, n.tangents if by_normal or n.shader is not None else None) if laid else (None, None, None)
                 made = bool(by_normal and n.tangents is None and (n.uvs, n.uvs2)[by_normal[0].uv_set] is not None)
                 # of arrays that the scene's nodes keep alive
                 shared = (*map(id, n.mesh), *(a is not None and id(a) for a in skin), made and by_normal[0].uv_set + 1)
@@ -1126,6 +1127,8 @@ class _Emitter:
                 fb.MeshResourceAddData(b, fb.CreateResourceRef(b, r))
                 st, src = fb.SurfaceSource.MeshResource, fb.MeshResourceEnd(b)
             by = self.color_by(n.color_by) if n.color_by is not None else None
+            if n.shader is not None and id(n.shader) not in self.node_index:
+                raise SceneInvalid(self._absent("the material of a surface", n.shader), n.site)
             maps = None
             if n.maps:
                 each = []
@@ -1165,6 +1168,8 @@ class _Emitter:
                 fb.SurfaceAddMaps(b, maps)
                 if n.cut:
                     fb.SurfaceAddCut(b, n.cut)
+            if n.shader is not None:
+                fb.SurfaceAddShader(b, self.node_index[id(n.shader)])
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Camera):
             fb.CameraStart(b)

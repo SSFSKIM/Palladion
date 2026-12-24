@@ -11,6 +11,7 @@
 
 #include "id_step.h"
 #include "palladion/graph/graph.h"
+#include "palladion/graph/today.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/view3d/lit.h"
@@ -350,8 +351,10 @@ void record(RecordContext& c, const Impl& im) {
   const Layout l = layout_of(c, c.sizes, im.cls);
   const U at = c.template_index + (c.template_index >= Handles && node.inputs.at(Textures).empty() ? 1 : 0);
   if (at == WriteAddresses) return id_step::record_addresses(c, c.pipelines[CsAddresses]);
-  if (at == Initialize) return c.list.copy(c.pass, 0, 0, l.runs);
-  if (at == Keep) return c.list.copy(c.pass, 0, 0, kHead + (l.codes.size() + kTold) * sizeof(U));
+  if (at == Initialize || at == Keep) {
+    c.list.copy(c.pass, 0, 0, at == Keep ? kHead + (l.codes.size() + kTold) * sizeof(U) : l.runs);
+    return;
+  }
   std::vector<gpu::Pin> pins;
   if (at == Shade && d.shaders().residents()) pins = d.shaders().residents()->pin(c);  // whose handles lie in Work
   auto* e = c.open();
@@ -442,7 +445,7 @@ FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_
 void add_materials(Registry& r, std::shared_ptr<const package::Package> package) {
   const auto wears = [](const package::Shader& s) { return s.point == S::ShaderPoint::SurfaceMaterial; };
   if (!package || !r.kind(view3d::kMaterials) || std::ranges::none_of(package->shaders(), wears)) return;
-  const gpu::DeviceClass cls = gpu::DeviceClass::VulkanCore;
+  constexpr gpu::DeviceClass cls = gpu::DeviceClass::VulkanCore;
   for (const char* kind : {view3d::kMaterials, view3d::kWideMaterials}) {
     Impl im{package, std::vector<std::int64_t>(package->shaders().size(), -1), cls};
     Implementation i;
@@ -450,7 +453,7 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package)
     i.id = "materials.points";
     i.classes = {cls};
     std::vector<std::string> texels;
-    for (int f = int(S::TexelFormat::MIN); f <= int(S::TexelFormat::MAX); ++f) texels.push_back(std::string(package_texel_kind(S::TexelFormat(f))) + ".v1");
+    for (int f = int(S::TexelFormat::MIN); f <= int(S::TexelFormat::MAX); ++f) texels.push_back(std::string(graph::package_texel_kind(S::TexelFormat(f))) + ".v1");
     i.forms = {view3d::kMaterialsForm, "", {r.implementation(view3d::kSurfaces, "surfaces.ids")->forms.inputs.at(0), {view3d::kSurfacesForm}, texels}};
     auto& x = i.exec;
     x.modules = {view3d::shaders::addresses(), view3d::shaders::find_materials()};
@@ -464,9 +467,9 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package)
     }
     x.plan = plan;
     x.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{0, rest_room(c) * 16}}; };
-    x.sizes = [cls](const SizeContext& c) { return sizes(c, cls); };
-    x.fits = [cls](const FitContext& c) { return fits(c, cls); };
-    x.cpu = [cls](const CpuContext& c) { cpu(c, cls); };
+    x.sizes = [](const SizeContext& c) { return sizes(c, cls); };
+    x.fits = [](const FitContext& c) { return fits(c, cls); };
+    x.cpu = [](const CpuContext& c) { cpu(c, cls); };
     x.record = [shared = std::make_shared<const Impl>(std::move(im))](RecordContext& c) { record(c, *shared); };
     x.judge = judge;
     std::string error;

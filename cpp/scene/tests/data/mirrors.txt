@@ -26,7 +26,9 @@ progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
 facts_through_reads	96f52c4618a2869465d7f670be122c69
 # N1 D2 read (c12/n1-eval-open): read_graph orders its steps through earliest_ready_order, the heap's order exactly,
 # and walks only the roots that reach a read; every edge, every step's reads and the order are the same.
-read_graph	fce476b7d878f15faca6b0617a2e4dde
+# N6 (schema 52): a surface's gradient step also waits for the values of its material's shader (gradient_follows names
+# them); nothing it reads moves a surface or thins it, so what changes_of asks of a step's paint stands.
+read_graph	4175758223280c9ce971aa3bf969c1ea
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

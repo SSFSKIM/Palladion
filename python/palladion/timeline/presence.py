@@ -29,7 +29,7 @@ from bisect import bisect_left
 from dataclasses import dataclass, field
 from functools import cmp_to_key
 
-from palladion.core import Node
+from palladion.core import Node, Surface
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -1843,7 +1843,8 @@ class PresenceMixin:
 
     def trackers(self) -> None:
         """Puts on the scene every value tracker the scene reads or animates that is not on
-        it: a tracker has no geometry and no presence, and a read names a node of the scene.
+        it: a tracker has no geometry and no presence, and a read names a node of the scene. A
+        shader that a surface is made of is one.
         Then keeps every other node the scene reads that nothing puts on it, off
         (`_keep_read_node`)."""
         from palladion.core import Shader, Tracker
@@ -1852,10 +1853,10 @@ class PresenceMixin:
         # its values (a followed centre); its clips are the camera's changes, already among extra_exprs
         mine = [] if view is None else _stated_exprs(view)
         if self.only is not None:  # those of what the frame reaches (`oneframe.py`)
-            stack = [r.node for r in self.only.reads()]
+            stack = [r.node for r in self.only.reads()] + _materials(self.only.reached.nodes.values())
         else:
             reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
-            stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
+            stack = [r.node for r in reads] + [n for n, _ in self.touched.values()] + _materials(_subtree(self.core.root))
         seen, others, trackers = set(), [], []
         while stack:
             n = stack.pop()
@@ -2240,6 +2241,11 @@ def _changes(target, memo: dict) -> bool:
                 any(_varies(e, memo) is not None for e in _stated_exprs(x)) for x in scope)
     memo[key] = answer
     return answer
+
+
+def _materials(nodes) -> list:
+    """The shaders that surfaces among `nodes` are made of."""
+    return [n.shader for n in nodes if isinstance(n, Surface) and n.shader is not None]
 
 
 def _reads_in_scene(root: Node, extra) -> list:
