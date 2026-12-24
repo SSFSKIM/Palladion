@@ -38,7 +38,7 @@ class SurfaceHandle(Mobject):
         if node.mesh is not None:
             return node.mesh[0].reshape(-1, 3)
         components = self.__dict__.get("_whole", node.components)
-        if any(c.has_time for c in components):  # a tracker's value, another object's place, the time
+        if any(c.has_time for c in components[:3]):  # a tracker's value, another object's place, the time
             raise TypeError(f"{self!r} changes shape as the scene plays, so it has no one place or size: read it at each "
                             "moment, `surface.live.get_center()`, or place things by numbers")
         kept = self.__dict__.get("_grid_points")
@@ -184,7 +184,7 @@ def grid_points(node, components=None) -> np.ndarray:
     over = _Over([u, v], {})
     with np.errstate(all="ignore"):
         points = np.stack([np.broadcast_to(np.asarray(over.value(c, None), float), u.shape)
-                           for c in components or node.components], 1)
+                           for c in (components or node.components)[:3]], 1)
     return points[np.isfinite(points).all(1)]
 
 
@@ -202,14 +202,20 @@ def refuse_lines(message: str):
     raise DiagnosticError("SURFACE_LINES_INVALID", message, file, line)
 
 
-def _value(color_by, what: str) -> str:
-    """`color_by` as a ColorBy's value."""
+def _value(node, color_by, what: str) -> str:
+    """`color_by` as a ColorBy's value; `node` gets the numbers it stands for."""
     if isinstance(color_by, str) and color_by in _AXES:
         return _AXES[color_by]
-    if callable(color_by):
-        _refuse(f'{what}(color_by=<function>): a surface is coloured by its "height", "x" or "y" so far, not by a '
-                "function: write one of those")
-    _refuse(f'{what}(color_by={color_by!r}): write "height", "x" or "y"')
+    if callable(color_by) and node.mesh is None:
+        number = X.trace(color_by, 2)
+        if len(number) != 1:
+            _refuse(f"{what}(color_by=<function>): one number for each u and v, and this gives {len(number)}")
+        node.components = (*node.components[:3], *number)
+        return "formula"
+    if node.mesh is not None and node.values is not None:
+        return "vertex"
+    _refuse(f'{what}(color_by={color_by!r}): write "height", "x" or "y", ' +
+            ("a function of u and v that gives a number" if node.mesh is None else "or a number for each vertex"))
 
 
 def surface_color(node, what: str, *, color, default, color_by, palette, color_range, closes=(False, False)) -> None:
@@ -229,7 +235,7 @@ def surface_color(node, what: str, *, color, default, color_by, palette, color_r
     if color is not None:
         node.base_color = srgb_to_linear(_color(color))
         return
-    value = _value(color_by, what)
+    value = _value(node, color_by, what)
     try:
         stops, pairs = palette_stops(DEFAULT_PALETTE if palette is None else palette)
     except (ValueError, TypeError) as e:

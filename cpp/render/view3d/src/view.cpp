@@ -126,9 +126,19 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     abi::ImageHead head{};
     if (draws[on.draw].kind == scene::Draw3::Kind::Mesh) {
       const PackedMesh::Skin& skin = meshes_[on.draw].skin;
-      head.uv[0] = skin.uv, head.uv[1] = skin.uv2, head.tangent = skin.tangent;
+      head.uv[0] = skin.uv, head.uv[1] = skin.uv2, head.tangent = skin.tangent, head.color = skin.color;
     } else {
       head.across = draws[on.draw].kernel.u_samples, head.down = draws[on.draw].kernel.v_samples;
+    }
+    head.lines = draws[on.draw].lines.has_value();
+    if (const auto& by = draws[on.draw].color_by; by && by->value > schema::SurfaceValue::Z) {
+      if (by->value == schema::SurfaceValue::Vertex) {
+        head.value = meshes_[on.draw].skin.value, head.stride = 1;
+      } else if (const auto* s = view3d.surface(on.draw)) {  // after the surface's own streams, laid out as they are
+        head.value = std::uint32_t(s->layout.bytes() / 4), head.stride = expr::abi::kStreamFloats;
+      }
+      const auto place = scene::value_place(*by);
+      head.scale = place[0], head.shift = place[3];
     }
     heads_.emplace_back(on.first, head);
     std::uint32_t entry = on.first;

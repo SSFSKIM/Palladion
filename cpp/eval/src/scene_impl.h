@@ -172,6 +172,7 @@ struct TrackEval {
 struct KernelInfo {
   ir::Hash hash;
   std::array<std::uint32_t, 3> outputs{};  // x, y, z in the kernel's graph
+  std::uint32_t value = kNone;             // there too, the number its colour follows (SurfaceValue::Formula)
   /// The kernel's Time and Read leaves in node order: kTimeLeaf, or kReadLeaf | the
   /// read's index in the scene (C3 AD6); in the kernel its index is its place here.
   std::vector<std::uint32_t> leaves;
@@ -277,8 +278,10 @@ struct NodePrep {
     float low = 0, high = 0;
     std::vector<std::pair<float, std::array<float, 3>>> stops;  // place, sRGB-encoded colour
     S::Interpolation interpolation = S::Interpolation::OkLab;
+    std::shared_ptr<const Program> formula;  // over (u, v), of SurfaceValue::Formula
   };
   std::shared_ptr<const ColorByPrep> color_by;
+  bool vertex_colors = false;  // its mesh has a colour at each vertex
   /// Thin lines on a ParametricSurface (package.fbs SurfaceLines): how many, sRGB-encoded with straight alpha, frame units.
   struct LinesPrep {
     std::uint32_t u = 0, v = 0;

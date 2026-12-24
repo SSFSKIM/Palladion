@@ -409,6 +409,8 @@ def _mean_color(start: _Start, n: N.Surface) -> np.ndarray:
         for m in n.maps:
             if m.kind == "color":
                 mean = mean * mean_light(m.paint.node.pixels, m.alpha, n.cut)
+        if n.colors is not None:
+            mean = mean * n.colors.reshape(len(n.mesh[0]) // 3, -1)[:, :3].mean(axis=0)
     if share > 0:
         stops = np.array([c for c, _ in n.color_by.stops])
         mean = mean + share * np.where(stops <= 0.04045, stops / 12.92, ((stops + 0.055) / 1.055) ** 2.4).mean(axis=0)
@@ -433,7 +435,7 @@ def _grid(n: N.Surface, cells: int = 8) -> tuple[np.ndarray, np.ndarray]:
         for v in np.linspace(*n.v_range, cells + 1):
             for u in np.linspace(*n.u_range, cells + 1):
                 here = _AtPoint(u, v)
-                points.append([float(here.at_start(c)) for c in n.components])
+                points.append([float(here.at_start(c)) for c in n.components[:3]])
     at = np.arange((cells + 1) ** 2).reshape(cells + 1, -1)
     a, b, c, d = (at[i:i - 1 or None, j:j - 1 or None].ravel() for i, j in ((0, 0), (0, 1), (1, 0), (1, 1)))
     return np.array(points), np.concatenate([np.stack([a, b, d], axis=1), np.stack([a, d, c], axis=1)])

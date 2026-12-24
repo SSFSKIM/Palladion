@@ -38,7 +38,7 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::FrameDescription& 
     for (const Member& m : g.members) {
       if (m.again) continue;
       const scene::Kernel& k = d.scene3->draws[m.draw].kernel;
-      p.entries.push_back({f->package_ ? f->package_->find(k.kernel, k.outputs) : nullptr, &k, m.layout, m.offset});
+      p.entries.push_back({f->package_ ? f->package_->find(k.kernel, outputs_of(d.scene3->draws[m.draw], m)) : nullptr, &k, m.layout, m.offset});
     }
     std::ranges::stable_sort(p.entries, {}, [](const Entry& e) { return e.surface ? e.surface->kernel : 0; });
     for (const Entry& e : p.entries) {

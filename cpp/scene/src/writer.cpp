@@ -2786,10 +2786,11 @@ std::optional<Draw3> Writer::draw3d(std::uint32_t i) {
     if (share == 1) d.material.base_color = {0, 0, 0, alpha};
     std::vector<GradientStop> stops;
     for (const auto& [place, rgb] : by.stops) stops.push_back({place, {rgb[0], rgb[1], rgb[2], 1}});
-    d.color_by = ValueColor{by.value, by.low, by.high, kept_list(make_stop_list(std::move(stops), by.interpolation, false)), share};
+    d.color_by = ValueColor{by.value, by.low, by.high, kept_list(make_stop_list(std::move(stops), by.interpolation, false)), share, p.kernel.value};
   }
   if (p.lines && p.lines->color[3] > 0 && d.kind == Draw3::Kind::Kernel)
     d.lines = SurfaceLines{p.lines->u, p.lines->v, p.lines->color, p.lines->width, {f32(clamp01(n[P::TrimStart][0])), f32(clamp01(n[P::TrimEnd][0]))}};
+  d.vertex_colors = p.vertex_colors;
   d.translucent = alpha < 1.0f;
   const bool unlit = p.domain == S::RadiometricDomain::DisplayReferred;
   for (std::size_t k = 0; k < p.maps.size(); ++k) {

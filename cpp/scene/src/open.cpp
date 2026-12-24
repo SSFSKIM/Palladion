@@ -67,6 +67,9 @@ std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
     if (n.geometry.kind != eval::NodeGeometry::Kind::Kernel) continue;
     Formula f{n.kernel.hash, {n.kernel.outputs.begin(), n.kernel.outputs.end()}};
     if (seen.insert(f).second) out.push_back(std::move(f));
+    if (n.kernel.value == eval::kNone) continue;
+    Formula number{n.kernel.hash, {n.kernel.value, n.kernel.value, n.kernel.value}};
+    if (seen.insert(number).second) out.push_back(std::move(number));
   }
   return out;
 }

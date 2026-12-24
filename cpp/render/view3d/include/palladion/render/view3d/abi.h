@@ -38,7 +38,11 @@ static_assert(sizeof(Addresses) == 128);
 struct ImageHead {
   std::uint32_t uv[2], tangent;  // in words from the draw's vertices
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
-  std::uint32_t pad[7];
+  std::uint32_t lines;           // whether SurfaceLines come after the images
+  std::uint32_t color;           // as uv: linear r, g, b and opacity at each corner, or 0
+  std::uint32_t value, stride;   // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
+  float scale, shift;            // which make its place in the colours of it
+  std::uint32_t pad;
 };
 struct SurfaceImage {
   float u[3], strength, v[3];

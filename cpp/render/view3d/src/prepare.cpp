@@ -352,7 +352,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   p.record_count += uint32_t(lists.size()) * kColourRecords;
   uint32_t entries = 0;
   for (uint32_t i = 0; i < s.draws.size(); ++i)
-    if (const auto& d = s.draws[i]; !d.maps.empty() || d.lines) {
+    if (const auto& d = s.draws[i]; !d.maps.empty() || says_more(d)) {
       p.images.push_back({i, p.record_count * kImagesARecord + entries});
       entries += uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0);
     }
@@ -421,7 +421,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
     }
     for (const auto& on : p.images) {
       for (const scene::SurfaceMap& m : s.draws[on.draw].maps) records[on.draw].meta[0] |= 1u << kImageKindsFrom << uint32_t(m.kind);
-      if (s.draws[on.draw].lines) records[on.draw].meta[0] |= kFlagLines;
+      if (says_more(s.draws[on.draw])) records[on.draw].meta[0] |= kFlagMore;
       records[on.draw].meta[0] |= on.first << kFirstImageFrom;
     }
 
@@ -526,7 +526,8 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
     (d.translucent ? p.translucent : p.opaque).push_back(i);
   }
   for (const exprnodes::Group& group : exprnodes::groups_of(s)) {
-    for (const exprnodes::Member& m : group.members) p.surfaces.push_back({m.draw, m.layout, p.surface_groups, m.offset});
+    for (const exprnodes::Member& m : group.members)
+      if (!m.value) p.surfaces.push_back({m.draw, m.layout, p.surface_groups, m.offset});
     ++p.surface_groups;
   }
   std::ranges::sort(p.surfaces, {}, &PreparedView::Surface::draw);

@@ -109,6 +109,7 @@ struct Roots {
           append_node(g, ps->x());
           append_node(g, ps->y());
           append_node(g, ps->z());
+          if (const S::ColorBy* c = s->color_by(); c && c->value() == S::SurfaceValue::Formula) append_node(g, c->formula());
         }
       }
       if (!g.empty()) geometry[i] = std::move(g);

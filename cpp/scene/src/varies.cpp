@@ -96,8 +96,9 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
           }
         } else if (const auto* sf = node->kind_as_Surface()) {
           if (const auto* ps = sf->source_as_ParametricSurface()) {
-            const std::uint32_t xyz[3] = {ps->x(), ps->y(), ps->z()};
-            time = own.of(xyz);
+            const auto* by = sf->color_by();
+            const std::uint32_t all[4] = {ps->x(), ps->y(), ps->z(), by && by->value() == schema::SurfaceValue::Formula ? by->formula() : ps->x()};
+            time = own.of(all);
           }
         }
       }

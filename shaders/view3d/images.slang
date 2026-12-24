@@ -1,14 +1,14 @@
 // What the images on a surface (package.fbs, SurfaceMap) make of it at a place of the picture: its colour and alpha, its
-// roughness and metalness, the way it faces, how much of the light from all sides arrives, and what it gives off; and the
-// lines on it (SurfaceLines). Every path that shades a triangle asks here.
+// roughness and metalness, the way it faces, how much of the light from all sides arrives, and what it gives off; the
+// lines on it (SurfaceLines); and the colours that its corners have, or that the numbers there stand for. Every path that shades a triangle asks here.
 //
 // A draw's images are entries among the draws' records (abi.h, ImageHead and SurfaceImage): the first is of what its
-// corners hold, and one follows for each kind in meta.x, in the order of the kinds, and one for the lines.
+// corners hold, and one follows for each kind in meta.x, in the order of the kinds, and one for the lines. A draw without images has the first one, too, where kFlagMore is set.
 #pragma once
 #include "corners.slang"
 #include "surface_image.slang"
-static const uint kImageKinds = 63u;  // of meta.x >> 2; meta.x >> 11 is the first entry, and between them are kFlagGlass, a free bit and kFlagLines (prepare.h)
-static const uint kFlagLines = 1024u;
+static const uint kImageKinds = 63u;  // of meta.x >> 2; meta.x >> 11 is the first entry, and between them are kFlagGlass, a free bit and kFlagMore (prepare.h)
+static const uint kFlagMore = 1024u;
 static const uint kCutKind = 32u;   // among them, 1 << ImageKind.Cut
 enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5 };
 
@@ -16,7 +16,11 @@ struct ImageHead {
     uint uv[2];          // the corners' u and v, in words from the draw's vertices: two sets
     uint tangent;        // likewise four a corner
     uint across, down;   // of a surface given as a formula, the samples of its grid instead; 0 for a mesh
-    uint pad[7];
+    uint lines;          // whether SurfaceLines come after the images
+    uint color;          // as uv: linear r, g, b and opacity at each corner, or 0
+    uint value, stride;  // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
+    float scale, shift;  // which make its place in the colours of it
+    uint pad;
 };
 
 struct SurfaceLines {
@@ -27,7 +31,7 @@ struct SurfaceLines {
     uint pad[3];
 };
 
-bool hasImages(DrawRec d) { return (d.meta.x & (kImageKinds << 2 | kFlagLines)) != 0u; }  // or lines
+bool hasImages(DrawRec d) { return (d.meta.x & (kImageKinds << 2 | kFlagMore)) != 0u; }  // or what else the entries say
 bool leansBy(DrawRec d) { return (d.meta.x >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
 bool isCut(DrawRec d) { return (d.meta.x >> 2 & kCutKind) != 0u; }
 
@@ -36,6 +40,7 @@ float2 cornerUv(ImageHead h, uint* vertices, uint i, uint set) {
     uint* at = vertices + h.uv[set] + 2u * i;
     return float2(asfloat(at[0]), asfloat(at[1]));
 }
+float4 cornerColour(uint* colours, uint i) { return float4(words3(colours + 4u * i), asfloat(colours[4u * i + 3u])); }
 // The way in which u grows, and the side on which v does.
 float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
     if (h.across != 0u) {  // from the samples on both sides
@@ -115,6 +120,19 @@ bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2
 
     SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> 11);
     const ImageHead head = *(ImageHead*)entry;
+    if (head.value != 0u) {
+        const float3 n = float3(asfloat(t.vertices[head.value + head.stride * t.at.x]), asfloat(t.vertices[head.value + head.stride * t.at.y]),
+                                asfloat(t.vertices[head.value + head.stride * t.at.z]));
+        const float at = saturate(dot(n, w) * head.scale + head.shift) * 255.0;
+        const uint i = min(uint(at), 254u);  // tier1_geometry.slang's colours: 256, four to a record
+        d.base.rgb = lerp(draws[d.meta.w + (i >> 2)].mvp[i & 3u].rgb, draws[d.meta.w + (i + 1u >> 2)].mvp[i + 1u & 3u].rgb, at - float(i));
+    }
+    if (head.color != 0u) {
+        const float4 c = cornerColour(t.vertices + head.color, t.at.x) * w.x + cornerColour(t.vertices + head.color, t.at.y) * w.y +
+                         cornerColour(t.vertices + head.color, t.at.z) * w.z;
+        d.base.rgb *= c.rgb;
+        if ((d.meta.x & 1u) != 0u) d.base.a *= c.a;
+    }
     bool leans = false;
     uint have = 2u;
     float2 uv = 0.0, ux = 0.0, uy = 0.0;
@@ -172,7 +190,7 @@ bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2
             default: break;
         }
     }
-    if ((d.meta.x & kFlagLines) != 0u) {  // a formula's, whose u and v are one set
+    if (head.lines != 0u) {  // a formula's, whose u and v are one set
         const SurfaceLines l = *(SurfaceLines*)((SurfaceImage*)draws + (d.meta.x >> 11) + 1 + countbits(d.meta.x >> 2 & kImageKinds));
         const float2 a = cornerUv(head, t.vertices, t.at.x, 0u), b = cornerUv(head, t.vertices, t.at.y, 0u) - a,
                      c = cornerUv(head, t.vertices, t.at.z, 0u) - a;

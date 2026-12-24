@@ -519,8 +519,8 @@ TEST(View3dPrepare, LinesOnASurfaceAreAnEntryAfterItsImages) {
   const auto p = prepare_view(*b.finish(), preset(), {});
   ASSERT_EQ(p.images.size(), 2u);
   EXPECT_EQ(p.images[1].first, p.images[0].first + 2);
-  EXPECT_EQ(p.records[0].meta[0], kFlagLines | p.images[0].first << kFirstImageFrom);
-  EXPECT_EQ(p.records[1].meta[0], kFlagLines | 1u << kImageKindsFrom | p.images[1].first << kFirstImageFrom);
+  EXPECT_EQ(p.records[0].meta[0], kFlagMore | p.images[0].first << kFirstImageFrom);
+  EXPECT_EQ(p.records[1].meta[0], kFlagMore | 1u << kImageKindsFrom | p.images[1].first << kFirstImageFrom);
   EXPECT_EQ(p.records[2].meta[0], 0u);
   for (const auto at : {p.images[0].first + 1, p.images[1].first + 2}) {
     abi::SurfaceLines l;

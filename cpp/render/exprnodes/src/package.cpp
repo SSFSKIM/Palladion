@@ -144,6 +144,9 @@ std::vector<SurfaceKey> surfaces_of(std::span<const std::shared_ptr<const scene:
       if (std::uint64_t(k.u_samples) * k.v_samples == 0) continue;
       SurfaceKey key{k.kernel, k.outputs};
       if (seen.insert(key).second) out.push_back(std::move(key));
+      if (!numbered(draw)) continue;
+      SurfaceKey number{k.kernel, std::vector<std::uint32_t>(3, draw.color_by->output)};
+      if (seen.insert(number).second) out.push_back(std::move(number));
     }
   }
   return out;

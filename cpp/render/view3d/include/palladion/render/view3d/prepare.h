@@ -18,8 +18,12 @@ namespace palladion::render::view3d {
 
 inline constexpr std::uint32_t kMaxLights = 8;
 // DrawRecord::meta[0]: two flags, a bit for each kind of image on the draw (1 << kImageKindsFrom + its kind), a third flag,
-// a free bit, a fourth flag, and from kFirstImageFrom on the first entry of its images and lines.
-inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kImageKindsFrom = 2, kFlagGlass = 256, kFlagLines = 1024, kFirstImageFrom = 11;
+// a free bit, a fourth flag, and from kFirstImageFrom on the first entry of its images, or of what
+// kFlagMore says there is: lines, a colour at each corner, or a number there that its colour follows (ImageHead).
+inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kImageKindsFrom = 2, kFlagGlass = 256, kFlagMore = 1024, kFirstImageFrom = 11;
+inline bool says_more(const scene::Draw3& d) {
+  return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
+}
 static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::MAX) < 8);
 
 // Shader records. The band and pool fields not known until recording are zero.
@@ -96,7 +100,7 @@ struct PreparedView {
   std::vector<std::uint32_t> colours;  // per 3D draw, its list's first record, or 0
   std::vector<DrawRecord> records;
 
-  // The draws with images or lines on them, and the first entry of each. What an entry holds of the image itself, and of where the
+  // The draws with images on them or kFlagMore, and the first entry of each. What an entry holds of the image itself, and of where the
   // corners' coordinates lie, only what reads the frame's content on the device knows: FrameData::put_images.
   struct Images {
     std::uint32_t draw, first;

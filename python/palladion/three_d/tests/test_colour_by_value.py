@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
+import palladion as P
 from palladion import BLUE, RED, Mesh, ParametricSurface, Scene
+from palladion import expr as X
 from palladion.expr import time
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -22,6 +25,10 @@ def color_by(*mobjects):
     s = Scene()
     s.add(*mobjects)
     s.wait(1)
+    return colors_in(s)
+
+
+def colors_in(s):
     c = fb.ScenePackage.GetRootAs(container.read(s.to_wire()).ir).Composition()
     for n in (c.Nodes(i) for i in range(c.NodesLength())):
         if n.KindType() == fb.NodeKind.Surface:
@@ -69,7 +76,7 @@ def test_one_colour_set_later_replaces_the_values():
     (dict(color_range=(1, 1)), "not the same one"),
     (dict(color_range=3), "two numbers"),
     (dict(color_by="depth"), '"height"'),
-    (dict(color_by=lambda u, v: u), "not by a function"),
+    (dict(color_by=lambda u, v: (u, v)), "one number for each"),
 ])
 def test_what_cannot_be_read_is_refused_at_the_line(kw, says):
     with pytest.raises(DiagnosticError) as e:
@@ -82,3 +89,31 @@ def test_every_palette_runs_from_0_to_1():
         stops, pairs = palette_stops(name)
         places = [p for _, p in stops]
         assert not pairs and places[0] == 0 and places[-1] == 1 and places == sorted(places)
+
+
+def test_a_function_of_u_and_v_is_the_number_a_surface_is_coloured_by():
+    follows = P.ValueTracker(1)
+    heat = P.ParametricSurface(lambda u, v: (u, v, 0), color_by=lambda u, v: u * follows.value + X.sin(v), palette="viridis")
+    assert heat.node.color_by.value == "formula" and len(heat.node.components) == 4 and heat.node.lines is not None
+    scene = P.Scene()
+    scene.add(heat)
+    scene.play(follows.animate.set_value(3))
+    c = colors_in(scene)
+    assert c.Value() == fb.SurfaceValue.Formula and c.Formula() != 0xFFFFFFFF and c.Automatic()
+    assert P.ParametricSurface(lambda u, v: (u, v, 0), color_by=lambda u, v: u).get_center() == pytest.approx((.5, .5, 0))
+
+
+def test_a_mesh_has_numbers_and_colours_at_its_vertices():
+    corners, faces = [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)]
+    warm = P.Mesh(corners, faces, color_by=[1, 2, 4])
+    assert warm.node.color_by.value == "vertex" and warm.node.values.tolist() == [1, 2, 4]
+    named, mixed = P.Mesh(corners, faces, vertex_colors=["#ffffff", P.BLACK, (1, 0, 0)]), P.Mesh(corners, faces, vertex_colors=np.eye(3, 4))
+    assert named.node.colors.tolist() == [1, 1, 1, 0, 0, 0, 1, 0, 0] and mixed.node.colors.shape == (12,)
+    assert named.node.base_color == (1, 1, 1)
+    scene = P.Scene()
+    scene.add(warm, named, mixed)
+    wire = container.read(scene.to_wire())
+    sizes = sorted((d.ValuesLength(), d.ColorsLength()) for d in (fb.MeshData.GetRootAs(r) for _, r in wire.resources) if d.PositionsLength() == 9)
+    assert sizes == [(0, 9), (0, 12), (3, 0)]
+    with pytest.raises(DiagnosticError, match="2 rows for 3 positions"):
+        P.Mesh(corners, faces, color_by=[1, 2])

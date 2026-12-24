@@ -98,7 +98,7 @@ std::string mesh_data_problem(std::span<const std::uint8_t> bytes) {
   bool ok = positions % 3 == 0 && (normals == 0 || normals == positions) && (uvs == 0 || uvs == 2 * vertices);
   const std::size_t values = mesh->values() ? mesh->values()->size() : 0, colors = mesh->colors() ? mesh->colors()->size() : 0;
   const std::size_t uvs2 = mesh->uvs2() ? mesh->uvs2()->size() : 0, tangents = mesh->tangents() ? mesh->tangents()->size() : 0;
-  ok = ok && (values == 0 || values == vertices) && (colors == 0 || colors == positions) && (uvs2 == 0 || uvs2 == 2 * vertices) &&
+  ok = ok && (values == 0 || values == vertices) && (colors == 0 || colors == positions || colors == 4 * vertices) && (uvs2 == 0 || uvs2 == 2 * vertices) &&
        (tangents == 0 || tangents == 4 * vertices);
   if (const auto* idx = mesh->indices()) {
     ok = ok && idx->size() % 3 == 0;
@@ -158,6 +158,7 @@ bool check_sampled_expressions(const S::ScenePackage& package, std::uint32_t cou
     if (ps == nullptr) continue;
     // The first Sampled node the surface's outputs reach, depth first.
     std::vector<std::uint32_t> stack{ps->x(), ps->y(), ps->z()};
+    if (const S::ColorBy* c = s->color_by()) stack.push_back(c->formula());  // kNone but where it is read
     std::vector<char> seen(nodes.size(), 0);
     std::uint32_t found = kNone;
     while (!stack.empty() && found == kNone) {

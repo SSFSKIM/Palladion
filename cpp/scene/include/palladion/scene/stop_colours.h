@@ -87,12 +87,12 @@ inline std::vector<std::array<float, 4>> linear_table(const StopList& list, floa
 }
 
 /// The place, from 0 to 1 between the ends of `c`, of the value at a point of the surface before its model, as the form
-/// f · (x, y, z, 1). A range of no width puts every value in the middle.
+/// f · (x, y, z, 1); of Formula and Vertex, of the point's own number in the place of x. A range of no width puts every value in the middle.
 inline std::array<float, 4> value_place(const ValueColor& c) {
   const double width = double(c.high) - double(c.low);
   std::array<float, 4> f{0, 0, 0, .5f};
   if (!(std::fabs(width) > 0)) return f;
-  f[std::size_t(c.value)] = float(1 / width);
+  f[c.value > schema::SurfaceValue::Z ? 0 : std::size_t(c.value)] = float(1 / width);
   f[3] = float(-double(c.low) / width);
   return f;
 }
