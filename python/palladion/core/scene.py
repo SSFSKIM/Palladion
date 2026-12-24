@@ -1166,6 +1166,8 @@ class _Emitter:
         if isinstance(n, N.Camera):
             fb.CameraStart(b)
             fb.CameraAddProjection(b, n.projection)
+            if n.frame_distance != 20.0:
+                fb.CameraAddFrameDistance(b, float(n.frame_distance))
             return fb.NodeKind.Camera, fb.CameraEnd(b)
         if isinstance(n, N.Glyph):
             alternates = None
@@ -1452,6 +1454,7 @@ class _Emitter:
         item = self.layout_table("LayoutItem", n.layout_item) if n.layout_item else None
         avoid = self.avoid(n) if n.avoid is not None else None
         order_by = self.order_by(n) if n.order_by else None
+        world = self.world(n) if n.world else None
         fb.NodeStart(b)
         fb.NodeAddId(b, 0)
         fb.NodeAddParent(b, parent)
@@ -1481,7 +1484,22 @@ class _Emitter:
             fb.NodeAddMaskKind(b, n.mask_kind)
         if order_by is not None:
             fb.NodeAddOrderBy(b, order_by)
+        if world is not None:
+            fb.NodeAddWorld(b, world)
         return fb.NodeEnd(b)
+
+    def world(self, n: N.Node) -> int:
+        """The ways `n` stands before the camera."""
+        b, out = self.b, []
+        for e in n.world:
+            fb.WorldLayerStart(b)
+            fb.WorldLayerAddStands(b, e.stands)
+            fb.WorldLayerAddLaidOutAt(b, fb.CreateTimeAnchor(b, e.at.kind, self.anchor_index(e.at, n)))
+            fb.WorldLayerAddAsSeen(b, e.as_seen)
+            fb.WorldLayerAddAnchor(b, fb.CreateVec2(b, *e.anchor))
+            fb.WorldLayerAddShutter(b, fb.LayerShutter.Blurred if e.blurred else fb.LayerShutter.Sharp)
+            out.append(fb.WorldLayerEnd(b))
+        return self.vector(fb.NodeStartWorldVector, out)
 
     def order_by(self, n: N.Node) -> int:
         """The nodes `n` can be drawn beside, by node index, and which side of each."""
@@ -1616,13 +1634,13 @@ class _Emitter:
                 self.b.PrependUOffsetTRelative(o)
         return self.b.EndVector()
 
-    def anchor_index(self, p: T.TimePoint, c: T.Constraint) -> int:
+    def anchor_index(self, p: T.TimePoint, c: T.Constraint | N.Node) -> int:
         if p.kind == 0:
             return 0
         table = self.cue_index if p.kind == 3 else self.interval_index
         if id(p.target) not in table:
             what = "cue" if p.kind == 3 else "interval"
-            raise SceneInvalid(f"a constraint names {'a' if p.kind == 3 else 'an'} {what} of another scene: name "
+            raise SceneInvalid(f"{'a constraint' if isinstance(c, T.Constraint) else _named(c)} names {'a' if p.kind == 3 else 'an'} {what} of another scene: name "
                                f"this scene's (`scene.{'cue' if p.kind == 3 else 'beat'}(...)`)", c.site)
         return table[id(p.target)]
 

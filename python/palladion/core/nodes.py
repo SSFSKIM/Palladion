@@ -225,7 +225,7 @@ class Tracked:
 @dataclass(frozen=True, eq=False)
 class ReadTarget:
     """What a Read leaf reads (C3 AD6; package.fbs Read): `node` by identity, a
-    channel ("property", "world", "anchor_box", "points_box"), the property id for
+    channel ("property", "world", "anchor_box", "points_box", "seen"), the property id for
     the property channel, a component, whether it is captured at the start of
     the clip whose expression holds it, and the node whose coordinates a world or box
     read answers in (Read.frame: `node` or an ancestor, by identity; None, the world)."""
@@ -255,7 +255,8 @@ class ReadTarget:
 
 
 READ_CHANNELS = {"property": fb.ReadChannel.Property, "world": fb.ReadChannel.World,
-                 "anchor_box": fb.ReadChannel.AnchorBox, "points_box": fb.ReadChannel.PointsBox}
+                 "anchor_box": fb.ReadChannel.AnchorBox, "points_box": fb.ReadChannel.PointsBox,
+                 "seen": fb.ReadChannel.Seen}
 
 
 def _takes_one_more(fn: Callable, n: int) -> bool:
@@ -416,6 +417,18 @@ def _copied_value(v):
     return v
 
 
+@dataclass(frozen=True)
+class WorldLayer:
+    """One way a node, with all under it, stands before the camera (package.fbs WorldLayer), laid out for the camera
+    of the moment `at` (a `timing.TimePoint`)."""
+
+    stands: int  # fb.Stands
+    at: object
+    as_seen: bool = False
+    anchor: tuple[float, float] = (0.0, 0.0)
+    blurred: bool = False
+
+
 class Node:
     """A composition node. Subclasses set `KIND`; `type_name` defaults to the class name."""
 
@@ -439,6 +452,8 @@ class Node:
     paint_order = Prop(P.Order, 1)  # beside a node (a value `beside` gives), or 0, its own place among its siblings
     stroke_scale = Prop(P.StrokeScale, 1)
     layer_opacity = Prop(P.LayerOpacity, 1)  # of the picture the node and its subtree make, as one
+    world_choice = Prop(P.WorldChoice, 1)  # which entry of `world` holds (k: the k-th), or 0, plain flat
+    distance = Prop(P.Distance, 1)  # from the camera an entry in the world was laid out for
 
     # How that picture meets what lies below it, what the node is to its parent, whether what it draws blends
     # among itself alone, and what of its mask counts (package.fbs Node). A node that states none writes none.
@@ -584,6 +599,10 @@ class Node:
                 return k
         self.order_by = (*self.order_by, entry)
         return len(self.order_by)
+
+    # -- before the camera (package.fbs Node.world) -------------------------------------
+    # The ways it stands there, of which `world_choice` picks one at a time.
+    world: tuple[WorldLayer, ...] = ()
 
     # -- as an item of a layout container (C3 V8) ------------------------------------
     # What the node states as an item of its parent flex or grid container (package.fbs
@@ -840,6 +859,13 @@ class Node:
         if which not in ("anchor", "points") or not 0 <= component < 6:
             raise ValueError('read_box("anchor" | "points", component 0-5)')
         return read(ReadTarget(self, f"{which}_box", P.Translation, int(component), bool(captured), frame))
+
+    def read_seen(self, component: int, *, captured: bool = False) -> Expr:
+        """How the node is seen (package.fbs ReadChannel.Seen): components 0-5 the map from the layout's
+        coordinates to the frame's, `(a x + c y + e, b x + d y + f)`, and 6 how far ahead of the eye it stands."""
+        if not 0 <= component < 7:
+            raise ValueError("how a node is seen has 7 components")
+        return read(ReadTarget(self, "seen", P.Translation, int(component), bool(captured)))
 
     # -- clips of progress and of the state at the start (C3 AD7) ---------------
     def progress(self, prop: str, fn: Callable, *, during, release: bool = False, site=None) -> Clip:
@@ -1985,6 +2011,11 @@ class Camera(Node):
     near = Prop(P.NearClip, 1)
     far = Prop(P.FarClip, 1)
     exposure = Prop(P.ExposureEv100, 1)
+    focus_distance = Prop(P.FocusDistance, 1)
+    aperture = Prop(P.Aperture, 1)
+    lens_shift = Prop(P.LensShift, 2)
+    # How far ahead of it the frame's units are true (package.fbs Camera.frame_distance).
+    frame_distance = 20.0
 
     def __init__(self, *children: Node, orthographic: bool = False, **kw):
         super().__init__(*children, **kw)
