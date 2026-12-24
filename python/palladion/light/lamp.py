@@ -573,6 +573,7 @@ class _Place:
         color = _own(self.node, "fill_color")
         out.color = tuple(_linear(c) for c in color)
         out.filled, out.of, out.site = True, self.node, self.node.site
+        out.key, self.node.key = self.node.key, None  # what the author named is the light
         return out
 
     def _turn(self, out: Light) -> None:
