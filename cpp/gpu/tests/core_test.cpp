@@ -1146,7 +1146,9 @@ TEST(Recording, ANullPointerThatTheEntryReadsIsRefusedByItsField) {
     using Push = std::array<uint64_t, 4>;
     enum How { Direct, NoGroups, Indirect, Draw, NoVertices, NoInstances, DrawIndirect };
     const auto run = [&](Pipeline& p, How how, Push push) {
-        auto r = f.d().record(f.admit(), g);
+        auto frame = f.admit();
+        EXPECT_FALSE(frame->stream(g.slots[args].key, 64).bytes.empty());
+        auto r = f.d().record(frame, g);
         Attachment to;
         to.use = 1;
         PassEncoder* e = how < Draw ? r->list(0)->compute(0) : r->list(1)->render(1, {&to, 1});
