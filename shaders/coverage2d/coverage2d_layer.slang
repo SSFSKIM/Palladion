@@ -26,11 +26,13 @@ float layerDot(float4 a, float4 b) { return ((a.x * b.x + a.y * b.y) + a.z * b.z
 // that hold still on both sides it holds an edge, which lies where the mean says; along a ramp it has a slope; and what is
 // between the two is some of each. A cell that is as one beside it is flat. All channels have one edge.
 float4 layerHeld(float4 c0, float4 c1, float4 c2, float4 c3, float4 c4, float t) {
-    const float4 d = c3 - c1, up = c2 - c1, on = c3 - c2, before = c1 - c0, behind = c4 - c3;
-    const float by = inverse(layerDot(d, d) + LAYER_STILL), both = layerDot(up, on) * by, moves = (layerDot(before, before) + layerDot(behind, behind)) * by;
+    const float4 d = c3 - c1, up = c2 - c1, before = c1 - c0, behind = c4 - c3;
+    const float by = inverse(layerDot(d, d) + LAYER_STILL), along = layerDot(up, d), far = layerDot(up, up), way = along * by;
+    const float both = (along - far) * by, beside = far - along * way;  // how far its colour is off those between the two
+    const float moves = ((layerDot(before, before) + layerDot(behind, behind)) + beside) * by;
     const float slope = min(8.0f * abs(both), 1.0f) * (0.25f * (t * t - t));
     const float edge = both >= 0.0f ? clamp(1.0f - 4.0f * moves, 0.0f, 1.0f) : 0.0f;
-    const float share = clamp(layerDot(on, d) * by, 0.0f, 1.0f), first = min(t, share), last = max(t - share, 0.0f);
+    const float share = clamp(1.0f - way, 0.0f, 1.0f), first = min(t, share), last = max(t - share, 0.0f);
     const float4 ramp = d * slope, step = (c1 * first + c3 * last) - c2 * t;
     return ramp + edge * (step - ramp);
 }

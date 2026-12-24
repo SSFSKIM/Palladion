@@ -43,11 +43,13 @@ Four less(const Four& a, const Four& b) { return {a[0] - b[0], a[1] - b[1], a[2]
 // that hold still on both sides it holds an edge, which lies where the mean says; along a ramp it has a slope; and what is
 // between the two is some of each. A cell that is as one beside it is flat. All channels have one edge.
 Four held_to(const Four* c, float t) {
-  const Four d = less(c[3], c[1]), up = less(c[2], c[1]), on = less(c[3], c[2]), before = less(c[1], c[0]), behind = less(c[4], c[3]);
-  const float by = over(dot4(d, d) + LAYER_STILL), both = dot4(up, on) * by, moves = (dot4(before, before) + dot4(behind, behind)) * by;
+  const Four d = less(c[3], c[1]), up = less(c[2], c[1]), before = less(c[1], c[0]), behind = less(c[4], c[3]);
+  const float by = over(dot4(d, d) + LAYER_STILL), along = dot4(up, d), far = dot4(up, up), way = along * by;
+  const float both = (along - far) * by, beside = far - along * way;  // how far its colour is off those between the two
+  const float moves = ((dot4(before, before) + dot4(behind, behind)) + beside) * by;
   const float slope = std::min(8.f * std::fabs(both), 1.f) * (.25f * (t * t - t));
   const float edge = both >= 0.f ? std::clamp(1.f - 4.f * moves, 0.f, 1.f) : 0.f;
-  const float share = std::clamp(dot4(on, d) * by, 0.f, 1.f), first = std::min(t, share), last = std::max(t - share, 0.f);
+  const float share = std::clamp(1.f - way, 0.f, 1.f), first = std::min(t, share), last = std::max(t - share, 0.f);
   Four out;
   for (size_t i = 0; i < 4; ++i) {
     const float ramp = d[i] * slope, step = (c[1][i] * first + c[3][i] * last) - c[2][i] * t;
