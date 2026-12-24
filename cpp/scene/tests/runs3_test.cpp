@@ -96,7 +96,7 @@ Yard yard() {
   s.surface(0, u, v, u * v * read(s, t, C::Property, 0, P::Value));
   span.finish(kFrames);
   Yard out;
-  out.built = build(s, {}, true);  // a Rectangle lamp is not drawn yet
+  out.built = build(s);
   if (out.built) out.scene = open(*out.built);
   return out;
 }

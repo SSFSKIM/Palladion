@@ -9,7 +9,7 @@
 // kFront (G.2) draws
 // a step wholly on the GPU, from the draws' paths (front.cpp): one it can prove
 // the size of, if the frame leaves its light steps to the GPU (LightSteps,
-// frame_data.h) or the step has CostRow::front_from path points. kFrontGroups
+// frame_data.h) or the frame's steps have CostRow::front_from path points. kFrontGroups
 // does so for a step with groups that clip or set draws apart or with paints that
 // aren't solid and normal: with more passes, and the records member's kernels
 // composite those tiles.
@@ -87,7 +87,7 @@ struct CostRow {
   gpu::DeviceClass device_class;
   graph::Cost compose;  // without ids
   graph::Cost::Fs ids;  // more a tile with them
-  uint64_t front_from = 0;  // the least points (bin::drawn_points) of a step the front passes draw under LightSteps::Cpu
+  uint64_t front_from = 0;  // the least points (bin::drawn_points) of a frame's steps for the front passes to draw them under LightSteps::Cpu
 };
 // Provisional on both classes (node_cost.cpp says from what).
 std::span<const CostRow> cost_rows();
