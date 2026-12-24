@@ -6,7 +6,8 @@
 // corners hold, and one follows for each kind in meta.x, in the order of the kinds.
 #pragma once
 #include "corners.slang"
-static const uint kImageKinds = 63u;  // of meta.x >> 2; meta.x >> 8 is the first entry
+#include "surface_image.slang"
+static const uint kImageKinds = 63u;  // of meta.x >> 2; meta.x >> 9 is the first entry, and bit 8 between them kFlagGlass (prepare.h)
 static const uint kCutKind = 32u;   // among them, 1 << ImageKind.Cut
 enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5 };
 
@@ -15,14 +16,6 @@ struct ImageHead {
     uint tangent;        // likewise four a corner
     uint across, down;   // of a surface given as a formula, the samples of its grid instead; 0 for a mesh
     uint pad[7];
-};
-struct SurfaceImage {
-    float3 u;            // times (u, v, 1), the place on the image from its left edge to its right
-    float strength;       // of a Cut the threshold
-    float3 v;            // and from its first row to its last
-    uint bits;           // 1: the second set; 2: its alpha counts; then its width - 1 and its height - 1 in 14 bits each
-    DescriptorHandle<Texture2D<float4>> image;
-    DescriptorHandle<SamplerState> sampler;
 };
 
 bool hasImages(DrawRec d) { return (d.meta.x >> 2 & kImageKinds) != 0u; }
@@ -57,10 +50,8 @@ float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 
     wx = (nx - w * (nx.x + nx.y + nx.z)) * s, wy = (ny - w * (ny.x + ny.y + ny.z)) * s;
     return w;
 }
-float2 imageAt(SurfaceImage m, float2 uv) { return float2(dot(m.u.xy, uv) + m.u.z, dot(m.v.xy, uv) + m.v.z); }
 // Past a few images a pixel the smallest copy is read whatever the number.
 float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.u.xy, by), dot(m.v.xy, by)), -8.0, 8.0); }
-float2 texelsOf(SurfaceImage m) { return float2((m.bits >> 2 & 16383u) + 1u, (m.bits >> 16 & 16383u) + 1u); }
 
 // Which of a pixel's four samples see the triangle, where an image cuts holes into its surface. Seen from near, a sample
 // sees it where the image's alpha is over the threshold; where a sample covers many texels, the image also says how much of
@@ -69,7 +60,7 @@ float2 texelsOf(SurfaceImage m) { return float2((m.bits >> 2 & 16383u) + 1u, (m.
 // that what lies behind shows through several layers by as much as it should.
 uint cutCover(DrawRec d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
     static const float2 kSamples[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
-    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> 8);
+    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> 9);
     const ImageHead head = *(ImageHead*)entry;
     const SurfaceImage m = entry[countbits(d.meta.x >> 2 & kImageKinds)];  // the last kind
     const uint set = m.bits & 1u;
@@ -104,7 +95,7 @@ bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2
     w /= max(w.x + w.y + w.z, 1e-30);
     normal = 0.0;
 
-    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> 8);
+    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> 9);
     const ImageHead head = *(ImageHead*)entry;
     bool leans = false;
     uint have = 2u;

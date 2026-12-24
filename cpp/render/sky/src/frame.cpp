@@ -159,16 +159,8 @@ void put_points(Frame& f) {
   }
 }
 
-std::vector<std::uint32_t> taken_by(const scene::Scene3& s) {
-  const auto glass = [](const scene::Draw3& d) { return d.translucent && rays::Casters::blocks(d, true); };
-  if (std::ranges::none_of(s.draws, glass)) return {};
-  constexpr double kHalf = 1 << 20, kAll = 1 << 30;
-  std::vector<std::uint32_t> out;
-  for (const scene::Draw3& d : s.draws) {
-    const double by = 1 - std::clamp(double(d.material.base_color[3]), 0., 1.);
-    out.push_back(!glass(d) ? 0 : by > 0 ? std::uint32_t(std::min(std::round(-std::log2(by) * kHalf), kAll)) : std::uint32_t(kAll));
-  }
-  return out;
+view3d::Takes taken_by(const scene::Scene3& s) {
+  return view3d::takes_of(s, [](const scene::Draw3& d) { return rays::Casters::blocks(d, true); });
 }
 
 }  // namespace palladion::render::sky

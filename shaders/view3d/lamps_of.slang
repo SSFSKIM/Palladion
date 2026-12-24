@@ -9,7 +9,7 @@
 #define VIEW_ALL_ROUND
 #include "sky/parts.slang"
 #endif
-struct AroundLight { float4 overhead, horizon, ground, fill; };
+struct AroundLight { float4 overhead, horizon, ground, fill, lean; };  // the last: ir::FillValue's
 
 // Lies before the view's Shaded, and is written with it (addresses.slang; lit_step::head).
 struct Lit {
@@ -57,7 +57,8 @@ struct AllArrives : IArriving {
 float3 allRound(AroundLight* c, Scattering s, Lobe lobe, float4 part) {
     const float3 even = c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z;
     const float3 mirrored = skyLight(s, lobe, c->overhead.rgb, c->horizon.rgb, c->ground.rgb).mirrored;
-    return lobe.matte * even + mirrored * saturate(part.x + part.y + part.z) + evenLight(s, lobe, c->fill.rgb).total() * part.w;
+    const float3 fill = c->fill.rgb * max(1.0 + dot(c->lean.xyz, s.normal), 0.0);
+    return lobe.matte * even + mirrored * saturate(part.x + part.y + part.z) + evenLight(s, lobe, fill).total() * part.w;
 }
 #endif
 
