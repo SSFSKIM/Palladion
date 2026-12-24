@@ -1,0 +1,378 @@
+#include "palladion/reference/world.h"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <optional>
+
+#include "area.h"
+#include "cells.h"
+
+namespace palladion::reference {
+namespace {
+
+using area::kTile;
+using area::Ready;
+using area::Window;
+using area::operator+;
+using area::operator*;
+using Affine = std::array<double, 6>;
+
+Affine after(const Affine& p, const Affine& q) {
+  return {p[0] * q[0] + p[2] * q[1], p[1] * q[0] + p[3] * q[1], p[0] * q[2] + p[2] * q[3],
+          p[1] * q[2] + p[3] * q[3], p[0] * q[4] + p[2] * q[5] + p[4], p[1] * q[4] + p[3] * q[5] + p[5]};
+}
+P2 on(const Affine& m, P2 p) { return {m[0] * p.x + m[2] * p.y + m[4], m[1] * p.x + m[3] * p.y + m[5]}; }
+std::optional<Affine> inverse(const Affine& m) {
+  const double det = m[0] * m[3] - m[1] * m[2];
+  if (!(std::fabs(det) > 0) || !std::isfinite(det)) return std::nullopt;
+  const Affine l{m[3] / det, -m[1] / det, -m[2] / det, m[0] / det, 0, 0};
+  const P2 o = on(l, {m[4], m[5]});
+  return Affine{l[0], l[1], l[2], l[3], -o.x, -o.y};
+}
+// The most that its linear part stretches a length by.
+double stretch(const Affine& m) { return 0.5 * (std::hypot(m[0] + m[3], m[1] - m[2]) + std::hypot(m[0] - m[3], m[1] + m[2])); }
+
+// ---- a blurred layer: means over a disc -----------------------------------------------------------------------
+
+// A tile of cells, each row as its sums from the left: 0, the first cell, the first two and so on.
+struct Sums {
+  std::once_flag once;
+  std::vector<double> v;  // kTile rows of kTile + 1 by four; empty where all are `same`
+  Rgba same;
+  std::atomic<std::uint64_t> used = 0;
+};
+
+class Lit {  // a layer's picture as light
+ public:
+  Lit(std::shared_ptr<const Ready> picture, double cell, double near, bool plus)
+      : cells_(std::move(picture), {cell, cell}, near, plus ? area::Means::LayerWithPlus : area::Means::Layer, 0.05) {}
+
+  // The ellipse of the picture that a disc of the frame covers; lengths in cells of a level.
+  struct Disc {
+    double high, wide, lean;  // half its height, half its width at the middle, and how far that middle goes along x with y
+    Disc(const Affine& back, double radius, double cell) {
+      const double l = std::hypot(back[1], back[3]);
+      high = l * radius / cell;
+      wide = std::fabs(back[0] * back[3] - back[1] * back[2]) / l * radius / cell;
+      lean = (back[0] * back[1] + back[2] * back[3]) / (l * l);
+    }
+    double side() const { return std::fabs(lean) * high + wide; }
+  };
+
+  // The mean over the disc about each of n by n points of the frame's pixel (i, j), and over those.
+  Rgba mean(const Affine& back, double radius, int i, int j, int level, int n) const {
+    const double cell = cells_.cell(level).x;
+    const Disc d(back, radius, cell);
+    P2 low{INFINITY, INFINITY}, high{-INFINITY, -INFINITY};
+    for (int k = 0; k < 4; ++k) {
+      const P2 q = on(back, {double(i + (k & 1)), double(j + (k >> 1))});
+      low = {std::min(low.x, q.x / cell), std::min(low.y, q.y / cell)};
+      high = {std::max(high.x, q.x / cell), std::max(high.y, q.y / cell)};
+    }
+    const auto tile_of = [](double v) { return std::int64_t(std::floor(v / kTile)); };
+    if (!(std::max({std::fabs(low.x), std::fabs(low.y), std::fabs(high.x), std::fabs(high.y), d.high, d.side()}) < 1e12)) return {};
+    const std::int64_t x0 = tile_of(low.x - d.side()), x1 = tile_of(high.x + d.side());
+    const std::int64_t y0 = tile_of(low.y - d.high), y1 = tile_of(high.y + d.high);
+    const std::size_t across = std::size_t(x1 - x0 + 1);
+    thread_local std::vector<std::shared_ptr<Sums>> held;
+    held.clear();
+    bool alike = true;
+    for (std::int64_t y = y0; y <= y1; ++y)
+      for (std::int64_t x = x0; x <= x1; ++x) {
+        held.push_back(tile(level, x, y));
+        alike = alike && held.back()->v.empty() && held.back()->same == held.front()->same;
+      }
+    if (alike) return held.front()->same;
+
+    double sum[4] = {}, area = 0;
+    const auto quarter = [](double s) {  // the integral of sqrt(1 - s^2) from 0
+      s = std::clamp(s, -1.0, 1.0);
+      return 0.5 * (s * std::sqrt(1 - s * s) + std::asin(s));
+    };
+    for (int b = 0; b < n; ++b)
+      for (int a = 0; a < n; ++a) {
+        const P2 q = on(back, {i + (a + 0.5) / n, j + (b + 0.5) / n});
+        const double cx = q.x / cell, cy = q.y / cell;
+        double top = cy - d.high, before = quarter(-1);
+        const double end = cy + d.high;
+        while (top < end) {
+          const double row = std::floor(top), bottom = std::min(row + 1, end);
+          const double upto = bottom == end ? quarter(1) : quarter((bottom - cy) / d.high);
+          const double half = d.wide * d.high * (upto - before) / (bottom - top);  // on average in this row
+          const double middle = cx + d.lean * (0.5 * (top + bottom) - cy);
+          const std::int64_t ty = tile_of(row);
+          add(sum, &held[std::size_t(ty - y0) * across], x0, int(row - double(ty) * kTile), middle - half, middle + half, bottom - top);
+          area += 2 * half * (bottom - top);
+          top = bottom;
+          before = upto;
+        }
+      }
+    return {sum[0] / area, sum[1] / area, sum[2] / area, sum[3] / area};
+  }
+
+ private:
+  // A row's integral from `from` to `to`, times `by`.
+  static void add(double sum[4], const std::shared_ptr<Sums>* tiles, std::int64_t x0, int row, double from, double to, double by) {
+    for (std::int64_t t = std::int64_t(std::floor(from / kTile)); double(t) * kTile < to; ++t) {
+      const Sums& s = *tiles[t - x0];
+      const double a = std::max(from - double(t) * kTile, 0.0), b = std::min(to - double(t) * kTile, double(kTile));
+      if (s.v.empty()) {
+        const double w = by * (b - a);
+        sum[0] += w * s.same.r, sum[1] += w * s.same.g, sum[2] += w * s.same.b, sum[3] += w * s.same.a;
+        continue;
+      }
+      const double* line = &s.v[std::size_t(row) * (kTile + 1) * 4];
+      const auto upto = [&](double x, int q) {
+        const int k = std::min(int(x), kTile - 1);
+        const double* v = line + k * 4 + q;
+        return v[0] + (x - k) * (v[4] - v[0]);
+      };
+      for (int q = 0; q < 4; ++q) sum[q] += by * (upto(b, q) - upto(a, q));
+    }
+  }
+  std::shared_ptr<Sums> tile(int level, std::int64_t tx, std::int64_t ty) const {
+    return tiles_.get({level, tx, ty}, [&](Sums& s) {
+      area::Tile drawn;
+      cells_.draw(drawn, level, tx * kTile, ty * kTile, kTile);
+      s.same = drawn.same;
+      if (drawn.v.empty()) return;
+      s.v.assign(std::size_t(kTile) * (kTile + 1) * 4, 0);
+      for (std::size_t y = 0; y < std::size_t(kTile); ++y)
+        for (std::size_t x = 0; x < std::size_t(kTile); ++x) {
+          const Rgba& c = drawn.v[y * kTile + x];
+          double* v = &s.v[(y * (kTile + 1) + x) * 4];
+          v[4] = v[0] + c.r, v[5] = v[1] + c.g, v[6] = v[2] + c.b, v[7] = v[3] + c.a;
+        }
+    });
+  }
+  area::Cells cells_;
+  mutable area::Tiles<Sums> tiles_;
+};
+
+// ---- a sharp layer: the picture's pixels where a map lays it down ------------------------------------------------
+
+class Laid {
+ public:
+  Laid(const std::shared_ptr<const Ready>& picture, const Affine& to, const Affine& back, int width, int height, int level) {
+    Picture p;
+    p.width = width;
+    p.height = height;
+    p.above_white = picture->picture.above_white;
+    p.groups = picture->picture.groups;
+    p.draws = picture->picture.draws;
+    for (Draw& d : p.draws) d.paint.to_gradient = after(d.paint.to_gradient, back);
+    const std::vector<Region>& regions = picture->picture.regions;
+    p.regions.resize(regions.size());  // only what fills them is asked for
+    for (std::size_t r = 0; r < regions.size(); ++r) p.regions[r].stroke = regions[r].stroke, p.regions[r].even_odd = regions[r].even_odd;
+    OverlayOptions options;
+    options.threads = 1;
+    window_ = std::make_unique<Window>(std::make_shared<const Ready>(std::move(p), picture.get()), options);
+    std::array<double, 4> box{INFINITY, INFINITY, -INFINITY, -INFINITY};
+    for (int k = 0; k < 4; ++k) {
+      const P2 q = on(back, {k & 1 ? width + 1.0 : -1.0, k >> 1 ? height + 1.0 : -1.0});
+      box = {std::min(box[0], q.x), std::min(box[1], q.y), std::max(box[2], q.x), std::max(box[3], q.y)};
+    }
+    auto made = std::make_unique<Window::Level>();
+    made->outlines.resize(regions.size());
+    for (std::size_t r = 0; r < regions.size(); ++r) {
+      made->outlines[r].edges = outline::edges(regions[r], area::chord_tolerance(level) / stretch(to), box, &to);
+      made->outlines[r].index(height);
+    }
+    window_->levels[level] = std::move(made);
+  }
+  const Window& window() const { return *window_; }
+
+ private:
+  std::unique_ptr<Window> window_;
+};
+
+// ---- all of them ---------------------------------------------------------------------------------------------
+
+struct Layer {
+  const WorldLayer* of;
+  std::shared_ptr<const Ready> ready;
+  std::unique_ptr<Lit> lit;
+  bool plus = false, moves = false;
+  double blurred = 0;   // blurred_part
+  double fast = 0;      // the pixels it moves by at most, over the shutter
+  int points = 2;       // of a pixel, along each side, at level 0
+  int moments = 1;      // at level 0
+  // Of one that stands still, at this level: its pixels, and which are there.
+  std::vector<Rgba> kept;
+  std::vector<std::uint8_t> there;
+};
+
+}  // namespace
+
+std::array<double, 6> seen_at(const WorldLayer& layer, double s) {
+  std::array<double, 6> m;
+  for (std::size_t k = 0; k < 6; ++k)
+    m[k] = layer.seen[0][k] * (1 - s) * (1 - 2 * s) + layer.seen[1][k] * 4 * s * (1 - s) + layer.seen[2][k] * s * (2 * s - 1);
+  return m;
+}
+
+double blurred_part(double blur) { return std::clamp(blur / 0.7 - 1, 0.0, 1.0); }
+
+bool adds_light(const Picture& p) {
+  const auto masked = [&](std::uint32_t g) {
+    for (; g != 0; g = p.groups[g].parent)
+      if (p.groups[g].is_mask) return true;
+    return p.groups[0].is_mask;
+  };
+  for (std::uint32_t g = 0; g < p.groups.size(); ++g)
+    if (p.groups[g].blend == Blend::Plus && !masked(g)) return true;
+  return std::any_of(p.draws.begin(), p.draws.end(), [&](const Draw& d) { return d.paint.source && !masked(d.group) && adds_light(*d.paint.source); });
+}
+
+WorldImage draw_layers(const World& world, OverlayOptions options, const std::uint8_t* only) {
+  const int width = world.width, height = world.height;
+  const std::size_t pixels = std::size_t(width) * std::size_t(height);
+  std::vector<Layer> layers;
+  for (const WorldLayer& of : world.layers) {
+    if (of.blend != Blend::Normal && of.blend != Blend::Plus && of.blend != Blend::Multiply)
+      throw Refused("node " + std::to_string(of.node) + ": a layer in the world that blends otherwise than by Normal, Plus or Multiply");
+    if (of.picture->draws.empty() || !(of.opacity > 0)) continue;
+    Layer l;
+    l.of = &of;
+    const auto back = inverse(of.seen[1]);
+    if (!back) {
+      if (of.seen[0] == of.seen[1] && of.seen[1] == of.seen[2]) continue;  // seen edge on
+      throw Refused("node " + std::to_string(of.node) + ": a layer in the world that turns through its own edge");
+    }
+    l.moves = !(of.seen[0] == of.seen[1] && of.seen[1] == of.seen[2]);
+    l.plus = adds_light(*of.picture);
+    l.blurred = blurred_part(of.blur);
+    l.ready = std::make_shared<const Ready>(*of.picture);
+    if (l.moves)
+      for (int k = 0; k < 4; ++k) {
+        const P2 q = on(*back, {k & 1 ? double(width) : 0.0, k >> 1 ? double(height) : 0.0});
+        double way = 0;
+        P2 at = on(seen_at(of, 0), q);
+        for (int s = 1; s <= 16; ++s) {
+          const P2 next = on(seen_at(of, s / 16.0), q);
+          way += std::hypot(next.x - at.x, next.y - at.y);
+          at = next;
+        }
+        l.fast = std::max(l.fast, way);
+      }
+    if (l.blurred > 0) {
+      const double cell = std::exp2(std::floor(std::log2(std::clamp(of.blur / 12, 0.125, 1.0))));
+      const double large = stretch(of.seen[1]);
+      l.lit = std::make_unique<Lit>(l.ready, cell / large, area::chord_tolerance(0) / large, l.plus);
+      l.points = of.blur < 4 ? 4 : of.blur < 24 ? 2 : 1;
+    }
+    if (l.moves) {
+      const double apart = l.blurred < 1 ? 0.5 : std::max(0.5, of.blur / 6);  // pixels, between two moments
+      l.moments = std::max(2, int(std::ceil(l.fast / apart)));
+    }
+    layers.push_back(std::move(l));
+  }
+
+  WorldImage out;
+  out.width = width;
+  out.height = height;
+  out.light.assign(pixels * 3, 0);
+  out.error.assign(pixels * 3, 0);
+  out.level.assign(pixels, 0);
+  std::vector<std::uint8_t> wanted(pixels, 1), unsure(pixels, 0);
+  if (only != nullptr) std::copy_n(only, pixels, wanted.begin());
+  const std::array<double, 3> behind{area::decoded(world.background[0]), area::decoded(world.background[1]), area::decoded(world.background[2])};
+  int first = 1;
+  for (const Layer& l : layers) first = std::max(first, l.moments);
+  const bool moves = std::any_of(layers.begin(), layers.end(), [](const Layer& l) { return l.moves; });
+
+  std::vector<double> light;
+  for (int level = 0; level <= std::max(1, options.max_level); ++level) {
+    const int moments = moves ? first << level : 1;
+    light.assign(pixels * 3, 0);
+    for (Layer& l : layers) {
+      if (l.moves) continue;
+      l.kept.resize(pixels);
+      l.there.assign(pixels, 0);
+    }
+    std::vector<std::unique_ptr<Laid>> laid(layers.size());
+    std::vector<Affine> backs(layers.size());
+    for (int moment = 0; moment < moments; ++moment) {
+      area::parallel_for(int(layers.size()), options.threads, [&](int k) {
+        const Layer& l = layers[std::size_t(k)];
+        if (moment > 0 && !l.moves) return;
+        const Affine to = l.moves ? seen_at(*l.of, (moment + 0.5) / moments) : l.of->seen[1];
+        const auto back = inverse(to);
+        if (!back) throw Refused("node " + std::to_string(l.of->node) + ": a layer in the world that turns through its own edge");
+        backs[std::size_t(k)] = *back;
+        if (l.blurred < 1) laid[std::size_t(k)] = std::make_unique<Laid>(l.ready, to, *back, width, height, level);
+      });
+      area::parallel_for(height, options.threads, [&](int j) {
+        const std::size_t at = std::size_t(j) * std::size_t(width), w = std::size_t(width);
+        std::vector<std::uint8_t> open(wanted.begin() + std::ptrdiff_t(at), wanted.begin() + std::ptrdiff_t(at + w));
+        if (std::none_of(open.begin(), open.end(), [](std::uint8_t v) { return v != 0; })) return;
+        std::vector<Rgba> line(w);
+        std::vector<std::array<double, 3>> sum(w, {0, 0, 0}), left(w, {1, 1, 1});
+        std::vector<std::uint8_t> need;
+        for (std::size_t k = layers.size(); k-- > 0;) {
+          Layer& l = layers[k];
+          Rgba* v = line.data();
+          need = open;
+          if (!l.moves) {
+            v = &l.kept[at];
+            for (std::size_t i = 0; i < w; ++i) {
+              need[i] = open[i] != 0 && l.there[at + i] == 0;
+              l.there[at + i] |= open[i];
+            }
+          }
+          if (std::any_of(need.begin(), need.end(), [](std::uint8_t n) { return n != 0; })) {
+            std::vector<Rgba> sharp;
+            if (l.blurred < 1) {
+              sharp.resize(w);
+              const Window& window = laid[k]->window();
+              Window::Work work(window);
+              window.row(work, level, j, false, need.data(), sharp.data(), [&](int i) { unsure[at + std::size_t(i)] = 1; });
+            }
+            for (std::size_t i = 0; i < w; ++i) {
+              if (need[i] == 0) continue;
+              Rgba c;
+              if (l.blurred < 1) c = (1 - l.blurred) * area::layer_light(sharp[i], l.plus);
+              if (l.blurred > 0) c = c + l.blurred * l.lit->mean(backs[k], 0.5 * l.of->blur, int(i), j, level, l.points << level);
+              const double a = l.of->opacity, b = a * l.of->brightness;
+              v[i] = {b * c.r, b * c.g, b * c.b, a * c.a};
+            }
+          }
+          for (std::size_t i = 0; i < w; ++i) {
+            if (open[i] == 0) continue;
+            const double c[3] = {v[i].r, v[i].g, v[i].b};
+            bool shut = true;
+            for (std::size_t q = 0; q < 3; ++q) {
+              if (l.of->blend != Blend::Multiply) sum[i][q] += left[i][q] * c[q];
+              if (l.of->blend != Blend::Plus) left[i][q] *= 1 - v[i].a + (l.of->blend == Blend::Multiply ? c[q] : 0);
+              shut = shut && left[i][q] == 0;
+            }
+            if (shut) open[i] = 0;
+          }
+        }
+        for (std::size_t i = 0; i < w; ++i)
+          for (std::size_t q = 0; q < 3; ++q) light[(at + i) * 3 + q] += (sum[i][q] + left[i][q] * behind[q]) / moments;
+      });
+    }
+    bool more = false;
+    for (std::size_t p = 0; p < pixels; ++p) {
+      if (wanted[p] == 0) continue;
+      bool fine = true;
+      for (std::size_t q = 0; q < 3; ++q) {
+        const double was = out.light[p * 3 + q], is = light[p * 3 + q];
+        const double off = level == 0 ? 0 : 255 * std::fabs(area::encoded(is) - area::encoded(was));
+        out.light[p * 3 + q] = is;
+        out.error[p * 3 + q] = off <= 255 && unsure[p] == 0 ? float(off) : 255.0F;  // no NaN is
+        fine = fine && off <= options.tolerance_codes;
+      }
+      out.level[p] = std::uint8_t(level);
+      if (level > 0 && (fine || unsure[p] != 0)) wanted[p] = 0;
+      more = more || wanted[p] != 0;
+    }
+    if (moves) out.moments = moments;
+    if (!more) break;
+  }
+  return out;
+}
+
+}  // namespace palladion::reference

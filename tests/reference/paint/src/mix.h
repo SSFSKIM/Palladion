@@ -12,7 +12,8 @@ namespace palladion::reference::mix {
 /// A draw's paint made ready: premultiplied encoded colour at a point, the draw's alpha in it.
 class Shader {
  public:
-  explicit Shader(const Draw& draw);
+  /// `like`: of the same paint elsewhere, whose blurred picture it takes over.
+  explicit Shader(const Draw& draw, const Shader* like = nullptr);
   bool constant() const { return constant_; }
   /// `level`: how finely a blurred picture is made, or the mean of an image.
   Rgba at(double x, double y, int level) const;

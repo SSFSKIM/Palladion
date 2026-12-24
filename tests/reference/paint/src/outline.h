@@ -18,7 +18,9 @@ struct Edge {  // ya < yb; dir: how often the outline runs along it towards +y, 
 /// line and of what its normals' ends draw). Edges that two pieces share are gone.
 /// `within`: only what lies in it (x and y of its lowest corner, then of its highest) has to be right: a part of a curve
 /// all on one side of it is one chord. Refuses a curve that takes more chords than can be made.
-std::vector<Edge> edges(const Region& region, double tolerance, std::optional<std::array<double, 4>> within);
+/// `to`: the edges are of the region as this map lays it down; `tolerance` and `within` are of the region as it is.
+std::vector<Edge> edges(const Region& region, double tolerance, std::optional<std::array<double, 4>> within,
+                        const std::array<double, 6>* to = nullptr);
 
 /// A curve's point and its direction of travel (unit; the limit where the speed is 0 at an end).
 P2 point(P2 start, const Segment& s, double t);

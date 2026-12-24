@@ -1,0 +1,89 @@
+// A picture's means over square tiles of small cells, each worked out once by exact area when it is first asked for.
+#pragma once
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+#include "area.h"
+
+namespace palladion::reference::area {
+
+inline constexpr int kTile = 128;  // cells along a side of a tile
+
+struct Tile {
+  std::once_flag once;
+  std::vector<Rgba> v;  // a square; empty where all are `same`
+  Rgba same;
+  std::atomic<std::uint64_t> used = 0;
+};
+/// What is worked out by level and place, the oldest half dropped when there is too much.
+template <class T>
+struct Tiles {
+  std::mutex mutex;
+  std::map<std::array<std::int64_t, 3>, std::shared_ptr<T>> held;
+  std::uint64_t clock = 0;
+  static constexpr std::size_t kKept = 3000;  // a tile is half a megabyte
+  template <class Make>
+  std::shared_ptr<T> get(const std::array<std::int64_t, 3>& key, Make&& make) {
+    std::shared_ptr<T> t;
+    {
+      std::scoped_lock lock(mutex);
+      auto& at = held[key];
+      if (!at) at = std::make_shared<T>();
+      t = at;
+      t->used = ++clock;
+      if (held.size() > kKept) {
+        std::vector<std::uint64_t> ages;
+        for (const auto& [k, v] : held) ages.push_back(v->used);
+        std::nth_element(ages.begin(), ages.begin() + std::ptrdiff_t(ages.size() / 2), ages.end());
+        const std::uint64_t old = ages[ages.size() / 2];
+        std::erase_if(held, [&](const auto& e) { return e.second->used < old; });
+      }
+    }
+    std::call_once(t->once, [&] { make(*t); });
+    return t;
+  }
+};
+
+/// Of a picture without ends, in its own coordinates. At level 0 a cell is `size`, at each further one half that; cell
+/// (x, y) lies between (x, y) and (x + 1, y + 1) times that.
+class Cells {
+ public:
+  /// `near`: how far a chord may lie from its curve at level 0, a quarter of it at each further one.
+  Cells(std::shared_ptr<const Ready> source, P2 size, double near, Means means, double enough)
+      : ready(std::move(source)), size_(size), near_(near), means_(means), enough_(enough),
+        plain(std::all_of(ready->shaders.begin(), ready->shaders.end(), [](const mix::Shader& s) { return s.constant(); })) {}
+  P2 cell(int level) const { return {size_.x / (1 << level), size_.y / (1 << level)}; }
+  /// By region, in the picture's coordinates.
+  const std::vector<std::vector<Edge>>& edges_at(int level) const;
+  /// A square of `side` by `side` cells, the first of them (cx, cy).
+  void draw(Tile& tile, int level, std::int64_t cx, std::int64_t cy, int side) const;
+  /// Whether it is seen that a box of the picture's coordinates has one colour.
+  bool alike(int level, P2 low, P2 high) const { return plain && !crossed(edges_at(level), low, high); }
+  /// The box of all edges.
+  std::pair<P2, P2> bounds() const;
+
+  const std::shared_ptr<const Ready> ready;
+
+ private:
+  P2 size_;
+  double near_;
+  Means means_;
+  double enough_;
+  struct Edges {
+    std::once_flag once;
+    std::vector<std::vector<Edge>> of;
+  };
+  mutable std::array<Edges, 9> edges_;
+  mutable std::once_flag bounded_;
+  mutable P2 low_{INFINITY, INFINITY}, high_{-INFINITY, -INFINITY};
+
+ public:
+  const bool plain;  // each of its draws has one colour
+};
+
+}  // namespace palladion::reference::area

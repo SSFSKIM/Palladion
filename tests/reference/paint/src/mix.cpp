@@ -52,27 +52,35 @@ double blended(Blend mode, double s, double as, double b, double ab) {
   const double d = 4 * cb <= 1 ? ((16 * cb - 12) * cb + 4) * cb : std::sqrt(cb);
   return apart + as * ab * (cb + (2 * cs - 1) * (d - cb));
 }
-void lay(Rgba& below, const Rgba& s, Blend mode) {
+// In a layer in the world a colour above its alpha counts in these three by what is within the alpha, and by its rest.
+double blended_above_white(Blend mode, double s, double as, double b, double ab) {
+  if (mode != Blend::Screen && mode != Blend::Overlay && mode != Blend::SoftLight) return blended(mode, s, as, b, ab);
+  const double s0 = std::min(s, as), b0 = std::min(b, ab), rs = s - s0, rb = b - b0;
+  const double t = blended(mode, s0, as, b0, ab) - ((1 - ab) * s0 + (1 - as) * b0);
+  return (1 - ab) * s + (1 - as) * b + t + rs * ab + rb * (mode == Blend::Screen ? as : s0);
+}
+void lay(Rgba& below, const Rgba& s, Blend mode, bool above_white) {
   const double ab = below.a;
-  below.r = std::min(1.0, blended(mode, s.r, s.a, below.r, ab));
-  below.g = std::min(1.0, blended(mode, s.g, s.a, below.g, ab));
-  below.b = std::min(1.0, blended(mode, s.b, s.a, below.b, ab));
+  const auto one = [&](double c, double b) { return above_white ? blended_above_white(mode, c, s.a, b, ab) : std::min(1.0, blended(mode, c, s.a, b, ab)); };
+  below.r = one(s.r, below.r);
+  below.g = one(s.g, below.g);
+  below.b = one(s.b, below.b);
   if (mode != Blend::Plus && mode != Blend::Atop) below.a = std::min(1.0, s.a + (1 - s.a) * ab);
 }
 
 }  // namespace
 
 // ---- a paint --------------------------------------------------------------------------------------
-Shader::Shader(const Draw& draw) : draw_(&draw) {
+Shader::Shader(const Draw& draw, const Shader* like) : draw_(&draw) {
   const Paint& p = draw.paint;
   constant_ = p.kind == Paint::Kind::Solid;
   if (constant_) {
     const double a = held(p.color[3]) * held(draw.alpha);
-    solid_ = {held(p.color[0]) * a, held(p.color[1]) * a, held(p.color[2]) * a, a};
+    solid_ = {held(p.color[0]) * a * p.bright, held(p.color[1]) * a * p.bright, held(p.color[2]) * a * p.bright, a};
     return;
   }
   if (p.kind == Paint::Kind::Soft) {
-    field_ = std::make_shared<const soft::Field>(p.source, p.sigma, p.space == Paint::Space::Linear);
+    field_ = like ? like->field_ : std::make_shared<const soft::Field>(p.source, p.sigma, p.space == Paint::Space::Linear);
     return;
   }
   if (p.kind == Paint::Kind::Image) {
@@ -161,17 +169,17 @@ Rgba Shader::color(double t) const {
   for (double& w : v) w = held(w);
   if (p.space != Paint::Space::Encoded)
     for (double& w : v) w = encode(w);
-  const double k = alpha * held(draw_->alpha);
-  return {v[0] * k, v[1] * k, v[2] * k, k};
+  const double k = alpha * held(draw_->alpha), c_k = k * p.bright;
+  return {v[0] * c_k, v[1] * c_k, v[2] * c_k, k};
 }
 
 // What a picture's or an image's colour becomes on the draw.
 Rgba Shader::painted(Rgba v) const {
   const Paint& p = draw_->paint;
-  const double k = held(p.fade) * held(draw_->alpha);
-  if (!p.tinted) return {v.r * k, v.g * k, v.b * k, v.a * k};
+  const double k = held(p.fade) * held(draw_->alpha), b = p.bright;
+  if (!p.tinted) return {v.r * k * b, v.g * k * b, v.b * k * b, v.a * k};
   const double a = held(p.inverse ? 1 - v.a : v.a) * k;
-  return {held(p.color[0]) * a, held(p.color[1]) * a, held(p.color[2]) * a, a};
+  return {held(p.color[0]) * a * b, held(p.color[1]) * a * b, held(p.color[2]) * a * b, a};
 }
 
 Rgba Shader::of_pixel(double i, double j, int level) const { return painted(image_->of_pixel(in_paint(i + 0.5, j + 0.5), level)); }
@@ -309,10 +317,11 @@ void Mixer::close() {
   const double k = held(g.opacity) * (!g.masked ? 1 : g.unmasked ? 1 - done.mask : done.mask);
   Rgba s{done.sum.r * k, done.sum.g * k, done.sum.b * k, done.sum.a * k};
   if (g.tinted) s = {held(g.tint[0]) * s.a, held(g.tint[1]) * s.a, held(g.tint[2]) * s.a, s.a};
+  s = {s.r * g.bright, s.g * g.bright, s.b * g.bright, s.a};
   if (g.is_mask)
-    open_.back().mask = g.luminance ? 0.2126 * s.r + 0.7152 * s.g + 0.0722 * s.b : s.a;
+    open_.back().mask = g.luminance ? std::min(1.0, 0.2126 * s.r + 0.7152 * s.g + 0.0722 * s.b) : s.a;
   else
-    lay(open_.back().sum, s, g.blend);
+    lay(open_.back().sum, s, g.blend, picture_.above_white);
 }
 
 Rgba Mixer::color(std::uint32_t draw, double x, double y, int level) {
@@ -339,7 +348,7 @@ Rgba Mixer::operator()(std::span<const std::uint32_t> covering, double x, double
     std::size_t k = chain_.size();
     if (inmost != 0) k = std::size_t(std::find(chain_.begin(), chain_.end(), inmost) - chain_.begin());
     while (k > 0) open_.push_back({chain_[--k], {}, 0});
-    lay(open_.back().sum, color(d, x, y, level), Blend::Normal);
+    lay(open_.back().sum, color(d, x, y, level), Blend::Normal, picture_.above_white);
   }
   while (open_.size() > 1) close();
   return open_.back().sum;

@@ -95,6 +95,7 @@ struct Paint {
   std::shared_ptr<const Picture> source;
   std::array<double, 2> sigma{};  // along x and y of the source's coordinates; both above 0
   double fade = 1;                // multiplies what is painted, after `inverse`
+  double bright = 1;              // multiplies its premultiplied colour, whose alpha stays
   bool tinted = false;            // `color` in place of its colours; an Image's too
   bool inverse = false;           // of a tinted one: one less its alpha
   // An Image: `to_gradient` gives its pixels, the first from (0, 0) to (1, 1), the next to the right and the next row
@@ -118,6 +119,7 @@ struct Group {
   bool luminance = false;       // of a mask: its luminance counts, not its alpha
   bool masked = false;          // it has a mask: nothing of it shows where that has nothing
   bool unmasked = false;        // of a masked one: one less the mask counts, and all of it shows where that has nothing
+  double bright = 1;            // multiplies its picture's colour, whose alpha stays
   bool tinted = false;          // `tint` in place of its colours
   std::array<double, 3> tint{};
   bool operator==(const Group&) const = default;
@@ -136,6 +138,7 @@ struct Draw {
 struct Picture {
   int width = 0, height = 0;
   std::array<double, 3> background{};  // encoded
+  bool above_white = false;            // no sum of colours is held at white: of a layer in the world (world.h)
   std::vector<Region> regions;
   std::vector<Group> groups{Group{}};  // a parent before its children
   /// Nodes that the evaluator gives as chords of a traced curve, each within 2^-16 of the frame's height of it. No level
@@ -148,7 +151,7 @@ struct Picture {
 
 inline bool Paint::operator==(const Paint& o) const {
   const auto rest = [](const Paint& p) {
-    return std::tie(p.kind, p.color, p.stops, p.spread, p.space, p.premultiplied, p.to_gradient, p.from, p.to, p.sigma, p.fade,
+    return std::tie(p.kind, p.color, p.stops, p.spread, p.space, p.premultiplied, p.to_gradient, p.from, p.to, p.sigma, p.fade, p.bright,
                     p.tinted, p.inverse, p.pixelated, p.pointwise, p.wrap);
   };
   return rest(*this) == rest(o) && (source == o.source || (source && o.source && *source == *o.source)) &&
