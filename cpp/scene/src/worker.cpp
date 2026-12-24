@@ -15,7 +15,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <format>
 #include <string>
 #include <unordered_set>
 
@@ -35,6 +34,12 @@ namespace palladion::scene {
 
 namespace {
 
+/// (<format> takes a float apart by functions that the plan's D12 has in neither list.)
+std::string two_digits(double x) {
+  char to[32];
+  std::snprintf(to, sizeof to, "%.2g", x);
+  return to;
+}
 /// The type of a call's shader, as its author named it.
 std::string shader_name(const OpenedScene::Impl& o, const ShaderCall& c) {
   return o.e->pkg->baked()->shaders()->Get(c.shader)->type_name()->str();
@@ -988,7 +993,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
           ok = ok && x.shader->finite;
           if (x.translucent)
             own.add(ir::code("SHADER_INVALID"), "frame " + std::to_string(frame) + ": a surface with a shader's material (\"" + shader_name(o, *x.shader) + "\") lets light through there (its opacity is " +
-                                                     std::format("{:.2g}", x.material.base_color[3]) + "), and such a material is drawn on what is opaque alone yet: bring it in without a fade, by its size or its place");
+                                                     two_digits(x.material.base_color[3]) + "), and such a material is drawn on what is opaque alone yet: bring it in without a fade, by its size or its place");
         }
       ok = ok && w.effects_finite() && w.overlay_finite();  // every overlay record's, checked where it was written
       if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field
