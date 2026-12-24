@@ -58,9 +58,7 @@ float3 fromOctahedral(uint p, uint bits) {
 
 // x of k: the depth; y: the flat normal in 28 bits, and the pixel's number of surfaces, 0 to 4, in the upper 4.
 // x of s: the shading normal in 22 bits, the samples in 4, and in 3 whose place the point is: 0 the mean of the samples',
-// else 1 + a sample's; and in the next whether it is lit; and of a pixel's first surface, in the one after that, whether
-// `rest` had no room for the others: k then counts one, `more` says what `rest` was asked to hold up to then, and the frame
-// is drawn again. y: the triangle.
+// else 1 + a sample's; and in the next whether it is lit. y: the triangle.
 uint2 packK(float depth, float3 flat, uint count) { return uint2(asuint(depth), octahedral(flat, 14) | count << 28); }
 uint2 packS(float3 normal, uint samples, uint at, bool lit, uint triangle) {
     return uint2(octahedral(normal, 11) | samples << 22 | at << 26 | (lit ? 1u << 29 : 0u), triangle);
@@ -80,15 +78,6 @@ Surface unpackSurface(uint2 k, uint2 s, uint index) {
     o.triangle = s.y;
     o.index = index;
     return o;
-}
-
-static const uint kRefusedOthers = 1u << 30;
-// What `rest` has to hold for a pixel's sake; its most over all pixels is what they need together. A reader that keeps a
-// record for each of `rest`'s asks for that many, and so has room at the next attempt even where this one's list was cut
-// short.
-uint restNeeded(uint count, uint2 s, DescriptorHandle<Texture2D<uint>> more, int2 p) {
-    if (count > 1u) return more.Load(int3(p, 0)) + count - 1u;
-    return count == 1u && (s.x & kRefusedOthers) != 0u ? more.Load(int3(p, 0)) : 0u;
 }
 
 uint surfaceCount(Surfaces v, int2 p) { return v.k.Load(int3(p, 0)).y >> 28; }
