@@ -39,6 +39,8 @@ __all__ = ["Lamp", "Palette", "Form", "Ball", "Capsule", "Dent"]
 # be for it (LightGain, cut), and how much it covers.
 _BORDERS = {"seam": (-.02, .30, 2.0, 0.0, 1.0), "light": (.20, .24, 2.0, .5, 1.0), "hot": (.80, .20, 1.0, .3, .9)}
 _OTHER = (.42, .30, 1.0, 0.0, .6)
+# The thin edge of a far lamp where a form turns away from who looks, between these two of 1 less how far it is turned to him.
+_RIM, _TURNED = (.62, .22, 1.0, 0.0, .62), (.36, .72)
 _PROFILE = ((0.0, 1.0), (.3, .784), (.7, .216), (1.0, 0.0))  # a smooth step, over _ENDS
 _ENDS = (-.3125, .3125)
 _GRAIN, _MARKS, _SHARE = 1.1, .8, .62
@@ -521,14 +523,14 @@ def _swelled(body: Body, k: int, inner: tuple) -> FormNode:
     return FormNode([piece], [(0.0, 0.0, 0.0, 0.0)])
 
 
-def _light(lamp, name: str, border: tuple, lit: Lit, grain: float) -> FormLight:
+def _light(lamp, name: str, border: tuple, lit: Lit, grain: float, turned: tuple = (0.0, 0.0)) -> FormLight:
     at, soft, gain, cut, cover = border
     stops = []
     for offset, alpha in _PROFILE:
         s = GradientStop()
         s.offset, s.opacity = offset, alpha * cover
         stops.append(s)
-    out = FormLight(lamp._lamp, StopList(*stops), ends=_ENDS, cut=cut, grain=grain)
+    out = FormLight(lamp._lamp, StopList(*stops), ends=_ENDS, cut=cut, grain=grain, rim=turned)
     out.at, out.softness, out.gain = at - lit.said.more.value, soft * lit.stuff.edge * lit.said.edge.value, gain
     out.part, out.of = name, lamp
     return out
@@ -551,6 +553,7 @@ def _made(node) -> None:
     grain = _GRAIN * lit.grain if strokes is not None else 0.0
     node.add(paint := FormPaint(form, *(_light(lamp, "other", _OTHER, lit, grain) for lamp in others),
                                 *(_light(key, name, border, lit, grain) for name, border in _BORDERS.items()),
+                                *(_light(lamp, "rim", _RIM, lit, grain, _TURNED) for lamp in others if lamp.far),
                                 strokes=strokes, reach=_MARKS * max(lit.brush, 1e-4) * reach, share=_SHARE))
     paint.by = lit
 
@@ -667,6 +670,8 @@ def _colour(node, paint, lit: Lit) -> None:
     made: dict = {}
 
     def of(name: str, lamp) -> tuple:
+        if name == "rim":
+            return tuple(X.minimum(1.12 * v + .05, 1.0) if isinstance(v, Expr) else min(1.12 * v + .05, 1.0) for v in of("other", lamp))
         given = getattr(lit.palette, name, None)
         if given is not None:
             return given[:3]

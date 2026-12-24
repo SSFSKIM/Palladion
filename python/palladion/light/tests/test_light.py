@@ -9,7 +9,7 @@ import palladion as P
 from palladion.core import nodes as N
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
-from palladion.light import STUFFS, Stuff, _made
+from palladion.light import STUFFS, Stuff, _colour, _made
 from palladion.light import form as F
 from palladion.mobject.frame import linear_of
 from palladion.rig.reads import as_it_begins
@@ -122,7 +122,7 @@ def test_a_lit_drawing_in_the_package() -> None:
     scene.play(candle.animate.shift(P.LEFT), man.light.more.animate.set_value(.3), man[0].animate.set_color(P.GREEN))
     got = written(scene)
     K = fb.NodeKind
-    assert [len(got[k]) for k in (K.FormLamp, K.Form, K.FormPaint, K.FormLight)] == [2, 2, 2, 8]
+    assert [len(got[k]) for k in (K.FormLamp, K.Form, K.FormPaint, K.FormLight)] == [2, 2, 2, 10]
     assert man[0].node.fill_paint is None and lamp.node.parent is None  # what is written is not the script's
     assert scene.to_wire() == scene.to_wire()
 
@@ -165,6 +165,19 @@ def test_each_colour_of_a_body_is_of_a_stuff_of_its_own() -> None:
     for wrong in ({"palette": {skin: "#111111"}}, {"form": {skin: P.Ball((0, 0), 1)}}):
         with pytest.raises(TypeError, match="one for each colour"):
             man.copy().set_light(lamp, **wrong)
+
+
+def test_a_second_lamp_that_is_far_gives_a_cold_edge() -> None:
+    near, moon = P.Lamp((2, 2)), P.Lamp(direction=(-1, .5, .3), color="#5989ff")
+    for lamps, has in (((near, moon), True), ((moon, near), False), ((moon,), False)):
+        a = bar().set_light(*lamps)
+        _made(a.node)
+        assert ("rim" in lights(a)) == has and "seam" in lights(a)
+    a = bar().set_light(near, moon)
+    _made(a.node)
+    _colour(a.node, next(c for c in a.node.children if isinstance(c, N.FormPaint)), a.node.lit)
+    other, rim = (lights(a)[k].children[0].children[0].fill_color for k in ("other", "rim"))
+    assert np.subtract(rim, other)[:3].min() > -1e-9 and sum(rim[:3]) > sum(other[:3]) + .1
 
 
 def test_what_has_no_light_is_said() -> None:

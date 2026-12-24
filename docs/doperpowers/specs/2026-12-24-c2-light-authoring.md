@@ -51,6 +51,8 @@ The brush is as large as the root of the body's size times the figure's: a hand 
 
 **A stuff** (`stuff="skin"`, "hair", "cloth", "fur") is how wide the borders are, how rough, and how far they go along the marks. The numbers are the painter's in the scholar's shot: marks shift the light by .20 on skin, .72 on hair and .80 on cloth, and the light's border is .30, .24 and .20 wide. Without one it is between skin and hair, which does for a coat and an arm. `edge=`, `grain=` and `brush=` are factors on it. `stuff=`, `palette=` and `form=` may each be one for every colour of a drawing, so that a man of six stuffs is one body with one image.
 
+**A far lamp that isn't the first** also gives a thin edge, where the form turns away from who looks (the engine's `rim_from`, `rim_to`), its colour the lamp's other light a little brighter.
+
 ## Where a form lies
 
 A group is one body, as it stands when it is lit. A part that will move in front of the rest is lit by itself.
