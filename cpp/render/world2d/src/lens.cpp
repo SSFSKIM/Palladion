@@ -71,7 +71,7 @@ Sizes sizes(const SizeContext& c) {
     if (c.nodes.front()->inputs[0].size() != of.from.size()) throw std::invalid_argument("world2d: a copy's node reads another picture's parts");
     const auto size = light_size(of);
     const std::uint64_t cells = std::uint64_t(size[0]) * size[1], own = std::uint64_t(of.across()) * of.down();
-    s.slots = {4 * of.table.size(), 16 * cells, std::max<std::uint64_t>(8, 8 * of.from.size())};
+    s.slots = {4 * of.table.size(), 8 * cells, std::max<std::uint64_t>(8, 8 * of.from.size())};
     s.counts = {{kRead, std::uint64_t(double(cells) * (steps(of)[0] + 1) * (steps(of)[1] + 1)), {}}, {kTaps, own * (2 * of.reach[1] + 3), {}}, {kTiles, of.place.tiles(), {}}};
   } catch (const std::exception& e) {
     s.error = *e.what() ? e.what() : "world2d: a copy could not be laid out";

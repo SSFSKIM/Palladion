@@ -9,7 +9,7 @@
 struct Lens {
     uint* table;         // Copy::table: the picture's parts, then the disc
     uint64_t* products;  // the picture's parts
-    uint4* light;        // binary32
+    uint2* light;        // halves
     uint* copy;
     float2 from;         // where `light` begins, in the picture's cells from the first part's corner
     float2 step;         // and a cell of it, in those
@@ -26,6 +26,7 @@ struct Lens {
 };
 [[vk::push_constant]] ConstantBuffer<Lens> g;
 
+uint2 packed(float4 v) { return uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w)); }
 // A tile of the picture, and a cell of it, encoded; of one that is smooth, any place in it.
 struct Source {
     uint word;
@@ -88,9 +89,7 @@ void lensLight(uint3 t : SV_DispatchThreadID) {
                     v += in.x * in.y * lightOf(source.cell(uint2(x, y) & 15u), g.adding != 0u, g.most), whole += in.x * in.y;
                 }
         }
-    // To so many bits that one colour stays one, however its cells lie.
-    const float4 out = v * (1.0f / whole);
-    g.light[t.y * g.size.x + t.x] = (asuint(out) + 32u) & ~63u;
+    g.light[t.y * g.size.x + t.x] = packed(v * (1.0f / whole));
 }
 
 uint2 cells() { return uint2(g.tiles & 0xFFFFu, g.tiles >> 16) * uint(COPY_TILE) + 2u; }
@@ -110,7 +109,7 @@ void lensGather(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     const uint2 reach = g.reach, region = min(corner + kSide + 2u * reach, g.size) - corner;
     const uint blocks = (region.x + kBlock - 1u) / kBlock, row = lane / blocks, block = lane % blocks;
-    const uint4 first = g.light[corner.y * g.size.x + corner.x];
+    const uint2 first = g.light[corner.y * g.size.x + corner.x];
     float4 upTo[kBlock];
     float4 sum = float4(0.0f);
     const uint many = row < region.y ? min(kBlock, region.x - block * kBlock) : 0u;
@@ -118,9 +117,9 @@ void lensGather(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         bool differs = false;
         const uint at = (corner.y + row) * g.size.x + corner.x + block * kBlock;
         for (uint i = 0u; i < many; ++i) {
-            const uint4 v = g.light[at + i];
+            const uint2 v = g.light[at + i];
             differs = differs || any(v != first);
-            sum += asfloat(v);
+            sum += halves4(v);
             upTo[i] = sum;
         }
         sBlock[row * blocks + block] = sum;
@@ -131,9 +130,7 @@ void lensGather(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     const bool inside = all(cell < size);
     uint2* to = (uint2*)(g.copy + firstCell()) + (cell.y * size.x + cell.x);
     if (sDiffers == 0u) {  // nothing there, or one colour
-        float4 v = asfloat(first);
-        v.w = v.w > 1.0f - 1.0f / 4096.0f ? 1.0f : v.w;
-        if (inside) *to = uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w));
+        if (inside) *to = first;
         return;
     }
     if (row < region.y) {
@@ -155,7 +152,7 @@ void lensGather(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     v = max(asfloat(disc[0]) * v, float4(0.0f));
     v.w = v.w > 1.0f - 1.0f / 4096.0f ? 1.0f : v.w;  // the weights add up to one but for their rounding
-    *to = uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w));
+    *to = packed(v);
 }
 
 groupshared uint sLeast[4], sMost[4];
