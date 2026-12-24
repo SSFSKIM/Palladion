@@ -279,6 +279,23 @@ def test_rounded_corners_are_the_arcs_and_the_lines_between_them(monkeypatch, co
         assert got._pts.tobytes() == want._pts.tobytes() and got.node.points.tobytes() == want.node.points.tobytes()
 
 
+@pytest.mark.parametrize(("cls", "defaults"), [
+    (P.Line, dict(buff=.05)), (P.Line, dict(path_arc=.5)), (P.ArcBetweenPoints, dict(radius=3)), (P.Arc, dict(start_angle=1.0)),
+], ids=str)
+def test_rounded_corners_have_the_defaults_set_for_lines_and_arcs(monkeypatch, cls, defaults) -> None:
+    corners, of_numbers = [], polygram._corners_of_numbers
+    with monkeypatch.context() as m:
+        m.setattr(polygram, "_corners_of_numbers", lambda c, *rest: corners.extend(c) or of_numbers(c, *rest))
+        plain = P.Square().round_corners(.3)._pts
+    cls.set_default(**defaults)
+    try:
+        got, want = P.Square().round_corners(.3)._pts, _rounded_by_objects(corners, False, 2)
+    finally:
+        cls.set_default()
+    assert got.tobytes() == want.tobytes() != plain.tobytes()
+    assert P.Square().round_corners(.3)._pts.tobytes() == plain.tobytes()
+
+
 def test_rounded_corners_refuse_what_the_arcs_refuse() -> None:
     with np.errstate(all="ignore"), pytest.raises(Exception, match="no points"):
         P.Square().round_corners(.1, components_per_rounded_corner=1)

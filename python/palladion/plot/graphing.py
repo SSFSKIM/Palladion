@@ -156,9 +156,7 @@ def _strip_rectangle(corners):
     lo, hi = np.min(corners, axis=0), np.max(corners, axis=0)
     theme = current_theme()
     hx, hy = _BOX_FRAMES * theme.frame_width, _BOX_FRAMES * theme.frame_height
-    custom = any(c.__init__ is not c._original__init__
-                 for c in Rectangle.__mro__ if "_original__init__" in vars(c))
-    if custom or not (-hx <= lo[0] and hi[0] <= hx and -hy <= lo[1] and hi[1] <= hy):
+    if Rectangle._defaults_changed() or not (-hx <= lo[0] and hi[0] <= hx and -hy <= lo[1] and hi[1] <= hy):
         # The ordinary constructor honours set_default on the shape or
         # any superclass. Keep ordinary placement for poles and clips too.
         from palladion.mobject import VectorizedPoint

@@ -71,6 +71,10 @@ class Polygram(VMobject):
                       components_per_rounded_corner: int = 2):
         if radius == 0:
             return self
+        from .line import Line
+
+        plain = type(components_per_rounded_corner) is int and not (Line._defaults_changed()
+                                                                    or ArcBetweenPoints._defaults_changed())
         new_points: list = []
         for vertex_group in self.get_vertex_groups():
             vertex_group = pack(vertex_group)  # numbers as float64; with an expression, a `Vector`
@@ -93,7 +97,7 @@ class Polygram(VMobject):
                 turn_sign = sign(cross(vect1, vect2)[2])
                 corners.append((v2 - times(unit_vect1, cut_off_length), v2 + times(unit_vect2, cut_off_length),
                                 turn_sign * angle))
-            if type(components_per_rounded_corner) is int and not varies(corners):
+            if plain and not varies(corners):
                 new_points.extend(_corners_of_numbers(corners, evenly_distribute_anchors, components_per_rounded_corner))
                 continue
             arcs = [ArcBetweenPoints(start, end, angle=turn, num_components=components_per_rounded_corner)
@@ -109,8 +113,6 @@ class Polygram(VMobject):
                     average_arc_length = 1.0
             # The arcs start at the second vertex: the last one goes first.
             arcs = [arcs[-1], *arcs[:-1]]
-            from .line import Line
-
             for arc1, arc2 in adjacent_pairs(arcs):
                 new_points.extend(arc1.points)
                 line = Line(arc1.get_end(), arc2.get_start())
