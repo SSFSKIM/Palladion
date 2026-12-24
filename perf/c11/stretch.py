@@ -233,9 +233,15 @@ def visible(exact, engine, fps, dark=False):
 
 
 def parts(exact, engine, fps):
-    """What the edges cost: the exact pictures with the engine's pixels where a pixel or a neighbour of it is an edge in them, and with the engine's others."""
+    """What the edges cost: the exact pictures with the engine's pixels where a pixel or a neighbour of it is an edge in them, and with the engine's others.
+    And what flickers or crawls: the exact pictures with the engine's error but for what a pixel has of it all along, whole and in the place where that is lowest."""
     score, edge = viewer(fps), edges(exact)[..., None]
-    return dict(share=round(float(edge.mean()), 3), edges=score(np.where(edge, engine, exact), exact), others=score(np.where(edge, exact, engine), exact))
+    out = dict(share=round(float(edge.mean()), 3), edges=score(np.where(edge, engine, exact), exact), others=score(np.where(edge, exact, engine), exact))
+    if len(exact) > 1:
+        changing = exact + (engine-exact) - np.median(engine-exact, 0)
+        place, at = min((score(changing[around(y, x)], exact[around(y, x)]), [x, y]) for y, x in tiles(*exact.shape[1:3]))
+        out["changing"] = dict(whole=score(changing, exact), place=place, at=at)
+    return out
 
 
 # ---------------------------------------------------------------- to look at
@@ -338,13 +344,13 @@ def compare(original, other, fps, out):
 
 
 def table(results):
-    lines = ["| Stretch | Form | **Seen: whole, worst place** | in a dark room | paused | its edges alone, the rest alone | Largest step of a tile | Difference | Its change | RMS flat, edges | Change flat, edges |",
-             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    lines = ["| Stretch | Form | **Seen: whole, worst place** | in a dark room | paused | its edges alone, the rest alone | what changes alone | Largest step of a tile | Difference | Its change | RMS flat, edges | Change flat, edges |",
+             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     pair = lambda x: f"{x['whole']:.2f}, {x['place']:.2f}"
     for r in results:
         for name, j in r["judged"].items():
             d, c, p, s = j["difference"], j["change"], j["parts"], j["step"]
-            cells = [f"`{r['scene']}`, {r['frames']} from {r['first']}", name, f"**{pair(j['seen'])}**", pair(j["dark_room"]), pair(j["seen"]["paused"]), f"{p['edges']:.2f}, {p['others']:.2f}",
+            cells = [f"`{r['scene']}`, {r['frames']} from {r['first']}", name, f"**{pair(j['seen'])}**", pair(j["dark_room"]), pair(j["seen"]["paused"]), f"{p['edges']:.2f}, {p['others']:.2f}", pair(p["changing"]) if "changing" in p else "–",
                      f"{s['oklab']:.2f} at {r['first']+s['to_frame']}, {tuple(s['at'])}" if s else "–", f"{d['oklab']['worst']:.1f}", f"{c['oklab']['worst']:.1f}" if c else "–",
                      f"{d['flat']}, {d['edges']}", f"{c['flat']}, {c['edges']}" if c else "–"]
             lines.append("| " + " | ".join(cells) + " |")
