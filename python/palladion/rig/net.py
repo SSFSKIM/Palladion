@@ -15,8 +15,9 @@ import numpy as np
 from palladion.rig.bend import TOLERANCE
 from palladion.rig.light import covered
 
-#: A paint may lie this far off its place where an outline may not lie off by more than TOLERANCE: half a pixel of a 4K frame.
-SLACK = 5 * TOLERANCE
+#: How far off its place a paint may lie: a pixel of a 4K frame. An arm of two bones then takes some 570 triangles; half of it
+#: would take twice as many.
+SLACK = 10 * TOLERANCE
 
 
 @dataclass(frozen=True)
