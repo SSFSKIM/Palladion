@@ -57,6 +57,8 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # them); nothing it reads moves a surface or thins it, so what changes_of asks of a step's paint stands.
 # C2 read (schema 56): a path's edge waits for its Edge's numbers, its places and its stops (gradient_follows, still.cpp and
 # presence take the same through EdgePrep::each_value).
+# N6 (schema 58): and for the moment along the samples of the fields that shader reads (SampledField's SampleTime), by the
+# same list (NodePrep::shader_values, given_by).
 # C2 read (light on a painted surface): a form's light waits for the paint under it as its user would (NodePrep::each_paint
 # has both).
 read_graph	202e97afa8f3f32378c8419df252816c
