@@ -1,0 +1,62 @@
+# Lighting a drawing: what an author writes (C2, author's half)
+
+Child of `C2`, beside `2026-12-24-c2-form-light-design.md`, which has the engine's half and every formula. Written by `C2-shapes-svg`, 2026-12-24, before it is built. `C2-rigs` gives the forms a rig knows.
+
+## Purpose
+
+An author draws flat shapes in flat colours, says where a lamp is, and has a lit painting whose light moves with the lamp and the figure. One word must be enough for any drawing: a bird, a pot, an imported SVG. Everything the word decides can then be said by hand. Tried in numpy on three flat drawings (a bird, a pot with leaves, a head) under a lamp with a moon, a sun with a blue sky, and two neon tubes: the one word gave a painted look for all nine, with nothing typed for any of them.
+
+## The words
+
+```python
+flame = P.Lamp(candle, height=1.5, reach=4)                      # follows the candle; height over the picture
+moon = P.Lamp(direction=(-.8, .5, .3), color="#5989ff")          # far: where its light comes from
+fox.set_light(flame, moon)                                       # a shape, a group, an artwork
+
+scene.play(candle.animate.shift(2*P.RIGHT), flame.height.animate.set_value(.6))
+scene.play(fox.animate.set_light(more=.3))                       # the light comes further round, as when he steps up to it
+```
+
+- The first lamp is the key. It gives three borders, from shade through a warm seam into light and hot light. Each other lamp gives one, under the key's.
+- `height`, `reach` and `strength` of a lamp are trackers; its colour is set and animated as any colour. A lamp is seen only through what it lights: draw the flame yourself.
+- `shade=` is the colour of what no lamp reaches. `edge=` is how wide the borders are and `grain=` how rough. `more` moves all the borders of a part at once, in the form light's own measure (-1 to 1).
+- `set_light(None)` takes the light away. A part of a lit group can have a light of its own, or none: an eye, a flame.
+- A fold, a blush or a wash drawn as a shape of its own is lit with what it lies on.
+
+By hand:
+
+```python
+form = P.Form(P.Ball(skull, .5), P.Capsule(chin, nose, (.2, .08), height=(.3, .5)), P.Dent(left_eye, .12, .1), melt=.06)
+face.set_light(flame, moon, form=form, palette=P.Palette(shade="#46263f", seam="#b23f1e", light="#ea8a42", hot="#ffc684"))
+```
+
+- A piece's place is a point or an object (a joint, a mark), and pieces that name one place share it. Radii, heights and `melt` take numbers or trackers.
+- `form=` on a group is one form for all of its shapes.
+
+## What the one word decides
+
+**The form.** A shape's outline is swelled: the height is the root of the solution of `lap u = -4` with 0 on the outline, which is a ball for a disc and a smooth cushion for anything else. In a group, each shape has the group's whole outline swelled, and a share of its own on top: with its own alone every part is a separate cushion, and with the group's alone a wing has no edge. The share is .45 for a part whose swell is .3 as high as the whole's or more, and falls smoothly to nothing at .06, so that lips and eyes take the light of the face they are on. A limb of a rig has the capsules of its bones.
+
+**The colours** come from the shape's own colour `b`, the lamp's `E` and the shade's `A`, all in linear light:
+
+    shade  A (b + .16 s)       seam  .42 E^2.06 (b + .08 s)
+    light  .9 E (b + .08 s)    hot   min(2.4 E^1.7 (.88 b + .12 s), 1)     another lamp   .7 E (b + .5 s)
+    s = min(1, Y(b) / .05)^1.8
+
+This is a lamp shining on a colour with a little sheen; the seam is the lamp's colour taken twice. What is nearly black has no sheen (`s`, by its luminance `Y`): an eye, a line or a boot stays the darkest thing in the figure. The numbers were fitted to the painter's own palettes for skin, cloth and a dark cloak in the scholar's shot: twelve colours, off by .034 on average in OKLab, about what a painter's hand varies. A lamp of another colour then needs no new palette. `P.Palette` replaces them for one shape.
+
+**The strokes** are one image of brush marks made in the SDK, laid along the form's lines of one height, as strong as `brush=` says.
+
+## Where a form lies
+
+A form is in the coordinates of what `set_light` was called on. Typed places stay on it as it moves; a place that is an object is taken into those coordinates at every instant. A shape inside a group has the group's form through its own fixed place in it, so a part that an author moves inside a lit group takes its piece of the form along.
+
+## Not yet
+
+A lamp for a picture (an `ImageMobject`) or for text drawn as one; the shadow of one part on another (the engine page's section 4); light on a shape that turns into another: refused by name.
+
+## What must be true at the end
+
+- Each script above draws, on both GPUs and on the CPU, and each number that a tracker holds animates and is right in a frame drawn alone.
+- The scholar's parts, with his palettes and forms typed by hand through these words, are the engine page's own picture of him.
+- A drawing nobody here has seen, under a lamp of an unusual colour, looks painted after `set_light(lamp)` alone. The held-out shot judges it.
