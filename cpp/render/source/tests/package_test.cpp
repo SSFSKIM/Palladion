@@ -1017,5 +1017,20 @@ TEST_F(PackageTest, AnAppleJobKeepsTheFoldOfOneView) {
   }
 }
 
+// A film's shots have frames of the same numbers, and a frame may be made more than once.
+TEST(InSteps, CountsEachShotsFramesOnceAndNamesTheEarliest) {
+  const auto all = std::make_shared<InSteps>();
+  InSteps area(all, "shot area"), proof(all, "shot proof");
+  proof.add("too many", 8, "scene frame 12");
+  area.add("too many", 8, "scene frame 12");
+  area.add("too many", 8, "scene frame 9");
+  area.add("too many", 8, "scene frame 12");
+  ir::Diagnostics diag;
+  all->tell(diag);
+  all->tell(diag);
+  ASSERT_EQ(diag.items().size(), 1u);
+  EXPECT_EQ(diag.items()[0].message, "shot area, scene frame 9 and 2 more were drawn now as 8 separate pictures over the open shutter: too many");
+}
+
 }  // namespace
 }  // namespace palladion::render::source::test

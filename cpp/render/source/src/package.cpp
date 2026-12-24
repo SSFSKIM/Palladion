@@ -272,18 +272,22 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   return result;
 }
 
-void InSteps::add(const std::string& why, std::size_t steps, const std::string& frame) {
+void InSteps::add(const std::string& why, std::size_t steps, const std::string& frame) { add(why, steps, shot_, frame); }
+void InSteps::add(const std::string& why, std::size_t steps, const std::string& shot, const std::string& frame) {
+  if (of_) return of_->add(why, steps, shot, frame);
   const std::lock_guard l(mutex_);
   Frames& of = why_[why];
-  if (of.names.empty()) of.first = frame, of.steps = steps;
-  of.names.insert(frame);
+  of.steps = steps;
+  of.names.emplace(shot, frame.size(), frame);
 }
 
 void InSteps::tell(ir::Diagnostics& d) {
   const std::lock_guard l(mutex_);
-  for (const auto& [why, of] : why_)
-    d.add(ir::code("BLUR_IN_STEPS"), of.first + (of.names.size() > 1 ? " and " + std::to_string(of.names.size() - 1) + " more are" : " is") +
-                                         " drawn as " + std::to_string(of.steps) + " separate pictures over the open shutter: " + why);
+  for (const auto& [why, of] : why_) {
+    const auto& [shot, length, frame] = *of.names.begin();
+    d.add(ir::code("BLUR_IN_STEPS"), (shot.empty() ? "" : shot + ", ") + frame + (of.names.size() > 1 ? " and " + std::to_string(of.names.size() - 1) + " more were" : " was") +
+                                         " drawn now as " + std::to_string(of.steps) + " separate pictures over the open shutter: " + why);
+  }
   why_.clear();
 }
 

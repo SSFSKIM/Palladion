@@ -13,6 +13,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "palladion/graph/today.h"
@@ -137,9 +138,13 @@ struct OverlayStores {
 };
 
 // The frames of a job whose shutter is drawn as a picture for each of its steps, where two views would do (view3d/shutter.h),
-// and why: what crosses such a frame fast shows as a row of separate things. Any thread.
+// and why: what crosses such a frame fast shows as a row of separate things. Only frames that are drawn are described, so those
+// that a job finds stored aren't among them. Any thread.
 class InSteps final {
  public:
+  InSteps() = default;
+  // One shot's, whose frames `of` has under its name; both may be nothing.
+  InSteps(std::shared_ptr<InSteps> of, std::string shot) : of_(std::move(of)), shot_(std::move(shot)) {}
   void add(const std::string& why, std::size_t steps, const std::string& frame);
   // A warning for each reason, once.
   void tell(ir::Diagnostics&);
@@ -147,9 +152,11 @@ class InSteps final {
  private:
   struct Frames {
     std::size_t steps = 0;
-    std::set<std::string> names;  // a frame may be made more than once
-    std::string first;
+    std::set<std::tuple<std::string, std::size_t, std::string>> names;  // shot, length and name of a frame, which may be made more than once
   };
+  void add(const std::string& why, std::size_t steps, const std::string& shot, const std::string& frame);
+  const std::shared_ptr<InSteps> of_;
+  const std::string shot_;
   std::mutex mutex_;
   std::map<std::string, Frames> why_;
 };
