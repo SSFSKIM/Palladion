@@ -51,6 +51,7 @@ class SampledField(tables.Table, Tracker):
 
     KIND = fb.NodeKind.SampledField
     value = Prop(fb.PropertyId.SampleTime, 1)  # seconds along the samples
+    read = Tracker.read  # of its properties, as any node's: a table's reads a row
 
     def __init__(self, *axes: Axis, step: int = 0, time=None, flow: str | None = None, **kw):
         if not 1 <= len(axes) <= 3:
@@ -107,8 +108,21 @@ class SampledField(tables.Table, Tracker):
         return FieldColumn(self, name)
 
 
+def _refuse_drawn(n: SampledField) -> None:
+    """Refuses a field that is moved, turned or faded as an object that draws: nothing of it would be seen, without a word."""
+    from palladion.core.scene import SceneInvalid
+
+    clip = next((c for c in n._clips if c.prop is not SampledField.value), None)
+    stated = next((name for name in n.stated_properties() if name not in ("value", "visible")), None)
+    if clip is not None or stated is not None:
+        raise SceneInvalid(f"{n.type_name} has no {clip.prop.name if clip is not None else stated}: numbers on a grid draw nothing "
+                           "and lie nowhere by themselves. What reads them says where: move or fade that",
+                           clip.site if clip is not None else n.site)
+
+
 def write(emitter, n: SampledField) -> tuple[int, int]:
     """The kind of a SampledField, by the scene's emitter."""
+    _refuse_drawn(n)
     b = emitter.b
     columns, samples = tables.columns_and_samples(emitter, n)
     columns = emitter.vector(fb.SampledFieldStartColumnsVector, columns)

@@ -1,0 +1,552 @@
+"""`P.Field`: where an array's numbers lie, what a plain read of them gives (against the engine's own reading, `pld-ir field`),
+at which moment, and what is refused or warned of at the author's line."""
+
+from __future__ import annotations
+
+import json
+import random
+import subprocess
+import warnings
+from itertools import product
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion import expr as X
+from palladion import field as F
+from palladion.animation import bake
+from palladion.animation.tests.conftest import pld_ir  # noqa: F401
+from palladion.core import Scene as CoreScene
+from palladion.core.fields import Axis, SampledField
+from palladion.core.timing import FLICKS_PER_SECOND
+from palladion.expr.containers import expressions
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.shader.tests.test_effects import LOOK, Wire
+from palladion.theme.colors import LiveColor
+
+HEIGHTS = np.add.outer(np.arange(-90., 91), 1000 * np.cos(np.radians(np.arange(-180., 180))))  # 181 rows of 360
+
+
+@pytest.fixture(autouse=True)
+def _no_warning():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", F.FieldWarning)
+        yield
+
+
+def refuses(*says: str, code: str = "FIELD_INVALID"):
+    return pytest.raises(DiagnosticError, match="(?s)" + rf"test_field\.py:\d+: {code}.*" + ".*".join(says))
+
+
+# -- where the numbers lie --------------------------------------------------------------------
+
+def test_a_map_is_read_in_its_own_units_and_closes_on_itself():
+    relief = P.Field(HEIGHTS, y=(-90, 90), x=(-180, 180), wrap="x")
+    assert relief(0, 45) == 45 + 1000 and isinstance(relief(0, 45), float)
+    assert relief(12.25, 0) == pytest.approx(.75 * HEIGHTS[90, 192] + .25 * HEIGHTS[90, 193])
+    assert relief(179.5, 0) == pytest.approx((HEIGHTS[90, 359] + HEIGHTS[90, 0]) / 2) == relief(-180.5, 0)
+    assert relief(0, 500) == relief(0, 90)
+    u, v = np.meshgrid(np.linspace(-300, 300, 7), np.linspace(-90, 90, 5))
+    got = relief(u, v)
+    assert got.shape == (5, 7) and got[2, 3] == relief(0, 0) and got[1, 2] == relief(u[1, 2], v[1, 2])
+    assert np.isnan(relief(np.nan, 0))
+
+
+@pytest.mark.parametrize("names", ["x", "z", "yx", "xy", "xz", "zyx", "xyz", "yzx"])
+def test_the_axes_are_those_of_the_array_in_its_own_order_and_a_read_is_by_x_y_z(names):
+    ends = {"x": (0, 3), "y": (10, 30), "z": (5, -5)}
+    slope = {"x": 2., "y": -3., "z": .5}
+    at = {n: np.linspace(*ends[n], 4 + k) for k, n in enumerate("xyz")}
+    grids = np.meshgrid(*(at[n] for n in names), indexing="ij")
+    given = sum(slope[n] * g for n, g in zip(names, grids))
+    f = P.Field(given, **{n: ends[n] for n in names})
+    place = {"x": 1.3, "y": 17.7, "z": -.9}
+    assert f(*(place[n] for n in "xyz" if n in names)) == pytest.approx(sum(slope[n] * place[n] for n in names))
+    listed = P.Field(given, **{n: at[n] for n in names})
+    assert [(a.count, a.first, a.step) for a in listed.node.axes] == [(a.count, a.first, a.step) for a in f.node.axes]
+
+
+def test_places_that_are_not_even_are_followed_from_one_to_the_next():
+    level = np.array([1000., 925, 850, 700, 500, 300, 250, 200, 100])
+    heat = np.stack([level * 2, level + 1], axis=-1)
+    f = P.Field(heat, z=level)
+    np.testing.assert_allclose(f(np.array([1000, 925, 600., 100, 5000, 0])),
+                               [[2000, 1001], [1850, 926], [1200, 601], [200, 101], [2000, 1001], [200, 101]])
+    clock = np.array([0., 1, 3, 7, 12])  # one round is 24: its last sample is 12 before the first
+    round_ = P.Field(clock[:-1] ** 2, x=np.append(clock[:-1], 24), wrap="x")
+    np.testing.assert_allclose(round_(np.array([2., 7, 15.5, 24, 26, -8.5])), [5, 49, 24.5, 0, 5, 24.5])
+
+
+def test_single_precision_places_are_as_even_as_they_were_meant():
+    lat = np.arange(89.875, -90, -.25, dtype=np.float32) + np.float32(.1)
+    f = P.Field(np.zeros(len(lat)), y=lat)
+    assert f.node.axes[0].step == pytest.approx(-.25) and f.node.axes[0].count == 720
+
+
+def test_a_field_has_several_columns_of_numbers_vectors_colours_and_whole_numbers():
+    kinds = np.array([[0, 1], [2, 3]])
+    f = P.Field(dict(heat=np.eye(2), wind=np.zeros((2, 2, 3)), tint=[["#000000", P.WHITE], [P.BLACK, "#ff0000"]], kind=kinds,
+                     dry=kinds > 1), y=(0, 1), x=(0, 1))
+    assert f.columns() == ["heat", "wind", "tint", "kind", "dry"]
+    assert [(c.kind, c.width) for c in f.node.columns] == [("number", 1), ("number", 3), ("color", 3), ("whole", 1), ("whole", 1)]
+    assert f["heat"](.5, .5) == .5
+    assert f["wind"](.5, .5).tolist() == [0, 0, 0]
+    assert f["kind"](.4, .6) == 2 and isinstance(f["kind"](.4, .6), int)
+    assert isinstance(f["tint"](.5, 0), P.ManimColor) and tuple(f["tint"](.5, 0)) == (.5, .5, .5)
+    assert f["tint"](np.array([0, 1, .5]), 1).tolist() == [P.BLACK, P.ManimColor("#ff0000"), P.ManimColor((.5, 0., 0.))]
+    assert repr(f["heat"]) and "heat" in repr(f)
+
+
+def test_colours_with_an_opacity_keep_it():
+    f = P.Field([P.ManimColor((1., 0., 0.), .5), P.ManimColor((1., 0., 0.), 1.)], x=(0, 1))
+    assert f(.5).to_rgba().tolist() == [1, 0, 0, .75]
+
+
+# -- what a plain read gives, against the engine ----------------------------------------------
+
+def engine(exe, folder, scene, asked: list) -> list[np.ndarray]:
+    """The engine's values of `asked`: (node, column's name, seconds, places by point)."""
+    wire, built = folder / "s.wire", folder / "s.pldn"
+    wire.write_bytes(scene.to_wire())
+    subprocess.run([exe, "build", wire, "-o", built], check=True, capture_output=True)
+    comp = fb.ScenePackage.GetRootAs(container.read(wire.read_bytes()).ir).Composition()
+    grids = [i for i in range(comp.NodesLength()) if comp.Nodes(i).KindType() == fb.NodeKind.SampledField]
+    order = {id(n): i for n, i in zip(dict.fromkeys(n for n, *_ in asked), grids, strict=True)}
+    lines = [f"{order[id(n)]} {[c.name for c in n.columns].index(name)} {float(s).hex()} " + " ".join(float(v).hex() for v in p)
+             for n, name, s, places in asked for p in places]
+    out = subprocess.run([exe, "field", built], input="\n".join(lines) + "\n", check=True, capture_output=True, text=True).stdout
+    rows = [[float.fromhex(v) for v in line.split()] for line in out.splitlines()]
+    got = []
+    for *_, places in asked:
+        got.append(np.array(rows[:len(places)]))
+        del rows[:len(places)]
+    return got
+
+
+def random_grid(r: random.Random, rng) -> SampledField:
+    axes = [Axis(r.choice([1, 2, 3, 7]), r.uniform(-5, 5), r.choice([-1, 1]) * r.uniform(.1, 2), r.choice(["edge", "repeat", "mirror"]))
+            for _ in range(r.randint(1, 3))]
+    moments, flow = r.choice([1, 2, 5]), r.random() < .5
+    f = SampledField(*axes, step=r.choice([29_400_000, 23_543_520, 705_600_000]), flow="flow" if flow else None)
+    dtype = lambda: r.choice([np.float16, np.float32, np.float64])  # noqa: E731
+    for k, (kind, width) in enumerate([("number", r.randint(1, 4)), ("color", 3), ("color", 4), ("light", 3), ("light", 4),
+                                       ("whole", r.randint(1, 4))]):
+        values = rng.uniform(0, 1, (*f.shape, width)).astype(dtype())
+        if kind == "light" and width == 4:
+            values[rng.random(f.shape) < .5] = 0
+        f.constant(f"still {k}", (9 * values).round() if kind == "whole" else values, kind)
+    moved = {"a": ("number", 2), "light": ("light", 4), "whole": ("whole", 1)}
+    if flow:
+        moved["flow"] = ("number", len(axes))
+    else:
+        moved["rate"] = ("number", 2)
+    for name, (kind, width) in moved.items():
+        f.sampled(name, width, kind, "rate" if name == "a" and not flow else None)
+    for _ in range(r.randint(1, 2)):
+        f.sample({n: rng.uniform(-3, 3, (moments, *f.shape, w)).astype(dtype()) for n, (_, w) in moved.items()}, count=moments)
+    return f
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_a_read_is_the_engines_on_grids_of_every_kind(seed, pld_ir, tmp_path):  # noqa: F811
+    r, rng = random.Random(seed), np.random.default_rng(seed)
+    s = CoreScene(fps=10)
+    s.beat(1)
+    grids = [random_grid(r, rng) for _ in range(6)]
+    s.add(*grids)
+    asked = []
+    for f in grids:
+        ends = np.array([[a.first, a.first + a.step * a.count] for a in f.axes])
+        places = np.concatenate([rng.uniform(ends[:, 0] - 2 * np.ptp(ends, axis=1), ends[:, 1] + 2 * np.ptp(ends, axis=1), (12, len(f.axes))),
+                                 [[a.first + a.step * r.randrange(-3, a.count + 3) for a in f.axes] for _ in range(6)],
+                                 [[1e300 * r.choice([-1, 1]) for _ in f.axes], [np.nan, *[0.] * (len(f.axes) - 1)]]])
+        last = sum(x.count for x in f.samples) - 1
+        for c in f.columns:
+            for t in (0, -1, r.uniform(0, last), r.randint(0, last), last + 3, r.uniform(0, last)):
+                asked.append((f, c.name, t * f.step / FLICKS_PER_SECOND, places))
+    for (f, name, t, places), want in zip(asked, engine(pld_ir, tmp_path, s, asked), strict=True):
+        np.testing.assert_array_equal(F.values_at(f, name, [places[:, a] for a in range(len(f.axes))], t), want, err_msg=f"{name} at {t}")
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_what_a_script_reads_is_what_the_film_has_there(seed, pld_ir, tmp_path):  # noqa: F811
+    r, rng = random.Random(seed), np.random.default_rng(seed)
+    names = r.choice(["x", "yx", "xy", "zyx", "xyz", "zx"])
+    shape = [r.randint(2, 6) for _ in names]
+    axes = {n: tuple(rng.uniform(-9, 9, 2)) for n in names}
+    wrap = [n for n in names if r.random() < .4]
+    clock = P.ValueTracker(.3)
+    data = dict(heat=rng.normal(size=(5, *shape)), kind=rng.integers(0, 9, (5, *shape)))
+    if r.random() < .6:
+        data["velocity"] = rng.normal(size=(5, *shape, len(names)))
+    gas = P.Field.from_samples(12, data, time=r.choice([None, clock.value, X.time() * .5, .1]), wrap=wrap or None, **axes)
+    s = P.Scene(fps=8)
+    s.add(P.Dot([gas.time, 0, 0]))
+    places = rng.uniform(-12, 12, (6, len(names)))
+    said = [{n: gas[n](*places.T) for n in data}]
+    s.wait(.125)
+    for _ in range(5):
+        r.choice([lambda: s.play(clock.animate(run_time=.25).set_value(r.uniform(0, .5))), lambda: s.wait(.125),
+                  lambda: s.play(gas.animate(run_time=.25).set(time=r.uniform(0, .5))),
+                  lambda: setattr(gas, "time", r.uniform(0, .4)), lambda: clock.set_value(.2)])()
+        said.append({n: gas[n](*places.T) for n in data} | {"at": s_time_of(s)})
+        s.wait(.125)  # else the frame of that moment has what the next line does there
+    wire = tmp_path / "f.wire"
+    wire.write_bytes(s.to_wire())
+    subprocess.run([pld_ir, "build", wire, "-o", tmp_path / "f.pldn"], check=True, capture_output=True)
+    times = sample_times(pld_ir, tmp_path / "f.pldn")
+    for row in said:
+        t = times[round(row.pop("at", 0) * 8)]
+        scene, grid = CoreScene(fps=8), gas.node.copy()
+        grid.value = 0
+        scene.beat(1)
+        scene.add(grid)
+        asked = [(grid, n, t, places) for n in data]
+        for (_, n, *_), want in zip(asked, engine(pld_ir, tmp_path, scene, asked), strict=True):
+            np.testing.assert_allclose(np.asarray(row[n]).reshape(want.shape), want, rtol=1e-12, atol=1e-12, err_msg=n)
+
+
+def s_time_of(s) -> float:
+    return s._script._time()
+
+
+def sample_times(exe, built) -> list[float]:
+    """The seconds along its samples that the film's one field is at, by frame."""
+    def said(command):
+        return subprocess.run([exe, command, built], check=True, capture_output=True, text=True).stdout.splitlines()
+
+    nodes = json.loads(said("dump")[0])["composition"]["nodes"]
+    mine = next(str(n["id"]) for n in nodes if n["kind"]["type"] == "SampledField")
+    return [float.fromhex(json.loads(line)["nodes"][mine]["properties"]["sample_time"][0]) for line in said("evaluate")]
+
+
+# -- moments ----------------------------------------------------------------------------------
+
+def rising(**kw):
+    """Four moments a second apart, a field of one number that is ten times its second."""
+    return P.Field.from_samples(1, np.arange(4.)[:, None, None] * np.full((3, 2), 10.), y=(0, 2), x=(0, 1), **kw)
+
+
+def test_a_moment_is_said_or_the_scripts_own():
+    gas = rising()
+    assert (gas(0, 0), gas(0, 0, at=1.5), gas(0, 0, at=99), gas(0, 0, at=-1)) == (0, 15, 30, 0)
+    np.testing.assert_allclose(gas(0, [0, 1, 2], at=[0, .5, 1]), [0, 5, 10])
+    s = P.Scene(fps=10)
+    s.add(P.Dot())
+    s.wait(1.5)
+    assert gas(0, 0) == pytest.approx(15) and gas(0, 0, at=.5) == 5
+    s.wait(9)
+    assert gas(0, 0) == 30
+
+
+def test_its_time_is_set_animated_and_followed_as_any_quantity_is():
+    x = P.ValueTracker(.5)
+    gas, slow, led = rising(time=2), rising(time=.25 * P.time()), rising()
+    led.time = x.value * 2
+    assert (gas(0, 0), slow(0, 0), led(0, 0)) == (20, 0, 10)
+    gas.set(time=1)
+    assert gas(0, 0) == 10
+    s = P.Scene(fps=10)
+    s.camera.add_effects(P.ShaderEffect(LOOK, "Smear", reach=.1, radius=0, heat=gas, slow=slow, led=led["value"]))
+    s.add(P.Dot([gas.time, 0, 0]))
+    s.play(gas.animate.set(time=3), x.animate.set_value(1))
+    assert (gas(0, 0), led(0, 0)) == (30, 20) and slow(0, 0) == pytest.approx(2.5)
+    gas.time = 0
+    assert gas(0, 0) == 0
+    s.play(P.Do(gas.set, time=2), P.Wait(1))
+    assert gas(0, 0) == 20
+    gas.time = x.value
+    assert gas(0, 0) == 10
+    s.play(x.animate.set_value(3))
+    assert gas(0, 0) == 30
+    s.to_wire()
+
+
+def test_a_moment_that_is_not_known_at_the_line_is_refused_by_name():
+    gas, rolling = rising(), rising(time=0)
+    s = P.Scene(fps=10)
+    s.add(P.Dot())
+    s.play(P.LaggedStart(P.FadeIn(P.Dot()), P.FadeIn(P.Dot())))
+    with refuses("only the build knows how long the LaggedStart", r"at=2\.5", code="PLAY_READ_UNKNOWN"):
+        gas(0, 0)
+    assert gas(0, 0, at=1) == 10
+    s.play(rolling.animate(rate_func=lambda t: t / 2).set(time=9))
+    with refuses("partway", code="PLAY_READ_UNKNOWN"):
+        rolling["value"](0, 0)
+
+
+def test_a_step_of_an_updater_reads_at_its_frame():
+    hills, gas, still = P.Field(np.arange(11.) ** 2, x=(0, 10)), rising(), rising(time=2)
+    seen = []
+
+    def climb(m):
+        m.increment_value(1)
+        seen.append((m.get_value(), hills(m.get_value()) + still(0, 0) + gas(0, 0, at=1.5)))
+
+    x = P.ValueTracker(0)
+    x.add_updater(climb)
+    s = P.Scene(fps=10)
+    s.add(x, P.Dot([x.value, 0, 0]))
+    s.wait(1)
+    seen.clear()
+    bake.record(s)
+    assert len(seen) >= 10 and all(got == min(at, 10) ** 2 + 35 for at, got in seen)
+    y, s = P.ValueTracker(0), P.Scene(fps=10)
+    y.add_updater(lambda m: m.set_value(gas(0, 0)))  # whose own moment goes by the time: refused as a tracker's that does
+    s.add(y, P.Dot([y.value, 0, 0]))
+    s.wait(1)
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
+        bake.record(s)
+
+
+def test_a_velocity_carries_what_the_columns_hold():
+    y, x = np.meshgrid(np.linspace(-4, 4, 33), np.linspace(0, 8, 65), indexing="ij")
+
+    def hump(t):
+        return np.exp(-4 * ((x - 2 - 3 * t) ** 2 + (y - t) ** 2))
+
+    v = np.broadcast_to(np.array([3., 1.]), (2, *x.shape, 2))
+    for axes, order in ((dict(y=(-4, 4), x=(0, 8)), (0, 1, 2)), (dict(x=(0, 8), y=(-4, 4)), (0, 2, 1))):
+        heat = np.stack([hump(0), hump(1)]).transpose(order)
+        gas = P.Field.from_samples(1, dict(heat=heat, velocity=v.transpose(*order, 3)), **axes)
+        assert gas["heat"](3.5, .5, at=.5) == pytest.approx(1, abs=1e-6)  # whole, half way
+        assert P.Field.from_samples(1, heat, **axes)(3.5, .5, at=.5) < .1  # mixed in its place
+    whole = P.Field.from_samples(24, dict(a=np.arange(6.).reshape(2, 3), velocity=np.full((2, 3), 24)), x=(0, 2))
+    assert whole["a"](1, at=0) == 1 and whole["velocity"](1, at=0) == 24. and whole.node.columns[1].kind == "number"
+
+
+# -- shaders ----------------------------------------------------------------------------------
+
+def test_a_shader_is_handed_a_field_or_a_column():
+    relief = P.Field(HEIGHTS, y=(-90, 90), x=(-180, 180), wrap="x")
+    gas = P.Field.from_samples(24, dict(heat=np.zeros((5, 2, 3, 4)), velocity=np.ones((5, 2, 3, 4, 3))), z=(-1, 1), y=(-1, 1), x=(-1, 1))
+    paper = P.ShaderTexture(LOOK, "Paper", size=(8, 8), cell=2, spectrum=gas["heat"])
+    look = P.ShaderEffect(LOOK, "Smear", reach=.1, radius=0, land=relief, wind=gas["velocity"], paper=paper)
+    s = P.Scene(fps=10)
+    s.camera.add_effects(look, look.copy())
+    s.wait(1)
+    s.play(gas.animate.set(time=1))
+    w = Wire(s)
+    grids = [i for i, n in enumerate(w.nodes) if n.KindType() == fb.NodeKind.SampledField]
+    assert len(grids) == 2  # however many read them
+    for i in w.effects:
+        e = w.shader(i)
+        read = {t.Field().decode(): (w.table(t.Node(), fb.SampledField).AxesLength(), t.Column())
+                for t in (e.Textures(k) for k in range(e.TexturesLength())) if t.Node() in grids}
+        assert read == {"land": (2, 0), "wind": (3, 1)}
+    axes = [w.table(i, fb.SampledField).Axes(0) for i in grids]
+    assert {(a.Count(), a.First(), a.Step(), a.Past()) for a in axes} == {(360, -180, 1, fb.Spread.Repeat), (4, -1, 2 / 3, fb.Spread.Pad)}
+    assert w.table(next(i for i in grids if w.table(i, fb.SampledField).AxesLength() == 3), fb.SampledField).Flow() == 1
+    assert len(Wire(s, at=1.5).effects) == 2
+
+
+def test_what_a_shader_is_not_handed():
+    gas = P.Field(dict(heat=np.eye(3), kind=np.eye(3)), y=(0, 1), x=(0, 1))
+    with refuses("'heat' and 'kind'", r"ShaderEffect\(land=", r'field\["heat"\]'):
+        P.ShaderEffect(LOOK, "Smear", reach=.1, land=gas)
+    uneven = P.Field(np.arange(3.), z=[0, 1, 5])
+    with refuses("z are not even", r"np\.interp"):
+        P.ShaderEffect(LOOK, "Smear", reach=.1, land=uneven)
+    even = np.linspace(0, 5, 11)  # as the message says
+    again = P.Field(uneven(even), z=(0, 5))
+    P.ShaderEffect(LOOK, "Smear", reach=.1, land=again)
+    np.testing.assert_allclose(again([0., 1, 3, 5]), uneven([0., 1, 3, 5]))
+
+
+# -- what every object goes through -----------------------------------------------------------
+
+def test_a_copy_has_a_time_of_its_own_and_the_same_numbers():
+    gas = rising(time=1)
+    late = gas.copy()
+    late.time = 2
+    assert (gas(0, 0), late(0, 0)) == (10, 20)
+    assert late.node is not gas.node and late.node.samples[0].values["value"] is gas.node.samples[0].values["value"]
+    s = P.Scene(fps=10)
+    s.camera.add_effects(P.ShaderEffect(LOOK, "Smear", reach=.1, radius=0, a=gas, b=late))
+    s.play(late.animate.set(time=0))
+    assert (gas(0, 0), late(0, 0), late.copy()(0, 0)) == (10, 0, 0)
+    w = Wire(s)
+    assert sum(n.KindType() == fb.NodeKind.SampledField for n in w.nodes) == 2
+
+
+def test_the_arrays_are_the_scripts_own_to_change_after():
+    heat = np.zeros((2, 2))
+    f = P.Field(heat, y=(0, 1), x=(0, 1))
+    heat[:] = 7
+    assert f(.5, .5) == 0
+
+
+@pytest.mark.parametrize(("line", "says"), [
+    (lambda s, g: s.add(g), "draws nothing"),
+    (lambda s, g: s.remove(g), "draws nothing"),
+    (lambda s, g: s.play(P.FadeIn(g)), "draws nothing"),
+    (lambda s, g: s.play(P.Add(g)), "draws nothing"),
+    (lambda s, g: P.VGroup(g), "no part of an object: a field draws nothing"),
+    (lambda s, g: P.Group(P.Dot(), g), "no part of an object: a field draws nothing"),
+    (lambda s, g: g.shift(P.UP), "has no translation.*draw nothing"),
+    (lambda s, g: s.play(P.Rotate(g, 1)), "has no .*draw nothing"),
+    (lambda s, g: s.play(P.FadeOut(g)), "draws nothing"),
+])
+def test_a_field_is_no_object_of_the_picture(line, says):
+    s, g = P.Scene(fps=10), rising()
+    s.camera.add_effects(P.ShaderEffect(LOOK, "Smear", reach=.1, radius=0, heat=g))
+    with pytest.raises((TypeError, DiagnosticError), match=says):
+        line(s, g)
+        s.wait(1)
+        s.to_wire()
+
+
+# -- a value that changes ---------------------------------------------------------------------
+
+def test_a_read_that_changes_is_refused_until_the_engine_has_it():
+    x = P.ValueTracker(0)
+    relief, gas = P.Field(HEIGHTS, y=(-90, 90), x=(-180, 180), wrap="x"), rising()
+    assert relief.live(0, 45) == relief(0, 45, at=x.value) == 1045  # which stands still
+    for read in (lambda: relief(x.value, 45), lambda: gas.live["value"](0, 0),
+                 lambda: gas(0, 0, at=x.value), lambda: relief([0, x.value], 0),
+                 lambda: P.ParametricSurface(lambda u, v: (u, v, relief(u, v)), u_range=(-1, 1), v_range=(-1, 1))):
+        with refuses("not built yet", r"X\.sampled", code="NOT_DRAWN_YET"):
+            read()
+    # what it says to write instead
+    xs = np.linspace(-20, 20, 81)
+    height = X.sampled(X.SampledTable(-20, 20, relief(xs, 45)), x.value)
+    s = P.Scene(fps=10)
+    s.add(P.Dot([height / 1000, 0, 0]))
+    s.play(x.animate.set_value(10))
+    s.to_wire()
+
+
+def test_the_leaf_is_asked_with_places_along_the_axes_as_the_record_has_them(monkeypatch):
+    asked = []
+
+    def leaf(column, place, moment):
+        asked.append((column.name, place, moment))
+        return tuple(X.lift(k) + place[0] for k in range(next(c.width for c in column.field.columns if c.name == column.name)))
+
+    monkeypatch.setattr(F, "_leaf", leaf)
+    x = P.ValueTracker(3)
+    level = np.array([1000., 925, 700, 300, 100])
+    f = P.Field(dict(heat=np.zeros((5, 4)), wind=np.zeros((5, 4, 3)), tint=[["red"] * 4] * 5), z=level, x=(0, 1))
+    assert isinstance(f["heat"](x.value, 600), X.Expr) and len(f["wind"](0, x.value)) == 3
+    assert isinstance(f["tint"](x.value, 1), LiveColor)
+    assert f["heat"]([x.value, 1], 600).shape == (2,)
+    name, place, moment = asked[0]
+    assert (name, moment, expressions(list(place), [])) == ("heat", None, [place[0]]) and place[1] == pytest.approx(2.25)
+    gas = rising()
+    gas(0, 1, at=x.value), gas.live(0, 1), gas(x.value, 1, at=2)
+    assert [type(m) for _, _, m in asked[-3:]] == [X.Expr, type(None), float] and asked[-1][2] == 2
+    with refuses("let light through"):
+        P.Field([P.ManimColor("#ff0000", .5), P.RED], x=(0, 1))(x.value)
+    for axis, places, wrap in ((level, [2000, 1000, 960., 925, 700, 512, 100, 50], None),
+                               (np.array([0., 1, 3, 7, 24]), [-30, -1, 0, .5, 1, 2, 5, 7, 20, 24, 26, 999], "z")):
+        g = P.Field(np.zeros(len(axis) - (wrap is not None)), z=axis, wrap=wrap)
+        got = []
+        for p in places:
+            g(X.where(X.time() < -1, 0, p))
+            got.append(F.at_base(asked[-1][1][0], "").item())
+        n = len(axis) - (wrap is not None)
+        want = [F.where_along(g, 0, np.float64(p)) for p in places]
+        np.testing.assert_allclose(np.mod(got, n) if wrap else got, np.mod(want, n) if wrap else want, atol=1e-9)
+
+
+# -- refused at the line ----------------------------------------------------------------------
+
+Z = np.zeros((4, 6))
+
+
+@pytest.mark.parametrize(("line", "says"), [
+    (lambda: P.Field(Z), ["4 by 6", "y=.first, last., x=.first, last."]),
+    (lambda: P.Field(Z, y=(0, 1)), ["4 by 6", "1 axis, y"]),
+    (lambda: P.Field(np.zeros((4, 6, 5)), y=(0, 1), x=(0, 1)), ["4 by 6 by 5", "2 axes, y and x", "at most 4"]),
+    (lambda: P.Field(np.zeros(4), y=(0, 1), x=(0, 1)), ["is 4 numbers", "2 axes, y and x"]),
+    (lambda: P.Field(Z, y=(0, 1), x=np.arange(4)), ["x has 4 places", "4 by 6 numbers, has 6"]),
+    (lambda: P.Field(Z, x=np.arange(6), y=np.arange(4)), ["x has 6 places", "4 by 6 numbers, has 4", "order the array has them"]),
+    (lambda: P.Field(Z, lat=(0, 1), lon=(0, 1)), ["lat", "x, y or z"]),
+    (lambda: P.Field(Z, y=(0, 1), x=(1, 1)), ["x=", "two places"]),
+    (lambda: P.Field(Z, y=(0, 1), x=5), ["x=5", "first, last"]),
+    (lambda: P.Field(Z, y=(0, 1), x=(0, np.inf)), ["x=", "finite"]),
+    (lambda: P.Field(Z, y=(0, 1), x=[0, 1, 2, 1, 3, 4]), ["x=", "turn back", "after 2"]),
+    (lambda: P.Field(Z, y=(0, 1), x=np.meshgrid(range(6), range(4))[0]), ["x=", "one list"]),
+    (lambda: P.Field(np.zeros((1, 6)), y=(0, 1), x=(0, 1)), ["y", "one sample", r"y=\[0\]"]),
+    (lambda: P.Field(Z, y=(0, 1), x=(0, 1), wrap="z"), ["wrap='z'", "y and x"]),
+    (lambda: P.Field(Z, y=(0, 1), x=[0, 1, 2, 4, 5, 6], wrap="x"), ["begins again", "one more"]),
+    (lambda: P.Field({}, x=(0, 1)), ["no column"]),
+    (lambda: P.Field(dict(a=Z, b=Z[:3]), y=(0, 1), x=(0, 1)), ["a 4 by 6", "b 3 by 6"]),
+    (lambda: P.Field(Z + np.where(Z.T[0].size, np.nan, 0), y=(0, 1), x=(0, 1)), ["24 values", r"\[0, 0\]", "second column"]),
+    (lambda: P.Field(dict(heat=Z, wind=np.where(np.arange(24).reshape(4, 6) == 13, np.inf, 0)), y=(0, 1), x=(0, 1)),
+     ["'wind'", "1 value ", r"\[2, 1\]"]),
+    (lambda: P.Field(np.ma.masked_less(Z, 1), y=(0, 1), x=(0, 1)), ["24 values", "masked", "second column"]),
+    (lambda: P.Field(Z + 1j, y=(0, 1), x=(0, 1)), ["complex", r"\.real"]),
+    (lambda: P.Field("heights", y=(0, 1)), ["array of numbers"]),
+    (lambda: P.Field([[1, 2], [3]], y=(0, 1), x=(0, 1)), ["array of numbers"]),
+    (lambda: P.Field([["red", "blue"], ["red"]], y=(0, 1), x=(0, 1)), ["as many"]),
+    (lambda: P.Field(dict(heat=Z), y=(0, 1), x=(0, 1))["heta"], ["no column 'heta'", "'heat'"]),
+    (lambda: P.Field(dict(heat=Z), y=(0, 1), x=(0, 1))[0], ["by its name", "'heat'"]),
+    (lambda: P.Field(dict(heat=Z, wind=Z), y=(0, 1), x=(0, 1))(0, 0), ["'heat' and 'wind'", r'field\["heat"\]\(x, y\)']),
+    (lambda: P.Field(Z, y=(0, 1), x=(0, 1))(0), ["2 places, x and y", "1 "]),
+    (lambda: P.Field(Z, y=(0, 1), x=(0, 1))((0, 0)), ["2 places, x and y"]),
+    (lambda: P.Field(Z, y=(0, 1), x=(0, 1))(*P.UP), ["2 places, x and y", "3 "]),
+    (lambda: P.Field(Z, y=(0, 1), x=(0, 1))("a", 0), ["the place along x is a number", "not 'a'"]),
+    (lambda: P.Field(Z, y=(0, 1), x=(0, 1))(P.ValueTracker(0), 0), ["ValueTracker", r"\.value"]),
+    (lambda: P.Field(Z, y=(0, 1), x=(0, 1))([0, 1], [0, 1, 2]), ["2 and 3"]),
+    (lambda: P.Field(Z, y=(0, 1), x=(0, 1)).time, ["stands still", "from_samples"]),
+    (lambda: P.Field(Z, y=(0, 1), x=(0, 1)).set(time=1), ["stands still", "from_samples"]),
+    (lambda: rising()(0, 0, at=np.nan), ["at="]),
+    (lambda: rising()(0, 0, at="late"), ["at="]),
+    (lambda: P.Field.from_samples(24, Z, y=(0, 1), x=(0, 1)), ["4 by 6", "moments first", "y and x"]),
+    (lambda: P.Field.from_samples(0, Z, x=(0, 1)), ["moments a second"]),
+    (lambda: P.Field.from_samples(24, dict(a=np.zeros((2, 6)), velocity=np.zeros((3, 6))), x=(0, 1)), ["a 2 by 6", "velocity 3 by 6"]),
+    (lambda: P.Field.from_samples(24, dict(a=np.zeros((2, 4, 6)), velocity=np.zeros((2, 4, 6, 3))), y=(0, 1), x=(0, 1)),
+     ["'velocity' has 3 numbers", "along x and y", r"velocity\[\.\.\., :2\]"]),
+    (lambda: P.Field.from_samples(24, dict(a=np.zeros((2, 3)), velocity=np.zeros((2, 3))), x=(0, 1, 5)), ["velocity", "x are not even"]),
+])
+def test_what_cannot_be_is_refused_at_its_line(line, says):
+    with refuses(*says):
+        line()
+
+
+def test_holes_go_into_a_second_column_as_the_message_says():
+    heat = np.array([1., np.nan, 3])
+    with pytest.raises(DiagnosticError) as e:
+        P.Field(heat, x=(0, 2))
+    advice = str(e.value).split("Fix: ")[1]
+    code = advice.split("`")[1::2]
+    given = dict(np=np, P=P, heat=heat)
+    code[0] = code[0].replace("values", "heat")
+    exec(code[0], given)
+    f = eval(code[1].replace("values", "heat").replace("...", "x=(0, 2)"), given)
+    assert f["there"](1) == 0 and f["heat"](.5) / f["there"](.5) == 1  # the mean of those there are
+
+
+# -- warned of --------------------------------------------------------------------------------
+
+def test_axes_that_seem_to_be_the_wrong_way_round_are_warned_of():
+    with pytest.warns(F.FieldWarning, match=r"(?s)x has 181 samples.*y.* 360.*order the array has them"):
+        P.Field(HEIGHTS, x=(-180, 180), y=(-90, 90))
+    P.Field(HEIGHTS, y=(-90, 90), x=(-180, 180))
+    P.Field(np.zeros((40, 200)), y=(0, 1), x=(0, 1))  # finer one way, however it is turned
+
+
+def test_a_seam_given_twice_is_warned_of():
+    twice = np.concatenate([HEIGHTS, HEIGHTS[:, :1]], axis=1)
+    twice[:, 1:3] += 5
+    with pytest.warns(F.FieldWarning, match="(?s)last sample along x is its first again.*begins again"):
+        P.Field(twice, y=(-90, 90), x=(-180, 180), wrap="x")
+    P.Field(twice, y=(-90, 90), x=(-180, 180))
+    even = np.cos(np.radians(np.arange(-179.5, 180)))  # the same either side of the seam, and right
+    P.Field(np.outer(np.arange(5.), even), y=(0, 1), x=(-179.5, 180.5), wrap="x")
+
+
+def test_every_way_a_grid_is_said_gives_the_same_numbers():
+    values = np.random.default_rng(3).normal(size=(5, 8))
+    y, x = np.linspace(-1, 1, 5), np.linspace(2, 9, 8)
+    ways = [P.Field(values.transpose(0, 1) if order == "yx" else values.T,
+                    **{n: (dict(y=(-1, 1), x=(2, 9)) if ends else dict(y=y, x=list(x)))[n] for n in order})
+            for order, ends in product(("yx", "xy"), (True, False))]
+    ways += [P.Field(values[::-1], y=(1, -1), x=(2, 9)), P.Field(dict(a=values), y=y, x=x)["a"]]
+    at = np.random.default_rng(4).uniform(-3, 12, (2, 50))
+    for f in ways:
+        np.testing.assert_allclose(f(*at), ways[0](*at), atol=1e-12)

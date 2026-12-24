@@ -13,6 +13,7 @@ from palladion.core import Shader, ShaderValue
 from palladion.core.fields import FieldColumn
 from palladion.core.shaders import REACH_UNITS, WRAPS, Sampler
 from palladion.expr import Expr, call_site, where
+from palladion.field import Field, for_shader
 from palladion.mobject import at_line
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.tracker import ValueTracker
@@ -69,8 +70,8 @@ def _rows(value, what: str) -> tuple[str, list[tuple]]:
     try:
         items = list(value)
     except TypeError:
-        raise TypeError(f"{what}: a number, a colour, a vector, a matrix's rows, a picture's path, a ShaderTexture or a "
-                        f"ShaderSampler, not {type(value).__name__}") from None
+        raise TypeError(f"{what}: a number, a colour, a vector, a matrix's rows, a picture's path, a ShaderTexture, a "
+                        f"Field or a ShaderSampler, not {type(value).__name__}") from None
     if items and all(map(_number, items)):
         return ("vector", [tuple(items)]) if len(items) <= 4 else ("rows", [(v,) for v in items])
     rows = [tuple(r) if isinstance(r, (tuple, list, np.ndarray)) else (r,) for r in items]
@@ -103,6 +104,8 @@ class _Shader(Mobject):
                 textures[name] = source.pixels(source.found(value, what, directory), what)
             elif isinstance(value, np.ndarray) and value.ndim == 3:
                 textures[name] = source.checked(value, what)
+            elif (grid := for_shader(value, what)) is not None:
+                reads[name], textures[name] = grid
             elif isinstance(value, FieldColumn):
                 textures[name] = value
             elif isinstance(value, ShaderSampler):
@@ -128,7 +131,7 @@ class _Shader(Mobject):
         return [*(r for of in self.fields.values() for r in of), *self._reads.values()]
 
     def _with_textures(self) -> list:
-        return [self, *(h for t in self._reads.values() for h in t._with_textures())]
+        return [self, *(h for t in self._reads.values() for h in (t._with_textures() if isinstance(t, _Shader) else [t]))]
 
     def value(self, name: str):
         """The field `name` as it is at each instant, an expression: a number, a colour, a vector's tuple, or a list of
@@ -218,7 +221,8 @@ class ShaderEffect(_Shader):
         scene.play(grade.animate.set(amount=.8))
 
     Each field of the type's `Params` is given by its name: a number, a colour, a vector (up to 4 numbers), a matrix or an
-    array (its rows), a picture (its path, or a height x width x 4 array of uint8), a `ShaderTexture` or a `ShaderSampler`.
+    array (its rows), a picture (its path, or a height x width x 4 array of uint8), a `ShaderTexture`, a `Field` or one column
+    of it, `gas["heat"]`, for a `Field2<float>` or the like, or a `ShaderSampler`.
     One whose name every object has goes in `values={"width": 2}`. `grade.amount` reads one as it changes, for another
     object's expression; one that holds numbers can move, a picture can't.
 
@@ -346,6 +350,8 @@ def refuse_as_object(what: str, mobjects) -> None:
                             "`scene.camera.remove_effects(effect)`")
         if isinstance(m, ShaderTexture):
             raise TypeError(f"{what}({m!r}): a texture draws nothing: give it to the shader that reads it")
+        if isinstance(m, Field):
+            raise TypeError(f"{what}({m!r}): {m._draws_nothing}")
         if isinstance(m, ShaderMaterial):
             raise TypeError(f"{what}({m!r}): a material draws nothing of its own: give it to a surface, "
                             "`P.Sphere(material=...)`, and add that")
