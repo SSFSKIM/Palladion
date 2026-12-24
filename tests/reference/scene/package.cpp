@@ -528,6 +528,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::FormLight:
       case schema::NodeKind::RestMesh:
       case schema::NodeKind::Table:
+      case schema::NodeKind::Edge:
+      case schema::NodeKind::EdgePlace:
       case schema::NodeKind::Shader:
       case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
       case schema::NodeKind::Path2D:
