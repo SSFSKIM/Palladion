@@ -22,6 +22,7 @@ from palladion.core import Group, Node, Tracker, object_of
 from palladion.expr import Expr
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import in_frame
 from palladion.mobject import named_order as words
 
 _GROUPS = {fb.NodeKind.Group, fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer}
@@ -405,7 +406,9 @@ class NamedOrder:
             if o.ranks:
                 self._write_ranks(o)
         for o in its:
-            for host, _ in o.node.order_by:
+            n = o.node
+            n.__dict__["_ordered_at"] = {id(h): said.site[:2] for h, _ in n.order_by if (said := o.told.get(id(h)) or o.said)}
+            for host, _ in n.order_by:
                 for a in _above(host):
                     if a is self.root or any(a is b for b in _above(o.node)):
                         break
@@ -450,6 +453,9 @@ class NamedOrder:
 
         said = list(its)
         for o, steps in zip(said, [moved(o, moments) for o in said]):
+            for (*_, was), (*_, host) in zip([(k, o.at(k)) for k in moments], steps):
+                if host is not None and id(was[0]) in o.told:
+                    o.told[id(host[0])] = o.told[id(was[0])]
             o.steps = steps
         left = _circles(hosts(moments))
         for o in (o for o in said if id(o.node) in left):
@@ -464,6 +470,7 @@ class NamedOrder:
         """A group that draws nothing, directly behind or before `h` wherever that is."""
         mark, up = Group(type_name="Mark"), h.parent
         mark.site = h.site
+        setattr(mark, in_frame._WITH, (((h,),),))  # held in the frame or at a distance where that is
         for name in ("z_index", "paint_rank"):
             fixed = not isinstance(h.base(name), Expr) and not h.clips(name) and not (by is not None and by.ranks)
             setattr(mark, name, h.base(name) if fixed else h.read(name))

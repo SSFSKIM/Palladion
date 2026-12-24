@@ -60,10 +60,18 @@ class Drawn:
             out = [(k, a * g["opacity"]) if g["first"] <= i < g["last"] else (k, a) for i, (k, a) in enumerate(out)]
         return out
 
+    def far(self, frame) -> str:
+        """As `self(frame)`, of the one layer that stands at a distance."""
+        [layer] = json.loads(self._tool("snapshot", self.package, "--frame", frame).stdout)["world"]["layers"]
+        return self._keys((self.name(d["entity"] - 1), 1) for d in layer["draws"])
+
     def __call__(self, frame) -> str:
         """The keys, from the back to the front, one for what is drawn on end; of a part without one, its owner's."""
+        return self._keys(self.at(frame))
+
+    def _keys(self, draws) -> str:
         out = []
-        for k, _ in self.at(frame):
+        for k, _ in draws:
             out += [k] if out[-1:] != [k] else []
         return " ".join(out)
 
@@ -398,6 +406,47 @@ def test_two_change_places_and_change_back(film):
     s.wait(.1)
     draws = film(s)
     assert [draws(f) for f in range(3)] == ["c b a", "a b c", "c b a"]
+
+
+def change_places(s, a, b):
+    a.set_order(in_front_of=b)
+    s.wait(.2)
+    s.play(P.Do(a.set_order), P.Do(b.set_order, in_front_of=a))
+    s.wait(.2)
+
+
+@pytest.mark.parametrize("moves", [False, True])
+def test_beside_what_is_held_in_the_frame(moves, film):
+    """What is held lies over the picture, and what is beside it does too; the camera moves the one and not the other."""
+    a, b, c = shapes("abc")
+    b.fix_in_frame()
+    s = stage(a, b, c)
+    if moves:
+        s.play(s.camera.frame.animate.shift(P.RIGHT))
+    change_places(s, a, b)
+    draws = film(s)
+    assert [draws(10 * moves), draws(10 * moves + 3)] == ["c b a", "a b c"]
+
+
+@pytest.mark.parametrize("make", [P.VGroup, P.Layer])
+def test_among_what_stands_at_one_distance(make, film):
+    a, b, c, d = shapes("abcd")
+    s = stage(group := make(a, b, d), c)
+    group.at_distance(20)
+    change_places(s, a, b)
+    draws = film(s)
+    assert [draws.far(0), draws.far(3)] == ["b a d", "a b d"] and draws(0) == "c"
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_not_beside_what_stands_at_another_distance(late):
+    a, b = shapes("ab")
+    s = stage(a, b)
+    b.at_distance(20)
+    change_places(s, a, b) if late else a.set_order(in_front_of=b)
+    with pytest.raises(DiagnosticError, match="is drawn in front of Square '.'.*the nearer covers the farther") as e:
+        s.to_wire()
+    assert __file__ in str(e.value)
 
 
 # -- what cannot be ---------------------------------------------------------------------------------------

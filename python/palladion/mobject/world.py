@@ -801,10 +801,13 @@ def _refuse_ordered(root: Node, of: dict) -> None:
             if mine is its and (mine is not None or not any(id(x) in of for y in (n, o) for x in _below(y))):
                 continue
             far = its or mine or next(of[id(x)] for y in (n, o) for x in _below(y) if id(x) in of)
+            line = n.__dict__.get("_ordered_at", {}).get(id(o))
+            if o.type_name == "Mark":  # a place beside it (`timeline/named_order.py`)
+                o = o.__dict__[in_frame._WITH][0][0][0]
             _refuse(f"{_name(n)} is drawn {'behind' if behind else 'in front of'} {_name(o)}, and the two do not stand before the camera "
                     f"as one, for {_said(far.handle)} is given a distance: there the nearer covers the farther. Give the one that is to "
                     "cover the other the smaller distance, or put both into one group and give that the distance",
-                    n.site if n.site[1] > 0 else far.site)
+                    line or (n.site if n.site[1] > 0 else far.site))
 
 
 def _write(compiler, x: _Layer, moves: bool) -> None:
