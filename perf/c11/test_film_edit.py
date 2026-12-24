@@ -48,19 +48,26 @@ def test_the_page_says_what_the_record_holds():
     record, page = json.loads(film_edit.RECORD.read_text()), film_edit.RECORD.with_suffix(".md").read_text()
     assert "\n".join(film_edit.tables(record)) == "\n\n".join(p.strip("\n") for p in page.split("\n\n") if p.startswith("| Seconds"))
     said = " ".join(page.replace("*", "").split())
-    new = {size: {k: film_edit.told(record["48th"][size], "preview", k) for k in film_edit.SAYS} for size in film_edit.film.PRESETS}
-    whole = {size: {k: t["whole"] for k, t in at.items()} for size, at in new.items()}
-    assert "again: {:.2f} s at 1080p, {:.2f} at 4K".format(*(w["picture"] for w in whole.values())) in said
-    assert {f"{w[k]:.1f}" for w in whole.values() for k in ("longer", "words")} == {"1.6", "1.7", "1.8"} and not any(t["missed"] for at in new.values() for t in at.values())
-    rows = [r for s in record["48th"]["1920x1080"] for r in s["rows"] if r["edited"]]
+    of = lambda landing, size="1920x1080": {k: film_edit.told(record[landing][size], "preview", k) for k in film_edit.SAYS}
+    now, before, first, wide = of("49th so far"), of("48th"), of("47th"), of("48th", "3840x2160")
+    assert "at 1080p: {:.2f} s after one to a shot's picture, {:.2f} to {:.2f} after one that moves or changes the sound".format(*(now[k]["whole"] for k in ("picture", "longer", "words"))) in said
+    assert "takes {:.1f} and {:.1f} to {:.1f} s, the forty-seventh {:.1f} and {:.1f} to {:.1f}".format(
+        *(sorted(at[k]["whole"] for k in ("picture", "longer", "words"))[i] for at in (before, first) for i in range(3))) in said
+    assert sum(now[k]["edits"] for k in film_edit.EDITS) == 2*15 and round(max(t["slowest"] for t in now.values()), 1) == 1.2
+    assert not any(t["missed"] for at in (now, before, wide) for t in at.values())
+    assert {round(now[k]["sound"], 1) for k in ("longer", "words")} == {.3} and {round(now[k]["written"], 2) for k in ("longer", "words")} <= {.79, .85}
+    assert all(1 <= round(at[k]["sound"], 1) <= 1.2 for at in (before, wide) for k in ("longer", "words"))
+    rows = [r for s in record["49th so far"]["1920x1080"] for r in s["rows"] if r["edited"]]
     over = {n: median(r["scenes"][n]["over"] for r in rows if r["command"] == "preview") for n in film_edit.SHOTS}
-    assert {round(v, 1) for v in over.values()} == {.3, .4} and round(new["1920x1080"]["picture"]["scenes"], 1) == .4
-    assert round(film_edit.told(record["48th"]["1920x1080"], "python", "picture")["scenes"], 1) == .9
+    assert {round(v, 1) for v in over.values()} <= {.3, .4} and round(now["picture"]["scenes"], 1) in (.4, .5)
+    assert round(film_edit.told(record["49th so far"]["1920x1080"], "python", "picture")["scenes"], 1) == 1.
     assert max(r["master"]["rendered"] for r in rows if r["kind"] != "picture") < 90
     assert {r["master"]["rendered"] for r in rows if r["kind"] == "picture"} == {459, 218, 1029, 448, 352, 440}
-    slow = [max((r for r in s["rows"] if r["edited"] and r["command"] == "preview"), key=lambda r: r["whole"]-9*(r["kind"] != "picture")) for at in record["48th"].values() for s in at]
+    sittings = record["49th so far"]["1920x1080"] + record["48th"]["3840x2160"]
+    slow = [max((r for r in s["rows"] if r["edited"] and r["command"] == "preview"), key=lambda r: r["whole"]-9*(r["kind"] != "picture")) for s in sittings]
     assert {r["edited"] for r in slow} == {"physics"} and [round(r["whole"], 1) for r in slow] == [1.2, 1.2, 3.0] and round(slow[-1]["master"]["job"], 1) == 2.4
-    assert [round(r["whole"], 1) for at in record["48th"].values() for s in at for r in s["rows"] if (r["command"], r["kind"]) == ("preview", "nothing")] == [4.8, 4.8, 8.2]
+    nothing = lambda landing: [round(r["whole"], 1) for at in record[landing].values() for s in at for r in s["rows"] if (r["command"], r["kind"]) == ("preview", "nothing")]
+    assert nothing("49th so far") == [3.9, 3.9] and nothing("48th") == [4.8, 4.8, 8.2]
 
 
 @needs_tools
