@@ -1323,6 +1323,31 @@ TEST(NamedCase, RejectionUnderACopy) {
     EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
   }
 }
+// retry-takes-a-kept-product: a frame publishes a product and keeps another to itself. A later frame claims that one, and
+// when the first overflows, its retry, being the winner's, takes it over. What the first round published stands all the
+// while: the retry reads it, and doesn't make it again.
+WorldConfig retryTakesAKeptProduct(Settlement s) {
+  WorldConfig w = world(std::string("retry-takes-a-kept-product") + (s == Settlement::Final ? "/final" : "/interim"), 6);
+  w.core.settlement = s;
+  JobPlan j = job(1, 2);
+  j.positions[0].frame = UnitPlan{1, 1, 1, true, 2};
+  j.positions[0].reads = {kK, kK + 1};
+  j.positions[0].kept = {kK};
+  j.positions[1].reads = {kK};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1};
+  w.products[kK + 1] = UnitPlan{1, 1, 1};
+  return w;
+}
+TEST(NamedCase, RetryTakesAKeptProduct) {
+  for (const Settlement s : {Settlement::Final, Settlement::Interim}) {
+    const Result r = run(retryTakesAKeptProduct(s));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_GT(r.witness.takenByRetry, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  }
+}
 TEST(NamedCase, RetryBesideAnothersRejection) {
   for (const WorldConfig& w : {overflowBesideRejection(), twoRejectionsInAPack()}) {
     SCOPED_TRACE(w.name);
@@ -3181,6 +3206,7 @@ TEST(Mutant, CommitAfterPackRejection) {
 }
 TEST(Mutant, RetryHidesRejection) { expectRed(overflowBesideRejection(), Mutation::RetryHidesRejection, "clean"); }
 TEST(Mutant, RetryHidesTheOtherRejection) { expectRed(twoRejectionsInAPack(), Mutation::RetryHidesRejection, "clean"); }
+TEST(Mutant, AdoptsWhatStands) { expectRed(retryTakesAKeptProduct(Settlement::Final), Mutation::AdoptsWhatStands, "single flight"); }
 TEST(Mutant, RetryLostToEarlierRound) { expectRed(producerRejectedAlone(), Mutation::RetryLostToEarlierRound, "lost"); }
 TEST(Mutant, CopyLostToRejection) {
   expectRed(rejectionUnderACopy(Settlement::Final), Mutation::CopyLostToRejection, "lost");
