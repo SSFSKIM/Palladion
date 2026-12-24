@@ -11,6 +11,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/graph/preset.h"
 #include "palladion/ir/output_transform.h"
+#include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
@@ -59,9 +60,9 @@ Brought join(std::span<const Brought> all) {
   return {exprnodes::Package::join(formulas), package::Package::join(shaders)};
 }
 
-SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made, std::string named)
+SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made, std::string named, Ahead ahead)
     : scene(std::move(opened)), name(!named.empty() || !scene ? std::move(named) : scene->container().package_hash.hex()),
-      brought(made.formulas ? std::move(made) : brought_by(scene)) {}
+      brought(made.formulas ? std::move(made) : brought_by(scene)), ahead_(std::move(ahead)) {}
 
 bool keeps_layers(const graph::ResolvedPreset& preset) {
   return preset.group("engine.overlay2d") == coverage2d::kGroup && preset.group(coverage2d::kLayerKind) == coverage2d::kGroup;
@@ -92,6 +93,8 @@ std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t 
 
 std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, const Blur& blur,
                                                                      ir::Diagnostics& diagnostics) {
+  if (ahead_)
+    if (auto made = ahead_(frame)) return made;
   std::optional<Describer> worker;
   {
     std::lock_guard lock(mutex_);
@@ -194,7 +197,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       [&](ir::Diagnostics& diagnostics) {
         return workers_->describe(frame, {eval::Shutter::of(maker_.settings()), maker_.flat(), maker_.keeps()}, diagnostics);
       },
-      resources_of(workers_->scene), workers_->brought);
+      resources_of(workers_->scene), workers_->brought, runs_.size() == 1);
   result->sizedAs = workers_->name;
   return result;
 }
@@ -221,7 +224,7 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
 
 std::shared_ptr<loop::Described> FrameMaker::make(
     std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&)>& describe,
-    regions::ResourceFn resources, const Brought& brought) const {
+    regions::ResourceFn resources, const Brought& brought, bool alone) const {
   auto result = std::make_shared<loop::Described>();
   result->name = std::move(name);
   auto refuse = [&](const std::string& why) {
@@ -319,8 +322,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::vector<graph::Params> card_parts;
   std::optional<graph::Params> drawn;
   try {
-    if (layers_) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers_, paths_, soft_);
-    if (kept.layers) read = coverage2d::layered_steps(*kept.layers);
+    if (layers_) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers_, paths_, soft_,
+                                                 coverage2d::kMostLayerBytes, alone && !preset.group(coverage2d::kPartsKind).empty());
+    if (kept.layers) read = coverage2d::layered_steps(*kept.layers, kept.parts.get());
     if (roots.cards && layers_ && !roots.lit && !roots.ids && !preset.group(coverage2d::kCardsKind).empty())
       pictures = view3d::card_pictures(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_);
     if (pictures) std::ranges::transform(pictures->layers.names, std::back_inserter(card_parts), coverage2d::layer_params);
@@ -362,6 +366,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return refuse(e.what());
   }
 
+  data.parts = kept.parts;
   const auto& nodes = result->graph->nodes();
   const bool in_3d = std::ranges::any_of(
       nodes, [](const auto& n) { return view3d::reads_view(n.kind->id); });

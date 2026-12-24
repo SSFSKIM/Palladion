@@ -3,13 +3,16 @@
 #pragma once
 #include <functional>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "palladion/eval/loose_curves.h"
@@ -39,6 +42,8 @@ struct PackageFile {
 // The same from there. JobError too where it is not open and the file is another package's by now.
 std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile&);
 
+// What such a cache may take of the host's memory: a thirty-second, from half a gigabyte to four.
+std::size_t memory_share();
 // The scene of a package's file, by a name that its edits keep (loop::Described, sizedAs): the file's path. The package an
 // edit's first picture is drawn from, `.<stem>.<process>.frame.pldn` (python/palladion/runner/first.py), is of `<stem>.pldn`.
 std::string scene_name(const std::filesystem::path& package);
@@ -111,16 +116,39 @@ struct Layers3D {
 };
 Layers3D layers_3d(const schema::ScenePackage&);
 
-struct PlannedFrames {
-  std::vector<ir::Hash> keys;  // of every frame (Shown::key)
-  eval::LooseCurves loose;          // the curves they draw unresolved
-  render::source::Brought brought;  // render/source's brought_by
+// What the frames of a package show, by the shutter that they are drawn under: all of them, or as many as someone has
+// described so far (plan_ahead.h describes while others are drawn). A key once known stays.
+class PlannedFrames {
+ public:
+  PlannedFrames(std::size_t frames, render::source::Brought by)
+      : brought(std::move(by)), keys_(frames), state_(frames) {}
+  const render::source::Brought brought;  // render/source's brought_by
+  // Shown::key of every frame; one that is not known() is not to be read.
+  std::span<const ir::Hash> keys() const { return keys_; }
+  bool known(std::size_t frame) const { return state_[frame].load(std::memory_order_acquire) == kKnown; }
+  bool whole() const { return known_.load(std::memory_order_acquire) == keys_.size(); }
+  // From any thread, two of the same frame too: both say the same.
+  void tell(std::size_t frame, const ir::Hash& key, std::span<const eval::IncompleteDraw> loose = {});
+  void tell_as_before(std::size_t frame, const ir::Hash& key);  // it shows what the frame before does, which was told
+  // The curves drawn unresolved, of the frames that are known; to be said before their keys are told.
+  void add(const eval::LooseCurves&);
+  eval::LooseCurves loose() const;
+
+ private:
+  enum : std::uint8_t { kUnknown, kTelling, kKnown };
+  std::vector<ir::Hash> keys_;
+  std::vector<std::atomic<std::uint8_t>> state_;
+  std::atomic<std::size_t> known_{0};
+  mutable std::mutex m_;
+  eval::LooseCurves loose_;
 };
 using PackagePlan = std::shared_ptr<const PlannedFrames>;
 // Remembered for some five hours of frames: they follow from the package and the shutter as it is drawn, so a master run
 // again, resumed, or made at another size does not describe a long video twice. Nothing where a frame has no description.
 PackagePlan plan_of(const dl::PackageFrames&, const render::source::Blur&, ir::Diagnostics&);
 PackagePlan plan_of(const PackageFile&, const render::source::Blur&, ir::Diagnostics&);
-PackagePlan planned(const ir::Hash& package, const render::source::Blur&);  // where it is remembered; else nothing
+PackagePlan planned(const ir::Hash& package, const render::source::Blur&);  // where all of it is remembered; else nothing
+// The same with whatever is known of it, for who describes the rest: opens the package where nothing is.
+std::shared_ptr<PlannedFrames> begun_plan(const PackageFile&, const render::source::Blur&);
 
 }  // namespace palladion::daemon::jobs::detail
