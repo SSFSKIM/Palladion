@@ -63,21 +63,19 @@ struct Slant::Part {
   }
 };
 
-Slant::Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int width, int height, bool plus) : plane_(plane) {
+Slant::Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int width, int height, bool plus)
+    : picture_(std::move(picture)), plane_(plane), plus_(plus) {
   moves_ = !(plane.seen[0] == plane.seen[1] && plane.seen[1] == plane.seen[2]);
   if (!(plane.focus > 0) || !(plane.lens >= 0)) throw Refused("a layer on a plane before a lens that is none");
   if (!(plane.fades[0] > 0 && plane.fades[1] >= plane.fades[0])) throw Refused("a layer on a plane that nothing hides where it reaches the eye");
   // Points of the frame, and past its edges as far as a disc reaches, at which it is looked at.
   constexpr int kGrid = 20;
   const double past = std::isfinite(plane.most) ? 0.5 * plane.most : 0;
-  std::vector<P2> grid;
+  std::vector<P2>& grid = grid_;
   for (int b = 0; b <= kGrid; ++b)
     for (int a = 0; a <= kGrid; ++a) grid.push_back({-past + (width + 2 * past) * a / kGrid, -past + (height + 2 * past) * b / kGrid});
   const double nearest = plane.fades[0];
-  const auto in_sight = [&](const Stance& s, P2 p) {
-    const double n = reference::at(s.nearness, p);
-    return n > 0 && n * nearest < 1;
-  };
+  const auto in_sight = [&](const Stance& s, P2 p) { return this->in_sight(s, p); };
   int count = 1;
   if (moves_) {
     constexpr int steps = 32;
@@ -119,43 +117,65 @@ Slant::Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int
       if (fine) break;
     }
   }
-  const double clip = 0.4 * nearest;
   for (int k = 0; k < count; ++k) {
-    auto part = std::make_shared<Part>();
     const auto stance = Stance::at(plane, (k + 0.5) / count);
-    const auto to_picture = inverse(plane.drawing);
-    if (!to_picture) return;
-    if (!stance) {  // from its edge: nothing of it, but what stands beside this moment is as near to nothing
-      if (count == 1) return;
-      parts_.push_back(nullptr);
-      continue;
-    }
-    part->stance = *stance;
-    auto through = std::make_shared<area::Window::Through>();
-    through->forth = product(stance->to, plane.drawing);
-    through->back = product(*to_picture, stance->back);
-    // How large the picture is on the frame at most, where it is in sight.
-    double large = 0;
-    for (P2 p : grid)
-      if (const double least = in_sight(*stance, p) ? stretches(through->back, p)[1] : 0; least > 0) large = std::max(large, 1 / least);
-    if (large == 0) large = 1;
-    const Row shown = row_of(plane.drawing, 2), distance = row_of(through->forth, 2);
-    const Row ahead{distance[0] - clip * shown[0], distance[1] - clip * shown[1], distance[2] - clip * shown[2]};
-    const Nine forth = through->forth;
-    const auto lay = [shown, ahead, forth](std::vector<P2>& q) {
-      if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(shown, p) > 0; })) cut(q, shown);
-      if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(ahead, p) >= 0; })) cut(q, ahead);
-      for (P2& p : q) p = on(forth, p);
-    };
-    static std::atomic<std::int64_t> serial{0};
-    part->serial = ++serial;
-    // At a quarter of a pixel a chord lies as near its curve as a flat drawing's, and an integral is as near.
-    constexpr double kLarge = 1 << kLargest;
-    part->cells = std::make_unique<area::Cells>(picture, P2{kLarge, kLarge}, area::chord_tolerance(0), plus ? area::Means::LayerWithPlus : area::Means::Layer, 0.25,
-                                                through, lay, 1.5 * large, kLargest + 2);
-    parts_.push_back(std::move(part));
+    // From its edge there is nothing of it, but there may be at a moment beside this.
+    parts_.push_back(stance ? part(*stance) : nullptr);
   }
   if (std::all_of(parts_.begin(), parts_.end(), [](const auto& p) { return p == nullptr; })) parts_.clear();
+}
+
+bool Slant::in_sight(const Stance& s, P2 p) const {
+  const double n = reference::at(s.nearness, p);
+  return n > 0 && n * plane_.fades[0] < 1;
+}
+
+std::shared_ptr<Slant::Part> Slant::part(const Stance& stance) const {
+  const auto to_picture = inverse(plane_.drawing);
+  if (!to_picture) return nullptr;
+  auto out = std::make_shared<Part>();
+  out->stance = stance;
+  auto through = std::make_shared<area::Window::Through>();
+  through->forth = product(stance.to, plane_.drawing);
+  through->back = product(*to_picture, stance.back);
+  // How large the picture is on the frame at most, where it is in sight.
+  double large = 0;
+  for (P2 p : grid_)
+    if (const double least = in_sight(stance, p) ? stretches(through->back, p)[1] : 0; least > 0) large = std::max(large, 1 / least);
+  if (large == 0) large = 1;
+  const double clip = 0.4 * plane_.fades[0];
+  const Row shown = row_of(plane_.drawing, 2), distance = row_of(through->forth, 2);
+  const Row ahead{distance[0] - clip * shown[0], distance[1] - clip * shown[1], distance[2] - clip * shown[2]};
+  const Nine forth = through->forth;
+  const auto lay = [shown, ahead, forth](std::vector<P2>& q) {
+    if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(shown, p) > 0; })) cut(q, shown);
+    if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(ahead, p) >= 0; })) cut(q, ahead);
+    for (P2& p : q) p = on(forth, p);
+  };
+  static std::atomic<std::int64_t> serial{0};
+  out->serial = ++serial;
+  // At a quarter of a pixel a chord lies as near its curve as a flat drawing's, and an integral is as near.
+  constexpr double kLarge = 1 << kLargest;
+  out->cells = std::make_unique<area::Cells>(picture_, P2{kLarge, kLarge}, area::chord_tolerance(0), plus_ ? area::Means::LayerWithPlus : area::Means::Layer, 0.25,
+                                             through, lay, 1.5 * large, kLargest + 2);
+  return out;
+}
+
+std::optional<Slant::Now> Slant::at(double s) const {
+  const auto stance = Stance::at(plane_, s);
+  if (!stance || parts_.empty()) return std::nullopt;
+  Now now{*stance, moves_ ? part(*stance) : parts_.front(), nullptr, {}, {}};
+  if (moves_) {
+    now.shared = parts_[std::min(parts_.size() - 1, std::size_t(s * double(parts_.size())))];
+    if (now.shared) {
+      now.to = product(now.shared->stance.to, stance->back);
+      if (const auto from = inverse(now.to); from)
+        now.from = *from;
+      else
+        now.shared = nullptr;
+    }
+  }
+  return now;
 }
 
 namespace {
@@ -196,10 +216,8 @@ double share(P2 d, double r, P2 slope) {
 
 }  // namespace
 
-Rgba Slant::mean(const Stance& now, double s, int i, int j, int halved) const {
-  if (parts_.empty()) return {};
-  const Part* part = parts_[std::min(parts_.size() - 1, std::size_t(s * double(parts_.size())))].get();
-  if (part == nullptr) return {};
+Rgba Slant::mean(const Now& moment, int i, int j, int halved) const {
+  const Stance& now = moment.stance;
   const P2 middle{i + 0.5, j + 0.5};
   const double steep = now.steep(), here = std::fabs(reference::at(now.radius, middle));
   // Cells of a quarter of a pixel, or a sixteenth of a wider disc.
@@ -207,9 +225,12 @@ Rgba Slant::mean(const Stance& now, double s, int i, int j, int halved) const {
   const int level = kLargest - coarse + halved;
   if (level >= area::Cells::kLevels) throw Refused("a layer on a plane that takes smaller cells than there are");
   const double size = std::ldexp(1.0, coarse - halved);
-  const Nine to = product(part->stance.to, now.back);  // this moment's frame to the part's
-  const auto from = inverse(to);
-  if (!from) return {};
+  // What is sharp or nearly is taken from cells that lie on this moment's own frame, a whole number to the pixel: from
+  // others only very small ones would tell the pixel's sides.
+  const bool same = moment.shared == nullptr || 2 * here < 2;
+  const Part* part = same ? moment.own.get() : moment.shared.get();
+  if (part == nullptr) return {};
+  const Nine to = same ? Nine{1, 0, 0, 0, 1, 0, 0, 0, 1} : moment.to;  // this moment's frame to the part's
   const auto fades = plane_.fades;
   const auto left_at = [&](double nearness) {  // of its opacity
     if (!(nearness > 0)) return 0.0;
@@ -218,7 +239,7 @@ Rgba Slant::mean(const Stance& now, double s, int i, int j, int halved) const {
   };
 
   // The points whose light comes to the pixel lie in this box about it; and where that is among the cells.
-  const double reach = 0.5 + std::min((here + 0.71 * steep) / (1 - steep), now.most) + (moves_ ? size : 0);
+  const double reach = 0.5 + std::min((here + 0.71 * steep) / (1 - steep), now.most) + (same ? 0 : size);
   P2 low{INFINITY, INFINITY}, high{-INFINITY, -INFINITY};
   double least = INFINITY, most = -INFINITY;
   for (int k = 0; k < 4; ++k) {
@@ -277,9 +298,8 @@ Rgba Slant::mean(const Stance& now, double s, int i, int j, int halved) const {
 
   Rgba sum;
   double weights = 0;
-  const bool same = !moves_;  // the part's frame is this one
   const P2 slope{now.radius[0], now.radius[1]};
-  const double blunt = moves_ ? size * size / std::numbers::pi : 0;  // a cell that lies askew counts as a disc of its area
+  const double blunt = same ? 0 : size * size / std::numbers::pi;  // a cell that lies askew counts as a disc of its area
   const auto first_x = std::int64_t(std::floor(low.x)), last_x = std::int64_t(std::floor(high.x));
   const auto first_y = std::int64_t(std::floor(low.y)), last_y = std::int64_t(std::floor(high.y));
   for (std::int64_t y = first_y; y <= last_y; ++y) {
@@ -291,8 +311,8 @@ Rgba Slant::mean(const Stance& now, double s, int i, int j, int halved) const {
         P2 p{(double(x) + 0.5) * size, (double(y) + 0.5) * size};
         double w = 1;
         if (!same) {
-          const double by = 1 / reference::at(row_of(*from, 2), p);
-          p = {reference::at(row_of(*from, 0), p) * by, reference::at(row_of(*from, 1), p) * by};
+          const double by = 1 / reference::at(row_of(moment.from, 2), p);
+          p = {reference::at(row_of(moment.from, 0), p) * by, reference::at(row_of(moment.from, 1), p) * by};
           w = std::fabs(by * by * by);  // times what is the same for all
         }
         const P2 d = middle - p;

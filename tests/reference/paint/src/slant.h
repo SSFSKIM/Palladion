@@ -6,6 +6,7 @@
 // the lens makes of the cell's middle, in closed form.
 #pragma once
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "cells.h"
@@ -34,15 +35,27 @@ class Slant {
   bool moves() const { return moves_; }
   /// How many moments the shutter takes at first, for what moves fastest in the frame.
   int moments() const { return moves_ ? std::max(2, int(std::ceil(std::min(steps_, 4096.0)))) : 1; }
-  /// The mean over pixel (i, j) at moment `s`, standing so, with cells halved so many times.
-  Rgba mean(const Stance& now, double s, int i, int j, int halved) const;
+  struct Part;  // cells on the frame of one moment
+  /// It at one moment of the shutter: with cells of that moment's own, and those that it shares with others near it.
+  struct Now {
+    Stance stance;
+    std::shared_ptr<const Part> own, shared;
+    Nine to{}, from{};  // this moment's frame to that of the shared ones, and back
+  };
+  std::optional<Now> at(double s) const;
+  /// The mean over pixel (i, j) at such a moment, with cells halved so many times.
+  Rgba mean(const Now& now, int i, int j, int halved) const;
   /// Whether the drawing is in sight at all.
   bool seen() const { return !parts_.empty(); }
 
  private:
   struct Square;
-  struct Part;
+  bool in_sight(const Stance& s, P2 p) const;
+  std::shared_ptr<Part> part(const Stance& stance) const;
+  std::shared_ptr<const area::Ready> picture_;
   Plane plane_;
+  bool plus_;
+  std::vector<P2> grid_;  // points of the frame and about it, at which it is looked at
   bool moves_ = false;
   double steps_ = 0;
   std::vector<std::shared_ptr<Part>> parts_;  // of the shutter, equally long

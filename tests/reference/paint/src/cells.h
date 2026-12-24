@@ -67,11 +67,11 @@ class Cells {
   static constexpr int kLevels = 12;
   P2 cell(int level) const { return {size_.x / (1 << level), size_.y / (1 << level)}; }
   /// By region, in the cells' plane.
-  const std::vector<std::vector<Edge>>& edges_at(int level) const;
+  const std::vector<std::vector<Edge>>& edges_at(int level) const { return made(level).of; }
   /// A square of `side` by `side` cells, the first of them (cx, cy).
   void draw(Tile& tile, int level, std::int64_t cx, std::int64_t cy, int side) const;
   /// Whether it is seen that a box of the cells' plane has one colour.
-  bool alike(int level, P2 low, P2 high) const { return plain && !crossed(edges_at(level), low, high); }
+  bool alike(int level, P2 low, P2 high) const;
   /// The box of all edges.
   std::pair<P2, P2> bounds() const;
 
@@ -96,7 +96,21 @@ class Cells {
   struct Edges {
     std::once_flag once;
     std::vector<std::vector<Edge>> of;
+    // Which run through each of some equal strips along x: region and edge, by region.
+    double first = 0, high = 1;
+    std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> strips;
+    int strip(double y) const { return int(std::clamp(std::floor((y - first) / high), 0.0, double(strips.size()) - 1)); }
+    // fn(region, edge) for those that reach between two heights, and some beside, once each and by region within a strip.
+    template <class F>
+    void between(double low, double top, F&& fn) const {
+      if (strips.empty()) return;
+      const int a = strip(low), b = strip(top);
+      for (int k = a; k <= b; ++k)
+        for (const auto& [r, e] : strips[std::size_t(k)])
+          if (k == a || strip(of[r][e].ya) == k) fn(r, of[r][e]);
+    }
   };
+  const Edges& made(int level) const;
   mutable std::array<Edges, kLevels> edges_;
   mutable std::once_flag bounded_;
   mutable P2 low_{INFINITY, INFINITY}, high_{-INFINITY, -INFINITY};

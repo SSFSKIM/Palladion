@@ -349,6 +349,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
     std::vector<std::unique_ptr<Laid>> laid(layers.size());
     std::vector<Affine> backs(layers.size());
     std::vector<std::optional<Stance>> stances(world.layers.size());
+    std::vector<std::optional<Slant::Now>> slants(layers.size());
     std::vector<double> rays(off.size(), 0);
     for (int moment = 0; moment < moments; ++moment) {
       const double s = moves ? (moment + 0.5) / moments : 0.5;
@@ -364,7 +365,11 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
       }
       area::parallel_for(int(layers.size()), options.threads, [&](int k) {
         const Layer& l = layers[std::size_t(k)];
-        if ((moment > 0 && !l.moves) || l.slant) return;
+        if (moment > 0 && !l.moves) return;
+        if (l.slant) {
+          slants[std::size_t(k)] = l.slant->at(s);
+          return;
+        }
         const Affine to = l.moves ? seen_at(*l.of, s) : l.of->seen[1];
         const auto back = inverse(to);
         if (!back) throw Refused("node " + std::to_string(l.of->node) + ": a layer in the world that turns through its own edge");
@@ -402,7 +407,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
               if (need[i] == 0) continue;
               Rgba c;
               if (l.slant) {
-                if (stances[l.index]) c = l.slant->mean(*stances[l.index], s, int(i), j, h[Cells]);
+                if (slants[k]) c = l.slant->mean(*slants[k], int(i), j, h[Cells]);
               } else if (l.blurred < 1) {
                 c = (1 - l.blurred) * area::layer_light(sharp[i], l.plus);
               }

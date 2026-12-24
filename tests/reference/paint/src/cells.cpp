@@ -7,18 +7,37 @@ namespace palladion::reference::area {
 
 constexpr std::size_t kCrowded = 32;
 
-const std::vector<std::vector<Edge>>& Cells::edges_at(int level) const {
+const Cells::Edges& Cells::made(int level) const {
   Edges& e = edges_[std::size_t(level)];
   std::call_once(e.once, [&] {
     e.of.resize(ready->picture.regions.size());
     const double near = near_ * std::pow(0.25, finer(level));
     for (std::size_t r = 0; r < e.of.size(); ++r) e.of[r] = outline::edges(ready->picture.regions[r], near, std::nullopt, lay_);
+    double low = INFINITY, high = -INFINITY;
+    std::size_t count = 0;
+    for (const auto& edges : e.of)
+      for (const Edge& q : edges) low = std::min(low, q.ya), high = std::max(high, q.yb), ++count;
+    if (count == 0) return;
+    e.first = low;
+    // As high as the smallest squares that are drawn, but not so many that the edges are held many times over.
+    e.high = std::max({32 * cell(level).y, (high - low) / std::clamp(double(count) / 16, 1.0, 4096.0), 1e-300});
+    e.strips.resize(std::size_t(std::min(std::floor((high - low) / e.high) + 1, 4097.0)));
+    for (std::uint32_t r = 0; r < e.of.size(); ++r)
+      for (std::uint32_t k = 0; k < e.of[r].size(); ++k)
+        for (int s = e.strip(e.of[r][k].ya), last = e.strip(e.of[r][k].yb); s <= last; ++s) e.strips[std::size_t(s)].push_back({r, k});
   });
-  return e.of;
+  return e;
+}
+
+bool Cells::alike(int level, P2 low, P2 high) const {
+  if (!plain) return false;
+  std::vector<std::vector<Edge>> about(ready->picture.regions.size());
+  made(level).between(low.y, high.y, [&](std::uint32_t r, const Edge& e) { about[r].push_back(e); });
+  return !crossed(about, low, high);
 }
 
 void Cells::draw(Tile& tile, int level, std::int64_t cx, std::int64_t cy, int side) const {
-  const auto& source = edges_at(level);
+  const Edges& source = made(level);
   OverlayOptions options;
   options.threads = 1;
   Window window(ready, options);
@@ -31,18 +50,16 @@ void Cells::draw(Tile& tile, int level, std::int64_t cx, std::int64_t cy, int si
   window.through = through_.get();
   if (through_) window.crowded = kCrowded;
   auto made = std::make_unique<Window::Level>();
-  made->outlines.resize(source.size());
-  for (std::size_t r = 0; r < source.size(); ++r) {
-    for (Edge q : source[r]) {
-      q.xa = (q.xa - window.corner.x) / window.cell_size.x;
-      q.xb = (q.xb - window.corner.x) / window.cell_size.x;
-      q.ya = (q.ya - window.corner.y) / window.cell_size.y;
-      q.yb = (q.yb - window.corner.y) / window.cell_size.y;
-      if (q.yb <= 0 || q.ya >= side || std::min(q.xa, q.xb) >= side || !(q.ya < q.yb)) continue;
-      made->outlines[r].edges.push_back(q);
-    }
-    made->outlines[r].index(side);
-  }
+  made->outlines.resize(source.of.size());
+  source.between(window.corner.y, window.corner.y + side * window.cell_size.y, [&](std::uint32_t r, Edge q) {
+    q.xa = (q.xa - window.corner.x) / window.cell_size.x;
+    q.xb = (q.xb - window.corner.x) / window.cell_size.x;
+    q.ya = (q.ya - window.corner.y) / window.cell_size.y;
+    q.yb = (q.yb - window.corner.y) / window.cell_size.y;
+    if (q.yb <= 0 || q.ya >= side || std::min(q.xa, q.xb) >= side || !(q.ya < q.yb)) return;
+    made->outlines[r].edges.push_back(q);
+  });
+  for (Outline& o : made->outlines) o.index(side);
   const int finer = this->finer(level);
   window.levels[finer] = std::move(made);
   Window::Work work(window);
