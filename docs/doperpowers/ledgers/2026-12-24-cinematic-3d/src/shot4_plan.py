@@ -123,5 +123,5 @@ def when(lon): return float(np.interp(-lon, -_nl, _nt))             # when noon 
 
 def rush(t): return smooth(3.9, 4.4, t) * (1 - smooth(5.1, 5.9, t))  # while the camera flies the blurred lines near it are held back
 def reading(t):
-    "what the words say at this moment: hours done, degrees. The degrees are the hand's own, rounded; the hours are those it has passed"
-    d = int(math.floor(-float(noon(t)) + .5)); return ("5 h 7 min", "76.8\u00b0") if d >= 77 else (f"{d // 15} h", f"{d}\u00b0") if d >= 15 else ("", "")
+    "what the words say at this moment: the line the hand has passed, in hours and in degrees, so that each pair is true (15 degrees an hour); then the exact end"
+    d = int(math.floor(-float(noon(t)) + .5)); return ("5 h 7 min", "76.8\u00b0") if d >= 77 else (f"{d // 15} h", f"{d // 15 * 15}\u00b0") if d >= 15 else ("", "")
