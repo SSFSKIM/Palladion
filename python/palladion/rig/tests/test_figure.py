@@ -266,3 +266,11 @@ def test_a_mark_moved_by_a_value_goes_along_with_the_figure() -> None:
     assert np.allclose(r["hem"].get_center(), at + (.2, 0, 0))
     r.shift(3 * P.RIGHT)
     assert np.allclose(r["hem"].get_center(), at + (3.2, 0, 0))
+
+
+def test_a_walk_begins_as_the_figure_stands() -> None:
+    """However it stands in the end, no hand and no hip of it jumps as it sets off."""
+    g = girl()
+    w = Walk(g, by=2, stand="easy")
+    off = {n: (abs(v[0] - w._was[n]), np.abs(np.diff(v[:4])).max()) for n, v in w._rows.items() if n != "held" and not n.endswith("knee")}
+    assert max(a for a, _ in off.values()) < 2e-3 and max(b for _, b in off.values()) < .05, off

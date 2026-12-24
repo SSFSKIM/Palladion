@@ -240,7 +240,7 @@ class Walk(Animation):
         if before is not None:
             walk = before._walk.then(by, self._how, **self._more)
         else:
-            walk = G.Walk(rig.skeleton, by, self._how, sole=rig._sole, ground=self._ground, row=row if off else None, **self._more)
+            walk = G.Walk(rig.skeleton, by, self._how, sole=rig._sole, ground=self._ground, begins=None, row=row if off else None, **self._more)
         # `far`: how far the figure is then from where it was drawn, along the ground.
         self.__dict__.update(_walk=walk, _from=walk.stops[-2], _was=row, _broke_off=off, far=float(walk.parts[-1].falls[-1]),
                              steps=walk.parts[-1].steps, seconds=walk.seconds(len(walk.parts) - 1))

@@ -215,6 +215,29 @@ def test_a_walk_grows_into_a_run_step_by_step() -> None:
         Walk(side_on(), gait=["run", "run"], falls=[1, 2, 3])
 
 
+@pytest.mark.parametrize("name", [n for n, g in GAITS.items() if g.double >= 0])
+def test_a_step_is_as_long_as_the_gait_lets_the_legs_reach(name) -> None:
+    s = side_on()
+    for by in (1.0, 1.5, 2.0):
+        g = GAITS[name].pushed(by)
+        w = Walk(s, 4.0, g, sole=SOLE)  # its own stride is no question
+        far = w._farthest(g)
+        assert g.stride * w.leg < .8 * far
+        if by != 1.5:
+            for falls in ([.99 * far * k for k in range(1, 4)], [.99 * far]):
+                assert strays(Walk(s, falls=falls, gait=g, sole=SOLE), 1 / 48) < .012 * w.leg, by
+        with pytest.raises(ValueError, match="step 2 goes .* more steps, a smaller `double`, or a run"):
+            Walk(s, falls=[.5, .5 + 1.02 * far, .6 + 1.02 * far], gait=g, sole=SOLE)
+    Walk(s, falls=[1.9], gait="run", sole=SOLE)
+
+
+def test_steps_that_would_drag_a_foot_along_are_refused() -> None:
+    s = side_on()
+    for name, legs in (("old", 1.2), ("shy", 1.3), ("natural", 1.6)):
+        with pytest.raises(ValueError, match="step 1 goes .* these legs reach .* more steps"):
+            Walk(s, falls=[legs * .81, 2 * legs * .81], gait=name, sole=SOLE)
+
+
 def test_limbs_longer_than_three_joints_and_shorter_ones() -> None:
     joints = {j.removeprefix("left "): p for j, p in front().rest.items() if not j.startswith("right ")}
     s = Skeleton({**joints, "tip": (.32, .80), "toe": (.10, .02)}, {"body": "hips chest neck head", "arm": "chest shoulder elbow hand tip",

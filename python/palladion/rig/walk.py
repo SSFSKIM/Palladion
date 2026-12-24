@@ -30,8 +30,12 @@ from .stance import Stance, breathing
 ROWS = 96
 #: The share of a leg before straight in which it can't quite reach: the hips keep out of it while the foot is down.
 SOFT = .004
+#: The hips come down to this share of a leg over a foot on the ground and no lower, so no foot can stand farther before or behind them.
+DEEP = .3
 #: Steps after the feet have closed, in which arms and back come to rest; and after the weight has gone to the other leg.
 SETTLE, SETTLED = 1.5, .5
+#: How much longer the very beginning of a walk takes than the same share of a step under way.
+SETS_OFF = 1.0
 #: The seconds in which it goes there.
 SHIFT = .7
 #: How far a shoulder and a hip go forwards when the body is turned about its back by a radian, in legs.
@@ -320,7 +324,7 @@ class _Part:
             hip, foot = walk.of.rest[hip], walk.of.rest[foot]
             reach = (1 - SOFT * slack) * walk._long(side) - .001 * L * slack
             across = foot[0] + fx - (hip[0] + x + (-1 if side == 0 else 1) * walk.hips * L * turned)
-            top = foot[1] + fy + np.sqrt(np.maximum(reach * reach - across * across, (.3 * reach) ** 2)) - (hip[1] - root[1]) - hips[side]
+            top = foot[1] + fy + np.sqrt(np.maximum(reach * reach - across * across, (DEEP * reach) ** 2)) - (hip[1] - root[1]) - hips[side]
             tops.append(top + .5 * L * _smooth(air / .3))
         ground = self._along(self.heights, a.y, b.y, q) if walk.ground is not None else np.zeros_like(q)
         stand = root[1] + ground - manner * L * (g.crouch + g.bounce * (1 + np.cos(2 * math.pi * (q - g.low))) / 2)
@@ -330,7 +334,9 @@ class _Part:
         out["slack"], out["held"] = slack, 1 + 0 * q
         out["y"] = y - root[1]
         for i, name in enumerate(SIDES):
-            go, stop = _smooth(q / .3), _smooth((self.closed + .1 - q) / .3)  # and the knees go to the side it walks to
+            # And the knees go to the side it walks to: of a leg drawn nearly straight before it bends, so that none snaps through.
+            nearly = abs(walk.of.drawn_turn(walk.legs[i][2])) < .15
+            go, stop = _smooth(q / (.08 if a.drawn and nearly else .3)), _smooth((self.closed + .1 - q) / .3)
             out[f"{name} knee"] = np.where(q < self.closed / 2, a.knees[i] + (w - a.knees[i]) * go, b.knees[i] + (w - b.knees[i]) * stop) if n else \
                 stood(a.knees[i], b.knees[i])
             out[f"{name} hip"] = hips[i]
@@ -354,7 +360,10 @@ class _Part:
         """When it is at each of a rising row of q that begins at 0."""
         if not self.steps:
             return q * SHIFT
-        slow = 1 / (self._gait((q[1:] + q[:-1]) / 2).pace * np.ones(len(q) - 1))
+        middle = (q[1:] + q[:-1]) / 2
+        slow = 1 / (self._gait(middle).pace * np.ones(len(q) - 1))
+        if self.walk._row is None:  # what stands has to get going: its first foot leaves later and slower
+            slow = slow * (1 + SETS_OFF * (1 - _smooth(middle / .6)))
         return np.r_[0.0, np.cumsum(np.diff(q) * slow)]
 
 
@@ -521,9 +530,10 @@ class Walk(Limbs):
             gaits *= len(falls) - 1
         if len(gaits) != len(falls) - 1:
             raise ValueError(f"{len(gaits)} gaits for {len(falls) - 1} steps: give one, or one a step")
-        for k, (far, g) in enumerate(zip(np.abs(np.diff(falls)), gaits)):
-            if g.double >= 0 and far > 1.8 * self.leg:
-                raise ValueError(f"step {k + 1} goes {far:g} far, and with both feet on the ground these legs reach {1.8 * self.leg:.3g}: more steps, or a run")
+        for k, (far, g) in enumerate(zip(np.abs(np.diff(falls)), [*gaits[1:], gaits[-1]])):  # what it lands on leaves in the next step
+            if g.double >= 0 and far > (most := self._farthest(g)):
+                raise ValueError(f"step {k + 1} goes {far:g} far, and these legs reach {most:.3g} when the foot behind stays down for {g.double:g} of the next "
+                                 "step: more steps, a smaller `double`, or a run")
         facing = {None: 0, "right": 1, "left": -1}[facing] or self.of.profile or (1 if falls[-1] >= 0 else -1)
         if self.parts:
             start, a = float(self.parts[-1].falls[-1]), self.parts[-1].b
@@ -535,6 +545,12 @@ class Walk(Limbs):
         last = first if len(gaits) % 2 else SIDES[first == "left"]
         b = self._stood(ends, start + float(falls[-1]), last, facing)
         self._add(_Part(self, start + falls, tuple(gaits), first, facing, a, b), ends)
+
+    def _farthest(self, g: Gait) -> float:
+        """The longest step that drags no foot along. As a foot lands the hips are midway between the two; the one behind leaves
+        when they are `double` of a step on, and stands on its toes by then, its ankle ahead of where it stood."""
+        f, reach = self.sole, math.sqrt(1 - DEEP ** 2) * (1 - SOFT) * self.leg
+        return min((reach + f.ball * (1 - math.cos(g.toes_off)) + f.ankle * math.sin(g.toes_off)) / (.5 + g.double), 2 * reach)
 
     # -- the ground, and a figure that stands on it ----------------------------------------
     def _heights(self, side: int, x, facing: int) -> np.ndarray:

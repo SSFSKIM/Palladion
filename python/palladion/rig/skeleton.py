@@ -203,6 +203,11 @@ class Skeleton:
             raise ValueError(f"the chain {chain!r} is no limb: it takes two bones to bend, and its own joints are {_list(own)}")
         return js[k - 1], middle, js[k + 1]
 
+    def drawn_turn(self, end: str) -> float:
+        """How far the bone to `end` is turned from the one before it at rest."""
+        (ax, ay), (bx, by) = self.bone(self.parent[end]), self.bone(end)
+        return math.atan2(ax * by - ay * bx, ax * bx + ay * by)
+
     def bends(self, end: str) -> int:
         """The side the joint before `end` lies on at rest, 1 left of the way to `end`; 0 where the two bones are in a line."""
         (ax, ay), (bx, by) = self.bone(self.parent[end]), self.bone(end)
