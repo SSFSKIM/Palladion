@@ -157,19 +157,19 @@ The mechanisms are general, and their priority and first defaults come from 33 s
 | Kind of moment | What carries it | Missing |
 |---|---|---|
 | Two figures who touch, or hand something over | One figure's part before or behind another's for a time; a hand that reaches another's mark | Little. Whether two figures share the heights that throw shadows is not said |
-| **Wind in leaves, grass, a flock** | A table of rows and `Copies` of a child, 2D and 3D in one form: place, turn, size, tint, which child, paint order (`2026-12-24-table-of-rows.md`; the author's words are `P.Rows` and `P.Copies`) | A time of its own for each copy, so that they don't all move alike; who draws copies in 2D, and when |
+| **Wind in leaves, grass, a flock** | A table of rows and `Copies` of a child, 2D and 3D in one form: place, turn, size, tint, which child, paint order (`2026-12-24-table-of-rows.md`; the author's words are `P.Rows` and `P.Copies`) | A time of its own for each copy, so that they don't all move alike. Drawing them in 2D is `render-research`'s, after layers in the world |
 | **A crowd that acts** | Loops of drawings, as in shot 3 | The same, for a rig at many moments. The boy of `C2`'s rigs takes 0.61 ms a frame to describe on a loaded machine, so fifty of him would take about 30 (multiplied, not measured) |
 | **A cape, a curtain, a sail, a wide skirt** | Loose chains for strips; drawn keys | No plan for a sheet with folds in 2D |
 | **One character through many cuts** | The same rig again; a new angle is a new picture | Nothing keeps a design the same from picture to picture, or says where a character's drawings live between scenes |
 | Water, glass, heat, a reflection that ripples | Displacement is in `C2`'s acceptance | Set aside there as "a node of their own"; not designed yet |
-| Wet wash that spreads, ink that runs | The paint from mixed fields, on a picture of when each place is reached | Not tried; an author has no word for it |
+| Wet wash that spreads, ink that runs | The paint from mixed fields, on a picture of when each place is reached | The engine's part is built on `c2/rest-light` (`FieldPaint` with `FieldOffset`); not tried on a wash, and an author has no word for it |
 | Smears and other drawn speed | Drawings exchanged | Nothing derived from the motion; small |
-| Painted daylight, several lights, dappled shade | Any number of lights on a form; pictures as masks | Not tried; the only painterly target is one lamp at night |
+| Painted daylight, several lights, dappled shade | Any number of lights on a form; pictures as masks | Not tried; the only painterly target is one lamp at night. Dappled shade waits for the shadow of one part on another |
 | A camera round a thing | Leaning layers, paintings on surfaces in 3D | Designed, not built |
 | Animals | A walk's table with more feet; forms and bends as for people | Planned after face and hands |
 | Speech | | Later, by the owner's choice |
 
-**Most worth deciding early: a copy's own time.** The first reading of this section said that many copies of one drawing had no plan in 2D. That was wrong: the table of rows, settled the same day, holds for 2D as it stands. What it lacks for wind, a flock or a crowd that acts is a time of its own for each copy, which touches the package's schema (`C3` proposes one field for it and for a layer that keeps its own time). Drawing copies in 2D has no owner yet. The other gaps can be closed behind what is being built.
+**Most worth deciding early: a copy's own time.** The first reading of this section said that many copies of one drawing had no plan in 2D. That was wrong: the table of rows, settled the same day, holds for 2D as it stands. What it lacks for wind, a flock or a crowd that acts is a time of its own for each copy, which touches the package's schema (`C3` proposes one field for it and for a layer that keeps its own time). Copies that differ in place, turn, size and tint cost a map each on the GPU; copies that differ in shape cost an outline each, unless their times are held to a loop of a few drawings, which all copies then share (`render-research`). An animator works that way too, so the time should allow it. The other gaps can be closed behind what is being built.
 
 **Judging.** One held-out shot, with one in reserve, shows that the tools hold for another figure under another light. It can't show that they are general. That takes a set of short shots, each unlike the four, made from the documentation alone by sessions that built none of it.
 
