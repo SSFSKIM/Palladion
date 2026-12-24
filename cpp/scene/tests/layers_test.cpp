@@ -310,15 +310,12 @@ TEST(SceneLayers, BlurredPicturesCountByWhatTheyCover) {
   for (const auto& [angle, size, count, want] : {std::tuple{0., 1., 3, Sizes{3}}, {0., 1., 60, Sizes{48, 12}}, {0.3, .02, 30, Sizes{}}}) {
     Package s;
     Spans span{s, {}};
-    const auto world = s.group(), shape = sheet(s, world);
+    const auto world = s.group(), shape = sheet(s, world, 0, size);
     s.pkg->composition->nodes[shape]->part = S::Part::Source;
     s.base(world, P::Angle, constant({angle}));
     s.tween(world, P::Translation, span(0, 40), constant({0, 0, 0}), constant({3, 1, 0}));
     const auto picture = s.soft_picture(shape, {0.05, 0.05});
-    for (int k = 0; k < count; ++k) {
-      const auto n = s.whole_picture(world, picture);
-      s.base(n, P::Scale, constant({9 * size, 5 * size, 1}));
-    }
+    for (int k = 0; k < count; ++k) s.whole_picture(world, picture);
     const auto got = frames_of(told(s, span, 40), "glows");
     ASSERT_EQ(got.size(), 40u);
     EXPECT_EQ(got[10], want) << size;
