@@ -46,8 +46,10 @@ void distinct(uint i, bool ours, uint most, float tolerance, List* to) {
     if (i == 0u) { to->longest = longest; to->n = n | sharedGlass << 31u; }
 }
 
-// The trial fold's (shutter_fold.slang). How a tile's motions vary over it: at its middle, and what 8 px across and down add.
-struct Fit { uint middle, across, down; };
+// The trial fold's (shutter_fold.slang). How a tile's motions vary over it: at its middle, and what 8 px across and down add;
+// and how its way through the shutter bends, the mean over the tile: at `t` of the shutter a surface is
+// 2 (t - 1/4) motion + (t - 1/4)^2 bend from where the first view, which stands at a quarter, shows it.
+struct Fit { uint middle, across, down, bend; };
 float2 fitted(Fit f, uint2 place) {
     const float2 at = (float2(place) - 7.5) / 8.0;
     return unpacked(f.middle) + unpacked(f.across) * at.x + unpacked(f.down) * at.y;
@@ -55,32 +57,33 @@ float2 fitted(Fit f, uint2 place) {
 groupshared float2 rowLow[16], rowHigh[16], rowSum[16], rowAcross[16];
 groupshared float rowLongest[16];
 groupshared uint rowCode[16], rowHas[16], groupAlone;
+groupshared float2 sharedBend[256], rowBend[16];
 // distinct() for the tiles whose motions all count as one, in one turn; false: the others, for distinct(). And the fit.
 bool together(uint i, float tolerance, List* to, Fit* fit) {
     if (i < 16u) {
-        float2 low = float2(1e30), high = float2(-1e30), sum = float2(0), across = float2(0);
+        float2 low = float2(1e30), high = float2(-1e30), sum = float2(0), across = float2(0), bend = float2(0);
         float longest = -1.0;
         uint code = 0u, has = 0u;
         for (uint k = 0; k < 16u; ++k) {
             const uint word = sharedMotion[16u * i + k];
             const float2 v = unpacked(word);
             low = min(low, v), high = max(high, v);
-            sum += v, across += v * (float(k) - 7.5);
+            sum += v, across += v * (float(k) - 7.5), bend += sharedBend[16u * i + k];
             const float far = length(v);
             if (far > longest) longest = far, code = word;
             has |= any(v != 0.0) ? 1u : 2u;
         }
-        rowLow[i] = low, rowHigh[i] = high, rowSum[i] = sum, rowAcross[i] = across;
+        rowLow[i] = low, rowHigh[i] = high, rowSum[i] = sum, rowAcross[i] = across, rowBend[i] = bend;
         rowLongest[i] = longest, rowCode[i] = code, rowHas[i] = has;
     }
     GroupMemoryBarrierWithGroupSync();
     if (i == 0u) {
-        float2 low = float2(1e30), high = float2(-1e30), sum = float2(0), across = float2(0), down = float2(0);
+        float2 low = float2(1e30), high = float2(-1e30), sum = float2(0), across = float2(0), down = float2(0), bend = float2(0);
         float longest = -1.0;
         uint code = 0u, has = 0u;
         for (uint k = 0; k < 16u; ++k) {
             low = min(low, rowLow[k]), high = max(high, rowHigh[k]);
-            sum += rowSum[k], across += rowAcross[k], down += rowSum[k] * (float(k) - 7.5);
+            sum += rowSum[k], across += rowAcross[k], down += rowSum[k] * (float(k) - 7.5), bend += rowBend[k];
             if (rowLongest[k] > longest) longest = rowLongest[k], code = rowCode[k];
             has |= rowHas[k];
         }
@@ -91,6 +94,7 @@ bool together(uint i, float tolerance, List* to, Fit* fit) {
         fit->middle = packed(sum / 256.0);
         fit->across = packed(across * (8.0 / 5440.0));
         fit->down = packed(down * (8.0 / 5440.0));
+        fit->bend = packed(bend / 256.0);
     }
     GroupMemoryBarrierWithGroupSync();
     return groupAlone != 0u;

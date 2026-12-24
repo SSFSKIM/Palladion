@@ -282,7 +282,7 @@ bool alike(uint view, uint layer, uint tile) {
 // tile that lists one motion mostly is in both: g.p->tolerance is of half the shutter, and these are of all of it.) The
 // others read the second view as well, and the tiles of it that they can reach are drawn.
 static const float kHolds = 0.125, kAlike = 1.0;
-struct Met { float2 low, high; float most; bool out; };
+struct Met { float2 low, high; float most; bool out; float2 bendLow, bendHigh; float bend; };
 // How far a surface with the motion `v` of a view, at `time` as ViewRef has it, goes from there: the tiles that show it at some time are visited, those
 // within `more` px as well.
 interface IVisit { [mutating] void at(uint2 tile); [mutating] void beyond(); }
@@ -303,6 +303,7 @@ void along<V : IVisit>(float3 time, uint tile, float2 v, float more, inout V vis
 struct Meeting : IVisit {
     Met met;
     uint layer;
+    bool bent;  // the ways bend (distinct.slang's Fit)
     [mutating] void with(float2 v) {
         met.low = min(met.low, v);
         met.high = max(met.high, v);
@@ -311,6 +312,12 @@ struct Meeting : IVisit {
     [mutating] void at(uint2 tile) {
         const List own = g.own[layer * 2u * tileCount() + tile.y * g.p->tiles.x + tile.x];
         for (uint m = 0; m < min(own.n & 0xffu, kMost); ++m) with(unpacked(own.v[m]));
+#ifndef GIVEN
+        if (bent) {
+            const float2 q = unpacked(((Fit*)(g.own + 4u * tileCount()))[tile.y * g.p->tiles.x + tile.x].bend);
+            met.bendLow = min(met.bendLow, q), met.bendHigh = max(met.bendHigh, q), met.bend = max(met.bend, length(q));
+        }
+#endif
     }
     [mutating] void beyond() { met.out = true; }
 };
@@ -369,19 +376,26 @@ void need<let fold : bool>(uint tile) {
     const uint layers = (g.kinds[tile] & kSees) != 0u ? 2u : 1u;
     const float3 time = g.views[0].time.xyz;  // the second view stands as far from the shutter's end as this one from its start
     Meeting meet;
-    meet.met = {float2(1e30), float2(-1e30), 0.0, false};
+    meet.met = {float2(1e30), float2(-1e30), 0.0, false, float2(1e30), float2(-1e30), 0.0};
+    meet.bent = fold && (g.which & 2u) != 0u;
+    float2 bend = float2(0);
+#ifndef GIVEN
+    if (meet.bent) bend = unpacked(((Fit*)(g.own + 4u * tileCount()))[tile].bend);
+#endif
     for (uint layer = 0; layer < layers; ++layer) {
         meet.layer = layer;
         const List all = g.lists[slotOf(0, layer, 1, tile)];
         for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) {
             meet.with(unpacked(all.v[m]));
             along(time, tile, unpacked(all.v[m]), 0.0, meet);
+            if (any(bend != 0.0)) along(time, tile, unpacked(all.v[m]) + 0.375 * bend, 0.0, meet);
         }
     }
     // A view's motions are over half the shutter.
-    const bool sorts = !fold || g.which == 0u;
-    const bool held = sorts && 2.0 * meet.met.most < kHolds;
-    const bool one = !held && sorts && !meet.met.out && 2.0 * distance(meet.met.low, meet.met.high) < kAlike;
+    const bool sorts = (g.which & 1u) == 0u;
+    const float bends = meet.bent ? 0.5625 * distance(meet.met.bendLow, meet.met.bendHigh) : 0.0;
+    const bool held = sorts && 2.0 * meet.met.most + 0.5625 * meet.met.bend < kHolds;
+    const bool one = !held && sorts && !meet.met.out && 2.0 * distance(meet.met.low, meet.met.high) + bends < kAlike;
 #ifndef GIVEN
     if (fold) {
         const uint2 here = uint2(tile % g.p->tiles.x, tile / g.p->tiles.x);
@@ -390,7 +404,10 @@ void need<let fold : bool>(uint tile) {
         if (!held)
             for (uint layer = 0; layer < layers; ++layer) {
                 const List all = g.lists[slotOf(0, layer, 1, tile)];
-                for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) along(time, tile, unpacked(all.v[m]), one ? 3.0 : reach, store);
+                for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) {
+                    along(time, tile, unpacked(all.v[m]), one ? 3.0 : reach, store);
+                    if (one && any(bend != 0.0)) along(time, tile, unpacked(all.v[m]) + 0.375 * bend, 3.0, store);
+                }
             }
         if (!held && !one) along(time, tile, float2(0), reach, store);
         else if (held && layers > 1u) store.at(here);
@@ -418,15 +435,29 @@ void csNeedFold(uint3 id : SV_DispatchThreadID) { need<true>(id.x); }
 static const uint STILL = 0u, PLAIN = 1u, GENERAL = 2u, GLASS = 3u, PLAIN_GLASS = 4u, PLAIN_BOTH = 5u, STILL_GLASS = 6u;
 // The instants lie `apart` px from each other, and closer where they are few, down to a px of a 1080p picture.
 uint instantsOver(float way, uint least) { return max(uint(ceil(way / g.p->apart)), min(uint(ceil(way / g.p->close)), least)); }
+// A fold's: `which` 1: every tile is general; and in bits 8 to 15 into how many bands of tile rows the first two kinds' tiles
+// are listed besides, of how many rows (bits 16 to 31), after all other lists: each band's words of a dispatch, then the tiles.
+uint banded(uint tile, uint kind) {  // the place of its band's words
+    const uint bands = g.which >> 8u & 0xffu;
+    return kQueueHead + kKinds * tileCount() + 4u * (kind * bands + tile / g.p->tiles.x / (g.which >> 16u));
+}
 void enqueue(uint tile, uint kind, uint code) {
     g.kinds[tile] = code;
     uint at;
     InterlockedAdd(g.queue[4u * kind], 1u, at);
     g.queue[kQueueHead + kind * tileCount() + at] = tile;
+    const uint bands = g.which >> 8u & 0xffu, rows = g.which >> 16u;
+    if (bands == 0u || kind > 1u) return;
+    InterlockedAdd(g.queue[banded(tile, kind)], 1u, at);
+    g.queue[kQueueHead + (kKinds + kind) * tileCount() + 8u * bands + tile / g.p->tiles.x / rows * rows * g.p->tiles.x + at] = tile;
 }
 void kinds<let fold : bool>(uint tile) {
     if (tile == 0u)
+    {
         for (uint k = 0; k < kKinds; ++k) { g.queue[4u * k + 1u] = 1u; g.queue[4u * k + 2u] = 1u; }
+        const uint from = kQueueHead + kKinds * tileCount();
+        for (uint k = 0; k < 2u * (g.which >> 8u & 0xffu); ++k) { g.queue[from + 4u * k + 1u] = 1u; g.queue[from + 4u * k + 2u] = 1u; }
+    }
     if (tile >= tileCount()) return;
     if (!ofPicture(tile)) return;
     const int2 lo = int2(tile % g.p->tiles.x, tile / g.p->tiles.x) * int(kTile), hi = lo + int(kTile);
@@ -450,9 +481,9 @@ void kinds<let fold : bool>(uint tile) {
     }
     // Where nothing moves the picture is the first view's, so that a held shot stays as it is when something elsewhere
     // begins to move.
-    const bool still = max(longest[0], longest[1]) < kStill && (!fold || g.which == 0u);
+    const bool still = max(longest[0], longest[1]) < kStill && (!fold || (g.which & 1u) == 0u);
     uint code = had & (kSees | kSecond);
-    bool plain = !see && (!fold || g.which == 0u);
+    bool plain = !see && (!fold || (g.which & 1u) == 0u);
     for (uint k = 0; k < g.p->views && !still; ++k) {
         if (alike(k, 0, tile)) code |= 1u << (16u + 2u * k);
         else plain = false;
