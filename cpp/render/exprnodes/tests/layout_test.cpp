@@ -1,24 +1,12 @@
-// The form's layout header (D16) states today's Prepass output buffer: every region's offset and the total equal
-// Outputs' (prepass.h) for the same grid, steps and derivative choice.
+// The form's layout (D16): the regions in their order, each step by step, none overlapping and none apart.
 #include <gtest/gtest.h>
 
-#include "palladion/render/expr/prepass.h"
 #include "palladion/render/exprnodes/layout.h"
 
 namespace palladion::render::exprnodes {
 namespace {
 
-expr::Outputs today(std::uint32_t u, std::uint32_t v, std::uint32_t steps, bool derivatives) {
-  expr::Outputs o;
-  o.steps = steps;
-  o.count = u * v;
-  o.cells = (u - 1) * (v - 1);
-  o.seam_words = (u + v + 63) / 64;  // prepass.cpp's check: one word per workgroup of the decision, for a grid surface
-  o.derivatives = derivatives;
-  return o;
-}
-
-TEST(ExprLayout, EqualsTodaysOutputsRegionByRegion) {
+TEST(ExprLayout, EveryRegionBeginsWhereTheOneBeforeItEndsAndHoldsItsRecords) {
   for (std::uint32_t u : {2u, 3u, 17u, 64u, 65u, 2048u})
     for (std::uint32_t v : {2u, 5u, 48u, 300u})
       for (std::uint32_t steps : {1u, 2u, 8u})
@@ -26,20 +14,16 @@ TEST(ExprLayout, EqualsTodaysOutputsRegionByRegion) {
           SCOPED_TRACE(std::to_string(u) + "x" + std::to_string(v) + " steps " + std::to_string(steps) +
                        (d ? " derivatives" : ""));
           const StreamsLayout l = streams_layout(u, v, steps, d);
-          const expr::Outputs o = today(u, v, steps, d);
-          EXPECT_EQ(l.count, o.count);
-          EXPECT_EQ(l.cells, o.cells);
-          EXPECT_EQ(l.seam_words, o.seam_words);
-          for (std::uint32_t s = 0; s <= steps; ++s) {
-            EXPECT_EQ(l.draw_offset(s), o.draw_offset(s));
-            if (d) EXPECT_EQ(l.derivative_offset(s), o.derivative_offset(s));
-            EXPECT_EQ(l.flags_offset(s), o.flags_offset(s));
-            EXPECT_EQ(l.index_offset(s), o.index_offset(s));
-            EXPECT_EQ(l.seam_offset(s), o.seam_offset(s));
-          }
-          EXPECT_EQ(l.bytes(), o.bytes());
-          EXPECT_EQ(l.draw_bytes() + (d ? l.draw_bytes() : 0) + l.flags_bytes() + l.index_bytes() + l.seam_bytes(),
-                    l.bytes());
+          std::uint64_t at = 0;
+          const auto region = [&](std::uint64_t (StreamsLayout::*offset)(std::uint32_t) const, std::uint64_t bytes) {
+            for (std::uint32_t s = 0; s < steps; ++s, at += bytes) EXPECT_EQ((l.*offset)(s), at) << "step " << s;
+          };
+          region(&StreamsLayout::draw_offset, std::uint64_t(u) * v * 24);
+          if (d) region(&StreamsLayout::derivative_offset, std::uint64_t(u) * v * 24);
+          region(&StreamsLayout::flags_offset, std::uint64_t(u) * v * 4);
+          region(&StreamsLayout::index_offset, std::uint64_t(u - 1) * (v - 1) * 24);
+          region(&StreamsLayout::seam_offset, (u + v + 63) / 64 * 4);
+          EXPECT_EQ(l.bytes(), at);
         }
 }
 

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <set>
 
@@ -106,10 +107,6 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   if (both_sorts) register_other_tail_sort(r);
   regions::register_composite(r);
   regions::register_composite_views(r);
-  register_shutter(r, shutter_fits, under);
-  register_surfaces_kind(r), register_surfaces(r);
-  register_lit_kind(r), register_lit(r);
-  register_shutter_lookup(r, shutter_fits);
   loop::register_output_forms(r);
   loop::test::register_readback_forms(r);
   register_overlay(r, tiled);
@@ -118,6 +115,10 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   coverage2d::register_cards2d(r);
   for (const char* kind : {coverage2d::kLayerKind, coverage2d::kCardsKind})
     EXPECT_TRUE(r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) << why;
+  register_shutter(r, shutter_fits, under, true);
+  register_surfaces_kind(r), register_surfaces(r);
+  register_lit_kind(r), register_lit(r);
+  register_shutter_lookup(r, shutter_fits);
   const auto add = [&](const Implementation& i) {
     EXPECT_TRUE(r.add_implementation(i, &why)) << why;
     for (auto cls : i.classes) EXPECT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
@@ -261,6 +262,29 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
   return b.finish();
 }
 
+/// The frame with a panel far off for each sun, as large to see and as bright.
+inline std::shared_ptr<const scene::FrameDescription> panels_for(const scene::FrameDescription& suns) {
+  auto panels = std::make_shared<scene::FrameDescription>(suns);
+  auto lamps = std::make_shared<scene::Scene3>(*suns.scene3);
+  for (scene::Lamp& l : lamps->lamps) {
+    constexpr double kFar = 3000;
+    const double side = 2 * kFar * std::tan(double(l.angular_size) / 2) * std::sqrt(std::numbers::pi) / 2;  // as large to see
+    l.kind = schema::LightKind::Rectangle, l.width = l.height = float(side), l.angular_size = 0;
+    for (scene::LampValue& v : l.value.values) {
+      const auto& to = v.direction;
+      const double flat = std::hypot(to[0], to[1]);
+      const std::array<double, 3> x = flat > 1e-6 ? std::array{-to[1] / flat, to[0] / flat, 0.} : std::array{1., 0., 0.};
+      const std::array<double, 3> y{to[1] * x[2] - to[2] * x[1], to[2] * x[0] - to[0] * x[2], to[0] * x[1] - to[1] * x[0]};
+      for (U a = 0; a < 3; ++a) v.place[a] = float(x[a]), v.place[4 + a] = float(y[a]), v.place[8 + a] = to[a], v.place[12 + a] = float(to[a] * kFar);
+      v.place[15] = 1;
+      v.strength = float(v.strength * std::numbers::pi * kFar * kFar);
+      v.direction = {};
+    }
+  }
+  panels->scene3 = lamps;
+  return panels;
+}
+
 /// What a frame is asked for beside its description.
 struct Ask {
   FusedOutput form = FusedOutput::Rgba8;
@@ -380,7 +404,8 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   std::vector<Params> kept;
   if (ask.cards != Ask::Cards::Paths) {
     const auto layers = std::make_shared<coverage2d::LayerStore>();
-    pictures = card_pictures(*desc, ask.width, ask.height, resources, layers->cells(), {}, {}, ask.cards == Ask::Cards::Pictures);
+    const bool two = views_of(*desc, {{kind_of(ask.form)}, false, ask.ids, ask.two_views}) == Views::Two;
+    pictures = card_pictures(*desc, ask.width, ask.height, resources, layers->cells(), {}, {}, ask.cards == Ask::Cards::Pictures, two, &store);
     ASSERT_TRUE(pictures);
     for (const auto& name : pictures->layers.names) kept.push_back(coverage2d::layer_params(name));
     producers.layers = coverage2d::LayerData::make(pictures->contents, layers);

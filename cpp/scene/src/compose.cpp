@@ -109,12 +109,19 @@ std::shared_ptr<const FrameDescription> laid_flat(std::shared_ptr<const FrameDes
 }
 
 std::shared_ptr<const FrameDescription> without_light(std::shared_ptr<const FrameDescription> d) {
-  if (!d || (!d->around && !(d->scene3 && lit(*d->scene3)))) return d;
+  const auto shaded = [](const Scene3::Placed& p) { return p.run->shaded; };
+  if (!d || (!d->around && !(d->scene3 && (lit(*d->scene3) || std::ranges::any_of(d->scene3->runs, shaded))))) return d;
   auto out = std::make_shared<FrameDescription>(*d);
   out->around = nullptr;
   auto dark = std::make_shared<Scene3>(*d->scene3);  // its draws' runs are shared
   dark->lamps.clear();
   dark->sky = {}, dark->fill = {};
+  for (Scene3::Placed& p : dark->runs)
+    if (shaded(p)) {
+      BlockArray<Draw3> plain = p.run->draws;
+      for (Draw3& draw : plain) draw.shader = nullptr;
+      p.run = make_run3(std::move(plain));
+    }
   dark->hash = scene3_hash(*dark);
   out->scene3 = std::move(dark);
   seal(*out);

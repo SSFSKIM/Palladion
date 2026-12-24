@@ -7,7 +7,7 @@
 #include <numbers>
 #include <stdexcept>
 
-#include "../../coverage2d/src/maps.h"
+#include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/paint.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/pictures.h"

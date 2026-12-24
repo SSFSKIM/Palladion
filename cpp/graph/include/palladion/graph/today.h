@@ -68,6 +68,7 @@ struct TodayRoots {
   bool two_views = false;
   /// The 3D views are engine.lit3d's, which can be in shadow (cpp/render/view3d/lit.h), each over an engine.surfaces of its
   /// own; not those of engine.shutter, for which such a frame takes `wide`, or a view for each step.
+  /// Where a surface wears a package's shader they have to be: engine.lit3d.materials' then, over engine.materials (lit.h).
   bool lit = false;
   /// The width and height of the two views that `two_views` takes, margin and all, where they are nodes of their own
   /// (view3d::ShutterData, made with `wide`): engine.shutter.lookup draws the frame then, `lit` or not, over
@@ -92,6 +93,9 @@ struct TodayRoots {
   std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest, const FirstView* first)> around{};
   /// Where either is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
   /// of those that fade and one of those of glass, where the step has them.
+  /// Adds the node that says which copies of its things the view shows (view3d::kCopies), of a frame that has some: every
+  /// reader of the frame's surfaces reads it after them.
+  std::function<NodeRef(GraphBuilder&)> copies{};
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
   /// not drawn from their paths there. The caller asks for them, and gives build_today what they are made by.
   bool cards = false;
@@ -140,6 +144,11 @@ struct LayeredStep {
   std::vector<Run> runs;
 };
 
+/// How many of a description's 3D steps the graph draws: one where nothing varies in the shutter, or only light, for
+/// `two_views`; the two that engine.shutter looks its picture up in; or each.
+enum class Views { One, Two, Each };
+Views views_of(const scene::FrameDescription& d, const TodayRoots& roots);
+
 /// What the layers in the world read (cpp/render/world2d, whose kinds these are): engine.world2d lays them down as light,
 /// behind all that is flat; engine.lens2d blurs a kept picture, and engine.lens2d.drawn one of those that the frame's
 /// engine.layers2d draws; engine.over2d lays the overlay on the world's picture.
@@ -159,12 +168,12 @@ struct WorldInputs {
 
 /// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the
 /// composite, in the description's order, and the picture is the last one's. `layered`: by overlay step; none: no kept
-/// layer is read. `pictures`: the engine.layer2d nodes of the pictures of cards that the 3D view of a description of one
-/// 3D step reads, and `drawn` the parameters of the engine.cards2d that draws the rest of them, which comes after. `world`:
-/// of a description with layers in the world, which is refused without; its frame has no 3D, and one overlay for the whole
-/// shutter. Such a frame has no engine.composite: engine.world2d takes the background's place, and engine.over2d the
-/// composite's, where the overlay draws anything. Without `passes` every
-/// shader runs once, which changes no hash.
+/// layer is read. `pictures`: the engine.layer2d nodes of the pictures of cards that the 3D view reads, or the two of
+/// engine.shutter (not where each step is drawn), and `drawn` the parameters of the engine.cards2d that draws the rest of
+/// them, which comes after. `world`: of a description with layers in the world, which is refused without; its frame has no
+/// 3D, and one overlay for the whole shutter. Such a frame has no engine.composite: engine.world2d takes the background's
+/// place, and engine.over2d the composite's, where the overlay draws anything. Without `passes` every shader runs once,
+/// which changes no hash.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
                         std::span<const LayeredStep> layered = {}, std::span<const Params> pictures = {},
                         const Params* drawn = nullptr, const PassesOf& passes = {}, const WorldInputs* world = nullptr);

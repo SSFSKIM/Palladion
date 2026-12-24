@@ -287,11 +287,20 @@ void each_real(F&& f) {
 }
 
 // A painted pixel is worked out in binary32, whose operations the kernels ask to be rounded each by itself (NoContraction).
-// KosmicKrisp, the Vulkan driver over Metal that no film is made on, does not keep to that: a half float may be one off.
+// KosmicKrisp, the Vulkan driver over Metal that no film is made on, does not keep to that: a half float may be one off, and
+// near 0, where half floats lie closer together than those sums are rounded, off by 2^-16, a 250th of the least step of a screen.
 bool rounds_alike(uint32_t a, uint32_t b) {
   if (a == b) return true;
   static const bool loose = gpu::testkit::executor() == "kosmickrisp";
-  const auto near = [](uint32_t x, uint32_t y) { return x + 1 >= y && y + 1 >= x; };
+  const auto near = [](uint32_t x, uint32_t y) {
+    if (x + 1 >= y && y + 1 >= x) return true;
+    const auto units = [](uint32_t h) {  // of 2^-24
+      const uint32_t e = h >> 10 & 31, m = h & 1023;
+      const int64_t v = e ? int64_t(1024 + m) << (e - 1) : m;
+      return h & 0x8000 ? -v : v;
+    };
+    return std::abs(units(x) - units(y)) <= 256;
+  };
   return loose && near(a & 0xffffu, b & 0xffffu) && near(a >> 16, b >> 16);
 }
 
@@ -347,7 +356,7 @@ struct Bench {
   std::string error;
   std::optional<view3d::TestStore> store;
 
-  Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, kGroup, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped), alone(arm.alone) {
+  Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped), alone(arm.alone) {
     if (arm.resident) store.emplace(device);
     pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
   }
@@ -465,6 +474,7 @@ TEST(CoverageCompose, TheResidentPicturesGiveTheSameBytes) {
 TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  if (d->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "no kept layers here";
   std::vector<Input> all = made();
   std::erase_if(all, [](const Input& in) { return in.steps != 1 || in.frame->overlay.size() != 1 || !in.frame->overlay[0] || in.size.width > 1920; });
   // Lit ones have draws of every brightness up to 40 times white, and of every blend.

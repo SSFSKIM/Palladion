@@ -185,6 +185,7 @@ class Curve3D(SurfaceHandle):
         def below(shape, key):
             part = Surface(mesh=shape.mesh, casts_shadows=node.casts_shadows, key=key, type_name="Stretch")
             part.base_color, part.metalness, part.roughness = whole["base_color"], whole["metalness"][0], whole["roughness"][0]
+            part.shader = node.shader
             node.add(part)
             return part
 
