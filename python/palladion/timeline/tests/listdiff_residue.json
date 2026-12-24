@@ -847,6 +847,13 @@
   "order": 1,
   "presence": 3
  },
+ "gen0464": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 1,
+  "presence": 0
+ },
  "gen0468": {
   "rejected": true
  },
@@ -3057,7 +3064,11 @@
   "refused": "DiagnosticError"
  },
  "own0798": {
-  "unsolved": true
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 3
  },
  "own0799": {
   "refused": "NotImplementedError"
