@@ -103,7 +103,7 @@ class Node:
         put = object.__setattr__
         put(e, "op", op), put(e, "type", type_), put(e, "args", args)
         put(e, "value", value), put(e, "index", index), put(e, "owner", owner)
-        put(e, "has_time", op in (Op.Time, Op.Read) or any(a.has_time for a in args))
+        put(e, "has_time", op in (Op.Time, Op.Read, Op.Column) or any(a.has_time for a in args))
         put(e, "has_param", op == Op.Param or any(a.has_param for a in args))
         # A loop leaf not yet bound by its loop. A Loop binds its updates' leaves; its
         # initial values belong to the enclosing body.
@@ -310,6 +310,7 @@ class Graph:
         self.nodes: list = []
         self.reads: list = []  # the targets of Read leaves, in order of first use
         self.tables: list = []  # the tables of Sampled nodes, in order of first use
+        self.columns: list = []  # what Column leaves read, in order of first use
         self.unbound = None  # the first loop variable numbered that no loop has bound
         self._index: dict[int, int] = {}
         self._seen: set = set()
@@ -327,10 +328,10 @@ class Graph:
             if ready:
                 self._index[id(x)] = len(self.nodes)
                 self.nodes.append(x)
-                if x.op in (Op.Read, Op.Sampled):
+                if x.op in (Op.Read, Op.Sampled, Op.Column):
                     if (x.op, x.owner) not in self._seen:
                         self._seen.add((x.op, x.owner))
-                        (self.reads if x.op == Op.Read else self.tables).append(x.owner)
+                        {Op.Read: self.reads, Op.Sampled: self.tables, Op.Column: self.columns}[x.op].append(x.owner)
                 elif x.op in (Op.LoopIndex, Op.LoopState) and x.owner is not None and self.unbound is None:
                     self.unbound = x
             else:

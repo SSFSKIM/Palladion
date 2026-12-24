@@ -11,7 +11,7 @@ import pytest
 
 import palladion as P
 from palladion.film import run, sheet
-from palladion.film.run import Built, cuts, film_file, frame_of, music_rows, place_at, worst
+from palladion.film.run import Built, Mix, Reel, cuts, film_file, frame_of, music_rows, place_at, worst
 from palladion.runner import main_flags
 
 
@@ -38,6 +38,17 @@ class Scenic(P.Scene):
 
 @pytest.mark.parametrize("make, error, said", [
     (lambda: P.Film(), ValueError, "at least one"),
+    (lambda: P.Film(P.FadeThrough("#000", 1)), ValueError, "at least one shot"),
+    (lambda: P.Film(P.Dissolve(.5), question), ValueError, r"Dissolve\(0.5\) stands at the film's start.*FadeThrough\(\"#000\", 0.5\)"),
+    (lambda: P.Film(question, P.Dissolve(.5)), ValueError, "at the film's end"),
+    (lambda: P.Film(question, P.Dissolve(.5), P.FadeThrough(P.RED, 1), staircase), ValueError, "side by side"),
+    (lambda: P.Film(question, P.Dissolve, staircase), TypeError, "a passage has a length"),
+    (lambda: P.Dissolve(0), ValueError, "longer than 0"),
+    (lambda: P.Dissolve(-1), ValueError, "longer than 0"),
+    (lambda: P.Dissolve("1"), TypeError, "a time is seconds"),
+    (lambda: P.FadeThrough("blurple", 1), ValueError, "color='blurple'"),
+    (lambda: P.FadeThrough(1, 1), (TypeError, ValueError), "color=1"),
+    (lambda: P.FadeThrough((255, 0, 0), 1), ValueError, "floats in"),
     (lambda: P.Film(lambda: 1), ValueError, "gives a shot no name"),
     (lambda: P.Film(functools.partial(staircase, 4)), ValueError, "gives a shot no name"),
     (lambda: P.Film("a b.py"), ValueError, "gives a shot no name"),
@@ -79,14 +90,83 @@ def built(name="a", frames=300, rate=30, shape=(16 / 9 * 8, 8.), speech=()):
 def test_the_cuts_and_the_file():
     film = P.Film("a.py", P.Shot("b.py", until=5, picture_from=1), "a.py")
     a, b = built(), built("b", speech=[("early", 0), ("late", 50)])
-    shown, wrong = cuts(film, [a, b, a])
-    assert (shown, wrong) == ([(0, 300), (30, 150), (0, 300)], [])
-    assert film_file(film, [a, b, a], shown, [], Path("/film/film.out")) == {
-        "format": "palladion.film/1", "rate": [30, 1],
+    reel, wrong = cuts(film, [a, b, a])
+    assert (reel.shown, wrong) == ([(0, 300), (30, 150), (0, 300)], [])
+    assert film_file(film, [a, b, a], reel, [], Path("/film/film.out")) == {
+        "format": "palladion.film/2", "rate": [30, 1],
         "shots": [{"name": "a", "package": "a/a.pldn", "package_hash": "a" * 64, "first": 0, "end": 300},
                   {"name": "b", "package": "b/b.pldn", "package_hash": "b" * 64, "first": 30, "end": 150},
                   {"name": "a-2", "package": "a/a.pldn", "package_hash": "a" * 64, "first": 0, "end": 300}],
-        "music": []}
+        "passages": [], "music": []}
+
+
+def test_passages_and_where_they_put_the_shots():
+    """As cpp/daemon/cli/tests/parse_test.cpp has the engine's half."""
+    up, down = P.FadeThrough("#102030", .125), P.FadeThrough(P.Color("#102030"), .2)
+    film = P.Film(up, "a.py", P.Dissolve(run_time=5 / 30), P.Shot("b.py", picture_from=.5), P.FadeThrough("#102030", 5 / 30),
+                  "c.py", down)
+    reel, wrong = cuts(film, [built(frames=40), built("b", frames=45), built("c", frames=20)])
+    assert wrong == [] and reel.shown == [(0, 40), (15, 45), (0, 20)] and reel.starts == [0, 35, 65] and reel.total == 85
+    assert film_file(film, [built()] * 3, reel, [], Path("/film/film.out"))["passages"] == [
+        {"after": -1, "kind": "through", "color": "#102030", "frames": [0, 4]}, {"after": 0, "kind": "dissolve", "frames": 5},
+        {"after": 1, "kind": "through", "color": "#102030", "frames": [3, 2]},
+        {"after": 2, "kind": "through", "color": "#102030", "frames": [6, 0]}]
+    assert [(s.at, s.frames) for s in reel.passages] == [(0, 4), (35, 5), (62, 5), (79, 6)]
+    assert [reel.alone(i) for i in range(3)] == [(4, 35), (20, 42), (2, 14)]
+    F, colour = Fraction, "#102030"
+    assert [reel.at(f) for f in range(5)] == [Mix(0, 0, colour, F(1)), Mix(0, 1, colour, F(3, 4)), Mix(0, 2, colour, F(1, 2)),
+                                              Mix(0, 3, colour, F(1, 4)), (0, 4)]
+    assert [reel.at(f) for f in range(34, 41)] == [(0, 34), *(Mix(0, 35 + k, (1, 15 + k), F(k + 1, 6)) for k in range(5)), (1, 20)]
+    assert [reel.at(f) for f in range(61, 68)] == [(1, 41), Mix(1, 42, colour, F(1, 3)), Mix(1, 43, colour, F(2, 3)), Mix(1, 44, colour, F(1)),
+                                                   Mix(2, 0, colour, F(2, 3)), Mix(2, 1, colour, F(1, 3)), (2, 2)]
+    assert reel.at(79) == Mix(2, 14, colour, F(1, 6)) and reel.at(84) == Mix(2, 19, colour, F(1))
+    assert place_at(F(36, 30), reel) == (Mix(0, 36, (1, 16), F(1, 3)), False)
+    assert place_at(F(99), reel) == (reel.at(84), True)
+
+
+def test_a_passages_length_is_the_films_frames():
+    film = P.Film("a.py", P.FadeThrough("#000", 1), "b.py", P.Dissolve(.5), "c.py")
+    reel, _ = cuts(film, [built(), built("b"), built("c")])
+    assert [(s.before, s.behind) for s in reel.passages] == [(15, 15), (15, 15)] and [s.frames for s in reel.passages] == [30, 15]
+    assert reel.total == 885  # shorter by the dissolve alone
+    assert P.FadeThrough(P.BLACK, 1).color == "#000000"
+
+
+@pytest.mark.parametrize("listed, frames, said", [
+    (lambda p: ["a.py", p(P.Dissolve(.01)), "b.py"], (60, 60), "Dissolve(0.01) between a and b: at 30 frames a second it has no frame"),
+    (lambda p: ["a.py", p(P.FadeThrough("#000", .04)), "b.py"], (60, 60), "it has one frame, and it takes one of each shot at least"),
+    (lambda p: ["a.py", p(P.Dissolve(1)), "b.py"], (60, 30), "1 s of it lie over b, which shows 1 s: a passage is shorter than a shot's picture"),
+    (lambda p: ["a.py", p(P.Dissolve(3)), "b.py"], (60, 120), "3 s of it lie over a, which shows 2 s"),
+    (lambda p: [p(P.FadeThrough("#000", 1)), "a.py"], (30,), "FadeThrough('#000000', 1) before a: 1 s of it lie over a"),
+    (lambda p: [P.FadeThrough("#000", 1), "a.py", p(P.FadeThrough("#000", 1))], (60,), "after a: it meets the one at the start of a, which shows 2 s"),
+    (lambda p: ["a.py", P.Dissolve(1), "b.py", p(P.FadeThrough("#000", 1)), "c.py"], (60, 45, 60), "between b and c: it meets the one at the start of b"),
+])
+def test_a_passage_that_cannot_be_is_refused_with_its_line(listed, frames, said):
+    named = []
+    film = P.Film(*listed(lambda p: named.append(p) or p))
+    _, wrong = cuts(film, [built(name, n) for name, n in zip("abc", frames)])
+    assert len(wrong) == 1 and said in wrong[0] and wrong[0].startswith(f"{__file__}:{named[0].site[1]}: "), wrong
+
+
+def test_a_dissolve_brings_a_shots_speech_nearer_the_films_start():
+    film = P.Film(P.Shot("a.py", until=2), P.Dissolve(.5), P.Shot("b.py", picture_from=1.8))
+    speech = built("b", speech=[("early", 0)])
+    assert "its speech 'early' would start 0.3 s before the film does" in cuts(film, [built(), speech])[1][0]
+    assert cuts(P.Film(*film.shots), [built(), speech])[1] == []
+    longer = P.Film(P.Shot("a.py", until=2), P.Dissolve(5), P.Shot("b.py"))  # than all that is before it
+    (line,) = cuts(longer, [built(), built("b", 400, speech=[("late", 100)])])[1]
+    assert "a passage is shorter than a shot's picture" in line
+
+
+def test_a_passage_in_a_scenes_play_is_refused_with_what_to_write():
+    scene = P.Scene(fps=30)
+    dot = P.Dot()
+    for play in (lambda: scene.play(P.Dissolve(.5)), lambda: scene.play(P.FadeIn(dot), P.Dissolve(.5)),
+                 lambda: P.Sequential(P.Dissolve(.5)), lambda: P.Succession(P.FadeIn(dot), P.Dissolve(.5))):
+        with pytest.raises(TypeError, match=r"passage between two shots.*P\.FadeTransform\(a, b\).*P\.FadeOut\(a\), P\.FadeIn\(b\)"):
+            play()
+    with pytest.raises(TypeError, match=r"P\.FadeOut\(a\), P\.FadeIn\(b\)"):
+        scene.play(P.FadeThrough("#000", 1), run_time=2)
 
 
 @pytest.mark.parametrize("second, b, said", [
@@ -117,14 +197,19 @@ def test_music_is_placed_in_frames_of_the_film():
     film = P.Film(a, b, "a.py", music=["theme.mp3", P.Music(
         "sounds/end.wav", start=b.start - .5, end=b.end + 1.01, offset=3.5, gain_db=-18, fade_in=.3, fade_out=2),
         P.Music("theme.mp3", start=.99, end=12, offset=1 / 3)])
-    rows, wrong = music_rows(film, [(0, 300), (30, 150), (0, 300)], Fraction(30))
+    rows, wrong = music_rows(film, Reel(film, [(0, 300), (30, 150), (0, 300)], Fraction(30)))
     whole = {"name": "theme", "blob": None, "start": 0, "end": 720, "offset": [0, 1], "gain_db": 0., "fade_in": 0, "fade_out": 0}
     assert (rows, wrong) == ([whole, {
         "name": "end", "blob": None, "start": 285, "end": 450, "offset": [7, 2], "gain_db": -18., "fade_in": 9, "fade_out": 60},
         {**whole, "name": "theme-2", "start": 30, "end": 360, "offset": [1, 3]}], [])
     # The offset is on a sample of the mix, so that the file holds no larger numbers than its reader takes.
-    (row,), _ = music_rows(P.Film("a.py", music=P.Music("m.wav", offset=7200.123456789)), [(0, 9)], Fraction(24))
+    film = P.Film("a.py", music=P.Music("m.wav", offset=7200.123456789))
+    (row,), _ = music_rows(film, Reel(film, [(0, 9)], Fraction(24)))
     assert Fraction(*row["offset"]) == Fraction(345605926, 48000) and max(row["offset"]) < 2**32
+    # A dissolve has the end of one shot after the start of the next: `start` and `end` are the picture's own.
+    film = P.Film(a, P.Dissolve(1), b, P.FadeThrough("#000", 1), "c.py", music=[P.Music("m.wav", start=b.start, end=a.end), "m.wav"])
+    rows, wrong = music_rows(film, Reel(film, [(0, 300), (30, 150), (0, 300)], Fraction(30)))
+    assert [(m["start"], m["end"]) for m in rows] == [(270, 300), (0, 690)] and wrong == []
 
 
 @pytest.mark.parametrize("music, said", [
@@ -138,7 +223,7 @@ def test_music_is_placed_in_frames_of_the_film():
 def test_music_that_cannot_be_is_refused(music, said):
     a, b = P.Shot("a.py"), P.Shot("b.py")
     made = music(a, b)
-    _, (line,) = music_rows(P.Film(a, b, music=made), [(0, 300), (0, 300)], Fraction(30))
+    _, (line,) = music_rows(film := P.Film(a, b, music=made), Reel(film, [(0, 300), (0, 300)], Fraction(30)))
     assert line.startswith(f"{__file__}:{made.site[1]}: music m: ") and said in line
 
 
@@ -159,12 +244,12 @@ def test_music_is_a_file_and_times_of_the_film(make, error, said):
 
 
 def test_a_time_of_the_film_is_a_shots_frame():
-    shown, rate = [(0, 300), (30, 150), (0, 300)], Fraction(30)
-    assert place_at(Fraction(0), shown, rate) == (0, 0, False)
-    assert place_at(Fraction("9.99"), shown, rate) == (0, 299, False)
-    assert place_at(Fraction(10), shown, rate) == (1, 30, False)
-    assert place_at(Fraction(14), shown, rate) == (2, 0, False)
-    assert place_at(Fraction(24), shown, rate) == (2, 299, True) == place_at(Fraction(99), shown, rate)
+    reel = Reel(P.Film("a.py", "b.py", "c.py"), [(0, 300), (30, 150), (0, 300)], Fraction(30))
+    assert place_at(Fraction(0), reel) == ((0, 0), False)
+    assert place_at(Fraction("9.99"), reel) == ((0, 299), False)
+    assert place_at(Fraction(10), reel) == ((1, 30), False)
+    assert place_at(Fraction(14), reel) == ((2, 0), False)
+    assert place_at(Fraction(24), reel) == ((2, 299), True) == place_at(Fraction(99), reel)
 
 
 def test_the_sheet_shows_every_shot_as_often():
@@ -178,6 +263,13 @@ def test_the_sheet_shows_every_shot_as_often():
         assert [i for page in found for i, _, _ in page] == list(range(n))
         assert all(sum(len(f) for _, f, _ in page) <= 24 for page in found) and len(found) == (2 if n == 39 else 1)
     assert sheet.pages([("short", 5, 7)], rate) == [[(0, [5, 6], ["0.17 s  short", "0.20 s  short"])]]
+    # A passage's cell stands between its shots', and a page still has no more than its cells.
+    found = sheet.pages([(f"s{i}", 0, 1000) for i in range(12)], rate, {-1: "up", **{i: f"m{i}" for i in range(11)}})
+    assert [len([1 for _, f, _ in page for _ in f]) for page in found] == [24, 12]
+    assert [of for page in found for of, _, _ in page][:5] == ["up", 0, "m0", 1, "m1"]
+    names = ["ask", "02_area"]
+    assert sheet.mixed_label(names, Mix(0, 285, (1, 7), Fraction(1, 2)), rate) == "9.50 s  ask > 0.24 s  02_area"
+    assert sheet.mixed_label(names, Mix(1, 372, "#000000", Fraction(1)), rate) == "12.40 s  02_area > #000000"
 
 
 def test_a_label_takes_you_to_its_picture():

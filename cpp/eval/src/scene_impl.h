@@ -205,6 +205,7 @@ struct SourcePrep {
   NodeGeometry geometry;
   Bounds local_bounds;
   const S::PathData* path_data = nullptr;  // a PathResource's points, for box reads
+  double widest = 1;                       // how much wider than its StrokeWidth its stroke gets (path_ops.h widest)
   const S::MeshData* mesh = nullptr;       // a mesh Surface's, for box reads
   // A ParametricCurve: sampled at evaluation, at the tolerance its world transform
   // gives (scene.cpp). One that does not vary with time keeps its samplings, one
@@ -305,6 +306,7 @@ struct NodePrep : SourcePrep {
   bool clipped_curve = false;  // drawn cut to the box about the view (drawn_path; scene.cpp clips_curve)
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
+  std::vector<std::uint32_t> surface_reads;  // the Read leaves its expressions reach
   bool surface_varies = false;
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
@@ -692,7 +694,7 @@ class PlacedMemo {
   void set_cap(std::size_t cap) { cap_ = cap; }
   /// A path's bytes as the cap counts them.
   static std::size_t bytes_of(const EvaluatedPath& p) {
-    return sizeof(EvaluatedPath) + p.verbs.size() + p.points.size() * sizeof(double);
+    return sizeof(EvaluatedPath) + p.verbs.size() + (p.points.size() + p.widths.size()) * sizeof(double);
   }
 
  private:

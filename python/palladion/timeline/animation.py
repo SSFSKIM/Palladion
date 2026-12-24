@@ -897,6 +897,7 @@ class _Group(Item):
         _guard_score(f"{type(self).__name__}.add")
         for it in items:
             if not isinstance(it, Item):
+                refuse_passage(it)
                 raise TypeError(f"{type(self).__name__} holds animations, Sequential and Parallel, "
                                 f"not {type(it).__name__}")
         self.items.extend(items)
@@ -904,6 +905,12 @@ class _Group(Item):
         for it in items:
             _take_tree(it)
         return self
+
+
+def refuse_passage(given) -> None:
+    """Of a film's passage (`P.Dissolve`, `P.FadeThrough`) given where an animation is taken: what to write there."""
+    if (said := getattr(type(given), "in_a_scene", None)) is not None:
+        raise TypeError(f"{said}.")
 
 
 class GroupArgumentRefused(DiagnosticError, TypeError):

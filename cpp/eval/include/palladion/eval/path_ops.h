@@ -132,6 +132,12 @@ double curve_param(double s, double t_min, double t_max);
 /// sampling's bytes and differ between its vertices).
 std::shared_ptr<const EvaluatedPath> apply_curve_ops(const PathOpsPrep& ops, const CurveSampling& sampling,
                                                      const CurveContext& context, const EvaluatedNode& node);
+/// The path as `curve` works on it, its widths among the numbers of its points; and back.
+curve::PathD path_d(const EvaluatedPath& path);
+void take(EvaluatedPath& to, curve::PathD&& path);
+/// How much wider than StrokeWidth the stroke of this path gets anywhere, at least 1.
+double widest(const schema::PathData& data);
+
 /// A PathData resource as an EvaluatedPath.
 EvaluatedPath evaluated_path(const schema::PathData& data);
 

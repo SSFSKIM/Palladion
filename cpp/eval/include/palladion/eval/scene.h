@@ -150,6 +150,8 @@ struct EvaluatedPath {
     Dashes,
   };
   Refusal refusal = Refusal::Unresolved;  // read only where `complete` is false
+  /// None, or for each point the stroke's width there as a share of StrokeWidth (resources.fbs PathData).
+  std::vector<double> widths = {};
   /// Of an Unresolved curve: how far it is from its points, and where.
   struct Loose {
     /// No finite point of it was found at this instant: a frame that shows it draws nothing of it. Set by

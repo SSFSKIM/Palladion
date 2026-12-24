@@ -81,10 +81,12 @@ class ImagePaint(Paint):
     `ParametricSurface`, and by the `uvs=` of a `Mesh`. `repeat=4`, or `repeat=(8, 2)`: so many times across and up. It
     repeats where the surface closes and where `repeat`, a slide or a turn asks for more of it, and else pads. It has no
     `width`, `at`, `across` or `color` there. `strength`: of a `normal=`, how far it leans the surface; of an `occlusion=`,
-    how much of it counts, up to 1."""
+    how much of it counts, up to 1. Where the picture is not opaque the surface lets light through; with `alpha_cutoff=.5` it
+    has holes instead, wherever the picture is under half opaque, and is solid elsewhere: leaves, a fence, lace."""
 
     def __init__(self, image, *, width=None, height=None, repeat=None, offset=(0, 0), angle=0, at=None, across=None,
-                 spread=None, color=None, pixelated: bool = False, strength: float = 1.0):
+                 spread=None, color=None, pixelated: bool = False, strength: float = 1.0,
+                 alpha_cutoff: float | None = None):
         named = isinstance(image, (str, bytes, os.PathLike))
         self.pixels, self.name = (_read if named else _array)(image), os.fsdecode(image) if named else "an array"
         self.color = None if color is None else _color(color)
@@ -115,12 +117,18 @@ class ImagePaint(Paint):
         own = "reflect" if self.sized == "cover" and repeat is None else "repeat"
         self.spread = tuple(s or own for s in self.said_spread)
         self.pixelated, self.strength = bool(pixelated), float(strength)
+        self.alpha_cutoff = None if alpha_cutoff is None else float(alpha_cutoff)
+        if self.alpha_cutoff is not None and not 0 < self.alpha_cutoff <= 1:
+            raise ValueError(f"alpha_cutoff is the opacity under which there is a hole, over 0 and at most 1, not {alpha_cutoff!r}")
 
     def on_a_shape(self) -> None:
         """Refuses what only a surface can do with it."""
         if self.sized == "box" and (isinstance(self.angle, Expr) or self.angle):
             raise ValueError("repeat=(a, b) stretches a picture to its shape, which cannot turn it too: give width=, or one "
                              "number for repeat")
+        if self.alpha_cutoff is not None:
+            raise ValueError(f"{self!r} has an alpha_cutoff, which cuts holes in a 3D surface: a flat shape is see-through "
+                             "where its picture is. For an outline cut by a picture there is `P.Layer(shape, mask=...)`")
         if self.strength != 1:
             raise ValueError(f"{self!r} has a strength, which is a surface's normal= or occlusion='s: on a shape, fill_opacity= "
                              "says how much of it is seen")
@@ -145,8 +153,8 @@ class ImagePaint(Paint):
             return "are different pictures"
         if (self.color is None) != (other.color is None):
             return "are a picture in its own colours and one in a colour"
-        if self.spread != other.spread or self.pixelated != other.pixelated:
-            return "differ in spread or pixelated, which are fixed for the scene"
+        if (self.spread, self.pixelated, self.alpha_cutoff) != (other.spread, other.pixelated, other.alpha_cutoff):
+            return "differ in spread, pixelated or alpha_cutoff, which are fixed for the scene"
         if (self.sized, self.at, self.across) != (other.sized, other.at, other.across):
             return ("lie in different places: size both alike, by width and height or by repeat, with one at= and one across=, "
                     "and move them by offset=")

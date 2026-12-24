@@ -49,7 +49,7 @@ struct Node {
 Node* node(PyObject* o) { return reinterpret_cast<Node*>(o); }
 
 struct Ops {
-  int Const, Param, Time, Read, Sampled, LoopIndex, LoopState, Loop, Add, Sub, Mul, Div, Pow, Neg, Abs, Lt, Le, Eq, Not;
+  int Const, Param, Time, Read, Sampled, Column, LoopIndex, LoopState, Loop, Add, Sub, Mul, Div, Pow, Neg, Abs, Lt, Le, Eq, Not;
 };
 struct Types {
   int F64, Bool;
@@ -228,7 +228,7 @@ search:
   e->value = PyFloat_FromDouble(value);
   e->index = PyLong_FromLongLong(index);
   e->owner = Py_NewRef(owner);
-  bool time = code == s.op.Time || code == s.op.Read, param = code == s.op.Param, loop = leaf_of_loop;
+  bool time = code == s.op.Time || code == s.op.Read || code == s.op.Column, param = code == s.op.Param, loop = leaf_of_loop;
   // A Loop binds its updates' leaves; its initial values belong to the enclosing body.
   const Py_ssize_t outside = leaf_of_loop ? 0 : code == s.op.Loop ? n / 2 : n;
   for (Py_ssize_t i = 0; i < n; ++i) {
@@ -879,8 +879,8 @@ struct Graph {
   PyObject_HEAD
   Numbered* in;
   State* state;
-  PyObject *reads, *tables;  // lists: the targets of Read leaves and the tables of Sampled nodes, by first use
-  PyObject *read_at, *table_at;  // the place of each in its list
+  PyObject *reads, *tables, *columns;  // lists: what Read leaves, Sampled nodes and Column leaves read, by first use
+  PyObject *read_at, *table_at, *column_at;  // the place of each in its list
   PyObject* unbound;             // the first loop variable numbered that no loop has bound
 };
 Graph* graph(PyObject* o) { return reinterpret_cast<Graph*>(o); }
@@ -902,6 +902,7 @@ bool number(Graph& g, Node* n) {
   g.in->numbers.add(g.in->nodes);
   if (n->code == op.Read) return first_use(g.reads, g.read_at, n->owner);
   if (n->code == op.Sampled) return first_use(g.tables, g.table_at, n->owner);
+  if (n->code == op.Column) return first_use(g.columns, g.column_at, n->owner);
   if ((n->code == op.LoopIndex || n->code == op.LoopState) && n->owner != Py_None && g.unbound == Py_None)
     Py_SETREF(g.unbound, Py_NewRef(reinterpret_cast<PyObject*>(n)));
   return true;
@@ -1005,8 +1006,8 @@ PyObject* graph_records(PyObject* self, PyObject* resources) {
         for (Py_ssize_t i = 0; i < std::min<Py_ssize_t>(count, 3); ++i) r.operands[i] = operand(i);
       }
       bool good = true;
-      if (n->code == op.Read) {
-        good = u32(PyObject_GetItem(g.read_at, n->owner), r.index);
+      if (n->code == op.Read || n->code == op.Column) {
+        good = u32(PyObject_GetItem(n->code == op.Read ? g.read_at : g.column_at, n->owner), r.index);
       } else if (n->number >= 0 && n->number <= 0xFFFFFFFFll) {
         r.index = std::uint32_t(n->number);
       } else {
@@ -1044,8 +1045,9 @@ PyObject* graph_new(PyTypeObject* cls, PyObject*, PyObject*) {
   ++g.state->held;
   g.in = new (std::nothrow) Numbered;
   g.reads = PyList_New(0), g.tables = PyList_New(0), g.read_at = PyDict_New(), g.table_at = PyDict_New();
+  g.columns = PyList_New(0), g.column_at = PyDict_New();
   g.unbound = Py_NewRef(Py_None);
-  if (g.in && g.reads && g.tables && g.read_at && g.table_at) return self;
+  if (g.in && g.reads && g.tables && g.columns && g.read_at && g.table_at && g.column_at) return self;
   if (!PyErr_Occurred()) PyErr_NoMemory();
   Py_DECREF(self);
   return nullptr;
@@ -1060,6 +1062,8 @@ int graph_traverse(PyObject* self, visitproc visit, void* arg) {
   Py_VISIT(g.tables);
   Py_VISIT(g.read_at);
   Py_VISIT(g.table_at);
+  Py_VISIT(g.columns);
+  Py_VISIT(g.column_at);
   Py_VISIT(g.unbound);
   return 0;
 }
@@ -1072,7 +1076,7 @@ int graph_clear(PyObject* self) {
     g.in->numbers = {};
     for (std::size_t i = nodes.size(); i-- > 0;) Py_DECREF(nodes[i]);  // the last first: none ends its operands with it
   }
-  for (PyObject** p : {&g.reads, &g.tables, &g.read_at, &g.table_at, &g.unbound}) Py_CLEAR(*p);
+  for (PyObject** p : {&g.reads, &g.tables, &g.columns, &g.read_at, &g.table_at, &g.column_at, &g.unbound}) Py_CLEAR(*p);
   return 0;
 }
 
@@ -1089,6 +1093,7 @@ void graph_dealloc(PyObject* self) {
 
 PyMemberDef graph_members[] = {{"reads", Py_T_OBJECT_EX, offsetof(Graph, reads), Py_READONLY, nullptr},
                                {"tables", Py_T_OBJECT_EX, offsetof(Graph, tables), Py_READONLY, nullptr},
+                               {"columns", Py_T_OBJECT_EX, offsetof(Graph, columns), Py_READONLY, nullptr},
                                {"unbound", Py_T_OBJECT_EX, offsetof(Graph, unbound), Py_READONLY, nullptr},
                                {nullptr, 0, 0, 0, nullptr}};
 PyGetSetDef graph_attributes[] = {{"nodes", graph_nodes, nullptr, "The nodes by number, as a list of its own.", nullptr},
@@ -1144,7 +1149,7 @@ PyObject* setup(PyObject* m, PyObject* args) {
     return ok;
   };
 #define PLD_OP(NAME) number(ops, #NAME, s.op.NAME)
-  if (!(PLD_OP(Const) && PLD_OP(Param) && PLD_OP(Time) && PLD_OP(Read) && PLD_OP(Sampled) && PLD_OP(LoopIndex) && PLD_OP(LoopState) && PLD_OP(Loop) &&
+  if (!(PLD_OP(Const) && PLD_OP(Param) && PLD_OP(Time) && PLD_OP(Read) && PLD_OP(Sampled) && PLD_OP(Column) && PLD_OP(LoopIndex) && PLD_OP(LoopState) && PLD_OP(Loop) &&
         PLD_OP(Add) && PLD_OP(Sub) && PLD_OP(Mul) && PLD_OP(Div) && PLD_OP(Pow) && PLD_OP(Neg) && PLD_OP(Abs) && PLD_OP(Lt) &&
         PLD_OP(Le) && PLD_OP(Eq) && PLD_OP(Not) && number(types, "F64", s.type_of.F64) && number(types, "Bool", s.type_of.Bool)))
     return nullptr;

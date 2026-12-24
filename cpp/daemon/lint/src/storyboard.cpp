@@ -159,7 +159,7 @@ std::vector<std::string> texts_on_screen(const Elements& e, const eval::Evaluate
 
 // Labels of the clips the SDK adds of its own (palladion/timeline/presence.py): one shows or hides
 // an element, and is called so in the table; the other only orders the painting.
-constexpr const char *kPresence = "presence", *kPlacement = "placement", *kShown = "shown", *kHidden = "hidden";
+constexpr const char *kPresence = "presence", *kPlacement = "placement", *kShown = "shown", *kHidden = "hidden", *kSound = "sound";
 
 struct Action {
   std::int64_t start, end;  // frames
@@ -347,6 +347,29 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const
   return out;
 }
 
+// The sound effects, as rows beside the actions: at the event each is for, or where it begins when
+// that is later. No picture shows one, and who reads the storyboard does not hear them.
+std::vector<Action> sounds(const S::ScenePackage& pkg, const eval::SceneEvaluator& evaluator, const Speech& speech) {
+  std::vector<Action> out;
+  const auto* clips = pkg.composition()->sounds();
+  const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
+  if (!clips || !solved || evaluator.duration() <= 0) return out;
+  const eval::FrameGrid& grid = evaluator.grid();
+  const std::int64_t end = grid.frame_start(evaluator.duration());
+  for (const S::SoundClip* c : *clips) {
+    const S::SolvedInterval* at = solved->Get(c->interval());
+    const std::int64_t event = grid.frame_start(c->at_end() ? at->end() : at->start()) + c->offset(), begins = event + c->delay();
+    const std::int64_t frame = grid.frame_at(std::clamp<std::int64_t>(std::max(event, begins), 0, end - 1));
+    const double early = eval::FrameGrid::seconds(event - begins);
+    std::string name = c->name() ? c->name()->str() : "";
+    if (begins >= end) name += " (begins after the last frame: not heard)";
+    else if (early >= 0.05) name += " (begins " + fixed(early) + " s before)";
+    const Speech::Word* w = speech.at(grid.frame_start(frame));
+    out.push_back({frame, frame, std::string(kSound), "", w ? "during " + std::string(w->word) : "", "", {std::move(name)}});
+  }
+  return out;
+}
+
 }  // namespace
 
 Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& evaluator, double every) {
@@ -414,12 +437,15 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
         " \"And N more\" end there too, and the last to end holds it.\n\n";
   md += "| frame | time | lasts | action | line | changes |" + std::string(spoken ? " word |" : "") + " follows |\n|--:|--:|--:|---|---|---|---|" +
         (spoken ? "---|" : "") + "\n";
-  for (const Action& a : actions(e, pkg, evaluator, speech)) {
+  std::vector<Action> rows = actions(e, pkg, evaluator, speech);
+  for (Action& s : sounds(pkg, evaluator, speech)) rows.push_back(std::move(s));
+  std::stable_sort(rows.begin(), rows.end(), [](const Action& a, const Action& b) { return a.start < b.start; });
+  for (const Action& a : rows) {
     std::string names;
     for (std::size_t k = 0; k < std::min<std::size_t>(3, a.elements.size()); ++k) names += (k ? ", " : "") + cell(a.elements[k], 90);
     if (a.elements.size() > 3) names += " and " + std::to_string(a.elements.size() - 3) + " more";
-    md += "| " + std::to_string(a.start) + " | " + clock(seconds(a.start)) + " | " + fixed(seconds(a.end) - seconds(a.start)) +
-          " s | " + cell(a.label, 40) + " | " + a.where + " | " + names + " |" + (spoken ? " " + cell(a.cue, 80) + " |" : "") + " " + cell(a.follows, 80) + " |\n";
+    md += "| " + std::to_string(a.start) + " | " + clock(seconds(a.start)) + " | " +
+          (a.label == kSound ? "" : fixed(seconds(a.end) - seconds(a.start)) + " s") + " | " + cell(a.label, 40) + " | " + a.where + " | " + names + " |" + (spoken ? " " + cell(a.cue, 80) + " |" : "") + " " + cell(a.follows, 80) + " |\n";
   }
 
   ir::Diagnostics found;
