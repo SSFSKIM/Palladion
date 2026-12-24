@@ -140,7 +140,13 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span scene,
       // A StepTrail's range (trail.h) grows every frame a clip of its track runs, whatever the values:
       // the track holds only StepClips of 2 or more components (check_trails), none of which holds
       // (ClipEval::holds), so clips_vary counts every clip of the track running over the span.
-      if (p.trail) return clips_vary(e, std::int32_t(p.trail->track), span, own_time);
+      if (p.trail) {
+        const std::uint32_t of = e.domains.empty() ? 0 : e.domain_of[e.tracks[p.trail->track].node];
+        if (of == 0 || own_time || scene.all()) return clips_vary(e, std::int32_t(p.trail->track), span, own_time);
+        // Of a node with time of its own: as far as that has come.
+        const Span its{domains[of].first, domains[of].last};
+        return its.t0 != its.t1 && clips_vary(e, std::int32_t(p.trail->track), its, true);
+      }
       const std::int32_t w = p.track[std::size_t(S::PropertyId::Geometry)];
       return w >= 0 && clips_vary(e, w, span, own_time);
     }
