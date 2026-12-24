@@ -217,6 +217,8 @@ void coverageBudget(WorldConfig& w) {
       {"queued-x-stage-y/early-room-retired", {0, 3'000}},
       {"resident/anothers", {0, 1'000}},
       {"resident/undescribed/room", {100'000, 0}},
+      {"retry-takes-a-kept-product/final", {100'000, 0}},
+      {"retry-takes-a-kept-product/interim", {400'000, 1'000}},
       {"revoked-under-a-lease", {0, 1'000}},
       {"shared-claim-two-classes/takeover", {0, 1'000}},
       {"start/tight", {0, 1'000}},
