@@ -34,6 +34,7 @@ bool leansBy(DrawRec d) { return (d.meta.x >> 2 & 1u << uint(ImageKind.Normal)) 
 bool isCut(DrawRec d) { return (d.meta.x >> 2 & kCutKind) != 0u; }
 #else
 bool hasImages(DrawRec d) { return false; }
+bool leansBy(DrawRec d) { return false; }
 bool isCut(DrawRec d) { return false; }
 #endif
 
