@@ -33,11 +33,19 @@ Light arrives once: no surface lights another *(choice)*. All light is multiplie
 `open(x, l)` is the product, over every surface that the way from `x` to the light meets, of one less its opacity: from either side, and once for each surface crossed, so a receiver between two layers is dimmed only by what lies between it and the light.
 
 - Of a lamp's light: scene-referred surfaces with `casts_shadows`. A lamp without `casts_shadows` is open everywhere.
-- Of the sky's and the fill's: every opaque scene-referred surface, whatever its `casts_shadows` says, and see-through ones that cast.
+- Of the sky's and the fill's: every opaque scene-referred surface but a card, whatever its `casts_shadows` says, and see-through ones that cast.
 - Display-referred surfaces are in no light's way.
 
 ## See-through surfaces
 
 Along a ray from the camera the surfaces are met in their true order. Each gives `opacity · L` and lets `1 − opacity` of what is behind it through, its highlight included in what its opacity scales *(choice; glass and water with a coat of their own come later, under "Water and glass" in the 3D light design)*. A display-referred surface gives its own colour in place of `L`, into `O` and not into `S`. Surfaces at the same depth lie in the order of `I4`'s `(depth, draw, sub-element)`. Behind all of them is the background, in `O`.
 
-A scene-referred card is paper: a surface with roughness 1, no metal, and its plane's +Z as `g`, whose drawings mix in linear light in paint order and give its colour and opacity at each point. What it looks like from behind and what it casts is `C12-cards`' to state before cards are judged.
+## Cards
+
+As `C12-cards` states them (2026-12-24). A card's content is evaluated where the ray meets its plane, at that very point, so each path covers it or does not, and pixels are averaged as light.
+
+- *A scene-referred card is paper:* roughness 1, no metal, no emission, always two-sided. `g` is its plane's +Z turned to the side that the viewer sees, a mirroring transform counted in, so from behind it is lit by what stands on the viewer's side and nothing comes through; the drawing is then the same one mirrored, in the same paint order.
+- *Its drawings make one picture:* they mix among themselves as they do flat ([the 2D page](2026-12-24-2d-picture-definition.md), groups, blend modes and gradients included), in encoded values. The colour without its alpha, decoded to linear light, is the paper's `c`; it is lit once and laid on what is behind as light, with that alpha. *(Until `c12/card-pictures` is switched on the engine lights each path by itself and mixes them in paint order as light; the exact renderer can draw that rule too, by a named switch.)*
+- *It casts nothing today:* no card, opaque or not, is in a lamp's, the sky's or the fill's way, which is the one exception to "every opaque surface" above. By design it will cast where its author says `casts_shadows`, in the shape of its content's alpha.
+- *A display-referred card* gives its colour unlit, as display-linear light in `O`, in its order and depth as any surface.
+- Paths of one card tie in depth and lie in paint order.
