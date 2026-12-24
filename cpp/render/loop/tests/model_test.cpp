@@ -5674,7 +5674,7 @@ WorldConfig startTight() {
 }
 // It is thrown out at any point, by a revocation, a cancel of its attempt or a refusal before it records.
 WorldConfig startLost(const std::string& how) {
-  WorldConfig w = startIn(how, 3);
+  WorldConfig w = startIn(how, 2);
   if (how == "revoked") w.revokes = 1;
   else if (how == "cancelled") w.cancels = 1;
   else w.jobs[0].positions[1].refuseBeforeRecordOnce = true;
@@ -5703,11 +5703,16 @@ WorldConfig startGrows() {
   return w;
 }
 // Frames of 3 against a T_q of 4, so that one runs and the others wait: the third, which begins a shot, passes the second.
-WorldConfig startPasses(bool edit) {
-  WorldConfig w = startIn(edit ? "passes/edit" : "passes", 4);
+WorldConfig startPasses() {
+  WorldConfig w = startIn("passes", 4);
   w.jobs[0].spec.streams[0].starts = {2};
   for (PositionPlan& p : w.jobs[0].positions) p.frame.estimate = 3;
-  if (edit) w.jobs.push_back(editJob(2, 1, 1, true));
+  return w;
+}
+// An author's picture comes at any point, and takes the memory.
+WorldConfig startUnderEdit() {
+  WorldConfig w = startIn("edit", 1);
+  w.jobs.push_back(editJob(2, 1, 1, true));
   return w;
 }
 TEST(Start, Worlds) {
@@ -5719,7 +5724,7 @@ TEST(Start, Worlds) {
   };
   for (const Case& c : {Case{startOverflows()}, Case{startTight(), true}, Case{startLost("revoked"), true}, Case{startLost("cancelled"), true},
                         Case{startLost("refused"), true}, Case{startLoads()}, Case{startTwice()}, Case{startGrows()},
-                        Case{startPasses(false), false, true}, Case{startPasses(true), false, true, {"none;none;"}}}) {
+                        Case{startPasses(), false, true}, Case{startUnderEdit(), true, false, {"none;none;"}}}) {
     SCOPED_TRACE(c.w.name);
     const Result r = run(c.w);
     EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
@@ -5734,7 +5739,7 @@ TEST(Start, Mutants) {
   expectRed(startOverflows(), Mutation::StartOpensAtOnce, "start: position 2 is made before");
   expectRed(startOverflows(), Mutation::StartOpensAtSubmit, "start: position 2 is made before");
   expectRed(startGrows(), Mutation::ExtendDropsStarts, "start: position 2 is made before");
-  expectRed(startPasses(false), Mutation::StartWaitsItsTurn, "start: position 1 is submitted before");
+  expectRed(startPasses(), Mutation::StartWaitsItsTurn, "start: position 1 is submitted before");
 }
 
 }  // namespace

@@ -340,6 +340,7 @@ class World {
   // A live attempt whose commit was refused at its job's stop, judged in the step that takes the refusal: its first cause
   // stamped, dead, and its position abandoned; "" or what broke.
   std::string refusedEnd(const Core& core, AttemptId att) const;
+  bool drawnClean(AttemptId att) const;  // every unit of its last round ran, and none is to be drawn again
   void startStep(const Core& core, const std::vector<Effect>& out);  // StreamSpec::starts, after a step of the core
   bool final(const Core& core) const;
   // `reqAt` receives the index of every request token's word (Core::digest): hashOf ranks them.
@@ -594,8 +595,8 @@ class World {
   std::set<JobId> editsLive;  // the edit jobs the core has been told of, until they are done
   bool quiet = false;         // the last of them is over and editQuietNs have not passed
   std::map<std::uint32_t, std::uint32_t> begunTo;  // per stream: the last position described (what the core's own flags say)
-  // Per start whose verdict has not come (stream, position): its attempt. And those whose verdict was clean, as the core's
-  // own flags say.
+  // Per start whose verdict has not come (stream, position): its attempt. And those with a clean round, which the core's own
+  // flags say too, once it has heard.
   std::map<std::pair<std::uint32_t, std::uint32_t>, AttemptId> startOf;
   std::set<std::pair<std::uint32_t, std::uint32_t>> startsShown;
   std::set<AttemptId> retiredInstances;  // eligibility reached, including a direct handoff to commit

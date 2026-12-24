@@ -2641,6 +2641,21 @@ void World::lostCheck(const Core& core, AttemptId att) {
   violation = "lost: attempt " + std::to_string(att) + " is judged to have lost a source, and all it submitted and read is good";
 }
 
+bool World::drawnClean(AttemptId att) const {
+  const auto inst = insts.find(att);
+  if (inst == insts.end()) return false;
+  std::set<std::uint32_t> done;
+  for (std::uint32_t i = 0; i < recs.size(); ++i) {
+    const Rec& r = recs[i];
+    if (r.att != att || r.round != roundsOf.at(att) || r.state == Rec::State::Refused) continue;
+    if (r.state != Rec::State::Done || r.failed || r.overflow || r.submitted != r.segments) return false;
+    for (const Sub& s : subs)
+      if (std::ranges::any_of(s.segs, [&](const Seg& g) { return g.rec == i; }) && (!s.final || s.outcome != Outcome::Completed)) return false;
+    done.insert(r.unit);
+  }
+  return done.size() == inst->second.plans.size();
+}
+
 void World::startStep(const Core& core, const std::vector<Effect>& out) {
   std::uint32_t stream = 0;
   for (const JobPlan& j : cfg.jobs) {
@@ -2655,7 +2670,8 @@ void World::startStep(const Core& core, const std::vector<Effect>& out) {
         if (startsShown.contains({stream, start})) continue;
         const std::uint32_t end = i + 1 < starts.size() ? starts[i + 1] : ~0u;
         const AttemptId now = current(start);
-        if (const Phase p = core.phase(now); now && p >= Phase::Final && p <= Phase::Committed) {
+        AttemptId& before = startOf[{stream, start}];
+        if (drawnClean(before) || drawnClean(now)) {
           startsShown.insert({stream, start});
           startOf.erase({stream, start});
           continue;
@@ -2664,7 +2680,6 @@ void World::startStep(const Core& core, const std::vector<Effect>& out) {
           return std::get<0>(k) == j.spec.id && std::get<1>(k) == s && std::get<2>(k) > start && std::get<2>(k) < end;
         });
         witness_.behindStarts += waits;
-        AttemptId& before = startOf[{stream, start}];
         witness_.startsLost += waits && before && before != now;
         before = now;
         for (const Effect& x : out) {
