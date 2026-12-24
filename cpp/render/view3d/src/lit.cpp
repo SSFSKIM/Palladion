@@ -202,12 +202,12 @@ void register_lit_kind(Registry& r) {
   Component rest;
   rest.name = "rest", rest.kind = gpu::SlotKind::Bytes, rest.record_bytes = 4, rest.defined_by = "light";
   // Both are read by the places of the surfaces' records.
-  require(r.add_form({.id = kLampSharesForm, .components = {light, rest}, .lies_as_inputs = true}, &error));
+  require(r.add_form({.id = kLampSharesForm, .components = {light, rest}, .rounding = "", .lies_as_inputs = true}, &error));
   Component first;
   first.name = "light", first.format = gpu::Format::RGBA16Float, first.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
   Component others;
   others.name = "rest", others.kind = gpu::SlotKind::Bytes, others.record_bytes = 8, others.defined_by = "light";
-  require(r.add_form({.id = kAroundForm, .components = {first, others}, .lies_as_inputs = true}, &error));
+  require(r.add_form({.id = kAroundForm, .components = {first, others}, .rounding = "", .lies_as_inputs = true}, &error));
   NodeKind k;
   k.id = kLit;
   k.stage = view->stage, k.conversion = view->conversion;
