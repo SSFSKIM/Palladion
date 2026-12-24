@@ -363,10 +363,12 @@ def test_an_arrow_whose_place_alone_follows_a_value_grows_in_a_lagged_group(plac
     """Refused as a member that reads live state. It grows from its start, wherever that is at each frame."""
     import palladion as P
 
-    from .test_fading import _extents
+    from . import golden
 
     v, d = P.ValueTracker(0), P.Dot(3 * P.LEFT + P.DOWN, key="d")
-    arrow, by = P.Arrow(P.LEFT, P.RIGHT, buff=0, key="a"), (lambda u: u * P.UP)
+    arrow = P.Arrow(P.LEFT + P.DOWN, P.RIGHT, buff=0, key="arrow")
+    arrow.tip.node.key = "tip"
+    start = np.asarray(arrow.get_start(), dtype=float)
     if place == "shifted":
         arrow.shift((0, v.value, 0))
     elif place == "in a group":
@@ -376,19 +378,20 @@ def test_an_arrow_whose_place_alone_follows_a_value_grows_in_a_lagged_group(plac
         arrow.always.next_to(d, P.UP)
     film = P.Scene(fps=30)
     film.add(d)
-    film.play(P.LaggedStart(P.GrowArrow(arrow, rate_func=P.linear), P.FadeIn(P.Dot(3 * P.DOWN, key="other")), lag_ratio=.5),
-              v.animate(run_time=1.5, rate_func=P.linear).set_value(1))
+    film.play(P.LaggedStart(P.Wait(.2), P.GrowArrow(arrow, rate_func=P.linear), lag_ratio=1, rate_func=P.linear),
+              v.animate(run_time=1.2, rate_func=P.linear).set_value(1))
     film.wait(.2)
-    still = P.Arrow(P.LEFT, P.RIGHT, buff=0)
-    if place == "always":
-        still.next_to(P.Dot(3 * P.LEFT + P.DOWN), P.UP)
-    x, y = np.asarray(still.get_start(), dtype=float)[:2]
-    parts = [np.asarray(m.points, dtype=float)[:, :2] + np.asarray(still.get_start() - still.points[0])[:2]
-             for m in still.family_members_with_points()]
-    frames = (6, 15, 24, 33, 47)
-    for k, got in zip(frames, _extents(pld_ir, film, tmp_path, "film", frames), strict=True):
-        a, up = min(k / 30, 1), min(k / 45, 1)
-        want = sorted((x + a * (l - x), x + a * (r - x), up + y + a * (b - y), up + y + a * (t - y))
-                      for (l, b), (r, t) in ((q.min(axis=0), q.max(axis=0)) for q in parts))
-        boxes = sorted(box for box in got.values())
-        assert all(min(np.abs(np.subtract(box, w)).max() for box in boxes) < 1e-5 for w in want), (k, boxes, want)
+    ev = golden.Evaluated(pld_ir, film, tmp_path)
+
+    def world(key, frame):
+        """How large it is drawn, and where the arrow's start is by its place."""
+        m = np.array([float.fromhex(c) for c in ev.node(key, frame)["world"]]).reshape(4, 4).T
+        return m[0, 0], m[:3, :3] @ start + m[:3, 3]
+
+    for key in ("arrow", "tip"):
+        size, end = world(key, 40)
+        assert size == pytest.approx(1)
+        for k in (6, 9, 15, 24, 33):
+            size, at = world(key, k)
+            assert size == pytest.approx((k - 6) / 30, abs=1e-6)
+            assert np.allclose(at, end + (min(k / 36, 1) - 1) * P.UP, atol=1e-6), (key, k)

@@ -80,25 +80,32 @@ def test_a_number_with_no_range_is_placed_as_it_stands():
 
 
 @pytest.mark.parametrize("grid", GRIDS)
-@pytest.mark.parametrize("edge", [P.LEFT, P.RIGHT], ids=["left", "right"])
-def test_a_number_in_a_group_keeps_its_place_in_it(grid, edge):
+@pytest.mark.parametrize("side", [0, 2], ids=["left", "right"])
+def test_a_number_in_a_group_keeps_its_place_in_it(grid, side):
     """It stood over the words before it, by as much as its widest value takes."""
-    for value in (1., -99., 88.8):
+    for value, digit in ((1., .07), (-88.8, .02)):  # a 1 stands in the middle of its slot
         v = P.ValueTracker(value)
-        n = number(v.value, edge_to_fix=edge)
-        words, tail = P.MathTex("x="), P.MathTex("y")
+        words, n, tail = P.MathTex("x="), number(v.value, edge_to_fix=(P.LEFT, 0, P.RIGHT)[side]), P.MathTex("y")
         group = P.VGroup(words, n, tail).arrange(P.RIGHT)
-        before = [n.get_corner(c) - words.get_center() for c in (P.DL, P.UR)] + [tail.get_center() - words.get_center()]
+
+        def places():
+            at = read(words)
+            return read(n)[side] - at[0], read(n)[1] - at[1], read(tail)[0] - at[0]
+
+        before = places()
         GRIDS[grid](group, P.MathTex("1"), P.MathTex("2"), P.MathTex("3"))
-        after = [n.get_corner(c) - words.get_center() for c in (P.DL, P.UR)] + [tail.get_center() - words.get_center()]
-        assert np.allclose(before, after, atol=.03), (value, before, after)
+        assert np.allclose(places(), before, atol=digit), (value, before, places())
+        assert read(words)[2] < read(n)[0] and read(n)[2] < read(tail)[0]
 
 
-@pytest.mark.parametrize("side", [-1., 0., 1.])
+@pytest.mark.parametrize("side", [-1, 0, 1])
 @pytest.mark.parametrize("face", [{}, {"font": "Noto Serif"}], ids=["TeX", "text"])
-def test_a_number_told_which_edge_to_keep_stays_where_it_stands(side, face):
-    v = P.ValueTracker(-42.5)
-    n = number(v.value, **face).shift(P.UP)
-    before = read(n)
+def test_a_number_told_which_edge_to_keep_has_it_where_it_stands(side, face):
+    def edge():
+        l, b, r, _ = read(n)
+        return (l, (l + r) / 2, r)[side + 1], b
+
+    n = number(P.ValueTracker(-42.5).value, **face).shift(P.UP)
+    before = edge()
     assert n._set_evenly(side=side) is not None or face and side < 0
-    assert np.allclose(read(n), before, atol=.03) and n._follow.edge[0] == side
+    assert np.allclose(edge(), before, atol=.02) and n._follow.edge[0] == side

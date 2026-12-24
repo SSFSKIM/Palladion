@@ -121,20 +121,24 @@ def test_a_morph_wears_the_ends_of_what_it_ends_as():
 
 
 def test_a_trail_is_drawn_with_the_ends_it_is_given():
-    def trail(**kw):
+    def trail(pieces=False, **kw):
         x = P.ValueTracker(0)
-        dot = P.Dot((x.value, 0, 0))
+        dot = P.Dot() if pieces else P.Dot((x.value, 0, 0))
         line = P.TracedPath(dot, stroke_width=20, **kw)
-        return line, drawn(line, dot, play=[x.animate.set_value(2)])
+        # along the circle from a point the dot is not at: the line goes on through a cut
+        play = [P.MoveAlongPath(dot, P.Circle())] if pieces else [x.animate.set_value(2)]
+        return line, drawn(line, dot, play=[P.Wait(.5), *play])
 
     plain, got = trail()
     assert got["butt", "round"] == 1  # as before
     assert (plain.cap_style, plain.joint_type) == (P.CapStyleType.BUTT, P.LineJointType.ROUND)
-    assert got["round", "round"] == 1  # its pieces meet, where nothing else was asked
-    asked, got = trail(cap_style="butt")
-    assert got["butt", "round"] == 2 and not got["round", "round"] and asked.cap_style is P.CapStyleType.BUTT
     line, got = trail(cap_style="round", joint_type="bevel")
     assert got["round", "bevel"] == 2 and line.joint_type is P.LineJointType.BEVEL
+    _, got = trail(pieces=True)
+    assert got["round", "round"] == 2  # round where they meet, where nothing else was asked
+    for cap in ("butt", "square"):
+        line, got = trail(pieces=True, cap_style=cap)
+        assert got[cap, "round"] == 2 and not got["round", "round"], cap
 
 
 def test_dashes_with_round_ends_are_drawn_on_one_after_another():
