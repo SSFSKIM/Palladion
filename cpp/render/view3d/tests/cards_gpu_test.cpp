@@ -222,7 +222,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
         for (int k = 0; k <= 200; ++k) {
           const float at = -50 + .5f * float(k), half = k % 10 ? .012f : .03f;
           for (const bool across : {false, true}) {
-draws.push_back(across ? shape({box(-50, at - half, 50, at + half)}, {.95f, .9f, .8f, 1}) : shape({box(at - half, -50, at + half, 50)}, {.95f, .9f, .8f, 1}));
+            draws.push_back(across ? shape({box(-50, at - half, 50, at + half)}, {.95f, .9f, .8f, 1}) : shape({box(at - half, -50, at + half, 50)}, {.95f, .9f, .8f, 1}));
           }
         }
       }
