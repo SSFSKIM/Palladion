@@ -2,10 +2,11 @@
 pld_library(pld_view3d_mesh SOURCES src/mesh.cpp PUBLIC_DEPS pld_loop_residency pld_regions DEPS pld_eval)
 pld_test(pld_view3d_mesh_test SOURCES tests/mesh_test.cpp DEPS pld_view3d_mesh pld_gpu_trace)
 
-pld_library(pld_view3d_prepare SOURCES src/prepare.cpp src/card.cpp ../tier1/src/slug.cpp
+pld_library(pld_view3d_prepare SOURCES src/prepare.cpp src/plane_place.cpp src/card.cpp ../tier1/src/slug.cpp
   PUBLIC_DEPS pld_scene pld_exprnodes_layout)
 target_include_directories(pld_view3d_prepare PRIVATE ../tier1/src)
 pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp DEPS pld_view3d_prepare pld_perf_w3d)
+pld_test(pld_view3d_plane_place_test SOURCES tests/plane_place_test.cpp DEPS pld_view3d_prepare)
 
 # The light that a step is given, against what Tier 1 gives it for the same frame.
 pld_test(pld_view3d_lights_test SOURCES tests/lights_test.cpp DEPS pld_view3d_prepare pld_render_tier1)
