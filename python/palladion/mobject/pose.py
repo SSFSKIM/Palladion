@@ -159,17 +159,8 @@ def _linear(at) -> np.ndarray:
 
 def _parted(M) -> dict:
     """The turn, the lean and the size that make the numbers `M`."""
-    try:
-        q, angle, scale = _decompose(M, "set(placement=...)")
-        return {"rotation": q, "angle": (angle,), "skew": (0.0, 0.0, 0.0), "scale": scale}
-    except TypeError:  # it leans
-        Q, U = np.linalg.qr(M)
-        side = np.sign(np.diag(U)) * (1.0, 1.0, np.linalg.det(Q) * np.prod(np.sign(np.diag(U))))  # `Q` is to be a turn
-        Q, U = Q * side, U * side[:, None]
-        size = np.diag(U)
-        q, angle, _ = _decompose(Q, "set(placement=...)")
-        return {"rotation": q, "angle": (angle,), "skew": tuple(float(U[i, j] / size[j]) for i, j in ((0, 1), (0, 2), (1, 2))),
-                "scale": tuple(size.tolist())}
+    q, angle, skew, scale = _decompose(M, "set(placement=...)")
+    return dict(zip(LINEAR, (q, (angle,), skew, scale), strict=True))
 
 
 def _dot(M, v) -> list:

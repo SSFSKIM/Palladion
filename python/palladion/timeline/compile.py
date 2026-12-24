@@ -629,6 +629,7 @@ class Compiler(PresenceMixin):
         self.touched: dict[int, tuple] = {}  # node id -> (node, the animation that writes it)
         self.stands = Stands(self)  # what every change of a turn, a lean and a size leaves a node as
         self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
+        self.stood_at: list = []  # (item, interval): from where an object stands otherwise before the camera
         if root is None:  # a still scene: what it reads must still be on it
             self._emit_base_warps()
             from palladion.mobject import constant_points
@@ -636,6 +637,7 @@ class Compiler(PresenceMixin):
             constant_points.check(self)  # the live reads of points served as constant geometry (V3)
             self._settle_forms()
             self._check_conditioning()
+            self._stand()
             self.trackers()
             if self.s._sounds:
                 raise ValueError("%s:%d: add_sound: the scene plays nothing, so it has no time for a sound: wait or play"
@@ -738,6 +740,7 @@ class Compiler(PresenceMixin):
         self.never_on_screen()
         self._say_what_comes_back()
         self._hooks("_check_placed")  # on the tree the wire writes (a morph's end another scene holds)
+        self._stand()
         self.trackers()
         if self.s._sounds and self.only is None:
             from palladion.sound import write_sounds
@@ -757,6 +760,12 @@ class Compiler(PresenceMixin):
     # The root's children (B2): the root `Sequential`'s, with every `Sequential` reached only
     # through `Sequential`s from the root flattened into them (plays in sequence); a root that
     # is not a `Sequential` is one child. Each as played.
+    def _stand(self) -> None:
+        """How each object stands before the camera, once every clip is written (`mobject/world.py`)."""
+        from palladion.mobject.world import place
+
+        place(self)
+
     def _root_children(self) -> tuple[list, set]:
         """`(children, flattened)`: the root children in order, and the ids of the root and
         of each `Sequential` flattened into them (as played)."""
@@ -2552,7 +2561,8 @@ class Compiler(PresenceMixin):
         recs = [(leaf, end) for leaf, by, end, _ in self.written.get((id(node), prop), ())
                 if leaf is not at and by != (at,) and not self.before(at, leaf)]
         since = [r for r in recs if all(clock.le(b, _Pt(r[0], "start")) for _, clock, b, _ in steps)]
-        since.sort(key=lambda r: sum(1 for o in since if o is not r and self.before(o[0], r[0])))
+        # not `sort`, which empties the list its key reads
+        since = sorted(since, key=lambda r: sum(1 for o in since if o is not r and self.before(o[0], r[0])))
         chain = [*(r for r in recs if r not in since), *since, (at, None)]
         if not since or not all(self.before(r[0], since[0][0]) for r in chain[:-len(since) - 1]) or not all(
                 a[0] is b[0] or self.before(a[0], b[0]) for a, b in zip(since, chain[-len(since):])):
@@ -2609,7 +2619,8 @@ class Compiler(PresenceMixin):
             for j, b, _ in before[i + 1:]:
                 if a is not b and not self.before(a, b) and not self.before(b, a):
                     return None
-        before.sort(key=lambda r: sum(1 for o in before if o[1] is not r[1] and self.before(o[1], r[1])))
+        # not `sort`, which empties the list its key reads
+        before = sorted(before, key=lambda r: sum(1 for o in before if o[1] is not r[1] and self.before(o[1], r[1])))
         for _, _, end in before:
             if end is None:
                 return None

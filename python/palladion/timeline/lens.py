@@ -207,7 +207,7 @@ class Lens:
             if drawings and not children and not own:
                 view = None
             versions[id(origin)] = _Version(transform, view, displayed, edits, record, drawings, retired)
-            if positional and not copied:
+            if positional and not copied and not branch.by_role:
                 before = members_now(old)
                 if len(children) != len(before):
                     strict.extend(self._origin(k) for k in before)
@@ -437,7 +437,7 @@ class Lens:
         from palladion.core import Tracker
         from palladion.mobject.animate import RoleBox
 
-        from .view import _replace_reads
+        from .view import replace_reads
 
         core = self.compiler.core
         starts = {}
@@ -564,7 +564,7 @@ class Lens:
             return projection(r.group, r.channel.removesuffix("_box"), r.component, r.frame, r.attachment,
                               r.then, r.captured)
 
-        _replace_reads(core.root, leaf)
+        replace_reads(core.root, leaf)
         if starts:
             parent = core.view_group if core.view_group is not None else core.root
             parent.add(*starts.values())

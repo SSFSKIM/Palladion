@@ -212,7 +212,7 @@ struct WorldConfig {
   std::uint64_t coverageStates = 0;
   std::uint32_t coverageWalks = 0;
   // ... and the walks in which one actor is kept waiting for long (model.cpp, walks): what a budget reaches only past
-  // its early branchings, they reach at the cost of a few thousand walks. None unless the world asks.
+  // its early branchings, they reach at the cost of a few thousand walks. Never fewer than starvedWalks().
   std::uint32_t starvedWalks = 0;
 };
 
@@ -326,16 +326,26 @@ struct Result {
   std::uint64_t rankMerges = 0, rankRenamed = 0, rankSentinel = 0, rankRetired = 0;
 };
 
-// The coverage run (PLD_LOOP_MODEL_COVERAGE=1: the sanitizer builds' gate runs). Each world is explored to a budget,
-// breadth first to its state budget and then by seeded walks to the end, and is reported bounded, never closed; its test
-// asserts coverage in place of closure: every transition kind its exhaustive release run takes (the kinds manifest),
-// every named witness and every class of end. Mutants are the release run's (they check the checker, not memory).
+// How much a run searches. By default it is a share: each world to a budget (the coverage run), and the mutants.
+// PALLADION_LOOP_MODEL_WHOLE=1 is the whole search, each world to its close or its bound, and the mutants: the hosted
+// check of a landing sets it (ci/hosts.toml), and whoever changes the core or this model runs it before the change is
+// handed on. So does what needs whole worlds: another state bound, the long worlds, writing the manifest, the rank check.
+bool wholeRun();
+// The coverage run: any but the whole one. Each world is explored to a budget, depth first to its state budget and then
+// by seeded walks to the end, and is reported bounded, never closed; its test asserts coverage in place of closure: every
+// transition kind that the whole search takes of it (the kinds manifest), every named witness and every class of end.
 bool coverageRun();
+// Not under PLD_LOOP_MODEL_COVERAGE=1, the coverage run and nothing else, which the sanitizer builds take: a mutant
+// checks the checker, not memory. A mutant's own world is searched until the check turns red, under any run.
+bool mutantsRun();
 // PLD_LOOP_MODEL_RANK_CHECK=1: every state that reaches a digest already seen is compared with the first state that
 // reached it, through each enabled action: the effects emitted, every check's verdict and the successor's digest.
 bool rankCheckRun();
 std::uint64_t coverageStates();
 std::uint32_t coverageWalks();
+// The walks of every world in which one actor is kept waiting: 1,000 in a share, and in the whole search from where a world
+// that didn't close was entered. None under PLD_LOOP_MODEL_COVERAGE=1, but for the worlds that ask.
+std::uint32_t starvedWalks();
 
 class World {
  public:

@@ -553,16 +553,31 @@ def stand_plain(node) -> None:
     _set_linear(node, _UNTURNED, 0.0, _UPRIGHT, (1.0, 1.0, 1.0))
 
 
+def own_linear(node, prop: str) -> list:
+    """The components of `node`'s `rotation`, `angle`, `skew` or `scale` now. One that is another node's, by a read of it, is given
+    as that node has it unless an animation changes that: what follows a node that stands level stands level itself."""
+    v = node.current(prop)
+    return [_followed(fold(c)) for c in (v if isinstance(v, (tuple, list)) else (v,))]
+
+
+def _followed(c):
+    r = c.owner if is_expr(c) and c.op == ExprOp.Read else None
+    if r is None or r.captured or r.channel != "property":
+        return c
+    prop = r.node.property_names()[r.property]
+    return own_linear(r.node, prop)[r.component] if prop in LINEAR and not r.node.clips(prop) else c
+
+
 def tilted(node) -> bool:
     """Whether the node's own turn, as authored, is not one about OUT."""
-    return any(not _is(c, 0.0) for c in node.current("rotation")[:2])
+    return any(not _is(c, 0.0) for c in own_linear(node, "rotation")[:2])
 
 
 def even(node) -> bool:
     """Whether a node's size, as authored, is one number for x, y and z, mirrored or not, and it doesn't lean."""
-    if leans(node.current("skew")):
+    if leans(own_linear(node, "skew")):
         return False
-    size = [_signed(c)[1] for c in node.current("scale")]
+    size = [_signed(c)[1] for c in own_linear(node, "scale")]
     if any(is_expr(c) for c in size):
         return size[0] is size[1] is size[2]
     return size[0] > 0 and max(size) - min(size) <= _TOL * max(size)

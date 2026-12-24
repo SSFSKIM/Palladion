@@ -20,6 +20,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import InWorld, RecordedBoxes, VGroup, using_measure_provider
 from palladion.table import MathTable, MobjectTable, Table
 from palladion.text import Text
+from palladion.text.tests.conftest import tool  # noqa: F401
 from palladion.tex import MathTex
 from palladion.theme.colors import BLUE, RED
 from palladion.theme.constants import RIGHT, UP
@@ -198,11 +199,19 @@ def test_a_keyed_table_and_its_copies_build_together(pld_ir) -> None:
     assert p.returncode == 0, p.stderr
 
 
-def test_create_waits_for_the_animations_and_says_so_at_the_authors_line() -> None:
-    t = Table([["a"]])
-    with pytest.raises(DiagnosticError) as info:
-        t.create()
-    assert info.value.code == "MANIM_IDIOM" and info.value.file == __file__
+def test_create_draws_lines_entries_labels_and_then_the_cells_under_them(tool) -> None:  # noqa: F811
+    t = Table([["a", "b"], ["c", ""]], row_labels=[Text("x"), Text("y")], add_background_rectangles_to_entries=True)
+    t.add_highlighted_cell((1, 2))
+    cell = t.submobjects[0]
+    s = Scene(fps=10)
+    s.play(t.create(run_time=2))
+    plays = s._plays[0].animations
+    assert [type(p).__name__ for p in plays] == ["Create", "Create", "Write", "FadeIn"]
+    assert [p.mobjects[0] for p in plays[1:]] == [t.elements_without_labels, plays[2].mobjects[0], cell]
+    assert list(plays[2].mobjects[0]) == list(t.row_labels) and [m.z_index for m in (cell, *t.elements)] == [0, 2, 2, 2, 2, 2, 2]
+    assert len(s.to_wire()) and sum(p.run_time for p in plays) == 8
+    bare = Table([["a"]])
+    assert len(bare.create(lag_ratio=0, line_animation=FadeIn).animations) == 1 and bare.elements[0].z_index == 0
 
 
 def _rows_one_at_a_time(table) -> Scene:

@@ -224,11 +224,11 @@ class Move:
             return out, inputs
         already = self._already(node, prop)
         if already.any():
-            self._check_apart(c, out, already)
+            self._check_apart(c, out, already, inputs)
         if prop == "translation" and not already.all():
             out = self._own_place(node, fn, progress, out, inputs)
         held = live
-        if prop == "translation" and already.any() and len(self.moves[id(node)][1]) > 1:
+        if prop == "translation" and already.any() and self._turns_or_sizes(node):
             held = self._in_place(node, fn, progress, live, inputs)
         return tuple(x if a else v for x, v, a in zip(held, out, already, strict=True)), inputs
 
@@ -243,6 +243,15 @@ class Move:
         if key not in inputs:
             inputs.append(key)
         return X.param(inputs.index(key) + 1)
+
+    def _turns_or_sizes(self, node) -> bool:
+        """Whether the move turns or sizes `node` itself, and not only what it takes its turn and its size from."""
+        for prop, c in self.moves[id(node)][1].items():
+            live = tuple(X.param(i + 1) for i in range(getattr(type(node), prop).components))
+            if prop != "translation" and any(v is not x and not a for v, x, a in zip(
+                    map(X.lift, c.value(X.param(), live)), live, self._already(node, prop), strict=True)):
+                return True
+        return False
 
     def _in_place(self, node, fn, progress, live, inputs) -> tuple:
         """Where `node` goes when the move turns or sizes it and something it follows places it: its
@@ -269,9 +278,11 @@ class Move:
             out |= _apart(*t.both(base, but=node))
         return out
 
-    def _check_apart(self, c, out, already) -> None:
+    def _check_apart(self, c, out, already, inputs) -> None:
         """Refuses a map that takes a free coordinate from one that follows something: that one has
         been moved already, and where it was is not held anywhere."""
+        moved = [self._already(n, prop)[i] for n, prop, i in inputs]
+
         def mixes(seed, p) -> bool:
             some = _Some(seed)
 
@@ -279,7 +290,7 @@ class Move:
                 def leaf(e):
                     if e.op == X.Op.Param and e.index == 0:
                         return p
-                    return some.leaf(e) + (shift if e.op == X.Op.Param and already[e.index - 1] else 0.)
+                    return some.leaf(e) + (shift if e.op == X.Op.Param and moved[e.index - 1] else 0.)
 
                 return _numbers(out, leaf)
 
@@ -809,10 +820,15 @@ class _Before:
             owner = owner.parent
         within = {id(n): self.copies[id(n)] for n in family if id(n) in self.copies}
 
-        def carried(e):  # what the clip's own node moves: its items, and the box of a row it is in
-            if e.op == X.Op.Read and e.owner.captured and id(e.owner.node) in within:
-                r = e.owner
+        def carried(e):  # what the clip's own node moves: its items, the box of a row it is in, and what stands as it does
+            if e.op != X.Op.Read or not e.owner.captured:
+                return None
+            r = e.owner
+            if id(r.node) in within:
                 return X.read(replace(r, node=within[id(r.node)], frame=r.frame and within.get(id(r.frame), r.frame)))
+            if r.channel not in ("property", "world") and self._reached(r, None, set()):
+                return X.read(replace(r, node=self._copy(r), frame=r.frame and self.copies[id(r.frame)]))
+            return None
 
         def before(v):
             exprs = v if isinstance(v, tuple) else (v,)

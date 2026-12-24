@@ -1,0 +1,253 @@
+// An overlay described at two moments, at as many as its motion asks for (moments.h).
+#include <flatbuffers/flatbuffers.h>
+#include <gtest/gtest.h>
+
+#include <cmath>
+
+#include "palladion/scene/moments.h"
+
+namespace palladion::scene {
+namespace {
+
+constexpr double kPixels = 100;  // a unit
+
+Draw2 square(float x, float alpha = 1) {
+  Draw2 d;
+  d.geometry = GeometryRef::generated(make_path32({0, 1, 1, 1, 4}, {{0, 0}, {1, 0}, {1, 1}, {0, 1}}));
+  d.transform = {1, 0, 0, 1, x, 0};
+  d.color = {1, 1, 1, 1};
+  d.opacity = alpha;
+  d.entity = 7;
+  return d;
+}
+
+std::shared_ptr<const FrameDescription> two(std::vector<Draw2> a, std::vector<Draw2> b, std::optional<OverlayHeader> ha = {}, std::optional<OverlayHeader> hb = {}) {
+  DescriptionBuilder d;
+  d.view(View{});
+  d.overlay_step(std::move(a), ha);
+  d.overlay_step(std::move(b), hb);
+  return d.finish();
+}
+auto moments(const FrameDescription& d) {
+  return overlay_moments(d, kPixels, [](const Hash&) { return std::optional<std::array<float, 4>>({0, 0, 1, 1}); });
+}
+
+// `px` in the whole shutter, so half of it between the two moments.
+std::size_t count(float px) { return moments(*two({square(0)}, {square(px / 2 / float(kPixels))})).size(); }
+
+TEST(SceneMoments, AsManyAsTheMotionAsksFor) {
+  EXPECT_EQ(count(0.4f), 1u);
+  EXPECT_EQ(count(0.9f), 2u);
+  EXPECT_EQ(count(1.9f), 4u);
+  EXPECT_EQ(count(3.9f), 8u);
+  EXPECT_EQ(count(50), 8u);
+}
+
+TEST(SceneMoments, EachStandsInTheMiddleOfItsPart) {
+  const auto d = two({square(0)}, {square(1)});  // 2 units in the shutter, from -0.5 on
+  const auto steps = moments(*d);
+  ASSERT_EQ(steps.size(), 8u);
+  for (std::size_t m = 0; m < 8; ++m) EXPECT_FLOAT_EQ(steps[m]->draws[0]->transform[4], float((double(m) + 0.5) / 4 - 0.5));
+  const auto one = moments(*two({square(0)}, {square(0.001f)}));
+  ASSERT_EQ(one.size(), 1u);
+  EXPECT_FLOAT_EQ(one[0]->draws[0]->transform[4], 0.0005f);
+  // Two are the two that are given.
+  const auto same = two({square(0)}, {square(0.004f)});
+  EXPECT_EQ(moments(*same), same->overlay);
+}
+
+TEST(SceneMoments, AnOutlinesPointsAndTheCameraGoOnStraightLines) {
+  Draw2 wider = square(0);
+  wider.geometry = GeometryRef::generated(make_path32({0, 1, 1, 1, 4}, {{0, 0}, {2, 0}, {2, 1}, {0, 1}}));
+  const auto shape = moments(*two({square(0)}, {wider}));
+  ASSERT_EQ(shape.size(), 8u);
+  EXPECT_FLOAT_EQ(shape[5]->draws[0]->geometry.path->points[1][0], 1.875f);
+  EXPECT_NE(shape[5]->hash, shape[4]->hash);
+
+  Draw2 held = square(0);
+  held.place = Place::InView, held.transform = {}, held.placement = {1, 0, 0, 1, 0, 0};
+  const auto moved = moments(*two({held}, {held}, OverlayHeader{{1, 0, 0, 1, 0, 0}, 1}, OverlayHeader{{1, 0, 0, 1, 1, 0}, 1}));
+  ASSERT_EQ(moved.size(), 8u);
+  EXPECT_EQ(moved[7]->header->transform[4], 1.375);
+  EXPECT_EQ(moved[7]->list, moved[0]->list);
+}
+
+TEST(SceneMoments, OtherThingsAreNoMotion) {
+  Draw2 other = square(0);
+  other.geometry = GeometryRef::generated(make_path32({0, 1, 1, 4}, {{0, 0}, {1, 0}, {1, 1}}));
+  EXPECT_TRUE(moments(*two({square(0)}, {other})).empty());
+  EXPECT_TRUE(moments(*two({square(0)}, {square(0), square(1)})).empty());
+  Draw2 stranger = square(0.5f);
+  stranger.entity = 8;
+  EXPECT_TRUE(moments(*two({square(0)}, {stranger})).empty());
+}
+
+// Dashes that run along a line, and the ends of a trimmed outline: a piece is the one that the two moments show there.
+TEST(SceneMoments, PiecesThatHaveTakenEachOthersPlacesAreOthers) {
+  const auto dashes = [](float along) {
+    std::vector<Vec2> at;
+    for (float i = 0; i < 4; ++i) at.push_back({i + along, 0}), at.push_back({i + along + .5f, 0});
+    Draw2 d = square(0);
+    d.geometry = GeometryRef::generated(make_path32({0, 1, 0, 1, 0, 1, 0, 1}, at));
+    return d;
+  };
+  EXPECT_EQ(moments(*two({dashes(.1f)}, {dashes(.3f)})).size(), 8u);
+  EXPECT_TRUE(moments(*two({dashes(.9f)}, {dashes(.05f)})).empty());
+  EXPECT_TRUE(moments(*two({dashes(.05f)}, {dashes(.9f)})).empty());
+  // A window on a square's outline, whose two ends pass a corner each.
+  const auto window = [](Vec2 from, Vec2 corner, Vec2 to) {
+    Draw2 d = square(0);
+    d.geometry = GeometryRef::generated(make_path32({0, 1, 1}, {from, corner, to}));
+    return d;
+  };
+  EXPECT_FALSE(moments(*two({window({.5f, 0}, {1, 0}, {1, .5f})}, {window({.6f, 0}, {1, 0}, {1, .6f})})).empty());
+  EXPECT_TRUE(moments(*two({window({.9f, 0}, {1, 0}, {1, .9f})}, {window({1, .1f}, {1, 1}, {.9f, 1})})).empty());
+}
+
+// A picture that slides over a draw that stands still, or takes it along, counts by how far it goes.
+TEST(SceneMoments, WhatADrawIsPaintedWithMovesToo) {
+  const auto painted = [](double x, GeometryRef on) {
+    Draw2 d = square(0);
+    d.geometry = std::move(on), d.paint = PaintKind::Picture, d.color = {0, 0, 0, 1};
+    PictureUse use;
+    use.image.bytes[0] = 1, use.place = {.1, 0, 0, .1, x, 0};
+    d.picture = std::make_shared<const PictureUse>(use);
+    return d;
+  };
+  const auto sheet = square(0).geometry;
+  EXPECT_EQ(moments(*two({painted(0, sheet)}, {painted(.002, sheet)})).size(), 1u);
+  EXPECT_EQ(moments(*two({painted(0, sheet)}, {painted(.5, sheet)})).size(), 8u);
+  EXPECT_EQ(moments(*two({painted(0, GeometryRef::whole())}, {painted(.5, GeometryRef::whole())})).size(), 8u);
+}
+
+TEST(SceneMoments, WhatTurnsGoesOnItsCircle) {
+  const auto arm = [](double t) {
+    Draw2 d = square(0);
+    const float c = float(std::cos(1.2 * t)), n = float(std::sin(1.2 * t));
+    d.transform = {c, n, -n, c, float(t), 0};
+    return d;
+  };
+  const auto steps = moments(*two({arm(.25)}, {arm(.75)}));
+  ASSERT_EQ(steps.size(), 8u);
+  for (std::size_t m = 0; m < 8; ++m)
+    for (std::size_t k = 0; k < 6; ++k) EXPECT_NEAR(steps[m]->draws[0]->transform[k], arm((double(m) + .5) / 8).transform[k], 1e-6) << m;
+}
+
+TEST(SceneMoments, APathsExtentHasItsLastPoint) {
+  flatbuffers::FlatBufferBuilder b;
+  const std::vector<std::uint8_t> verbs{0, 1};
+  const std::vector<double> points{0, 0, 0, 3};
+  b.Finish(schema::CreatePathDataDirect(b, &verbs, &points));
+  EXPECT_EQ(path_extent({b.GetBufferPointer(), b.GetSize()}), (std::array<float, 4>{0, 0, 0, 3}));
+  EXPECT_FALSE(path_extent({}));
+}
+
+TEST(SceneMoments, AFadeStaysVisibleAndWithinItsRange) {
+  const auto in = moments(*two({square(0, 0.02f)}, {square(0, 0.9f)}));
+  ASSERT_EQ(in.size(), 8u);
+  EXPECT_GT(in[0]->draws[0]->opacity, 0);
+  EXPECT_EQ(in[7]->draws[0]->opacity, 1);
+  EXPECT_EQ(moments(*two({square(0, 0.5f)}, {square(0, 0.51f)})).size(), 1u);
+}
+
+TEST(SceneMoments, ABrightnessGoesOnAsAFadeDoes) {
+  const auto lit = [](float brightness) {
+    Draw2 d = square(0);
+    d.brightness = brightness;
+    return d;
+  };
+  const auto in = moments(*two({lit(0.25f)}, {lit(0.75f)}));
+  ASSERT_EQ(in.size(), 8u);
+  for (std::size_t m = 0; m < 8; ++m) EXPECT_FLOAT_EQ(in[m]->draws[0]->brightness, float((double(m) + .5) / 8));
+  EXPECT_EQ(moments(*two({lit(0.1f)}, {lit(1)}))[7]->draws[0]->brightness, 1) << "no flat draw passes white";
+}
+
+TEST(Between, TurnsAndGrowsAboutAnOriginThatGoesStraight) {
+  const auto place = [](double t) {
+    const double a = 4.7 * t, size = 1 + .4 * t, c = std::cos(a) * size, n = std::sin(a) * size;
+    return Between::Place{c, n, 0, 0, -n * .3, c * .3, 0, 0, 0, 0, size, 0, 3 * t, 1 - t, .5 * t, 1};
+  };
+  const Between between(place(.25), place(.75));
+  for (int k = 0; k <= 16; ++k)
+    for (std::size_t i = 0; i < 16; ++i) EXPECT_NEAR(between.at(k)[i], place(k / 16.)[i], 1e-9) << k << ' ' << i;
+  // From one time to another, back as well as on.
+  for (const auto& [from, to] : {std::pair{4, 0}, {4, 8}, {12, 8}, {12, 16}, {8, 0}, {8, 16}, {16, 0}, {8, 8}}) {
+    const auto way = between.way(from, to), p = between.at(from), q = between.at(to);
+    for (std::size_t c = 0; c < 4; ++c)
+      for (std::size_t r = 0; r < 4; ++r) {
+        double is = 0;
+        for (std::size_t k = 0; k < 4; ++k) is += way[4 * k + r] * p[4 * c + k];
+        EXPECT_NEAR(is, q[4 * c + r], 1e-9) << from << ' ' << to << ' ' << c << ' ' << r;
+      }
+  }
+}
+
+TEST(Between, WhatComesFromNothingGrowsByAsMuchInEqualTimes) {
+  // From nothing as the shutter opens; from nearly nothing at its first moment, turning; and away again.
+  const auto place = [](double size, double a) {
+    const double c = std::cos(a) * size, n = std::sin(a) * size;
+    return Between::Place{c, n, 0, 0, -n, c, 0, 0, 0, 0, size, 0, 0, 0, 0, 1};
+  };
+  for (const auto& [from, to, turn] : {std::array{.25, .75, 0.}, {.02, .52, 0.}, {.001, .5, .7}, {.5, .02, -.4}, {.5, .0001, 0.}}) {
+    const Between between(place(from, 0), place(to, turn));
+    for (int k = 0; k <= 16; ++k) {
+      const double t = (k - 4) / 8.;
+      const auto is = between.at(k), want = place(from + (to - from) * t, turn * t);
+      for (std::size_t i = 0; i < 16; ++i) EXPECT_NEAR(is[i], want[i], 1e-9) << from << ' ' << to << ' ' << k << ' ' << i;
+    }
+  }
+  // Along one of its axes alone, through nothing to its mirror image.
+  Between::Place slim = place(1, .3), mirrored = slim;
+  for (std::size_t r = 0; r < 3; ++r) mirrored[r] *= -1;
+  EXPECT_NEAR(Between(slim, mirrored).at(8)[0], 0, 1e-12);
+  EXPECT_NEAR(Between(slim, mirrored).at(8)[5], slim[5], 1e-12);
+}
+
+TEST(Between, AFlatThingTurnsWhicheverSideItsThicknessLiesOn) {
+  const auto place = [](double a) {  // about an upright axis
+    return Between::Place{std::cos(a), 0, -std::sin(a), 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+  };
+  for (double at = -3; at < 3; at += .1) {
+    const auto is = Between(place(at - .2), place(at + .2)).at(16), want = place(at + .4);
+    for (std::size_t i = 0; i < 16; ++i) EXPECT_NEAR(is[i], want[i], 1e-9) << at << ' ' << i;
+  }
+}
+
+TEST(Between, WhatHasNoTurnIsStillSomewhere) {
+  const auto facing = [](double x) { return Between::Place{x, 0, 0, 0, 0, x, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1}; };
+  for (const Between& b : {Between(facing(1), facing(-1)), Between(facing(0), facing(1)), Between(facing(0), facing(0))}) {
+    EXPECT_NEAR(b.at(8)[12], 2, 1e-12);
+    for (int k = 0; k <= 16; ++k)
+      for (const auto& place : {b.at(k), b.way(4, k)})
+        for (const double v : place) EXPECT_TRUE(std::isfinite(v));
+  }
+  EXPECT_NEAR(Between(facing(0), facing(1)).at(8)[0], .5, 1e-12);
+}
+
+TEST(Between, AMiddleStepHasWhatLiesBetween) {
+  DescriptionBuilder b;
+  View v;
+  v.steps = {CameraStep{.view_from_world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -10, 1}, .vertical_fov = .5f, .near = 1, .far = 100}};
+  b.view(v);
+  const Mat4 here{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  Mat4 there = here;
+  there[12] = 2;
+  Draw3 still, wave;
+  still.mesh.bytes[0] = 1, still.model = {here};
+  wave.kind = Draw3::Kind::Kernel, wave.kernel.leaf_count = 2, wave.kernel.params = {1, 5, 3, 5}, wave.model = {here};
+  b.draw3(still), b.draw3(wave);
+  b.card({here, there}, schema::RadiometricDomain::DisplayReferred, {square(0)});
+  const auto two = b.finish();
+  const auto three = with_middle(*two);
+  EXPECT_EQ(moving_steps(*three), 3u);
+  EXPECT_EQ(three->view, two->view);
+  EXPECT_EQ(three->scene3->draw(1).kernel.params, (std::vector<float>{1, 5, 2, 5, 3, 5}));
+  EXPECT_EQ(three->scene3->draw(1).model.size(), 1u);
+  ASSERT_EQ(three->scene3->cards[0].plane.size(), 3u);
+  EXPECT_EQ(three->scene3->cards[0].plane[1][12], 1);
+  EXPECT_NE(three->scene3->hash, two->scene3->hash);
+  EXPECT_NE(three->digest, two->digest);
+}
+
+}  // namespace
+}  // namespace palladion::scene

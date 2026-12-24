@@ -20,7 +20,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline.animation import Change
 
 from .form import DEEP, LEANED, TILTED, TURNED, UNEVEN, Form, about_out, around, stands, straight
-from .frame import add, affine_vector, hand, matmul3, mul
+from .frame import add, affine_vector, hand, matmul3, mul, own_linear
 from .values import fold, is_expr
 from palladion.core import FROM_CURRENT
 from .membership import owner_of
@@ -703,7 +703,7 @@ def _baked_call(v):
 def _unturned_by_itself(node, what, subject) -> None:
     """A turn about the scene's OUT is a turn of the node's `angle` only where its own
     `rotation` (its base; a clip's is the compile's to refuse) is not turned."""
-    q = [fold(c) for c in node.current("rotation")]
+    q = own_linear(node, "rotation")
     if any(not isinstance(c, float) or abs(c) > _TOL for c in q[:3]):
         raise NotImplementedError(f"{what} turns {subject!r} about the scene's OUT, whose node is turned by its own "
                                   "`rotation`: its `angle` turns it about its own axis, not the scene's, and a turn "
