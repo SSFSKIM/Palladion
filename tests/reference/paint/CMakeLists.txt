@@ -1,7 +1,7 @@
 # tests/reference/paint/ — the exact renderer's 2D part (C9, `exact-2d`): a picture as the definition
 # page has it (picture.h), drawn by exact area (overlay.h) and, to judge that, point by point
 # (point_picture.h). It includes nothing of the engine's renderer.
-pld_library(pld_reference_paint SOURCES src/outline.cpp src/mix.cpp src/overlay.cpp)
+pld_library(pld_reference_paint SOURCES src/outline.cpp src/image.cpp src/mix.cpp src/overlay.cpp)
 pld_library(pld_reference_paint_points SOURCES src/point_picture.cpp PUBLIC_DEPS pld_reference_paint)
 
 pld_test(pld_reference_paint_test
@@ -9,7 +9,8 @@ pld_test(pld_reference_paint_test
   DEPS pld_reference_paint_points LABELS reference)
 # The random pictures take a minute or two each family: side by side.
 set_tests_properties(pld_reference_paint_test PROPERTIES ENVIRONMENT "GTEST_FILTER=-Agree.*:Blur.AnyPicture")
-foreach(family Agree.Fills Agree.Strokes Agree.Gradients Agree.Groups Agree.Blurs Blur.AnyPicture)
+foreach(family Agree.Fills Agree.Strokes Agree.Gradients Agree.Groups Agree.Images
+        Agree.BlurredImages Agree.Blurs Blur.AnyPicture)
   add_test(NAME pld_reference_paint_${family} COMMAND pld_reference_paint_test --gtest_filter=${family})
   set_tests_properties(pld_reference_paint_${family} PROPERTIES LABELS reference)
 endforeach()

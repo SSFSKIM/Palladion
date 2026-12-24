@@ -25,8 +25,15 @@ struct SurfaceImage {
     DescriptorHandle<SamplerState> sampler;
 };
 
+// Every module that shades is made twice (bind.py, with_images; cpp's images_step.h), and the one without VIEW_IMAGES is for
+// what has none: asking each surface made frames without an image 7 to 10 % slower on an L4.
+#ifdef VIEW_IMAGES
 bool hasImages(DrawRec d) { return (d.meta.x >> 2 & kImageKinds) != 0u; }
 bool isCut(DrawRec d) { return (d.meta.x >> 2 & kCutKind) != 0u; }
+#else
+bool hasImages(DrawRec d) { return false; }
+bool isCut(DrawRec d) { return false; }
+#endif
 
 float2 cornerUv(ImageHead h, uint* vertices, uint i, uint set) {
     if (h.across != 0u) return float2(i % h.across, i / h.across) / float2(h.across - 1u, h.down - 1u);

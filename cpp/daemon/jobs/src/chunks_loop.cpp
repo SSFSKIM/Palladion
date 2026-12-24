@@ -87,7 +87,7 @@ class LastScene {
       scene = scene_;
     }
     if (here) try {
-        opened.set_value(std::make_shared<source::SceneWorkers>(opened_scene(from.file), brought));
+        opened.set_value(std::make_shared<source::SceneWorkers>(opened_scene(from.file), brought, scene_name(from.file.path)));
       } catch (...) {
         opened.set_exception(std::current_exception());
       }
@@ -272,6 +272,7 @@ class LoopChunks final : public ChunkPath {
       source::Shot& s = shots.emplace_back();
       if (a_.packages.size() > 1) s.name = of.file.path.string();
       s.duration = of.facts.frames;
+      s.draws_3d = of.facts.draws_3d;
       s.open = [scenes = scenes_, package, of, brought = order.plans[package]->brought] {
         return scenes->get(package, of, brought);
       };
@@ -310,6 +311,12 @@ class LoopChunks final : public ChunkPath {
     return out;
   }
 
+  loop::EngineJob job_of(const LoopRequest::Making& by, const Film& film, const std::shared_ptr<loop::Sink>& sink) const {
+    loop::EngineJob out = by_.job_of(by, film.source, film.source->positions(), sink);
+    out.spec.streams.at(0).starts = film.source->starts();
+    return out;
+  }
+
   // What every package that files are made of brings, for the one registry a job has.
   static source::Brought brought_by(const ChunkOrder& order) {
     std::vector<source::Brought> all;
@@ -344,7 +351,7 @@ class LoopChunks final : public ChunkPath {
       if (!sink) throw JobError("no readback sink: " + why);
       const Film film = film_of(order, by, run.engine, order.files.subspan(i, 1), graph::OutputKind::Rgba8);
       const std::uint32_t positions = film.source->positions();
-      const loop::JobId id = run.add(by_.job_of(by, film.source, positions, sink));
+      const loop::JobId id = run.add(job_of(by, film, sink));
       run.wait();
       film.refuse_failure(run, id);
       if (sink->finish() != order.files[i].count || !sink->failure().empty())
@@ -421,7 +428,7 @@ class LoopChunks final : public ChunkPath {
     const auto surface = m_.format.bits == 10 ? graph::OutputKind::Surface10 : graph::OutputKind::Surface;
     for (Share& s : shares) {
       s.film = film_of(order, by, run.engine, s.files, surface);
-      s.id = run.add(by_.job_of(by, s.film.source, s.film.source->positions(), s.sink));
+      s.id = run.add(job_of(by, s.film, s.sink));
     }
     bool stopped = false;
     const auto stop = [&] {

@@ -89,7 +89,7 @@ void upload(const CpuContext& c) {
 void record(RecordContext& c) {
   switch (c.template_index) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[0]);
-    case Numbers: return id_step::record(c, {c.pipelines[1], c.pipelines[3]});
+    case Numbers: return id_step::record(c, {c.pipelines[1], c.pipelines[3], c.pipelines[1]});
     case Initialize:
     case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
     default: break;

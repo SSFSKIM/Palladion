@@ -199,7 +199,7 @@ void coverage_records(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     Flat f = flatAt(i);
 #ifdef COVERAGE2D_FAULT_COLOUR_STEP
-    if (i == 0u) f.y5.x ^= 1u;
+    if (i == 0u) f.y5.x ^= 4u;  // more than the one unit that the comparison allows KosmicKrisp
 #endif
     g.records[f.tile] = f.y5;
 #ifdef COVERAGE2D_FOUND
