@@ -491,12 +491,12 @@ TEST_F(FilmTest, FramesThatWaitForAShotsFirstHaveTheir2DLaidOut) {
       ahead[pos][!begins] = n;
       if (!begins) done.insert(pos);
     };
-    // The first one's instance is late.
+    // The instance of the second frame, which the others wait for, is late.
     options.onInstance = [&](loop::JobId, std::uint32_t pos, bool, const graph::Instance&) {
-      for (int k = 0; pos == 0 && k < 5000; ++k) {
+      for (int k = 0; pos == 1 && k < 5000; ++k) {
         {
           std::lock_guard l(m);
-          if (done.size() == kFrames - 1) return;
+          if (done.size() == kFrames - 2) return;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
       }
@@ -519,12 +519,12 @@ TEST_F(FilmTest, FramesThatWaitForAShotsFirstHaveTheir2DLaidOut) {
     job.sinks.push_back(media::createLoopRawSink(raw, &why));
     ASSERT_TRUE(job.sinks.front()) << why;
     job.spec.id = 1, job.spec.window = kFrames;
-    job.spec.streams.push_back({.positions = kFrames, .starts = {0}});
+    job.spec.streams.push_back({.positions = kFrames, .starts = {1}});
     drawing.add(std::move(job));
     ASSERT_TRUE(drawing.settle(std::chrono::seconds(60)));
     EXPECT_EQ(drawing.failure(1), loop::Failure::None) << drawing.failureText(1);
     EXPECT_EQ(frames, kFrames);
-    ASSERT_EQ(ahead.size(), kFrames - 1);
+    ASSERT_EQ(ahead.size(), kFrames - 2);
     for (const auto& [pos, n] : ahead) {
       EXPECT_EQ(n[0].second, 0u) << pos;
       EXPECT_EQ(n[1].first, 2u) << pos;
