@@ -660,12 +660,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   if (!e) return;
   const auto address = [&](SlotRef s) { return c.address(*e, s); };
   const auto handle = [&](U s) { return c.handle(*e, SlotRef::own(s)); };
-  // A pass that shows an overlay names its pixels, though it may have none, and the tiles of a tiled one.
-  const auto overlay = [&](U k, U component) {
-    const SlotRef s = SlotRef::input(Overlay, std::int32_t(k), component);
-    const bool named = component == regions::OverlayTiles ? c.names(s) : k < overlays;
-    return named ? c.address(*e, s, {.may_be_missing = true}) : 0;
-  };
+  const auto overlay = [&](U k, U component) { return Named{c, e}.overlay(Overlay, k, component); };
   const float range = depth_range(c.frame, part(view, steps).step);
   const Address own_lists = Address(view) * tiles(width) * tiles(height) * kList;
   if (pass == MotionOf) {
@@ -770,7 +765,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   }
   for (const auto& [s, to] : {std::pair{Tables, &p.tables}, {Values, &p.params}, {Refs, &p.views}, {Own, &p.own}, {Counts, &p.counts}, {Over, &p.over},
                               {Given, &p.given}, {Lists, &p.lists}, {Kinds, &p.kinds}, {Queue, &p.queue}})
-    *to = c.names(SlotRef::own(s)) ? address(SlotRef::own(s)) : 0;  // one block for many passes: each names its few, unchecked
+    *to = Named{c, e}.if_named(SlotRef::own(s));
   const U n = tiles(width) * tiles(height);
   const auto each = [&](auto&& go) {
     for (U layer = 0; layer < (glassy ? 2 : 1); ++layer) p.which = layer * 2 + view, go();

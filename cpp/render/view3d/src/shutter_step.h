@@ -9,6 +9,7 @@
 
 #include "palladion/graph/exec.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/shutter.h"
@@ -158,6 +159,26 @@ void put_motions(const ShutterData&, U view, std::array<U, 2> extent, std::span<
 void record_shapes(graph::RecordContext&, gpu::Pipeline*, U view, U steps, U width, U height, bool translucent, U under = 0);
 void shape_uses(graph::PassTemplate&, const graph::NodeShape&);  // the surfaces', after the first three
 gpu::RenderPipelineDesc shape_pipeline();
+
+/// A pass's slots by their names: one that it doesn't name, or that isn't there, fails the recording (RecordContext::use).
+struct Named {
+  const graph::RecordContext& c;
+  gpu::PassEncoder* e = nullptr;
+  U use(graph::SlotRef s) const { return c.use(s); }
+  Address address(graph::SlotRef s) const { return c.address(*e, s); }
+  Address handle(graph::SlotRef s) const { return c.handle(*e, s); }
+  /// For a block that many passes push: 0 where this one doesn't name the slot. That its kernel doesn't read it either,
+  /// nothing here checks.
+  Address if_named(graph::SlotRef s) const { return c.names(s) ? address(s) : 0; }
+  /// Of an element of `port`, an overlay in a pass that shows it: its pixels, or 0 where it is empty, and with them the tiles
+  /// of a tiled one.
+  Address overlay(U port, U element, U component) const {
+    const auto of = [&](U k) { return graph::SlotRef::input(port, std::int32_t(element), k); };
+    if (c.nodes.front()->inputs[port].size() <= element || (component == regions::OverlayTiles && !c.names(of(component)))) return 0;
+    const graph::SlotAsk maybe{.may_be_missing = true};
+    return component != regions::OverlayTiles || c.use(of(regions::OverlayPixels), maybe) == c.kNoUse ? c.address(*e, of(component), maybe) : address(of(component));
+  }
+};
 
 }  // namespace palladion::render::view3d::shutter_step
 
