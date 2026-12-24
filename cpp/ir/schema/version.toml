@@ -48,4 +48,4 @@
 # 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
 # 56: a fill's edge: Edge and its EdgePlaces (EdgeSoftness, Grain), Path2D.edge; LinearGradient.grain, RadialGradient.grain.
 version = 56
-fingerprint = "0"
+fingerprint = "9dfec997b3681f54ff0318eadafbb1bb18b4641fae6b2823dbe85e905d44297a"
