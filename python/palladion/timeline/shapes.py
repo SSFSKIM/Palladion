@@ -188,6 +188,7 @@ class Shapes:
         self._gone: dict[int, tuple] = {}  # id of a leaf that becomes nothing -> (its choice then, the first leaf)
         self._moved: list[tuple] = []  # (the item, the node, the property) of what moves or fades something after a change
         self._reached: dict[tuple, frozenset] = {}
+        self._firsts: dict[int, int | None] = {}  # item id -> the frame it begins on, once the solve is read
         self._sources: dict[int, list] = {}  # node id -> the replacements that take what it draws away
         self._copies: dict[int, tuple] = {}  # id(copy of a node that an instant reads) -> (the node, `id(node) -> copy` there)
         self.ways: dict[int, Tracker] = {}  # what holds the way of those whose length the build finds, by its id
@@ -709,9 +710,10 @@ class Shapes:
         """What each change of shape writes, after every animation's clips."""
         c = self.compiler
         self._shared()
+        for shape in self.all:  # before these say themselves that they write outlines
+            self._refuse_warps(shape)
         for shape in self.all:
             self._refuse_lost(shape)
-            self._refuse_warps(shape)
             for pair in shape.pairs if shape.stays else ():  # who asks for its points finds they are not as made
                 if pair.own:
                     c.authors.setdefault((id(pair.node), "geometry"), []).append(shape.item)
@@ -1266,9 +1268,17 @@ class Shapes:
     def _starting(self, node, props, item) -> tuple:
         """The other animations that begin with `item` and write one of `node`'s `props`."""
         c = self.compiler
-        its = {id(w): w for prop in props for w in c.writers(node, prop) if w is not item}.values()
-        return tuple(w for w in its if (got := c._solved_pair(self._interval(w), self._interval(item))) is not None
-                     and got[0][0] == got[1][0])
+        its = [w for prop in props for w in c.writers(node, prop) if w is not item]
+        if not its or (solved := c.__dict__.get("_solved")) is None:
+            return ()
+
+        def first(w):
+            if id(w) not in self._firsts:
+                frames = c._interval_frames(self._interval(w), solved)
+                self._firsts[id(w)] = None if frames is None else frames[0]
+            return self._firsts[id(w)]
+
+        return () if (at := first(item)) is None else tuple({id(w): w for w in its if first(w) == at}.values())
 
     def _instant(self, shape: Shape):
         """The instant at which `shape` begins."""
@@ -1479,14 +1489,16 @@ class Shapes:
         """What `node`'s opacity and its owners' come to as `item` begins: `node id -> number or read`, those of 1 left out.
         `host`: those of what draws the change, where one is on its way or follows a value then. An object that "draws" its
         own change goes on fading, so its opacity is what it has without that; and what "takes over" shows the other
-        one's paint whatever it has at each instant."""
+        one's paint, as much of it as goes on being shown of itself, and no more than there is."""
         out, c = {}, self.compiler
         while node is not None and node is not c.core.root and node.type_name != "Scene":
             held = self._held(node, "opacity", item)
             if held is None and host == "draws":
                 held = (1.0 if isinstance(base := node.base("opacity"), Expr) else float(base),)
             if held != (1.0,):
-                out[id(node)] = held[0] if held is not None else node.read("opacity", captured=not host)
+                out[id(node)] = held[0] if held is not None else node.read("opacity", captured=True)
+                if held is None and host:
+                    out[id(node)] = X.maximum(out[id(node)], node.read("opacity"))
             node = node.parent
         return out
 
@@ -1521,6 +1533,8 @@ class Shapes:
             node, copies = self._copies.get(id(shown := node), (node, {}))
             nothing, first = self._gone.get(id(node), (None, None))
             first = copies.get(id(first), first)
+            if not shown.drawings and N.own_drawing(shown) == 1:  # a copy of what no change had drawn by then
+                return box
             if first is None or id(first) in seen or r.frame is not None and all(n is not r.frame for n in _above(first)):
                 return box
             return X.where(X.eq(shown.read("choice", captured=r.captured), nothing), edge(first, r, (*seen, id(shown))), box)

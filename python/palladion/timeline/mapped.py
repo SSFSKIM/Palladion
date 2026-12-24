@@ -662,6 +662,9 @@ class _Before:
         self.compiler, self.cuts, self.now, self.interval = compiler, cuts, now, interval
         self.live = live  # {(id(node), property)}: the live places this instant edits, or a later one of its frame
         self.copies, self.earlier = {}, False  # whether it is what played before that reads the copies
+        self._clear: dict[int, set] = {}  # id(clip or None) -> what no step of the instant but that clip reaches
+        self._solved = compiler.__dict__.get("_solved")
+        self._at = self._solved and (f := compiler._interval_frames(interval, self._solved)) and f[0]  # its frame
 
     def take(self, clip) -> None:
         """Takes the captures of a clip of this instant as the instant finds them."""
@@ -680,7 +683,7 @@ class _Before:
         """The same of `d`, an outline `node` takes at this instant: where `node` stands, and what its ends draw."""
         def found(n, channel):
             r = N.ReadTarget(n, channel, Node.translation.pid, 0, False)
-            return self._copy(r) if self._reached(r, None, set()) else n
+            return self._copy(r) if self._reached(r, None) else n
 
         if (at := found(node, "world")) is not node:
             d.place = at
@@ -695,7 +698,7 @@ class _Before:
         ways = () if shapes is None else shapes.ways  # what holds one is written at this instant, from what it finds
 
         def leaf(e):
-            if e.op == X.Op.Read and which(e.owner) and id(e.owner.node) not in ways and self._reached(e.owner, but, set()):
+            if e.op == X.Op.Read and which(e.owner) and id(e.owner.node) not in ways and self._reached(e.owner, but):
                 r = e.owner
                 node = self._copy(r)
                 return X.read(replace(r, node=node, frame=r.frame and self.copies[id(r.frame)]))
@@ -722,14 +725,33 @@ class _Before:
         clips = node.clips(prop)
         if self.earlier or (id(node), prop) in self.live:
             return (id(node), prop) in self.live
-        if any(c is not but and self._late(c.interval) for c in clips):
+        if any(c is not but and self._here(c.interval) and self._late(c.interval) for c in clips):
             return True
         # An earlier step of the frame gives way to this instant's own (`_compose`): the copy keeps it.
         return any(c.interval is self.interval for c in clips) and any(
             self.cuts.follows(self.interval, c.interval) for c in clips)
 
-    def _reached(self, r, but, seen) -> bool:
+    def _frames(self, iv):
+        return None if self._at is None else self.compiler._interval_frames(iv, self._solved)
+
+    def _here(self, iv) -> bool:
+        """Whether `iv` may be a step of the instant's frame. One that lasts is none: the engine leaves out of what is taken
+        here what starts here and lasts (captures.h, state 2)."""
+        return (frames := self._frames(iv)) is None or frames == (self._at, self._at)
+
+    def _elsewhere(self, iv) -> bool:
+        """Whether what a clip of `iv` reads has no part in what the instant finds: it ended before, or is yet to begin."""
+        return not self.earlier and (frames := self._frames(iv)) is not None and (frames[1] < self._at or frames[0] > self._at)
+
+    def _reached(self, r, but) -> bool:
         """Whether a step of the instant other than `but` moves what `r` reads."""
+        clear, seen = self._clear.setdefault(id(but), set()), set()
+        if self._reaches(r, but, clear, seen):
+            return True
+        clear |= seen
+        return False
+
+    def _reaches(self, r, but, clear, seen) -> bool:
         parts = []
         if r.channel == "property":
             parts.append((r.node, (r.node.property_names()[r.property],)))
@@ -738,26 +760,29 @@ class _Before:
             while n is not None and above and n is not r.frame:  # a matrix is captured whole, whatever part is read
                 parts.append((n, _PLACE))
                 n = n.parent
-            if r.channel != "world":
+            if r.drawing is not None:  # of one outline of the node, whichever it shows
+                parts.append((r.node, tuple(p for p in _SHAPE if p != "choice")))
+            elif r.channel != "world":
                 parts += [(m, (*(_PLACE if m is not r.node else ()), *_SHAPE)) for m in _subtree(r.node)]
         for node, props in parts:
             names = node.property_names().values()
             for prop in props:
-                if prop not in names or (id(node), prop) in seen:
+                key = id(node), prop, r.drawing if node is r.node and prop == "geometry" else None
+                if prop not in names or key in seen or key in clear:
                     continue
-                seen.add((id(node), prop))
+                seen.add(key)
                 if self._changed(node, prop, but):
                     return True
-                if any(not x.captured and self._reached(x, but, seen) for x in self._sources(node, prop)):
+                if any(not x.captured and self._reaches(x, but, clear, seen) for x in self._sources(node, prop, key[2])):
                     return True
         return False
 
-    def _sources(self, node, prop) -> list:
+    def _sources(self, node, prop, drawing=None) -> list:
         values = [] if prop == "geometry" else [*_components(self._base(node, prop))]
         if prop in ("geometry", "choice"):  # a glyph has the second alone
-            values += N.outline_exprs(node)
+            values += N.outline_exprs(node, drawing)
         for c in node.clips(prop):
-            for v in (c.start, c.end, c.expr):
+            for v in () if self._elsewhere(c.interval) else (c.start, c.end, c.expr):
                 values += v if isinstance(v, tuple) else (v,)
         return _read_targets([v for v in values if isinstance(v, X.Expr)])
 
@@ -772,7 +797,7 @@ class _Before:
         if r.channel != "property" and r.frame is not r.node:
             while n is not None and n is not r.frame:
                 if isinstance(n, N._Container) or any(
-                        self._reached(n.read(prop).owner, None, set()) for prop in _PLACE):
+                        self._reached(n.read(prop).owner, None) for prop in _PLACE):
                     top = n
                 n = n.parent
             top = r.frame or top
@@ -793,7 +818,7 @@ class _Before:
         shapes = self.compiler.__dict__.get("shapes")
         for old, new in pairs if shapes is not None else ():  # and what stands for it where it has become nothing
             if (first := shapes.copied(old, new, self.copies)) is not None and id(first) not in self.copies \
-                    and self._reached(r := N.ReadTarget(first, "anchor_box", Node.translation.pid, 0, False), None, set()):
+                    and self._reached(r := N.ReadTarget(first, "anchor_box", Node.translation.pid, 0, False), None):
                 self._copy(r)
         self._kept_for(within.values())
         self._holder(top.parent).add(copy)

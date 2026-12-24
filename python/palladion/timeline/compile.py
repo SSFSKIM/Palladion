@@ -2612,12 +2612,17 @@ class Compiler(PresenceMixin):
         clips = node.clips(prop)
         if len(clips) != len(recs) + beyond:  # a clip this compile did not write
             return None
-        value = _numbers(node.base(prop) if base is _current else base, p.components)
+        first = value = _numbers(node.base(prop) if base is _current else base, p.components)
         if value is None:
             return None
+        # What the first records come to, as an earlier question found it, where they are all before `at` again.
+        kept, done = self.__dict__.setdefault("_held_first", {}), 0
+        if (got := kept.get((id(node), prop))) is not None and got[0] == first and recs[:len(got[1])] == got[1] \
+                and self.before(got[2], at):
+            done, value = len(got[1]), got[3]
         before = []
         own = (at, *alongside)
-        for k, (leaf, by, end, _) in enumerate(recs):
+        for k, (leaf, by, end, _) in enumerate(recs[done:], done):
             if alongside and clips[k].interval.max == 0 and (any(leaf is x for x in own) or
                                                              all(any(b is x for x in own) for b in by)):
                 return None  # in force at the instant the capture is taken: not proved
@@ -2628,11 +2633,11 @@ class Compiler(PresenceMixin):
                 before.append((k, leaf, end))
             elif not self.before(at, leaf):
                 return None
-        for i, (k, a, _) in enumerate(before):  # each pair ordered: a chain, in the tree's order
-            for j, b, _ in before[i + 1:]:
-                if a is not b and not self.before(a, b) and not self.before(b, a):
-                    return None
-        before = sorted(before, key=lambda r: sum(1 for o in before if o[1] is not r[1] and self.before(o[1], r[1])))
+        before.sort(key=cmp_to_key(lambda a, b: 0 if a[1] is b[1] else -1 if self.before(a[1], b[1]) else 1))
+        chain = [*([got[2]] if done else ()), *(leaf for _, leaf, _ in before)]
+        if any(a is not b and not self.before(a, b) for a, b in zip(chain, chain[1:])):  # two in no order
+            return None
+        whole = sorted(k for k, *_ in before) == [*range(done, done + len(before))]
         for _, _, end in before:
             if end is None:
                 return None
@@ -2642,6 +2647,8 @@ class Compiler(PresenceMixin):
                 return None  # a value that needs the engine's state, not numbers
             if value is None:
                 return None
+        if whole and before:
+            kept[id(node), prop] = first, recs[:done + len(before)], chain[-1], value
         return value
 
     def beside(self, node: Node, prop: str, *, at: Item) -> list[tuple[tuple, tuple | None, tuple | None]]:

@@ -73,16 +73,16 @@ def test_one_part_may_go_to_several_and_several_to_one(split, release, pld_ir, t
     a, b = (one, two) if split else (two, one)
     s = P.Scene(fps=10)
     s.add(a)
-    s.play(P.TransformMatchingTex(a, b, term_pairs=pairs if split else [(j, i) for i, j in pairs], rate_func=linear, key="edit"))
+    rewrite = P.TransformMatchingTex(a, b, term_pairs=pairs if split else [(j, i) for i, j in pairs], rate_func=linear)
+    s.play(rewrite)
     s.wait(.1)
     ev = _run(s, tmp_path, pld_ir)
-    paths = [k for k in ev.ids if k.startswith("edit.morph.")]
+    paths = golden.drawers(rewrite)
     assert len(paths) == 3  # the two arms, and the plus that comes or goes
     still = 9 if split else 1  # nearly there, or nearly not begun
     for place in places:
         assert min(np.abs(midpoint(ev.points(k, still)) - place)[1] for k in paths) < .3
-    shown = [float.fromhex(ev.node(k, 9 if split else 1)["opacity"]) for k in paths]
-    assert min(shown) == pytest.approx(.9)
+    assert min(alpha(ev, k, 9 if split else 1) for k in paths) == pytest.approx(.9)
 
 
 def test_a_part_kept_out_of_the_match_fades_in_place(release, pld_ir, tmp_path):

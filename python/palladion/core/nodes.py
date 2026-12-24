@@ -1495,8 +1495,11 @@ def draw(node: Node, captured: Captured) -> int:
     if own_drawing(node) == 1 and not node.drawings and node.stored("choice") is None:
         node.choice = 1.0
     node.drawings = (*node.drawings, captured)
-    own = len(node.alternates) if isinstance(node, (Glyph, PathSwitch)) and not own_drawing(node) else 1
-    return own + len(node.drawings)
+    return _drawings_of_its_own(node) + len(node.drawings)
+
+
+def _drawings_of_its_own(node: Node) -> int:
+    return len(node.alternates) if isinstance(node, (Glyph, PathSwitch)) and not own_drawing(node) else 1
 
 
 def undraw(node: Node) -> None:
@@ -1514,10 +1517,14 @@ def redrawn(node: Node) -> bool:
     return bool(steps) and steps[-1] not in (own_drawing(node), (own_drawing(node),))
 
 
-def outline_exprs(node: Node) -> tuple:
-    """The expressions the node's outline is computed from, whichever of its drawings they are for."""
+def outline_exprs(node: Node, drawing: int | None = None) -> tuple:
+    """The expressions the node's outline is computed from, whichever of its drawings they are for; `drawing`: those of the
+    outline that this value of its `choice` shows."""
     out = [x for v in (getattr(node, "points", None), getattr(node, "components", None)) if isinstance(v, tuple) for x in v]
-    for d in getattr(node, "drawings", ()):
+    captured = getattr(node, "drawings", ())
+    if drawing is not None:
+        captured = captured[max(k := drawing - _drawings_of_its_own(node) - 1, 0):max(k + 1, 0)]
+    for d in captured:
         out += (*d.mix, *d.source.move, *d.target.move)
     return tuple(x for x in out if isinstance(x, Expr))
 

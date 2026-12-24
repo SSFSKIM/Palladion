@@ -95,8 +95,8 @@ class Morphing(ManimAnimation):
     # -- what a subclass says --------------------------------------------------------
     def _families(self, tree) -> list[tuple[End, End]]:
         """The aligned pairs (source end, target end), in Manim's order; `tree(handle)`: a family as this animation finds it."""
-        self._aligned = tree(self.target_mobject)
-        return align(tree(self.mobject), self._aligned, type(self).__name__)
+        source, self._aligned = tree(self.mobject), tree(self.target_mobject)
+        return align(source, self._aligned, type(self).__name__)
 
     def _drawn_by(self):
         """The handle that draws the change: the one on the screen afterwards."""
