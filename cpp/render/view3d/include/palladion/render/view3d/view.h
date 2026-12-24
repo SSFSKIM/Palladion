@@ -27,7 +27,10 @@ struct TriangleIds {
 };
 // `triangles`: how many each numbered draw has, in their order, with its number among all draws. Throws where
 // they are more than 32 bits can tell apart.
-TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws);
+// `copied`: the triangles of each copied draw, which have no numbers here, and how many copies it may have; they count for
+// `bits`.
+TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws,
+                             std::span<const std::pair<std::uint32_t, std::uint32_t>> copied = {});
 
 // Chunks that follow one another.
 struct ChunkRange {

@@ -496,7 +496,6 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   if (!width || !height) throw std::invalid_argument("view3d: empty output extent");
   if (!s.cards.empty() && (width > 65536 || height > 65536)) throw std::invalid_argument("view3d: card anchor exceeds 16 bits");
   PreparedView p;
-  if (std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->copied; })) throw std::invalid_argument("tier1: copies are not drawn yet");
   p.steps3d = uint32_t(scene::scene3_steps(desc));
   if (p.steps3d != 1 && p.steps3d != settings.shutter_steps) throw std::invalid_argument("view3d: shutter step count mismatch");
   p.lights = uint32_t(s.lamps.size());
@@ -573,6 +572,32 @@ std::vector<DrawEnds> prepare_ends(const scene::FrameDescription& d, uint32_t wi
   return out;
 }
 
+std::vector<abi::CopyStep> prepare_copies(const scene::FrameDescription& d, uint32_t width, uint32_t height, uint32_t steps,
+                                          std::span<const std::pair<uint32_t, regions::Box>> draws) {
+  const scene::Scene3& s = *d.scene3;
+  std::vector<abi::CopyStep> out(draws.size() * steps);
+  for (uint32_t k = 0; k < steps; ++k) {
+    const auto& cam = at_step(d.view->steps, k);
+    const M4 pv = mul(projection(cam, double(width) / height), of(cam.view_from_world));
+    for (size_t i = 0; i < draws.size(); ++i) {
+      const scene::Draw3& draw = s.draw(draws[i].first);
+      const M4 model = of(seen_from(at_step(draw.model, k), s.origin)), clip = mul(pv, model), below = of(at_step(draw.copied->below, k));
+      const regions::Box& box = draws[i].second;
+      abi::CopyStep& to = out[i * steps + k];
+      M4 half;  // the box's half axes and its middle
+      for (int a = 0; a < 3; ++a) half.at(a, a) = (double(box.hi[a]) - box.lo[a]) / 2, half.at(a, 3) = (double(box.hi[a]) + box.lo[a]) / 2;
+      half.at(3, 3) = 1;
+      const M4 there = mul(below, half);
+      for (int c = 0; c < 4; ++c)
+        for (int row = 0; row < 4; ++row) to.clip[c][row] = float(clip.at(row, c));
+      for (int row = 0; row < 3; ++row)
+        for (int c = 0; c < 4; ++c)
+          to.box[row][c] = float(there.at(row, c)), to.place.at[row][c] = float(model.at(row, c)), to.below[row][c] = float(below.at(row, c));
+    }
+  }
+  return out;
+}
+
 std::vector<DrawMotion> prepare_motion(const scene::FrameDescription& d, uint32_t width, uint32_t height, uint32_t at,
                                        uint32_t from, uint32_t to) {
   const auto& cameras = d.view->steps;
@@ -643,6 +668,12 @@ static DrawList::Images images_of(const scene::Draw3& d) {
   return std::ranges::contains(d.maps, schema::SurfaceMapKind::Cut, &scene::SurfaceMap::kind) ? DrawList::Images::Holes : DrawList::Images::Some;
 }
 
+uint32_t DrawList::rows_of(const scene::Draw3& d) {
+  if (!d.copied) return 0;
+  const eval::RowWork& w = *d.copied->places;
+  return w.tables->table(w.ask->table)->rows();
+}
+
 DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
   DrawList l;
   l.meshes.reserve(s.draw_count), l.entities.reserve(s.draw_count), l.parts_.reserve(s.draw_count), l.images_.reserve(s.draw_count);
@@ -654,8 +685,15 @@ DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
     l.meshes.push_back(formula ? ir::Hash{} : d.mesh);
     l.entities.push_back(d.entity);
     l.parts_.push_back(part(d)), l.images_.push_back(images_of(d));
-    if (!formula || l.surface(i)) parts[size_t(l.parts_.back())].push_back(i);
+    if (const uint32_t rows = rows_of(d)) {
+      using Kind = Copied::Kind;
+      l.rows_.resize(s.draw_count), l.rows_[i] = rows;
+      l.copied.push_back({i, rows, d.translucent ? Kind::SeenThrough : l.images_.back() == Images::Holes ? Kind::Holes : Kind::Opaque});
+    } else if (!d.copied && (!formula || l.surface(i))) {
+      parts[size_t(l.parts_.back())].push_back(i);
+    }
   });
+  std::ranges::stable_sort(l.copied, {}, &Copied::kind);
   for (const auto& p : parts) l.order.insert(l.order.end(), p.begin(), p.end());
   l.fading = uint32_t(parts[0].size()), l.glass = l.fading + uint32_t(parts[1].size()), l.others = l.glass + uint32_t(parts[2].size());
   return l;
@@ -665,6 +703,7 @@ bool DrawList::holds(uint32_t first, std::span<const scene::Draw3> draws) const 
   for (size_t i = 0; i < draws.size(); ++i) {
     const scene::Draw3& d = draws[i];
     const uint32_t draw = first + uint32_t(i);
+    if (rows_of(d) != (rows_.empty() ? 0 : rows_[draw])) return false;
     if (part(d) != parts_[draw] || images_of(d) != images(draw) || d.entity != entities[draw]) return false;
     if (d.kind == scene::Draw3::Kind::Kernel ? meshes[draw] != ir::Hash{} : d.mesh != meshes[draw]) return false;
   }

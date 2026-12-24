@@ -13,6 +13,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
 #include "palladion/render/exprnodes/form.h"
+#include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
@@ -235,7 +236,7 @@ void register_shutter_glass(Registry& r) {
   k.output = as_port(kSolid);
   require(r.add_kind(std::move(k), &error));
 
-  exprnodes::ensure_streams_form(r);
+  ensure_surface_forms(r);
   Implementation i;
   i.kind = kShutterGlass, i.id = "shutter.glass";
   i.classes = {gpu::DeviceClass::VulkanCore};
@@ -244,7 +245,7 @@ void register_shutter_glass(Registry& r) {
              {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
              {"4x sampled Depth32Float", [](const auto& f) { return (f.msaa.sampledTargetDepth32Float & 4) != 0; }},
              {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }}};
-  i.forms = {kGlassForm, "", {std::vector<std::string>{exprnodes::kForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kY10}}};
+  i.forms = {kGlassForm, "", {surface_forms(), {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kY10}}};
   auto& x = i.exec;
   const auto motion = shaders::view_motion(), refs = regions::shaders::shutter_given();
   x.modules = {shaders::addresses(), shaders::view_ids(), motion, refs};

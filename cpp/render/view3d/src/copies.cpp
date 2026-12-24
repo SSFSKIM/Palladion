@@ -1,0 +1,222 @@
+#include "palladion/render/view3d/copies.h"
+
+#include <algorithm>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+
+#include "palladion/graph/graph.h"
+#include "palladion/render/exprnodes/form.h"
+#include "palladion/render/regions/context.h"
+#include "palladion/render/rows/rows.h"
+#include "palladion/shaders/pld_view3d_shaders.h"
+
+namespace palladion::render::view3d {
+namespace {
+
+using namespace graph;
+using U = std::uint32_t;
+using Bytes = std::uint64_t;
+constexpr U kFold = 32768, kBlock = 256, kRows = 64;  // copies.slang's
+static_assert(kMostCopyUnits == kBlock * kBlock);
+static_assert(sizeof(abi::CopiesPush) == shaders::push::copies::gPush::size);
+
+const Copies& copies_of(const void* frame) {
+  const auto& c = regions::FrameContext::from(frame).producers.copies;
+  if (!c) throw std::invalid_argument("the frame context holds no copies (view3d::Copies)");
+  return *c;
+}
+
+enum Slot : U { Input, Draws, Scratch };
+enum Pass : U { Test, Blocks, Starts, Before, Write, Arguments };
+
+Bytes scratch_bytes(const Copies& c) { return 4 * (4 * Bytes(c.head.units) + 2 * kBlock + 2 * (Bytes(c.head.units) + 1)); }
+
+Fragment plan() {
+  using enum gpu::Access;
+  constexpr U cs = gpu::kStageCompute;
+  Fragment f;
+  f.cpu = true;
+  f.slots = {{"steps", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"draws", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"counts"}};
+  const auto in = [](U slot) { return UseTemplate{SlotRef::own(slot), Read, cs}; };
+  const auto pass = [&](std::string name, std::vector<UseTemplate> uses, const char* axis, Bytes unit) {
+    PassTemplate p;
+    p.name = std::move(name), p.uses = std::move(uses);
+    // Provisional: the fixed term is engine.rows'; a unit is 64 rows at every step.
+    p.cost = Cost{Cost::Fs::fs(25'000'000'000), Cost::Fs::fs(unit), {}};
+    if (axis) p.cut = CutAxis{axis, 1, std::nullopt};
+    f.passes.push_back(std::move(p));
+  };
+  const UseTemplate rows{SlotRef::input(0, SlotRef::kAll), Read, cs};
+  pass("copies.test", {in(Input), {SlotRef::own(Scratch), Write, cs}, rows}, "units", 48'000'000);
+  pass("copies.blocks", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}}, "blocks", 24'000'000);
+  pass("copies.starts", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}}, nullptr, 0);
+  pass("copies.before", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}}, "blocks", 24'000'000);
+  pass("copies.write", {in(Input), in(Scratch), {SlotRef::output(Port::Main), Write, cs}, rows}, "units", 48'000'000);
+  pass("copies.arguments", {in(Input), in(Scratch), {SlotRef::output(Port::Main), ReadWrite, cs}}, nullptr, 0);
+  f.passes[Test].table = f.passes[Write].table = Draws;
+  return f;
+}
+
+Sizes sizes(const SizeContext& c) {
+  Sizes s;
+  try {
+    const Copies& all = copies_of(c.frame);
+    if (const Bytes most = std::max(all.bytes(), scratch_bytes(all)); c.slot_bytes_limit && most > c.slot_bytes_limit)
+      s.error = "engine.copies: the copies need " + std::to_string(most) + " bytes as one buffer; the device binds at most " + std::to_string(c.slot_bytes_limit);
+    if (c.nodes.front()->inputs[0].size() != all.works.size()) s.error = "engine.copies: the frame's rows are not the node's inputs";
+    if (!s.error.empty()) return s;
+    s.counts = {{"units", all.head.units, std::nullopt}, {"blocks", (all.head.units + kBlock - 1) / kBlock, std::nullopt}};
+    s.slots = {sizeof(abi::CopyHead) + all.places.size() * sizeof(abi::CopyStep), all.draws.size() * sizeof(abi::CopyDraw), scratch_bytes(all)};
+  } catch (const std::exception& e) {
+    s.error = e.what();
+  }
+  return s;
+}
+
+void upload(const CpuContext& c) {
+  const Copies& all = copies_of(c.frame);
+  std::memcpy(c.stream[Input].data(), &all.head, sizeof all.head);
+  std::memcpy(c.stream[Input].data() + sizeof all.head, all.places.data(), all.places.size() * sizeof(abi::CopyStep));
+}
+
+void record(RecordContext& c) {
+  const Copies& all = copies_of(c.frame);
+  const U pass = c.template_index;
+  auto* e = c.open();
+  if (!e) return;
+  const auto address = [&](SlotRef slot) {
+    const auto it = std::ranges::find(c.tmpl.uses, slot, &UseTemplate::slot);
+    return it == c.tmpl.uses.end() ? Bytes(0) : e->address(c.uses[std::size_t(it - c.tmpl.uses.begin())][0]);
+  };
+  abi::CopiesPush push{0, address(SlotRef::own(Input)), address(SlotRef::own(Scratch)), address(SlotRef::output(Port::Main)), U(c.chunk.begin), U(c.chunk.end)};
+  if (pass == Test || pass == Write) {
+    const TableRow row = c.table(*e);
+    if (row.bytes.empty()) return;  // the recording is refused
+    const auto& from = c.uses.back();  // the rows' products, in the list's order
+    for (std::size_t i = 0; i < all.draws.size(); ++i) {
+      const auto& d = all.draws[i];
+      abi::CopyDraw to = d.draw;
+      const rows::Layout l = rows::layout_of(*all.works[d.work]);
+      const Bytes at = e->address(from[d.work]);
+      to.which = at + 4 * l.which, to.matrices = at + 4 * l.matrices;
+      to.which_stride = U(l.which_of(1) - l.which), to.matrix_stride = U(l.matrices_of(1) - l.matrices);
+      std::memcpy(row.bytes.data() + i * sizeof to, &to, sizeof to);
+    }
+    push.draws = row.address;
+  }
+  const bool whole = pass == Starts || pass == Arguments;
+  const U count = whole ? 1 : push.end - push.base;
+  if (count) e->dispatch(c.pipelines[pass], &push, sizeof push, std::min(count, kFold), (count + kFold - 1) / kFold);
+  e->end();
+}
+
+}  // namespace
+
+std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, U margin) {
+  auto out = std::make_shared<Copies>();
+  const FrameData& f = *view;
+  const scene::Scene3& s = *f.source->scene3;
+  const DrawList& list = *f.set->list;
+  out->view = view, out->margin = margin, out->steps = f.view3d.steps3d;
+  out->works = rows::works_of(s);
+  const U bits = f.triangle_ids().bits;
+  abi::CopyHead& h = out->head;
+  h = {};
+  h.steps = out->steps, h.bits = bits, h.first_place = f.view3d.draw_count, h.size[0] = f.width, h.size[1] = f.height;
+  h.reach[0] = 1 + 2 * float(margin) / f.width, h.reach[1] = 1 + 2 * float(margin) / f.height;
+  std::vector<std::pair<U, regions::Box>> boxes;
+  Bytes units = 0, chunks = 0, places = 0;
+  U kind = 0;
+  for (const DrawList::Copied& c : list.copied) {
+    const scene::Draw3& draw = s.draw(c.draw);
+    if (draw.kind != scene::Draw3::Kind::Mesh)
+      throw std::invalid_argument("copies: a surface given as a formula is not drawn as copies yet; a mesh is (entity " + std::to_string(draw.entity) + ")");
+    const DrawSet::Mesh& mesh = f.mesh(c.draw);
+    const U triangles = mesh.index_count / 3;
+    if (!triangles) continue;
+    for (; kind < U(c.kind); ++kind) h.first_unit[kind + 1] = U(units), h.first_chunk[kind + 1] = U(chunks);
+    Draw d{};
+    d.work = U(std::ranges::find(out->works, draw.copied->places->hash, [](const auto& w) { return w->hash; }) - out->works.begin());
+    d.draw.rows = c.rows, d.draw.child = draw.copied->child;
+    d.draw.first_unit = U(units), d.draw.units = (c.rows + kRows - 1) / kRows, d.draw.kind = U(c.kind);
+    d.draw.first_step = U(boxes.size()) * out->steps;
+    d.draw.chunk = {c.draw, mesh.place, 0, U(mesh.index_offset / 4), triangles};
+    d.draw.chunks = U((Bytes(triangles) + (Bytes(1) << bits) - 1) >> bits);
+    units += d.draw.units, chunks += Bytes(c.rows) * d.draw.chunks, places += c.rows;
+    if (units > kMostCopyUnits || ((chunks + f.chunk_count()) << bits) > UINT32_MAX)
+      throw std::invalid_argument("copies: " + std::to_string(places) + " copies of parts with " + std::to_string(triangles) + " triangles and more in one frame are over what it numbers");
+    boxes.emplace_back(c.draw, mesh.bounds);
+    out->draws.push_back(d);
+  }
+  for (; kind < 3; ++kind) h.first_unit[kind + 1] = U(units), h.first_chunk[kind + 1] = U(chunks);
+  h.draws = U(out->draws.size()), h.units = U(units), h.places = U(places);
+  h.chunks_at = 16;
+  const Bytes at = (h.chunks_at + chunks * (sizeof(abi::CopiedChunk) / 4) + 3) & ~Bytes(3);
+  if (at > UINT32_MAX) throw std::invalid_argument("copies: too many triangles to list");
+  h.places_at = U(at);
+  out->places = prepare_copies(*f.source, f.width, f.height, out->steps, boxes);
+  return out;
+}
+
+void register_copies_kind(Registry& r) {
+  NodeKind k;
+  k.id = kCopies;
+  k.stage = Stage::Data;
+  k.conversion = Conversion::None;
+  k.scene_form = SceneForm::None;
+  PortDecl rows;
+  rows.name = "rows";
+  rows.type = ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}};
+  rows.list = true;
+  k.inputs = {rows};
+  const auto param = [](std::string name, ParamType type) {
+    ParamDecl p;
+    p.name = std::move(name), p.type = type;
+    return p;
+  };
+  k.params = {param("view", ParamType::Hash), param("scene3", ParamType::Hash), param("width", ParamType::U32), param("height", ParamType::U32),
+              param("margin", ParamType::U32)};
+  k.output = fixed(rows.type);
+  k.ids = false;
+  k.reuse = Reuse::Shared;
+  k.stochastic = false;
+  k.frame_cache = false;
+  ensure_surface_forms(r);
+  std::string error;
+  if (!r.add_kind(std::move(k), &error)) throw std::logic_error("copies: " + error);
+}
+
+std::vector<std::string> surface_forms() { return {exprnodes::kForm, kCopiesForm}; }
+void ensure_surface_forms(Registry& r) {
+  exprnodes::ensure_streams_form(r);
+  if (r.form(kCopiesForm)) return;
+  Component bytes;
+  bytes.name = "copies";
+  bytes.kind = gpu::SlotKind::Bytes;
+  bytes.record_bytes = 16;
+  std::string error;
+  if (!r.add_form({kCopiesForm, {bytes}, ""}, &error)) throw std::logic_error("copies: " + error);
+}
+
+void register_copies(Registry& r) {
+  const auto module = shaders::copies();
+  Implementation i;
+  i.kind = kCopies;
+  i.id = "copies";
+  i.group = "copies";
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  i.forms = {kCopiesForm, "", {std::vector<std::string>{rows::kForm}}};
+  i.exec.modules = {module};
+  for (const char* entry : {"copiesTest", "copiesBlocks", "copiesStarts", "copiesBefore", "copiesWrite", "copiesArguments"})
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, entry});
+  i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) { return plan(); };
+  i.exec.sizes = sizes;
+  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{copies_of(c.frame).bytes()}}; };
+  i.exec.cpu = upload;
+  i.exec.record = record;
+  std::string error;
+  if (!r.add_implementation(std::move(i), &error)) throw std::logic_error("copies: " + error);
+}
+
+}  // namespace palladion::render::view3d

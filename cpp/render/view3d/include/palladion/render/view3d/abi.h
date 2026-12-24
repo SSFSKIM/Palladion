@@ -26,6 +26,48 @@ struct Shaded {
   std::uint64_t step, draws, chunks, bits;  // the chunks' count in the high half of `bits`; then the meshes' addresses
 };
 static_assert(sizeof(Shaded) == 32);
+// copies.slang. A place: what takes a thing's own space to the scene's, by rows, with the rest of its origin in `low`.
+struct Place {
+  float at[3][4];
+  float low[3];
+  std::uint32_t row;  // of a copy
+};
+static_assert(sizeof(Place) == 64);
+struct CopiedChunk {
+  Chunk chunk;
+  std::uint32_t place;
+};
+static_assert(sizeof(CopiedChunk) == 24);
+struct CopyDraw {
+  std::uint64_t which, matrices;
+  std::uint32_t which_stride, matrix_stride;  // words
+  std::uint32_t rows, child;
+  std::uint32_t first_unit, units, kind;
+  std::uint32_t first_step;
+  Chunk chunk;  // with all of its triangles
+  std::uint32_t chunks, pad[2];
+};
+static_assert(sizeof(CopyDraw) == 80);
+struct CopyStep {
+  float clip[4][4];  // by columns
+  float box[3][4];
+  Place place;
+  float below[3][4];
+};
+static_assert(sizeof(CopyStep) == 224);
+struct CopyHead {
+  std::uint32_t draws, steps, units, bits;
+  std::uint32_t places, first_place;
+  std::uint32_t size[2];
+  std::uint32_t first_unit[4], first_chunk[4];
+  float reach[2];
+  std::uint32_t chunks_at, places_at;
+};
+static_assert(sizeof(CopyHead) == 80);
+struct CopiesPush {
+  std::uint64_t draws, head, scratch, out;
+  std::uint32_t base, end;
+};
 inline constexpr std::uint32_t kCardChunk = UINT32_MAX;  // Chunk::mesh of a card's picture, whose CardPicture is `vertices`
 // card_picture.slang: after the chunks, one for each card read as a picture, and then the words of their places.
 struct CardPicture {

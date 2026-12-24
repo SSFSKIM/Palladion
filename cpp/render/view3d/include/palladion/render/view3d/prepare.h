@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "palladion/render/exprnodes/groups.h"
+#include "palladion/render/regions/regions.h"
+#include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/resources.h"
 #include "palladion/scene/description.h"
 
@@ -114,6 +116,18 @@ struct DrawList {
   };
   std::vector<Surface> surfaces;
   std::uint32_t surface_groups = 0;  // the elements of that list
+  // The draws of things that are copied (scene::Copied), which are none of `order`'s: engine.copies finds their triangles
+  // (copies.h). By their kind and then by their indices.
+  struct Copied {
+    enum class Kind : std::uint32_t { Opaque, Holes, SeenThrough };
+    std::uint32_t draw, rows;  // of its table
+    Kind kind;
+    bool operator==(const Copied&) const = default;
+  };
+  std::vector<Copied> copied;
+  static std::uint32_t rows_of(const scene::Draw3&);  // 0: it is no copied thing's
+  // The products that a view's list of surfaces has: the groups', and after them engine.copies' where something is copied.
+  std::uint32_t products() const { return surface_groups + !copied.empty(); }
   const Surface* surface(std::uint32_t draw) const;  // null for a mesh or an empty grid
 
   // Throws std::invalid_argument on a surface whose leaves disagree with the shutter.
@@ -128,6 +142,7 @@ struct DrawList {
   static Part part(const scene::Draw3&);
   std::vector<Part> parts_;          // per draw
   std::vector<Images> images_;  // likewise
+  std::vector<std::uint32_t> rows_;  // likewise: rows_of; empty where nothing is copied
 };
 
 struct PreparedView {
@@ -173,6 +188,9 @@ struct DrawMotion {
 };
 static_assert(sizeof(DrawMotion) == 96);
 // One for each of the scene's draws and then of its cards, in px of the frame. `from` and `to` are steps.
+/// What copies.slang reads of each copied draw at every step, draw after draw: `draws` with their meshes' boxes.
+std::vector<abi::CopyStep> prepare_copies(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t steps,
+                                          std::span<const std::pair<std::uint32_t, regions::Box>> draws);
 std::vector<DrawMotion> prepare_motion(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
                                        std::uint32_t at, std::uint32_t from, std::uint32_t to);
 

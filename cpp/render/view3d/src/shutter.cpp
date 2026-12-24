@@ -1,4 +1,5 @@
 #include "palladion/render/view3d/shutter.h"
+#include "palladion/render/view3d/copies.h"
 
 #include <algorithm>
 #include <array>
@@ -458,7 +459,7 @@ std::string mismatch(const SizeContext& c) {
   if (p[Steps].u < 4 || p[Steps].u % 4) return "the shutter takes four steps or a multiple of it";
   if (const std::size_t n = c.nodes.front()->inputs[Overlay].size(); n > 1 && (n != p[Steps].u || n > kOverlays))
     return "the shutter takes one overlay, or one for each of its steps, eight at the most";
-  if (c.nodes.front()->inputs[Surfaces].size() != view->view3d.list->surface_groups) return "the shutter's surfaces do not match the prepared description";
+  if (c.nodes.front()->inputs[Surfaces].size() != view->view3d.list->products()) return "the shutter's surfaces do not match the prepared description";
   return "";
 }
 
@@ -840,6 +841,8 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, U view, U steps, U
 }
 }  // namespace shutter_step
 
+std::uint32_t most_margin(std::uint32_t height) { return tiles((128 * height + 1079) / 1080) * kTile; }
+
 bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
   if (!d.scene3 || !d.view || !width || !height || d.scene3->draw_count + d.scene3->cards.size() > kCodedDraws) return false;
   const U margin = most_margin(height);
@@ -918,7 +921,7 @@ void register_shutter(Registry& r, U most, bool under) {
   k.output = composite->output;
   require(r.add_kind(std::move(k), &error));
 
-  exprnodes::ensure_streams_form(r), regions::add_package_picture(r);
+  ensure_surface_forms(r), regions::add_package_picture(r);
   // Two members, the first for the frames without a transparent surface, a card or a surface that changes its shape
   // (graph::Executable::fits).
   for (const bool glass : {false, true}) {
@@ -935,7 +938,7 @@ void register_shutter(Registry& r, U most, bool under) {
       i.needs.push_back({"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }});
       i.needs.push_back({"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }});
     }
-    i.forms = {regions::kPackagePicture, "", {std::vector<std::string>{exprnodes::kForm}, {regions::kOverlay, regions::kOverlayTiled}}};
+    i.forms = {regions::kPackagePicture, "", {surface_forms(), {regions::kOverlay, regions::kOverlayTiled}}};
     const auto raster = shaders::view_coded(), motion = shaders::view_motion(), lookup = regions::shaders::shutter(), lookup_one = regions::shaders::shutter_one();
     const auto below = shaders::view_under(), open = shaders::view_open();
     auto& x = i.exec;

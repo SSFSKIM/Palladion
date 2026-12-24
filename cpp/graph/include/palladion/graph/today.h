@@ -89,6 +89,9 @@ struct TodayRoots {
   std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity)> around{};
   /// Where either is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
   /// of those that fade and one of those of glass, where the step has them.
+  /// Adds the node that says which copies of its things the view shows (view3d::kCopies), of a frame that has some: every
+  /// reader of the frame's surfaces reads it after them.
+  std::function<NodeRef(GraphBuilder&)> copies{};
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
   /// not drawn from their paths there. The caller asks for them, and gives build_today what they are made by.
   bool cards = false;

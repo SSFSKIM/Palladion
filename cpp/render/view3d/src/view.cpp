@@ -1,4 +1,5 @@
 #include "palladion/render/view3d/view.h"
+#include "palladion/render/view3d/copies.h"
 
 #include <algorithm>
 #include <array>
@@ -93,7 +94,9 @@ std::shared_ptr<const DrawSet> DrawSet::make(const scene::Scene3& s, std::uint32
   std::vector<std::pair<std::uint32_t, std::uint32_t>> triangles;
   triangles.reserve(list->order.size());
   for (const std::uint32_t draw : list->order) triangles.emplace_back(draw, out->index_count(draw) / 3);
-  const TriangleIds& ids = out->ids = number_triangles(triangles, s.draw_count);
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> copied;
+  for (const DrawList::Copied& c : list->copied) copied.emplace_back(out->index_count(c.draw) / 3, c.rows);
+  const TriangleIds& ids = out->ids = number_triangles(triangles, s.draw_count, copied);
 
   std::vector<abi::Chunk> chunks;
   chunks.reserve(ids.chunks);
@@ -287,9 +290,11 @@ bool reads_view(std::string_view kind) {
          kind.starts_with(kKeySurfaces);
 }
 
-TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws) {
+TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws,
+                             std::span<const std::pair<std::uint32_t, std::uint32_t>> copied) {
   std::uint32_t most = 0;
   for (const auto& [draw, n] : triangles) most = std::max(most, n);
+  for (const auto& [n, copies] : copied) most = std::max(most, n);
   TriangleIds ids;
   ids.first.resize(draws);
   if (!most) return ids;
@@ -298,9 +303,11 @@ TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint3
   constexpr std::uint64_t kChunk = 8;
   std::uint64_t least = UINT64_MAX;
   for (std::uint32_t bits = 0; bits <= std::uint32_t(std::bit_width(most - 1)); ++bits) {
-    std::uint64_t chunks = 0;
+    std::uint64_t chunks = 0, all = 0;
     for (const auto& [draw, n] : triangles) chunks += chunks_of(n, bits);
-    if (const std::uint64_t cost = (chunks << bits) + kChunk * chunks; chunks << bits <= UINT32_MAX && cost < least)
+    for (const auto& [n, copies] : copied) all += std::uint64_t(copies) * chunks_of(n, bits);
+    all += chunks;
+    if (const std::uint64_t cost = (all << bits) + kChunk * all; all << bits <= UINT32_MAX && cost < least)
       least = cost, ids.bits = bits, ids.chunks = std::uint32_t(chunks);
   }
   if (least != UINT64_MAX) {
@@ -702,7 +709,7 @@ std::string mismatch(const SizeContext& c, const FrameData& f) {
   const U margin = raster_step::target_of(f, c.width, c.height).margin;
   if (p[0].hash == f.source->view->hash && p[1].hash == f.source->scene3->hash && p[2].u < f.view3d.steps.size() &&
       light_of(*c.nodes.front()) < f.view3d.steps.size() && c.width >= f.width && c.width == f.width + 2 * margin && c.height == f.height + 2 * margin)
-    return c.nodes.front()->inputs.at(kSurfacePort).size() == f.view3d.list->surface_groups
+    return c.nodes.front()->inputs.at(kSurfacePort).size() == f.view3d.list->products()
                ? "" : "the view's list of surfaces does not match the prepared description";
   return "view does not match the prepared description, step or preset";
 }
@@ -713,7 +720,7 @@ Bytes picture_bytes(const FrameData& f) {
 }
 // The bytes of the records with the chunks after them, and of what the addresses are written with where a kernel shades.
 Bytes numbered_records(const FrameData& f) { return f.view3d.record_count * sizeof(DrawRecord) + f.chunk_count() * sizeof(abi::Chunk) + picture_bytes(f); }
-Bytes own_addresses(const FrameData& f) { return (f.residents() ? f.residents()->size() : 0) + f.view3d.list->surface_groups; }  // before the pictures'
+Bytes own_addresses(const FrameData& f) { return (f.residents() ? f.residents()->size() : 0) + f.view3d.list->products(); }  // before the pictures'
 // Of an 8 x 8's bits, and with the word that goes before more than one.
 U bin_words(const FrameData& f) { return f.pictures->tiles ? U(f.pictures->cards.size() + 31) / 32 : 0; }
 U bin_stride(const FrameData& f) { return std::max(1u, bin_words(f) + (bin_words(f) > 1)); }
@@ -1741,8 +1748,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       {"4x sampled Depth32Float", [](const auto& f) { return (f.msaa.sampledTargetDepth32Float & 4) != 0; }},
       {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }},
   };
-  exprnodes::ensure_streams_form(r);
-  i.forms = {graph::kY10, graph::kIds, {std::vector<std::string>{exprnodes::kForm}}};
+  ensure_surface_forms(r);
+  i.forms = {graph::kY10, graph::kIds, {surface_forms()}};
   if (!lit) {
     coverage2d::ensure_layer_form(r);
     i.forms.inputs.push_back({coverage2d::kLayerForm});

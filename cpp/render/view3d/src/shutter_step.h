@@ -107,7 +107,6 @@ static_assert(sizeof(Moved) == 112);
 
 inline U tiles(U pixels) { return (pixels + kTile - 1) / kTile; }
 // The widest margin of a view, 256 px at 4K, in whole tiles, and what one has that a surface of unknown extent is in.
-inline U most_margin(U height) { return tiles((128 * height + 1079) / 1080) * kTile; }
 inline U usual_margin(U height) { return tiles((48 * height + 1079) / 1080) * kTile; }
 inline float tolerance(U height) { return 4 * float(height) / 2160; }  // px between motions that count as one
 // Whether a pixel's light fits one texture, the rest of it being background (shutter.slang's ONE_LIGHT).

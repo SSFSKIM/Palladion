@@ -1,4 +1,5 @@
 #include "palladion/render/view3d/surfaces.h"
+#include "palladion/render/view3d/copies.h"
 
 #include <algorithm>
 #include <cstring>
@@ -199,7 +200,7 @@ void register_surfaces_kind(Registry& r) {
 
 namespace {
 void implement(Registry& r, std::string kind, Of of = Of::View) {
-  exprnodes::ensure_streams_form(r);
+  ensure_surface_forms(r);
   Implementation i;
   i.kind = kind;
   i.id = "surfaces.ids";
@@ -207,7 +208,7 @@ void implement(Registry& r, std::string kind, Of of = Of::View) {
   i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
              {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
              {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }}};
-  i.forms = {kSurfacesForm, "", {std::vector<std::string>{exprnodes::kForm}}};
+  i.forms = {kSurfacesForm, "", {surface_forms()}};
   auto& x = i.exec;
   x.modules = {shaders::addresses(), shaders::view_ids(), shaders::find_surfaces()};
   x.pipelines = {id_step::addresses_pipeline(), id_step::pipeline("surfaces.view"),

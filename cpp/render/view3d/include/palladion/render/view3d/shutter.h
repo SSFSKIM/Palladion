@@ -99,6 +99,8 @@ bool shutter_draws(const scene::FrameDescription&, std::uint32_t width, std::uin
 /// VulkanCore alone, until it has been timed on a Mac. `fits`: how many motions a tile is given before it takes them
 /// again in an order that does not depend on timing; fewer than the default only in a test. `under`: whether
 /// what both views hide is looked up too; false only where a test or a timing asks what that is worth.
+/// The most pixels past the picture's edges that a view of a moving shutter reaches.
+std::uint32_t most_margin(std::uint32_t height);
 void register_shutter(graph::Registry&, std::uint32_t fits = 64, bool under = true);
 /// The three other kinds and engine.surfaces.under.wide with the form it reads; after register_shutter, register_surfaces and
 /// register_lit. The same `fits`.

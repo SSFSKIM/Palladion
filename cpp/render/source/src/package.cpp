@@ -25,6 +25,7 @@
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
@@ -352,6 +353,14 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   } else {
     roots.wide = {};
   }
+  // How far past the picture's edges its views reach: known where it was asked above, else the most.
+  const std::uint32_t margin = data.shutter ? data.shutter->margin : scene::moving_steps(*description) > 1 ? view3d::most_margin(settings.output_height) : 0;
+  roots.copies = [&](graph::GraphBuilder& b) {
+    std::vector<graph::Input> rows;
+    for (const auto& w : works) rows.push_back(graph::Input::of(b.add(rows::kKind, {graph::Value::of(w->hash)})));
+    return b.add(view3d::kCopies, {graph::Value::of(description->view->hash), graph::Value::of(description->scene3->hash), graph::Value::u32(settings.output_width),
+                                   graph::Value::u32(settings.output_height), graph::Value::u32(margin)}, {rows});
+  };
   graph::BuildResult built;
   try {
     built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr);
@@ -401,6 +410,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         }
       }
       if (node.kind->id == coverage2d::kCardsKind) data.drawn = pictures->drawn;
+      if (node.kind->id == view3d::kCopies) data.copies = view3d::Copies::of(data.view, margin);
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);

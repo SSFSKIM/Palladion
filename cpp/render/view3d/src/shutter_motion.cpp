@@ -7,6 +7,7 @@
 
 #include "palladion/graph/graph.h"
 #include "palladion/render/exprnodes/form.h"
+#include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
@@ -124,7 +125,7 @@ std::string mismatch(const SizeContext& c) {
   if (p[Steps].u < 4 || p[Steps].u % 4) return "the shutter takes four steps or a multiple of it";
   if (p[Overlays].u && (p[Overlays].u != p[Steps].u || p[Overlays].u > kOverlays)) return "the shutter takes one overlay, or one for each of its steps, eight at the most";
   if (c.nodes.front()->inputs[Seen].size() != kViews) return "the shutter has two views";
-  if (c.nodes.front()->inputs[Formulas].size() != view->view3d.list->surface_groups) return "the shutter's surfaces do not match the prepared description";
+  if (c.nodes.front()->inputs[Formulas].size() != view->view3d.list->products()) return "the shutter's surfaces do not match the prepared description";
   return "";
 }
 
@@ -274,7 +275,7 @@ void register_shutter_motion(Registry& r, U fits) {
   k.reuse = Reuse::Frame;
   require(r.add_kind(std::move(k), &error));
 
-  exprnodes::ensure_streams_form(r);
+  ensure_surface_forms(r);
   // Two members, the first for the frames without a surface that changes its shape.
   for (const bool shapes : {false, true}) {
     Implementation i;
@@ -285,7 +286,7 @@ void register_shutter_motion(Registry& r, U fits) {
     if (shapes) i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
                            {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
                            {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
-    i.forms = {kOpenForm, "", {std::vector<std::string>{exprnodes::kForm}, {kSurfacesForm}}};
+    i.forms = {kOpenForm, "", {surface_forms(), {kSurfacesForm}}};
     const auto moved = shaders::view_moved(), lookup = regions::shaders::shutter_motion();
     auto& x = i.exec;
     x.modules = {moved, lookup};

@@ -10,6 +10,7 @@
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/composite_step.h"
+#include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
@@ -197,7 +198,7 @@ std::string mismatch(const SizeContext& c) {
   if (const std::size_t k = n.inputs[Overlay].size(); k > 1 && (k != p[Steps].u || k > kOverlays)) return "the shutter takes one overlay, or one for each of its steps, eight at the most";
   if (n.inputs[Below].size() > 1 || n.inputs[Lit].size() != kViews + n.inputs[Below].size()) return "the shutter takes two lit views, and one of the layer under the first with its surfaces";
   if (n.inputs[Layer].size() != (has_layer(*f.description->scene3) ? kViews : 0)) return "the shutter takes a transparent layer for each of its views where the frame has any";
-  if (n.inputs[Formulas].size() != view->view3d.list->surface_groups) return "the shutter's surfaces do not match the prepared description";
+  if (n.inputs[Formulas].size() != view->view3d.list->products()) return "the shutter's surfaces do not match the prepared description";
   return "";
 }
 
@@ -408,7 +409,7 @@ void register_shutter_lookup(Registry& r, U fits) {
     if (shapes) i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
                            {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
                            {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
-    i.forms = {regions::kPackagePicture, "", {std::vector<std::string>{exprnodes::kForm}, {kOpenForm}, {kY10}, {kSurfacesForm}, {regions::kOverlay, regions::kOverlayTiled}, {kGlassForm}}};
+    i.forms = {regions::kPackagePicture, "", {surface_forms(), {kOpenForm}, {kY10}, {kSurfacesForm}, {regions::kOverlay, regions::kOverlayTiled}, {kGlassForm}}};
     const auto moves = shaders::view_moved(), glasses = shaders::view_motion(), lookup = regions::shaders::shutter_given(), lookup_one = regions::shaders::shutter_given_one();
     auto& x = i.exec;
     x.modules = {moves, glasses, lookup, lookup_one};
