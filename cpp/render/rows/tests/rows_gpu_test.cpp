@@ -141,7 +141,7 @@ class RowsOnTheGpu : public ::testing::Test {
     const regions::FrameContext ctx(db.finish(), *p->settings, {}, producers);
     const Layout layout = layout_of(*w);
     graph::GraphBuilder b(*reg);
-    const auto node = b.add(kKind, {graph::Value::hash256(w->hash)});
+    const auto node = b.add(kKind, {graph::Value::of(w->hash)});
     b.picture(b.add(kRead, {graph::Value::u32(std::uint32_t(layout.words))}, {{graph::Input::of(node)}}));
     auto built = b.build();
     if (!built.graph) return fail(built.errors.at(0).to_string());
