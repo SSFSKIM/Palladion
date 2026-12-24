@@ -169,3 +169,9 @@ def test_the_page_says_what_the_stills_scored():
         seen, paused, changing = j["seen"], j["seen"]["paused"], j["parts"]["changing"]
         assert (f"| `{scene}` | {seen['whole']:.2f} | **{seen['place']:.2f}** | {paused['whole']:.2f}, {paused['place']:.2f} | {changing['whole']:.2f}, {changing['place']:.2f} | "
                 f"{j['perfect']['place']:.2f} |") in page
+    shots = json.loads((stretch.HERE.parent/"stretch/files.json").read_text())["shots"]
+    for name, j in shots.items():
+        assert f"| `{name}` | " + " | ".join(f"{j[k]['seen']['whole']:.2f} | {b}{j[k]['seen']['place']:.2f}{b}" for k, b in (("file", "**"), ("halved", ""))) + " |" in page
+    assert len(shots) == 13 and all(j["file"]["seen"]["place"] < 9.75 for j in shots.values()) and sum(j["halved"]["seen"]["place"] < 9.75 for j in shots.values()) == 9
+    own = {n: j["halved"]["seen"]["place"]-j["file"]["seen"]["place"] for n, j in shots.items()}
+    assert max(own, key=own.get) == "saddle"

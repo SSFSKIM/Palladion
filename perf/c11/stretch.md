@@ -56,6 +56,34 @@ and from what 3d-light knows of its code. Every tile's score: [`lit-stills.json`
 1920 by 1080); eight places leave 9.80 to 9.89. Bright lines a pixel wide on black are harder: `hub_gear` at 480 by 270, where nothing but edges is wrong, stands at 9.24 and 9.36. At 1080p its spokes are four times as wide. The bright slivers that jump on `gearbox`'s rims while it turns are the hardest case known: 9.65 to 9.87, sharp, at 1080p.
 "Its edges alone" in the first table is lower because metal that is too light is brightest at its edges.
 
+## What the finished file takes away
+
+**In every one of thirteen new authors' shots the finished 1080p video is over the floor somewhere, by itself, and in most of them only because a video keeps colour at half the picture's size.** The pictures that the forty-ninth draws, and the
+same frames out of its finished files, as a player shows them:
+
+| Twelve frames of | Finished file: whole | **worst place** | Colour at half its size, nothing else: whole | worst place |
+|---|---:|---:|---:|---:|
+| `accumulation` | 9.91 | **9.45** | 9.91 | 9.42 |
+| `fourier` | 9.94 | **9.42** | 9.95 | 9.69 |
+| `vector_spaces` | 9.93 | **9.69** | 9.96 | 9.70 |
+| `ivt` | 9.94 | **9.71** | 9.96 | 9.75 |
+| `orbits` | 9.84 | **8.92** | 9.90 | 9.02 |
+| `kirchhoff` | 9.90 | **9.46** | 9.94 | 9.56 |
+| `forces` | 9.88 | **9.69** | 9.96 | 9.69 |
+| `rotation` | 9.92 | **9.68** | 9.99 | 9.90 |
+| `saddle` | 9.65 | **9.30** | 9.98 | 9.85 |
+| `hub_gear` | 9.90 | **9.69** | 9.95 | 9.77 |
+| `reading_room` | 9.82 | **8.87** | 9.89 | 9.02 |
+| `container_port` | 9.85 | **9.32** | 9.88 | 9.35 |
+| `cats` | 9.81 | **9.30** | 9.96 | 9.36 |
+
+- **Thin coloured things go pale:** orange letters on dark blue, a line of lights two pixels high. A dark hairline between two blues turns blue. It is what every ordinary video does (4:2:0), and a file that kept the colour whole would play in few places.
+- **The encoder itself adds little,** but for `rotation`, `fourier` and `saddle` (0.2 to 0.6 at the worst place). `saddle` has the largest step, and it is no loss: its ground is made of thousands of facets of one colour each, and the encoder smooths them.
+- **From the fiftieth on the colour is [sharpened before it is halved](https://github.com/SSFSKIM/Palladion/pull/963),** for the player that spreads it again. The same shots are scored once more on it.
+- **At 4K the colour has the size of a 1080p picture.** Whoever watches on a 1080p screen then sees none of this.
+
+So the renderer's own error and the file's have to be told apart, and a scene is judged by its drawn pictures. [Record](stretch/files.json).
+
 ## The two numbers
 
 **How much of a difference a viewer sees, for the whole picture and for its worst place.** The viewer is
@@ -89,7 +117,7 @@ larger until it is seen, by the eye at rest or going along, whichever sees it so
 watches a film of a night scene (`--night`). *In the finished file* both go through the encoder of a finished video first (`--encoded`); as the forty-ninth sets it; the picture without any error then stands at 9.79.
 
 - **In a dark picture blotches are seen at a third of a code.** That is below one step of an 8-bit picture. So a dark room's light has to be right to about a quarter of what a bright one allows.
-- **The encoder alone brings this picture to 9.79, and the floor is 9.75.** With the settings before the forty-ninth it was 9.77. So a finished video has little left for anything else. How it stands on real shots is measured next. It hides none of the kinds,
+- **The encoder alone brings this picture to 9.79, and the floor is 9.75.** With the settings before the forty-ninth it was 9.77. So a finished video has little left for anything else ([real shots](#what-the-finished-file-takes-away)). It hides none of the kinds,
   and noise that is new in every frame, just seen, more than doubles the file.
 - **What changes all over the picture at once is dearest:** a step in exposure or fill, or light taken from another view, is seen at half a unit.
 - **Noise that is new in every frame may be half as large again** as noise that stands still or lies on the surface, since the eye averages it.
@@ -117,4 +145,3 @@ An exact stretch is good for a tree while the scene is the same, so the command 
 - One screen and one distance: 200 cd/m², a contrast of 1000, an office's light. 4K at twice the picture's height is easier, since a pixel is half as large to the eye; at once its height
   (65 inches from 0.8 m) a pixel is as large as here. The paused frames have a score of their own.
 - Two stretches at 480 by 270, 24 frames each. Fine shadows and thin wires are coarser there than in a 1080p video of the same scene.
-- What the video's encoder adds to a real shot is not in it yet: at 1080p the finished files of flat shots are 54 to 56 dB from the exact picture ([unseen shots](unseen-1.md)).
