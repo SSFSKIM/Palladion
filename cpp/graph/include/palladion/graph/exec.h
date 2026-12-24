@@ -488,6 +488,9 @@ struct Fragment {
   bool operator==(const Fragment&) const = default;
 };
 
+/// A use's slot by its template's name for it, for a refusal: an own slot by role, an output or an input by port.
+std::string slot_ref_name(const Fragment& fragment, const SlotRef& slot);
+
 // ---- Instantiation ----------------------------------------------------------------------------------------------
 
 struct SizeContext {
@@ -762,7 +765,7 @@ class RecordingReach {
   gpu::Recording* recording_ = nullptr;
   bool pretends_ = false;
   mutable std::vector<std::byte> row_;  // where it pretends
-  mutable std::string refusal_;  // a pin refused for want of a recording, by name (RecordContext::refusal)
+  mutable std::string refusal_;  // RecordContext::refusal
 };
 
 /// A rectangle of a node's output raster, at frame coordinates: origin (x, y) and extent (width, height), in texels of
@@ -794,6 +797,12 @@ struct Chunk {
   std::uint64_t begin = 0, end = 0;
   std::uint32_t index = 0, count = 1;
   bool operator==(const Chunk&) const = default;
+};
+
+/// How a record callback asks for a slot by its name (RecordContext::use, address, handle).
+struct SlotAsk {
+  bool may_be_missing = false;        // a slot this frame has none of is no error: the caller tells by the answer
+  std::optional<std::uint32_t> part;  // of a use that became several graph uses: which, in RecordContext::uses' order
 };
 
 /// What a record callback is handed for one pass. Nothing in it creates or frees: the device is its read-only half (its
@@ -860,6 +869,7 @@ struct RecordContext {
   /// CPU work, estimates and cuts are those of the whole raster.
   Region needed{};
   std::uint32_t row = 0;  // the pass's row of its table (table())
+  const Fragment* fragment = nullptr;  // `tmpl`'s, for the roles in a refusal
   /// Opens the pass as declared: a Compute or Native pass; a Render pass with an attachment per target use, a Write
   /// clearing and a ReadWrite or Read loading. Copy, Fill: none (call list.copy / list.fill with `pass`).
   gpu::PassEncoder* open() const;
@@ -872,6 +882,29 @@ struct RecordContext {
   /// through without a cache. Under InstanceContext::lifetime_fill it holds a pattern when the pass is opened, which
   /// shows what a callback left unwritten and its kernel read.
   TableRow table(const gpu::PassEncoder& encoder) const;
+  /// A slot by its name: the SlotRef of the pass template's use of it, whole (its element, component, product and link
+  /// too). `use` gives the use of the pass's run that an attachment or an indirect dispatch takes; `address` and
+  /// `handle` what the kernel reads it through, from `encoder`, the one open() gave (an address is 0 of a texture, as the
+  /// layer has it).
+  ///
+  /// Refused by name, typed Defect: the recording fails, as with a refused pin, and what the callback records after is
+  /// never submitted. The answer is then kNoUse, or 0.
+  ///   - The pass's template names no such slot. Always: a pointer that a kernel reads through 0 hangs a GPU, and no
+  ///     validation layer tells of it.
+  ///   - The template names it, and this frame has none of it (an absent element, Sizes::absent), unless `ask` says that
+  ///     it may be missing.
+  ///   - The use became several graph uses (every component of a form that has more, a product in parts, every element),
+  ///     and `ask` names no part, or one past the last. Of structures asked for rays part 0 is their own, and the others
+  ///     are those that they name (Form::names_inputs).
+  /// Where a template names a slot twice, either use gives the same memory; `use` gives the first.
+  ///
+  /// A callback that serves many passes, and gives each what it names, asks `names` first. What it then leaves 0 is its
+  /// own to answer for.
+  static constexpr std::uint32_t kNoUse = ~0u;
+  bool names(const SlotRef& slot) const;
+  std::uint32_t use(const SlotRef& slot, SlotAsk ask = {}) const;
+  std::uint64_t address(const gpu::PassEncoder& encoder, const SlotRef& slot, SlotAsk ask = {}) const;
+  std::uint64_t handle(const gpu::PassEncoder& encoder, const SlotRef& slot, SlotAsk ask = {}) const;
   /// Pins a resident range this pass reads (a mesh, instance data) on the recording being recorded
   /// (gpu::Recording::pin), and returns its address and handle. The range is one the node's parameters name, so its
   /// content is in the node's hash: the pin resolves what is read, it does not decide it. N4 hands a producer ranges
@@ -886,8 +919,8 @@ struct RecordContext {
   /// Refused, naming the range; `record` then fails with that refusal. A context that holds no recording (one not made
   /// by `record`) refuses every pin the same way, naming the range and the cause in refusal().
   gpu::Pin pin(const std::shared_ptr<gpu::ResidentRange>& range) const;
-  /// The refusal of a pin this context could not take for want of a recording, or of a bump the checking encoder
-  /// refused (below), by name ("" when none was refused).
+  /// The first refusal, by name ("" when there was none): of a slot asked for by its name (use), of a pin this context
+  /// could not take for want of a recording, or of a bump the checking encoder refused (below).
   ///
   /// In a unit with a slot that holds no bump pool's header (Unit::no_header), `list` is a checking list: the encoders
   /// its compute, render and native passes open (through open() or on `list` itself) forward every call to the layer's

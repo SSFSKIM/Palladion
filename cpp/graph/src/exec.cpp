@@ -54,6 +54,55 @@ bool FusedForm::runs_on(gpu::DeviceClass c) const {
   return std::find(classes.begin(), classes.end(), c) != classes.end();
 }
 
+std::string slot_ref_name(const Fragment& f, const SlotRef& r) {
+  std::string s;
+  switch (r.space) {
+    case SlotRef::Space::Own:
+      return "own slot " + std::to_string(r.index) + (r.index < f.slots.size() ? " '" + f.slots[r.index].role + "'" : "");
+    case SlotRef::Space::Input:
+      s = "input " + std::to_string(r.index);
+      if (r.element > 0) s += " (element " + std::to_string(r.element) + ")";
+      break;
+    case SlotRef::Space::Output: s = r.index == std::uint32_t(Port::Ids) ? "its ids output" : "its main output"; break;
+  }
+  if (r.link) s = "link " + std::to_string(r.link) + "'s " + s;
+  if (r.component != SlotRef::kAll) s += " (component " + std::to_string(r.component) + ")";
+  return s;
+}
+
+bool RecordContext::names(const SlotRef& slot) const {
+  return std::ranges::find(tmpl.uses, slot, &UseTemplate::slot) != tmpl.uses.end();
+}
+
+std::uint32_t RecordContext::use(const SlotRef& slot, SlotAsk ask) const {
+  const std::uint32_t at = ask.part.value_or(0);
+  bool named = false;
+  std::size_t most = 0;
+  for (std::size_t u = 0; u < tmpl.uses.size(); ++u) {
+    if (!(tmpl.uses[u].slot == slot)) continue;
+    named = true;
+    if (at < uses[u].size() && (ask.part || uses[u].size() == 1)) return uses[u][at];
+    most = std::max(most, uses[u].size());
+  }
+  if ((named && !most && ask.may_be_missing) || !recording.refusal_.empty()) return kNoUse;
+  recording.refusal_ = "it asks for " + slot_ref_name(fragment ? *fragment : Fragment{}, slot) + ", which " +
+                       (!named  ? std::string("its pass template does not name, so nothing says that the pass uses it")
+                        : !most ? std::string("this frame has none of, and does not say that it may be missing (SlotAsk)")
+                                : "is in " + std::to_string(most) + " parts, " +
+                                      (ask.part ? "and part " + std::to_string(at) + " is past them" : "and says not which (SlotAsk)"));
+  return kNoUse;
+}
+
+std::uint64_t RecordContext::address(const gpu::PassEncoder& encoder, const SlotRef& slot, SlotAsk ask) const {
+  const std::uint32_t u = use(slot, ask);
+  return u == kNoUse ? 0 : encoder.address(u);
+}
+
+std::uint64_t RecordContext::handle(const gpu::PassEncoder& encoder, const SlotRef& slot, SlotAsk ask) const {
+  const std::uint32_t u = use(slot, ask);
+  return u == kNoUse ? 0 : encoder.handle(u);
+}
+
 gpu::PassEncoder* RecordContext::open() const {
   const gpu::PassDecl& p = graph.passes[pass];
   switch (p.kind) {
