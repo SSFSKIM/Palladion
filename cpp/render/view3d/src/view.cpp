@@ -170,7 +170,7 @@ void FrameData::put_images(std::span<std::byte> records) const {
 
 bool reads_view(std::string_view kind) {
   return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
-         kind == kShutterMotion || kind == kShutterLookup || kind == kShutterGlass ||
+         kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterGlass ||
          kind == kFrontSurfaces || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
          kind.starts_with(kKeySurfaces);
 }
@@ -1054,6 +1054,13 @@ void light_at(const void* context, U light, std::span<std::byte> uniforms) {
   std::memcpy(uniforms.data() + offsetof(StepUniforms, lightDir), from.lightDir, sizeof from.lightDir + sizeof from.lightE);
 }
 
+void materials_at(const void* context, U step, std::span<std::byte> to) {
+  const auto& v = frame(context).view3d;
+  constexpr std::size_t kFrom = offsetof(DrawRecord, base), kBytes = offsetof(DrawRecord, meta) - kFrom;
+  for (std::size_t i = 0; i < v.draw_count; ++i)
+    std::memcpy(to.data() + i * sizeof(DrawRecord) + kFrom, &v.records[std::size_t(step) * v.record_count + i].base, kBytes);
+}
+
 void upload(const void* context, U k, const Target& t, std::span<std::byte> uniforms, std::span<std::byte> to) {
   const auto& f = frame(context);
   const auto& v = f.view3d;
@@ -1117,7 +1124,11 @@ static void draw(RecordContext& c, const Pipelines& pipelines, U k, bool keep_de
   const auto& f = frame(c.frame);
   gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = keep_depth}};
   std::ranges::copy(std::span(f.view3d.steps[k].background).first(3), targets[0].clear);
-  if (under) targets[0].load = true, targets[1].clearDepth = 1;
+  if (under) {
+    targets[1].clearDepth = 1;
+    if (under->nearest != kAll) targets[0].load = true;
+    else targets[0].clear[3] = 1;  // some draw's code: over a sample of none everything transparent would be kept
+  }
   auto* e = c.list.render(c.pass, targets, area);
   if (!e) return;
   if (under) {
@@ -1130,7 +1141,7 @@ static void draw(RecordContext& c, const Pipelines& pipelines, U k, bool keep_de
   abi::Raster push{};
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
-  if (under) push.opaque_depth = e->handle(under->nearest);
+  if (under && under->nearest != kAll) push.opaque_depth = e->handle(under->nearest);
   if (draw_meshes(c, *e, pipelines.whole, pipelines.cut, push, f, f.view3d.opaque, kStepUses, k)) e->end();
 }
 
@@ -1240,32 +1251,33 @@ void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit) {
   e->end();
 }
 
-static void draw(RecordContext& c, const raster_step::Pipelines& pipelines, std::span<const U> draws, gpu::Pipeline* open, bool keep_depth = false) {
+static void draw(RecordContext& c, const raster_step::Pipelines& pipelines, std::span<const U> draws, gpu::Pipeline* open, bool keep_depth, bool under) {
   const auto& f = frame(c.frame);
   gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = keep_depth}};
   if (open) targets[1].clearDepth = 1;  // the nearest there is: nothing is drawn but where a tile is opened
+  if (open && keep_depth) targets[0].clear[0] = 1;  // and some triangle's number: what is transparent is kept over a sample of none
   auto* e = c.list.render(c.pass, targets, {});
   if (!e) return;
-  const std::size_t own = c.uses.size() - 2;  // of record_under's two
   if (open) {
-    const raster_step::OpenPush push{{}, c.width, c.height, 0, 0, e->address(c.uses[own][0]) + kOpenWords * sizeof(U)};
-    e->drawIndirect(open, &push, sizeof push, c.uses[own][0], 0);
+    const U tiles = c.uses[c.uses.size() - (under ? 2 : 1)][0];
+    const raster_step::OpenPush push{{}, c.width, c.height, 0, 0, e->address(tiles) + kOpenWords * sizeof(U)};
+    e->drawIndirect(open, &push, sizeof push, tiles, 0);
   }
   if (auto* counts = regions::CounterScope::current()) counts->view_raster_pixels += Bytes(c.width) * c.height;
   abi::Raster push{};
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
-  if (open) push.opaque_depth = e->handle(c.uses[own + 1][0]);
+  if (under) push.opaque_depth = e->handle(c.uses.back()[0]);
   if (draw_meshes(c, *e, pipelines.whole, pipelines.cut, push, f, draws, kStepUses, c.nodes.front()->params[2].u)) e->end();
 }
 
-void record(RecordContext& c, const raster_step::Pipelines& pipelines, std::span<const U> over, bool keep_depth) {
+void record(RecordContext& c, const raster_step::Pipelines& pipelines, std::span<const U> over, bool keep_depth, gpu::Pipeline* open) {
   auto draws = frame(c.frame).view3d.opaque;
   draws.insert(draws.end(), over.begin(), over.end());
-  draw(c, pipelines, draws, nullptr, keep_depth);
+  draw(c, pipelines, draws, open, keep_depth, false);
 }
 void record_under(RecordContext& c, const raster_step::Pipelines& pipelines, gpu::Pipeline* open) {
-  draw(c, pipelines, frame(c.frame).view3d.opaque, open);
+  draw(c, pipelines, frame(c.frame).view3d.opaque, open, false, true);
 }
 
 }  // namespace id_step

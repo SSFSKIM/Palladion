@@ -164,8 +164,10 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
     const scene::Draw3& w = draws[i];
     if (w.domain != schema::RadiometricDomain::SceneReferred) continue;
     const bool by_place = std::ranges::any_of(shown, [&](std::uint32_t s) { return moves(w, s, step); });
-    if (by_place) out.draws.push_back(i);
-    out.any |= by_place || (w.kind == scene::Draw3::Kind::Kernel && w.casts_shadows && w.kernel.params.size() > w.kernel.leaf_count);
+    const bool by_shape = w.kind == scene::Draw3::Kind::Kernel && w.kernel.params.size() > w.kernel.leaf_count;
+    if (by_shape) out.shapes.push_back(i);
+    else if (by_place) out.draws.push_back(i);
+    out.any |= by_place || by_shape;
   }
   return out;
 }
@@ -180,9 +182,15 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
   f.moves = std::uint32_t(sizeof(Frame) + taken.bytes());
   if (!m.any) return taken.bytes();
   std::byte* to = base + f.moves;
-  const std::uint32_t head[4]{std::uint32_t(m.draws.size())}, steps = std::uint32_t(scene::scene3_steps(d));
+  const std::uint32_t steps = std::uint32_t(scene::scene3_steps(d));
+  // The moment that shows the view's step, or the one next to it of a shutter of more steps than moments.
+  std::uint32_t shown = 0;
+  for (std::uint32_t k = 1; k < kMoments; ++k)
+    if (std::abs(double(rays::moment_step(k, steps)) - step) < std::abs(double(rays::moment_step(shown, steps)) - step)) shown = k;
+  const std::uint32_t head[4]{std::uint32_t(m.draws.size()), shown};
   std::memcpy(to, head, sizeof head), to += sizeof head;
   std::vector<std::uint32_t> place(d.scene3->draws.size());
+  for (const std::uint32_t i : m.shapes) place[i] = 1u << 31;
   for (std::uint32_t mover = 0; mover < m.draws.size(); ++mover) {
     const scene::Draw3& w = d.scene3->draws[m.draws[mover]];
     place[m.draws[mover]] = mover + 1;

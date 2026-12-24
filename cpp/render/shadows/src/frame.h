@@ -55,7 +55,8 @@ view3d::Takes taken_by(const scene::Scene3&);
 /// What of a view at `step` moves in the shutter, where it is asked about over all of it.
 struct Movers {
   bool any = false;                  // a thing that casts or is lit: a ray is of one moment then
-  std::vector<std::uint32_t> draws;  // those whose surfaces move with a transform
+  std::vector<std::uint32_t> draws;   // those whose surfaces move with a transform
+  std::vector<std::uint32_t> shapes;  // those that change their shape: none of the others, though they may move as well
 };
 Movers movers(const scene::FrameDescription&, std::uint32_t step);
 /// What follows Frame, as trace.slang has it: `taken` (taken_by's, or empty), and where `m.any` how each mover moves and
