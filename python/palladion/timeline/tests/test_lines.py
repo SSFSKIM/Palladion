@@ -154,6 +154,22 @@ def test_what_the_package_does_in_its_own_functions_is_no_line():
 
 
 # -- become, numbers, trackers ---------------------------------------------------------------------
+@pytest.mark.parametrize("solid", [lambda: P.Sphere(key="x"), lambda: P.Cube(key="x")])
+def test_a_solid_is_painted_and_faded_at_a_line(solid, pld_ir, tmp_path):
+    films = []
+    for late in (False, True):
+        s, x = P.Scene(fps=10), solid()
+        s.add(x)
+        if late:
+            s.wait(.1)
+        x.set_color(P.RED).set_opacity(.5)
+        s.wait(.2 if not late else .1)
+        films.append(film(pld_ir, tmp_path, s, f"film{late}"))
+    a, b = (e.node("x", 1)["properties"] for e in films)
+    for name in ("base_color", "opacity"):
+        np.testing.assert_allclose(*([float.fromhex(v) for v in p[name]] for p in (a, b)), atol=1e-12)
+
+
 def test_become_at_a_line_is_the_other_from_there_on(pld_ir, tmp_path):
     s = P.Scene(fps=10)
     x, y = P.Square(1), P.Square(1.2, fill_opacity=1)

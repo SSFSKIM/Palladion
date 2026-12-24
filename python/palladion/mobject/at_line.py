@@ -377,8 +377,10 @@ def _paints_what_follows(chain) -> bool:
     """Whether the chain gives a paint to what has one that follows a value now."""
     from palladion.timeline.compile import _follows
 
-    return any(_follows(now(v._real).node, p) for v in chain._views.views.values() if v._real.node is not None
-               for p in v._paint if p in _PAINT)
+    from .animate import MATERIAL_PAINT
+
+    return any(_follows(now(v._real).node, MATERIAL_PAINT.get(p, p) if v._material() else p)
+               for v in chain._views.views.values() if v._real.node is not None for p in v._paint if p in _PAINT)
 
 
 def always_item(handle, name: str, args, kwargs):
