@@ -82,7 +82,7 @@ struct Asks {
     line(w.r, "t.asks", {"t.asks"});
     pr = w.preset();
     GraphBuilder b(*w.snapshot());
-    b.picture(b.add("t.asks", {}, {{Input::of(b.add("t.make", {}, {{Input::of(b.add("t.fill", den1()))}}))}, {}}));
+    b.picture(b.add("t.asks", {}, {{Input::of(b.add("t.make", {}, {{Input::of(b.add("t.fill", den1()))}}))}, {Input::absent()}}));
     g = built(b.build());
     p = plan_of(g, pr, w.r);
     if (!p.plan) throw std::runtime_error(p.error);

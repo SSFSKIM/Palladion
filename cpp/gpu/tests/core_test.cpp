@@ -1098,7 +1098,9 @@ TEST(Recording, AnIndirectCallsArgumentsAreAUseOfItsPassAtTheIndirectStage) {
     for (const uint32_t pass : {0u, 1u})
         for (const uint32_t use : {0u, 1u, 2u, 0x7FFFFFFFu, 0x80000000u, 0xFFFFFFFEu, 0xFFFFFFFFu}) {
             SCOPED_TRACE("pass " + std::to_string(pass) + ", use " + std::to_string(use));
-            auto r = f.d().record(f.admit(), g);
+            auto frame = f.admit();
+            ASSERT_FALSE(frame->stream(g.slots[args].key, 64).bytes.empty());
+            auto r = f.d().record(frame, g);
             Attachment to;
             to.use = 1;
             PassEncoder* e = pass ? r->list(1)->render(1, {&to, 1}) : r->list(0)->compute(0);

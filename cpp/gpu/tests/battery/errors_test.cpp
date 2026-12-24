@@ -100,6 +100,8 @@ TEST(Errors, AnIndirectCallWhoseArgumentsAreNoUseOfItsPassIsRefusedByName) {
         for (const uint32_t pass : {0u, 1u}) {
             SCOPED_TRACE("use " + std::to_string(use) + (pass ? ", drawIndirect" : ", dispatchIndirect"));
             auto f = testkit::admit(*d, g);
+            const auto bytes = f->stream(g.slots[args].key, 64).bytes;
+            std::memset(bytes.data(), 0, bytes.size());
             auto r = d->record(f, g);
             EXPECT_FALSE(recordList(*r, g, pass, *f, [&](List& l, uint32_t p, Frame&) {
                 Attachment to;
