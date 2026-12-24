@@ -20,9 +20,13 @@ int card_piece_bits(uint32_t width, uint32_t height) {
 // x truncated (toward zero) to `bits` significant bits, in double; 0 stays 0.
 double trunc_bits(double x, int bits) {
   if (x == 0) return 0;
-  int e = 0;
-  const double m = std::frexp(x, &e);
-  return std::ldexp(std::trunc(std::ldexp(m, bits)), e - bits);
+  const auto word = std::bit_cast<std::uint64_t>(x);
+  if ((word << 1 >> 53) == 0) {  // a subnormal's first bit is not where the others' is
+    int e = 0;
+    const double m = std::frexp(x, &e);
+    return std::ldexp(std::trunc(std::ldexp(m, bits)), e - bits);
+  }
+  return std::bit_cast<double>(word >> (53 - bits) << (53 - bits));
 }
 // Double-double (hi + lo, about 106 bits): the plane is made from the float matrix to well past
 // float's precision, so a card nearly edge-on, whose normal's z is the difference of near-equal

@@ -16,7 +16,7 @@ from palladion.core.scene import layout_wire
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 
-from .measure import FlexLayout, GridLayout, LayoutRequest, _affine, _base, _planar_identity, label, laid_out_path
+from .measure import FlexLayout, GridLayout, LayoutRequest, _affine, _base, _measured, _planar_identity, label, laid_out_path
 
 
 def _identify(out, source):
@@ -141,6 +141,7 @@ def _beneath(source, out, page, group, skip=frozenset()) -> None:
                 continue
             if child.casts is not None or isinstance(child, _Paint):  # what paints a shape, or a shape casts, has no extent
                 continue
+            child = _measured(child)
             if not child.children and child.KIND in (fb.NodeKind.Tracker, fb.NodeKind.AudioStemNode):
                 continue
             projected, subpage = _geometry(child, page)

@@ -88,7 +88,7 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
 #endif
     gRes.outEdge.Store(p, edge);
     if (gRes.entities != nullptr && !(again && front == kNoDraw))
-        gRes.outEntity.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
+        ENTITY.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
 #ifdef VIEW_LIT
     if (!again) gRes.outDepth.Store(p, litDepth);
 #else

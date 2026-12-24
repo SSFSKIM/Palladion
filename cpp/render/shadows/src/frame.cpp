@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -94,10 +95,10 @@ void put_lamps(const scene::FrameDescription& d, const Asked& a, Frame& f) {
   for (std::uint32_t m = 1; m < kMoments; ++m) f.turning |= std::memcmp(f.lamp[m], f.lamp[0], sizeof(CastLamp) * a.lamps.size()) != 0;
 }
 
-void put_points(std::uint32_t shared, Frame& f) {
-  const std::uint32_t(*from)[5] = shared == 2 ? kPoints2 : kPoints4;
+static_assert(std::size(kPoints4) == kPoints);
+void put_points(Frame& f) {
   for (std::uint32_t k = 0; k < kPoints; ++k) {
-    const std::uint32_t(&p)[5] = from[k % (64 * shared)];
+    const std::uint32_t(&p)[5] = kPoints4[k];
     const auto part = [&](int i) { return float(double(p[i]) / (1 << 24)); };
     CastPoint c{};
     c.lamp[0] = 2 * part(0) - 1, c.lamp[1] = 2 * part(1) - 1;
@@ -158,12 +159,11 @@ constexpr std::size_t aligned(std::size_t bytes) { return (bytes + 15) / 16 * 16
 
 Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
   Movers out;
-  const std::vector<std::uint32_t> shown = rays::moment_steps(std::uint32_t(scene::scene3_steps(d)));
   for (const auto& [run, first] : d.scene3->runs)
     for (std::uint32_t k = 0; run->steps > 1 && k < run->draws.size(); ++k) {
       const scene::Draw3& w = run->draws[k];
       if (w.domain != schema::RadiometricDomain::SceneReferred) continue;
-      const bool by_place = std::ranges::any_of(shown, [&](std::uint32_t s) { return moves(w, s, step); });
+      const bool by_place = std::ranges::any_of(w.model, [&](const scene::Pose& p) { return !(p == at_step(w, step)); });
       const bool by_shape = w.kind == scene::Draw3::Kind::Kernel && w.kernel.params.size() > w.kernel.leaf_count;
       if (by_shape) out.shapes.push_back(first + k);
       else if (by_place) out.draws.push_back(first + k);
@@ -194,9 +194,10 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
   for (std::uint32_t mover = 0; mover < m.draws.size(); ++mover) {
     const scene::Draw3& w = d.scene3->draw(m.draws[mover]);
     place[m.draws[mover]] = mover + 1;
+    const rays::Places places(w, d.scene3->middle);
     for (std::uint32_t k = 0; k < kMoments; ++k) {
       float rows[3][4];
-      carry(seen_from(at_step(w, step), d.scene3->origin), seen_from(at_step(w, rays::moment_step(k, steps)), d.scene3->origin), rows);
+      carry(seen_from(at_step(w, step), d.scene3->origin), seen_from(places.at(k), d.scene3->origin), rows);
       std::memcpy(to, rows, sizeof rows), to += sizeof rows;
     }
   }
