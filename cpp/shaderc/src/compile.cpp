@@ -467,7 +467,7 @@ class Job {
       const char *name, *called;
     };
     static constexpr Part parts[] = {{1, kPointUv, kPointUv2, "kReadsUv", "uv"}, {2, kPointUv2, kPointColor, "kReadsUv2", "uv2"}, {4, kPointColor, kPointValue, "kReadsColor", "color"},
-                                     {8, kPointValue, kPointTangent, "kReadsValue", "value"}, {1, kPointTangent, kPointAsks, "kReadsUv", "tangent"}};
+                                     {8, kPointValue, kPointTangent, "kReadsValue", "value"}, {1, kPointTangent, kPointBase, "kReadsUv", "tangent"}};
     if (out_->reads >= 16) return say("has a `reads` of " + std::to_string(out_->reads) + "; it is made of kReadsUv, kReadsUv2, kReadsColor and kReadsValue, or 0");
     const std::vector<bool> used = pushed_leaves_read(m, with);
     for (const Part& p : parts)

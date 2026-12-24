@@ -441,6 +441,7 @@ public struct MaterialPoint {
     public float2 uv2, uv2X, uv2Y;                 // kReadsUv2
     public float4 color;                           // kReadsColor
     public float value;                            // kReadsValue
+    public float3 base;                            // the surface's own `color=`, linear
     // For the engine: the mesh's tangent in the scene, and its (u, v)'s hand, 1 or -1, turned over by a transform that
     // mirrors; a hand of 0 where the mesh has none.
     public float4 tangent;
@@ -572,6 +573,10 @@ public struct Amount {
     public float value;
     public float2 slope;
 
+    public __init() {
+        value = 0.0;
+        slope = 0.0;
+    }
     public __init(float value, float2 slope = 0.0) {
         this.value = value;
         this.slope = slope;

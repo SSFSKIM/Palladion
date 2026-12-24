@@ -40,7 +40,7 @@ constexpr struct {
   const char* name;
   std::uint32_t size;
 } kPointParts[] = {{"position", 3}, {"positionX", 3}, {"positionY", 3}, {"own", 3}, {"ownX", 3}, {"ownY", 3}, {"normal", 3}, {"normalX", 3}, {"normalY", 3}, {"flatNormal", 3}, {"toEye", 3},
-                   {"front", 1}, {"uv", 2}, {"uvX", 2}, {"uvY", 2}, {"uv2", 2}, {"uv2X", 2}, {"uv2Y", 2}, {"color", 4}, {"value", 1}, {"tangent", 4}};
+                   {"front", 1}, {"uv", 2}, {"uvX", 2}, {"uvY", 2}, {"uv2", 2}, {"uv2X", 2}, {"uv2Y", 2}, {"color", 4}, {"value", 1}, {"tangent", 4}, {"base", 3}};
 /// What arrives there, after a point's words: each lamp's in turn, then the rest. An Amount is its value and its slope.
 constexpr std::uint32_t kMostLamps = 4;
 constexpr struct {
@@ -50,7 +50,7 @@ constexpr struct {
 } kLampParts[] = {{"arrives", 3, true}, {"facing", 3, true}, {"light", 3}, {"toLamp", 3}}, kArrivingParts[] = {{"together", 3, true}, {"open", 3, true}, {"around", 3}, {"rest", 3}, {"highlight", 3}};
 constexpr std::uint32_t kLampWords = 12, kArrivingWords = kMostLamps * kLampWords + 15;
 /// Where parts begin among a point's words, and its last word: with a 1 there the kernel stores what the shader reads.
-enum PointWord : std::uint32_t { kPointFront = 33, kPointUv = 34, kPointUv2 = 40, kPointColor = 46, kPointValue = 50, kPointTangent = 51, kPointAsks = 55, kPointWords = 56 };
+enum PointWord : std::uint32_t { kPointFront = 33, kPointUv = 34, kPointUv2 = 40, kPointColor = 46, kPointValue = 50, kPointTangent = 51, kPointBase = 55, kPointAsks = 58, kPointWords = 59 };
 
 struct Block {
   bool repeats = false, surface = false, painted = false;

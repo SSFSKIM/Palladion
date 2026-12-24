@@ -88,7 +88,7 @@ float3 highlight(Lit* lit, int2 p, Surface of, Scattering s) {
 // All that arrives at surface `s` of pixel `p`, whose shader's point is `at`; `named`: the places of the lamps that its shader
 // names among the frame's, kNoLamp for one that gives no light now.
 Arriving arrivingAt(Lit* lit, int2 p, Surface s, MaterialPoint at, uint named) {
-    Arriving o = {};
+    Arriving o = nothingArrives();
     // Of all lamps: 1 is what the strongest alone gives a surface square to it.
     float strongest = 0.0;
     float3 sum = 0.0;  // of the light by its luminance, and its slope

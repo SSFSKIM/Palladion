@@ -21,7 +21,7 @@ public struct MaterialView {
 };
 // Of a surface.
 public struct MaterialLook {
-    public float4 own[3];  // rows: from a way in the scene to one in the surface's own space
+    public float4 own[3];  // rows: from a way in the scene to one in the surface's own space; and in w its own colour, linear
     public uint values;    // where its values lie, in words from the first look
     public uint code;      // whose material it is, among the frame's
     public uint lamps;     // that a painted surface names: their places among the frame's, eight bits each
@@ -105,6 +105,7 @@ public MaterialPoint completed(MaterialPoint at, MaterialView view, MaterialLook
     at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);
     at.toEye = -normalize(way);
     at.position += view.scene;
+    at.base = float3(look.own[0].w, look.own[1].w, look.own[2].w);
     return at;
 }
 // The view's axis: square to a pixel's two ways, of unit length.
@@ -153,8 +154,16 @@ public MaterialNormals fromMaterialNormals(uint* point) {
     const MaterialNormals n = { fromOctahedral(point[9]), float3(a, b.x), float3(b.y, c) };
     return n;
 }
+public Arriving nothingArrives() {
+    Arriving o;
+    const ArrivingLamp none = { Amount(0.0), Amount(0.0), 0.0, 0.0 };
+    [ForceUnroll] for (uint k = 0u; k < kMostLamps; ++k) o.lamps[k] = none;
+    o.together = o.open = Amount(0.0);
+    o.around = o.rest = o.highlight = 0.0;
+    return o;
+}
 public Arriving readArriving(uint* from, uint lamps, MaterialNormals n, float exposure) {
-    Arriving at = {};
+    Arriving at = nothingArrives();
     const float2 a = fromHalves(from[0]), b = fromHalves(from[1]), c = fromHalves(from[2]);
     const float back = exposure > 0.0 ? 1.0 / exposure : 0.0;
     at.together = Amount(a.x, float2(a.y, b.x)), at.open = Amount(b.y, c);

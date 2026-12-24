@@ -55,7 +55,7 @@ struct View {
 };
 static_assert(sizeof(View) == 80);
 struct Look {
-  float own[3][4]{};
+  float own[3][4]{};  // its last column the surface's own colour
   U values = 0, code = 0, lamps = ~0u, pad = 0;  // the places of the lamps that a painted one names, in the frame's, eight bits each
 };
 static_assert(sizeof(Look) == 64);
@@ -367,6 +367,7 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
     put(l.tables + l.heads_at * sizeof(U) + i * sizeof head, head);
     Look out;
     put_own(draw.model[std::min<std::size_t>(k, draw.model.size() - 1)].turn.data(), out.own);
+    for (int k = 0; k < 3; ++k) out.own[k][3] = draw.material.base_color[std::size_t(k)];
     out.values = U((l.values - l.looks) / sizeof(U)) + call.values, out.code = call.code, out.lamps = named;
     put(l.looks + i * sizeof out, out);
   }

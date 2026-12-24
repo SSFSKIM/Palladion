@@ -125,6 +125,8 @@ Point3 surface_point(std::uint32_t k, std::uint32_t reads) {
     put3(made_unit(across(unit(), bent)));
     put({k % 4 == 1 ? 1.0f : -1.0f});
   }
+  at = kPointBase;
+  put({k ? r.unit() : 0, k ? r.unit() : 0, k ? r.unit() : 0});
   p.where = "at (" + shown(own[0]) + ", " + shown(own[1]) + ", " + shown(own[2]) + ") of a surface's own space";
   if (reads & 1) p.where += ", (u, v) (" + shown(real(p.words[kPointUv])) + ", " + shown(real(p.words[kPointUv + 1])) + ")";
   return p;
