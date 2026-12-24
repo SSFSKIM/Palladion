@@ -90,8 +90,9 @@ Surface surfaceAt(Surfaces v, int2 p, uint k) {
     const uint4 r = v.rest[index];
     return unpackSurface(r.xy, r.zw, index);
 }
-// Whose draw a surface is, from what view3d::chunk_draws gives of the frame.
-uint surfaceDraw(uint* chunks, Surface s) { return chunks[1u + ((s.triangle - 1u) >> chunks[0])]; }
+// Whose draw a triangle is, from what view3d::chunk_draws gives of the frame. Of a copy's: the word after all the draws'.
+uint drawIn(uint* chunks, uint triangle) { return chunks[1u + min((triangle - 1u) >> (chunks[0] & 31u), chunks[0] >> 5)]; }
+uint surfaceDraw(uint* chunks, Surface s) { return drawIn(chunks, s.triangle); }
 // The surface's point, in the scene's space; and any other point of its plane, for a line of sight a little aside.
 float3 surfacePoint(SurfaceCamera* c, int2 p, Surface s) {
     const float2 at = float2(p) + s.place;
@@ -132,7 +133,7 @@ float surfacePixel(SurfaceCamera* c, Surface s) { return c->perspective != 0.0 ?
 interface IDrawOf { uint draw(uint triangle); }
 struct ChunkDraws : IDrawOf {  // by view3d::chunk_draws' words
     uint* chunks;
-    uint draw(uint triangle) { return chunks[1u + ((triangle - 1u) >> chunks[0])]; }
+    uint draw(uint triangle) { return drawIn(chunks, triangle); }
 }
 // Which of a pixel's surfaces in engine.surfaces.front a transparent fragment is on: one of `draw` that covers `samples`
 // there and is at `at` in the scene's space. False for a fragment behind another transparent surface at all its samples,
