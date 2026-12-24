@@ -318,7 +318,8 @@ SHARE = {"cores": 10, "gb": 12, "gpu": 1}
 
 def job(clock, run, cores=0.0, gb=1.0, gpu=0, limit=30.0, **kw) -> mq.Who:
     """A waiter that states its use, or with no `cores` one that wants the whole machine."""
-    return mq.Who(run, "j", limit, arrived=clock.now(), uses={"cores": cores, "gb": gb, "gpu": gpu} if cores else None, **kw)
+    uses = {"cores": cores, "gb": gb, "gpu": gpu} if cores else None
+    return mq.Who(run, "j", limit, arrived=clock.now(), uses=uses, **kw)
 
 
 def begun(q, w) -> mq.Slot | None:
@@ -385,7 +386,7 @@ def test_a_sharer_whose_process_is_gone_holds_nothing(tmp_path, clock):
     q = queue(tmp_path, clock, share=SHARE)
     child = ("import sys, os; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import machine_queue as mq\n"
              f"q = mq.Queue(Path(sys.argv[2]), share={SHARE})\n"
-             "s = q.join(mq.Who('r', 'j', 1, uses={'cores': 10, 'gb': 1})); print('in', flush=True); sys.stdin.read()\n")
+             "s = q.join(mq.Who('r', 'j', 1, uses={'cores': 10, 'gb': 1}))\nprint('in', flush=True); sys.stdin.read()\n")
     p = subprocess.Popen([sys.executable, "-c", child, str(REPO / "tools/lib"), str(tmp_path / "slots")],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     assert p.stdout.readline() == "in\n" and not begun(q, job(clock, "next", 1, 1))
@@ -462,7 +463,8 @@ def test_two_commands_that_state_their_use_run_at_once_each_with_its_own_line(tm
     at = a.index("run")
     a[at:at] = ["--share", "cores=4,gb=4,gpu=1"]
     # each ends once it has seen both lines, so one after the other they would both run into their limit
-    see = f"until [ $(ls {tmp_path}/d/palladion.* | wc -l) -eq 2 ]; do sleep 0.1; done; sleep 2; cat {tmp_path}/d/palladion.$PPID"
+    d = tmp_path / "d"
+    see = f"until [ $(ls {d}/palladion.* | wc -l) -eq 2 ]; do sleep 0.1; done; sleep 2; cat {d}/palladion.$PPID"
     ps = [subprocess.Popen([*a, "--", "sh", "-c", see], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
           for _ in range(2)]
     for out, err in [p.communicate(timeout=60) for p in ps]:

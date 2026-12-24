@@ -255,7 +255,9 @@ requirements and never relaxes a plan.
     run id.
   - Another project's session queues with `~/.local/bin/mini-run` on the mini, a copy of
     `machine_queue.py` and `gate_announce.py` installed from `main`: whoever changes the format of
-    the queue's files installs it again.
+    the queue's files installs it again. A `mini-run` job that states `--cores` and `--gb` (and
+    `--gpu`) runs beside others within the machine's budget (10 cores, 12 GB, one GPU job); one that
+    states nothing, or `--alone`, has the machine to itself, and so has every gate node.
   - Never write `~/.local/state/ci-quiet`. Leave the other project's processes and app on the
     mini alone.
   - The measurement lock and the mini's one gate slot are unchanged.
