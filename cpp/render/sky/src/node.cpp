@@ -29,27 +29,28 @@ enum Port : U { Seen, Scenes, Keys, Now, NowSeen };  // a frame's has all, the o
 
 // around.slang's, by what a module is built for.
 struct Push {
-  A frame, lists, own, work, edge, others, rest, k, s, more, light, scene, moving, still;
+  A frame, lists, own, work, edge, others, rest, k, s, more, light, a, b, scene, moving, still;
 };
 struct PushKeep {
-  A frame, lists, own, work, edge, others, rest, k, s, more, light, kept_k, kept_rest;
+  A frame, lists, own, work, edge, others, rest, k, s, more, light, a, b, kept_k, kept_rest;
 };
 struct PushTake {
-  A frame, lists, own, edge, others, rest, k, s, more, light, from;
+  A frame, lists, own, edge, others, rest, k, s, more, light, a, b, from;
 };
 struct From {  // a row of its pass's table
-  A key_k[2], key_light[2], key_rest[2], now_k, now_more, now_light, now_others, now_rest;
+  A key_k[2], key_light[2], key_a[2], key_b[2], key_rest[2], now_k, now_more, now_light, now_a, now_b, now_others, now_rest;
   U now_room, now_by, key_room[2];
   A linear;
 };
-static_assert(sizeof(From) == 112);
+static_assert(sizeof(From) == 160);
 static_assert(sizeof(Push) == shaders::push::around::g::size && sizeof(PushKeep) == shaders::push::around_keep::g::size &&
               sizeof(PushTake) == shaders::push::around_take::g::size);
 constexpr A kTilesHead = 64, kOwnHead = 32;  // bytes
 constexpr U kOwnCount = 4, kOwnRest = 5;     // words of the latter
+constexpr U kKeptWords = 6;                  // of one of a key view's other surfaces
 
 // The nodes' own slots, in this order, and what else a pass uses.
-enum class Of : U { Values, Tiles, Own, Work, Edge, Report, Table, K, S, More, Others, Scene, Moving, Still, Light, Rest, KeptK, KeptRest, KeyViews, Now };
+enum class Of : U { Values, Tiles, Own, Work, Edge, Report, Table, K, S, More, Others, Scene, Moving, Still, Light, OpenA, OpenB, Rest, KeptK, KeptRest, KeyViews, Now };
 struct Used {
   Of what;
   gpu::Access access;
@@ -82,7 +83,8 @@ std::vector<Step> make(Form form) {
   const Uses keys{{Values, Read}, {K, Read}, {More, Read}, {Others, Read}};
   const bool key = form == Form::Key;
   // The product as it is while the frame is worked on, for what reads it beside the rays.
-  const Uses has = key ? Uses{} : Uses{{Light, Read}, {Rest, Read}};
+  const Uses has = key ? Uses{} : Uses{{Light, Read}, {OpenA, Read}, {OpenB, Read}, {Rest, Read}};
+  const Uses opens{{OpenA, Write}, {OpenB, Write}};
   std::vector<Step> out;
   const auto clear = [&] {
     out.push_back({"clear", "", {}, 0, {{Tiles, Write}}, gpu::PassKind::Fill});
@@ -99,23 +101,23 @@ std::vector<Step> make(Form form) {
     out.push_back({"down", down, Module::Rays, kEdge, with(with(keys, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
   };
   const auto settle = [&] {
-    out.push_back({"settle", "csSettle", Module::Rays, kAsk, with(seen, {{Tiles, Read, true}, {Work, Read}, {Light, ReadWrite}, {Rest, ReadWrite}})});
+    out.push_back({"settle", "csSettle", Module::Rays, kAsk, with(with(seen, opens), {{Tiles, Read, true}, {Work, Read}, {Light, ReadWrite}, {Rest, ReadWrite}})});
   };
   clear();
   if (key) {
     ask("ask", "csAskAll", "csAloneAll", "csOwnAll", "csAcrossAll", "csDownAll", {{Scene, Read}});
     for (const auto& [name, entry] : {std::pair{"across far", "csAcrossFar"}, std::pair{"down far", "csDownFar"}})
       out.push_back({name, entry, Module::Rays, 8, with(keys, {{Work, ReadWrite}, {Edge, Read}})});
-    out.push_back({"keep", "csKeep", Module::Keep, 8, with(seen, {{Work, Read}, {Light, Write}, {KeptK, Write}, {KeptRest, Write}})});
+    out.push_back({"keep", "csKeep", Module::Keep, 8, with(with(seen, opens), {{Work, Read}, {Light, Write}, {KeptK, Write}, {KeptRest, Write}})});
     report();
     return out;
   }
   if (form == Form::Moving) {
-    out.push_back({"near", "csNear", Module::Rays, 8, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Rest, Write}})});
+    out.push_back({"near", "csNear", Module::Rays, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Rest, Write}})});
     ask("ask", "csAskMoved", "csAlone", "csOwnMoved", "csAcross", "csDown", {{Scene, Read}, {Of::Moving, Read}, {Still, Read}});
   } else {
-    out.push_back({"take", "csTake", Module::Take, 8, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Rest, Write},
-                                                                 {Table, Read}, {KeyViews, Read}, {Of::Now, Read}})});
+    out.push_back({"take", "csTake", Module::Take, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Rest, Write},
+                                                                              {Table, Read}, {KeyViews, Read}, {Of::Now, Read}})});
     ask("ask", "csAskFresh", "csAlone", "csOwnFresh", "csAcross", "csDown", {{Scene, Read}});
   }
   settle();
@@ -153,6 +155,8 @@ SlotRef slot(Of what, bool key) {
     case Of::Moving: return SlotRef::input(Scenes, 1);
     case Of::Still: return SlotRef::input(Scenes, 2);
     case Of::Light: return SlotRef::output(graph::Port::Main, key ? U(KeyLightPart) : U(view3d::AroundLightPart));
+    case Of::OpenA: return SlotRef::output(graph::Port::Main, key ? U(KeyA) : U(view3d::AroundA));
+    case Of::OpenB: return SlotRef::output(graph::Port::Main, key ? U(KeyB) : U(view3d::AroundB));
     case Of::Rest: return SlotRef::output(graph::Port::Main, view3d::AroundRest);
     case Of::KeptK: return SlotRef::output(graph::Port::Main, KeyK);
     case Of::KeptRest: return SlotRef::output(graph::Port::Main, KeyRest);
@@ -178,12 +182,12 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
       if (u.what == Of::KeyViews) {
         for (U e = 0; e < n.inputs[Keys].size(); ++e)
           if (n.inputs[Keys][e].first_same == e)
-            for (const U part : {KeyK, KeyLightPart, KeyRest}) p.uses.push_back({SlotRef::input(Keys, std::int32_t(e), part), u.access, stages});
+            for (const U part : {KeyK, KeyLightPart, KeyA, KeyB, KeyRest}) p.uses.push_back({SlotRef::input(Keys, std::int32_t(e), part), u.access, stages});
         continue;
       }
       if (u.what == Of::Now) {
         if (n.inputs[Now].empty()) continue;
-        for (const U part : {view3d::AroundLightPart, view3d::AroundRest}) p.uses.push_back({SlotRef::input(Now, 0, part), u.access, stages});
+        for (const U part : {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB, view3d::AroundRest}) p.uses.push_back({SlotRef::input(Now, 0, part), u.access, stages});
         if (n.inputs[NowSeen].empty()) continue;  // the view's own
         for (const U part : {view3d::SurfacesK, view3d::SurfacesMore, view3d::SurfacesRest}) p.uses.push_back({SlotRef::input(NowSeen, 0, part), u.access, stages});
         continue;
@@ -221,8 +225,8 @@ A key_pixels(const void* frame, const Node& n) { return A(key_size(frame, n)[0])
 // The words before a key view's other surfaces: a place for each pixel.
 A places(const SizeContext& c) { return (A(c.width) * c.height + 3) / 4 * 4; }
 std::vector<std::vector<A>> outputs(const SizeContext& c) {
-  if (form_of(*c.nodes[0]) == Form::Key) return {{0, 0, (places(c) + 4 * rest_room(c)) * 4}};
-  return {{0, rest_room(c) * 8}};
+  if (form_of(*c.nodes[0]) == Form::Key) return {{0, 0, 0, 0, (places(c) + kKeptWords * rest_room(c)) * 4}};
+  return {{0, 0, 0, rest_room(c) * view3d::kAroundBytes}};
 }
 
 const view3d::FrameData& view_of(const void* frame) {
@@ -264,7 +268,7 @@ Sizes sizes(const SizeContext& c) {
     if (c.width != (view.width + 2 * margin + by - 1) / by || c.height != (view.height + 2 * margin + by - 1) / by) throw std::invalid_argument("sky: the node's data is of another size");
     if (form != Form::Key && (!view.source->around || (form == Form::Frame && view.source->around->keys.size() < n.inputs[Keys].size())))
       throw std::invalid_argument("sky: the frame's light from all round is not the node's");
-    s.slots = {frame_bytes(n, view), kTilesHead + 3 * 4 * tiles, kOwnHead + 8 * own, 2 * 16 * (pixels + rest),
+    s.slots = {frame_bytes(n, view), kTilesHead + 3 * 4 * tiles, kOwnHead + 8 * own, 4 * 16 * (pixels + rest),
                4 * A((c.width + 3) / 4) * ((c.height + 3) / 4), kOwnHead, sizeof(From)};
     s.slots.resize(c.fragment.slots.size());
   } catch (const std::exception& e) {
@@ -273,7 +277,7 @@ Sizes sizes(const SizeContext& c) {
   }
   if (c.dispatch_limit && tiles > c.dispatch_limit)
     s.error = "sky: " + std::to_string(tiles) + " tiles of 8 x 8, past the " + std::to_string(c.dispatch_limit) + " that one dispatch covers here";
-  else if (own > UINT32_MAX / 2 - 8 || 2 * (pixels + rest) > UINT32_MAX)
+  else if (own > UINT32_MAX / 2 - 8 || 4 * (pixels + rest) > UINT32_MAX)
     s.error = "sky: more surfaces than 32 bits count";
   else if (c.slot_bytes_limit && std::ranges::max(s.slots) > c.slot_bytes_limit)
     s.error = "sky: a slot exceeds the contiguous byte limit";
@@ -350,27 +354,29 @@ void record(RecordContext& c) {
     for (U k = 0; k < n.inputs[Keys].size(); ++k) {
       const std::int32_t at = first(Keys, k);
       from.key_k[k] = handle(SlotRef::input(Keys, at, KeyK)), from.key_light[k] = handle(SlotRef::input(Keys, at, KeyLightPart));
+      from.key_a[k] = handle(SlotRef::input(Keys, at, KeyA)), from.key_b[k] = handle(SlotRef::input(Keys, at, KeyB));
       const SlotRef rest = SlotRef::input(Keys, at, KeyRest);
-      from.key_rest[k] = address(rest), from.key_room[k] = U((bytes_of(rest) / 4 - (key_pixels(c.frame, n) + 3) / 4 * 4) / 4);
+      from.key_rest[k] = address(rest), from.key_room[k] = U((bytes_of(rest) / 4 - (key_pixels(c.frame, n) + 3) / 4 * 4) / kKeptWords);
     }
     if (!n.inputs[Now].empty()) {
       const U seen = n.inputs[NowSeen].empty() ? U(Seen) : U(NowSeen);
       from.now_k = handle(SlotRef::input(seen, 0, view3d::SurfacesK)), from.now_more = handle(SlotRef::input(seen, 0, view3d::SurfacesMore));
       from.now_others = address(SlotRef::input(seen, 0, view3d::SurfacesRest));
       from.now_light = handle(SlotRef::input(Now, 0, view3d::AroundLightPart)), from.now_rest = address(SlotRef::input(Now, 0, view3d::AroundRest));
-      from.now_room = U(bytes_of(SlotRef::input(Now, 0, view3d::AroundRest)) / 8), from.now_by = kNowBy;
+      from.now_a = handle(SlotRef::input(Now, 0, view3d::AroundA)), from.now_b = handle(SlotRef::input(Now, 0, view3d::AroundB));
+      from.now_room = U(bytes_of(SlotRef::input(Now, 0, view3d::AroundRest)) / view3d::kAroundBytes), from.now_by = kNowBy;
     }
     if (!row.bytes.empty()) std::memcpy(row.bytes.data(), &from, sizeof from);
-    p.take = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Edge), a(Of::Others), a(Of::Rest), h(Of::K), h(Of::S), h(Of::More), h(Of::Light), row.address};
+    p.take = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Edge), a(Of::Others), a(Of::Rest), h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::OpenA), h(Of::OpenB), row.address};
     bytes = sizeof(PushTake);
   } else if (s.module == Module::Keep) {
-    p.keep = {a(Of::Values), 0, 0, a(Of::Work), 0, a(Of::Others), 0, h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::KeptK), a(Of::KeptRest)};
+    p.keep = {a(Of::Values), 0, 0, a(Of::Work), 0, a(Of::Others), 0, h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::OpenA), h(Of::OpenB), h(Of::KeptK), a(Of::KeptRest)};
     bytes = sizeof(PushKeep);
   } else {
-    p.rays = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Work), a(Of::Edge), a(Of::Others), a(Of::Rest), h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::Scene), 0, 0};
+    p.rays = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Work), a(Of::Edge), a(Of::Others), a(Of::Rest), h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::OpenA), h(Of::OpenB), h(Of::Scene), 0, 0};
     if (n.inputs[Scenes].size() > 1)
       p.rays.moving = handle(SlotRef::input(Scenes, first(Scenes, 1))), p.rays.still = handle(SlotRef::input(Scenes, first(Scenes, 2)));
-    if (key) p.rays.light = p.rays.rest = 0;
+    if (key) p.rays.light = p.rays.a = p.rays.b = p.rays.rest = 0;
     bytes = sizeof(Push);
   }
   const bool glass = n.params[kThrough].hash != ir::Hash{};
@@ -438,7 +444,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   const float opacity = form == Form::Key ? 1 : n.params[kOpacity].f[0];
   f.rays = opacity < .5f ? std::min(quality.shared, 2u) : quality.shared;
   f.own = std::clamp(U(std::ceil(float(quality.own) * opacity)), std::min(4u, quality.own), quality.own);
-  f.room = form == Form::Key ? U((c.sizes.output_bytes[0][KeyRest] / 4 - (A(view.width) * view.height + 3) / 4 * 4) / 4) : U(c.sizes.output_bytes[0][view3d::AroundRest] / 8);
+  f.room = form == Form::Key ? U((c.sizes.output_bytes[0][KeyRest] / 4 - (A(view.width) * view.height + 3) / 4 * 4) / kKeptWords) : U(c.sizes.output_bytes[0][view3d::AroundRest] / view3d::kAroundBytes);
   f.list = U((c.sizes.slots[U(Of::Own)] - kOwnHead) / 8);
   put_points(f);
   std::byte* to = c.stream[0].data();
@@ -664,7 +670,8 @@ void register_sky(Registry& r) {
   };
   Component rest;
   rest.name = "rest", rest.kind = gpu::SlotKind::Bytes, rest.record_bytes = 4, rest.defined_by = "k";
-  require(r.add_form({kKeyForm, {texture("k", gpu::Format::RG32Uint, ""), texture("light", gpu::Format::RGBA16Float, "k"), rest}, "", false}, &error));
+  require(r.add_form({kKeyForm, {texture("k", gpu::Format::RG32Uint, ""), texture("light", gpu::Format::RGBA16Float, "k"),
+                                 texture("open", gpu::Format::RGBA8Unorm, "k"), texture("open 2", gpu::Format::RGBA8Unorm, "k"), rest}, "", false}, &error));
   for (const Form form : {Form::Key, Form::Moving, Form::Frame}) {
     const bool key = form == Form::Key;
     NodeKind k;

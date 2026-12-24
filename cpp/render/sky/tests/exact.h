@@ -13,7 +13,7 @@
 namespace palladion::render::sky::test {
 
 struct ExactPush {
-  std::uint64_t frame, lists, own, work, turn, others, rest, k, s, more, light, scene, moving, still;
+  std::uint64_t frame, lists, own, work, turn, others, rest, k, s, more, light, a, b, scene, moving, still;
 };
 static_assert(sizeof(ExactPush) == check::push::check::g::size);
 
@@ -24,7 +24,7 @@ inline void register_exact(graph::Registry& r, std::uint32_t rays) {
   using U = std::uint32_t;
   using enum gpu::Access;
   const U turns = std::max(rays / 64, 1u);
-  enum Use : U { Values, K, S, More, Others, Scene, Work, Light, Rest };
+  enum Use : U { Values, K, S, More, Others, Scene, Work, Light, OpenA, OpenB, Rest };
   Implementation i;
   i.kind = kSkyLight, i.id = exact_group(rays);
   i.classes = {gpu::DeviceClass::VulkanCore};
@@ -43,16 +43,17 @@ inline void register_exact(graph::Registry& r, std::uint32_t rays) {
       use(SlotRef::own(0), Read);
       for (const U c : {view3d::SurfacesK, view3d::SurfacesS, view3d::SurfacesMore, view3d::SurfacesRest}) use(SlotRef::input(0, 0, c), Read);
       use(SlotRef::input(1, 0), Read), use(SlotRef::own(3), t ? ReadWrite : Write);
-      if (t + 1 == turns) use(SlotRef::output(Port::Main, 0), Write), use(SlotRef::output(Port::Main, 1), Write);
+      if (t + 1 == turns)
+        for (const U part : {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB, view3d::AroundRest}) use(SlotRef::output(Port::Main, part), Write);
       f.passes.push_back(std::move(p));
     }
     return f;
   };
   const auto room = [](const SizeContext& c) { return std::uint64_t(c.width) * c.height; };  // of the other surfaces
-  x.outputs = [room](const SizeContext& c) { return std::vector<std::vector<std::uint64_t>>{{0, room(c) * 8}}; };
+  x.outputs = [room](const SizeContext& c) { return std::vector<std::vector<std::uint64_t>>{{0, 0, 0, room(c) * view3d::kAroundBytes}}; };
   x.sizes = [room](const SizeContext& c) {
     Sizes s;
-    s.slots = {frame_bytes(*c.nodes[0], *regions::FrameContext::from(c.frame).producers.view), 64, 64, 64 * room(c)};
+    s.slots = {frame_bytes(*c.nodes[0], *regions::FrameContext::from(c.frame).producers.view), 64, 64, 128 * room(c)};
     return s;
   };
   x.cpu = [](const CpuContext& c) { put_frame(c, kQualities[0]); };
@@ -64,7 +65,7 @@ inline void register_exact(graph::Registry& r, std::uint32_t rays) {
     ExactPush p{};
     p.frame = address(Values), p.k = handle(K), p.s = handle(S), p.more = handle(More), p.others = address(Others), p.scene = handle(Scene), p.work = address(Work);
     p.turn = c.template_index | (turns - 1) << 16;
-    if (c.template_index + 1 == turns) p.light = handle(Light), p.rest = address(Rest);
+    if (c.template_index + 1 == turns) p.light = handle(Light), p.a = handle(OpenA), p.b = handle(OpenB), p.rest = address(Rest);
     e->dispatch(c.pipelines[c.nodes[0]->params[0].hash != ir::Hash{}], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();
   };

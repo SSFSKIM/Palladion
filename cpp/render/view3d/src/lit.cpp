@@ -44,24 +44,25 @@ U shares_where(const scene::Scene3& s) {
 
 namespace lit_step {
 namespace {
-// lit.slang's.
+// lamps_of.slang's.
+struct Round {  // LitRound there
+  Bytes rest = 0, part = 0, a = 0, b = 0;  // an address, handles; 0: all of it arrives
+  U room = 0, pad = 0;                     // records of the first
+};
 struct Lit {
   Bytes camera = 0;
   U lamps = 0, kinds = 0;
   float depth[2]{};
   Surfaces surfaces;
   LampShares shares;
-  Bytes around_rest = 0, around_first = 0;  // an address, a handle; 0: all of it arrives
-  U around_room = 0, pad[3]{};              // records of the first
+  Round around;
+  U pad[2]{};
 };
 static_assert(sizeof(Lit) == kLitWords * sizeof(Bytes));
 struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces)
   Surfaces surfaces[2];
   LampShares shares[2];
-  struct {
-    Bytes rest = 0, first = 0;
-    U room = 0, pad = 0;
-  } around[2];
+  Round around[2];
 };
 static_assert(sizeof(FrontLit) == kFrontWords * sizeof(Bytes));
 constexpr U kFront = 1u << 8;  // of Lit::kinds: its class 0, and the next bit its class 1
@@ -73,7 +74,7 @@ std::vector<U> classes(const FrameData& f) {
     if (!f.front(glass != 0).empty()) out.push_back(glass);
   return out;
 }
-constexpr U kSeen[] = {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}, kShare[] = {LampSharesLight, LampSharesRest}, kRound[] = {AroundLightPart, AroundRest};
+constexpr U kSeen[] = {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}, kShare[] = {LampSharesLight, LampSharesRest}, kRound[] = {AroundLightPart, AroundA, AroundB, AroundRest};
 
 void read(PassTemplate& pass, const NodeShape& node, U port, std::span<const U> components, U stage) {
   if (port >= node.inputs.size()) return;  // engine.lit3d.wide's has no fifth
@@ -160,7 +161,10 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     return Surfaces{e.address(use(port, k, SurfacesRest)), e.handle(use(port, k, SurfacesK)), e.handle(use(port, k, SurfacesS)), e.handle(use(port, k, SurfacesMore))};
   };
   const auto bytes_of = [&](U at) { return c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + at].slot].bytes; };
-  const auto room = [&](U port, U k) { return U(bytes_of(use(port, k, AroundRest)) / 8); };
+  const auto round = [&](U port, U k) {
+    const U rest = use(port, k, AroundRest);
+    return Round{e.address(rest), e.handle(use(port, k, AroundLightPart)), e.handle(use(port, k, AroundA)), e.handle(use(port, k, AroundB)), U(bytes_of(rest) / kAroundBytes)};
+  };
   const auto shares = [&](U port, U first, U nodes) {  // no more than `refusal` lets by
     LampShares out;
     out.room = nodes ? std::numeric_limits<U>::max() : 0;
@@ -174,7 +178,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   };
   if (!in.at(Seen).empty()) lit.surfaces = surfaces(Seen, 0);
   lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
-  if (!in.at(AllRound).empty()) lit.around_rest = e.address(use(AllRound, 0, AroundRest)), lit.around_first = e.handle(use(AllRound, 0, AroundLightPart)), lit.around_room = room(AllRound, 0);
+  if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
   std::vector<Bytes> words(head_words(*c.nodes.front()));
   if (const U fronts = in.size() > Front ? U(in[Front].size()) : 0) {
     FrontLit front;
@@ -185,7 +189,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
       lit.kinds |= kFront << glass;
       front.surfaces[glass] = surfaces(Front, k);
       front.shares[glass] = shares(FrontShares, k * each, each);
-      if (!in.at(FrontAround).empty()) front.around[glass] = {e.address(use(FrontAround, k, AroundRest)), e.handle(use(FrontAround, k, AroundLightPart)), room(FrontAround, k)};
+      if (!in.at(FrontAround).empty()) front.around[glass] = round(FrontAround, k);
     }
     std::memcpy(words.data(), &front, sizeof front);
   }
@@ -208,9 +212,11 @@ void register_lit_kind(Registry& r) {
   require(r.add_form({.id = kLampSharesForm, .components = {light, rest}, .rounding = "", .lies_as_inputs = true}, &error));
   Component first;
   first.name = "light", first.format = gpu::Format::RGBA16Float, first.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
-  Component others;
-  others.name = "rest", others.kind = gpu::SlotKind::Bytes, others.record_bytes = 8, others.defined_by = "light";
-  require(r.add_form({.id = kAroundForm, .components = {first, others}, .rounding = "", .lies_as_inputs = true}, &error));
+  Component a, b, others;
+  a.name = "open", a.format = gpu::Format::RGBA8Unorm, a.usage = first.usage, a.defined_by = "light";
+  b = a, b.name = "open 2";
+  others.name = "rest", others.kind = gpu::SlotKind::Bytes, others.record_bytes = kAroundBytes, others.defined_by = "light";
+  require(r.add_form({.id = kAroundForm, .components = {first, a, b, others}, .rounding = "", .lies_as_inputs = true}, &error));
   NodeKind k;
   k.id = kLit;
   k.stage = view->stage, k.conversion = view->conversion;

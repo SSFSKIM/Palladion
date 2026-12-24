@@ -11,6 +11,13 @@
 #endif
 struct AroundLight { float4 overhead, horizon, ground, fill, lean; };  // the last: ir::FillValue's
 
+// Where a view's Rounds are (sky/parts.slang).
+struct LitRound {
+    uint4* rest;   // 0: all of the light arrives
+    DescriptorHandle<Texture2D<float4>> part, a, b;
+    uint room, pad;  // records of `rest`
+};
+
 // Lies before the view's Shaded, and is written with it (addresses.slang; lit_step::head).
 struct Lit {
     SurfaceCamera* camera;  // the lamps follow it, then the AroundLight if there is light from all round, then the lobes'
@@ -20,26 +27,37 @@ struct Lit {
     float2 depth;           // the raster's depth of a surface: x + y / its depth, or x + y * its depth where nothing is in perspective
     Surfaces surfaces;
     LampShares shares;
-    uint2* aroundRest;      // how much of the light from all round arrives (sky/parts.slang); 0: all of it
-    DescriptorHandle<Texture2D<float4>> aroundFirst;
-    uint aroundRoom, pad0, pad1, pad2;  // records of `aroundRest`
+    LitRound around;        // how much of the light from all round arrives
+    uint pad0, pad1;
 };
 #ifdef VIEW_ALL_ROUND
-// Of a pixel's surface past the room for the others, whose frame is drawn again, nothing is known.
-float4 aroundIn(uint2* rest, uint room, uint index) { return index < room ? aroundOf(rest[index]) : 0.0; }
+Round allArrives(float up) {
+    Round o = { float4(openSky(up), 1.0), { float4(kAllOpen, 0, 0, 0), 0.0 } };
+    return o;
+}
+// Of surface `index` of pixel `p`, whose normal's z is `even`; an image leans it to `up`. Of one past the room for the others,
+// whose frame is drawn again, nothing is known.
+Round roundIn(LitRound at, int2 p, uint index, bool leans, float even, float up) {
+    if (uint64_t(at.rest) == 0u) return allArrives(up);
+    Round o = (Round)0;
+    if (index == kFirstSurface) {
+        const int3 t = int3(p, 0);
+        o.part = at.part.Load(t), o.opens = opensOf(at.a.Load(t), at.b.Load(t));
+    } else if (index < at.room) {
+        const uint4 r = at.rest[index];
+        o.part = aroundOf(r.xy), o.opens = opensOf(r.zw);
+    }
+    if (leans) o.part = leantSky(o.part, even, up);
+    return o;
+}
 #endif
 Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Lit))); }
 // The nearest transparent surfaces and what arrives at them, by a draw's class: 1 for one of glass (kFlagGlass). Lies before
 // the Lit where that has either's bit.
-struct FrontRound {
-    uint2* rest;  // 0: all of the light from all round arrives
-    DescriptorHandle<Texture2D<float4>> first;
-    uint room, pad;  // records of `rest`
-};
 struct FrontLit {
     Surfaces surfaces[2];
     LampShares shares[2];
-    FrontRound around[2];
+    LitRound around[2];
 };
 static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
@@ -48,19 +66,20 @@ static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun | 1u << kL
 interface IArriving {
     float share(uint lamp);
 #ifdef VIEW_ALL_ROUND
-    float4 around(Lit* lit, float up);
+    Round around(Lit* lit, float up);
 #endif
 }
 struct AllArrives : IArriving {
     float share(uint lamp) { return 1.0; }
 #ifdef VIEW_ALL_ROUND
-    float4 around(Lit* lit, float up) { return float4(openSky(up), 1.0); }
+    Round around(Lit* lit, float up) { return allArrives(up); }
 #endif
 }
 
 #ifdef VIEW_ALL_ROUND
 // The sky and the fill, of which `part` arrives. The mirrored part of the sky is darkened as the whole of the sky is.
-float3 allRound(AroundLight* c, Scattering s, Lobe lobe, float4 part) {
+float3 allRound(AroundLight* c, Scattering s, Lobe lobe, Round round) {
+    const float4 part = round.part;
     const float3 even = c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z;
     const float3 mirrored = skyLight(s, lobe, c->overhead.rgb, c->horizon.rgb, c->ground.rgb).mirrored;
     const float3 fill = c->fill.rgb * max(1.0 + dot(c->lean.xyz, s.normal), 0.0);
@@ -86,7 +105,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 env, float open, A
     }
     float3 light = s.emitted;
 #ifdef VIEW_ALL_ROUND
-    if (round) light += allRound(around, s, lobe, arriving.around(lit, s.normal.z) * open);
+    if (round) light += allRound(around, s, lobe, arriving.around(lit, s.normal.z)) * open;
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();
     for (uint k = 0; k < lit->lamps; ++k) {

@@ -5,7 +5,9 @@
 #include <cmath>
 #include <cstring>
 #include <numbers>
+#include <span>
 #include <stdexcept>
+#include <vector>
 
 namespace palladion::render::sky {
 namespace {
@@ -162,8 +164,47 @@ view3d::SurfaceCamera every(std::uint32_t by, view3d::SurfaceCamera c, std::uint
   return c;
 }
 
-void put_points(Frame& f) {
+namespace {
+// parts.slang's opensAlong.
+constexpr std::size_t kSums = 8;
+std::array<double, kSums> opens_along(const std::array<double, 3>& w) {
+  const auto [x, y, z] = w;
+  const double r = std::numbers::sqrt2, third = 5 * z * z - 1;
+  return {r * .28209479177387814, r * .4886025119029199 * x, r * .4886025119029199 * y, r * .31539156525252 * (3 * z * z - 1),
+          r * .5462742152960396 * (x * x - y * y), r * 1.0925484305920792 * x * y, r * .45704579946446577 * x * third, r * .45704579946446577 * y * third};
+}
+// The weights nearest to those of a sum over the half sphere, a low way's no more than 20, that give the functions' own sums:
+// all of the first's, none of the others'.
+void weigh(std::span<SkyPoint> of, std::span<const std::array<double, 3>> ways) {
+  std::vector<std::array<double, kSums>> says(of.size());
+  std::vector<double> start(of.size());
+  std::array<std::array<double, kSums + 1>, kSums> m{};  // what is asked of each function's multiple
+  m[0][kSums] = 2 * std::numbers::pi * opens_along({0, 0, 1})[0];
+  for (std::size_t k = 0; k < of.size(); ++k) {
+    says[k] = opens_along(ways[k]);
+    start[k] = std::min(std::numbers::pi / std::max(ways[k][2], 1e-6), 20.);
+    for (std::size_t a = 0; a < kSums; ++a) {
+      m[a][kSums] -= says[k][a] * start[k] / double(of.size());
+      for (std::size_t b = 0; b < kSums; ++b) m[a][b] += says[k][a] * says[k][b] * start[k] / double(of.size());
+    }
+  }
+  for (std::size_t a = 0; a < kSums; ++a) {  // positive definite: no row need be looked for
+    for (std::size_t b = 0; b < kSums; ++b) {
+      if (b == a) continue;
+      const double by = m[b][a] / m[a][a];
+      for (std::size_t c = a; c <= kSums; ++c) m[b][c] -= by * m[a][c];
+    }
+  }
+  for (std::size_t k = 0; k < of.size(); ++k) {
+    double more = 0;
+    for (std::size_t a = 0; a < kSums; ++a) more += says[k][a] * m[a][kSums] / m[a][a];
+    of[k].weight = float(start[k] * (1 + more));
+  }
+}
+std::array<SkyPoint, kPoints> points() {
   static_assert(std::size(kPoints4) == kPoints);
+  std::array<SkyPoint, kPoints> out{};
+  std::array<std::array<double, 3>, kPoints> ways;
   for (std::uint32_t k = 0; k < kPoints; ++k) {
     const auto part = [&](int i) { return double(kPoints4[k][i]) / (1 << 24); };
     // The unit square onto the disc, neighbours staying so (Shirley and Chiu), and up from there: by the cosine.
@@ -171,11 +212,20 @@ void put_points(Frame& f) {
     constexpr double kQuarter = std::numbers::pi / 4;
     const bool wide = std::abs(x) > std::abs(y);
     const double r = wide ? x : y, turn = x == 0 && y == 0 ? 0 : wide ? kQuarter * (y / x) : 2 * kQuarter - kQuarter * (x / y);
-    SkyPoint& p = f.point[k];
-    p = {};
-    p.way[0] = float(r * std::cos(turn)), p.way[1] = float(r * std::sin(turn)), p.way[2] = float(std::sqrt(std::max(1 - r * r, 0.0)));
+    ways[k] = {r * std::cos(turn), r * std::sin(turn), std::sqrt(std::max(1 - r * r, 0.0))};
+    SkyPoint& p = out[k];
+    for (int a = 0; a < 3; ++a) p.way[a] = float(ways[k][a]);
     p.x = float(part(2) - .5), p.y = float(part(3) - .5);
   }
+  constexpr std::size_t kEach = 64;
+  for (std::size_t k = 0; k < kPoints; k += kEach) weigh(std::span(out).subspan(k, kEach), std::span(ways).subspan(k, kEach));
+  return out;
+}
+}  // namespace
+
+void put_points(Frame& f) {
+  static const auto all = points();
+  std::ranges::copy(all, f.point);
 }
 
 view3d::Takes taken_by(const scene::Scene3& s) {

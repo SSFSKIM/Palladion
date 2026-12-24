@@ -16,7 +16,7 @@ inline constexpr std::uint32_t kMoved = 1, kOpen = 2, kParts = 4, kFront = 8;  /
 inline constexpr std::uint32_t kNowBy = 2;  // what moves is asked about at every second pixel each way
 
 struct SkyPoint {
-  float way[3], x, y, pad[3];
+  float way[3], x, y, weight, pad[2];
 };
 static_assert(sizeof(SkyPoint) == 32);
 struct KeyPlace {
@@ -49,6 +49,8 @@ KeyPlace key_place(const scene::KeyView&, std::uint32_t width, std::uint32_t hei
 KeyPlace place_of(const view3d::SurfaceCamera&);
 /// The camera whose pixels have their middles where every `by`th of another's has its own, `width` by `height`.
 view3d::SurfaceCamera every(std::uint32_t by, view3d::SurfaceCamera, std::uint32_t width, std::uint32_t height);
+/// The directions that a surface asks, by the cosine, with parts.slang's functions weighted so that 64 in a row give an open
+/// surface's sums exactly.
 void put_points(Frame&);
 /// The bytes of a node's first slot.
 std::size_t frame_bytes(const graph::Node&, const view3d::FrameData&);

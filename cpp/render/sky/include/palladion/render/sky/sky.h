@@ -44,11 +44,11 @@ namespace palladion::render::sky {
 
 /// A key view's product. Inputs: the key view's surfaces (view3d::key_surfaces) and the structure of what stands still.
 ///   k      RG32Uint     a pixel's first surface, as engine.surfaces' k
-///   light  RGBA16Float  what arrives there, as view3d::kAroundForm's
-///   rest   words        by pixel, where its other surfaces begin; then those, k and light, four words each
+///   light, open, open 2  what arrives there, as view3d::kAroundForm's
+///   rest   words        by pixel, where its other surfaces begin; then those, k and all of that, six words each
 inline constexpr char kKeyLight[] = "engine.key_light";
-inline constexpr char kKeyForm[] = "key_light.v1";
-enum KeyComponent : std::uint32_t { KeyK, KeyLightPart, KeyRest };
+inline constexpr char kKeyForm[] = "key_light.v2";
+enum KeyComponent : std::uint32_t { KeyK, KeyLightPart, KeyA, KeyB, KeyRest };
 /// Of what moves in a view, in view3d::kAroundForm, its raster half the view's: what it takes from a still surface near it,
 /// or what arrives at a moving one, as the part of each light that an open surface there has. Inputs: the view's surfaces,
 /// and the structures of all that is in the light's way (rays::Casters::Choice::blockers), of what moves of it and of what

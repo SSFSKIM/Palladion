@@ -11,11 +11,7 @@ struct Arriving : IArriving {
     bool leans;  // an image leans the surface from its normal
     float share(uint lamp) { return lampArrives(shares, p, at, lamp); }
 #ifdef VIEW_AROUND
-    float4 around(Lit* lit, float up) {
-        if (uint64_t(lit->aroundRest) == 0u) return float4(openSky(up), 1.0);
-        const float4 part = at.index == kFirstSurface ? lit->aroundFirst.Load(int3(p, 0)) : aroundIn(lit->aroundRest, lit->aroundRoom, at.index);
-        return leans ? leantSky(part, at.normal.z, up) : part;
-    }
+    Round around(Lit* lit, float up) { return roundIn(lit->around, p, at.index, leans, at.normal.z, up); }
 #endif
 };
 

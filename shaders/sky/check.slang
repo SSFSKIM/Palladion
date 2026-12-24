@@ -1,6 +1,7 @@
 //! targets spirv
 // The light from all round of every surface by many rays of its own, for the tests and for pictures to compare with: a
-// dispatch asks 64 more of each. Which one it is, is in `edge`; the sums are in `work`, two a surface.
+// dispatch asks 64 more of each, and for its Opens 64 of its own, evenly over the half sphere. Which one it is, is in `edge`;
+// the sums are in `work`, four a surface.
 #include "around.slang"
 float4 many(uint n, uint2 px, uint k) {  // evenly over four dimensions, set aside anew in each surface
     uint h = px.x * 0x9e3779b1u ^ px.y * 0x85ebca77u ^ k * 0xc2b2ae3du;
@@ -69,10 +70,12 @@ void csExact(uint3 id : SV_DispatchThreadID) {
     for (uint k = 0; k < x.count; ++k) {
         const Surface s = surfaceIn(x, p, k);
         float4 a = 0.0, b = 0.0;
-        if (first != 0u) a = asfloat(g.work[workAt(p, s.index)]), b = asfloat(g.work[betweenAt(p, s.index)]);
+        Opens opens = (Opens)0;
+        const uint at = workAt(p, s.index), then = betweenAt(p, s.index);
+        if (first != 0u) a = asfloat(g.work[at]), b = asfloat(g.work[then]), opens.a = asfloat(g.work[besides() + at]), opens.b = asfloat(g.work[besides() + then]);
         if (s.lit) {
             const Spot spot = spotOf(id.xy, s);
-            const float3x3 axes = framed(spot.normal);
+            const float3x3 axes = openFrame(spot.normal);
             for (uint n = 0; n < 64u; ++n) {
                 const float4 u = many(first * 64u + n, id.xy, k);
                 const float r = sqrt(u.x), t = 6.28318531 * u.y;
@@ -83,12 +86,22 @@ void csExact(uint3 id : SV_DispatchThreadID) {
                 const float3 band = bands(way.z);
                 a += float4(band * got.x, got.y), b += float4(band, 1.0);
             }
+            for (uint n = 0; n < 64u; ++n) {
+                const float4 u = many(first * 64u + n, id.xy, k + 8u);
+                const float r = sqrt(1.0 - u.x * u.x), t = 6.28318531 * u.y;
+                const float3 about = float3(r * cos(t), r * sin(t), u.x), way = mul(about, axes);
+                float open = (a.x + a.y + a.z) / max(b.x + b.y + b.z, 1.0);  // under the plane as elsewhere
+                if (dot(way, spot.flat) > 0.0) {
+                    const float2 aside = (u.zw - .5) * spot.wide;
+                    open = gets(spot.at + spot.across * aside.x + spot.down * aside.y + spot.flat * spot.off, way).x;
+                }
+                opens = plus(opens, opensAlong(about), 6.28318531 * open);
+            }
         }
-        g.work[workAt(p, s.index)] = asuint(a), g.work[betweenAt(p, s.index)] = asuint(b);
+        g.work[at] = asuint(a), g.work[then] = asuint(b), g.work[besides() + at] = asuint(opens.a), g.work[besides() + then] = asuint(opens.b);
         if (first != last) continue;
         const float few = 1e-4;  // a light that no way above the plane goes to follows the others
         const float4 light = s.lit ? float4(openSky(s.normal.z) * saturate((a.xyz + few * (a.x + a.y + a.z)) / max(b.xyz + few * (b.x + b.y + b.z), 1e-9)), saturate(a.w / max(b.w, 1e-6))) : 0.0;
-        if (s.index == kFirstSurface) setLight(p, light);
-        else g.rest[s.index] = packAround(light);
+        setProduct(p, s.index, light, times(opens, 1.0 / float((last + 1u) * 64u)));
     }
 }
