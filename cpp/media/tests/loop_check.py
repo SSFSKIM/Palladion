@@ -428,8 +428,10 @@ def main() -> int:
         for flags, drawn_as in (("--shutter-steps 4", "4/180"), ("--shutter-angle 90", "8/90" + "/two" * by_views)):
             encode, _, shown, _ = shots[flags]
             moving = np.any(shown != sharp, axis=(1, 2, 3))
-            hold(encode["kept"] == 0 and shown.tobytes() == programs(drawn_as) and moving[10:80].all() and not moving[90:].any(),
-                 f"{flags}: drawn as {drawn_as}, and the picture of no blur where nothing moves")
+            hold(encode["kept"] == 0, f"{flags}: no chunk of another shutter is taken for its own ({encode['kept']})")
+            hold(shown.tobytes() == programs(drawn_as), f"{flags}: the bytes of the loop's own program, drawn as {drawn_as}")
+            hold(moving[10:80].all() and not moving[90:].any(), f"{flags}: blurred where something moves, and the picture of no blur where "
+                 f"nothing does (other: {np.flatnonzero(moving[90:])[:5] + 90})")
         _, eight, _, _ = blurred("--shutter-angle", "90", "--shutter-steps", "8")
         hold((eight == shots["--shutter-angle 90"][1]) != by_views, "an angle alone and eight plain steps of it: "
              + ("each its own chunks" if by_views else "one video"))
