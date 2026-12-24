@@ -1,6 +1,6 @@
 # What a film claims, and on what grounds
 
-Format page for the ledger's row "What a number stands for" (root `H5`). Settled 2026-12-25 by the schema's owner, from `science-animation`'s list of 58 things that a viewer of its four shots could take as true. Status: **settled, not built.** `C8-lint-review` builds it with its first reader; the words are `C3-Manim-Advisor`'s, open.
+Format page for the ledger's row "What a number stands for" (root `H5`). Settled 2026-12-25 by the schema's owner, from `science-animation`'s list of 70 things that a viewer of its four shots could take as true. Status: **settled, not built.** `C8-lint-review` builds it with its first reader; the words are `C3-Manim-Advisor`'s, open.
 
 ## What it is for
 
@@ -8,7 +8,7 @@ Whoever makes a science film knows, while making it, which things are measured, 
 
 Filling it in on paper showed what `H5`'s own list lacks:
 
-- **"Changed by" was the field used most.** Sixteen of the 58 are measured or computed and then altered by a known amount: time slowed 83 million times, a colour difference drawn 1.4 times as strong, an aurora 2.5 times too high. Without it an honest film files a measured thing as staged, or keeps silent.
+- **"Changed by" was the field used most.** About twenty of the 70 are measured or computed and then altered by a known amount: time slowed 83 million times, a colour difference drawn 1.4 times as strong, an aurora 2.5 times too high. Without it an honest film files a measured thing as staged, or keeps silent.
 - **How something is known has more than two answers.** A protein's two shapes are measured, and the way between them is not.
 
 ## The record
@@ -41,6 +41,8 @@ table Claim {
 ```
 
 - **It lies beside the scene and points into it,** so no node and no column gets a field for it, and it enters no key. When a claim is on screen follows from its nodes.
+- **One thing may stand on two grounds:** the solar wind's path is computed and its look staged; an aurora's place is computed, its height and brightness are not. That is two claims about one subject, so the review page groups its list by subject, or a reader sees a contradiction.
+- **States shown as a movement.** Pictures that are each computed for their own instant, run together as if one thing moved, are `Computed` with a line in `changed` ("shown as a movement; the model has no time"), and not `Between`, whose ends are measured. The guide gives it as an example, since viewers misread exactly this.
 - **Texts and no numbers,** since people and agents read them and nothing computes with them.
 - **Nothing is refused.** A measured or computed claim without a source or a model stands in the review page's list as open. Whether a claim is *true* is judged by whoever reviews the film.
 
