@@ -65,7 +65,7 @@ def test_a_variable_of_the_function_that_made_the_scene_is_named_too(monkeypatch
     things, wire = named(night())
     assert kinds(wire, things.nodes("moon")) == ["Circle"]
     monkeypatch.setattr("sys.argv", ["scene.py", "--at", "1"])
-    assert night()._made_in == (), "a script's variables are let go of where nothing asks for them"
+    assert night().made_in == (), "a script's variables are let go of where nothing asks for them"
 
 
 @pytest.mark.parametrize("text, why", [("clok", "no 'clok': is it clock"), ("nothing_like_it", "a variable of construct"),

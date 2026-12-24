@@ -74,7 +74,7 @@ class Things:
 
     def names(self) -> dict:
         found = {}
-        for frame in reversed(getattr(self.scene, "_made_in", ())):
+        for frame in reversed(getattr(self.scene, "made_in", ())):
             found |= frame.f_globals | frame.f_locals
         module = sys.modules.get(type(self.scene).__module__)  # of a scene that is a class
         return {**vars(module), **found, **vars(self.scene), **self._body}

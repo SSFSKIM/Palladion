@@ -113,7 +113,7 @@ class Scene:
         self._script = None
         self._early = None  # what starts `--at`'s frame once the plays reach it (`runner/early.py`)
         self._made_site = call_site()
-        self._made_in = script_frames()
+        self.made_in = script_frames()
         _drop_script(self)  # a new scene is a new script: another scene's script state answers none of it
         theme = current_theme()
         theme_aspect = Fraction(theme.pixel_width, theme.pixel_height)
