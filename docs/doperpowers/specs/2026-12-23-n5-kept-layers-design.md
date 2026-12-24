@@ -134,6 +134,23 @@ With clocks that fell below their hold at times, a zoom took 0.46 to 0.70 and tu
 
 At 4K with parts of 126: the overlay 2.1 at the median, a frame 4.6, 5.7 in the mean. The machine was shared, so single frames can be longer than they need. Pixels against the frames drawn anew, over 300 frames: 0.08 % differ by 5 codes of 255 or more, the most by 30.
 
+## Memory (2026-12-24)
+
+Read from the profiles of the same run, at parts of 126:
+
+| | 1080p | 4K |
+|---|---|---|
+| kept in the store at the most, all ten sizes of the zoom together | 1.3 GB | 2.6 GB |
+| taken by frames at the most, for the scratch of what they make (0.14 and 0.47 GB without layers) | **3.0 GB** | **8.9 GB** |
+| parts that the first frame makes | 41 | 114 |
+| laying them out on the host | 16 ms | 40 ms |
+| from the frame before to that frame, delivered | 122 ms | 255 ms |
+
+So the store was never the problem: it has a limit, an eighth of the device, gives the oldest up first, and gives nothing up that a frame in work wants. The scratch was. Each part was a producer unit of its own, and units share none; most of the frame's 100 ms outside the layout went to the driver, for allocating it. Two things cure that, and one bounds the rest:
+- **A frame's own unit writes all the parts it makes** (`graph::Form::together`, which the frame loop heeds in a master too, where other products keep units of their own because other frames wait for them). Then the parts are made one after another in one pack of scratch.
+- **Scratch in powers of two,** since the graph shares only slots that are equal in bytes. All sizes together then take at most twice the largest.
+- **A frame reads at most 1.5 GB of layers** (`read_layers`). Where it would take more, the largest are drawn in the frame. That is a function of the package, the frame and its size, and it leaves half of a 24 GB card's store to the frame beside it.
+
 ## Open, and what settles it
 
 | | |
@@ -142,8 +159,8 @@ At 4K with parts of 126: the overlay 2.1 at the median, a frame 4.6, 5.7 in the 
 | The host's count of the tiles that need room is 1.7 times what they take (1.0 to 4.0 by layer) | what makes it large: edges under opaque draws, and blurs that turn out smooth. The pack's own count comes back with the frame, so a layer that is made again after an eviction can ask for just that |
 | 9 cells of a spline at 1.5 cells a pixel, on a picture sharpened once (`cinematic-2d`'s test) | the same table; it would nearly halve memory and reads |
 | A zoom makes the layers again at each step of √2: `orbits` zooms 1 : 28 in 600 frames, about ten times | smaller parts, so that only what a frame sees is made; and leaving out what an opaque draw hides |
-| How much device memory layers may hold | a budget of their own, and the sizes that a zoom left behind given back (the advisor's, 2026-12-24): off by default until it is bounded and what is held is measured at 1080p and 4K |
-| What one picture alone pays (a preview, 0.1 s) | timed alone; it makes the parts that it sees, and could make only the cells that it sees, all layers in one run. Drawn anew it would be another picture than the video's frame, by a few codes at edges |
+| What a frame that makes its layers takes, with all of them in its own unit | the L4, `orbits` at 1080p and 4K: below, "Memory". Off by default until then |
+| What one picture alone pays (a preview, 0.1 s) | the same run: the first frame with layers, whose parts are all new. Drawn anew it would be another picture than the video's frame, by a few codes at edges |
 | Many layers made in one run of the passes | worth doing if first frames prove slow: the whole frame at that size takes 7 ms in one run, 14 in fourteen |
 | Layers under a draw that multiplies or screens, as a film's shadows do | the other draws' overlay would have to hold a factor by channel, not one; until then those layers are binned, as before |
 
