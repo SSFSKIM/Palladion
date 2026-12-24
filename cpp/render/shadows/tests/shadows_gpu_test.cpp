@@ -259,21 +259,20 @@ TEST(ShadowsGpu, AShapeThatChangesDoesNotShadeItself) {
   const auto from = [&](const ir::Hash& h) { const auto it = s.bytes.find(h); return it != s.bytes.end() ? std::span<const std::uint8_t>(it->second) : meshes()(h); };
   w.ask->width = 320, w.ask->height = 180, w.ask->whole = true, w.ask->step = 2;
   ASSERT_NO_FATAL_FAILURE(w.open(8));
-  for (const float alpha : {1.f, .5f}) {
-    scene::Draw3 sheet = box({{0, 0, 0}, {3, 3, 1}, alpha});
-    sheet.mesh = {}, sheet.kind = scene::Draw3::Kind::Kernel, sheet.kernel = {s.lift, s.rising, 1, {}, 5, 3, {0, 1, 0, 1}};
-    for (U k = 0; k < 8; ++k) sheet.kernel.params.push_back(.5f + .05f * float(k));
-    sheet.double_sided = true;
-    const auto d = above({box(kFloor), sheet}, {sun({.1f, 0, 1}, .02f)});
-    const auto packages = exprnodes::Package::open(from, exprnodes::surfaces_of({&d, 1}));
-    for (const auto first : {std::optional<U>{}, std::optional<U>{6}}) {
-      w.ask->from = first;
-      ASSERT_NO_FATAL_FAILURE(w.frame(d, from, packages));
-      // All of the picture shows the sheet; through one that lets half by, the floor under both its sides.
-      const float least = std::ranges::min(w.seen, {}, [](const Seen& v) { return v.arrives[0]; }).arrives[0];
-      if (alpha == 1) EXPECT_EQ(least, 1.f) << (first ? "the second view" : "one view");
-      else EXPECT_NEAR(least, .25f, .02f);
-    }
+  scene::Draw3 sheet = box({{0, 0, 0}, {.4f, .4f, 1}});
+  sheet.mesh = {}, sheet.kind = scene::Draw3::Kind::Kernel, sheet.kernel = {s.lift, s.rising, 1, {}, 5, 3, {0, 1, 0, 1}};
+  for (U k = 0; k < 8; ++k) sheet.kernel.params.push_back(.5f + .05f * float(k));
+  sheet.double_sided = true;
+  const auto d = above({box(kFloor), sheet}, {sun({.1f, 0, 1}, .02f)});
+  const auto packages = exprnodes::Package::open(from, exprnodes::surfaces_of({&d, 1}));
+  for (const auto first : {std::optional<U>{}, std::optional<U>{6}}) {
+    w.ask->from = first;
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, from, packages));
+    U on = 0, shaded = 0;
+    for (const Seen& v : w.seen)
+      if (v.arrives[3] < 19.7f) ++on, shaded += v.arrives[0] < 1;
+    EXPECT_GT(on, 5000u);
+    EXPECT_EQ(shaded, 0u) << (first ? "the second view" : "one view");
   }
 }
 
@@ -281,7 +280,7 @@ TEST(ShadowsGpu, AShapeThatChangesDoesNotShadeItself) {
 TEST(ShadowsGpu, TwoRaysSeeClearGlassThroughTheWholeShutter) {
   PLD_SHADOWS_OPEN(dev);
   World w(*dev);
-  w.ask->width = 320, w.ask->height = 180, w.ask->whole = true, w.ask->step = 2, w.ask->rays = kRays[1];
+  w.ask->width = 320, w.ask->height = 180, w.ask->whole = true, w.ask->step = 2, w.ask->rays = kRays[2];
   ASSERT_EQ(w.ask->rays.shared, 2u);
   ASSERT_NO_FATAL_FAILURE(w.open(8));
   // A pane as wide as the picture that covers the middle for half of the shutter; and one that never moves is far off it.

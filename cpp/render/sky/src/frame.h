@@ -12,7 +12,8 @@
 namespace palladion::render::sky {
 
 inline constexpr std::uint32_t kPoints = 256, kBoxes = 64, kMoments = rays::kMoments, kMostKeys = 2;
-inline constexpr std::uint32_t kMoved = 1, kOpen = 2;  // Frame::flags
+inline constexpr std::uint32_t kMoved = 1, kOpen = 2, kParts = 4;  // Frame::flags
+inline constexpr std::uint32_t kNowBy = 2;  // what moves is asked about at every second pixel each way
 
 struct SkyPoint {
   float way[3], x, y, pad[3];
@@ -32,12 +33,12 @@ struct Frame {
   view3d::SurfaceCamera camera;
   std::uint32_t rays, own, mask, room, list, keys, boxes, draws;
   float reach, weight;
-  std::uint32_t through, flags;
-  KeyPlace key[kMostKeys];
+  std::uint32_t through, flags, by, carry, pad[2];
+  KeyPlace key[kMostKeys], now;
   MoverBox box[kBoxes];
   SkyPoint point[kPoints];
 };
-static_assert(sizeof(Frame) == 112 + 256 + 4096 + 8192);
+static_assert(sizeof(Frame) == 128 + 384 + 4096 + 8192);
 
 /// The shutter's moments that a view of `step`, of `steps`, shows; or all.
 std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole);
@@ -45,7 +46,12 @@ std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole);
 std::vector<MoverBox> boxes_at(const scene::FrameDescription&, std::uint32_t step);
 /// A key view as a frame reads it, `width` by `height`.
 KeyPlace key_place(const scene::KeyView&, std::uint32_t width, std::uint32_t height);
+KeyPlace place_of(const view3d::SurfaceCamera&);
+/// The camera whose pixels have their middles where every `by`th of another's has its own, `width` by `height`.
+view3d::SurfaceCamera every(std::uint32_t by, view3d::SurfaceCamera, std::uint32_t width, std::uint32_t height);
 void put_points(Frame&);
+/// The bytes of a node's first slot.
+std::size_t frame_bytes(const graph::Node&, const view3d::FrameData&);
 /// All that a node's kernels read in its first slot, from its context; its third is the list of surfaces that ask alone.
 void put_frame(const graph::CpuContext&, const Quality&);
 /// By draw, what a translucent caster takes of the light that crosses a side of it: 1 << 20 for each half, 1 << 30 for all.

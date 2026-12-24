@@ -1774,6 +1774,42 @@ TEST(Verdict, AnOverflowPrivateToTheFrameCarriesOnlyWhatWasWrittenBeforeIt) {
   EXPECT_EQ(run.frames[0], frame);
 }
 
+// Records that lie as an input's do are no use over an input made again in another order, so a retry makes them again.
+TEST(Verdict, ARetryCarriesNothingThatLiesAsItsInputsDo) {
+  ExecOptions o;
+  o.lies_as_inputs = true;
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  ASSERT_EQ(u.judged.size(), 2u);
+  const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(cutoff(out[0]), std::optional<std::uint32_t>(1));
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  const Unit& r = rt.instance->units[0];
+  EXPECT_EQ(carried(r), std::set<std::string>{});
+  for (const char* made : {"t.fill#", "t.tint#"})
+    EXPECT_TRUE(std::ranges::any_of(r.labels.passes, [&](const std::string& l) { return l.starts_with(made); })) << made;
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+}
+
 // ---- A continued unit's CPU work ---------------------------------------------------------------------------------
 
 /// three_segments with t.stack writing a Stream slot from the CPU: its calls counted, its slot's bytes set by `bytes`

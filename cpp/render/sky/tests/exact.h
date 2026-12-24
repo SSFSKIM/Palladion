@@ -29,7 +29,7 @@ inline void register_exact(graph::Registry& r, std::uint32_t rays) {
   Implementation i;
   i.kind = kSkyLight, i.id = exact_group(rays);
   i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
-  i.forms = {view3d::kAroundForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {kKeyForm}}};
+  i.forms = {view3d::kAroundForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {kKeyForm}, {view3d::kAroundForm}, {view3d::kSurfacesForm}}};
   auto& x = i.exec;
   x.modules = {check::check(), check::check_glass()};
   for (const auto& m : x.modules) x.pipelines.push_back(gpu::ComputePipelineDesc{m, "csExact", "sky_light.exact"});
@@ -54,8 +54,7 @@ inline void register_exact(graph::Registry& r, std::uint32_t rays) {
   x.outputs = [room](const SizeContext& c) { return std::vector<std::vector<std::uint64_t>>{{0, room(c) * 8}}; };
   x.sizes = [room, turns](const SizeContext& c) {
     Sizes s;
-    const auto& view = *regions::FrameContext::from(c.frame).producers.view;
-    s.slots = {sizeof(Frame) + 4 * (view3d::chunk_draws(view).size() + view.source->scene3->draws.size()), 64, 64, 64 * room(c)};
+    s.slots = {frame_bytes(*c.nodes[0], *regions::FrameContext::from(c.frame).producers.view), 64, 64, 64 * room(c)};
     // Not what it takes, which no bound of a Mac's lets by at more than a few hundred lines.
     for (U t = 0; t < turns; ++t) rays::parts::count(s, "sky_light.exact." + std::to_string(t), 1, rays::parts::kPixel);
     return s;

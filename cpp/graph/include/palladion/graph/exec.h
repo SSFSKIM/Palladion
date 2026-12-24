@@ -122,6 +122,12 @@ struct Form {
   ///   - a retry carries no private one over from the attempt before it, and makes it again.
   /// Of a form whose every component is a Structure (Registry::add_form).
   bool names_inputs = false;
+  /// Its records lie where those of its producer's inputs do, and are read by their places. An input that is made again
+  /// may lay its own out in another order (a list that many threads add to at once), and after an overflow the inputs may
+  /// be made again though they were clean: they were sent with what failed. So a retry carries no product of the form from
+  /// the attempt before it, and makes it again over the inputs that it has. Between frames the kind says the same by its
+  /// reuse (Reuse::Frame).
+  bool lies_as_inputs = false;
   bool operator==(const Form&) const = default;
 };
 

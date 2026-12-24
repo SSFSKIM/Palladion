@@ -154,10 +154,10 @@ RayDesc rayOf(float3 from, float3 way, float far) {
     return r;
 }
 // Whether anything opaque stands in a way, and how far off the nearest does: the nearest and not any, so that an edge's
-// width does not hang on how the structure is laid out.
-bool stopped(CastScene scene, float3 from, float3 way, float far, uint mask, inout float hit) {
+// width does not hang on how the structure is laid out. Where nobody reads how far (`first`), the first one found ends it.
+bool stopped<let first : bool>(CastScene scene, float3 from, float3 way, float far, uint mask, inout float hit) {
     RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
-    q.TraceRayInline(scene, RAY_FLAG_NONE, mask, rayOf(from, way, far));
+    q.TraceRayInline(scene, first ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE, mask, rayOf(from, way, far));
     q.Proceed();
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return false;
     hit = q.CommittedRayT();
@@ -179,7 +179,7 @@ float letBy(CastScene glass, ShadowFrame* f, float3 from, float3 way, float far,
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const float t = q.CandidateTriangleRayT();
-            uint takes = ((uint*)(f + 1))[q.CandidateInstanceID()];
+            uint takes = ((uint*)(f + 1))[q.CandidateInstanceID() + q.CandidateGeometryIndex()];
             if (imaged(takes)) takes = takenAt(uint64_t(f), takes, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), wide.x + wide.y * t);
             if (takes == 0u) continue;
             if (takes >= kTakesAll) {
@@ -217,7 +217,8 @@ uint momentOf(CastPoint a) { return min(uint(a.moment * float(kMoments)), kMomen
 CastLamp lampAt(ShadowFrame* f, uint lamp, CastPoint a) { return f->lamp[f->turning != 0u ? kNodeLamps * momentOf(a) + lamp : lamp]; }
 // Which of the two scenes a ray asks.
 enum Asks { Both, Opaque, Glass };
-void ask<let what : Asks = Asks::Both>(CastScene scene, CastScene glass, ShadowFrame* f, uint lamp, Spot shown, CastPoint a, inout Asked o) {
+// `yes`: only whether the light arrives, and not `width` and `met`.
+void ask<let what : Asks = Asks::Both, let yes : bool = false>(CastScene scene, CastScene glass, ShadowFrame* f, uint lamp, Spot shown, CastPoint a, inout Asked o) {
     const CastLamp l = lampAt(f, lamp, a);
 #ifdef MOVES
     const uint mask = 1u << momentOf(a);
@@ -235,7 +236,7 @@ void ask<let what : Asks = Asks::Both>(CastScene scene, CastScene glass, ShadowF
 #ifdef GLASS
     opaque = opaque && f->solid != 0u;
 #endif
-    if (opaque && stopped(scene, from, dir, far - s.off, mask, hit)) v = 0.0;
+    if (opaque && stopped<yes>(scene, from, dir, far - s.off, mask, hit)) v = 0.0;
     else if (what != Asks::Opaque) {
         // Of the 64 points of a lamp neighbours are an eighth of its width apart.
         const float2 wide = float2(sqrt(min(dot(s.across, s.across), dot(s.down, s.down))), max(l.halfU, l.halfV) * .25 * (l.kind == kCastSun ? 1.0 : 1.0 / far));
