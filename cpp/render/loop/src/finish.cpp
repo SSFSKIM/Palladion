@@ -1,6 +1,7 @@
 #include "palladion/render/loop/finish.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -257,7 +258,9 @@ std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, 
     r.glow = e.handle(c.uses[use++][0]);
     r.smooth = c.device.samplerHandle({});
     r.glow_texel[0] = 1.f / float(grid[0]), r.glow_texel[1] = 1.f / float(grid[1]);
-    r.glow_cell = 1.f / float(d.cell);
+    r.glow_shift = U(std::countr_zero(d.cell));
+    const auto read = design_glow_read(d.cell);
+    std::memcpy(r.glow_read, read.data(), sizeof r.glow_read);
     r.flags |= kSpread;
   }
   if (s.grains) r.grain = e.address(c.uses[use++][0]);
@@ -579,7 +582,7 @@ abi::SpreadBlock design_spread(U width, U height, float bloom, float halation) {
   d.bloom = bloom, d.halation = halation;
   // The narrowest width takes a cell and an eighth to two and a quarter.
   d.cell = 2;
-  for (double at = 0.9; tall >= at; at *= 2) d.cell *= 2;
+  for (double at = 0.9; tall >= at && d.cell < 16; at *= 2) d.cell *= 2;
   for (int i = 0; i < 2; ++i) {
     d.grid[0][i] = std::int32_t(groups(d.extent[i], d.cell));
     d.grid[1][i] = std::int32_t(groups(U(d.grid[0][i]), 4));
@@ -598,6 +601,30 @@ abi::SpreadBlock design_spread(U width, U height, float bloom, float halation) {
   const double all[5] = {kBloomWidths[0].width, kBloomWidths[1].width, kBloomWidths[2].width, kHalationWidths[0].width, kHalationWidths[1].width};
   for (int i = 0; i < 5; ++i) d.across[i][0] = float(1 / std::sqrt(2 * std::max(all[i] * all[i] * unit - read, 0.05)));
   return d;
+}
+
+std::array<std::array<float, 4>, 16> design_glow_read(U px) {
+  std::array<std::array<float, 4>, 16> out{};
+  for (U i = 0; i < std::min(px, 16u); ++i) {
+    // Between the centres of cells k and k + 1.
+    const double at = (i + 0.5) / px - 0.5, k = std::floor(at), t = at - k;
+    const double w[4] = {spline3(t + 1), spline3(t), spline3(1 - t), spline3(2 - t)};
+    const double square = w[0] + w[2] + 4 * w[3], cube = -w[0] + w[2] + 8 * w[3];
+    const double l0 = std::round(256 * w[1] / (w[0] + w[1])), h0 = std::round(256 * w[3] / (w[2] + w[3]));
+    double least = 1e9, low = 0, high = 0, second = 0;
+    for (int m = -16; m <= 16; ++m)
+      for (int n = -16; n <= 16; ++n) {
+        const double l = (l0 + m) / 256, h = (h0 + n) / 256;
+        if (l < 0 || l > 1 || h < 0 || h > 1) continue;
+        const double b = (t + 1 - l) / (2 + h - l), a = 1 - b;
+        const double off = std::abs(a * (1 - l) + b * (1 - h) + 4 * b * h - square) + 0.1 * std::abs(-a * (1 - l) + b * (1 - h) + 8 * b * h - cube);
+        if (off < least) least = off, low = k - 1 + l, high = k + 1 + h, second = b;
+      }
+    // From the first texel's edge, past the pad, and just past the 256th for a sampler that cuts off where others round.
+    const double from = 0.5 + abi::kGlowPad + 1.0 / 2048;
+    out[i] = {float(low + from), float(high + from), float(second), 0};
+  }
+  return out;
 }
 
 GrainScale design_grain(U height) {

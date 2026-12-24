@@ -169,7 +169,7 @@ Light glow_gridded(U width, U height, const std::vector<U>& records, double bloo
   constexpr int kPad = 2;
   const double tall = height / 1080.0;
   int cell = 2;
-  for (double at = 0.9; tall >= at; at *= 2) cell *= 2;
+  for (double at = 0.9; tall >= at && cell < 16; at *= 2) cell *= 2;
   const int source = 4, from[2] = {over(int(width), source), over(int(height), source)};
   const int narrow[2] = {over(int(width), cell), over(int(height), cell)}, middle[2] = {over(narrow[0], 4), over(narrow[1], 4)}, wide[2] = {over(middle[0], 4), over(middle[1], 4)};
   const auto padded = [](const int (&n)[2]) { return Grid(n[0] + 2 * kPad, n[1] + 2 * kPad); };

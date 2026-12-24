@@ -9,7 +9,6 @@
 #include "../regions/overlay_record.slang"
 
 static const uint FINISH_LIGHT = 1u, FINISH_FILM = 2u, FINISH_SPREAD = 4u, FINISH_GRADE = 8u, FINISH_WIDE = 16u;
-static const int GLOW_PAD = 2;       // cells of the glow's grid past the picture's edge, on each side
 static const uint GRAIN_TILE = 256u;  // px
 static const uint GRAIN_BLOCK = 64u;
 
@@ -21,7 +20,7 @@ struct Finish {
     uint4* overlay;       // what is fixed to the frame, or null (overlay_record.slang)
     uint4* overlayTiles;
     float2 glowTexel;     // 1 / the glow's extent
-    float glowCell;       // 1 / px of a cell of its grid
+    uint glowShift;       // a cell of its grid is 1 << this many px
     uint flags;
     float bloom, level, contrast, pivot;
     float saturation, grainAmount, dither, peak;
@@ -30,6 +29,9 @@ struct Finish {
     uint2 pad;
     float4 toOutput[3];   // FINISH_WIDE: the matrix into the output's primaries, by row, and back
     float4 fromOutput[3];
+    // How a pixel reads the glow, by its place in its cell: the sampler's two reads along an axis, in cells from its own, and what
+    // the second counts for.
+    float4 glowRead[16];
 };
 
 float encodeOne(float x) {
@@ -46,21 +48,15 @@ float3 encodeLight(float3 v) { return float3(encodeOne(v.x), encodeOne(v.y), enc
 float3 decodeLight(float3 v) { return float3(decodeOne(v.x), decodeOne(v.y), decodeOne(v.z)); }
 float lumaOf(float3 v) { return (v.x * 0.2126 + v.y * 0.7152) + v.z * 0.0722; }
 
-// The glow's grid read by a cubic spline, in four of the sampler's reads: straight lines between its cells would show as bands.
-// A sampler places its read in 256ths of a cell. So they are chosen in 256ths, and what each counts for is chosen after them so
-// that the four together lie at the pixel to the last bit: else the glow would shake as its light moves.
+// The glow's grid read by a cubic spline, in four of the sampler's reads (GlowRead): straight lines between its cells would show
+// as bands.
 float3 glowAt(Finish f, uint2 xy) {
-    const float2 at = (float2(xy) + 0.5) * f.glowCell + float(GLOW_PAD);
-    const float2 cell = floor(at - 0.5) + 0.5, t = at - cell, u = 1.0 - t;
-    const float2 w0 = u * u * u * (1.0 / 6.0), w3 = t * t * t * (1.0 / 6.0);
-    const float2 w1 = 2.0 / 3.0 - t * t * (1.0 - 0.5 * t);
-    const float2 l = floor(w1 / (w0 + w1) * 256.0 + 0.5) * (1.0 / 256.0), h = floor(w3 / (1.0 - w0 - w1) * 256.0 + 0.5) * (1.0 / 256.0);
-    const float2 b = (t + 1.0 - l) / (2.0 + h - l), a = 1.0 - b;
-    // Just past the 256th, for a sampler that cuts off where others round.
-    const float2 low = (cell - 1.0 + l + 1.0 / 2048.0) * f.glowTexel, high = (cell + 1.0 + h + 1.0 / 2048.0) * f.glowTexel;
-    const float3 top = f.glow.SampleLevel(f.smooth, low, 0).rgb * a.x + f.glow.SampleLevel(f.smooth, float2(high.x, low.y), 0).rgb * b.x;
-    const float3 bottom = f.glow.SampleLevel(f.smooth, float2(low.x, high.y), 0).rgb * a.x + f.glow.SampleLevel(f.smooth, high, 0).rgb * b.x;
-    return top * a.y + bottom * b.y;
+    const uint2 cell = xy >> f.glowShift, in_ = xy - (cell << f.glowShift);
+    const float4 x = f.glowRead[in_.x], y = f.glowRead[in_.y];
+    const float2 low = (float2(cell) + float2(x.x, y.x)) * f.glowTexel, high = (float2(cell) + float2(x.y, y.y)) * f.glowTexel;
+    const float3 top = f.glow.SampleLevel(f.smooth, low, 0).rgb * (1.0 - x.z) + f.glow.SampleLevel(f.smooth, float2(high.x, low.y), 0).rgb * x.z;
+    const float3 bottom = f.glow.SampleLevel(f.smooth, float2(low.x, high.y), 0).rgb * (1.0 - x.z) + f.glow.SampleLevel(f.smooth, high, 0).rgb * x.z;
+    return top * (1.0 - y.z) + bottom * y.z;
 }
 
 float3 graded(Finish f, float3 x) {

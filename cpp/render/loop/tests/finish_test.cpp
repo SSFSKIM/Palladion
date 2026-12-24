@@ -64,6 +64,28 @@ TEST(Finish, EverySpreadHasAllOfItsLightAndItsWidth) {
   }
 }
 
+TEST(Finish, APixelReadsTheGlowWhereItLies) {
+  for (const U px : {2u, 4u, 8u, 16u}) {
+    const auto reads = design_glow_read(px);
+    double width = 0, sum = 0;
+    for (U i = 0; i < px; ++i) {
+      const auto& r = reads[i];
+      const double from = 0.5 + abi::kGlowPad + 1.0 / 2048, at = (i + 0.5) / px - 0.5;
+      // A read between two cells takes from both.
+      double place = 0, square = 0;
+      for (const auto& [x, w] : {std::pair{r[0] - from, 1.0 - r[2]}, std::pair{r[1] - from, double(r[2])}}) {
+        const double k = std::floor(x + 1e-6), f = x - k;
+        EXPECT_NEAR(256 * f, std::round(256 * f), 1e-3);
+        place += w * (k + f), square += w * ((1 - f) * (k - at) * (k - at) + f * (k + 1 - at) * (k + 1 - at));
+      }
+      EXPECT_NEAR(place, at, 1e-6);
+      EXPECT_NEAR(square, 1.0 / 3, 2e-4);
+      width = std::max(width, std::abs(square - 1.0 / 3)), sum += square;
+    }
+    std::printf("[finish] cells of %u px: the read's square width is off by %.1e at most\n", px, width);
+  }
+}
+
 TEST(Finish, TheGridsSpreadLightAsItsDefinitionDoes) {
   // Lights inside and at the edges, over a faint field.
   const U width = 480, height = 1080;

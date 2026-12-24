@@ -109,18 +109,25 @@ static_assert(sizeof(SpreadKernel) == 112 && sizeof(SpreadBlock) == 432);
 /// finish_picture.slang's Finish.
 struct alignas(16) FinishRow {
   std::uint64_t picture, glow, smooth, grain, overlay, overlay_tiles;
-  float glow_texel[2], glow_cell;
+  float glow_texel[2];
+  std::uint32_t glow_shift;
   std::uint32_t flags;
   float bloom, level, contrast, pivot, saturation, grain_amount, dither, peak;
   float shadows[4], lights[4];
   std::uint32_t width, seed, pad[2];
   float to_output[3][4], from_output[3][4];
+  float glow_read[16][4];
 };
-static_assert(sizeof(FinishRow) == 240);
+static_assert(sizeof(FinishRow) == 496);
 }  // namespace abi
 
 /// The spread of a picture of this extent.
 abi::SpreadBlock design_spread(std::uint32_t width, std::uint32_t height, float bloom, float halation);
+/// How the pixels of a cell of `px` px (16 at most) read the glow's grid along an axis, by a cubic spline in two of the sampler's
+/// reads: where each lies, in cells from the first of the pixel's own cell, and what the second counts for. A sampler places a
+/// read in 256ths of a cell, which alone would shake the glow of a light that moves: so both lie on one, and are chosen with their
+/// weight so that together they have the spline's place exactly and its width as nearly as can be.
+std::array<std::array<float, 4>, 16> design_glow_read(std::uint32_t px);
 /// The gain that makes the grain as strong at every size of the picture, and the cells of its noise in a pixel.
 struct GrainScale {
   float cells, gain;
