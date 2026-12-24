@@ -380,6 +380,55 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("below 0 or not finite", [&](Pkg& s, const Made& m) { light(s, m).power = -1; });
   says("a sheen that is below 0", [&](Pkg& s, const Made& m) { paint(s, m).shade_sheen = -1; });
   says("is a FormPaint's", [&](Pkg& s, const Made& m) { s.base(m.light, P::Shade, constant({1, 1, 1})); });
+  const auto by = [&](Pkg& s, const Made& m, std::uint32_t node, std::uint32_t form = 0xFFFFFFFFu) -> S::FormCasterT& { return s.cast(m.paint, node, form); };
+  says("", [&](Pkg& s, const Made& m) { by(s, m, square(s, s.group()), m.form), by(s, m, m.user), by(s, m, 0, m.form); });
+  says("which draws nothing in 2D", [&](Pkg& s, const Made& m) { by(s, m, m.lamp, m.form); });
+  says("which draws nothing in 2D", [&](Pkg& s, const Made& m) { by(s, m, 9999, m.form); });
+  says("which is no Form", [&](Pkg& s, const Made& m) { by(s, m, m.user, m.paint); });
+  says("which no form paints", [&](Pkg& s, const Made& m) { by(s, m, square(s, s.group())); });
+  says("raised by a number that is not finite", [&](Pkg& s, const Made& m) { by(s, m, m.user).raise = std::nan(""); });
+  says("a shadow whose reach or softness is below 0", [&](Pkg& s, const Made& m) { paint(s, m).shadow_reach = -1; });
+  says("is a FormLight's", [&](Pkg& s, const Made& m) { s.base(m.lamp, P::LightShadowed, constant({1})); });
+}
+
+// What shades a form: where its form lies and stands there, and how much there is of it.
+TEST(Forms, WhatShadesThemIsTakenAsItStands) {
+  Package s;
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto part = s.group(), body = s.group(), limb = s.group(body);
+  s.base(part, P::Scale, constant({2, 2, 1})), s.base(part, P::Opacity, constant({0.25}));
+  s.base(body, P::Translation, constant({3, 1, 0.5})), s.base(body, P::Opacity, constant({0.5}));
+  s.base(limb, P::Opacity, constant({0.5})), s.base(limb, P::LayerOpacity, constant({0.75}));
+  const auto n = square(s, part), arm = square(s, limb), hidden = square(s, limb), late = square(s, limb), plain = square(s, limb);
+  s.base(hidden, P::Visible, constant({0}));
+  const auto ball = [&](std::uint32_t r) { return s.form({zero.id, zero.id, zero.id, r}, {S::FormPieceT{}}); };
+  const auto lamp = s.form_lamp({1, 1, 1}), lit = ball(one.id), casts = ball(one.id), gone = ball(s.b.constant(-1).id);
+  const auto never = s.form({sqrt(s.b.time() - 9.0).id, zero.id, zero.id, one.id}, {S::FormPieceT{}});
+  const auto lights = s.stop_list(red_to_blue());
+  const auto paint = s.form_paint(lit, {1, 0, 0}), own = s.form_paint(casts, {0, 1, 0});
+  s.base(s.form_light(paint, lamp, lights), P::LightShadowed, constant({0.6})), s.form_light(paint, lamp, lights), s.form_light(own, lamp, lights);
+  auto& to = *s.pkg->composition->nodes[paint]->kind.AsFormPaint();
+  to.shadow_reach = 2, to.shadow_softness = 0.5, to.shadow_lift = 0.125;
+  s.paint_with(n, true, paint, S::PaintUnit::User, std::array<double, 6>{0.5, 0, 0, 0.5, 0.1, 0});
+  for (const auto x : {arm, hidden, late, plain}) s.paint_with(x, true, x == plain ? s.gradient<Linear>(lights, {0, 0, 0}, {1, 0, 0}) : own);
+  s.cast(paint, arm, 0xFFFFFFFFu, 0.25), s.cast(paint, hidden), s.cast(paint, late, never), s.cast(paint, late, gone), s.cast(paint, n, casts), s.cast(paint, plain, lit), s.cast(paint, plain, casts);
+  s.t().root = s.frames(1);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto sc = e->evaluate(0);
+  const auto& f = *sc.nodes[n].paints->fill->form;
+  ASSERT_EQ(f.casters.size(), 2u);  // not one that is hidden, not one with what is no number or is not there, not itself, and nothing with the form that it lights
+  for (std::size_t k = 0; k < 6; ++k) EXPECT_NEAR(f.casters[0].place[k], (std::array<double, 6>{1, 0, 0, 1, 2.8, 1}[k]), 1e-12) << k;
+  EXPECT_NEAR(f.casters[0].rise, 0.75, 1e-12);
+  EXPECT_NEAR(f.casters[1].rise, 0.5, 1e-12);
+  EXPECT_NEAR(f.casters[0].alpha, 0.5 * 0.5 * 0.75, 1e-12);
+  EXPECT_EQ(f.casters[0].marks->points, (std::vector<double>{0, 0, 0, 1}));
+  EXPECT_EQ(f.lights[0].shadowed, 0.6);
+  EXPECT_EQ(f.lights[1].shadowed, 0);
+  EXPECT_EQ((std::array{f.shadow_reach, f.shadow_softness, f.shadow_lift}), (std::array{2., 0.5, 0.125}));
+  EXPECT_TRUE(sc.nodes[arm].paints->fill->form->casters.empty());
 }
 
 // The colours of lights `on_base`: worked out here where the surface is one colour, and left to each place where it isn't.

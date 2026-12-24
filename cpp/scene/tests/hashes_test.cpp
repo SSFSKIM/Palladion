@@ -229,6 +229,8 @@ Draw2 form_draw() {
   image->image = filled(23), image->place = {0.5, 0, 0, -0.5, 1, 2}, image->wrap_u = schema::Spread::Repeat;
   under->picture = image;
   f.surface = under, f.shade = {0.3, 0.2, 1.0 / 7}, f.shade_sheen = 0.16;
+  f.casters = {{make_form(0, {arm}), {0.9, 0.2, -0.1, 1.1, 0.3, 1.0 / 7}, 0.4, 0.875}};
+  f.shadow_reach = 1.25, f.shadow_softness = 0.05, f.shadow_lift = 1.0 / 9, f.lights[0].shadowed = 0.6;
   d.form = make_form_use(std::move(f));
   return d;
 }
@@ -384,12 +386,24 @@ Pre form_use_pre(const FormUse& f) {
     for (double v : f.strokes_place) p.f64(v);
     p.f64(f.stroke_reach).f64(f.stroke_share);
   }
-  if (!f.surface) return p;
+  const auto shadow = [&] {
+    if (f.casters.empty()) return;
+    p.u64(f.casters.size());
+    for (const FormCaster& c : f.casters) {
+      p.hash(ir::blake3(form_pre(*c.form).bytes()));
+      for (double v : c.place) p.f64(v);
+      p.f64(c.rise).f64(c.alpha);
+    }
+    p.f64(f.shadow_reach).f64(f.shadow_softness).f64(f.shadow_lift);
+    for (const FormLight& l : f.lights) p.f64(l.shadowed);
+  };
+  if (!f.surface) return shadow(), p;
   Draw2 under;  // a draw with nothing but that paint
   under.paint = f.surface->paint, under.color = f.surface->color, under.opacity = 1;
   under.gradient = f.surface->gradient, under.picture = f.surface->picture, under.field = f.surface->field;
   p.hash(ir::blake3(draw2_pre(under).bytes())).u8(f.surface->at_rest);
   p.f64(f.shade[0]).f64(f.shade[1]).f64(f.shade[2]).f64(f.shade_sheen);
+  shadow();
   return p;
 }
 

@@ -279,6 +279,25 @@ class PaintScenes {
         if (pick(4)) l.on_base = true, l.factor = factor(), l.sheen = unit();
     }
     d.color = {0, 0, 0, pick(2) ? 1.f : float(unit())};
+    const auto kept = rng_;  // so that the scenes after it are the ones they were
+    if (!f.lights.empty() && pick(2)) {
+      for (int k = 0, n = 1 + int(pick(4)); k < n; ++k) {
+        std::vector<scene::FormPiece> bodies;
+        for (int i = 0, m = 1 + int(pick(pick(8) ? 6 : 40)); i < m; ++i) {
+          scene::FormPiece p;
+          p.from = mark(), p.to = pick(4) ? mark() : p.from, p.flat = pick(2) ? 1 : .3 + unit();
+          for (auto* at : {&p.from, &p.to}) (*at)[2] += .5 * unit_;
+          bodies.push_back(p);
+        }
+        const double a = unit() * 6, g = std::exp2(signed_(1)), h = pick(2) ? g : .1 + unit();
+        f.casters.push_back({scene::make_form(0, std::move(bodies)), {g * std::cos(a), g * std::sin(a), -h * std::sin(a), h * std::cos(a), signed_(.5 * unit_), signed_(.5 * unit_)}, signed_(.3 * unit_),
+                             pick(3) ? 1 : .1 + .9 * unit()});
+      }
+      f.shadow_reach = pick(3) ? 2 * unit_ * unit() : 0, f.shadow_softness = pick(3) ? .2 * unit_ * unit() : 0, f.shadow_lift = pick(2) ? .1 * unit_ * unit() : 0;
+      for (scene::FormLight& l : f.lights) l.shadowed = pick(3) ? unit() : 0;
+      if (pick(2)) f.lights.back().shadowed = 1, f.lights.back().lamp = f.lights.front().lamp, f.lights.back().far = f.lights.front().far;
+    }
+    rng_ = kept;
     d.gradient = nullptr, d.picture = nullptr, d.field = nullptr, d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
   }
   // Makes the edge of `d` soft: everywhere alike or by places, wider than the shape or hard, in colours by the depth, broken by

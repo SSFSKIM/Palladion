@@ -54,5 +54,7 @@
 #     A formula reads one (ExprOp.Field).
 # 60: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
 #     A field's grain goes past its image's edges as that says of its sides, and has no alpha.
-version = 60
-fingerprint = "3eeea495a34f06f84299133caa45e5f98e7edc3e01d7407487d22aeee757f480"
+# 61: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift;
+#     LightShadowed.
+version = 61
+fingerprint = "b2ea59a0240cfedbcddcf77e9b30de1a5e315db15fb7c566e2de670090d5dde0"
