@@ -233,7 +233,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 
 }  // namespace
 
-std::string group_of(const MirrorQuality& q) { return std::to_string(q.first) + "." + std::to_string(q.own) + "." + std::to_string(q.steps) + "." + std::to_string(q.least); }
+std::string mirror_group(const MirrorQuality& q) { return std::to_string(q.first) + "." + std::to_string(q.own) + "." + std::to_string(q.steps) + "." + std::to_string(q.least); }
 
 std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, U step, U light, bool whole, std::array<std::optional<NodeRef>, 2> casters) {
   if (!all_at_) return std::nullopt;  // with nothing in the way the closed form is all
@@ -279,7 +279,7 @@ void register_mirror(Registry& r) {
   for (const MirrorQuality& quality : kMirrorQualities) {
     Implementation i;
     i.kind = kSkyMirror;
-    i.id = group_of(quality);
+    i.id = mirror_group(quality);
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
     i.forms = {view3d::kMirrorForm, "", {std::vector<std::string>{exprnodes::kForm}, {view3d::kSurfacesForm}, {view3d::kLampSharesForm}, {view3d::kAroundForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}}};
@@ -298,7 +298,7 @@ void register_mirror(Registry& r) {
     x.record = [own](RecordContext& c) { record(c, own); };
     require(r.add_implementation(std::move(i), &error));
   }
-  require(r.prefer(kSkyMirror, gpu::DeviceClass::VulkanCore, {group_of(kMirrorQualities[0])}, &error));
+  require(r.prefer(kSkyMirror, gpu::DeviceClass::VulkanCore, {mirror_group(kMirrorQualities[0])}, &error));
 }
 
 }  // namespace palladion::render::sky

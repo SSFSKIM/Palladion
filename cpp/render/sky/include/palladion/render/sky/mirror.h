@@ -27,7 +27,7 @@ struct MirrorQuality {
 };
 inline constexpr MirrorQuality kMirrorQualities[] = {{1, 4, 4, 200}, {1, 4, 1, 0}, {1, 4, 2, 0}, {1, 4, 3, 0}, {1, 4, 4, 0}, {1, 4, 4, 100}, {1, 4, 4, 300}, {1, 4, 0, 0},
                                                      {1, 0, 2, 0}, {1, 8, 2, 0}, {1, 16, 2, 0}, {2, 0, 2, 0}, {4, 0, 2, 0}, {16, 0, 2, 0}, {64, 0, 2, 0}, {64, 0, 8, 0}, {64, 0, 0, 0}, {16, 0, 8, 0}};
-std::string group_of(const MirrorQuality&);  // "1.4.4.200"
+std::string mirror_group(const MirrorQuality&);  // "1.4.4.200"
 
 /// After register_sky.
 void register_mirror(graph::Registry&);
