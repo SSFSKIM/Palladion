@@ -108,6 +108,7 @@ struct Given : IGive {
         // Whether the transparent layer reaches a tile at all is kept beside the shutter's list. Not by the second view where the
         // first is all that is read: what that one doesn't see there was not finished either (csNeed).
         if (whole && (own.n >> 31u) != 0u && (forSweep.kinds[to] & kOne) == 0u) InterlockedOr(forSweep.kinds[to], kSees);
+        if (m == 0u && (own.n >> 30u & 1u) != 0u) InterlockedOr(forSweep.kinds[to], kNarrow);
     }
 };
 struct GivenAgain : IGive {
@@ -340,22 +341,23 @@ void open(Params* p, uint* queue, uint tile) {
     if (tile == 0u)
         for (uint k = 0; k < kTileLists; ++k) openTileList(queue, k, kTileLists, countOf(p));
 }
-// The instants lie `apart` px from each other, and closer where they are few, down to a px of a 1080p picture.
-uint instantsOver(float way, uint least) { return max(uint(ceil(way / forKinds.p->apart)), min(uint(ceil(way / forKinds.p->close)), least)); }
+// The instants lie `apart` px from each other: Params', or `close` where something narrow comes by. And closer where they are few, down to that.
+uint instantsOver(float way, uint least, float apart) { return max(uint(ceil(way / apart)), min(uint(ceil(way / forKinds.p->close)), least)); }
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csKinds(uint3 id : SV_DispatchThreadID) {
     const uint tile = id.x;
     open(forKinds.p, forKinds.queue, tile);
     if (tile >= countOf(forKinds.p) || !ofPicture(forKinds.p, tile)) return;
-    uint word = forKinds.kinds[tile] & (kSees | kOne | kHeld | kSecond);
+    uint word = forKinds.kinds[tile] & (kSees | kOne | kHeld | kSecond | kNarrow);
+    const float apart = (word & kNarrow) != 0u ? forKinds.p->close : forKinds.p->apart;
     const bool sees = (word & kSees) != 0u;
     bool still = false, alone = false;
     if ((word & kOne) != 0u) {
         float longest = forKinds.lists[slotOf(forKinds.p, 0, 0, 1, tile)].longest;
         if (sees) longest = max(longest, forKinds.lists[slotOf(forKinds.p, 0, 1, 1, tile)].longest);
         const float whole = 1.0 / (forKinds.p->time[0].z - forKinds.p->time[0].y);
-        word |= clamp(instantsOver(whole * longest, uint(whole) * forKinds.p->least), 1u, 255u) | 3u << 16u;
+        word |= clamp(instantsOver(whole * longest, uint(whole) * forKinds.p->least, forKinds.p->apart), 1u, 255u) | 3u << 16u;
     } else if ((word & kHeld) == 0u) {
         float longest[2] = {0.0, 0.0};
         for (uint k = 0; k < forKinds.p->views; ++k) {
@@ -374,7 +376,7 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
             const float4 time = forKinds.p->time[k];
             const float reach = longest[k] * max(time.x - time.y, time.z - time.x) / (time.z - time.y) + 1.0;
             if (any(float2(lo) < reach) || any(float2(hi) + reach > float2(forKinds.p->size))) alone = false;
-            word |= clamp(instantsOver(longest[k], forKinds.p->least), 1u, 255u) << (8u * k);
+            word |= clamp(instantsOver(longest[k], forKinds.p->least, apart), 1u, 255u) << (8u * k);
         }
     }
     const uint cards = forKinds.cards == nullptr ? 0u : forKinds.cards[tile] & 3u;

@@ -4,7 +4,7 @@
 
 static const uint kMost = 8u;
 struct List {
-    uint n;  // bit 31: some pixel of the transparent layer itself
+    uint n;  // bit 31: some pixel of the transparent layer itself; bit 30: something narrow (narrow())
     float longest;
     uint v[kMost];
 };
@@ -22,7 +22,7 @@ float between(float2 a, float2 b) { return distance(a, b) * (all(a == 0.0) != al
 // they arrived does not matter.
 groupshared uint sharedMotion[256];
 groupshared float sharedApart[256];
-groupshared uint sharedBest, sharedTie, sharedGlass;
+groupshared uint sharedBest, sharedTie, sharedGlass, sharedNarrow;
 
 void pick(uint i, bool ours, float value) {
     GroupMemoryBarrierWithGroupSync();  // every thread has read the last answer
@@ -33,8 +33,29 @@ void pick(uint i, bool ours, float value) {
     if (ours && asuint(value) == sharedBest) InterlockedMax(sharedTie, sharedMotion[i]);
     GroupMemoryBarrierWithGroupSync();
 }
+// Whether the pixel is in a row or a column of a few that move together, with others at both ends that go elsewhere: part of
+// a wire, a blade or a small thing, or of a gap between two. A lookup at moments that lie `most` px apart passes over some of
+// those altogether, one that is wider is seen at one of them at least. As far as the tile itself shows it.
+bool narrow(uint i, float most, float tolerance) {
+    const float2 v = unpacked(sharedMotion[i]);
+    const int far = int(most) + 1;
+    for (uint axis = 0; axis < 2u; ++axis) {
+        const int at = int(axis == 0u ? i & 15u : i >> 4u), stride = axis == 0u ? 1 : 16;
+        int ends = 0, wide = -1;
+        for (int side = -1; side <= 1; side += 2) {
+            int k = 1;
+            while (k <= far && at + side * k >= 0 && at + side * k < 16 && distance(v, unpacked(sharedMotion[int(i) + side * k * stride])) <= tolerance) ++k;
+            if (k <= far && at + side * k >= 0 && at + side * k < 16) ++ends, wide += k;
+        }
+        if (ends == 2 && float(wide) <= most) return true;
+    }
+    return false;
+}
 void distinct(uint i, bool ours, uint most, float tolerance, List* to) {
     const float2 v = unpacked(sharedMotion[i]);
+    if (i == 0u) sharedNarrow = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    if (ours && narrow(i, 1.25 * tolerance /* Params::apart */, tolerance)) InterlockedOr(sharedNarrow, 1u);
     pick(i, ours, length(v));
     float apart = 1e30;
     uint n = 0;
@@ -47,5 +68,5 @@ void distinct(uint i, bool ours, uint most, float tolerance, List* to) {
         pick(i, ours, apart);
         if (asfloat(sharedBest) <= tolerance) break;
     }
-    if (i == 0u) { to->longest = longest; to->n = n | sharedGlass << 31u; }
+    if (i == 0u) { to->longest = longest; to->n = n | sharedGlass << 31u | sharedNarrow << 30u; }
 }

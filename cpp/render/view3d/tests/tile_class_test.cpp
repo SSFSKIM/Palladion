@@ -58,7 +58,7 @@ TEST(TileClass, CardsOverATileLeaveNoneThatIsReadAsAWhole) {
 }
 
 TEST(TileClass, AWordHoldsAllOfItAtOnce) {
-  const uint marks = 0xffffu | 0xfu << 16 | kSees | kOne | kHeld | kSecond | kFinished | kOverCards | kOpened;
+  const uint marks = 0xffffu | 0xfu << 16 | kSees | kOne | kHeld | kSecond | kFinished | kOverCards | kNarrow | kOpened;
   for (uint kind = 0; kind < kKinds; ++kind) EXPECT_EQ(kindIn(marks | kind << kKindAt), kind);
   EXPECT_EQ(marks >> kKindAt & 0xfu, 0u);
 }

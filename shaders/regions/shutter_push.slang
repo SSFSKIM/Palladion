@@ -10,7 +10,7 @@ struct Params {
     uint views, flags;  // LAYERED, FOLLOWS
     uint fits;    // of the motions that reach a tile: at most kGiven, fewer in a test
     uint margin;  // px on each side, in whole tiles
-    float close;  // px between a view's instants where they are few
+    float close;  // px between a view's instants where they are few, or something narrow comes by (distinct.slang)
     float far;    // what makes a kept depth (view3d/draw_code.slang) of the first view one over the distance, times something
     float range[2];   // with given views: draw_code.slang's, of each
     float4 depth;     // and what makes its raster's depth of a distance (view3d::raster_depth)
