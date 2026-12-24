@@ -41,7 +41,7 @@ inline void register_pictures_check(graph::Registry& r) {
   require(r.add_kind(std::move(picture), &error));
   Form words = r.form(kLayersForm) ? *r.form(kLayersForm) : throw std::logic_error("no form of the layers' pictures");
   words.id = "check.layers2d.words";
-  for (Component& c : words.components) c.memory = gpu::Memory::Readback;
+  for (Component& c : words.components) c.memory = gpu::Memory::Readback, c.defined_by.clear();  // read whole
   require(r.add_form(std::move(words), &error));
   Component one;
   one.name = "words", one.kind = gpu::SlotKind::Bytes, one.record_bytes = 4;
