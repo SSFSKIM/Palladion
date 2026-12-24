@@ -53,7 +53,6 @@ struct ShutterData {
   explicit ShutterData(std::shared_ptr<const FrameData>, bool wide = false);
   const std::shared_ptr<const FrameData> view;
   std::uint32_t margin = 0;
-  std::vector<DrawMotion> closes;  // the trial fold's: the first view's, up to the last step
   std::vector<DrawMotion> motions[2];
   std::vector<std::uint32_t> changing;  // the draws whose shape changes, ascending: their motion is drawn (shape.slang)
   std::vector<DrawEnds> ends[2];        // theirs

@@ -1,17 +1,20 @@
 // TRIAL (docs/doperpowers/ledgers/2026-12-24-3d-picture-study-1-fold.md): the last step of a blurred frame from two views,
 // one kernel for each class of its tiles, from what the raster left straight to the encoder's codes.
 //
-//   csFoldStill   nothing in the tile moves within the shutter: the raster's own samples, stored nowhere
-//   csFoldOne     all that the tile can read moves as one: the first view's light, looked up along that motion, which is one
-//                 record a tile; the light of the pixels that such tiles read is stored (view3d/motion.slang's csLight)
-//   csFoldCodes   any other tile, whose picture shutter.slang's kernels have stored: its codes
+//   csFoldStill     nothing in the tile moves within the shutter: the raster's own samples, stored nowhere
+//   csFoldShort     all that the tile can read moves as one and by few px: the group reads the pixels that its own need once, the
+//                   first view's stored light or (Raw) the raster's samples, stored nowhere either, and each pixel looks its
+//                   moments up there
+//   csFoldOne       the same by any length: each pixel reads the stored light of the first view (view3d/motion.slang's csLight)
+//   csFoldStillOver, csFoldOneOver   the same under an overlay, one or one a step
+//   csFoldCodes     any other tile, whose picture shutter.slang's kernels have stored: its codes
 //
 // The tiles are shutter.slang's (csNeedFold, csKindsFold); the arithmetic is its own and compose_step.slang's, the codes are
 // output_codes.slang's. A group is a tile and writes one cell of 16 x 16 (loop/row_cells.slang).
 //
 // The same work in lean kernels, for a comparison, with FOLD_STAGE defined; csFoldCodes follows either:
 //   PICTURE  light, overlay and look in one kernel for a class, into a stored picture
-//   LIGHT    csFoldStill and csFoldOne leave a pixel's mean light alone, and
+//   LIGHT    those kernels leave a pixel's mean light alone, and
 //   LOOK     csFoldLook lays the overlay over it and tone-maps, into the picture
 #define PICTURE 1
 #define LIGHT 2
@@ -24,10 +27,8 @@
 #include "distinct.slang"
 #include "../loop/output_codes.slang"
 #include "../loop/row_cells.slang"
-#include "../view3d/moves.slang"
-#include "../view3d/draw_code.slang"
 
-static const uint kTile = 16u, kKinds = 7u, kQueueHead = 4u * kKinds, kOverlays = 8u;
+static const uint kTile = 16u, kKinds = 10u, kQueueHead = 4u * kKinds;
 struct FoldParams {
     uint2 size, tiles;  // shutter.slang's Params, as far as they are read here
     float apart, tolerance;
@@ -45,9 +46,8 @@ struct FoldParams {
     float2 room;        // one over the size of the views' textures
 };
 struct OverlayRef { uint4* pixels; uint4* tiles; };
-// Of the flags. BENT: a surface's way through the shutter bends (distinct.slang's Fit). SHOW: a tile's class and the length of
-// its way instead of the picture, to count them.
-static const uint OWN_MOTION = 1u << 16u, BENT = 1u << 17u, SHOW = 1u << 18u, UNTONED = 1u << 19u /* no view transform, for what that costs */;
+// Of the flags. SHOW: a tile's class and the length of its way instead of the picture, to count them.
+static const uint SHOW = 1u << 18u;
 struct FoldPush {
     float* tables;
     FoldParams* p;
@@ -55,8 +55,7 @@ struct FoldPush {
     uint* kinds;
     Fit* fits;
     OverlayRef* overlays;
-    DrawMotion* draws;
-    uint flags;         // compose_step.slang's view transform in bits 8 to 15; OWN_MOTION: each pixel's motion, not the tile's record
+    uint flags;         // compose_step.slang's view transform in bits 8 to 15
     uint which;         // the queue; the band in bits 8 to 23
 #if FOLD_STAGE == 0
     uint* bytes;
@@ -65,8 +64,6 @@ struct FoldPush {
 #if FOLD_STAGE != LOOK
     DescriptorHandle<SamplerState> between;
     DescriptorHandle<Texture2DMS<float4>> raster;
-    DescriptorHandle<Texture2DMS<float>> depth;
-    DescriptorHandle<Texture2DMS<float4>> shapes;
     DescriptorHandle<Texture2D<float4>> light;    // csFoldCodes': the picture
     DescriptorHandle<Texture2D<float4>> lightS;
 #endif
@@ -141,6 +138,7 @@ Over overAt(uint2 out) {
     return o;
 }
 float3 background() { return float3(g.tables[0], g.tables[1], g.tables[2]); }
+uint2 placeOf(uint tile) { return uint2(tile % g.p->tiles.x, tile / g.p->tiles.x) * kTile; }  // in a view
 
 static const float SEEN = -1.0;  // in the place of a coverage: the pixel is done
 #if FOLD_STAGE != LOOK
@@ -192,241 +190,163 @@ void leave<let two : bool>(uint i, uint2 out, bool seen, float3 linear, float4 o
 #if FOLD_STAGE == PICTURE
     g.picture[out] = roundHalf4(float4(linear, 1));
 #elif FOLD_STAGE == 0
-    groupPicture[i] = (g.flags & SHOW) != 0u ? float3(shown) : (g.flags & UNTONED) != 0u ? linear : finalValue(linear);
+    groupPicture[i] = (g.flags & SHOW) != 0u ? float3(shown) : finalValue(linear);
 #endif
 #endif
 }
-[shader("compute")]
-[numthreads(16, 16, 1)]
-void csFoldStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldStill<false>(gid, lid.xy, i); }
-#if FOLD_STAGE == LIGHT
-[shader("compute")]
-[numthreads(16, 16, 1)]
-void csFoldStillTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldStill<true>(gid, lid.xy, i); }
-#endif
-void foldStill<let two : bool>(uint3 gid, uint2 lid, uint i) {
-    const uint tile = listed(gid.x);
-    const uint2 origin = uint2(tile % g.p->tiles.x, tile / g.p->tiles.x) * kTile - g.p->margin, out = origin + lid;
-    if (all(out < g.p->extent)) {
-        const Samples s = samplesOf(out + g.p->margin);
-        Over o = { uint4(0u), false };
-        if (!bare(origin)) o = overAt(out);
-        float3 linear = float3(0);
-        float4 ow = float4(0);
-        float3 light = float3(0);
-        if (o.varies) linear = stillOver(s, out, o.raw);
-        else through(s, unpackOverlay(o.raw), ow, light);
-        leave<two>(i, out, o.varies, linear, ow, light, o.raw, 0.0);
-    }
+void finish(uint2 origin, uint i) {
 #if FOLD_STAGE == 0
     codes(origin, i);
 #endif
 }
+void foldStill<let two : bool, let over : bool>(uint3 gid, uint2 lid, uint i) {
+    const uint2 view = placeOf(listed(gid.x)), origin = view - g.p->margin, out = origin + lid;
+    if (all(out < g.p->extent)) {
+        const Samples s = samplesOf(view + lid);
+        Over o = { uint4(0u), false };
+        if (over) o = overAt(out);
+        float3 linear = float3(0), light = float3(0);
+        float4 ow = float4(0);
+        if (over && o.varies) linear = stillOver(s, out, o.raw);
+        else through(s, unpackOverlay(o.raw), ow, light);
+        leave<two>(i, out, o.varies, linear, ow, light, o.raw, 0.0);
+    }
+    finish(origin, i);
+}
 
 // ---- what moves as one
+// Where a surface is at `t` of the shutter, from where the first view shows it, which stands at a quarter; a motion is over
+// a half.
+float2 gone(float2 motion, float t) { return (2.0 * t - 0.5) * motion; }
+float shownWay(float2 motion) { return (10.0 + min(16.0 * length(motion), 200.0)) / 255.0; }
+void parted<let two : bool>(float4 c, inout float4 ow, inout float3 s) {
+    if (two) return;
+    s = c.xyz;
+    ow = float4((1.0 - c.w) * background(), c.w);
+}
 float4 cubic(float f) {
     const float b = 1.0 - f;
     return float4(-0.5 * f * b * b, 1.0 + f * f * (1.5 * f - 2.5), 1.0 + b * b * (1.5 * b - 2.5), -0.5 * b * f * f);
 }
-// shutter.slang's lightOf.
-void lightOf<let two : bool>(float2 at, out float4 c, out float3 d) {
-    const float2 p = at - 0.5, floor_ = floor(p);
-    const int2 from = int2(floor_) - 1;
+// shutter.slang's lightOf: 16 texels, kept between the least and the most of the four about the place.
+interface ITexels { float4 at(int2 xy); float3 atS(int2 xy); }
+struct Stored : ITexels {
+    int3 on(int2 xy) { return int3(clamp(xy, int2(0), int2(g.p->size) - 1), 0); }
+    float4 at(int2 xy) { return g.light.Load(on(xy)); }
+    float3 atS(int2 xy) { return g.lightS.Load(on(xy)).xyz; }
+};
+void lightOf<let two : bool, T : ITexels>(T from, float2 place, out float4 c, out float3 d) {
+    const float2 p = place - 0.5, floor_ = floor(p);
+    const int2 low_ = int2(floor_) - 1;
     const float4 x = cubic(p.x - floor_.x), y = cubic(p.y - floor_.y);
     c = float4(0);
     d = float3(0);
     float4 low = float4(1e30), high = float4(-1e30);
     float3 lowS = float3(1e30), highS = float3(-1e30);
-    for (uint j = 0; j < 16u; ++j) {
+    [ForceUnroll] for (uint j = 0; j < 16u; ++j) {
         const uint2 k = uint2(j & 3u, j >> 2u);
-        const int3 on = int3(clamp(from + int2(k), int2(0), int2(g.p->size) - 1), 0);
+        const int2 xy = low_ + int2(k);
         const float w = x[k.x] * y[k.y];
         const bool about = j == 5u || j == 6u || j == 9u || j == 10u;
-        const float4 a = g.light.Load(on);
+        const float4 a = from.at(xy);
         c += w * a;
         if (about) low = min(low, a), high = max(high, a);
         if (two) {
-            const float3 b = g.lightS.Load(on).xyz;
+            const float3 b = from.atS(xy);
             d += w * b;
             if (about) lowS = min(lowS, b), highS = max(highS, b);
         }
     }
     c = clamp(c, low, high);
     if (two) d = clamp(d, lowS, highS);
-    else {
-        d = c.xyz;
-        c.xyz = (1.0 - c.w) * background();
-    }
 }
-// Where a surface is at `t` of the shutter, from where the first view shows it, which stands at a quarter; the motion is over
-// a half.
-struct Way {
-    float2 motion, bend;
-    float2 at(float t) { const float u = t - 0.25; return 2.0 * u * motion + u * u * bend; }
-};
 // The mean of `n` moments of the part [from, to] of the shutter.
-void lightDuring<let two : bool>(float2 at, Way way, float from, float to, uint n, out float4 ow, out float3 s) {
+void lightDuring<let two : bool, T : ITexels>(T texels, float2 at, float2 motion, float from, float to, uint n, out float4 ow, out float3 s) {
     ow = float4(0);
     s = float3(0);
     for (uint i = 0; i < n; ++i) {
         float4 c;
         float3 d;
-        lightOf<two>(at - way.at(from + (to - from) * (float(i) + 0.5) / float(n)), c, d);
+        lightOf<two, T>(texels, at - gone(motion, from + (to - from) * (float(i) + 0.5) / float(n)), c, d);
         ow += c;
         s += d;
     }
     ow /= float(n);
     s /= float(n);
-}
-void parted<let two : bool>(float4 c, inout float4 ow, inout float3 s) {
-    if (two) return;
-    s = c.xyz;
-    ow = float4((1.0 - c.w) * background(), c.w);
+    parted<two>(ow, ow, s);
 }
 // The same of reads through the hardware's filter, one a moment.
-void readsDuring<let two : bool>(float2 at, Way way, uint n, out float4 ow, out float3 s) {
-    float4 c = float4(0);
+void readsDuring<let two : bool>(float2 at, float2 motion, uint n, out float4 ow, out float3 s) {
+    ow = float4(0);
     s = float3(0);
     for (uint i = 0; i < n; ++i) {
-        const float2 on = (at - way.at((float(i) + 0.5) / float(n))) * g.p->room;
-        c += g.light.SampleLevel(g.between, on, 0.0);
+        const float2 on = (at - gone(motion, (float(i) + 0.5) / float(n))) * g.p->room;
+        ow += g.light.SampleLevel(g.between, on, 0.0);
         if (two) s += g.lightS.SampleLevel(g.between, on, 0.0).xyz;
     }
-    ow = c / float(n);
+    ow /= float(n);
     s /= float(n);
     parted<two>(ow, ow, s);
 }
-// The whole shutter at once: an image that moves along a way leaves in a pixel the image's integral along it, which is a
-// fixed weight for each texel about the way. Along its longer side the way is two straight pieces, opening to middle and
-// middle to close, and a column of texels has the weight that the cubic filter has when it goes along each, exactly; across,
-// a column is read where the way passes it.
-// The cubic filter's integral from 0 to x.
-float integral(float x) {
+// The whole shutter at once: an image that moves along a line leaves in a pixel the image's integral along it, which is a
+// fixed weight for each texel about the line. Along its longer side a column of texels has the weight that the cubic filter
+// has when it goes along the line, exactly; across, a column is read by the hardware's filter where the line passes it.
+float integral(float x) {  // the cubic filter's, from 0 to x
     const float a = min(abs(x), 2.0);
     const float r = a < 1.0 ? a * (1.0 + a * a * (0.375 * a - 0.8333333)) : -0.16666667 + a * (2.0 + a * (-2.0 + a * (0.8333333 - 0.125 * a)));
     return x < 0.0 ? -r : r;
 }
-struct Piece {
-    float low, high, at, slope;  // along the columns; the row where it is at `low`, and how that goes on
-    __init(float2 a, float2 b) {
-        const float2 from = a.x < b.x ? a : b, to = a.x < b.x ? b : a;
-        const float way = to.x - from.x, least = 1.0 / 64.0, more = max(least - way, 0.0) * 0.5;
-        slope = way > least ? (to.y - from.y) / way : 0.0;
-        low = from.x - more, high = to.x + more;
-        at = way > least ? from.y : 0.5 * (from.y + to.y);
-    }
-    float share(float column) { return 0.5 * (integral(high - column) - integral(low - column)) / (high - low); }
-    float row(float column) { return at + slope * (clamp(column, low, high) - low); }
-};
 static const uint kColumns = 40u;
-void columns<let two : bool, let filtered : bool>(float2 at, Way way, out float4 ow, out float3 s) {
-    float2 a = at - 0.5 - way.at(0.0), m = at - 0.5 - way.at(0.5), b = at - 0.5 - way.at(1.0);
+void columns<let two : bool>(float2 at, float2 motion, out float4 ow, out float3 s) {
+    float2 a = at - 0.5 - gone(motion, 0.0), b = at - 0.5 - gone(motion, 1.0);
     const bool steep = abs(b.y - a.y) > abs(b.x - a.x);
-    if (steep) a = a.yx, m = m.yx, b = b.yx;
-    const Piece early = Piece(a, m), late = Piece(m, b);
-    const int first = int(floor(min(early.low, late.low))) - 1, last = min(int(floor(max(early.high, late.high))) + 2, first + int(kColumns) - 1);
-    float4 c = float4(0), low = float4(1e30), high = float4(-1e30);
-    float3 d = float3(0), lowS = float3(1e30), highS = float3(-1e30);
+    if (steep) a = a.yx, b = b.yx;
+    if (a.x > b.x) { const float2 c = a; a = b; b = c; }
+    const float way = b.x - a.x, least = 1.0 / 64.0, more = max(least - way, 0.0) * 0.5, slope = way > least ? (b.y - a.y) / way : 0.0;
+    const float low = a.x - more, high = b.x + more, row = way > least ? a.y : 0.5 * (a.y + b.y), over = 1.0 / (high - low);
+    const int first = int(floor(low)) - 1, last = min(int(floor(high)) + 2, first + int(kColumns) - 1);
+    float before = integral(high - float(first)), begun = integral(low - float(first));
+    float4 c = float4(0), least4 = float4(1e30), most4 = float4(-1e30);
+    float3 d = float3(0), leastS = float3(1e30), mostS = float3(-1e30);
     for (int k = first; k <= last; ++k) {
-        const float column = float(k), w0 = early.share(column), w1 = late.share(column), w = w0 + w1;
-        const float r0 = abs(w0), r1 = abs(w1), row = (r0 * early.row(column) + r1 * late.row(column)) / max(r0 + r1, 1e-6);
-        if (filtered) {
-            const float2 on = ((steep ? float2(row, column) : float2(column, row)) + 0.5) * g.p->room;
-            const float4 x = g.light.SampleLevel(g.between, on, 0.0);
-            c += w * x;
-            low = min(low, x), high = max(high, x);
-            if (two) {
-                const float3 y = g.lightS.SampleLevel(g.between, on, 0.0).xyz;
-                d += w * y;
-                lowS = min(lowS, y), highS = max(highS, y);
-            }
-            continue;
-        }
-        const int r = int(floor(row));
-        const float4 across = cubic(row - float(r));
-        float4 x[4];
-        float3 y[4];
-        [ForceUnroll] for (int j = 0; j < 4; ++j) {
-            const int2 xy = steep ? int2(r - 1 + j, k) : int2(k, r - 1 + j);
-            const int3 on = int3(clamp(xy, int2(0), int2(g.p->size) - 1), 0);
-            x[j] = g.light.Load(on);
-            if (two) y[j] = g.lightS.Load(on).xyz;
-        }
-        const float4 lo = min(x[1], x[2]), hi = max(x[1], x[2]);
-        c += w * clamp(across.x * x[0] + across.y * x[1] + across.z * x[2] + across.w * x[3], lo, hi);
-        low = min(low, lo), high = max(high, hi);
+        const float column = float(k), w = (integral(high - column) - integral(low - column)) * over;
+        const float r = row + slope * (clamp(column, low, high) - low);
+        const float2 on = ((steep ? float2(r, column) : float2(column, r)) + 0.5) * g.p->room;
+        const float4 x = g.light.SampleLevel(g.between, on, 0.0);
+        c += w * x;
+        least4 = min(least4, x), most4 = max(most4, x);
         if (two) {
-            const float3 loS = min(y[1], y[2]), hiS = max(y[1], y[2]);
-            d += w * clamp(across.x * y[0] + across.y * y[1] + across.z * y[2] + across.w * y[3], loS, hiS);
-            lowS = min(lowS, loS), highS = max(highS, hiS);
+            const float3 y = g.lightS.SampleLevel(g.between, on, 0.0).xyz;
+            d += w * y;
+            leastS = min(leastS, y), mostS = max(mostS, y);
         }
     }
-    ow = clamp(c, low, high);
-    s = clamp(d, lowS, highS);
+    ow = clamp(c, least4, most4);
+    s = clamp(d, leastS, mostS);
     parted<two>(ow, ow, s);
 }
-// Which of them: MOMENTS, 16 texels at each moment; READS, one filtered read a moment; COLUMNS, 4 texels a column; FILTERED,
-// one filtered read a column; MIXED: FILTERED where the way is longer than kSharp px, COLUMNS where it is not.
-// ONE_TEXEL: a single read, for what all else costs.
-static const uint MOMENTS = 0u, READS = 1u, COLUMNS = 2u, FILTERED = 3u, MIXED = 4u, ONE_TEXEL = 5u;
-static const float kSharp = 3.0;
-void lightOver<let two : bool, let how : uint>(float2 at, Way way, uint n, out float4 ow, out float3 s) {
-    if (how == ONE_TEXEL) {
-        ow = g.light.Load(int3(int2(at - way.at(0.5)), 0));
-        s = float3(0);
-        if (two) s = g.lightS.Load(int3(int2(at - way.at(0.5)), 0)).xyz;
-        parted<two>(ow, ow, s);
-    } else if (how == READS) readsDuring<two>(at, way, n, ow, s);
-    else if (how == COLUMNS) columns<two, false>(at, way, ow, s);
-    else if (how == FILTERED) columns<two, true>(at, way, ow, s);
-    else if (how == MIXED) {
-        if (length(way.motion) * 2.0 > kSharp) columns<two, true>(at, way, ow, s);
-        else columns<two, false>(at, way, ow, s);
-    } else lightDuring<two>(at, way, 0.0, 1.0, n, ow, s);
-}
-// A pixel's own motion from its nearest sample, as view3d/motion.slang finds it.
-float2 motionHere(int2 xy) {
-    float code[4];
-    uint draw[4];
-    [ForceUnroll] for (uint k = 0; k < 4u; ++k) {
-        code[k] = loadMS(g.raster, xy, int(k)).w;
-        draw[k] = code[k] != 0.0 ? drawOf(code[k]) : ~0u;
-    }
-    float near = loadMS(g.depth, xy, 0);
-    uint at = 0u;
-    if (draw[1] != draw[0] || draw[2] != draw[0] || draw[3] != draw[0])
-        for (uint k = 1; k < 4u; ++k) {
-            const float z = loadMS(g.depth, xy, int(k));
-            if (z > near) near = z, at = k;
-        }
-    if (draw[at] == ~0u) return float2(0);
-    const DrawMotion d = g.draws[draw[at]];
-    if (changes(d)) return shapeMotion(g.shapes, xy, code[at]);
-    return motionOf(d, xy, near, 1.0);
-}
-void foldOne<let two : bool, let how : uint>(uint3 gid, uint2 lid, uint i) {
+// MOMENTS: 16 texels at each moment; READS: one filtered read a moment; FILTERED: one a column; ONE_TEXEL: a single read, for
+// what all else costs.
+static const uint MOMENTS = 0u, READS = 1u, FILTERED = 2u, ONE_TEXEL = 3u;
+void foldOne<let two : bool, let how : uint, let over : bool>(uint3 gid, uint2 lid, uint i) {
     const uint tile = listed(gid.x);
-    const uint2 origin = uint2(tile % g.p->tiles.x, tile / g.p->tiles.x) * kTile - g.p->margin, out = origin + lid;
+    const uint2 view = placeOf(tile), origin = view - g.p->margin, out = origin + lid;
     if (all(out < g.p->extent)) {
-        const float2 at = float2(out + g.p->margin) + 0.5;
-        const Way way = {(g.flags & OWN_MOTION) != 0u ? motionHere(int2(out + g.p->margin)) : fitted(g.fits[tile], lid), (g.flags & BENT) != 0u ? unpacked(g.fits[tile].bend) : float2(0)};
+        const float2 at = float2(view + lid) + 0.5, motion = fitted(g.fits[tile], lid);
         const uint n = g.kinds[tile] & 0xffu;
+        const Stored stored = {};
         Over o = { uint4(0u), false };
-        if (!bare(origin)) o = overAt(out);
-        float3 linear = float3(0);
+        if (over) o = overAt(out);
+        float3 linear = float3(0), s = float3(0);
         float4 ow = float4(0);
-        float3 s = float3(0);
-        if (!o.varies) {
-            // An opaque overlay shows nothing of it.
-            if (unpackOverlay(o.raw).a != 1.0) lightOver<two, how>(at, way, n, ow, s);
-        } else {
+        if (over && o.varies) {
             const uint steps = g.p->overlays, each = (n + steps - 1u) / steps;
             uint4 raw = o.raw;
             float4 behind = float4(0);
             float3 light = float3(0);
             uint run = 0u;
             for (uint j = 0; j < steps; ++j) {
-                lightDuring<two>(at, way, float(j) / float(steps), float(j + 1u) / float(steps), each, ow, s);
+                lightDuring<two>(stored, at, motion, float(j) / float(steps), float(j + 1u) / float(steps), each, ow, s);
                 behind += ow;
                 light += s;
                 ++run;
@@ -439,56 +359,128 @@ void foldOne<let two : bool, let how : uint>(uint3 gid, uint2 lid, uint i) {
                 raw = next;
             }
             linear /= float(steps);
+        } else if (!over || unpackOverlay(o.raw).a != 1.0) {  // an opaque overlay shows nothing of it
+            if (how == ONE_TEXEL) {
+                const int2 on = int2(at - gone(motion, 0.5));
+                ow = stored.at(on);
+                if (two) s = stored.atS(on);
+                parted<two>(ow, ow, s);
+            } else if (how == READS) readsDuring<two>(at, motion, n, ow, s);
+            else if (how == FILTERED) columns<two>(at, motion, ow, s);
+            else lightDuring<two>(stored, at, motion, 0.0, 1.0, n, ow, s);
         }
-        leave<two>(i, out, o.varies, linear, ow, s, o.raw, (10.0 + min(8.0 * length(way.at(1.0) - way.at(0.0)), 200.0)) / 255.0);
+        leave<two>(i, out, o.varies, linear, ow, s, o.raw, shownWay(motion));
     }
-#if FOLD_STAGE == 0
-    codes(origin, i);
-#endif
+    finish(origin, i);
+}
+
+// The pixels that a group's own read, once: for ways of shutter.slang's kReach px at most.
+static const uint kSide = 32u;
+groupshared uint2 region[kSide * kSide], regionS[kSide * kSide];
+uint2 packed4(float4 c) { return uint2(packHalf2(c.x, c.y), packHalf2(c.z, c.w)); }
+struct Region : ITexels {
+    int2 low;
+    uint across;
+    uint on(int2 xy) { const uint2 k = uint2(xy - low); return min(k.y * across + k.x, kSide * kSide - 1u); }
+    float4 at(int2 xy) { const uint2 w = region[on(xy)]; return float4(unpackHalf2(w.x), unpackHalf2(w.y)); }
+    float3 atS(int2 xy) { const uint2 w = regionS[on(xy)]; return float3(unpackHalf2(w.x), unpackHalf2(w.y).x); }
+};
+void foldShort<let two : bool, let raw : bool>(uint3 gid, uint2 lid, uint i) {
+    const uint tile = listed(gid.x);
+    const uint2 view = placeOf(tile), origin = view - g.p->margin, out = origin + lid;
+    const Fit fit = g.fits[tile];
+    const uint n = g.kinds[tile] & 0xffu;
+    // Between the first moment and the last.
+    const float2 middle = unpacked(fit.middle), about = abs(unpacked(fit.across)) + abs(unpacked(fit.down));
+    const float t = 0.5 / float(n);
+    const float2 a = gone(middle - about, t), b = gone(middle + about, t), c = gone(middle - about, 1.0 - t), d = gone(middle + about, 1.0 - t);
+    Region held;
+    held.low = int2(floor(float2(view) - max(max(a, b), max(c, d)))) - 1;
+    const uint2 size = min(uint2(int2(floor(float2(view + 15u) - min(min(a, b), min(c, d)))) + 3 - held.low), kSide);
+    held.across = size.x;
+    for (uint k = i; k < size.x * size.y; k += 256u) {
+        const int2 xy = clamp(held.low + int2(k % size.x, k / size.x), int2(0), int2(g.p->size) - 1);
+        if (raw) {
+            const Samples s = samplesOf(uint2(xy));
+            float4 ow;
+            float3 light;
+            through(s, unpackOverlay(uint4(0u)), ow, light);
+            region[k] = packed4(two ? ow : float4(light, ow.w));
+            if (two) regionS[k] = packed4(float4(light, 0));
+        } else {
+            region[k] = packed4(g.light.Load(int3(xy, 0)));
+            if (two) regionS[k] = packed4(g.lightS.Load(int3(xy, 0)));
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (all(out < g.p->extent)) {
+        const float2 motion = fitted(fit, lid);
+        float4 ow;
+        float3 s;
+        lightDuring<two>(held, float2(view + lid) + 0.5, motion, 0.0, 1.0, n, ow, s);
+        leave<two>(i, out, false, float3(0), ow, s, uint4(0u), shownWay(motion));
+    }
+    finish(origin, i);
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 0>(gid, lid.xy, i); }
+void csFoldStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldStill<false, false>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneReads(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 1>(gid, lid.xy, i); }
+void csFoldStillOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldStill<false, true>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneColumns(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 2>(gid, lid.xy, i); }
+void csFoldOneMoments(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 0, false>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneFiltered(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 3>(gid, lid.xy, i); }
+void csFoldOneReads(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 1, false>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneMixed(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 4>(gid, lid.xy, i); }
+void csFoldOneFiltered(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 2, false>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneTexel(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 5>(gid, lid.xy, i); }
+void csFoldOneTexel(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 3, false>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 0>(gid, lid.xy, i); }
+void csFoldOneOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, MOMENTS, true>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneTwoReads(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 1>(gid, lid.xy, i); }
+void csFoldShort(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldShort<false, false>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneTwoColumns(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 2>(gid, lid.xy, i); }
+void csFoldShortRaw(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldShort<false, true>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneTwoFiltered(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 3>(gid, lid.xy, i); }
+void csFoldStillTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldStill<true, false>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneTwoMixed(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 4>(gid, lid.xy, i); }
+void csFoldStillOverTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldStill<true, true>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldOneTwoTexel(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 5>(gid, lid.xy, i); }
-
+void csFoldOneMomentsTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 0, false>(gid, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csFoldOneReadsTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 1, false>(gid, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csFoldOneFilteredTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 2, false>(gid, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csFoldOneTexelTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 3, false>(gid, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csFoldOneOverTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, MOMENTS, true>(gid, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csFoldShortTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldShort<true, false>(gid, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csFoldShortRawTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldShort<true, true>(gid, lid.xy, i); }
 #endif
 
 #if FOLD_STAGE == LOOK
 void look<let two : bool>(uint3 gid, uint2 lid) {
-    const uint tile = listed(gid.x);
-    const uint2 origin = uint2(tile % g.p->tiles.x, tile / g.p->tiles.x) * kTile - g.p->margin, out = origin + lid;
+    const uint2 origin = placeOf(listed(gid.x)) - g.p->margin, out = origin + lid;
     if (any(out >= g.p->extent)) return;
     float4 ow = g.mean.Load(int3(out, 0));
     float3 linear = ow.xyz;
@@ -513,8 +505,7 @@ void csFoldLookTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { look<
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csFoldCodes(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) {
-    const uint tile = listed(gid.x);
-    const uint2 origin = uint2(tile % g.p->tiles.x, tile / g.p->tiles.x) * kTile - g.p->margin, out = origin + lid.xy;
+    const uint2 origin = placeOf(listed(gid.x)) - g.p->margin, out = origin + lid.xy;
     if (all(out < g.p->extent)) groupPicture[i] = (g.flags & SHOW) != 0u ? float3(1) : finalValue(g.light.Load(int3(out, 0)).xyz);
     codes(origin, i);
 }

@@ -35,10 +35,6 @@ struct MotionPush {
 
 // What a pixel of the raster holds, and its motion.
 // `store`: false for the motion alone.
-// Of a fold's first view: each draw's place at the last step, and what that says of the way's bend (distinct.slang's Fit).
-static DrawMotion* closes = nullptr;
-static float2 bend = float2(0);
-static const float kClose = 0.625;  // of the shutter, from the view's instant to its last step of 8
 float2 resolve<let one : bool, let store : bool>(int2 xy) {
     float4 c[4];
     for (int k = 0; k < 4; ++k) c[k] = loadMS(g.color, xy, k);
@@ -64,11 +60,7 @@ float2 resolve<let one : bool, let store : bool>(int2 xy) {
     if (code != 0.0) {
         const DrawMotion d = g.draws[drawOf(code)];
         if (changes(d)) motion = shapeMotion(g.shapes, xy, code);
-        else {
-            motion = motionOf(d, xy, near, g.scale);
-            if (closes != nullptr)
-                bend = clamp(shift(closes[drawOf(code)].to, float4(float2(xy) + 0.5, near, 1.0)) - 2.0 * kClose * motion, -1024.0, 1024.0) / (kClose * kClose);
-        }
+        else motion = motionOf(d, xy, near, g.scale);
     }
     if (!store) return motion;
     if (one) ow.rgb = s;
@@ -122,8 +114,7 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
 static const uint kKeeps = 1u << 30u;  // of such a tile's list
 void tile<let one : bool, let glass : bool, let fold : bool>(uint2 group, uint2 place, uint i) {
     const uint2 tiles = (g.size + 15u) / 16u;
-    if (fold) closes = (DrawMotion*)g.tiles;
-    else if (g.tiles != nullptr) {
+    if (g.tiles != nullptr) {
         const uint listed = g.tiles[group.x];
         group = uint2(listed % tiles.x, listed / tiles.x);
     }
@@ -132,7 +123,6 @@ void tile<let one : bool, let glass : bool, let fold : bool>(uint2 group, uint2 
     if (i == 0u) sharedGlass = 0u;
     sharedMotion[i] = 0u;
     if (ours) sharedMotion[i] = packed(resolve<one, !fold>(int2(xy)));
-    if (fold) sharedBend[i] = bend;
     GroupMemoryBarrierWithGroupSync();
     const uint at = group.y * tiles.x + group.x;
     if (!fold || !together(i, g.tolerance, g.own + at, (Fit*)(g.own + 4u * tiles.x * tiles.y) + at)) distinct(i, ours, kMost, g.tolerance, g.own + at);
