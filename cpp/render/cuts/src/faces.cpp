@@ -6,6 +6,7 @@
 #include <limits>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <unordered_map>
 
 #include "mosaic.h"
@@ -459,6 +460,127 @@ class Sheet {
   U lattice_ = 0;
 };
 
+// ---------------------------------------------------------------- where charts meet
+
+/// The lines that two charts of a cutter share: twelve edges of a cube, a box's or the one about a ball, or a cylinder's two
+/// end circles (0, 1) and the four lines its side is cut along (2 to 5). Each chart puts its own points on such a line, so
+/// their triangles would share neither edges nor, by rounding, places. `join` puts near ones at one place and all of them into
+/// the triangles of both sides.
+class Seams {
+ public:
+  static constexpr int kNone = -1;
+  /// A place on the lines in whole numbers: a cube's three; or eighths of a turn from the first cut, and the height.
+  using Place = std::array<std::int64_t, 3>;
+  struct Triangle {
+    std::array<U, 3> v;
+    std::array<std::int8_t, 3> line;  // that the edge from v[k] to the next lies on
+  };
+
+  Seams(Shape shape, double rim) : cube_(shape != Shape::Cylinder), ball_(shape == Shape::Ball) {
+    // A cylinder's outlines are chords on its side and cross the circle where its ends' do but for a chord's height.
+    if (!cube_) near_ = std::max<std::int64_t>(kNear, std::llround(std::min(rim, 0.5) * std::min(rim, 0.5) / kPi * double(kGrid)));
+  }
+
+  /// The line that a chart's border at `side` (0 and 1 at x = -1 and 1, 2 and 3 at y) is.
+  int line(const Chart& c, int side) const {
+    if (cube_) return cube_line(c.w, c.sign > 0, side < 2 ? c.u : c.v, side & 1);
+    if (c.kind == Chart::Kind::Plane) return c.sign > 0;
+    return side < 2 ? side : 2 + (turns(c) + (side & 1)) % 4;
+  }
+  Place place(const Chart& c, Point p) const {
+    Place out{};
+    if (cube_) {
+      out[c.u] = p.x, out[c.v] = p.y, out[c.w] = c.sign > 0 ? kGrid : -kGrid;
+    } else if (c.kind == Chart::Kind::Side) {
+      out = {(turns(c) * 2 * kGrid + kGrid + p.y) % kTurn, p.x, 0};
+    } else {
+      const Vec3 at = c.point(double(p.x) / double(kGrid), double(p.y) / double(kGrid)).first;
+      const auto s = std::llround((std::atan2(at[1], at[0]) + kPi / 4) * (4 / kPi) * double(kGrid));
+      out = {(s + kTurn) % kTurn, c.sign > 0 ? kGrid : -kGrid, 0};
+    }
+    return out;
+  }
+  Vec3 point(const Place& at) const {
+    const auto n = [&](int k) { return double(at[k]) / double(kGrid); };
+    if (!cube_) {
+      const double a = (n(0) - 1) * (kPi / 4);
+      return {std::cos(a) / 2, std::sin(a) / 2, n(1) / 2};
+    }
+    const Vec3 p{n(0), n(1), n(2)};
+    const double by = ball_ ? 0.5 / std::sqrt(dot(p, p)) : 0.5;
+    return {p[0] * by, p[1] * by, p[2] * by};
+  }
+
+  void put(int line, const Place& at) { lines_[line].push_back({at[along(line)], 0}); }
+  void settle() {
+    for (int line = 0; line < 12; ++line) {
+      auto& all = lines_[line];
+      if (all.empty()) continue;
+      const std::int64_t near = !cube_ && line < 2 ? near_ : kNear;
+      // Where other lines meet it stays.
+      std::vector<std::int64_t> ends;
+      if (!cube_ && line < 2) ends = {0, 2 * kGrid, 4 * kGrid, 6 * kGrid, kTurn};
+      else ends = {-kGrid, kGrid};
+      std::ranges::sort(all);
+      std::int64_t last = 0;
+      bool any = false;
+      for (Put& p : all) {
+        const auto end = std::ranges::find_if(ends, [&](std::int64_t e) { return std::abs(e - p.from) <= near; });
+        if (end != ends.end()) p.to = *end == kTurn ? 0 : *end;
+        else if (any && p.from - last <= near) p.to = last;
+        else p.to = last = p.from, any = true;
+      }
+      auto& used = used_[line];
+      for (const Put& p : all) used.push_back(p.to);
+      std::ranges::sort(used);
+      used.erase(std::unique(used.begin(), used.end()), used.end());
+    }
+  }
+  Place settled(int line, Place at) const {
+    const auto& all = lines_[line];
+    at[along(line)] = std::ranges::lower_bound(all, Put{at[along(line)], std::numeric_limits<std::int64_t>::min()})->to;
+    return at;
+  }
+  /// The places between two settled ones of a line, in order.
+  void between(int line, const Place& from, const Place& to, std::vector<Place>& out) const {
+    out.clear();
+    const auto& used = used_[line];
+    const std::int64_t a = from[along(line)];
+    std::int64_t by = to[along(line)] - a;
+    const bool closed = !cube_ && line < 2;
+    if (closed && std::abs(by) > kTurn / 2) by += by > 0 ? -kTurn : kTurn;
+    const std::int64_t lo = std::min(a, a + by), hi = std::max(a, a + by);
+    for (const std::int64_t round : {-kTurn, std::int64_t{0}, kTurn}) {
+      if (round && !closed) continue;
+      for (auto it = std::ranges::upper_bound(used, lo - round); it != used.end() && *it < hi - round; ++it) {
+        Place p = from;
+        p[along(line)] = *it;
+        out.push_back(p);
+      }
+    }
+    if (by < 0) std::ranges::reverse(out);
+  }
+
+ private:
+  static constexpr std::int64_t kTurn = 8 * kGrid, kNear = 16;
+  struct Put {
+    std::int64_t from, to;
+    auto operator<=>(const Put&) const = default;
+  };
+  static int turns(const Chart& c) { return int(std::lround(c.turn / (kPi / 2))); }
+  static int cube_line(int a, bool pa, int b, bool pb) {
+    if (a > b) std::swap(a, b), std::swap(pa, pb);
+    return 4 * (3 - a - b) + 2 * pa + pb;
+  }
+  /// The number that tells where along a line a place is.
+  int along(int line) const { return cube_ ? line / 4 : line < 2 ? 0 : 1; }
+
+  bool cube_, ball_;
+  std::int64_t near_ = kNear;
+  std::array<std::vector<Put>, 12> lines_;
+  std::array<std::vector<std::int64_t>, 12> used_;
+};
+
 /// A cutter's body, to be taken away from another's surface.
 struct Taken {
   const Solid* solid;
@@ -595,7 +717,10 @@ std::size_t Solid::bytes() const {
 Faces faces(Shape shape, std::span<const Part> parts, const Fineness& fineness) {
   Faces out;
   out.ends.assign(parts.size(), 0);
-  std::vector<std::vector<U>> found(parts.size());
+  std::vector<std::vector<Seams::Triangle>> found(parts.size());
+  std::optional<Seams> seams;
+  if (shape != Shape::HalfSpace) seams.emplace(shape, fineness.rim);
+  std::vector<Seams::Place> places;  // of each point that lies on a line between charts
 
   // The labels: 0 the chart's square, 1 the round of a cylinder's end, then two a part, just past the surface and just before
   // it, and one for each other cutter, however many parts name it.
@@ -634,20 +759,20 @@ Faces faces(Shape shape, std::span<const Part> parts, const Fineness& fineness) 
 
   const auto finish = [&](Sheet& sheet, bool disc, U cells, const std::vector<bool>& twice) {
     Mosaic m = sheet.done(kSquare);
+    const auto count = [&](U state, U label) {
+      for (const auto& [l, by] : m.state(state))
+        if (l == label) return by;
+      return 0;
+    };
     // Of each state the part whose face shows there.
     std::vector<U> shows(m.state_count(), Mosaic::kNone);
     for (U k = 0; k < m.state_count(); ++k) {
-      const auto count = [&](U label) {
-        for (const auto& [l, by] : m.state(k))
-          if (l == label) return by;
-        return 0;
-      };
-      if (count(kSquare) <= 0 || (disc && count(kDisc) <= 0)) continue;
+      if (count(k, kSquare) <= 0 || (disc && count(k, kDisc) <= 0)) continue;
       for (const auto& [label, by] : m.state(k)) {
         if (label < kParts || label >= first_other || (label - kParts) % 2 || by <= 0) continue;
         const U i = (label - kParts) / 2;
-        if (twice[i] && count(label + 1) <= 0) continue;
-        if (std::ranges::any_of(named[i], [&](U o) { return count(first_other + o) > 0; })) continue;
+        if (twice[i] && count(k, label + 1) <= 0) continue;
+        if (std::ranges::any_of(named[i], [&](U o) { return count(k, first_other + o) > 0; })) continue;
         if (shows[k] == Mosaic::kNone || parts[i].volume <= parts[shows[k]].volume) shows[k] = i;
       }
     }
@@ -677,7 +802,9 @@ Faces faces(Shape shape, std::span<const Part> parts, const Fineness& fineness) 
     for (const Mosaic::Tile& t : m.tiles()) {
       const U i = shows[t.state];
       if (i == Mosaic::kNone) continue;
-      for (const U v : t.v) {
+      Seams::Triangle put;
+      for (U k = 0; k < 3; ++k) {
+        const U v = t.v[k];
         if (numbers[v] == Mosaic::kNone) {
           numbers[v] = U(out.points.size());
           const Point p = m.point(v);
@@ -685,8 +812,20 @@ Faces faces(Shape shape, std::span<const Part> parts, const Fineness& fineness) 
           out.points.push_back({float(at[0]), float(at[1]), float(at[2])});
           out.normals.push_back({float(normal[0]), float(normal[1]), float(normal[2])});
         }
-        found[i].push_back(numbers[v]);
+        put.v[k] = numbers[v], put.line[k] = Seams::kNone;
       }
+      for (U k = 0; k < 3 && seams; ++k) {
+        const Point p = m.point(t.v[k]), q = m.point(t.v[next(k)]);
+        int side = -1;
+        if (disc) side = t.next[k] == Mosaic::kNone || count(m.tiles()[t.next[k]].state, kDisc) <= 0 ? 0 : -1;
+        else if (p.x == q.x && std::abs(p.x) == kGrid) side = p.x > 0;
+        else if (p.y == q.y && std::abs(p.y) == kGrid) side = 2 + (p.y > 0);
+        if (side < 0) continue;
+        const int line = put.line[k] = std::int8_t(seams->line(sheet.chart(), side));
+        places.resize(out.points.size());
+        for (const U j : {k, next(k)}) seams->put(line, places[put.v[j]] = seams->place(sheet.chart(), m.point(t.v[j])));
+      }
+      found[i].push_back(put);
     }
   };
 
@@ -782,8 +921,53 @@ Faces faces(Shape shape, std::span<const Part> parts, const Fineness& fineness) 
       round(Bound::Kind::Cylinder, all);
     }
   }
+  if (seams) seams->settle();
+  places.resize(out.points.size());
+  // The place of a point on a line, moved to where both sides of the line have it.
+  const auto settled = [&](int line, U v) {
+    const Seams::Place at = seams->settled(line, places[v]);
+    const Vec3 p = seams->point(at);
+    out.points[v] = {float(p[0]), float(p[1]), float(p[2])};
+    return at;
+  };
+  std::vector<Seams::Place> between;
+  std::vector<Seams::Triangle> todo;
   for (std::size_t i = 0; i < parts.size(); ++i) {
-    out.triangles.insert(out.triangles.end(), found[i].begin(), found[i].end());
+    for (const Seams::Triangle& whole : found[i]) {
+      todo.assign(1, whole);
+      while (!todo.empty()) {
+        Seams::Triangle t = todo.back();
+        todo.pop_back();
+        U k = 0;
+        while (k < 3 && t.line[k] == Seams::kNone) ++k;
+        if (k == 3) {
+          out.triangles.insert(out.triangles.end(), t.v.begin(), t.v.end());
+          continue;
+        }
+        // One triangle for each piece of the edge, all with the corner across from it.
+        const int line = t.line[k];
+        const U from = t.v[k], to = t.v[next(k)], top = t.v[next(next(k))];
+        const Seams::Place a = settled(line, from), b = settled(line, to);
+        if (a == b) continue;  // moved to one place: its other two edges are one
+        seams->between(line, a, b, between);
+        const Seams::Triangle old = t;
+        U last = from;
+        for (std::size_t j = 0; j <= between.size(); ++j) {
+          U v = to;
+          if (j < between.size()) {
+            v = U(out.points.size());
+            const Vec3 p = seams->point(between[j]);
+            out.points.push_back({float(p[0]), float(p[1]), float(p[2])});
+            out.normals.push_back(shape == Shape::Box || (shape == Shape::Cylinder && line < 2 && out.normals[from][2] != 0) ? out.normals[from]
+                                  : std::array{float(-2 * p[0]), float(-2 * p[1]), shape == Shape::Ball ? float(-2 * p[2]) : 0.f});
+          }
+          t.v = {last, v, top};
+          t.line = {std::int8_t(Seams::kNone), v == to ? old.line[next(k)] : std::int8_t(Seams::kNone), last == from ? old.line[next(next(k))] : std::int8_t(Seams::kNone)};
+          todo.push_back(t);
+          last = v;
+        }
+      }
+    }
     out.ends[i] = U(out.triangles.size());
   }
   return out;

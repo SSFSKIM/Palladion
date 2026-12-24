@@ -218,6 +218,39 @@ TEST(Faces, HasNoCracksWithinAChart) {
   }
 }
 
+/// The charts of a cutter meet in the same places: seen as one surface, by where its points are, it ends only at the skin.
+TEST(Faces, HasNoCracksBetweenCharts) {
+  std::mt19937 rng(5);
+  std::uniform_real_distribution<double> any(-1, 1);
+  using P = std::array<float, 3>;
+  std::size_t open = 0;
+  for (int round = 0; round < 24; ++round) {
+    const auto shape = Shape(1 + round % 3);
+    const bool within = round < 12;  // the ball's own skin is not reached then
+    const Affine cutter = placed(within ? .7 : 1.1, {.4 * any(rng), .4 * any(rng), .4 * any(rng)}, 3 * any(rng), 3 * any(rng));
+    const Fineness fine{std::pow(10, -1.3 + .6 * any(rng)), std::pow(10, -1.2 + .6 * any(rng))};
+    std::vector<Body> bodies{{&ball(), placed(within ? 1.5 : 1)}};
+    if (round % 2) bodies.push_back({&torus(), placed(.5, {.1, 0, .1}, 0, .5)});
+    const Faces f = cut(shape, cutter, bodies, {}, fine);
+    std::map<std::pair<P, P>, int> edges;
+    for (std::size_t k = 0; k < f.triangles.size(); k += 3) {
+      const P p[3] = {f.points[f.triangles[k]], f.points[f.triangles[k + 1]], f.points[f.triangles[k + 2]]};
+      for (int j = 0; j < 3; ++j)
+        if (p[j] != p[(j + 1) % 3]) ++edges[{p[j], p[(j + 1) % 3]}];
+    }
+    const double apart = std::max(3e-4, fine.rim * fine.rim);
+    for (const auto& [e, n] : edges) {
+      const auto back = edges.find({e.second, e.first});
+      if (back != edges.end() && back->second == n) continue;
+      ++open;
+      const Vec3 m{(double(e.first[0]) + e.second[0]) / 2, (double(e.first[1]) + e.second[1]) / 2, (double(e.first[2]) + e.second[2]) / 2}, w = mapped(cutter, m);
+      const double r = std::abs(std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]) - 1);
+      EXPECT_TRUE(!within && r < apart) << round << " " << m[0] << " " << m[1] << " " << m[2] << " " << r;
+    }
+  }
+  EXPECT_GT(open, 1000u);  // of the skin's
+}
+
 TEST(Faces, RandomPlacesAreWhereTheFacesAre) {
   // The faces' area of random cuts of nests, against points strewn over the cutter's surface and asked one by one.
   std::mt19937 rng(11);
