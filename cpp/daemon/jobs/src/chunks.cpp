@@ -87,6 +87,9 @@ void tell_refusal(const std::string& why) {
   std::fprintf(stderr, "palladiond: FRAME_LOOP_REFUSED: the present renderer draws this video: %s\n", why.c_str());
 }
 
+// Whether a package's pictures by the present renderer would leave out shadows that the loop draws here. Then what the loop
+// refuses of it stops.
+bool stops(const ChunkAsk& a, const ChunkPackage& p) { return !p.facts.casts.empty() && loop_traces_rays(a.q.roots.cache); }
 // What a video of another output than sRGB cannot be asked with, by name. It has 10 bits and is the frame loop's or nobody's.
 void require_output(const ChunkAsk& a, const std::string& by, bool cache_write) {
   const ir::OutputTransform output = output_name(a.settings);
@@ -122,7 +125,10 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   const bool loop_alone = ipc::frame_path_from_env() == ipc::FramePath::Loop;
   const std::string overlay = overlay_name(a.settings);
   const bool its_overlay = !overlay.empty() && overlay != ipc::kTodaysOverlay;  // a 2D function asked for by name: the loop's or nobody's
-  const bool needed = std::ranges::any_of(a.packages, [](const ChunkPackage& p) { return !p.facts.loop_only.empty(); });
+  // What only the loop draws goes to it whether or not a frame cache is asked for, and of a film's shots those that hold it.
+  const bool needed = by.empty() && std::ranges::any_of(a.packages, [&](const ChunkPackage& p) {
+    return !the_loops_alone(p.facts, [&] { return loop_traces_rays(a.q.roots.cache); }).empty();
+  });
   const bool ten = a.sink == "hardware" && finished(a.settings);  // its samples' bits, unless the request says
   const bool sooner = !its_overlay && !(ten && chosen_here && !kPresentStreamsTen) &&  // not at the price of two bits
                       std::ranges::all_of(a.packages, [](const ChunkPackage& p) { return p.facts.sooner_by_present; });
@@ -139,7 +145,7 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
       loop_makes_videos(true);
       return out;
     } catch (const LoopRefusal& e) {
-      if (!out.may_refuse || a.mixed) throw;
+      if (!out.may_refuse || a.mixed || std::ranges::any_of(a.packages, [&](const ChunkPackage& p) { return stops(a, p); })) throw;
       tell_refusal(out.refused = e.what());
       if (!stand_in) return out;
     }
@@ -237,6 +243,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
                    " are not all of this package, which has " + std::to_string(facts.frames));
   const Drawn drawn = path_of({q, "chunk_plan", packages, r.settings(), sink, r.bits(), mixing, r.passages()}, r.renderer(), r.cache_write(), true);
   if (!drawn.refused.empty()) d.add(ir::code("FRAME_LOOP_REFUSED"), drawn.refused);
+  tell_shadows(q, facts, drawn.by == kLoop, d);
   const ChunkMaker& maker = drawn.path->maker();
   const media::VideoFormat& format = maker.format;
   std::vector<PackagePlan> plans;
@@ -508,7 +515,10 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
     for (std::size_t k = 0; k < keys.size(); ++k) std::copy(keys[k].bytes.begin(), keys[k].bytes.end(), raw + k * 32);
     plans.push_back(W::CreatePlannedPart(fbb, kv, fbb.CreateVector(chunks)));
   }
-  if (!unfinished) plan->report_loose(d);  // once, whatever the film made room for
+  if (!unfinished) {  // once, whatever the film made room for
+    plan->report_loose(d);
+    for (const ChunkPackage& p : *packages) tell_shadows(q, p.facts, true, d);
+  }
   const auto hurt = fbb.CreateVectorOfStrings(damaged);
   const auto by = W::CreateChunkMakerDirect(fbb, epoch.c_str(), maker.preset_key.hex().c_str(), maker.format.width, maker.format.height,
                                             maker.format.rate.num, maker.format.rate.den, maker.device.c_str(), std::uint8_t(drawn.bits));
@@ -670,7 +680,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
         std::fprintf(stderr, "palladiond: TEN_BITS_REFUSED: this video's samples have 8 bits: %s\n", e.what());
         return refused(e.what(), e.package, true);
       }
-      if (!drawn.may_refuse) throw;
+      if (!drawn.may_refuse || stops(asked, (*packages)[e.package])) throw;
       tell_refusal(e.what());
       keep_sources();
       return refused(e.what(), e.package, false, e.file ? todo[std::size_t(e.file - files.data())]->key : "");

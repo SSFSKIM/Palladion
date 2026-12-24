@@ -26,6 +26,8 @@ constexpr std::size_t kEnough = 128;
 std::size_t bytes_of(const scene::FrameDescription& d) {
   std::size_t out = sizeof d;
   for (const auto& e : d.effects) out += sizeof *e + e->values.capacity() * sizeof(std::uint32_t);
+  if (d.around)  // its key views are many frames'
+    out += sizeof *d.around + d.around->still.capacity() + d.around->moving.capacity() * sizeof(scene::Around::Box);
   if (!d.scene3) return out;
   out += sizeof *d.scene3 + d.scene3->lamps.capacity() * sizeof(scene::Lamp) + d.scene3->runs.capacity() * sizeof(scene::Scene3::Placed);
   for (const scene::Scene3::Placed& p : d.scene3->runs)
