@@ -871,10 +871,10 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                 break;
               }
     }
-    if (kind(i) == K::ImagePaint && skewed[i])
+    if (skewed[i] && (kind(i) == K::ImagePaint || kind(i) == K::SoftPicture))
       refuse(ir::code("PAINT_UNSUPPORTED"), i,
-             name(i) + " has a Skew other than a constant 0; of its own place an ImagePaint takes the Translation, Angle and "
-                       "Scale. Skew what it paints, or the place of its use");
+             name(i) + " has a Skew other than a constant 0; of its own place it takes the Translation, Angle and Scale. Skew "
+                       "what it paints, or the place of its use");
     const bool stop = kind(i) == K::GradientStop, in_list = up >= 0 && kind(std::uint32_t(up)) == K::StopList;
     if (stop != in_list)
       refuse(ir::code("PAINT_INVALID"), i,

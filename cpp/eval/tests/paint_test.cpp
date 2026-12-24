@@ -188,14 +188,15 @@ TEST(Pictures, WhatAPictureCannotBeOfIsRefusedByName) {
     s.paint_with(card, true, s.soft_picture(square(s), {1, 1}));
   });
   for (const bool moves : {false, true})
-    says("has a Skew other than a constant 0; of its own place an ImagePaint takes", [&](Pkg& s, std::uint32_t n) {
-      const auto image = s.image_paint(image_data(2, 1, std::vector<std::uint8_t>(8, 200)));
-      s.paint_with(n, true, image);
-      if (moves)
-        s.tween(image, P::Skew, s.t().root, constant({0, 0, 0}), constant({0.5, 0, 0}));
-      else
-        s.base(image, P::Skew, constant({0.5, 0, 0}));
-    });
+    for (const bool soft : {false, true})
+      says("has a Skew other than a constant 0; of its own place it takes", [&](Pkg& s, std::uint32_t n) {
+        const auto paint = soft ? of(s, n, square(s)) : s.image_paint(image_data(2, 1, std::vector<std::uint8_t>(8, 200)));
+        s.paint_with(n, true, paint);
+        if (moves)
+          s.tween(paint, P::Skew, s.t().root, constant({0, 0, 0}), constant({0.5, 0, 0}));
+        else
+          s.base(paint, P::Skew, constant({0.5, 0, 0}));
+      });
   says("", [&](Pkg& s, std::uint32_t n) {  // what it paints may be skewed
     const auto image = s.image_paint(image_data(2, 1, std::vector<std::uint8_t>(8, 200)));
     s.paint_with(n, true, image);

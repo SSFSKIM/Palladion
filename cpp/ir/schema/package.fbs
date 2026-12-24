@@ -564,7 +564,7 @@ table RadialGradient {
 /// has no box and takes no part in a layout.
 ///
 /// Refused: a source that holds the user, directly or through other pictures; one with 3D content or LatticeLines, or
-/// that is a clip; a user on an in-world card; the interpolation OkLab.
+/// that is a clip; a user on an in-world card; the interpolation OkLab; a Skew but a constant 0.
 table SoftPicture {
   source:uint = 4294967295 (id: 0);
   tinted:bool (id: 1);   // the user's own FillColor or StrokeColor, times the picture's alpha, in place of its colours
