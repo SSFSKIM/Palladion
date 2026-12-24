@@ -48,7 +48,7 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # varies.cpp and still.cpp as a SoftPicture's.
 # C2 read (schema 50): a paint at rest waits for its net's corners, by the same way, and one of a switch whose alternates
 # paint unlike each other follows its geometry step, which follows its Choice (NodePrep::repaints).
-# C2 read (schema 53): a path's edge waits for its Edge's numbers, its places and its stops (gradient_follows, still.cpp and
+# C2 read (schema 54): a path's edge waits for its Edge's numbers, its places and its stops (gradient_follows, still.cpp and
 # presence take the same through EdgePrep::each_value).
 read_graph	0adbc10c3c9a41edb19ee801fe439328
 point_frames	9627fd6f8811129b3784611e7effeac3

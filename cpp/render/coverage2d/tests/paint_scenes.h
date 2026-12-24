@@ -99,6 +99,10 @@ class PaintScenes {
     for (const float p : places) stops.push_back({p, colour(opaque)});
     return scene::make_stop_list(std::move(stops), schema::Interpolation(pick(3)), pick(2));
   }
+  scene::Grain grain(double pixel, double size) {
+    const auto wrap = pick(2) ? schema::Spread::Repeat : schema::Spread::Pad;
+    return scene::make_grain({scene_image(pick(8)), {pixel, 0, .2 * pixel, -pixel, signed_(size), signed_(size)}, wrap, wrap, pick(3) ? unit() : 1, {}});
+  }
   std::shared_ptr<const scene::Gradient> gradient(bool radial, float size) {
     auto g = std::make_shared<scene::Gradient>();
     g->stops = !lists_.empty() && !pick(3) ? lists_[pick(uint32_t(lists_.size()))] : lists_.emplace_back(list());
@@ -271,10 +275,15 @@ class PaintScenes {
     }
     if (pick(2)) {
       const double g = .02 * size * std::exp2(signed_(2));
-      e.grain = scene_image(pick(8)), e.grain_strength = pick(3) ? unit() : 1, e.grain_place = {g, 0, .2 * g, -g, signed_(size), signed_(size)};
-      e.grain_u = e.grain_v = pick(2) ? schema::Spread::Repeat : schema::Spread::Pad;
+      e.grain = grain(g, size);
     }
     d.edge = scene::make_edge(std::move(e));
+    if (d.gradient && pick(3)) {
+      auto g = std::make_shared<scene::Gradient>(*d.gradient);
+      g->grain = grain(.02 * size * std::exp2(signed_(3)), size);
+      d.gradient = std::move(g);
+      if (pick(2)) d.edge = nullptr;
+    }
   }
   // Lays the paint of `d` on a net: whole, bent, folded over itself, squeezed flat, with corners that are nowhere, off the
   // frame, smaller than what it paints, or so fine that its triangles are below a pixel.

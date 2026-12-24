@@ -62,6 +62,10 @@ struct PlacedGradient {
   float reach = 0;                          // PLACE_REACH
   std::array<uint32_t, PLACE_WORDS> place{};  // a radial one's
   std::shared_ptr<const ColourList> list;
+  // With PAINT_GRAIN: the grain's image, by its place among the pictures, as strong as it is, and the places of the stops.
+  uint32_t grain = 0;
+  float strength = 0;
+  std::vector<float> stops;
 };
 
 // What a picture is read from, by the name of all that it depends on. It is made when it is first asked for, by whoever

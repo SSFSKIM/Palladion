@@ -472,7 +472,8 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::LightAt:
     case schema::PropertyId::LightSoftness: return kind != schema::NodeKind::FormLight;
     case schema::PropertyId::EdgeSoftness: return kind != schema::NodeKind::Edge && kind != schema::NodeKind::EdgePlace;
-    case schema::PropertyId::EdgeGrain: return kind != schema::NodeKind::Edge;
+    case schema::PropertyId::Grain:
+      return kind != schema::NodeKind::Edge && kind != schema::NodeKind::LinearGradient && kind != schema::NodeKind::RadialGradient;
     default: return false;
   }
 }
@@ -538,9 +539,9 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              "");
       continue;
     }
-    if (id == P::EdgeSoftness || id == P::EdgeGrain) {
+    if (id == P::EdgeSoftness || id == P::Grain) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
-             id == P::EdgeSoftness ? " is an Edge's or an EdgePlace's" : " is an Edge's", "");
+             id == P::EdgeSoftness ? " is an Edge's or an EdgePlace's" : " is an Edge's, a LinearGradient's or a RadialGradient's", "");
       continue;
     }
     if (id == P::ShaderElement || id == P::ShaderReach) {
@@ -919,6 +920,9 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         refuse(ir::code("PAINT_INVALID"), i, name(i) + " has `from` not below `to`, or an end that is not finite");
       if (e->grain()) check_image(i, e->grain(), "'s grain");
     }
+    const schema::LinearGradient* linear = n.kind_as_LinearGradient();
+    const schema::RadialGradient* radial = n.kind_as_RadialGradient();
+    if (const schema::PaintUse* grain = linear ? linear->grain() : radial ? radial->grain() : nullptr) check_image(i, grain, "'s grain");
     const schema::Path2D* path = n.kind_as_Path2D();
     if (path && path->source_type() == schema::PathSource::NONE) {
       const schema::PaintUse* use = path->fill_paint();

@@ -286,7 +286,7 @@ void read_targets(const schema::Composition& comp, const schema::Read& read,
 /// A step's index in node-major order: per node, its properties by id, then its
 /// transform, paint and geometry (`property` counts for Kind::Property only).
 /// What a node's Gradient step reads of the gradient it uses, and of each stop of that one's list.
-inline constexpr schema::PropertyId kGradientProps[] = {schema::PropertyId::GradientFrom, schema::PropertyId::GradientTo};
+inline constexpr schema::PropertyId kGradientProps[] = {schema::PropertyId::GradientFrom, schema::PropertyId::GradientTo, schema::PropertyId::Grain};
 /// An ImagePaint's and a SoftPicture's, which move it before a use's place.
 inline constexpr schema::PropertyId kImageProps[] = {schema::PropertyId::Translation, schema::PropertyId::Angle, schema::PropertyId::Scale};
 inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffset, schema::PropertyId::FillColor,
@@ -300,7 +300,7 @@ inline constexpr schema::PropertyId kFormProps[] = {schema::PropertyId::FormMelt
 inline constexpr schema::PropertyId kLightProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LightAt, schema::PropertyId::LightSoftness};
 inline constexpr schema::PropertyId kLampProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LampReach};
 /// The same of an Edge and of each EdgePlace under it.
-inline constexpr schema::PropertyId kEdgeProps[] = {schema::PropertyId::EdgeSoftness, schema::PropertyId::EdgeGrain};
+inline constexpr schema::PropertyId kEdgeProps[] = {schema::PropertyId::EdgeSoftness, schema::PropertyId::Grain};
 inline constexpr schema::PropertyId kEdgePlaceProps[] = {schema::PropertyId::Translation, schema::PropertyId::EdgeSoftness};
 /// Light from a form (package.fbs Form, FormLamp, FormPaint, FormLight).
 inline bool is_form(schema::NodeKind k) {

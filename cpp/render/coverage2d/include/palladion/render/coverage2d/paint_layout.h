@@ -35,6 +35,8 @@
 // Its colour counts as much as the draw's soft edge has of the pixel (EDGE_*), whose record's word is then in PAINT_MORE; that
 // record has the word that stood there. The draw covers all that the edge reaches.
 #define PAINT_EDGE 0x400000u
+// The ways between a gradient's colours are broken up in grain (PLACE_GRAIN); a linear one then has a place too.
+#define PAINT_GRAIN 0x800000u
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
 // A gradient's:
 #define PLACE_PLAIN 0x10000u    // a pixel is its centre's colour, in every cell that has one; without PAINT_RARE all have
@@ -72,7 +74,13 @@
 #define PLACE_V 4
 #define PLACE_LIMIT 7
 
-#define PLACE_NET 8  // of a bent one alone, whose place is four words longer
+// Of a bent one and of one with a grain alone, four words longer; then a grained one's stops, their places in the list in
+// binary32, never falling, four words at a time.
+#define PLACE_NET 8
+#define PLACE_GRAIN 9      // whole: the place of the grain's image, in fours of words
+#define PLACE_STRENGTH 10  // of it, 0 to 1
+#define PLACE_STOPS 11     // whole: how many
+#define PLACE_FIRST 12
 
 // A net: what its pixels' places at rest are found from, in a frame at rest whose pixels are about as large as the
 // output's. The header; for each square cell of pixels where its triangles begin in the list and how many they are, one at

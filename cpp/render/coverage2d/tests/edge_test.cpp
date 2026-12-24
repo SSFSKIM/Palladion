@@ -142,13 +142,40 @@ TEST(Edge, GrainKeepsTheMean) {
   scene::EdgeUse e;
   e.softness = 40;
   const auto plain = shoot(shape(half_plane, e), testing::scene_images);
-  e.grain = testing::scene_image(6), e.grain_strength = 1, e.grain_place = {1, 0, 0, 1, 0, 0};
-  e.grain_u = e.grain_v = schema::Spread::Repeat;
+  e.grain = scene::make_grain({testing::scene_image(6), {1, 0, 0, 1, 0, 0}, schema::Spread::Repeat, schema::Spread::Repeat, 1, {}});
   const auto grained = shoot(shape(half_plane, e), testing::scene_images);
   double change = 0;
   for (size_t i = 0; i < plain.size(); ++i) change = std::max(change, std::fabs(plain[i][3] - grained[i][3]));
   EXPECT_GT(change, .2);
   for (int y = 0; y < H; ++y) { EXPECT_NEAR(grained[size_t(y) * W + int(kX) - 25][3], 1, 1e-3); EXPECT_NEAR(grained[size_t(y) * W + int(kX) + 25][3], 0, 1e-3); }
+}
+
+// Grain between a gradient's colours: at the stops as it was, and at strength 1 of the two colours alone about a pixel.
+TEST(Gradient, GrainLeavesTheStops) {
+  scene::Draw2 d = shape({{{-9, -9}, {W + 9.f, -9}, {W + 9.f, H + 9.f}, {-9, H + 9.f}}}, {});
+  d.edge = nullptr, d.color = {0, 0, 0, 1}, d.paint = scene::PaintKind::Linear;
+  scene::Gradient g;
+  g.stops = scene::make_stop_list({{0, {1, 0, 0, 1}}, {.5, {0, 1, 0, 1}}, {.5, {0, 0, 1, 1}}, {1, {1, 1, 1, 1}}}, schema::Interpolation::Encoded, false);
+  g.to = {double(W), 0};
+  const auto painted = [&](double strength) {
+    g.grain = scene::make_grain({testing::scene_image(6), {1, 0, 0, 1, 0, 0}, schema::Spread::Repeat, schema::Spread::Repeat, strength, {}});
+    d.gradient = std::make_shared<scene::Gradient>(g);
+    return shoot(d, testing::scene_images);
+  };
+  const auto plain = painted(0), some = painted(.5), all = painted(1);
+  double change = 0, between = 0;
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < W; ++x) {
+      const size_t i = size_t(y) * W + x;
+      change = std::max(change, std::fabs(double(plain[i][1]) - some[i][1]));
+      const auto& c = all[i];
+      if (x < W / 2) {
+        EXPECT_NEAR(c[0] + c[1], 1, 1e-4), EXPECT_EQ(c[2], 0);
+        between += c[0] > .05 && c[0] < .95;
+      } else EXPECT_NEAR(c[2], 1, 1e-4), EXPECT_NEAR(c[0], c[1], 1e-6);
+    }
+  EXPECT_GT(change, .1);
+  EXPECT_LT(between, .25 * W / 2 * H);
 }
 }  // namespace
 }  // namespace palladion::render::coverage2d

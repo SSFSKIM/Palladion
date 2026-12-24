@@ -174,7 +174,7 @@ bool finite_draws(std::span<const Draw2> draws) {
         if (!std::isfinite(x)) return false;
       for (const double x : {g.from[0], g.from[1], g.from_radius, g.to[0], g.to[1], g.to_radius})
         if (!std::isfinite(x)) return false;
-      if (!shares(*g.stops)) return false;
+      if (!shares(*g.stops) || !std::all_of(g.grain.place.begin(), g.grain.place.end(), within)) return false;
     }
     if (d.picture) {
       const PictureUse& u = *d.picture;
@@ -198,7 +198,7 @@ bool finite_draws(std::span<const Draw2> draws) {
     }
     if (d.edge) {
       const EdgeUse& e = *d.edge;
-      if (!within(e.softness) || (e.stops && !shares(*e.stops)) || !std::all_of(e.grain_place.begin(), e.grain_place.end(), within)) return false;
+      if (!within(e.softness) || (e.stops && !shares(*e.stops)) || !std::all_of(e.grain.place.begin(), e.grain.place.end(), within)) return false;
       for (const EdgePlace& p : e.places)
         if (!within(p.at[0]) || !within(p.at[1]) || !within(p.softness)) return false;
     }
@@ -918,6 +918,13 @@ Affine2d of_pixels(const Affine2d& m, const std::array<std::uint32_t, 2>& size) 
   const double w = 1.0 / size[0], h = 1.0 / size[1];
   return {m[0] * w, m[1] * w, -m[2] * h, -m[3] * h, m[2] + m[4], m[3] + m[5]};
 }
+/// `q0`: the point that what it lies in is re-based about.
+Grain grain_of(const eval::EvaluatedPaint::Grain& g, const std::array<double, 2>* q0) {
+  if (!(g.strength > 0)) return {};
+  Affine2d place = of_pixels(g.place, g.size);
+  if (q0) place[4] -= (*q0)[0], place[5] -= (*q0)[1];
+  return make_grain({g.image, place, g.wrap_u, g.wrap_v, g.strength, {}});
+}
 }  // namespace
 
 std::shared_ptr<const StopList> Writer::stops_of(const std::vector<eval::EvaluatedPaint::Stop>& from, S::Interpolation interpolation, bool premultiplied) {
@@ -934,15 +941,10 @@ void Writer::edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<d
   e.softness = from.softness;
   for (const auto& p : from.places) e.places.push_back({p.at, p.share});
   if (!from.stops.empty()) e.stops = stops_of(from.stops, from.interpolation, from.premultiplied), e.from = from.from, e.to = from.to;
-  if (from.grain_strength > 0) {
-    e.grain = from.grain, e.grain_place = of_pixels(from.grain_place, from.grain_size), e.grain_strength = from.grain_strength;
-    e.grain_u = from.grain_u, e.grain_v = from.grain_v;
-    if (from.net && !d.rest) d.rest = at_rest(from, q0);
-  }
-  if (q0) {
+  if (from.grain.strength > 0 && from.net && !d.rest) d.rest = at_rest(from, q0);
+  e.grain = grain_of(from.grain, d.rest ? nullptr : q0);
+  if (q0)
     for (EdgePlace& p : e.places) p.at[0] -= (*q0)[0], p.at[1] -= (*q0)[1];
-    if (!d.rest && from.grain_strength > 0) e.grain_place[4] -= (*q0)[0], e.grain_place[5] -= (*q0)[1];
-  }
   d.edge = make_edge(std::move(e));
 }
 
@@ -1050,6 +1052,7 @@ bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color
   out->to = {g.to[0], g.to[1]};
   out->from_radius = g.from[2];
   out->to_radius = g.to[2];
+  out->grain = grain_of(g.grain, q0);
   d.paint = g.kind == K::Radial ? PaintKind::Radial : PaintKind::Linear;
   d.color = {0, 0, 0, alpha};
   d.gradient = std::move(out);

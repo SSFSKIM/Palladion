@@ -42,6 +42,6 @@
 #     BlendMode.Atop. A SoftPicture's own Translation, Angle and Scale.
 # 52: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
 # 53: a fill's lean (snapshot.fbs FillLight.lean) and a 3D draw that lets light through wherever it is (Draw.glass).
-# 54: a fill's edge: Edge and its EdgePlaces (EdgeSoftness, EdgeGrain), Path2D.edge.
+# 54: a fill's edge: Edge and its EdgePlaces (EdgeSoftness, Grain), Path2D.edge.
 version = 54
 fingerprint = "0"

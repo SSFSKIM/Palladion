@@ -7,12 +7,11 @@ of its edge, and whatever paints the shape, a colour, a gradient, a picture or a
 
 from __future__ import annotations
 
-import functools
 from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from palladion.core import Edge, EdgePlace, GradientStop, ImagePaint, PaintUse, Path, StopList
+from palladion.core import Edge, EdgePlace, GradientStop, Path, StopList
 from palladion.core.nodes import Morph
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr
@@ -20,10 +19,9 @@ from palladion.mobject.effects import _number, _one_color
 from palladion.mobject.handle import Mobject
 from palladion.mobject.tracker import ValueTracker
 
+from . import grain as _grain
 from . import node as _paint
 
-# A grain's picture: its side in pixels, and what a pixel of it is in the scene, a little more than one of a film's.
-_SIDE, _PIXEL = 512, .0085
 _ANY = False  # whether anything was ever given an edge here
 
 
@@ -162,25 +160,6 @@ def _faded(stops: list) -> tuple:
     return tuple(out)
 
 
-@functools.cache
-def grains() -> np.ndarray:
-    """The picture a grain is taken from: clumps of two sizes, as many of each brightness, going on past its sides."""
-    rng = np.random.Generator(np.random.PCG64(20))
-    out = np.zeros((_SIDE, _SIDE))
-    for much, times in ((1.0, 1), (.45, 4)):
-        z = rng.random((_SIDE, _SIDE)) - .5
-        for _ in range(times):  # each a small blur round the corner
-            for axis in (0, 1):
-                z = (np.roll(z, 1, axis) + 2 * z + np.roll(z, -1, axis)) / 4
-        out += much * z / z.std()
-    rank = np.empty(out.size, np.int64)
-    rank[np.argsort(out, axis=None, kind="stable")] = np.arange(out.size)
-    value = (rank.reshape(out.shape) * 256 // out.size).astype(np.uint8)
-    pixels = np.dstack([value, value, value, np.full_like(value, 255)])
-    pixels.setflags(write=False)
-    return pixels
-
-
 # -- as the package is written ----------------------------------------------------------------------------------------------
 def _made(node) -> None:
     edge: Edged = node.edged
@@ -210,29 +189,17 @@ def _made(node) -> None:
 
 def _grained(node) -> None:
     """Gives the edge its grain's picture, if it ever has a grain."""
-    grain, edge = node.edged.said.grain.node, node.edge
-    v = grain.base("value")
-    if not grain.clips("value") and not isinstance(v[0], Expr) and v[0] == 0:
-        edge.strength = 0.0
-        return
-    side, inner = _SIDE * _PIXEL, _paint._inverse(node.edged.now(node))
-    node.add(picture := ImagePaint(grains(), wrap=("repeat", "repeat"), type_name="EdgeGrain"))
-    edge.grain = PaintUse(picture, _paint._through(inner, (side, 0.0, 0.0, side, 0.0, 0.0)), "user")
-
-
-def _nodes(*roots) -> list:
-    out, stack = [], list(roots)
-    while stack:
-        out.append(n := stack.pop())
-        stack.extend(n.children)
-    return out
+    if _grain.ever(node.edged.said.grain.node, "value"):
+        node.edge.grain = _grain.use(node, _paint._inverse(node.edged.now(node)))
+    else:
+        node.edge.strength = 0.0
 
 
 def place(core, compiler) -> None:
     """Makes the edges of what a compile begins with."""
     if not _ANY:
         return
-    some = [n for n in _nodes(core.root, *compiler.outside()) if n.__dict__.get("edged") is not None]
+    some = [n for n in _grain.nodes(core.root, *compiler.outside()) if n.__dict__.get("edged") is not None]
     for node in some:
         _made(node)
     if some:
@@ -243,7 +210,7 @@ def settle(core) -> None:
     """Makes the edges of what came with the compile, and the grain of all."""
     if not _ANY:
         return
-    nodes = _nodes(core.root)
+    nodes = _grain.nodes(core.root)
     some = {id(n) for n in nodes if n.__dict__.get("edged") is not None}
     for node in nodes if some else ():
         if isinstance(node, Morph) and any(id(n) in some for n in (node.source, node.target)):

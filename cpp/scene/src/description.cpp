@@ -333,6 +333,15 @@ class Integrity {
     if (d.paint == PaintKind::Linear && (g.from_radius != 0 || g.to_radius != 0))
       fail(path + ".gradient", "a radius on a linear gradient");
     stop_list(path + ".gradient.stops", g.stops.get());
+    grain(path + ".gradient.grain", g.grain);
+  }
+
+  void grain(const std::string& path, const Grain& g) {
+    if (g.image.is_zero() != (g.strength == 0)) fail(path, "without a strength, or a strength without one");
+    if (!(g.strength >= 0 && g.strength <= 1)) fail(path + ".strength", "outside [0, 1]");
+    if (!std::all_of(g.place.begin(), g.place.end(), [](double x) { return std::isfinite(x); })) fail(path, "holds a number that is not finite");
+    if (g.wrap_u > schema::Spread::MAX || g.wrap_v > schema::Spread::MAX) fail(path, "goes on past its edges in no way there is");
+    check(path, g.hash, grain_hash(g), "hash");
   }
 
   void stop_list(const std::string& path, const StopList* l) {
@@ -408,11 +417,10 @@ class Integrity {
     const EdgeUse& e = *d.edge;
     const std::string at = path + ".edge";
     if (d.stroke || d.geometry.kind == GeometryRef::Kind::Whole) fail(at, "present on a draw that is no fill of a path");
-    bool finite = std::isfinite(e.softness) && std::isfinite(e.from) && std::isfinite(e.to) && std::isfinite(e.grain_strength);
-    for (const double v : e.grain_place) finite = finite && std::isfinite(v);
+    bool finite = std::isfinite(e.softness) && std::isfinite(e.from) && std::isfinite(e.to);
     for (const EdgePlace& p : e.places) finite = finite && std::isfinite(p.at[0]) && std::isfinite(p.at[1]) && std::isfinite(p.softness);
     if (!finite) fail(at, "holds a number that is not finite");
-    if (e.grain.is_zero() != (e.grain_strength == 0)) fail(at + ".grain", "without a strength, or a strength without one");
+    grain(at + ".grain", e.grain);
     if (e.stops) {
       if (!(e.from < e.to)) fail(at + ".to", "is not past `from`");
       stop_list(at + ".stops", e.stops.get());

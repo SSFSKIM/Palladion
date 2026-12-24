@@ -243,6 +243,11 @@ bool same_form(const eval::EvaluatedPaint::Form* a, const eval::EvaluatedPaint::
          std::ranges::equal(a->lights, b->lights, [&](const auto& x, const auto& y) { return bits(of(x), of(y)) && bits(x.stops, y.stops); });
 }
 
+bool same_grain(const eval::EvaluatedPaint::Grain& a, const eval::EvaluatedPaint::Grain& b) {
+  return a.image == b.image && std::memcmp(a.place.data(), b.place.data(), sizeof a.place) == 0 && a.size == b.size && a.wrap_u == b.wrap_u && a.wrap_v == b.wrap_v &&
+         std::bit_cast<std::uint64_t>(a.strength) == std::bit_cast<std::uint64_t>(b.strength);
+}
+
 template <class Paint>
 bool same_corners(const Paint& a, const Paint& b) {
   if (a.net != b.net || !a.corners != !b.corners) return false;
@@ -262,17 +267,16 @@ bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optiona
          bits(a->from, b->from) && bits(a->to, b->to) && a->source == b->source && bits(a->sigma, b->sigma) &&
          std::bit_cast<std::uint64_t>(a->alpha) == std::bit_cast<std::uint64_t>(b->alpha) && a->tinted == b->tinted &&
          a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size && a->wrap_u == b->wrap_u && a->wrap_v == b->wrap_v &&
-         same_field(a->field, b->field) && same_form(a->form.get(), b->form.get()) && same_corners(*a, *b);
+         same_grain(a->grain, b->grain) && same_field(a->field, b->field) && same_form(a->form.get(), b->form.get()) && same_corners(*a, *b);
 }
 
 bool same_edge(const eval::EvaluatedEdge* a, const eval::EvaluatedEdge* b) {
   if (!a || !b) return a == b;
   const auto bits = [](const auto& x, const auto& y) { return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0); };
-  const auto of = [](const eval::EvaluatedEdge& e) { return std::array{e.softness, e.from, e.to, e.grain_strength}; };
+  const auto of = [](const eval::EvaluatedEdge& e) { return std::array{e.softness, e.from, e.to}; };
   static_assert(sizeof(eval::EvaluatedEdge::Place) == 3 * sizeof(double));
   return bits(of(*a), of(*b)) && bits(a->places, b->places) && bits(a->stops, b->stops) && a->interpolation == b->interpolation && a->premultiplied == b->premultiplied &&
-         a->grain == b->grain && bits(a->grain_place, b->grain_place) && a->grain_size == b->grain_size && a->grain_u == b->grain_u && a->grain_v == b->grain_v &&
-         same_corners(*a, *b);
+         same_grain(a->grain, b->grain) && same_corners(*a, *b);
 }
 
 /// The first difference between a scene a worker ran steps in (`a`) and the scene evaluated in

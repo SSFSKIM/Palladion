@@ -228,6 +228,7 @@ struct PaintPrep {
   std::array<double, 6> place{1, 0, 0, 1, 0, 0};
   S::Spread wrap_u = S::Spread::Pad, wrap_v = S::Spread::Pad;  // an ImagePaint's
   std::uint32_t rest = 0xFFFFFFFFu;  // the RestMesh it lies on, of one whose unit is Rest
+  EvaluatedPaint::Grain grain;       // a gradient's, but for its strength
 };
 
 /// A path's Edge, prepared, with what of it no instant changes.

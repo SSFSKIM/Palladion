@@ -151,6 +151,13 @@ Paint paint_draw(const scene::Draw2& d, const Affine2d& px, int width, int heigh
             : d.field       ? paint_field(d, map, width, height, resources, store, to.pictures, net)
             : d.picture ? paint_picture(d, map, width, height, resources, store, to.pictures, points, net, std::move(layer))
                         : paint_of(d, map, width, height, to.gradients, net);
+  if (d.gradient && (p.kind() == PAINT_LINEAR || p.kind() == PAINT_RADIAL))
+    if (const auto [image, strength] = place_grain(d.gradient->grain, map, resources, store, to.pictures); strength > 0) {
+      PlacedGradient& g = to.gradients[p.gradient];
+      g.grain = image, g.strength = strength;
+      for (const scene::GradientStop& s : d.gradient->stops->stops) g.stops.push_back(s.place);
+      p.what |= PAINT_GRAIN | PAINT_RARE;
+    }
   if (d.edge && !(p.color[3] > 0 && paint_edge(d, px, width, height, resources, store, to, p, net))) return {{}, d.entity, BLEND_PLUS << 4};
   if (net && p.kind() != PAINT_SOLID) p.what |= PAINT_BENT | PAINT_RARE, p.net = at;
   if (p.edge) to.edges.back().kind = p.kind(), to.edges.back().gradient = p.gradient, to.edges.back().net = p.net;

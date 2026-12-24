@@ -245,7 +245,29 @@ std::shared_ptr<const ColourList> make_list(const scene::StopList& stops, schema
 }
 
 // ------------------------------------------------------------------ a gradient at a pixel
-C4 gradient_at(uint32_t what, const PlacedGradient& g, float opacity, float x, float y) {
+// The colour at t, a pixel covering `extent` of it, `light` being the grain's there: between its two stops t goes over in grain.
+F4 grained_at(const List& list, const PlacedGradient& g, uint32_t spread, float t, float extent, float light) {
+  float q = std::clamp(t, 0.f, 1.f);
+  if (spread == SPREAD_REPEAT) q = t - std::floor(t);
+  if (spread == SPREAD_REFLECT) {
+    q = t - 2.f * std::floor(.5f * t);
+    if (q > 1.f) q = 2.f - q;
+  }
+  uint32_t i = 0;
+  const uint32_t n = uint32_t(g.stops.size());
+  while (i < n && !(q < g.stops[i])) ++i;
+  if (i == 0 || i == n) return list.mean(spread, t, extent);
+  const float from = g.stops[i - 1], to = g.stops[i], wide = to - from, per = inverse(wide), part = extent * per;
+  if (!(part < 1.f)) return list.mean(spread, t, extent);
+  const float much = g.strength * (1.f - part), over = inverse(std::max(1.f - much, part));
+  const float f = std::clamp(.5f + (((q - from) * per - .5f) + much * (light - .5f)) * over, 0.f, 1.f);
+  List::Piece p;
+  const float at = std::min(from + f * wide, std::bit_cast<float>(std::bit_cast<uint32_t>(to) - 1));  // short of what may begin there
+  list.find(at, p);
+  return p.at(at);
+}
+
+C4 gradient_at(uint32_t what, const PlacedGradient& g, std::span<const PlacedPicture> pictures, float opacity, float x, float y) {
   const auto real = [&](size_t at) { return std::bit_cast<float>(g.place[at]); };
   const auto form = [&](float a, float b, float c) { return (a * x + b * y) + c; };
   const uint32_t spread = PAINT_SPREAD(what);
@@ -263,7 +285,7 @@ C4 gradient_at(uint32_t what, const PlacedGradient& g, float opacity, float x, f
   const List list{g.list->words.data(), g.list->entries(), PAINT_BITS(what)};
   F4 c;
   bool plain = false;
-  if (what & PLACE_PLAIN) {
+  if ((what & (PLACE_PLAIN | PAINT_GRAIN)) == PLACE_PLAIN) {
     float q = std::clamp(t, 0.f, 1.f);
     if (spread == SPREAD_REPEAT) q = t - std::floor(t);
     if (spread == SPREAD_REFLECT) {
@@ -295,7 +317,11 @@ C4 gradient_at(uint32_t what, const PlacedGradient& g, float opacity, float x, f
       const float ex = g.form[0] + per(dx) * dx, ey = g.form[1] + per(dy) * dy, slope = (ex * ex + ey * ey) + 0x1p-60f;
       extent = std::min(slope * inverse_root(slope), extent);
     }
-    c = list.mean(spread, t, std::max(extent, 0x1p-20f));
+    extent = std::max(extent, 0x1p-20f);
+    if (what & PAINT_GRAIN) {
+      const C4 of = image_at(pictures[g.grain], {1, 1, 1, 1}, x, y);
+      c = grained_at(list, g, spread, t, extent, float(((of[0] + of[1]) + of[2]) >> 4) * (1.f / 3145728));
+    } else c = list.mean(spread, t, extent);
   }
   const float alpha = what & PAINT_OPAQUE ? 1.f : std::clamp(c[3] * kWhole, 0.f, 1.f);
   C4 r;
@@ -759,7 +785,7 @@ static C4 paint_at(const Paint& p, const Paints& of, int px, int py, const RestP
     for (size_t k = 0; k < 4; ++k) c[k] = tier0::to_fixed(p.color[k]);
     return c;
   }
-  return gradient_at(p.what, gradients[p.gradient], p.color[3], x, y);
+  return gradient_at(p.what, gradients[p.gradient], of.pictures, p.color[3], x, y);
 }
 
 C4 colour_at(const Paint& p, const Paints& of, int px, int py) {
@@ -896,10 +922,15 @@ PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPla
   for (const auto& g : paints.gradients) {
     const uint32_t list = listed(*g.list);
     uint32_t at = std::bit_cast<uint32_t>(g.reach);
-    if (g.net || std::ranges::any_of(g.place, [](uint32_t w) { return w != 0; })) {  // a radial one's
+    if (g.net || !g.stops.empty() || std::ranges::any_of(g.place, [](uint32_t w) { return w != 0; })) {  // a radial one's
       std::vector<uint32_t> words(g.place.begin(), g.place.end());
       words[PLACE_REACH] = at;
-      if (g.net) words.resize(PLACE_WORDS + 4), words[PLACE_NET] = t.nets[g.net - 1];
+      if (g.net || !g.stops.empty()) words.resize(PLACE_FIRST);
+      if (g.net) words[PLACE_NET] = t.nets[g.net - 1];
+      if (!g.stops.empty()) {
+        words[PLACE_GRAIN] = g.grain * (PICTURE_WORDS / 4), words[PLACE_STRENGTH] = std::bit_cast<uint32_t>(g.strength), words[PLACE_STOPS] = uint32_t(g.stops.size());
+        for (const float s : g.stops) words.push_back(std::bit_cast<uint32_t>(s));
+      }
       at = put(words);
     }
     t.at.push_back({at, list});

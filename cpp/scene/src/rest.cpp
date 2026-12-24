@@ -72,9 +72,21 @@ Hash edge_hash(const EdgeUse& f, Bytes* preimage) {
   for (const EdgePlace& p : f.places) e.raw(p.at.data(), sizeof p.at), real(p.softness);
   e.hash(f.stops ? f.stops->hash : Hash{});
   if (f.stops) real(f.from), real(f.to);
-  e.hash(f.grain);
-  if (!f.grain.is_zero()) e.u8(std::uint8_t(f.grain_u)).u8(std::uint8_t(f.grain_v)).raw(f.grain_place.data(), sizeof f.grain_place), real(f.grain_strength);
+  e.hash(f.grain.hash);
   return e.done();
+}
+
+Hash grain_hash(const Grain& g, Bytes* preimage) {
+  if (g.image.is_zero()) return {};
+  Encoder e(kGrainDomain, preimage);
+  e.hash(g.image).u8(std::uint8_t(g.wrap_u)).u8(std::uint8_t(g.wrap_v)).raw(g.place.data(), sizeof g.place).raw(&g.strength, sizeof g.strength);
+  return e.done();
+}
+
+Grain make_grain(Grain grain) {
+  if (grain.image.is_zero() || !(grain.strength > 0)) return {};
+  grain.hash = grain_hash(grain);
+  return grain;
 }
 
 std::shared_ptr<const RestNet> make_rest_net(std::vector<Vec2> places, std::vector<std::uint32_t> triangles) {
@@ -112,7 +124,6 @@ std::shared_ptr<const FormUse> make_form_use(FormUse form) {
 }
 
 std::shared_ptr<const EdgeUse> make_edge(EdgeUse edge) {
-  if (edge.grain.is_zero() || !(edge.grain_strength > 0)) edge.grain = {}, edge.grain_strength = 0;
   edge.hash = edge_hash(edge);
   return std::make_shared<const EdgeUse>(std::move(edge));
 }

@@ -37,7 +37,7 @@ namespace palladion::scene {
 inline constexpr std::string_view kDraw2Leaf4Domain = "palladion.scene.draw2-leaf4.v1";
 inline constexpr std::size_t kLeafRecords = 4;
 /// The most bytes an encoder may write for one record.
-inline constexpr std::size_t kRecordMax = 320;
+inline constexpr std::size_t kRecordMax = 352;
 /// The records staged at once (the measured window: a whole list staged at once cost 1.13 to 1.45
 /// times more, from cache misses).
 inline constexpr std::size_t kWindowRecords = 512;
@@ -53,6 +53,9 @@ inline std::uint8_t paint_byte(const Draw2& d) { return std::uint8_t(unsigned(d.
 /// Its fill rule, and in the highest bit whether its paint lies at rest.
 inline std::uint8_t rule_byte(const Draw2& d) { return std::uint8_t(unsigned(d.fill_rule) | unsigned(bool(d.rest)) << 7); }
 
+/// How a gradient goes on, and in the highest bit whether it has a grain.
+inline std::uint8_t spread_byte(const Gradient& g) { return std::uint8_t(unsigned(g.spread) | unsigned(g.grain.strength != 0) << 7); }
+
 /// What a picture's use is, its place apart.
 inline std::uint8_t picture_byte(const PictureUse& u) {
   // Only an image has something past its edges, and only a blurred picture is kept, so the two share a bit.
@@ -61,7 +64,7 @@ inline std::uint8_t picture_byte(const PictureUse& u) {
 }
 
 /// A Draw2's encoding (hashes.h draw2_encoding's bytes) by direct stores at `out`, which holds
-/// kRecordMax bytes; its length (at most 298).
+/// kRecordMax bytes; its length (at most 330).
 std::size_t encode_draw2(const Draw2& d, std::uint8_t* out);
 
 /// The number of leaves of a list of `records`.

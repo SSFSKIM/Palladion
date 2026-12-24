@@ -126,6 +126,15 @@ struct StopList {
 std::shared_ptr<const StopList> make_stop_list(std::vector<GradientStop> stops, schema::Interpolation interpolation,
                                                bool premultiplied);
 
+/// An image whose light breaks up the ways between colours, as strongly as `strength`, 0 to 1 (package.fbs LinearGradient,
+/// Edge). `place` is a PictureUse's; a zero image without a strength is none.
+struct Grain {
+  Hash image;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // past its edges
+  double strength = 0;
+  Hash hash;  // over all of it (rest.h); zero for none
+};
 /// Where a gradient lies: its coordinate is 0 at `from` and 1 at `to`, whose circles have the radii of a radial one
 /// (0 for a linear). `place` takes its own coordinates to the draw's geometry, whose transform follows.
 struct Gradient {
@@ -134,6 +143,7 @@ struct Gradient {
   Affine2d place{1, 0, 0, 1, 0, 0};
   std::array<double, 2> from{}, to{};
   double from_radius = 0, to_radius = 0;
+  Grain grain;
 };
 
 struct PictureContent;
@@ -272,18 +282,14 @@ struct EdgePlace {
 /// draw's geometry from where the edge begins inside to where it ends outside, 0 for a hard one. With `places` it is
 /// `softness` times their shares' mean at a point, each weighed by 1 / its distance squared. The draw's colour counts as much
 /// as the share of the kernel that lies inside; with `stops` it is multiplied by their colour at the depth, place 0 being
-/// `from` and 1 `to`, where -1/2 is the edge's beginning inside, 0 the outline and 1/2 its end. `grain`: an image whose light
-/// breaks the edge up, as strongly as `grain_strength`, 0 to 1, its `grain_place` being a PictureUse's; zero for none. `hash`
-/// is over all of it (rest.h).
+/// `from` and 1 `to`, where -1/2 is the edge's beginning inside, 0 the outline and 1/2 its end. `hash` is over all of it
+/// (rest.h).
 struct EdgeUse {
   double softness = 0;
   std::vector<EdgePlace> places;
   std::shared_ptr<const StopList> stops;
   double from = -.5, to = .5;
-  Hash grain;
-  Affine2d grain_place{1, 0, 0, 1, 0, 0};
-  schema::Spread grain_u = schema::Spread::Pad, grain_v = schema::Spread::Pad;  // past its edges
-  double grain_strength = 0;
+  Grain grain;
   Hash hash;
 };
 

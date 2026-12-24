@@ -45,9 +45,10 @@ void draw2_parts(Encoder& e, const Draw2& d) {
   e.u8(paint_byte(d)).f32s(d.color).f32(d.opacity);
   if (d.gradient) {
     const Gradient& g = *d.gradient;
-    e.hash(g.stops ? g.stops->hash : Hash{}).u8(std::uint8_t(g.spread));
+    e.hash(g.stops ? g.stops->hash : Hash{}).u8(spread_byte(g));
     e.raw(g.place.data(), sizeof g.place).raw(g.from.data(), sizeof g.from).raw(g.to.data(), sizeof g.to);
     e.raw(&g.from_radius, sizeof g.from_radius).raw(&g.to_radius, sizeof g.to_radius);
+    if (g.grain.strength != 0) e.hash(g.grain.hash);
   }
   if (d.picture) {
     const PictureUse& u = *d.picture;

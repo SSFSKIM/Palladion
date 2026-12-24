@@ -289,6 +289,15 @@ struct EvaluatedPaint {
     schema::Spread strokes_u = schema::Spread::Pad, strokes_v = schema::Spread::Pad;
     double stroke_reach = 0, stroke_share = 0;
   };
+  /// An image whose light breaks up what it lies on, and how strongly, 0 to 1. `place` takes its unit square to the user's
+  /// coordinates, or to its drawing at rest.
+  struct Grain {
+    ir::Hash image;  // zero: none
+    std::array<double, 6> place{1, 0, 0, 1, 0, 0};
+    std::array<std::uint32_t, 2> size{};
+    schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;
+    double strength = 0;
+  };
   Kind kind = Kind::None;
   std::array<double, 4> color{};
   std::shared_ptr<const Form> form;
@@ -298,6 +307,7 @@ struct EvaluatedPaint {
   bool premultiplied = false;
   std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // the gradient's coordinates to the node's local ones
   std::array<double, 3> from{}, to{};              // x, y, radius (0 for a Linear)
+  Grain grain;                                     // of a gradient
   // Of a Soft and an Image. `interpolation` is a Soft's too.
   std::uint32_t source = 0;
   std::array<double, 2> sigma{};
@@ -314,7 +324,7 @@ struct EvaluatedPaint {
   schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // past the image's edges
 };
 /// A fill's soft edge (package.fbs Edge), all of its numbers finite. Its places are in the node's local coordinates, `share`
-/// 0 at least; `grain_place` takes the unit square of the grain's image there, or, with `net`, to the drawing at rest.
+/// 0 at least; with `net` its grain lies at rest.
 struct EvaluatedEdge {
   struct Place {
     std::array<double, 2> at{};
@@ -327,11 +337,7 @@ struct EvaluatedEdge {
   double from = -.5, to = .5;
   schema::Interpolation interpolation = schema::Interpolation::Encoded;
   bool premultiplied = false;
-  ir::Hash grain;  // zero: none
-  std::array<double, 6> grain_place{1, 0, 0, 1, 0, 0};
-  std::array<std::uint32_t, 2> grain_size{};
-  schema::Spread grain_u = schema::Spread::Pad, grain_v = schema::Spread::Pad;
-  double grain_strength = 0;
+  EvaluatedPaint::Grain grain;
   const schema::RestPlaces* net = nullptr;
   std::shared_ptr<const EvaluatedPath> corners;
 

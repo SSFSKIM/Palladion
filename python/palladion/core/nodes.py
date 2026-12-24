@@ -1096,9 +1096,11 @@ class _Gradient(_Paint):
     """Its colours are its StopList child's, or those of `stops`, another's. `ends`: x, y and radius of coordinate 0
     and of coordinate 1."""
 
-    NAMES = ("stops",)
+    NAMES = ("stops", "grain")
     start = Prop(P.GradientFrom, 3)
     end = Prop(P.GradientTo, 3)
+    strength = Prop(P.Grain, 1)
+    grain: PaintUse | None = None  # of an ImagePaint that breaks up the ways between its colours, as far as `strength`
 
     def __init__(self, *children: Node, stops: StopList | None = None, spread: str = "pad", mix: str = "oklab",
                  premultiplied: bool = False, **kw):
@@ -1236,7 +1238,7 @@ class Edge(_Paint):
     KIND = fb.NodeKind.Edge
     NAMES = ("grain",)
     soft = Prop(P.EdgeSoftness, 1)
-    strength = Prop(P.EdgeGrain, 1)
+    strength = Prop(P.Grain, 1)
 
     def __init__(self, *children: Node, grain: PaintUse | None = None, ends: tuple[float, float] = (-.5, .5), mix: str = "srgb", **kw):
         super().__init__(*children, **kw)

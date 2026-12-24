@@ -1381,7 +1381,10 @@ class _Emitter:
             name = type(n).__name__
             stops = n.stop_list()
             stops = None if stops is None else self.named(n, stops, "takes its colours from")
+            grain = self.paint_use(n, n.grain)
             getattr(fb, f"{name}Start")(b)
+            if grain is not None:
+                getattr(fb, f"{name}AddGrain")(b, grain)
             if stops is not None:
                 getattr(fb, f"{name}AddStops")(b, stops)
             getattr(fb, f"{name}AddSpread")(b, n.spread)

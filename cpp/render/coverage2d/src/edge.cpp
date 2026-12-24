@@ -193,16 +193,8 @@ bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height
   PlacedEdge out;
   auto& w = out.words;
   w.assign(EDGE_HEADER, 0);
-  if (!e.grain.is_zero() && e.grain_strength > 0) {
-    const Affine2d map = after(net ? net->frame : px, e.grain_place);
-    if (auto of = place_image({e.grain, e.grain_u, e.grain_v}, false, map, resources, store.images())) {
-      // An image seen so small that a pixel holds several of its own has no grain left to break an edge with.
-      const double wide = std::sqrt(std::fabs(map[0] * map[3] - map[1] * map[2]));
-      w[EDGE_GRAIN] = 1 + uint32_t(to.pictures.size() * (PICTURE_WORDS / 4));
-      w[EDGE_STRENGTH] = word(std::min(e.grain_strength, 1.) * std::min(2 * wide, 1.));
-      to.pictures.push_back(std::move(*of));
-    }
-  }
+  if (const auto [at, strength] = place_grain(e.grain, net ? net->frame : px, resources, store, to.pictures); strength > 0)
+    w[EDGE_GRAIN] = 1 + at * (PICTURE_WORDS / 4), w[EDGE_STRENGTH] = word(strength);
 
   // The cells, large enough that a soft edge, which many pieces reach, is not listed more finely than it is read.
   int shift = 4;
@@ -296,6 +288,20 @@ bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height
   paint.edge = uint32_t(to.edges.size());
   paint.what = (paint.what & ~PAINT_OPAQUE) | PAINT_EDGE | PAINT_RARE | (paint.kind() == PAINT_SOLID ? PAINT_SOFT : 0);
   return true;
+}
+
+PlacedGrain place_grain(const scene::Grain& grain, const Affine2d& px, const CpuResources& resources, SoftStore& store,
+                        std::vector<PlacedPicture>& pictures) {
+  if (grain.image.is_zero()) return {};
+  const Affine2d map = after(px, grain.place);
+  // An image seen so small that a pixel holds several of its own has no grain left to break anything up with.
+  const double wide = std::sqrt(std::fabs(map[0] * map[3] - map[1] * map[2]));
+  const float strength = float(std::min(grain.strength, 1.) * std::min(2 * wide, 1.));
+  if (!(strength > 0)) return {};
+  auto of = place_image({grain.image, grain.wrap_u, grain.wrap_v}, false, map, resources, store.images());
+  if (!of) return {};
+  pictures.push_back(std::move(*of));
+  return {uint32_t(pictures.size() - 1), strength};
 }
 
 }  // namespace palladion::render::coverage2d

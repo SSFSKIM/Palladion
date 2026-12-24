@@ -284,11 +284,19 @@ TEST(Edges, WhatDoesNotFitTogetherIsRefusedByName) {
   says("holds its EdgePlaces and a StopList alone", [](Pkg& s, std::uint32_t, std::uint32_t e, S::EdgeT&) { square(s, e); });
   says("lies under an EdgePlace, which holds nothing", [](Pkg& s, std::uint32_t, std::uint32_t e, S::EdgeT&) { square(s, e + 1); });
   says("a gradient's stops are a StopList", [](Pkg&, std::uint32_t n, std::uint32_t, S::EdgeT& edge) { edge.stops = n; });
+  for (const bool image : {true, false})
+    says(image ? "" : "'s grain", [&](Pkg& s, std::uint32_t n, std::uint32_t, S::EdgeT& edge) {
+      const auto g = s.gradient<S::RadialGradientT>(edge.stops, {0, 0, 0}, {0, 0, 1});
+      auto& grain = s.pkg->composition->nodes[g]->kind.AsRadialGradient()->grain;
+      grain = std::make_unique<S::PaintUseT>(*edge.grain);
+      if (!image) grain->node = n;
+      s.base(g, P::Grain, constant({1})), s.paint_with(n, true, g);
+    });
   says("`from` not below `to`", [](Pkg&, std::uint32_t, std::uint32_t, S::EdgeT& edge) { edge.to = -1; });
   says("which is no ImagePaint", [](Pkg&, std::uint32_t n, std::uint32_t, S::EdgeT& edge) { edge.grain->node = n; });
   says("its unit is User", [](Pkg&, std::uint32_t, std::uint32_t, S::EdgeT& edge) { edge.grain->unit = S::PaintUnit::Rest; });
   says("is an Edge's or an EdgePlace's", [](Pkg& s, std::uint32_t n, std::uint32_t, S::EdgeT&) { s.base(n, P::EdgeSoftness, constant({1})); });
-  says("is an Edge's", [](Pkg& s, std::uint32_t, std::uint32_t e, S::EdgeT&) { s.base(e + 1, P::EdgeGrain, constant({1})); });
+  says("is an Edge's, a", [](Pkg& s, std::uint32_t, std::uint32_t e, S::EdgeT&) { s.base(e + 1, P::Grain, constant({1})); });
   says("has no outline to lie on", [](Pkg& s, std::uint32_t, std::uint32_t e, S::EdgeT&) { s.edge_with(s.whole_picture(0, s.soft_picture(square(s), {1, 1})), e); });
   says("a mask can be soft", [](Pkg& s, std::uint32_t, std::uint32_t e, S::EdgeT&) {
     const auto clip = square(s, s.group());

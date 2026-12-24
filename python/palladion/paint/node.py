@@ -301,9 +301,11 @@ def _ends(gradient: Gradient) -> tuple:
 
 
 # -- laying one, and reading it back -------------------------------------------------------------------------------
-def _values(paint, stops, ends) -> list:
-    """What the nodes of a gradient hold, as (node, property, components)."""
+def _values(paint, stops, ends, grain=None) -> list:
+    """What the nodes of a gradient hold, as (node, property, components); `grain`: its own, where it is to be said."""
     out = [(paint, "start", tuple(ends[0])), (paint, "end", tuple(ends[1]))]
+    if grain is not None:
+        out.append((paint, "strength", (grain,)))
     for n, s in zip(paint.stop_list().children, stops, strict=True):
         out += [(n, "offset", (s.at,)), (n, "fill_color", tuple(s.color)), (n, "opacity", (s.opacity,))]
     return out
@@ -339,7 +341,7 @@ def lay(node, part: str, gradient: Paint, count: int = 0, of: PaintUse | None = 
     node.add(paint)
     use = _use(paint, gradient) if of is None else replace(of, node=paint)
     setattr(node, f"{part}_paint", use)
-    for n, prop, value in _values(paint, stops, _ends(gradient)):
+    for n, prop, value in _values(paint, stops, _ends(gradient), gradient.grain if gradient.grained() else None):
         setattr(n, prop, value if len(value) > 1 else value[0])
 
 
@@ -368,7 +370,7 @@ def read(node, part: str, value=_base) -> Paint | None:
                   for n in paint.stop_list().children)
     across = use.place.across if isinstance(use.place, InScene) else None
     out = gradient_of(isinstance(paint, RadialNode), stops, tuple(ends), _NAMES[paint.mix], _SPREAD_NAMES[paint.spread],
-                      across, in_scene=not own and across is None)
+                      across, in_scene=not own and across is None, grain=value(paint, "strength")[0])
     out.along_sheen = vars(paint).get("along_sheen", False)
     return out
 
@@ -504,7 +506,8 @@ def targets(node, part: str, paint) -> list:
     stops = use.node.stop_list().children
     if not isinstance(paint, Gradient):  # its colours become one; places and ends stay
         return [x for n in stops for x in ((n, "fill_color", tuple(paint)), (n, "opacity", (1.0,)))]
-    return _values(use.node, paint.with_count(len(stops)), _ends(paint))
+    grained = paint.grained() or use.node.clips("strength") or _base(use.node, "strength") != (0.0,)
+    return _values(use.node, paint.with_count(len(stops)), _ends(paint), paint.grain if grained else None)
 
 
 def turning(node, part: str, paint, r_of):
@@ -582,7 +585,7 @@ def _turned(node, gradient: Gradient, captured: bool) -> Gradient:
     size = (a * a + b * b) ** .5
     c, s = a / size, b / size
     return gradient_of(gradient.radial, gradient.stops, tuple((c * x - s * y, s * x + c * y, r) for x, y, r in gradient.ends),
-                       gradient.mix, gradient.spread, None, in_scene=False)
+                       gradient.mix, gradient.spread, None, in_scene=False, grain=gradient.grain)
 
 
 def joined(morph, source, target, part: str) -> list:
@@ -598,7 +601,9 @@ def joined(morph, source, target, part: str) -> list:
             g = as_gradient(_computed(value(n, f"{part}_color")), like)
         else:
             g = _turned(n, g, value is _at_start)
-        sides.append(_values(use.node, g.with_count(count), _ends(g)))
+        sides.append(g)
+    grained = any(g.grained() for g in sides)
+    sides = [_values(use.node, g.with_count(count), _ends(g), g.grain if grained else None) for g in sides]
     return [(n, prop, a, b) for (n, prop, a), (_, _, b) in zip(*sides, strict=True)]
 
 
@@ -632,8 +637,9 @@ def between(to, first, last, share) -> None:
         count = max(len(a.stops), len(b.stops))
         lay(to, part, some[0], count)
         node = paint_of(to, part).node
-        for (n, prop, x), (_, _, y) in zip(_values(node, a.with_count(count), _ends(a)),
-                                           _values(node, b.with_count(count), _ends(b)), strict=True):
+        grained = a.grained() or b.grained()
+        for (n, prop, x), (_, _, y) in zip(*(_values(node, g.with_count(count), _ends(g), g.grain if grained else None)
+                                             for g in (a, b)), strict=True):
             v = tuple(p + share * (q - p) for p, q in zip(x, y, strict=True))
             setattr(n, prop, v if len(v) > 1 else v[0])
 

@@ -231,7 +231,7 @@ class PropertyId(object):
     LightAt = 51
     LightSoftness = 52
     EdgeSoftness = 53
-    EdgeGrain = 54
+    Grain = 54
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -3030,6 +3030,12 @@ def StopListEnd(builder):
 # properties and tracks, and they paint nothing of their own. Whatever holds them, only what uses them sees them: they
 # have no geometry, box, slot in a layout or place in the paint order, and no transform, opacity or visibility
 # above them reaches them. `stops` is the index of a StopList, the gradient's own or another's; 0xFFFFFFFF for none.
+#
+# `grain` is an ImagePaint of which only the image and its sides count, its place in the coordinates of who paints with
+# the gradient, at rest where the gradient lies so. Between two stops, a share f of the way, it breaks the colours up as
+# strongly as s = Grain: f' = 1/2 + (f - 1/2 + s (g - 1/2)) / (1 - s), g the image's light and f' kept in [0, 1]. So the
+# stops stay as they are; at 1 there are grains of the two colours alone, as many of the second as f is, where the image has
+# as many pixels of each light. It ends as a pixel comes to be as wide as the way, or as two of the image's.
 class LinearGradient(object):
     __slots__ = ['_tab']
 
@@ -3080,8 +3086,18 @@ class LinearGradient(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # LinearGradient
+    def Grain(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = PaintUse()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def LinearGradientStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def LinearGradientAddStops(builder, stops):
     builder.PrependUint32Slot(0, stops, 4294967295)
@@ -3094,6 +3110,9 @@ def LinearGradientAddInterpolation(builder, interpolation):
 
 def LinearGradientAddPremultiplied(builder, premultiplied):
     builder.PrependBoolSlot(3, premultiplied, 0)
+
+def LinearGradientAddGrain(builder, grain):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(grain), 0)
 
 def LinearGradientEnd(builder):
     return builder.EndObject()
@@ -3152,8 +3171,18 @@ class RadialGradient(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # RadialGradient
+    def Grain(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = PaintUse()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def RadialGradientStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def RadialGradientAddStops(builder, stops):
     builder.PrependUint32Slot(0, stops, 4294967295)
@@ -3166,6 +3195,9 @@ def RadialGradientAddInterpolation(builder, interpolation):
 
 def RadialGradientAddPremultiplied(builder, premultiplied):
     builder.PrependBoolSlot(3, premultiplied, 0)
+
+def RadialGradientAddGrain(builder, grain):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(grain), 0)
 
 def RadialGradientEnd(builder):
     return builder.EndObject()
@@ -4546,7 +4578,7 @@ def RestMeshEnd(builder):
 # their offset 0 stands for depth `from` and 1 for `to`, where the edge begins at depth -1/2, the outline is at 0 and 1/2 is
 # its end, all of them as over a straight outline.
 #
-# `grain`, an ImagePaint of which only the image and its sides count, breaks the edge up as strongly as EdgeGrain, 1 leaving
+# `grain`, an ImagePaint of which only the image and its sides count, breaks the edge up as strongly as Grain, 1 leaving
 # nothing of it but grains: they lie as thick as the share was. Its unit is User; where the fill is one colour or lies at
 # rest, and the path has a drawing at rest, the grain lies there. It is a definition as a gradient is.
 class Edge(object):

@@ -36,11 +36,12 @@ std::uint64_t mix(std::uint64_t h, const eval::EvaluatedPaint& g) {
                              std::uint64_t(g.wrap_u) << 3 | std::uint64_t(g.wrap_v) << 5);
   for (const std::uint8_t b : g.image.bytes) h = mix(h, std::uint64_t(b));
   for (const auto& stop : g.stops) h = mix(h, stop.place), all(stop.color);
+  h = mix(h, g.grain.strength);
   return h;
 }
 
 std::uint64_t mix(std::uint64_t h, const eval::EvaluatedEdge& e) {
-  h = mix(mix(mix(h, e.softness), e.grain_strength), std::uint64_t(e.places.size()));
+  h = mix(mix(mix(h, e.softness), e.grain.strength), std::uint64_t(e.places.size()));
   for (const auto& p : e.places) h = mix(mix(mix(h, p.at[0]), p.at[1]), p.share);
   for (const auto& stop : e.stops) {
     h = mix(h, stop.place);

@@ -353,16 +353,22 @@ TEST(SceneCorpus, SoftEdges) {
       edge.grain = std::make_unique<S::PaintUseT>();
       edge.grain->node = grain;
       edge.grain->place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(half));
-      s.base(e, P::EdgeGrain, constant({0.5}));
+      s.base(e, P::Grain, constant({0.5}));
     };
-    held(leaf, shared, true), held(sky, shared, true), held(wall, plain, false), held(arm, rubbed, true);
+    held(leaf, shared, true);
+    const auto held_grain = std::make_unique<S::PaintUseT>(*s.pkg->composition->nodes[shared]->kind.AsEdge()->grain);
+    held(sky, shared, true), held(wall, plain, false), held(arm, rubbed, true);
     s.pkg->composition->nodes[rubbed]->kind.AsEdge()->stops = stops;
-    s.paint_with(sky, true, s.gradient<S::LinearGradientT>(stops, {0, 0, 0}, {1, 0, 0}));
+    const auto fade = s.gradient<S::LinearGradientT>(stops, {0, 0, 0}, {1, 0, 0});
+    s.paint_with(sky, true, fade);
+    auto& grains = s.pkg->composition->nodes[fade]->kind.AsLinearGradient()->grain;  // from nothing on
+    grains = std::make_unique<S::PaintUseT>(*held_grain);
+    s.tween(fade, P::Grain, span(6, 2), constant({0}), constant({0.75}));
     s.lies_on(arm, net);
     s.whole_picture(view, s.soft_picture(arm, {0.1, 0.1}));
     s.tween(plain, P::EdgeSoftness, span(4, 4), constant({0}), constant({0.3}));
     s.tween(shared + 2, P::EdgeSoftness, span(9, 2), constant({1}), constant({0.5}));
-    s.tween(rubbed, P::EdgeGrain, span(12, 2), constant({0.5}), constant({0}));
+    s.tween(rubbed, P::Grain, span(12, 2), constant({0.5}), constant({0}));
     s.tween(leaf, P::Translation, span(15, 3), constant({0, 0, 0}), constant({2, 1, 0}));
     span.finish(20);
     auto built = build(s);
@@ -406,12 +412,15 @@ TEST(SceneCorpus, SoftEdges) {
     EXPECT_NE(first[0].edge->hash, grown[0].edge->hash);
     EXPECT_EQ(first[0].edge->places[1].softness, 1);
     EXPECT_NEAR(last[0].edge->places[1].softness, 0.5, 1e-12);
-    EXPECT_EQ(first[0].edge->grain_place, (Affine2d{0.25, 0, 0, -0.5, 0, 0.5}));
+    EXPECT_EQ(first[0].edge->grain.place, (Affine2d{0.25, 0, 0, -0.5, 0, 0.5}));
     ASSERT_TRUE(first[2].rest);  // its fill is one colour, and its grain lies on the drawing
     EXPECT_TRUE(first[2].edge->stops);
     EXPECT_FALSE(last[2].rest);
-    EXPECT_TRUE(last[2].edge->grain.is_zero());
+    EXPECT_TRUE(last[2].edge->grain.image.is_zero());
     EXPECT_FALSE(first[1].rest);
+    EXPECT_TRUE(first[1].gradient->grain.image.is_zero());
+    EXPECT_EQ(grown[1].gradient->grain.strength, 0.75);
+    EXPECT_EQ(grown[1].gradient->grain.place, first[0].edge->grain.place);
   }
 }
 
