@@ -122,14 +122,21 @@ def test_updaters_move_the_fields_of_effects_and_of_their_textures():
     assert {w.table(n, fb.ShaderValue).Field() for n, p in w.tracks if p == NUMBERS} == {b"radius", b"cell"}
 
 
-def test_a_textures_field_is_the_timelines_once_a_play_shows_it():
-    s, paper = pl.Scene(), pl.ShaderTexture(LOOK, "Paper", size=(8, 8), cell=2)
-    s.camera.add_effects(grade(paper=paper))
+def test_a_field_set_on_a_line_after_a_play_holds_from_there():
+    s, e, paper = pl.Scene(fps=10), smear(), pl.ShaderTexture(LOOK, "Paper", size=(8, 8), cell=2)
+    s.camera.add_effects(e, grade(paper=paper))
     s.wait(1)
-    with pytest.raises(DiagnosticError, match="field 'cell' of Paper"):
-        paper.cell = 8
-    s.play(paper.animate.set(cell=8))
-    s.to_wire()
+    paper.cell, e.radius, e.reach = 8, .4, .2
+    s.wait(1)
+    paper.set(cell=4)
+    s.play(pl.Do(e.set, radius=.7), pl.Wait(1))
+    w = Wire(s)
+    steps = sorted((w.table(n, fb.ShaderValue).Field().decode() if p == NUMBERS else "reach", t.ClipsLength())
+                   for (n, p), t in w.tracks.items())
+    assert steps == [("cell", 2), ("radius", 2), ("reach", 1)] and w.fields(w.effects[0])["radius", 0] == (.1,)
+    for line in (lambda: setattr(e, "radios", 1), lambda: e.set(radius=(1, 2))):  # as before the first play
+        with pytest.raises((AttributeError, ValueError), match="no field 'radios'|made with a number"):
+            line()
     with pytest.raises(ValueError, match="make the texture again"):
         pl.Scene().camera.add_effects(grade(paper=paper).copy())
 
@@ -201,7 +208,6 @@ def test_a_field_named_as_something_an_object_has_goes_through_values():
     (lambda s, e: setattr(grade(), "photo", WALL), ValueError, "hold for the whole film"),
     (lambda s, e: s.play(pl.FadeIn(e)), DiagnosticError, "has no opacity"),
     (lambda s, e: e.shift(pl.UP), DiagnosticError, "has no translation"),
-    (lambda s, e: (s.wait(1), setattr(e, "radius", .2)), DiagnosticError, r"field 'radius' of Smear .*animate\(run_time=0\)"),
 ])
 def test_what_cannot_be_is_refused_by_name(line, error, says):
     s, e = pl.Scene(), smear()

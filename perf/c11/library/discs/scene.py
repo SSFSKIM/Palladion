@@ -52,8 +52,8 @@ the workaround follows the arrow):
 - `Tex(r"1.\ \ cut into thin slabs")` draws "1.thick thick cut into thin slabs" (no diagnostic;
   `~` draws a tilde): written `1.$\ \ $cut`, which measures as TeX's two spaces.
 
-Otherwise translated line by line on Manim's frame clock, as `../formula/scene.py`: `Beat` keeps
-the release's `renderer.time` for the cue arithmetic; no play-level `run_time` (`rt`);
+Otherwise translated line by line, as `../formula/scene.py`: every play starts on the frame the
+release's film starts it on (`Beat.cue`); no play-level `run_time` (`rt`);
 `guard_fades` / `assert_scene_clear` are checks that draw nothing (no-ops).
 """
 
@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import gzip
 import json
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -70,7 +71,6 @@ from palladion import *  # noqa: F403
 from palladion.core import Camera, Light, Node
 
 FPS = 30
-DT = 1 / FPS
 HERE = Path(__file__).resolve().parent
 GEO = json.loads(gzip.decompress((HERE / "geometry.json.gz").read_bytes()))
 
@@ -237,7 +237,7 @@ def lights():
     return sun, sky
 
 
-# ---------------------------------------------------------------- style.py: cues, on the release's clock
+# ---------------------------------------------------------------- style.py: cues
 # style.py's cues_for("S02_SliceIt"), BEATS and MEASURED, computed by its own code.
 CUES = [0.3, 2.6896774193548385, 15.320829493087558, 22.14847926267281, 28.634746543778803, 31.02442396313364,
         37.85207373271889, 45.02110599078341, 54.57981566820276, 59.01778801843318, 68.23511520737327]
@@ -246,13 +246,13 @@ AUDIO_END = 0.3 + 74.08
 
 
 class Beat:
-    """BeatMixin on the release's clock: `time` is the release's `renderer.time`."""
+    """BeatMixin, counting frames: `frames` is where the score has got to."""
     # Each play goes onto the root as it is made (not collected and wrapped at the end), so a base
     # edit written between plays raises BASE_EDIT_AFTER_TIMELINE instead of applying from frame 0.
 
     def __init__(self):
-        self.scene = Scene(fps=FPS, frame_clock="manim")
-        self.items, self.time, self.started = [], 0.0, False
+        self.scene = Scene(fps=FPS)
+        self.started = False
         self.root = Sequential()
         self.scene.timeline = self.root
         self.c, self.target, self.audio_end = CUES, TARGET, AUDIO_END
@@ -265,26 +265,17 @@ class Beat:
             self.scene.add(*mobjects)
 
     def play(self, *animations):
-        r = max(float(a.run_time) for a in animations)
-        frames = len(np.arange(0, r, DT))
         self.root.add(animations[0] if len(animations) == 1 else Parallel(*animations))
         self.started = True
-        self.frames += frames
-        for _ in range(frames):
-            self.time += DT
-
-    def wait(self, seconds):
-        frames = int(seconds / DT)
-        if frames:
-            self.root.add(Wait(seconds))
-            self.started = True
-        self.frames += frames
-        self.time += frames * DT
+        self.frames += round(max(float(a.run_time) for a in animations) * FPS)
 
     def cue(self, k):
         t = self.c[k] if isinstance(k, int) else float(k)
-        if t > self.time:
-            self.wait(t - self.time)
+        frames = int(t * FPS) - self.frames  # to the last frame at or before the cue, where Manim's wait ends
+        if frames > 0:
+            self.root.add(Wait(Fraction(frames, FPS)))
+            self.started = True
+            self.frames += frames
 
     def span(self, k, n=1):
         start = self.c[k]
@@ -292,8 +283,7 @@ class Beat:
         return max(0.4, end - start)
 
     def hold(self):
-        if self.target > self.time + 1e-3:
-            self.wait(self.target - self.time)
+        self.cue(self.target)
 
     # ThreeDScene, as the core camera node
     def set_camera_orientation(self, phi, theta):
@@ -403,7 +393,7 @@ def construct(self: Beat):
 def build() -> Scene:
     beat = Beat()
     construct(beat)
-    print(f"S02_SliceIt: {beat.frames} frames on the release's clock (owner's render: 2280)")
+    print(f"S02_SliceIt: {beat.frames} frames (owner's render: 2280)")
     return beat.scene
 
 

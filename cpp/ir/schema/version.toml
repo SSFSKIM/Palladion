@@ -30,5 +30,9 @@
 # 48: a table of rows, many of one kind under one record: Table with Column and TableSamples, their numbers as resources
 #     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
 # 49: a stroke's width at each point of a path (PathData.widths, InlinePath.widths).
-version = 49
-fingerprint = "e90d8006050f62c304f2c73f09019adb8db1284d0cd4edc2399cb8317956a6de"
+# 50: Skew, the three numbers that make a node's transform any linear map; a place in the paint order beside a named node
+#     (Node.order_by, OrderBy, Order); an outline that is a sum of constant columns times values (LinearPath, LinearTerm,
+#     LinearData), one source of several by the node's Choice (PathSwitch, PathAlternate), and the pieces a curve was cut
+#     into (PathVerbs.pieces).
+version = 50
+fingerprint = "32b7d7044a4469b2a388a01a843538effd989f52a16b920cfd1aa7de42b07812"

@@ -1558,11 +1558,11 @@ std::shared_ptr<const EvaluatedPath> curve_at(double z, std::int64_t f = 0) {
 
 // Two zooms whose stretch has the same octave give the same bytes.
 TEST(ViewGroup, ACurvesSamplingIsAFunctionOfItsOctave) {
-  const auto a = curve_at(1.25), b = curve_at(1.75), c = curve_at(4);
+  const auto a = curve_at(1.25), b = curve_at(1.75), c = curve_at(256);
   ASSERT_TRUE(a && b && c);
   EXPECT_EQ(a->verbs, b->verbs);
   EXPECT_EQ(a->points, b->points);
-  EXPECT_NE(a->points, c->points);  // another octave: finer
+  EXPECT_NE(a->points, c->points);  // eight octaves on: finer
 }
 
 // Every sampling stays within the frame's tolerance of the curve, through the zoom it is drawn at:
@@ -1571,8 +1571,9 @@ TEST(ViewGroup, ACurvesSamplingIsWithinTheFrameTolerance) {
   const double tolerance = 8.0 * 0x1p-16;  // frame units (scene.cpp: 2^-16 of the frame's height)
   for (const double z : {0.125, 1.0, 3.0, 64.0, 256.0}) {
     SCOPED_TRACE(z);
-    const auto p = curve_at(z);
-    ASSERT_TRUE(p);
+    const auto drawn = curve_at(z);
+    ASSERT_TRUE(drawn);
+    const EvaluatedPath fine = in_chords(*drawn, 1024), *const p = &fine;
     double worst = 0;
     for (std::size_t k = 2; k + 1 < p->points.size(); k += 2) {
       const double x0 = p->points[k - 2], y0 = p->points[k - 1], x1 = p->points[k], y1 = p->points[k + 1];

@@ -27,11 +27,11 @@ def _chain(item) -> list | None:
     return None
 
 
-def compiled(item, clock="exact"):
+def compiled(item):
     """`item` as the compile plays it: a wrapper's stand-in, and a group whose members need
     intervals of their own as the sequence that gives them."""
     item = played(item)
-    return item._native_intervals() if isinstance(item, AnimationGroup) and clock != "manim" else item
+    return item._native_intervals() if isinstance(item, AnimationGroup) else item
 
 
 def _one_interval(item) -> bool:

@@ -29,16 +29,18 @@ from palladion import expr as X
 from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 
+from . import baseline
 from . import manim_math as mm
-from . import plain_reads
-from .frame import add, affine_vector, matmul3, mul
-from .membership import (item_group, item_group_above, member_read, members_now, owner_of, reachable, scene_affine,
-                         scene_linear, to_scene)
+from . import at_line, plain_reads
+from .frame import Placed, add, affine_vector, inverse, less, mul, taken_in, turned
+from .membership import (item_group, item_group_above, keeps_shape, member_read, members_now, owner_of, reachable,
+                         scene_affine, scene_linear, to_scene)
 from . import stepping as _stepping
 from .slots import note_edit, note_shift
 from .stepping import CALL
+from .together import Followers, standing
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
-                     split_constant, static)
+                     settled, split_constant, static)
 from . import handle as _handle
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -72,6 +74,17 @@ def _own_reads_against(target):
         OWN_READS_LIVE.reset(token)
 
 
+def _check_line(align, beside, direction, aligned_edge) -> None:
+    """Refuses a `next_to(..., align=)` that names no line the two could stand on."""
+    if align != "baseline":
+        raise ValueError(f"next_to(align={align!r}): the one there is, \"baseline\", puts words on one line; to line up an "
+                         "edge write `aligned_edge=P.UP`")
+    d = _direction(direction)
+    if not isinstance(beside, Placement) or d[0] == 0 or d[1] or d[2] or np.any(_direction(aligned_edge)):
+        raise ValueError("next_to(align=\"baseline\") puts a thing on one line with another it stands to the left or the "
+                         "right of: give it that object, `P.LEFT` or `P.RIGHT`, and no `aligned_edge`")
+
+
 def _among_themselves(arrange):
     """Arranges the members of a layout's item, or of a part of one, in the item's own coordinates:
     where the layout puts the item, which changes as the item does, says nothing of how its members
@@ -102,6 +115,7 @@ class Placement:
     def __init_subclass__(cls, **kwargs) -> None:
         super().__init_subclass__(**kwargs)
         plain_reads.install(cls)  # a subclass's own read is recorded as `Placement`'s are
+        at_line.install(cls)
 
     # -- what reads reduce ---------------------------------------------------------------
     def _plain_points(self) -> np.ndarray | None:
@@ -275,7 +289,7 @@ class Placement:
         boxes, carriers = self._view_boxes() if points is None else (None, None)
         if boxes is not None:
             return _box_extremum(boxes, dim, key).value()
-        groups = self._boundary_groups(carriers) if points is None else [(_point_rows(points), (None,) * 3)]
+        groups = _joined(self._boundary_groups(carriers)) if points is None else [(_point_rows(points), (None,) * 3)]
         return _extremum(groups, dim, key).value()
 
     def get_critical_point(self, direction):
@@ -288,10 +302,18 @@ class Placement:
         if boxes is not None:
             return point([_box_extremum(boxes, d, direction[d]).value() for d in range(3)]) if boxes \
                 else np.zeros(3)
-        groups = [g for g in self._boundary_groups(carriers) if len(g[0])]
+        groups = _joined([g for g in self._boundary_groups(carriers) if len(g[0])])
         if not groups:
             return np.zeros(3)
         return point([_extremum(groups, d, direction[d]).value() for d in range(3)])
+
+    def _line_words(self) -> tuple | None:
+        return baseline.words_of(self)
+
+    def _words_height(self, rise: float):
+        """How high the first line of its words is in the scene, or `rise` ems above that line."""
+        h, y, em = self._line_words()
+        return baseline.height_in_scene(h, y + rise * em)
 
     def get_edge_center(self, direction):
         return self.get_critical_point(direction)
@@ -314,9 +336,11 @@ class Placement:
         if all(all(e is None for e in off) for _, off in groups) and all(a.dtype != object for a, _ in groups):
             return np.apply_along_axis(np.mean, 0, _stack(groups))
         # Expressions among the points or the translations: the mean as a sum and a division.
-        return point([fold(reduce(add, [add(reduce(add, list(a[:, d]), 0.0),
-                                            0.0 if off[d] is None else mul(len(a), off[d])) for a, off in groups],
-                                  0.0) / n) for d in range(3)])
+        groups = [(Placed(a.points.mean(0, keepdims=True), a.M, a.c), len(a), off) if isinstance(a, Placed) else (a, 1, off)
+                  for a, off in groups]
+        return point([fold(reduce(add, [add(mul(times, reduce(add, list(a[:, d]), 0.0)),
+                                            0.0 if off[d] is None else mul(times * len(a), off[d]))
+                                        for a, times, off in groups], 0.0) / n) for d in range(3)])
 
     def get_boundary_point(self, direction):
         """Manim's: the first of the boundary points farthest along `direction`. Points
@@ -331,6 +355,8 @@ class Placement:
         dirs: dict[tuple, object] = {}
         best = best_score = None
         for a, off in groups:
+            if isinstance(a, Placed):
+                a = a.corners()
             k = tuple(id(e) for e in off)
             if k not in dirs:
                 terms = [off[d] * direction[d] for d in range(3) if off[d] is not None and direction[d] != 0]
@@ -353,7 +379,8 @@ class Placement:
                         best, best_score = cand, score
                     continue
                 take = score.value() > best_score.value()
-                best = [fold(X.where(take, cand[d], best[d])) for d in range(3)]
+                best = [b if b is c or not (is_expr(b) or is_expr(c)) and b == c else fold(X.where(take, c, b))
+                        for c, b in zip(cand, best)]
                 best_score = Lin.of(X.where(take, score.value(), best_score.value()))
         return point(best)
 
@@ -382,7 +409,7 @@ class Placement:
         """Manim's `reduce_across_dimension`: a leaf with no points contributes 0. A
         branch left with nothing only because the walk skipped what it held (another,
         rigid owner draws it) is absent (`None`), not an empty leaf."""
-        own = [g for g in (self._placed_groups(False) if self._reads_own(False) else []) if len(g[0])]
+        own = _joined([g for g in (self._placed_groups(False) if self._reads_own(False) else []) if len(g[0])])
         kids, skip = self._geo_kids(skip)
         if not own and not self._geometry_children():
             return Lin(0.0)
@@ -506,11 +533,13 @@ class Placement:
             refuse_bent_glyph_edit(m)  # each before any moves
         for _, group in moved:
             group.offset(total)
+        along = Followers(carriers, [c for item, _ in moved for c in item._carriers()]) \
+            if call is None and not is_view(self) else None
         for m in carriers:
             if call is not None:  # journalled in the scene's coordinates, once per carrier
                 call.shift(m, total)
             else:
-                v = m._shift_in(total)
+                v = m._shift_in(total) if along is None else along.shift(m, m._shift_in(total))
                 note_edit(m, partial(m._shift_own, v), v)
         return self
 
@@ -518,8 +547,9 @@ class Placement:
         """A shift to a place worked out from where things stand (`next_to`, `move_to`, `arrange`,
         `to_corner`, ...). A layout it is given to later says where it stands instead, where a
         `shift` its author writes from then on stays, as an offset from the slot (`slots.to_slot`)."""
-        self.shift(v)
-        if not (_IN_CALL and CALL.get() is not None):
+        in_call = _IN_CALL and CALL.get() is not None
+        self.shift(v if in_call or _handle.is_view(self) else standing(self, v))
+        if not in_call:
             put(self)
         return self
 
@@ -527,7 +557,7 @@ class Placement:
         """A vector in scene coordinates, in this handle's own (through the inverse of the
         chain's linear part)."""
         A = scene_linear(self)
-        return v if A is None else point(affine_vector(np.linalg.inv(A), v, np.zeros(3)))
+        return v if A is None else point(affine_vector(inverse(A), v, np.zeros(3)))
 
     def _affine_in(self, func, L, about, *, local_pivot=False):
         """An edit about a point, in scene coordinates, as the edit of this handle's own
@@ -537,10 +567,10 @@ class Placement:
         if chain is None:
             return func, L, about
         A, b = chain
-        Ai = np.linalg.inv(A)
+        Ai = inverse(A)
         local_about = point(affine_vector(Ai, [add(about[i], -b[i]) for i in range(3)], np.zeros(3)))
         local_func = (lambda points: func(points @ A.T) @ Ai.T)
-        return local_func, (None if L is None else matmul3(matmul3(Ai, L), A)), local_about
+        return local_func, (None if L is None else taken_in(L, A, Ai, lambda: keeps_shape(self))), local_about
 
     def apply_points_function_about_point(self, func, about_point=None, about_edge=None, *, linear=None):
         """Applies `func` (of an n×3 array of points) about a point to the family's points.
@@ -553,9 +583,11 @@ class Placement:
             if about_edge is None:
                 about_edge = C.ORIGIN
             about_point = self.get_critical_point(about_edge)
+            if call is None and not _handle.is_view(self):
+                about_point = standing(self, about_point)
         about = as_point(about_point, "about_point")
         about = about.copy() if about.dtype != object else about
-        L = None if linear is None else np.asarray(linear)
+        L = None if linear is None else np.asanyarray(linear)  # a turn by a value keeps its angle (`frame.Turned`)
         if L is not None and L.dtype != object:
             L = L.astype(float)
         from .handle import is_view
@@ -565,19 +597,28 @@ class Placement:
         for m in carriers:
             refuse_bent_glyph_edit(m)  # each before any moves
         # Mapped before any moves: in a layout, where a part stands changes as the ones before it do.
-        edits = None if call is not None or is_view(self) else [m._affine_in(func, L, about, local_pivot=local_pivot)
-                                                                for m in carriers]
+        edits = None
+        if call is None and not is_view(self):
+            along = Followers(carriers, L=np.identity(3) if L is None else L)
+            edits = []
+            for m in carriers:
+                func_, L_, about_, v = along.edit(m, func, about)
+                edits.append(m._affine_in(func_, L_ if L is not None else None, about_, local_pivot=local_pivot) if v is None
+                             else m._shift_in(v))
         for k, m in enumerate(carriers):
             if call is not None:  # journalled in the scene's coordinates, once per carrier
                 call.affine(m, func, L, about)
             else:
                 edit = edits[k] if edits is not None else m._affine_in(func, L, about, local_pivot=local_pivot)
-                note_edit(m, partial(m._affine_own, *edit), L=edit[1])
+                if isinstance(edit, tuple):
+                    note_edit(m, partial(m._affine_own, *edit), L=edit[1])
+                else:
+                    note_edit(m, partial(m._shift_own, edit), edit)
         return self
 
     @plain_scale
     def scale(self, scale_factor, *, about_point=None, about_edge=None) -> Placement:
-        k = _linear_factor(self, scale_factor, "scale")
+        k = _value(scale_factor, "scale")
         L = k * np.identity(3) if not is_expr(k) else np.diag(np.array([k, k, k], dtype=object))
         return self.apply_points_function_about_point(lambda points: k * points, about_point, about_edge, linear=L)
 
@@ -585,7 +626,12 @@ class Placement:
         return self.rotate(angle, axis, about_point=C.ORIGIN)
 
     def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None) -> Placement:
-        a, axis_ = _linear_number(angle, "rotate"), _direction(axis)
+        a, axis_ = _value(angle, "rotate"), _direction(axis)
+        if is_expr(a):
+            if _IN_CALL and CALL.get() is not None:
+                raise TypeError(f"rotate by {a._shown()} inside an updater: there a value is the frame's number, read as "
+                                "`tracker.get_value()`")
+            return self.apply_points_function_about_point(None, about_point, about_edge, linear=turned(axis_, a))
         rot_matrix = mm.rotation_matrix(a, axis_)
         call = CALL.get() if _IN_CALL else None
         if call is None:
@@ -604,7 +650,7 @@ class Placement:
         return self.rotate(C.TAU / 2, axis, about_point=about_point, about_edge=about_edge)
 
     def stretch(self, factor, dim: int, *, about_point=None, about_edge=None) -> Placement:
-        f = _linear_factor(self, factor, "stretch")
+        f = _value(factor, "stretch")
 
         def func(points):
             points[:, dim] *= f
@@ -620,9 +666,9 @@ class Placement:
         full_matrix = np.identity(3)
         matrix = np.array(matrix)
         if matrix.dtype == object:
-            matrix = np.vectorize(fold, otypes=[object])(matrix)
+            matrix = np.vectorize(partial(_value, what="apply_matrix"), otypes=[object])(matrix)
             if any(is_expr(v) for v in matrix.reshape(-1)):
-                _expression_carriers(self, "apply_matrix", "a matrix of expressions")
+                _outlines_follow(self, "apply_matrix by a matrix that follows values")
                 full_matrix = full_matrix.astype(object)
             else:
                 matrix = matrix.astype(float)
@@ -704,7 +750,12 @@ class Placement:
 
     def next_to(self, mobject_or_point, direction=C.RIGHT, buff=C.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER,
                 aligned_edge=C.ORIGIN, submobject_to_align=None, index_of_submobject_to_align=None,
-                coor_mask=np.array([1, 1, 1])) -> Placement:
+                coor_mask=np.array([1, 1, 1]), align: str | None = None) -> Placement:
+        """Manim's. `align="baseline"` puts what stands to the left or the right on one line with it, as in a
+        sentence, where the middles of "up" and "gap" level would not: words with words by their baselines (of
+        several lines the first), and a dot or an arrow with words at the middle of their small letters."""
+        if align is not None:
+            _check_line(align, mobject_or_point, direction, aligned_edge)
         np_direction = _direction(direction)
         np_aligned_edge = _direction(aligned_edge)
         if isinstance(mobject_or_point, Placement):
@@ -723,9 +774,13 @@ class Placement:
             aligner = self
         with _own_reads_against(target_point):
             point_to_align = aligner.get_critical_point(np_aligned_edge - np_direction)
+            if align is not None:
+                own, target = baseline.level(aligner, target_aligner)
         # Componentwise, so an expression buff adds nothing along a direction or mask of 0 (no depth from a
         # horizontal move): `mul` keeps 0 * x = 0
         d, mask = target_point - point_to_align, np.broadcast_to(np.asarray(coor_mask), (3,))  # as numpy broadcasts
+        if align is not None:
+            d = [d[0], less(target, own), d[2]]
         self._put(point([mul(add(d[i], mul(np_direction[i], buff)), mask[i]) for i in range(3)]))
         self._at_plot_point(mobject_or_point, coor_mask)
         return self
@@ -865,12 +920,15 @@ class Placement:
         by `t / c`, whose entries are expressions, and Manim's uniform scale `|t| / |c|`
         along z. A vector off the plane would turn about an axis that varies, and is
         refused."""
-        c = [_sub(curr_end[d], curr_start[d]) for d in range(3)]
-        t = [_sub(end[d], start[d]) for d in range(3)]
-        if any(is_expr(v) or v != 0 for v in (c[2], t[2])):
+        c = [less(curr_end[d], curr_start[d]) for d in range(3)]
+        t = [less(end[d], start[d]) for d in range(3)]
+        c[2], t[2] = settled(c[2]), settled(t[2])
+        if any(is_expr(v) or abs(v) > 1e-12 for v in (c[2], t[2])):
             raise TypeError("put_start_and_end_on: an end that is an expression is placed in the plane of the screen "
                             "(the turn about an axis that varies has no linear form); give the start and the end "
                             "the same z as the path's")
+        if any(map(is_expr, (*c, *t))):
+            _outlines_follow(self, "put_start_and_end_on by ends that follow values")
         cc = add(mul(c[0], c[0]), mul(c[1], c[1]))
         if not is_expr(cc) and cc == 0:
             raise ValueError("put_start_and_end_on: the start and the end coincide, so there is no direction "
@@ -931,8 +989,12 @@ class Placement:
                 **kwargs) -> Placement:
         in_layout = center and item_group_above(self.__dict__.get("_real", self)) is not None
         at = self.get_center() if in_layout else None
-        for m1, m2 in zip(self._submobjects[:-1], self._submobjects[1:], strict=True):
-            m2.next_to(m1, direction, buff, **kwargs)
+        worded = [m._line_words() is not None for m in self._submobjects] if kwargs.get("align") is not None else ()
+        for k, (m1, m2) in enumerate(zip(self._submobjects[:-1], self._submobjects[1:], strict=True)):
+            if any(worded) and not any(worded[k:k + 2]):  # two drawings in a row of words have their middles level
+                m2.next_to(m1, direction, buff, **{name: v for name, v in kwargs.items() if name != "align"})
+            else:
+                m2.next_to(m1, direction, buff, **kwargs)
         if at is not None:  # in a layout, which places the item it is or is in
             self.shift(at - self.get_center())
         elif center:
@@ -1086,18 +1148,7 @@ class Placement:
         `KEEPS_MEMBERS_PLACED` converts it on entry itself."""
         from palladion.geometry import BackgroundRectangle
 
-        from .frame import add
-        from .membership import keeps_placed, scene_affine
-        from .values import split_constant
-
-        def less(v, w):
-            """`v - w` for the rectangle's offset `v` and the owners' `w`: the varying part
-            they share (the rectangle was made through those owners) is taken off as that
-            value, so a depth the owners give leaves none on the rectangle."""
-            core, c = split_constant(w)
-            if core is not None and v is core:
-                return -c
-            return add(0.0 if v is None else v, -w)
+        from .membership import keeps_placed
 
         rect = BackgroundRectangle(self, color=color, fill_opacity=opacity, **kwargs)
         self.add_to_back(rect)
@@ -1108,14 +1159,37 @@ class Placement:
             chain = scene_affine(rect)
             if chain is not None:  # x -> A^-1 (x - b): its offset, then its points and offset by A^-1
                 A, b = chain
-                Ai = np.linalg.inv(A)
-                rect._move_translation([less(rect._T[i], b[i]) for i in range(3)])
+                Ai = inverse(A)
+                rect._move_translation([less(0.0 if t is None else t, b[i]) for i, t in enumerate(rect._T)])
                 rect._affine_own(lambda p: p @ Ai.T, Ai, np.zeros(3))
         except BaseException:
             self.remove(rect)
             raise
         self.background_rectangle = rect
         return self
+
+    @property
+    def placement(self):
+        """Where it stands, how it is turned and how large, on this line of the script. Given back, it undoes every
+        move, turn and change of size since, `place_in` among them; what changed inside it stays changed.
+
+            home = system.placement
+            scene.play(system.animate.scale(.5).to_corner(P.UL))
+            scene.play(system.animate.set(placement=home))
+
+        It fits the object itself and one drawn alike, a copy say: `small = system.copy().scale(.5).to_corner(P.UL)`,
+        then `system.animate.set(placement=small.placement)`. It turns the short way round. An object that follows a
+        value goes on following it. A `VGroup` has no place of its own: each member goes back to its own, one that came
+        in since goes along with the first of the others, and one that has left stays where it is."""
+        from .pose import taken
+
+        return taken(self)
+
+    @placement.setter
+    def placement(self, placement) -> None:
+        from .pose import give
+
+        give(self, placement)
 
     def set(self, **kwargs) -> Placement:
         for attr, value in kwargs.items():
@@ -1125,6 +1199,7 @@ class Placement:
 
 
 plain_reads.install(Placement)
+at_line.install(Placement)
 
 
 def put(h) -> None:
@@ -1187,15 +1262,6 @@ def _direction(d) -> np.ndarray:
     return a
 
 
-def _sub(a, b):
-    """`a - b`, exactly 0 (or the difference of the constants) where both share one
-    expression: two points at one symbolic height are level."""
-    (ea, ca), (eb, cb) = split_constant(a), split_constant(b)
-    if ea is eb:
-        return ca - cb
-    return add(a, mul(-1.0, b))
-
-
 def _div(a, b):
     a, b = fold(a), fold(b)
     if not is_expr(a) and a == 0:
@@ -1236,9 +1302,20 @@ def _numbers(p, what: str) -> np.ndarray:
     return np.array([constant(c, what) for c in p])
 
 
-_EXPRESSION_PATH = ("build the path from expressions on an expression path (C3 AD6), constructed with "
-                    "`expression_points=True` (or a class whose `expression_points` is True), where scale, stretch "
-                    "and apply_matrix take expressions; or animate the change on the timeline")
+def _value(v, what: str):
+    """A factor or an angle of a base edit: a number, or a value that follows something, which the object's node (or,
+    where its points follow values already, its points) then holds."""
+    v = fold(v)
+    if not is_expr(v):
+        return _linear_number(v, what)
+    if _IN_CALL:
+        _refuse_animated(v)
+    if v.has_param or v.has_loop:
+        raise TypeError(f"{what} by {v._shown()}, which is the argument of a function being traced: it has a value only "
+                        "inside that function. Give a number, or a value that follows something (`tracker.value`, "
+                        "`P.time()`)")
+    refuse_captured(what, v)
+    return v
 
 
 def _refuse_animated(v) -> None:
@@ -1249,45 +1326,70 @@ def _refuse_animated(v) -> None:
         call.refuse(call.unserved)
 
 
+def refuse_captured(what: str, *values) -> None:
+    """Refuses a base edit by a read of the state at a clip's start, which no base holds."""
+    for e in X.leaves(*(v for v in values if is_expr(v))):
+        if e.op == X.Op.Read and getattr(e.owner, "captured", False):
+            raise TypeError(f"{what} would read {e.owner!r}, a captured read (the state at a clip's start). It belongs to a "
+                            "clip's expression (`.animate`, a progress clip); an object's base state takes live reads: "
+                            "read the other object through `mob.live`, or without captured=True")
+
+
 def _linear_number(v, what: str) -> float:
-    """A factor or an angle of a base edit that must be a number: an expression there
-    makes the points vary, which only an expression path (AD6) holds."""
+    """A factor or an angle that must be a number."""
     v = fold(v)
     if isinstance(v, (int, float, np.integer, np.floating)):
         return float(v)
     if is_expr(v):
-        if _IN_CALL:
-            _refuse_animated(v)
-        turn = (" (a turn by an expression is `apply_matrix([[cos(a), -sin(a)], [sin(a), cos(a)]], about_point=...)` "
-                "there, which leaves the sheen direction as it is)") if what == "rotate" else ""
-        raise TypeError(f"{what} by an expression ({v._shown()}) makes the points vary: {_EXPRESSION_PATH}{turn}")
+        raise TypeError(f"`.animate.{what}` by a value that follows something ({v._shown()}): an animation ends at a "
+                        f"number. Write `mob.{what}(value)` before the film and play what the value follows "
+                        "(`tracker.animate.set_value(...)`)")
     raise TypeError(f"{what}: a number, not {type(v).__name__}")
 
 
-def _expression_carriers(handle, what: str, by) -> None:
-    """Refuses, before anything changes, an edit by an expression of a family whose points
-    are not all an expression path's (AD6: the node class is chosen at construction).
-    `by` is what the edit is by: words, or the expression (shown bounded, on refusal only)."""
-    for m in handle._carriers():
-        if not getattr(m, "_expression_path", False):
-            by = f"an expression ({by._shown()})" if is_expr(by) else by
-            raise TypeError(f"{what} by {by} makes the points of {m!r} vary, and its points are numbers (a constant "
-                            f"path, chosen when it was made): {_EXPRESSION_PATH}")
+def _outlines_follow(handle, what: str) -> None:
+    """Lets the points of every path of `handle` follow values (`VMobject._bend`), for an edit that no node's turn and
+    size say; refused, before anything changes, where the build draws an outline."""
+    from .handle import is_view
+
+    carriers = handle._carriers()
+    if is_view(handle):  # an animation's: it moves points that follow values, and makes none
+        if any(not getattr(m, "_expression_path", False) for m in carriers):
+            raise TypeError(f"{what}, under `.animate`: an animation ends at numbers. Write it before the film, and play what "
+                            "the values follow (`tracker.animate.set_value(...)`)")
+        return
+    for m in carriers:
+        if not getattr(m, "_PATH", False):
+            raise TypeError(f"{what} would bend the outline of {m!r}, which the build draws: give it a turn and a size "
+                            "of its own, `mob.rotate(value)` and `mob.scale(value)`")
+    for m in carriers:
+        m._bend()
 
 
-def _linear_factor(handle, v, what: str):
-    """A scale or stretch factor: a number, or an expression when every path it reaches
-    is an expression path (whose points are then polynomial in its leaves)."""
-    v = fold(v)
-    if is_expr(v) and not v.has_param and not v.has_loop:
-        if _IN_CALL:
-            _refuse_animated(v)
-        _expression_carriers(handle, what, v)
-        return v
-    return _linear_number(v, what)
+def _joined(groups: list) -> list:
+    """Point groups under one and the same live map (what a turned group holds) as one, whose middle is known where the
+    whole is even."""
+    if len(groups) < 2 or not any(isinstance(a, Placed) for a, _ in groups):
+        return groups
+    out: dict = {}
+    for k, (a, off) in enumerate(groups):
+        if not isinstance(a, Placed):
+            out[k] = (a, off)
+            continue
+        same = tuple(id(v) if is_expr(v) else v for v in (*a.M.reshape(-1), *a.c, *off))
+        held = out.get(same)
+        out[same] = (a if held is None else Placed(np.concatenate([held[0].points, a.points]), a.M, a.c, a.size), off)
+    return list(out.values())
+
+
+def _with(v: Lin, o) -> Lin:
+    """`v` moved by the expression `o` (or by nothing, None)."""
+    return Lin(v.c, o if v.e is None else (v.e if o is None else v.e + o))
 
 
 def _end(a: np.ndarray, off, dim: int, take_min: bool) -> Lin:
+    if isinstance(a, Placed):
+        return _with(a.end(dim, take_min), off[dim])
     col = a[:, dim]
     if col.dtype != object:
         col = np.asarray(col)
@@ -1342,6 +1444,8 @@ def _extremum(groups, dim: int, key) -> Lin:
     if key < 0:
         return lin_reduce([_end(a, off, dim, True) for a, off in groups], True)
     if key == 0:
+        if len(groups) == 1 and isinstance(a := groups[0][0], Placed) and (middle := a.middle(dim)) is not None:
+            return _with(_lin(middle), groups[0][1][dim])
         lo = lin_reduce([_end(a, off, dim, True) for a, off in groups], True)
         hi = lin_reduce([_end(a, off, dim, False) for a, off in groups], False)
         return lin_mid(lo, hi)
@@ -1368,8 +1472,9 @@ def _stack(groups) -> np.ndarray:
 
 
 def _row(groups, index: int):
-    pts = _stack(groups)
-    return point(list(pts[index])) if pts.dtype == object else np.array(pts[index])
+    a, off = [g for g in groups if len(g[0])][index]
+    pts = _stack([(a[index].reshape(1, 3), off)])
+    return point(list(pts[0])) if pts.dtype == object else np.array(pts[0])
 
 
 def _guard_family(handle) -> None:

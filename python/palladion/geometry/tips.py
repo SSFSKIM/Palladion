@@ -33,9 +33,9 @@ class ArrowTip(VMobject):
 
     @property
     def base(self) -> np.ndarray:
-        """`point_from_proportion(0.5)`; on an expression path, which has no lengths to
+        """`point_from_proportion(0.5)`; on a path that follows values, which has no lengths to
         measure, the point it is on a tip symmetric about its axis (`_axis_base`)."""
-        if self.expression_points:
+        if self.expression_points or self._live:
             return self._axis_base()
         return self.point_from_proportion(0.5)
 
