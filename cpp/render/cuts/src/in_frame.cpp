@@ -242,7 +242,8 @@ Fineness fineness_of(const scene::FrameDescription& d, const scene::Cutter& cutt
     const double a = std::sqrt(8 * leaves / std::max(most, 1e-9));
     return std::clamp(std::exp2(std::floor(2 * std::log2(a)) / 2), least, widest);
   };
-  return {angle(0.05, 0.003, 0.1), angle(0.25, 0.03, 0.15)};
+  // An outline leaves out no more than its skin goes on past the cut (view3d/cutter.slang's kRim), or one sees between the two.
+  return {angle(1. / 256, 0.002, 0.1), angle(0.25, 0.03, 0.15)};
 }
 
 Meshes make(schema::CutterShape shape, std::span<const Part> parts, const Fineness& fine) {

@@ -292,7 +292,9 @@ TEST(CutsGpu, NothingShowsBetweenSkinAndFace) {
       const Bytes got = films.picture(s, {cut}, {{shape, {place}}}, {.distance = 4, .height = .9f}, {});
       for (std::size_t i = 0; i < got.size(); i += 4) {
         const int r = got[i], g = got[i + 1], b = got[i + 2];
-        seen += r > 30 + std::max(std::min(g, b), 60);  // some of its red
+        const bool through = r > 30 + std::max(std::min(g, b), 60);  // some of its red
+        if (through) std::printf("[cuts] seen through: shape %d, way %d, at %zu %zu: %d %d %d\n", int(shape), k, i / 4 % films.width, i / 4 / films.width, r, g, b);
+        seen += through;
         skin += g > b + 40, face += b > g + 40;
       }
       if (k < 2) save("rim-" + std::to_string(int(shape)) + "-" + std::to_string(k), got, films.width, films.height);
