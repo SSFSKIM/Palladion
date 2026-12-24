@@ -121,9 +121,16 @@ float3 shownLight(float3 light, float peak) {
                         past.z > 0.0 ? room * past.z / (room + past.z) : past.z);
 }
 
+// What is seen of an encoded colour: what the screen cannot show, of either side, is not there for what lies over it.
+float3 seen(Finish f, float3 e) {
+    if ((f.flags & FINISH_WIDE) == 0u) return clamp(e, 0.0, 1.0);
+    return encodeLight(turned(f.fromOutput, clamp(turned(f.toOutput, decodeLight(e)), 0.0, f.peak)));
+}
+
 // The light a pixel is finished to, display-linear in sRGB's primaries.
 float3 finishedLight(Finish f, uint2 xy) {
-    float3 x = f.picture.Load(int3(int2(xy), 0)).rgb;
+    const float3 light = f.picture.Load(int3(int2(xy), 0)).rgb;
+    float3 x = float3(glowChannel(light.x), glowChannel(light.y), glowChannel(light.z));  // as the outputs take it
     if ((f.flags & FINISH_LIGHT) != 0u) {
         if ((f.flags & FINISH_SPREAD) != 0u) {
             // The light that is spread is missing where it came from: what the picture itself has above the level, never more than
@@ -150,8 +157,11 @@ float3 finishedLight(Finish f, uint2 xy) {
         const uint4 raw = overlayRecord(f.overlay, f.overlayTiles, xy, f.width);
         const float2 rg = unpackHalf2(raw.x), ba = unpackHalf2(raw.y);
         const float3 o = float3(rg, ba.x);
-        const float3 sum = o + (1.0 - ba.y) * e;
-        e = any(o > ba.y) ? min(sum, max(e, 1.0)) : sum;
+        if (any(raw.xy != 0u)) {
+            e = seen(f, e);
+            const float3 sum = o + (1.0 - ba.y) * e;
+            e = any(o > ba.y) ? min(sum, max(e, 1.0)) : sum;
+        }
     }
     return decodeLight(e);
 }

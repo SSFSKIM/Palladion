@@ -34,6 +34,7 @@ Light picture(U width, U height) {
       if (hash(y * 131071 + x + 9) % 97 == 0) p = {40 * n, 30 * n * u, 9 * n};
       if (std::hypot(u - 0.7, (v - 0.3) * height / width) < 0.12) p = {14, 8 + 4 * n, 3};
       if (x < 3) p = {1.3, -0.08, 0.2};
+      if (x >= 3 && x < 9) p = {0.9, -0.1, 0.15};
       if (y < 2) p = {0, 0, 0};
       l.at(x, y) = p;
     }
@@ -473,6 +474,39 @@ TEST(FinishGpu, AWideGlowOverTheDarkHasNoBands) {
   std::printf("[finish] a wide glow over the dark, 8 bits, means of 8x8 px: %.3f of a code off (%.3f at most); without dither %.3f (%.3f)\n", a[0], a[1], b[0], b[1]);
   EXPECT_LE(a[0], 0.06);
   EXPECT_LE(a[1], 0.25);
+}
+
+TEST(FinishGpu, OnePixelThatIsNoNumberStaysOne) {
+  PLD_GPU_OPEN(dev, tk::options());
+  World w{*dev, {}};
+  const Light l(200, 120, {0.1, 0.1, 0.1});
+  FinishShot s;
+  s.light = &l;
+  s.finish.bloom = 0.3f, s.finish.halation = 0.2f;
+  for (const auto output : {ir::OutputTransform::Srgb, ir::OutputTransform::Pq}) {
+    s.frame = {.output = output, .bits = 24};
+    s.prepare();
+    const Light even = w.light(s);
+    const std::size_t at = 60 * 200 + 100;
+    s.pixels[2 * at] = 0x7e00 | 0x3c00u << 16;  // a red that is none, green 1
+    const Light one = w.light(s);
+    double most_ = 0;
+    for (std::size_t i = 0; i < l.px.size(); ++i)
+      for (std::size_t c = 0; c < 3; ++c) {
+        EXPECT_TRUE(std::isfinite(one.px[i][c]));
+        if (i != at) most_ = std::max(most_, 255 * std::abs(reference::encode(one.px[i][c]) - reference::encode(even.px[i][c])));
+      }
+    std::printf("[finish] about a pixel that is no number: %.2f of 255\n", most_);
+    EXPECT_LE(most_, 2);  // what its green gives
+    // One that is infinite is as bright as light gets.
+    s.pixels[2 * at] = 0x7c00 | 0x7c00u << 16, s.pixels[2 * at + 1] = 0x7c00 | 0x3c00u << 16;
+    s.finish.bloom = 0, s.finish.halation = 0, s.finish.grain = 1e-6f;
+    s.records.clear();
+    const Light bright = w.light(s);
+    for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(bright.px[at][c], output == ir::OutputTransform::Srgb ? 1 : 1000.0 / 203, 0.02);
+    s.finish = {}, s.finish.bloom = 0.3f, s.finish.halation = 0.2f;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
 }
 
 TEST(FinishGpu, WhatIsFixedToTheFrameLiesTheSameInTiles) {

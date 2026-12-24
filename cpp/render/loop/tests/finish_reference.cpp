@@ -384,6 +384,20 @@ Light finished(const Light& light, const Light& glow, const std::vector<U>& fixe
     for (int i = 0; i < 9; ++i) to[i / 3][i % 3] = double(block[std::size_t(i)]);
     peak = double(block[9]);
   }
+  // From the output's primaries back, by Cramer's rule.
+  const auto solved = [&](const Rgb3& own) {
+    const auto det = [](const double (&m)[3][3]) {
+      return m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    };
+    Rgb3 v;
+    for (int j = 0; j < 3; ++j) {
+      double m[3][3];
+      for (int a = 0; a < 3; ++a)
+        for (int b = 0; b < 3; ++b) m[a][b] = b == j ? own[std::size_t(a)] : to[a][b];
+      v[std::size_t(j)] = det(m) / det(to);
+    }
+    return v;
+  };
   rows(int(light.height), [&](int row) {
     const U y = U(row);
     for (U x = 0; x < light.width; ++x) {
@@ -409,16 +423,7 @@ Light finished(const Light& light, const Light& glow, const std::vector<U>& fixe
         for (int j = 0; j < 3; ++j) own[std::size_t(i)] += to[i][j] * v[std::size_t(j)];
       if (std::max({own[0], own[1], own[2]}) > 1 + 1e-6) {
         own = shown(own, peak);
-        // Back, by Cramer's rule.
-        const auto det = [](const double (&m)[3][3]) {
-          return m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-        };
-        for (int j = 0; j < 3; ++j) {
-          double m[3][3];
-          for (int a = 0; a < 3; ++a)
-            for (int b = 0; b < 3; ++b) m[a][b] = b == j ? own[std::size_t(a)] : to[a][b];
-          v[std::size_t(j)] = det(m) / det(to);
-        }
+        v = solved(own);
       }
       Rgb3 e{encode(v[0]), encode(v[1]), encode(v[2])};
       if (f.grain > 0) {
@@ -432,6 +437,15 @@ Light finished(const Light& light, const Light& glow, const std::vector<U>& fixe
       if (!fixed.empty()) {
         const U* r = &fixed[4 * (std::size_t(y) * light.width + x)];
         const double o[3] = {half_value(r[0] & 0xffff), half_value(r[0] >> 16), half_value(r[1] & 0xffff)}, a = half_value(r[1] >> 16);
+        if (o[0] != 0 || o[1] != 0 || o[2] != 0 || a != 0) {
+          // It lies over what the screen shows: nothing below 0 or past the peak, in the output's primaries.
+          Rgb3 lin{decode(e[0]), decode(e[1]), decode(e[2])}, over{};
+          for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j) over[std::size_t(i)] += to[i][j] * lin[std::size_t(j)];
+          for (double& c : over) c = std::clamp(c, 0.0, peak);
+          lin = solved(over);
+          e = {encode(lin[0]), encode(lin[1]), encode(lin[2])};
+        }
         const bool adds = o[0] > a || o[1] > a || o[2] > a;
         for (std::size_t c = 0; c < 3; ++c) {
           const double sum = o[c] + (1 - a) * e[c];

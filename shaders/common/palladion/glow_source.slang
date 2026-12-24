@@ -19,8 +19,10 @@ static const uint GLOW_CELL = 4u, GLOW_WORDS = 3u;
 
 // `light`: display-linear, white at 1, exposure in it. `level`: above which it glows; 0, all of it does. Red, green and blue are
 // bloom's, the fourth is halation's, which only what is above white gives.
+// A channel that is no number gives none: one such pixel would light the whole frame.
+float glowChannel(float x) { return (asuint(x) & 0x7fffffffu) > 0x7f800000u ? 0.0 : clamp(x, -65504.0, 65504.0); }
 float4 glowOf(float3 light, float level) {
-    const float3 l = min(light, 65504.0);
+    const float3 l = float3(glowChannel(light.x), glowChannel(light.y), glowChannel(light.z));
     const float m = max(max(l.x, l.y), l.z);
     if (!(m > level)) return float4(0.0);
     return float4(l * ((m - level) / m), max(m - max(level, 1.0), 0.0));
