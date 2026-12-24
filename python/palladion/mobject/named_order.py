@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from .making_order import SEQ
+
 HELD = "_beside_said"  # the attribute of a node that holds it
 SAID = [False]  # whether this process has said one: a compile without any looks for none
 
@@ -17,6 +19,7 @@ class Beside:
     by: object  # the object it is ordered by
     behind: bool
     site: tuple  # the author's line
+    turn: int  # when the script said it (`making_order`)
 
     @classmethod
     def of(cls, named, behind: bool) -> Beside:
@@ -35,8 +38,9 @@ class Beside:
             raise TypeError(f"set_order({word}=...) names an object that is drawn, and {named!r} is a value")
         refuse_solids(named, f"set_order({word}=...)")
         SAID[0] = True
+        members_of(named)
         vars(named)["_names_an_order"] = True  # its members at this line count, whatever a later one makes of them (`regroup`)
-        return cls(named, behind, call_site())
+        return cls(named, behind, call_site(), next(SEQ))
 
     def written(self, x: str = "x", y: str = "y") -> str:
         return f"`{x}.set_order({'behind' if self.behind else 'in_front_of'}={y})`"
@@ -50,6 +54,15 @@ class Beside:
                 id(m) in memo for m in parts):  # all that a group of the author's holds
             new = projection(self.by, [memo[id(m)] for m in parts])
         return self if new is None else replace(self, by=new)
+
+
+def members_of(named) -> list:
+    """The members a group of the author's has now, a selection's found if they were not yet, those of what is drawn as
+    one its own."""
+    its = [] if named.node is not None and named._owns_members() else list(named._submobjects)
+    for m in its:
+        members_of(m)
+    return its
 
 
 def said(node) -> Beside | None:
