@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 
 #include "palladion/graph/exec.h"
@@ -128,8 +129,11 @@ struct Part {
   U step, from, to;
   float scale, at, begin, end;
 };
+// Trial (scratch/3d-rays): PLD_ONE_VIEW=1 looks everything up in one view that stands in the middle of the shutter.
+inline bool one_view() { static const bool on = std::getenv("PLD_ONE_VIEW") != nullptr; return on; }
 inline Part part(U view, U steps) {
   const U half = steps / 2;
+  if (one_view() && !view) return {half, 0, steps - 1, float(steps) / float(steps - 1), .5f, 0, 1};
   return {view * half + half / 2, view * half, view ? steps - 1 : half, view ? float(half) / float(half - 1) : 1.f,
           float(2 * view + 1) / 4, float(view) / 2, float(view + 1) / 2};
 }

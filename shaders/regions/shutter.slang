@@ -359,8 +359,9 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
         }
     }
     // A view's motions are over half the shutter.
-    if (2.0 * meet.met.most < kHolds) InterlockedOr(g.kinds[tile], kHeld);
-    else if (!meet.met.out && 2.0 * distance(meet.met.low, meet.met.high) < kAlike) InterlockedOr(g.kinds[tile], kOne);
+    const float ways = 1.0 / (time.z - time.y);  // trial (scratch/3d-rays): one view's are over all of it
+    if (ways * meet.met.most < kHolds) InterlockedOr(g.kinds[tile], kHeld);
+    else if (!meet.met.out && ways * distance(meet.met.low, meet.met.high) < kAlike) InterlockedOr(g.kinds[tile], kOne);
     else {
         Opening open = {g.given};
         for (uint layer = 0; layer < layers; ++layer) {
@@ -395,7 +396,7 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
             kind = see ? PLAIN_GLASS : PLAIN;
             float longest = g.lists[slotOf(0, 0, 1, tile)].longest;
             if (see) longest = max(longest, g.lists[slotOf(0, 1, 1, tile)].longest);
-            code |= clamp(instantsOver(2.0 * longest, 2u * g.p->least), 1u, 255u) | 3u << 16u;
+            code |= clamp(instantsOver(longest / (g.views[0].time.z - g.views[0].time.y), 2u * g.p->least), 1u, 255u) | 3u << 16u;
         }
         enqueue(tile, kind, code);
         return;
@@ -416,7 +417,7 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
         if (see && alike(k, 1, tile)) code |= 2u << (16u + 2u * k);
         const float reach = longest[k] * 0.5 + 1.0;
         if (any(float2(lo) < reach) || any(float2(hi) + reach > float2(g.p->size))) plain = false;
-        code |= clamp(instantsOver(longest[k], g.p->least), 1u, 255u) << (8u * k);
+        code |= clamp(instantsOver(longest[k], g.p->views == 1u ? 2u * g.p->least : g.p->least), 1u, 255u) << (8u * k);
     }
     enqueue(tile, still && !see ? STILL : plain ? PLAIN : see ? GLASS : GENERAL, code);
 }
