@@ -1,6 +1,7 @@
 // Which draws a frame's scene for rays holds, where and at which moments, and what its nodes' keys follow.
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <limits>
 
 #include "palladion/gpu/gpu.h"
@@ -144,6 +145,32 @@ TEST(Casters, MomentsShowTheStepTheirMiddleFallsIn) {
   ASSERT_EQ(c->placed.size(), 2u);
   EXPECT_EQ(mask(c->placed[0]), 0x0Fu);
   EXPECT_EQ(mask(c->placed[1]), 0xF0u);
+}
+
+// Two described moments tell of all eight: a thing that turns stays on its circle, and is as large as it was.
+TEST(Casters, TwoStepsTellWhereAThingIsAtEveryMoment) {
+  const auto turned = [](double t) {
+    const double by = (t - .5) * 1.2;
+    const float c = float(std::cos(by)), s = float(std::sin(by));
+    return scene::Mat4{c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, float(t), 0, 0, 1};
+  };
+  auto bending = surface({0, 1});
+  bending.model = {at(0), at(1)};
+  Casters::Choice choice;
+  choice.between = true;
+  const auto d = frame({draw(1, {turned(.25), turned(.75)}), bending});
+  const auto c = Casters::of(d, 2, kMoments, choice);
+  ASSERT_EQ(c->placed.size(), 8u + 2u);
+  for (U m = 0; m < 8; ++m) {
+    EXPECT_EQ(mask(c->placed[m]), 1u << m);
+    const auto want = turned((m + .5) / 8);
+    for (int r = 0; r < 3; ++r)
+      for (int k = 0; k < 4; ++k) EXPECT_NEAR(c->placed[m].transform[4 * r + k], want[4 * k + r], 1e-6) << m;
+  }
+  // What changes its shape has two, each where it is that shape.
+  EXPECT_EQ(mask(c->placed[8]), 0x0Fu);
+  EXPECT_EQ(c->placed[9].transform[3], 1.f);
+  EXPECT_EQ(Casters::of(d, 2)->placed.size(), 2u + 2u);
 }
 
 TEST(Casters, ASurfaceHasAStructureForEveryStepShown) {
