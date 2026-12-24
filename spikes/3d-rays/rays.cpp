@@ -294,7 +294,7 @@ struct Gpu {
     text << src.rdbuf();
     const std::string file = kept + std::to_string(std::hash<std::string>{}(text.str() + entry + defines)) + ".spv";
     if (!std::filesystem::exists(file)) {
-      const std::string cmd = env("SLANGC", "slangc") + " " + dir + "/rays.slang -target spirv -profile spirv_1_6 -emit-spirv-directly -O3 -fvk-use-scalar-layout -fvk-use-entrypoint-name -warnings-disable 41024,30081,41016,41012 -entry " +
+      const std::string cmd = env("SLANGC", "slangc") + " " + dir + "/rays.slang -target spirv -profile spirv_1_6 -emit-spirv-directly -O3 -fvk-use-scalar-layout -fvk-use-entrypoint-name -warnings-disable 41024,30081,41016,41012,30514 -entry " +
                               entry + " -stage " + stage + " " + defines + " -o " + file + " 1>&2";
       if (std::system(cmd.c_str()) != 0) fail("slangc: " + cmd);
     }
@@ -527,7 +527,7 @@ class Study {
       const auto at = more_places(samples, rays);
       for (U k = 0; k < rays; ++k) d += (k ? "," : "") + std::string("{") + std::to_string(at[k][0]) + "," + std::to_string(at[k][1]) + "}";
       d += "'";
-      build("m1", step, 1);
+      build("m1", step, 0);
     }
     const std::string counted = d + " -DCOUNT=1";
     const U which = samples == 8 ? 1 : 0;
@@ -554,7 +554,7 @@ class Study {
   }
   void blur(const std::string& name, U rays, const std::string& how, bool first, bool stay) {
     if (!ntiles) fail("no TILES");
-    build(how, 0, 1);
+    build(how, 0, 0);
     const bool moves = how == "motion";
     std::string d = "-DRAYS=" + std::to_string(rays) + (first ? " -DFIRST=1" : "") + (stay ? " -DSTAY=1" : "") + (moves ? " -DMOTION=1" : " -DTLASES=" + std::to_string(tops.size()) + " -DMOMENTS=" + std::to_string(top_moments));
     choose_pattern(rays);
