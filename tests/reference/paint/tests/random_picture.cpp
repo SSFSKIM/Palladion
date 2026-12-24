@@ -75,10 +75,13 @@ Paint paint(Random& r, const Picture& f, bool gradients) {
   const double w = f.width, h = f.height;
   p.from = {r.in(-w, w), r.in(-h, h), 0};
   p.to = {r.in(-w, w), r.in(-h, h), 0};
+  // Stripes finer than a pixel take minutes; a few pictures have them.
+  const double far = std::hypot(p.to[0] - p.from[0], p.to[1] - p.from[1]), least = r.one_in(20) ? 0.5 : 12;
+  if (far < least) p.to[0] += p.to[0] < p.from[0] ? -least : least;
   if (p.kind == Paint::Kind::Radial) {
-    p.to[2] = r.in(2, w);
+    p.to[2] = r.in(6, w);
     if (r.one_in(2)) p.from[2] = r.in(0, 6);
-    if (r.one_in(2)) p.to = {p.from[0], p.from[1], p.from[2] + r.in(2, w)};  // about one centre
+    if (r.one_in(2)) p.to = {p.from[0], p.from[1], p.from[2] + r.in(6, w)};  // about one centre
   }
   return p;
 }

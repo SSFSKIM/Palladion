@@ -169,19 +169,46 @@ Rgba by_rule(const Trapezoid& t, const Rule& q, F&& f) {
   }
   return sum;
 }
+// The trapezoid is cut where the two rules differ most, until what they differ by adds up to the
+// level's tolerance. Where no cutting resolves a paint (stripes without end about a radial gradient's
+// focus) the count of parts ends it, and the difference between levels says what is left.
 template <class F>
-Rgba integral(const Trapezoid& t, int level, F&& f, int depth = 0) {
-  const int n = std::min(2 + level, 5);
-  const Rgba fine = by_rule(t, rule(n + 1), f);
-  // Along a jump that no seam names, the parts it runs through are as many as their side is short.
-  if (depth >= 12 || apart(fine, by_rule(t, rule(n), f)) <= integral_tolerance(level) * std::sqrt(std::max(t.area(), 0.0)))
-    return fine;
-  const double ym = 0.5 * (t.y0 + t.y1), lm = 0.5 * (t.l0 + t.l1), rm = 0.5 * (t.r0 + t.r1);
-  const double m0 = 0.5 * (t.l0 + t.r0), mm = 0.5 * (lm + rm), m1 = 0.5 * (t.l1 + t.r1);
-  return integral({t.y0, ym, t.l0, lm, m0, mm}, level, f, depth + 1) +
-         integral({t.y0, ym, m0, mm, t.r0, rm}, level, f, depth + 1) +
-         integral({ym, t.y1, lm, t.l1, mm, m1}, level, f, depth + 1) +
-         integral({ym, t.y1, mm, m1, rm, t.r1}, level, f, depth + 1);
+Rgba integral(const Trapezoid& whole, int level, F&& f) {
+  struct Part {
+    double off;
+    Trapezoid t;
+    Rgba value;
+    bool operator<(const Part& o) const { return off < o.off; }
+  };
+  // Once the whole has been cut there is a jump or a bend in it, for which few points do as well as many.
+  const auto part = [&](const Trapezoid& t, int n) {
+    const Rgba fine = by_rule(t, rule(n + 1), f);
+    return Part{apart(fine, by_rule(t, rule(n), f)), t, fine};
+  };
+  Part first = part(whole, std::min(2 + level, 5));
+  const double enough = integral_tolerance(level);
+  if (first.off <= enough) return first.value;
+  std::vector<Part> parts{first};
+  double off = first.off;
+  const std::size_t most = std::size_t(250) << std::min(level, 5);
+  while (off > enough && parts.size() < most) {
+    std::pop_heap(parts.begin(), parts.end());
+    const Part p = parts.back();
+    parts.pop_back();
+    off -= p.off;
+    const Trapezoid& t = p.t;
+    const double ym = 0.5 * (t.y0 + t.y1), lm = 0.5 * (t.l0 + t.l1), rm = 0.5 * (t.r0 + t.r1);
+    const double m0 = 0.5 * (t.l0 + t.r0), mm = 0.5 * (lm + rm), m1 = 0.5 * (t.l1 + t.r1);
+    for (const Trapezoid& q : {Trapezoid{t.y0, ym, t.l0, lm, m0, mm}, Trapezoid{t.y0, ym, m0, mm, t.r0, rm},
+                               Trapezoid{ym, t.y1, lm, t.l1, mm, m1}, Trapezoid{ym, t.y1, mm, m1, rm, t.r1}}) {
+      parts.push_back(part(q, 2));
+      off += parts.back().off;
+      std::push_heap(parts.begin(), parts.end());
+    }
+  }
+  Rgba sum;
+  for (const Part& p : parts) sum = sum + p.value;
+  return sum;
 }
 
 }  // namespace
@@ -236,7 +263,8 @@ struct Overlay::Impl {
   };
 
   bool filled(std::uint32_t region, int wind) const {
-    return picture.regions[region].even_odd ? wind % 2 != 0 : wind != 0;
+    const Region& r = picture.regions[region];
+    return r.even_odd && !r.stroke ? wind % 2 != 0 : wind != 0;
   }
 
   // Every edge of row j, cut at the pixels' sides; column -1 for what lies left of the frame.
@@ -497,7 +525,7 @@ Overlay& Overlay::operator=(Overlay&&) noexcept = default;
 Overlay::~Overlay() = default;
 const Picture& Overlay::picture() const { return impl_->picture; }
 
-OverlayImage Overlay::draw(Ground on) const {
+OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
   const Impl& m = *impl_;
   const int width = m.picture.width, height = m.picture.height;
   const bool ground = on == Ground::Background;
@@ -510,6 +538,7 @@ OverlayImage Overlay::draw(Ground on) const {
   out.level.assign(pixels, 1);
   std::vector<Rgba> value(pixels);
   std::vector<std::uint8_t> wanted(pixels, 1);
+  if (only != nullptr) std::copy_n(only, pixels, wanted.begin());
   const auto pass = [&](int k, bool all, auto&& take) {
     m.level(k);
     parallel_for(height, m.options.threads, [&](int j) {
@@ -523,9 +552,9 @@ OverlayImage Overlay::draw(Ground on) const {
         if (all || want[i] != 0) take(at + std::size_t(i), line[std::size_t(i)]);
     });
   };
-  pass(0, true, [&](std::size_t p, const Rgba& v) { value[p] = v; });
+  pass(0, only == nullptr, [&](std::size_t p, const Rgba& v) { value[p] = v; });
   for (int k = 1; k <= std::max(1, m.options.max_level); ++k) {
-    pass(k, k == 1, [&](std::size_t p, const Rgba& v) {
+    pass(k, k == 1 && only == nullptr, [&](std::size_t p, const Rgba& v) {
       const Rgba &a = v, &b = value[p];
       const double d[4] = {a.r - b.r, a.g - b.g, a.b - b.b, a.a - b.a};
       for (std::size_t q = 0; q < 4; ++q) out.error[p * 4 + q] = float(255 * std::fabs(d[q]));

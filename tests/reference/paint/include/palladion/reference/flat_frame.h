@@ -1,0 +1,24 @@
+// A frame without 3D, whole: the picture of its opening instant, or over the shutter the mean of its
+// instants' pictures as light.
+#pragma once
+#include <cstdint>
+#include <vector>
+
+#include "palladion/eval/scene.h"
+#include "palladion/ir/container.h"
+
+namespace palladion::reference {
+
+struct FlatFrame {
+  int width = 0, height = 0;
+  std::vector<float> rgb;    // three a pixel, sRGB-encoded, not rounded; NaN where not asked for
+  std::vector<float> error;  // the same shape: the largest change when chords and integrals were halved, in codes
+  int instants = 1;          // different pictures drawn
+};
+
+/// `only`: a byte a pixel, non-zero to draw it (null: all). Refused names what isn't drawn.
+FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame,
+                    const eval::Shutter& shutter, int width, int height, double tolerance_codes = 0.25,
+                    const std::uint8_t* only = nullptr, int threads = 0);
+
+}  // namespace palladion::reference

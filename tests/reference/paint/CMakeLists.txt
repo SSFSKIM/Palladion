@@ -7,3 +7,11 @@ pld_library(pld_reference_paint_points SOURCES src/point_picture.cpp PUBLIC_DEPS
 pld_test(pld_reference_paint_test
   SOURCES tests/random_picture.cpp tests/agree_test.cpp
   DEPS pld_reference_paint_points LABELS reference)
+
+# From a package. The evaluator's headers alone: nothing of cpp/curve, whose strokes the engine draws.
+pld_library(pld_reference_paint_scene SOURCES src/scene_picture.cpp src/flat_frame.cpp
+  PUBLIC_DEPS pld_reference_paint pld_eval pld_ir)
+add_executable(pld-exact-flat tools/pld_exact_flat.cpp)
+target_compile_options(pld-exact-flat PRIVATE -Wall -Wextra)
+target_link_libraries(pld-exact-flat PRIVATE pld_reference_paint_scene pld_reference)
+set_target_properties(pld-exact-flat PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

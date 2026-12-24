@@ -240,29 +240,24 @@ Straight colour(const Paint& g, P2 p) {
 }
 
 // ---- mixing -----------------------------------------------------------------------------------------
-double mode_of(Blend mode, double cb, double cs) {  // W3C's B(cb, cs)
-  switch (mode) {
-    case Blend::Multiply: return cb * cs;
-    case Blend::Screen: return 1 - (1 - cb) * (1 - cs);
-    case Blend::Darken: return std::fmin(cb, cs);
-    case Blend::Lighten: return std::fmax(cb, cs);
-    case Blend::Overlay: return cb > 0.5 ? 1 - 2 * (1 - cs) * (1 - cb) : 2 * cs * cb;
-    case Blend::SoftLight: {
-      if (cs <= 0.5) return cb - (1 - 2 * cs) * cb * (1 - cb);
-      const double d = cb <= 0.25 ? 16 * cb * cb * cb - 12 * cb * cb + 4 * cb : std::sqrt(cb);
-      return cb + (2 * cs - 1) * (d - cb);
-    }
-    default: return cs;
-  }
+double product_of(Blend mode, double cs, double as, double cb, double ab) {  // the page's T
+  if (mode == Blend::Multiply) return cs * cb;
+  if (mode == Blend::Screen) return cs * ab + cb * as - (cs > as ? cb * as : cb * cs);
+  if (mode == Blend::Darken) return cs * ab < cb * as ? cs * ab : cb * as;
+  if (mode == Blend::Lighten) return cs * ab > cb * as ? cs * ab : cb * as;
+  if (as == 0 || ab == 0) return 0;
+  const double s = clip(cs / as), b = clip(cb / ab), all = as * ab;
+  // HardLight with its two pictures exchanged.
+  if (mode == Blend::Overlay) return all * (b > 0.5 ? s + (2 * b - 1) - s * (2 * b - 1) : s * (2 * b));
+  if (s <= 0.5) return all * (b - (1 - 2 * s) * b * (1 - b));
+  return all * (b + (2 * s - 1) * ((b > 0.25 ? std::sqrt(b) : 16 * b * b * b - 12 * b * b + 4 * b) - b));
 }
 Rgba laid(Rgba on, Rgba s, Blend mode) {
   if (mode == Blend::Plus)
     return {std::fmin(on.r + s.r, 1), std::fmin(on.g + s.g, 1), std::fmin(on.b + s.b, 1), on.a};
   const auto one = [&](double b, double c) {
-    double v = c * (1 - on.a) + b * (1 - s.a);
-    if (s.a > 0 && on.a > 0) v += s.a * on.a * mode_of(mode, b / on.a, c / s.a);
-    if (s.a <= 0 && mode == Blend::Normal) v = c + b;  // light without alpha
-    return std::fmin(v, 1);
+    if (mode == Blend::Normal) return std::fmin(c + b * (1 - s.a), 1);
+    return std::fmin(c * (1 - on.a) + b * (1 - s.a) + product_of(mode, c, s.a, b, on.a), 1);
   };
   return {one(on.r, s.r), one(on.g, s.g), one(on.b, s.b), std::fmin(s.a + on.a * (1 - s.a), 1)};
 }

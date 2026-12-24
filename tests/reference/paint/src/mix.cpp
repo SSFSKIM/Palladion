@@ -29,31 +29,26 @@ std::array<double, 3> from_oklab(std::array<double, 3> c) {
           -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3};
 }
 
-// One premultiplied channel of W3C's (1 - ab) cs as + (1 - as) cb ab + as ab B(cb, cs).
+// One premultiplied channel of the mode: (1 - ab) Cs + (1 - as) Cb + T. `Plus` may have left more colour than
+// alpha, or colour where there is no alpha: the forms of T are the definition page's.
 double blended(Blend mode, double s, double as, double b, double ab) {
   const double apart = (1 - ab) * s + (1 - as) * b;
   switch (mode) {
     case Blend::Normal: return s + (1 - as) * b;
     case Blend::Plus: return s + b;
     case Blend::Multiply: return apart + s * b;
-    case Blend::Screen: return s + b - s * b;
+    case Blend::Screen: return apart + s * ab + b * as - std::min(s * b, b * as);
     case Blend::Darken: return apart + std::min(s * ab, b * as);
     case Blend::Lighten: return apart + std::max(s * ab, b * as);
-    case Blend::Overlay: return apart + (2 * b <= ab ? 2 * s * b : as * ab - 2 * (ab - b) * (as - s));
-    case Blend::SoftLight: {
-      if (ab <= 0 || as <= 0) return apart;
-      const double cs = s / as, cb = b / ab;
-      double mixed;
-      if (cs <= 0.5) {
-        mixed = cb - (1 - 2 * cs) * cb * (1 - cb);
-      } else {
-        const double d = cb <= 0.25 ? ((16 * cb - 12) * cb + 4) * cb : std::sqrt(cb);
-        mixed = cb + (2 * cs - 1) * (d - cb);
-      }
-      return apart + as * ab * mixed;
-    }
+    case Blend::Overlay:
+    case Blend::SoftLight: break;
   }
-  return 0;
+  if (as <= 0 || ab <= 0) return apart;
+  const double cs = held(s / as), cb = held(b / ab);
+  if (mode == Blend::Overlay) return apart + as * ab * (2 * cb <= 1 ? 2 * cs * cb : 1 - 2 * (1 - cb) * (1 - cs));
+  if (2 * cs <= 1) return apart + as * ab * (cb - (1 - 2 * cs) * cb * (1 - cb));
+  const double d = 4 * cb <= 1 ? ((16 * cb - 12) * cb + 4) * cb : std::sqrt(cb);
+  return apart + as * ab * (cb + (2 * cs - 1) * (d - cb));
 }
 void lay(Rgba& below, const Rgba& s, Blend mode) {
   const double ab = below.a;
@@ -169,7 +164,7 @@ Rgba Shader::at(double x, double y) const {
 // Where in [lo, hi] the colour jumps or bends.
 void Shader::places(double lo, double hi, std::vector<double>& out) const {
   const Paint& p = draw_->paint;
-  constexpr double kMost = 64;  // finer stripes than these are left to the integral
+  constexpr double kMost = 4;  // finer stripes than these are left to the integral
   if (p.spread == Paint::Spread::Pad) {
     for (const auto& s : p.stops)
       if (s.place >= lo && s.place <= hi) out.push_back(s.place);
@@ -199,6 +194,21 @@ void Shader::seams(int i, int j, std::vector<Line>& lines, std::vector<Circle>& 
     places(lo, hi, at);
     for (double t : at) lines.push_back({ax_, ay_, t - a0_});
     return;
+  }
+  // Past the two lines that touch all its circles a radial gradient may paint nothing.
+  const P2 d{p.to[0] - p.from[0], p.to[1] - p.from[1]};
+  const double l = std::hypot(d.x, d.y), dr = p.to[2] - p.from[2];
+  if (l > 0 && l >= std::fabs(dr)) {
+    const auto& m = p.to_gradient;
+    const double sine = dr / l, cosine = std::sqrt(1 - sine * sine);
+    for (double side : {-1.0, 1.0}) {
+      // The unit normal n with n . centre(t) - radius(t) the same for all t.
+      const P2 n{sine * d.x / l - side * cosine * d.y / l, sine * d.y / l + side * cosine * d.x / l};
+      lines.push_back({n.x * m[0] + n.y * m[1], n.x * m[2] + n.y * m[3],
+                       n.x * (p.from[0] - m[4]) + n.y * (p.from[1] - m[5]) - p.from[2]});
+      lines.push_back({n.x * m[0] + n.y * m[1], n.x * m[2] + n.y * m[3],
+                       n.x * (p.from[0] - m[4]) + n.y * (p.from[1] - m[5]) + p.from[2]});
+    }
   }
   double lo = INFINITY, hi = -INFINITY;
   for (int c = 0; c < 25; ++c) {

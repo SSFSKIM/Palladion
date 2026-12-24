@@ -42,8 +42,8 @@ class Overlay {
 
   const Picture& picture() const;
 
-  /// The whole frame.
-  OverlayImage draw(Ground ground) const;
+  /// The whole frame, or the pixels that `only` names (a byte each, not zero); the others are left at zero.
+  OverlayImage draw(Ground ground, const std::uint8_t* only = nullptr) const;
 
   /// The composite at a point of the frame on nothing, and its alpha alone. Thread-safe; for many points
   /// in one pixel. A curve is met as the chords of the finest level that `draw` uses at first (within

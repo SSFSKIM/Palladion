@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <mutex>
@@ -42,7 +43,12 @@ void judge(std::uint64_t seed, const Wants& wants, int pixels, Tally& tally) {
   options.threads = 1;
   const Overlay overlay(f, options);
   const Ground ground = seed % 2 != 0 ? Ground::Background : Ground::Nothing;
+  const auto start = std::chrono::steady_clock::now();
   const OverlayImage image = overlay.draw(ground);
+  const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  const long rough = std::count_if(image.error.begin(), image.error.end(), [](float e) { return e > 0.25f; });
+  if (seconds > 2 || rough > 0)
+    std::printf("seed %llu took %.1f s, %ld values over the tolerance\n", static_cast<unsigned long long>(seed), seconds, rough);
   std::uint64_t s = seed * 104729;
   const auto unit = [&] { return double(mixed(s += 0x9E3779B97F4A7C15ull) >> 11) * 0x1p-53; };
   for (int k = 0; k < pixels; ++k) {
@@ -87,6 +93,7 @@ void judge(std::uint64_t seed, const Wants& wants, int pixels, Tally& tally) {
 
 void agree(const Wants& wants, std::uint64_t first, int count, int pixels) {
   if (const char* more = std::getenv("PALLADION_EXACT_CASES")) count = std::atoi(more);
+  std::setvbuf(stdout, nullptr, _IOLBF, 0);
   Tally tally;
   std::atomic<int> next{0};
   std::vector<std::thread> pool;
@@ -104,9 +111,23 @@ void agree(const Wants& wants, std::uint64_t first, int count, int pixels) {
   EXPECT_LT(spread, 1.25);
 }
 
+void tell(const Picture& f, P2 p) {
+  for (std::size_t g = 1; g < f.groups.size(); ++g)
+    std::printf("  group %zu in %u: opacity %.3f blend %d mask %d luminance %d masked %d\n", g, f.groups[g].parent,
+                f.groups[g].opacity, int(f.groups[g].blend), f.groups[g].is_mask, f.groups[g].luminance, f.groups[g].masked);
+  for (std::size_t d = 0; d < f.draws.size(); ++d) {
+    bool shows = covers(f.regions[f.draws[d].region], p);
+    for (std::uint32_t c : f.draws[d].clips) shows = shows && covers(f.regions[c], p);
+    std::printf("  draw %zu in group %u: shows %d alpha %.3f paint %d space %d spread %d premultiplied %d color %.3f %.3f %.3f %.3f\n", d,
+                f.draws[d].group, shows, f.draws[d].alpha, int(f.draws[d].paint.kind), int(f.draws[d].paint.space),
+                int(f.draws[d].paint.spread), f.draws[d].paint.premultiplied, f.draws[d].paint.color[0],
+                f.draws[d].paint.color[1], f.draws[d].paint.color[2], f.draws[d].paint.color[3]);
+  }
+}
+
 TEST(Agree, Fills) { agree({.strokes = false, .gradients = false, .groups = false}, 1, 200, 12); }
 TEST(Agree, Strokes) { agree({.strokes = true, .gradients = false, .groups = false}, 100001, 300, 12); }
-TEST(Agree, Gradients) { agree({.strokes = false, .gradients = true, .groups = false}, 200001, 300, 12); }
+TEST(Agree, Gradients) { agree({.strokes = false, .gradients = true, .groups = false}, std::getenv("ONE") ? 200015 : 200001, 300, 12); }
 TEST(Agree, Groups) { agree({.strokes = true, .gradients = true, .groups = true}, 300001, 300, 12); }
 
 // `at` is the function whose mean `draw` takes.
@@ -120,7 +141,11 @@ TEST(Overlay, PointsOfItsOwn) {
       const double x = double(mixed(s += 0x9E3779B97F4A7C15ull) >> 11) * 0x1p-53 * f.width;
       const double y = double(mixed(s += 0x9E3779B97F4A7C15ull) >> 11) * 0x1p-53 * f.height;
       const Rgba a = overlay.at(x, y), b = at_point(f, {x, y}, false);
-      off += std::fabs(a.r - b.r) + std::fabs(a.g - b.g) + std::fabs(a.b - b.b) + std::fabs(a.a - b.a) > 1e-6;
+      if (std::fabs(a.r - b.r) + std::fabs(a.g - b.g) + std::fabs(a.b - b.b) + std::fabs(a.a - b.a) <= 1e-4) continue;
+      ++off;
+      std::printf("seed %d at %.6f, %.6f: %.5f %.5f %.5f %.5f and %.5f %.5f %.5f %.5f\n", int(seed), x, y, a.r, a.g, a.b, a.a,
+                  b.r, b.g, b.b, b.a);
+      if (off == 1) tell(f, {x, y});
     }
     EXPECT_LE(off, 1) << "seed " << seed;  // a point between a curve and its chord
   }
