@@ -552,6 +552,26 @@ bool settledBy(uint asked, Asked o, float before, bool apart) {
     return asked == kFirstOwn ? g.spare != nullptr && (none && before <= 0.0 || whole && !apart && before >= .9999) : none || whole;
 }
 
+// A surface's own rays draw the edge that crosses its pixel, so they need all of the pixel that is on it: from between the
+// samples' places alone, half of it, the edge comes out as steps. A corner of the pixel lies between the samples of the two
+// neighbours beside it, so where all of those are on the surface's plane no other wall begins before it.
+void widen(int2 p, Pixel x, uint k, Surface s, inout Within to) {
+    float2 side;
+    float3 part[2];
+    const Plane m = planeOf(uint2(p), keyIn(x, k), side, part);
+    uint on = 0u;  // left, right, up, down
+    [ForceUnroll] for (uint i = 0; i < 4; ++i) {
+        const int2 q = p + (i < 2u ? int2(int(2u * i) - 1, 0) : int2(0, int(2u * i) - 5));
+        if (any(q < 0) || any(q >= int2(size()))) continue;
+        uint index;
+        float w;
+        if (pixelAt(q).count == 1u && surfaceIn(pixelAt(q), q, 0u).samples == 15u && matching(m, q, index, w)) on |= 1u << i;
+    }
+    [ForceUnroll] for (uint c = 0; c < 4; ++c)
+        if ((s.seen >> c & 1u) != 0u && (on >> (c & 1u) & 1u) != 0u && (on >> (2u + (c >> 1)) & 1u) != 0u)
+            to.corner[c] = float2(c & 1u, c >> 1) - s.place;
+}
+
 // Those that share on hold four sets of points between them, the others all the same one: others would leave a pattern.
 //
 // Some surfaces are done after four rays of one lamp and some after sixteen of three. A thread takes the next of the list as it
@@ -581,9 +601,11 @@ void csOwn() {
             what = g.own[where + 1u];
             const uint2 px = uint2(at & 0xffffu, at >> 16);
             p = int2(px);
-            const Surface s = surfaceIn(pixelAt(p), p, what & 3u);
+            const Pixel x = pixelAt(p);
+            const Surface s = surfaceIn(x, p, what & 3u);
             if (!s.lit) continue;
             index = s.index, spot = spotOf(f, px, s), light = lightOf(ownLight(p, s.index));
+            widen(p, x, what & 3u, s, spot.within);
             const uint goes = what >> 5 & 3u;
             asks = f->own, set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
             for (uint k = 0; k < f->lamps; ++k) if ((what >> (2u + k) & 1u) != 0u && everFaces(f, k, spot)) left |= 1u << k;

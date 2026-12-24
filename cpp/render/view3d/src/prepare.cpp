@@ -404,14 +404,14 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   uint32_t entries = 0;
   for (size_t r = 0; r < s.runs.size(); ++r)
     for (uint32_t i = 0; s.runs[r].run->images && i < s.runs[r].run->draws.size(); ++i)
-      if (const auto& maps = s.runs[r].run->draws[i].maps; !maps.empty()) {
+      if (const auto& d = s.runs[r].run->draws[i]; !d.maps.empty() || says_more(d)) {
         const uint32_t first = p.record_count * kImagesARecord + entries;
         p.images.push_back({s.runs[r].first + i, first});
         look_at(p, s.runs[r], r, i).meta[0] |= first << kFirstImageFrom;
-        entries += uint32_t(maps.size()) + 1;
+        entries += uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0);
       }
   p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
-  if (entries && p.record_count > (1u << (32 - kFirstImageFrom)) / kImagesARecord) throw std::invalid_argument("view3d: too many images on surfaces");
+  if (entries && p.record_count > (1u << (32 - kFirstImageFrom)) / kImagesARecord) throw std::invalid_argument("view3d: too many images and lines on surfaces");
   p.records.resize(size_t(p.steps3d) * p.record_count);
   for (uint32_t k = 0; k < p.steps3d; ++k)
     for (const auto& on : p.images) {
@@ -421,6 +421,17 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         const float strength = m.kind == schema::SurfaceMapKind::Cut ? (float(least_alpha(s.draw(on.draw).cut)) - .5f) / 255 : m.strength;
         const abi::SurfaceImage e{{t[0], t[2], t[4]}, strength, {t[1], t[3], t[5]}, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u), 0, 0};
         std::memcpy(to += sizeof e, &e, sizeof e);
+      }
+      if (const auto& lines = s.draw(on.draw).lines) {
+        abi::SurfaceLines l{};
+        for (size_t c = 0; c < 3; ++c) l.color[c] = float(srgb_decode(lines->color[c]));
+        l.opacity = lines->color[3];
+        // From one end to the other, both with a line; one alone runs through the middle.
+        const uint32_t count[2] = {lines->u, lines->v};
+        for (size_t a = 0; a < 2; ++a) l.every[a] = float(count[a] == 1 ? 1 : count[a] ? count[a] - 1 : 0), l.from[a] = count[a] < 2 ? .5f : 0;
+        l.from[0] += l.every[0] * lines->part[0], l.every[0] *= lines->part[1] - lines->part[0];
+        l.width = float(double(lines->width) / view.frame_size[1] * height);
+        std::memcpy(to + sizeof l, &l, sizeof l);
       }
     }
   for (std::size_t l = 0; l < lists.size(); ++l) {
@@ -680,9 +691,9 @@ static uint32_t flags_of(const scene::Draw3& d) {
   uint32_t flags = (d.translucent ? kFlagTranslucent | (d.glass ? kFlagGlass : 0u) : 0u) |
                    (d.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u) | (d.double_sided ? kFlagDoubleSided : 0u);
   for (const scene::SurfaceMap& m : d.maps) flags |= 1u << kImageKindsFrom << uint32_t(m.kind);
-  return flags;
+  return says_more(d) ? flags | kFlagMore : flags;
 }
-// Beside a chunk's run; a look has its first image's entry from kFlagColoured on.
+// Beside a chunk's run.
 static uint32_t chunk_flags(const scene::Draw3& d) { return flags_of(d) | (d.color_by ? kFlagColoured : 0u); }
 abi::Look look_of(const scene::Draw3& d) {
   abi::Look l{};
@@ -832,6 +843,7 @@ std::vector<DrawList::Surface> DrawList::surfaces_of(const scene::Scene3& s, uin
   uint32_t group = 0;
   for (const exprnodes::Group& g : exprnodes::groups_of(s)) {
     for (const exprnodes::Member& m : g.members) {
+      if (m.value) continue;  // no surface, but the numbers of the one before it
       const scene::Kernel& k = s.draw(m.draw).kernel;
       const uint32_t steps = exprnodes::leaf_steps(k);
       if ((steps != 1 && steps != steps3d) || (k.leaf_count && k.params.size() != size_t(steps) * k.leaf_count))
@@ -852,7 +864,7 @@ DrawList::Part DrawList::part(const scene::Draw3& d) {
 }
 
 DrawList::Images DrawList::images(uint32_t draw) const {
-  constexpr uint32_t kCut = 1u << kImageKindsFrom << uint32_t(schema::SurfaceMapKind::Cut), kAny = (1u << (kImageKindsFrom + 6)) - (1u << kImageKindsFrom);
+  constexpr uint32_t kCut = 1u << kImageKindsFrom << uint32_t(schema::SurfaceMapKind::Cut), kAny = (1u << (kImageKindsFrom + 6)) - (1u << kImageKindsFrom) | kFlagMore;
   return flags[draw] & kCut ? Images::Holes : flags[draw] & kAny ? Images::Some : Images::None;
 }
 

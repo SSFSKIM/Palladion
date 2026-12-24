@@ -98,10 +98,10 @@ class Scene:
         of lamps for its first view (`core/lighting.py`); stating any lamp, or
         `default_lights=False`, leaves the light to you. `look` is how the light of its
         3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
-        "soft"; not given, its film's, else "film". `fill_light=0` leaves out the even light that a scene
-        with a lamp gets (none does yet). `camera` is a `Camera` to see it by; without one it has its own.
-        `sky` is a `SkyPicture`, which lights the scene and stands behind it: `scene.sky`, there throughout and no part of
-        `scene.mobjects`."""
+        "soft"; not given, its film's, else "film". `fill_light=0` leaves out the faint light from all
+        round that is part of that set (a scene with a lamp of its own gets none yet). `camera` is a `Camera` to see it by; without one it has its own.
+        `sky` is what lights the scene from all round and stands behind it, a `SkyPicture`, the name of its file, or a colour:
+        `scene.sky`, there throughout and no part of `scene.mobjects`."""
         idioms.refuse_arguments("Scene", gone)
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
@@ -139,12 +139,11 @@ class Scene:
             if not isinstance(camera, Camera):
                 raise TypeError(f"Scene(camera={camera!r}): a Camera, as Camera(look_at=..., azimuth=...)")
             self._camera_handle = camera._give(self)
-        self.sky = sky
+        self.sky = None
         if sky is not None:
-            from palladion.three_d.sky import SkyPicture
+            from palladion.three_d.sky import sky_of
 
-            if not isinstance(sky, SkyPicture):
-                raise TypeError(f"Scene(sky={sky!r}): a SkyPicture, as SkyPicture(\"harbour_dusk.hdr\")")
+            self.sky = sky_of(sky)
         self._pixel_aspect = theme_aspect  # the frame's pixel aspect, reduced: a generated asset's default
         self._timeline: Item | None = None
         self.narrations: list = _ScoreList()
@@ -1057,7 +1056,12 @@ class Scene:
         from palladion.mobject.membership import reachable
         from palladion.mobject.spin import stand_apart
 
-        camera = self.__dict__.get("_camera_handle")
+        from palladion.mobject.world import wanted
+
+        layers = wanted(self)
+        camera = self.camera if layers else self.__dict__.get("_camera_handle")
+        if camera is not None:
+            camera._begin(layers)
         if camera is not None and camera._posed and not any(m is camera for m in self._handles):
             self._handles.append(camera)  # there from the first frame, as the scene's own camera is
         if (sky := self.__dict__.get("sky")) is not None and not any(m is sky for m in self._handles):

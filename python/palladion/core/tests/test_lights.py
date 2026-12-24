@@ -280,13 +280,15 @@ def test_a_mirrored_lamp_shines_at_the_point_too():
 
 def test_a_fill_without_a_colour_reads_the_surfaces_by_their_area():
     red, white = surface(), surface()
-    red.base_color, white.base_color = (1, 0, 0), (1, 1, 1)
+    red.base_color, white.base_color = (1, 0.25, 0.25), (1, 1, 1)
     red.scale = 2.0  # four times the area
     ink = surface(domain="display")
     ((t, _),) = written(red, Group(white), ink, Light(kind="fill"))
     assert t.Automatic() and t.Area() == pytest.approx(5)
     c = t.MeanColor()
-    assert (c.X(), c.Y(), c.Z()) == pytest.approx((1, 0.2, 0.2))
+    assert (c.X(), c.Y(), c.Z()) == pytest.approx((1, 0.4, 0.4))
+    m = t.Middle()
+    assert (m.X(), m.Y(), m.Z(), t.Reach()) == pytest.approx((1, 1, 0, math.sqrt(2)))  # of the larger, which holds the other
     ((t, _),) = written(surface(), Light(kind="fill", color=(1, 1, 1)))
     assert not t.Automatic() and t.MeanColor() is None
 
@@ -307,16 +309,58 @@ def test_copies_count_once_for_each_row_that_shows_them():
     ((t, _),) = written(table, field, Light(kind="fill"))
     c = t.MeanColor()  # of 500 small ones, and of 500 four times as large, half of them green
     assert t.Area() == pytest.approx(2500, rel=0.03)
-    assert (c.X(), c.Y(), c.Z()) == pytest.approx((0.2, 0.4, 0), abs=0.02)
+    lifted = 0.35 / (0.2126 * 0.2 + 0.7152 * 0.4)  # as light as a fill's mean is at least
+    assert (c.X(), c.Y(), c.Z()) == pytest.approx((0.2 * lifted, 0.4 * lifted, 0), abs=0.02)
 
 
-@pytest.mark.parametrize("share, want", [(0.0, (1, 0, 0)), (0.25, (0.75, 0.25, 0.25)), (1.0, (0, 1, 1)), (3.0, (0, 1, 1))])
+def test_the_light_that_nobody_states_is_placed_by_where_copies_stand():
+    from palladion.core import Copies, Table
+    from palladion.core.lighting import _seen, preorder, surfaces
+
+    table = Table(400, step=1)
+    x = np.linspace(-30, 30, 400)
+    table.constant("place", np.stack([x, 0 * x, 5 + 0 * x], axis=1))
+    group = Group(Copies(table, surface(), place="place"))
+    group.translation = (0, 100, 0)
+    order = preorder(group)
+    _, area, middle, reach = surfaces(order)
+    assert area == pytest.approx(400) and middle == pytest.approx((0, 100, 5), abs=1) and 30 < reach < 32
+    at, size = _seen(order)
+    assert tuple(at) == pytest.approx((0, 100, 5), abs=1) and 30 < size < 32
+
+
+def test_metal_sends_nothing_on_evenly_and_dark_things_as_much_as_a_grey():
+    def mean(*nodes):
+        ((t, _),) = written(*nodes, Light(kind="fill"))
+        return t.MeanColor().X(), t.MeanColor().Y(), t.MeanColor().Z()
+
+    def made(color, metalness=0.0):
+        s = surface()
+        s.base_color, s.metalness = color, metalness
+        return s
+
+    assert mean(made((1, 1, 1), 1.0)) == (0, 0, 0)
+    assert mean(made((1, 1, 1), 0.25)) == pytest.approx((0.75,) * 3)
+    assert mean(made((0.8, 0.8, 0.8)), made((1, 0.7, 0.3), 1.0)) == pytest.approx((0.4,) * 3)
+    assert mean(made((0, 0, 0))) == pytest.approx((0.35,) * 3)
+    assert mean(made((0.1, 0.1, 0.1)), made((1, 0.7, 0.3), 1.0)) == pytest.approx((0.175,) * 3)
+
+
+@pytest.mark.parametrize("share, want", [(0.0, (1, 0.5, 0.5)), (0.25, (0.75, 0.625, 0.625)), (1.0, (0, 1, 1)), (3.0, (0, 1, 1))])
 def test_a_colour_by_value_counts_by_its_share(share, want):
     sheet = surface(color_by=ColorBy("z", (((0.0, 1.0, 1.0), 0.0), ((0.0, 1.0, 1.0), 1.0))))
-    sheet.base_color, sheet.color_by_share = (1, 0, 0), share
+    sheet.base_color, sheet.color_by_share = (1, 0.5, 0.5), share
     ((t, _),) = written(sheet, Light(kind="fill"))
     c = t.MeanColor()
     assert (c.X(), c.Y(), c.Z()) == pytest.approx(want)
+
+
+def test_a_colour_stated_past_its_range_sends_on_no_more_than_falls_on_it():
+    sheet = surface()
+    sheet.base_color = (60, 0.5, -0.1)
+    ((t, _),) = written(sheet, Light(kind="fill"))
+    c = t.MeanColor()
+    assert (c.X(), c.Y(), c.Z()) == (1, 0.5, 0)
 
 
 def test_a_frame_alone_reads_the_surfaces_of_the_whole_scene():

@@ -15,7 +15,7 @@ using P = S::PropertyId;
 struct Harbour : eval::test::Package {
   std::uint32_t sky;
   std::int64_t frames_of = 5;
-  explicit Harbour(bool seen = true) {
+  explicit Harbour(bool seen = true, std::vector<double> color = {1, .5, .25}) {
     camera();
     mesh(0);
     sky = light(0, K::Environment);
@@ -23,7 +23,7 @@ struct Harbour : eval::test::Package {
     l.picture = std::make_unique<S::ResourceRef>(ref(eval::test::half_data(4, 2, std::vector<std::uint16_t>(24, 0x3C00))));
     l.unseen = !seen;
     l.caps = {S::SkyCap({0, 3, 4}, .05, 2)};
-    base(sky, P::LightColor, constant({1, .5, .25}));
+    base(sky, P::LightColor, constant(std::move(color)));
     // A quarter turn about the vertical, and out.
     const auto all = frames(frames_of);
     tween(sky, P::Rotation, all, constant({0, 0, 0, 1}), constant({0, 0, std::sqrt(.5), std::sqrt(.5)}));
@@ -43,7 +43,7 @@ struct Opened {
   }
 };
 Opened open(Harbour& h) {
-  const auto b = eval::test::build(h, {}, true);
+  const auto b = eval::test::build(h);
   EXPECT_TRUE(b);
   ir::Diagnostics d;
   Opened o{b ? OpenedScene::open(b->file, d, {}) : nullptr};
@@ -78,8 +78,7 @@ TEST(SceneSkyPicture, AFrameHoldsItsImageItsCapsAndItsTurnByStep) {
 
 TEST(SceneSkyPicture, OneThatGivesNoLightIsStillBehindTheScene) {
   for (const bool seen : {true, false}) {
-    Harbour h(seen);
-    h.base(h.sky, P::LightColor, constant({0, 0, 0}));
+    Harbour h(seen, {0, 0, 0});
     const auto o = open(h);
     ASSERT_TRUE(o.scene);
     EXPECT_EQ(o.at(0)->scene3->picture.has_value(), seen);

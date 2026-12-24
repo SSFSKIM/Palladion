@@ -356,7 +356,7 @@ class CopiesOnTheGpu : public ::testing::Test {
           ASSERT_EQ(l.base[3], 1.f);
           ASSERT_EQ(l.emission[3], i == 1 ? float(size) : .4f);
         }
-        ASSERT_EQ((d.draw.chunk.looks & kFlagOwnLook) != 0, i < 2);
+        ASSERT_EQ((d.draw.chunk.looks >> abi::kRunFrom == d.draw.chunk.places >> abi::kRunFrom), i < 2);
         for (U k = 0; k < c.steps; ++k) {
           const abi::Place& p = places[k * head.places + place];
           ASSERT_EQ(p.word >> 2, row);

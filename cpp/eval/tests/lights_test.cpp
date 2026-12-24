@@ -44,9 +44,9 @@ std::vector<std::uint8_t> frame(const Built& b, std::int64_t f = 0, std::uint32_
   return bytes;
 }
 
-std::string refusal(Package& s, bool undrawn = true) {
+std::string refusal(Package& s) {
   ir::Diagnostics d;
-  EXPECT_FALSE(ir::build_package(s.wire(), d, {.allow_undrawn = undrawn}));
+  EXPECT_FALSE(ir::build_package(s.wire(), d));
   return messages(d);
 }
 
@@ -92,7 +92,7 @@ TEST(Lights, APanelIsHeldInMetresAndLumensFromTheCamera) {
   s.base(n, P::LightColor, constant({1, 0.5, 0.25}));
   light_of(s, n).two_sided = true;
   light_of(s, n).casts_shadows = false;
-  const auto b = build(s, {}, true);
+  const auto b = build(s);
   ASSERT_TRUE(b);
   const auto bytes = frame(*b);
   const S::Lamp& l = *root(bytes).tier1()->lamps()->Get(0);
@@ -146,7 +146,7 @@ TEST(Lights, WhatGivesNoLightIsNotInTheFrame) {
   s.base(hidden, P::Visible, constant({0}));
   for (const P side : {P::LightColor, P::HorizonColor, P::GroundColor}) s.base(black, side, constant({0, 0, 0}));
   s.base(lit, P::Illuminance, constant({2}));
-  const auto b = build(s, {}, true);
+  const auto b = build(s);
   ASSERT_TRUE(b);
   const auto bytes = frame(*b);
   const S::Tier1Section& t = *root(bytes).tier1();
@@ -170,19 +170,17 @@ TEST(Lights, AnAutomaticFillFollowsTheLampsAndAStatedOneItsOwnColour) {
     s.base(n, P::Illuminance, constant({2}));
     S::LightT& l = light_of(s, n);
     l.automatic = automatic;
-    if (automatic) l.mean_color = std::make_unique<S::Vec3>(mean[0], mean[1], mean[2]), l.area = 20;
-    const auto b = build(s, {}, true);
+    if (automatic) l.mean_color = std::make_unique<S::Vec3>(mean[0], mean[1], mean[2]), l.area = 20, l.middle = std::make_unique<S::Vec3>(0, 0, 0), l.reach = 1000;
+    const auto b = build(s);
     ASSERT_TRUE(b);
     const auto bytes = frame(*b);
     const Floats got = of(*root(bytes).tier1()->fill()->values()->Get(0));
     // A quarter of the sun's lux and the panel's lumens over the area, by the surfaces' colour, all round, of which kFillHue
-    // keeps its hue; a dark surface's colour counts as one of kFillLeast.
+    // keeps its hue.
     std::array<double, 3> want{1, 0.5, 0.25};
     if (automatic) {
       const auto luminance = [](const std::array<double, 3>& v) { return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
       std::array<double, 3> sent{mean[0] * (2 + 3), mean[1] * (1 + 3), mean[2] * (0 + 3)};
-      if (const double bright = luminance(mean); bright < kFillLeast)
-        for (double& v : sent) v *= kFillLeast / bright;
       for (std::size_t k = 0; k < 3; ++k) want[k] = 2 / std::numbers::pi * std::lerp(luminance(sent), sent[k], kFillHue);
     }
     for (std::size_t k = 0; k < 3; ++k) EXPECT_FLOAT_EQ(got[k], float(want[k]));
@@ -197,6 +195,24 @@ TEST(Lights, AnAutomaticFillFollowsTheLampsAndAStatedOneItsOwnColour) {
   }
 }
 
+// Of a panel's lumens all land on the surfaces where it stands among them; from far only what a thing of their size has of
+// them there, a quarter of the lux on what faces it; and nothing jumps as it moves from the one to the other.
+TEST(Lights, APanelFillsByWhatOfItReachesTheSurfaces) {
+  const FillSurfaces on{true, {.5, .5, .5}, 12, {1, 2, 3}, 2};
+  const auto from = [&](double away, bool two_sided = false) { return lands(on, {1, 2, 3 + away}, {0, 0, -1}, two_sided); };
+  for (const double away : {0., 1., 2.}) EXPECT_DOUBLE_EQ(from(away), 1 / 12.);
+  for (const double away : {4., 7., 100.}) {
+    EXPECT_NEAR(from(away), 1 / (4 * std::numbers::pi * away * away), 1e-15);
+    EXPECT_NEAR(from(away, true), from(away) / 2, 1e-15);
+    EXPECT_EQ(from(-away), 0) << "it shines the other way";
+    EXPECT_NEAR(from(-away, true), from(away) / 2, 1e-15);
+    EXPECT_NEAR(lands(on, {1 + away, 2, 3}, {-.6, 0, .8}, false), .6 * from(away), 1e-15);
+  }
+  for (double away = 2; away < 5; away += .001) EXPECT_NEAR(from(away), from(away + .001), 1e-4);
+  EXPECT_LE(lands({true, {}, 1000, {}, .001}, {0, 0, .01}, {0, 0, -1}, false), 1 / 1000.) << "never more than there is";
+  EXPECT_EQ(lands({true, {}, 0, {}, 0}, {0, 0, 1}, {0, 0, -1}, false), 0);
+}
+
 // In the open an environment is what is stated and so is a sky, whose underside gets no less than what things send on of its
 // mean; where all of the sky is shut out, that is left.
 TEST(Lights, WhatThingsSendOnOfTheSkyIsAFill) {
@@ -209,7 +225,7 @@ TEST(Lights, WhatThingsSendOnOfTheSkyIsAFill) {
       s.base(n, P::LightColor, constant({overhead[0], overhead[1], overhead[2]}));
       if (sky) s.base(n, P::HorizonColor, constant({horizon[0], horizon[1], horizon[2]})), s.base(n, P::GroundColor, constant({below, below, below}));
       s.base(n, P::Illuminance, constant({2}));
-      const auto b = build(s, {}, true);
+      const auto b = build(s);
       ASSERT_TRUE(b);
       const auto bytes = frame(*b);
       const S::Tier1Section& t = *root(bytes).tier1();
@@ -232,8 +248,8 @@ TEST(Lights, WhatThingsSendOnOfTheSkyIsAFill) {
   s.base(s.light(), P::Illuminance, constant({8}));
   s.light(0, K::Environment);
   S::LightT& l = light_of(s, s.light(0, K::Fill));
-  l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(0.5, 0.5, 0.5), l.area = 20;
-  const auto b = build(s, {}, true);
+  l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(0.5, 0.5, 0.5), l.area = 20, l.middle = std::make_unique<S::Vec3>(0, 0, 0), l.reach = 1;
+  const auto b = build(s);
   ASSERT_TRUE(b);
   const auto bytes = frame(*b);
   const auto& fill = *root(bytes).tier1()->fill();
@@ -325,17 +341,19 @@ TEST(Lights, WhatIsWrongWithALightIsRefusedByName) {
 }
 
 TEST(Lights, APanelThatItsParentsShearIsRefusedAndOneThatTheyTurnIsNot) {
-  for (const bool sheared : {true, false}) {
+  for (const int by : {0, 1, 2}) {  // nothing, an uneven scale, a skew
+    const bool sheared = by != 0;
     Package s;
     stage(s, 90);
     const auto wide = s.group();
-    s.base(wide, P::Scale, constant(sheared ? std::vector<double>{2, 1, 1} : std::vector<double>{2, 2, 2}));
+    s.base(wide, P::Scale, constant(by == 1 ? std::vector<double>{2, 1, 1} : std::vector<double>{2, 2, 2}));
+    if (by == 2) s.base(wide, P::Skew, constant({.5, 0, 0}));
     const auto n = panel(s, 100, wide);
     const auto first = s.frames(60), then = s.frames(30);  // it turns in the last third alone
     s.tween(n, P::Rotation, then, constant({0, 0, 0, 1}), constant({0, 0, 0.38268343236508977, 0.9238795325112867}));
     s.t().root = s.seq({first, then});
     if (!sheared) {
-      EXPECT_TRUE(build(s, {}, true));
+      EXPECT_TRUE(build(s));
       continue;
     }
     const std::string said = refusal(s);
@@ -377,7 +395,7 @@ TEST(Lights, WhatIsWrongWithASkysPictureIsRefusedByName) {
     const std::string said = refusal(s);
     EXPECT_NE(said.find(says), std::string::npos) << says << "\n  said: " << said;
   }
-  // Nothing else reads such a picture, and no renderer draws one yet.
+  // Nothing else reads such a picture.
   Package s;
   stage(s);
   s.image_paint(half_data(4, 2, std::vector<std::uint16_t>(24, 0x3C00)));
@@ -385,8 +403,7 @@ TEST(Lights, WhatIsWrongWithASkysPictureIsRefusedByName) {
   Package t;
   stage(t);
   pictured(t, t.light(0, K::Environment));
-  EXPECT_NE(refusal(t, false).find("is lit by a picture, which is not drawn yet"), std::string::npos);
-  EXPECT_TRUE(build(t, {}, true));
+  EXPECT_TRUE(build(t));
 }
 
 TEST(Lights, ASkysPictureTurnsAndIsNeverShearedNorMirrored) {
@@ -407,11 +424,37 @@ TEST(Lights, ASkysPictureTurnsAndIsNeverShearedNorMirrored) {
     s.tween(n, P::Rotation, turn, constant({0, 0, 0, 1}), constant({0, 0, 0.38268343236508977, 0.9238795325112867}));
     s.t().root = turn;
     if (!c.refused) {
-      EXPECT_TRUE(build(s, {}, true)) << c.parent[0] << " " << c.own[1];
+      EXPECT_TRUE(build(s)) << c.parent[0] << " " << c.own[1];
       continue;
     }
     const std::string said = refusal(s);
     EXPECT_NE(said.find("a sky's picture can only be turned"), std::string::npos) << said;
+  }
+}
+
+TEST(Lights, MoreLampsThanAFrameHasRoomForAreRefusedByNameWhereTheyShineAtOnce) {
+  for (const bool at_once : {true, false}) {
+    Package s;
+    stage(s, 90);
+    const auto first = s.frames(30), then = s.frames(60);
+    panel(s, 0);  // which gives no light
+    for (std::uint32_t k = 0; k <= ir::kMostLamps; ++k) {
+      const bool last = k == ir::kMostLamps;
+      const auto n = k % 2 ? s.light() : panel(s, last && !at_once ? 0 : 100);
+      s.pkg->composition->nodes[n]->key = "lamp" + std::to_string(k);
+      light_of(s, n).casts_shadows = k < 3;
+      if (k % 2) s.base(n, P::Illuminance, constant({1}));
+      // The last begins to shine as the first goes out.
+      if (!at_once && (k == 0 || last)) s.tween(n, P::Power, then, constant({last ? 100. : 0.}), constant({last ? 100. : 0.}));
+    }
+    s.t().root = s.seq({first, then});
+    if (!at_once) {
+      EXPECT_TRUE(build(s));
+      continue;
+    }
+    const std::string said = refusal(s);
+    for (const char* what : {"is one of 9 suns and rectangles that shine at frame 0", "\"lamp0\", \"lamp1\"", "room for 8"})
+      EXPECT_NE(said.find(what), std::string::npos) << said;
   }
 }
 
@@ -434,28 +477,21 @@ TEST(Lights, TheLinesOfASurfaceAreCheckedAndThoseOfAMeshRefused) {
     s->pkg->composition->nodes[n]->kind.AsSurface()->lines = std::move(l);
     return s;
   };
-  EXPECT_TRUE(build(*with(false, [](auto&) {}), {}, true));
+  EXPECT_TRUE(build(*with(false, [](auto&) {})));
   EXPECT_NE(refusal(*with(true, [](auto&) {})).find("a mesh has no u and v"), std::string::npos);
   EXPECT_NE(refusal(*with(false, [](auto& l) { l.u = 0; })).find("there are none"), std::string::npos);
   EXPECT_NE(refusal(*with(false, [](auto& l) { l.opacity = 1.5; })).find("outside [0, 1]"), std::string::npos);
   EXPECT_NE(refusal(*with(false, [](auto& l) { l.width = 0; })).find("above 0"), std::string::npos);
-  EXPECT_NE(refusal(*with(false, [](auto&) {}), false).find("lines, which are not drawn yet"), std::string::npos);
 }
 
-TEST(Lights, WhatNoRendererDrawsYetIsRefusedUntilItDoes) {
+TEST(Lights, EveryKindIsDrawn) {
   for (const K kind : {K::Rectangle, K::Sky, K::Fill}) {
     Package s;
     stage(s);
     if (kind == K::Rectangle) panel(s, 100);
     else s.light(0, kind);
-    if (kind != K::Rectangle) {
-      ir::Diagnostics d;
-      EXPECT_TRUE(ir::build_package(s.wire(), d)) << messages(d);
-      continue;
-    }
-    const std::string said = refusal(s, false);
-    EXPECT_NE(said.find("NOT_DRAWN_YET"), std::string::npos) << said;
-    EXPECT_NE(said.find(S::EnumNameLightKind(kind)), std::string::npos) << said;
+    ir::Diagnostics d;
+    EXPECT_TRUE(ir::build_package(s.wire(), d)) << messages(d);
   }
   for (const double angle : {0., ir::kSunAngularSize, .3}) {
     Package s;

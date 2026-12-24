@@ -206,6 +206,7 @@ struct TrackEval {
 struct KernelInfo {
   ir::Hash hash;
   std::array<std::uint32_t, 3> outputs{};  // x, y, z in the kernel's graph
+  std::uint32_t value = kNone;             // there too, the number its colour follows (SurfaceValue::Formula)
   /// The kernel's Time and Read leaves in node order: kTimeLeaf, kReadLeaf | the
   /// read's index in the scene (C3 AD6), or the output of `values` it is; in the kernel a
   /// Read's index is its place here.
@@ -221,6 +222,15 @@ inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
 std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads);
 
 class FormulaTable;  // formulas.h
+
+/// What an automatic fill reads of the scene's surfaces as it starts (package.fbs Light).
+struct FillSurfaces {
+  bool automatic = false;
+  std::array<double, 3> color{};
+  double area = 0;
+  std::array<double, 3> middle{};
+  double reach = 0;
+};
 
 /// The definition that a fill, a stroke or a surface's map uses (package.fbs PaintUse), and whether it lies in the node's box.
 struct PaintPrep {
@@ -389,8 +399,17 @@ struct NodePrep : SourcePrep {
     float low = 0, high = 0;
     std::vector<std::pair<float, std::array<float, 3>>> stops;  // place, sRGB-encoded colour
     S::Interpolation interpolation = S::Interpolation::OkLab;
+    std::shared_ptr<const Program> formula;  // over (u, v), of SurfaceValue::Formula
   };
   std::shared_ptr<const ColorByPrep> color_by;
+  bool vertex_colors = false;  // its mesh has a colour at each vertex
+  /// Thin lines on a ParametricSurface (package.fbs SurfaceLines): how many, sRGB-encoded with straight alpha, frame units.
+  struct LinesPrep {
+    std::uint32_t u = 0, v = 0;
+    std::array<float, 4> color{};
+    float width = 0;
+  };
+  std::optional<LinesPrep> lines;
 
   // C3 V2's path operations (path_ops.h), morph (morph_bake.h) and glyph item
   // (glyph_nodes.h); `glyph` is set for a Glyph node.
@@ -568,11 +587,7 @@ struct NodePrep : SourcePrep {
   bool casts_shadows = false;  // a Surface or a Light: package.fbs
   float angular_size = 0, width = 0, height = 0;
   bool two_sided = false;
-  struct {
-    bool automatic = false;
-    std::array<double, 3> color{};
-    double area = 0;
-  } surfaces;  // a Fill's
+  FillSurfaces surfaces;  // a Fill's
   struct SkyImage {
     ir::Hash image;
     bool seen = true;

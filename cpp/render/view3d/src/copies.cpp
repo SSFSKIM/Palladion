@@ -177,7 +177,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
       throw std::invalid_argument("copies: a surface is coloured by value and has a colour for each copy (entity " + std::to_string(draw.entity) + "); it can have one of the two");
     if (std::ranges::any_of(own, [](U k) { return k != UINT32_MAX; })) {
       d.values = U(std::ranges::find(out->works, draw.copied->looks->hash, [](const auto& w) { return w->hash; }) - out->works.begin());
-      d.draw.chunk.looks = d.draw.chunk.places | kFlagOwnLook, out->looks = true;
+      d.draw.chunk.looks = d.draw.chunk.places, out->looks = true;  // of the run of the places: numbered as they are
     }
     d.draw.chunks = U((Bytes(triangles) + (Bytes(1) << bits) - 1) >> bits);
     units += d.draw.units, chunks += Bytes(c.rows) * d.draw.chunks, places += c.rows;

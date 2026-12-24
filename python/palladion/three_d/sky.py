@@ -11,8 +11,9 @@ import numpy as np
 
 from palladion.core import Light
 from palladion.core import lighting, sky_suns
+from palladion.core.nodes import LightColor
 from palladion.expr import call_site
-from palladion.mobject.handle import Mobject
+from palladion.mobject.handle import Mobject, _guard_edit, is_view
 from palladion.mobject.owner import Owner
 from palladion.theme.colors import color as _color
 
@@ -89,58 +90,22 @@ class _Sun(Mobject):
     """A lamp for a bright spot of a sky's picture."""
 
 
-class SkyPicture(Owner):
-    """`P.Scene(sky=P.SkyPicture("harbour_dusk.hdr"))`: a photograph of all directions is the sky. It lights the scene, is
-    mirrored in it and stands behind it. A `.hdr` or `.exr` file beside the script, twice as wide as high, or an array of
-    such linear light.
+class Sky(Owner):
+    """The sky of a scene, `scene.sky`: `strength` and `color` say how much light it gives and of which colour, in
+    `sky.animate.set(strength=.3)` too. `strength=1` gives an open floor as much light as a scene has that says nothing
+    about light. `P.Scene(sky="#9db8d8")` is a clear one of that colour, paler towards the horizon."""
 
-    `strength=1` gives an open floor as much light as a scene has that says nothing about light, whatever the file's own
-    numbers are; with `measured=True` the file's numbers are the light's. `turn` turns the sky about the vertical, `tint`
-    colours its light. `seen=False` leaves the scene's `background` behind it and its light and its mirror image alone.
-    `sky.animate.set(strength=.3, turn=90*P.DEGREES)` changes both over time, and `.rotate(...)` turns it about any axis.
+    _unit = 1.0  # what strength 1 is as the node's Illuminance
 
-    The sun of the picture, and other lamps so small and bright, are lamps that throw shadows: `sky.suns`, the strongest
-    first, at most `most_suns`. `sky.remove(sky.suns[0])` takes one out of the light; it stays in the picture. `width=` is
-    how many pixels wide the picture is kept, else what the file has up to 8192, and 2048 where it is not seen."""
-
-    def __init__(self, picture, *, strength=1.0, turn=0.0, tint=None, seen: bool = True, measured: bool = False, most_suns: int = 4,
-                 width: int | None = None, key: str | None = None):
-        named = isinstance(picture, (str, bytes, os.PathLike))
-        what = f"SkyPicture({os.fsdecode(picture)!r})" if named else "SkyPicture(...)"
-        if width is not None and not 2 <= int(width) <= SEEN:
-            raise ValueError(f"{what}: width is how many pixels wide the picture is kept, at most {SEEN}, not {width!r}")
-        if not 0 <= int(most_suns) <= 8:
-            raise ValueError(f"{what}: most_suns is from 0 to 8, not {most_suns!r}")
-        light = _light(_read(os.fsdecode(picture)) if named else np.asarray(picture, np.float32), what,
-                       int(width) if width is not None else SEEN if seen else UNSEEN)
-        on_a_floor = float(sky_suns.facing(light) @ sky_suns.LUMINANCE)
-        if not on_a_floor > 0 and not measured:
-            _refuse(f"{what}: nothing above its horizon gives any light")
-        factor, most = 1.0 if measured else LEVEL / on_a_floor, float(light.max(initial=0))
-        # What strength 1 is as the node's Illuminance: 1, but where a sun is brighter than a 16-bit float can be.
-        self._unit = max(1.0, most * factor / MOST)
-        light = light * np.float32(factor / self._unit)
-        suns = sky_suns.find(light, int(most_suns)) if most_suns else []
-        node = Light(kind="environment", picture=np.minimum(light, MOST).astype(np.float16), unseen=not seen, key=key, type_name="SkyPicture",
-                     caps=[(s.direction, s.half_angle, s.level) for s in suns])
-        node.picture.flags.writeable = False
-        lamps = []
-        for s in suns:
-            bright = float(np.dot(s.light, sky_suns.LUMINANCE))
-            sun = Light(kind="directional", angular_size=s.angular_size, casts_shadows=True, type_name="Sun")
-            sun.rotation = lighting._facing(np.array(s.direction))
-            sun.illuminance = node.read("illuminance") * bright
-            sun.color = tuple(node.read("color", k) * (c / bright) for k, c in enumerate(s.light))
-            lamps.append(_Sun(sun))
-        super().__init__(node, *lamps)
-        self.strength, self.turn = strength, turn
-        if tint is not None:
-            node.color = _color(tint)
-
-    @property
-    def suns(self) -> list:
-        """The lamps for the bright spots of the picture that are still there, the strongest first."""
-        return [m for m in self.submobjects if isinstance(m, _Sun)]
+    def __init__(self, color, *, strength=1.0, key: str | None = None):
+        node = Light(kind="sky", color=_color(color), key=key, type_name="Sky")
+        over, horizon = (np.array([float(v) for v in getattr(node, name)]) for name in ("color", "horizon"))
+        on_a_floor = float(math.pi * (2 * over + horizon) / 3 @ sky_suns.LUMINANCE)
+        if not on_a_floor > 0:
+            _refuse(f"Sky({color!r}): a black sky gives no light; `background=` is what stands behind a scene")
+        self._unit, self._said = LEVEL / on_a_floor, _color(color)
+        super().__init__(node)
+        self.strength = strength
 
     @property
     def strength(self):
@@ -151,6 +116,73 @@ class SkyPicture(Owner):
     def strength(self, value) -> None:
         self._set_number("illuminance", value * self._unit)
 
+    def get_color(self):
+        return self._said
+
+    def set_color(self, color, family: bool = True):
+        value = _color(color)
+        if is_view(self):
+            self._values["color"] = tuple(float(v) for v in LightColor._linear(value))
+        else:
+            _guard_edit(self)
+            self.node.color = value
+        self._said = value
+        return self
+
+
+class SkyPicture(Sky):
+    """`P.Scene(sky=P.SkyPicture("harbour_dusk.hdr", turn=30*P.DEGREES))`: a photograph of all directions is the sky. It
+    lights the scene, is mirrored in it and stands behind it. A `.hdr` or `.exr` file beside the script, twice as wide as
+    high, or an array of such linear light.
+
+    `strength=1` gives an open floor as much light as a scene has that says nothing about light, whatever the file's own
+    numbers are; with `measured=True` the file's numbers are the light's. `turn` turns the sky about the vertical, `color`
+    colours its light. `seen=False` leaves the scene's `background` behind it, and its light and its mirror image alone.
+    `sky.animate.set(strength=.3, turn=90*P.DEGREES)` changes both over time, and `.rotate(...)` turns it about any axis.
+
+    The sun of the picture, and other lamps so small and bright, are lamps that throw shadows: `sky.suns`, the strongest
+    first, at most `most_suns`. `sky.remove(sky.suns[0])` takes one out of the light; it stays in the picture. `resolution=`
+    is how many pixels wide the picture is kept, else what the file has up to 8192, and 2048 where it is not seen."""
+
+    def __init__(self, picture, *, strength=1.0, turn=0.0, color=None, seen: bool = True, measured: bool = False, most_suns: int = 4,
+                 resolution: int | None = None, key: str | None = None):
+        named = isinstance(picture, (str, bytes, os.PathLike))
+        what = f"SkyPicture({os.fsdecode(picture)!r})" if named else "SkyPicture(...)"
+        if resolution is not None and not 2 <= int(resolution) <= SEEN:
+            raise ValueError(f"{what}: resolution is how many pixels wide the picture is kept, at most {SEEN}, not {resolution!r}")
+        if not 0 <= int(most_suns) <= 8:
+            raise ValueError(f"{what}: most_suns is from 0 to 8, not {most_suns!r}")
+        light = _light(_read(os.fsdecode(picture)) if named else np.asarray(picture, np.float32), what,
+                       int(resolution) if resolution is not None else SEEN if seen else UNSEEN)
+        on_a_floor = float(sky_suns.facing(light) @ sky_suns.LUMINANCE)
+        if not on_a_floor > 0 and not measured:
+            _refuse(f"{what}: nothing above its horizon gives any light")
+        factor, most = 1.0 if measured else LEVEL / on_a_floor, float(light.max(initial=0))
+        self._unit = max(1.0, most * factor / MOST)  # not 1 where a sun is brighter than a 16-bit float can be
+        light = light * np.float32(factor / self._unit)
+        suns = sky_suns.find(light, int(most_suns)) if most_suns else []
+        node = Light(kind="environment", picture=np.minimum(light, MOST).astype(np.float16), unseen=not seen, key=key, type_name="SkyPicture",
+                     caps=[(s.direction, s.half_angle, s.level) for s in suns], color=(1.0, 1.0, 1.0))
+        node.picture.flags.writeable = False
+        lamps = []
+        for s in suns:
+            bright = float(np.dot(s.light, sky_suns.LUMINANCE))
+            sun = Light(kind="directional", angular_size=s.angular_size, casts_shadows=True, type_name="Sun")
+            sun.rotation = lighting._facing(np.array(s.direction))
+            sun.illuminance = node.read("illuminance") * bright
+            sun.color = tuple(node.read("color", k) * (c / bright) for k, c in enumerate(s.light))
+            lamps.append(_Sun(sun))
+        self._said = _color("#ffffff")
+        Owner.__init__(self, node, *lamps)
+        self.strength, self.turn = strength, turn
+        if color is not None:
+            self.set_color(color)
+
+    @property
+    def suns(self) -> list:
+        """The lamps for the bright spots of the picture that are still there, the strongest first."""
+        return [m for m in self.submobjects if isinstance(m, _Sun)]
+
     @property
     def turn(self):
         """How far it is turned about the vertical, to the left as the camera looks at it."""
@@ -159,3 +191,15 @@ class SkyPicture(Owner):
     @turn.setter
     def turn(self, value) -> None:
         self._set_number("angle", value)
+
+
+def sky_of(said) -> Sky | None:
+    """What `P.Scene(sky=)` is given: a sky, the name of its picture, or a colour."""
+    if said is None or isinstance(said, Sky):
+        return said
+    if isinstance(said, os.PathLike) or isinstance(said, str) and "." in said:
+        return SkyPicture(said)
+    return Sky(said)
+
+
+__all__ = ["Sky", "SkyPicture", "sky_of"]

@@ -106,7 +106,7 @@ struct Film : eval::test::Rows {
         i % 2 ? pane(n) : cube(n, ids(tint(k)));
       }
     }
-    const auto built = eval::test::build(*this, {}, true);  // the lamp with it
+    const auto built = eval::test::build(*this);  // the lamp with it
     EXPECT_TRUE(built);
     ir::Diagnostics d;
     auto o = built ? scene::OpenedScene::open(built->file, d) : nullptr;
