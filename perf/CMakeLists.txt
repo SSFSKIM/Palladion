@@ -36,3 +36,7 @@ add_executable(pld-edges EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/spikes/3d-edges/e
 target_link_libraries(pld-edges PRIVATE OpenColorIO::OpenColorIO)
 target_compile_options(pld-edges PRIVATE -Wall -Wextra -O3 -march=x86-64-v4)
 set_target_properties(pld-edges PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_executable(pld-edges-gpu EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/spikes/3d-edges/gpu/bench.cpp")
+target_link_libraries(pld-edges-gpu PRIVATE Vulkan::Vulkan)
+target_compile_options(pld-edges-gpu PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+set_target_properties(pld-edges-gpu PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

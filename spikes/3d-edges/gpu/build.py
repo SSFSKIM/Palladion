@@ -1,0 +1,20 @@
+"""Compiles the bench's shaders with the install's slangc: build.py OUTDIR (inside tools/env)."""
+import subprocess, sys
+from pathlib import Path
+here, out = Path(__file__).parent, Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
+text = (here/"../../../cpp/render/coverage2d/include/palladion/render/coverage2d/sample_layout.h").read_text()
+X, Y = ([int(v) for v in text.split(f"{n}[64] = {{")[1].split("}")[0].split(",")] for n in ("kG2SampleX", "kG2SampleY"))
+four = [(48, 16), (112, 48), (16, 80), (80, 112)]
+near = [0]*4
+for k, p in enumerate(zip(X, Y)): near[min(range(4), key=lambda s: (p[0]-four[s][0])**2 + (p[1]-four[s][1])**2)] |= 1 << k
+nearest = [f"-DNEAREST{i}=uint2({m & 0xffffffff}u,{m >> 32}u)" for i, m in enumerate(near)]
+def make(name, source, entry, stage, *flags):
+    done = subprocess.run(["slangc", here/source, "-target", "spirv", "-profile", "spirv_1_6", "-entry", entry, "-stage", stage, "-fvk-use-scalar-layout",
+                    "-matrix-layout-column-major", "-O3", "-o", out/f"{name}.spv", *flags], capture_output=True, text=True)
+    if done.returncode:
+        text = done.stderr.splitlines()
+        sys.exit(f"{name}:\n" + "\n".join(l for i, l in enumerate(text) if any("error" in k for k in text[max(0, i-5):i+1])))
+make("vs", "ids.slang", "vsId", "vertex"), make("fs", "ids.slang", "fsId", "fragment")
+for n in (4, 8, 16): make(f"find{n}", "find.slang", "csFind", "compute", f"-DSAMPLES={n}")
+make("open", "open.slang", "csOpen", "compute"), make("shade", "shade.slang", "csShade", "compute")
+for name, flags in (("clip", []), ("clipt", ["-DTABLE"]), ("clipr", ["-DRING"]), ("cliptr", ["-DTABLE", "-DRING"])): make(name, "clip.slang", "csClip", "compute", *nearest, *flags)
