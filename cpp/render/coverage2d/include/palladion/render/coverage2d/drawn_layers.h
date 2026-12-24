@@ -13,9 +13,10 @@
 namespace palladion::render::coverage2d {
 
 struct LayerPicture {
-  // Its header takes the content to cells: one a unit, y up, 0 the picture's middle.
+  // As a step of a frame of width x height cells, of which `unit` are a unit: y up, 0 the picture's middle.
   std::shared_ptr<const scene::OverlayStep> step;
-  uint32_t width = 0, height = 0;  // cells
+  uint32_t width = 0, height = 0;
+  float unit = 1;
 };
 // A content in its own space (y up), whose draws are Direct, as `to_cells` lays it: the transform to cells, y down, from
 // the picture's corner, and what multiplies the width of a stroke.

@@ -5,6 +5,7 @@
 #include <set>
 
 #include "kept_scenes.h"
+#include "layers2d_fixture.h"
 #include "node_fixture.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
@@ -492,6 +493,45 @@ TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
   EXPECT_EQ(read(bytes - 1, store), std::vector{contents[1]->hash});
   EXPECT_EQ(read(bytes - 1, std::make_shared<LayerStore>()), std::vector{contents[1]->hash});
   EXPECT_TRUE(read(16, store).empty());
+}
+
+// The pictures of the layers that change go through one node: by the front passes, or all by the CPU's records where they
+// refuse one of them. Kept pictures among their draws are its inputs, once each.
+TEST(CoverageNode, TheLayersThatChangeAreDrawnTogether) {
+  using coverage2d::testing::KeptScenes;
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  test::PicturesWorld world(*dev, fronted());
+  const auto step = [](std::vector<scene::Draw2> draws) { return frame({std::move(draws)})->overlay[0]; };
+  const auto plain = step({square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1)});
+  scene::Draw2 light = square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1);
+  light.blend = schema::BlendMode::Plus;
+  const auto adds = step({light});
+  KeptScenes make(7);
+  const auto kept = make.content(60, 3, true, false);
+  std::vector<scene::Draw2> held{KeptScenes::layer(kept, KeptScenes::even(1, 0, false, 3, 0), 1, 1, .5f)};
+  const auto reads = KeptScenes::frame(std::move(held), 160, 96)->overlay[0];
+  const auto run = [&](std::vector<LayerPicture> list, bool cells = true) {
+    const auto store = std::make_shared<LayerStore>();
+    const auto drawn = DrawnLayers::make(list, coverage2d::testing::scene_images, cells ? store->cells() : nullptr);
+    auto got = test::run_pictures(world, drawn, coverage2d::testing::scene_images, store, false);
+    EXPECT_EQ(got.error, "");
+    return std::pair{drawn, got.member};
+  };
+  EXPECT_EQ(run({{plain, 160, 96, 1}, {plain, 40, 500, 2}, {plain, 17, 16, 1}}).second, "coverage2d.layers");
+  const auto [mixed, member] = run({{plain, 160, 96, 1}, {adds, 33, 16, 1}, {plain, 16, 16, 1}});
+  EXPECT_EQ(member, "coverage2d.layers.groups");
+  EXPECT_EQ(mixed->tiles(), 60u + 3 + 1);
+  EXPECT_EQ(mixed->pictures()[2].tile, 63u);
+  const auto [twice, by] = run({{reads, 160, 96, 1}, {plain, 16, 16, 1}, {reads, 160, 96, 1}});
+  EXPECT_EQ(by, "coverage2d.layers.groups");
+  EXPECT_FALSE(twice->names().empty());
+  EXPECT_EQ(twice->pictures()[0].reads, twice->pictures()[2].reads);
+  EXPECT_EQ(twice->names().size(), twice->pictures()[0].reads.size());
+  EXPECT_TRUE(run({{reads, 160, 96, 1}}, false).first->names().empty());
+  std::vector<scene::Draw2> deep;  // more in a tile than the front passes take
+  for (uint32_t i = 0; i < 600; ++i) deep.push_back(square(9, {1, 0, 0, 1, .01f * float(i), 0}, {1, 1, 1, .01f}, i + 1));
+  EXPECT_EQ(run({{plain, 160, 96, 1}, {step(deep), 32, 32, 1}}).second, "coverage2d.layers.records");
+  EXPECT_THROW(DrawnLayers::make({{plain, 0, 16, 1}}, coverage2d::testing::scene_images, nullptr), std::invalid_argument);
 }
 
 // Of what the front passes could draw, the CPU keeps the steps of few points, unless the frame leaves those to the GPU.

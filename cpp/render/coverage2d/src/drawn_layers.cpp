@@ -31,7 +31,7 @@ LayerPicture layer_picture(const scene::OverlayStep& content, const scene::Overl
   const scene::OverlayHeader header{{m[0], -m[1], m[2], -m[3], m[4] - .5 * width, .5 * height - m[5]}, to_cells.stroke_scale};
   auto step = scene::make_overlay_step(std::move(order), {draws}, header);
   if (!content.groups.empty()) step = scene::with_groups(std::move(step), content.groups);
-  return {std::move(step), width, height};
+  return {std::move(step), width, height, 1};
 }
 
 std::shared_ptr<const DrawnLayers> DrawnLayers::make(const std::vector<LayerPicture>& pictures, const CpuResources& resources,
@@ -40,9 +40,9 @@ std::shared_ptr<const DrawnLayers> DrawnLayers::make(const std::vector<LayerPict
   scene::Encoder e("palladion.coverage2d.drawn-layers.v1");
   e.count(pictures);
   for (const LayerPicture& p : pictures) {
-    if (!p.step || !p.width || !p.height || p.width > 1u << 16 || p.height > 1u << 16) throw std::invalid_argument("coverage2d: a layer's picture of no size, or too large");
+    if (!(p.unit > 0) || !p.step || !p.width || !p.height || p.width > 1u << 16 || p.height > 1u << 16) throw std::invalid_argument("coverage2d: a layer's picture of no size, or too large");
     auto view = std::make_shared<scene::View>();
-    view->frame_size = {float(p.width), float(p.height)};
+    view->frame_size = {float(p.width) / p.unit, float(p.height) / p.unit};
     view->hash = scene::view_hash(*view);
     auto frame = std::make_shared<scene::FrameDescription>();
     frame->view = std::move(view), frame->overlay = {p.step};
@@ -61,7 +61,7 @@ std::shared_ptr<const DrawnLayers> DrawnLayers::make(const std::vector<LayerPict
     }
     out->tiles_ += uint64_t((p.width + uint32_t(kTile) - 1) / uint32_t(kTile)) * ((p.height + uint32_t(kTile) - 1) / uint32_t(kTile));
     out->folds_ = out->folds_ || folds(*p.step);
-    e.hash(p.step->hash).u32(p.width).u32(p.height);
+    e.hash(p.step->hash).u32(p.width).u32(p.height).f32(p.unit);
   }
   out->hash_ = e.done();
   return out;
