@@ -202,6 +202,8 @@ std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, const std::
     pictures[side] = graph::Input::of(b.graft(*frame->graph, std::uint32_t(out->contexts.size())));
     flat[out->contexts.size()] = frame->preset != nullptr;
     out->contexts.push_back(frame->contexts.at(0));
+    // By the nodes' hashes, which a graft keeps; a node that both have is one, made from either's.
+    out->others.insert(frame->others.begin(), frame->others.end());
     // Two pictures are sized as a pair. Their views are drawn in turn, and the pool of see-through layers is one memory for
     // both only where it has one size: so both take the larger need, which is no size for either shot alone.
     if (out->sizedAs != frame->sizedAs) out->sizedAs += (out->sizedAs.empty() ? "" : "\n") + frame->sizedAs;
