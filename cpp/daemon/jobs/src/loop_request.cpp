@@ -281,15 +281,13 @@ LoopPartsEdit& loop_parts_edit() {
 void Presence::enter(bool video) {
   std::unique_lock l(m_);
   cv_.wait(l, [&] { return !alone_ && !wanted_; });
-  ++in_;
-  if (video) ++videos_;
+  ++in_, ++(video ? videos_ : pictures_);
 }
 
 void Presence::leave(bool video) {
   {
     const std::lock_guard l(m_);
-    --in_;
-    if (video) --videos_;
+    --in_, --(video ? videos_ : pictures_);
   }
   cv_.notify_all();
 }
@@ -366,6 +364,14 @@ loop::JobId Running::add(loop::EngineJob job) {
   return jobs_.back();
 }
 
+void Running::extend(loop::JobId id, std::uint32_t had, loop::StreamMore more) {
+  {
+    const std::lock_guard l(by_.g.m);
+    by_.g.positions += more.positions - had;
+  }
+  engine.extend(id, 0, std::move(more));
+}
+
 void Running::wait() {
   while (!engine.wait(jobs_.back(), 1h)) {}
 }
@@ -402,7 +408,7 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
     throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
   render_epoch = source::render_epoch(build_id(q), *drawing.registry, *g.device);
   device = gpu::backendName(g.device->facts().backend) + (" " + g.device->facts().adapter);
-  blur = {eval::Shutter::of(*preset->table.settings), how.only_3d, source::keeps_layers(*preset)};
+  blur = source::blur_of(*preset, *drawing.registry, how.only_3d, source::keeps_layers(*preset), how.two_views);
   lap("preset");
 }
 
@@ -601,6 +607,8 @@ void drop_loop_memory() {
   }
   g.presence.over();
 }
+
+bool loop_draws_for_authors() { return loop_state().presence.pictures() != 0; }
 
 bool loop_draws_pictures() {
   // One command asks for its video in several requests, with work of its own between them.

@@ -28,6 +28,7 @@ import palladion.gpu.push;
 #include "compose_step.slang"
 #include "../common/palladion/msaa.slang"
 #include "distinct.slang"
+#include "../view3d/glass_samples.slang"
 
 static const uint kTile = 16u, kGiven = 64u, kKinds = 5u, kQueueHead = 4u * kKinds;
 static const float kStill = 0.02;  // px
@@ -61,7 +62,7 @@ struct ViewRef {
 #else
 struct ViewRef {
     float4 time;  // at, from, to
-    uint2 pad;
+    uint* samples;  // the first view's, with several overlays: view3d/glass_samples.slang's list
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<float2>> motion0;  // of the solid surfaces
@@ -75,8 +76,6 @@ struct ViewRef {
     DescriptorHandle<Texture2DMS<float4>> raster;
     DescriptorHandle<Texture2D<float4>> sharpOw;
     DescriptorHandle<Texture2D<float4>> sharpS;
-    DescriptorHandle<Texture2D<float4>> eachOw;  // where the overlays are several, each of its samples
-    DescriptorHandle<Texture2D<float4>> eachS;
 };
 #endif
 struct Params {
@@ -119,7 +118,7 @@ struct LookupPush {
 #ifdef GIVEN
 struct RefPush { uint4* to; uint2 pad; uint4 words[7]; };  // some of a record
 #else
-struct RefPush { uint4* to; uint2 first; uint4 a; uint4 b; uint4 c; uint4 d; uint4 e; uint4 f; uint4 time; };
+struct RefPush { uint4* to; uint2 first; uint4 a; uint4 b; uint4 c; uint4 d; uint4 e; uint4 time; uint2 samples; uint2 none; };
 #endif
 [[vk::push_constant]] ConstantBuffer<RefPush> ref;
 [shader("compute")]
@@ -129,13 +128,12 @@ void csRefs() {
     for (uint k = 0; k < 7u; ++k) ref.to[k] = ref.words[k];
 #else
     ref.to[0] = ref.time;
-    ref.to[1] = uint4(0u, 0u, ref.first);
+    ref.to[1] = uint4(ref.samples, ref.first);
     ref.to[2] = ref.a;
     ref.to[3] = ref.b;
     ref.to[4] = ref.c;
     ref.to[5] = ref.d;
     ref.to[6] = ref.e;
-    ref.to[7] = ref.f;
 #endif
 }
 
@@ -782,10 +780,11 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
 static const uint DISPLAY_GLASS = 16u, SHARP_ONE = 32u;
 
 // How many overlays the shutter has: with several, one for each step.
-static const uint kOverlays = 8u;
+static const uint kOverlays = 8u;  // the moments of a shutter that an overlay is laid over: one of each, or fewer that stand for as many each
 uint overlays() { return g.flags >> 16u; }
-uint4 overlayOf(uint k, uint2 out, uint width) {
-    const OverlayRef r = g.overlays[k];
+// The one at a moment.
+uint4 overlayOf(uint moment, uint2 out, uint width) {
+    const OverlayRef r = g.overlays[moment * overlays() / kOverlays];
     return r.pixels == nullptr ? uint4(0u) : overlayRecord(r.pixels, r.tiles, out, width);
 }
 
@@ -827,18 +826,33 @@ Samples samplesOf<let glass : bool>(uint2 xy) {
 #else
 // The first view's own pixel at each of its samples, as a frame of one step has it.
 struct Samples { float4 ow[4]; float3 s[4]; };
+// What glass_pixel.slang stores of a pixel or a sample.
+void storedPixel(float4 a, float3 b, out float4 ow, out float3 s) {
+    ow = a;
+    s = b;
+    if ((g.flags & SHARP_ONE) == 0u) return;
+    s = ow.xyz;
+    ow.xyz = (1.0 - ow.w) * float3(g.tables[0], g.tables[1], g.tables[2]);
+}
+void storedPixel(ViewRef r, uint2 xy, out float4 ow, out float3 s) {
+    float3 b = float3(0);
+    if ((g.flags & SHARP_ONE) == 0u) b = r.sharpS.Load(int3(xy, 0)).xyz;
+    storedPixel(r.sharpOw.Load(int3(xy, 0)), b, ow, s);
+}
 Samples samplesOf<let glass : bool>(uint2 xy) {
     const ViewRef r = g.views[0];
     const bool whole = glass && listed(r, xy);
+    float4 ow = float4(0);
+    float3 s = float3(0);
+    uint4 own[4];
+    const bool apart = whole && getSamples(r.samples, g.p->size, xy, own);
+    if (whole) storedPixel(r, xy, ow, s);
     Samples to;
     for (uint j = 0; j < 4u; ++j) {
-        if (whole) {  // where the overlays are several, glass_pixel.slang stores each sample
-            const int3 at = int3(2u * xy + uint2(j & 1u, j >> 1u), 0);
-            to.ow[j] = r.eachOw.Load(at);
-            if ((g.flags & SHARP_ONE) != 0u) {
-                to.s[j] = to.ow[j].xyz;
-                to.ow[j].xyz = (1.0 - to.ow[j].w) * float3(g.tables[0], g.tables[1], g.tables[2]);
-            } else to.s[j] = r.eachS.Load(at).xyz;
+        if (apart) storedPixel(float4(unpackHalf2(own[j].x), unpackHalf2(own[j].y)), float3(unpackHalf2(own[j].z), unpackHalf2(own[j].w).x), to.ow[j], to.s[j]);
+        else if (whole) {
+            to.ow[j] = ow;
+            to.s[j] = s;
         } else {
             const float4 c = loadMS(r.raster, int2(xy), int(j));
             to.ow[j] = c.w > 0.0 ? float4(0, 0, 0, 1) : float4(c.xyz, 0);
@@ -877,13 +891,8 @@ void sharp<let glass : bool>(uint2 xy, OverlayRec ov, out float4 ow, out float3 
 void sharp<let glass : bool>(uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
     const ViewRef r = g.views[0];
     const bool whole = glass && listed(r, xy);
-    if (whole && overlays() < 2u) {
-        ow = r.sharpOw.Load(int3(xy, 0));
-        if ((g.flags & SHARP_ONE) != 0u) {
-            s = ow.xyz;
-            ow.xyz = (1.0 - ow.w) * float3(g.tables[0], g.tables[1], g.tables[2]);
-        } else s = r.sharpS.Load(int3(xy, 0)).xyz;
-    } else if (whole || oneLight() || ov.a > 0.0) under(samplesOf<glass>(xy), ov, ow, s);
+    if (whole && overlays() < 2u) storedPixel(r, xy, ow, s);
+    else if (whole || oneLight() || ov.a > 0.0) under(samplesOf<glass>(xy), ov, ow, s);
     else {
         ow = r.ow.Load(int3(xy, 0));
         s = r.s.Load(int3(xy, 0)).xyz;
@@ -1020,7 +1029,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     if (overlays() > 1u) {
         raw = overlayOf(0u, out, extent.x);
         bool varies = false;
-        for (uint k = 1; k < overlays(); ++k) varies = varies || any(overlayOf(k, out, extent.x) != raw);
+        for (uint k = 1; k < overlays(); ++k) varies = varies || any(overlayOf(k * kOverlays / overlays(), out, extent.x) != raw);
         if (varies) {
 #ifndef GIVEN
             if (again) shadeOver<kind, true>(tile, xy);
@@ -1072,7 +1081,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
 // own, and steps in a row that have the same one as one run, as a frame of plain steps has them (compose_common.slang).
 void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     const uint2 out = xy - g.p->margin;
-    const uint width = g.p->size.x - 2u * g.p->margin, steps = overlays(), half = steps / 2u;
+    const uint width = g.p->size.x - 2u * g.p->margin, steps = kOverlays, half = steps / 2u;
     const float2 at = float2(xy) + 0.5;
     float4 ow[kOverlays];
     float3 s[kOverlays];
@@ -1189,7 +1198,7 @@ void csSearch(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     if (any(xy < g.p->margin) || any(xy >= g.p->size - g.p->margin)) return;
     const float2 at = float2(xy) + 0.5;
     for (uint k = 0; k < 2u; ++k) {
-        const uint n = instants(k, tile), half = overlays() / 2u;
+        const uint n = instants(k, tile), half = overlays() > 1u ? kOverlays / 2u : 0u;
         search(k, tile, at, xy, n, 0.5 * float(k), 0.5);
         if (half != 0u && n % half != 0u) search(k, tile, at, xy, (n + half - 1u) / half * half, 0.5 * float(k), 0.5);
     }

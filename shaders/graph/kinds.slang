@@ -1,8 +1,7 @@
 // N3's engine-style test kinds (cpp/graph/check/kinds.cpp): sources, the entity rule's keep blur and remap warp, the
 // identity group's GPU member, the data field's consumer, the byte product that the split sweep cuts into parts, and the
 // output encode into Readback bytes. Each kernel's integers have a CPU twin in kinds.cpp.
-import palladion.gpu.push;
-import palladion.graph.forms;
+import palladion.graph.forms; import palladion.gpu.push;
 import testops;
 
 // g.source: a picture of hashed values in [0, 1), exact in RGBA32Float. Written in tiles (the dispatch split).

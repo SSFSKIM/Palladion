@@ -1,4 +1,7 @@
 // Which frames engine.shutter draws, on the trace device, and what it is given: each draw's motion and the margin.
+#include <cstring>
+
+#include "palladion/scene/moments.h"
 #include "../../../gpu/tests/builder.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
 #include "shutter_frames.h"
@@ -27,6 +30,8 @@ TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
   EXPECT_FALSE(ran({}, 8, false).contains(lookup)) << "no caller asked for it";
   EXPECT_TRUE(ran({.steps = 4}, 4).contains(lookup));
   EXPECT_FALSE(ran({.steps = 6}, 6).contains(lookup)) << "it takes four or a multiple";
+  EXPECT_TRUE(ran({.steps = 2}, 8).contains(lookup)) << "a frame described at its views' instants";
+  for (U overlays : {1u, 2u, 4u, 8u}) EXPECT_TRUE(ran({.steps = 2, .overlays = overlays, .moving_overlay = true}, 8).contains(lookup)) << overlays;
   EXPECT_TRUE(ran({.overlay = true}, 8).contains(lookup));
   EXPECT_TRUE(ran({.moving_overlay = true}, 8).contains(lookup));
   for (const Shutter& s : {Shutter{.glass = true}, {.cards = true}, {.shapes = true}}) {
@@ -72,6 +77,100 @@ TEST(Shutter, ANullListOfKindsIsRefusedToTheKernelsThatReadItAlone) {
   }
 }
 
+// Of a frame described at its views' instants, a quarter and three quarters into the shutter.
+TEST(Shutter, WhatTurnsGoesOnTurningBetweenTheTwoMomentsAndPastThem) {
+  const Meshes meshes;
+  // Three quarters of a turn a shutter in the picture's plane, growing and going right, while the camera goes up. 100 px
+  // show 10 units.
+  const auto model = [](double t) {
+    const double a = 4.7 * t, size = 1 + .4 * t, x = std::cos(a) * size, y = std::sin(a) * size;
+    return scene::Mat4{float(x), float(y), 0, 0, float(-y), float(x), 0, 0, 0, 0, float(size), 0, float(2.5 * t - 1), .2f, 0, 1};
+  };
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.frame_size = {10, 10};
+  for (const float t : {.25f, .75f}) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -t, -10, 1}, schema::Projection::Orthographic, 0, 10, .1f, 100.f});
+  b.view(v);
+  scene::Draw3 d;
+  d.mesh = meshes.cube;
+  d.model = {model(.25), model(.75)};
+  d.material = {{1, 1, 1, 1}, 0, .5f, {}};
+  b.draw3(d);
+  const auto frame = b.finish();
+  const auto pixel = [&](double t, float x, float y) {
+    const auto m = model(t);
+    return std::array{50 + 10 * double(m[0] * x + m[4] * y + m[12]), 50 - 10 * (double(m[1] * x + m[5] * y + m[13]) - t)};
+  };
+  const auto motions = prepare_motions(*frame, 100, 100, std::array{ViewPart{0, 0, 1}, ViewPart{1, 0, 1}});
+  for (const U view : {0u, 1u}) {
+    const auto& motion = motions[view];
+    ASSERT_EQ(motion.size(), 1u);
+    for (const auto& [x, y] : {std::array{1.f, 1.f}, {-1.f, .4f}, {0.f, 0.f}}) {
+      const auto at = pixel(view / 2. + .25, x, y);
+      const double px[4] = {at[0], at[1], (100. - 10) / 99.9, 1};
+      for (int e = 0; e < 2; ++e) {
+        const auto end = pixel(view / 2. + e / 2., x, y);
+        for (int row = 0; row < 2; ++row) {
+          double moved = 0;
+          for (int c = 0; c < 4; ++c) moved += motion[0].end[e][row][c] * px[c];
+          EXPECT_NEAR(moved, end[std::size_t(row)] - at[std::size_t(row)], .001) << view << ' ' << e << ' ' << row;
+        }
+      }
+    }
+  }
+}
+
+TEST(Shutter, TheMiddlesPosesSayWhereEachPointIsThroughTheShutter) {
+  const Meshes meshes;
+  // In perspective: a third of a turn about the vertical while the camera draws near.
+  const auto model = [](double t) {
+    const double a = 2.1 * t, c = std::cos(a), n = std::sin(a);
+    return scene::Mat4{float(c), 0, float(-n), 0, 0, 1, 0, 0, float(n), 0, float(c), 0, float(t), .3f, 0, 1};
+  };
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.frame_size = {10, 10};
+  for (const float t : {.25f, .75f}) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -10 + t, 1}, schema::Projection::Perspective, .8f, 0, .5f, 50.f});
+  b.view(v);
+  scene::Draw3 d;
+  d.mesh = meshes.cube;
+  d.model = {model(.25), model(.75)};
+  d.material = {{1, 1, 1, 1}, 0, .5f, {}};
+  b.draw3(d);
+  // Beside it one that only goes straight on, and one that holds still.
+  scene::Draw3 slides = d, still = d;
+  slides.model[1].at = {0, 1, 0}, slides.model[1].turn = slides.model[0].turn;
+  still.model.pop_back();
+  b.draw3(slides), b.draw3(still);
+  const auto poses = prepare_poses(*b.finish(), 100, 100);
+  ASSERT_EQ(poses.draws.size(), 3u);
+  EXPECT_EQ(poses.draws[0].count, 29u);  // 120 degrees
+  EXPECT_EQ(poses.draws[1].count, 2u);
+  EXPECT_EQ(poses.draws[2].count, 2u);
+  const auto seen = [&](double t, const std::array<double, 3>& p) {  // x px, y px, depth
+    const auto m = model(t);
+    double q[3];
+    for (std::size_t r = 0; r < 3; ++r) q[r] = m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r];
+    const double ahead = 10 - t - q[2], lens = 1 / std::tan(.4);
+    return std::array{50 + 50 * lens * q[0] / ahead, 50 - 50 * lens * q[1] / ahead, .5 / 49.5 * (50 / ahead - 1)};
+  };
+  for (const auto& p : {std::array{1., 1., 1.}, {-1., .4, .2}, {0., 0., 0.}}) {
+    const auto now = seen(.5, p);
+    const double at[4] = {now[0], now[1], now[2], 1};
+    const auto [first, count] = poses.draws[0];
+    for (std::uint32_t k = 0; k < count; ++k) {
+      const auto there = seen(k / (count - 1.), p);
+      const PoseRows& rows = poses.rows[first + k];
+      const auto by = [&](const float (&row)[4]) { return row[0] * at[0] + row[1] * at[1] + row[2] * at[2] + row[3] * at[3]; };
+      const double w = 1 + by(rows.w);
+      EXPECT_NEAR((at[0] + by(rows.x)) / w, there[0], .002) << k;
+      EXPECT_NEAR((at[1] + by(rows.y)) / w, there[1], .002) << k;
+      EXPECT_NEAR((at[2] + by(rows.depth)) / w, there[2], 1e-5) << k;
+      if (k == count / 2) EXPECT_NEAR(by(rows.x), 0, 1e-3);
+    }
+  }
+}
+
 TEST(Shutter, AFlatObjectsMotionIsThatOfItsPlane) {
   const Meshes meshes;
   // A cube pressed flat along a direction that is not an axis of its own, moving by one unit in x.
@@ -87,7 +186,7 @@ TEST(Shutter, AFlatObjectsMotionIsThatOfItsPlane) {
   for (float x : {0.f, .5f, 1.f}) d.model.push_back(scene::Mat4{.5f, -.5f, 0, 0, -.5f, .5f, 0, 0, 0, 0, 1, 0, x, 0, 0, 1});
   d.material = {{c, c, c, 1}, 0, .5f, {}};
   b.draw3(d);
-  const auto motion = prepare_motion(*b.finish(), 100, 100, 1, 0, 2);
+  const auto motion = prepare_motions(*b.finish(), 100, 100, std::array{ViewPart{1, 0, 2}}).front();
   ASSERT_EQ(motion.size(), 1u);
   // 100 px show 10 units. The plane as step 1 shows it: x - .5 = -y, at any z.
   for (const auto& [x, y, z] : {std::array{.7f, -.2f, .3f}, {.1f, .4f, -.6f}, {.5f, 0.f, 0.f}}) {

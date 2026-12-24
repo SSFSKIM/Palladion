@@ -42,6 +42,12 @@ class Add(ManimAnimation):
         return ()
 
 
+def lists(item) -> bool:
+    """Whether `item` puts what it was given on the scene's lists: one that brings it on, or an `Add` of what is
+    there (`timeline.regroup`)."""
+    return getattr(item, "introducer", False) or isinstance(item, Add) and "_subjects_given" in vars(item)
+
+
 class _Say(ManimAnimation):
     """Says something of `mobject` at a moment (`Item._said`) and changes nothing else."""
 
@@ -65,12 +71,13 @@ def listed(method: str, *mobjects):
     if method in ("remove_foreground_mobjects", "remove_foreground_mobject"):
         return _Say(Add(*mobjects).mobject, ("foreground", False))
     said = {"add": [("order", "last")], "bring_to_front": [("order", "front")],
-            "bring_to_back": [("foreground", False), ("order", "back")],
+            "bring_to_back": [("foreground", None), ("order", "back")],
             "add_foreground_mobjects": [("order", "last"), ("foreground", True)],
             "add_foreground_mobject": [("order", "last"), ("foreground", True)]}[method]
     item = Add(*mobjects)
     item._subjects_given = tuple(mobjects)
-    item._says = [(what, item.mobject, value) for what, value in said]
+    # The foreground lists each by itself.
+    item._says = [(what, h, value) for what, value in said for h in (mobjects if what == "foreground" else [item.mobject])]
     return item
 
 
