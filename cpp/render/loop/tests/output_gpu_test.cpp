@@ -6,6 +6,8 @@
 // is run through its production record callback into frame-local planes (a two-plane surface on a real device is M4's,
 // with the hardware sinks), which a fixture kernel reads back. Zero counted errors.
 //
+// engine.out.surface10 the same for the outputs beside sRGB, from both of its forms.
+//
 // Reported, not gated: how many of engine.out.rgba8's codes differ from the present writeFinal's (its pow, unpinned) on
 // the binary32 neighbourhoods of every threshold, where alone the two can differ.
 #include <gtest/gtest.h>
@@ -25,6 +27,8 @@
 #include "palladion/graph/plan.h"
 #include "palladion/graph/preset.h"
 #include "palladion/render/loop/outputs.h"
+#include "palladion/render/regions/composite.h"
+#include "palladion/scene/description.h"
 #include "palladion/shaders/pld_loop_check_shaders.h"
 #include "palladion/shaders/pld_loop_present_shaders.h"
 
@@ -37,7 +41,11 @@ namespace tk = gpu::testkit;
 using U = std::uint32_t;
 using A = std::uint64_t;
 
-// The picture, from the test's stream data: its frame data is a reference::Picture.
+// The picture, from the test's stream data. The kinds of the outputs beside sRGB read the frame's composite data.
+struct Shown : regions::CompositeFrame {
+  Shown(const scene::FrameDescription& d, const schema::PresetSettingsT& s, const reference::Picture& p) : CompositeFrame(d, s), picture(&p) {}
+  const reference::Picture* picture;
+};
 struct PicturePush {
   A pixels;
   U width, height, pad0, pad1;
@@ -71,7 +79,7 @@ void picture_fixture(Registry& r) {
     return s;
   };
   i.exec.cpu = [](const CpuContext& c) {
-    const auto& p = *static_cast<const reference::Picture*>(c.frame);
+    const auto& p = *static_cast<const Shown*>(static_cast<const regions::CompositeFrame*>(c.frame))->picture;
     std::memcpy(c.stream[0].data(), p.rgba.data(), p.rgba.size() * sizeof(float));
   };
   i.exec.record = [](RecordContext& c) {
@@ -105,7 +113,7 @@ Implementation present_rgba8() {
   return i;
 }
 
-enum class World { Production, Present, Linear };
+enum class World { Production, Present, Linear, Wide, WideLinear };
 
 std::shared_ptr<const RegistrySnapshot> registry(World which) {
   Registry r;
@@ -119,7 +127,9 @@ std::shared_ptr<const RegistrySnapshot> registry(World which) {
       ASSERT_TRUE(r.add_implementation(i, &error)) << error;
       for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &error)) << error;
     }
-    const Implementation ten = which == World::Linear ? linear_check(OutputKind::Surface10) : planes_check(OutputKind::Surface10);
+    const bool wide = which == World::Wide || which == World::WideLinear;
+    const Implementation ten = which == World::Linear || which == World::WideLinear ? linear_check(OutputKind::Surface10, wide)
+                                                                                    : planes_check(OutputKind::Surface10, wide);
     ASSERT_TRUE(r.add_implementation(ten, &error)) << error;
     for (auto cls : ten.classes) ASSERT_TRUE(r.prefer(ten.kind, cls, {ten.id}, &error)) << error;
   });
@@ -145,7 +155,8 @@ std::vector<float> threshold_values() {
   return v;
 }
 
-reference::Picture picture(U width, U height, U seed) {
+// `wide`: half of its other channels of any size a curve may tell apart, and past a display's peak.
+reference::Picture picture(U width, U height, U seed, bool wide = false) {
   static const std::vector<float> thresholds = threshold_values();
   const float inf = std::numeric_limits<float>::infinity();
   std::vector<float> special = {0.0f, -0.0f, 1.0f, 2.0f, -0.5f, inf, -inf, std::numeric_limits<float>::quiet_NaN(),
@@ -166,6 +177,7 @@ reference::Picture picture(U width, U height, U seed) {
     // Half the channels special values in turn, half uniform in [-0.25, 1.25).
     if ((s >> 63) && next < special.size()) p.rgba[i] = special[next++];
     else p.rgba[i] = float(double(s >> 40) / double(1ull << 24) * 1.5 - 0.25);
+    if (wide && (s >> 62 & 1)) p.rgba[i] = std::ldexp(p.rgba[i], int(s >> 32 & 63) % 42 - 37);
   }
   return p;
 }
@@ -179,11 +191,12 @@ struct Captured {
 };
 
 void run(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg, const std::shared_ptr<const Pipelines>& pl,
-         const reference::Picture& pic, std::uint64_t dispatch_ns, Captured& out) {
+         const reference::Picture& pic, std::uint64_t dispatch_ns, Captured& out, const char* output = "sRGB") {
   auto p = builtin_preset("preview", *reg);
   ASSERT_TRUE(p);
   p->settings->output_width = pic.width;
   p->settings->output_height = pic.height;
+  p->settings->output_transform = output;
   if (dispatch_ns) {
     std::erase_if(p->tuning->entries, [](const auto& e) { return e->name == "dispatch_ns"; });
     auto t = std::make_unique<schema::TuningEntryT>();
@@ -211,7 +224,8 @@ void run(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg, c
   ctx.resolver = &resolver;
   ctx.pipelines = pl;
   ctx.device = &dev;
-  ctx.frame = &pic;
+  const Shown shown(*scene::DescriptionBuilder{}.finish(), *p->settings, pic);
+  ctx.frame = static_cast<const regions::CompositeFrame*>(&shown);
   const Instantiated inst = instantiate(ctx);
   ASSERT_TRUE(inst.instance) << inst.error;
   for (U u = 0; u < inst.instance->units.size(); ++u) {
@@ -318,6 +332,13 @@ TEST(OutputKindsGpu, EveryKindEqualsTheReference) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+std::vector<std::uint8_t> rows(const std::vector<std::uint8_t>& bytes, U width, U height, U pitch) {
+  std::vector<std::uint8_t> out;
+  for (U y = 0; y < height * 3 / 2; ++y)
+    for (U x = 0; x < width; ++x) out.push_back(bytes.at(std::size_t(y) * pitch + x));
+  return out;
+}
+
 // The padded buffer NVENC reads: every row's bytes are the reference's NV12 (the readback kind's order of sums, today's
 // encoder's), `surface_pitch` bytes apart, whole and cut into chunks. What lies past a row's width is unspecified.
 TEST(OutputKindsGpu, TheLinearSurfacesRowsEqualTheReference) {
@@ -328,12 +349,6 @@ TEST(OutputKindsGpu, TheLinearSurfacesRowsEqualTheReference) {
   const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
   ASSERT_TRUE(pl) << why;
   U seed = 100;
-  const auto rows = [](const std::vector<std::uint8_t>& bytes, U width, U height, U pitch) {
-    std::vector<std::uint8_t> out;
-    for (U y = 0; y < height * 3 / 2; ++y)
-      for (U x = 0; x < width; ++x) out.push_back(bytes.at(std::size_t(y) * pitch + x));
-    return out;
-  };
   for (const Extents& x : kExtents)
     for (std::uint64_t ns : {0, 9'000}) {
       SCOPED_TRACE(std::to_string(x.width) + "x" + std::to_string(x.height) + " dispatch_ns " + std::to_string(ns));
@@ -355,6 +370,45 @@ TEST(OutputKindsGpu, TheLinearSurfacesRowsEqualTheReference) {
       EXPECT_EQ(first_difference(got.cells["engine.out.surface"], test::cells_of(linear, x.width, x.height, 8)), "");
       EXPECT_EQ(first_difference(got.cells["engine.out.surface10"], test::cells_of(ten, x.width, x.height, 10)), "");
     }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Rec.709, Display P3 and PQ, by the one kernel of each form: every sample is the reference's.
+TEST(OutputKindsGpu, TheOutputsBesideSrgbEqualTheReference) {
+  PLD_GPU_OPEN(dev, tk::options());
+  expectValidated(*dev);
+  U seed = 200;
+  for (const World world : {World::Wide, World::WideLinear}) {
+    const auto reg = registry(world);
+    std::string why;
+    const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+    ASSERT_TRUE(pl) << why;
+    for (const auto t : {ir::OutputTransform::Rec709, ir::OutputTransform::DisplayP3, ir::OutputTransform::Pq})
+      for (const Extents& x : kExtents)
+        for (std::uint64_t ns : {0, 9'000}) {
+          const bool one = world == World::WideLinear;
+          const std::string name(ir::name(t));
+          SCOPED_TRACE(name + (one ? " linear " : " planes ") + std::to_string(x.width) + "x" + std::to_string(x.height) +
+                       " dispatch_ns " + std::to_string(ns));
+          const reference::Picture pic = picture(x.width, x.height, seed++, true);
+          Captured got;
+          ASSERT_NO_FATAL_FAILURE(run(*dev, reg, pl, pic, ns, got, name.c_str()));
+          const auto& ten = got.bytes["engine.out.surface10"];
+          const auto want = reference::p010(pic, one ? reference::SumOrder::Columns : reference::SumOrder::Rows, t);
+          if (!one) {
+            EXPECT_EQ(first_difference(samples_of(ten), want), "");
+            if (x.width >= 64) EXPECT_NE(first_difference(samples_of(ten), reference::p010(pic, reference::SumOrder::Rows)), "");
+            continue;
+          }
+          const Extent e = even_extent(x.width, x.height);
+          ASSERT_EQ(ten.size(), linear_surface_bytes(x.width, x.height, 10));
+          const auto tight = rows(ten, 2 * e.width, e.height, surface_pitch(x.width, 10));
+          std::vector<std::uint16_t> samples(tight.size() / 2);
+          std::memcpy(samples.data(), tight.data(), tight.size());
+          EXPECT_EQ(first_difference(samples, want), "");
+          EXPECT_EQ(first_difference(got.cells["engine.out.surface10"], test::cells_of(ten, x.width, x.height, 10)), "");
+        }
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

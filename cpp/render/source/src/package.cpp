@@ -11,17 +11,25 @@
 #include "palladion/eval/scene.h"
 #include "palladion/graph/key.h"
 #include "palladion/graph/preset.h"
+#include "palladion/ir/output_transform.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/exprnodes/frame_data.h"
+#include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/package/node.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::source {
+
+// Whether a frame shows light that a look takes to the screen.
+static bool shows_light(const scene::FrameDescription& d) {
+  const auto lit = [](const auto& x) { return x.domain == schema::RadiometricDomain::SceneReferred; };
+  return d.scene3 && (std::ranges::any_of(d.scene3->draws, lit) || std::ranges::any_of(d.scene3->cards, lit));
+}
 
 static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene> scene) {
   return [scene = std::move(scene)](const ir::Hash& id) {
@@ -209,9 +217,20 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     result->refusal = result->name + ": " + why;
     return result;
   };
-  if (const std::string& transform = preset_->table.settings->output_transform; transform != "sRGB")
-    return refuse("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: output transform '" + transform +
-                  "'; the output kinds encode sRGB only");
+  const std::string& transform = preset_->table.settings->output_transform;
+  const auto no_output = [&](const std::string& why) {
+    return refuse("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: output transform '" + transform + "': " + why);
+  };
+  const auto output = ir::output_transform_of(transform);
+  if (!output) return no_output("there are " + std::string(ir::kOutputTransformNames));
+  if (*output != ir::OutputTransform::Srgb) {
+    // Only engine.out.surface10 encodes them, by the group that loop::choose_output names. Another would draw sRGB.
+    if (roots_.cache_write || roots_.outputs != std::set{graph::OutputKind::Surface10})
+      return no_output("only a video of 10 bits a sample has it");
+    if (const auto group = preset_->group(graph::output_kind_id(graph::OutputKind::Surface10));
+        group != loop::kWideSurface10Implementation && group != loop::kWideLinearSurface10Implementation)
+      return no_output("the preset names no output kind for it");
+  }
   ir::Diagnostics diagnostics;
   auto description = describe(diagnostics);
   if (!description || diagnostics.has_errors()) {
@@ -219,6 +238,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     for (const auto& item : diagnostics.items()) why += "\n" + item.to_json();
     return refuse(why);
   }
+  if (*output == ir::OutputTransform::Pq && shows_light(*description)) return no_output(std::string(ir::kNoPqSceneLight));
   if (flat_ && !has_3d(*description)) result->preset = flat_;
   const graph::ResolvedPreset& preset = result->preset ? *result->preset : *preset_;
   const auto& settings = *preset.table.settings;

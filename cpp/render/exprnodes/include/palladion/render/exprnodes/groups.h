@@ -27,7 +27,7 @@
 namespace palladion::render::exprnodes {
 
 struct Member {
-  std::uint32_t draw = 0;    // its number in the Scene3
+  std::uint32_t draw = 0;    // its number in the scene (Scene3::draw)
   StreamsLayout layout;      // of its streams alone
   std::uint64_t offset = 0;  // the bytes before them in the product
   bool again = false;        // an earlier member of the group is the same surface: these are its streams
@@ -63,9 +63,7 @@ inline std::vector<Group> groups_of(const scene::Scene3& s) {
   std::vector<Group> out;
   std::size_t open[2] = {kNone, kNone};  // the group that still takes surfaces with leaves, and without
   std::unordered_multimap<std::size_t, std::pair<std::size_t, Member>> placed;  // the small ones, by what tells most apart
-  s.each_draw([&](std::uint32_t i, const scene::Draw3& d) {
-    if (!evaluated(d)) return;
-    const scene::Kernel& k = d.kernel;
+  const auto put = [&](std::uint32_t i, const scene::Kernel& k) {
     Member m{i};
     std::uint64_t bytes = 4;
     if (fits_layout(k)) m.layout = streams_layout(k.u_samples, k.v_samples, leaf_steps(k)), bytes = m.layout.bytes();
@@ -93,7 +91,10 @@ inline std::vector<Group> groups_of(const scene::Scene3& s) {
     out[at].members.push_back(m);
     out[at].bytes += bytes;
     placed.emplace(key, std::pair(at, m));
-  });
+  };
+  for (const auto& [run, first] : s.runs)
+    for (std::uint32_t k = 0; run->formula && k < run->draws.size(); ++k)
+      if (evaluated(run->draws[k])) put(first + k, run->draws[k].kernel);
   return out;
 }
 
