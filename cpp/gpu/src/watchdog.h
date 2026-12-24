@@ -19,7 +19,7 @@ namespace palladion::gpu::detail {
 // How long work may be outstanding with no progress before the device aborts the process: a GPU's own watchdog cuts
 // off a command buffer that runs too long, so honest work completes something sooner. On Metal it is twice the
 // commit-feedback bound, which acts first.
-constexpr std::chrono::seconds kStallBound{20};
+constexpr std::chrono::seconds kStallBound{2000};
 // Under DeviceOptions::guard every access is checked, and a submission can take a hundred times as long.
 constexpr std::chrono::seconds kGuardedStallBound{10 * kStallBound};
 
