@@ -30,6 +30,10 @@ class Over {
   }
 };
 
+/// `n` places in a pixel's square, y down: Vulkan's standard sample locations for 4 (a rotated grid), 8 and 16, and
+/// Hammersley's points for 64. Throws for another number.
+std::vector<Pair> sample_places(int n);
+
 struct Ask {
   int width = 0, height = 0;
   std::uint64_t seed = 1;
@@ -38,6 +42,7 @@ struct Ask {
   std::uint32_t most = 16384;
   std::uint32_t times = 1;          // as many points as were found to be needed, times this
   std::vector<std::uint8_t> only;   // one for each pixel, or empty: the pixels to draw where not all
+  std::vector<Pair> places;         // the pixel is the mean of these places, not of its whole square: a power of two of them
   int threads = 1;
   bool covered = false;             // the radiance also of pixels that `over` covers whole
   std::vector<const Over*> over;    // what lies over the view at each instant (one may serve several), or empty

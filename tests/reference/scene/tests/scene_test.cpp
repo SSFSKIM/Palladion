@@ -817,6 +817,28 @@ TEST(ExactScene, AnOverlayThatChangesWithinTheShutter) {
               (over(pbr_neutral(glow), thin) + over(pbr_neutral(glow), thick) + over(pbr_neutral(dim), thin) + over(pbr_neutral(dim), thick)) * 0.25, "four runs", 0.01);
 }
 
+TEST(ExactScene, APixelOfPlaces) {
+  // An upright edge at each sixteenth of a pixel: as many of the places as lie left of it, and each place once in a column
+  // of its own among 4, 8, 16 and 64.
+  for (const int n : {4, 8, 16, 64}) {
+    const std::vector<Pair> places = sample_places(n);
+    std::set<int> columns, rows;
+    for (const Pair& p : places) columns.insert(int(p.a * n)), rows.insert(int(p.b * n));
+    EXPECT_EQ(columns.size(), std::size_t(n));
+    EXPECT_EQ(rows.size(), std::size_t(n));
+    World w;
+    w.camera = looking({0, 0, 1}, 1);
+    const double edge = 0.3;
+    w.bodies = {quad("half", {edge - 0.5 - 5, 0, 0}, {5, 0, 0}, {0, 5, 0})};
+    w.bodies[0].display_referred = true, w.bodies[0].color = {1, 1, 1};
+    const Stage stage(w, 1);
+    const Picture p = draw(stage, Look("none", ""), {.width = 1, .height = 1, .places = places, .threads = 1});
+    const double left = double(std::count_if(places.begin(), places.end(), [&](const Pair& q) { return q.a < edge; })) / n;
+    EXPECT_NEAR(double(p.value[0]) * 255, code(Vec{left, left, left}).x, 1e-3) << n;
+    EXPECT_EQ(p.error[0], 0) << n;
+  }
+}
+
 TEST(ExactScene, LightLaidOnStopsAtWhite) {
   // A glow without alpha over half of the shutter: held at white in its own class, before the classes are averaged.
   struct Glow : Over {

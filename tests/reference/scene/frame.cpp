@@ -5,6 +5,7 @@
 #include <chrono>
 #include <limits>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 
 namespace palladion::reference::scene {
@@ -113,6 +114,22 @@ void rows(int height, int threads, std::atomic<std::uint64_t>& rays, F&& row) {
 
 }  // namespace
 
+std::vector<Pair> sample_places(int n) {
+  const auto sixteenths = [](std::initializer_list<Pair> at) {
+    std::vector<Pair> out;
+    for (const Pair& p : at) out.push_back({p.a / 16, p.b / 16});
+    return out;
+  };
+  if (n == 4) return sixteenths({{6, 2}, {14, 6}, {2, 10}, {10, 14}});
+  if (n == 8) return sixteenths({{9, 5}, {7, 11}, {13, 9}, {5, 3}, {3, 13}, {1, 7}, {11, 15}, {15, 1}});
+  if (n == 16)
+    return sixteenths({{9, 9}, {7, 5}, {5, 10}, {12, 7}, {3, 6}, {10, 13}, {13, 11}, {11, 3}, {6, 14}, {8, 1}, {4, 2}, {2, 12}, {0, 8}, {15, 4}, {14, 15}, {1, 0}});
+  if (n != 64) throw std::invalid_argument("sample places are 4, 8, 16 or 64");
+  std::vector<Pair> out;
+  for (std::uint32_t i = 0; i < 64; ++i) out.push_back({(i + 0.5) / 64, double(reversed(i)) * 0x1p-32 + 0.5 / 64});
+  return out;
+}
+
 namespace {
 Picture draw_all(std::span<const Stage* const> instants, const Look& look, const Ask& ask) {
   const auto start = std::chrono::steady_clock::now();
@@ -148,8 +165,10 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
     const std::uint64_t pixel = mix(mix(ask.seed * 4 + std::uint64_t(round)) ^ at(x, y));
     for (std::uint32_t b = 0; b < std::uint32_t(kBatches); ++b)
       for (std::uint32_t i = from; i < to; ++i) {
-        const Point point(mix(pixel + b), i);
-        const Pair p = point.pair(0);
+        // Of places, each has its own points for the light that arrives there.
+        const std::uint32_t many = std::uint32_t(ask.places.size()), place = many ? i % many : 0;
+        const Point point(mix(pixel + b) + place, many ? i / many : i);
+        const Pair p = many ? ask.places[place] : point.pair(0);
         const std::size_t k = instant(point), c = b * classes.share.size() + (classes.of.empty() ? 0 : classes.of[k]);
         if (!ask.covered && covers(classes.paint[c % classes.share.size()])) {
           ++to_round.points[c];  // whatever is behind it

@@ -50,6 +50,8 @@ const char* kUsage =
     "  --fill-reach METRES   how far off a thing darkens the fill (1.2)\n"
     "  --fill-lean G         how far an automatic fill leans against the lamps (0.5; engines before c5/fill-way: 0)\n"
     "  --fill-whole          see-through layers take their whole opacity of the fill, as engines did until 2026-12-24\n"
+    "  --places N            a pixel is the mean of 4 (a rotated grid), 8, 16 or 64 places in it, the light at each exact,\n"
+    "                        in place of its whole square: what a renderer with so many samples draws at best at edges\n"
     "  --card-paths          each drawing of a card lit by itself, as engines did until c12/card-pictures\n"
     "  --threads N           (half of the processors)\n"
     "  --leave-out A,B       kinds of content to draw the frame without, named in the record:\n";
@@ -102,6 +104,7 @@ int run(int argc, char** argv) {
       surface = next();
       if (surface != "matte" && surface != "mirror") throw std::invalid_argument("--surface takes matte or mirror");
     } else if (a == "--fill-whole") choices.fill_whole = true;
+    else if (a == "--places") ask.places = scene::sample_places(std::stoi(next()));
     else if (a == "--card-paths") choices.card_paths = true;
     else if (a == "--leave-out") {
       std::stringstream s(next());
@@ -195,6 +198,7 @@ int run(int argc, char** argv) {
     return p;
   };
   if (flat && !choices.leave_out.empty()) throw Refused("--leave-out, of a frame without 3D");
+  if (flat && !ask.places.empty()) throw Refused("--places, of a frame without 3D");
   if (flat && linear) throw Refused("--linear, of a frame without 3D");
   const Instants all = flat ? Instants{} : stages_of(instants, choices);
   scene::Reading reading = std::move(told);
@@ -269,6 +273,8 @@ int run(int argc, char** argv) {
   else j.key("shutter").obj().kv("steps", 1).end();
   j.kv("look", view.name()).kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
   j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole);
+  if (ask.places.empty()) j.kv("pixel", "whole");
+  else j.kv("pixel", std::to_string(ask.places.size()) + " places");
   j.kv("seed", (unsigned long long)ask.seed).kv("tolerance", ask.tolerance).kv("samples_times", int(ask.times));
   j.key("samples").obj().kv("min", drawn ? int(fewest) : 0).kv("mean", drawn ? points / double(drawn) : 0).kv("max", int(highest)).end();
   j.kv("pixels", drawn).kv("pixels_above_tolerance", above).kv("pixels_not_finite", broken);
