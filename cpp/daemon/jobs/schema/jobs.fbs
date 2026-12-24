@@ -39,6 +39,9 @@ table RenderSettings {
   shutter_steps: uint;  // plain steps, 1 to 8
   // The look of scene light (palladion/ir/look.h: "film", "vivid", "soft"), over each package's own; empty for those.
   look: string;
+  // The video's output (palladion/ir/output_transform.h: "sRGB", "Rec.709", "Display P3", "PQ"); empty is sRGB. The others
+  // are for the chunk jobs' hardware sink alone, in samples of 10 bits, by the frame loop; every other job refuses them.
+  output_transform: string;
 }
 
 // A package by its file. `hash` as BuildReply.package_hash reports it.
@@ -447,13 +450,15 @@ table SessionBuildReply {
 
 // storyboard: what a scene shows and when, to be read beside contact sheets of the frames it
 // names (cpp/daemon/lint, storyboard.h): Markdown to `out`, by atomic rename; no device. The
-// reply's `frames` are the settled frames, one per cell, for `sheet` jobs with `captions`.
+// reply's `frames` are the settled frames, or with `every` one each that many seconds and the last,
+// one per cell, for `sheet` jobs with `captions`.
 // Replay::No: it writes source lines, which the package hash leaves out.
 table StoryboardRequest {
   jobs_schema: string;
   package: string;
   out: string;
   package_hash: string;
+  every: double;           // seconds; 0: the settled frames
 }
 table StoryboardReply {
   outcome: Outcome;        // of writing it; what lint finds is in the text, not here

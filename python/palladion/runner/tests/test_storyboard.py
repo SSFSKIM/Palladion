@@ -141,3 +141,25 @@ def test_a_strip_is_a_first_and_a_last_frame(text):
     assert runner.main_flags(["--strip", "3-3"]).strip == "3-3"
     with pytest.raises(runner.FlagError, match="--strip"):
         runner.main_flags([f"--strip={text}"], strict=False)
+
+
+def test_pictures_at_an_even_step(tmp_path, monkeypatch, capsys):
+    r = runner.Runner(out=tmp_path, stem="scene", project=tmp_path)
+    asked = []
+    monkeypatch.setattr(r, "_job", lambda name, payload, *a: (
+        asked.append(J.StoryboardRequest.GetRootAs(payload, 0).Every()), (_reply("StoryboardReply"), 0.1))[1])
+    for every in (0, .5):
+        assert r.storyboard(tmp_path / "scene.pldn", tmp_path, "preview", (0, 0), every=every)
+    assert asked == [0, .5]
+    assert runner.main_flags(["--storyboard", "--every", "1"]).every == 1
+    for wrong in (["--every", "1"], ["--storyboard", "--every", "0"], ["--storyboard", "--every", "nan"]):
+        with pytest.raises(SystemExit):
+            runner.main_flags(wrong)
+    assert "--every" in capsys.readouterr().err
+
+
+def test_a_films_scenes_take_the_step():
+    from palladion.film.run import _shot_flags
+
+    given = _shot_flags(runner.main_flags(["--storyboard", "--every", "2"]))
+    assert given[given.index("--every") + 1] == "2.0" and "--storyboard" in given

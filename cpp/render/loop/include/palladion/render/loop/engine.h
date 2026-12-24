@@ -152,6 +152,8 @@ struct EngineJob {
   std::shared_ptr<JobSource> source;
   std::shared_ptr<const graph::RegistrySnapshot> registry;
   std::shared_ptr<const graph::ResolvedPreset> preset;
+  // They may still be being made (graph::Pipelines::begin): a frame waits for its own, before it takes any room, and one
+  // that the device refuses ends the job by name when a frame needs it.
   std::shared_ptr<const graph::Pipelines> pipelines;
   ir::Hash renderEpoch;
   std::vector<std::shared_ptr<Sink>> sinks;  // per stream
@@ -170,7 +172,7 @@ struct SubmittedSegment {
   AttemptId att = 0;
   JobId job = 0;
   std::uint32_t pos = 0, unit = 0, round = 0, segment = 0;
-  bool producer = false;  // its unit publishes a product
+  bool producer = false;  // its unit is made for one product; else it is the frame's own, which may publish some too
   std::shared_ptr<gpu::Recording> recording;
   std::vector<std::uint32_t> readbacks;  // the judged readback slots this segment writes
 };
@@ -196,6 +198,11 @@ struct EngineOptions {
   std::function<void(bool held, double load)> onLoadGuard;
   // Every product is published, whatever else wants it.
   bool publishAll = false;
+  // An edit's frame writes what it publishes in its own unit (graph::Resolution::own_unit), so its views share scratch
+  // with it and with each other; false: each has a unit of its own, and scratch of its own. A master's
+  // frame does so with the products of which it makes many (graph::Form::together); its others are read by frames that
+  // would then wait for the whole of it.
+  bool hostProducts = true;
   // Tests only: resident ranges are written through staging copies, as where the device maps no resident memory.
   bool stageResident = false;
   // The percent more than an earlier frame needed that a later one asks for (0: none), so that one which needs a little
@@ -283,7 +290,7 @@ class Engine {
     std::size_t attempts = 0, products = 0, described = 0, frames = 0;
     std::size_t holds = 0;      // readback holds kept for outputs not yet committed or discarded
     std::size_t discarded = 0;  // readback holds dropped by DiscardHold so far (outputs never committed)
-    std::size_t claimsLooked = 0;  // claims the last reclaim looked up
+    std::uint64_t passedLooked = 0;  // generations the reclaims have looked for among the products, all in all
     std::size_t jobs = 0, streamThreads = 0;  // jobs not yet let go of; threads of streams not yet joined
   };
   Holding holding();
@@ -355,6 +362,7 @@ class Engine {
   void schedulerLoop();
   void readCharge(Event& e);
   void learnTiming(const Event& e);
+  void learnFits(const Event& e);
   Estimates::Key estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
                              std::uint32_t unit);
   std::uint64_t planHash(const std::shared_ptr<const graph::Plan>& plan);  // under estM_
@@ -378,7 +386,12 @@ class Engine {
 
   void doLoad(const Effect& e);
   void doInstantiate(const Effect& e, bool retry);
-  gpu::RoomTicket buildInstance(const Effect& e, bool retry, Event& answer);
+  // The pipelines a new instance's frame needs and its job's set has not made yet.
+  struct Unmade {
+    std::shared_ptr<const graph::Pipelines> of;
+    std::vector<gpu::Pipeline*> pipelines;
+  };
+  gpu::RoomTicket buildInstance(const Effect& e, bool retry, Event& answer, Unmade& unmade);
   void doRecord(const Effect& e);
   bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
@@ -478,6 +491,8 @@ class Engine {
   // over it alone. A frame of several does so where another wants the product, or asked for it before; but not where the
   // product lies under one that it publishes and is wanted under that one alone, since who finds that reads nothing below.
   bool keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool fits);
+  // Under eM_: whether the frame's unit may write a product the attempt publishes (EngineOptions::hostProducts).
+  bool mayHost(const AttRt& a, Key key) const;
   void dropWants(JobRt& j, const Where& at);  // under eM_
   void trimKept();                            // under eM_
 
@@ -536,10 +551,11 @@ class Engine {
     std::vector<std::uint32_t> split;  // its publisher's
     std::uint64_t charge = 0;          // on the derived budget
     std::uint64_t used = 0;            // when it was last answered, by useClock_
+    std::vector<std::weak_ptr<gpu::Product>> names;  // whose structures its own name (graph::ProductRequest::names)
   };
   std::map<std::pair<Key, std::uint64_t>, Stored> products_;
   std::uint64_t useClock_ = 0;
-  std::size_t claimsLooked_ = 0;
+  std::uint64_t passedLooked_ = 0;
   struct Want {
     Where at;
     Key over = 0;  // the nearest product that every reader of this one there is under; 0: none
@@ -556,6 +572,17 @@ class Engine {
   };
   std::list<KeptBefore> keptBefore_;
   std::unordered_map<Key, decltype(keptBefore_)::iterator> keptAt_;  // each one's place there: every product of every frame is looked up
+  // By a product's form, how the last ones of it did, with those a frame kept where they fitted. One that needs more than
+  // was guessed for it is rejected with all that its unit writes, so the frame's unit hosts only forms whose last ones all
+  // fitted: one of them, and after an overflow so many in a row, two frames' views at eight steps. The first of a form
+  // often overflows, its size unknown. A frame's many small layers, each at an estimate of its own, hardly ever come to
+  // that.
+  struct Fits {
+    std::uint32_t inARow = 0;
+    bool overflowed = false;
+  };
+  static constexpr std::uint32_t kFitsAfterOverflow = 16;
+  std::map<std::string, Fits, std::less<>> fits_;  // under eM_
   std::shared_ptr<Residents> residents_;
   // Lineages (gpu.h, Lineage): what a refused admission or creation handed back, presented by its retry so that the
   // layer tells a retry from an arrival (only a retry carrying its lineage can be answered Never). Kept from a Wait to

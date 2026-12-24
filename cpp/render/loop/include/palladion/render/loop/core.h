@@ -32,6 +32,7 @@
 // stay behind the sink seam (sink.h).
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -39,6 +40,7 @@
 #include <set>
 #include <tuple>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "palladion/render/loop/counted.h"
@@ -253,10 +255,12 @@ enum class Mutation : std::uint8_t {
   LayoutEndsJob,             // a producer that finds its generation at another layout fails its job           -> product
   SpareEndsJob,              // the store's refusal of a product asked for with room to spare fails its job    -> progress
   WaitSkipsRestart,          // the winner's superseded walk holds no room until it has asked again            -> return
+  HostsOneKey,               // of the products a unit publishes only the first follows it                      -> progress
   PrepareWhileRunning,       // a unit is prepared again on its frame once it is submitted                     -> frame data
   DryStreamEnds,             // an open stream ends once every position it has is committed                    -> progress
   KeepFinishedClaims,        // a claim stays when its generation has ended and nobody names it                -> claims
   GenerationStartsOver,      // a key whose claim left comes back at its first generation                      -> claims
+  TakenOverUnnamed,          // a generation the winner takes over at its resolve is not named as passed       -> passed
   LoadRefusedAsBudget,       // a load the device refused waits as for resident room                          -> progress
   LoadBesideFrames,          // no frame is revoked for a load the device refused                            -> return
   EvictPinnedRange,          // a range is evicted though an attempt's set holds it                          -> lease
@@ -457,7 +461,10 @@ struct UnitSpec {
                                // that continues a frame: the growth it needs, charged exactly (0: none)
   std::uint32_t segments = 1;  // all submitted in one call (S3)
   std::uint64_t estimate = 0;  // estimated GPU time, ns (S6)
-  std::optional<Key> publishes;   // a producer unit: the product it publishes (the attempt's claim)
+  // The products it writes into the store, the attempt's claims: a producer's one, or those the frame's own unit hosts
+  // (graph::Unit::products). They are trusted, fail and are rejected together.
+  std::vector<Key> publishes{};
+  bool producer = false;  // made for one product, publishes' only; else the frame's own unit, whatever it publishes
   std::int32_t continues = -1;    // a retry's unit: the previous round's unit whose frame it records on
 };
 
@@ -560,7 +567,7 @@ struct Event {
     Submitted,       // req; serial (0: refused, or skipped when every attempt was dead); value = count before;
                      // copies = the queued copies it carried
     SegmentDone,     // att, unit (round in seg's high half), serial; outcome; errors; retry, reject, demand
-    RecordingDone,   // att, unit, round; outcome; errors
+    RecordingDone,   // att, unit, round; outcome; errors; retry: a segment of it asked for one (the engine's, not read here)
     SerialFinal,     // serial; outcome; errors
     CountRead,       // value = the device's error count; tag = the core's processed-event count when read
     TrustCount,      // req; value = count after the producer's final completion
@@ -614,6 +621,7 @@ struct Event {
   // SegmentDone: the readback hold of the unit's output was refused, not for good (gpu.h: ReadsInHook, AHolderEnds;
   // text: the position, the slot and the action). Released's value is the charge its attempt's kept holds leave.
   bool holdRefused = false;
+  bool fault = false;  // Instantiated: `text` is an error, and not something the job asks for (Engine::faulted)
   std::uint64_t value = 0, tag = 0, demand = 0, errors = 0;
   FrameId frame = 0;
   JobSpec spec;
@@ -904,7 +912,7 @@ struct Config {
   std::uint64_t reserveBytes = 0;
   std::uint64_t reserveLingerNs = 0;
   Mutation mutation = Mutation::None;
-  bool log = false;                 // keep the per-event log (the model keeps it off: it is no state)
+  bool log = false;                 // keep the per-event log: for a test, since it grows with every event
 };
 
 enum class Phase : std::uint8_t {
@@ -956,6 +964,10 @@ class Core {
   std::uint64_t renewFailedProducer(AttemptId att, Key key);
   // Called under the same store lock as resolve. A trusted generation is evictable only after its last instance.
   bool evictProduct(Key key, std::uint64_t generation);
+  // The generations that passed since the last call: failed, abandoned, taken over or evicted, each once. A store lets go
+  // of what it keeps of these and need look at nothing else, as long as it adds a generation only under the lock its
+  // productAsk was answered under: that one stands.
+  std::vector<std::pair<Key, std::uint64_t>> takePassed() { return std::exchange(passed_, {}); }
 
   // ---- Reads (the model's invariants and the engine) ----
   std::uint64_t processed() const { return processed_; }
@@ -1192,9 +1204,9 @@ class Core {
     // at bind while the winner held frames); its next readmission waits for room that covers the winner's next need as
     // well as its own, unless it becomes the winner. Cleared when it is readmitted.
     bool lostToWinner = false;
-    // What its units needed, learned when it lost (unit index -> bytes): a revoked attempt's charges, or a refused
+    // What its units needed, learned when it lost (unitRole -> bytes): a revoked attempt's charges, or a refused
     // bind's lower bound (its frame's charge and all the room free then, and one more). The cover rule's own need.
-    std::map<std::uint32_t, std::uint64_t> lostNeeds;
+    std::map<std::uint64_t, std::uint64_t> lostNeeds;
     // The units admitted when an attempt of it was unwound because a sibling was refused (markNoLoan), by role
     // (unitRole): each replays without a loan (Effect::noLoan) until the position records a round.
     std::set<std::uint64_t> noLoanUnits;
@@ -1471,7 +1483,10 @@ class Core {
   int bindPark(Attempt& a, bool grow);  // 0: not parked; 1: parked, holding nothing; 2: it held frames and was unwound cold
   // Its admitted units but `refused` replay without a loan (an unwind a sibling's refusal caused).
   void markNoLoan(Attempt& a, std::optional<std::uint32_t> refused = std::nullopt);
-  static std::uint64_t unitRole(const Unit& u);  // the product a unit publishes, or ~0 for the frame's own unit
+  static std::uint64_t unitRole(const Unit& u);  // the product a producer is made for, or ~0 for the frame's own unit
+  static bool writes(const Unit& u, Key key) { return std::ranges::count(u.spec.publishes, key) > 0; }
+  // Each claim of `a` that `u` publishes and that is still its own, the generation it holds.
+  template <class Act> void eachPublished(Attempt& a, const Unit& u, Act act);
   void selfUnwind(Attempt& w);
   bool coldWithoutLoans(const Attempt&) const;
   bool jointLimit(Attempt&, const Unit&, bool reclaimed);
@@ -1498,6 +1513,7 @@ class Core {
   void releaseFrames(Attempt& a);
   void abandonClaims(Attempt& a);
   void dropClaimsKeepingAdopted(Attempt& a);  // a re-resolve: every claim but those it took over
+  void pass(Key key, Claim& c, ClaimState state);  // `c` to `state`; a generation that stood until now is named (passed_)
   void wakeWaiters(Claim& c);
   void stopWaiting(const Attempt& a);  // it waits on no claim it reads any more
   void letNames(const Attempt& a);     // it is about to name none of its generations: their claims may be finished
@@ -1546,6 +1562,7 @@ class Core {
   std::set<JobId> openJobs_;
   std::set<std::uint32_t> openStreams_;
   Counted<std::map<AttemptId, Attempt>> attempts_;
+  std::uint32_t editsAlive_ = 0;  // the edits' among them that nothing ended
   mutable std::vector<AttemptId> order_;  // priority(), while orderStands_ and orderOf_ is the winner; not hashed
   mutable AttemptId orderOf_ = 0;
   mutable bool orderStands_ = false;
@@ -1556,6 +1573,7 @@ class Core {
   // its next generation is above every one a claim left with, so a generation is never named twice.
   Counted<std::map<Key, Claim>> claims_;
   std::uint64_t genFloor_ = 0;
+  std::vector<std::pair<Key, std::uint64_t>> passed_;  // for takePassed; decides nothing, so not in the state's hash
   std::vector<Key> loose_;  // keys whose claim may be finished: a generation of theirs ended, or an attempt let it go
   Counted<std::map<RangeId, Range>> ranges_;  // those there or on their way, and the rest of the live sets'
   std::map<SetId, Set> sets_;

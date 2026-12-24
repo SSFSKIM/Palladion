@@ -8,7 +8,7 @@
 // the last moment of each that holds no frame yet. So a frame stands just before something leaves
 // or changes, with everything that came in by then; a list revealed line by line is seen once,
 // complete; and an equation that comes and goes while a dot circles beside it is seen too, which
-// waiting for the whole picture to stand still would miss.
+// waiting for the whole picture to stand still would miss. A picture with nothing in it rests too.
 //
 // What never rests has no such frame, so where the picture keeps changing for `gap` seconds with
 // none chosen, frames are added evenly over the change. A picture standing still adds none. The

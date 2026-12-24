@@ -140,8 +140,9 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
     o += indent + "slot " + std::to_string(i) + " " + t.role + " " +
          (t.kind == gpu::SlotKind::Texture ? "texture fmt " + std::to_string(std::uint32_t(t.format)) + " usage " +
                                                   std::to_string(t.usage) + " samples " + std::to_string(t.samples)
-                                            : std::string("bytes mem ") + std::to_string(std::uint32_t(t.memory))) +
-         (t.lifetime_local ? " lifetime-local" : "") + "\n";
+          : t.kind == gpu::SlotKind::Structure ? std::string("structures")
+                                               : std::string("bytes mem ") + std::to_string(std::uint32_t(t.memory))) +
+         (t.lifetime_local ? " lifetime-local" : "") + (t.recorded ? " recorded" : "") + "\n";
   }
   for (std::size_t i = 0; i < f.passes.size(); ++i) {
     const PassTemplate& p = f.passes[i];
@@ -172,6 +173,7 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
       o += " cut " + p.cut->extent + "/" + std::to_string(p.cut->finest);
       if (p.cut->combine) o += " combine " + std::to_string(*p.cut->combine);
     }
+    if (p.table) o += " table own" + std::to_string(*p.table);
     o += "\n";
   }
   for (const JudgedPoint& j : f.judged) {
@@ -188,7 +190,7 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
     o += "\n";
   }
   if (!f.capacities.empty()) {
-    o += indent + "capacities:";
+    o += indent + (f.node_capacities ? "capacities of the node:" : "capacities:");
     for (const std::string& c : f.capacities) o += " " + c;
     o += "\n";
   }
@@ -283,6 +285,40 @@ std::string undefined_read(const PassTemplate& pt, std::span<const NodeShape> sh
   return {};
 }
 
+/// What a fragment's tables break of their declaration (exec.h, PassTemplate::table), or "": each is an own Stream slot,
+/// read by the passes that name it, each with one use of it, and by no other pass.
+std::string check_tables(const Fragment& f) {
+  std::vector<std::uint8_t> table(f.slots.size());
+  for (std::size_t p = 0; p < f.passes.size(); ++p) {
+    const PassTemplate& pt = f.passes[p];
+    if (!pt.table) continue;
+    const std::string where = "pass " + std::to_string(p) + " '" + pt.name + "' names own slot " + std::to_string(*pt.table) +
+                              " as its table";
+    if (*pt.table >= f.slots.size()) return where + ", and the fragment has " + std::to_string(f.slots.size());
+    const SlotTemplate& s = f.slots[*pt.table];
+    if (s.kind != gpu::SlotKind::Bytes || s.memory != gpu::Memory::Stream) return where + ", which is no Stream slot";
+    if (pt.kind == gpu::PassKind::Copy || pt.kind == gpu::PassKind::Fill)
+      return where + ", and a " + pass_kind_name(pt.kind) + " pass has no kernel to read it";
+    if (pt.flags & gpu::kPassNoAddress) return where + ", and the pass is handed no address (kPassNoAddress)";
+    table[*pt.table] = 1;
+  }
+  for (std::size_t p = 0; p < f.passes.size(); ++p) {
+    const PassTemplate& pt = f.passes[p];
+    const std::string where = "pass " + std::to_string(p) + " '" + pt.name + "'";
+    std::size_t reads = 0;
+    for (const UseTemplate& u : pt.uses) {
+      if (u.slot.space != SlotRef::Space::Own || u.slot.index >= table.size() || !table[u.slot.index]) continue;
+      if (pt.table != u.slot.index)
+        return where + " uses own slot " + std::to_string(u.slot.index) + ", a table it does not name as its own";
+      if (u.access != gpu::Access::Read) return where + " writes its table, which only its record callback does";
+      ++reads;
+    }
+    if (pt.table && reads != 1)
+      return where + " has " + std::to_string(reads) + " uses of its table, own slot " + std::to_string(*pt.table) + ", not one Read";
+  }
+  return {};
+}
+
 /// What a fragment names that it has not, or, of a fused form's, a present input it does not read; or "".
 std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes, std::span<const NodeKind* const> kinds,
                            std::span<const PortForms* const> forms, const RegistrySnapshot& reg, const FusedForm* fusion) {
@@ -294,6 +330,10 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
     const SlotTemplate& t = f.slots[s];
     if (t.kind == gpu::SlotKind::Texture && t.format == gpu::Format::Undefined)
       return "own slot " + std::to_string(s) + " '" + t.role + "' is a texture with no format";
+    if (t.recorded && (t.kind != gpu::SlotKind::Bytes || t.memory != gpu::Memory::Stream))
+      return "own slot " + std::to_string(s) + " '" + t.role + "' is written as it is recorded, which only a Stream slot is";
+    if (t.kind == gpu::SlotKind::Structure && t.memory != gpu::Memory::Scratch)
+      return "own slot " + std::to_string(s) + " '" + t.role + "' holds structures in other memory than Scratch";
   }
   for (std::size_t p = 0; p < f.passes.size(); ++p) {
     const PassTemplate& pt = f.passes[p];
@@ -344,6 +384,7 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
     }
     if (std::string e = undefined_read(pt, shapes, kinds, reg); !e.empty()) return where + " " + e;
   }
+  if (std::string e = check_tables(f); !e.empty()) return e;
   for (const JudgedPoint& j : f.judged) {
     if (j.readbacks.empty()) return "judged point '" + j.name + "' reads no readback slot";
     if (j.readbacks.size() > kMaxReadbacksPerPoint)
@@ -771,6 +812,10 @@ std::string Plan::print() const {
         o += "  member " + n.members[m] + " with ids\n";
         print_fragment(o, n.ids_fragments[m], "    ");
       }
+      if (m < n.published_fragments.size() && n.published_fragments[m]) {
+        o += "  member " + n.members[m] + " published\n";
+        print_fragment(o, *n.published_fragments[m], "    ");
+      }
     }
   }
   for (std::size_t i = 0; i < products.size(); ++i) {
@@ -1031,6 +1076,8 @@ std::vector<ProvisionalCost> Plan::provisional_costs() const {
     const PlanNode& n = nodes[v];
     for (std::size_t m = 0; m < n.fragments.size(); ++m) add(v, n.members[m], false, n.fragments[m]);
     for (std::size_t m = 0; m < n.ids_fragments.size(); ++m) add(v, n.members[m], true, n.ids_fragments[m]);
+    for (std::size_t m = 0; m < n.published_fragments.size(); ++m)
+      if (n.published_fragments[m]) add(v, n.members[m], false, *n.published_fragments[m]);
   }
   for (const PlanChain& c : chains) {
     add(c.nodes.back(), c.id, false, c.fragment);
@@ -1302,6 +1349,21 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
           return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e, i);
         (with_ids ? pn.ids_fragments : pn.fragments).push_back(std::move(f));
       }
+    }
+    // Where the node may be published, and with nothing but its main product (Executable::plan_published).
+    if (P.products[*pn.main].storage != Storage::Shared || pn.shape.ids) continue;
+    for (std::size_t m = 0; m < impls[i].size(); ++m) {
+      const Implementation* impl = impls[i][m];
+      if (!impl->exec.plan_published) continue;
+      Fragment f = impl->exec.plan_published({&pn.shape, 1}, P.context);
+      const PortForms* forms = &impl->forms;
+      std::string e = check_fragment(f, {&pn.shape, 1}, {&k, 1}, {&forms, 1}, reg, nullptr);
+      if (e.empty()) e = check_cost(f, impl->exec.regional, cls);
+      if (e.empty() && (impl->exec.regional || f.recyclable))
+        e = "a published product's own fragment is of no regional implementation, and it recycles nothing";
+      if (!e.empty()) return fail(who(i) + ", implementation '" + impl->id + "' published: " + e, i);
+      pn.published_fragments.resize(impls[i].size());
+      pn.published_fragments[m] = std::move(f);
     }
   }
   // A main product a member declares recyclable is marked (Fragment::recyclable), with or without its ids.

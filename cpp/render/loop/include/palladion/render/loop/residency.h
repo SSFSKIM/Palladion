@@ -98,6 +98,7 @@ class ResidentSet {
   // Pins every range of the set for this recording (N3's RecordContext::pin), by place. An address is valid only inside
   // that recording.
   virtual std::vector<gpu::Pin> pin(const graph::RecordContext&) const = 0;
+  virtual gpu::Pin pin(const graph::RecordContext&, std::uint32_t place) const = 0;  // of one alone
   // A texture's handle (gpu::ResidentRange::handle), for the CPU work of an instance of a frame that names this set, to
   // write into the instance's stream data: the frame's attempt has loaded the set by then. The recording that reads it
   // there pins the set.
@@ -123,6 +124,9 @@ class ResidentStore {
     (void)parts;
     throw std::logic_error("this resident store joins no sets");
   }
+  // The most that one frame's sets may come to, with the staging of one range beside them. More ends the job, so a client
+  // that can also do without asks for less.
+  virtual std::uint64_t limit() const { return ~std::uint64_t{0}; }
   virtual std::uint64_t sampler(const gpu::SamplerDesc&) const = 0;  // gpu::Device::samplerHandle
 };
 

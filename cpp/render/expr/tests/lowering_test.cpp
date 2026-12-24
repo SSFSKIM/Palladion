@@ -3,10 +3,12 @@
 // structure key.
 #include <gtest/gtest.h>
 
+#include <bit>
 #include <set>
 
 #include "palladion/eval/expr_ops.h"
 #include "palladion/eval/testing/reference_exprs.h"
+#include "palladion/render/expr/columns.h"
 #include "palladion/render/expr/lowering.h"
 
 namespace pe = palladion::eval;
@@ -41,8 +43,8 @@ TEST(LoweringTable, EveryOperationHasACompleteRow) {
       EXPECT_TRUE(op.op == ExprOp::LoopState || op.op == ExprOp::LoopResult || row->spirv_form == SpirvForm::CpuOnly)
           << op.name;
     }
-    // A CPU-only op is exactly one that reads a resource the graph binds.
-    EXPECT_EQ(row->spirv_form == SpirvForm::CpuOnly, (op.flags & pe::kResource) != 0) << op.name;
+    // A CPU-only op is exactly one that reads a table of rows.
+    EXPECT_EQ(row->spirv_form == SpirvForm::CpuOnly, (op.flags & pe::kOfRow) != 0) << op.name;
   }
   EXPECT_EQ(lowering_table().size(), ops.size()) << "a lowering row for an op the operation table does not have";
 }
@@ -66,17 +68,59 @@ Lowered must_lower(const pe::testing::ReferenceExpr& e) {
 }
 }  // namespace
 
-// A sampled function is evaluated on the CPU only: lower() refuses it, naming the node.
-TEST(Lowering, ASampledFunctionIsRefused) {
-  pe::Builder b;
+namespace {
+std::shared_ptr<const pe::SampledTable> table(std::vector<double> values, std::uint32_t dims = 1, double lo = 0, double hi = 1) {
   auto t = std::make_shared<pe::SampledTable>();
-  t->values = {0, 1, 4};
-  const auto u = b.param(0);
-  const auto y = b.sampled(t, 0, u);
+  t->domain_min = lo, t->domain_max = hi, t->dims = dims, t->values = std::move(values);
+  return t;
+}
+/// (component of `a` at u, component of `b` at u, component 0 of `a` at v).
+Lowered three_reads(std::shared_ptr<const pe::SampledTable> a, std::uint32_t ca, std::shared_ptr<const pe::SampledTable> b, std::uint32_t cb) {
+  pe::Builder g;
+  const auto u = g.param(0), v = g.param(1);
+  const std::uint32_t second = a == b ? 0 : 1;
+  const std::array<std::uint32_t, 3> out{g.sampled(a, 0, u, ca).id, g.sampled(b, second, u, cb).id, g.sampled(a, 0, v, 0).id};
+  std::string err;
+  auto l = lower(g.graph, out, 2, err);
+  EXPECT_TRUE(l) << err;
+  return l ? *l : Lowered{};
+}
+}  // namespace
+
+// A table that nobody bound is refused, naming the node.
+TEST(Lowering, ATableIsNeeded) {
+  pe::Builder b;
+  const auto u = b.param(0), y = b.sampled(nullptr, 0, u);
   const std::array<std::uint32_t, 3> out{u.id, y.id, b.constant(0).id};
   std::string err;
   EXPECT_FALSE(lower(b.graph, out, 1, err));
-  EXPECT_NE(err.find("expression node " + std::to_string(y.id) + " is a Sampled node"), std::string::npos) << err;
+  EXPECT_NE(err.find("expression node " + std::to_string(y.id) + " reads a table"), std::string::npos) << err;
+}
+
+// What a table holds, how long it is, its domain and the component read are data: none of them is another kernel. Which
+// reads are of one table is, since they share their place in it.
+TEST(Lowering, ATableIsDataOfItsKernel) {
+  const auto a = table({0, 1, 4, 2, 3, 5}, 2), b = table({1, 2, 3, 4}), c = table({9, 8, 7, 6, 5, 4, 3, 2, 1}, 3, -4, 7);
+  const Lowered one = three_reads(a, 1, b, 0), other = three_reads(c, 2, a, 0), same = three_reads(a, 0, a, 1);
+  EXPECT_EQ(one.structure, other.structure);
+  EXPECT_NE(one.structure, same.structure);
+  ASSERT_EQ(one.columns.size(), 3u);
+  std::vector<std::uint32_t> domains;
+  for (const Column& k : one.columns) domains.push_back(k.domain);
+  EXPECT_EQ(domains, (std::vector<std::uint32_t>{0, 1, 0}));
+
+  // The words: a header each, and the samples of each column once.
+  std::vector<std::uint32_t> words = constant_words(same);
+  EXPECT_EQ(words.size(), same.constants.size() + 3 * kColumnHeader);
+  put_samples(words, std::uint32_t(same.constants.size()), same);
+  EXPECT_EQ(words.size(), same.constants.size() + 3 * kColumnHeader + 2 * 3);
+  const auto header = [&](std::size_t k) { return &words[same.constants.size() + kColumnHeader * k]; };
+  EXPECT_EQ(header(0)[0], header(2)[0]);
+  const std::vector<float> second{1, 2, 5};
+  for (std::size_t k = 0; k < 3; ++k) EXPECT_EQ(std::bit_cast<float>(words[header(1)[0] + k]), second[k]);
+  EXPECT_EQ(header(1)[1], 3u);
+  EXPECT_EQ(std::bit_cast<float>(header(1)[2]), 0.0f);
+  EXPECT_EQ(std::bit_cast<float>(header(1)[3]), 2.0f);
 }
 
 TEST(Lowering, EveryReferenceExpressionLowers) {

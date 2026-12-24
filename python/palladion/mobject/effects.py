@@ -1,0 +1,698 @@
+"""Shadows, glows and blurs: what an object casts (C2; package.fbs SoftPicture).
+
+Each is a blurred picture of what the object's node draws, laid beside it in the same place of the paint order: a path
+(`WholePicture`) painted with a `SoftPicture` whose source is the object's own node. The engine makes that picture anew
+wherever the object's drawing changes and carries the object's place, presence and opacity into it, so a fade, a move, a
+`Create` or a turn needs nothing here. A handle lists these nodes in `_laid_under` and `_over`, and `handle._walk` places them
+beside its own node, whoever holds it. They are no members, and count in no box.
+
+What an author says of them in numbers is held by the nodes: a colour and an opacity by the path, the rest by a tracker
+under it, so each animates like any property. `tie` writes how the picture follows from those numbers:
+
+- A length is the scene's, whatever the object is scaled by, so a blur in the object's own coordinates is divided by its
+  scale. (A layer above it does scale it: that is a picture being made larger.)
+- An offset is the scene's too: an object that turns, or whose layer turns, keeps its shadow on the same side. A path
+  painted with a picture lies where the source lies, whatever its own translation, and its paint's `place` acts in its own
+  coordinates. So its angle and scale are the offset's direction and length, and `place` moves the picture one to the right.
+- A glow brighter than one picture is several draws of the same one, each adding light.
+
+An object and what it casts fade as one picture: else the shadow would show through a card that fades. Everything that
+writes and reads an object's opacity knows its node, so they become one only when the package is written (`gather`): a group
+round them takes the node's opacity, its place in the paint order and its blend. The engine draws no picture for such a
+group while nothing about it fades.
+
+A blurred object is not drawn itself (its node is a source, `Part.Source`): its picture is drawn in its stead."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, fields, replace
+from typing import NamedTuple
+
+from palladion import expr as X
+from palladion.core import ExprPath, Group, PaintUse, SoftPicture, Tracker, WholePicture
+from palladion.ir import schema_fb as fb
+from palladion.theme.colors import ManimColor
+
+from . import stepping as _stepping
+from .stepping import CALL
+from .values import fold, is_expr
+
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
+_WHOLE = {int(p.pid): name for name in ("opacity", "layer_opacity", "z_index", "paint_rank") for p in [getattr(Group, name)]}
+_SOLID = frozenset((fb.NodeKind.Surface, fb.NodeKind.SubdivMesh, fb.NodeKind.VolumeField, fb.NodeKind.PointSplatCloud,
+                    fb.NodeKind.ImplicitExpr, fb.NodeKind.Sliced4D, fb.NodeKind.Camera, fb.NodeKind.Light,
+                    fb.NodeKind.Tracker))
+_CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
+_LEAST = .02  # of an object's own size: under it a blur gets smaller with it, for a picture has some size
+_DRAWS = 8
+_FAR = 1000.0  # how far the sheet of an inner shadow reaches
+
+
+def _number(what: str, v, least: float | None = 0.0):
+    v = fold(v)
+    if is_expr(v):
+        return v
+    if isinstance(v, bool) or not isinstance(v, (int, float)) and not hasattr(v, "__float__"):
+        raise TypeError(f"{what} is a number, not {v!r}")
+    v = float(v)
+    if not math.isfinite(v) or least is not None and v < least:
+        raise ValueError(f"{what} is a number{'' if least is None else f' from {least:g}'}, not {v!r}")
+    return v
+
+
+def _one_color(what: str, c):
+    from .style import _paint_color
+
+    c = _paint_color(c)
+    if not isinstance(c, (ManimColor, tuple)):
+        raise NotImplementedError(f"{what} has one colour, not {c!r}")
+    return c
+
+
+@dataclass(frozen=True)
+class Shadow:
+    """The shadow of what an object draws: a wide one, whose `opacity`, `blur` (the Gaussian's standard deviation) and
+    `offset` these are, both lengths in units of the scene, and a narrow one that holds the object to what it lies on and
+    keeps its proportion to the wide one. `strength` makes both darker or lighter. In a list each is one shadow, as it says;
+    so is one that is `inner=True`, which falls inside the object."""
+
+    color: object = "#000000"
+    opacity: object = .34
+    blur: object = .22
+    offset: tuple = (0.0, -.19)
+    strength: object = 1.0
+    inner: bool = False
+
+    def __post_init__(self):
+        put = lambda name, v: object.__setattr__(self, name, v)  # noqa: E731
+        put("color", _one_color("a shadow", self.color))
+        put("opacity", _number("a shadow's opacity", self.opacity))
+        put("blur", _number("a shadow's blur", self.blur))
+        put("strength", _number("a shadow's strength", self.strength))
+        offset = tuple(self.offset)
+        if len(offset) not in (2, 3):
+            raise ValueError(f"a shadow's offset is (right, up), not {self.offset!r}")
+        put("offset", tuple(_number("a shadow's offset", v, None) for v in offset[:2]))
+
+
+@dataclass(frozen=True)
+class Glow:
+    """Light round what an object draws, in its own colours or in `color`. `size` is how far it spreads, in units of the
+    scene; `strength` how bright it is; `white`, from 0 to 1, how nearly white the object itself turns, as a neon tube's
+    middle does, while its light keeps the colour; `mix="linear"` spreads bright colours further."""
+
+    color: object = None
+    size: object = .148
+    strength: object = 1.0
+    white: object = 0.0
+    mix: str = "srgb"
+
+    def __post_init__(self):
+        put = lambda name, v: object.__setattr__(self, name, v)  # noqa: E731
+        if self.color is not None:
+            put("color", _one_color("a glow", self.color))
+        put("size", _number("a glow's size", self.size))
+        put("strength", _number("a glow's strength", self.strength))
+        if not is_expr(self.strength) and self.strength * GLOWS[1][1] > _DRAWS:
+            raise ValueError(f"a glow's strength is up to {_DRAWS / GLOWS[1][1]:.1f}, not {self.strength:g}")
+        put("white", _number("a glow's white", self.white))
+        if not is_expr(self.white) and self.white > 1:
+            raise ValueError(f"a glow's white is from 0 to 1, not {self.white:g}")
+        if self.mix not in ("srgb", "linear"):
+            raise ValueError(f'a glow mixes in "srgb" or "linear", not {self.mix!r}')
+
+
+# The owner's choices (2026-12-23 and 24). A glow is two pictures: how wide each is, as a share of the glow's size, and how bright.
+GLOWS = ((.25, .75 * 2.1), (1.0, 1.15 * 2.1))
+_WHITE = 2  # the place after those: the object's own shape in white, over it
+# A shadow is a wide one, and a narrow one that holds the object to what it lies on.
+SHADOWS = (Shadow(), Shadow(opacity=.25, blur=.044, offset=(0.0, -.037)))
+
+
+class Cast(NamedTuple):
+    """One of an object's pictures: its draws, first the one that holds the paint and the numbers; the tracker of its
+    lengths; the tracker of a shadow's offset; its place in GLOWS, or _WHITE; what about it can't change; and of an inner shadow, whose
+    draw is the object's own shape in the shadow's colour, the group that lies over the object and the sheet that cuts it:
+    all of the plane but the blurred, moved shape."""
+
+    kind: str
+    draws: tuple
+    lengths: Tracker
+    offset: Tracker | None = None
+    share: int = 0
+    fixed: tuple = ()
+    cut: tuple = ()
+
+    @property
+    def laid(self) -> tuple:
+        """What lies beside the object."""
+        return self.cut[:1] or self.draws
+
+    @property
+    def inner(self) -> bool:
+        return bool(self.cut)
+
+    @property
+    def over(self) -> bool:
+        """Does it lie over the object, not under it?"""
+        return self.inner or self.share == _WHITE
+
+
+def _pair(v: tuple) -> tuple:
+    return tuple(map(fold, v))
+
+
+def _draws(strength, share: int) -> int:
+    v = fold(strength)
+    if share == _WHITE:
+        return 1
+    return _DRAWS if is_expr(v) else max(1, min(_DRAWS, math.ceil(v * GLOWS[share][1] - 1e-9)))
+
+
+def _node(paint, blend) -> WholePicture:
+    node = WholePicture(paint, type_name="Cast", fill_rule="nonzero")
+    node.stroke_opacity, node.stroke_width, node.fill_opacity, node.blend = 0.0, 0.0, 1.0, blend
+    return node
+
+
+# -- making them -------------------------------------------------------------------------------------------------------
+def _made(source, kind: str, spec=None, share: int = 0, like: tuple | None = None, inner: bool = False) -> Cast:
+    """A picture of `source` that nobody sees yet, with the numbers `spec` says of it otherwise."""
+    lengths = Tracker(label=kind)
+    offset = Tracker(label="offset") if kind == "shadow" else None
+    fixed = () if spec is None else _fixed(spec, share)
+    tinted = kind == "shadow" or share == _WHITE or kind == "glow" and spec is not None and spec.color is not None
+    paint = SoftPicture(source, tinted=tinted, mix=spec.mix if kind == "glow" and spec is not None and share != _WHITE else "srgb")
+    if like is not None:
+        paint.tinted, paint.mix = like
+    first = _node(paint, fb.BlendMode.Plus if kind == "glow" and share != _WHITE else fb.BlendMode.Normal)
+    if share == _WHITE:
+        first.fill_color = (1.0, 1.0, 1.0)
+    first.add(paint, lengths, *([offset] if offset is not None else ()))
+    cut = ()
+    if inner or getattr(spec, "inner", False):
+        sheet = ExprPath([fb.PathVerb.MoveTo, *[fb.PathVerb.LineTo] * 3, fb.PathVerb.Close], [(0.0, 0.0)] * 4, type_name="Cast",
+                         fill_rule="nonzero")
+        sheet.stroke_opacity, sheet.stroke_width, sheet.fill_opacity, sheet.group_part = 0.0, 0.0, 1.0, fb.Part.Mask
+        sheet.fill_paint = PaintUse(SoftPicture(source, tinted=True, inverse=True), (1.0, 0.0, 0.0, 1.0, 1.0, 0.0), "user")
+        sheet.add(sheet.fill_paint.node)
+        cut = (Group(first, sheet, type_name="Cast"), sheet)
+    for n in (first, *cut):
+        n.casts = kind
+    cast = Cast(kind, (first,), lengths, offset, share, fixed, cut)
+    if spec is not None:
+        for n, prop, v in _values(cast, replace(spec, **{name: 0.0 for name in (("opacity", "strength") if kind == "shadow" else ("strength", "white"))})):
+            setattr(n, prop, v if len(v) > 1 else v[0])
+    return cast
+
+
+def _fixed(spec, share: int = 0) -> tuple:
+    return (spec.inner,) if isinstance(spec, Shadow) else ("white",) if share == _WHITE else (spec.color is not None, spec.mix)
+
+
+def _enough(cast: Cast, count: int) -> Cast:
+    """The cast with as many draws."""
+    first = cast.draws[0]
+    more = [_node(first.fill_paint.node, fb.BlendMode.Plus) for _ in range(count - len(cast.draws))]
+    for n in more:
+        n.casts = "glow"
+    return cast._replace(draws=(*cast.draws, *more)) if more else cast
+
+
+def _values(cast: Cast, spec, names=None) -> list:
+    """What the nodes of `cast` hold for `spec`, as (node, property, components): for all of it, or for `names` of it."""
+    def said(*of) -> bool:
+        return names is None or any(n in names for n in of)
+
+    if cast.share == _WHITE:
+        return [(cast.lengths, "value", (0.0, spec.white))] if said("white") else []
+    out = []
+    if said("color") and spec.color is not None:
+        out.append((cast.draws[0], "fill_color", tuple(spec.color)[:3]))
+    if cast.kind == "shadow":
+        if said("opacity", "strength"):
+            v = fold(spec.opacity * spec.strength)
+            out.append((cast.draws[0], "fill_opacity", (X.minimum(v, 1.0) if is_expr(v) else min(v, 1.0),)))
+        if said("blur"):
+            out.append((cast.lengths, "value", (spec.blur, 0.0)))
+        if said("offset"):
+            out.append((cast.offset, "value", tuple(spec.offset)))
+    elif said("size", "strength"):
+        out.append((cast.lengths, "value", (spec.size, spec.strength)))
+    return out
+
+
+# -- how they follow from the numbers --------------------------------------------------------------------------------------
+def tie(h) -> None:
+    """Writes how the pictures of `h` follow from its numbers and from where it stands now."""
+    from .embed import _card_above
+
+    casts = h.__dict__.get("_casts")
+    if not casts or h.node is None:
+        return
+    src, blur = h.node, casts.get("blur")
+    for kind in casts:
+        if casts[kind]:
+            _refuse_apart(h, kind)
+    if _card_above(src) is not None:
+        raise NotImplementedError(f"{h!r} lies on a plane in the 3D world, where there is no shadow, glow or blur yet: take it "
+                                  "away, or lay the object flat on the screen")
+    size = [X.maximum(abs(src.read("scale", k)), _LEAST) for k in (0, 1)]
+    away = None
+    for cast in _all(casts):
+        first, own = cast.draws[0], cast.lengths.read("value", 0)
+        if cast.share == _WHITE:
+            first.fill_opacity = X.minimum(X.maximum(cast.lengths.read("value", 1), 0.0), 1.0)
+        elif cast.kind == "glow":
+            own = own * GLOWS[cast.share][0]
+            for k, n in enumerate(cast.draws):
+                if k and first.fill_paint.node.tinted:
+                    n.fill_color = tuple(first.read("fill_color", c) for c in range(3))
+                n.fill_opacity = X.minimum(X.maximum(cast.lengths.read("value", 1) * GLOWS[cast.share][1] - float(k), 0.0), 1.0)
+        if blur is not None and cast is not blur:  # of what is seen, which is blurred already
+            own = X.sqrt(own * own + blur.lengths.read("value", 0) * blur.lengths.read("value", 0))
+        moved = first
+        if cast.inner:
+            seen = blur.lengths.read("value", 0) if blur is not None else 0.0
+            first.fill_paint.node.blur_sigma = tuple(seen / s for s in size)
+            moved = cast.cut[1]
+        moved.fill_paint.node.blur_sigma = tuple(own / s for s in size)
+        if cast.offset is not None:
+            away = _above(src) if away is None else away
+            x, y = _into(away, cast.offset.read("value", 0), cast.offset.read("value", 1))
+            length = X.maximum(X.sqrt(x * x + y * y), 1e-4)
+            moved.angle, moved.scale = X.arctan2(y, x), (length, length, 1.0)
+            if cast.inner:
+                far = _FAR / length
+                moved.points = tuple(X.lift(v) for v in (-far, -far, far, -far, far, far, -far, far))
+            elif first.fill_paint.place is None:
+                first.fill_paint = PaintUse(first.fill_paint.node, (1.0, 0.0, 0.0, 1.0, 1.0, 0.0), "user")
+
+
+# -- an object that turns into another ------------------------------------------------------------------------------------
+def join(stand, source, target) -> None:
+    """Gives `stand`, the handle of what is drawn while `source` turns into `target`, what the two cast."""
+    ends = [{} if h is None else h.__dict__.get("_casts") or {} for h in (source, target)]
+    if not any(map(_all, ends)):
+        return
+    pairs = []
+    for kind in ("shadow", "glow", "blur"):
+        a, b = ([c for c in _all(e) if c.kind == kind] for e in ends)
+        for c in a:
+            like = next((d for d in b if (d.fixed, d.share) == (c.fixed, c.share)), None)
+            b = [d for d in b if d is not like]
+            pairs.append((c, like))
+        pairs += [(None, d) for d in b]
+    casts: dict = {}
+    made = []
+    for a, b in pairs:
+        like, count = a or b, max(len(c.draws) for c in (a, b) if c is not None)
+        of = like.draws[0].fill_paint.node
+        cast = _made(stand.node, like.kind, None, like.share, (of.tinted, of.mix), like.inner)._replace(fixed=like.fixed)
+        cast = _enough(cast, count) if count > 1 else cast
+        casts.setdefault(like.kind, []).append(cast)
+        made.append((cast, a, b))
+    stand.__dict__["_casts"] = {k: v[0] if k == "blur" else tuple(v) for k, v in casts.items()}
+    stand.__dict__["_joined"] = made
+    for name, inner in (("_laid_under", False), ("_laid_over", True)):
+        stand.__dict__[name] = [n for c in _all(stand.__dict__["_casts"]) if c.over is inner for n in c.laid]
+
+
+def joined(stand) -> list:
+    """For each number of what `stand` casts, (node, property, components at the source, at the target)."""
+    from palladion.paint.node import _at_start, now
+
+    out = []
+    for cast, a, b in stand.__dict__.get("_joined", ()):
+        for of, nodes, prop, none in _parts(cast):
+            ends = []
+            for c, value in ((a, _at_start), (b, now)):
+                if c is None:  # it comes or goes with the change: as the other has it, unseen
+                    v = list((now if value is _at_start else _at_start)(of(b or a), prop))
+                    if none is not None:
+                        v[none] = 0.0
+                    ends.append(tuple(v))
+                else:
+                    ends.append(value(of(c), prop))
+            out += [(n, prop, *ends) for n in nodes]
+    return out
+
+
+def _parts(cast: Cast) -> list:
+    """What a picture has numbers in: which node of one like it, its own nodes, the property, and which component being
+    0 hides it."""
+    first = lambda c: c.draws[0]  # noqa: E731
+    out = [(lambda c: c.lengths, (cast.lengths,), "value", {"glow": 1, "blur": 0}.get(cast.kind))]
+    if cast.draws[0].fill_paint.node.tinted:
+        out.append((first, cast.draws[:1], "fill_color", None))
+    if cast.kind == "shadow":
+        out.append((first, cast.draws[:1], "fill_opacity", 0))
+        out.append((lambda c: c.offset, (cast.offset,), "value", None))
+    return out
+
+
+def gather(scene) -> None:
+    """Puts each object of the core `scene` that casts something, and what it casts, in a group that fades as one, as the
+    last thing before the package is written."""
+    from palladion.expr import Op
+
+    from palladion.timeline.view import _replace_reads
+
+    root = scene.root
+    lifted, stack = {}, [root]
+    while stack:
+        up = stack.pop()
+        stack.extend(up.children)
+        at = {id(c): c for c in up.children}
+        cast: dict[int, list] = {}  # by the node it is of
+        for c in up.children:
+            draw = c.children[0] if type(c) is Group and c.casts is not None else c
+            if isinstance(draw, WholePicture) and draw.fill_paint is not None and isinstance(draw.fill_paint.node, SoftPicture):
+                src = draw.fill_paint.node.source
+                if id(src) in at and src.group_part in (fb.Part.Content, fb.Part.Mask):
+                    cast.setdefault(id(src), []).append(c)
+        if not cast:
+            continue
+        mine = {id(c) for cs in cast.values() for c in cs}
+        out = []
+        for c in up.children:
+            if id(c) in mine:
+                continue
+            if id(c) not in cast:
+                out.append(c)
+                continue
+            group = _together(c, up, [n for n in up.children if n is c or any(n is x for x in cast[id(c)])])
+            lifted[id(c)] = group
+            out.append(group)
+        up.children[:] = out
+    if not lifted:
+        return
+
+    def leaf(e):
+        if e.op == Op.Read and e.owner.channel == "property" and (group := lifted.get(id(e.owner.node))) is not None and \
+                (name := _taken(group.parent).get(e.owner.property)) is not None:
+            return group.read(name, e.owner.component, captured=e.owner.captured)
+        return None
+
+    _replace_reads(root, leaf)
+    scene.stand_in(lifted)
+
+
+def _taken(up) -> dict:
+    """What the group takes from the object, by property: in a layout, its offset from its slot too."""
+    return {**_WHOLE, int(Group.translation.pid): "translation"} if up.KIND in _CONTAINERS else _WHOLE
+
+
+def _together(src, up, nodes: list) -> Group:
+    if up.KIND in _CONTAINERS:
+        _as_item(src, up)
+    group = Group(type_name="Whole")
+    group.site, group.isolate, group.layout_item = src.site, True, src.layout_item
+    group.group_part, group.blend = src.group_part, src.blend
+    blurred = any(getattr(n, "casts", None) == "blur" for n in nodes)
+    src.group_part, src.blend, src.layout_item = fb.Part.Source if blurred else fb.Part.Content, fb.BlendMode.Normal, None
+    for n in nodes:
+        n.give(group if n is src else Group(), _taken(up).values())
+        n.parent = group
+    group.children[:], group.parent = nodes, up
+    return group
+
+
+def _above(node) -> tuple | None:
+    """The turn and size of what `node` is drawn in, as (a, b, c, d) in columns; None where that is the scene."""
+    from .membership import _is_root
+
+    up = node.parent
+    if up is None or _is_root(up):
+        return None
+    top = up
+    while top.parent is not None and not _is_root(top.parent):
+        top = top.parent
+    c, s = X.cos(top.read("angle")), X.sin(top.read("angle"))
+    w, h = top.read("scale", 0), top.read("scale", 1)
+    own = (c * w, s * w, -s * h, c * h)
+    if up is top:
+        return own
+    a, b, d, e = (up.read_world(k, frame=top) for k in (0, 1, 4, 5))
+    return (own[0] * a + own[2] * b, own[1] * a + own[3] * b, own[0] * d + own[2] * e, own[1] * d + own[3] * e)
+
+
+def _into(m: tuple | None, x, y) -> tuple:
+    """A vector of the scene in coordinates that lie in it as `m` says, longer by their size."""
+    if m is None:
+        return x, y
+    a, b, c, d = m
+    det = a * d - b * c
+    flat = abs(det) < 1e-9
+    k = X.sqrt(abs(det)) / X.where(flat, 1.0, det)
+    return X.where(flat, x, k * (d * x - c * y)), X.where(flat, y, k * (a * y - b * x))
+
+
+def _all(casts: dict) -> list:
+    return [*casts.get("shadow", ()), *casts.get("glow", ()), *([casts["blur"]] if casts.get("blur") is not None else ())]
+
+
+def _list(h) -> None:
+    """Lists the pictures of `h` for whoever places its node, and has them placed."""
+    from .handle import settling
+    from .membership import follow
+
+    casts = h.__dict__["_casts"]
+    mine = {id(n) for n in h.__dict__.get("_cast_nodes", ())}
+    beneath = [n for n in h.__dict__.get("_laid_under", ()) if id(n) not in mine]
+    over = [n for n in h.__dict__.get("_laid_over", ()) if id(n) not in mine]
+    under, inside = ([n for c in _all(casts) if c.over is inner for n in c.laid] for inner in (False, True))
+    h.__dict__["_laid_under"], h.__dict__["_laid_over"] = [*under, *beneath], [*inside, *over]
+    h.__dict__["_cast_nodes"] = [*under, *inside]
+    kept = {id(n) for n in h.__dict__["_cast_nodes"]}
+    up = h.node.parent
+    for n in [n for n in (up.children if up is not None else ()) if id(n) in mine - kept]:
+        up.children.remove(n)
+        n.parent = None
+    with settling():
+        for p in [ref() for ref in h._parents.values()]:
+            if p is not None:
+                follow(p)
+
+
+def _as_item(src, up) -> None:
+    """An item of a layout is laid out as a group is, by the box of what it draws: so a text has the lines its container
+    gives it written out (as `layout/lettered.py` does), and a layout in a layout, which a group cannot size, is refused."""
+    from palladion.layout import lettered
+    from palladion.layout.reach import width_reaches
+
+    owner = up.__dict__.get("_palladion_owner")
+    if src.KIND in _CONTAINERS:
+        raise NotImplementedError(f"a layout in {owner!r} has a shadow, a glow or a blur of its own: give it to what the layout "
+                                  "holds, or to a card behind it")
+    text = next((h for h, n in owner._held_items() if n is src), None) if src.KIND == fb.NodeKind.Text and owner is not None \
+        and hasattr(owner, "_held_items") else None
+    if text is not None and (giver := width_reaches(text)) is not None:
+        src.source = lettered._source(owner, text, giver)
+
+
+# -- what an author says of them ---------------------------------------------------------------------------------------------
+def _specs(kind: str, given, changes: dict, now: tuple, like: tuple) -> tuple:
+    """What an object has once an author says `given` and `changes` of it, which has `now`, and what its shadows are in
+    proportion to: `like`, as they were first given."""
+    one = Shadow if kind == "shadow" else Glow
+    if given is None and changes and now:
+        first, rest = now[0], []
+        new = replace(first, **changes)
+        for s, was in zip(now[1:], like[1:], strict=True):  # each in the proportion it has to the first
+            of = {"offset": _turned, "color": lambda a, b, c: c}
+            rest.append(replace(s, **{name: of.get(name, _in_proportion)(getattr(like[0], name), getattr(was, name),
+                                                                         getattr(new, name)) for name in changes}))
+        return (new, *rest), like
+    if given is None or given is True:
+        given = SHADOWS if kind == "shadow" else (Glow(),)
+    elif given is False:
+        given = ()
+    elif isinstance(given, Shadow) and one is Shadow and not given.inner:
+        changes = {f.name: getattr(given, f.name) for f in fields(Shadow) if f.name != "inner"} | changes
+        given = SHADOWS
+    elif isinstance(given, one):
+        given = (given,)
+    elif isinstance(given, (list, tuple)) and all(isinstance(s, one) for s in given):
+        given = tuple(given)
+    elif isinstance(given, (Shadow, Glow, list)) or isinstance(given, (int, float)):
+        raise TypeError(f"{kind} is True, a `P.{one.__name__}(...)`, a list of them, or a colour, not {given!r}")
+    else:
+        color = _one_color(f"a {kind}", given)
+        given = tuple(replace(s, color=color) for s in (SHADOWS if kind == "shadow" else (Glow(),)))
+    return _specs(kind, None, changes, given, given) if changes and given else (given, given)
+
+
+def _in_proportion(a, b, c):
+    a, b = fold(a), fold(b)
+    return c if is_expr(a) or is_expr(b) or a == 0 else c * (b / a)
+
+
+def _turned(a: tuple, b: tuple, c: tuple) -> tuple:
+    """The offset that is to `c` as `b` is to `a`: as much longer, and turned as far."""
+    if any(is_expr(fold(v)) for v in (*a, *b)) or a == (0, 0):
+        return c
+    by = complex(*b) / complex(*a)
+    return (c[0] * by.real - c[1] * by.imag, c[0] * by.imag + c[1] * by.real)
+
+
+def _refuse(h, kind: str) -> None:
+    from palladion.glyphs.typeset import Typeset
+
+    from .membership import owner_of
+
+    if h.node is None:
+        raise ValueError(f"{h!r} has no picture of its own to {'blur' if kind == 'blur' else 'give a ' + kind}: put its members "
+                         f"in a `P.Layer(...)`, which has one, or say it of each member")
+    if h.node.KIND in _SOLID:
+        raise NotImplementedError(f"{h!r}: a {kind} is of what is drawn in 2D")
+    if h.node.group_part == fb.Part.Clip:
+        _refuse_clip(h, kind)
+    _refuse_apart(h, kind)
+    if isinstance(owner_of(h), Typeset):
+        raise NotImplementedError(f"{h!r} is a part of {owner_of(h)!r}, which is drawn as one: say `set_{kind}` of the whole, or "
+                                  f"of a copy of the part laid over it")
+
+
+def _refuse_clip(h, kind: str) -> None:
+    raise ValueError(f"{h!r} is a clip, which cuts sharply: give the layer the shape as its `mask=`, which may be blurred"
+                     if kind == "blur" else f"{h!r} is a clip, which is not drawn: give the {kind} to the layer")
+
+
+def _refuse_apart(h, kind: str) -> None:
+    """What is drawn in pieces has no one picture: an arrow's shaft and tip; for a blur, a shape and what was added to it."""
+    if h._owns_members() or not h._submobjects:
+        return
+    if getattr(h, "has_tip", lambda: False)() or getattr(h, "has_start_tip", lambda: False)() or \
+            kind == "blur" and any(m.node is not None for m in h.get_family()[1:]):
+        raise NotImplementedError(f"{h!r} is drawn in several pieces, and its {kind} would be of one of them: put it in a layer, "
+                                  f"`P.Layer(shape, {kind}={'.1' if kind == 'blur' else 'True'})`")
+
+
+def cuts(h) -> None:
+    """`h` becomes a clip, of which only the outline counts."""
+    casts = h.__dict__.get("_casts") or {}
+    if casts.get("blur") is not None:
+        _refuse_clip(h, "blur")
+    for kind in casts:
+        h._set_casts(kind, False, {})
+
+
+class EffectsMixin:
+    """What every object says of its shadow, its glow and its blur. In `.animate` each says what it becomes."""
+
+    def _first_effects(self, shadow, glow, blend="normal") -> None:
+        """What a constructor is given of them."""
+        if blend != "normal":
+            self.set_blend(blend)
+        if shadow is not None and shadow is not False:
+            self.set_shadow(shadow)
+        if glow is not None and glow is not False:
+            self.set_glow(glow)
+
+    def set_shadow(self, shadow=None, *, color=None, opacity=None, blur=None, offset=None, strength=None):
+        """Gives it a shadow: `card.set_shadow()`, or a `P.Shadow(...)`, a list of them, a colour; False takes it away.
+        `card.set_shadow(strength=2)` or `card.set_shadow(blur=.5, offset=(0, -.45))` changes what is said and leaves the
+        rest."""
+        said = {"color": color, "opacity": opacity, "blur": blur, "offset": offset, "strength": strength}
+        return self._set_casts("shadow", shadow, {k: v for k, v in said.items() if v is not None})
+
+    def set_glow(self, glow=None, *, color=None, size=None, strength=None, white=None):
+        """Lets it glow: `lamp.set_glow()`, or a colour, a `P.Glow(...)`; False ends it. `lamp.set_glow(strength=2)`
+        changes what is said and leaves the rest."""
+        said = {"color": color, "size": size, "strength": strength, "white": white}
+        return self._set_casts("glow", glow, {k: v for k, v in said.items() if v is not None})
+
+    def set_blur(self, blur):
+        """Draws it out of focus: the standard deviation of the blur, in units of the scene."""
+        return self._set_casts("blur", None, {"blur": _number("a blur", blur)})
+
+    def get_blur(self):
+        said = self.__dict__.get("_said_casts", {}).get("blur")
+        return said if said is not None else 0.0
+
+    def _set_casts(self, kind: str, given, changes: dict):
+        from .handle import _guard_edit, is_view
+
+        if _IN_CALL and CALL.get() is not None:
+            raise NotImplementedError(f"an updater does not set the {kind} of {self!r}: give it an expression or a tracker, "
+                                      f"`set_{kind}({'...' if kind == 'blur' else 'blur=t.value' if kind == 'shadow' else 'strength=t.value'})`")
+        real = self._real if is_view(self) else self
+        _refuse(real, kind)
+        if not is_view(self):
+            _guard_edit(self)
+        ends = say(real, kind, given, changes, later=is_view(self))
+        if is_view(self):
+            self._cast_ends_at(ends, (kind, given, changes))
+        else:
+            _put(ends)
+        return self
+
+
+def _put(ends: list) -> None:
+    for n, prop, v in ends:
+        setattr(n, prop, v if len(v) > 1 else v[0])
+
+
+def restate(h, kind: str, given, changes: dict) -> None:
+    """Says of `h`, a state of an object at a line of the script, what an animation has left it with."""
+    _put(say(h, kind, given, changes, later=False, whole=True))
+
+
+def say(h, kind: str, given, changes: dict, later: bool, whole: bool = False) -> list:
+    """Makes the pictures `h` needs, and gives what their nodes hold then, as (node, property, components). `later`: an
+    animation says it, so what comes with it is not seen before, and what goes with it stays. `whole`: all it has is said, not
+    only what changes."""
+    casts = h.__dict__.get("_casts") or {}
+    said = h.__dict__.get("_said_casts") or {}
+    out = []
+    if kind == "blur":
+        value = changes["blur"]
+        cast = casts.get("blur")
+        if cast is None and not is_expr(value) and value == 0:
+            return []
+        cast = cast or _made(h.node, "blur")
+        out, new, said_now = [(cast.lengths, "value", (value, 0.0))], cast, value
+    else:
+        now, like_these = said.get(kind, ((), ()))
+        specs, like_these = _specs(kind, given, changes, now, like_these)
+        have, new = list(casts.get(kind, ())), []
+        whole = whole or given is not None or not now or not changes  # else what is not said stays as an animation left it
+        white = next((s for s in specs if kind == "glow" and (is_expr(s.white) or s.white)), specs[0] if specs else None)
+        for spec in specs:
+            for share in (0,) if kind == "shadow" else (0, 1, _WHITE) if spec is white else (0, 1):  # an object is white once
+                like = next((c for c in have if c.fixed == _fixed(spec, share) and c.share == share), None)
+                if share == _WHITE and like is None and not is_expr(spec.white) and spec.white == 0:
+                    continue
+                fresh = like is None
+                if fresh and getattr(h, "transform", None) is not None:
+                    raise NotImplementedError(f"a {kind} for what a Transform left on screen: give the shape it turned into one "
+                                              f"when it is made, one that is not seen yet (`P.{type(spec).__name__}("
+                                              f"{'opacity' if kind == 'shadow' else 'strength'}=0)`)")
+                if fresh:
+                    like = _made(h.node, kind, spec, share)
+                else:
+                    have.remove(like)
+                if kind == "glow":
+                    like = _enough(like, _draws(spec.strength, share))
+                    if not later:
+                        like = like._replace(draws=like.draws[:_draws(spec.strength, share)])
+                new.append(like)
+                out += _values(like, spec, None if fresh or whole else changes)
+        for old in have if later else ():  # it fades where it is
+            new.append(old)
+            if kind == "shadow":
+                out.append((old.draws[0], "fill_opacity", (0.0,)))
+                continue
+            size = 0.0 if old.share == _WHITE else next((s.size for s in now if _fixed(s) == old.fixed), None)
+            if size is not None:  # else it went before
+                out.append((old.lengths, "value", (size, 0.0)))
+        new.sort(key=lambda c: (1, 0, 2)[c.share])  # the wide light first
+        said_now, new = (specs, like_these), tuple(new)
+    h.__dict__["_casts"] = {**casts, kind: new}
+    h.__dict__["_said_casts"] = {**said, kind: said_now}
+    _list(h)
+    return out
+

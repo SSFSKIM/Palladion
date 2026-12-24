@@ -8,7 +8,8 @@ the usage status unless it is given the script it means, `run(scene, script=...)
 
     python3 scene.py [--build] [--lint] [--dump] [--sheet] [--storyboard] [--strip A-B] [--render] [--encode] [--all]
                      [--preset NAME] [--size WxH] [--look NAME] [--shutter-angle DEGREES]
-                     [--shutter-steps N] [--sink hardware|readback] [--bits 8|10] [--out DIR]
+                     [--shutter-steps N] [--sink hardware|readback] [--bits 8|10]
+                     [--output-transform NAME] [--out DIR]
                      [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse] [--strict]
                      [--at SECONDS] [--scene NAME]
 
@@ -39,7 +40,8 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
     <stem>.storyboard.md, <stem>.storyboard.<page>.png
                        the storyboard (--storyboard): every picture the scene settles into, twelve
                        cells a page, and for each the texts on screen; then every action with its
-                       time and source line, and lint's findings with the cells that show them
+                       time and source line, and lint's findings with the cells that show them.
+                       With --every SECONDS the pictures are that far apart instead
     <stem>.sheet.png   the contact sheet (--sheet), with <stem>.sheet.png.json naming its frames
     <stem>.strip.png   frames A to B (--strip A-B), at most twelve even ones, each with its frame and
                        time: how something moves
@@ -51,7 +53,9 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        <stem>.mkv, lossless (FFV1, FLAC); and <stem>.mp4.json (or .mkv.json)
                        listing each frame's render key and the chunks they are in. Presets
                        master-1080p and master-4k write HEVC Main 10, whose slow gradients show no
-                       bands, and others 8 bits; --bits says which
+                       bands, and others 8 bits; --bits says which. --output-transform makes it in
+                       Rec.709, "Display P3" or PQ (HDR10) in place of sRGB, in 10 bits; every still and
+                       sheet beside it stays sRGB
     <stem>.vtt         its captions (--encode), from the narration's words; <stem>.mkv.vtt for the .mkv
     report.json        each job's result, diagnostics, timings, and the client's report lines;
                        `builder`: whether the script ran in a fresh Python or in the spare one
@@ -249,6 +253,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
+OUTPUT_TRANSFORMS = ("sRGB", "Rec.709", "Display P3", "PQ")  # palladion/ir/output_transform.h's
 FILM_LOOK = "PALLADION_FILM_LOOK"  # in the environment of a film's scene: the look of one that states none
 
 
@@ -263,6 +268,8 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
     try:
         _size(flags.size)
         _strip(flags.strip)
+        if flags.every and not flags.storyboard:
+            raise ValueError("--every says how far apart the pictures of --storyboard are: give both")
     except ValueError as e:
         p.error(str(e))  # the usage status, before anything is written
     return flags
@@ -277,6 +284,8 @@ def _parser(strict: bool) -> _Parser:
                        ("--render", "raw frames"),
                        ("--encode", "a video"), ("--all", "every artifact")):
         p.add_argument(flag, action="store_true", help=what)
+    p.add_argument("--every", type=_step, default=0, metavar="SECONDS",
+                   help="with --storyboard: a picture each that many seconds, in place of the ones the scene settles into")
     p.add_argument("--strip", default=None, metavar="A-B",
                    help="a sheet of frames A to B, at most twelve even ones: how something moves")
     p.add_argument("--preset", default="preview", help="render preset (default preview)")
@@ -300,6 +309,9 @@ def _parser(strict: bool) -> _Parser:
     p.add_argument("--bits", type=int, choices=(8, 10), default=None,
                    help="of the video's samples (--encode): 10 is HEVC Main 10, for slow gradients without bands and "
                         "players that know it (default: 10 for a master preset, 8 for the others)")
+    p.add_argument("--output-transform", choices=OUTPUT_TRANSFORMS, default=None, metavar="NAME",
+                   help="what the video's samples are (--encode): sRGB (default), Rec.709 (gamma 2.4), 'Display P3' or "
+                        "PQ (HDR10, graphics white at 203 nits); all but sRGB in 10 bits. Stills and sheets are sRGB")
     p.add_argument("--strict", action="store_true",
                    help="lint, and fail on any warning the script does not accept (`# lint: ok CODE why`)")
     p.add_argument("--rehearse", action="store_true",
@@ -381,6 +393,17 @@ def _script_of(flags: argparse.Namespace, script_path: Path) -> dict:
 # The native CLI's bound on a dimension (cpp/daemon/cli `positive`), inside the uint32 that
 # RenderSettings carries.
 SIZE_LIMIT = 1 << 20
+
+
+def _step(text: str) -> float:
+    """`--every SECONDS`, from a tenth of a second to an hour."""
+    try:
+        seconds = float(text)
+    except ValueError:
+        seconds = 0.
+    if not .1 <= seconds <= 3600:
+        raise argparse.ArgumentTypeError(f"takes a number of seconds from 0.1 to 3600, got {text!r}")
+    return seconds
 
 
 def _strip(text: str | None) -> tuple[int, int] | None:
@@ -800,8 +823,10 @@ class Runner:
                                        "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
 
-    def storyboard(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True) -> bool:
-        """`<stem>.storyboard.md`, and the pictures it speaks of, twelve cells a page. An earlier
+    def storyboard(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True,
+                   every: float = 0) -> bool:
+        """`<stem>.storyboard.md`, and the pictures it speaks of, twelve cells a page: those the scene
+        settles into, or one each `every` seconds. An earlier
         run's pages go first: a shorter scene would leave its last ones behind."""
         text = out / f"{package.stem}.storyboard.md"
         pages = re.compile(re.escape(package.stem) + r"\.storyboard\.[0-9]+\.png(\.json)?")
@@ -816,6 +841,7 @@ class Runner:
         J.StoryboardRequestAddPackage(b, pkg)
         J.StoryboardRequestAddPackageHash(b, ph)
         J.StoryboardRequestAddOut(b, o)
+        J.StoryboardRequestAddEvery(b, every)
         b.Finish(J.StoryboardRequestEnd(b))
         payload, dt = self._job("storyboard", bytes(b.Output()), (), "StoryboardReply")
         r = J.StoryboardReply.GetRootAs(payload, 0)
@@ -961,8 +987,8 @@ class Runner:
         return self.frame(package, out, preset, size, at, cache=cache)
 
     def encode(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, narrated: bool,
-               sink: str = "hardware", bits: int | None = None, cache: bool = True, cache_write: bool = False,
-               held: Held | None = None) -> bool:
+               sink: str = "hardware", bits: int | None = None, output_transform: str | None = None, cache: bool = True,
+               cache_write: bool = False, held: Held | None = None) -> bool:
         """The finished video: the native `palladion master`, beside this client's palladiond, which needs
         no Python and does the whole of it (the picture in chunks, the sound, the captions). The report has
         its picture as `encode` and, for a narrated scene, the sound and the join as `master`.
@@ -974,7 +1000,8 @@ class Runner:
         if done is not None:
             t0 = held.began
         else:
-            cmd, env = self._master(package, out, preset, size, sink=sink, bits=bits, cache=cache, cache_write=cache_write)
+            cmd, env = self._master(package, out, preset, size, sink=sink, bits=bits, output_transform=output_transform,
+                                    cache=cache, cache_write=cache_write)
             t0 = time.perf_counter()
             try:
                 done = subprocess.run(cmd, env=env, stdout=subprocess.PIPE,
@@ -1003,13 +1030,15 @@ class Runner:
         return ok
 
     def encode_ahead(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, sink: str = "hardware",
-                     bits: int | None = None, cache: bool = True, cache_write: bool = False) -> Held:
+                     bits: int | None = None, output_transform: str | None = None, cache: bool = True,
+                     cache_write: bool = False) -> Held:
         """Begins `encode`, whose files get their names only when `encode` is called with what this returns."""
-        cmd, env = self._master(package, out, preset, size, sink=sink, bits=bits, cache=cache, cache_write=cache_write)
+        cmd, env = self._master(package, out, preset, size, sink=sink, bits=bits, output_transform=output_transform,
+                                cache=cache, cache_write=cache_write)
         return Held([*cmd, "--hold"], env, package)
 
     def _master(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, sink: str,
-                bits: int | None, cache: bool, cache_write: bool) -> tuple[list[str], dict[str, str]]:
+                bits: int | None, output_transform: str | None, cache: bool, cache_write: bool) -> tuple[list[str], dict[str, str]]:
         """`palladion master`'s command and environment. This process's clients hang up."""
         c = self.connect()
         cmd = [str(c.daemon.with_name("palladion")), "master", str(package), "--json", "--out", str(out),
@@ -1018,6 +1047,7 @@ class Runner:
         if size != (0, 0):
             cmd += ["--size", f"{size[0]}x{size[1]}"]
         cmd += ["--bits", str(bits)] if bits else []
+        cmd += ["--output-transform", output_transform] if output_transform else []
         cmd += ["--package-hash", self.package_hash] if self.package_hash else []
         for flag, value in zip(("--shutter-angle", "--shutter-steps"), self.shutter):
             cmd += [flag, str(value)] if value else []
@@ -1679,7 +1709,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 status = EXIT_ERROR
             if want_sheet and not runner.sheet(package, out / f"{stem}.sheet.png", flags.preset, size, cache=cache):
                 status = EXIT_ERROR
-            if want_storyboard and not runner.storyboard(package, out, flags.preset, size, cache=cache):
+            if want_storyboard and not runner.storyboard(package, out, flags.preset, size, cache=cache, every=flags.every):
                 status = EXIT_ERROR
             if strip and not runner.sheet(package, out / f"{stem}.strip.png", flags.preset, size, cache=cache, run=strip):
                 status = EXIT_ERROR
@@ -1688,7 +1718,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             # A rehearsal's silence is never taken for a delivery, whatever directory it was sent to.
             name = f"{stem}.rehearsal" if "rehearsal" in runner.report else stem
             video = out / f"{name}.{'mkv' if flags.sink == 'readback' else 'mp4'}"
-            if want_encode and not runner.encode(package, video, flags.preset, size, sink=flags.sink, bits=flags.bits, cache=cache,
+            if want_encode and not runner.encode(package, video, flags.preset, size, sink=flags.sink, bits=flags.bits,
+                                                 output_transform=flags.output_transform, cache=cache,
                                                  cache_write=cache and flags.cache_write,
                                                  narrated=_composition(wire).NarrationsLength() > 0):
                 status = EXIT_ERROR

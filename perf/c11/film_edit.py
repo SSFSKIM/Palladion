@@ -190,7 +190,7 @@ def tables(record):
     """The page's, as lines."""
     out = []
     for size, title in zip(film.PRESETS, ("1080p", "4K"), strict=True):
-        columns = [(landing, c) for landing in record for c in COMMANDS]
+        columns = [(landing, c) for landing in record if size in record[landing] for c in COMMANDS]
         out += ["", f"| Seconds, {title}, median (slowest) | " + " | ".join(f"{l}, `{'python3' if c == 'python' else 'palladion preview'}`" for l, c in columns) + " |",
                 "|---"+"|---:"*len(columns)+"|"]
         for kind, label in SAYS.items():
@@ -209,12 +209,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("directory", type=Path, nargs="?", help="where a sitting goes; without it, the page's tables")
     parser.add_argument("--pack", nargs=2, action="append", metavar=("LANDING", "DIRECTORY"), help="write the record anew from these sittings")
+    parser.add_argument("--add", nargs="+", metavar=("LANDING", "DIRECTORY"), help="a landing's sittings into the record as it is")
     parser.add_argument("--size", choices=film.PRESETS, default="1920x1080")
     parser.add_argument("--command", nargs="+", choices=COMMANDS, default=list(COMMANDS))
     args = parser.parse_args()
-    if args.pack:
-        record = {}
-        for landing, directory in args.pack:
+    if args.pack or args.add:
+        record = json.loads(RECORD.read_text()) if args.add else {}
+        for landing, directory in args.pack or [(args.add[0], d) for d in args.add[1:]]:
             taken = json.loads((Path(directory)/"sitting.json").read_text())
             require(taken["complete"], f"{directory} is not complete")
             record.setdefault(landing, {}).setdefault(taken["size"], []).append(taken)

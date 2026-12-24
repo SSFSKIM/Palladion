@@ -1028,6 +1028,7 @@ class Scene:
         or the timeline names and every owner whose node is emitted above one (`_emitted`:
         a part introduced alone hands its whole over, as adding the whole would); then
         refuses a depth an in-world plane would not draw, over the same handles."""
+        from palladion.mobject.effects import tie
         from palladion.mobject.embed import refuse_off_plane
         from palladion.mobject.handle import settling
         from palladion.mobject.membership import reachable
@@ -1072,6 +1073,9 @@ class Scene:
 
             prepare_items(self._timeline_items())
             handles = _emitted(list(self._handles) + self._timeline_handles())  # with what a prepare declared
+            for m in handles:
+                if "_casts" in m.__dict__:
+                    tie(m)
         for m in handles:
             refuse_off_plane(m)
 
