@@ -17,6 +17,7 @@ from .nodes import Node
 
 KINDS = {"number": fb.ColumnKind.Number, "place": fb.ColumnKind.Place, "turn": fb.ColumnKind.Turn, "color": fb.ColumnKind.Color,
          "light": fb.ColumnKind.Light, "whole": fb.ColumnKind.Whole}
+made = False  # whether this process has made a Table: until then no expression has a Column leaf to look for
 ROW, NUMBER = 0xFFFFFFFE, 0xFFFFFFFF  # in place of a component: the row itself, the author's number of it
 
 
@@ -64,12 +65,12 @@ class ColumnTarget:
 
 
 def _frozen(values, width: int | None, what: str) -> np.ndarray:
-    """The numbers of a column, a row each, 32 bits where the author's have 32 or fewer: a copy that nobody changes."""
+    """The numbers of a column, a row each, in 16 or 32 bits where those hold the author's: a copy that nobody changes."""
     a = np.asarray(values)
     if a.dtype.kind not in "biuf":
         raise TypeError(f"{what} holds {a.dtype}, not numbers")
-    a = np.array(a, dtype=np.float32 if a.dtype in (np.float32, np.float16, np.uint8, np.int8, np.uint16, np.int16, np.bool_)
-                 else np.float64, order="C")
+    a = np.array(a, dtype=np.float16 if a.dtype in (np.float16, np.uint8, np.int8, np.bool_) else
+                 np.float32 if a.dtype in (np.float32, np.uint16, np.int16) else np.float64, order="C")
     if a.ndim == 1 and width in (None, 1):
         a = a.reshape(-1, 1)
     if a.ndim != 2 or (width is not None and a.shape[1] != width):
@@ -95,6 +96,8 @@ class Table(Node):
     READS = True
 
     def __init__(self, rows: int, *, numbers=None, step: int = 0, along=None, **kw):
+        global made
+        made = True
         super().__init__(**kw)
         self.rows, self.step = int(rows), int(step)
         self.numbers = None if numbers is None else _rows(numbers, "a table's numbers")
@@ -201,17 +204,62 @@ class Table(Node):
         self.columns = tuple(moved(c) for c in self.columns)
 
 
-def write(emitter, n: Table) -> tuple[int, int]:
-    """The kind of a Table, by the scene's emitter."""
+class Copies(Node):
+    """What its children draw, once for each row of `table` that is there (package.fbs Copies). `place`, `turn`, `size`,
+    `shown` and `which`: the names of the table's columns that say where a copy stands, how it is turned, how large it is,
+    whether it is there and which child it is; None, no column does. A surface below it may have a base_color, metalness,
+    roughness and emission of the copy's row (`table.read(name)`)."""
+
+    KIND = fb.NodeKind.Copies
+    NAMES = ("table",)
+    COLUMNS = ("place", "turn", "size", "shown", "which")
+
+    def __init__(self, table: Table, *children: Node, place: str | None = None, turn: str | None = None, size: str | None = None,
+                 shown: str | None = None, which: str | None = None, **kw):
+        super().__init__(*children, **kw)
+        self.table = table
+        self.by = dict(zip(self.COLUMNS, (place, turn, size, shown, which), strict=True))
+
+
+def tables_in(exprs) -> list[Table]:
+    """The tables of the distinct Column leaves under `exprs`."""
+    seen, stack, out = set(), list(exprs), []
+    while stack:
+        e = stack.pop()
+        if id(e) not in seen and e.has_time:
+            seen.add(id(e))
+            if e.op == Op.Column:
+                out.append(e.owner.table)
+            stack.extend(e.args)
+    return out
+
+
+def _write_copies(emitter, n: Copies) -> tuple[int, int]:
+    names = [c.name for c in n.table.columns]
+    if missing := [name for name in n.by.values() if name is not None and name not in names]:
+        raise ValueError(f"the table has no column {missing[0]!r}: it has {', '.join(names) or 'none'}")
+    b = emitter.b
+    fb.CopiesStart(b)
+    fb.CopiesAddTable(b, emitter.node_index[id(n.table)])
+    for add, name in zip((fb.CopiesAddPlace, fb.CopiesAddTurn, fb.CopiesAddSize, fb.CopiesAddShown, fb.CopiesAddWhich), n.by.values(), strict=True):
+        if name is not None:
+            add(b, names.index(name))
+    return n.KIND, fb.CopiesEnd(b)
+
+
+def _row_list(emitter, a: np.ndarray) -> int:
+    return emitter.resource(emitter._flat_resource(fb.RowListStart, [(fb.RowListAddRows, a)], fb.RowListEnd))
+
+
+def columns_and_samples(emitter, n: Table) -> tuple[list, list]:
+    """What a Table and a SampledField write of their columns and samples."""
     b = emitter.b
     names = [c.name for c in n.columns]
 
     def data(a: np.ndarray) -> int:
-        add = fb.ColumnDataAddSingles if a.dtype == np.float32 else fb.ColumnDataAddDoubles
+        add = {np.dtype(np.float16): fb.ColumnDataAddHalves, np.dtype(np.float32): fb.ColumnDataAddSingles}.get(a.dtype, fb.ColumnDataAddDoubles)
+        a = a.view(np.uint16) if a.dtype == np.float16 else a
         return emitter.resource(emitter._flat_resource(fb.ColumnDataStart, [(add, a.reshape(-1))], fb.ColumnDataEnd))
-
-    def rows(a: np.ndarray) -> int:
-        return emitter.resource(emitter._flat_resource(fb.RowListStart, [(fb.RowListAddRows, a)], fb.RowListEnd))
 
     columns = []
     for c in n.columns:
@@ -235,7 +283,7 @@ def write(emitter, n: Table) -> tuple[int, int]:
         columns.append(fb.ColumnEnd(b))
     samples = []
     for s in n.samples:
-        there = None if s.rows is None else rows(s.rows)
+        there = None if s.rows is None else _row_list(emitter, s.rows)
         held = [data(s.values[c.name]) for c in n.columns if c.name in s.values]
         fb.TableSamplesStartValuesVector(b, len(held))
         for r in reversed(held):
@@ -247,9 +295,18 @@ def write(emitter, n: Table) -> tuple[int, int]:
         fb.TableSamplesAddValues(b, values)
         fb.TableSamplesAddCount(b, s.count)
         samples.append(fb.TableSamplesEnd(b))
+    return columns, samples
+
+
+def write(emitter, n: Table | Copies) -> tuple[int, int]:
+    """The kind of a Table or of a Copies, by the scene's emitter."""
+    if isinstance(n, Copies):
+        return _write_copies(emitter, n)
+    b = emitter.b
+    columns, samples = columns_and_samples(emitter, n)
     columns = emitter.vector(fb.TableStartColumnsVector, columns)
     samples = emitter.vector(fb.TableStartSamplesVector, samples)
-    numbers = None if n.numbers is None else rows(n.numbers)
+    numbers = None if n.numbers is None else _row_list(emitter, n.numbers)
     along = None if n.along is None else emitter.expr_ref((n.along,))
     fb.TableStart(b)
     fb.TableAddRows(b, n.rows)

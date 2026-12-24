@@ -132,6 +132,21 @@ Params package_params(const scene::ShaderCall& c, const ShaderPasses& passes) {
   return p;
 }
 
+namespace {
+// The caller that takes two views for a shutter takes one where only light changes in it: under the mean of its steps,
+// which is what their pictures would add up to, or as it is in the middle where a lamp turns or moves. Not under an
+// overlay that changes too: what it covers at a step is of that step's light (I4).
+bool lamps_only(const scene::FrameDescription& d, const TodayRoots& roots) {
+  return roots.two_views && !roots.ids && scene::scene3_steps(d) > 1 && scene::moving_steps(d) == 1 && d.overlay.size() <= 1;
+}
+}  // namespace
+
+Views views_of(const scene::FrameDescription& d, const TodayRoots& roots) {
+  const std::size_t steps = scene::scene3_steps(d);
+  if (steps == 1 || lamps_only(d, roots)) return Views::One;
+  return looked_up(d, roots) && (!roots.lit || roots.wide[0]) ? Views::Two : Views::Each;
+}
+
 void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::optional<NodeRef> ids) {
   // One node per output asked for; the cache write roots the rgba8 node, the frames output's when both are asked (one
   // node: equal hashes merge).
@@ -148,19 +163,6 @@ bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
   return (steps == 2 || (steps >= 4 && steps % 4 == 0)) && scene::moving_steps(d) > 1 && (over < 3 || over == 4 || over == 8);
 }
 
-namespace {
-// A caller that takes two views for a shutter takes one where only light changes in it: under the mean of its steps,
-// which is what their pictures would add up to, or as it is in the middle where a lamp turns or moves. Not under an
-// overlay that changes too: what it covers at a step is of that step's light (I4).
-bool lamps_change_alone(const scene::FrameDescription& d, const TodayRoots& roots) {
-  return roots.two_views && !roots.ids && d.overlay.size() <= 1 && scene::scene3_steps(d) > 1 && scene::moving_steps(d) == 1;
-}
-}  // namespace
-
-bool one_view(const scene::FrameDescription& d, const TodayRoots& roots) {
-  return d.scene3 && (scene::scene3_steps(d) == 1 || lamps_change_alone(d, roots));
-}
-
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots,
                         std::span<const LayeredStep> layered, std::span<const Params> pictures, const Params* drawn,
                         const PassesOf& passes, const WorldInputs* world) {
@@ -171,15 +173,35 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // The 3D view: one node, or one per step when anything 3D varies inside the shutter.
   const bool has3d = !s3.runs.empty() || !s3.cards.empty() || scene::lit(s3);
   const std::size_t all = has3d ? scene::scene3_steps(d) : 1;
-  const bool lamps_alone = has3d && lamps_change_alone(d, roots);
+  const bool lamps_alone = has3d && lamps_only(d, roots);
   const std::size_t light = scene::only_dims(s3) ? all : all / 2;
   const std::size_t steps3 = lamps_alone ? 1 : all;
   std::vector<std::optional<NodeRef>> v3(steps3);
-  const std::vector<Input> surfaces = formula_surfaces(b, s3);
+  std::vector<Input> surfaces = formula_surfaces(b, s3);
+  if (std::ranges::any_of(s3.runs, [](const scene::Scene3::Placed& p) { return p.run->copied; })) {
+    if (!roots.copies) throw std::invalid_argument("copies of things in 3D: who made this frame's graph draws none");
+    surfaces.push_back(Input::of(roots.copies(b)));
+  }
   std::vector<Input> cards;
   for (const Params& p : pictures) cards.push_back(Input::of(b.add("engine.layer2d", p)));
   if (drawn) cards.push_back(Input::of(b.add("engine.cards2d", *drawn)));
-  const bool pair = looked_up(d, roots) && (!roots.lit || roots.wide[0]);
+  const bool pair = has3d && views_of(d, roots) == Views::Two;
+  const auto params = [&](const scene::ShaderCall& c) { return package_params(c, passes ? passes(c) : ShaderPasses{}); };
+  // A texture that a shader makes reads those that others make for it, in the order of its fields.
+  std::function<std::vector<Input>(const scene::ShaderCall&)> made = [&](const scene::ShaderCall& c) {
+    std::vector<Input> all;
+    for (const scene::ShaderCall::Texture& t : c.textures)
+      if (t.made) all.push_back(Input::of(b.add(package_texel_kind(t.made->format), params(*t.made), {made(*t.made)})));
+    return all;
+  };
+  // What the package's shaders make of the surfaces that wear one, of a view and its surfaces: for the last port of what lights it.
+  const auto worn = scene::material_calls(s3);
+  const auto materials = [&](const char* kind, const Params& what, NodeRef seen) {
+    std::vector<Input> textures;
+    for (const auto& c : worn)
+      for (Input& i : made(*c)) textures.push_back(std::move(i));
+    return std::vector<Input>{Input::of(b.add(kind, what, {surfaces, {Input::of(seen)}, std::move(textures)}))};
+  };
   // What says how much of the light arrives at a view's surfaces. Of a pair's, each lamp is asked at every moment of the
   // shutter; the light from all round as the view's own step has it.
   // `taken`: where a pair's first view leaves what its second one takes from.
@@ -223,11 +245,13 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
       const Params what{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
-      const bool clean = roots.edges && one_view(d, roots) && registry.kind(roots.lit ? "engine.lit3d.clean" : "engine.view3d.clean");
+      std::string kind = !roots.lit ? "engine.view3d" : worn.empty() ? "engine.lit3d" : "engine.lit3d.materials";
+      const bool clean = roots.edges && steps3 == 1 && registry.kind(kind + ".clean");
+      if (clean) kind += ".clean";
       Params drawn_by = what;
       if (clean) drawn_by.push_back(Value::u32(std::uint32_t(view.look)));
       if (!roots.lit) {
-        v3[k] = b.add(clean ? "engine.view3d.clean" : "engine.view3d", drawn_by, {surfaces, cards});
+        v3[k] = b.add(kind, drawn_by, {surfaces, cards});
         continue;
       }
       const NodeRef seen = b.add("engine.surfaces", what, {surfaces});
@@ -235,7 +259,9 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       auto [shares, around] = arriving(seen, step, lamps_alone);
       std::array<std::vector<Input>, 3> front;
       if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", what, step, lamps_alone);
-      v3[k] = b.add(clean ? "engine.lit3d.clean" : "engine.lit3d", drawn_by, {surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(front[0]), std::move(front[1]), std::move(front[2])});
+      std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(front[0]), std::move(front[1]), std::move(front[2])};
+      if (!worn.empty()) of.push_back(materials("engine.materials", what, seen));
+      v3[k] = b.add(kind, drawn_by, std::move(of));
     }
 
   // The overlay: one node per step with draws (equal hashes become one node).
@@ -307,8 +333,9 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr) {
       auto [shares, around] = arriving(seen, step, true, taken);
       shaded = shaded || !shares.empty() || !around.empty();
-      return Input::of(b.add("engine.lit3d.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)},
-                             {surfaces, {Input::of(seen)}, std::move(shares), std::move(around)}));
+      std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around)};
+      if (!worn.empty()) of.resize(7), of.push_back(materials("engine.materials.wide", what(step), seen));
+      return Input::of(b.add(worn.empty() ? "engine.lit3d.wide" : "engine.lit3d.materials.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, std::move(of)));
     };
     // What is transparent in a view, by itself; `opened`: the tiles it is drawn in, or none for all.
     const bool layered = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
@@ -338,19 +365,11 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   } else if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),
                                     Value::of(s3.hash), Value::u32(std::uint32_t(steps3))},
-                 {surfaces, std::move(overlay_in)});
+                 {surfaces, std::move(overlay_in), cards});
   } else {
     comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size), look},
                  {std::move(view_in), std::move(overlay_in)});
   }
-  const auto params = [&](const scene::ShaderCall& c) { return package_params(c, passes ? passes(c) : ShaderPasses{}); };
-  // A texture that a shader makes reads those that others make for it, in the order of its fields.
-  std::function<std::vector<Input>(const scene::ShaderCall&)> made = [&](const scene::ShaderCall& c) {
-    std::vector<Input> all;
-    for (const scene::ShaderCall::Texture& t : c.textures)
-      if (t.made) all.push_back(Input::of(b.add(package_texel_kind(t.made->format), params(*t.made), {made(*t.made)})));
-    return all;
-  };
   NodeRef shown = comp;
   for (const auto& e : d.effects)
     shown = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, params(*e), {{Input::of(shown)}, made(*e)});

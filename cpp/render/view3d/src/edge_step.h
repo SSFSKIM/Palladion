@@ -62,7 +62,7 @@ void judge(graph::Judgement&, std::span<const std::byte> counts, U first);
 /// The pipelines, one after another in the executable: near, apart, name, areas, crowd, shade and, for a frame with cards
 /// or with light from all round, shade again. The modules are of a library of their own, as are the resolves with ranges.
 inline constexpr U kPipelines = 7;
-void add_pipelines(graph::Executable&, bool lit);
+void add_pipelines(graph::Executable&, bool lit, bool materials);
 std::shared_ptr<const gpu::ShaderModule> with_ranges(const std::shared_ptr<const gpu::ShaderModule>& resolve);
 /// `frame`: the bytes of the records before abi::EdgeFrame. `around`: with light from all round. The pipelines are kPipelines of them.
 void record(graph::RecordContext&, U pass, const Own&, std::uint64_t frame, std::span<gpu::Pipeline* const>, bool around);

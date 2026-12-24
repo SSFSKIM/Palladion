@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "palladion/eval/copies.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lights.h"
@@ -82,6 +83,7 @@ struct Context {
   std::uint32_t params = 0;  // the domain parameters an ExprRef here may read
   std::uint32_t components = 0;  // inside a Track: its property's component count
   bool of_row = false;    // a Column's formula: a Column leaf may stand here
+  bool of_property = false;  // the value a node states of a property
   bool captures = false;  // a ProgressClip's value, a WarpClip's map or a StepClip's step: a captured read may stand here
 
   /// "field.field[item].field<Member>"
@@ -118,7 +120,7 @@ class WalkPlan {
     std::vector<const Table*> members;           // Union: by type; null for one that leads to no expression
     std::optional<std::uint32_t> params;         // the parameters this field defines
     bool with_components = false;                // and the property's components
-    bool of_row = false, captures = false;
+    bool of_row = false, of_property = false, captures = false;
     std::string sink;
   };
   struct Table {
@@ -224,6 +226,7 @@ class WalkPlan {
       if (t.name == "ProgressClip" && field == "value") out.params = 2, out.with_components = out.captures = true;
       if (t.name == "WarpClip" && field == "map") out.params = 3, out.captures = true;  // progress, x, y
       if (t.name == "Column" && field == "formula") out.params = 2, out.of_row = true;  // the row, its author's number
+      if (t.name == "Property" && field == "value") out.of_property = true;
       // Progress, the previous sample's components, elapsed seconds, the frame period (C3 AD13).
       if (t.name == "StepClip" && field == "step") out.params = 3, out.with_components = out.captures = true;
       t.fields.push_back(std::move(out));
@@ -271,7 +274,7 @@ void walk(const WalkPlan::Table& o, const flatbuffers::Table& t, Context ctx, co
     if (!c.sink && !f.sink.empty()) c.sink = &f.sink;
     if (f.params) c.params = *f.params + (f.with_components ? ctx.components : 0);
     c.captures = c.captures || f.captures;
-    c.of_row = f.of_row;
+    c.of_row = f.of_row, c.of_property = f.of_property;
     switch (f.kind) {
       case WalkPlan::Field::Kind::Table: walk(*f.table, *held, c, visit); break;
       case WalkPlan::Field::Kind::Tables: {
@@ -467,6 +470,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::BlurSigma: return kind != schema::NodeKind::SoftPicture;
     case schema::PropertyId::ShaderElement: return kind != schema::NodeKind::ShaderValue;
     case schema::PropertyId::ShaderReach: return kind != schema::NodeKind::Shader;
+    case schema::PropertyId::SampleTime: return kind != schema::NodeKind::SampledField;
     case schema::PropertyId::FieldOffset:
     case schema::PropertyId::FieldSoftness: return kind != schema::NodeKind::FieldPaint;
     case schema::PropertyId::FieldWeight: return kind != schema::NodeKind::FieldSet;
@@ -554,9 +558,9 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              id == P::EdgeSoftness ? " is an Edge's or an EdgePlace's" : " is an Edge's, a LinearGradient's or a RadialGradient's", "");
       continue;
     }
-    if (id == P::ShaderElement || id == P::ShaderReach) {
+    if (id == P::ShaderElement || id == P::ShaderReach || id == P::SampleTime) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
-             id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : " is a Shader's", "");
+             id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : id == P::ShaderReach ? " is a Shader's" : " is a SampledField's", "");
       continue;
     }
     if (id == P::StopOffset || id == P::GradientFrom || id == P::GradientTo) {
@@ -2554,6 +2558,7 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::Edge:
       case schema::NodeKind::EdgePlace:
       case schema::NodeKind::Table:
+      case schema::NodeKind::SampledField:
       case schema::NodeKind::FlexContainer:
       case schema::NodeKind::GridContainer:
         break;
@@ -2740,6 +2745,8 @@ class Constants {
       for (std::uint32_t& o : n.args) o = remap_[o];
       if (n.op == ExprOp::Sampled)
         if (auto it = graph_.tables.find(n.resource); it != graph_.tables.end()) sub.tables.insert(*it);
+      if (n.op == ExprOp::Field)
+        if (auto it = graph_.fields.find(n.index); it != graph_.fields.end()) sub.fields.insert(*it);
       sub.nodes.push_back(std::move(n));
     }
     std::vector<std::uint32_t> outs;
@@ -3054,6 +3061,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_lights(pkg, diagnostics) && members;
   members = check_shaders(pkg, diagnostics) && members;
   members = check_tables(pkg, diagnostics) && members;
+  members = check_fields(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;
   members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)
@@ -3076,6 +3084,8 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
     return false;
   }
   if (!check_column_reads(pkg, graph, diagnostics)) return false;
+  std::vector<std::int32_t> copied;  // by node: the Copies above it
+  if (!check_copies(pkg, graph, diagnostics, copied)) return false;
   // Binding times through reads (reads.h), and the order they need: a cycle of
   // reads is EXPR_READ_CYCLE.
   auto through = facts_through_reads(pkg, graph, to.facts, diagnostics);
@@ -3129,7 +3139,10 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
                            "], a captured read, which is taken at a clip's start: valid only in a ProgressClip's "
                            "value, a WarpClip's map or a StepClip's step");
       }
-    if (!holds_column.empty() && !ctx.of_row)
+    // A value of what is copied may be of the copy's row, and of others beside it (check_copies).
+    const bool of_a_copy = !holds_column.empty() && ctx.of_property && ctx.node >= 0 && copied[std::size_t(ctx.node)] >= 0 &&
+                           std::ranges::any_of(outputs, [&](std::uint32_t o) { return holds_column[o] & 2; });
+    if (!holds_column.empty() && !ctx.of_row && !of_a_copy)
       for (std::uint32_t o : outputs) {
         if (!holds_column[o]) continue;
         const bool none = holds_column[o] & 2;

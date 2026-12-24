@@ -427,6 +427,7 @@ struct PassTemplate {
   /// its kernel reads it; only passes that name a slot as their table use it, and CPU work never sees it (CpuContext).
   /// A Compute, Render or Native pass. In the plan's print. Absent (Sizes::absent), it gives the pass no row.
   std::optional<std::uint32_t> table;
+  std::uint32_t tile_width = 0, tile_height = 0;  // a Render pass with a tile stage (gpu::PassDecl::tileWidth)
   bool operator==(const PassTemplate&) const = default;
 };
 
@@ -963,6 +964,11 @@ struct Pointwise {
 };
 
 /// The functions of an implementation or a fused form.
+/// One pipeline of an implementation, of any of the layer's three kinds.
+using PipelineDesc = std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc, gpu::TilePipelineDesc>;
+/// Made on `device`; null with an error counted there where it refuses it.
+std::shared_ptr<gpu::Pipeline> make_pipeline(gpu::Device& device, const PipelineDesc& desc);
+
 struct Executable {
   /// The plan fragment. For a single node `shapes` holds one shape; for a fused form, one per chain link.
   std::function<Fragment(std::span<const NodeShape> shapes, const PlanContext&)> plan;
@@ -1030,7 +1036,7 @@ struct Executable {
   /// Every pipeline its record callbacks use, each from one of `modules` (checked when it is registered). An Owner has
   /// them made for a device, before its frames or beside them (Pipelines::warm, begin), and they are handed to `record`
   /// in this order (RecordContext::pipelines).
-  std::vector<std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>> pipelines;
+  std::vector<PipelineDesc> pipelines;
 };
 
 /// The forms an implementation writes and reads. The members of one identity group declare equal forms.

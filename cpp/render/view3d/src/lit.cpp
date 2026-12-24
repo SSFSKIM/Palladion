@@ -52,11 +52,11 @@ struct Round {  // LitRound there
 struct Lit {
   Bytes camera = 0;
   U lamps = 0, kinds = 0;
-  float depth[2]{};
   Surfaces surfaces;
   LampShares shares;
   Round around;
-  U pad[2]{};
+  U material_room = 0, pad = 0;                 // records of the next
+  Bytes material_rest = 0, material_first = 0;  // an address, a handle
 };
 static_assert(sizeof(Lit) == kLitWords * sizeof(Bytes));
 struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces)
@@ -71,10 +71,10 @@ constexpr U kFront = 1u << 8;  // of Lit::kinds: its class 0, and the next bit i
 std::vector<U> classes(const FrameData& f) {
   std::vector<U> out;
   for (const U glass : {0u, 1u})
-    if (f.front(glass != 0).count) out.push_back(glass);
+    if (f.front(glass != 0).count || f.front_copies(glass != 0)) out.push_back(glass);
   return out;
 }
-constexpr U kSeen[] = {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}, kShare[] = {LampSharesLight, LampSharesRest}, kRound[] = {AroundLightPart, AroundA, AroundB, AroundRest};
+constexpr U kSeen[] = {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}, kShare[] = {LampSharesLight, LampSharesRest}, kRound[] = {AroundLightPart, AroundA, AroundB, AroundRest}, kMade[] = {MaterialsFirst, MaterialsRest};
 
 void read(PassTemplate& pass, const NodeShape& node, U port, std::span<const U> components, U stage) {
   if (port >= node.inputs.size()) return;  // engine.lit3d.wide's has no fifth
@@ -88,6 +88,7 @@ void uses(PassTemplate& pass, const NodeShape& node) {
   seen_uses(pass, node);
   read(pass, node, Shares, kShare, gpu::kStageCompute);
   read(pass, node, AllRound, kRound, gpu::kStageCompute);
+  read(pass, node, Materials, kMade, gpu::kStageCompute);
 }
 void front_uses(PassTemplate& pass, const NodeShape& node, U stage) {
   read(pass, node, Front, kSeen, stage);
@@ -154,9 +155,6 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   lit.camera = camera, lit.lamps = f.view3d.lights;
   if (has_panel(*f.source->scene3)) lit.kinds |= 1u << light::kRectangle;
   if (!f.view3d.around.empty()) lit.kinds |= 1u << light::kSky;
-  const auto& cameras = f.source->view->steps;
-  const auto& eye = cameras[std::min<std::size_t>(c.nodes.front()->params[2].u, cameras.size() - 1)];
-  std::ranges::copy(raster_depth(eye), lit.depth);
   const auto& in = c.nodes.front()->inputs;
   const auto surfaces = [&](U port, U k) {
     return Surfaces{e.address(use(port, k, SurfacesRest)), e.handle(use(port, k, SurfacesK)), e.handle(use(port, k, SurfacesS)), e.handle(use(port, k, SurfacesMore))};
@@ -180,6 +178,11 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   if (!in.at(Seen).empty()) lit.surfaces = surfaces(Seen, 0);
   lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
   if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
+  // A kind that has these ports and others of its own (engine.shutter's glass) has something else there.
+  if (in.size() > Materials && !in[Materials].empty() && c.nodes.front()->kind->inputs[Materials].name == kMaterialsPort) {
+    const U rest = use(Materials, 0, MaterialsRest);
+    lit.material_rest = e.address(rest), lit.material_first = e.handle(use(Materials, 0, MaterialsFirst)), lit.material_room = U(bytes_of(rest) / 16);
+  }
   std::vector<Bytes> words(head_words(*c.nodes.front()));
   if (const U fronts = in.size() > Front ? U(in[Front].size()) : 0) {
     FrontLit front;
@@ -218,6 +221,11 @@ void register_lit_kind(Registry& r) {
   b = a, b.name = "open 2";
   others.name = "rest", others.kind = gpu::SlotKind::Bytes, others.record_bytes = kAroundBytes, others.defined_by = "light";
   require(r.add_form({.id = kAroundForm, .components = {first, a, b, others}, .rounding = "", .lies_as_inputs = true}, &error));
+  Component made;
+  made.name = "first", made.format = gpu::Format::RGBA32Uint, made.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
+  Component made_others;
+  made_others.name = "rest", made_others.kind = gpu::SlotKind::Bytes, made_others.record_bytes = 16, made_others.defined_by = "first";
+  require(r.add_form({.id = kMaterialsForm, .components = {made, made_others}, .rounding = "", .lies_as_inputs = true}, &error));
   NodeKind k;
   k.id = kLit;
   k.stage = view->stage, k.conversion = view->conversion;
@@ -231,12 +239,19 @@ void register_lit_kind(Registry& r) {
   k.inputs = {view->inputs.at(0), seen, shares, around, front, front_shares, front_around};
   k.params = view->params, k.output = view->output;
   k.ids = view->ids, k.reuse = view->reuse;
-  NodeKind wide = k, clean = k;
+  PortDecl materials;
+  materials.name = lit_step::kMaterialsPort, materials.list = true;
+  if (const NodeKind* of = r.kind(kClean))
+    for (const bool made : {false, true}) {
+      NodeKind clean = k;
+      clean.id = made ? kMaterialLitClean : kLitClean, clean.params = of->params;
+      if (made) clean.inputs.push_back(materials);
+      require(r.add_kind(std::move(clean), &error));
+    }
+  NodeKind wide = k, shaded = k;
   require(r.add_kind(std::move(k), &error));
-  if (const NodeKind* of = r.kind(kClean)) {
-    clean.id = kLitClean, clean.params = of->params;
-    require(r.add_kind(std::move(clean), &error));
-  }
+  shaded.id = kMaterialLit;
+  shaded.inputs.push_back(materials);
   const NodeKind* surfaces = r.kind(kWideSurfaces);
   wide.id = kWideLit;
   wide.stage = surfaces->stage, wide.conversion = surfaces->conversion;
@@ -246,7 +261,20 @@ void register_lit_kind(Registry& r) {
   lit_as.name = "light", lit_as.type = ParamType::U32;
   wide.params.push_back(lit_as);
   wide.ids = false, wide.reuse = surfaces->reuse;
+  NodeKind shaded_wide = wide;
   require(r.add_kind(std::move(wide), &error));
+  shaded_wide.id = kWideMaterialLit;
+  shaded_wide.inputs = shaded.inputs;
+  require(r.add_kind(std::move(shaded), &error));
+  require(r.add_kind(std::move(shaded_wide), &error));
+  for (const bool wide_view : {false, true}) {
+    NodeKind m = *r.kind(wide_view ? kWideSurfaces : kSurfaces);
+    m.id = wide_view ? kWideMaterials : kMaterials;
+    PortDecl textures;
+    textures.name = "textures", textures.list = true;
+    m.inputs = {view->inputs.at(0), seen, textures};
+    require(r.add_kind(std::move(m), &error));
+  }
 }
 
 }  // namespace palladion::render::view3d

@@ -503,7 +503,7 @@ TEST_F(PackageTest, ASharpFramesEdgesAreCleanedOnVulkan) {
   };
   const auto samples = [](schema::PresetT& p) {
     for (auto& line : p.class_preferences)
-      if (line->node == view3d::kClean || line->node == view3d::kLitClean) line->implementations = {view3d::edge_group(0)};
+      if (view3d::cleans(line->node)) line->implementations = {view3d::edge_group(0)};
   };
   EXPECT_EQ(kind_of(cls, false), view3d::kClean);
   EXPECT_EQ(kind_of(cls, true), view3d::kLitClean);
@@ -538,6 +538,22 @@ TEST_F(PackageTest, TheLightFromAllRoundIsInTheGraphOfADeviceWithRays) {
       EXPECT_EQ(without, "");
       EXPECT_TRUE(there.contains(c == cls ? view3d::kClean : "engine.view3d") && !there.contains("engine.lit3d") && !there.contains(view3d::kLitClean));
     }
+    if (kind == schema::LightKind::Fill) continue;
+    p.pkg->composition->nodes.back()->kind.AsLight()->casts_shadows = false;
+    const auto [open, plain] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
+    EXPECT_EQ(open, "");
+    for (const char* one : {"engine.sky_light", "engine.key_light", "engine.sky_now", "engine.lit3d"}) EXPECT_FALSE(plain.contains(one)) << one;
+    // Beside panels, of which one casts, it is a light of the lit way's.
+    for (const bool casts : {true, false}) {
+      const auto panel = p.light(0, schema::LightKind::Rectangle);
+      auto& of = *p.pkg->composition->nodes[panel]->kind.AsLight();
+      of.width = of.height = 1, of.casts_shadows = casts;
+      p.base(panel, schema::PropertyId::Power, eval::test::constant({500}));
+    }
+    const auto [beside, lit] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
+    EXPECT_EQ(beside, "");
+    for (const char* one : {"engine.lamp_shares", "engine.lit3d"}) EXPECT_TRUE(lit.contains(one)) << one;
+    for (const char* one : {"engine.sky_light", "engine.key_light", "engine.sky_now"}) EXPECT_FALSE(lit.contains(one)) << one;
   }
 }
 

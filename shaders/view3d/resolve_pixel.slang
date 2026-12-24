@@ -7,7 +7,6 @@
 #ifdef VIEW_IDS
 #ifdef VIEW_LIT
 #include "lit.slang"
-static float litDepth;  // of the pixel in hand
 #endif
 #if defined(VIEW_RANGES) || defined(VIEW_EDGES)
 float ocioTableAt(uint i) { return ((float*)(gRes.edges + 1))[gRes.edges->tables + i]; }
@@ -20,7 +19,7 @@ void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
     float4 c[4];
 #ifdef VIEW_LIT
     uint draw;
-    litSamples(gRes.shaded, p, gScene.step[0].background.rgb, c, draw, litDepth);
+    litSamples(gRes.shaded, p, gScene.step[0].background.rgb, c, draw);
     front = draw != 0u ? (draw - 1u) << 16 : kNoDraw;
 #else
     uint id[4];
@@ -112,11 +111,6 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
 #ifndef VIEW_EDGES  // its pixels keep the entity and the depth they have
     if (gRes.entities != nullptr && !(again && front == kNoDraw))
         ENTITY.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
-#ifdef VIEW_LIT
-    if (!again) gRes.outDepth.Store(p, litDepth);
-#else
-    if (!again) gRes.outDepth.Store(p, loadMS(gRes.opaqueDepth, p, 0));
-#endif
 #endif
 }
 #endif

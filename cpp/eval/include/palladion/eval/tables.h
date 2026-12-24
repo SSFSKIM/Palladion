@@ -1,7 +1,8 @@
-// Tables of rows (package.fbs Table): what a package may state of one, and what a row holds at an instant. This is the
-// definition of a table's values, in 64 bits, for one row at a time: what a label or a camera that follows a row reads,
+// Tables of rows (package.fbs Table), and the grids that are tables of their places (SampledField): what a package may state
+// of one, and what a row holds at an instant. This is the definition of a table's values, in 64 bits, for one row at a time: what a label or a camera that follows a row reads,
 // and what the GPU's own mixing of every row is tested against.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -9,6 +10,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
@@ -25,17 +27,60 @@ inline constexpr std::uint32_t kRowItself = 0xFFFFFFFEu, kRowNumber = 0xFFFFFFFF
 /// Every Table node by what it says of itself, its columns and its samples (TABLE_INVALID). What the resources hold is
 /// table_data_problem's, and what expressions read of it check_column_reads'.
 bool check_tables(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
-/// Composition.column_reads, and the Column leaves of columns' formulas: that each reads a column there is, that one without
-/// a row stands in a formula of its own table, and that no column is worked out from itself. `graph` is a valid one's.
+/// Composition.column_reads, and the leaves that read them: that each reads a column there is, a Column a Table's and a Field
+/// a SampledField's at as many places as it has axes, that a Column without a row stands in a formula of its own table, and
+/// that no column is worked out from itself. `graph` is a valid one's.
 bool check_column_reads(const schema::ScenePackage& package, const Graph& graph, ir::Diagnostics& diagnostics);
 /// What is wrong with the resources of a table, the first thing found; empty for none.
 std::string table_data_problem(const schema::Table& table, const PackageResources& resources);
+
+/// Every SampledField node by what it says of itself (FIELD_INVALID), as check_tables does.
+bool check_fields(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+/// Whether one field's record is one that check_fields passes; its numbers are field_data_problem's.
+bool field_well_formed(const schema::SampledField& field);
+/// What is wrong with the resources of one, the first thing found; empty for none.
+std::string field_data_problem(const schema::SampledField& field, const PackageResources& resources);
+/// How many places its grid has: the product of its axes' counts.
+std::uint32_t places(const schema::SampledField& field);
+
+/// How one sample of a grid's column lies in a texture, for whoever reads it on a GPU (shaders/package/palladion/shader.slang
+/// Grid): along one or two axes as it is, an axis longer than a texture in pieces beside the other; along three each plane of the third
+/// after the last, `across` of them beside one another.
+struct GridTexture {
+  static constexpr std::uint32_t kMost = 16384;  // texels a side, on every device
+  std::array<std::uint32_t, 3> count{1, 1, 1};
+  std::uint32_t across = 1;
+  std::uint32_t width = 1, height = 1;
+
+  /// None where it is larger than a texture.
+  static std::optional<GridTexture> of(const schema::SampledField& field);
+  /// Of counts that one was found for.
+  static GridTexture of(const std::array<std::uint32_t, 3>& count);
+  std::array<std::uint32_t, 2> texel(std::uint32_t x, std::uint32_t y, std::uint32_t z) const {
+    if (count[2] > 1) return {x + count[0] * (z % across), y + count[1] * (z / across)};
+    return {x % kMost + count[0] * (y / kMost), y % kMost + count[1] * (x / kMost)};
+  }
+};
+
+/// A float of 16 bits.
+float half_value(std::uint16_t bits);
+
+/// What a table and a grid have alike.
+struct RowSource {
+  std::uint32_t rows = 0;
+  const schema::ResourceRef* numbers = nullptr;
+  const flatbuffers::Vector<flatbuffers::Offset<schema::Column>>* columns = nullptr;
+  const flatbuffers::Vector<flatbuffers::Offset<schema::TableSamples>>* samples = nullptr;
+  std::int64_t step = 0;
+};
 
 /// The constants and samples of a table. It keeps views of the package's resources, which outlive it.
 class RowTable {
  public:
   /// Of a table that passed check_tables and table_data_problem.
   RowTable(const schema::Table& table, const PackageResources& resources);
+  /// Of a grid that passed check_fields and field_data_problem: a row is a place, the first axis' the fastest.
+  RowTable(const schema::SampledField& field, const PackageResources& resources);
 
   /// Where a moment lies along the samples: at sample k, or on the way from k to the next, `share` of it.
   struct Moment {
@@ -44,12 +89,38 @@ class RowTable {
   };
   /// The moment `flicks` along the samples.
   Moment at(std::int64_t flicks) const;
+  /// The one `s` seconds along them, to the nearest flick, so that a sample asked for by its time is itself.
+  Moment after(double s) const;
+  double seconds() const;  // from one sample to the next
 
   std::uint32_t rows() const { return rows_; }
+  bool sampled(std::uint32_t column) const { return columns_[column].sampled != kNone; }
+  /// Where one sample of a column that has every row lies in the package, or a constant column (`k` is not read).
+  enum class Width : std::uint8_t { Half, Single, Double };
+  struct Part {
+    ir::Hash hash;               // of its values
+    std::uint32_t resource = 0;  // a ColumnData
+    std::uint64_t first = 0;     // its first number there
+    Width width = Width::Single;
+  };
+  Part part(std::uint32_t column, std::uint32_t k) const;
+  /// Whether all its values there are 0; of a sampled column.
+  bool zero(std::uint32_t column, std::uint32_t k) const { return slice(columns_[column], k).zero; }
   std::uint32_t number(std::uint32_t row) const { return numbers_.empty() ? row : numbers_[row]; }
   bool there(std::uint32_t row, Moment m) const { return samples() == 0 || place(m.k, row) != kNone; }
   /// The values of a Constant or a Sampled column at a row that is there, as many as it is wide.
   void value(std::uint32_t column, std::uint32_t row, Moment m, std::span<double> out) const;
+
+  struct Numbers {  // a ColumnData's
+    const float* f = nullptr;
+    const double* d = nullptr;
+    const std::uint16_t* h = nullptr;
+    std::uint32_t resource = 0;
+    double operator[](std::size_t i) const { return f ? double(f[i]) : d ? d[i] : double(half_value(h[i])); }
+  };
+  std::uint32_t samples() const { return samples_; }
+  /// The numbers of sample k of a column that has every row, or of a constant one: each row's after another.
+  Numbers sample(std::uint32_t column, std::uint32_t k) const;
 
   /// What decides the values of such a column at a moment, and nothing else: the constants, or the values of the samples it
   /// lies between and its share of the way. An edit of one sample changes the keys beside it alone, and where nothing
@@ -60,24 +131,39 @@ class RowTable {
   ir::Hash rows_key(Moment m) const;
   ir::Hash numbers_key() const { return numbers_key_; }
 
+  // What a GPU is given of it, in 32 bits: the constants, or a sample, of a column, and which rows a sample has.
+  bool all_there(std::uint32_t k) const { return samples_ == 0 || entry(k).all; }
+  bool ever_absent() const;  // a sample lacks a row
+  std::span<const std::uint32_t> numbers() const { return numbers_; }  // empty: 0, 1, 2, ...
+  std::uint32_t rate(std::uint32_t column) const { return columns_[column].rate; }
+  /// Where a Place column's values are counted from in 32 bits: the middle of all that it ever holds, to the nearest 64;
+  /// 0 for any other's.
+  const std::array<double, 3>& origin(std::uint32_t column) const { return columns_[column].origin; }
+  /// The values of a sample of a column, or of its constants, less its origin, a row that is there after another.
+  /// A constant column's one part is that of any `k`.
+  std::size_t part_size(std::uint32_t column, std::uint32_t k) const;  // how many numbers
+  void part(std::uint32_t column, std::uint32_t k, std::span<float> out) const;
+  ir::Hash part_key(std::uint32_t column, std::uint32_t k) const;
+  /// Of a sample that lacks rows, where each stands in it: for every 32 rows their bits and how many are there before them.
+  std::size_t places_size() const { return 2 * ((std::size_t(rows_) + 31) / 32); }
+  void places(std::uint32_t k, std::span<std::uint32_t> out) const;
+  ir::Hash places_key(std::uint32_t k) const { return entry(k).places_key; }
+  std::int64_t last() const { return samples_ ? step_ * std::int64_t(samples_ - 1) : 0; }  // the last sample's flicks
+
  private:
-  struct Numbers {  // a ColumnData's
-    const float* f = nullptr;
-    const double* d = nullptr;
-    double operator[](std::size_t i) const { return f ? double(f[i]) : d[i]; }
-  };
   struct Column {
     schema::ColumnKind kind;
     std::uint32_t width, rate;
     std::uint32_t sampled = kNone;  // its place among the sampled ones
     Numbers constant;
     ir::Hash constant_key;
+    std::array<double, 3> origin{};
   };
   struct Entry {  // a TableSamples
     std::uint32_t first = 0;               // its first sample
     bool all = true;                       // every row is there
     std::span<const std::uint32_t> list;   // else those that are
-    ir::Hash rows_key;
+    ir::Hash rows_key, places_key;         // of the list; and of what places() makes of it
     std::vector<Numbers> values;  // by sampled column
   };
   /// One sample of a sampled column: the hash of its values, and whether all are 0. Worked out when first asked.
@@ -85,13 +171,12 @@ class RowTable {
     ir::Hash hash;
     bool zero = false;
   };
-  std::uint32_t samples() const { return samples_; }
+  RowTable(const RowSource& source, const PackageResources& resources);
   const Entry& entry(std::uint32_t k) const;
+  std::uint32_t present(const Entry& e) const { return e.all ? rows_ : std::uint32_t(e.list.size()); }
   /// Where row `row` stands in sample k, or kNone.
   std::uint32_t place(std::uint32_t k, std::uint32_t row) const;
   Slice slice(const Column& c, std::uint32_t k) const;
-  double seconds() const;  // from one sample to the next
-
   std::uint32_t rows_ = 0, samples_ = 0;
   std::int64_t step_ = 0;
   std::span<const std::uint32_t> numbers_;
@@ -105,7 +190,74 @@ class RowTable {
   std::unique_ptr<Kept> kept_ = std::make_unique<Kept>();
 };
 
-/// Every table of a package, with its columns' formulas.
+/// What decides the rows that a Copies draws, beside the tables' own numbers: the expressions of every column that it needs,
+/// of what its surfaces have by the row and of its tables' times, and those tables.
+struct RowSources {
+  std::vector<std::uint32_t> outputs;
+  std::vector<std::uint32_t> tables;
+};
+RowSources row_sources(const schema::Composition& comp, const Graph& graph, std::uint32_t copies);
+
+/// What has to be worked out for every row, and in which order, so that some columns have values: for who works out all
+/// rows at once, on a GPU.
+struct RowPlan {
+  struct Value {
+    enum class Of : std::uint8_t {
+      Row,      // the row itself, where it is there
+      Number,   // the author's number of it
+      Stored,   // a Constant or a Sampled column
+      Formula,
+    } of = Of::Row;
+    std::uint32_t table = 0, column = 0;  // the column of Stored and Formula
+    std::uint32_t rows = 0, width = 1;
+    schema::ColumnKind kind = schema::ColumnKind::Whole;
+    // Of a formula: its graph, whose Param 0 is the row, whose Time and Read leaves are `leaves` in their order, and whose
+    // Column leaves name one of `uses`, a component of an earlier value.
+    std::shared_ptr<const Graph> graph;
+    std::vector<std::uint32_t> outputs;
+    std::vector<std::uint32_t> leaves;  // a read of the composition, or kNone for time
+    struct Use {
+      std::uint32_t value = 0, component = 0;
+      bool operator==(const Use&) const = default;
+    };
+    std::vector<Use> uses;
+    std::uint32_t itself = kNone;  // the value that is not a number where the row is not there; none: every row always is
+    std::uint32_t after = 0;       // how many formulas stand before it, one behind the other
+  };
+  std::vector<Value> values;           // each after what it uses
+  std::vector<std::uint32_t> wanted;   // by what was asked for
+};
+
+/// Where a copy stands and which child it is: values of a RowPlan, kNone for none.
+struct Placing {
+  std::uint32_t place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone;
+  std::uint32_t itself = kNone;     // not a number where the row is not there; none: every row always is
+  std::uint32_t children = 1;
+  std::array<double, 3> origin{};   // what a stored place is counted from in 32 bits: a formula's from 0
+};
+/// What copies need worked out for every row of their table, the same all through the scene (package.fbs Copies).
+struct RowAsk {
+  RowPlan plan;
+  std::uint32_t table = 0;
+  /// Where a copy stands and which child it is. Without it what was wanted is kept as it is.
+  using Placing = eval::Placing;
+  std::optional<Placing> placing;
+};
+class RowTables;
+/// What a frame asks of it.
+struct RowWork {
+  std::shared_ptr<const RowAsk> ask;
+  std::shared_ptr<const RowTables> tables;
+  std::uint32_t steps = 1;                  // of the shutter; 1 where nothing changes within it
+  std::vector<std::uint32_t> of;            // the tables that the plan's values are of
+  std::vector<RowTable::Moment> moments;    // step after step, where each of them lies
+  std::vector<float> leaves;                // step after step, the leaves of the plan's formulas in their order
+  ir::Hash hash;                            // of all that decides the result, and nothing else
+  RowTable::Moment moment(std::uint32_t step, std::uint32_t table) const;
+};
+
+/// Every table of a package, with its columns' formulas. What a copied surface has by the copy's row is one more column of
+/// the table, after its own.
 class RowTables {
  public:
   /// Of a package that passed the checks; `graph` is package_graph's. An error for one that has not.
@@ -128,7 +280,22 @@ class RowTables {
   /// What decides which rows are there.
   ir::Hash rows_key(std::uint32_t node, const Instant& at) const;
 
+  /// The column that holds a property of a copied surface that each copy has its own of, of its Copies' table; kNone where it
+  /// is one for all.
+  std::uint32_t own(std::uint32_t node, schema::PropertyId property) const;
+  /// `wanted`: tables and columns.
+  /// `itself`: beside those, the row itself of this table (Of::Row), the last wanted.
+  RowPlan plan(std::span<const std::pair<std::uint32_t, std::uint32_t>> wanted, std::uint32_t itself = kNone) const;
+  /// What a Copies needs for its places, `children` of its children being content; and to keep some columns of a table.
+  RowAsk placing(const schema::Copies& copies, std::uint32_t children) const;
+  RowAsk keeping(std::uint32_t table, std::span<const std::uint32_t> columns) const;
+  /// `ask` at the instants of a shutter's steps.
+  static RowWork work(std::shared_ptr<const RowTables> tables, std::shared_ptr<const RowAsk> ask, std::span<const Instant> steps);
+  schema::ColumnKind kind(std::uint32_t node, std::uint32_t column) const { return tables_.at(node).kinds[column]; }
+  std::uint32_t width(std::uint32_t node, std::uint32_t column) const { return tables_.at(node).widths[column]; }
+
  private:
+  friend class RowWorking;
   struct Leaf {
     enum class Kind : std::uint8_t { Time, Read, Column, Table } kind;
     std::uint32_t index = 0;  // Read, Column: the composition's
@@ -137,6 +304,8 @@ class RowTables {
   struct Formula {
     std::shared_ptr<const Program> program;
     ir::Hash graph;  // of its own part, whatever else the scene holds
+    std::shared_ptr<const Graph> part;  // it: the index of a leaf is its place in `leaves`
+    std::vector<std::uint32_t> outputs;
     std::vector<Leaf> leaves;
     bool numbers = false;  // it reads the author's number of the row
   };
@@ -154,6 +323,19 @@ class RowTables {
 
   std::map<std::uint32_t, Held> tables_;
   std::vector<schema::ColumnReadT> reads_;
+  std::map<std::pair<std::uint32_t, schema::PropertyId>, std::uint32_t> own_;
+};
+
+/// RowTables::work step by step, for who has a step's reads only while it stands at that step. One step at least.
+class RowWorking {
+ public:
+  RowWorking(std::shared_ptr<const RowTables> tables, std::shared_ptr<const RowAsk> ask);
+  void step(const RowTables::Instant& at);
+  RowWork done();  // once
+
+ private:
+  RowWork made_;
+  std::vector<ir::Hash> keys_;
 };
 
 }  // namespace palladion::eval

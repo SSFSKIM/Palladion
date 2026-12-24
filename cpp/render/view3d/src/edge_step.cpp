@@ -232,15 +232,18 @@ Module with_ranges(const Module& resolve) {
   static const auto pairs = std::to_array<std::array<Module, 2>>({
       {view_shade(), view_shade_ranges()}, {view_opaque_shade(), view_opaque_shade_ranges()}, {view_shade_cards(), view_shade_cards_ranges()},
       {view_lit(), view_lit_ranges()}, {view_opaque_lit(), view_opaque_lit_ranges()},
-      {view_lit_around(), view_lit_around_ranges()}, {view_opaque_lit_around(), view_opaque_lit_around_ranges()}});
+      {view_lit_around(), view_lit_around_ranges()}, {view_opaque_lit_around(), view_opaque_lit_around_ranges()},
+      {view_lit_materials(), view_lit_materials_ranges()}, {view_opaque_lit_materials(), view_opaque_lit_materials_ranges()},
+      {view_lit_materials_around(), view_lit_materials_around_ranges()}, {view_opaque_lit_materials_around(), view_opaque_lit_materials_around_ranges()}});
   const auto it = std::ranges::find(pairs, resolve, [](const auto& p) { return p[0]; });
   if (it == pairs.end()) throw std::logic_error("view3d: a resolve that leaves no ranges");
   return (*it)[1];
 }
 
-void add_pipelines(Executable& x, bool lit) {
+void add_pipelines(Executable& x, bool lit, bool materials) {
   const Module pick = shaders::edges_pick(), name = lit ? shaders::edges_name_lit() : shaders::edges_name(), areas = lit ? shaders::edges_areas_lit() : shaders::edges_areas();
-  const Module shade = lit ? shaders::view_cleaned_lit() : shaders::view_cleaned(), other = lit ? shaders::view_cleaned_lit_around() : shaders::view_cleaned_cards();
+  const Module shade = materials ? shaders::view_cleaned_lit_materials() : lit ? shaders::view_cleaned_lit() : shaders::view_cleaned();
+  const Module other = materials ? shaders::view_cleaned_lit_materials_around() : lit ? shaders::view_cleaned_lit_around() : shaders::view_cleaned_cards();
   x.modules.insert(x.modules.end(), {pick, name, areas, shade, other});
   const std::array<std::pair<Module, const char*>, kPipelines> all{{{pick, "csNear"}, {pick, "csApart"}, {name, "csName"}, {areas, "csAreas"}, {areas, "csCrowd"}, {shade, "csCleaned"}, {other, "csCleaned"}}};
   for (const auto& [module, entry] : all) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("view3d.edges.") + entry});

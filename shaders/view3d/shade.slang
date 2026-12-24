@@ -16,6 +16,8 @@ struct Chunk {
     uint indices;  // the first of the chunk's, among the mesh's
     uint triangles;
 };
+// Which of its run's looks it has.
+PER_PIXEL uint lookIn(Chunk c) { return ((c.looks ^ c.places) >> kRunFrom) == 0u ? c.place : c.draw; }
 struct Mesh {
     uint* vertices;  // six words each: a position and a normal
     uint* indices;
@@ -28,21 +30,25 @@ struct Shaded {
     DrawRec* draws;  // tier1_scene.slang's, of what is no surface
     Run* runs;
     Chunk* chunks;
-    Chunk* more;     // those after the first `count`
+    Chunk* more;     // those after the first `count`: of the cards read as pictures, whose records (card_picture.slang) follow
+    Chunk* copies;   // and those after them (copies.slang)
     uint bits;
     uint count;
-    uint pictures;   // of `more`: the cards read as pictures, whose records (card_picture.slang) follow them
+    uint pictures;   // of `more`
     uint pad;
 };
 
-Chunk chunkOf(Shaded* v, uint id) {
+Chunk* chunkIn(Shaded* v, uint id) {
     const uint k = (id - 1u) >> v->bits;
-    return k < v->count ? v->chunks[k] : v->more[k - v->count];
+    if (k < v->count) return v->chunks + k;
+    const uint after = k - v->count;
+#ifdef VIEW_CARDS
+    if (after < v->pictures) return v->more + after;
+#endif
+    return v->copies + (after - v->pictures);
 }
-uint drawOf(Shaded* v, uint id) {
-    const uint k = (id - 1u) >> v->bits;
-    return k < v->count ? v->chunks[k].draw : v->more[k - v->count].draw;
-}
+Chunk chunkOf(Shaded* v, uint id) { return *chunkIn(v, id); }
+uint drawOf(Shaded* v, uint id) { return chunkIn(v, id)->draw; }
 
 #ifdef SHADED
 #include "shading.slang"
@@ -51,7 +57,7 @@ uint drawOf(Shaded* v, uint id) {
 #endif
 #include "images.slang"
 float2 pictureSize() { return float2(SHADED->step[0].size.xy); }
-Look lookOf(Chunk c) { return lookOf(SHADED->runs, c.looks, c.draw, SHADED->step); }
+Look lookOf(Chunk c) { return lookOf(SHADED->runs, c.looks, lookIn(c), SHADED->step); }
 Placed placeOf(Chunk c) { return placeOf(SHADED->runs, c.places, c.place, SHADED->step); }
 Corners cornersOf(uint id, Chunk chunk, Placed place) {
     const Mesh mesh = ((Mesh*)(SHADED + 1))[chunk.mesh];
