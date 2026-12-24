@@ -111,6 +111,8 @@ bool check_finish(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     const S::Node& n = *nodes->Get(i);
     const std::int32_t up = parent(i);
     over[i] = over[i] || (up >= 0 && over[std::size_t(up)]);
+    if (const auto* entries = n.world())  // fixed to the frame from some moment on
+      for (const S::WorldLayer* e : *entries) over[i] = over[i] || e->stands() == S::Stands::Fixed;
     const bool in = up >= 0 && alone[std::size_t(up)];
     alone[i] = in || n.isolate() || n.blend() != S::BlendMode::Normal;
     if (over[i] && !in && n.blend() != S::BlendMode::Normal && n.blend() != S::BlendMode::Plus)

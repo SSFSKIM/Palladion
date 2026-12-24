@@ -6,13 +6,14 @@
 #include "maps.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/pictures.h"
 
 namespace palladion::render::coverage2d {
 namespace {
 // More than its passes' rule (bin::Upload::folds) would be no harm, and less a refusal.
 bool step_folds(const scene::OverlayStep& s) {
   return s.base || std::ranges::any_of(s.groups, [](const scene::DrawGroup& g) { return g.clipped || g.isolated(); }) ||
-         std::ranges::any_of(s.draws, [](const scene::Draw2* d) { return d->gradient || d->picture || d->blend != schema::BlendMode::Normal; });
+         std::ranges::any_of(s.draws, [](const scene::Draw2* d) { return d->paint != scene::PaintKind::Solid || d->blend != schema::BlendMode::Normal; });
 }
 }  // namespace
 
@@ -60,7 +61,8 @@ std::shared_ptr<const DrawnLayers> DrawnLayers::make(const std::vector<LayerPict
         if (std::ranges::none_of(out->contents_, [&](const auto& have) { return have->hash == c->hash; })) out->contents_.push_back(c);
     }
     out->tiles_ += uint64_t((p.width + uint32_t(kTile) - 1) / uint32_t(kTile)) * ((p.height + uint32_t(kTile) - 1) / uint32_t(kTile));
-    out->folds_ = out->folds_ || step_folds(*p.step);
+    out->above_ = out->above_ || scene::may_pass_white(*p.step);
+    out->folds_ = out->folds_ || out->above_ || step_folds(*p.step);
     e.hash(p.step->hash).u32(p.width).u32(p.height).f32(p.unit);
   }
   out->hash_ = e.done();

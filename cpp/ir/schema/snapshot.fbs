@@ -289,6 +289,8 @@ table Draw2D {
   scene_map:Affine2f (id: 9);
   /// Never Normal, which is absent.
   blend:BlendMode = null (id: 10);
+  /// Multiplies the light of its colours (description.h Draw2). Never 1, which is absent.
+  brightness:float = null (id: 11);
 }
 
 /// 2D content on a plane in the world (PlanarInWorld), drawn by Tier 1.
@@ -339,6 +341,33 @@ table OverlaySection {
   steps:[OverlayStep] (id: 0);  // per shutter step (collapsed: header)
 }
 
+/// How a layer in the world is laid down at one instant: from its node's own space to the frame's units, and what
+/// multiplies the widths of its strokes.
+struct LayerMap {
+  transform:Affine2d;
+  stroke_scale:double;
+}
+
+/// A picture that stands in the world (package.fbs WorldLayer; scene/description.h SeenLayer).
+table SeenLayer {
+  /// The layer's node.
+  entity:uint (id: 0, non_semantic);
+  /// What lies below the node, in the node's own space, and its groups, as an overlay step's. Neither the node's own
+  /// opacity, brightness and blend nor anything above it is in them.
+  draws:[Draw2D] (id: 1);
+  groups:[DrawGroup] (id: 2);
+  /// One; or three where the shutter smears it: at its opening, its middle and just before its closing.
+  seen:[LayerMap] (id: 3);
+  z:float (id: 4);              // of its anchor, ahead of the eye
+  blur:float (id: 5);           // the diameter of the lens's disc, in units of the frame
+  opacity:float (id: 6);        // of the picture, over 0 and at most 1
+  brightness:float (id: 7);     // of the picture; at least 0
+  blend:BlendMode (id: 8);      // Normal, Plus or Multiply
+}
+
+/// The layers in the world, from back to front, one at least.
+table WorldSection { layers:[SeenLayer] (id: 0); }
+
 /// What is done to the whole picture (package.fbs FrameFinish), narrowed and held to where each number counts. Absent in a frame
 /// where it changes nothing and whose picture stays under white. A number that does nothing beside the others holds its base
 /// value.
@@ -358,8 +387,8 @@ table FinishSection {
   /// overlay. Without a base; each blends by Normal or Plus.
   fixed:OverlayStep (id: 11);
   /// The picture may hold light above white before its finish, which the conversion for a screen then bends to what that
-  /// shows. One for every frame of a scene, so that no frame of it begins to. Such is that of a scene with a FrameFinish and
-  /// shaders of its own (Composition.effects).
+  /// shows. One for every frame of a scene, so that no frame of it begins to. Such is that of a scene with a layer
+  /// that may stand in the world, and that of one with a FrameFinish and shaders of its own (Composition.effects).
   above_white:bool (id: 12);
 }
 
@@ -367,5 +396,8 @@ table FrameSnapshot {
   view:ViewSection (id: 0);
   tier1:Tier1Section (id: 1);
   overlay:OverlaySection (id: 2);
-  finish:FinishSection (id: 3);
+  /// Absent in a frame without a layer in the world, whose key is then that of the three sections above. In a frame that
+  /// has one, whatever is not per step above, and the overlay, is taken at one instant, the middle of the shutter.
+  world:WorldSection (id: 3);
+  finish:FinishSection (id: 4);
 }

@@ -21,9 +21,9 @@ computes nothing of what the daemon builds (FD3): no hash, no solve, no layout. 
 after the build starts from the `.pldn` and needs no Python (`palladion render` does the same
 from the package alone).
 
-In the finished video (`--encode` with a `master` preset), frames with 3D in them have motion blur, by a film
-camera's shutter, 180 degrees, where the frame loop draws them: on Linux so far. Frames of 2D alone are
-sharp, and so is every other picture. `--shutter-angle` draws motion blur of that shutter length in every picture and in the video, 1 to
+In the finished video (`--encode` with a `master` preset), frames with 3D in them, or with a drawing in the world
+(`x.at_distance(d)`), have motion blur, by a film camera's shutter, 180 degrees, where the frame loop draws them: on Linux
+so far. Frames of flat 2D alone are sharp, and so is every other picture. `--shutter-angle` draws motion blur of that shutter length in every picture and in the video, 1 to
 360 degrees: 360 is the whole frame. `--shutter-steps`, 1 to 8, asks for plain steps instead, for whoever
 wants a certain number of them: over the angle, or over 180 degrees with none given. `--shutter-steps 1` is
 no blur anywhere.

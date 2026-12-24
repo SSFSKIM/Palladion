@@ -199,6 +199,10 @@ class Order:
         """Whether `b` starts with `a` or after it does."""
         return a is b or self._least_after((id(a), "start"), (id(b), "start"), 0)
 
+    def ends_by(self, a, b) -> bool:
+        """Whether `a` is over by the time `b` ends."""
+        return self._least_after((id(a), "end"), (id(b), "end"), 0)
+
     def together(self, a, b) -> bool:
         """Whether `a` and `b` start on one frame."""
         a, b = (id(a), "start"), (id(b), "start")

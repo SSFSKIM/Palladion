@@ -30,11 +30,14 @@
 # N1 D2 read (c12/n4-centred-steps): a frame's first step no longer stands at its start. What a frame has once (its 3D
 # draws, materials, cards and what the cards show) is written of its opening, evaluated apart where that differs
 # (worker.cpp State::open, varies.cpp opening_steps); each step's values, the origin and the exposure come from the steps.
-# C4 (schema 54): a scene's finish is written of the opening, and takes what is fixed to the frame out of the steps (finish.h,
+# C4 read (schema 53): a draw's brightness beside its opacity (static_path.cpp, writer.cpp painted); the layers of
+# Node.world, whose instants, maps and order both writers take from cpp/eval/src/frame_layers.h, and what they show
+# (writer.cpp content_walk, world_layers, apart_draws). What a Seen or a PlaceIn read waits for: varies.cpp has both.
+# C4 (schema 55): a scene's finish is written of the opening, and takes what is fixed to the frame out of the steps (finish.h,
 # which both use; writer.cpp run and layered, description.cpp take_over_finish). Its numbers are read as the frame opens.
-frame_snapshot.cpp	0a9c73212e3fcbcc1c924aa7d52536ed
+frame_snapshot.cpp	a119078f4274bc5f157e45ca342bed7f
 static_path.cpp	944c058e00da8e23738eca8303e26ed8
-read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
+read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
@@ -48,7 +51,7 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # varies.cpp and still.cpp as a SoftPicture's.
 # C2 read (schema 50): a paint at rest waits for its net's corners, by the same way, and one of a switch whose alternates
 # paint unlike each other follows its geometry step, which follows its Choice (NodePrep::repaints).
-read_graph	3753c50ece11f78102790debf422d3eb
+read_graph	591fcf4fd6d16a636f9b3cfbe4e6c4c3
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

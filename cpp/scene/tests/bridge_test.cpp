@@ -64,7 +64,7 @@ TEST(SceneBridge, EveryClosedFormFixtureRoundTripsByteForByteAndValidates) {
 
 TEST(SceneBridge, EveryStoredByteOfEveryFieldRoundTrips) {
   std::size_t checked = 0;
-  for (const std::vector<std::uint8_t>& bytes : {testing::rich_snapshot(), testing::blended_snapshot()}) {
+  for (const std::vector<std::uint8_t>& bytes : {testing::rich_snapshot(), testing::blended_snapshot(), testing::world_snapshot()}) {
     ir::Diagnostics refused;
     const auto base = describe_snapshot(bytes, refused);
     ASSERT_TRUE(base) << messages(refused);

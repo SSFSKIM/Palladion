@@ -54,6 +54,7 @@ inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-
 inline constexpr std::string_view kDraw2ListDomain = "palladion.scene.draw2-list.v1";
 inline constexpr std::string_view kAroundDomain = "palladion.scene.around.v1";
 inline constexpr std::string_view kLitAroundDomain = "palladion.scene.sections-around.v1";
+inline constexpr std::string_view kSeenLayerDomain = "palladion.scene.seen-layer.v1";
 inline constexpr std::string_view kSectionsDomain = "palladion.scene.sections.v1";
 inline constexpr std::string_view kShaderProgramDomain = "palladion.scene.shader-program.v1";
 inline constexpr std::string_view kShaderSeedDomain = "palladion.scene.shader-seed.v1";
@@ -132,7 +133,7 @@ Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> poin
 /// (direct) f32x6 transform, for 1 (in view) f64x6 placement, for 2 (own) f32x6 transform and
 /// f32x6 scene_map; then u8 rule_byte (leaf4.h), opt(width, u8 join, u8 cap, f32 miter_limit), the width an
 /// f32 for places 0 and 2 and for place 1 the width in view as an f64; u8 paint_byte (leaf4.h), f32x4
-/// color, f32 opacity; under a picture then its hash, u8 picture_byte (leaf4.h), f64x6 place and, of a kept one, f32 kept;
+/// color, f32 opacity and, where the paint's byte says so, f32 brightness; under a picture then its hash, u8 picture_byte (leaf4.h), f64x6 place and, of a kept one, f32 kept;
 /// under a field or a form its hash; where the paint lies at rest the hash of that. Written part by part by the Encoder: the definition the direct-store
 /// encoder (leaf4.h encode_draw2) is held to.
 Bytes draw2_encoding(const Draw2& d);
@@ -197,6 +198,10 @@ Hash overlay_list_hash(std::span<const Draw2* const> draws, Bytes* preimage = nu
 Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& list, Bytes* preimage = nullptr,
                        const std::optional<Vec3>& base = std::nullopt, std::span<const DrawGroup> groups = {}, bool over_scene = false);
 
+/// H("palladion.scene.seen-layer.v1", the content's hash as stored, vec(f64x6 transform, f64 stroke scale), f32 z,
+///   f32 blur, f32 opacity, f32 brightness, u8 blend).
+Hash seen_layer_hash(const SeenLayer& l, Bytes* preimage = nullptr);
+
 /// H("palladion.scene.shader-program.v1", source, u64-counted type name, module, u64-counted compiler): what decides the
 /// pixels of a shader's code. `source` is its ShaderSource resource's hash, `module` that of palladion.shader as it was
 /// compiled with. Not in it: the code, which differs by target, and what the engine wrote round it (Baked.shader_build).
@@ -215,11 +220,12 @@ Hash shader_call_hash(const ShaderCall& c, Bytes* preimage = nullptr);
 Hash finish_hash(const Finish& f, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)), and u8 look where it is not Film or anything follows;
-/// then vec(shader call), and where there is a finish or the mark, u8 above_white and u8 0, or u8 1 and the finish.
+/// then vec(shader call) where there is anything after it, vec(seen layer) where there are layers in the world, and where
+/// there is a finish or the mark, u8 above_white and u8 0, or u8 1 and the finish. (By their lengths the two are told apart.)
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps,
                      Bytes* preimage = nullptr, schema::Look look = schema::Look::Film,
-                     std::span<const std::shared_ptr<const ShaderCall>> effects = {}, const Finish* finish = nullptr,
-                     bool above_white = false);
+                     std::span<const std::shared_ptr<const ShaderCall>> effects = {}, std::span<const SeenLayer> world = {},
+                     const Finish* finish = nullptr, bool above_white = false);
 
 /// H("palladion.scene.around.v1", vec(key view's digest, f32x3 origin), f32 weight, vec(u8 still), f32 reach,
 /// vec(u32 draw, f32x3 lo, f32x3 hi)).
