@@ -674,6 +674,7 @@ std::string only_the_loops(const JobRequest& q, const flatbuffers::String* path,
   return facts ? facts->loop_only : "";
 }
 std::string only_the_loops(const JobRequest& q, const W::FrameRequest& r) { return only_the_loops(q, r.package(), r.package_hash()); }
+std::string only_the_loops(const JobRequest& q, const W::PickRequest& r) { return only_the_loops(q, r.package(), r.package_hash()); }
 std::string only_the_loops(const JobRequest& q, const W::SheetRequest& r) {
   if (!r.parts()) return only_the_loops(q, r.package(), r.package_hash());
   for (const W::SheetPart* p : *r.parts())
