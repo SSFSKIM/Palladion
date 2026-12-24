@@ -31,19 +31,22 @@ struct Own {
 /// the textures that it writes; `report` is one for all views.
 graph::PassTemplate clear(const Own&), initialize(const Own&), arguments(const Own&), resolve(const Own&), report(const Own&);
 graph::PassTemplate build(gpu::DeviceClass, const graph::NodeShape& view, const Own&);
+/// The films, blended into the view's raster (see_through.slang).
+graph::PassTemplate films(gpu::DeviceClass, const graph::NodeShape& view, const Own&);
 /// The pools' sizes for a view on textures of this size, into `s`, whose counts are empty as yet; false with its error.
 bool sizes(const graph::SizeContext&, U width, U height, U views, const Own&, graph::Sizes& s);
 void upload(const graph::CpuContext&, U views, const Own&);
 graph::Judgement judge(U views, std::span<const std::byte> report);
 
 /// The pipelines: a mesh's and a card's fragments, the arguments', then a queue's each: four classes and the short lists.
-inline constexpr U kPipelines = 8;
+inline constexpr U kPipelines = 9;  // and last the films'
 using ExecPipeline = std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>;
 std::vector<ExecPipeline> pipelines();
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules();
 
 void record_clear(graph::RecordContext&), record_initialize(graph::RecordContext&), record_report(graph::RecordContext&);
-void record_build(graph::RecordContext&, std::span<gpu::Pipeline* const>, U view, U step, const raster_step::Target&);
+void record_build(graph::RecordContext&, std::span<gpu::Pipeline* const>, U view, U step, const raster_step::Target&, bool blended);
+void record_films(graph::RecordContext&, std::span<gpu::Pipeline* const>, U view, U step, const raster_step::Target&, bool blended);
 void record_arguments(graph::RecordContext&, std::span<gpu::Pipeline* const>, U view);
 /// Says to an encoder that its kernel, which routes the pixels, takes tickets of the view's queues.
 void declare_queues(gpu::PassEncoder&, U use, U view, const graph::Sizes&);

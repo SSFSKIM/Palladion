@@ -75,7 +75,22 @@ struct Resolve {
 [[vk::push_constant]] ConstantBuffer<Resolve> gScene;
 #define gRes gScene
 #ifdef VIEW_IDS
-#define ENTITY DescriptorHandle<WTexture2D<uint>>(gRes.entity)
+// Drawn by VulkanCore alone; Metal, which these modules are compiled for too, makes no handle of a number.
+struct Entity {
+    static void Store(int2 p, uint v) {
+        __target_switch {
+            case metal: return;
+            default: DescriptorHandle<WTexture2D<uint>>(gRes.entity).Store(p, v);
+        }
+    }
+};
+float4 filmAt(int2 p, int s) {
+    __target_switch {
+        case metal: return float4(0.0);
+        default: return loadMS(DescriptorHandle<Texture2DMS<float4>>(gRes.entity), p, s);
+    }
+}
+#define ENTITY Entity
 #else
 #define ENTITY gRes.outEntity
 #endif

@@ -114,8 +114,8 @@ import palladion.gpu.bump;
     emit("view_see", ids + (here / "see_through.slang").read_text())
     for name in ("numbers", "number_build", "seen"):
         emit(name, (here / f"{name}.slang").read_text())
-    emit("view_glass_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + build)
-    emit("view_glass_card_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + cards)
+    emit("view_glass_see", "#define VIEW_GLASS\n#define VIEW_NUMBERS\n" + (here / "see_through.slang").read_text())
+    emit("view_glass_card_build", "#define VIEW_GLASS\n#define VIEW_NUMBERS\n" + cards)
 
     abuf = section(read("abuf"), "// Per-pixel nodes", "ParameterBlock<BuildParams> gBuild;")
     abuf = section(abuf, "// A node index", "// Appends", "// Appends")
@@ -149,7 +149,7 @@ import palladion.gpu.bump;
     abuf = replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;")
     # Where the fold shades, a card's fragment lies in the pool with its colour, and its place is the pixel's word.
     at = abuf.index("// Appends the node of a fragment")
-    emit("tier1_abuf", abuf[:at] + """#ifdef VIEW_IDS
+    emit("tier1_abuf", abuf[:at] + """#ifdef VIEW_NUMBERS
 #include "number_build.slang"
 void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     const uint base = bumpTakeGuarded(gScene.counter, 8u);
@@ -207,10 +207,10 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_shaded_tail_parallel32", ids + fours)
     # The same lists of a view of engine.shutter: only what a pixel keeps differs.
     for limit in (512, 4096):
-        emit(f"view_glass_tail_{limit}", f"#define VIEW_GLASS\n#define TAIL_LIMIT {limit}u\n" + tail)
-    emit("view_glass_tail_32", "#define VIEW_GLASS\n" + fours)
-    emit("view_glass_tail_128", "#define VIEW_GLASS\n" + middle)
-    emit("view_glass_lists", "#define VIEW_GLASS\n#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
+        emit(f"view_glass_tail_{limit}", f"#define VIEW_GLASS\n#define VIEW_NUMBERS\n#define TAIL_LIMIT {limit}u\n" + tail)
+    emit("view_glass_tail_32", "#define VIEW_GLASS\n#define VIEW_NUMBERS\n" + fours)
+    emit("view_glass_tail_128", "#define VIEW_GLASS\n#define VIEW_NUMBERS\n" + middle)
+    emit("view_glass_lists", "#define VIEW_GLASS\n#define VIEW_NUMBERS\n#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
 
 
 if __name__ == "__main__":

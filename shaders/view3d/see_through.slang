@@ -38,11 +38,25 @@ FilmOut fsFilm(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage
     const DepthPlane dp = depthPlane(i.clip, float2(gScene.step.size.xy));
     if (culled(gScene.draw, front)) discard;
     const int2 p = int2(i.pos.xy);
+#ifdef VIEW_GLASS
+    // They are blended into the coded colours of what is opaque. A pixel that shows the background, whose light is of the
+    // other kind, has its films in its list.
+    const float z = depthAt(dp, float2(p) + 0.5);
+    uint m = 0u;
+    bool listed = false;
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+        const float behind = loadMS(gScene.opaqueDepth, p, int(s));
+        if ((coverage >> s & 1u) != 0u && sampleDepthAt(z, dp.slope, s) >= behind) m |= 1u << s;
+        if (behind == 0.0) listed = true;
+    }
+#else
     const uint m = buildMask(p, gScene.draw, coverage, dp);
+    const bool listed = false;
+#endif
     if (m == 0u) discard;
     FilmOut o;
     o.light = float4(0.0), o.samples = 0u;
-    if (gScene.heads[gScene.step.size.x * gScene.step.size.y + uint(p.y) * gScene.step.size.x + uint(p.x)].load() != 0u) {
+    if (listed || gScene.heads[gScene.step.size.x * gScene.step.size.y + uint(p.y) * gScene.step.size.x + uint(p.x)].load() != 0u) {
         putNumber(p, seeWords(i, front, dp, m));
         return o;
     }

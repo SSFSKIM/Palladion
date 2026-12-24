@@ -14,9 +14,8 @@ void resolvePixel(int2 p) {
 #ifndef VIEW_OPAQUE_ONLY
     if (gRes.entities == nullptr && gRes.entity.x != 0xffffffffu) {
         // The films lie over all else that the pixel shows: where it has a list they are in that.
-        const DescriptorHandle<Texture2DMS<float4>> films = DescriptorHandle<Texture2DMS<float4>>(gRes.entity);
         [ForceUnroll] for (uint s = 0; s < 4; ++s) {
-            const float4 f = loadMS(films, p, int(s));
+            const float4 f = filmAt(p, int(s));
             if (f.a == 0.0) continue;
             const float through = 1.0 - f.a;
             const float4 o = float4(unpackHalf2(words[s].x), unpackHalf2(words[s].y)) * through;

@@ -125,7 +125,7 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
     uint ticket = 0xFFFFFFFFu;  // bumpRefused's
     if (!listed) ticket = tailTicket(g.queues, work - 1u);
     else if (!bumpRefused(groupBase[quarter])) ticket = queueStart(g.queues, kListQueue) + groupBase[quarter] + 2u * before;
-    if (!bumpRefused(ticket)) putTicket(g.heads + max(2u * pixels, 5u * 4096u), ticket, pixel, g.heads[pixel]);
+    if (!bumpRefused(ticket)) putTicket(g.heads + max(2u * pixels, 8u * 4096u), ticket, listed ? pixel | links << 28 : pixel, g.heads[pixel]);
 }
 
 void tile<let one : bool, let glass : bool>(uint2 group, uint2 place, uint i) {
