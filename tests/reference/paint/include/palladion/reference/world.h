@@ -9,14 +9,30 @@
 // are halved again.
 #pragma once
 #include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "palladion/reference/overlay.h"
 #include "palladion/reference/picture.h"
 
 namespace palladion::reference {
+
+/// A plane fixed in the world, with a layer's picture on it
+/// (docs/doperpowers/specs/2026-12-24-c4-leaning-layers-design.md). Maps by nine numbers, row by row, of (x, y, 1).
+struct Plane {
+  std::array<double, 9> drawing{1, 0, 0, 0, 1, 0, 0, 0, 1};  // the picture's coordinates to the plane's; not shown where the third isn't above 0
+  /// The plane's coordinates to the frame's pixels at the three instants: the third number is the distance ahead of the
+  /// eye. Between them each goes along the parabola through its three.
+  std::array<std::array<double, 9>, 3> seen{};
+  double lens = 0;                       // the disc's diameter in pixels at z: lens |1 / focus - 1 / z|
+  double focus = 1;
+  double most = INFINITY;                // that diameter's cap
+  std::array<double, 2> fades{0, 0};     // the distance at which nothing is left of it, and that from which all is
+};
 
 struct WorldLayer {
   std::uint32_t node = 0;                  // of the package, for messages
@@ -25,6 +41,12 @@ struct WorldLayer {
   /// instant; between them each number goes along the parabola through its three.
   std::array<std::array<double, 6>, 3> seen{};
   double blur = 0;                         // the disc's diameter, in the frame's pixels
+  /// On a plane: neither `seen` nor `blur` counts.
+  std::optional<Plane> plane;
+  std::array<double, 3> z{1, 1, 1};        // of an upright one before or behind a plane: its distance at the three instants
+  /// The layer on a plane, by its index, on which it stands, if upright, or lies: `plane.seen` is then the other's.
+  std::optional<std::size_t> ground;
+  std::size_t painted = 0;                 // its place in paint order, which decides between what is at one distance
   double opacity = 1, brightness = 1;
   Blend blend = Blend::Normal;             // Normal, Plus or Multiply
 };
@@ -32,7 +54,7 @@ struct WorldLayer {
 struct World {
   int width = 0, height = 0;
   std::array<double, 3> background{};      // encoded
-  std::vector<WorldLayer> layers;          // from the back to the front
+  std::vector<WorldLayer> layers;          // the upright ones from the back to the front, those on planes anywhere among them
 };
 
 struct WorldImage {

@@ -56,14 +56,19 @@ class Cells {
  public:
   /// `near`: how far a chord may lie from its curve at level 0, a quarter of it at each further one.
   Cells(std::shared_ptr<const Ready> source, P2 size, double near, Means means, double enough)
-      : ready(std::move(source)), size_(size), near_(near), means_(means), enough_(enough),
+      : Cells(std::move(source), size, near, means, enough, nullptr, {}, 1) {}
+  /// Cells of the frame, or of any plane that `through` leads to the picture from. `lay` puts a polygon of the picture's
+  /// there; it is `large` times as large there, at most.
+  Cells(std::shared_ptr<const Ready> source, P2 size, double near, Means means, double enough, std::shared_ptr<const Window::Through> through,
+        std::function<void(std::vector<P2>&)> lay, double large)
+      : ready(std::move(source)), size_(size), near_(near / large), means_(means), enough_(enough), through_(std::move(through)), lay_(std::move(lay)),
         plain(std::all_of(ready->shaders.begin(), ready->shaders.end(), [](const mix::Shader& s) { return s.constant(); })) {}
   P2 cell(int level) const { return {size_.x / (1 << level), size_.y / (1 << level)}; }
-  /// By region, in the picture's coordinates.
+  /// By region, in the cells' plane.
   const std::vector<std::vector<Edge>>& edges_at(int level) const;
   /// A square of `side` by `side` cells, the first of them (cx, cy).
   void draw(Tile& tile, int level, std::int64_t cx, std::int64_t cy, int side) const;
-  /// Whether it is seen that a box of the picture's coordinates has one colour.
+  /// Whether it is seen that a box of the cells' plane has one colour.
   bool alike(int level, P2 low, P2 high) const { return plain && !crossed(edges_at(level), low, high); }
   /// The box of all edges.
   std::pair<P2, P2> bounds() const;
@@ -75,6 +80,8 @@ class Cells {
   double near_;
   Means means_;
   double enough_;
+  std::shared_ptr<const Window::Through> through_;
+  std::function<void(std::vector<P2>&)> lay_;
   struct Edges {
     std::once_flag once;
     std::vector<std::vector<Edge>> of;

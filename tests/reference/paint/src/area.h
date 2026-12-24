@@ -11,10 +11,13 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <numbers>
+#include <optional>
 #include <span>
 #include <thread>
 #include <vector>
 
+#include "homography.h"
 #include "mix.h"
 #include "outline.h"
 #include "palladion/reference/overlay.h"
@@ -186,6 +189,8 @@ inline const Rule& rule(int n) {
   return rules[std::size_t(n)];
 }
 
+using reference::operator+;
+using reference::operator*;
 inline Rgba operator+(const Rgba& a, const Rgba& b) { return {a.r + b.r, a.g + b.g, a.b + b.b, a.a + b.a}; }
 inline Rgba operator*(double k, const Rgba& a) { return {k * a.r, k * a.g, k * a.b, k * a.a}; }
 inline double apart(const Rgba& a, const Rgba& b) {
@@ -330,6 +335,11 @@ struct Window {
   Means means = Means::Encoded;
   double enough = 1;   // of what an integral may be off by, the part it may be here
   bool pixels = true;  // the cells are the picture's own pixels
+  // Of a drawing on a plane (slant.h) the cells lie on the frame: from there to the picture's coordinates and back.
+  struct Through {
+    Nine back, forth;
+  };
+  const Through* through = nullptr;
   struct Level {
     std::vector<Outline> outlines;  // by region, in cells
   };
@@ -339,7 +349,24 @@ struct Window {
   Window(std::shared_ptr<const Ready> r, OverlayOptions o)
       : ready(std::move(r)), picture(ready->picture), shaders(ready->shaders), draws_of(ready->draws_of), options(o),
         width(picture.width), height(picture.height) {}
-  P2 place(double x, double y) const { return {corner.x + x * cell_size.x, corner.y + y * cell_size.y}; }
+  P2 place(double x, double y) const {
+    const P2 q{corner.x + x * cell_size.x, corner.y + y * cell_size.y};
+    return through == nullptr ? q : on(through->back, q);
+  }
+  // The box of cell (i, j) in the picture's coordinates; nothing where the plane's horizon runs through the cell.
+  std::optional<std::pair<P2, P2>> box(int i, int j) const {
+    if (through == nullptr) return std::pair(place(i, j), place(i + 1, j + 1));
+    P2 low{INFINITY, INFINITY}, high{-INFINITY, -INFINITY};
+    double least = INFINITY, most = -INFINITY;
+    for (int k = 0; k < 4; ++k) {
+      const P2 c{double(i + (k & 1)), double(j + (k >> 1))}, q = place(c.x, c.y);
+      const double w = at(row_of(through->back, 2), {corner.x + c.x * cell_size.x, corner.y + c.y * cell_size.y});
+      least = std::min(least, w), most = std::max(most, w);
+      low = {std::min(low.x, q.x), std::min(low.y, q.y)}, high = {std::max(high.x, q.x), std::max(high.y, q.y)};
+    }
+    if (!(least * most > 0)) return std::nullopt;
+    return std::pair(low, high);
+  }
 
   const Level& level(int k) const {
     std::scoped_lock lock(mutex);
@@ -439,16 +466,33 @@ struct Window {
   void add_seams(Work& w, int i, int j, int level) const {
     w.lines.clear();
     w.detail.clear();
+    const auto about = box(i, j);
     for (std::uint32_t d : w.candidates) {
       const mix::Shader& shader = shaders[d];
+      if (!about) {
+        if (!shader.constant()) w.detail.emplace_back(d, INFINITY);
+        continue;
+      }
       if (pixels && shader.by_pixel()) {
         if (!shader.known()) w.detail.emplace_back(d, INFINITY);
         continue;
       }
       w.circles.clear();
-      if (const double periods = shader.seams(place(i, j), place(i + 1, j + 1), w.lines, w.circles); periods > 0)
+      if (const double periods = shader.seams(about->first, about->second, w.lines, w.circles); periods > 0)
         w.detail.emplace_back(d, periods);
       for (const auto& c : w.circles) {
+        if (through != nullptr) {
+          const auto point = [&](double a) {
+            const P2 q = on(through->forth, shader.to_pixels({c.centre.x + c.radius * std::cos(a), c.centre.y + c.radius * std::sin(a)})) - corner;
+            return P2{q.x / cell_size.x, q.y / cell_size.y};
+          };
+          constexpr int parts = 16;
+          for (int k = 0; k < parts; ++k) {
+            const double a = 2 * std::numbers::pi * k / parts, b = 2 * std::numbers::pi * (k + 1) / parts;
+            arcs_through(w, i, j, point, a, b, point(a), point(b), chord_tolerance(level), 0);
+          }
+          continue;
+        }
         // The circle in the frame is an ellipse c + cos u + sin v; chords of it, where they meet the pixel.
         const auto cells = [&](P2 g) {
           const P2 q = shader.to_pixels(g) - corner;
@@ -460,7 +504,11 @@ struct Window {
         arcs(w, i, j, o, u, v, 0, 2 * 3.14159265358979323846, chord_tolerance(level), 0);
       }
     }
-    for (const auto& in : w.lines) {
+    for (auto in : w.lines) {
+      if (through != nullptr) {
+        const Row r = Row{in.a, in.b, -in.c} * through->back;
+        in = {r[0], r[1], -r[2]};
+      }
       const mix::Shader::Line l{in.a * cell_size.x, in.b * cell_size.y, in.c - in.a * corner.x - in.b * corner.y};
       // Its ends on the pixel's sides.
       std::vector<P2> on;
@@ -494,6 +542,27 @@ struct Window {
       arcs(w, i, j, o, u, v, m, a1, tolerance, depth + 1);
       return;
     }
+    seam(w, i, j, p, q);
+  }
+  // The same of a circle on a plane, from `p` to `q`, a sixteenth of it or less.
+  template <class Point>
+  void arcs_through(Work& w, int i, int j, const Point& point, double a0, double a1, P2 p, P2 q, double tolerance, int depth) const {
+    const double m = 0.5 * (a0 + a1);
+    const P2 middle = point(m);
+    // Its points lie within twice as far of the chord as its middle does, or nearer: more, for what the plane makes uneven.
+    const double bulge = 4 * std::hypot(middle.x - 0.5 * (p.x + q.x), middle.y - 0.5 * (p.y + q.y));
+    if (std::max(p.x, q.x) + bulge < i || std::min(p.x, q.x) - bulge > i + 1 || std::max(p.y, q.y) + bulge < j ||
+        std::min(p.y, q.y) - bulge > j + 1)
+      return;
+    if (!(bulge <= 4 * tolerance) && depth < 40) {
+      arcs_through(w, i, j, point, a0, m, p, middle, tolerance, depth + 1);
+      arcs_through(w, i, j, point, m, a1, middle, q, tolerance, depth + 1);
+      return;
+    }
+    seam(w, i, j, p, q);
+  }
+  // The straight line from `p` to `q` as a seam.
+  void seam(Work& w, int i, int j, P2 p, P2 q) const {
     // Cut to the pixel (Liang and Barsky).
     double t0 = 0, t1 = 1;
     const P2 d = q - p;
@@ -518,12 +587,19 @@ struct Window {
   // is in one square of each.
   template <class Mix>
   Rgba by_squares(Work& w, const Trapezoid& t, int level, Mix&& mix, double periods) const {
-    std::vector<mix::Shader::Lines> lines;
+    struct Lines {  // value / by is a whole number on them
+      Row value, by;
+      double first, last;
+    };
+    std::vector<Lines> lines;
+    const auto in_cells = [&](Row r) {  // of the picture's coordinates
+      if (through != nullptr) r = r * through->back;
+      return Row{r[0] * cell_size.x, r[1] * cell_size.y, r[2] + r[0] * corner.x + r[1] * corner.y};
+    };
     bool flat = true;  // each of the draws has one colour in a part
     for (std::uint32_t d : w.covering) {
       if (shaders[d].squares())
-        for (const auto& l : shaders[d].between_squares())  // in cells
-          lines.push_back({l.a * cell_size.x, l.b * cell_size.y, l.c + l.a * corner.x + l.b * corner.y, l.first, l.last});
+        for (const auto& l : shaders[d].between_squares()) lines.push_back({in_cells({l.a, l.b, l.c}), in_cells({0, 0, 1}), l.first, l.last});
       else
         flat = flat && (shaders[d].constant() || (pixels && shaders[d].by_pixel()));
     }
@@ -567,18 +643,18 @@ struct Window {
     const std::function<void(std::vector<P2>, std::size_t)> cut = [&](std::vector<P2> q, std::size_t n) {
       if (n == lines.size()) return whole(q);
       const auto& l = lines[n];
-      const auto value = [&](P2 p) { return l.a * p.x + l.b * p.y + l.c; };
+      const auto value = [&](P2 p) { return at(l.value, p) / at(l.by, p); };
       double lo = INFINITY, hi = -INFINITY;
       for (P2 p : q) lo = std::min(lo, value(p)), hi = std::max(hi, value(p));
       for (double k = std::max(std::floor(lo) + 1, l.first); k < std::min(hi, l.last + 0.5); ++k) {
         std::vector<P2> below, above;
         for (std::size_t e = 0; e < q.size(); ++e) {
           const P2 a = q[e], b = q[(e + 1) % q.size()];
-          const double va = value(a) - k, vb = value(b) - k;
+          const double va = value(a) - k, vb = value(b) - k, wa = at(l.by, a), wb = at(l.by, b);
           if (va <= 0) below.push_back(a);
           if (va >= 0) above.push_back(a);
           if (va * vb < 0) {
-            const P2 on = a + (va / (va - vb)) * (b - a);
+            const P2 on = a + (va * wa / (va * wa - vb * wb)) * (b - a);
             below.push_back(on);
             above.push_back(on);
           }
@@ -743,7 +819,8 @@ struct Window {
           plain = constant(w.candidates);
           w.detail.clear();
           if (!plain) {
-            std::erase_if(w.candidates, [&](std::uint32_t d) { return shaders[d].nothing(place(i, j), place(i + 1, j + 1)); });
+            if (const auto about = box(i, j); about)
+              std::erase_if(w.candidates, [&](std::uint32_t d) { return shaders[d].nothing(about->first, about->second); });
             add_seams(w, i, j, k);
           }
           out[i] = flat = pixel(w, i, j, k, ground);

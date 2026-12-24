@@ -10,7 +10,7 @@ const std::vector<std::vector<Edge>>& Cells::edges_at(int level) const {
   std::call_once(e.once, [&] {
     e.of.resize(ready->picture.regions.size());
     const double near = near_ * std::pow(0.25, level);
-    for (std::size_t r = 0; r < e.of.size(); ++r) e.of[r] = outline::edges(ready->picture.regions[r], near, std::nullopt);
+    for (std::size_t r = 0; r < e.of.size(); ++r) e.of[r] = outline::edges(ready->picture.regions[r], near, std::nullopt, lay_);
   });
   return e.of;
 }
@@ -26,6 +26,7 @@ void Cells::draw(Tile& tile, int level, std::int64_t cx, std::int64_t cy, int si
   window.means = means_;
   window.enough = enough_;
   window.pixels = false;
+  window.through = through_.get();
   auto made = std::make_unique<Window::Level>();
   made->outlines.resize(source.size());
   for (std::size_t r = 0; r < source.size(); ++r) {
@@ -42,7 +43,7 @@ void Cells::draw(Tile& tile, int level, std::int64_t cx, std::int64_t cy, int si
   window.levels[level] = std::move(made);
   const auto unsure = [](int) { throw Refused("stripes or a blur too fine to be sure of, in a blurred picture"); };
   Window::Work work(window);
-  if (alike(level, window.corner, window.place(side, side))) {
+  if (alike(level, window.corner, window.corner + P2{side * window.cell_size.x, side * window.cell_size.y})) {
     window.width = 1;
     window.row(work, level, 0, false, nullptr, &tile.same);
     return;

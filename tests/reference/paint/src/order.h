@@ -1,0 +1,45 @@
+// What covers what at a pixel, at one moment, where some layers lie on planes: a plane changes its place among the others
+// across the screen, by the ray (docs/doperpowers/specs/2026-12-24-c4-leaning-layers-design.md, "The picture", 4).
+#pragma once
+#include <array>
+#include <optional>
+#include <vector>
+
+#include "palladion/reference/world.h"
+#include "slant.h"
+
+namespace palladion::reference {
+
+class Order {
+ public:
+  /// `stances`: by layer; of one on a plane, how it stands at moment `s`, or nothing where it is seen from its edge.
+  Order(const World& world, const std::vector<std::optional<Stance>>& stances, double s);
+  /// The light of pixel (i, j) from the layers' own there, by layer, over `behind`. `off` grows by what it may be off by, in
+  /// codes, where it had to look at rays one by one.
+  std::array<double, 3> light(int i, int j, const std::vector<Rgba>& of, const std::array<double, 3>& behind, double& off) const;
+
+ private:
+  struct Ground {                     // a plane and what lies on it, which share a place
+    std::vector<std::size_t> layers;  // from the back
+    const Stance* stance;
+    std::size_t painted;
+    double scale;                     // of its nearness, for what counts as the same
+  };
+  struct Upright {
+    std::size_t layer;
+    double nearness;
+    std::size_t painted;
+    std::size_t ground;               // it stands on, by its place in `grounds_`; or kNone
+  };
+  static constexpr std::size_t kNone = ~std::size_t(0);
+  using Sequence = std::vector<std::size_t>;  // from the back: an upright one, or uprights_.size() and a ground's
+
+  bool before(const Upright& u, double nearness, const Ground& g) const;  // whether it hides that point of the ground
+  std::array<double, 3> laid(const Sequence& order, const std::vector<Rgba>& of, const std::vector<std::uint8_t>& there,
+                             const std::array<double, 3>& behind) const;
+  const World& world_;
+  std::vector<Ground> grounds_;
+  std::vector<Upright> uprights_;  // from the back
+};
+
+}  // namespace palladion::reference
