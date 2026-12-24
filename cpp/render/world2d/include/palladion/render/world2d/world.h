@@ -4,11 +4,9 @@
 //  * A layer whose content is one draw, a kept picture without a blend (scene::PictureUse::kept), is read from that
 //    picture's parts (coverage2d's engine.layer2d). Any other is drawn for the frame, at the frame's pixels, as the middle
 //    of the shutter shows it.
-//  * Blurred by a disc of 0.7 pixels or more, it is read from copies of its picture, each blurred by a disc of a fixed
-//    width in the layer's own units (engine.lens2d). Up to 10 pixels those widths go in steps of 2^(1/4), and the two around
-//    the wanted one are mixed, by the squares of the widths, so that the blur has just the right spread. A wider disc's
-//    sharp edge would show the two as a rim, so it has a copy of its own width, which costs less as its cells are coarser.
-//    Up to 1.4 pixels the picture itself passes over into the copies.
+//  * Blurred by a disc of 0.7 pixels or more, it is read from a copy of its picture, blurred by a disc of that width
+//    (engine.lens2d). The copy is in the layer's own units, so it holds while the layer moves across, and its cells are a
+//    twelfth of a wide disc. Up to 1.4 pixels the picture itself passes over into it.
 //  * What else spreads light in a copy, its cells and how they are read, is counted into its disc; what it spreads there
 //    stands for the pixel's own square.
 #pragma once

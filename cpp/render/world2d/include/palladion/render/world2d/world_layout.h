@@ -12,12 +12,11 @@
 #define WORLD_PARTS 29    // whole: the word where the kept picture's parts begin, LAYER_PART_WORDS each, row after row
 #define WORLD_ALPHA 30    // the opacity
 #define WORLD_GAIN 31     // the opacity times the brightness
-#define WORLD_SHARE 32    // how much of the sharp picture shows beside the lens's copies
+#define WORLD_SHARE 32    // how much of the sharp picture shows beside the lens's copy
 #define WORLD_GRAIN 33    // px: 1, or how coarse the finest that can be seen of it is
 #define WORLD_OWN 34      // whole, of a picture drawn for this frame: the product, then the place of its first pixel, its width and its height
 #define WORLD_MOST 39     // the brightest colour in it, encoded, over its alpha: 1 but where a draw is brighter than white
-#define WORLD_COPY 40     // two copies' places, COPY_WORDS each
-#define COPY_WORDS 12
+#define WORLD_COPY 40     // the lens copy's place
 #define COPY_TURN 0       // what u, then v, gain by a pixel along x, then along y, in the copy's cells
 #define COPY_FROM 4       // and at (0, 0), from the first part's corner
 #define COPY_ACROSS 6     // whole: parts, across and down
@@ -30,7 +29,7 @@
 #define WORLD_IS_PLUS 8      // how it is laid down; neither: normally
 #define WORLD_IS_MULTIPLY 16
 #define WORLD_IS_SHARP 32    // it shows the picture itself
-#define WORLD_IS_COPY 64     // and the first copy; twice that: the second
+#define WORLD_IS_COPY 64     // and the lens's copy
 #define WORLD_IS_WITH 256    // the layer behind it moves over the shutter just as it does; at most WORLD_TOGETHER in a row
 #define WORLD_TOGETHER 32
 

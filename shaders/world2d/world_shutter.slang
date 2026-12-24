@@ -57,7 +57,7 @@ Path pathOf(uint4* L, float2 corner, float grain) {
     p.cols = min(uint(ceil(long_ / p.ds)) + 1u, fits);
     p.blocks = (p.cols + kBlock - 1u) / kBlock;
     p.each = max(uint(ceil(p.ds / grain - 0.01f)), 1u);
-    p.steps = path <= 0.6f ? 2u : path <= 2.0f ? 4u : path <= 4.0f ? 8u : 16u;
+    p.steps = path <= 0.6f ? 2u : path <= 2.0f ? 4u : path <= 8.0f ? 8u : 16u;  // half a pixel each at least
     p.shared = path > 2.0f;
     return p;
 }
@@ -71,7 +71,7 @@ void readShared<let TURNS : bool, let BLURS : bool>(uint top, uint mask, Path p,
         const float2 q = p.centre + (p.r0 + float(row) * p.dr) * side;
         float4 v = float4(0.0f);
         for (uint k = 0u; k < p.each; ++k)
-            v += together<TURNS, BLURS>(top, mask, q + (p.s0 + (float(col) + (float(k) + 0.5f) / float(p.each)) * p.ds) * p.ahead);
+            v += together<TURNS, BLURS, true>(top, mask, q + (p.s0 + (float(col) + (float(k) + 0.5f) / float(p.each)) * p.ds) * p.ahead);
         sRead[i] = packed4(v * (1.0f / float(p.each)));
     }
     GroupMemoryBarrierWithGroupSync();
@@ -116,6 +116,7 @@ float4 upTo(Path p, Half h, float x) {
     const float f = c - float(i);
     float4 v = float4(0.0f);
     [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
+        if (h.w[k] == 0.0f) continue;  // in a pan along an axis the pixels' lines are rows
         const uint row = h.row + k, at = row * p.cols + i;
         const float4 before = in != 0u ? halves4(sRead[at - 1u]) : float4(0.0f);
         v += h.w[k] * (sSum[row * (p.blocks + 1u) + b] + ((1.0f - f) * before + f * halves4(sRead[at])));

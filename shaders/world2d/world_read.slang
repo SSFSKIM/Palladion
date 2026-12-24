@@ -46,8 +46,33 @@ uint* tileWord(uint partsAt, uint2 parts, uint first, int2 tile, uint side) {
     return (uint*)g.products[first + part[1].x] + own.y * where.z + own.x;
 }
 
-// The kept picture at q, a place among the frame's pixels: its mean over a pixel there.
-float4 keptAt<let TURNS : bool>(uint4* L, float2 q) {
+// A tile's cells around p, for one of many reads of a layer that moves: the plain mean over a square along the cells' axes,
+// a cell counted by how much of it lies there. What that spreads more than layerIn's better sums, a cell's own square and
+// a little for its shape, the square is smaller by. A quarter of the cells.
+float4 roughIn(uint4* L, uint word, uint* w, float2 p) {
+    const float wide = asfloat(L[(WORLD_PLACE + LAYER_FROM) / 4]).z, side = min(sqrt(wide * wide - 1.5f), 3.0f);
+    const uint4 ends = ((uint4*)w)[0];
+    uint* cells = w + 4;
+    const float2 a = p - 0.5f * side, b = a + side, first = floor(a);
+    // Of the four cells from the first one on; the last may be out of it.
+    const float4 at = float4(0.0f, 1.0f, 2.0f, 3.0f);
+    const float4 x = clamp(min(b.x - first.x - at, 1.0f) - max(a.x - first.x - at, 0.0f), 0.0f, 1.0f);
+    const float4 y = clamp(min(b.y - first.y - at, 1.0f) - max(a.y - first.y - at, 0.0f), 0.0f, 1.0f);
+    uint row = uint(int(first.y) + LAYER_BORDER) * uint(LAYER_PITCH) + uint(int(first.x) + LAYER_BORDER);
+    float4 v = float4(0.0f);
+    [ForceUnroll] for (uint j = 0u; j < 4u; ++j, row += uint(LAYER_PITCH)) {
+        if (y[j] <= 0.0f) break;
+        float4 line = x[0] * layerBytes(cells[row]) + x[1] * layerBytes(cells[row + 1u]) + x[2] * layerBytes(cells[row + 2u]);
+        if (x[3] > 0.0f) line += x[3] * layerBytes(cells[row + 3u]);
+        v += y[j] * line;
+    }
+    v = layerWide(ends.xy) + (v * (1.0f / (side * side)) * layerWide(ends.zw)) * (1.0f / 255.0f);
+    v = clamp(v * (1.0f / 65535.0f), float4(0.0f), float4(1.0f));
+    if ((word & LAYER_OPAQUE) != 0u) v.w = 1.0f;
+    return v;
+}
+// The kept picture at q, a place among the frame's pixels: its mean over a pixel there. ROUGH: one of many reads.
+float4 keptAt<let TURNS : bool, let ROUGH : bool>(uint4* L, float2 q) {
     const float4 turn = asfloat(L[(WORLD_PLACE + LAYER_TURN) / 4]);
     const float2 p = (turn.xy * q.x + turn.zw * q.y) + asfloat(L[(WORLD_PLACE + LAYER_FROM) / 4]).xy;
     const int2 tile = int2(floor(p * (1.0f / float(LAYER_TILE))));
@@ -61,6 +86,7 @@ float4 keptAt<let TURNS : bool>(uint4* L, float2 q) {
     uint* words = (uint*)g.products[part[1].x];
     const uint word = words[own.y * where.z + own.x];
     if ((word & 7u) == LAYER_EMPTY) return float4(0.0f);
+    if (ROUGH && (word & 7u) == LAYER_FULL) return roughIn(L, word, words + (word >> 4), p - float2(tile * LAYER_TILE));
     return layerIn<TURNS>(L, word, words + (word >> 4), p - float2(tile * LAYER_TILE));
 }
 
@@ -83,9 +109,9 @@ float4 ownAt(uint4* L, float2 q, bool adding) {
     return v;
 }
 
-// Copy k at q: the quadratic spline through its cells.
-float4 copyAt(uint4* L, uint k, float2 q) {
-    uint4* C = L + (WORLD_COPY + COPY_WORDS * k) / 4;
+// The copy at q: the quadratic spline through its cells.
+float4 copyAt(uint4* L, float2 q) {
+    uint4* C = L + WORLD_COPY / 4;
     const float4 turn = asfloat(C[COPY_TURN / 4]);
     const uint4 where_ = C[COPY_FROM / 4], more = C[COPY_PARTS / 4];
     const float2 p = (turn.xy * q.x + turn.zw * q.y) + asfloat(where_.xy);
@@ -112,18 +138,15 @@ float4 copyAt(uint4* L, uint k, float2 q) {
 }
 
 // The layer's light through the lens, at q, before its opacity and brightness.
-float4 throughLens<let TURNS : bool, let BLURS : bool>(uint4* L, uint flags, float2 q) {
+float4 throughLens<let TURNS : bool, let BLURS : bool, let ROUGH : bool>(uint4* L, uint flags, float2 q) {
     float4 v = float4(0.0f);
     if ((flags & WORLD_IS_SHARP) != 0u) {
         const bool adding = (flags & WORLD_IS_ADDING) != 0u;
         if ((flags & WORLD_IS_OWN) != 0u) v = ownAt(L, q, adding);
-        else v = lightOf(keptAt<TURNS>(L, q), adding, asfloat(L[WORLD_MOST / 4].w));
+        else v = lightOf(keptAt<TURNS, ROUGH>(L, q), adding, asfloat(L[WORLD_MOST / 4].w));
         if (BLURS) v *= asfloat(L[WORLD_SHARE / 4].x);
     }
-    if (BLURS) {
-        if ((flags & WORLD_IS_COPY) != 0u) v += copyAt(L, 0u, q);
-        if ((flags & (2u * WORLD_IS_COPY)) != 0u) v += copyAt(L, 1u, q);
-    }
+    if (BLURS && (flags & WORLD_IS_COPY) != 0u) v += copyAt(L, q);
     return v;
 }
 // What a pixel gains to where the middle of the shutter shows what it sees at its opening (0) and its closing (1).
@@ -136,14 +159,14 @@ float2 gain(uint4* L, uint end, float2 q) {
 uint4* layerOf(uint k) { return (uint4*)g.table + WORLD_LAYER_WORDS / 4 * k; }
 uint flagsOf(uint k) { return layerOf(k)[WORLD_FLAGS / 4].x; }
 // Of the layers from `top` down, those of the mask's bits: their light, and how much they cover together.
-float4 together<let TURNS : bool, let BLURS : bool>(uint top, uint mask, float2 q) {
+float4 together<let TURNS : bool, let BLURS : bool, let ROUGH : bool>(uint top, uint mask, float2 q) {
     float3 light = float3(0.0f);
     float left = 1.0f;
     while (mask != 0u) {
         uint4* L = layerOf(top - firstbitlow(mask));
         mask &= mask - 1u;
         const uint4 head = L[WORLD_FLAGS / 4];
-        const float4 v = throughLens<TURNS, BLURS>(L, head.x, q);
+        const float4 v = throughLens<TURNS, BLURS, ROUGH>(L, head.x, q);
         light += (left * asfloat(head.w)) * v.xyz;
         if ((head.x & WORLD_IS_PLUS) == 0u) left *= 1.0f - asfloat(head.z) * v.w;
         if (left <= 0.0f) break;
