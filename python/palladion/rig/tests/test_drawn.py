@@ -163,6 +163,15 @@ def test_on_a_figure_drawings_are_in_its_poses(pld_ir, tmp_path) -> None:  # noq
         girl().add(mouth(), on="left arm")
 
 
+def test_what_a_set_may_be_told_is_said_with_the_nearest_names() -> None:
+    m, h = mouth(), head(along="turn")
+    for it, said, words in ((m, {"wid": .5}, "did you mean 'wide'"), (h, {"tunr": .5}, "did you mean 'turn'"), (h, {"nose": (.1, 0)}, "set_pose")):
+        for on in (it, it.animate):
+            with pytest.raises(KeyError, match=words):
+                on.set(**said)
+    assert m.set(oh=.5, z_index=3).z_index == 3 and m.get_pose()["drawing", ("drawing", "oh")] == .5
+
+
 def test_a_copy_has_values_of_its_own() -> None:
     a = head(along="turn")
     b = a.copy()

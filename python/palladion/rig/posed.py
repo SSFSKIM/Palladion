@@ -8,7 +8,7 @@ spoken of (`_settle`), before anything reads them."""
 from __future__ import annotations
 
 import weakref
-from typing import Mapping, Sequence
+from typing import Iterable, Mapping, Sequence
 
 import numpy as np
 
@@ -28,7 +28,7 @@ from .points import Place
 from .pose import Controls, Pose
 from .reads import Pair, all_captured, current_value, now, place_of, taken
 from .sheet import Sheet
-from .skeleton import _list
+from .skeleton import _list, _near
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -109,19 +109,20 @@ class Posed(Layer):
     def _before_edit(self, via: Mobject) -> None:
         """Asked before a line changes anything of it (`via`, what the line names; a view of it in an `.animate` chain changes
         nothing yet): after a play the line is a play of its own (`at_line`), and an updater can't make it."""
-        if is_view(via):
-            return
         if TRACING.traces or _IN_CALL and CALL.get() is not None:
             raise NotImplementedError(self._by_values(via))
-        _guard_edit(self._itself)
+        if not is_view(via):
+            _guard_edit(self._itself)
 
     def _by_values(self, via: Mobject) -> str:
-        name = via.name if isinstance(via, Place) else None
-        of = f'figure["{name}"]' if name else "figure"
-        how = f"`{of}.set_angle(v)` with `v` a value that changes (`t.value`, `x.live.get_center()[0]`)" if name else \
-            "a joint's `set_angle(v)` with `v` a value that changes"
-        return (f"an updater can't pose {via!r}: a figure goes by its values, not frame by frame. Write {how}, let a hand "
-                "`reach(x.live.get_center())`, or play `P.Act`; what an updater moves (a tracker, a dot) can be that value")
+        """Why an updater doesn't pose it, and what to write instead."""
+        return (f"an updater can't pose {via.__dict__.get('_real', via)!r}: it goes by its values, not frame by frame. Say once what it follows: "
+                f"{self._followed(via)}, with `v` a value that changes (`t.value`, `x.live.get_center()[0]`), or play `P.Act`; what an updater moves "
+                "(a tracker, a dot) can be that value")
+
+    def _followed(self, via: Mobject) -> str:
+        """How a script has it follow something, for a message."""
+        raise NotImplementedError
 
     def _settle(self) -> None:
         """Everything of it follows what has been said so far."""
@@ -167,15 +168,39 @@ class Posed(Layer):
         """The values of the controls that something has been said of."""
         return self._itself._said
 
+    def set(self, **said):
+        """Sets what any layer has, `visible`, `z_index`, `fill_color`. A name that isn't there is refused."""
+        self._may_set(said)
+        return super().set(**said)
+
+    def _may_set(self, said: Iterable[str], controls: Iterable[str] = ()) -> None:
+        """Refuses the names of what can't be set of it; `controls`: those of its values that `set` takes."""
+        it, kind, c = self._itself, type(self._itself), self._controls
+        has = lambda n: getattr(getattr(kind, n, None), "fset", None) is not None  # noqa: E731
+        for n in said:
+            if n in controls or has(n) or n in vars(it) and not n.startswith("_"):
+                continue
+            if callable(getattr(kind, f"set_{n}", None)):
+                how = f"`set_{n}(...)` does"
+            elif (posed := n.replace("_", " ")) in c.names():
+                how = f"a pose does, `set_pose({{{posed!r}: ...}})`"
+            else:
+                how = _near(n, controls or c.names(), [k for k in dir(kind) if has(k)])
+            raise KeyError(f"set({n}=...) changes nothing of {it!r}: {how}")
+
     def set_pose(self, pose: Pose | Mapping | str):
         """Goes to the pose; what it doesn't name stays. `girl.animate.set_pose(UP)` goes there over a time."""
         pose = pose if isinstance(pose, Pose) else self.pose(pose)
         self._mine(pose)
+        return self._tell(pose)
+
+    def _tell(self, says: Mapping):
+        """Sets some of its controls, each to a number or to a value that it follows from here on."""
         self._before_edit(self)
         said = self._all_said()
-        pose = self._placed_whole(pose)
-        for c, v in pose.items():
-            if self._has(c) and (c in said or v != self._controls.value_at_rest(c)):
+        says = self._placed_whole(says)
+        for c, v in says.items():
+            if self._has(c) and (c in said or isinstance(v, X.Expr) or v != self._controls.value_at_rest(c)):
                 self._edit(self, c, lambda _, v=v: v)
         return self
 

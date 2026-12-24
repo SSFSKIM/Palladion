@@ -81,18 +81,23 @@ class Place(Mobject):
         self.rig._release(self)
         return self
 
-    def _recorded(self, builder, changes: list) -> list:
+    def _recorded(self, builder, changes: list, goes=None) -> list:
         """A chain that reaches: a point it is given in the scene is where it is as the chain begins. A hand that reaches for
-        nothing yet has its new goal at once, and goes there by how much it reaches; one that is on something goes over."""
+        nothing yet has its new goal at once, and goes there by how much it reaches; one that is on something goes over. `goes`:
+        how far it has at a progress of the play, unless as the play does."""
         got = self.rig._itself._hands.get(self.name)
         if got is None:
             return changes
         much, goals = got
         shares, places = {id(share.node) for _, share, _ in goals}, {id(at.node) for *_, at in goals if at is not None}
+        far = goes or builder.alpha
         for i, c in enumerate(changes):
             if id(c.node) in shares:
                 on = much.node.read("value", 0, captured=True)
-                changes[i] = Change(c.node, c.prop, lambda p, cur, on=on: (X.where(on > 0.0, cur[0] + (1.0 - cur[0]) * builder.alpha(p), 1.0), 0.0),
+                changes[i] = Change(c.node, c.prop, lambda p, cur, on=on: (X.where(on > 0.0, cur[0] + (1.0 - cur[0]) * far(p), 1.0), 0.0),
+                                    destination=c.destination)
+            elif goes is not None and c.node is much.node:
+                changes[i] = Change(c.node, c.prop, lambda p, cur, end=c.destination: (cur[0] + (end[0] - cur[0]) * far(p), 0.0),
                                     destination=c.destination)
             elif id(c.node) in places:
                 changes[i] = Change(c.node, c.prop, lambda p, cur, end=c.destination: end, destination=c.destination)

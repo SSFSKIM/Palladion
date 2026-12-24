@@ -797,9 +797,7 @@ class _Before:
 
         for prop, _ in node.authored_exprs():
             setattr(node, prop, before(node.base(prop)))
-        for name in ("points", "components"):
-            if isinstance(v := getattr(node, name, None), tuple):
-                setattr(node, name, before(v))
+        _redraw(node, before)
         for clip in node.clips():
             for name in ("start", "end", "expr"):
                 v = getattr(clip, name)
@@ -830,6 +828,20 @@ class _Before:
                 value = tuple(owner.read(prop, i) for i in range(n))
                 setattr(held, prop, value if n > 1 else value[0])
         return self.copies[key]
+
+
+def _redraw(node, by) -> None:
+    """Makes the outline of `node`, a copy, follow `by(expressions)` of what it follows."""
+    if isinstance(node, N.LinearPath):  # whose `points` are its terms' values
+        node.terms = tuple((matrix, by(values)) for matrix, values in node.terms)
+    elif isinstance(node, N.PathSwitch):  # and a switch's its alternates', which a copy shares
+        node.alternates = tuple(a.copy() for a in node.alternates)
+        for a in node.alternates:
+            _redraw(a, by)
+    else:
+        for name in ("points", "components"):
+            if isinstance(v := getattr(node, name, None), tuple):
+                setattr(node, name, by(v))
 
 
 class _Inputs:

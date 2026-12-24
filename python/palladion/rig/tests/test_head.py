@@ -50,6 +50,20 @@ def test_what_a_face_may_be_told_is_said_with_the_nearest_names() -> None:
         f.set(mouth="ah")
     with pytest.raises(TypeError, match="two numbers"):
         f.pose({"look": .3})
+    for said, words in (({"trun": .3}, "did you mean 'turn'"), ({"mouht": "oh"}, "did you mean 'mouth'"), ({"visble": False}, "did you mean 'visible'"),
+                        ({"opacity": .5}, "set_opacity"), ({"face": "happy"}, "set_pose")):
+        for on in (f, f.animate):
+            with pytest.raises(KeyError, match=words):
+                on.set(turn=.1, **said)
+    assert f.get_pose()["face", ("number", "turn")] == 0 and f.set(z_index=2, left_brow="up").z_index == 2
+    with pytest.raises(KeyError, match="the expression 'grumpy' speaks of 'brow'.*did you mean 'brows'"):
+        face(expressions={"grumpy": {"brow": "low", "mouth": "frown"}})
+    with pytest.raises(KeyError, match="the expression 'grumpy'.* no drawing 'frwon': did you mean 'frown'"):
+        face(expressions={"grumpy": {"mouth": "frwon"}})
+    with pytest.raises(KeyError, match="'tiny' of the eyes says 'uper'.*did you mean 'upper'"):
+        face(shapes={"eyes": {"tiny": {"uper": [(-1, 0), (-.5, .1), (0, .1), (.5, .1), (1, 0)], "lower": [(-.5, -.1), (0, -.1), (.5, -.1)]}}})
+    with pytest.raises(KeyError, match="'flat' of the brows doesn't say its 'thick'"):
+        face(shapes={"brows": {"flat": {"line": [(-1, 0), (-.5, 0), (0, 0), (.5, 0), (1, 0)]}}})
     with pytest.raises(TypeError, match="goes with the head"):
         f["left eye"].shift(P.UP)
     with pytest.raises(ValueError, match='"left" side and one for the "right"'):
@@ -89,6 +103,149 @@ def test_eyes_stay_on_what_moves_and_let_go(pld_ir, tmp_path) -> None:  # noqa: 
     x = [place(v, "pupil")[0] for v in values(s, tmp_path, pld_ir)]
     assert x[3] < x[0] - .04 and x[12] > x[0] + .04 and x[-1] == pytest.approx(x[0], abs=1e-3)
     assert np.all(np.diff(x[3:13]) > 0)
+
+
+def eyes(play, tmp, pld_ir, fps: int = 20) -> tuple:  # noqa: F811
+    """How far aside in its eye the iris is and how far the head has turned with it, over a script's film, and as the script reads them at its end."""
+    f, s = face(), P.Scene(fps=fps)
+    s.add(f)
+    iris, (eye,) = f["left eye iris"], watched(s, f["left eye"])
+    s.add(P.Dot(key="pupil").move_to(iris.live))
+    play(f, s)
+    read = iris.get_center()[0], f["left eye"].get_center()[0]
+    x = np.array([(place(v, "pupil")[0], place(v, eye)[0]) for v in values(s, tmp, pld_ir)])
+    assert np.allclose(read, x[-1], atol=1e-3)
+    return x[:, 0] - x[:, 1] - (x[0, 0] - x[0, 1]), x[:, 1] - x[0, 1]
+
+
+def test_eyes_come_back_with_the_head_and_look_again(pld_ir, tmp_path) -> None:  # noqa: F811
+    def glance(f, s):
+        s.play(f.animate(rate_func=P.there_and_back).look_at((6, 0, 0)))
+        s.wait(.2)
+        s.play(f.animate(run_time=.5).look_at((-6, 0, 0)))
+        s.wait(.2)
+
+    looks, turned = eyes(glance, tmp_path, pld_ir)
+    assert looks[2] > .06 and turned[2] < .02 and turned[10] > .2  # there at once
+    assert abs(looks[21]) < 1e-9 and abs(turned[21]) < 1e-9 and np.all(np.diff(looks[12:21]) <= 1e-9)  # and back as the head comes back
+    assert looks[27] < -.05 and turned[-1] < -.2
+
+
+def test_eyes_arrive_in_a_play_shorter_than_they_take(pld_ir, tmp_path) -> None:  # noqa: F811
+    def play(seconds):
+        def look(f, s):
+            s.play(f.animate(run_time=seconds).look_at((6, 0, 0)))
+            s.wait(.1)
+
+        return look
+
+    short, turned = eyes(play(.05), tmp_path, pld_ir, fps=60)
+    whole, there = eyes(play(1), tmp_path, pld_ir)
+    assert short[-1] == pytest.approx(whole[-1], abs=1e-6) and turned[-1] == pytest.approx(there[-1], abs=1e-6)
+
+
+def test_a_head_turned_far_by_its_pose_stays_so_when_it_looks(pld_ir, tmp_path) -> None:  # noqa: F811
+    def film(looks: bool):
+        def play(f, s):
+            f.set(turn=.8, nod=.6)
+            s.wait(.3)
+            if looks:
+                f.look_at((40, 40, 0))
+            s.wait(.2)
+
+        f, s = face(), P.Scene(fps=FPS)
+        s.add(f)
+        mouth, = watched(s, f["mouth"])
+        play(f, s)
+        return np.array([place(v, mouth) for v in values(s, tmp_path, pld_ir)])
+
+    still, looked = film(False), film(True)
+    assert np.allclose(looked, still, atol=1e-9)
+    f, far = face(), face()
+    f.look_at((40, f["left eye"].get_center()[1], 0), head=1)  # by itself a gaze takes it no farther than the drawing goes
+    far.set(turn=.55)
+    assert np.allclose(f["mouth"].get_center(), far["mouth"].get_center(), atol=1e-9)
+
+
+def haired(play, tmp, pld_ir, fps: int = 20) -> np.ndarray:  # noqa: F811
+    """Where a loose tuft on a head is, over a script's film."""
+    f, s = face(), P.Scene(fps=fps)
+    hair = P.Triangle(fill_color=P.RED, fill_opacity=1, stroke_width=0).scale(.3).move_to((.3, 1.7, 0))
+    f.add(hair, over=1.3, loose=P.Spring(2.4, .3))
+    s.add(f, P.Dot(key="tuft").move_to(hair.live.get_center()))
+    play(f, s)
+    s.wait(1)
+    return np.array([place(v, "tuft") for v in values(s, tmp, pld_ir)])
+
+
+def test_loose_hair_of_a_head_that_is_mirrored(pld_ir, tmp_path) -> None:  # noqa: F811
+    for flip in (lambda f: f.animate(run_time=.5).flip(), lambda f: f.animate(run_time=.5).stretch(-1, 0)):
+        at = haired(lambda f, s: s.play(flip(f)), tmp_path, pld_ir)
+        assert np.allclose(at[:, 1], 1.7, atol=1e-6) and at[-1, 0] == pytest.approx(-.3)
+    over = haired(lambda f, s: s.play(f.animate(run_time=.5).flip(P.RIGHT)), tmp_path, pld_ir)
+    assert np.abs(np.diff(over[:, 1])).max() < 1 and over[-1, 1] < -1
+
+    def turned(by: float, mirrored: bool = False):
+        def play(f, s):
+            if mirrored:
+                f.flip(about_point=P.ORIGIN)
+            s.play(P.Rotate(f, by, about_point=P.ORIGIN), run_time=.5)
+
+        return haired(play, tmp_path, pld_ir)
+
+    assert np.allclose(turned(.8, mirrored=True) * (-1, 1), turned(-.8), atol=1e-9)
+
+
+def test_loose_hair_comes_after_a_tilt_and_the_chin_goes_down_along_it(pld_ir, tmp_path) -> None:  # noqa: F811
+    at = haired(lambda f, s: s.play(f.animate(run_time=.3).set(tilt=.5)), tmp_path, pld_ir)
+    neck = (0, -.74 * 1.3)
+    angle = np.arctan2(*(at - neck).T[::-1])
+    angle -= angle[0]
+    assert angle[4] < .7 * angle[-1] and angle.max() > angle[-1] + .05 and angle[-1] == pytest.approx(.47, abs=.02)
+    f = face()
+    f.set("laughing")
+    low = f["chin"].get_center() - f["mouth"].get_center()
+    f.set(tilt=.5)
+    assert np.allclose(f["chin"].get_center() - f["mouth"].get_center(), P.rotate_vector(low, .5), atol=1e-9)
+    chin = P.Dot(radius=.02).move_to((0, -.88 * 1.3, 0))  # and so does what is drawn there
+    f = face()
+    f.add(chin)
+    f.set("laughing")
+    open_ = chin.get_center() - (*neck, 0)
+    f.set(tilt=.5)
+    assert np.allclose(chin.get_center() - (*neck, 0), P.rotate_vector(open_, .5), atol=1e-3)
+
+
+def test_a_face_goes_by_values(pld_ir, tmp_path) -> None:  # noqa: F811
+    t = P.ValueTracker(0)
+    for said in ({"mouth": {"oh": t.value}}, {"expression": {"surprised": t.value}}):
+        f, s = face().set(**said, turn=.3 * t.value), P.Scene(fps=FPS)
+        s.add(f)
+        mouth, = watched(s, f["mouth"])
+        s.add(P.Dot(key="top").move_to(f["mouth inside"].live.get_top()))
+        s.wait(.1)
+        s.play(t.animate(run_time=.4, rate_func=P.linear).set_value(1))
+        assert f.get_pose()["mouth", ("drawing", "oh")] == pytest.approx(1) and f.get_pose()["face", ("number", "turn")] == pytest.approx(.3)
+        high = f["mouth inside"].get_top()[1]
+        s.wait(.1)
+        out = values(s, tmp_path, pld_ir)
+        up = np.array([place(v, "top")[1] for v in out])
+        assert np.all(np.diff(up[1:6]) > 0) and up[-1] == pytest.approx(high, abs=1e-6) and place(out[-1], mouth)[0] > .1
+    with pytest.raises(TypeError, match="plain numbers"):
+        face().pose({"mouth": {"oh": t.value}})
+    with pytest.raises(TypeError, match="a value that it follows"):
+        face().set(mouth={"oh": t})
+
+
+def test_an_updater_of_a_face_says_what_to_write() -> None:
+    dot = P.Dot()
+    for update in (lambda m: m.look_at(dot), lambda m, dt: m.set("happy")):
+        f, s = face(), P.Scene(fps=FPS)
+        s.add(f)
+        f.add_updater(update)
+        s.wait(.3)
+        with pytest.raises(NotImplementedError, match=r"face\.look_at\(dot\)"):
+            s.to_wire()
 
 
 def test_a_face_acts_alone_and_a_frame_alone_is_the_films(pld_ir, tmp_path) -> None:  # noqa: F811
@@ -137,6 +294,25 @@ def test_a_drawn_face_gives_its_features_their_places(tmp_path, tool) -> None:  
     assert np.allclose(f["right brow"].get_center(), at["right-brow"], atol=.03) and f["right brow"].height == pytest.approx(high, abs=.03)  # its own drawing
     f.set("angry")
     assert f["right brow"].get_center()[1] < at["right-brow"][1] - .05
+
+
+def test_a_brow_drawn_as_a_line_stays_a_line(tmp_path, tool) -> None:  # noqa: F811
+    brow = {s: P.VMobject(stroke_color="#402010", stroke_width=7, cap_style="round").set_points_smoothly([(x, y, 0) for x, y in at[::k]])
+            for (s, at), k in zip(PLACES["brows"].items(), (1, -1))}
+    f = face(brows=brow)
+    line = f["right brow"]
+    assert line.get_fill_opacity() == 0 and line.get_stroke_width() == pytest.approx(7) and line.cap_style == P.CapStyleType.ROUND
+    assert line.get_stroke_color().to_hex() == "#402010" and np.allclose(line.get_center(), brow["right"].get_center(), atol=.02)
+    at = line.get_center()[1]
+    assert f.set("angry") is f and line.get_center()[1] < at - .03
+    line = '<path id="{}-brow" fill="none" stroke="#402010" stroke-width="10" d="M{} 160 Q{} 135 {} 150"/>'
+    (tmp_path / "head.svg").write_text(HEAD.replace("</svg>", "").replace('id="right-brow"', 'id="a"').replace('id="left-brow"', 'id="b"') +
+                                       line.format("right", 115, 145, 182) + line.format("left", 285, 255, 218) + "</svg>")
+    art = P.SVGMobject(tmp_path / "head.svg", height=4)
+    wide = art["right-brow"].get_stroke_width()
+    art.scale(2)  # as wide as it is seen: a picture's lines grow with it
+    f = P.Face(art["skull"], eyes={s: art[f"{s}-eye"] for s in ("right", "left")}, brows={s: art[f"{s}-brow"] for s in ("right", "left")}, mouth=art["mouth"])
+    assert f["left brow"].get_stroke_width() == pytest.approx(2 * wide) and f["left brow"].get_fill_opacity() == 0
 
 
 def test_a_figure_has_a_face_in_its_poses(pld_ir, tmp_path) -> None:  # noqa: F811

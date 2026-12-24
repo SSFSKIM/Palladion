@@ -27,7 +27,7 @@ from palladion.ir import schema_fb as fb
 
 from .bend import Marks
 from .form import Alike, Form, Turn, _none
-from .skeleton import SIDES, _list
+from .skeleton import SIDES, _list, _near
 
 _V = fb.PathVerb
 
@@ -98,6 +98,10 @@ MOUTHS: dict[str, dict] = {
                  lower=[(-.92, -.40), (-.84, -1.30), (-.50, -1.84), (0, -2.02), (.50, -1.84), (.84, -1.30), (.92, -.40)],
                  tongue=[(-.88, -.76), (-.62, -.52), (-.30, -.52), (0, -.66), (.28, -.96), (.48, -1.44), (.50, -1.80)]),
 }
+
+#: What a shape of each feature has to say, and what it may.
+_SAYS = {"eyes": (("upper", "lower"), ("lash", "crease", "iris")), "brows": (("line", "thick"), ("furrow",)),
+         "mouth": (("upper",), ("lower", "teeth", "tongue", "bite", "chin"))}
 
 #: Expressions, for `Controls.pose`: what each says of the features.
 EXPRESSIONS: dict[str, dict] = {
@@ -206,14 +210,42 @@ class Ink:
     lips: float = .045
 
 
+class Line(NamedTuple):
+    """The line along the outline of a piece, as the core paints it."""
+
+    colour: tuple
+    width: float
+    opacity: float = 1.0
+    cap: int = fb.LineCap.Butt
+    join: int = fb.LineJoin.Miter
+
+
+class Drawn(NamedTuple):
+    """A path of a feature's own drawing: its outline, the colour of its fill and how much of that there is, and its line if it has one."""
+
+    verbs: np.ndarray
+    points: np.ndarray
+    colour: tuple
+    filled: float = 1.0
+    line: Line | None = None
+
+
 class Piece(NamedTuple):
-    """One shape of a face: whose shapes it follows, what draws it, and what it shows only inside of."""
+    """One shape of a face: whose shapes it follows, what draws it and how it is painted, and what it shows only inside of."""
 
     name: str
     part: str
     draws: object
     colour: tuple
     inside: str | None = None
+    filled: float = 1.0
+    line: Line | None = None
+
+    def paint(self, node) -> None:
+        """Paints the core's node that draws it."""
+        node.fill_color, node.fill_opacity, node.stroke_opacity = self.colour, self.filled, 0
+        if self.line is not None:
+            node.stroke_color, node.stroke_width, node.stroke_opacity, node.cap, node.join = self.line
 
 
 class Iris:
@@ -254,13 +286,19 @@ class Features:
     along the lower lid the same way. `brows`: five along each from its outer end. `mouth`: from its right corner to its left one,
     three places or more. A side is the character's own: its right eye is on the left of a face that looks at us. `shapes`: more
     shapes or others by feature ("eyes", "brows", "mouth"), as `EYES`, `BROWS` and `MOUTHS` give them. `own`: a brow's own drawing,
-    `{"left brow": ((verbs, points, colour), ...)}`, which is bent as its line goes, in place of the usual."""
+    `{"left brow": (Drawn(...), ...)}`, which is bent as its line goes, in place of the usual."""
 
     def __init__(self, form: Form, *, eyes: Mapping[str, Sequence], brows: Mapping[str, Sequence], mouth: Sequence, ink: Ink = Ink(),
-                 shapes: Mapping[str, Mapping[str, dict]] | None = None, own: Mapping[str, Sequence[tuple]] | None = None):
+                 shapes: Mapping[str, Mapping[str, dict]] | None = None, own: Mapping[str, Sequence[Drawn]] | None = None):
         self.form, self.ink, more, self._own = form, ink, shapes or {}, dict(own or {})
         if odd := set(more) - {"eyes", "brows", "mouth"}:
             raise ValueError(f'shapes: a face has "eyes", "brows" and a "mouth", not {sorted(odd)[0]!r}')
+        for what, (has, may) in _SAYS.items():
+            for n, s in more.get(what, {}).items():
+                if odd := [k for k in s if k not in (*has, *may)]:
+                    raise KeyError(f"shapes: {n!r} of the {what} says {odd[0]!r}, which is nothing of theirs: {_near(odd[0], (*has, *may))}")
+                if out := [k for k in has if k not in s]:
+                    raise KeyError(f"shapes: {n!r} of the {what} doesn't say its {out[0]!r}; it needs {_list(has)} and may have {_list(may)}")
         for what, given, count in (("eyes", eyes, 8), ("brows", brows, 5)):
             if set(given) != set(SIDES):
                 raise ValueError(f'{what}: one for the "left" side and one for the "right", not {_list(given)}')
@@ -286,10 +324,10 @@ class Features:
         self.drawings = {p.part: p.draws.names for p in self.pieces if isinstance(p.draws, Alike)}
         self.pairs = {"eyes": ("right eye", "left eye"), "brows": ("right brow", "left brow")}
 
-    def _add(self, name, part, draw, shapes, colour, inside=None) -> None:
+    def _add(self, name, part, draw, shapes, colour, inside=None, **paint) -> None:
         made = {n: draw(s) for n, s in shapes.items()}
         verbs = next(iter(made.values()))[0]
-        self.pieces.append(Piece(name, part, Alike(verbs, {n: p for n, (_, p) in made.items()}, self.form), colour, inside))
+        self.pieces.append(Piece(name, part, Alike(verbs, {n: p for n, (_, p) in made.items()}, self.form), colour, inside, **paint))
 
     def _eye(self, part: str, own: np.ndarray, shapes: dict) -> None:
         rest = shapes["rest"]
@@ -327,9 +365,10 @@ class Features:
         off, ink = own - on(rest), self.ink
         if part in self._own:
             carry = Marks({str(i): p for i, p in enumerate(own)})
-            for k, (verbs, points, colour) in enumerate(self._own[part]):
-                at_front = self.form.front(points)
-                self._add(part if k == 0 else f"{part} {k}", part, lambda s, v=verbs, p=at_front: (v, carry.bent(p, on(s["line"]) + off - own)), shapes, colour)
+            for k, d in enumerate(self._own[part]):
+                at_front = self.form.front(d.points)
+                self._add(part if k == 0 else f"{part} {k}", part, lambda s, v=d.verbs, p=at_front: (v, carry.bent(p, on(s["line"]) + off - own)), shapes, d.colour,
+                          filled=d.filled, line=d.line)
         else:
             self._add(part, part, lambda s: line(on(s["line"]) + off, np.array(s["thick"]) * size), shapes, ink.line)
         for k, (x, y, long) in enumerate(((.20, .10, .40), (.36, .22, .26))):
@@ -429,7 +468,7 @@ class Features:
 
         for p in self.pieces:
             n = path(p, p.name)
-            n.fill_color, n.fill_opacity, n.stroke_opacity = p.colour, 1, 0
+            p.paint(n)
             if p.inside is None:
                 ring[p.name] = p
                 out.add(n)

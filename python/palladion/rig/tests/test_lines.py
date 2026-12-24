@@ -3,6 +3,8 @@ then reads is what is drawn."""
 
 from __future__ import annotations
 
+from fractions import Fraction
+
 import numpy as np
 import pytest
 
@@ -10,7 +12,8 @@ import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.ir.diagnostics import DiagnosticError
 
-from .test_figure import D, FPS, girl, place, values, watched
+from .test_figure import FPS, girl, keys, place, values, watched
+from .test_head import face
 
 REST = {"left hand": (.95, 1.7), "right hand": (-.95, 1.7)}
 
@@ -111,6 +114,74 @@ def test_what_turned_about_the_figures_middle_stays_where_it_was(pld_ir, tmp_pat
     s.wait(.2)
     f = values(s, tmp_path, pld_ir)
     assert np.allclose(place(f[5], foot), before, atol=1e-6) and np.allclose(place(f[-1], hand), there, atol=1e-6)
+
+
+def fox() -> P.Drawings:
+    return P.Drawings({"front": P.Circle(1), "side": P.Ellipse(width=1, height=2)}, marks={"front": {"nose": (.2, 0), "chin": (0, -1)},
+                                                                                           "side": {"nose": (.5, 0), "chin": (.2, -1)}})
+
+
+def corners(scene, thing, key: str) -> list[str]:
+    """Dots of the scene on two corners of what is drawn of a thing, by their keys."""
+    dots = [P.Dot(key=f"{key} {i}").move_to(thing.live.get_corner(c)) for i, c in enumerate((P.UR, P.DL))]
+    scene.add(*dots)
+    return [d.key for d in dots]
+
+
+FIGURES = {
+    "rig": (girl, lambda g: g["left elbow"].animate(run_time=.3).rotate(1.0), ("left hand", "right foot")),
+    "face": (face, lambda f: f.animate(run_time=.3).set("happy", turn=.2), ("left eye", "chin")),
+    "drawings": (fox, lambda d: d.animate(run_time=.3).set(side=.5), ("nose", "chin")),
+}
+SIZED = {
+    "scale": lambda g, s: g.scale(.5),
+    "rotate": lambda g, s: g.rotate(.7),
+    "flip": lambda g, s: g.flip(),
+    "stretch": lambda g, s: g.stretch(1.5, 0),
+    "set_height": lambda g, s: g.set_height(1.5),
+    "in a group": lambda g, s: P.Group(g).scale(.5, about_edge=P.DOWN),
+    "played at once": lambda g, s: s.play(g.animate(run_time=0).scale(.5)),
+}
+
+
+@pytest.mark.parametrize("how", SIZED)
+@pytest.mark.parametrize("figure", FIGURES)
+def test_a_line_that_turns_or_sizes_a_figure_after_a_play(figure, how, pld_ir, tmp_path) -> None:  # noqa: F811
+    make, play, names = FIGURES[figure]
+    g, s = make(), P.Scene(fps=FPS)
+    s.add(g)
+    seen, box = watched(s, *(g[n] for n in names)), corners(s, g, "corner")
+
+    def reads():
+        return np.array([g[n].get_center()[:2] for n in names]), np.array([g.get_corner(c)[:2] for c in (P.UR, P.DL)])
+
+    s.play(play(g))
+    s.wait(.1)
+    before, was = reads()
+    SIZED[how](g, s)
+    after, large = reads()
+    s.wait(.2)
+    f = values(s, tmp_path, pld_ir)
+    at = lambda i, keys: np.array([place(f[i], k) for k in keys])  # noqa: E731
+    assert np.abs(after - before).max() > .05 and np.allclose(at(3, seen), before, atol=1e-6) and np.allclose(at(3, box), was, atol=1e-6)
+    for i in (4, -1):
+        assert np.allclose(at(i, seen), after, atol=1e-6)
+        assert how == "rotate" or np.allclose(at(i, box), large, atol=1e-6)
+    assert keys(s, tmp_path, pld_ir, "--frames", "5:6", at=Fraction(5, FPS)) == keys(s, tmp_path, pld_ir, "--frames", "5:6")
+
+
+def test_a_line_that_turns_or_sizes_a_part_of_a_figure_after_a_play(pld_ir, tmp_path) -> None:  # noqa: F811
+    g, s = staged()
+    sleeve, palm = g["right arm"][0], next(h for h in g.get_family() if h.node is not None and h.node.key == "left palm")
+    seen = [corners(s, m, k) for m, k in ((sleeve, "sleeve"), (palm, "palm"))]
+    s.play(g.animate(run_time=.3).set_pose({"left elbow": .5, "right elbow": .5}))
+    sleeve.rotate(.3)
+    palm.scale(2).rotate(.3)
+    reads = [[m.get_corner(c)[:2] for c in (P.UR, P.DL)] for m in (sleeve, palm)]
+    s.wait(.2)
+    f = values(s, tmp_path, pld_ir)[-1]
+    for dots, there in zip(seen, reads):
+        assert np.allclose([place(f, k) for k in dots], there, atol=5e-3)
 
 
 # -- 2: copies --------------------------------------------------------------------------------------
