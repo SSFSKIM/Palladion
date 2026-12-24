@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdlib>
 #include <cstdint>
 #include <numbers>
 #include <span>
@@ -36,7 +35,7 @@ inline constexpr double kFillLean = .5;
 
 /// What stands in the way of the light from all round sends some of it on: this much, of its own colour. So this much of a sky
 /// or an environment is a fill, which near things darken and a room does not shut out, and the rest is as open as the sky is.
-inline double sky_sent_on() { static const double b = std::getenv("SENT_ON") ? std::atof(std::getenv("SENT_ON")) : .5; return b; }
+inline constexpr double kSkySentOn = .5;
 
 inline double luminance(const std::array<double, 3>& v) { return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; }
 
@@ -144,7 +143,7 @@ class LightSteps {
     // Its mean over all ways: the upper half's is halfway between the horizon and overhead.
     std::array<double, 3> sent{};
     for (std::size_t k = 0; k < 3; ++k) {
-      sent[k] = sky_sent_on() * ((even[k] + horizon[k]) / 2 + ground[k]) / 2;
+      sent[k] = kSkySentOn * ((even[k] + horizon[k]) / 2 + ground[k]) / 2;
       for (auto* part : {&even, &horizon, &ground}) (*part)[k] = std::max((*part)[k] - sent[k], 0.0);
       fill[k] = fill[k] + sent[k];
     }
