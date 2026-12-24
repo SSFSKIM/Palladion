@@ -219,6 +219,19 @@ class Order:
         """Whether `b` starts with `a` or after it does."""
         return a is b or self._after(a, "start", b, 0)
 
+    def starts(self, items) -> list:
+        """By how many Flicks each of `items` starts after the first, `(at least, at most)`, each None where nothing says."""
+        at, back = (id(items[0]), "start"), {}
+        for a, later in self.edges.items():
+            for b, flicks in later:
+                back.setdefault(b, []).append((a, flicks))
+        least, most = {at: 0}, {at: 0}
+        for got, edges in ((least, self.edges), (most, back)):
+            for _ in self._steps(got, {at}, edges):  # as far as the requirements go
+                pass
+        points = [(id(x), "start") for x in items]
+        return [(least.get(p), None if p not in most else -most[p]) for p in points]
+
     def ends_by(self, a, b) -> bool:
         """Whether `a` is over by the time `b` ends."""
         return self._least_after((id(a), "end"), (id(b), "end"), 0)
@@ -264,12 +277,13 @@ class Order:
             pass
         return got.get(b, -T.INT64_MAX) >= flicks
 
-    def _steps(self, got: dict, now: set):
+    def _steps(self, got: dict, now: set, edges: dict | None = None):
         """Follows the requirements one further at a time, until none puts a point later."""
-        for _ in range(2 * len(self.edges) + 2):  # requirements that contradict each other never settle
+        edges = self.edges if edges is None else edges
+        for _ in range(2 * len(edges) + 2):  # requirements that contradict each other never settle
             later = set()
             for a in now:
-                for b, flicks in self.edges.get(a, ()):
+                for b, flicks in edges.get(a, ()):
                     if got[a] + flicks > got.get(b, -T.INT64_MAX):
                         got[b] = got[a] + flicks
                         later.add(b)

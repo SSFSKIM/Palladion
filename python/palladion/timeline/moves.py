@@ -361,7 +361,8 @@ class Together:
     # -- where the node is
     def pose(self, edits=None, when=NOW) -> dict:
         """What `edits` (all of them by default), one on another, make of the node, by property."""
-        edits = self.edits if edits is None else edits
+        over = when.frame if when.at else when.since  # by then nothing is left of what leaves its nodes as it found them
+        edits = tuple(e for e in (self.edits if edits is None else edits) if not e.returns or e.over > over or id(e) in self.stops)
         key = tuple(map(id, edits)), when
         if key not in self.known:
             out = self.found
@@ -375,8 +376,6 @@ class Together:
 
     def _applied(self, e, before, cur, when) -> dict:
         out = dict(cur)
-        if when.at and e.returns and self._progress(e, when) == 1.:
-            return out
         goes_on = [j for j in before if min(j.ends, self.stops.get(id(j), math.inf)) > e.ends] if when.frame > e.ends else []
         for prop in (*_LINEAR, "translation"):
             if (id(self.node), prop) not in e.values:

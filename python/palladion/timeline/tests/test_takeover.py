@@ -3,6 +3,7 @@ an accent lies on top, and an object that comes back while it leaves stays."""
 
 from __future__ import annotations
 
+import math
 import random
 import warnings
 
@@ -106,7 +107,9 @@ def rule(acts, prop, start, frames) -> list:
         until = 0
         for x, does, _ in parts[:k]:
             if x.start <= f:
-                until = max(until, x.end) if does == "over" and x.start < until else x.end
+                y = _follows(acts, x) if x.leaves and does != "back" else None
+                end = x.end if y is None else math.inf if y.comes or prop in y.does() else y.end  # its way out is called off
+                until = max(until, end) if does == "over" and x.start < until else end
         return until
 
     def left(k):
@@ -115,7 +118,7 @@ def rule(acts, prop, start, frames) -> list:
             return start
         x, does, leaving = parts[k - 1]
         if does == "back":
-            return left(next(i for i, p in enumerate(parts) if p[0] is leaving))
+            return own(leaving)
         if does == "over":
             return left(k - 1)
         return own(x) if x.kind == "FadeOut" or x.leaves and _follows(acts, x) is not None else to(x, does[1])
@@ -144,8 +147,8 @@ def rule(acts, prop, start, frames) -> list:
             found = its
         if x.kind == "FadeOut" and p >= 1. and _follows(acts, x) is None:
             return left(k)
-        if x.leaves and p >= 1. and (y := _follows(acts, x)) is not None and prop not in y.does() and y.leaves:
-            return own(x) if f >= y.end else goal
+        if x.leaves and (y := _follows(acts, x)) is not None and prop not in y.does() and y.leaves and f >= y.end:
+            return own(x)
         return found + (goal - found) * x.share(prop, f)
 
     return [at(len(parts), f) for f in range(frames)]
@@ -232,7 +235,7 @@ def reveals_a_part(acts) -> bool:
     def left(x):
         before, parts = [y for y in acts if y.start < x.start], _parts(acts, "trim_end")
         running = [p[0] for p in parts if p[0].start < x.start][-1:]
-        if _comes_back(acts, x) or any(y.end > x.start for y in running) or any(
+        if _comes_back(acts, x) or any(y.end > x.start or y.leaves and _follows(acts, y) is not None for y in running) or any(
                 p[0].start == x.start and p[0].index > x.index for p in parts):
             return False  # it goes on from what it finds, or never shows
         return rule(before, "trim_end", 1., x.start + 1)[x.start] < 1. - 1e-9

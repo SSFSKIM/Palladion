@@ -349,7 +349,7 @@ class _Run:
     """The changes of one property of one node in time."""
 
     def __init__(self, compiler, node, prop, parts):
-        solved = compiler._frames(need=False)
+        solved = None if compiler is None else compiler._frames(need=False)
         self.compiler, self.node, self.prop = compiler, node, prop
         self.n = getattr(type(node), prop).components
         self.held, self.ends, self.numbers, self.left = {}, {}, {}, {}
@@ -362,32 +362,35 @@ class _Run:
             p.first for p in parts) else tuple(map(float, base))
         self.never = []  # (a part that another starting on the same frame leaves nothing of, that one)
         self.places = {}  # id(part) -> which of the reigns it is in; for one of `never`, the one that is there instead
-        self.reigns = self._in_time(sorted(parts, key=lambda p: (p.at, p.last > p.first, p.accent, p.index)))
+        self.reigns = []
+        for p in sorted(parts, key=lambda p: (p.at, p.last > p.first, p.accent, p.index)):
+            self.take(p)
 
-    def _in_time(self, parts) -> list:
-        out = []
-        for p in parts:
-            now, first = out[-1] if out else None, []
-            on = now is not None and (p.at < now.b or p.at == now.a)
-            if p.accent and on and p.last == p.first:
-                self.never.append((p, now.lead))
-                continue
-            if on and (p.accent or p.adds):
-                now.over.append(p)
-                now.b = now.whole = max(now.b, p.last)
-                self.places[id(p)] = len(out) - 1
-                continue
-            if on and p.at <= now.a:
-                was = out.pop()
-                now = out[-1] if out else None
-                first = [x for x in was.parts if x.first == x.last]
-                self.never += [(x, p) for x in was.parts if x not in first]
-            elif on:
-                now.b = p.at
-            started = now is None or p.first >= now.b  # else its clip begins before its own part of it does
-            self.places.update((id(x), len(out)) for x in (*first, p))
-            out.append(_Reign(p, p.first if started else p.at, max(p.last, p.until or 0), first))
-        return out
+    def take(self, p) -> None:
+        """Puts `p` in time, after all that starts before it."""
+        for known in (self.numbers, self.ends):
+            for k in [k for k in known if k >= len(self.reigns) - (known is self.ends) and k > 0]:
+                del known[k]  # what it leaves of the last says that anew
+        now, first = self.reigns[-1] if self.reigns else None, []
+        on = now is not None and (p.at < now.b or p.at == now.a)
+        if p.accent and on and p.last == p.first:
+            self.never.append((p, now.lead))
+            return
+        if on and (p.accent or p.adds):
+            now.over.append(p)
+            now.b = now.whole = max(now.b, p.last)
+            self.places[id(p)] = len(self.reigns) - 1
+            return
+        if on and p.at <= now.a:
+            was = self.reigns.pop()
+            now = self.reigns[-1] if self.reigns else None
+            first = [x for x in was.parts if x.first == x.last]
+            self.never += [(x, p) for x in was.parts if x not in first]
+        elif on:
+            now.b = p.at
+        started = now is None or p.first >= now.b  # else its clip begins before its own part of it does
+        self.places.update((id(x), len(self.reigns)) for x in (*first, p))
+        self.reigns.append(_Reign(p, p.first if started else p.at, p.until or p.last, first))
 
     def write(self) -> None:
         made, gone = self._made()
@@ -592,21 +595,28 @@ class _Run:
                 self.numbers[i] = self._numbers_after(i - 1)
         return self.numbers[k]
 
+    def number(self, frame) -> tuple | None:
+        """What the property is as `frame` begins, before what starts there; None where that is no number."""
+        k = sum(r.a < frame for r in self.reigns) - 1
+        return self._numbers_at(k + 1) if k < 0 or frame >= self.reigns[k].b else self._numbers_after(k, frame)
+
     def _over_and_done(self, k) -> bool:
         """Whether what the `k`th leaves says itself what it is."""
         p = self.reigns[k].lead
         return not self._cut(k) and (p.release or p.until or p.change is not None and p.change.finish is not None)
 
-    def _numbers_after(self, k) -> tuple | None:
-        if self._over_and_done(k):
+    def _numbers_after(self, k, frame=None) -> tuple | None:
+        """Those as the `k`th leaves it, or as `frame` begins, amid it."""
+        if frame is None and self._over_and_done(k):
             return _floats(self._end(k))
-        r, cur = self.reigns[k], self.numbers[k]
-        if cur is None or self.alone < r.b:
+        r, cur = self.reigns[k], self._numbers_at(k)
+        frame = r.b if frame is None else frame
+        if cur is None or self.alone < frame:
             return None
         cur = self._begun(r, cur)
-        out = self._value(r.lead, _share(r.lead, r.b), cur, r)
+        out = self._value(r.lead, _share(r.lead, frame), cur, r)
         for x in r.over:
-            out = self._value(x, _share(x, r.b), out, r)
+            out = self._value(x, _share(x, frame), out, r)
         return _floats(out)
 
     # -- its interval
@@ -658,7 +668,7 @@ class _Stretch:
 
 
 def _share(p, frame: int) -> float:
-    return 1. if frame >= p.last else (frame - p.first) / (p.last - p.first)
+    return 1. if frame >= p.last else max(0., (frame - p.first) / (p.last - p.first))
 
 
 def _tuple(v) -> tuple:
@@ -692,8 +702,9 @@ def _at(raw, p: float, cur) -> np.ndarray:
 
 def _alike(raw, p: float) -> bool:
     """Whether at progress `p` it gives what it finds, whatever that is."""
-    curs = [[some(i) for i in range(len(raw))] for some in (_Some(1), _Some(2))]
-    return not any(_apart(_at(raw, p, cur), cur).any() for cur in curs)
+    some = _Some(1)
+    cur = [some(i) for i in range(len(raw))]
+    return not _apart(_at(raw, p, cur), cur).any()
 
 
 def _adds(c, raw) -> bool:
@@ -701,11 +712,12 @@ def _adds(c, raw) -> bool:
     writes as it always is (a plain value has no second one) says nothing."""
     base = [fold(v) for v in _components(c.node.base(c.prop))]
     away = np.array([[some(i) for i in range(len(base))] for some in (_Some(1), _Some(2))])
-    ends = [_at(raw, 1., cur) for cur in away]
-    for i, b in enumerate(base):
-        if not isinstance(b, X.Expr) and all(end[i] == b for end in ends):
-            away[:, i] = b
-    return (away[0] != away[1]).any() and not _apart(_at(raw, c.window[0], away[0]), away[0]).any() and not any(
+    ends = np.array([_at(raw, 1., cur) for cur in away])
+    still = np.array([not isinstance(b, X.Expr) and all(ends[:, i] == b) for i, b in enumerate(base)])
+    if still.all() or _apart(*(ends - away))[~still].any():
+        return False
+    away[:, still] = [b for b, s in zip(base, still) if s]
+    return not _apart(_at(raw, c.window[0], away[0]), away[0]).any() and not any(
         _apart(*(_at(raw, p, cur) - cur for cur in away)).any() for p in (.2, .5, .7, 1.))
 
 

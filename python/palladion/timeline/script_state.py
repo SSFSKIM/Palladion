@@ -17,12 +17,10 @@ import bisect
 import contextlib
 import heapq
 import weakref
-from collections import Counter
 
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 
-from .animation import TRANSFORM
 from .facts import WHOLE, Facts, own_z
 
 CODE = "PLAY_READ_UNKNOWN"
@@ -111,16 +109,30 @@ class _Leaf:
     whether one of them asks for its members' live values to be held;
     `held`: the nodes a hold covers while it plays (`ScriptState._held`). `tangle`: another
     leaf it shares an object with in no usable order, why, and a remedy. `span`: its part of the time of `place`
-    (None where that is not known), and `shown`, the part from its introductions to its removals."""
+    (None where that is not known), and `shown`, the part from its introductions to its removals. `spans`: the frames it
+    runs over beside others of its object, for each way that their times may fall (`ScriptState._times`), and `looks`,
+    whether it goes by what it finds where it starts."""
 
     __slots__ = ("item", "decision", "place", "written", "end", "clip", "groups", "group_holds", "held",
-                 "tangle", "sealed", "span", "shown")
+                 "tangle", "sealed", "span", "shown", "spans", "looks")
 
     def __init__(self, item, decision: _Decision, place, written=None, end=None):
         self.item, self.decision, self.place, self.written, self.end = item, decision, place, written, end
         self.clip, self.groups, self.group_holds, self.held = place, (), False, {}
         self.tangle, self.sealed = None, False
         self.span = self.shown = WHOLE
+        self.spans, self.looks = (), True
+
+
+def _leave_the_same(a, b) -> bool:
+    """Whether two lists of cuts leave the same numbers."""
+    def left(cuts):
+        return {(id(h) if isinstance(prop, str) else prop, prop if isinstance(prop, str) else None, style): value
+                for cut in cuts for h, prop, value, style in cut.writes}
+
+    a, b = left(a), left(b)
+    return a.keys() == b.keys() and all(
+        x is y or None not in (x, y) and abs(x - y) < 1e-9 for k in a for x, y in zip(a[k], b[k], strict=True))
 
 
 class _Uses:
@@ -205,6 +217,35 @@ class _Chains:
             for m in range(len(chain) - 2, -1, -1):
                 at[m] = at[m + 1] if in_turn(chain[m], chain[m + 1]) else m + 1
         return chains[c][at[n]] if at[n] < len(chains[c]) else None
+
+
+def _with_what_is_amid(units: list[set], after: list[set]) -> list[set]:
+    """The `units`, each with the indices that follow some of it and that others of it follow; those that then share one
+    are one."""
+    then: list[set] = [set() for _ in after]
+    for i, earlier in enumerate(after):
+        for j in earlier:
+            then[j].add(i)
+    out, left = [], [*units]
+    while left:
+        unit = left.pop()
+
+        def beyond(step):
+            """All that comes that way from the unit, the others taken whole."""
+            seen, stack = set(), [*unit]
+            while stack:
+                for j in step[stack.pop()] - seen - unit:
+                    new = next((u for u in (*out, *left) if j in u), {j}) - seen
+                    seen |= new
+                    stack += new
+            return seen
+
+        if amid := beyond(after) & beyond(then):
+            left = [u for u in (*out, *left) if u.isdisjoint(amid)] + [unit.union(amid)]
+            out = []
+        else:
+            out.append(unit)
+    return out
 
 
 def _in_turn(after: list[set], together: list) -> list[list]:
@@ -858,7 +899,7 @@ class ScriptState:
                 for h in reachable([leaf.item.mobject]):
                     self.replaced.setdefault(id(h), mark)
                     self.pinned.append(h)
-        units = self._in_order(item, acting, order)
+        units = self._in_order(acting, order)
         # A control read in a lowered expression is live, not necessarily
         # captured at this leaf's start. Use its held literal only if the
         # entire play leaves it alone (irrespective of argument order).
@@ -877,7 +918,7 @@ class ScriptState:
             for leaf in unit:
                 leaf.held = self._held(leaf, holds, order)
                 self._fits_now(leaf, waiting)
-            if len(unit) > 1 and self._from_one_start(unit, writing):
+            if (len(unit) > 1 or unit[0].spans) and self._together(unit, writing):
                 continue
             for leaf in unit:
                 self._slots(leaf, leaf.tangle is None)
@@ -1117,61 +1158,82 @@ class ScriptState:
                               f"has no independent snapshot at the script's line ({e})")
         return None
 
-    def _from_one_start(self, leaves, writing) -> bool:
-        """Edits of one object that start together, taken where each was lowered. Those that say where it stands
-        are made one, as the compile makes them; no two may write another channel."""
-        cuts, leaves = [], [leaf for leaf in leaves if leaf.decision.kind != _NOOP]
-        for leaf in leaves:
-            if self._marked(leaf.decision.subject, whole=False):
-                return False
-            cuts.append(self._prepared(leaf, writing))
-        if None in cuts:
-            return False
-        writes = [(id(h) if style else id(h.node), prop) for cut in cuts for h, prop, _, style in cut.writes]
-        if any(n > 1 and prop not in TRANSFORM for (_, prop), n in Counter(writes).items()):
-            return False
-        if sum(bool(cut.changes) for cut in cuts) > 1:
-            from .settled import together
+    def _together(self, leaves, writing) -> bool:
+        """Takes edits of one object that overlap as the compile makes them one (`settled.Together`), where they leave the
+        same whichever way their times fall."""
+        from .settled import Together
 
-            lengths = self._how_long(leaves)
-            made = None if lengths is None else together(self, cuts, lengths)
-            if made is None:
+        edits, made = [leaf for leaf in leaves if leaf.decision.kind != _NOOP], None
+        if any(self._marked(leaf.decision.subject, whole=False) for leaf in edits):
+            return False
+        for spans in zip(*(leaf.spans for leaf in edits)):
+            got = Together(self, edits, spans, writing).cuts
+            if got is None or made is not None and not _leave_the_same(made, got):
                 return False
-            taken = {(id(h), prop) for h, prop, *_ in made}
-            for cut in cuts:
-                cut.writes = [w for w in cut.writes if w[3] or (id(w[0]), w[1]) not in taken]
-            cuts[-1].writes += made
-        for leaf, cut in zip(leaves, cuts):
+            made = made or got
+        for leaf in leaves:
             self._slots(leaf, True)
+        for cut in made or ():
             cut.publish()
         return True
 
-    def _how_long(self, leaves) -> list | None:
-        """How many frames each lasts, or one number for all where they are given alike; None where nothing says which ends
-        first."""
+    @staticmethod
+    def _go_by_the_moment(unit, leaves, uses, order) -> set:
+        """Those of `unit` that read an object while an accent or an entrance has it elsewhere for the moment, which is not
+        followed here, and those that share an object with them."""
+        out = {i for i in unit for j in unit if leaves[i].decision.kind != _NOOP == leaves[j].decision.kind and
+               uses[i].reads & uses[j].writes and not order.no_sooner(leaves[i].place, leaves[j].place)}
+        written = set().union(*(uses[i].writes for i in out))
+        while more := {j for j in unit if j not in out and written & (uses[j].writes | uses[j].reads | uses[j].above)}:
+            out |= more
+            written.update(*(uses[j].writes for j in more))
+        return out
+
+    def _times(self, leaves, uses, order) -> bool:
+        """Whether it is known when edits that overlap start: notes the frames that each runs over, one pair for each way
+        that they may fall. What leaves its object as it found it can play at any time. A path that moves while another
+        walks along it is not followed."""
+        from palladion.animation.movement import MoveAlongPath
         from palladion.core import timing as T
 
-        lengths = [leaf.place.length for leaf in leaves]
-        if all(kind == "fixed" for kind, *_ in lengths):
-            return [T.nearest_frame(T.to_flicks(lo), self._scene().core.frame) for _, lo, *_ in lengths]
-        return None if len(set(lengths)) > 1 else [1] * len(leaves)
-
-    def _common_start(self, play, leaves, uses, order):
-        """Direct, unanchored edits of a frame or more capture the same start, and what they read of
-        others as it stood before the play, but for the path a follower walks while another moves it.
-        An instant or a wrapper can require the solve's ordering. What leaves its object as it found it
-        can play at any time."""
-        from palladion.animation.movement import MoveAlongPath
-
-        from .animation import Parallel
-
-        if type(play) is not Parallel or any(type(leaf.item) is MoveAlongPath and u.reads & v.writes
-                                             for leaf, u in zip(leaves, uses, strict=True) for v in uses):
+        edits = [(leaf, u) for leaf, u in zip(leaves, uses) if leaf.decision.kind != _NOOP]
+        if not all(leaf.decision.kind == _EDIT and leaf.written is leaf.place and leaf.place._until is None
+                   and order.lasts(leaf.place) for leaf, _ in edits):
             return False
-        direct = {id(member) for member in play.items}
-        return all(leaf.decision.kind == _NOOP or leaf.decision.kind == _EDIT and leaf.place._at is None
-                   and leaf.place._until is None and leaf.written is leaf.place and id(leaf.place) in direct
-                   and order.lasts(leaf.place) for leaf in leaves)
+        if any(type(leaf.item) is MoveAlongPath and u.reads & v.writes for leaf, u in edits for v in uses):
+            return False
+        if not edits:
+            return True
+        places = [leaf.place for leaf, _ in edits]
+        starts = order.starts(places)
+        if exact := all(least == most and least is not None for least, most in starts):
+            ways = [[least for least, _ in starts]]
+        else:  # as they are where every moment is kept, or a frame more
+            starts = (order.kept() or order).starts(places)
+            if any(None in x or x[1] - x[0] > order.core.frame for x in starts):
+                return False
+            ways = [[least for least, _ in starts]]
+            ways += [[most if x is y else least for y, (least, most) in enumerate(starts)] for x, (a, b) in enumerate(starts) if a < b]
+            in_turn = sorted(range(len(places)), key=lambda i: ways[0][i])
+            if not all(order.no_sooner(places[i], places[j]) for i, j in zip(in_turn, in_turn[1:])):
+                return False
+        lengths = [x.length for x in places]
+        if all(kind == "fixed" for kind, *_ in lengths):
+            lengths = [T.nearest_frame(T.to_flicks(lo), order.core.frame) for _, lo, *_ in lengths]
+        elif exact and len(set(lengths)) == 1 and len({*ways[0]}) == 1:
+            lengths = [1] * len(places)
+        else:
+            return False
+        first = min(map(min, ways))
+        ways = [[(at - first) // order.core.frame for at in way] for way in ways]
+        if not exact:  # and one after another, as they may be where some wait: then nothing goes by when they start
+            at = [0] * len(places)
+            for i, j in zip(in_turn, in_turn[1:]):
+                at[j] = at[i] + lengths[i]
+            ways.append(at)
+        for i, (leaf, u) in enumerate(edits):
+            leaf.spans, leaf.looks = [(way[i], way[i] + lengths[i]) for way in ways], u.own or bool(u.reads)
+        return True
 
     def _uses(self, leaf, given: dict) -> _Uses:
         """What `leaf` writes and reads. An object that takes a member's slot in this play
@@ -1207,9 +1269,9 @@ class ScriptState:
                      {id(x) for x in _contributors(with_given(read).values())} - writes.keys(),
                      not _paints_only(item) and not _only_shifts(item))
 
-    def _in_order(self, play, leaves: list, order) -> list:
+    def _in_order(self, leaves: list, order) -> list:
         """`leaves` with each after what it follows in time, in lists of one (edits of one object
-        that start together share a list). Says of each that shares an object with another in no
+        that overlap, and are known to start when, share a list). Says of each that shares an object with another in no
         order the script gives which one, why, and a remedy (`_Leaf.tangle`)."""
         if len(leaves) < 2:
             return [[leaf] for leaf in leaves]
@@ -1304,6 +1366,9 @@ class ScriptState:
                 else:
                     x.tangle = (y, f"it reads {read!r}, and the two can fall on one frame, where nothing says which "
                                    "comes first", _ONE_FRAME)
+        for i, beside in [*sharing.items()]:  # one that only reads the object is noted by itself alone
+            for j in beside:
+                sharing.setdefault(j, set()).add(i)
         together = []
         while sharing:
             stack, unit = [next(iter(sharing))], set()
@@ -1311,8 +1376,13 @@ class ScriptState:
                 if (i := stack.pop()) not in unit:
                     unit.add(i)
                     stack.extend(sharing.pop(i, ()))
-            if len(unit) > 1 and self._common_start(play, [leaves[i] for i in unit], [uses[i] for i in unit], order):
-                together.append(sorted(unit))
+            if len(unit) > 1:
+                together.append(unit)
+        together = [sorted(unit) for unit in _with_what_is_amid(together, after)]
+        for unit in together:
+            for i in self._go_by_the_moment(unit, leaves, uses, order):
+                unit.remove(i)
+        together = [unit for unit in together if unit and self._times([leaves[i] for i in unit], [uses[i] for i in unit], order)]
         return [[leaves[i] for i in unit] for unit in _in_turn(after, together)]
 
     def _tangle(self, leaf, other, why: str, remedy: str) -> None:

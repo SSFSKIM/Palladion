@@ -107,11 +107,21 @@ def test_two_animations_of_one_object_in_an_order_the_script_gives_answer(narrat
     lambda v, x, y: [x.at(v.cue("two")), y.at(x.end - .2)],
     lambda v, x, y: [x.at(v.cue("two")), y.at(x.start)],
 ], ids=["close words", "before the end", "one start"])
-def test_two_that_may_overlap_leave_their_object_alone_unknown_and_say_what_to_write(narrated, items):
+def test_two_that_overlap_answer_where_it_is_known_when_each_starts(narrated, pld_ir, items):
+    s, voice = narrated()
+    a = P.Square(key="a")
+    s.add(a)
+    s.play(voice, *items(voice, a.animate(run_time=2).shift(P.RIGHT), a.animate(run_time=.5).shift(P.UP)))
+    np.testing.assert_allclose(a.get_center(), (1, 1, 0))
+    s.wait(.2)
+    np.testing.assert_allclose(_middle(Evaluated(pld_ir.exe, s, pld_ir.tmp).points("a", -1)), (1, 1, 0), atol=1e-9)
+
+
+def test_two_that_may_overlap_leave_their_object_alone_unknown_and_say_what_to_write(narrated):
     s, voice = narrated()
     a, b = P.Square(), P.Circle()
     s.add(a, b)
-    s.play(voice, *items(voice, a.animate(run_time=2).shift(P.RIGHT), a.animate(run_time=.5).shift(P.UP)),
+    s.play(voice, a.animate(run_time=(1, 2)).shift(P.RIGHT), a.animate(run_time=.5).next_to((0, 2, 0), P.UP).at(voice.cue("three")),
            b.animate.shift(P.DOWN))
     np.testing.assert_allclose(b.get_center(), (0, -1, 0))
     said = _refused(a.get_center)
