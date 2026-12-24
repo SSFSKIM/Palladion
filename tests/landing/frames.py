@@ -281,15 +281,17 @@ def main() -> int:
         clock[name] = round(time.monotonic() - since, 1)
         say(f"-- {name}: {clock[name]} s")
 
-    with (HOME / "lock").open("w") as lock:  # one run at a time: the checkout is one
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    given = {side: Path(asked).resolve() for side, asked in (("before", a.before), ("after", a.after)) if "/" in asked and Path(asked).is_dir()}
+    with (HOME / "lock").open("w") as lock:
+        if len(given) < 2:  # one run at a time: the checkout is one
+            fcntl.flock(lock, fcntl.LOCK_EX)
         scratch = a.keep and a.keep.resolve() or Path(tempfile.mkdtemp(prefix="pld-landing-"))
         runtime = Path(tempfile.mkdtemp(prefix="pld-lf-", dir="/tmp"))  # short: a socket's path has 104 bytes
         trees: dict[str, Tree] = {}
         try:
             t = time.monotonic()
             for side, asked in (("before", a.before), ("after", a.after)):
-                root, commit = (Path(asked).resolve(), "") if "/" in asked and Path(asked).is_dir() else built(asked, side, a.out / f"build-{side}.log")
+                root, commit = (given[side], "") if side in given else built(asked, side, a.out / f"build-{side}.log")
                 trees[side] = Tree(side, root, commit or described(root), scratch / side, runtime / side)
                 say(f"{side}: {trees[side].commit}")
             lap("the landings built", t)
@@ -304,7 +306,7 @@ def main() -> int:
 
 def draw(scratch: Path) -> None:
     """Every frame of both landings, by each one's own daemon."""
-    said = json.loads((scratch / "draw.json").read_text())
+    start, said = time.monotonic(), json.loads((scratch / "draw.json").read_text())
     trees = {side: Tree(side, Path(root), "", Path(work), Path(runtime)) for side, root, work, runtime in said["trees"]}
     made = {(side, n): (package, why) for side, n, package, why in said["made"]}
     todo = [Ask(n, size, tuple(frames), angle, preset) for n, size, frames, angle, preset in said["asks"]]
@@ -323,7 +325,7 @@ def draw(scratch: Path) -> None:
     finally:
         for tree in trees.values():
             tree.stop()
-    (scratch / "drawn.pickle").write_bytes(pickle.dumps((drawn, crossed)))
+    (scratch / "drawn.pickle").write_bytes(pickle.dumps((drawn, crossed, time.monotonic() - start)))
 
 
 def report(a: argparse.Namespace, scenes: dict, trees: dict[str, Tree], scratch: Path, clock: dict, lap) -> int:
@@ -338,7 +340,6 @@ def report(a: argparse.Namespace, scenes: dict, trees: dict[str, Tree], scratch:
         tree.stop()
     lap("packages", t)
 
-    t = time.monotonic()
     todo = asks(scenes)
     same_package = {n: None not in (x := made["before", n][0], y := made["after", n][0]) and x.read_bytes() == y.read_bytes() for n in scenes}
     # The GPU's part in a process of its own, so that a machine's line for its GPU holds nothing else (--line).
@@ -348,8 +349,8 @@ def report(a: argparse.Namespace, scenes: dict, trees: dict[str, Tree], scratch:
         "made": [[side, n, str(package) if package else None, why] for (side, n), (package, why) in made.items()]}))
     if subprocess.run([*shlex.split(a.line), sys.executable, __file__, "--draw", scratch]).returncode:
         raise SystemExit("the frames were not drawn")
-    drawn, crossed = pickle.loads((scratch / "drawn.pickle").read_bytes())
-    lap("frames", t)
+    drawn, crossed, seconds = pickle.loads((scratch / "drawn.pickle").read_bytes())
+    lap("frames", time.monotonic() - seconds)  # without the wait for the line
 
     t = time.monotonic()
     tool = next((x for x in [(a.exact or trees["after"].bin) / "pld-exact-flat"] if x.exists()), None)
