@@ -649,12 +649,11 @@ TEST_F(Check, EachNegativeControlFailsItsOwnRegionOnly) {
 
 // The warm cost per structure under Kernel (D18's report), as the package hook pays it: the package's snapshot is made
 // from the engine's (Registry(base)) and warmed with the engine's set as base, so the engine's pipelines are shared and
-// only the Kernel implementation's are created: fix-up's and flags' own two and one kernel per structure. The two are
-// timed on their own, from a package of no structure, and reported apart. The counts hold on every device, the trace
-// devices included, and over every entry with a structure (the fixtures too, so that a run without packages still checks
-// them); the timing line is the scenes' report.
+// only one kernel per structure is created: fix-up and flags are the engine's own, which a set makes once for all that
+// declare them. A package of no structure is timed on its own and reported apart. The counts hold on every device, the
+// trace devices included, and over every entry with a structure (the fixtures too, so that a run without packages still
+// checks them); the timing line is the scenes' report.
 TEST_F(Check, WarmCostPerStructure) {
-  constexpr std::size_t kFixed = 2;
   std::uint64_t checked = 0;
   std::string error;
   const auto base = base_registry({}, false).freeze();
@@ -665,7 +664,7 @@ TEST_F(Check, WarmCostPerStructure) {
   const auto fixed_set = Pipelines::warm(*empty, *dev_, base_set.get(), &error);
   const double fixed_s = since(t0);
   ASSERT_TRUE(fixed_set) << error;
-  EXPECT_EQ(fixed_set->created(), kFixed) << "the Kernel implementation's fixed pipelines alone";
+  EXPECT_EQ(fixed_set->created(), 0u) << "fix-up and flags are the engine's";
   for (Entry& e : entries()) {
     const std::size_t n = e.package->structures().size();
     if (n == 0) continue;
@@ -675,7 +674,7 @@ TEST_F(Check, WarmCostPerStructure) {
     const double s = since(t0);
     ASSERT_TRUE(set) << error;
     ++checked;
-    EXPECT_EQ(set->created(), kFixed + n) << "only the hook's pipelines are created: " << e.name;
+    EXPECT_EQ(set->created(), n) << "only the hook's pipelines are created: " << e.name;
     if (e.name.rfind("fixture", 0) == 0) continue;
     std::printf("{\"warm\": \"%s\", \"executor\": \"%s\", \"structures\": %zu, \"created\": %zu, "
                 "\"seconds\": %.3f, \"fixed_seconds\": %.3f, \"seconds_per_structure\": %.3f}\n",

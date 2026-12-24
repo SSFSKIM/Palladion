@@ -7,7 +7,8 @@ from .nodes import (FROM_CURRENT, Avoid, Camera, ColorBy, Dash, Equation, ExprPa
                     FormPaint, FormPiece, Glyph, GradientStop, Grid,
                     GridTrack, Group, ImagePaint, LatticeLines, LayoutPose, Light, LinearGradient, LinearPath, Morph, Node,
                     PaintUse, ParametricCurve, Path, PathSwitch, RadialGradient, RestMesh, SampledCurve, SoftPicture, StepTrail, StopList,
-                    Surface, SurfaceKeywordWarning, SurfaceLines, Text, TextStyle, Tracker, Updater, WholePicture)
+                    Surface, SurfaceKeywordWarning, SurfaceLines, Text, TextStyle, Tracker, Updater, WholePicture,
+                    object_of)
 from .properties import LINEAR, PLACING, UNPLACED
 from .scene import Blob, Scene
 from .shaders import Shader, ShaderValue
@@ -19,5 +20,5 @@ __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "Sampled
            "SCENE_START",
            "ExprPath", "LinearPath", "PathSwitch", "LatticeLines", "Morph", "Dash", "Glyph", "Tracker", "GridTrack", "LayoutPose", "Avoid", "Updater",
            "StepTrail", "ColorBy", "PaintUse", "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture",
-           "WholePicture", "ImagePaint", "LINEAR", "PLACING", "UNPLACED", "Form", "FormPiece", "FormLamp", "FormPaint", "FormLight",
+           "WholePicture", "object_of", "ImagePaint", "LINEAR", "PLACING", "UNPLACED", "Form", "FormPiece", "FormLamp", "FormPaint", "FormLight",
            "RestMesh", "Shader", "ShaderValue", "Table"]

@@ -396,7 +396,18 @@ TEST(SceneCorpus, PaintsOnADrawingAtRest) {
           if (x->paint != PaintKind::Solid) out.push_back(*x);
       return out;
     };
-    if (name == "rest-zoomed") continue;
+    if (name == "rest-zoomed") {  // where the geometry is re-based, so is the net, and it lies where the shape does
+      bool rebased = false;
+      for (const Draw2& x : at(19)) {
+        ASSERT_TRUE(x.rest);
+        EXPECT_EQ(x.rest->place, (Affine2d{1, 0, 0, 1, 0, 0}));
+        if (x.place != Place::Own || x.rest->net->places[0][0] != -1) continue;
+        rebased = true;
+        EXPECT_NEAR(x.transform[1] * x.rest->corners[0][0] + x.transform[3] * x.rest->corners[0][1] + x.transform[5], -x.transform[3], 1e-3);
+      }
+      EXPECT_TRUE(rebased);
+      continue;
+    }
     const auto first = at(0), bend = at(5), none = at(9), other_paint = at(12), last = at(19);
     for (const auto* x : {&first, &bend, &other_paint, &last}) ASSERT_EQ(x->size(), 5u);  // the arm twice, the cuff, the wall, the head
     ASSERT_EQ(none.size(), 4u);
@@ -2159,12 +2170,7 @@ TEST(SceneCorpus, LayersAndPicturesHoldWhatStandsInThem) {
           }
           joined += !o.holds(source, i);
           if (o.nodes[i].part == S::Part::Clip) continue;
-          double opacity = 1;
-          for (std::uint32_t a = i; !o.holds(a, source); a = std::uint32_t(o.nodes[a].parent)) {
-            opacity *= value(a, P::Opacity);
-            if (o.nodes[a].part == S::Part::Mask) break;  // none from above its group
-          }
-          EXPECT_NEAR(x.opacity, opacity, 1e-6) << where << " source " << source << " node " << i;
+          EXPECT_NEAR(x.opacity, o.within(i, std::size_t(f), source), 1e-6) << where << " source " << source << " node " << i;
         }
         for (std::uint32_t i = 1; i < count; ++i)
           departed += i != source && o.nodes[i].draws && o.holds(source, i) && o.shown(i, std::size_t(f)) &&
@@ -2172,9 +2178,10 @@ TEST(SceneCorpus, LayersAndPicturesHoldWhatStandsInThem) {
 
         std::vector<DrawGroup> runs;
         const std::vector<std::uint32_t> held = o.place(source, std::size_t(f));
-        for (OrderScene::Group g : o.groups(want, std::size_t(f))) {
+        for (OrderScene::Group g : o.groups(want, std::size_t(f), source)) {
           if (g.node == source) {  // its fade, its mode and what it left are its user's
-            g.opacity = 1, g.blend = S::BlendMode::Normal, g.isolate = o.nodes[source].isolates;
+            g.opacity = 1, g.blend = S::BlendMode::Normal;
+            g.isolate = o.nodes[source].isolates && (g.clipped || o.mixes(source));
             if (!g.clipped && !g.isolate && g.mask == S::MaskKind::None) continue;
           } else if (std::find(held.begin(), held.end(), g.node) != held.end()) {
             continue;

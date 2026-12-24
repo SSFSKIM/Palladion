@@ -52,11 +52,30 @@ def test_unisolated_x_split_or_merge_has_two_arms_and_only_one_extra_copy(split,
         np.testing.assert_allclose(opacity, sorted([1., t, t, 1. - t]), atol=1e-6)
 
 
-@pytest.mark.parametrize("pins", [[(-1, 0)], [(0, -1)], [(0, 0), (1, 0)], [(0, 0), (0, 0)], [(False, 0)], [(None, None)],
-                                  [(0, None), (0, 0)]])
-def test_a_pin_must_address_one_unused_part_on_each_side(pins):
+@pytest.mark.parametrize("pins", [[(-1, 0)], [(0, -1)], [(0, 0), (0, 0)], [(False, 0)], [(None, None)], [(0, None), (0, 0)],
+                                  [(0, 0), (None, 0)], [(0, 0), (1, 1), (0, 1)]])
+def test_a_pin_must_address_a_part_on_each_side_and_add_something(pins):
     with pytest.raises(ValueError, match="term_pairs"):
-        P.TransformMatchingTex(P.MathTex("x", "x"), P.MathTex("x"), term_pairs=pins)
+        P.TransformMatchingTex(P.MathTex("x", "x"), P.MathTex("x", "x"), term_pairs=pins)
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_one_part_may_go_to_several_and_several_to_one(split, release, pld_ir, tmp_path):
+    one, two = P.MathTex("k"), P.MathTex("x", "+", "y").shift(2 * P.UP)
+    pairs, places = [(0, 0), (0, 2)], [two[0].get_center(), two[2].get_center()]
+    a, b = (one, two) if split else (two, one)
+    s = P.Scene(fps=10)
+    s.add(a)
+    s.play(P.TransformMatchingTex(a, b, term_pairs=pairs if split else [(j, i) for i, j in pairs], rate_func=linear, key="edit"))
+    s.wait(.1)
+    ev = _run(s, tmp_path, pld_ir)
+    paths = [k for k in ev.ids if k.startswith("edit.morph.")]
+    assert len(paths) == 3  # the two arms, and the plus that comes or goes
+    still = 9 if split else 1  # nearly there, or nearly not begun
+    for place in places:
+        assert min(np.abs(midpoint(ev.points(k, still)) - place)[1] for k in paths) < .3
+    shown = [float.fromhex(ev.node(k, 9 if split else 1)["opacity"]) for k in paths]
+    assert min(shown) == pytest.approx(.9)
 
 
 def test_a_part_kept_out_of_the_match_fades_in_place(release, pld_ir, tmp_path):
