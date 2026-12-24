@@ -35,6 +35,7 @@
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/worker.h"
+#include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/shaders/pld_view3d_control_shaders.h"
@@ -318,7 +319,7 @@ void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
 // A private implementation identity: never publish a changed picture
 // under the ordinary view key. Only replace the quad in the CPU upload.
 void register_plane_trial(Registry& r) {
-  exprnodes::ensure_streams_form(r);
+  ensure_surface_forms(r);
   coverage2d::ensure_layer_form(r);
   Registry base = r;
   register_view3d(base);
@@ -350,7 +351,7 @@ enum class Fold { Whole, Swept, Tier0, Adaptive };
 // Keep the real scissor in both controls. Only the test resolve's poison
 // boundary moves, so missing geometry cannot explain the lost column.
 void register_poison(Registry& r, bool shrink) {
-  exprnodes::ensure_streams_form(r);
+  ensure_surface_forms(r);
   coverage2d::ensure_layer_form(r);
   Registry source = r;
   register_view3d(source, ViewStorage::Recyclable, CountLinks::Granted, TileResolve::Never);  // the box is what it moves
@@ -372,7 +373,7 @@ A place_bytes(const Sizes& s) { return std::ranges::find(s.counts, "place bytes"
 // report. The retry must use the GPU's actual demand. Other steps keep
 // their own pre-sized bounds, even though the capacity ID is shared.
 void register_short_view(Registry& r, U step, ViewStorage storage) {
-  exprnodes::ensure_streams_form(r);
+  ensure_surface_forms(r);
   coverage2d::ensure_layer_form(r);
   Registry source = r;
   register_view3d(source, storage);
@@ -431,7 +432,7 @@ auto project_cold(const SizeContext& c, const F& calculate, bool requested, bool
 }
 
 void register_projection(Registry& r, ViewStorage storage, CountLinks counts) {
-  exprnodes::ensure_streams_form(r);
+  ensure_surface_forms(r);
   coverage2d::ensure_layer_form(r);
   Registry source = r;
   register_view3d(source, storage, counts);
