@@ -654,11 +654,13 @@ class EffectsMixin:
 
 
     def set_light(self, *lamps, form=None, palette=None, shade="#463e73", more=0.0, edge=1.0,
-                  grain=1.0, brush=1.0):
+                  grain=1.0, brush=1.0, shadow=0.0, casts=None):
         """Lights it as a painter would: `fox.set_light(lamp, moon)`, the first lamp the one that counts. Its colours in the light
         and in the shade follow from its own colour, the lamps' and `shade`'s, or are said by a `P.Palette(...)`; its form is its
         outline swelled, or a `P.Form(...)`. `edge` is how wide the borders of light are, `grain` how rough, `brush` how much
-        they go along brush marks. `set_light(None)` ends it. What `fox.light` holds may be animated:
+        they go along brush marks. `shadow`, from 0 to 1, is how much of the lamps the parts of a drawing take from those drawn
+        before them: a beard from the chest, an arm from the sleeve. Its members throw them, each as one, but for a single shape
+        that lies on another; `casts=[arm, beard]` says which do. `set_light(None)` ends it. What `fox.light` holds may be animated:
         `fox.light.more.animate.set_value(.3)`."""
         from palladion.light import lit
 
@@ -668,7 +670,7 @@ class EffectsMixin:
             raise NotImplementedError("set_light is said before it is seen: animate the lamp, `lamp.strength`, or `fox.light.more`")
         _guard_edit(self)
         lamps = tuple(lamp for lamp in lamps if lamp is not None)
-        self.__dict__["_light"] = lit(self, lamps, form, palette, shade, more, edge, grain, brush)
+        self.__dict__["_light"] = lit(self, lamps, form, palette, shade, more, edge, grain, brush, shadow, casts)
         return self
 
     @property

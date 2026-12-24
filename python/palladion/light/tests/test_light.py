@@ -218,6 +218,42 @@ def test_another_lamp_shines_on_the_shapes_own_colour_under_a_palette(monkeypatc
     assert not isinstance(still[0], Expr) and isinstance(moves[0], Expr)
 
 
+def test_the_parts_of_a_drawing_take_the_lamp_from_one_another() -> None:
+    body = P.Ellipse(3, 4, fill_color=P.BLUE, fill_opacity=1, stroke_width=0)
+    spot = P.Circle(.5, fill_color=P.WHITE, fill_opacity=1, stroke_width=0).shift(P.DOWN)
+    arm = P.VGroup(P.Rectangle(width=2, height=.5, fill_opacity=1, stroke_width=0), P.Circle(.35, fill_opacity=1, stroke_width=0).shift(P.RIGHT))
+    figure, lamp, moon = P.VGroup(body, spot, arm), P.Lamp((3, 3)), P.Lamp(direction=(-1, .5, .3))
+
+    def cast(*shown) -> list:
+        """For each paint: what casts on it, by its place in the drawing, and which of its lights that takes."""
+        scene = P.Scene()
+        scene.add(*shown)
+        comp = fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir, 0).Composition()
+        out = []
+        for i in range(comp.NodesLength()):
+            if comp.Nodes(i).KindType() == fb.NodeKind.FormPaint:
+                t, paint = comp.Nodes(i).Kind(), fb.FormPaint()
+                paint.Init(t.Bytes, t.Pos)
+                out.append((paint.CastersLength(), round(paint.ShadowReach(), 2)))
+        return out
+
+    figure.set_light(lamp, moon, shadow=.9)
+    limbs = figure[0].node.lit.body.limbs
+    assert [bool(v) for v in limbs] == [True, False, True, True]  # the spot lies on the body: it is a marking
+    assert all(z > 0 for way in limbs[2] for _, _, z, _ in way)  # they stand on the drawing's swell
+    got = cast(figure)
+    assert sorted(n for n, _ in got) == [0, 0, 2, 2] and max(r for _, r in got) == pytest.approx(1.5 * .35, abs=.1)
+    assert sorted(n for n, _ in cast(figure.copy())) == [0, 0, 2, 2]  # a copy's own parts
+    assert sorted(n for n, _ in cast(figure, figure.copy())) == [0, 0, 0, 0, 2, 2, 2, 2]
+    assert sorted(n for n, _ in cast(body)) == [0]
+    figure.set_light(lamp, moon, shadow=.9, casts=spot)
+    assert sorted(n for n, _ in cast(figure)) == [0, 0, 0, 1]
+    figure.set_light(lamp, moon)
+    assert {n for n, _ in cast(figure)} == {0}
+    with pytest.raises(ValueError, match="is none"):
+        figure.set_light(lamp, shadow=1, casts=[P.Circle()])
+
+
 def spread(h) -> np.ndarray:
     """Where the middle, the right side and the top of the picture that is a shape's form come to lie in the scene."""
     _made(h.node)
