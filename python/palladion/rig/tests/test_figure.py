@@ -252,3 +252,17 @@ def test_an_act_keeps_to_the_words(pld_ir, tmp_path) -> None:  # noqa: F811
     assert abs(down[down > one][0] - (two + 9)) <= 1.5
     with pytest.raises(ValueError, match="said from one too"):
         P.Act(g, {voice.cue("curve", 1): up, 3.0: g.rest})
+
+
+def test_a_mark_moved_by_a_value_goes_along_with_the_figure() -> None:
+    from palladion.rig import Rig
+
+    r = Rig(joints={"hips": (0, .5), "hip": (0, .5), "knee": (.1, .2), "foot": (0, 0)}, chains={"leg": "hips hip knee foot"})
+    r.mark({"hem": (.2, .3)}, on="hips")
+    r.scale(2)
+    at = r["hem"].get_center()
+    ahead = r["knee"].live.get_center()[0] - r["hips"].live.get_center()[0]
+    r["hem"].shift(ahead * P.RIGHT)
+    assert np.allclose(r["hem"].get_center(), at + (.2, 0, 0))
+    r.shift(3 * P.RIGHT)
+    assert np.allclose(r["hem"].get_center(), at + (3.2, 0, 0))
