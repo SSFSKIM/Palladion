@@ -469,6 +469,50 @@ TEST(LayersOnPlanes, AFloorLaidOutAgainTakesAlongWhatLiesOnIt) {
   }
 }
 
+TEST(LayersOnPlanes, WhatLiesOnACoverThatWentToAWallAndBack) {
+  // Laid on a cover that lies on a floor; from frame 6 on the cover is on a wall and from 12 on the floor again, each time
+  // as it was seen, while the camera moves: so its places aren't where they were.
+  Film f;
+  const auto floor = f.on_plane(kInPlan, 10, kFoot, about_x(-M_PI / 2)), wall = f.on_plane(kInPlan, 14, {0, 0}, about_x(-0.2));
+  const auto cover = f.lies(floor, kInPlan), patch = f.lies(cover, kAsSeen);
+  f.box(cover, -1, 3, 1, 3, 1, kGreen);
+  f.box(patch, 2, -2, 0.5, 0.5, 1, kBlue);
+  const auto away = f.after(6), back = f.after(12);
+  for (const auto& [at, on] : {std::pair(away, wall), std::pair(back, floor)}) {
+    S::WorldLayerT& e = f.plane(cover, kAsSeen, {0, -2.5}, at, true);
+    e.on = on, e.on_as = S::OnLayer::Lies;
+  }
+  f.s.tween(cover, P::WorldChoice, away, constant({1}), constant({2}));
+  f.s.tween(cover, P::WorldChoice, back, constant({2}), constant({3}));
+  f.s.tween(f.camera, P::Translation, f.whole, constant({0, 0, 20}), constant({1, 0.5, 18}));
+  const auto eye = [](double t) { return Hand{{t, 0.5 * t, 20 - 2 * t}}; };
+  const auto moved = [&](const standing::V3& p) {
+    const Hand first = eye(0.3), second = eye(0.6);
+    const standing::V3 there = first.meets(first.seen(p), {0, 0, 6}, {0, std::sin(0.2), std::cos(0.2)});
+    return second.meets(second.seen(there), {0, -1.5, 0}, {0, 1, 0});
+  };
+  const FlatFrame at = f.draw(16);
+  shows(at, 1, corners({-1, 3}, 1, 3), eye(0.8), [&](P2 p) { return moved(on_floor(p)); }, "the cover");
+  shows(at, 2, corners({2, -2}, 0.5, 0.5), eye(0.8), [&](P2 p) { return moved(Hand{}.meets(p, {0, -1.5, 0}, {0, 1, 0})); }, "what lies on it");
+}
+
+TEST(LayersOnPlanes, AGroundThatShowsNothingHasItsPlaceInPaintOrder) {
+  for (const int kind : {0, 1, 2}) {  // clear, without a drawing, hidden
+    Film f;
+    const auto ground = f.on_plane(kInPlan, 10, kFoot, about_x(-M_PI / 2)), paving = f.on_plane(kInPlan, 10, kFoot, about_x(-M_PI / 2));
+    const auto shadow = f.lies(ground, kInPlan);
+    if (kind != 1) f.box(ground, 0, 0, 3, 3);
+    if (kind == 0) f.s.base(ground, P::Opacity, constant({0}));
+    if (kind == 2) f.s.base(ground, P::Visible, constant({0}));
+    f.box(paving, 0, 0, 3, 3, 1, kGreen);
+    f.box(shadow, 0, 0, 3, 3, 1, kRed);
+    const FlatFrame at = f.draw(0);
+    const std::size_t p = std::size_t(int(90 + kUnit * 2.5) * 320 + 160) * 3;
+    EXPECT_NEAR(double(at.rgb[p]), 0, 1e-6) << kind << ": the paving is painted after what lies on the ground before it";
+    EXPECT_NEAR(double(at.rgb[p + 1]), 1, 1e-6) << kind;
+  }
+}
+
 TEST(LayersOnPlanes, WhoStandsOnTheFloorIsWholeBeforeIt) {
   for (const bool stands : {false, true}) {
     Film f;

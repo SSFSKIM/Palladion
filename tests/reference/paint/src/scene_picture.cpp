@@ -155,6 +155,7 @@ struct Maker {
   const standing::Layers* layers = nullptr;                // how nodes stand before the camera (null: all plain flat)
   std::map<std::uint32_t, standing::Seen> apart{};         // the nodes laid down otherwise than by the view group: their maps
   std::vector<std::uint32_t> in_world{};                   // the nodes in the world, left out of this picture, in paint order
+  std::vector<std::uint32_t> order{};                      // the same with the hidden ones among them
 
   // Who is painted beside another node and not in its own place (package.fbs Node.order_by): by that node, those directly
   // before and directly after it, in order; and by themselves.
@@ -1092,7 +1093,7 @@ struct Maker {
   // A node that is painted beside another is in the pictures that hold that one's place. Of the nodes above itself that
   // don't, it keeps what fades their pictures, for what it draws as one, but nothing twice.
   void visitor(std::uint32_t i, std::uint32_t group, const std::vector<std::uint32_t>& clips) {
-    if (!scene.nodes[i].visible) return;
+    if (!scene.nodes[i].visible) return hidden(i);
     const auto in = [](const std::vector<std::uint32_t>& all, std::uint32_t k) { return std::find(all.begin(), all.end(), k) != all.end(); };
     std::vector<std::uint32_t> opacities, layers_over;
     double left = 1;
@@ -1132,6 +1133,23 @@ struct Maker {
     layered.resize(l);
   }
 
+  // What doesn't show has its place in paint order, which counts of a ground.
+  void hidden(std::uint32_t i) {
+    if (node(i).world() && node(i).world()->size() > 0 && property(i, S::PropertyId::WorldChoice) != 0) return order.push_back(i);
+    std::vector<std::uint32_t> content;
+    for (std::uint32_t k : children[i])
+      if (node(k).part() == S::Part::Content && !away.contains(k)) content.push_back(k);
+    sort(content);
+    const auto with = [&](auto&& self, std::uint32_t k) -> void {
+      const auto it = beside.find(k);
+      if (it != beside.end())
+        for (std::uint32_t q : it->second[0]) self(self, q);
+      hidden(k);
+      if (it != beside.end())
+        for (std::uint32_t q : it->second[1]) self(self, q);
+    };
+    for (std::uint32_t k : content) with(with, k);
+  }
   void subtree(std::uint32_t i, std::uint32_t group, std::vector<std::uint32_t> clips) {
     const std::size_t f = faded.size(), l = layered.size(), depth = inside.size();
     inside.push_back(i);
@@ -1143,7 +1161,7 @@ struct Maker {
   void shown(std::uint32_t i, std::uint32_t group, std::vector<std::uint32_t> clips) {
     const eval::EvaluatedNode& n = scene.nodes[i];
     const S::Node& s = node(i);
-    if (!n.visible) return;
+    if (!n.visible) return hidden(i);
     if (of != Of::Soft && !(of == Of::Layer && i == card) && s.world() && s.world()->size() > 0 && property(i, S::PropertyId::WorldChoice) != 0) {
       if (layers == nullptr) refuse(i, "stands before the camera in a way of its own, in a frame with 3D or on a card");
       const auto way = layers->way(i);
@@ -1152,6 +1170,7 @@ struct Maker {
       if (way == standing::Layers::Way::World) {
         if (group != 0 || !clips.empty()) refuse(i, "in the world, in a group that shows as one or under a clip");
         in_world.push_back(i);
+        order.push_back(i);
         return;
       }
       if (way == standing::Layers::Way::Flat) apart.emplace(i, layers->seen(i, scene).value());
@@ -1452,8 +1471,12 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
     }
     return large;
   };
-  for (std::size_t painted = 0; painted < flat_ones.in_world.size(); ++painted) {
-    const std::uint32_t i = flat_ones.in_world[painted];
+  const auto painted_at = [&](std::uint32_t i) {
+    const auto at = std::find(flat_ones.order.begin(), flat_ones.order.end(), i);
+    if (at == flat_ones.order.end()) flat_ones.refuse(i, "a ground in a group that doesn't show at all");
+    return std::size_t(at - flat_ones.order.begin());
+  };
+  for (const std::uint32_t i : flat_ones.in_world) {
     const bool leans = layers.on_plane(i);
     const auto ground = layers.ground(i);
     const auto seen = leans ? std::optional(standing::Seen{}) : layers.seen(i, middle);
@@ -1461,7 +1484,7 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
     const eval::EvaluatedNode& n = middle.nodes[i];
     WorldLayer l;
     l.node = i;
-    l.painted = painted;
+    l.painted = painted_at(i);
     l.opacity = std::clamp(n.opacity, 0.0, 1.0) * std::clamp(n[S::PropertyId::LayerOpacity][0], 0.0, 1.0) * fade;
     l.brightness = n.brightness;
     if (std::isnan(l.opacity) || !std::isfinite(l.brightness)) flat_ones.refuse(i, "an opacity or a brightness that is not finite");
@@ -1551,7 +1574,7 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
       bare.plane = lens(unit);
       for (std::size_t n = 0; n < 3; ++n)
         bare.plane->seen[n] = product(nine(flat_ones.frame), layers.plane_seen(bare.node, layers.smeared(bare.node) ? scenes[n] : middle));
-      bare.painted = all[k].painted;
+      bare.painted = painted_at(bare.node);
       all.push_back(std::move(bare));
     }
     all[k].ground = g;
