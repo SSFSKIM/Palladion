@@ -68,7 +68,7 @@ Map placed(const Density& d, const scene::Vec3d& origin, U step) {
 
 // Its sum through the middle, across what has a length.
 double through_middle(const Density& d) {
-  const double a = d.shape[0], half = 9. / 16, w = 1 / (1 + a * a);  // `half`: what is left two fifths of the way along
+  const double a = d.shape[0], half = 27. / 64, w = 1 / (1 + a * a);  // `half`: what is left halfway along
   if (d.kind == Density::Kind::Ball) return 16. / 15;
   if (d.kind == Density::Kind::Cone) return 16. / 15 / ((1 + a) / 2) * half;
   if (d.kind == Density::Kind::Shaft) return (2 - a) * half;

@@ -96,7 +96,7 @@ class LightCone(_Shining):
 
     _HULL = Hull(((0., 1., 0.), (1., 1., 0.)))
 
-    def __init__(self, at, to, radius=1, color=WHITE, *, strength=.5, lamp=.05, opacity=None, unlit: bool = False, key: str | None = None):
+    def __init__(self, at, to, radius=1, color=WHITE, *, strength=.4, lamp=.05, opacity=None, unlit: bool = False, key: str | None = None):
         what = type(self).__name__
         r, core = _size(radius, what, "radius"), _share(lamp, what, "lamp")
         if is_expr(core) or not core:
@@ -121,7 +121,7 @@ class LightShaft(_Shining):
     it that the sides take to rise. The direction may follow a value, as the sun does. It lights nothing, and what stands in it throws
     no shadow into it."""
 
-    def __init__(self, window, direction, length=5, color=WHITE, *, strength=.4, soft=.1, opacity=None, unlit: bool = False,
+    def __init__(self, window, direction, length=5, color=WHITE, *, strength=.3, soft=.1, opacity=None, unlit: bool = False,
                  key: str | None = None):
         what = type(self).__name__
         far, side = _size(length, what, "length"), _share(soft, what, "soft")
