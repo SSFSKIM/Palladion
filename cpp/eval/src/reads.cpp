@@ -886,6 +886,16 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           if (known.insert(e->node()).second) over.push_back(e->node());
     }
   };
+  // How `n`, a lamp or what shades a form, lies to `part`: both up to `common`, or where their planes may differ each up to
+  // its layout (Impl::two_of).
+  const auto lies = [&](std::size_t s, std::uint32_t n, std::uint32_t part, std::int32_t common) {
+    const bool apart = lie_apart(*comp, part, n);
+    for (const std::uint32_t from : {part, n}) {
+      const std::int32_t to = apart ? std::int32_t(layout_space(*comp, from)) : common;  // kWorldFrame is -1
+      for (std::int32_t m = std::int32_t(from); m != to; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
+      if (const std::int32_t l = apart ? layer_holding(*comp, from) : -1; l >= 0) wait(s, std::uint32_t(l), kStandProps);
+    }
+  };
   for (std::uint32_t i = 0; stands && i < count; ++i)
     if (has_layers(*comp->nodes()->Get(i))) picture(i);
   std::vector<std::vector<std::size_t>> read_deps(read_count);
@@ -928,7 +938,10 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
             if (comp->nodes()->Get(c)->kind_as_ShaderValue()) waits_for(gradient(i), prop(c, S::PropertyId::ShaderElement));
         for (const std::uint32_t f : fields_of(*comp, shader)) waits_for(gradient(i), prop(f, S::PropertyId::SampleTime));
       }
-      for (const S::PaintUse* use : paint_uses(*comp->nodes()->Get(i))) {
+      auto uses = paint_uses(*comp->nodes()->Get(i));
+      for (std::size_t k = 0, own = uses.size(); k < own; ++k)  // and what lies under a form's lights
+        if (const S::FormPaint* lit = uses[k]->node() < count ? comp->nodes()->Get(uses[k]->node())->kind_as_FormPaint() : nullptr; lit && lit->base()) uses.push_back(lit->base());
+      for (const S::PaintUse* use : uses) {
         if (use->node() >= count) continue;  // validation refuses it
         if (comp->nodes()->Get(use->node())->kind_as_ImagePaint() || comp->nodes()->Get(use->node())->kind_as_SoftPicture())
           for (S::PropertyId p : kImageProps) waits_for(gradient(i), prop(use->node(), p));
@@ -967,9 +980,24 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
             const std::uint32_t lamp = light->lamp();
             if (lamp >= count) continue;
             wait(s, lamp, kLampProps);
-            const std::int32_t common = lit_above(i, lamp, up);
-            for (const std::uint32_t from : {i, lamp})
-              for (std::int32_t m = std::int32_t(from); m != common; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
+            lies(s, lamp, i, lit_above(i, lamp, up));
+          }
+          for (std::uint32_t k = 0; lit->casters() && k < lit->casters()->size(); ++k) {
+            const S::FormCaster& c = *lit->casters()->Get(k);
+            if (c.node() >= count || c.node() == i) continue;
+            const std::int32_t common = common_above(i, c.node(), up);
+            lies(s, c.node(), i, common);
+            constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity};
+            for (std::int32_t m = std::int32_t(c.node()); m != common; m = up(std::uint32_t(m))) wait(s, std::uint32_t(m), fades);
+            layers(s, i, c.node());
+            const S::Node& caster = *comp->nodes()->Get(c.node());
+            if (is_slot(caster)) waits_for(s, prop(c.node(), S::PropertyId::Choice));
+            if (c.form() < count) {
+              waits_for(s, geometry(c.form()));
+              continue;
+            }
+            for (const S::PaintUse* of : fill_forms(*comp, caster))
+              if (const std::uint32_t form = comp->nodes()->Get(of->node())->kind_as_FormPaint()->form(); form < count) waits_for(s, geometry(form));
           }
         }
         const std::uint32_t list = stops_of(*comp->nodes()->Get(use->node()));

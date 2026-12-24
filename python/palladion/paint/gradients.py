@@ -50,12 +50,13 @@ def _share(v, what: str):
 
 
 def _with_opacity(c) -> tuple:
-    """A colour, or a pair of a colour and its opacity: `(GOLD, .4)`."""
+    """A colour, whose own opacity counts (`"#ffffff66"`), or a pair of a colour and its opacity: `(GOLD, .4)`."""
     if isinstance(c, Paint):
         raise TypeError(f"a gradient is made of colours, and one of these is {c!r}")
     if isinstance(c, (tuple, list)) and not isinstance(c, (Color, LiveColor)) and len(c) == 2:
         return color(c[0]), _share(c[1], "a colour's opacity")
-    return color(c), 1.0
+    c = color(c)
+    return c, getattr(c, "_alpha", 1.0)
 
 
 def _stops(colors) -> tuple[Stop, ...]:

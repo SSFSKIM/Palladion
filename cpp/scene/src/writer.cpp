@@ -197,7 +197,15 @@ bool finite_draws(std::span<const Draw2> draws) {
       const FormUse& f = *d.form;
       if (!std::all_of(f.base.begin(), f.base.end(), share) || !std::all_of(f.lights.begin(), f.lights.end(), [&](const FormLight& l) { return shares(*l.stops); }))
         return false;
+      for (const FormCaster& c : f.casters)
+        if (!std::all_of(c.place.begin(), c.place.end(), within) || !within(c.rise)) return false;
       if (!std::all_of(f.place.begin(), f.place.end(), within) || !std::all_of(f.strokes_place.begin(), f.strokes_place.end(), within)) return false;
+      if (f.surface) {
+        const Draw2 under = surface_draw(*f.surface, {});
+        if (!std::all_of(under.color.begin(), under.color.end(), share) || !finite_draws({&under, 1})) return false;
+        if (!std::all_of(f.shade.begin(), f.shade.end(), within) || !std::all_of(f.lights.begin(), f.lights.end(), [&](const FormLight& l) { return std::all_of(l.factor.begin(), l.factor.end(), within); }))
+          return false;
+      }
     }
     if (d.edge) {
       const EdgeUse& e = *d.edge;
@@ -1020,8 +1028,13 @@ bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color
     d.color = held(n[color], alpha);
     return true;
   }
+  return painted_by(d, **use, n[color], i, alpha, q0);
+}
+
+/// The same by the paint `g`, `own` being the colour that a tinted one takes.
+bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::array<double, 4>& own, std::uint32_t i, float alpha,
+                        const std::array<double, 2>* q0) {
   using K = eval::EvaluatedPaint::Kind;
-  const eval::EvaluatedPaint& g = **use;
   if (g.kind == K::None) return false;
   if (g.kind == K::Solid) {  // its own alpha and the node's, multiplied as the snapshot's writer does
     d.color = {f32(g.color[0]), f32(g.color[1]), f32(g.color[2]), f32(g.color[3] * alpha)};
@@ -1034,7 +1047,7 @@ bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color
     Affine2d place = g.place;
     if (q0) place[4] -= (*q0)[0], place[5] -= (*q0)[1];
     if (g.kind == K::Soft) {
-      blurred(d, i, g, place, n[color], alpha, *picture_scene_);
+      blurred(d, i, g, place, own, alpha, *picture_scene_);
       return true;
     }
     auto use = std::make_shared<PictureUse>();
@@ -1044,7 +1057,7 @@ bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color
     use->pixelated = g.pixelated;
     use->wrap_u = g.wrap_u, use->wrap_v = g.wrap_v;
     d.paint = PaintKind::Picture;
-    d.color = g.tinted ? held(n[color], alpha) : Vec4{0, 0, 0, alpha};
+    d.color = g.tinted ? held(own, alpha) : Vec4{0, 0, 0, alpha};
     d.picture = std::move(use);
     return true;
   }
@@ -1052,10 +1065,11 @@ bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color
     using Shape = FormPiece::Shape;
     const eval::EvaluatedPaint::Form& from = *g.form;
     const std::vector<double>& marks = from.marks->points;
+    const auto mark_of = [](const std::vector<double>& of, std::size_t m) { return std::array{of[4 * m], of[4 * m + 1], of[4 * m + 2], of[4 * m + 3]}; };
     std::vector<FormPiece> pieces;
     for (const auto& q : *from.pieces) {
       if (!q.there(marks)) continue;
-      const auto mark = [&](std::uint32_t m) { return std::array{marks[4 * m], marks[4 * m + 1], marks[4 * m + 2], marks[4 * m + 3]}; };
+      const auto mark = [&](std::uint32_t m) { return mark_of(marks, m); };
       FormPiece p;
       p.shape = q.shape == S::FormShape::Capsule ? Shape::Capsule : q.shape == S::FormShape::Swell ? Shape::Swell : Shape::Picture;
       p.from = p.to = mark(q.from), p.flat = q.flat;
@@ -1072,7 +1086,26 @@ bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color
     f.base = {f32(g.color[0]), f32(g.color[1]), f32(g.color[2]), f32(g.color[3])};
     for (const auto& l : from.lights)
       if (!l.stops.empty() && l.gain > l.cut)  // the rest are nowhere
-        f.lights.push_back({stops_of(l.stops, l.interpolation, l.premultiplied), l.from, l.to, l.far, l.add, l.lamp, l.at, l.softness, l.gain, l.cut, l.far ? 0 : l.reach, l.rim_from, l.rim_to, l.grain});
+        f.lights.push_back({stops_of(l.stops, l.interpolation, l.premultiplied), l.from, l.to, l.far, l.add, l.lamp, l.at, l.softness, l.gain, l.cut, l.far ? 0 : l.reach, l.rim_from, l.rim_to, l.grain,
+                            l.on_base, l.factor, l.sheen, l.shadowed});
+    if (from.base) {
+      Draw2 under;
+      if (!painted_by(under, *from.base, g.color, i, f.base[3], from.base_at_rest ? nullptr : posed)) under.color = {};
+      f.surface = std::make_shared<const FormSurface>(FormSurface{under.paint, under.color, under.gradient, under.picture, under.field, from.base_at_rest && under.paint != PaintKind::Solid});
+      f.base = {}, f.shade = from.shade, f.shade_sheen = from.shade_sheen;
+    }
+    if (std::any_of(f.lights.begin(), f.lights.end(), [](const FormLight& l) { return l.shadowed > 0; }))
+      for (const auto& c : from.casters) {
+        std::vector<FormPiece> bodies;
+        for (const auto& q : *c.pieces)
+          if (q.shape == S::FormShape::Capsule && q.there(c.marks->points))
+            bodies.push_back({.from = mark_of(c.marks->points, q.from), .to = mark_of(c.marks->points, q.to), .flat = q.flat});
+        if (!bodies.empty()) f.casters.push_back({scene::make_form(0, std::move(bodies)), c.place, c.rise, c.alpha});
+      }
+    if (f.casters.empty())
+      for (FormLight& l : f.lights) l.shadowed = 0;
+    else
+      f.shadow_reach = from.shadow_reach, f.shadow_softness = from.shadow_softness, f.shadow_lift = from.shadow_lift;
     if (!from.strokes.is_zero()) {
       f.strokes = from.strokes, f.strokes_place = of_pixels(from.strokes_place, from.strokes_size);
       f.strokes_u = from.strokes_u, f.strokes_v = from.strokes_v, f.stroke_reach = from.stroke_reach, f.stroke_share = from.stroke_share;
@@ -1094,7 +1127,7 @@ bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color
     f.from = from.from, f.to = from.to, f.width = from.width, f.height = from.height, f.offset = from.offset, f.softness = from.softness, f.keeps_width = from.keeps_width;
     f.place = g.place;
     for (const auto& s : from.sets) f.sets.push_back({s.picture, s.distance, s.softness, s.weight, s.low, s.high, s.softness_high});
-    if (!from.grain.is_zero()) f.grain = from.grain, f.grain_place = of_pixels(from.grain_place, from.grain_size), f.grain_strength = from.grain_strength;
+    if (!from.grain.is_zero()) f.grain = from.grain, f.grain_u = from.grain_u, f.grain_v = from.grain_v, f.grain_place = of_pixels(from.grain_place, from.grain_size), f.grain_strength = from.grain_strength;
     if (q0)
       for (std::size_t k = 0; k < 2; ++k) f.place[4 + k] -= (*q0)[k], f.grain_place[4 + k] -= (*q0)[k];
     d.paint = PaintKind::Field;
@@ -1130,17 +1163,17 @@ void Writer::blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, c
   if (g.tinted) tint = held(color, alpha);
   const float fade = g.tinted ? f32(g.alpha) : f32(alpha * g.alpha);
   if (!kept || kept->content != content) {  // the oracle's
-    paint_with(d, make_soft_picture(std::move(content), g.sigma, g.interpolation, g.tinted), place, tint, fade, g.inverse);
+    paint_with(d, make_soft_picture(std::move(content), g.sigma, g.interpolation, g.tinted, g.inverse), place, tint, fade, g.inverse);
     return;
   }
   const auto same = [&](const KeptPicture::Blurred& b) {
-    return b.sigma == g.sigma && b.light == g.interpolation && b.tinted == g.tinted;
+    return b.sigma == g.sigma && b.light == g.interpolation && b.tinted == g.tinted && b.inverse == g.inverse;
   };
   auto it = std::find_if(kept->blurred.begin(), kept->blurred.end(), same);
   if (it == kept->blurred.end()) {
     if (kept->blurred.size() >= KeptPicture::kBlurred) kept->blurred.erase(kept->blurred.begin());
     kept->blurred.push_back(
-        {g.sigma, g.interpolation, g.tinted, make_soft_picture(content, g.sigma, g.interpolation, g.tinted)});
+        {g.sigma, g.interpolation, g.tinted, g.inverse, make_soft_picture(content, g.sigma, g.interpolation, g.tinted, g.inverse)});
     it = kept->blurred.end() - 1;
   }
   paint_with(d, it->paint, place, tint, fade, g.inverse);

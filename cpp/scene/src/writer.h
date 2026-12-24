@@ -79,7 +79,7 @@ struct KeptPicture {
   struct Blurred {
     std::array<double, 2> sigma{};
     S::Interpolation light = S::Interpolation::Encoded;
-    bool tinted = false;
+    bool tinted = false, inverse = false;
     SoftPaint paint;
   };
   std::vector<Blurred> blurred;  // of `content`, the oldest dropped past kBlurred
@@ -635,6 +635,8 @@ class Writer {
   /// `light`: what the node's Brightness and all above it give; `within_white`: one above 1 is 1.
   bool painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
                const std::array<double, 2>* q0, double light, bool within_white = true);
+  bool painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::array<double, 4>& own, std::uint32_t i, float alpha,
+                  const std::array<double, 2>* q0);
   bool coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
                 const std::array<double, 2>* q0, double light, bool within_white);
   void edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<double, 2>* q0);
