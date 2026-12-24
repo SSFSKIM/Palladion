@@ -9,10 +9,7 @@
 #include "world_read.slang"
 
 static const uint kReads = 2816u, kRows = 60u, kBlock = 8u, kSums = 480u;
-#ifndef MOST_READS
-#define MOST_READS 8192u
-#endif
-static const uint kMostReads = MOST_READS;  // of a layer by a tile
+static const uint kMostReads = 4096u;  // of a layer by a tile. Twice as many take twice as long on a way of a frame's width, for .2 of a code
 groupshared uint2 sRead[kReads];    // by row, along the movement: what is seen there; then the sum of those of its block so far
 groupshared float4 sSum[kSums];     // by row: of all blocks before each
 
