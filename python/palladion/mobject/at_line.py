@@ -425,13 +425,14 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
             setattr(x, name, args[0])
         else:
             getattr(x.always if always else x, name)(*args, **kwargs)
-    pairs, seen = [], set()
+    pairs, seen, copies = [], set(), {}
     for real, a, b in zip(*families, strict=True):
         if real.node is None:
             continue
         trees = [_subtree(x.node) for x in (real, a, b)]
         if len({len(t) for t in trees}) > 1:
             raise _no_binding(h, name)
+        copies.update((id(x), y) for x, y in zip(*trees[1:], strict=True))
         _hold_points(a, b, h, name)
         pairs += [(real, *ns) for ns in zip(*trees, strict=True) if id(ns[0]) not in seen]
         seen.update(map(id, trees[0]))
@@ -453,7 +454,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
 
     sets = []
     for owner, real, a, b in pairs:
-        if type(a) is not type(b) or any(not _same(vars(a).get(k), vars(b).get(k))
+        if type(a) is not type(b) or any(not (_same(x := vars(a).get(k), y := vars(b).get(k)) or _painted_alike(x, y, copies))
                                          for k in (vars(a).keys() | vars(b).keys()) - _IDENTITY if not k.startswith("_palladion")):
             raise _no_binding(h, name)
         sets += [(owner, real, prop, other, one) for prop in a.stated_properties().keys() | b.stated_properties().keys()
@@ -467,6 +468,13 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     item = Follows(h, sets, now, list(zip(families[0], families[2])), f"{'always.' if always else ''}{name}")
     item._read_at_line, item._unknown, item._unplaced = name, unknown, kept
     return item
+
+
+def _painted_alike(x, y, copies: dict) -> bool:
+    """Whether `x` and `y` are uses of one gradient, each copy its own (`copies`, the nodes of one by those of the other)."""
+    from palladion.core.nodes import PaintUse
+
+    return isinstance(x, PaintUse) and isinstance(y, PaintUse) and x.place == y.place and copies.get(id(x.node)) is y.node
 
 
 def _hold_points(a, b, h, name: str) -> None:

@@ -1505,6 +1505,7 @@ class ScriptState:
         from palladion.animation.rotation import Rotate, Rotating
         from palladion.animation.specialized import Broadcast
         from palladion.animation.transform import FadeToColor, ScaleInPlace
+        from palladion.animation.typewriter import AddTextLetterByLetter, TypeWithCursor
         from palladion.layout.avoidance import Rechoose
         from palladion.mobject.animate import AnimationBuilder
         from palladion.morph.fade import FadeTransform, FadeTransformPieces
@@ -1623,6 +1624,14 @@ class ScriptState:
                 return _uncovered(r, (1,))
             return _Decision.partial(_touched(item), _PAINT, "sets its members' opacity as it shows them, which this "
                                                              "build does not follow at the script's line")
+        if isinstance(item, AddTextLetterByLetter):
+            # A text typed whole, or taken off, is as it was; its cursor is where the last letter left it.
+            r = _ends(item, 1.0, end, rate_only=True)
+            if r not in (0.0, 1.0):
+                return _uncovered(r, (0, 1))
+            if not item.remover and r == (1.0 if item.reverse_rate_function else 0.0):
+                return _Decision.partial(_touched(item), _PAINT, "leaves letters of it hidden")
+            return _Decision.edit(item.cursor, [item.mobjects[0]]) if isinstance(item, TypeWithCursor) else _NOOP_DECISION
         if kind is Wiggle:
             # Scaled by there_and_back and turned by a wiggle of its progress, both 0 at
             # progress 0 and 1. Cases "wiggle", "wiggle_there_and_back".

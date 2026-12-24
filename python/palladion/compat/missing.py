@@ -42,7 +42,6 @@ _TOP = {
     "DiGraph": "it is not in `from palladion import *`: write `from palladion.chart import DiGraph`",
     "SampleSpace": "draw its parts as `Rectangle`s, or use `BarChart`",
     "register_font": "a font file needs no registering: `Text(words, font=\"fonts/Name.ttf\")`, the file beside the script",
-    "StreamLines": "use `ArrowVectorField(func)` for the field, or a `ParametricFunction` for each line you computed",
     "AnimatedBoundary": "use `Circumscribe(mob)` or `ShowPassingFlash(outline)`",
     "DotCloud": _DOTS, "PMobject": _DOTS, "PGroup": _DOTS, "PointCloudDot": _DOTS, "TrueDot": _DOTS,
 }

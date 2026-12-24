@@ -169,6 +169,31 @@ def test_a_cursor_stays_or_goes_and_its_text_with_it(film) -> None:
     assert np.allclose(seen.moved("cursor", 10), seen.moved("cursor", 13), atol=1e-4), "the last line's, not the first one's"
 
 
+def test_what_a_script_reads_after_a_text_was_typed_is_where_it_and_its_cursor_are(tool) -> None:
+    text = P.Text("word").shift(P.UP)
+    scene = P.Scene(fps=FPS)
+    typed = P.TypeWithCursor(text, buff=.2)
+    scene.play(typed)
+    assert typed.cursor.get_left()[0] == pytest.approx(text.get_right()[0] + .2, abs=1e-6)
+    scene.play(P.UntypeWithCursor(text, typed.cursor))
+    assert typed.cursor.get_left()[0] == pytest.approx(text.get_left()[0], abs=1e-6)
+    scene.play(P.TypeWithCursor(text), text.animate.scale(2))
+    scene.to_wire()
+
+
+def test_a_cursor_comes_to_a_text_that_follows_an_object(film) -> None:
+    ball = P.Dot()
+    text = P.Text("ab").always.next_to(ball, P.UP)
+    scene = P.Scene(fps=FPS)
+    scene.add(ball)
+    typed = P.TypeWithCursor(text, run_time=1)
+    scene.play(typed, ball.animate(run_time=1, rate_func=P.linear).shift(4 * P.RIGHT))
+    seen = film(scene, [text], {"cursor": typed.cursor, "text": text})
+    away = [seen.moved("cursor", f) - seen.moved("text", f) for f in (12, 16, 19)]
+    np.testing.assert_allclose(away[1:], away[:2], atol=1e-4)
+    assert seen.moved("text", 19)[0] - seen.moved("text", 12)[0] == pytest.approx(1.4, abs=1e-3)
+
+
 def test_with_no_cursor_it_is_a_bar_in_the_texts_colour(tool) -> None:
     text = P.Text("word", color=P.RED, font_size=60).scale(2).shift(P.UP)
     typed = P.TypeWithCursor(text)
@@ -206,6 +231,16 @@ def test_what_cannot_be_typed_is_refused_by_name(tool, make, says) -> None:
 
     with pytest.raises((NotImplementedError, ValueError), match=says):
         build()
+
+
+def test_a_text_that_wears_another_ones_letters_says_which_to_name(tool) -> None:
+    text = P.Text("word")
+    scene = P.Scene(fps=FPS)
+    scene.add(text)
+    scene.play(P.Transform(text, P.Text("other")))
+    with pytest.raises(NotImplementedError, match=r"after a Transform of it.*ReplacementTransform\(text, b\)"):
+        scene.play(P.RemoveTextLetterByLetter(text))
+        scene.to_wire()
 
 
 def test_a_cursor_after_letters_that_were_moved_apart_is_refused(tool) -> None:

@@ -43,6 +43,8 @@ def _world(h, component):
     if col < 3:
         M, A = linear_of(h.node), scene_linear(h)
         return (M if A is None else matmul3(A, M))[row, col]
+    if isinstance(h, Typeset):
+        h._typeset_frame()  # a text stands about its ink's middle from the first read of where it stands
     t = h.node.base("translation")
     above = scene_affine(h)
     if above is None:

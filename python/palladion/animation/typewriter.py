@@ -17,7 +17,7 @@ from palladion import expr as X
 from palladion.geometry.polygram import Rectangle
 from palladion.glyphs.parts import TypesetGlyph
 from palladion.mobject.frame import add, inverse
-from palladion.mobject.lag import lag_units
+from palladion.mobject.lag import is_typeset, lag_units
 from palladion.mobject.membership import to_scene
 from palladion.rate import linear
 from palladion.timeline.animation import TRANSFORM, Change, _handles_only, moved
@@ -37,6 +37,9 @@ def _typed(subject, what: str) -> list[list[TypesetGlyph]]:
     declared(subject)
     drawn = drawn_members(subject)
     for m in drawn:
+        if hasattr(m, "transform"):  # what a morph left there (`morph.results`)
+            raise NotImplementedError(f"{what} of a text after a Transform of it, which wears the letters of the one it became: name "
+                                      "that one, `scene.play(P.ReplacementTransform(text, b))`, and type `b`")
         if not isinstance(m, TypesetGlyph):
             raise NotImplementedError(
                 f"{what} types the letters of a text, and {subject!r} draws {m!r} as well: give it the text itself (of a "
@@ -194,6 +197,7 @@ class TypeWithCursor(AddTextLetterByLetter):
         what = type(self).__name__
         _handles_only((text,) if cursor is None else (text, cursor), what)
         self.cursor = _bar(_one_text(_typed(text, what), what, text)) if cursor is None else cursor
+        self._bar = cursor is None
         self.buff, self.keep_cursor_y, self.leave_cursor_on = buff, keep_cursor_y, leave_cursor_on
         self._takes(text, (text, self.cursor), suspend_mobject_updating=suspend_mobject_updating, int_func=int_func,
                     rate_func=rate_func, time_per_char=time_per_char, run_time=run_time,
@@ -208,7 +212,8 @@ class TypeWithCursor(AddTextLetterByLetter):
 
     def _set_up(self) -> list:
         letters = super()._set_up()
-        self._way = _Way(_one_text(letters, type(self).__name__, self.mobjects[0]), self.cursor, self.buff, self.keep_cursor_y)
+        self._way = _Way(_one_text(letters, type(self).__name__, self.mobjects[0]), self.cursor, self.buff, self.keep_cursor_y,
+                         self._bar)
         self._carried = [(n, f) for n, _, _, f in D.placed(self.cursor, type(self).__name__)]
         return letters
 
@@ -286,23 +291,27 @@ def _bar(letters: list) -> Rectangle:
     lines = text.copy()  # where it stands now, which an animation may have moved
     (at, off), = to_scene(lines, lines._members_frame().map_groups(
         [(np.array([[x, base + _MIDDLE * em, 0.0], [x + 1, base + _MIDDLE * em, 0.0]]), (None, None, None))]))
-    at = np.array([[float(v + (o or 0.0)) for v, o in zip(p, off, strict=True)] for p in at])
+    if at.dtype == object:
+        raise NotImplementedError(f"{text!r} is turned or made larger by a value that changes, which a bar of its height does not "
+                                  "follow: give a cursor of your own, `TypeWithCursor(text, cursor)`")
     way = at[1] - at[0]
     k = float(np.linalg.norm(way))
     bar = Rectangle(width=.06 * em, height=1.05 * em, stroke_width=0, fill_color=text.get_color(), fill_opacity=1)
+    if any(o is not None for o in off):  # it follows a value: the bar comes to it as it is typed
+        return bar.scale(k).rotate(math.atan2(way[1], way[0]))
     return bar.scale(k).rotate(math.atan2(way[1], way[0])).move_to(at[0])
 
 
 class _Way:
     """Where the cursor stands after each letter, in the coordinates of the text it goes along."""
 
-    def __init__(self, letters: list, cursor, buff: float, keep_y: bool):
+    def __init__(self, letters: list, cursor, buff: float, keep_y: bool, a_bar: bool):
         self.text, self.cursor, self.buff, self.keep_y = letters[0]._equation, cursor, buff, keep_y
         at = np.array([_at(g) for g in letters])
         across = np.concatenate([at[:1, 0], at[:, 2]])
         up = np.concatenate([at[:1], at])
         up = up[:, 4] if keep_y else (up[:, 1] + up[:, 3]) / 2
-        self.lines, self.over = sorted({float(y) for y in at[:, 4]}), _MIDDLE * letters[0]._em()
+        self.lines, self.over, self.a_bar = sorted({float(y) for y in at[:, 4]}), _MIDDLE * letters[0]._em(), a_bar
         self.table = X.SampledTable(0, len(letters), np.stack([across, up], axis=1))
 
     def away(self, follows: bool):
@@ -316,8 +325,8 @@ class _Way:
         left = _least([p[0] for p in own])
         middle = (_least([p[1] for p in own]) - _least([-p[1] for p in own])) * .5
         # The one of its lines that the cursor is at, by how far over it it is.
-        over = middle - self.lines[0]
-        for line in self.lines[1:] if self.keep_y else ():
+        over = self.over if self.a_bar else middle - self.lines[0]
+        for line in self.lines[1:] if self.keep_y and not self.a_bar else ():
             over = X.where(abs(middle - line - self.over) < abs(over - self.over), middle - line, over)
         size = X.sqrt(_dot(turn[:, 0], turn[:, 0]))
         now, now_at = _world(self.text.node, captured=False) if follows else (turn, at)
@@ -356,7 +365,7 @@ def _corners(cursor) -> list:
     """The corners of what `cursor` draws, in the scene, as the animation finds it: of its own outline where it is a path, and of its
     box, which turns with it, where it is a text or a picture."""
     out = []
-    for m in lag_units(cursor):
+    for m in [cursor] if is_typeset(cursor) else lag_units(cursor):
         turn, at = _world(m.node)
         points = getattr(m, "_pts", None)
         if points is not None and points.dtype != object and len(points):
