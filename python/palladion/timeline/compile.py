@@ -1955,6 +1955,7 @@ class Compiler(PresenceMixin):
                 self.moves.record(self, c, interval, clip, fn)
             if relative:
                 self.maps.offsets.append((node, clip, clip.expr and delta))  # `fn` leaves delta where it is traced
+                self.maps.accents.append((self.current, c))
         self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
 
     def _comes_back(self, c: Change) -> None:

@@ -734,22 +734,6 @@ FADE_GROUP_TARGETS = {"gen0110": (1, 30), "gen0210": (31, 60), "gen0258": (1, 30
                       "gen0509": (61, 90), "gen0513": (31, 60), "own0116": (1, 30), "own0242": (1, 30)}
 
 
-def _fade_case(name):
-    from copy import deepcopy
-    from palladion.ir.diagnostics import DiagnosticError
-
-    case = LD.cases()[name]
-    if name == "own0116":
-        # The recorded Indicate and FadeTransform compete for x0's
-        # translation. Keep the exact fade and placement, but indicate
-        # the independent triangle so the copy order can be observed.
-        with pytest.raises(DiagnosticError, match="PROPERTY_CONFLICT.*translation.*Indicate.*FadeTransform"):
-            LD.scene_of(case).to_wire()
-        case = deepcopy(case)
-        case["steps"][1][1][0]["anims"][0]["m"] = "x3"
-    return case
-
-
 @pytest.mark.parametrize("name", list(FADE_GROUP_TARGETS))
 def test_a_fade_copys_members_paint_in_the_targets_order(name) -> None:
     """Manim's FadeTransform plays Group(source, target.copy()), whose family draws the
@@ -760,7 +744,7 @@ def test_a_fade_copys_members_paint_in_the_targets_order(name) -> None:
 
     from .wiremodel import Model
 
-    case = _fade_case(name)
+    case = LD.cases()[name]
     sc = LD.scene_of(case)
     m = Model(sc.to_wire())
     read = LD.Read(m, LD.solve(m, int(sc.frame_rate)))

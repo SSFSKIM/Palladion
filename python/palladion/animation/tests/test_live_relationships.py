@@ -203,6 +203,9 @@ def test_a_disjoint_sibling_hold_still_freezes_after_the_local_effect(pld_ir, tm
     assert ev.prop("dot", "translation", 30)[0] == 2
 
 
-def test_a_group_cannot_choose_one_base_for_local_and_absolute_writers():
-    with pytest.raises(NotImplementedError, match="translation.*Sequential"):
-        moving_dot(lambda d: AnimationGroup(Indicate(d), d.animate.shift((5, 0, 0)))).to_wire()
+def test_an_accent_and_a_move_in_one_group_both_follow(pld_ir, tmp_path):
+    ev = Evaluated(pld_ir, moving_dot(lambda d: AnimationGroup(Indicate(d), d.animate(rate_func=linear).shift((5, 0, 0)))),
+                   tmp_path)
+    for k in range(31):
+        assert ev.prop("dot", "translation", k) == pytest.approx([7 * k / 30, 0, 0]), k
+    assert ev.prop("dot", "scale", 15)[0] == pytest.approx(1.2)

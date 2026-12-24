@@ -1,7 +1,7 @@
 """Moves of one object that overlap in time (`timeline/moves.py`).
 
-Each figure is a tree of triangles moved by random animations that overlap: shifts, sizes, turns, moves to a place and
-beside one. Where every corner is at every frame is worked out apart from the SDK, with matrices: the moves in the order
+Each figure is a tree of triangles moved by random animations that overlap, some of no length: shifts, sizes, turns,
+moves to a place and beside one. Where every corner is at every frame is worked out apart from the SDK, with matrices: the moves in the order
 they start (a part's before that of what holds it), each a map of the pose that those before it give at that frame."""
 
 from __future__ import annotations
@@ -71,15 +71,19 @@ def _box(points):
 
 
 class Oracle:
-    """`moves`: dicts of `parts`, `start` (when it finds its object), `begin`, `end`, `kind`, `value`, `about`."""
+    """`moves`: dicts of `parts`, `start` (when it finds its object; an instant is over as another starts there, and none
+    of one frame finds what another does: `found`), `begin`, `end`, `kind`, `value`, `about`."""
 
     def __init__(self, points):
         self.points, self.moves, self.base = points, [], {k: np.eye(3) for k in points}
 
     def order(self):
-        left, out = sorted(self.moves, key=lambda m: m["begin"]), []
+        def when(m):
+            return m["begin"], m["begin"] < m["end"]
+
+        left, out = sorted(self.moves, key=when), []
         while left:
-            tied = [m for m in left if m["begin"] == left[0]["begin"]]
+            tied = [m for m in left if when(m) == when(left[0])]
             out.append(next(m for m in tied if not any(set(x["parts"]) < set(m["parts"]) for x in tied)))
             left.remove(out[-1])
         return out
@@ -91,17 +95,18 @@ class Oracle:
     def pose(self, part, moves, frame, before=np.inf):
         out = self.base[part]
         for i, m in enumerate(moves):
-            if part in m["parts"] and frame >= m["start"] and m["start"] < before:
+            if part in m["parts"] and frame >= m["start"] and m["found"] < before:
                 out = self.after(part, m, [j for j in moves[:i] if part in j["parts"]], out, frame, before)
         return out
 
     def after(self, part, m, earlier, pose, frame, before):
-        start, share = m["start"], _smooth((frame - m["begin"]) / (m["end"] - m["begin"]))
+        start, seen = m["start"], m["found"]
+        share = _smooth((frame - m["begin"]) / (m["end"] - m["begin"])) if m["begin"] < m["end"] else 1.
         found = np.concatenate([self.points[k] @ w[:2, :2].T + w[:2, 2] for k in m["parts"]
-                                for w in [self.pose(k, self.order(), start, start)]])
+                                for w in [self.pose(k, self.order(), start, seen)]])
         middle = [*np.mean(_box(found), 0), 1]
         whole = [j for j in earlier if set(m["parts"]) <= set(j["parts"])]
-        was = np.linalg.inv(self.pose(part, whole, start, start))
+        was = np.linalg.inv(self.pose(part, whole, start, seen))
 
         def carried(at):
             return self.pose(part, whole, at, before) @ was
@@ -143,7 +148,7 @@ def _move(rng, oracle, targets, first, length, kinds, **when):
         kind, (rng.uniform(-3, 3), rng.uniform(-2, 2)))
     about = rng.choice([None, (1., .5)]) if kind in ("scale", "turn") else None
     oracle.moves.append({"parts": parts, "kind": kind, "value": value, "about": about, **{
-        "start": first, "begin": first, "end": first + length, **when}})
+        "start": first, "found": first - .5 * (not length), "begin": first, "end": first + length, **when}})
     point = {} if about is None else {"about_point": np.array([*about, 0.])}
     if kind == "turn":
         return P.Rotate(h, value, run_time=length / FPS, **point)
@@ -155,7 +160,7 @@ def _move(rng, oracle, targets, first, length, kinds, **when):
 KINDS = ["shift", "scale", "turn", "to", "beside"]
 
 
-@pytest.mark.parametrize("seed", range(12))
+@pytest.mark.parametrize("seed", range(24))
 def test_moves_that_overlap_are_taken_one_on_another(pld_ir, tmp_path, seed):
     rng, s = random.Random(seed), P.Scene(fps=FPS)
     oracle, targets = _figure(rng, s)
@@ -166,14 +171,14 @@ def test_moves_that_overlap_are_taken_one_on_another(pld_ir, tmp_path, seed):
         items = []
         for _ in range(4):
             late = rng.choice([0, 3, 5])
-            item = _move(rng, now, targets, first + late, rng.choice([5, 10]), KINDS)
+            item = _move(rng, now, targets, first + late, rng.choice([5, 10] if seed < 12 else [0, 0, 5, 10]), KINDS)
             items.append(P.Sequential(P.Wait(late / FPS), item) if late else item)
         s.play(P.Parallel(*items))
         plays.append((now, first, first := max(m["end"] for m in now.moves)))
         oracle = now
     corners = _drawn(pld_ir.exe, s, tmp_path)
     for now, start, end in plays:
-        for frame in range(start, end, 2):
+        for frame in range(start, end):
             for k in "abc":
                 np.testing.assert_allclose(corners(k, frame), now.corners(k, frame), atol=1e-6, err_msg=f"{k} {frame}")
 
