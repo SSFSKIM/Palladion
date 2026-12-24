@@ -82,7 +82,7 @@ World random_world(std::uint64_t seed, bool moves) {
   }
   const double lens = r.one_in(4) ? 0 : std::exp(r.in(1, 4)), focus = std::exp(r.in(0, 2.5));
   const auto content = [&](std::uint64_t k, bool images) {
-    Picture p = testing::random_picture(seed * 37 + k, {.gradients = r.one_in(8), .groups = r.one_in(3), .images = images});
+    Picture p = testing::random_picture(seed * 37 + k, {.gradients = r.one_in(8), .groups = r.one_in(3), .images = images, .edges = seed > 9000});
     p.above_white = true;
     return std::make_shared<const Picture>(std::move(p));
   };
@@ -171,6 +171,7 @@ World random_world(std::uint64_t seed, bool moves) {
 
 TEST(Slant, Still) { agree(random_world, 1, 12, false, 4); }
 TEST(Slant, Moving) { agree(random_world, 5004, 8, true, 3); }
+TEST(Slant, SoftEdges) { agree(random_world, 9001, 6, false, 3, true); }
 
 // ---- by hand ---------------------------------------------------------------------------------------------------
 
