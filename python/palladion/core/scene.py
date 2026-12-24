@@ -1256,7 +1256,7 @@ class _Emitter:
                 fb.LightAddMeanColor(b, fb.CreateVec3(b, *surfaces[0]))
                 fb.LightAddArea(b, surfaces[1])
             return fb.NodeKind.Light, fb.LightEnd(b)
-        if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight)):
+        if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight, N.Edge, N.EdgePlace)):
             return forms.write(self, n)
         if isinstance(n, N._Paint):
             return self.paint(n)
@@ -1338,6 +1338,7 @@ class _Emitter:
                 fb.DashAddDashLength(b, float(n.dash.dash_length))
             dash = fb.DashEnd(b)
         paints = [self.paint_use(n, use) for use in (n.fill_paint, n.stroke_paint)]
+        edge = None if n.edge is None else self.named(n, n.edge, "has the edge")
         fb.Path2DStart(b)
         fb.Path2DAddSourceType(b, source_type)
         if source:
@@ -1352,6 +1353,8 @@ class _Emitter:
         for add, use in zip((fb.Path2DAddFillPaint, fb.Path2DAddStrokePaint), paints, strict=True):
             if use is not None:
                 add(b, use)
+        if edge is not None:
+            fb.Path2DAddEdge(b, edge)
         return fb.NodeKind.Path2D, fb.Path2DEnd(b)
 
     def paint_use(self, n: N.Node, use: N.PaintUse | None) -> int | None:

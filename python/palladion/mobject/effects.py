@@ -679,6 +679,32 @@ class EffectsMixin:
             raise AttributeError(f"{self!r} has no light of its own: `set_light(P.Lamp(...))` gives it one")
         return light
 
+    def set_edge(self, soft=True, *, grain=0.0, colors=None):
+        """Lets its fill end softly at its outline, `soft` units wide, half of it inside: `shade.set_edge(.3)`; by itself, a
+        fifth of what it is of. `soft` may be pairs of a place and a number, `[(P.LEFT, 0), (P.DOWN, .3)]`: a direction in the box of the shape, or of the group
+        this is said of, or an object, which is followed. `grain`, from 0 to 1, breaks the edge up. `colors` is what the fill
+        is multiplied by across it, 0 where the edge begins inside, .5 the outline and 1 its end:
+        `{0: P.WHITE, .4: "#d9b48f"}`, each a colour or a pair of it and its opacity. `set_edge(None)` ends it. What
+        `shade.edge` holds may be animated: `shade.edge.soft.animate.set_value(.5)`."""
+        from palladion.paint.edge import edged
+
+        from .handle import _guard_edit, is_view
+
+        if is_view(self) or _IN_CALL and CALL.get() is not None:
+            raise NotImplementedError("set_edge is said before it is seen, `shape.set_edge(0)` for one that gets soft later: animate "
+                                      "`shape.edge.soft.animate.set_value(.3)`, or `shape.edge.grain`")
+        _guard_edit(self)
+        self.__dict__["_edge"] = edged(self, soft, grain, colors)
+        return self
+
+    @property
+    def edge(self):
+        """The edge `set_edge` gave it."""
+        edge = self.__dict__.get("_edge")
+        if edge is None:
+            raise AttributeError(f"{self!r} has no edge of its own: `set_edge(.3)` gives it one")
+        return edge
+
     def _set_casts(self, kind: str, given, changes: dict):
         from .handle import _guard_edit, is_view
 

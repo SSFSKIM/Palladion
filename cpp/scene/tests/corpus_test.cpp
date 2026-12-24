@@ -344,13 +344,15 @@ TEST(SceneCorpus, SoftEdges) {
     const auto corners = eval::test::linear_data(4, {-1, 1, 1, -1, -1, -1, 1, 1});
     const auto net = s.rest_mesh({-1, -1, 1, -1, 1, 1, -1, 1}, {0, 1, 2, 0, 2, 3}, {{corners, {one, zero, zero, one}}}, view);
     const auto shared = s.edge(0.4, {{-1, 0, 0}, {1, 0, 1}}), plain = s.edge(0), rubbed = s.edge(0.2);
-    s.base(shared + 1, P::Translation, expr({sin(t).id, zero.id, zero.id}));
+    s.pkg->composition->nodes[shared + 1]->properties.clear();
+    s.base(shared + 1, P::Translation, expr({sin(t).id, zero.id, zero.id})), s.base(shared + 1, P::EdgeSoftness, constant({0}));
+    const std::array<double, 6> half{0.5, 0, 0, 0.5, 0, 0};
     const auto held = [&](std::uint32_t n, std::uint32_t e, bool grained) {
       S::EdgeT& edge = s.edge_with(n, e);
-      if (!grained) return;
+      if (!grained || edge.grain) return;
       edge.grain = std::make_unique<S::PaintUseT>();
       edge.grain->node = grain;
-      edge.grain->place = std::make_unique<S::Affine2d>(std::array<double, 6>{0.5, 0, 0, 0.5, 0, 0});
+      edge.grain->place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(half));
       s.base(e, P::EdgeGrain, constant({0.5}));
     };
     held(leaf, shared, true), held(sky, shared, true), held(wall, plain, false), held(arm, rubbed, true);

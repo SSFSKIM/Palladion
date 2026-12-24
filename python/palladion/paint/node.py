@@ -29,6 +29,7 @@ from palladion.core import SoftPicture
 from palladion.core.nodes import MIXES, SPREADS, LatticeLines, _Path2D
 from palladion.expr import Expr
 from palladion.ir.schema_fb import PathVerb
+from palladion.mobject.values import fold
 from palladion.theme.colors import Color, _computed
 
 from .gradients import Gradient, Paint, Stop, as_gradient, gradient_of
@@ -178,10 +179,19 @@ class InScene:
         return self._like(self.across, moved if self.moved is None else _through(moved, self.moved))
 
 
-def _outline_box(node, place) -> tuple:
+def _seen(node, at) -> tuple:
+    """Where the object `at` now is, seen from `node` as that now lies: x and y in the node's own coordinates."""
+    x, y = (fold(v) for v in tuple(at.live.get_center())[:2])
+    a, b, c, d, u, v = (node.read_world(k) for k in (0, 1, 4, 5, 12, 13))
+    x, y, area = x - u, y - v, a * d - b * c
+    return (d * x - c * y) / area, (a * y - b * x) / area
+
+
+def _outline_box(node, place, what: str | None = None) -> tuple:
     """The box in the scene of what `node` draws, as a map from -1 to 1; `place` takes the scene to its own."""
     if not isinstance(node, Path) or not len(node.points):
-        raise NotImplementedError(f"a picture that covers {_named(node)}, whose outline is not fixed points: say where it lies "
+        raise NotImplementedError(what.format(_named(node)) if what else
+                                  f"a picture that covers {_named(node)}, whose outline is not fixed points: say where it lies "
                                   "and how large it is, `P.ImagePaint(..., width=3, at=P.ORIGIN)`")
     a, b, c, d, e, f = _inverse(place)
     x, y = node.points[::2], node.points[1::2]

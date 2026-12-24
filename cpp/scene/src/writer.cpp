@@ -912,7 +912,7 @@ Affine2d of_pixels(const Affine2d& m, const std::array<std::uint32_t, 2>& size) 
 }
 }  // namespace
 
-std::shared_ptr<const StopList> Writer::listed(const std::vector<eval::EvaluatedPaint::Stop>& from, S::Interpolation interpolation, bool premultiplied) {
+std::shared_ptr<const StopList> Writer::stops_of(const std::vector<eval::EvaluatedPaint::Stop>& from, S::Interpolation interpolation, bool premultiplied) {
   std::vector<GradientStop> stops;
   stops.reserve(from.size());
   for (const auto& s : from)
@@ -925,7 +925,7 @@ void Writer::edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<d
   EdgeUse e;
   e.softness = from.softness;
   for (const auto& p : from.places) e.places.push_back({p.at, p.share});
-  if (!from.stops.empty()) e.stops = listed(from.stops, from.interpolation, from.premultiplied), e.from = from.from, e.to = from.to;
+  if (!from.stops.empty()) e.stops = stops_of(from.stops, from.interpolation, from.premultiplied), e.from = from.from, e.to = from.to;
   if (from.grain_strength > 0) {
     e.grain = from.grain, e.grain_place = of_pixels(from.grain_place, from.grain_size), e.grain_strength = from.grain_strength;
     e.grain_u = from.grain_u, e.grain_v = from.grain_v;
@@ -1003,7 +1003,7 @@ bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color
     f.base = {f32(g.color[0]), f32(g.color[1]), f32(g.color[2]), f32(g.color[3])};
     for (const auto& l : from.lights)
       if (!l.stops.empty() && l.gain > l.cut)  // the rest are nowhere
-        f.lights.push_back({listed(l.stops, l.interpolation, l.premultiplied), l.from, l.to, l.far, l.add, l.lamp, l.at, l.softness, l.gain, l.cut, l.far ? 0 : l.reach, l.rim_from, l.rim_to, l.grain});
+        f.lights.push_back({stops_of(l.stops, l.interpolation, l.premultiplied), l.from, l.to, l.far, l.add, l.lamp, l.at, l.softness, l.gain, l.cut, l.far ? 0 : l.reach, l.rim_from, l.rim_to, l.grain});
     if (!from.strokes.is_zero()) {
       f.strokes = from.strokes, f.strokes_place = of_pixels(from.strokes_place, from.strokes_size);
       f.strokes_u = from.strokes_u, f.strokes_v = from.strokes_v, f.stroke_reach = from.stroke_reach, f.stroke_share = from.stroke_share;
@@ -1017,7 +1017,7 @@ bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color
     d.form = make_form_use(std::move(f));
     return true;
   }
-  auto list = listed(g.stops, g.interpolation, g.premultiplied);
+  auto list = stops_of(g.stops, g.interpolation, g.premultiplied);
   if (g.kind == K::Field) {
     const eval::EvaluatedPaint::Field& from = g.field;
     FieldUse f;

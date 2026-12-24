@@ -157,13 +157,16 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
         with core.compiling(also=also, last=last), \
                 contextlib.nullcontext() if at is None else deferring():
             from palladion import light
+            from palladion.paint import edge
             from palladion.mobject.effects import gather, settle_shadows
 
             light.place(core, compiler)
+            edge.place(core, compiler)
             compiler.compile()
 
             settle_shadows(core)
             light.settle(core)
+            edge.settle(core)
             from .view import emit
 
             emit(scene, compiler)
