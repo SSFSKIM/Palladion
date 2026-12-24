@@ -213,3 +213,12 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
 - [x] (2026-12-25) **Closed forms on the 50th:** the lit sphere's expected picture still had the shading before the light page (up to 2.6 codes off); worked out again from the page, checked by a second derivation, and an L4 agrees within a code. All 29 closed-form fixtures pass there.
 - [ ] **A picture as the sky** (51st) is on the light page; `exact-3d` builds it after cut solids.
 - [ ] **All the light:** a second exact picture of a lit frame, with everything that surfaces throw on one another (light page, "All the light"). It judges the page's own rules, which a picture by the page cannot: `C12-film-light`'s path tracer showed that the automatic fill was two to three times too strong. `exact-3d` builds it on its chain of mirrored neighbours; pbrt with many bounces and `C12-film-light`'s pictures check it. The owner's large mirror pairs become three pictures a frame: today's rule, neighbours in the mirror, all the light. From the 51st the fill's guesses are likely to give way to light that the build traces (`3d-light`), and no large set by automatic fills or skies is drawn before that is settled.
+- [x] (2026-12-25) **Lamps, fourth look: the 50th's candidate** 4b3ac101a7 on an L4, by the new light, new lamps and new packages of the three scenes, so not one to one with the third look (480 by 270, sharp, the old pixel rule on both sides; RMS in codes):
+
+  | Scene | Whole | Flat places | Edges | Mean |
+  |---|---|---|---|---|
+  | diorama, 4 frames | 4.0 to 4.1 | 0.35 | 6.3 to 6.5 | +0.2 |
+  | gearbox, 4 | 4.1 | 1.1 | 6.3 to 6.4 | +1.1 |
+  | classroom, 4 | 7.9 to 9.4 | 0.9 to 1.5 | 10 to 11 | +1.2 to 1.4 |
+
+  The light's head 383ae9ed84 gives the same within 0.02. No shift at edges (under 0.04 pixel). What is left has names: in `classroom` the metal trays under the desks are a flat grey, up to 27 codes too light, where they should show a dark band, and the chairs' tubes lose their dark rims, since what a metal finds open of the sky is kept in eight numbers; the border of the soft sun shadow is notched; in `gearbox` the wheels behind the glass are up to 12 too light at the lower rim. The mirrored rays of the 51st are the cure for the first. `hub_gear` can't be judged by the picture there is: its package was built before the lamps' new defaults.
