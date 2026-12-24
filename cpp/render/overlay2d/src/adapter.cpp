@@ -1,6 +1,4 @@
-// The description to Tier 0's display list (adapter.h). Each line of arithmetic below is
-// tier0::overlay_lists' (cpp/render/tier0/src/overlay.cpp) for the same field of the snapshot's
-// draw, which scene::composed_draw gives back from the description's record.
+// The description to Tier 0's display list (adapter.h).
 #include "palladion/render/overlay2d/adapter.h"
 
 #include <optional>

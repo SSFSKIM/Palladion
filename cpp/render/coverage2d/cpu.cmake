@@ -5,7 +5,7 @@ pld_library(pld_coverage2d_cpu SOURCES src/cpu.cpp src/fold.cpp src/cpu_flat.cpp
 # The overlay node's CPU half: a frame's steps, drawn once each, as streams.
 pld_library(pld_coverage2d_frame SOURCES src/frame_data.cpp src/drawn_layers.cpp PUBLIC_DEPS pld_coverage2d_cpu pld_coverage2d_bin pld_render_context pld_loop_residency)
 pld_test(pld_coverage2d_cpu_test SOURCES tests/cpu_test.cpp tests/cpu_groups_test.cpp tests/soft_test.cpp tests/layers_test.cpp tests/image_test.cpp tests/rest_test.cpp tests/form_test.cpp tests/outline_test.cpp tests/streams_test.cpp tests/frame_data_test.cpp
-  DEPS pld_coverage2d_frame pld_render_tier0_overlay pld_motion_composite)
+  DEPS pld_coverage2d_frame pld_motion_composite)
 # Groups from a package's nodes to pixels, with the evaluator tests' kit.
 pld_test(pld_coverage2d_package_test SOURCES tests/package_groups_test.cpp DEPS pld_coverage2d_cpu pld_scene pld_ir_build)
 target_include_directories(pld_coverage2d_package_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/eval/src")
@@ -21,7 +21,7 @@ target_compile_options(pld-n5-compose PRIVATE -Wall -Wextra "-fmacro-prefix-map=
 target_link_libraries(pld-n5-compose PRIVATE pld_coverage2d_node pld_coverage2d_control_shaders pld_overlay2d
   pld_overlay2d_control_shaders pld_gpu_testkit pld_gpu_test_guard pld_perf_pdl pld_scene pld_ir_build GTest::gtest_main)
 set_target_properties(pld-n5-compose PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-# Its GPU time beside today's node, on demand.
+# Its GPU time, on demand.
 add_executable(pld-n5-compose-times tests/compose_times.cpp)
 target_link_libraries(pld-n5-compose-times PRIVATE pld_coverage2d_node pld_coverage2d_control_shaders pld_overlay2d pld_gpu_testkit pld_perf_pdl pld_scene pld_ir_build GTest::gtest)
 set_target_properties(pld-n5-compose-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
@@ -44,15 +44,8 @@ add_executable(pld-n5-cpu-check tests/cpu_check.cpp)
 target_link_libraries(pld-n5-cpu-check PRIVATE pld_coverage2d_cpu pld_perf_pdl)
 set_target_properties(pld-n5-cpu-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_executable(pld-n5-cpu-pairs tests/cpu_pairs.cpp)
-target_link_libraries(pld-n5-cpu-pairs PRIVATE pld_coverage2d_cpu pld_render_tier0_overlay)
+target_link_libraries(pld-n5-cpu-pairs PRIVATE pld_coverage2d_cpu)
 set_target_properties(pld-n5-cpu-pairs PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-add_executable(pld-n5-outlines tests/outline_scenes.cpp)
-target_link_libraries(pld-n5-outlines PRIVATE pld_coverage2d_cpu pld_render_tier0_overlay)
-set_target_properties(pld-n5-outlines PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-# Single pixels, finely sampled: video.py asks for those where N5 and today's node are far apart.
-add_executable(pld-n5-exact tests/exact_pixels.cpp)
-target_link_libraries(pld-n5-exact PRIVATE pld_coverage2d_cpu pld_render_tier0_overlay)
-set_target_properties(pld-n5-exact PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_executable(pld-n5-reuse tests/reuse_scenes.cpp)
 target_link_libraries(pld-n5-reuse PRIVATE pld_coverage2d_bin)
 set_target_properties(pld-n5-reuse PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
