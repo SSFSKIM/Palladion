@@ -218,8 +218,14 @@ static const float kBits = 8.0 / 8388608.0, kAside = .1;
 struct Spot {
     float3 at, flat, normal;
     float off;            // that
+    float3 lift;          // and the way there
     float3 across, down;  // the pixel's two sides on the surface's plane
-    float wide;           // how much of them the surface has: all, or none where it has only some of the pixel's samples
+    Within within;        // and how much of them is its own
+    float by;             // of whose pixels it is one
+    float3 start(float2 pixel) {  // of a ray from a place in the pixel
+        const float2 o = within.at(pixel) * by;
+        return at + across * o.x + down * o.y + lift;
+    }
 };
 float3 sight(SurfaceCamera c, float2 px) { return c.perspective != 0.0 ? c.ahead + c.across * px.x + c.down * px.y : c.ahead; }
 // At grazing angles the pixel's strip on the surface has no end: 1 / .06 of the pixel is the longest.
@@ -247,10 +253,11 @@ Spot spotOf(uint2 p, Surface s) {
     o.at = c.origin + way * s.depth;
     if (c.perspective == 0.0) o.at += c.across * px.x + c.down * px.y;
     o.flat = s.flat, o.normal = facing(s.normal, s.flat);
-    o.wide = s.samples == 15u ? 1.0 : 0.0;
+    o.within = within(s), o.by = 1.0 / by;
     sides(c, way, s.depth, s.flat, o.across, o.down);
     const float3 large = max(abs(o.at), abs(c.origin));
     o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), kAside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
+    o.lift = lifted(way, s.flat, o.off);
     return o;
 }
 
@@ -674,7 +681,7 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, SkyPoint a, inout Rays o
     const float3 way = mul(a.way, axes);
     // Under the triangle's own plane there is only the surface itself. Where a smooth normal leans out, that is no shade.
     if (dot(way, s.flat) <= 0.0) return;
-    const float3 from = s.at + s.across * (a.x * s.wide) + s.down * (a.y * s.wide) + s.flat * s.off;
+    const float3 from = s.start(float2(a.x, a.y));
     const float3 band = bands(way.z);
     const float reach = g.frame->reach;
     o.sum.asked += band, o.sum.whole += 1.0;

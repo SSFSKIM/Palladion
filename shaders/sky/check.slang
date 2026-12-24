@@ -78,8 +78,7 @@ void csExact(uint3 id : SV_DispatchThreadID) {
                 const float r = sqrt(u.x), t = 6.28318531 * u.y;
                 const float3 way = mul(float3(r * cos(t), r * sin(t), sqrt(max(1.0 - u.x, 0.0))), axes);
                 if (dot(way, spot.flat) <= 0.0) continue;  // of no way under the triangle's own plane is anything said
-                const float2 aside = (u.zw - .5) * spot.wide;
-                const float2 got = gets(spot.at + spot.across * aside.x + spot.down * aside.y + spot.flat * spot.off, way);
+                const float2 got = gets(spot.start(u.zw - .5), way);
                 const float3 band = bands(way.z);
                 a += float4(band * got.x, got.y), b += float4(band, 1.0);
             }

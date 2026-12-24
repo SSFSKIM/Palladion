@@ -44,13 +44,24 @@ float2 ontoDisc(float2 u) {
     const float r = wide ? u.x : u.y, turn = wide ? 0.78539816 * (u.y / u.x) : 1.57079633 - 0.78539816 * (u.x / u.y);
     return r * float2(cos(turn), sin(turn));
 }
+// The place of the pixel, from its middle, where the view sees it on the surface: false where it sees something else.
+bool seenAt(ShadowFrame* f, Spot s, uint2 p, float2 pixel, out float3 at) {
+    const SurfaceCamera c = f->camera;
+    const float2 px = float2(p) + pixel + .5;
+    const float3 way = sight(c, px), from = c.origin + (c.perspective == 0.0 ? c.across * px.x + c.down * px.y : float3(0));
+    float hit = 0.0;
+    at = 0.0;
+    if (!stopped(gCheck.scene, from, normalize(way), 1e6, f->mask, hit)) return false;
+    at = from + normalize(way) * hit;
+    return abs(dot(at - s.at, s.flat)) < 3.0 * s.off;
+}
 float exactly(ShadowFrame* f, uint lamp, Spot spot, uint2 p, uint rays) {
     // Whole multiples of the powers of the root of x^6 = x + 1, turned by the pixel's own amount.
     const float step[5] = { 0.8812714616335696, 0.7766393890897682, 0.6844301295853426, 0.6031687406857282, 0.5315553977157914 };
     float turn[5];
     uint h = scrambled(p.x + 65536u * p.y + 977u * lamp);
     for (uint k = 0; k < 5; ++k) turn[k] = float((h = scrambled(h)) >> 8) / 16777216.0;
-    Asked o = {};
+    Asked o = {}, wide = {};  // the other over places it was not seen at, for what is in no structure
     for (uint i = 0; i < rays; ++i) {
         float at[5];
         for (uint k = 0; k < 5; ++k) at[k] = frac(turn[k] + float(i) * step[k]);
@@ -59,8 +70,13 @@ float exactly(ShadowFrame* f, uint lamp, Spot spot, uint2 p, uint rays) {
         if (f->lamp[lamp].kind == kCastSun) a.lamp = ontoDisc(a.lamp);
         a.pixel = float2(at[2], at[3]) - 0.5;
         a.moment = at[4];
-        ask(gCheck.scene, gCheck.glass, f, lamp, spot, a, o);
+        Spot there = spot;
+        there.across = there.down = 0.0;
+        const bool seen = seenAt(f, spot, p, a.pixel, there.at);
+        if (seen) ask(gCheck.scene, gCheck.glass, f, lamp, there, a, o);
+        else ask(gCheck.scene, gCheck.glass, f, lamp, spot, a, wide);
     }
+    if (o.sent <= 0.0) o = wide;
     return o.sent > 0.0 ? o.arrived / o.sent : 1.0;
 }
 // Of a panel, what its middle would give if it were small.
