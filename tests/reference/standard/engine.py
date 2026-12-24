@@ -45,8 +45,8 @@ def tail(text, lines=6):
     return "\n".join(text.strip().splitlines()[-lines:])
 
 
-# Runs a script with the automatic fill on, on a tree where it is a step of its own (3D light, until it lands).
-FILLED = ("import runpy, sys; import palladion.core.lighting as light; light.DEFAULT_FILL = True; sys.argv = sys.argv[1:]; "
+# Runs a script with shadows and the automatic fill on, on a tree where they are a step of their own (3D light, until it lands).
+FILLED = ("import runpy, sys; import palladion.core.lighting as light; light.DEFAULT_FILL = light.DEFAULT_SHADOWS = True; sys.argv = sys.argv[1:]; "
           "sys.path.insert(0, sys.argv[0].rpartition('/')[0]); runpy.run_path(sys.argv[0], run_name='__main__')")
 
 

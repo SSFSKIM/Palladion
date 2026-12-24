@@ -5,6 +5,7 @@
 
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <random>
 #include <string>
@@ -140,6 +141,7 @@ struct Daemon {
   Roots roots;
   std::vector<JobReply> replies;  // the tables call() returns read from these
   std::uint64_t arrival = 0;      // of the requests from here on
+  std::function<palladion::daemon::Waiting()> waiting;  // who a job is told waits for its worker, where given
   bool hold_after = false;        // what a job leaves for after its reply is the test's to run, from its reply
 
   Daemon() {
@@ -163,6 +165,7 @@ struct Daemon {
     static const std::string build_id(64, '0');
     JobRequest q{job, roots, payload, resources, build_id};
     q.arrival = arrival;
+    if (waiting) q.waiting = &waiting;
     replies.push_back(j->run(q));
     if (!hold_after && replies.back().after) std::exchange(replies.back().after, nullptr)();
     flatbuffers::Verifier v(replies.back().payload.data(), replies.back().payload.size());
