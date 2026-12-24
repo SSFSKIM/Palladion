@@ -61,7 +61,7 @@ A rare paint: record, list of pieces by cells of 16 pixels, and the lights, in t
 | a figure of one-coloured forms, 1080p / 4K | .748 / .516 | .777 / .538 | 4 % |
 | a head on a net under light, 1080p / 4K | .580 / 1.508 | .605 / 1.590 | 4 to 5 % |
 
-So a tile that holds a net, a field or a form is in a list of its own, the fourth beside edges, few and many, and has the kernel that knows them; images and blurred pictures keep the smaller one.
+So a tile that holds a net, a field, a form, a soft edge or a gradient with a grain or a light of its own (`PAINT_DRAWN`) is in a list of its own, the fourth beside edges, few and many, and has the kernel that knows them; images and blurred pictures keep the smaller one.
 
 ## 4. Later on the same forms: the shadow of part on part
 

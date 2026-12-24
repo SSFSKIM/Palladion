@@ -363,7 +363,7 @@ def test_a_missing_scene_class_and_a_missing_scene_method_say_so():
         Scene().activate_zooming()
 
 
-@pytest.mark.parametrize("name, form", [("gradient", "set_color_by_gradient"), ("t2c", r"text\.chars\[i:j\]\.set_color")])
+@pytest.mark.parametrize("name, form", [("justify", "align="), ("alignment", "align=")])
 def test_manims_arguments_of_a_text_name_the_form_here(name, form):
     with pytest.raises(TypeError, match=f"no {name}=.*{form}"):
         palladion.Text("abc", **{name: {}})

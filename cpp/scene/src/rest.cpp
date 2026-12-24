@@ -68,9 +68,34 @@ Hash form_use_hash(const FormUse& f, Bytes* preimage) {
 
 Draw2 surface_draw(const FormSurface& s, Draw2 d) {
   d.paint = s.paint, d.color = s.color, d.opacity = 1, d.blend = schema::BlendMode::Normal;
-  d.gradient = s.gradient, d.picture = s.picture, d.field = s.field, d.form = nullptr;
+  d.gradient = s.gradient, d.picture = s.picture, d.field = s.field, d.form = nullptr, d.edge = nullptr;
   if (!s.at_rest) d.rest = nullptr;
   return d;
+}
+
+Hash edge_hash(const EdgeUse& f, Bytes* preimage) {
+  Encoder e(kEdgeDomain, preimage);
+  const auto real = [&](double v) { e.raw(&v, sizeof v); };
+  real(f.softness);
+  e.count(f.places);
+  for (const EdgePlace& p : f.places) e.raw(p.at.data(), sizeof p.at), real(p.softness);
+  e.hash(f.stops ? f.stops->hash : Hash{});
+  if (f.stops) real(f.from), real(f.to);
+  e.hash(f.grain.hash);
+  return e.done();
+}
+
+Hash grain_hash(const Grain& g, Bytes* preimage) {
+  if (g.image.is_zero()) return {};
+  Encoder e(kGrainDomain, preimage);
+  e.hash(g.image).u8(std::uint8_t(g.wrap_u)).u8(std::uint8_t(g.wrap_v)).raw(g.place.data(), sizeof g.place).raw(&g.strength, sizeof g.strength);
+  return e.done();
+}
+
+Grain make_grain(Grain grain) {
+  if (grain.image.is_zero() || !(grain.strength > 0)) return {};
+  grain.hash = grain_hash(grain);
+  return grain;
 }
 
 std::shared_ptr<const RestNet> make_rest_net(std::vector<Vec2> places, std::vector<std::uint32_t> triangles) {
@@ -105,6 +130,11 @@ std::shared_ptr<const Form> make_form(double melt, std::vector<FormPiece> pieces
 std::shared_ptr<const FormUse> make_form_use(FormUse form) {
   form.hash = form_use_hash(form);
   return std::make_shared<const FormUse>(std::move(form));
+}
+
+std::shared_ptr<const EdgeUse> make_edge(EdgeUse edge) {
+  edge.hash = edge_hash(edge);
+  return std::make_shared<const EdgeUse>(std::move(edge));
 }
 
 }  // namespace palladion::scene

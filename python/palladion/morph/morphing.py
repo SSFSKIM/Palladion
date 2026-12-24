@@ -113,6 +113,14 @@ def arc_about_out(path_arc, axis, what: str) -> float:
     return float(path_arc) if a[2] > 0 else -float(path_arc)
 
 
+def _within(p, a: float, b: float):
+    """How far progress `p` is through its share from `a` to `b`."""
+    from palladion import expr as X
+
+    q = (p - a) / (b - a)
+    return min(max(q, 0.0), 1.0) if isinstance(q, (int, float)) else X.clip(q, 0.0, 1.0)
+
+
 class EndElsewhere(DiagnosticError, ValueError):
     """A morph's end that another scene holds (MANIM_FORM_UNSUPPORTED), at the animation's
     line; a ValueError too, as the wire's refusal of it was."""
@@ -201,8 +209,16 @@ class Morphing(ManimAnimation):
     def _progress(self, p, index: int, count: int):
         """Pair `index` of `count`'s morph progress at linear progress `p`: its rate function
         of an argument the lag gives it. `_progress_bound` bounds what this returns, so a class
-        that changes one changes the other."""
+        that changes one changes the other. A pair that has a share of the play of its own (`End.when`)
+        keeps to it, where the play has no lag and ends at the target."""
+        if self.lag_ratio == 0 and (when := self._ready()[index].source.when) is not None and self._arrives():
+            back = self.reverse_rate_function
+            p = _within(1 - p if back else p, *when)
+            p = 1 - p if back else p
         return self.alpha(p, index, count)
+
+    def _arrives(self) -> bool:
+        return float(self.alpha(1.0)) == 1.0
 
     def _path_arc(self) -> float:
         return self._arc
@@ -1201,7 +1217,8 @@ def _held_recorded(compiler, node, prop: str, item):
         for b, _ in before[i + 1:]:
             if a is not b and not compiler.before(a, b) and not compiler.before(b, a):
                 return None
-    before.sort(key=lambda r: sum(1 for o in before if o[0] is not r[0] and compiler.before(o[0], r[0])))
+    # not `sort`, which empties the list its key reads
+    before = sorted(before, key=lambda r: sum(1 for o in before if o[0] is not r[0] and compiler.before(o[0], r[0])))
     for _, end in before:
         if end is None:
             return None

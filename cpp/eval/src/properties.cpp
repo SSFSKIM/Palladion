@@ -79,6 +79,8 @@ constexpr PropertyInfo kRows[] = {
     {P::FocusDistance, "focus_distance", 1, {20}},
     {P::Aperture, "aperture", 1, {0}},
     {P::LensShift, "lens_shift", 2, {0, 0}},
+    {P::EdgeSoftness, "edge_softness", 1, {0}},
+    {P::Grain, "grain", 1, {0}},
     {P::Shade, "shade", 3, {1, 1, 1}},
 };
 

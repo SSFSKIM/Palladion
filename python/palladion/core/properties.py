@@ -81,6 +81,8 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.FocusDistance: (20.0,),
     P.Aperture: (0.0,),
     P.LensShift: (0.0, 0.0),
+    P.EdgeSoftness: (0.0,),
+    P.Grain: (0.0,),
     P.Shade: (1.0, 1.0, 1.0),
 }
 

@@ -41,7 +41,7 @@ Points nobody() {
 }
 
 // Where a kept layer shows nothing it is not picked either.
-bool unseen(Row row, Drawn d) { return (row.what() & 15u) == PAINT_LAYER && all(d.color == 0u); }
+bool unseen(Row row, Drawn d) { return ((row.what() & 15u) == PAINT_LAYER || (row.what() & PAINT_EDGE) != 0u) && all(d.color == 0u); }
 
 struct Simple {
     uint4 color;

@@ -193,7 +193,7 @@ struct Place {
             uint4* w = (uint4*)(table + row.more());
             u = asfloat(w[PLACE_U / 4]);
             v = asfloat(w[PLACE_V / 4]);
-        } else if ((what & (PAINT_BENT | PAINT_LIT)) != 0u) {
+        } else if ((what & (PAINT_BENT | PAINT_PLACED)) != 0u) {
             u.w = asfloat(table[row.more() + PLACE_REACH]);
         }
     }
@@ -235,8 +235,33 @@ uint4 shown(float4 c, uint what, float4 by) {
     return fixed4Of(float4(clamp(c.xyz * kWhole, float3(0.0f), float3(alpha)), alpha) * by);
 }
 
+// The colour at t between its two stops, where it goes over in grain; `w`: the gradient's place.
+float4 grainedAt(List list, uint4* w, float t, float extent, float light) {
+    const float q = list.within(t);
+    const uint n = w[PLACE_NET / 4u][PLACE_STOPS - PLACE_NET];
+    float from_ = 0.0f, to_ = 0.0f;
+    uint i = 0u;
+    [loop] while (i < n) {
+        to_ = asfloat(w[(PLACE_FIRST + i) / 4u][(PLACE_FIRST + i) & 3u]);
+        if (q < to_) break;
+        from_ = to_;
+        ++i;
+    }
+    if (i == 0u) from_ = 1.0f;
+    if (i == n) to_ = 0.0f;
+    const float half_ = 0.5f * extent;
+    if (!(q - half_ >= from_ && q + half_ <= to_)) return list.mean(t, extent);  // over a stop, where it may jump
+    const float wide = to_ - from_, per = inverse(wide), part = extent * per;
+    const float much = asfloat(w[PLACE_STRENGTH / 4u][PLACE_STRENGTH & 3u]) * (1.0f - part), over_ = inverse(max(1.0f - much, part));
+    const float f = clamp(0.5f + (((q - from_) * per - 0.5f) + much * (light - 0.5f)) * over_, 0.0f, 1.0f);
+    const float at = min(from_ + f * wide, asfloat(asuint(to_) - 1u));
+    Piece p;
+    list.find(at, p);
+    return p.at(at);
+}
+
 // Without RARE of one that is not PAINT_RARE.
-uint4 gradientAt<let RARE : bool>(uint* table, Row row, float2 pixel) {
+uint4 gradientAt<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, Row row, float2 pixel) {
     const Place place = Place(table, row);
     const List list = List(table, row, RARE);
     float t;
@@ -244,10 +269,21 @@ uint4 gradientAt<let RARE : bool>(uint* table, Row row, float2 pixel) {
     const bool shows = place.coordinate(pixel, t, at);
     if (RARE && !shows) return uint4(0u);
     float4 c = float4(0.0f);
-    const bool plain = (!RARE || (place.what & PLACE_PLAIN) != 0u) && list.plain(t, c);
-    if (RARE && !plain) c = list.mean(t, place.extent(at));
+    uint4* w = (uint4*)(table + row.more());
+    const bool placed = DRAWN && (place.what & PAINT_PLACED) != 0u;
+    uint4 rest = uint4(0u);  // from PLACE_NET on
+    if (placed) rest = w[PLACE_NET / 4u];
+    const bool grained = placed && rest[PLACE_STOPS - PLACE_NET] != 0u;
+    const bool plain = (!RARE || (!grained && (place.what & PLACE_PLAIN) != 0u)) && list.plain(t, c);
+    if (RARE && !plain) {
+        const float extent = place.extent(at);
+        if (grained) {
+            const uint4 g = imageAt(places + rest[PLACE_GRAIN - PLACE_NET], float4(1.0f), fineOf(pixel));
+            c = grainedAt(list, w, t, extent, float(((g.x + g.y) + g.z) >> 4) * asfloat(0x34AAAAABu));  // a third of 2^-20
+        } else c = list.mean(t, extent);
+    }
     float4 by = float4(asfloat(row.color.w));
-    if (RARE && (place.what & PAINT_LIT) != 0u) by.xyz = by.w * asfloat(table[row.more() + PLACE_LIGHT]);
+    if (placed) by.xyz = by.w * asfloat(rest[PLACE_LIGHT - PLACE_NET]);
     return shown(c, place.what, by);
 }
 
@@ -413,6 +449,7 @@ uint4 alphasAt(uint4* places, Row row, uint2 pixel, float2 p) {
 #include "coverage2d_field.slang"
 #include "coverage2d_form.slang"
 #include "coverage2d_layer.slang"
+#include "coverage2d_soft_edge.slang"
 
 uint4 blend(uint named, uint4 d, uint4 s) {
     const bool above = BLEND_IS_ABOVE(named);
@@ -473,6 +510,9 @@ uint4 blend(uint named, uint4 d, uint4 s) {
 Drawn drawnBy<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, uint64_t* products, Row row, uint2 pixel) {
     Drawn r;
     const uint what = row.what(), kind = what & 15u;
+    const bool soft = DRAWN && (what & PAINT_EDGE) != 0u;
+    uint* edge = table + row.more();
+    if (soft) row.rest[PAINT_MORE - 4] = edge[EDGE_MORE];
     r.color = row.color;
     r.keep = float4(row.keep());
     r.mode = PAINT_BLEND(what);
@@ -497,8 +537,12 @@ Drawn drawnBy<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, uin
     else if (DRAWN && read == PAINT_FIELD) r.color = fieldAt(table, places, of, q);
     else if (RARE && read == PAINT_IMAGE) r.color = imageAt(places + of.at(), asfloat(of.color), fineOf(q.at));
     else if (RARE && read == PAINT_LAYER) r.color = fixed4Of(layerShown(table, products, of, pixel));
-    else if (read != PAINT_SOLID) r.color = gradientAt<RARE>(table, of, q.at);
+    else if (read != PAINT_SOLID && !(DRAWN && read == PAINT_SOFT)) r.color = gradientAt<RARE, DRAWN>(table, places, of, q.at);
     if (DRAWN && kind == PAINT_FORM) r.color = formAt(table, places, row, pixel, p, r.color);
+    if (soft) {
+        const uint4 by = softEdgeAt(table, places, edge, pixel, p);
+        r.color = uint4(mulFixed(r.color.x, by.x), mulFixed(r.color.y, by.y), mulFixed(r.color.z, by.z), mulFixed(r.color.w, by.w));
+    }
     if ((what & 255u) != 0u) {
         uint4 alpha = uint4(r.color.w);
         if (RARE && kind == PAINT_PICTURE && (what & PICTURE_POINTS) != 0u) alpha = alphasAt(places, row, pixel, p.at);

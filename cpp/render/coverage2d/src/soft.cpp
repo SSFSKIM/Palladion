@@ -257,6 +257,12 @@ std::optional<Box> content_box(const scene::PictureContent& content, const CpuRe
       const double out = .5 * double(d.stroke->width) * widest * std::max(miter, d.stroke->cap == schema::LineCap::Square ? 1.4142136 : 1.);
       b = widened(b, out, out);
     }
+    if (d.edge) {
+      double most = d.edge->places.empty() ? 1 : 0;
+      for (const auto& p : d.edge->places) most = std::max(most, p.softness);
+      const double out = .5 * std::max(d.edge->softness, 0.) * most * std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2]));
+      b = widened(b, out, out);
+    }
     join(all, b);
   }
   if (all && !std::ranges::all_of(*all, [](double v) { return std::isfinite(v); })) throw std::invalid_argument("coverage2d: a blurred content without bounds");
@@ -407,6 +413,7 @@ std::shared_ptr<const scene::FrameDescription> cells_frame(const CellsJob& job, 
         } else if (of.gradient) {
           auto g = std::make_shared<scene::Gradient>(*of.gradient);
           g->place = carried(g->place);
+          if (g->grain.strength > 0) g->grain.place = carried(g->grain.place), g->grain = scene::make_grain(g->grain);
           of.gradient = std::move(g);
         } else if (of.picture) {
           auto u = std::make_shared<scene::PictureUse>(*of.picture);
@@ -743,7 +750,7 @@ std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size
     const auto& d = s.draws[at];
     for (; group < s.groups.size() && s.groups[group].first <= at; ++group)
       if (s.groups[group].opacity == 0) hidden = std::max(hidden, s.groups[group].last);
-    if ((!d->picture && !d->field && !d->form) || at < hidden || !scene::composed_shows(*d, s.header) || (layers && layers->of(*d))) continue;
+    if (!scene::needs_pictures(*d) || at < hidden || !scene::composed_shows(*d, s.header) || (layers && layers->of(*d))) continue;
     one = {};
     try {
       paint_draw(*d, to_pixels(*d, s.header, float(width) / frame.view->frame_size[0], width, height), width, height, resources, store, one, s.over_scene);
@@ -755,8 +762,8 @@ std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size
   return out;
 }
 
-scene::Path32 whole_path(const PlacedPicture& picture) {
-  const auto [x0, y0, x1, y1] = std::array{float(picture.reach[0]), float(picture.reach[1]), float(picture.reach[2]), float(picture.reach[3])};
+scene::Path32 whole_path(const std::array<int, 4>& reach) {
+  const auto [x0, y0, x1, y1] = std::array{float(reach[0]), float(reach[1]), float(reach[2]), float(reach[3])};
   scene::Path32 p;
   p.verbs = {uint8_t(curve::Verb::Move), uint8_t(curve::Verb::Line), uint8_t(curve::Verb::Line), uint8_t(curve::Verb::Line), uint8_t(curve::Verb::Close)};
   p.points = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
