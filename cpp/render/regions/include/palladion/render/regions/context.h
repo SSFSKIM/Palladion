@@ -17,6 +17,7 @@ namespace coverage2d { class FrameData; class LayerData; class DrawnCards; class
 namespace rays { struct FrameData; }
 namespace package { class FrameData; }
 namespace materials { class FrameData; }
+namespace world2d { struct FrameWorld; }
 
 namespace regions {
 
@@ -36,6 +37,7 @@ struct Producers {
   std::shared_ptr<const package::FrameData> shaders{};      // of the package's own
   std::shared_ptr<const materials::FrameData> materials{};  // of the surfaces that wear one of those
   std::shared_ptr<const coverage2d::LayerData> layers{};    // for engine.layer2d
+  std::shared_ptr<const world2d::FrameWorld> world{};       // for engine.world2d and engine.lens2d
   std::shared_ptr<const coverage2d::DrawnCards> drawn{};    // for engine.cards2d
   std::shared_ptr<const coverage2d::FrameParts> parts{};    // for engine.parts2d
 };

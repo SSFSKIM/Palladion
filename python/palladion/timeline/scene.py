@@ -98,8 +98,8 @@ class Scene:
         of lamps for its first view (`core/lighting.py`); stating any lamp, or
         `default_lights=False`, leaves the light to you. `look` is how the light of its
         3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
-        "soft"; not given, its film's, else "film". `fill_light=0` leaves out the even light that a scene
-        with a lamp gets (none does yet). `camera` is a `Camera` to see it by; without one it has its own."""
+        "soft"; not given, its film's, else "film". `fill_light=0` leaves out the faint light from all
+        round that is part of that set (a scene with a lamp of its own gets none yet). `camera` is a `Camera` to see it by; without one it has its own."""
         idioms.refuse_arguments("Scene", gone)
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
@@ -1049,7 +1049,12 @@ class Scene:
         from palladion.mobject.membership import reachable
         from palladion.mobject.spin import stand_apart
 
-        camera = self.__dict__.get("_camera_handle")
+        from palladion.mobject.world import wanted
+
+        layers = wanted(self)
+        camera = self.camera if layers else self.__dict__.get("_camera_handle")
+        if camera is not None:
+            camera._begin(layers)
         if camera is not None and camera._posed and not any(m is camera for m in self._handles):
             self._handles.append(camera)  # there from the first frame, as the scene's own camera is
         with settling():

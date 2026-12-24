@@ -543,6 +543,78 @@ TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
   EXPECT_EQ(e[3].strength, .5f);
 }
 
+// Films are blended into what is behind them, and go with it while the shutter is open.
+TEST(View3dPrepare, FilmsAreFaintRadiantSurfacesThatHoldStill) {
+  scene::Draw3 mesh;
+  mesh.model = {identity};
+  mesh.mesh.bytes[0] = 7;
+  mesh.translucent = true;
+  mesh.domain = schema::RadiometricDomain::SceneReferred;
+  mesh.material.base_color = {1, 1, 1, .01f};
+  auto thicker = mesh, shown = mesh, moving = mesh;
+  thicker.material.base_color[3] = .02f;
+  shown.domain = schema::RadiometricDomain::DisplayReferred;
+  scene::Pose there = identity;
+  there.at[0] += 1;
+  moving.model = {identity, there};
+  scene::Draw3 formula = mesh;
+  formula.kind = scene::Draw3::Kind::Kernel;
+  formula.kernel.u_samples = formula.kernel.v_samples = 3;
+  formula.kernel.leaf_count = 1;
+  formula.kernel.params = {1.f};
+  auto changing = formula;
+  changing.kernel.params = {1.f, 2.f};
+  scene::DescriptionBuilder b;
+  b.view(ortho());
+  auto pane = mesh, unseen = mesh;
+  pane.glass = true, unseen.material.base_color[3] = 0;
+  for (const auto& d : {mesh, thicker, shown, moving, formula, changing, pane, unseen}) b.draw3(d);
+  b.overlay_step({});
+  const auto p = prepare_view(*b.finish(), preset(), {});
+  EXPECT_EQ(p.steps3d, 2u);
+  const DrawList& l = *p.list;
+  EXPECT_EQ(l.order, (std::vector<uint32_t>{1, 3, 5, 0, 4, 6, 2, 7}));
+  EXPECT_EQ((std::array{l.fading, l.films, l.glass, l.films_end, l.others, l.other_films}), (std::array<uint32_t, 6>{0, 3, 5, 6, 6, 7}));
+  EXPECT_TRUE(l.holds(0, {&mesh, 1}));
+  auto begins = mesh;
+  begins.model = moving.model;
+  EXPECT_FALSE(l.holds(0, {&begins, 1})) << "it is a film no longer";
+}
+
+// The lines are one entry more, after the images', in what the shader counts by.
+TEST(View3dPrepare, LinesOnASurfaceAreAnEntryAfterItsImages) {
+  scene::Draw3 d;
+  d.model = {identity};
+  d.mesh.bytes[0] = 7;
+  d.domain = RadiometricDomain::SceneReferred;
+  d.lines = scene::SurfaceLines{5, 1, {1, 0, .5f, .25f}, .02f};
+  scene::Draw3 both = d, none = d;
+  both.lines->part = {.25f, .75f};
+  scene::SurfaceMap m;
+  m.image.bytes[0] = 3;
+  both.maps.push_back(m), none.lines.reset();
+  scene::DescriptionBuilder b;
+  b.view(ortho());
+  for (const auto* o : {&d, &both, &none}) b.draw3(*o);
+  const auto p = prepare_view(*b.finish(), preset(), {});
+  ASSERT_EQ(p.images.size(), 2u);
+  EXPECT_EQ(p.images[1].first, p.images[0].first + 2);
+  EXPECT_EQ(p.looks[0].meta[0], kFlagMore | p.images[0].first << kFirstImageFrom);
+  EXPECT_EQ(p.looks[1].meta[0], kFlagMore | 1u << kImageKindsFrom | p.images[1].first << kFirstImageFrom);
+  EXPECT_EQ(p.looks[2].meta[0], 0u);
+  for (const auto at : {p.images[0].first + 1, p.images[1].first + 2}) {
+    abi::SurfaceLines l;
+    std::memcpy(&l, reinterpret_cast<const std::byte*>(p.records.data()) + at * sizeof l, sizeof l);
+    EXPECT_EQ(std::vector(l.color, l.color + 2), (std::vector<float>{1, 0}));
+    EXPECT_NEAR(l.color[2], .21404, 1e-4);
+    EXPECT_EQ(l.opacity, .25f);
+    const bool part = at != p.images[0].first + 1;  // the middle half of what has five lines
+    EXPECT_EQ(std::vector(l.every, l.every + 2), (std::vector<float>{part ? 2.f : 4.f, 1}));
+    EXPECT_EQ(std::vector(l.from, l.from + 2), (std::vector<float>{part ? 1.f : 0.f, .5f}));
+    EXPECT_FLOAT_EQ(l.width, float(.02 / 3 * 100));
+  }
+}
+
 TEST(View3dPrepare, RefusesLeavesOfAnotherShutterAndMissingCardResources) {
   scene::DescriptionBuilder b;
   b.view(ortho());
