@@ -376,7 +376,10 @@ TEST(Forms, LightsTakeTheSurfacesColour) {
     EXPECT_TRUE(got.on_base);
     EXPECT_EQ(got.sheen, 0.1);
     EXPECT_EQ(g.form->shade_sheen, 0.2);
-    for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(got.factor[k], factor[k], 1e-12), EXPECT_NEAR(g.form->shade[k], light_of(shade[k]), 1e-12);
+    for (std::size_t k = 0; k < 3; ++k) {
+      EXPECT_NEAR(got.factor[k], factor[k], 1e-12);
+      EXPECT_NEAR(g.form->shade[k], light_of(shade[k]), 1e-12);
+    }
   }
 }
 
