@@ -221,7 +221,6 @@ Sizes sizes(const SizeContext& c, const Member& member) {
 }
 
 void upload(const CpuContext& c, const ShutterOptions& with, const Member& member) {
-  const bool shapes = member.shapes;
   const auto& f = regions::FrameContext::from(c.frame);
   const auto& data = *f.producers.shutter;
   regions::composite_step::upload(c, Tables);

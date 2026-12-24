@@ -143,8 +143,8 @@ Fragment plan(std::span<const NodeShape> nodes, const Asked& a) {
       }
       case Count: return lists({product(ViewKinds, Read, cs), own(Counts, Write, cs)}, 1, 1'000);
       case Open: return lists({product(ViewKinds, Read, cs), own(Counts, Read, cs), product(ViewTiles, Write, cs)}, 1, 1'000);
+      default: throw std::logic_error("shutter motion: no such pass");
     }
-    throw std::logic_error("shutter motion: no such pass");
   };
   for (const Pass which : a.order()) {
     f.passes.push_back(pass(which));
