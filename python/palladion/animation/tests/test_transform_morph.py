@@ -342,8 +342,10 @@ def test_the_morph_paints_in_its_sources_z_index_band(pld_ir, tmp_path) -> None:
 
 
 def test_a_copy_of_the_animation_plays_again(pld_ir, tmp_path) -> None:
-    """A copy made after a hand-over is an animation of its own: both play, each Manim's."""
+    """A copy made after a hand-over is an animation of its own: both play, each Manim's, the circle taken off in
+    between."""
     from palladion import ReplacementTransform
+    from palladion.animation.remove import Remove
     from palladion.timeline import Sequential, Wait
 
     case = next(c for c in CASES if c["name"] == "a square into a circle by the defaults")
@@ -354,7 +356,7 @@ def test_a_copy_of_the_animation_plays_again(pld_ir, tmp_path) -> None:
     first = ReplacementTransform(a, b)
     scene.timeline = Sequential(Wait(1 / 30), first, Wait(1 / 30))
     scene.to_wire()
-    scene.timeline = Sequential(Wait(1 / 30), first, first.copy(), Wait(1 / 30))
+    scene.timeline = Sequential(Wait(1 / 30), first, Remove(b), first.copy(), Wait(1 / 30))
     ev = golden.Evaluated(pld_ir, scene, tmp_path)
     _same_points(ev, "b", 1, case)
     _same_points(ev, "b", 31, case)

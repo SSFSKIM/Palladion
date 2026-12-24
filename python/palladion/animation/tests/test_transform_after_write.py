@@ -170,7 +170,7 @@ BEFORE = {  # what is played on the square and the circles, and the (fill, strok
 @pytest.mark.parametrize("before", BEFORE)
 def test_a_morph_goes_on_from_the_paint_the_plays_before_it_left(before, cls, pld_ir, tmp_path) -> None:
     """A square into two circles, so it is repeated: Manim's faded copy comes on from opacity 0, at the
-    width the square has then."""
+    width the square has then. The circles are in sight already, and stay as they are."""
     import palladion
     from palladion import Circle, Square, VGroup
     from palladion.rate import smooth
@@ -187,6 +187,10 @@ def test_a_morph_goes_on_from_the_paint_the_plays_before_it_left(before, cls, pl
     for k in range(31):
         a, f = float(smooth(k / 30)), ev.spans["m"][0] + k
         want = (1 - a) * np.array(start) + a * np.array(end)
+        for m in t:
+            np.testing.assert_allclose(ev.style(m.node, f)[[3, 7, 8]], end, rtol=0, atol=golden.TOL, err_msg=str(k))
+        if k == 30 and cls == "ReplacementTransform":
+            first, copy = (m.node for m in t)  # what drew the change has gone
         np.testing.assert_allclose(ev.style(first, f)[[3, 7, 8]], want, rtol=0, atol=golden.TOL, err_msg=str(k))
         np.testing.assert_allclose(ev.style(copy, f)[[3, 7, 8]], [a, a, want[2]], rtol=0, atol=golden.TOL, err_msg=str(k))
 
