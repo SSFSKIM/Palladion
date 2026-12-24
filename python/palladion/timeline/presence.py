@@ -454,8 +454,10 @@ class PresenceMixin:
                 inner = slot is not its
                 # Only a real member is anchored by its parent. A top-level drawing
                 # that once borrowed a parent's band can have left in the meantime.
+                leaves = ("out", *instant) in {(kind, id(it), edge, k) for kind, it, edge, k in changes_of.get(id(slot), ())}
                 if which == "start" and slot is not None and not inner and not (
-                        here_at(slot, (self.item_of[id(iv)], which, order)) if stays else on_screen(slot, ("out", *instant))):
+                        on_screen(slot, ("out", *instant)) if leaves and not stays else
+                        here_at(slot, (self.item_of[id(iv)], which, order))):
                     slot = None
                 return slot, inner
 

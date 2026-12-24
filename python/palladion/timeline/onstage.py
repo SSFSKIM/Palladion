@@ -28,7 +28,7 @@ class OnStage:
 
     def _before(self, play, item, ended: bool = False) -> bool:
         """Whether `play` began, or `ended`, before `item` begins, those of one lagged group in their own time."""
-        c, shapes = self.compiler, self.compiler.shapes
+        shapes = self.compiler.shapes
         if shapes._interval(play) is shapes._interval(item):
             group = shapes._played(item)
             if not isinstance(group, AnimationGroup) or None in (its := [_within(group, x) for x in (play, item)]):

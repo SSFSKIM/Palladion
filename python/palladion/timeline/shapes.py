@@ -599,13 +599,14 @@ class Shapes:
                         if w is item or c._holds(w, item) or c._holds(item, w) or self.over(w, item) or self.over(item, w) \
                                 or getattr(w, "_changes_shape", False) and not self.began(w, item):  # it comes there in its turn
                             continue
+                        at_once = not self.began(w, item) and not self.began(item, w)
                         raise DiagnosticError(
                             "MANIM_FORM_UNSUPPORTED",
                             f"{_said(w)} changes the {prop} of {_name(n)}, and while it runs {_said(item)} puts "
                             f"{shape.by.target_mobject!r} in its place, which does not go on with that. Write "
                             f"`Transform(x, y)` there (x being {shape.by.mobject!r}, y {shape.by.target_mobject!r}): x "
-                            "changes shape inside itself, whatever else it does. Or start the first together with it or "
-                            "after it, on the whole of what changes", *w.site[:2])
+                            "changes shape inside itself, whatever else it does. Or start the first "
+                            f"{'' if at_once else 'together with it or '}after it, on the whole of what changes", *w.site[:2])
 
     def _shared(self) -> None:
         """What an animation writes on a leaf that has a part with no partner it writes on that too, where it acts on what
@@ -1291,7 +1292,7 @@ def _comes_back(clip) -> bool:
     cur = tuple(0.3 + 0.17 * i for i in range(len(clip.expr)))
     try:
         end = [X._evaluate(x) for x in X.substitute(tuple(map(X.lift, clip.expr)), {0: 1.0, **{i + 1: v for i, v in enumerate(cur)}})]
-    except (TypeError, ValueError, AttributeError, ArithmeticError):  # it reads what no number here stands for
+    except (LookupError, TypeError, ValueError, AttributeError, ArithmeticError):  # it reads what no number stands for
         return False
     return all(abs(a - b) < NOWHERE for a, b in zip(end, cur))
 
