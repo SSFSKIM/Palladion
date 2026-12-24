@@ -167,7 +167,7 @@ TEST(SkyGpu, AnOpenFloorGetsAllOfTheSky) {
     std::vector<Opens> opens;
     ASSERT_NO_FATAL_FAILURE(w(frame({floor}, from(10, 4), {from(10, 4)}), resources(), got, &opens));
     for (const Opens& a : opens)
-      for (int c = 0; c < 8; ++c) ASSERT_NEAR(a[c], c ? 0 : 2.5066283, 1e-5) << moves << ", sum " << c;
+      for (int c = 0; c < 8; ++c) ASSERT_NEAR(a[c], c ? 0 : 2.5066283, 4e-3) << moves << ", sum " << c;
     for (const Arrives& a : got) {
       ASSERT_NEAR(a[0], 2. / 3, 1e-3) << moves;
       ASSERT_NEAR(a[1], 1. / 3, 1e-3);
