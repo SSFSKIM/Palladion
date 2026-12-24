@@ -900,7 +900,7 @@ uint32_t DrawList::rows_of(const scene::Draw3& d) {
 
 DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
   DrawList l;
-  l.films_taken = takes_films(s);
+  l.films_taken = takes_films(s), l.lines = !s.lines.empty();
   l.meshes.reserve(s.draw_count), l.entities.reserve(s.draw_count), l.parts_.reserve(s.draw_count), l.flags.reserve(s.draw_count);
   l.display.resize((s.draw_count + 31) / 32), l.runs.reserve(s.runs.size());
   for (const auto& placed : s.runs) l.runs.push_back(placed.first);

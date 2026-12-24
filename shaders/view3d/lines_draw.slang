@@ -108,7 +108,7 @@ Piece vsLine(uint vid : SV_VertexID) {
     o.z = float4(bm.z, cm.z, 0.5 * b.width, 0.5 * c.width);
     const float part = 1.0 / float(h->steps), blur = 0.5 * (b.blur + c.blur);
     o.more = float4(distance(Bm, Cm), 0.5 * (b1.z + c1.z - b0.z - c0.z), 0.5 + blur * ((float(g.step) + 0.5) * part - 0.5), 0.5 * blur * part);
-    o.ca = float4(unpackHalf2x16(b.color[0]), unpackHalf2x16(b.color[1])), o.cb = float4(unpackHalf2x16(c.color[0]), unpackHalf2x16(c.color[1]));
+    o.ca = float4(unpackHalf2(b.color[0]), unpackHalf2(b.color[1])), o.cb = float4(unpackHalf2(c.color[0]), unpackHalf2(c.color[1]));
     o.tint = float4(d.color[0], d.color[1], d.color[2], d.color[3]), o.flags = d.flags;
     if ((d.flags & LINE_ENCODED) == 0u) o.ca.rgb *= b.light, o.cb.rgb *= c.light;
     else o.tint.rgb *= 0.5 * (b.light + c.light);

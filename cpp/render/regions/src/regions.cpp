@@ -205,6 +205,7 @@ bool visit_backdrop(const scene::FrameDescription& f, const schema::PresetSettin
   if (!s.sky.steps.empty() || !s.fill.steps.empty() || std::ranges::any_of(s.lamps, [](const auto& l) { return !l.value.steps.empty(); }))
     return false;  // light that changes changes what it falls on, wherever that is
   if (!s.densities.empty()) return false;  // what the air shows anywhere follows from every thing's depth there
+  if (!s.lines.empty()) return false;      // where they are is known on the GPU alone
   const bool camera = !held(f.view->steps);
   const auto& cards = f.scene3->cards;
   // Refusals first: they cost nothing, projection does.

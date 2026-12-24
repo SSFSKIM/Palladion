@@ -5,6 +5,7 @@
 // of 256 and on blocks of those, sums how far along its line each is and finds the line's ends; linesFinish puts the three
 // together. linesSlide: a line that runs along itself shows at one place of the picture one stretch of itself after another,
 // so each point looks where its line stands on the point's cross-section at the opening and at the close.
+#include "../tier1/half16.slang"
 #include "lines.h.slang"
 struct Sum { uint arc[2], first, last; };  // `first`: one more than the last point so far that begins a line; `last`: the next that ends one
 struct Push {
@@ -43,7 +44,7 @@ struct Drawn {
     uint index;
     // Row `row` of its copy, as the camera sees it at a step; false where it is not there.
     bool seen(uint copy, uint row, uint step, out float3 p) {
-        const float* at = d->places + d->at[LINE_PLACE] + step * d->stride[LINE_PLACE] + 3u * row;
+        float* at = d->places + d->at[LINE_PLACE] + step * d->stride[LINE_PLACE] + 3u * row;
         p = float3(at[0], at[1], at[2]);
         bool there = finite(p.x) && finite(p.y) && finite(p.z);
         if (d->at[LINE_SHOWN] != kNone) {
@@ -52,7 +53,7 @@ struct Drawn {
         }
         if (d->matrices != nullptr) {
             there = there && d->which[step * d->whichStride + copy] == d->child;
-            const float* m = d->matrices + step * d->matrixStride + 12u * copy;
+            float* m = d->matrices + step * d->matrixStride + 12u * copy;
             p = mapped(lineSteps(head)[index * head->steps + step].below, p);
             p = float3(dot(float3(m[0], m[1], m[2]), p) + m[3], dot(float3(m[4], m[5], m[6]), p) + m[7], dot(float3(m[8], m[9], m[10]), p) + m[11]);
             there = there && finite(p.x) && finite(p.y) && finite(p.z);
@@ -81,7 +82,7 @@ struct Drawn {
         const LineCamera camera = lineCameras(head)[step];
         float scale = lineSteps(head)[index * head->steps + step].scale * camera.focal / (head->perspective != 0u ? max(z, camera.near) : 1.0);
         if (d->matrices != nullptr) {
-            const float* m = d->matrices + step * d->matrixStride + 12u * copy;
+            float* m = d->matrices + step * d->matrixStride + 12u * copy;
             scale *= pow(abs(dot(float3(m[0], m[1], m[2]), cross(float3(m[4], m[5], m[6]), float3(m[8], m[9], m[10])))), 1.0 / 3.0);
         }
         return finite(w * scale) ? max(w * scale, 0.0) : 0.0;
@@ -137,14 +138,14 @@ void linesPoints(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     float4 c = float4(1.0);
     if (d->at[LINE_COLOR] != kNone) {
         const uint wide = (d->flags & LINE_ALPHA) != 0u ? 4u : 3u;
-        const float* at = d->looks + d->at[LINE_COLOR] + wide * row;
+        float* at = d->looks + d->at[LINE_COLOR] + wide * row;
         c = float4(at[0], at[1], at[2], wide == 4u ? at[3] : 1.0);
     }
     o.light = l.look(LINE_LIGHT, row, 1.0);
     if (!(finite(c.r) && finite(c.g) && finite(c.b) && finite(c.a) && finite(o.light))) c = float4(0.0), o.light = 0.0;  // no light and no cover
     o.width = there ? l.width(copy, row, step, p.z) : -1.0;
     c = clamp(c, 0.0, 65504.0), o.light = max(o.light, 0.0);
-    o.color = {packHalf2x16(c.rg), packHalf2x16(float2(c.b, min(c.a, 1.0)))};
+    o.color = {packHalf2(c.r, c.g), packHalf2(c.b, min(c.a, 1.0))};
     o.blur = blur;
     const uint now = moving ? min(uint(clamp(floor((0.5 + blur * (middle - 0.5)) * float(h->steps)), 0.0, float(h->steps - 1u))), h->steps - 1u) : 0u;
     const bool begins = !there || !l.joined(copy, row, now);
@@ -249,7 +250,7 @@ struct Line {
     float whole;  // px, all round where it is closed
     float near;
     float2 at(uint i) {
-        const LinePoint* p = linePoints(h) + i;
+        LinePoint* p = linePoints(h) + i;
         float3 v = pose == 0u ? v3(p->p0) : v3(p->p1);
         v.z = max(v.z, near);
         return pixelOf(h, v);
@@ -285,7 +286,7 @@ struct Line {
         uint k;
         float f;
         if (l.d->at[LINE_ALONG] != kNone && pieces > 0u) {
-            const float* along = l.d->looks + l.d->at[LINE_ALONG] + (first % h->points - l.d->first) % l.d->rows;
+            float* along = l.d->looks + l.d->at[LINE_ALONG] + (first % h->points - l.d->first) % l.d->rows;
             uint lo = 0u, hi = last - first;
             for (uint n = 0; n < 24u && hi - lo > 1u; ++n) {
                 const uint m = (lo + hi) / 2u;
