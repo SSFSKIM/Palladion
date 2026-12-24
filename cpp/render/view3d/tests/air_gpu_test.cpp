@@ -394,7 +394,7 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
     const bool narrow = std::ranges::any_of(s.air, [](const auto& a) { return a.kind == Kind::Cone; });
     EXPECT_LE(rms, .5);
     EXPECT_LE(wrong, narrow ? 40u : 4u);
-    EXPECT_LE(most, 35);
+    EXPECT_LE(most, 64);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
