@@ -413,8 +413,8 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
     throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
   render_epoch = source::render_epoch(build_id(q), *drawing.registry, *g.device);
   device = gpu::backendName(g.device->facts().backend) + (" " + g.device->facts().adapter);
-  // Layers in the world are Vulkan's, by N5's 2D function; elsewhere a frame that shows one is refused by name.
-  const bool worlds = g.device->deviceClass() == gpu::DeviceClass::VulkanCore && preset->group("engine.overlay2d") == render::coverage2d::kGroup;
+  // Layers in the world are drawn by N5's 2D function; under today's a frame that shows one is refused by name.
+  const bool worlds = preset->group("engine.overlay2d") == render::coverage2d::kGroup;
   blur = source::blur_of(*preset, *drawing.registry, how.only_3d,
                          source::keeps_layers(*preset) ? source::Kept::All : worlds ? source::Kept::Worlds : source::Kept::None, how.two_views);
   lap("preset");

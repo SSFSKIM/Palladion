@@ -613,12 +613,13 @@ TEST_F(PackageTest, ABrightnessInsideALayerInTheWorldIsItsDraws) {
 
 // The nodes that draw such layers come with their scene alone (add_world), and so do the kept pictures they are read from: a
 // flat shot beside it in one film is described, keyed and drawn as it is alone.
-TEST_F(PackageTest, OnlyAWorldsOwnSceneReadsKeptPicturesForIt) {
-  auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+static void only_a_worlds_own_scene_reads_kept_pictures(gpu::DeviceClass c) {
+  SCOPED_TRACE(gpu::className(c));
+  auto device = gpu::trace::TraceDevice::running(c);
   loop::Engine engine(*device, {});
   Parts parts;
   parts.overlay = "coverage2d";
-  const auto usual = make_registry(gpu::DeviceClass::VulkanCore, parts), more = add_world(*usual);
+  const auto usual = make_registry(c, parts), more = add_world(*usual);
   const auto world = std::make_shared<SceneWorkers>(moving_layer(true)), flat = std::make_shared<SceneWorkers>(moving_layer(false));
   ASSERT_TRUE(world->brought.world);
   ASSERT_FALSE(flat->brought.world);
@@ -656,17 +657,8 @@ TEST_F(PackageTest, OnlyAWorldsOwnSceneReadsKeptPicturesForIt) {
   EXPECT_NE(drawn(world, 6, usual).refusal.find("LAYER_UNSUPPORTED"), std::string::npos);
   EXPECT_EQ(drawn(world, 4, usual).refusal, "");
 }
-
-TEST_F(PackageTest, OnAMacAFrameWithALayerInTheWorldIsRefusedByNameAndTheOthersAreDrawn) {
-  auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
-  loop::Engine engine(*device, {});
-  Parts parts;
-  parts.overlay = "coverage2d";
-  const auto registry = make_registry(gpu::DeviceClass::AppleTile, parts);
-  const auto shared = std::make_shared<SceneWorkers>(moving_layer(true));
-  PackageSource source(shared, {4, 6}, registry, make_preset("preview", *registry, *device), engine.residents());
-  EXPECT_EQ(source.describe(0, 0)->refusal, "");
-  EXPECT_NE(source.describe(0, 1)->refusal.find("LAYER_UNSUPPORTED"), std::string::npos);
+TEST_F(PackageTest, OnlyAWorldsOwnSceneReadsKeptPicturesForIt) {
+  for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) only_a_worlds_own_scene_reads_kept_pictures(c);
 }
 
 // A drawing's brightness is its draw's, also where the frame reads the drawing from a picture: one kept because it holds

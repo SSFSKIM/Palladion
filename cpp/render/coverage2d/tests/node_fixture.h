@@ -174,6 +174,7 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
   overlay2d::register_overlay2d(r, today);
   register_coverage2d(r, o);
   register_layer2d(r, o), register_parts2d(r, o);
+  if (!r.prefer(kLayerKind, gpu::DeviceClass::AppleTile, {kGroup}, &error)) throw std::logic_error(error);
   for (const char* kind : {kLayerKind, kPartsKind})
     if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {kGroup}, &error)) throw std::logic_error(error);
   for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
@@ -229,6 +230,7 @@ struct NodeFrame {
             bool alone = false)
       : device(dev), d(std::move(frame)), pipelines(std::move(warmed)), ids(with_ids),
         kept(layer_store ? std::move(layer_store) : std::make_shared<LayerStore>()) {
+    kept->draw_on(device.deviceClass());
     if (!pipelines) pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
     if (!pipelines) return;
     auto p = graph::builtin_preset("preview", *reg);

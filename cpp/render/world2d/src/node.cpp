@@ -36,19 +36,20 @@ static_assert(sizeof(Push) == Layout::size && offsetof(Push, background) == Layo
 U lay_pipeline(const FrameWorld& w) { return 1 + U(w.turned) + 2 * U(w.blurred) + 4 * U(w.smeared); }
 constexpr U words_each(U layers) { return (layers + 7) / 8; }
 
-Fragment plan(std::span<const NodeShape> shapes, const PlanContext&) {
+Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc) {
   using enum gpu::Access;
   const NodeShape& s = shapes.front();
   Fragment f;
   f.cpu = true;
   f.slots = {{"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"seen"}};
+  const std::uint64_t scale = pc.device_class == gpu::DeviceClass::AppleTile ? kAppleGuess : 1;
   for (const char* name : {kFindPass, kLayPass}) {
     PassTemplate p;
     p.name = name;
     p.cut = CutAxis{kTiles, 1, std::nullopt};
     Cost c;  // guesses, above what the L4 takes
-    c.fixed = Cost::Fs::fs(8'000'000'000);
-    c.counts = {{name == kFindPass ? kLooks : kLaid, Cost::Fs::fs(name == kFindPass ? 500'000 : 60'000'000)}};
+    c.fixed = Cost::Fs::fs(8'000'000'000 * scale);
+    c.counts = {{name == kFindPass ? kLooks : kLaid, Cost::Fs::fs((name == kFindPass ? 500'000 : 60'000'000) * scale)}};
     p.cost = c;
     p.uses = {{SlotRef::own(0), Read, gpu::kStageCompute}, {SlotRef::own(1), name == kFindPass ? Write : Read, gpu::kStageCompute}};
     if (name == kLayPass) p.uses.push_back({SlotRef::output(), Write, gpu::kStageCompute});
@@ -281,7 +282,7 @@ void register_world2d(Registry& r, const Options& options) {
 
   Implementation i;
   i.kind = kWorld2d, i.id = i.group = kGroup;
-  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms = {regions::kPackagePicture, "", {{coverage2d::kLayerForm}, {kCopyForm}, {coverage2d::kLayersForm}}};
   const auto module = shaders::world2d();
   i.exec.modules = {module};
@@ -295,9 +296,10 @@ void register_world2d(Registry& r, const Options& options) {
   require(r.add_implementation(std::move(i), &error));
   for (const char* kind : {kLens2d, kLens2dDrawn}) require(r.add_implementation(lens_member(kind), &error));
   require(r.add_implementation(over_member(), &error));
-  require(r.prefer(kWorld2d, gpu::DeviceClass::VulkanCore, {kGroup}, &error));
-  for (const char* kind : {kLens2d, kLens2dDrawn}) require(r.prefer(kind, gpu::DeviceClass::VulkanCore, {kGroup}, &error));
-  for (const auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) require(r.prefer(kOver2d, cls, {"world2d.over"}, &error));
+  for (const auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    for (const char* kind : {kWorld2d, kLens2d, kLens2dDrawn}) require(r.prefer(kind, cls, {kGroup}, &error));
+    require(r.prefer(kOver2d, cls, {"world2d.over"}, &error));
+  }
 }
 
 }  // namespace palladion::render::world2d

@@ -27,7 +27,6 @@ struct World2dGpu : ::testing::Test {
         GTEST_SKIP() << e.what();
       }
     }
-    if (stage->device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
     PLD_GPU_COMPARES_KERNEL_BYTES(*stage->device);
     stage->forget();
   }

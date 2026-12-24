@@ -69,6 +69,7 @@ struct LayerStore::Impl {
   size_t most;
   Table now, before;
   std::atomic<uint64_t> laid_out{0};
+  std::atomic<bool> all_packed{false};
   std::shared_ptr<LayerCells> cells = std::make_shared<LayerCells>();
   std::mutex crew_mutex;
   std::unique_ptr<tier0::ThreadPool> crew;  // from the first call for more than one
@@ -77,6 +78,8 @@ LayerStore::LayerStore(size_t most) : impl_(std::make_unique<Impl>()) { impl_->m
 LayerStore::~LayerStore() = default;
 uint64_t LayerStore::laid_out() const { return impl_->laid_out; }
 const std::shared_ptr<LayerCells>& LayerStore::cells() const { return impl_->cells; }
+void LayerStore::draw_on(gpu::DeviceClass c) { impl_->all_packed = !layers_by_front(c); }
+bool LayerStore::all_packed() const { return impl_->all_packed; }
 
 std::shared_ptr<const LayerFacts> LayerStore::facts(const LayerName& name) const {
   const auto key = Impl::of(name);
@@ -137,7 +140,7 @@ std::shared_ptr<const LayerFacts> LayerData::facts(const LayerName& name, const 
 }
 
 LayerInput LayerData::lay_out(const LayerName& name, const std::shared_ptr<const scene::PictureContent>& content, const CpuResources& resources,
-                              LayerCells& cells, bin::PathStore* paths, SoftStore* soft, const LayerFacts* known, const LayerPlace* window) {
+                              LayerCells& cells, bin::PathStore* paths, SoftStore* soft, const LayerFacts* known, const LayerPlace* window, bool packed) {
   LayerInput out;
   auto facts = std::make_shared<LayerFacts>();
   bin::Upload& upload = out.upload;
@@ -146,7 +149,8 @@ LayerInput LayerData::lay_out(const LayerName& name, const std::shared_ptr<const
     const auto place = box ? layer_place(*box, name.cells, name.x, name.y) : std::nullopt;
     if (!place) throw std::invalid_argument("coverage2d: a part of a layer that shows nothing");
     facts->place = *place;
-    if (!known || !known->packed) {
+    packed = packed || (known && known->packed);
+    if (!packed) {
       const CellsJob job = layer_job(content, name.cells, *place);
       bin::TileWindow drawn{};
       if (window)  // with a tile around it, whose cells the borders are
@@ -155,7 +159,7 @@ LayerInput LayerData::lay_out(const LayerName& name, const std::shared_ptr<const
       upload = bin::build(*cells_frame(job, resources), 0, int(job.width), int(job.height), resources, tier0::kFlattenTolerance, paths, true, soft, nullptr,
                           nullptr, false, drawn);
     }
-    facts->packed = (known && known->packed) || !upload || upload.paints.places.size() > parts::kMostPlaces;
+    facts->packed = packed || !upload || upload.paints.places.size() > parts::kMostPlaces;
     if (facts->packed) {
       upload = {};
       if (!window) out.words = cells.words(name, content, resources), facts->words = uint32_t(out.words->size() - place->first());
@@ -189,7 +193,7 @@ const LayerInput* LayerData::build(const LayerName& name, const CpuResources& re
   }
   std::call_once(s->once, [&] {
     const auto known = store_->facts(name);
-    s->input = lay_out(name, s->content, resources, *store_->cells(), paths_.get(), soft_.get(), known.get());
+    s->input = lay_out(name, s->content, resources, *store_->cells(), paths_.get(), soft_.get(), known.get(), nullptr, store_->all_packed());
     if (s->input.facts->error.empty()) store_->keep(name, s->input.facts);  // what went wrong here may not again
     std::lock_guard lock(mutex_);
     s->ready = true;
@@ -274,7 +278,7 @@ FrameReads read_alone(const scene::FrameDescription& frame, int width, int heigh
         store.share(some.size(), [&](size_t k) {
           const auto& [name, window] = windows[some[k]];
           const auto content = std::ranges::find(layers->contents, name.content, [](const auto& c) { return c->hash; });
-          have[some[k]] = {name, LayerData::lay_out(name, *content, resources, *store.cells(), paths, soft, store.facts(name).get(), &window)};
+          have[some[k]] = {name, LayerData::lay_out(name, *content, resources, *store.cells(), paths, soft, store.facts(name).get(), &window, store.all_packed())};
         });
     }
     std::vector<LayerInput*> of;

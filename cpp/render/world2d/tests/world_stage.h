@@ -99,6 +99,7 @@ class Stage {
     std::string why;
     device = gpu::testkit::open(gpu::testkit::options(), &why);
     if (!device) throw std::runtime_error("no device: " + why);
+    store->draw_on(device->deviceClass());
     registry = make({.alone = std::getenv("PLD_WORLD_ALONE") != nullptr}), exact = make({.exact = instants});
     pipelines = graph::Pipelines::warm(*registry, *device, nullptr, &why, 4);
     if (!pipelines) throw std::runtime_error(why);
@@ -210,9 +211,8 @@ class Stage {
     register_capture(r);
     std::string why;
     for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
-      if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
-    for (const char* kind : {coverage2d::kLayerKind, coverage2d::kLayersKind})
-      if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+      for (const char* kind : {coverage2d::kKind, coverage2d::kLayerKind, coverage2d::kLayersKind})
+        if (!r.prefer(kind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
     auto out = r.freeze(&why);
     if (!out) throw std::logic_error(why);
     return out;

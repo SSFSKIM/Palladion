@@ -49,8 +49,9 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
   if (layers && cards) coverage2d::register_cards2d(r, n5);
   std::string why;
   for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
-    if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
-  for (const char* kind : {coverage2d::kLayerKind, coverage2d::kPartsKind, coverage2d::kCardsKind})
+    for (const char* kind : {coverage2d::kKind, coverage2d::kLayerKind})
+      if ((layers || kind == coverage2d::kKind) && !r.prefer(kind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+  for (const char* kind : {coverage2d::kPartsKind, coverage2d::kCardsKind})
     if (layers && (cards || kind != coverage2d::kCardsKind))
       if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
 }
@@ -117,7 +118,8 @@ std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySn
   graph::Registry r(base);
   std::string why;
   const auto prefer = [&](const char* kind) {
-    if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+    for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+      if (!r.prefer(kind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
   };
   if (!base.kind(coverage2d::kLayerKind)) coverage2d::register_layer2d(r), prefer(coverage2d::kLayerKind);
   coverage2d::register_layers2d(r), prefer(coverage2d::kLayersKind);

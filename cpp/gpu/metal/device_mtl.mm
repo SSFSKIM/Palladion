@@ -1598,6 +1598,12 @@ std::shared_ptr<Pipeline> MtlBackend::computePipeline(const ComputePipelineDesc&
         error = "compute pipeline '" + d.label + "' rejected: " + (err ? err.localizedDescription.UTF8String : "unknown");
         return nullptr;
     }
+    // A kernel of many registers may be given fewer lanes a group than the GPU's most.
+    if (const uint64_t lanes = uint64_t(e->threads[0]) * e->threads[1] * e->threads[2]; lanes > s.maxTotalThreadsPerThreadgroup) {
+        error = "compute pipeline '" + d.label + "': its groups have " + std::to_string(lanes) + " threads, and this GPU gives it at most " +
+                std::to_string(s.maxTotalThreadsPerThreadgroup);
+        return nullptr;
+    }
     auto p = std::make_shared<MtlPipe>();
     p->module_ = d.module, p->label_ = d.label, p->compute = s;
     p->threads = MTLSizeMake(e->threads[0], e->threads[1], e->threads[2]);

@@ -941,7 +941,7 @@ Implementation packed_layer_member() {
   i.id = "coverage2d.layer.packed";
   i.group = kGroup;
   i.forms = {kLayerForm, "", {}};
-  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
     Fragment f;
     f.cpu = true;
