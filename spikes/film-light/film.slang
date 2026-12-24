@@ -349,3 +349,47 @@ void csPicture(uint3 t : SV_DispatchThreadID) {
     }
     ((float3*)p.d)[i] = encoded(o);
 }
+
+// ---- where what a pixel shows lies in the pictures of the frames about it, for gather.py: a: float4[2 x a pixel]: for the frames x before to x after, this one left out: the shift in pixels of the places
+// seen, and of what they mirror as if each were a flat mirror; a mean over n samples of the pixel, the lens and the shutter
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csMoves(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= uint2(S->width, S->height))) return;
+    float4* o = (float4*)p.a + pixelOf(t.xy) * 2u * p.x;
+    float4 sum[16];
+    float n[16];
+    for (uint k = 0; k < 16u; ++k) sum[k] = 0.0, n[k] = 0.0;
+    [loop] for (uint s = 0; s < p.n; ++s) {
+        Rng rng = rngOf(t.xy, p.seed + s, p.frame ^ 0x51ed270bu);
+        const uint moment = min(uint(rng.one() * float(S->moments)), S->moments - 1u), instant = p.frame * S->moments + moment;
+        const Camera c = S->cameras[instant];
+        const float2 within = rng.two();
+        const Eye e = eyeOf(c, float2(t.xy) + within, rng.two());
+        const float size = length(e.way);
+        const Hit h = closest(S, p.slot, instant, moment, e.from, e.way / size, c.near * size, 1e30, true, rng);
+        if (!h.any()) continue;
+        Vis v;
+        v.body = h.body, v.prim = h.prim, v.bary = h.bary;
+        const Surface at = surfaceOf(S, instant, h.body, h.prim, h.bary, -e.way / size);
+        const float3 way = reflect(e.way / size, at.n);
+        const Hit f = closest(S, p.slot, instant, moment, leaving(at, at.g), way, 0.0, 1e30, false, rng);
+        Vis w;
+        w.body = f.body, w.prim = f.prim, w.bary = f.bary;
+        const float3 far = at.at + way * 1e4;
+        const float2 from = pixelAndDepth(c, at.at).xy, mirroredFrom = pixelAndDepth(c, (f.any() ? placeAt(w, instant).at : far) - 2.0 * at.n * dot((f.any() ? placeAt(w, instant).at : far) - at.at, at.n)).xy;
+        [loop] for (uint k = 0; k < 2u * p.x; ++k) {
+            const int off = k < p.x ? int(k) - int(p.x) : int(k) - int(p.x) + 1;
+            const int g = int(p.frame) + off;
+            if (g < 0 || g >= int(S->frames)) continue;
+            const uint then = uint(g) * S->moments + moment;
+            const Place q = placeAt(v, then);
+            const float3 m = f.any() ? placeAt(w, then).at : far;
+            const float3 a = pixelAndDepth(S->cameras[then], q.at), b = pixelAndDepth(S->cameras[then], m - 2.0 * q.n * dot(m - q.at, q.n));
+            if (a.z <= 0.0 || b.z <= 0.0) continue;
+            const float2 d = b.xy - mirroredFrom;
+            sum[k] += float4(a.xy - from, all(abs(d) < 1e4) ? d : a.xy - from), n[k] += 1.0;
+        }
+    }
+    for (uint k = 0; k < 2u * p.x; ++k) o[k] = n[k] > 0.0 ? sum[k] / n[k] : 0.0;
+}

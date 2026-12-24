@@ -1,5 +1,5 @@
 """variants.py STAGE_DIR OUT_DIR KIND: another light on a stage: `dusk` a twelfth of the sun, bluer, and a sky as weak; `sky` a daylight sky beside the sun;
-`moves:BODY:X,Y,Z` that body slides by so much a second, from its place at the middle of the stretch."""
+`moves:BODY:X,Y,Z` that body slides by so much a second, from its place at the middle of the stretch; `pinhole`: the lens closed."""
 import os, sys
 import numpy as np
 src, out, kind = sys.argv[1:]
@@ -24,3 +24,7 @@ if kind.startswith("moves:"):
     poses[:, :, int(body), :, 3] += at[:, :, None]*np.array([float(x) for x in by.split(",")], np.float32)
     os.path.lexists(f"{out}/poses.bin") and os.remove(f"{out}/poses.bin")
     poses.tofile(f"{out}/poses.bin")
+if kind == "pinhole":
+    c = np.fromfile(f"{src}/cameras.bin", np.float32).reshape(-1, 20); c[:, 15] = 0
+    os.path.lexists(f"{out}/cameras.bin") and os.remove(f"{out}/cameras.bin")
+    c.tofile(f"{out}/cameras.bin")

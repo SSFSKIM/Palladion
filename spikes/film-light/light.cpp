@@ -254,6 +254,26 @@ void truth(Tracer& t, const std::string& out, const std::vector<std::string>& a)
   for (Buffer* b : {&sum, &shown, &back, &lin}) g.free(*b);
 }
 
+// moves:NAME,FROM-TO,K,SAMPLES  where what each pixel shows lies in the K frames before and after: OUT/NAME/FRAME.mov (csMoves)
+void moves(Tracer& t, const std::string& out, const std::vector<std::string>& a) {
+  Gpu& g = t.g;
+  const auto [from, to] = span_of(a.at(1));
+  const U k = U(std::stoul(a.at(2)));
+  if (k > 8) fail("eight frames to a side at most");
+  const std::size_t size = t.pixels() * 2 * k * 16;
+  Buffer o = g.buffer(size), back = g.buffer(size, true);
+  std::filesystem::create_directories(out + "/" + a[0]);
+  for (U f = from; f <= to; ++f) {
+    Push p{};
+    p.slot = t.top(f), p.frame = f, p.p[0] = o.a, p.x = k, p.n = U(std::stoul(a.at(3)));
+    const double ms = g.timed([&](VkCommandBuffer c) { t.run(c, t.kernel("csMoves", "", "film"), p, t.across(), t.down()); });
+    g.once([&](VkCommandBuffer c) { VkBufferCopy r{0, 0, size}; vkCmdCopyBuffer(c, o.b, back.b, 1, &r); });
+    write(out + "/" + a[0] + "/" + std::to_string(t.stage.first + f) + ".mov", back.p, size);
+    std::printf("{\"moves\":%u,\"ms\":%.2f}\n", t.stage.first + f, ms), std::fflush(stdout);
+  }
+  g.free(o), g.free(back);
+}
+
 // rays:FRAME  how many rays a second, by kind, one and four a pixel in a dispatch; then whole paths by bounces
 void rays(Tracer& t, const std::vector<std::string>& a) {
   Gpu& g = t.g;
@@ -316,12 +336,13 @@ void rays(Tracer& t, const std::vector<std::string>& a) {
 //     shine=N: its light is found apart from its samples, by N a pixel, joined with ssteps=1/3 frames, filtered with calm=1/2/4 (lobe=, near=: how far what is mirrored and
 //     how far light may differ); what mirrors more sharply than sharp=0.02 is asked by each sample, and the lamps too unless lamps=look
 //     again_at=8/32: where what is mirrored would show an error over dim=4 codes, 8 more samples; then 32 where it still would
+//     aux=1: beside each picture what denoise.py reads: .sum (the light of a pixel's parts) and .aux (colours and normals)
 //   ref=N the paths of the converged parts (kept in REFS), mirrored=est: the mirrored part estimated too, not converged
 void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) {
   Gpu& g = t.g;
   const std::string name = a.at(0);
   const auto [from, to] = span_of(a.at(1));
-  std::map<std::string, std::string> o{{"raw", "0"}, {"steps", ""}, {"key", "0"}, {"kpaths", "256"}, {"kscale", "1"}, {"cells", "0"}, {"rounds", "16/64/256"}, {"guide", "0"}, {"tile", "16"}, {"learn", "16"}, {"far", "2"}, {"wide", "0"}, {"blunt", "0"}, {"again", ""}, {"change", "0"}, {"csteps", ""}, {"cover", ""}, {"test", "0"}, {"differ", "0.02"}, {"kleast", "8"}, {"cellkey", "0"}, {"even", "0"}, {"fine", "0"}, {"mend", "0"}, {"bends", "0"}, {"follow", "1"}, {"samples", "0"}, {"most", "0"}, {"shine", "0"}, {"ssteps", ""}, {"calm", ""}, {"again_at", ""}, {"dim", "4"}, {"lobe", "0.35"}, {"near", "3"}, {"sharp", "0.02"}, {"lamps", "ask"}, {"error", "1.5"}, {"over", ""}, {"kover", ""}, {"reach", "0.3"}, {"apart", "4"}, {"ref", "8192"}, {"mirrored", "ref"}, {"slack", "2"}, {"seed", "0"}};
+  std::map<std::string, std::string> o{{"raw", "0"}, {"steps", ""}, {"key", "0"}, {"kpaths", "256"}, {"kscale", "1"}, {"cells", "0"}, {"rounds", "16/64/256"}, {"guide", "0"}, {"tile", "16"}, {"learn", "16"}, {"far", "2"}, {"wide", "0"}, {"blunt", "0"}, {"again", ""}, {"change", "0"}, {"csteps", ""}, {"cover", ""}, {"test", "0"}, {"differ", "0.02"}, {"kleast", "8"}, {"cellkey", "0"}, {"even", "0"}, {"fine", "0"}, {"mend", "0"}, {"bends", "0"}, {"aux", "0"}, {"follow", "1"}, {"samples", "0"}, {"most", "0"}, {"shine", "0"}, {"ssteps", ""}, {"calm", ""}, {"again_at", ""}, {"dim", "4"}, {"lobe", "0.35"}, {"near", "3"}, {"sharp", "0.02"}, {"lamps", "ask"}, {"error", "1.5"}, {"over", ""}, {"kover", ""}, {"reach", "0.3"}, {"apart", "4"}, {"ref", "8192"}, {"mirrored", "ref"}, {"slack", "2"}, {"seed", "0"}};
   for (std::size_t k = 2; k < a.size(); ++k) { const auto e = a[k].find('='); if (e == std::string::npos || !o.contains(a[k].substr(0, e))) fail("film does not take " + a[k]); o[a[k].substr(0, e)] = a[k].substr(e + 1); }
   const auto num = [&](const char* k) { return U(std::stoul(o.at(k))); };
   const auto real = [&](const char* k) { return std::stod(o.at(k)); };
@@ -742,14 +763,15 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
       if (f % every) for (const Lit& l : mine) of.push_back({l, 1.f});
       const std::vector<Rec> r = recs(f, of);
       cells_for(f), g.write(cells_at, &cells, sizeof cells);
-      Buffer rs = g.upload(r), sums = g.buffer(t.sums()), bright = g.buffer(px * 12);
+      Buffer rs = g.upload(r), sums = g.buffer(t.sums()), bright = g.buffer(px * 12), aux = num("aux") ? g.buffer(px * 24) : Buffer{};
+      if (aux.b) g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, aux.b, 0, VK_WHOLE_SIZE, 0); });
       g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, sums.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, bright.b, 0, VK_WHOLE_SIZE, 0); });
       double ms = 0, taken = samples;
       const U most = std::max(samples, num("most"));
       const auto take = [&](U done, U upto, std::size_t many) {
         const U part = U(std::clamp<std::size_t>(8000000 / std::max<std::size_t>(many, 1), 1, 64));
         for (; done < upto; done += part) {
-          Push q = push(f, {sums.a, bright.a, rs.a, cells_at.a, listed.a});
+          Push q = push(f, {sums.a, bright.a, rs.a, cells_at.a, listed.a, aux.a});
           q.slot = t.top(f), q.n = std::min(part, upto - done), q.seed = done, q.x = U(r.size()), q.y = U(many), q.z = most;
           ms += g.timed([&](VkCommandBuffer c) { if (many < px) kept_row(c, "csFilm", q, many, 1, "-DLISTED=1"); else t.run(c, t.kernel("csFilm", "", "kept"), q, t.across(), t.down()); });
         }
@@ -769,7 +791,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
         const U part = U(std::clamp<std::size_t>(32000000 / px, 1, 64));
         pass("clear", f, [&](VkCommandBuffer c) { vkCmdFillBuffer(c, count.b, 0, 16, 0); });
         for (U done = 0; done < samples; done += part) {
-          Push q = push(f, {sums.a, bright.a, bs.a, cells_at.a, 0, 0, 0, count.a});
+          Push q = push(f, {sums.a, bright.a, bs.a, cells_at.a, 0, aux.a, 0, count.a});
           q.slot = t.top(f), q.n = std::min(part, samples - done), q.seed = done, q.x = U(real("slack") * 256), q.y = sharp, q.z = samples;
           ms += g.timed([&](VkCommandBuffer c) { t.run(c, t.kernel("csResolve", "", "kept"), q, t.across(), t.down()); });
         }
@@ -792,6 +814,14 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
       q.p[0] = sums.a, q.p[1] = shown.a;
       g.once([&](VkCommandBuffer c) { t.run(c, t.kernel("csShow"), q, U((px + 63) / 64)), Gpu::barrier(c); VkBufferCopy r{0, 0, px * 12}; vkCmdCopyBuffer(c, shown.b, back.b, 1, &r); });
       write(out + "/" + name + "/" + std::to_string(t.stage.first + f) + ".f32", back.p, px * 12);
+      if (aux.b) {
+        // For denoise.py: the light of each part of a pixel, and what the denoiser is told (sums over the samples).
+        Buffer host = g.buffer(std::max(t.sums(), px * 24), true);
+        const std::string file = out + "/" + name + "/" + std::to_string(t.stage.first + f);
+        g.once([&](VkCommandBuffer c) { VkBufferCopy r{0, 0, t.sums()}; vkCmdCopyBuffer(c, sums.b, host.b, 1, &r); }), write(file + ".sum", host.p, t.sums());
+        g.once([&](VkCommandBuffer c) { VkBufferCopy r{0, 0, px * 24}; vkCmdCopyBuffer(c, aux.b, host.b, 1, &r); }), write(file + ".aux", host.p, px * 24);
+        g.free(host), g.free(aux);
+      }
       g.free(rs), g.free(sums), g.free(bright);
       goto let_go;
     }
@@ -895,6 +925,7 @@ int main(int argc, char** argv) try {
     if (what == "truth") truth(t, argv[3], rest);
     else if (what == "rays") rays(t, rest);
     else if (what == "film") film(t, argv[3], rest);
+    else if (what == "moves") moves(t, argv[3], rest);
     else fail("no such command: " + what);
   }
   return 0;

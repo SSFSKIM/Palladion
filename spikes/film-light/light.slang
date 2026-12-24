@@ -49,10 +49,13 @@ struct Parts {
     float3 roundMatte, roundMirrored;    // from the sky and from what other surfaces send back
     float reach;                         // how far off the first thing lies that the path met
 };
+// Of a thing that only mirrors, and narrowly, no lamp is asked: the ray that goes the way it mirrors finds them better, and then counts them whole. `always`: where no such ray goes out.
+bool asksLamps(Surface at) { return at.s.width >= 0.025 || luminance(at.s.matte) > 1e-3; }
 // One lamp's light by one ray; `weight`: its share beside a scattered ray that could meet the lamp too, by the density of `how`.
-float3 lampRay(Surface at, uint slot, uint instant, uint moment, float3 chance_, out Answer how, out float weight) {
+float3 lampRay(Surface at, uint slot, uint instant, uint moment, float3 chance_, out Answer how, out float weight, bool always = false) {
     weight = 0.0;
     how = {};
+    if (!always && !asksLamps(at)) return 0.0;
     Lamp* lamps = S->lamps + instant * S->nlamps;
     if (S->nlamps == 0u) return 0.0;
     float sum = 0.0, wants[kLamps];
@@ -80,10 +83,11 @@ float3 lampRay(Surface at, uint slot, uint instant, uint moment, float3 chance_,
 float3 fromLamps(Surface at, uint slot, uint instant, uint moment, inout Rng rng, out Answer how, bool alone = false) {
     float weight;
     const float which = rng.one();
-    const float3 l = lampRay(at, slot, instant, moment, float3(which, rng.two()), how, weight);
+    const float3 l = lampRay(at, slot, instant, moment, float3(which, rng.two()), how, weight, alone);
     return alone ? l : l * weight;
 }
 float chanceOf(uint k, Surface at, uint instant) {
+    if (!asksLamps(at)) return 0.0;
     const uint n = min(S->nlamps, kLamps);
     if (n == 1u) return 1.0;
     Lamp* lamps = S->lamps + instant * S->nlamps;
