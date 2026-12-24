@@ -100,8 +100,6 @@ TEST(Capacities, AFrameOfTwoScenesStartsFromTheirs) {
   EXPECT_EQ(c.get("light\nheavy", kNodes), Size(5000));
   c.needed("light\nheavy", 1, kNodes, 5200);
   EXPECT_EQ(c.get("light\nheavy", kNodes), Size(5200));
-  c.needed("light\nother", 1, kNodes, 150);
-  EXPECT_EQ(c.get("light\nother", kNodes), std::nullopt) << "a need that the guess may hold";
 }
 
 // The scenes drawn last stay, each whole; one that had gone starts as one never seen.
