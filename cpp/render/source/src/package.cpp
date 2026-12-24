@@ -20,6 +20,7 @@
 #include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
+#include "palladion/render/materials/materials.h"
 #include "palladion/render/package/node.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
@@ -379,6 +380,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         return shadows::add_shares(b, *description, surfaces, *scenes, step, whole, opacity);
       };
   }
+  const bool worn = description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->shaded; });
+  if (worn) {
+    if (preset.group(view3d::kMaterialLit).empty())
+      return refuse("a surface wears a shader of the package (ShaderMaterial), which this engine draws on Vulkan alone so far");
+    roots.lit = true;
+  }
   regions::Producers data;
   const auto failed = [&](const std::exception& e) {
     // The mesh's loader names the content. Add its package draw(s) to the
@@ -410,8 +417,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (layers) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_,
                                                  coverage2d::kMostLayerBytes, alone && !preset.group(coverage2d::kPartsKind).empty());
     if (kept.layers) read = coverage2d::layered_steps(*kept.layers, kept.parts.get());
-    if (roots.cards && layers && !roots.lit && !roots.ids && !preset.group(coverage2d::kCardsKind).empty())
-      pictures = view3d::card_pictures(*description, settings.output_width, settings.output_height, resources, layers->cells(), paths_, soft_);
+    // What draws and lights its two views as nodes of their own takes cards from their paths alone.
+    const graph::Views views = graph::views_of(*description, roots);
+    if (roots.cards && layers && !roots.lit && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && views != graph::Views::Each &&
+        !(views == graph::Views::Two && roots.wide[0]))
+      pictures = view3d::card_pictures(*description, settings.output_width, settings.output_height, resources, layers->cells(), paths_, soft_, true, views == graph::Views::Two, store_.get(),
+                                       [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; });
     if (pictures) std::ranges::transform(pictures->layers.names, std::back_inserter(card_parts), coverage2d::layer_params);
     if (pictures && pictures->drawn) drawn = pictures->drawn->params();
   } catch (const std::exception& e) {
@@ -428,7 +439,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       for (const auto& w : rows::works_of(*k.seen->scene3))
         if (std::ranges::none_of(works, [&](const auto& x) { return x->hash == w->hash; })) works.push_back(w);
   try {
-    if (!description->effects.empty() && shaders) also = package::pictures(*description, *shaders, resources);
+    if ((worn || !description->effects.empty()) && shaders) also = package::pictures(*description, *shaders, resources);
     for (const auto& r : also) before_tables += r.contents.size();
     if (!works.empty()) {
       tables = std::make_shared<rows::Residents>(works, description);
@@ -517,9 +528,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};
       });
-    if (!description->effects.empty())
+    if (worn || !description->effects.empty())
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
                                                                 std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});
+    if (worn) data.materials = std::make_shared<const materials::FrameData>(data.view, data.shaders);
     const std::array both{first, data.coverage ? data.coverage->residents() : nullptr};
     result->residents = store_->join(both);
     if (lit) result->others = lit->contexts(*result->graph, data.view, resources, brought.formulas, data.rows, *key_views_);

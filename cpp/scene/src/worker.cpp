@@ -39,6 +39,17 @@ namespace palladion::scene {
 
 namespace {
 
+/// (<format> takes a float apart by functions that the plan's D12 has in neither list.)
+std::string two_digits(double x) {
+  char to[32];
+  std::snprintf(to, sizeof to, "%.2g", x);
+  return to;
+}
+/// The type of a call's shader, as its author named it.
+std::string shader_name(const OpenedScene::Impl& o, const ShaderCall& c) {
+  return o.e->pkg->baked()->shaders()->Get(c.shader)->type_name()->str();
+}
+
 using detail::EvaluatedScene;
 using detail::Scene;
 using P = schema::PropertyId;
@@ -243,7 +254,13 @@ bool same_form(const eval::EvaluatedPaint::Form* a, const eval::EvaluatedPaint::
          std::ranges::equal(a->lights, b->lights, [&](const auto& x, const auto& y) { return bits(of(x), of(y)) && bits(x.stops, y.stops); });
 }
 
-bool same_corners(const eval::EvaluatedPaint& a, const eval::EvaluatedPaint& b) {
+bool same_grain(const eval::EvaluatedPaint::Grain& a, const eval::EvaluatedPaint::Grain& b) {
+  return a.image == b.image && std::memcmp(a.place.data(), b.place.data(), sizeof a.place) == 0 && a.size == b.size && a.wrap_u == b.wrap_u && a.wrap_v == b.wrap_v &&
+         std::bit_cast<std::uint64_t>(a.strength) == std::bit_cast<std::uint64_t>(b.strength);
+}
+
+template <class Paint>
+bool same_corners(const Paint& a, const Paint& b) {
   if (a.net != b.net || !a.corners != !b.corners) return false;
   if (a.corners == b.corners) return true;
   const auto &x = a.corners->points, &y = b.corners->points;
@@ -263,7 +280,16 @@ bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optiona
          std::bit_cast<std::uint64_t>(a->brightness) == std::bit_cast<std::uint64_t>(b->brightness) && a->tinted == b->tinted &&
          a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size && a->wrap_u == b->wrap_u &&
          a->wrap_v == b->wrap_v &&
-         same_field(a->field, b->field) && same_form(a->form.get(), b->form.get()) && same_corners(*a, *b);
+         same_grain(a->grain, b->grain) && same_field(a->field, b->field) && same_form(a->form.get(), b->form.get()) && same_corners(*a, *b);
+}
+
+bool same_edge(const eval::EvaluatedEdge* a, const eval::EvaluatedEdge* b) {
+  if (!a || !b) return a == b;
+  const auto bits = [](const auto& x, const auto& y) { return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0); };
+  const auto of = [](const eval::EvaluatedEdge& e) { return std::array{e.softness, e.from, e.to}; };
+  static_assert(sizeof(eval::EvaluatedEdge::Place) == 3 * sizeof(double));
+  return bits(of(*a), of(*b)) && bits(a->places, b->places) && bits(a->stops, b->stops) && a->interpolation == b->interpolation && a->premultiplied == b->premultiplied &&
+         same_grain(a->grain, b->grain) && same_corners(*a, *b);
 }
 
 /// The first difference between a scene a worker ran steps in (`a`) and the scene evaluated in
@@ -298,8 +324,9 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
       return at + "paint";
     if (!stale.gradient[i]) {
       if (!x.paints != !y.paints) return at + "paints";
-      if (x.paints && !(same_paint(x.paints->fill, y.paints->fill) && same_paint(x.paints->stroke, y.paints->stroke) &&
-                         std::ranges::equal(x.paints->maps, y.paints->maps, [](const auto& p, const auto& q) { return same_paint(p, q); })))
+      if (x.paints && !(same_edge(x.paints->edge.get(), y.paints->edge.get()) && same_paint(x.paints->fill, y.paints->fill) && same_paint(x.paints->stroke, y.paints->stroke) &&
+                         std::ranges::equal(x.paints->maps, y.paints->maps, [](const auto& p, const auto& q) { return same_paint(p, q); }) &&
+                         std::ranges::equal(x.paints->shader, y.paints->shader, [&](const auto& p, const auto& q) { return bits(p, q); })))
         return at + "gradient";
     }
     if (geometry_stale) continue;
@@ -833,9 +860,10 @@ Worker::StateParts Worker::state_parts() const {
 
 namespace {
 
-/// Whether light from all round falls on anything of the frame.
+/// Whether light from all round falls on anything of the frame that things darken. All such light has a fill in it: of a sky or
+/// an environment what those things send on (eval's frame_light.h). One without arrives whole.
 bool lit_around(const Scene3& s) {
-  return (!s.sky.dark() || !s.fill.dark() || s.picture) &&
+  return (!s.fill.dark() || s.picture) &&
          std::ranges::any_of(s.runs, [](const Scene3::Placed& p) { return p.run->lit; });
 }
 
@@ -1081,6 +1109,15 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       for (const FillValue& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
       if (d->scene3->picture)
         for (const PictureValue& v : d->scene3->picture->value.values) ok = ok && ir::finite_light(v);
+      for (const Scene3::Placed& p : d->scene3->runs)
+        for (std::size_t k = 0; p.run->shaded && k < p.run->draws.size(); ++k) {
+          const Draw3& x = p.run->draws[k];
+          if (!x.shader) continue;
+          ok = ok && x.shader->finite;
+          if (x.translucent)
+            own.add(ir::code("SHADER_INVALID"), "frame " + std::to_string(frame) + ": a surface with a shader's material (\"" + shader_name(o, *x.shader) + "\") lets light through there (its opacity is " +
+                                                     two_digits(x.material.base_color[3]) + "), and such a material is drawn on what is opaque alone yet: bring it in without a fade, by its size or its place");
+        }
       ok = ok && w.effects_finite() && w.overlay_finite() && w.cards_finite();  // every 2D record's, checked where it was written
       if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field
         own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a light, a gradient or a picture as paint (its place, its blur or what it shows) is not finite, or a shader's value or reach is no number");

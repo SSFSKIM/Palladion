@@ -9,7 +9,8 @@ import sys
 
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
 SHADES = ["opaque", "coded", "under", "see", "glass_see", "shade", "shade_cards", "opaque_shade", "shaded_lists",
-          "lit", "opaque_lit", "lit_around", "opaque_lit_around", "lit_see",
+          "lit", "opaque_lit", "lit_around", "opaque_lit_around", "lit_materials", "opaque_lit_materials",
+          "lit_materials_around", "opaque_lit_materials_around", "lit_see",
           "count_build_metal", "requested_build_metal",
           *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
 
@@ -171,7 +172,7 @@ uint coverAt(uint triangle, float4 pos) {
     emit("shading", "#pragma once\n#include \"palladion/mirrored.slang\"\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "corners", "images", "surface_image"):
+    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "corners", "images", "surface_image", "find_materials"):
         emit(name, (here / f"{name}.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
     opaque = replace(opaque, *worn)
@@ -276,7 +277,9 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
 void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     const uint alpha = f2h(c.a);
     if (alpha == 0u) return;
-    keepFragment(p, uint4((key & 0xffff0000u) | kCard | m, asuint(depthAt(dp, float2(p) + 0.5)), (key & 0xffffu) | alpha << 16, packLight(c.rgb / h2f(alpha))));
+    uint fine, light;
+    packCardLight(c.rgb / h2f(alpha), fine, light);
+    keepFragment(p, uint4((key & 0xffff0000u) | fine | kCard | m, asuint(depthAt(dp, float2(p) + 0.5)), (key & 0xffffu) | alpha << 16, light));
 }
 #else
 """ + abuf[at:] + "#endif\n")
@@ -314,7 +317,8 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("layer_layout", layout.read_text())
     emit("coverage2d_layer", replace((here / "../coverage2d/coverage2d_layer.slang").read_text(),
                                      '"../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"', '"layer_layout.slang"'))
-    emit("card_picture", (here / "card_picture.slang").read_text())
+    for name in ("card_cells", "card_picture", "moment_cards", "card_moments"):
+        emit(name, (here / f"{name}.slang").read_text())
     emit("flat_walk", (here / "flat_walk.slang").read_text())
     emit("sort_cards", (here / "sort_cards.slang").read_text())
     tiles = (here / "card_tiles.slang").read_text()
@@ -325,6 +329,11 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     # And with light from all round, which reads the table of lobes: apart, so that a frame without it pays nothing.
     emit("view_lit_around", ids + "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_RESOLVE\n" + shallow)
     emit("view_opaque_lit_around", ids + "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
+    # And with the materials of a package's shaders, which engine.materials has worked out.
+    for around in ("", "_around"):
+        head = ids + "#define VIEW_LIT\n#define VIEW_MATERIALS\n#define VIEW_RESOLVE\n" + ("#define VIEW_AROUND\n" if around else "")
+        emit("view_lit_materials" + around, head + shallow)
+        emit("view_opaque_lit_materials" + around, head + "#define VIEW_OPAQUE_ONLY\n" + shallow)
     emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
     emit("view_poison_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)

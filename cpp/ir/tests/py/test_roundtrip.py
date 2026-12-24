@@ -110,7 +110,7 @@ def strip_build_outputs(d):
                 # where the scene names none (package.fbs Composition.view_group), and no look but another than film.
                 and not (d.get("_type") == "Composition" and k == "look" and v == 0)
                 and not (d.get("_type") == "Composition" and k == "view_group" and v == 0xFFFFFFFF)
-                and not (d.get("_type") == "Path2D" and k == "rest" and v == 0xFFFFFFFF)  # nor a drawing at rest
+                and not (d.get("_type") == "Path2D" and k in ("rest", "edge") and v == 0xFFFFFFFF)  # nor a drawing at rest, a soft edge
                 and not (d.get("_type") == "Node" and k in NODE_DEFAULTS and v == NODE_DEFAULTS[k])}  # nor these
     if isinstance(d, list):
         return [strip_build_outputs(x) for x in d]

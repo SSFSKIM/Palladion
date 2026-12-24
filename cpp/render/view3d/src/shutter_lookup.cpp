@@ -254,8 +254,8 @@ void record(RecordContext& c, bool shapes) {
       put_record(*e, c.pipelines[CsRefs], refs + v * kGivenRef, p);
     }
     for (U k = 0; asked.several && k < overlays; ++k) {
-      const OverlayPush p{refs + (kViews + 1) * kGivenRef + k * kOverlayRef, by.address(SlotRef::input(Overlay, std::int32_t(k), regions::OverlayPixels)),
-                          by.address(SlotRef::input(Overlay, std::int32_t(k), regions::OverlayTiles))};
+      const OverlayPush p{refs + (kViews + 1) * kGivenRef + k * kOverlayRef, by.overlay(Overlay, k, regions::OverlayPixels),
+                          by.overlay(Overlay, k, regions::OverlayTiles)};
       e->dispatch(c.pipelines[CsOverlays], &p, sizeof p, 1);
     }
     e->end();
@@ -270,8 +270,8 @@ void record(RecordContext& c, bool shapes) {
     p.overlays = refs + (kViews + 1) * kGivenRef;
     p.varied = by.address(SlotRef::own(Varied));
   } else {
-    p.overlay = by.address(SlotRef::input(Overlay, 0, regions::OverlayPixels));
-    p.over = by.address(SlotRef::input(Overlay, 0, regions::OverlayTiles));
+    p.overlay = by.overlay(Overlay, 0, regions::OverlayPixels);
+    p.over = by.overlay(Overlay, 0, regions::OverlayTiles);
   }
   p.picture = by.handle(SlotRef::output());
   const U one = one_light(c.frame) ? CsOne : 0;

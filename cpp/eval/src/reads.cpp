@@ -12,6 +12,7 @@
 
 #include "palladion/eval/properties.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/shaders.h"
 #include "node_marks.h"
 #include "scene_impl.h"
 
@@ -921,6 +922,10 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       waits_for(geometry(i), prop(i, S::PropertyId::Choice));
     if (uses_paint(*comp->nodes()->Get(i))) {
       waits_for(gradient(i), geometry(i));
+      if (const std::uint32_t shader = material_of(*comp->nodes()->Get(i)); shader < count && comp->nodes()->Get(shader)->kind_as_Shader())
+        for (const std::uint32_t s : shaders_of(*comp, shader))
+          for (const std::uint32_t c : children[s])
+            if (comp->nodes()->Get(c)->kind_as_ShaderValue()) waits_for(gradient(i), prop(c, S::PropertyId::ShaderElement));
       for (const S::PaintUse* use : paint_uses(*comp->nodes()->Get(i))) {
         if (use->node() >= count) continue;  // validation refuses it
         if (comp->nodes()->Get(use->node())->kind_as_ImagePaint() || comp->nodes()->Get(use->node())->kind_as_SoftPicture())
@@ -969,6 +974,13 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
         if (list >= count) continue;
         for (std::uint32_t c : children[list])
           for (S::PropertyId p : kStopProps) waits_for(gradient(i), prop(c, p));
+      }
+      if (const std::uint32_t e = edge_of(*comp->nodes()->Get(i)); e < count) {
+        wait(gradient(i), e, kEdgeProps);
+        for (std::uint32_t c : children[e])
+          if (comp->nodes()->Get(c)->kind_type() == S::NodeKind::EdgePlace) wait(gradient(i), c, kEdgePlaceProps);
+        if (const std::uint32_t list = stops_of(*comp->nodes()->Get(e)); list < count)
+          for (std::uint32_t c : children[list]) wait(gradient(i), c, kStopProps);
       }
       if (const S::Path2D* path = comp->nodes()->Get(i)->kind_as_Path2D())
         each_drawing(*path, [&](const auto& drawing) {

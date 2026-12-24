@@ -42,7 +42,7 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   using K = S::LightKind;
   constexpr const ir::DiagnosticCode &kLines = ir::code("SURFACE_LINES_INVALID"), &kLight = ir::code("LIGHT_INVALID");
   bool ok = true;
-  std::int64_t environment = -1, sky = -1, fill = -1;  // the first of each
+  std::int64_t environment = -1, sky = -1, fill = -1, pictured = -1;  // the first of each
   each_node(pkg, [&](std::uint32_t i, const S::Node& n) {
     const auto wrong = [&](const ir::DiagnosticCode& code, const std::string& what) {
       refuse(d, code, pkg, i, what);
@@ -72,8 +72,7 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     } else if (l->width() != 0 || l->height() != 0 || l->two_sided()) {
       wrong(kLight, "states a size or a second side, which a Rectangle has and " + name + " has not");
     }
-    if (!l->casts_shadows() && kind != K::Directional && kind != K::Rectangle)
-      wrong(kLight, "states casts_shadows, which a Directional light and a Rectangle have and " + name + " has not");
+    if (!l->casts_shadows() && kind == K::Fill) wrong(kLight, "is a Fill that states casts_shadows: what is near darkens every one");
     const S::Vec3* c = l->mean_color();
     const S::Vec3* middle = l->middle();
     if (l->automatic()) {
@@ -88,6 +87,8 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (l->picture()) {
       if (kind != K::Environment) wrong(kLight, "has a picture, which an Environment can have and " + name + " can not");
+      if (pictured >= 0) wrong(kLight, "is a second light with a picture; a scene has one, and node " + std::to_string(pictured) + " is it");
+      else pictured = i;
       if (const auto* caps = l->caps()) {
         if (caps->size() > ir::kMostSkyCaps)
           wrong(kLight, "leaves " + std::to_string(caps->size()) + " spots of its picture to lamps, and " + std::to_string(ir::kMostSkyCaps) + " are the most");

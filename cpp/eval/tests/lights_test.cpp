@@ -258,6 +258,32 @@ TEST(Lights, WhatThingsSendOnOfTheSkyIsAFill) {
   EXPECT_FLOAT_EQ(of(*fill.lean()->Get(0))[2], float(-kFillLean * sent / (sent + kSkySentOn)));
 }
 
+// One that casts no shadows is what is stated, and there is no fill, by which alone a frame is darkened; but beside a fill,
+// where both are.
+TEST(Lights, ASkyThatCastsNoShadowsIsWholeUnlessTheSceneHasAFill) {
+  for (const auto kind : {K::Sky, K::Environment})
+    for (const bool filled : {false, true}) {
+      Package s;
+      stage(s);
+      const auto n = s.light(0, kind);
+      s.base(n, P::LightColor, constant({0.4, 0.62, 1}));
+      s.base(n, P::Illuminance, constant({2}));
+      if (kind == K::Sky) s.base(n, P::HorizonColor, constant({0.72, 0.84, 1})), s.base(n, P::GroundColor, constant({0.1, 0.2, 0.3}));
+      light_of(s, n).casts_shadows = false;
+      if (filled) s.base(s.light(0, K::Fill), P::Illuminance, constant({0}));
+      const auto b = build(s);
+      ASSERT_TRUE(b);
+      const auto bytes = frame(*b);
+      const S::Tier1Section& t = *root(bytes).tier1();
+      ASSERT_EQ(t.fill() != nullptr, filled);
+      if (filled) continue;
+      const S::SkyValue& sky = *t.sky()->values()->Get(0);
+      EXPECT_EQ(of(sky.overhead()), (Floats{0.8f, 1.24f, 2}));
+      EXPECT_EQ(of(sky.horizon()), (kind == K::Sky ? Floats{1.44f, 1.68f, 2} : Floats{0.8f, 1.24f, 2}));
+      EXPECT_EQ(of(sky.ground()), (kind == K::Sky ? Floats{0.2f, 0.4f, 0.6f} : Floats{0.8f, 1.24f, 2}));
+    }
+}
+
 TEST(Lights, InkThrowsNoShadowWhateverHoldsIt) {
   Package s;
   stage(s);
@@ -317,7 +343,7 @@ TEST(Lights, WhatIsWrongWithALightIsRefusedByName) {
       {K::Fill, set(&S::LightT::two_sided, true), "a second side"},
       {K::Rectangle, set(&S::LightT::height, 0.0), "both finite and above 0"},
       {K::Rectangle, set(&S::LightT::width, nan), "both finite and above 0"},
-      {K::Environment, set(&S::LightT::casts_shadows, false), "states casts_shadows"},
+      {K::Fill, set(&S::LightT::casts_shadows, false), "states casts_shadows"},
       {K::Sky, set(&S::LightT::automatic, true), "only a Fill can be"},
       {K::Fill, set(&S::LightT::automatic, true), "without the surfaces' mean colour"},
       {K::Fill, set(&S::LightT::area, 3.0), "and is none"},

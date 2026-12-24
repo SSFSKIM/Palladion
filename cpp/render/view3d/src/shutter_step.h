@@ -9,6 +9,7 @@
 
 #include "palladion/graph/exec.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/shutter.h"
@@ -19,7 +20,7 @@ using U = std::uint32_t;
 using Address = std::uint64_t;
 
 inline constexpr U kViews = 2;
-inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kKinds = 5, kLists = 2 * 2;  // lists a tile: of layer and view, near and far
+inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kKinds = 7, kLists = 2 * 2;  // lists a tile: of layer and view, near and far
 // MotionLists: `kLists` lists a tile, then `kOwn` lists of a tile's own.
 inline constexpr Address kOwn = 2 * kViews;
 inline constexpr U kGeneral = 2, kGlass = 3;  // the kinds of tile that search
@@ -45,7 +46,7 @@ struct Push {
   Address picture = 0;
 };
 struct OverlayPush { Address to = 0, pixels = 0, tiles = 0; };
-inline constexpr U kUnder = 8, kDisplayGlass = 16, kKept = 64;  // flags
+inline constexpr U kUnder = 8, kDisplayGlass = 16, kKept = 64, kCards = 128;  // flags
 // A given view's ViewRef.
 struct GivenRef {
   float at = 0, from = 0, until = 0, none = 0;
@@ -175,17 +176,24 @@ CopiedChunks copied_chunks(const graph::RecordContext&, const gpu::PassEncoder&)
 /// Bytes of the table that record_shapes writes: where the meshes are.
 Address shape_meshes(const FrameData&);
 
-/// A pass's uses by what they name.
+/// A pass's slots by their names: one that it doesn't name, or that isn't there, fails the recording (RecordContext::use).
 struct Named {
   const graph::RecordContext& c;
   gpu::PassEncoder* e = nullptr;
-  U use(graph::SlotRef s) const {
-    const auto it = std::ranges::find(c.tmpl.uses, s, &graph::UseTemplate::slot);
-    const auto i = std::size_t(it - c.tmpl.uses.begin());
-    return it == c.tmpl.uses.end() || c.uses[i].empty() ? ~0u : c.uses[i][0];
+  U use(graph::SlotRef s) const { return c.use(s); }
+  Address address(graph::SlotRef s) const { return c.address(*e, s); }
+  Address handle(graph::SlotRef s) const { return c.handle(*e, s); }
+  /// For a block that many passes push: 0 where this one doesn't name the slot. That its kernel doesn't read it either,
+  /// nothing here checks.
+  Address if_named(graph::SlotRef s) const { return c.names(s) ? address(s) : 0; }
+  /// Of an element of `port`, an overlay in a pass that shows it: its pixels, or 0 where it is empty, and with them the tiles
+  /// of a tiled one.
+  Address overlay(U port, U element, U component) const {
+    const auto of = [&](U k) { return graph::SlotRef::input(port, std::int32_t(element), k); };
+    if (c.nodes.front()->inputs[port].size() <= element || (component == regions::OverlayTiles && !c.names(of(component)))) return 0;
+    const graph::SlotAsk maybe{.may_be_missing = true};
+    return component != regions::OverlayTiles || c.use(of(regions::OverlayPixels), maybe) == c.kNoUse ? c.address(*e, of(component), maybe) : address(of(component));
   }
-  Address address(graph::SlotRef s) const { const U u = use(s); return u == ~0u ? 0 : e->address(u); }
-  Address handle(graph::SlotRef s) const { const U u = use(s); return u == ~0u ? 0 : e->handle(u); }
 };
 
 }  // namespace palladion::render::view3d::shutter_step

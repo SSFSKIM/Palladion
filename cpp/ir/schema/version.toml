@@ -46,7 +46,9 @@
 #     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
 #     world and Draw2D.brightness.
 # 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
-# 56: copies of what a node's children draw, one for each row of a table: Copies.
-# 57: a picture as the sky: Light.picture, unseen and caps, and pictures of linear light in 16-bit floats (ImageData.halves).
-version = 57
-fingerprint = "6537c7e723bc02ca199ed5e094a2af75c3122d2b65a0a596a33b42851e0469a4"
+# 56: a fill's edge: Edge and its EdgePlaces (EdgeSoftness, Grain), Path2D.edge; LinearGradient.grain, RadialGradient.grain.
+# 57: copies of what a node's children draw, one for each row of a table: Copies.
+# 58: a surface's material by a shader: ShaderPoint.SurfaceMaterial and Surface.shader.
+# 59: a picture as the sky: Light.picture, unseen and caps, and pictures of linear light in 16-bit floats (ImageData.halves).
+version = 59
+fingerprint = "10399ecb0d5a933db1960d8755577fac945a832dcaf2e8f7f10a39cdb053e920"

@@ -28,6 +28,8 @@ inline constexpr std::uint32_t kFlagColoured = 1u << 10;
 inline constexpr std::uint32_t kFlagMore = 1u << 11;
 // Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the first of its entries.
 inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 12;
+// Of a look without entries, whose first one has that place: a package's shader gives its material (images.slang, wearsShader).
+inline constexpr std::uint32_t kWearsShader = 1u << kFirstImageFrom;
 inline bool says_more(const scene::Draw3& d) {
   return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
 }
@@ -303,8 +305,11 @@ using Pictured = std::function<CardRead(std::uint32_t card)>;
 // `kept`: for each of the scene's runs, kKeptPlaces and kKeptLooks; none: neither of any.
 PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&,
                           std::shared_ptr<const DrawList> list = nullptr, const Pictured& = {}, std::span<const std::uint8_t> kept = {});
-// A card's plane to clip, column-major, at the first step.
-std::array<double, 16> card_clip(const scene::FrameDescription&, std::size_t card, std::uint32_t width, std::uint32_t height);
+// To clip, column-major, at a step: a card's plane, and what a draw's points are given in.
+std::array<double, 16> card_clip(const scene::FrameDescription&, std::size_t card, std::uint32_t width, std::uint32_t height, std::uint32_t step);
+// Of a frame described at two moments, at any other: `sixteenths` of the shutter after its start (scene::Between).
+std::array<double, 16> card_clip_at(const scene::FrameDescription&, std::size_t card, std::uint32_t width, std::uint32_t height, double sixteenths);
+std::array<double, 16> draw_clip(const scene::FrameDescription&, std::uint32_t draw, std::uint32_t width, std::uint32_t height, std::uint32_t step);
 
 // Optional, per preparation worker. Remembers decoded outlines by content hash across calls.
 // A PreparedView owns its data independently of the cache, description and resource bytes.

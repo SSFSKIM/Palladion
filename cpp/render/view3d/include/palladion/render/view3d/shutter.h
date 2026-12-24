@@ -29,7 +29,8 @@
 // classes). Over what stands still that is the picture of plain steps, sample for sample. Over what moves, the light of a
 // step is one value a pixel.
 //
-// Transparent surfaces and cards are each view's layer of their own (glass_step.h): their light, what they take of the light
+// Cards that are read as pictures are in no view: where one lies is known at every moment, so the pixels ask them there
+// (moment_step.h). Transparent surfaces and cards drawn from their paths are each view's layer of their own (glass_step.h): their light, what they take of the light
 // behind them, and the nearest one's motion and nearness, by which the whole layer goes at a pixel. So behind a thin leg of
 // a table a faint line may show in glass, and of two panes at one pixel that move differently the farther one's edge is
 // blurred as the nearer one is. A surface given as a formula that changes its shape is drawn once more in each view for
@@ -38,6 +39,7 @@
 // Its picture is another one than engine.composite's, so it is a kind with keys of its own, and a builder asks for it by
 // the frame's description alone (graph::TodayRoots::two_views, shutter_draws).
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -114,13 +116,20 @@ enum ShutterViewComponent : std::uint32_t { ViewTiles, ViewNear, ViewMotion, Vie
 /// Whether the node draws the frame at this size: no more draws and cards than kCodedDraws, a picture of no more tiles than
 /// one dispatch takes, and under overlays that differ one of at most about 8,000 px a side.
 bool shutter_draws(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
+/// The steps of the two views, of a description with so many.
+std::array<std::uint32_t, 2> shutter_steps(std::uint32_t steps);
+/// How a view of a step keeps depths in halves: draw_code.slang's `range`. Of one that begins at the eye, as fine as one
+/// 10,000 times as long as it is far away.
+float depth_range(const scene::View&, std::uint32_t step);
+
 /// The kind and its implementation. After regions::register_composite, whose picture and overlay forms it uses. On
 /// VulkanCore alone, until it has been timed on a Mac. `fits`: how many motions a tile is given before it takes them
 /// again in an order that does not depend on timing; fewer than the default only in a test. `under`: whether
 /// what both views hide is looked up too; false only where a test or a timing asks what that is worth.
+/// `cards`: with what draws frames whose cards are read as pictures (after the 2D function's layers).
+void register_shutter(graph::Registry&, std::uint32_t fits = 64, bool under = true, bool cards = false);
 /// The most pixels past the picture's edges that a view of a moving shutter reaches.
 std::uint32_t most_margin(std::uint32_t height);
-void register_shutter(graph::Registry&, std::uint32_t fits = 64, bool under = true);
 /// The four other kinds and engine.surfaces.under.wide; after register_shutter, register_surfaces and
 /// register_lit. The same `fits`.
 void register_shutter_lookup(graph::Registry&, std::uint32_t fits = 64);

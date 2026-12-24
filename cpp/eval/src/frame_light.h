@@ -52,7 +52,9 @@ inline constexpr double kFillHue = .25;
 inline constexpr double kFillLean = .5;
 
 /// What stands in the way of the light from all round sends some of it on: this much, of its own colour. So this much of a sky
-/// or an environment is a fill, which near things darken and a room does not shut out, and the rest is as open as the sky is.
+/// or an environment that casts shadows is a fill, which near things darken and a room does not shut out, and the rest is as
+/// open as the sky is. Where neither casts and the scene has no fill, all of it is the sky's and nothing darkens it: only a
+/// frame with a fill is darkened (cpp/scene's lit_around).
 inline constexpr double kSkySentOn = .5;
 
 inline double luminance(const std::array<double, 3>& v) { return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; }
@@ -99,7 +101,7 @@ class LightSteps {
       if (const auto kind = e.nodes[i].light; kind == Kind::Directional || kind == Kind::Rectangle)
         lamps_.push_back({i, {}});
       else
-        around_.push_back(i);
+        around_.push_back(i), darkened_ = darkened_ || kind == Kind::Fill || e.nodes[i].casts_shadows;
   }
 
   /// The next step: `node(i)` is the EvaluatedNode of i at it, `world(i)` its world transform, `origin` the view's.
@@ -176,7 +178,7 @@ class LightSteps {
     // Its mean over all ways: the upper half's is halfway between the horizon and overhead.
     std::array<double, 3> sent{};
     for (std::size_t k = 0; k < 3; ++k) {
-      sent[k] = kSkySentOn * ((even[k] + horizon[k]) / 2 + ground[k]) / 2;
+      sent[k] = !darkened_ ? 0 : kSkySentOn * ((even[k] + horizon[k]) / 2 + ground[k]) / 2;
       for (auto* part : {&even, &horizon, &ground}) (*part)[k] = std::max((*part)[k] - sent[k], 0.0);
       fill[k] = fill[k] + sent[k];
     }
@@ -212,6 +214,7 @@ class LightSteps {
   const SceneEvaluator::Impl& e_;
   std::vector<std::pair<std::uint32_t, std::vector<ir::LampValue>>> lamps_;
   std::vector<std::uint32_t> around_;  // skies, environments and fills
+  bool darkened_ = false;              // by what stands in its way
   std::vector<ir::SkyValue> sky_;
   std::vector<ir::FillValue> fill_;
   std::vector<ir::PictureValue> picture_;

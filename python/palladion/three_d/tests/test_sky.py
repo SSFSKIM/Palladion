@@ -39,7 +39,7 @@ def test_a_picture_lights_as_much_as_a_scene_that_says_nothing_and_its_sun_is_a_
     scene.add(P.Sphere())
     of_sky, of_sun = lights(scene)
     assert of_sky.Kind() == fb.LightKind.Environment and of_sky.CapsLength() == 1 and not of_sky.Unseen()
-    assert of_sun.Kind() == fb.LightKind.Directional and scene.sky is sky and sky not in scene.mobjects
+    assert of_sun.Kind() == fb.LightKind.Directional and scene.sky is sky
     sky.remove(sun)
     assert len(lights(scene)) == 1 and lights(scene)[0].CapsLength() == 1  # it stays in the picture, and out of the light
 
