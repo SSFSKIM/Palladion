@@ -33,7 +33,7 @@ struct AirShot {
   bool ortho = false;
   U width = 160, height = 90;
 };
-constexpr double kEye = 9, kFov = .9, kFar = 100, kOrtho = 8;
+constexpr double kEye = 9, kFov = .9, kFar = 100, kOrtho = 8.1;  // so that no cube ends right at a sample
 const scene::Vec3 kBackground{.13f, .27f, .41f};
 
 // The unit shape to the world: scaled by `s` along its axes, turned about y, at `at`.

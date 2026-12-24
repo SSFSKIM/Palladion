@@ -465,6 +465,7 @@ class Writer {
   std::shared_ptr<const StopList> kept_list(std::shared_ptr<const StopList> list);
   std::shared_ptr<const Rest> at_rest(const eval::EvaluatedPaint& g, const std::array<double, 2>* q0);
   std::optional<Card> card(const Scene& s0, std::uint32_t root);
+  std::optional<Density> density(const Scene& s0, std::uint32_t i);
   std::shared_ptr<const View> view(const Scene3& scene3) const;
   /// The overlay of scene k in paint order: resident records by reference to the generation's
   /// slots, a varying node's by reference to its kept block. The walk with D19 (a frame with inexact
@@ -563,12 +564,13 @@ class Writer {
     bool still = false;  // Card::still, with FrameContext::layers
   };
   std::vector<Placed> cards3_;  // parallel to scene3_'s cards
+  std::vector<std::uint32_t> airs3_;  // the nodes of scene3_'s densities, whose poses are taken step by step
   std::vector<CameraStep> camera_steps_;
-  bool shows3_ = false;  // a 3D draw or a card
+  bool shows3_ = false;  // a 3D draw, a card or a density
   float exposure_ = 0;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the opening
   bool effects_finite_ = true;
-  std::optional<eval::LightSteps> light_;  // a frame with a 3D draw or card: its light, step by step
+  std::optional<eval::LightSteps> light_;  // a frame that shows3_: its light, step by step
   std::vector<std::optional<EvaluatedScene>> own_full_;  // full_node's, by scene, when the frame lends none
   std::vector<std::uint32_t> chain_;  // exact_values' scratch: a node and its ancestors below the group
   mutable std::vector<std::uint32_t> below_chain_;  // width_below_group's scratch, the same

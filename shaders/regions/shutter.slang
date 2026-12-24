@@ -220,10 +220,10 @@ bool alike(uint view, uint layer, uint tile) {
 static const uint kSees = 1u << 20u;
 static const uint STILL = 0u, PLAIN = 1u, GENERAL = 2u, GLASS = 3u;
 #ifdef SHUTTER_AIR
-// The frame's air over the whole shutter lies behind the parameters. Of a tile where what lies in it goes by, or where
-// surfaces go by before or behind it, five bits say how often in the shutter a pixel asks; such tiles have queues of their
-// own: first all arguments, then all tiles, each of the others' and then theirs. A picture's kernel gets the queue from
-// kQueueHead before its tiles.
+// The frame's air over the whole shutter lies behind the parameters. Tiles with something in their air, or from whose
+// neighbours a surface may come that a view has seen through some, have queues of their own: first all arguments, then all
+// tiles, each of the others' and then theirs. A picture's kernel gets the queue from kQueueHead before its tiles. Where the
+// air goes by, or surfaces do before or behind it, five bits more say how often in the shutter a pixel asks.
 AirHead* theAir() { return (AirHead*)(g.p + 1); }
 static const uint kAsks = 21u;
 uint asksOf(uint tile) { return g.kinds[tile] >> kAsks & 31u; }
@@ -276,7 +276,7 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
     g.kinds[tile] = code;
     uint kind = still && !see ? STILL : plain ? PLAIN : see ? GLASS : GENERAL;
 #ifdef SHUTTER_AIR
-    if (asks != 0u) kind += kKinds;
+    if (asks != 0u || airIn(theAir(), tile)) kind += kKinds;
 #endif
     uint at;
     InterlockedAdd(g.queue[4u * kind], 1u, at);
@@ -766,10 +766,18 @@ void sharp<let glass : bool>(uint2 xy, OverlayRec ov, out float4 ow, out float3 
             s = ow.xyz;
             ow.xyz = (1.0 - ow.w) * float3(g.tables[0], g.tables[1], g.tables[2]);
         } else s = r.sharpS.Load(int3(xy, 0)).xyz;
-    } else if (listed || oneLight() || ov.a > 0.0) under(samplesOf<glass>(xy), ov, ow, s);
+    }
+#ifdef SHUTTER_AIR
+    else if (listed || ov.a > 0.0) under(samplesOf<glass>(xy), ov, ow, s);  // which ask for each sample
+#else
+    else if (listed || oneLight() || ov.a > 0.0) under(samplesOf<glass>(xy), ov, ow, s);
+#endif
     else {
         ow = r.ow.Load(int3(xy, 0));
         s = r.s.Load(int3(xy, 0)).xyz;
+#ifdef SHUTTER_AIR
+        apart(ow, s);
+#endif
     }
 }
 

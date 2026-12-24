@@ -57,6 +57,17 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         wrong(kLines, "has lines whose colour or opacity is outside [0, 1]");
       if (!(l.width() > 0) || !std::isfinite(l.width())) wrong(kLines, "has lines whose width is not a finite number above 0");
     }
+    if (const S::Density* a = n.kind_as_Density()) {
+      const ir::DiagnosticCode& kDensity = ir::code("DENSITY_INVALID");
+      const bool halo = a->kind() == S::DensityKind::Halo, haze = a->kind() == S::DensityKind::Haze;
+      if (a->kind() > S::DensityKind::MAX) wrong(kDensity, "is a Density of no kind");
+      if (halo && (!(a->core() > 0) || !std::isfinite(a->core()))) wrong(kDensity, "is a Halo whose core is not a finite number above 0");
+      if (!halo && a->core() != S::DensityT().core) wrong(kDensity, "states a core, which only a Halo has");
+      if (!(a->height() >= 0) || !std::isfinite(a->height())) wrong(kDensity, "has a height that is not a finite number of at least 0");
+      if (!haze && a->height() != 0) wrong(kDensity, "states a height, which only a Haze has");
+      if (haze && !a->covers()) wrong(kDensity, "is a Haze that covers nothing");
+      return;
+    }
     const S::Light* l = n.kind_as_Light();
     if (!l) return;
     const K kind = l->kind();

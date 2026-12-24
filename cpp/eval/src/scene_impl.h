@@ -532,6 +532,11 @@ struct NodePrep : SourcePrep {
     std::array<double, 3> color{};
     double area = 0;
   } surfaces;  // a Fill's
+  struct {
+    S::DensityKind kind = S::DensityKind::Ball;
+    bool covers = false;
+    float core = 0, height = 0;
+  } density;  // a Density's
 
   bool draws_2d() const {
     return kind == S::NodeKind::Path2D || kind == S::NodeKind::Text || kind == S::NodeKind::Equation ||
@@ -929,7 +934,9 @@ struct SceneEvaluator::Impl {
   bool pictures = false;
   /// The scene has effects (Composition.effects), which none holds either.
   bool effects = false;
-  bool has_snapshots() const { return !pictures && !effects; }
+  /// It has a Density, which none holds either.
+  bool densities = false;
+  bool has_snapshots() const { return !pictures && !effects && !densities; }
   // Scenes the computations of captures.h run their steps in, reused: a free one
   // has every node blank and no read taken.
   struct Scratch {

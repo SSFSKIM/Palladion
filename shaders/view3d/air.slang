@@ -77,12 +77,12 @@ AirFragment throughFragment(Air a, float3 colour, bool display, float opacity) {
 
 float airDistance(AirHead* air, float z) { return air->perspective != 0u ? air->depth.y / (z - air->depth.x) : (z - air->depth.x) / air->depth.y; }
 
-// A row at the time t of the shutter, whose moments lie at 0, 1 / moments and so on: linear between two of them, and past
-// the last.
+// A row at the time t of the shutter, whose moments stand in the middle of its equal parts: linear between two of them, and
+// before the first and past the last.
 AirRow airRow(AirRow* rows, uint moments, float t) {
 #ifdef AIR_MOMENTS
     if (moments > 1u) {
-        const float x = t * float(moments), low = clamp(floor(x), 0.0, float(moments) - 2.0), f = x - low;
+        const float x = t * float(moments) - 0.5, low = clamp(floor(x), 0.0, float(moments) - 2.0), f = x - low;
         AirRow a = rows[uint(low)];
         const AirRow b = rows[uint(low) + 1u];
         a.p = lerp(a.p, b.p, f), a.px = lerp(a.px, b.px, f), a.py = lerp(a.py, b.py, f), a.d = lerp(a.d, b.d, f);
@@ -243,6 +243,12 @@ void samplesInAir<S : AirSamples>(AirHead* air, float2 place, float s[4], inout 
 }
 
 #ifdef AIR_MOMENTS
+bool airIn(AirHead* air, uint tile) {
+    const uint words = airWords(air);
+    uint any = 0u;
+    for (uint w = 0; w < words; ++w) any |= airBits(air)[words * tile + w];
+    return any != 0u;
+}
 // Of a tile: how often what lies in its air passes by its own width while the shutter is open, and one over that width, px.
 float2 airPace(AirHead* air, uint tile) {
     const uint v = airBits(air)[airWords(air) * air->across * air->down + tile];

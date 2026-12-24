@@ -47,7 +47,7 @@ enum PropertyId : ushort {
   Metalness = 13,     // 1
   Roughness = 14,     // 1
   Emission = 15,      // 3: scene-linear radiance
-  LightColor = 16,    // 3: linear; a Sky's overhead
+  LightColor = 16,    // 3: linear; a Sky's overhead; of a Density, the light it adds or covers with
   Illuminance = 17,   // 1: lux of a Directional light; of an Environment, a Sky and a Fill, what multiplies their colours
   VerticalFov = 18,   // 1: radians (perspective camera)
   OrthoHeight = 19,   // 1: metres (orthographic camera)
@@ -110,6 +110,7 @@ enum PropertyId : ushort {
   LightGain = 50,     // 1: of a FormLamp and of a FormLight, multiplied: how strong it is before `cut`. Base 1
   LightAt = 51,       // 1: of a FormLight, where between -1 and 1 its border lies (FormPaint's q)
   LightSoftness = 52, // 1: of a FormLight, how wide that border is, in q. Below 0 counts as 0
+  Strength = 53,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -1095,6 +1096,27 @@ table Light {
   area:double (id: 8);
 }
 
+/// What lies in the air of a 3D scene and has no surface: light, which adds its LightColor to whatever is seen through it, or
+/// mist, which covers that in its colour. Each is a simple shape in its node's own space, whose sum along any line of sight a
+/// formula gives, so nothing of it is sampled:
+/// Ball: within the unit ball, (1 - r^2)^2 at the distance r from its middle. A soft glow, a puff of a cloud.
+/// Halo: there too, 1 / (r^2 + core^2) less its value at the rim: the light round a lamp of the radius `core`.
+/// Haze: everywhere. With a height, as thick at the node's place and below it, and thinning above along its local +Z, to
+/// 1 / e at that height.
+enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2 }
+
+/// It is scene light, unless its domain is DisplayReferred: then its colour is what is shown. A light's colour, times
+/// Strength times Opacity, is what a line of sight through its whole middle gets; what is DisplayReferred adds as the blend
+/// mode Screen does. A mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
+/// were Strength times as thick; a Haze is Strength thick for each metre, times Opacity.
+/// It casts no shadow, nothing casts one on it, and no 2D content is under it.
+table Density {
+  kind:DensityKind (id: 0);
+  covers:bool (id: 1);     // a mist; a Haze always
+  core:double = 0.1 (id: 2);  // Halo: over 0
+  height:double (id: 3);   // Haze: metres, or 0: as thick everywhere
+}
+
 /// How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
 /// they are to whoever reads them.
 enum ColumnKind : ubyte {
@@ -1172,6 +1194,7 @@ union NodeKind {
   SubdivMesh, VolumeField, PointSplatCloud, ImplicitExpr, Sliced4D, SpaceDescriptor, AudioStemNode,
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
+  Density,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that

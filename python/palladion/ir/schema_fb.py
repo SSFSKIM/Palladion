@@ -230,6 +230,7 @@ class PropertyId(object):
     LightGain = 50
     LightAt = 51
     LightSoftness = 52
+    Strength = 53
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -455,6 +456,19 @@ class Projection(object):
     Orthographic = 1
 
 
+# What lies in the air of a 3D scene and has no surface: light, which adds its LightColor to whatever is seen through it, or
+# mist, which covers that in its colour. Each is a simple shape in its node's own space, whose sum along any line of sight a
+# formula gives, so nothing of it is sampled:
+# Ball: within the unit ball, (1 - r^2)^2 at the distance r from its middle. A soft glow, a puff of a cloud.
+# Halo: there too, 1 / (r^2 + core^2) less its value at the rim: the light round a lamp of the radius `core`.
+# Haze: everywhere. With a height, as thick at the node's place and below it, and thinning above along its local +Z, to
+# 1 / e at that height.
+class DensityKind(object):
+    Ball = 0
+    Halo = 1
+    Haze = 2
+
+
 # How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
 # they are to whoever reads them.
 class ColumnKind(object):
@@ -508,6 +522,7 @@ class NodeKind(object):
     FormPaint = 32
     FormLight = 33
     RestMesh = 34
+    Density = 35
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -3863,8 +3878,8 @@ def FormLampEnd(builder):
 # pixel, times
 #   clamp(gain / (1 + (|lamp - P| / reach)^2) - cut, 0, 1)     and, unless both are 0,
 #   clamp((1 - n.z - rim_from) / (rim_to - rim_from), 0, 1).
-# PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite paints
-# the colour alone. It is a definition as a gradient is.
+# PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
+# paints the colour alone. It is a definition as a gradient is.
 class FormPaint(object):
     __slots__ = ['_tab']
 
@@ -4709,8 +4724,7 @@ class Path2D(object):
             return obj
         return None
 
-    # A RestMesh, for the paints whose unit is Rest. Several paths may name one. None on a path with a warp, or without a
-    # source.
+    # A RestMesh, for the paints whose unit is Rest: a WarpClip on such a path is refused. Several paths may name one.
     # Path2D
     def Rest(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
@@ -6736,6 +6750,81 @@ def LightAddArea(builder, area):
     builder.PrependFloat64Slot(8, area, 0.0)
 
 def LightEnd(builder):
+    return builder.EndObject()
+
+
+
+# It is scene light, unless its domain is DisplayReferred: then its colour is what is shown. A light's colour, times
+# Strength times Opacity, is what a line of sight through its whole middle gets; what is DisplayReferred adds as the blend
+# mode Screen does. A mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
+# were Strength times as thick; a Haze is Strength thick for each metre, times Opacity.
+# It casts no shadow, nothing casts one on it, and no 2D content is under it.
+class Density(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Density()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsDensity(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def DensityBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Density
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Density
+    def Kind(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # Density
+    def Covers(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # Density
+    def Core(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.1
+
+    # Density
+    def Height(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def DensityStart(builder):
+    builder.StartObject(4)
+
+def DensityAddKind(builder, kind):
+    builder.PrependUint8Slot(0, kind, 0)
+
+def DensityAddCovers(builder, covers):
+    builder.PrependBoolSlot(1, covers, 0)
+
+def DensityAddCore(builder, core):
+    builder.PrependFloat64Slot(2, core, 0.1)
+
+def DensityAddHeight(builder, height):
+    builder.PrependFloat64Slot(3, height, 0.0)
+
+def DensityEnd(builder):
     return builder.EndObject()
 
 

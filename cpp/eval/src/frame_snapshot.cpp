@@ -1531,6 +1531,11 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
                     "a FrameSnapshot holds no SoftPicture, ImagePaint, FieldPaint, FormPaint or paint at rest; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
+  if (impl_->densities) {
+    diagnostics.add(ir::code("DENSITY_INVALID"),
+                    "a FrameSnapshot holds no Density; the frame program (cpp/scene) describes this package's frames");
+    return std::nullopt;
+  }
   if (impl_->effects) {
     diagnostics.add(ir::code("SHADER_INVALID"),
                     "a FrameSnapshot holds no shader; the frame program (cpp/scene) describes this package's frames");

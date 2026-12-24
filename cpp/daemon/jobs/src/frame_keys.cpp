@@ -250,7 +250,7 @@ std::vector<std::int64_t> beats_of(const schema::ScenePackage& p) {
   return out;
 }
 
-// By the nodes alone: a Surface that states no other domain is in light, and so is a plane in the world that states it.
+// By the nodes alone: a Surface or a Density that states no other domain is in light, and so is a plane in the world that states it.
 bool light_of(const schema::ScenePackage& p) {
   const auto* nodes = p.composition() ? p.composition()->nodes() : nullptr;
   if (!nodes) return false;
@@ -259,7 +259,7 @@ bool light_of(const schema::ScenePackage& p) {
   for (const schema::Node* n : *nodes) {
     const bool inherits = n->domain() == Inherit && n->parent() >= 0 && std::size_t(n->parent()) < domain.size();
     domain.push_back(inherits ? domain[std::size_t(n->parent())] : n->domain());
-    if (n->kind_type() == schema::NodeKind::Surface ? domain.back() != DisplayReferred
+    if (n->kind_type() == schema::NodeKind::Surface || n->kind_type() == schema::NodeKind::Density ? domain.back() != DisplayReferred
                                                     : n->embedding() == schema::Embedding::PlanarInWorld && domain.back() == SceneReferred)
       return true;
   }
@@ -287,6 +287,7 @@ std::string loop_only(const schema::ScenePackage& package) {
     if (n.kind_as_Path2D() && eval::uses_paint(n))
       return it(i, " is painted by a gradient or a picture");
     if (const auto* s = n.kind_as_Surface(); s && s->maps() && s->maps()->size()) return it(i, " has an image on it");
+    if (n.kind_as_Density()) return it(i, " is light or mist in the air");
     if (n.properties())
       for (const schema::Property* p : *n.properties())
         if (p->id() == schema::PropertyId::LayerOpacity && !is_one(*p)) return it(i, fades);

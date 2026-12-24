@@ -537,10 +537,11 @@ struct OpenedScene::Impl {
   detail::EvaluatedScene resident;
   std::int64_t resident_time = 0;
 
-  // Tier 1's nodes, each in node order: the Surfaces in their parts, the cards' roots (a node may be both), and lights.
+  // Tier 1's nodes, each in node order: the Surfaces in their parts, the cards' roots (a node may be both), lights, and Densities.
   detail::Parts3 parts3;
   std::vector<std::uint32_t> card_roots;
   std::vector<std::uint32_t> lights;
+  std::vector<std::uint32_t> densities;
   /// The scene's shaders (shaders.h); null in one without effects.
   std::shared_ptr<const detail::ShaderPlan> shaders;
 

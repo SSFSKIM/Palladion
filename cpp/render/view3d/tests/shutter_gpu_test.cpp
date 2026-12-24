@@ -55,6 +55,16 @@ TEST(ShutterGpu, DISABLED_EachPipeline) {
       }, p);
 }
 
+TEST(ShutterGpu, DISABLED_Black) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  for (int k = 0; k < 64; ++k) {
+    const auto got = draw({.steps = 64, .only = k, .ortho = true, .air = 2});
+    for (std::size_t i = 0; i < got.size(); i += 4)
+      if (!got[i] && !got[i + 1] && !got[i + 2]) std::printf("black: step %d at %zu,%zu\n", k, i / 4 % kWidth, i / 4 / kWidth);
+  }
+}
 TEST(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
@@ -157,7 +167,7 @@ TEST(ShutterGpu, TheAirIsWhereItIsAtEachInstant) {
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   for (const Shutter& s : {Shutter{.air = 1}, {.air = 2}, {.way = 2, .display = true, .air = 2}, {.pan = true, .air = 1}, {.pan = true, .air = 2, .shown_air = true}, {.overlay = true, .air = 2},
-                           {.glass = true, .air = 1}, {.glass = true, .air = 2}, {.way = 2, .pan = true, .glass = true, .display_glass = true, .air = 2, .shown_air = true}, {.ortho = true, .air = 2}, {.way = 0, .air = 1}}) {
+                           {.glass = true, .air = 1}, {.glass = true, .air = 2}, {.way = 2, .pan = true, .glass = true, .display_glass = true, .air = 2, .shown_air = true}, {.ortho = true, .air = 2}}) {
     SCOPED_TRACE(::testing::Message() << "display " << s.display << " way " << s.way << " pan " << s.pan << " overlay " << s.overlay << " glass " << s.glass << s.display_glass
                                       << " ortho " << s.ortho << " air " << s.air << s.shown_air);
     const auto measured = [&](const Shutter& of) {

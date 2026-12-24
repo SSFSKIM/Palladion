@@ -202,6 +202,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
         d.pose.push_back(q);
       }
       if (s.air == 1) d.pose.resize(1);
+      static int number = 0; if (const char* e = std::getenv("PLD_ONLY_AIR")) if (number++ % 3 != std::atoi(e)) return;  // TEMP
       b.density(d);
     };
     air(Halo, false, {1.2f, .9f, .5f}, 1, .15f, [](float t) { return scene::Vec3{1.f - 1.2f * t, .4f, 1.f}; }, {1.6f, 1.6f, 1.6f}, s.shown_air);
