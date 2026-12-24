@@ -2,6 +2,7 @@
 // past flat things whose outlines say what they keep out.
 #include <random>
 
+#include "surfaces_here.h"
 #include "world.h"
 
 namespace palladion::render::sky::test {
@@ -9,11 +10,12 @@ namespace {
 namespace tk = gpu::testkit;
 using V = std::array<double, 3>;
 
-#define PLD_SKY_OPEN(dev)                          \
-  gpu::DeviceOptions dev##Options = tk::options(); \
-  dev##Options.rays = true;                        \
-  PLD_GPU_OPEN(dev, dev##Options);                 \
-  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+#define PLD_SKY_OPEN(dev)                           \
+  gpu::DeviceOptions dev##Options = tk::options();  \
+  dev##Options.rays = true;                         \
+  PLD_GPU_OPEN(dev, dev##Options);                  \
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts()); \
+  if (const auto why = view3d::test::surfaces_refusal(*dev); !why.empty()) GTEST_SKIP() << why;
 
 const view3d::raster_test::Meshes& meshes() {
   static const view3d::raster_test::Meshes m;
