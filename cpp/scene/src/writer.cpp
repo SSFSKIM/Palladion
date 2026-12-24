@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 #include "palladion/eval/curve_clip.h"
 #include "palladion/eval/lattice_lines.h"
@@ -29,6 +30,7 @@
 #include "palladion/scene/rest.h"
 #include "compare.h"
 #include "layers.h"
+#include "still.h"
 
 namespace palladion::scene::detail {
 
@@ -2946,67 +2948,85 @@ bool Writer::shares_run3(std::uint32_t x) const {
   return ctx_.held3[x].covers(ctx_.opens, times_.back()) || o_.parts3.holds(x, ctx_.opens, times_.back(), from, to);
 }
 
-const Stretch3* Writer::shared_run3(std::uint32_t x) {
-  if (ctx_.held3.empty()) return nullptr;
-  WorkerCounts& counts = *ctx_.counts;
-  const std::int64_t t0 = ctx_.opens, t1 = times_.back();
-  Stretch3& held = ctx_.held3[x];
+template <class T, class Holds, class Make>
+const Standing<T>* Writer::shared(Standing<T>& held, SharedStanding<T>& all, WorkerCounts::Shared& counts, std::int64_t t1, Holds&& holds, Make&& make) {
+  const std::int64_t t0 = ctx_.opens;
   if (held.covers(t0, t1)) {
-    ++counts.runs3_kept;
+    ++counts.kept;
     return &held;
   }
   std::int64_t from = 0, to = 0;
-  if (!o_.parts3.holds(x, t0, t1, from, to)) return nullptr;
-  Shared3& all = ctx_.resident->shared3[x];
-  std::shared_ptr<const Run3> run;
-  std::shared_ptr<const std::vector<Drawn3>> drawn3;
+  if (!holds(t0, t1, from, to)) return nullptr;
+  std::shared_ptr<const T> made;
   {
     std::lock_guard lock(all.mutex);  // one worker makes it, and the others that come wait for it
     if (!all.last.covers(t0, t1)) {
-      BlockArray<Draw3> draws;
-      std::vector<Drawn3> drawn;
-      const Parts3::Part& p = o_.parts3.parts[x];
-      draws.reserve(p.end - p.begin);
-      const Scene& sc = *scenes_[0];
-      std::vector<std::pair<Rows3, std::shared_ptr<const eval::RowWork>>> rows;
-      for (std::uint32_t k = p.begin; k < p.end; ++k) {
-        const std::uint32_t i = o_.parts3.nodes[k];
-        if (!node(sc, i).visible) continue;
-        std::optional<Draw3> d = draw3d(sc, i);
-        if (!d) continue;
-        d->model.push_back(pose(sc, i));
-        if (d->kind == Draw3::Kind::Kernel) kernel_slice(sc, i, d->kernel.params);
-        if (const std::int32_t over = prep(i).copied; over >= 0) {
-          auto at = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first.node == std::uint32_t(over); });
-          if (at == rows.end()) {
-            at = rows.insert(at, {rows3(sc, std::uint32_t(over)), nullptr});
-            at->first.places.step({sc.time, sc.reads});
-            at->second = std::make_shared<const eval::RowWork>(at->first.places.done());
-          }
-          auto c = copied(i, at->first);
-          c->places = at->second;
-          c->below = {mat4f(below(sc, i, std::uint32_t(over)))};
-          d->copied = std::move(c);
-        }
-        if (boxes_) drawn.push_back({i, node(sc, i).local_bounds});
-        draws.push_back(std::move(*d));
-      }
-      static std::atomic<std::uint64_t> serials{0};
-      all.last = {from, to, draws.empty() ? nullptr : make_run3(std::move(draws), {}, nullptr, ++serials),
-                  boxes_ ? std::make_shared<const std::vector<Drawn3>>(std::move(drawn)) : nullptr};
-      ++counts.runs3_made;
+      std::optional<std::shared_ptr<const T>> now = make();
+      if (!now) return nullptr;
+      all.last = {from, to, std::move(*now)};
+      ++counts.made;
     } else {
-      ++counts.runs3_found;
+      ++counts.found;
     }
-    run = all.last.run, drawn3 = all.last.drawn;
+    made = all.last.made;
   }
   // The worker's own hold on it, so that its frames count on a line no other worker writes (C12's rule).
-  held = {from, to, nullptr, std::move(drawn3)};
-  if (run) {
-    const Run3* at = run.get();
-    held.run = {std::make_shared<std::shared_ptr<const Run3>>(std::move(run)), at};
+  held = {from, to, nullptr};
+  if (made) {
+    const T* at = made.get();
+    held.made = {std::make_shared<std::shared_ptr<const T>>(std::move(made)), at};
   }
   return &held;
+}
+
+const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
+  if (ctx_.held3.empty()) return nullptr;
+  const auto holds = [&](std::int64_t t0, std::int64_t t1, std::int64_t& from, std::int64_t& to) { return o_.parts3.holds(x, t0, t1, from, to); };
+  return shared(ctx_.held3[x], ctx_.resident->shared3[x], ctx_.counts->runs3, times_.back(), holds, [&]() -> std::optional<std::shared_ptr<const Shown3>> {
+    BlockArray<Draw3> draws;
+    std::vector<Drawn3> drawn;
+    const Parts3::Part& p = o_.parts3.parts[x];
+    draws.reserve(p.end - p.begin);
+    const Scene& sc = *scenes_[0];
+    std::vector<std::pair<Rows3, std::shared_ptr<const eval::RowWork>>> rows;
+    for (std::uint32_t k = p.begin; k < p.end; ++k) {
+      const std::uint32_t i = o_.parts3.nodes[k];
+      if (!node(sc, i).visible) continue;
+      std::optional<Draw3> d = draw3d(sc, i);
+      if (!d) continue;
+      d->model.push_back(pose(sc, i));
+      if (d->kind == Draw3::Kind::Kernel) kernel_slice(sc, i, d->kernel.params);
+      if (const std::int32_t over = prep(i).copied; over >= 0) {
+        auto at = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first.node == std::uint32_t(over); });
+        if (at == rows.end()) {
+          at = rows.insert(at, {rows3(sc, std::uint32_t(over)), nullptr});
+          at->first.places.step({sc.time, sc.reads});
+          at->second = std::make_shared<const eval::RowWork>(at->first.places.done());
+        }
+        auto c = copied(i, at->first);
+        c->places = at->second;
+        c->below = {mat4f(below(sc, i, std::uint32_t(over)))};
+        d->copied = std::move(c);
+      }
+      if (boxes_) drawn.push_back({i, node(sc, i).local_bounds});
+      draws.push_back(std::move(*d));
+    }
+    static std::atomic<std::uint64_t> serials{0};
+    if (draws.empty()) return nullptr;
+    return std::make_shared<const Shown3>(Shown3{make_run3(std::move(draws), {}, nullptr, ++serials), std::move(drawn)});
+  });
+}
+
+const Standing<CardContent>* Writer::shared_card(const Scene& s0, std::size_t k) {
+  if (ctx_.held_cards.empty()) return nullptr;
+  const auto holds = [&](std::int64_t t0, std::int64_t t1, std::int64_t& from, std::int64_t& to) { return holds_over((*o_.card_times)[k].changes(), t0, t1, from, to); };
+  return shared(ctx_.held_cards[k], ctx_.resident->shared_cards[k], ctx_.counts->cards, ctx_.opens, holds, [&]() -> std::optional<std::shared_ptr<const CardContent>> {
+    const std::size_t refused = unresolved_.size();
+    auto made = card_content(s0, o_.card_roots[k]);
+    // One that no frame can show is each frame's own to refuse.
+    if (unresolved_.size() != refused || (made && !finite_draws(made->draws))) return unresolved_.resize(refused), std::nullopt;
+    return made;
+  });
 }
 
 void Writer::tier1_opening(const Scene& s0) {
@@ -3051,7 +3071,7 @@ void Writer::tier1_opening(const Scene& s0) {
   for (std::size_t k = 0; k < o_.card_roots.size(); ++k) {
     const std::uint32_t i = o_.card_roots[k];
     if (!node(s0, i).visible) continue;
-    if (auto c = card(s0, i)) {
+    if (auto c = card(s0, k)) {
       cards3_.push_back({i, {}, ctx_.layers && ctx_.layers->still_card(k, ctx_.frame)});
       t.cards.push_back(std::move(*c));
     }
@@ -3068,10 +3088,8 @@ void Writer::tier1_first() {
   for (Placed& p : cards3_) p.per_step.clear();
   camera_steps_.clear();
   for (Run& r : runs3_)
-    if (r.part >= 0 && !r.shared) {
-      const Stretch3* held = shared_run3(std::uint32_t(r.part));
-      r.shared = held->run, r.drawn = held->drawn.get();
-    }
+    if (r.part >= 0 && !r.shared)
+      if (const auto& shown = shared_run3(std::uint32_t(r.part))->made) r.shared = {shown, shown->run.get()}, r.drawn = &shown->drawn;
   shows3_ = !scene3_->cards.empty() || std::ranges::any_of(runs3_, &Run::shows);
   if (!shows3_) return;
   if (light_) light_->clear();
@@ -3147,7 +3165,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
       d.model = std::move(model);
       hasher.add(d, &r.leaves[j]);
     }
-    ++ctx_.counts->runs3_written;
+    ++ctx_.counts->runs3.written;
     ctx_.counts->draws3_written += r.draws.size();
   }
   hasher.finish();
@@ -3227,8 +3245,24 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   return d;
 }
 
-std::optional<Card> Writer::card(const Scene& s0, std::uint32_t root) {
+std::optional<Card> Writer::card(const Scene& s0, std::size_t k) {
   // At the opening; its plane per step and its leaf are added by tier1().
+  const std::uint32_t root = o_.card_roots[k];
+  Card c;
+  if (const Standing<CardContent>* held = shared_card(s0, k)) {
+    c.content = held->made;
+  } else if ((c.content = card_content(s0, root))) {
+    ++ctx_.counts->cards.written;
+    cards_finite_ = cards_finite_ && finite_draws(c.content->draws);
+  }
+  if (!c.content) return std::nullopt;
+  c.entity = prep(root).entity;
+  c.domain =
+      prep(root).domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::DisplayReferred : prep(root).domain;
+  return c;
+}
+
+std::shared_ptr<const CardContent> Writer::card_content(const Scene& s0, std::uint32_t root) {
   // Node i's transform in the frame of `root`: the locals from just below the root down to i,
   // composed (the identity for the root), never an inverse.
   auto in_card_frame = [&](std::uint32_t i) {
@@ -3243,15 +3277,10 @@ std::optional<Card> Writer::card(const Scene& s0, std::uint32_t root) {
     const eval::Mat4 frame = in_card_frame(i);
     draws(at(s0, i), ctx_.opens, content->draws, nullptr, kCard, &frame);  // s0 may be the resident scene, or the first step's
   });
-  ctx_.counts->records_made += content->draws.size();  // a card's content is written in every frame (D3)
-  if (content->draws.empty()) return std::nullopt;
+  ctx_.counts->records_made += content->draws.size();
+  if (content->draws.empty()) return nullptr;
   content->hash = card_content_hash(content->draws);
-  Card c;
-  c.entity = prep(root).entity;
-  c.domain =
-      prep(root).domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::DisplayReferred : prep(root).domain;
-  c.content = std::move(content);
-  return c;
+  return content;
 }
 
 // -- the view (Realizer::view) ---------------------------------------------------------------------
