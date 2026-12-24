@@ -92,6 +92,8 @@ struct Side {
     uint normal;    // octahedral, 16 bits an axis
     uint draw;      // 1 more than its number; 0: it asks nothing
     uint weight;    // halves: Asking's, and the lobe's width
+    uint lit;       // halves: what of a light of one from all sides the lobe gives, grey, and Asking::matte
+    uint pad;
 };
 // What one ray of a surface that asks has brought, for that surface and those about it.
 struct Ray {
@@ -583,6 +585,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             if (k == 0u && g.frame->over != 0u) {
                 Side s;
                 s.told = halves(v.told), s.depth = f.depth, s.normal = octahedral(v.s.normal, 16), s.draw = drawOf(SHADED, f.triangle) + 1u, s.weight = halves(float4(v.weight, v.s.width, 0.0, 0.0)).x;
+                s.lit = halves(float4(dot(lobeOf(v.s).reflected, float3(1.0 / 3.0)), v.matte, 0.0, 0.0)).x, s.pad = 0u;
                 g.sides[p.y * size().x + p.x] = s;
             }
             const Mirrors m = mirrorsOf(v.s, v.flat);
@@ -655,6 +658,20 @@ Heard gather(uint2 p, Surface f, Asking v, Mirrors m, bool all) {
     return h;
 }
 
+// `codes`: what it may be off by.
+void list(uint2 p, uint k, uint at, float codes) {
+    const float off = codes / max(g.frame->seen, 1e-3);
+    if (off < 1.0) return;
+    const uint times = uint(clamp(off * g.frame->rises, 1.0, float(g.frame->times)));
+    uint o;
+    InterlockedAdd(g.own[kCount], times, o);
+    const uint end = min(o + times, g.frame->list);  // where there is more the frame is drawn again
+    if (o >= end) return;
+    InterlockedMax(g.own[0], (end + 63u) / 64u);
+    for (uint n = 0; o + n < end; ++n) g.own[kOwnHead + 2u * (o + n)] = p.x | p.y << 16, g.own[kOwnHead + 2u * (o + n) + 1u] = k | n << 8;
+    g.listed[at] = o + 1u | end - o - 1u << kTimes;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csShare(uint3 id : SV_DispatchThreadID) {
@@ -674,17 +691,44 @@ void csShare(uint3 id : SV_DispatchThreadID) {
         const Heard h = gather(p, f, v, mirrorsOf(v.s, v.flat), false);
         // The even set is surer than as many rays thrown would be.
         keep(p, f.index, v, h);
-        const float off = offBy(v, h, 4.0) / max(g.frame->seen, 1e-3);
-        if (g.frame->own == 0u || (h.weight * h.weight > 4.0 * h.squares && off < 1.0)) continue;
-        const uint times = clamp(uint(off * g.frame->rises), 1u, g.frame->times);
-        uint o;
-        InterlockedAdd(g.own[kCount], times, o);
-        const uint end = min(o + times, g.frame->list);  // where there is more the frame is drawn again
-        if (o >= end) continue;
-        InterlockedMax(g.own[0], (end + 63u) / 64u);
-        for (uint n = 0; o + n < end; ++n) g.own[kOwnHead + 2u * (o + n)] = p.x | p.y << 16, g.own[kOwnHead + 2u * (o + n) + 1u] = k | n << 8;
-        g.listed[at] = o + 1u | end - o - 1u << kTimes;
+        if (g.frame->own == 0u || (k == 0u && g.frame->over != 0u)) continue;
+        if (h.weight * h.weight > 4.0 * h.squares) list(p, k, at, offBy(v, h, 4.0));
+        else list(p, k, at, 1e9);
     }
+}
+
+// What the means of a surface about a pixel are off by, taken together, and are: where all of a pixel's rays have missed what
+// is bright it does not know so, but those about it do. `apart` pixels lie between the ones that are asked.
+float2 offAbout(Kept* from, int2 p, uint draw, int apart, out float grey, out float near) {
+    const int2 all = int2(size());
+    float errors = 0.0, light = 0.0, seen = 0.0, count = 0.0;
+    near = 0.0;
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x) {
+            const int2 q = clamp(p + int2(x, y) * apart, 0, all - 1);
+            const uint j = uint(q.y * all.x + q.x);
+            if (g.sides[j].draw != draw) continue;
+            const Kept k = from[j];
+            const float e = f16tof32(k.off & 0xffffu);
+            errors += e * e, count += f16tof32(k.off >> 16), light += f16tof32(k.sent.y >> 16), near += asfloat(k.near), seen += 1.0;
+        }
+    grey = light / seen, near /= seen;
+    // As if one more ray had brought what all bring.
+    const float one = grey / max(count / seen, 1.0);
+    return float2(errors / seen, one * one);
+}
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csList(uint3 id : SV_DispatchThreadID) {
+    t = *(MirrorTable*)g.table;
+    if (any(id.xy >= size()) || g.frame->over == 0u) return;
+    const uint here = id.y * size().x + id.x;
+    const Side side = g.sides[here];
+    if (side.draw == 0u) return;
+    float grey, near;
+    const float2 off = offAbout(g.kept, int2(id.xy), side.draw, 3, grey, near);
+    const float2 lit = fromHalves(uint2(side.lit, 0u)).xy;
+    list(id.xy, 0u, here, 107.0 * sqrt(off.x + off.y) * lit.x * f16tof32(side.weight & 0xffffu) * pow(max(grey * lit.x + lit.y, .002), -.5833));
 }
 
 bool listedAt(uint n, out uint2 p, out Surface f, out uint time) {
@@ -750,19 +794,12 @@ void csOver(uint3 id : SV_DispatchThreadID) {
         const float pixel = v.perspective != 0.0 ? v.pixel * side.depth : v.pixel, lobe = kTurns * own.y;
         const float3 at = placeOf(int2(p), side.depth), normal = fromOctahedral(side.normal, 16);
         const float grey = f16tof32(o.sent.y >> 16);
-        float errors = 0.0, near = 0.0, seen = 0.0;
-        for (int y = -1; y <= 1; ++y)
-            for (int x = -1; x <= 1; ++x) {
-                const uint2 q = uint2(clamp(int2(p) + int2(x, y), 0, int2(all) - 1));
-                const uint j = q.y * all.x + q.x;
-                if (g.sides[j].draw != side.draw) continue;
-                const float e = f16tof32(from[j].off & 0xffffu);
-                errors += e * e, near += asfloat(from[j].near), seen += 1.0;
-            }
-        const float differs = kApart * (sqrt(errors / seen) + .002 * grey + 1e-6), nearest = near / seen;
+        float about, nearest;
+        const float2 off2 = offAbout(from, int2(p), side.draw, apart, about, nearest);
+        const float differs = kApart * (sqrt(off2.x + off2.y) + .002 * grey + 1e-6);
         float4 open = 0.0, sent = 0.0;
         float sum = 0.0, squares = 0.0;
-        errors = near = 0.0;
+        float errors = 0.0, near = 0.0;
         static const float spread[3] = { .375, .25, .0625 };
         for (int y = -2; y <= 2; ++y)
             for (int x = -2; x <= 2; ++x) {
