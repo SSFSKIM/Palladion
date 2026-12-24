@@ -10,10 +10,11 @@ import subprocess
 from fractions import Fraction
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from palladion.core import nodes as N
-from palladion.core import Scene
+from palladion.core import Copies, Scene, Table
 from palladion.expr import floor, maximum, minimum, sin, time, where
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -526,13 +527,44 @@ def _lamps(s, first, second, third) -> None:
     dot.fill_opacity, dot.fill_paint = 1., N.PaintUse(paint)
 
 
+def _soft(s, first, second, third) -> None:
+    """A layer that is late, whose shapes end in one soft edge that stands outside: its width, its places, a colour of it and its
+    grain change there, each by a clip or a value."""
+    s.add(clock := N.Tracker(), late := N.Group(dot := N.Path([0, 1, 1, 4], [(0., 0.), (1., 0.), (0., 1.)])))
+    late.own_time = lambda t: t - .3
+    clock.tween("value", start=(0., 0.), to=(1., 0.), during=second)
+    rim, end = N.GradientStop(), N.GradientStop()
+    rim.offset, rim.fill_color, end.offset, end.opacity = 0., (1., 1., 0.), 1., 0.
+    rim.tween("fill_color", start=(1., 1., 0.), to=(1., 0., 0.), during=third)
+    here, there = N.EdgePlace(), N.EdgePlace()
+    here.soft, there.soft, there.translation = .1, 1., (clock.read("value"), 0., 0.)
+    here.tween("translation", start=(0., 0., 0.), to=(1., 1., 0.), during=first)
+    s.add(edge := N.Edge(here, there, N.StopList(rim, end)), picture := N.ImagePaint(np.full((2, 2, 4), 200, np.uint8)))
+    edge.grain, edge.strength = N.PaintUse(picture, None, "user"), time() / 9
+    edge.tween("soft", start=.1, to=.6, during=second)
+    dot.fill_opacity, dot.edge = 1., edge
+
+
+def _copied(s, first, second, third) -> None:
+    """Copies in a layer that is late, for the rows of a table outside whose sizes follow a value and whose places the time."""
+    s.add(size := N.Tracker(), rows := Table(3), late := N.Group(copies := Copies(rows, rock := N.Surface(
+        positions=[[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices=[[0, 1, 2]]), place="at", size="big")), N.Camera())
+    size.tween("value", start=(1., 0.), to=(3., 0.), during=second)
+    rows.formula("at", (rows.row() * time(), 0., 0.), "place")
+    rows.formula("big", size.read("value") + rows.row())
+    late.own_time = lambda t: t - .3
+    copies.tween("translation", start=(0., 0., 0.), to=(2., 0., 0.), during=third)
+    rock.tween("base_color", start=(1., 0., 0.), to=(0., 0., 1.), during=first)
+
+
+@pytest.mark.parametrize("made", [_lamps, _soft, _copied])
 @pytest.mark.skipif(not PLD_SCENE.exists(), reason="no pld-scene built")
-def test_a_layer_has_its_light_as_that_was_at_its_own_time(tmp_path) -> None:
-    """No snapshot holds light on a form: by the digest of what the frame program describes."""
+def test_a_layer_has_what_no_snapshot_holds_as_that_was_at_its_own_time(made, tmp_path) -> None:
+    """Light on a form, a soft edge, copies: by the digest of what the frame program describes."""
     s = Scene(fps=10)
     beats = [s.beat(.4) for _ in range(3)]
     s.timeline = s.seq(beats[0], s.seq(*beats[1:]))
-    _lamps(s, *beats)
+    made(s, *beats)
 
     def shown(wire: bytes, *frames: str) -> list:
         (tmp_path / "s.wire").write_bytes(wire)

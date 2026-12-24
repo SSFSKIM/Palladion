@@ -640,6 +640,17 @@ void expect_same_paint(const std::optional<EvaluatedPaint>& x, const std::option
   if (a.corners) EXPECT_EQ(a.corners->points, b.corners->points) << where;
 }
 
+/// And two edges.
+void expect_same_edge(const EvaluatedEdge* a, const EvaluatedEdge* b, const std::string& where) {
+  ASSERT_EQ(a != nullptr, b != nullptr) << where;
+  if (!a) return;
+  EXPECT_TRUE(a->softness == b->softness && a->places == b->places && a->stops == b->stops) << where;
+  EXPECT_TRUE(a->grain.strength == b->grain.strength && a->grain.image == b->grain.image && a->grain.place == b->grain.place) << where;
+  EXPECT_EQ(a->net != nullptr, b->net != nullptr) << where;
+  ASSERT_EQ(bool(a->corners), bool(b->corners)) << where;
+  if (a->corners) EXPECT_EQ(a->corners->points, b->corners->points) << where;
+}
+
 /// `s` with times of every kind for `g`, in turn: at every instant each of `kinds`, which stand in it, is as in the scene
 /// without the times of `opened` (`g`, and what stands around it and has one) at the time that `g` is at.
 void expect_as_without(Package& s, std::uint32_t g, const std::vector<std::uint32_t>& kinds, const std::vector<std::uint32_t>& opened) {
@@ -682,6 +693,7 @@ void expect_as_without(Package& s, std::uint32_t g, const std::vector<std::uint3
           if (!sc.nodes[n].paints) continue;
           expect_same_paint(sc.nodes[n].paints->fill, was.nodes[n].paints->fill, where + ", fill");
           expect_same_paint(sc.nodes[n].paints->stroke, was.nodes[n].paints->stroke, where + ", stroke");
+          expect_same_edge(sc.nodes[n].paints->edge.get(), was.nodes[n].paints->edge.get(), where + ", edge");
         }
         if (::testing::Test::HasFailure()) return;
       }
@@ -742,8 +754,8 @@ TEST(OwnTime, EveryKindOfNodeIsAsInTheSceneWithoutItsOwnTime) {
 
 // What paints in a layer and is worked out from other nodes: light from a form and lamps, one in the layer, one outside in a
 // group that moves and one in a layer around; a field's sets; a net at rest that bends, in the layer and out of it; a switch
-// whose drawings have paints and nets of their own; an image and a blurred picture that move by themselves. In a group that
-// moves, so that where a lamp is to a shape is not said by the layer alone.
+// whose drawings have paints and nets of their own; an image and a blurred picture that move by themselves; soft edges with
+// places that move, colours and a grain, one of which lies on a net. In a group that moves, so that where a lamp is to a shape is not said by the layer alone.
 TEST(OwnTime, EveryPaintIsAsInTheSceneWithoutItsLayersOwnTime) {
   for (const bool nested : {false, true}) {
     Package s(24);
@@ -810,6 +822,15 @@ TEST(OwnTime, EveryPaintIsAsInTheSceneWithoutItsLayersOwnTime) {
     s.lies_on(cloth, bends), s.lies_on(flag, apart);
     s.paint_with(cloth, true, shade, S::PaintUnit::Rest), s.paint_with(cloth, false, photo, S::PaintUnit::Rest);
     s.paint_with(flag, true, fields[1], S::PaintUnit::Rest);
+    for (const auto& [node, up] : {std::pair{lit, g}, std::pair{cloth, side}, std::pair{flag, side}}) {
+      const auto e = s.edge(0.2, {{-1, 0, 0.5}, {1, 0, 2}}, up);
+      over(e, P::EdgeSoftness, first, {0.6}), over(e + 1, P::Translation, second, {-1, 1, 0}), over(e + 2, P::EdgeSoftness, whole, {0.1});
+      s.base(e, P::Grain, expr({(t * 0.5).id}));
+      S::EdgeT& edge = s.edge_with(node, e);
+      edge.stops = within;
+      edge.grain = std::make_unique<S::PaintUseT>();
+      edge.grain->node = photo;
+    }
     // A head of three drawings: the path's own paint, a paint and a net of its own.
     std::vector<S::PathSourceUnion> k(3);
     for (auto& u : k) {
@@ -1422,7 +1443,7 @@ TEST(OwnTime, APictureOfAThingOutsideThatChangesIsRefusedAndOneThatStandsIsNot) 
     hold(s, a, 2);
     s.whole_picture(a, soft);
     ir::Diagnostics d;
-    EXPECT_EQ(bool(ir::build_package(s.wire(), d, {.allow_undrawn = true})), !moves) << messages(d);
+    EXPECT_EQ(bool(ir::build_package(s.wire(), d)), !moves) << messages(d);
     EXPECT_EQ(d.contains("OWN_TIME_UNSUPPORTED"), moves) << messages(d);
   }
 }

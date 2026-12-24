@@ -305,7 +305,7 @@ class Walk(Animation):
             walk = Going(rig.limbs, by, self._how, ground=self._ground, row=row if off else None, first=self._more["first"]) if isinstance(rig.limbs, Legs) else \
                 G.Walk(rig.skeleton, by, self._by_step(by), sole=rig._sole, ground=self._ground, begins=None, row=row if off else None, **self._more)
         # `far`: how far the figure is then from where it was drawn, along the ground.
-        self.__dict__.update(_walk=walk, _from=walk.stops[-2], _was=row, _broke_off=off, far=float(walk.parts[-1].falls[-1]),
+        self.__dict__.update(_walk=walk, _sets_off=walk.stops[-2], _was=row, _broke_off=off, far=float(walk.parts[-1].falls[-1]),
                              steps=walk.parts[-1].steps, seconds=walk.seconds(len(walk.parts) - 1))
         self._work_out()
 
@@ -345,7 +345,7 @@ class Walk(Animation):
         along = np.linspace(0, part.end, round(part.end * G.ROWS) + 1)
         t = np.linspace(0, self.seconds, math.ceil(self.seconds * RATE) + 1)
         q = np.interp(t, part.seconds(along), along)
-        rows = self._walk.rows(self._from + q)
+        rows = self._walk.rows(self._sets_off + q)
         # The pose has her legs before the walk, and after it where she stands as she was drawn; the feet stand through both.
         take, give = _smooth(q / .25), _smooth((part.end - q) / .5) if part.b.drawn else 1.0
         rows["held"] = (self._was["held"] + (1 - self._was["held"]) * take) * give

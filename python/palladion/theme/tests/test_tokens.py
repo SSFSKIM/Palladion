@@ -195,6 +195,100 @@ def test_what_was_played_before_goes_on_with_the_theme(what, pld_ir, tmp_path) -
         assert alike(drawn(s, tmp_path, pld_ir, k), drawn(s, tmp_path, pld_ir, k, at=Fraction(k, 10))), k
 
 
+@pytest.mark.parametrize("words", [{"delay": .2}, {"speed": .5}, {"speed": 2, "delay": .1}, {"time": lambda t: (1 - t) / 2}, {"delay": .1, "within": .3},
+                                   {"frames_held": 3}, {"delay": .2, "frames_held": 2}])
+def test_a_layer_with_time_of_its_own_changes_when_the_film_does(words, pld_ir, tmp_path) -> None:  # noqa: F811
+    """All else in it goes by its own time: the theme is the film's, as each of its drawings begins."""
+    s = P.Scene(fps=10, theme=DAY)
+    on = {"fill_color": "coat", "stroke_width": P.token("line") * 2}
+    a = P.Square(key="a", **on).shift(P.RIGHT * P.expr.time())
+    layer = P.Layer(a, **{k: v for k, v in words.items() if k != "within"})
+    s.add(P.Layer(layer, delay=words["within"]) if "within" in words else layer, P.Square(key="b", **on))
+    s.wait(.3)
+    s.play(s.animate.set_theme(NIGHT), run_time=.4)
+    s.wait(.1)
+    s.set_theme(coat="#ffffff")
+    s.wait(.3)
+    rows = frames(s, tmp_path, pld_ir)
+    for k, r in enumerate(rows):
+        for what in "fill_color", "stroke_width":
+            assert np.allclose(r["a"][what], rows[k // words.get("frames_held", 1) * words.get("frames_held", 1)]["b"][what], atol=1e-5), (k, what)
+    assert np.allclose(rows[0]["a"]["fill_color"], rgb(DAY["coat"])) and np.allclose(rows[-1]["a"]["fill_color"], 1)
+    begins = .5 if "time" in words else -words.get("speed", 1) * words.get("delay", 0) - words.get("within", 0)
+    assert abs(rows[0]["a"]["translation"][0] - begins) < 1e-6
+    for k in 4, 9:
+        assert alike(drawn(s, tmp_path, pld_ir, k), drawn(s, tmp_path, pld_ir, k, at=Fraction(k, 10))), k
+
+
+def test_the_grain_of_a_gradient_and_an_edge_follow_the_theme(pld_ir, tmp_path) -> None:  # noqa: F811
+    day = P.Theme(sky=P.LinearGradient("#8fd0ee", "#fdf3da", grain=.2), rim="#d8573c", soft=.1, rough=.4)
+    night = day.but(sky=P.LinearGradient("#0b1030", "#3b2a5e", grain=.8), rim="#6a3357", soft=.3, rough=.6)
+
+    def film(moves: bool) -> P.Scene:
+        P.set_theme(P.DEFAULT_THEME)
+        s = P.Scene(fps=10, theme=day if moves else night)
+        a = P.Square(key="a", fill_color="sky", fill_opacity=1)
+        a.set_edge("soft", grain="rough", colors={0: "#ffffff", .5: "rim"})
+        s.add(a)
+        s.play(s.animate.set_theme(night), run_time=.4) if moves else s.wait(.4)
+        s.wait(.1)
+        return s
+
+    ends = [frames(film(moves), tmp_path, pld_ir)[-1] for moves in (True, False)]
+    for r in ends:
+        assert np.allclose((r["Edge"]["grain"][0], r["FillGradient"]["grain"][0], r["Edge"]["edge_softness"][0]), (.6, .8, .3))
+
+
+def test_the_rows_of_copies_follow_the_theme(pld_ir, tmp_path) -> None:  # noqa: F811
+    """A formula of a table names a token as any value does."""
+    def film(big, moves: bool) -> P.Scene:
+        s = P.Scene(fps=10, theme=DAY)
+        rows = P.Rows(place=np.eye(3), size=lambda r: big() * (1 + r.number))
+        s.add(P.Copies(P.Sphere(radius=.1), rows))
+        s.play(s.animate.set_theme(NIGHT), run_time=.4) if moves else s.wait(.4)
+        return s
+
+    named = film(lambda: P.token("corner"), False).to_wire()
+    assert len(named) == len(film(lambda: DAY["corner"], False).to_wire()) < len(moving := film(lambda: P.token("corner"), True).to_wire())
+    (tmp_path / "s.wire").write_bytes(moving)
+    subprocess.run([pld_ir, "build", str(tmp_path / "s.wire"), "-o", str(tmp_path / "s.pldn")], check=True, capture_output=True)
+
+
+@pytest.mark.parametrize("what", [k for k in PLAYED if k not in ("become", "of a group") and "of shape" not in k])  # no part of a layer turns into another
+def test_what_was_played_in_a_late_layer_goes_on_with_the_theme(what, pld_ir, tmp_path) -> None:  # noqa: F811
+    def film(moves: bool) -> P.Scene:
+        P.set_theme(P.DEFAULT_THEME)
+        s = P.Scene(fps=10, theme=DAY if moves else NIGHT)
+        a = _square()
+        s.add(P.Layer(a, delay=.2))
+        PLAYED[what](s, a)
+        s.play(s.animate.set_theme(NIGHT), run_time=.4) if moves else s.wait(.4)
+        s.wait(.3)
+        return s
+
+    s = film(True)
+    end = len(frames(s, tmp_path, pld_ir)) - 1
+    assert alike(drawn(s, tmp_path, pld_ir, end), drawn(film(False), tmp_path, pld_ir, end))
+    for k in {1, end - 6, end - 4, end}:
+        assert alike(drawn(s, tmp_path, pld_ir, k), drawn(s, tmp_path, pld_ir, k, at=Fraction(k, 10))), k
+
+
+@pytest.mark.parametrize("words", [{"loop": .2}, {"time": lambda t: P.expr.sin(t)}, {"speed": 0}])
+def test_a_theme_does_not_change_in_a_time_that_does_not_say_when(words, pld_ir, tmp_path) -> None:  # noqa: F811
+    def film(coat) -> P.Scene:
+        P.set_theme(P.DEFAULT_THEME)
+        s = P.Scene(fps=10, theme=DAY)
+        s.add(P.Layer(P.Square(key="a", fill_color=coat, stroke_width=0), **words), P.Square(key="b", fill_color="coat"))
+        s.play(s.animate.set_theme(coat="#ffffff"), run_time=.4)
+        return s
+
+    with pytest.raises(DiagnosticError, match=r"Square 'a', in Layer, .* has the token 'coat'") as e:
+        film("coat").to_wire()
+    assert e.value.code == "OWN_TIME_UNSUPPORTED" and e.value.file == __file__
+    rows = frames(film(DAY["coat"]), tmp_path, pld_ir)
+    assert np.allclose(rows[-1]["a"]["fill_color"], rgb(DAY["coat"])) and np.allclose(rows[-1]["b"]["fill_color"], 1, atol=.3)
+
+
 def test_the_theme_changes_while_something_plays(pld_ir, tmp_path) -> None:  # noqa: F811
     s = P.Scene(fps=30, theme=DAY)
     a = P.Square(key="a", fill_color="coat")
@@ -341,6 +435,7 @@ def test_names_that_stand_for_nothing_are_refused_at_their_line() -> None:
     for bad, words in ((lambda: P.Circle(color="cot"), "'coat'"), (lambda: P.Circle(color="line"), "no colour"), (lambda: P.Circle(stroke_width="coat"), "a number"),
                        (lambda: P.Theme(red="#fff000"), "colour's name"), (lambda: P.Theme(facade="#fff000"), "colour's name"), (lambda: P.Theme(a="b", b="a"), "itself"),
                        (lambda: P.Theme(ink="#12"), "typeface"), (lambda: P.set_theme(colour=P.RED), "no 'colour'"), (lambda: P.Circle(shadow="line"), "line"),
+                       (lambda: P.Circle(fill_opacity=1).set_edge(.1, colors={0: "cot"}), "'coat'"), (lambda: P.Circle(fill_opacity=1).set_edge("cot"), "'coat'"),
                        (lambda: P.Scene().animate.shift(P.UP), "camera")):
         with pytest.raises((ValueError, TypeError, AttributeError), match=words):
             bad()

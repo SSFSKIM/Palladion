@@ -47,7 +47,9 @@
 #     world and Draw2D.brightness.
 # 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
 # 56: a fill's edge: Edge and its EdgePlaces (EdgeSoftness, Grain), Path2D.edge; LinearGradient.grain, RadialGradient.grain.
-# 57: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
+# 57: copies of what a node's children draw, one for each row of a table: Copies.
+# 58: a surface's material by a shader: ShaderPoint.SurfaceMaterial and Surface.shader.
+# 59: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
-version = 57
-fingerprint = "0bafedd719425a903c6e80ce15a0bbfeb4dfb1e8ef18478473505513d26869df"
+version = 59
+fingerprint = "f69eef6b269a181e0580c6ccc2b22a373afea0177e9ea11246b67b8cf2872666"

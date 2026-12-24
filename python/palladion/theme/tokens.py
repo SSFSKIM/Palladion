@@ -46,7 +46,8 @@ def taken_apart(value, out: list):
     if isinstance(value, (tuple, list)):
         return "several", tuple(taken_apart(v, out) for v in value)
     if getattr(value, "stops", None) is not None:
-        return "gradient", type(value), tuple((taken_apart(s.at, out), taken_apart(s.color, out), taken_apart(s.opacity, out)) for s in value.stops), _Kept(value.ends), value.mix, value.spread
+        stops = tuple((taken_apart(s.at, out), taken_apart(s.color, out), taken_apart(s.opacity, out)) for s in value.stops)
+        return "gradient", type(value), stops, _Kept(value.ends), value.mix, value.spread, taken_apart(value.grain, out) if value.grained() else None
     if is_dataclass(value):
         return "effect", type(value), tuple((f.name, taken_apart(getattr(value, f.name), out)) for f in fields(value))
     return _Kept(value)
@@ -66,7 +67,9 @@ def put_together(form, value, numbers):
     if form[0] == "gradient":
         from palladion.paint.gradients import with_stops
 
-        return with_stops(value, [s._replace(at=next(numbers), color=put_together("colour", None, numbers), opacity=next(numbers)) for s in value.stops])
+        out = with_stops(value, [s._replace(at=next(numbers), color=put_together("colour", None, numbers), opacity=next(numbers)) for s in value.stops])
+        out.grain = value.grain if form[-1] is None else next(numbers)
+        return out
     return replace(value, **{name: put_together(f, getattr(value, name), numbers) for name, f in form[2]})
 
 
@@ -359,22 +362,30 @@ def _settle_reads(scene, compiler) -> None:
     from palladion import expr as X
     from palladion.timeline.view import replace_reads
 
-    writing, known = Writing(scene._tokens), {}
+    writing, known, within = Writing(scene._tokens), {}, None  # what says a token's numbers in layers with time of their own
     if (trackers := writing.trackers()) and scene.timeline is not None:
         from palladion.timeline.themed import go_on
 
-        go_on(compiler, trackers)
+        within = go_on(compiler, trackers)
 
-    def leaf(e):
-        if e.op != X.Op.Read or type(e.owner.node) is not Tracker or not hasattr(e.owner.node, "swatch"):
+    def leaf(e, by=None):
+        if e.op != X.Op.Read:
             return None
+        if type(e.owner.node) is not Tracker or not hasattr(e.owner.node, "swatch"):
+            return None if by is None else within.check(by, e.owner)
         node = e.owner.node
         if id(node) not in known:
             known[id(node)] = writing.own(node) or X.const(writing.number(node))
         to = known[id(node)]
-        return to if isinstance(to, Expr) else None if to is node else X.read(replace(e.owner, node=to))
+        if isinstance(to, Expr):
+            return to
+        to = to if by is None else within.within(by, to)
+        return None if to is node else X.read(replace(e.owner, node=to))
 
-    replace_reads(scene.core.root, leaf, numbers=True)
+    if within is None:
+        replace_reads(scene.core.root, leaf, numbers=True)
+    else:
+        replace_reads(scene.core.root, of_node=lambda n: lambda e: leaf(e, n), numbers=True)
 
 
 def _without_spare(root) -> None:

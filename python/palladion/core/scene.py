@@ -1161,9 +1161,10 @@ class _Emitter:
                 fb.ParametricSurfaceAddVSamples(b, n.samples[1])
                 st, src = fb.SurfaceSource.ParametricSurface, fb.ParametricSurfaceEnd(b)
             else:
-                # What images lie by, where there are some: the same mesh without any keeps its bytes.
+                # What images and a shader lie by, where there are some: the same mesh without any keeps its bytes.
                 by_normal = [m for m in n.maps if m.kind == "normal"]
-                skin = (n.uvs, n.uvs2, n.tangents if by_normal else None) if n.maps else (None, None, None)
+                laid = n.maps or n.shader is not None
+                skin = (n.uvs, n.uvs2, n.tangents if by_normal or n.shader is not None else None) if laid else (None, None, None)
                 skin += (n.values if n.color_by is not None and n.color_by.value == "vertex" else None,
                          None if n.colors is None else n.colors.astype(np.float32))
                 made = bool(by_normal and n.tangents is None and (n.uvs, n.uvs2)[by_normal[0].uv_set] is not None)
@@ -1186,6 +1187,8 @@ class _Emitter:
                 fb.MeshResourceAddData(b, fb.CreateResourceRef(b, r))
                 st, src = fb.SurfaceSource.MeshResource, fb.MeshResourceEnd(b)
             by = self.color_by(n) if n.color_by is not None else None
+            if n.shader is not None and id(n.shader) not in self.node_index:
+                raise SceneInvalid(self._absent("the material of a surface", n.shader), n.site)
             maps = None
             if n.maps:
                 each = []
@@ -1225,6 +1228,8 @@ class _Emitter:
                 fb.SurfaceAddMaps(b, maps)
                 if n.cut:
                     fb.SurfaceAddCut(b, n.cut)
+            if n.shader is not None:
+                fb.SurfaceAddShader(b, self.node_index[id(n.shader)])
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Camera):
             fb.CameraStart(b)
@@ -1252,7 +1257,7 @@ class _Emitter:
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
         if isinstance(n, (shaders.Shader, shaders.ShaderValue)):
             return shaders.write(self, n)
-        if isinstance(n, tables.Table):
+        if isinstance(n, (tables.Table, tables.Copies)):
             return tables.write(self, n)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)

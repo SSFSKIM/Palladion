@@ -70,8 +70,8 @@ def _paint_color(c):
     return _paint_color(c)
 
 
-def _one_color(what: str, c):
-    if isinstance(c, str) and not is_color(c) and not has(c):
+def _one_color(what: str, c, later: bool = False):
+    if later and isinstance(c, str) and not is_color(c) and not has(c):
         return c  # a token of a theme that is still being written, `P.Theme(ink=..., shadow=P.Shadow(color="ink"))`
     c = _paint_color(c)
     if not isinstance(c, (ManimColor, tuple)):
@@ -95,7 +95,7 @@ class Shadow:
 
     def __post_init__(self):
         put = lambda name, v: object.__setattr__(self, name, v)  # noqa: E731
-        put("color", _one_color("a shadow", self.color))
+        put("color", _one_color("a shadow", self.color, later=True))
         put("opacity", _number("a shadow's opacity", self.opacity))
         put("blur", _number("a shadow's blur", self.blur))
         put("strength", _number("a shadow's strength", self.strength))
@@ -120,7 +120,7 @@ class Glow:
     def __post_init__(self):
         put = lambda name, v: object.__setattr__(self, name, v)  # noqa: E731
         if self.color is not None:
-            put("color", _one_color("a glow", self.color))
+            put("color", _one_color("a glow", self.color, later=True))
         put("size", _number("a glow's size", self.size))
         put("strength", _number("a glow's strength", self.strength))
         if not is_expr(self.strength) and self.strength * GLOWS[1][1] > _DRAWS:
@@ -729,7 +729,7 @@ class EffectsMixin:
         """The edge `set_edge` gave it."""
         edge = self.__dict__.get("_edge")
         if edge is None:
-            raise ValueError(f"{self!r} has no edge of its own: `set_edge(.3)` gives it one")
+            raise AttributeError(f"{self!r} has no edge of its own: `set_edge(.3)` gives it one")
         return edge
 
     def _set_casts(self, kind: str, given, changes: dict):

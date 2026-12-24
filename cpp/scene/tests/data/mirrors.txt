@@ -30,25 +30,27 @@
 # N1 D2 read (c12/n4-centred-steps): a frame's first step no longer stands at its start. What a frame has once (its 3D
 # draws, materials, cards and what the cards show) is written of its opening, evaluated apart where that differs
 # (worker.cpp State::open, varies.cpp opening_steps); each step's values, the origin and the exposure come from the steps.
+# C5 read (schema 55): a snapshot refuses copies by name, and holds none; what an ancestor's copies vary by is varies.cpp's own.
 # C4 read (schema 54): a draw's brightness beside its opacity (static_path.cpp, writer.cpp painted); the layers of
 # Node.world, whose instants, maps and order both writers take from cpp/eval/src/frame_layers.h, and what they show
 # (writer.cpp content_walk, world_layers, apart_draws). What a Seen or a PlaceIn read waits for: varies.cpp has both.
 # C2 read (schema 56): the box a re-based fill is cut and culled by reaches as far as its soft edge does (RebaseInput::soft,
 # which writer.cpp and view_forms.cpp give); a snapshot refuses an Edge and a gradient's grain by name.
-# C2 read (schema 57): a view's background is the fill colour of the node Composition.background_of names, as the frame's first
+# C2 read (schema 59): a view's background is the fill colour of the node Composition.background_of names, as the frame's first
 # step has it, in writer.cpp's view too.
-# C2 read (schema 57, a node's own time): a trail and what holds over an interval go by the time of the node's domain
+# C2 read (schema 59, a node's own time): a trail and what holds over an interval go by the time of the node's domain
 # (static_path.cpp; varies.cpp and own_times.h ask it in that time); a trail that follows a node of another domain goes
 # by where this one sees that to be, a function of its own time, which the memo's key holds (run_geometry). A snapshot
 # takes a kernel's values and a lattice's from the scene its node sees, as the writer does (Impl::surface_values).
-# C2 read (schema 57): the frame's opening is a scene of its own, so its domains are worked out for it (static_path.cpp run_again;
+# C2 read (schema 59): the frame's opening is a scene of its own, so its domains are worked out for it (static_path.cpp run_again;
 # worker.cpp run_all); what a paint has of the scene outside its user's domain is no part of what its step follows
 # (PictureWaits, once own_time.cpp has been through them, which varies.cpp and still.cpp share).
-# C2 read (schema 57): how a layer is laid out is found at its own time (captures.cpp), and where a frame shows it, with the frame's
+# C2 read (schema 59): how a layer is laid out is found at its own time (captures.cpp), and where a frame shows it, with the frame's
 # camera and what lies above it, at the frame's instant (frame_layers.cpp). A path's edge goes by its user's time as its
 # paints do (EdgePrep::seen_from: node_paints; presence.cpp, still.cpp and varies.cpp follow neither then).
-frame_snapshot.cpp	d9c7991372d3bd5f5209072155c1bc65
-static_path.cpp	56ca6e4f321018e3fa28370f102ba195
+# N6 read (schema 58): a snapshot of a scene whose surface wears a shader is refused, as one with an effect is.
+frame_snapshot.cpp	cd79b829e20fb5608425d6c393d0cbb6
+static_path.cpp	b7bab06a036c68f4f099079ec97c3ee9
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
@@ -63,9 +65,11 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # varies.cpp and still.cpp as a SoftPicture's.
 # C2 read (schema 50): a paint at rest waits for its net's corners, by the same way, and one of a switch whose alternates
 # paint unlike each other follows its geometry step, which follows its Choice (NodePrep::repaints).
+# N6 (schema 57): a surface's gradient step also waits for the values of its material's shader (gradient_follows names
+# them); nothing it reads moves a surface or thins it, so what changes_of asks of a step's paint stands.
 # C2 read (schema 56): a path's edge waits for its Edge's numbers, its places and its stops (gradient_follows, still.cpp and
 # presence take the same through EdgePrep::each_value).
-read_graph	45c2987510eac4fbf0cc4892091623da
+read_graph	a0da954ff97bc686b0a934e265b09f7e
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

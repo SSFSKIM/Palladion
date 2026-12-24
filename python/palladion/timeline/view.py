@@ -71,7 +71,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion import rate as _rate
-from palladion.core import UNPLACED, Camera, ExprPath, Group, Node
+from palladion.core import UNPLACED, Camera, ExprPath, Group, Node, Table
 from palladion.expr.containers import expressions as _exprs, mapped as _mapped
 from palladion.ir.schema_fb import ExprOp, PropertyId
 from palladion.mobject import in_frame as _in_frame
@@ -613,14 +613,15 @@ def _fields(c) -> tuple:
 
 
 def _exprs_of(n: Node) -> list:
-    """The expressions in any value `n` holds: its properties, geometry, layout members and clips."""
-    return _exprs([list(n.stated_properties().values()), [v for _, v in _held(n)], [_fields(c) for c in n.clips()]], [])
+    """The expressions in any value `n` holds: its properties, geometry, layout members, clips and a table's columns."""
+    return _exprs([list(n.stated_properties().values()), [v for _, v in _held(n)], [_fields(c) for c in n.clips()],
+                   n.expressions() if isinstance(n, Table) else ()], [])
 
 
 def replace_reads(root: Node, leaf=None, *, of_node=None, known: dict | None = None,
                   numbers: bool = False) -> None:
     """Each read in any value the nodes under `root` hold (their properties, geometry,
-    layout members and clips) replaced by `leaf(read)` where that is not None; by
+    layout members, clips and formulas of rows) replaced by `leaf(read)` where that is not None; by
     `of_node(node)(read)` where what it becomes depends on the node that holds it. `known`: whole
     expressions with what is written for each, by id, before its reads are replaced. `numbers`: a
     property left with nothing that varies is written as the numbers it comes to."""
@@ -663,6 +664,8 @@ def replace_reads(root: Node, leaf=None, *, of_node=None, known: dict | None = N
                 if numbers and c.kind == "tween":
                     nv = (*(v if v is w or type(v) is not tuple else tuple(map(fold, v)) for v, w in zip(nv[:2], was)), *nv[2:])
                 c.start, c.end, c.rate, c.expr, c.spring = nv
+        if isinstance(n, Table):
+            n.columns = tuple(c if (f := chosen(c.formula)) is c.formula else replace(c, formula=f) for c in n.columns)
     # A layout pose's values are not reached: the core has no public read of a scene's poses,
     # and nothing the SDK writes into one reads a place (a rate, lengths).
 

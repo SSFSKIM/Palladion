@@ -7,30 +7,38 @@ an animation of the theme changes gets no clip in the package. It is written as 
 the frame, and all else as it was at the instant the animation took it or let it go.
 
 A Transform's drawing has its fill and its stroke from the build, made of its two shapes' as the play began and ended. From
-its end on a clip says them in the same way, of the shape it turned into, and so on through the next Transform."""
+its end on a clip says them in the same way, of the shape it turned into, and so on through the next Transform.
+
+The theme is the film's: it changes in a layer with time of its own (`mobject.own_time`) when it changes in the film, and all
+else in that layer goes by the layer's. So a layer has a tracker of its own for each number of a token that changes, which
+says what that is in the film as the layer is seen (`_Themed.within`): where its drawings are held, as each began. That takes a
+time which says when in the film it is shown: one that is late or goes at a steady speed. Of a round and a speed that changes it is
+refused."""
 
 from __future__ import annotations
 
 from palladion import expr as X
-from palladion.core import PLACING, Morph
+from palladion.core import PLACING, Morph, Tracker
 from palladion.core import nodes as N
 from palladion.core.reach import interval_frames
 from palladion.core.timing import FLICKS_PER_SECOND, Flicks
 from palladion.expr.containers import expressions
 from palladion.ir.diagnostics import DiagnosticError
 
-from .moments import _Moments, _label, _tree, _When
+from .moments import _Moments, _label, _own_times, _tree, _When
 
 Op = X.Op
 _PAINT = "fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width"  # what a morph takes from its ends
 
 
-def go_on(compiler, trackers: dict) -> None:
+def go_on(compiler, trackers: dict) -> _Themed | None:
     """Makes what names a token follow it, whatever was played on it. `trackers`: of each token that an animation changes, by name, those of
-    its numbers."""
+    its numbers. Gives, for a scene with layers that keep time of their own, who says what those are there (`_Themed.within`)."""
     themed = _Themed(compiler, trackers)
-    if themed.changes:
-        themed.write()
+    if not themed.changes:
+        return None
+    themed.write()
+    return themed if any(n.keeps_time() for n in _tree(compiler.core.root)) else None
 
 
 class _Themed(_Moments):
@@ -49,6 +57,7 @@ class _Themed(_Moments):
         self.made: dict[tuple, tuple] = {}  # what many clips share (a rate's curve), written out once, by all it is made of
         self.alike: dict[int, bool] = {}  # an expression -> whether it reads tokens alone
         self.of = None  # the node, the property and the token being written
+        self.held: dict[tuple, Tracker] = {}  # (a layer with time of its own, a token's tracker) -> the layer's own
 
     def write(self) -> None:
         core, new = self.compiler.core, []
@@ -77,6 +86,59 @@ class _Themed(_Moments):
                 rest[id(during)] = core.beat(Flicks(frames * core.frame), label="theme", site=during.site)
                 core.constrain(during.end, rest[id(during)].start, lo=0, hi=0, label="theme", site=during.site)
             n.follow(name, lambda _, values=values: values, during=rest[id(during)], site=drawn[id(n)].site)
+
+    # -- in a layer with time of its own ----------------------------------------------------------------
+    def _line(self, node) -> tuple | None:
+        """`(speed, begun)`, where the time that `node` goes by is `speed * t + begun` at the film's second `t`, or, where that is
+        held, at the second at which the drawing began; None where it is no such line."""
+        speed, begun = 1.0, 0.0
+        for layer in _own_times(node):
+            line = _line_of(layer.own_time)
+            if line is None or line[0] == 0:
+                return None
+            speed, begun = speed * line[0], begun * line[0] + line[1]
+        return speed, begun
+
+    def _last(self, node) -> float:
+        """The Flick of its own time after which the theme stays for `node`."""
+        line = self._line(node)
+        return float("inf") if line is None or line[0] < 0 else line[0] * self.last + line[1] * FLICKS_PER_SECOND
+
+    def within(self, node, tracker):
+        """The tracker that says for `node` what `tracker`, a token's, is in the film."""
+        layers = _own_times(node)
+        if not layers:
+            return tracker
+        key = id(layers[-1]), id(tracker)
+        if key not in self.held:
+            line = self._line(node)
+            if line is None:
+                name = tracker.swatch[0]
+                self._refuse_in(node, layers, f"has the token {name!r}: nothing in a time that goes round or changes its speed says "
+                                              "when in the film it is seen. A layer that is only late, `delay=.5`, or goes at one speed, "
+                                              f"`speed=.8`, changes with the theme. Else give what is in it a value that stays, `theme[{name!r}]`")
+            self.reader = tracker
+            now = _When((X.time() - line[1]) / line[0])
+            own = self.held[key] = Tracker(label=tracker.label, type_name="Theme")
+            own.value = tuple(_Moments.property(self, tracker, "value", k, now) for k in range(2))
+            layers[-1].add(own)
+        return self.held[key]
+
+    def check(self, node, read) -> None:
+        """Refuses that `node`, in such a layer, reads a value outside it that a token says: it has that as it was at its own time."""
+        layers = _own_times(node)
+        if not layers or read.channel != "property" or layers[-1] in _own_times(read.node) or (name := self._named_by(read)) is None:
+            return
+        self._refuse_in(node, layers, f"follows {_label(read.node)} outside it, which the token {name!r} says: it would have that as it was at "
+                                      f"the layer's own time. Let it name the token itself, `P.token({name!r})`")
+
+    def _refuse_in(self, node, layers: list, why: str) -> None:
+        start, _, c = min(self.changes, key=lambda x: x[0])
+        layer = layers[-1] if layers[-1].type_name != "OwnTime" else layers[-1].parent
+        raise DiagnosticError(
+            "OWN_TIME_UNSUPPORTED",
+            f"the scene goes over into another theme at {start / FLICKS_PER_SECOND:g} s, and {_label(node)}, in {_label(layer)}, which keeps "
+            f"time of its own, {why}", *c.site[:2])
 
     # -- what names a token ---------------------------------------------------------------------------
     @staticmethod
@@ -113,15 +175,15 @@ class _Themed(_Moments):
 
     def _stale(self, node, name: str) -> bool:
         """Whether a clip would hold, or go on from, what a token was before the theme changed."""
-        stands = self._names(node.base(name))
+        stands, last = self._names(node.base(name)), self._last(node)
         for start, end, c in sorted(((*self._span(c), c) for c in node.clips(name)), key=lambda x: x[:2]):
             said = self._names(_told(c))
             if c.kind in ("step", "spring"):  # made anew at each frame, of what it reads there
-                if said and end < self.last:
+                if said and end < last:
                     return True
             else:
                 said = said or _begins(c) and stands
-                if said and start < self.last:
+                if said and start < last:
                     return True
             if not c.release:
                 stands = said
@@ -130,6 +192,7 @@ class _Themed(_Moments):
     # -- a property's history, the tokens as they are now -----------------------------------------------
     def _values(self, node, name: str) -> tuple:
         self.of = node, name, self.token(node, name)
+        self.reader = node  # in a layer with time of its own all instants here are of that
         k = getattr(type(node), name).components
         for start, _, c in sorted(((*self._span(c), c) for c in node.clips(name)), key=lambda x: x[:2]):
             if _begins(c):  # in time, so that none of a long history waits for all before it
@@ -160,6 +223,8 @@ class _Themed(_Moments):
 
     def _since(self, when, start: int, end: int) -> tuple:
         """As the engine has a clip's progress, to the bit."""
+        if when is not self.now:
+            return super()._since(when, start, end)
         since = self.flicks - float(start)
         return since / FLICKS_PER_SECOND, since / float(end - start)
 
@@ -230,6 +295,24 @@ class _Themed(_Moments):
             "MANIM_FORM_UNSUPPORTED",
             f"the scene goes over into another theme, and {what} can't follow it there: {why}. Change the theme before that, or give it a "
             "colour or a number of its own where that begins", file, line)
+
+
+def _line_of(e) -> tuple | None:
+    """`(a, b)` of an expression, None the time itself, that is `a * time + b`."""
+    if e is None or e.op == Op.Time:
+        return 1.0, 0.0
+    if e.op == Op.Const:
+        return 0.0, float(e.value)
+    if e.op not in (Op.Add, Op.Sub, Op.Mul, Op.Div, Op.Neg) or None in (of := [_line_of(x) for x in e.args]):
+        return None
+    (a, b), (c, d) = of if len(of) == 2 else ((0.0, 0.0), *of)
+    if e.op == Op.Add:
+        return a + c, b + d
+    if e.op in (Op.Sub, Op.Neg):
+        return a - c, b - d
+    if e.op == Op.Mul:
+        return None if a and c else (a * d + b * c, b * d)
+    return None if c or not d else (a / d, b / d)
 
 
 def _told(clip) -> tuple:

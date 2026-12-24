@@ -16,6 +16,7 @@
 #include "palladion/scene/frame_program.h"
 #include "program.h"
 #include "still.h"
+#include "table_build.h"
 
 namespace palladion::scene::test {
 namespace {
@@ -34,9 +35,9 @@ void hold(Package& s, std::uint32_t node, double n) {
 
 /// Paints that are worked out from other nodes, some of them in the groups `up` and some of them moved, by the time or by a
 /// clip: light from forms and lamps, the light between a lamp's places, a gradient, an image and a blurred shape that move by
-/// themselves; and nets at rest that bend.
+/// themselves; nets at rest that bend; and soft edges with a grain, whose places move.
 struct AnyPaints {
-  std::vector<std::uint32_t> paints, nets, moving;
+  std::vector<std::uint32_t> paints, nets, edges, moving;
   AnyPaints(Package& s, Spans& span, std::span<const std::uint32_t> up, std::mt19937_64& rng, const std::function<E()>& value) {
     const auto below = [&](std::uint64_t n) { return std::uint32_t(rng() % n); };
     const auto real = [&](double lo, double hi) { return lo + (hi - lo) * double(rng() >> 11) * 0x1p-53; };
@@ -82,8 +83,15 @@ struct AnyPaints {
                                  {{eval::test::linear_data(4, {-1, 1, 1, -1, -1, -1, 1, 1}), {one, zero, zero, one}},
                                   {eval::test::linear_data(4, {0, 0, 1, 1}), {anything(), zero}}},
                                  somewhere()));
+    for (int k = 0; k < 2; ++k) {
+      const auto e = edges.emplace_back(s.edge(0.3, {{-1, 0, 0.2}, {1, 1, 1}}, somewhere()));
+      sometimes(e, P::EdgeSoftness, {0.8}), sometimes(e + 1, P::Translation, {0, 1, 0}), sometimes(e + 2, P::EdgeSoftness, {0});
+      s.base(e, P::Grain, expr({(anything() * 0.2 + 0.4).id}));
+    }
+    grain = photo;
   }
   std::uint32_t any(std::mt19937_64& rng) const { return paints[rng() % paints.size()]; }
+  std::uint32_t grain = 0;  // the picture of the edges'
 };
 
 /// A scene of some twenty nodes of every kind, `domains` of them with a time of their own; `painted`: its shapes by any paint.
@@ -169,6 +177,10 @@ std::unique_ptr<Built> any_scene(std::uint64_t seed, std::int64_t frames, int& d
     s.lies_on(n, any->nets[below(2)]);
     if (below(4)) use(true);
     if (below(3) == 0) use(false);
+    if (below(3) == 0) {
+      auto& edge = s.edge_with(n, any->edges[below(2)]);
+      if (!edge.grain && below(2)) edge.grain = std::make_unique<S::PaintUseT>(), edge.grain->node = any->grain;
+    }
     shapes.push_back(n);
   };
   const std::uint32_t count = 6 + below(14);
@@ -214,7 +226,7 @@ std::unique_ptr<Built> any_scene(std::uint64_t seed, std::int64_t frames, int& d
         else if (below(3) == 0) s.paint_with(n, true, wash);
         else if (below(2)) s.base(n, P::FillColor, expr({value().id, zero.id, one.id}));
         s.base(n, P::FillOpacity, constant({1}));
-        if (below(5) == 0 && up != top) s.pkg->composition->nodes[n]->part = S::Part::Clip;
+        if (below(5) == 0 && up != top) s.pkg->composition->nodes[n]->part = S::Part::Clip, s.pkg->composition->nodes[n]->kind.AsPath2D()->edge = eval::kNone;
         break;
     }
     if (!s.pkg->composition->nodes[n]->kind.AsGroup() && !s.pkg->composition->nodes[n]->kind.AsSurface()) {
@@ -369,6 +381,50 @@ TEST(SceneOwnTimes, AFormulaSeesWhatStandsAtItsOwnInstant) {
   ASSERT_TRUE(o.scene);
   expect_same("formulas of many times", *o.built);
   EXPECT_EQ(o.scene->formula_counts().formulas, 3u) << "all but the two that follow a thing at another time";
+}
+
+TEST(SceneOwnTimes, CopiesInALayerHaveTheirRowsAtItsTime) {
+  // Meshes for the rows of a table that stands outside, whose samples go on with the time, whose sizes follow a tracker
+  // outside and whose colours the time itself: in a layer that is late by fifteen frames, and in none.
+  struct Made {
+    std::shared_ptr<const FrameDescription> at;
+    const Draw3& draw() const { return at->scene3->draw(0); }
+  };
+  std::vector<std::vector<Made>> seen;
+  for (const double late : {0.0, 0.25}) {
+    eval::test::Rows s;
+    s.camera(), s.light();
+    const auto out = tracker(s);
+    Spans span{s, {}};
+    s.tween(out, P::Value, span(5, 9), constant({1, 0}), constant({2, 0}));
+    const auto rocks = s.table(3);
+    s.column(rocks, "at", eval::test::Kind::Place, 3, S::ColumnSource::Sampled);
+    for (int k = 0; k < 12; ++k) s.samples(rocks, {{0, 0, 0, 1, double(k), 0, 2, 0, 0}});
+    s.formula(rocks, "size", {read(s, out, C::Property, 0, P::Value) * s.b.constant(0.5)});
+    s.formula(rocks, "tint", {s.b.time() * s.b.param(0), s.b.constant(0), s.b.constant(1)}, eval::test::Kind::Color);
+    S::CopiesT c;
+    c.table = rocks, c.place = 0, c.size = 1;
+    S::NodeKindUnion u;
+    u.Set(std::move(c));
+    const auto layer = s.group();
+    if (late != 0) own_time(s, layer, s.b.time() - late);
+    const auto copies = s.add(std::move(u), layer, "Copies"), rock = s.mesh(copies);
+    s.base(rock, P::BaseColor, expr({s.b.column(s.reads(rocks, 2, 0)).id, s.b.column(s.reads(rocks, 2, 1)).id, s.b.column(s.reads(rocks, 2, 2)).id}));
+    const auto o = opened(s, span, 40);
+    ASSERT_TRUE(o.scene);
+    expect_same("copies in a layer", *o.built);
+    Worker w(o.scene);
+    auto& frames = seen.emplace_back();
+    for (std::int64_t f = 0; f < 40; ++f) {
+      ir::Diagnostics d;
+      frames.push_back({w.describe(f, {4}, d)});
+      ASSERT_TRUE(frames.back().at) << messages(d);
+      ASSERT_TRUE(frames.back().draw().copied && frames.back().draw().copied->looks);
+    }
+  }
+  const auto rows = [](const Made& m) { return std::array{m.draw().copied->places->hash, m.draw().copied->looks->hash}; };
+  for (std::size_t f = 15; f < 40; ++f) EXPECT_EQ(rows(seen[1][f]), rows(seen[0][f - 15])) << f;
+  EXPECT_NE(rows(seen[0][3]), rows(seen[0][9]));
 }
 
 TEST(SceneOwnTimes, UnderAMovingCameraAHeldThingRunsNothing) {

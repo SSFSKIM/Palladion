@@ -1335,6 +1335,10 @@ class Edge(_Paint):
         super().__init__(*children, **kw)
         self.grain, self.ends, self.mix = grain, ends, MIXES[mix]
 
+    def named(self) -> list[Node]:
+        """Its places, its colours, one of which may let all through, and its grain."""
+        return [*(m for c in self.children for m in (c, *c.children)), *super().named()]
+
 
 class EdgePlace(Node):
     """A place of the Edge it lies under: its translation, in the coordinates of the path, and `soft`, a share of the edge's."""
@@ -2152,11 +2156,15 @@ class Surface(Node):
     a `color_by` of "vertex" colours it by.
 
     `trim_start` and `trim_end`: of a function's surface with `lines`, which share of the u range that the lines are counted
-    over its own `u_range` is. Create sets them as it uncovers the surface, so that the lines stay where they are."""
+    over its own `u_range` is. Create sets them as it uncovers the surface, so that the lines stay where they are.
+
+    `shader`: a `Shader` of a surface's material (`core/shaders.py`), which many surfaces may share. It gives the surface
+    all of its look; `base_color` is then the one colour that the light sent back onto its neighbours has."""
 
     KIND = fb.NodeKind.Surface
-    NAMES = ("maps",)
+    NAMES = ("maps", "shader")
     maps: tuple[SurfaceMap, ...] = ()
+    shader: Node | None = None
     cut = 0.0
     whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays
@@ -2336,8 +2344,10 @@ class Light(Node):
       the scene's surfaces send on of its lamps' light.
 
     A scene has one sky or environments, and one fill. `casts_shadows=True`: what a sun or a rectangle lights has
-    shadows, on the machines that draw them; False: it has none. Not stated, it has none today
-    (`lighting.DEFAULT_SHADOWS`)."""
+    shadows, on the machines that draw them; False: it has none. Of a sky or an environment: things darken what they
+    shut it out from, corners, the ground under a table, a room; without it, it arrives everywhere, but for a scene with
+    a fill, where both are darkened. Not stated, no light has shadows today (`lighting.DEFAULT_SHADOWS`,
+    `DEFAULT_SKY_SHADOWS`)."""
 
     KIND = fb.NodeKind.Light
     color = LightColor(P.LightColor, 3)
@@ -2352,7 +2362,7 @@ class Light(Node):
             raise ValueError(f"Light(kind={kind!r}): a light is one of {', '.join(map(repr, LIGHT_KINDS))}")
         only = (("size", size is not None, ("rectangle",)), ("two_sided", two_sided, ("rectangle",)),
                 ("angular_size", angular_size is not None, ("directional",)), ("horizon", horizon is not None, ("sky",)),
-                ("ground", ground is not None, ("sky",)), ("casts_shadows", casts_shadows is not None, ("directional", "rectangle")))
+                ("ground", ground is not None, ("sky",)), ("casts_shadows", casts_shadows is not None, ("directional", "rectangle", "sky", "environment")))
         for what, stated, kinds in only:
             if stated and kind not in kinds:
                 raise TypeError(f"Light(kind={kind!r}): {what} is of a {' or '.join(kinds)} light")
@@ -2371,9 +2381,9 @@ class Light(Node):
         self.size = size
         self.two_sided = bool(two_sided)
         if casts_shadows is None:
-            from .lighting import DEFAULT_SHADOWS
+            from . import lighting
 
-            casts_shadows = DEFAULT_SHADOWS or kind not in ("directional", "rectangle")  # of another kind it says nothing
+            casts_shadows = kind == "fill" or (lighting.DEFAULT_SKY_SHADOWS if kind in ("sky", "environment") else lighting.DEFAULT_SHADOWS)
         self.casts_shadows = bool(casts_shadows)
         if color is not None:
             self.color = color

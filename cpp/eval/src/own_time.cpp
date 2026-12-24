@@ -299,6 +299,14 @@ bool SceneEvaluator::Impl::prepare_domains(
         p.edge = std::move(other);
       }
     }
+    if (!p.shader_values.empty()) {
+      const auto each = [&](auto&& take) {
+        for (const std::uint32_t v : p.shader_values)
+          if (!still(*this, v, kShaderProps)) take(v);
+      };
+      p.shader_from = b == 0 ? kHere : seen(b, each);
+      p.shader_further_in = further_in(b, each);
+    }
   }
   // What a node's Gradient step waits for and has at its own time alone, in a view (node_paints): the step does not follow
   // it, and a frame need not run it. All that its other paints take and its own geometry is followed as ever.
@@ -331,6 +339,8 @@ bool SceneEvaluator::Impl::prepare_domains(
           },
           [&](std::uint32_t node) { to.push_back(step(node, EvalStep::Kind::Geometry)); });
     }
+    for (const std::uint32_t v : p.shader_values)
+      (p.shader_from != kHere ? apart : followed).push_back(step(v, EvalStep::Kind::Property, P::ShaderElement));
     for (const std::int32_t s : apart)
       if (s >= 0 && std::find(followed.begin(), followed.end(), s) == followed.end()) p.apart.push_back(std::uint32_t(s));
     std::sort(p.apart.begin(), p.apart.end());

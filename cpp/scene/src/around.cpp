@@ -105,6 +105,8 @@ void AroundTimes::cut(const OpenedScene::Impl& o, std::int64_t frames) {
     for (std::size_t i = j; i-- > 0;) {
       add(during[i]);
       if (i + 1 < j) add(at[i + 1]);
+      // What changes in a shorter one moves in a longer. The ends of the scene may be short, so that there is a way.
+      if (cuts[j] - cuts[i] < rules_.least && i > 0 && j + 1 < cuts.size()) continue;
       const double cost = rules_.rest + double(things) * double(cuts[j] - cuts[i]) * per_frame_;
       if (cost >= best[j]) break;
       if (best[i] + cost < best[j]) best[j] = best[i] + cost, from[j] = i;
@@ -164,33 +166,49 @@ void AroundTimes::place_keys(const OpenedScene::Impl& o) {
   const double turn = std::cos(rules_.turn * std::numbers::pi / 180), jump = std::cos(rules_.turn / 2 * std::numbers::pi / 180);
   const auto turned = [](const Camera& a, const Camera& b) { return std::min(dot(a.back, b.back), dot(a.up, b.up)); };
   const auto wider = [](const Camera& a, const Camera& b) { return a.lens > 0 && b.lens > 0 ? std::max(a.lens / b.lens, b.lens / a.lens) : 1.0; };
+  std::vector<Camera> at;
   for (Stretch& s : stretches_) {
     if (!s.any) continue;
-    std::int64_t key = s.first;
-    Camera at_key = camera(key), before = at_key, now = at_key;
-    double far = std::max(distance(boxes, at_key.at), 1e-9);
-    const auto cut_between = [&](const Camera& a, const Camera& b) {
-      return length(minus(a.at, b.at)) > rules_.jump * far || turned(a, b) < jump || wider(a, b) > rules_.lens;
+    at.clear();
+    for (std::int64_t f = s.first; f < s.end; ++f) at.push_back(camera(f));
+    const auto of = [&](std::int64_t f) -> const Camera& { return at[std::size_t(f - s.first)]; };
+    const auto goes = [&](std::int64_t f) { return f >= s.first && f + 1 < s.end && !(of(f) == of(f + 1)); };
+    const bool last = &s == &stretches_.back();
+    std::int64_t key = s.first, last_cut = s.first - rules_.least;
+    double far = std::max(distance(boxes, of(key).at), 1e-9);
+    bool held = true;  // the last key view stays, however near the next is
+    const auto put = [&](std::int64_t f, bool stays) {
+      if (f == key) return void(held = held || stays);
+      if (stays && !held && f - key < rules_.least) s.keys.pop_back();
+      s.keys.push_back(key = f), held = stays;
+      far = std::max(distance(boxes, of(f).at), 1e-9);
     };
-    bool jumped = false;  // from `before` to `now`
-    now = s.first + 1 < s.end ? camera(s.first + 1) : now;
-    if (s.first + 1 < s.end) jumped = cut_between(at_key, now);
-    for (std::int64_t f = s.first + 1; f < s.end; ++f) {
-      const bool more = f + 1 < s.end;
-      const Camera next = more ? camera(f + 1) : now;
-      const bool came = !(before == now), goes = !(now == next), jumps = goes && cut_between(now, next);
-      bool here = came != goes || jumped || jumps;
-      if (!here && goes) {
+    const auto rests = [&](std::int64_t f) {  // from f on, for as long as is worth a key view, or for good
+      std::int64_t to = f;
+      while (to < s.end - 1 && to - f < rules_.least && !goes(to)) ++to;
+      return to - f >= rules_.least || (last && to == s.end - 1);
+    };
+    for (std::int64_t f = s.first; f < s.end; ++f) {
+      if (goes(f) && f + 1 - last_cut >= rules_.least) {
+        const Camera &a = of(f), &b = of(f + 1);
+        if (length(minus(a.at, b.at)) > rules_.jump * far || turned(a, b) < jump || wider(a, b) > rules_.lens) {
+          put(f, true), put(f + 1, true);
+          last_cut = f + 1;
+          continue;
+        }
+      }
+      if (f == s.first || f == key) continue;
+      // The frames of a rest are one picture, its first frame's: that has the key view. Where it ends the same view is one again.
+      if (goes(f - 1) && !goes(f) && rests(f)) {
+        put(f, true);
+      } else if (goes(f) && !goes(f - 1) && of(f) == of(key)) {
+        put(f, true);
+      } else if (goes(f) && f - key >= rules_.least && (last || s.end - f >= rules_.least)) {
+        const Camera &next = of(f + 1), &from = of(key);
         const double gone = double(f + 1 - key) * per_frame_;
-        here = gone > rules_.most || gone * length(minus(at_key.at, next.at)) > rules_.way * far || turned(at_key, next) < turn ||
-               wider(at_key, next) > rules_.lens;
+        if (gone > rules_.most || gone * length(minus(from.at, next.at)) > rules_.way * far || turned(from, next) < turn || wider(from, next) > rules_.lens)
+          put(f, false);
       }
-      if (here) {
-        s.keys.push_back(f);
-        key = f, at_key = now;
-        far = std::max(distance(boxes, now.at), 1e-9);
-      }
-      before = now, now = next, jumped = jumps;
     }
   }
 }
@@ -233,6 +251,11 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
     w.color_by.reset(), w.lines.reset(), w.vertex_colors = false;
     // Of its images those that let light through, as Varies::changes_of takes them for its shape: another colour is no other key view.
     std::erase_if(w.maps, [&](const SurfaceMap& m) { return m.kind != S::SurfaceMapKind::Cut && !(w.translucent && m.alpha && m.kind == S::SurfaceMapKind::Color); });
+    if (w.copied && w.copied->looks) {
+      auto alike = std::make_shared<Copied>(*w.copied);
+      alike->looks = nullptr, alike->own.fill(eval::kNone);
+      w.copied = std::move(alike);
+    }
     w.entity = 0;
     b.draw3(std::move(w));
   });
