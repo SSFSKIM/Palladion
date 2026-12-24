@@ -704,8 +704,11 @@ Straight formed(const Paint& g, P2 p, const std::function<double()>* random, boo
   if (g.base) {
     // Its colour isn't mixed evenly here, so an image's that counts once for the pixel is needed whole.
     const P2 centre{std::floor(p.x) + 0.5, std::floor(p.y) + 0.5};
-    const bool once = all && g.base->kind == Paint::Kind::Image && !g.base->pixelated && !g.base->pointwise;
-    const Straight under = once ? straight(*g.base, of_pixel(*g.base, to_own(*g.base, centre), centre)) : drawn_by(*g.base, p, random, all, draws);
+    Paint on = *g.base;
+    on.to_gradient = map_of([&](P2 q) { return through(g.base->to_gradient, through(g.to_gradient, q)); });
+    on.pointwise = on.pointwise || g.pointwise;
+    const bool once = all && on.kind == Paint::Kind::Image && !on.pixelated && !on.pointwise;
+    const Straight under = once ? straight(on, of_pixel(on, to_own(on, centre), centre)) : drawn_by(on, p, random, all, draws);
     for (int q = 0; q < 3 && under.a > 0; ++q) b[q] = linear_of(clip(under.c[q]));
     gleam = std::pow(clip((b[0] * 0.2126 + b[1] * 0.7152 + b[2] * 0.0722) / 0.05), 2);
     alpha *= under.a;

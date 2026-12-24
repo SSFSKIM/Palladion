@@ -74,7 +74,13 @@ struct Shader::Bent {
 struct Shader::Base {
   Draw draw;
   Shader shader;
-  explicit Base(const Paint& paint) : draw{0, 0, 0, paint, 1, {}, nullptr, {1, 0, 0, 1, 0, 0}}, shader(draw, 1) {}
+  explicit Base(const Paint& form) : draw{0, 0, 0, at(form), 1, {}, nullptr, {1, 0, 0, 1, 0, 0}}, shader(draw, 1) {}
+  static Paint at(const Paint& form) {
+    Paint p = *form.base;
+    p.to_gradient = after(p.to_gradient, form.to_gradient);
+    p.pointwise = p.pointwise || form.pointwise;
+    return p;
+  }
 };
 
 double Shader::square_seams(P2 low, P2 high, std::vector<Line>& lines) const {
@@ -129,7 +135,7 @@ Shader::Shader(const Draw& draw, double near, const Shader* like) : draw_(&draw)
     lit_ = std::make_shared<const lit::Reader>(p);
     if (p.base) {
       if (p.base->kind == Paint::Kind::Soft || p.base->kind == Paint::Kind::Form) throw std::invalid_argument("light on a blurred picture or on light");
-      base_ = std::make_shared<const Base>(*p.base);
+      base_ = std::make_shared<const Base>(p);
     }
     return;
   }

@@ -176,8 +176,8 @@ struct Paint {
   std::array<double, 6> from_rest{1, 0, 0, 1, 0, 0};
   std::shared_ptr<const Field> field;
   std::shared_ptr<const Form> form;
-  // What a Form's lights lie on in place of `color`, whose alpha its own is multiplied by: a paint of this same picture's
-  // pixels, any but a Soft and a Form, which reads what it reads as it would by itself.
+  // What a Form's lights lie on in place of `color`, whose alpha its own is multiplied by: any paint but a Soft and a Form. It
+  // reads what it reads as it would by itself; its `to_gradient` leads on from where this one's has led.
   std::shared_ptr<const Paint> base;
   // A Linear's and a Radial's: how strongly `image`, all of whose alpha is 1, breaks up each way from one stop to the next, from
   // 0 to 1: at each point by g, the mean of its three colours, read smoothed. A share f of the way, after the spread, counts as 1/2 + (f - 1/2 + s (g - 1/2)) / (1 - s), kept in [0, 1]; for s = 1 as

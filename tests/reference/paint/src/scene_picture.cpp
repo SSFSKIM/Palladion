@@ -464,7 +464,7 @@ struct Maker {
     p.field = std::move(out);
     return p;
   }
-  Paint formed(std::uint32_t i, const eval::EvaluatedPaint& used, Paint p, S::PropertyId own, const Affine& m) {
+  Paint formed(std::uint32_t i, const eval::EvaluatedPaint& used, Paint p, S::PropertyId own) {
     p.kind = Paint::Kind::Form;
     finite_or_refuse(i, {used.color[0], used.color[1], used.color[2], used.color[3]}, "a colour");
     p.color = used.color;
@@ -520,7 +520,7 @@ struct Maker {
       out->shade = f.shade, out->shade_sheen = f.shade_sheen;
       auto under = *f.base;
       if (f.base_at_rest) under.net = used.net, under.corners = used.corners;
-      auto made = paint(i, under, own, m);
+      auto made = paint(i, under, own, {1, 0, 0, 1, 0, 0});
       if (!made) made.emplace();  // it is seen edge on, or is no paint: the lights have nothing to lie on
       made->bright = 1;  // which the whole has
       p.base = std::make_shared<const Paint>(std::move(*made));
@@ -576,7 +576,7 @@ struct Maker {
       case Kind::Radial: break;
       case Kind::Form:
         if (!lies()) return std::nullopt;
-        return formed(i, *used, std::move(p), own, m);
+        return formed(i, *used, std::move(p), own);
       case Kind::Field:
         if (!lies()) return std::nullopt;
         return fielded(i, *used, std::move(p));
@@ -970,13 +970,7 @@ struct Maker {
       d.clips.insert(d.clips.end(), clips.begin(), clips.end());
       d.paint.to_gradient = times(d.paint.to_gradient, *back);
       d.to_edge = times(d.to_edge, *back);
-      d.paint.pointwise = d.paint.image != nullptr;  // a picture of a drawing is a function of the point
-      if (d.paint.base) {
-        Paint under = *d.paint.base;
-        under.to_gradient = times(under.to_gradient, *back);
-        under.pointwise = under.image != nullptr;
-        d.paint.base = std::make_shared<const Paint>(std::move(under));
-      }
+      d.paint.pointwise = d.paint.image != nullptr || d.paint.base != nullptr;  // a picture of a drawing is a function of the point
       out.draws.push_back(std::move(d));
     }
   }

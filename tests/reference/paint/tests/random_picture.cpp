@@ -356,8 +356,9 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
       auto made = std::make_shared<Paint::Form>(*d.paint.form);
       Paint b = r.one_in(3) ? image(r) : r.one_in(3) ? field(r, f) : paint(r, f, true);
       if (d.paint.net && b.kind != Paint::Kind::Solid && r.one_in(2)) {
-        if (b.field) b.to_gradient = d.paint.to_gradient;
-        else b.from_rest = std::exchange(b.to_gradient, d.paint.to_gradient);
+        const std::array<double, 6> same{1, 0, 0, 1, 0, 0};
+        if (b.field) b.to_gradient = same;
+        else b.from_rest = std::exchange(b.to_gradient, same);
         b.net = d.paint.net;
       }
       if ((b.kind == Paint::Kind::Linear || b.kind == Paint::Kind::Radial) && r.one_in(4)) {
