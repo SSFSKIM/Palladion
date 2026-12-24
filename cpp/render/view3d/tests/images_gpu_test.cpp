@@ -62,7 +62,7 @@ scene::SurfaceMap on(Kind kind, ir::Hash image) {
 scene::Draw3 sheet(ir::Hash mesh, bool lit = true) {
   scene::Draw3 d;
   d.mesh = mesh;
-  d.model = {{1.5f, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, 1}};
+  d.model = {scene::Mat4{1.5f, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, 1}};
   d.domain = lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
   d.material = {{1, 1, 1, 1}, lit ? 1.f : 0.f, lit ? 1.f : 0.f, {}};
   d.double_sided = true;
@@ -266,8 +266,8 @@ TEST(ImagesGpu, ANormalLeansTheSurface) {
         SCOPED_TRACE(std::string(path.name) + " " + std::to_string(strength) + " turned " + std::to_string(turned));
         scene::Draw3 a = sheet(mesh);
         a.material = {{.9f, .5f, .3f, 1}, .3f, .4f, {}};
-        if (turned == 1) a.model[0][0] = -1.5f, a.model[0][10] = -1.5f;  // about y: seen from behind
-        if (turned == 2) a.model[0][0] = -1.5f;                          // mirrored
+        if (turned == 1) a.model[0].turn[0] = -1.5f, a.model[0].turn[10] = -1.5f;  // about y: seen from behind
+        if (turned == 2) a.model[0].turn[0] = -1.5f;                          // mirrored
         a.translucent = path.lists;
         scene::Draw3 b = a;
         b.mesh = s.square({x * strength, y * strength, z}, false);
@@ -305,8 +305,8 @@ TEST(ImagesGpu, ANormalLeansAStretchedSurfaceAsFarAndTurnsWithItsImage) {
       a.material = {{.9f, .5f, .3f, 1}, .3f, .4f, {}};
       a.translucent = path.lists;
       scene::Draw3 b = a;
-      a.model[0][0] = 2, a.model[0][5] = 1.1f, a.model[0][10] = .1f;
-      b.model[0][0] = 2, b.model[0][5] = 1.1f, b.model[0][10] = 1;
+      a.model[0].turn[0] = 2, a.model[0].turn[5] = 1.1f, a.model[0].turn[10] = .1f;
+      b.model[0].turn[0] = 2, b.model[0].turn[5] = 1.1f, b.model[0].turn[10] = 1;
       // The corners' normals are taken through the inverse of the stretch.
       b.mesh = s.square({lie.x * 2, lie.y * 1.1, z}, false);
       auto m = on(Kind::Normal, image);
@@ -327,7 +327,7 @@ TEST(ImagesGpu, AFormulasSurfaceHasItsOwnPlaces) {
   scene::Draw3 d;
   d.kind = scene::Draw3::Kind::Kernel;
   d.kernel = {s.ring, s.ring_outputs, 1, {.4f}, 65, 17, {0, 1, 0, 1}};
-  d.model = {{1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1}};
+  d.model = {scene::Mat4{1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1}};
   d.domain = schema::RadiometricDomain::DisplayReferred;
   d.material = {{1, 1, 1, 1}, 0, 0, {}};
   d.double_sided = true;
