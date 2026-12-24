@@ -9,10 +9,11 @@
 // own (kKeyLight) under a key of its own inputs: what stands still, the camera there, the sides and the rays. A frame
 // takes from the one before it and the one after, by plane and normal, and mixes the two by its time; where neither shows
 // a surface it asks for itself. What moves asks for itself too, and so do the still surfaces near it, for how much it takes
-// from them. So a frame's light is a function of the frame, whoever draws it and whatever is still kept.
+// from them: in a node of its own (kSkyNow) at every second pixel each way, which the second view of a blurred frame takes
+// from as well, each thing from where it was in the first. So a frame's light is a function of the frame, whoever draws it and whatever is still kept.
 //
-//   const Lit lit = Lit::of(description, preset);  // throws std::invalid_argument for one that cannot be drawn
-//   roots.around = [&](GraphBuilder& b, NodeRef surfaces, std::uint32_t step, bool whole, float opacity) { return lit.add(b, surfaces, step, whole, opacity); };
+//   const Lit lit = Lit::of(description, preset, bytes);  // throws std::invalid_argument for one that cannot be drawn
+//   roots.around = [&](GraphBuilder& b, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, const FirstView* first) { return lit.add(b, surfaces, step, whole, opacity, first); };
 //   ... build the graph, make the frame's data, then
 //   described.others = lit.contexts(graph, view, resources, formulas, kept);
 //
@@ -31,6 +32,7 @@
 #include "palladion/graph/graph.h"
 #include "palladion/graph/preset.h"
 #include "palladion/graph/registry.h"
+#include "palladion/graph/today.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/view.h"
@@ -47,9 +49,13 @@ namespace palladion::render::sky {
 inline constexpr char kKeyLight[] = "engine.key_light";
 inline constexpr char kKeyForm[] = "key_light.v1";
 enum KeyComponent : std::uint32_t { KeyK, KeyLightPart, KeyRest };
-/// A frame's, in view3d::kAroundForm, for engine.lit3d. Inputs: its surfaces; its key views' light; and the structures of
-/// all that is in its way (rays::Casters::Choice::blockers) or, where something moves, of all, of what moves and of what
+/// Of what moves in a view, in view3d::kAroundForm, its raster half the view's: what it takes from a still surface near it,
+/// or what arrives at a moving one, as the part of each light that an open surface there has. Inputs: the view's surfaces,
+/// and the structures of all that is in the light's way (rays::Casters::Choice::blockers), of what moves of it and of what
 /// does not.
+inline constexpr char kSkyNow[] = "engine.sky_now";
+/// A frame's, in view3d::kAroundForm, for engine.lit3d. Inputs: its surfaces; the structure of all that is in the way; its
+/// key views' light; where something moves, a kSkyNow's, and the surfaces that this is of where they are not the first.
 inline constexpr char kSkyLight[] = "engine.sky_light";
 
 /// How fine: a key view has the frame's sides divided by the whole number that brings its height nearest to `lines` (0: the
@@ -66,13 +72,24 @@ std::uint32_t divide_of(const graph::ResolvedPreset&);
 
 struct KeptViews;
 
+/// What is in the way of a frame's light from all round, each null where it holds nothing; without `all` nothing is.
+struct Casting {
+  std::shared_ptr<const rays::Casters> all, moving, still;  // where nothing moves, `still` is `all`
+  bool moves = false;
+  std::vector<std::shared_ptr<const rays::Casters>> keys;  // by Around::keys: what stands in each
+  /// `bytes`: rays::Casters::Choice's. As the lamps' scenes have it, so that all of them share the meshes' structures.
+  static Casting of(const std::shared_ptr<const scene::FrameDescription>&, std::uint32_t steps, const std::function<std::size_t(const ir::Hash&)>& bytes);
+};
+
 class Lit {
  public:
-  /// Of a frame with an Around.
-  static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&);
+  /// Of a frame with an Around. `bytes`: Casting's.
+  static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&, const std::function<std::size_t(const ir::Hash&)>& bytes);
   /// The node of a view over `surfaces`, an engine.surfaces or one of the like; none where nothing is in any light's way.
   /// `opacity`: the most of any of these surfaces: a thin veil asks fewer rays.
-  std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1);
+  /// `first`: the view of the same frame whose kSkyNow is to be taken from, for the second of a blurred one.
+  std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1,
+                                    const graph::TodayRoots::FirstView* first = nullptr);
   /// The data of the nodes that are not made from the frame's own (loop::Described::others), once the graph is built.
   /// `formulas`: the scene's, for the key views' own surfaces. `kept`: the key views' data by what they are of, for frames near one another to share.
   using Contexts = std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>>;
@@ -86,12 +103,17 @@ class Lit {
     std::vector<graph::Input> formulas;
     std::optional<graph::NodeRef> surfaces, scene, light;
   };
+  struct Moving {
+    graph::NodeRef light, surfaces;
+    std::uint32_t step = 0;
+  };
   std::shared_ptr<const scene::FrameDescription> d_;
   schema::PresetSettingsT settings_;
   std::uint32_t divide_ = 1;
-  std::shared_ptr<const rays::Casters> all_, moving_, still_;
+  std::shared_ptr<const rays::Casters> all_, moving_, still_;  // Casting's
   bool moved_ = false;
   std::vector<Key> keys_;
+  std::map<std::uint32_t, Moving> now_;  // by the surfaces' node
   std::optional<graph::NodeRef> all_at_, moving_at_, still_at_;
 };
 

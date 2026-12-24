@@ -63,23 +63,24 @@ inline void register_reader(Registry& r) {
 
 /// Runs an instance's units one after another. `out` gets what its last output wrote for the CPU; `again`: something was
 /// larger than its room, which `capacities` has learned. `times`, where the context asks for them: each pass's name and
-/// nanoseconds.
+/// nanoseconds. `why`: what each verdict that asked for the frame again demanded, by kind and capacity.
 inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, CapacityTable& capacities, std::vector<std::uint8_t>& out, bool& again,
-                std::vector<std::pair<std::string, A>>* times = nullptr) {
-  std::string why;
+                std::vector<std::pair<std::string, A>>* times = nullptr, std::map<std::string, U>* why = nullptr) {
+  std::string error;
   for (U n = 0; n < inst.units.size() && !again; ++n) {
     const Unit& unit = inst.units[n];
     auto a = view3d::testing::serial_admit(d, unit.reservation);
     ASSERT_TRUE(a.frame) << a.what;
-    ASSERT_TRUE(prepare(inst, n, *a.frame, ctx, &why)) << why;
+    ASSERT_TRUE(prepare(inst, n, *a.frame, ctx, &error)) << error;
     auto rec = d.record(a.frame, unit.graph, unit.bindings, unit.labels);
     ASSERT_EQ(rec->state(), gpu::RecordingState::Recording) << rec->refusal();
-    ASSERT_TRUE(record(inst, n, *rec, d, ctx, &why)) << why;
+    ASSERT_TRUE(record(inst, n, *rec, d, ctx, &error)) << error;
     rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent& event) {
       for (const auto& j : unit.judged)
         if (j.segment == event.segment()) {
           const auto v = judge(inst, n, event.segment(), *raw);
           again |= v.retry;
+          for (U k = 0; why && v.retry && k < v.count; ++k) ++(*why)[inst.capacities[v.demands[k].first].kind + "." + inst.capacities[v.demands[k].first].role + " " + std::to_string(v.demands[k].second)];
           for (U k = 0; k < v.count; ++k) capacities.learn(inst.capacities[v.demands[k].first], v.demands[k].second);
         }
       for (U s = 0; s < unit.slots.size(); ++s) {
@@ -151,13 +152,13 @@ struct World {
     p->settings->output_width = width, p->settings->output_height = height;
     p->settings->shutter_steps = steps, p->settings->samples_3d = 4;
     for (auto& line : p->class_preferences)
-      if (line->node == kSkyLight || line->node == kKeyLight) line->implementations = {group};
+      if (line->node == kSkyLight || line->node == kSkyNow || line->node == kKeyLight) line->implementations = {group};
     std::string why;
     const auto preset = resolve_preset(*p, *registry, d.deviceClass(), d.facts(), &why);
     ASSERT_TRUE(preset) << why;
     const auto settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
 
-    Lit lit = Lit::of(desc, *preset);
+    Lit lit = Lit::of(desc, *preset, {});
     GraphBuilder b(*registry);
     const auto surfaces = b.add(view3d::kSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(step)}, {{}});
     const auto light = lit.add(b, surfaces, step, whole);
