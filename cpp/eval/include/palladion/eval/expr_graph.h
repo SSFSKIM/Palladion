@@ -6,12 +6,14 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <tuple>
 #include <vector>
 
 #include "palladion/eval/expr_ops.h"
+#include "palladion/ir/hash.h"
 
 namespace palladion::eval {
 
@@ -59,6 +61,8 @@ struct Graph {
   /// package's resources; Builder::sampled from its caller). A program refuses a
   /// Sampled node whose table is not here.
   std::map<std::uint32_t, std::shared_ptr<const SampledTable>> tables;
+  /// A surface's kernel only: the content of each table, by the index its Sampled nodes have (ExprGraph.tables).
+  std::vector<ir::Hash> contents{};
 };
 
 /// The graph of a schema table (an absent table is an empty graph) with no tables
@@ -85,6 +89,12 @@ Graph package_graph(const schema::ScenePackage& package, const PackageResources&
 void bind_tables(Graph& graph, const PackageResources& resources);
 /// The schema object of a graph, for packing into a package or a kernel resource.
 std::unique_ptr<schema::ExprGraphT> to_schema(const Graph& graph);
+/// The tables of several kernels, each read once.
+using TablesByContent = std::map<ir::Hash, std::shared_ptr<const SampledTable>>;
+/// The graph of a kernel resource, its tables bound from the resources that it names (`resource` gives the bytes of a
+/// hash, or none; a table that is not there stays unbound). Nothing where `bytes` are no ExprGraph.
+std::optional<Graph> kernel_graph(std::span<const std::uint8_t> bytes,
+                                  const std::function<std::span<const std::uint8_t>(const ir::Hash&)>& resource, TablesByContent& tables);
 /// A graph as a FlatBuffers buffer whose root is ExprGraph (the kernel-resource form).
 std::vector<std::uint8_t> serialize(const Graph& graph);
 

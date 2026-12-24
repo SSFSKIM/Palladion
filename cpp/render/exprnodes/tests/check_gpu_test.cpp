@@ -250,11 +250,8 @@ std::shared_ptr<const eval::Graph> graph_of(Entry& e, const ir::Hash& h) {
   if (it != e.graphs.end()) return it->second;
   const auto bytes = e.fn(h);
   std::shared_ptr<const eval::Graph> g;
-  if (!bytes.empty()) {
-    flatbuffers::Verifier v(bytes.data(), bytes.size());
-    if (v.VerifyBuffer<schema::ExprGraph>(nullptr))
-      g = std::make_shared<const eval::Graph>(eval::from_schema(flatbuffers::GetRoot<schema::ExprGraph>(bytes.data())));
-  }
+  eval::TablesByContent tables;
+  if (auto read = eval::kernel_graph(bytes, e.fn, tables)) g = std::make_shared<const eval::Graph>(std::move(*read));
   return e.graphs[h] = g;
 }
 

@@ -1237,10 +1237,12 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
 /// (KernelInfo). A frame's key has its bytes, and a frame draws one function whatever else its scene holds: the whole
 /// scene numbers its nodes and reads by all of it, one frame's own package (core/reach.py) by what that frame needs.
 ///
-/// The GPU has no tables. What reads one at a place that is the same all over the surface is one number a step: the largest
-/// such parts are Reads of the kernel, and `values` has their nodes in `graph`, a leaf below kReadLeaf its place there.
+/// What reads a table at a place that is the same all over the surface is one number a step: the largest such parts are
+/// Reads of the kernel, and `values` has their nodes in `graph`, a leaf below kReadLeaf its place there. A table read at a
+/// place that differs from point to point is the kernel's own, which names it by its content: `resources` are the package's.
 Graph extract(const Graph& graph, std::span<const NodeFacts> facts, std::span<const std::uint32_t> outputs,
-              std::vector<std::uint32_t>& renumbered, std::vector<std::uint32_t>& leaves, std::vector<std::uint32_t>& values) {
+              std::span<const ir::ResourceSlot> resources, std::vector<std::uint32_t>& renumbered, std::vector<std::uint32_t>& leaves,
+              std::vector<std::uint32_t>& values) {
   NodeMarks placed(graph.nodes.size());  // each with its place in the part
   std::vector<std::uint32_t> stack;
   Graph out;
@@ -1277,6 +1279,12 @@ Graph extract(const Graph& graph, std::span<const NodeFacts> facts, std::span<co
       if (n.op == ExprOp::Read) {
         n.index = std::uint32_t(leaves.size());
         leaves.push_back(kReadLeaf | from.index);
+      }
+      if (n.op == ExprOp::Sampled) {
+        const ir::Hash& content = resources[from.resource].hash;
+        const auto at = std::ranges::find(out.contents, content);
+        n.resource = std::uint32_t(at - out.contents.begin());
+        if (at == out.contents.end()) out.contents.push_back(content);
       }
       out.nodes.push_back(std::move(n));
     }
@@ -1319,7 +1327,7 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
 
   std::vector<std::uint32_t> renumbered, values;
   KernelInfo& k = p.kernel;
-  std::vector<std::uint8_t> bytes = serialize(extract(e_.graph, facts_, outputs, renumbered, k.leaves, values));
+  std::vector<std::uint8_t> bytes = serialize(extract(e_.graph, facts_, outputs, e_.container->resources, renumbered, k.leaves, values));
   if (!values.empty()) {
     k.values = compile(values, 0, [&] { return name + "'s surface, the tables it reads"; }, std::int32_t(i));
     if (!k.values) return false;

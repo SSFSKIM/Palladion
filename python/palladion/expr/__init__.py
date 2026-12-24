@@ -466,7 +466,7 @@ def read(target) -> Expr:
     return Expr(Op.Read, Type.F64, (), 0.0, 0, target)
 
 
-def sampled_function_bytes(domain_min: float, domain_max: float, values) -> bytes:
+def sampled_function_bytes(domain_min: float, domain_max: float, values, corners: bool = False) -> bytes:
     """A SampledFunction resource's bytes: `values` of shape (count,) or (count, dims),
     float64, sample-major. The one builder of that resource (a SampledCurve's and a
     SampledTable's), so equal samples are one resource whatever wrote them."""
@@ -484,6 +484,8 @@ def sampled_function_bytes(domain_min: float, domain_max: float, values) -> byte
     fb.SampledFunctionAddDomainMax(rb, float(domain_max))
     fb.SampledFunctionAddDims(rb, vals.shape[1])
     fb.SampledFunctionAddValues(rb, vec)
+    if corners:
+        fb.SampledFunctionAddCorners(rb, True)
     rb.Finish(fb.SampledFunctionEnd(rb))
     return bytes(rb.Output())
 
@@ -494,11 +496,16 @@ class SampledTable:
     content: equal and hashed by the digest of `resource_bytes()`, the exact buffer the
     package stores, so equal tables are one node and one resource.
 
+    A surface that reads it along `u` or `v` runs straight from sample to sample, and is lit as
+    smooth across them. `corners=True` says that it is folded there (a strip bent at each sample,
+    steps): each part between two samples is then lit by its own slope. It changes nothing but
+    that light: every value read is the same.
+
     Read with `sampled(table, x, component)`."""
 
-    __slots__ = ("domain_min", "domain_max", "dims", "_values", "_bytes", "_digest")
+    __slots__ = ("domain_min", "domain_max", "dims", "corners", "_values", "_bytes", "_digest")
 
-    def __init__(self, domain_min: float, domain_max: float, values) -> None:
+    def __init__(self, domain_min: float, domain_max: float, values, *, corners: bool = False) -> None:
         lo, hi = float(domain_min), float(domain_max)
         vals = np.array(values, dtype=np.float64)
         if vals.ndim == 1:
@@ -513,10 +520,10 @@ class SampledTable:
         with np.errstate(over="ignore", invalid="ignore"):
             if not np.isfinite(np.diff(vals, axis=0)).all():
                 raise ValueError("a sampled function's neighbouring samples have a finite difference")
-        data = sampled_function_bytes(lo, hi, vals)
+        data = sampled_function_bytes(lo, hi, vals, bool(corners))
         # Read from a copy of the stored samples that no one can make writable.
         vals = np.frombuffer(vals.astype("<f8").tobytes(), dtype="<f8").reshape(vals.shape)
-        for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("_values", vals),
+        for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("corners", bool(corners)), ("_values", vals),
                         ("_bytes", data), ("_digest", hashlib.sha256(data).digest())):
             object.__setattr__(self, name, v)
 
@@ -550,8 +557,9 @@ def sampled(table: SampledTable, x, component: int = 0) -> Expr:
     own argument the rounded position may fall just below it, giving the left segment
     at a fraction just under 1, so a caller that needs the sample itself reads the
     table, not this. Its binding
-    time is `x`'s. A parametric surface reads it at one place for the whole surface (`x` has
-    neither `u` nor `v`: a moment, a tracker's value), not along `u` or `v`."""
+    time is `x`'s. A parametric surface may read it anywhere: at one place for the whole
+    surface (a moment, a tracker's value) or along `u` and `v`, where the surface is lit as
+    smooth over the samples unless the table has `corners`."""
     if not isinstance(table, SampledTable):
         raise TypeError(f"sampled() reads a SampledTable, not {type(table).__name__}")
     try:
