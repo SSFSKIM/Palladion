@@ -41,6 +41,6 @@
 #     own rest and paints.
 #     BlendMode.Atop. A SoftPicture's own Translation, Angle and Scale.
 # 52: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
-# 53: the finish: FrameFinish with its ten properties (Bloom to Exposure), Composition.finish, a snapshot's finish and above_white.
+# 53: the finish: FrameFinish with its ten properties (Bloom to Exposure), Composition.finish and a snapshot's finish.
 version = 53
-fingerprint = "949a54bb465bf672e246d41b6ab6e151e8462db4a78f07a8c6b9cf141511eddf"
+fingerprint = "e5f6ea711d14ca4e72bb5ed8ffec946d95dbf2aac114fe592c7e8b06cc95bb43"

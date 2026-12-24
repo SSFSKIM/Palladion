@@ -2,8 +2,8 @@
 // each over a domain string and fixed-width inputs, so no two compositions collide.
 //
 //   section hash  = canonical_hash(section)           view, tier1, overlay of a FrameSnapshot
-//   frame key     = H("palladion.frame-key.v1",  view hash, tier1 hash, overlay hash; and of a frame with a finish or
-//                     that may be brighter than white u8 1, u8 above_white, and the finish's hash where there is one)
+//   frame key     = H("palladion.frame-key.v1",  view hash, tier1 hash, overlay hash; and of a frame that has one, its
+//                     finish's hash)
 //   preset key    = canonical_hash(ResolvedPreset)    its output-affecting fields (FD8)
 //   render epoch  = H("palladion.render-epoch.v1", engine build id, shader pack hash,
 //                     colour configuration hash, device fingerprint hash)
@@ -32,7 +32,6 @@ namespace palladion::ir {
 struct SectionHashes {
   Hash view, tier1, overlay;
   std::optional<Hash> finish = std::nullopt;  // of a frame that has one
-  bool above_white = false;
   bool operator==(const SectionHashes&) const = default;
 };
 

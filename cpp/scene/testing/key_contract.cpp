@@ -243,9 +243,9 @@ std::vector<std::uint8_t> blended_snapshot() {
   for (const std::uint32_t k : {99u, 100u, 101u}) step.draws.push_back(fill(k, 0, false, k - 76));  // a clip, content, a mask
   step.groups.emplace_back(2, 5, 4, S::MaskKind::Luminance, true, true, S::BlendMode::Screen, 0.25f);
   step.base = std::make_unique<S::Vec3f>(0.125f, 0.25f, 0.375f);
-  s.above_white = true;
   s.finish = std::make_unique<S::FinishSectionT>();
   S::FinishSectionT& f = *s.finish;
+  f.above_white = true;
   f.bloom = 0.25f, f.bloom_from = 1.5f, f.halation = 0.375f;
   f.contrast = 1.25f, f.contrast_around = 0.625f, f.saturation = 0.75f;
   f.tint_darks = std::make_unique<S::Vec3f>(-0.125f, 0.0625f, 0.25f);
@@ -408,7 +408,7 @@ void every_semantic_field_changes_the_key(const KeyFn& key) {
   };
   each_byte(rich_snapshot(), 2, "snapshot");
   each_byte(rich_snapshot(true), 2, "snapshot.tier1");  // light as it was before the lamps' kinds, which has bytes of its own
-  for (const char* part : {"snapshot.overlay", "snapshot.finish", "snapshot.above_white"})
+  for (const char* part : {"snapshot.overlay", "snapshot.finish"})
     each_byte(blended_snapshot(), 1, part);  // without 3D no camera is seen, and a key may leave it out
   // The two hold every field the schema reaches, so each was changed above: a field added
   // to snapshot.fbs fails here until one of them, and so the description, holds it.

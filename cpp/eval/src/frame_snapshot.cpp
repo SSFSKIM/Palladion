@@ -1220,15 +1220,16 @@ std::vector<std::uint8_t> finished(const SceneEvaluator::Impl& e, std::int64_t o
       finish_at([&](S::PropertyId id, std::size_t x) { return at.nodes[std::size_t(e.finish)][id][x]; }, opens, &fault);
   if (!n && !e.above_white) return bytes;
   const std::unique_ptr<S::FrameSnapshotT> s(flatbuffers::GetRoot<S::FrameSnapshot>(bytes.data())->UnPack());
-  s->above_white = e.above_white;
+  s->finish = std::make_unique<S::FinishSectionT>();
+  S::FinishSectionT& f = *s->finish;
+  const FinishNumbers v = n.value_or(FinishNumbers{});
+  f.above_white = e.above_white;
+  f.bloom = v.bloom, f.bloom_from = v.bloom_from, f.halation = v.halation;
+  f.contrast = v.contrast, f.contrast_around = v.contrast_around, f.saturation = v.saturation;
+  f.tint_darks = std::make_unique<S::Vec3f>(v.tint_darks[0], v.tint_darks[1], v.tint_darks[2]);
+  f.tint_lights = std::make_unique<S::Vec3f>(v.tint_lights[0], v.tint_lights[1], v.tint_lights[2]);
+  f.grain = v.grain, f.exposure = v.exposure, f.time = v.time;
   if (n) {
-    s->finish = std::make_unique<S::FinishSectionT>();
-    S::FinishSectionT& f = *s->finish;
-    f.bloom = n->bloom, f.bloom_from = n->bloom_from, f.halation = n->halation;
-    f.contrast = n->contrast, f.contrast_around = n->contrast_around, f.saturation = n->saturation;
-    f.tint_darks = std::make_unique<S::Vec3f>(n->tint_darks[0], n->tint_darks[1], n->tint_darks[2]);
-    f.tint_lights = std::make_unique<S::Vec3f>(n->tint_lights[0], n->tint_lights[1], n->tint_lights[2]);
-    f.grain = n->grain, f.exposure = n->exposure, f.time = n->time;
     auto& steps = s->overlay->steps;
     const std::size_t middle = steps.size() / 2;
     bool taken = false;

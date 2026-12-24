@@ -511,9 +511,9 @@ struct Checker {
     if (!spreads && f.bloom_from() != base.bloom_from) fail(at(".bloom_from"), "stated where nothing glows");
     if (f.contrast() == 1 && f.contrast_around() != base.contrast_around) fail(at(".contrast_around"), "stated without a contrast");
     if (!grain && f.time() != 0) fail(at(".time"), "stated without grain");
-    if (!spreads && !tints && !grain && f.contrast() == 1 && f.saturation() == 1 && f.exposure() == 1)
-      fail(at, "changes nothing; the section is then absent");
     const S::OverlayStep* s = f.fixed();
+    if (!spreads && !tints && !grain && f.contrast() == 1 && f.saturation() == 1 && f.exposure() == 1 && (s || !f.above_white()))
+      fail(at, "changes nothing; the section is then absent, or only says that the picture may pass white");
     if (!s) return;
     const At fixed = at(".fixed");
     if (!s->draws() || s->draws()->size() == 0) return fail(fixed(".draws"), "none; the step is then absent");

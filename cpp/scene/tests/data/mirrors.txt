@@ -29,8 +29,10 @@
 # N1 D2 read (c12/n4-centred-steps): a frame's first step no longer stands at its start. What a frame has once (its 3D
 # draws, materials, cards and what the cards show) is written of its opening, evaluated apart where that differs
 # (worker.cpp State::open, varies.cpp opening_steps); each step's values, the origin and the exposure come from the steps.
-frame_snapshot.cpp	8652455569f694249322cc263e10c92f
-static_path.cpp	56ca6e4f321018e3fa28370f102ba195
+# C4 (schema 53): a scene's finish is written of the opening, and takes what is fixed to the frame out of the steps (finish.h,
+# which both use; writer.cpp run and layered, description.cpp take_over_finish). Its numbers are read as the frame opens.
+frame_snapshot.cpp	1d0a0e192aedb7f665f1fe09995a8fe1
+static_path.cpp	944c058e00da8e23738eca8303e26ed8
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.

@@ -79,6 +79,8 @@ bool check_finish(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (const auto* props = n.properties())
       for (const S::Property* p : *props)
         if (property_info(p->id()) && !of_finish(p->id())) wrong(p->id());
+        else if (const S::Constant* c = p->value_as_Constant(); c && c->values() && !std::ranges::all_of(*c->values(), [](double v) { return std::isfinite(v); }))
+          refuse(ir::code("FINISH_INVALID"), i, " states " + std::string(property_info(p->id())->name) + ", which is no finite number");
     if (const auto* tracks = comp->tracks())
       for (const S::Track* t : *tracks)
         if (t->node() == i && property_info(t->property()) && !of_finish(t->property())) wrong(t->property());

@@ -585,7 +585,8 @@ bool Preparer::run() {
       over && over->size() && pkg.entities()) {
     std::vector<char> fixed(count, 0);  // the nodes named, and those under them
     for (const std::uint32_t i : *over) fixed[i] = 1;
-    for (std::uint32_t i = 0; i < count; ++i) fixed[i] = fixed[i] || (e_.nodes[i].parent >= 0 && fixed[std::size_t(e_.nodes[i].parent)]);
+    for (std::uint32_t i = 0; i < count; ++i)
+      if (const std::int32_t up = comp_->nodes()->Get(i)->parent(); up >= 0 && std::uint32_t(up) < i) fixed[i] = fixed[i] || fixed[std::size_t(up)];
     e_.fixed_entity.resize(pkg.entities()->size(), 0);
     for (std::uint32_t k = 1; k < pkg.entities()->size(); ++k)
       if (const std::uint32_t n = pkg.entities()->Get(k)->node(); n < count) e_.fixed_entity[k] = fixed[n];

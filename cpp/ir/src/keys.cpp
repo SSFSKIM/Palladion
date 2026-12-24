@@ -59,13 +59,12 @@ Hash section(const T* table) {
 
 SectionHashes section_hashes(const schema::FrameSnapshot& snapshot) {
   return {section(snapshot.view()), section(snapshot.tier1()), section(snapshot.overlay()),
-          snapshot.finish() ? std::optional(canonical_hash(*snapshot.finish())) : std::nullopt, snapshot.above_white()};
+          snapshot.finish() ? std::optional(canonical_hash(*snapshot.finish())) : std::nullopt};
 }
 
 Hash frame_key(const SectionHashes& s) {
   Hasher h("palladion.frame-key.v1");
   h.hash(s.view).hash(s.tier1).hash(s.overlay);
-  if (s.finish || s.above_white) h.byte(1).byte(s.above_white);
   if (s.finish) h.hash(*s.finish);
   return h.done();
 }

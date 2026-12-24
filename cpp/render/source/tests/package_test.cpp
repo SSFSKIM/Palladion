@@ -591,10 +591,11 @@ std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<co
                        {{graph::OutputKind::Rgba8}, false, o.ids}, ViewBounds::Whole, Positions::Frames, {}, o.kept);
   std::vector<std::shared_ptr<const loop::Described>> out;
   for (std::uint32_t pos = 0; pos < count; ++pos) {
-    // A frame that holds a mesh needs the engine and the device to let go of it: each keeps them for as long.
+    // A frame that holds a mesh needs the engine and the device to let go of it, and its graph the registry: each keeps them
+    // for as long.
     auto frame = source.describe(0, pos);
     const loop::Described* at = frame.get();
-    out.emplace_back(at, [engine, frame = std::move(frame)](const loop::Described*) mutable { frame.reset(); });
+    out.emplace_back(at, [engine, registry, frame = std::move(frame)](const loop::Described*) mutable { frame.reset(); });
     EXPECT_TRUE(out.back()->refusal.empty()) << out.back()->refusal;
   }
   return out;

@@ -45,6 +45,11 @@ Shot shot(bool finish = true, bool grain = true, bool camera = true) {
   return x;
 }
 
+std::unique_ptr<Built> built(bool finish, bool grain = true, bool camera = true) {
+  Shot x = shot(finish, grain, camera);
+  return build(x.s);
+}
+
 std::shared_ptr<const OpenedScene> open(const Built& b) {
   ir::Diagnostics d;
   auto o = OpenedScene::open(b.file, d);
@@ -61,7 +66,7 @@ std::shared_ptr<const FrameDescription> described(Worker& w, std::int64_t frame,
 
 TEST(SceneFinish, WhatIsFixedToTheFrameLiesOverItAndTheRestUnderIt) {
   for (const bool camera : {true, false}) {
-    const auto b = build(shot(true, true, camera).s), plain = build(shot(false, true, camera).s);
+    const auto b = built(true, true, camera), plain = built(false, true, camera);
     ASSERT_TRUE(b && plain);
     expect_same(camera ? "finish" : "finish without a camera", *b);
     const auto o = open(*b), p = open(*plain);
@@ -81,11 +86,10 @@ TEST(SceneFinish, WhatIsFixedToTheFrameLiesOverItAndTheRestUnderIt) {
         EXPECT_EQ(d->finish->bloom, 0.5f * std::clamp(float(f - 6) / 4, 0.0f, 1.0f)) << f;
         EXPECT_EQ(d->finish->tint_darks[2], 0.25f * std::clamp(float(f - 14) / 2, 0.0f, 1.0f)) << f;
         EXPECT_EQ(d->overlay.size(), 1u) << f << ": under the finish nothing moves";
-        ASSERT_EQ(d->overlay[0]->draws.size(), 2u) << f;
-        EXPECT_EQ(d->finish->fixed != nullptr, f > 8) << f;
-        if (!d->finish->fixed) continue;
-        ASSERT_EQ(d->finish->fixed->draws.size(), 1u) << f;
-        EXPECT_EQ(d->finish->fixed->draws[0]->entity, bare->overlay[0]->draws.back()->entity);
+        ASSERT_EQ(d->overlay[0]->draws.size(), 4u) << f;  // a fill and a stroke each
+        ASSERT_TRUE(d->finish->fixed) << f;
+        ASSERT_EQ(d->finish->fixed->draws.size(), 2u) << f;
+        EXPECT_EQ(d->finish->fixed->draws[1]->entity, bare->overlay[0]->draws.back()->entity);
         EXPECT_EQ(d->finish->fixed->groups.size(), f < 12 ? 1u : 0u) << f << ": the title's own fade goes with it";
       }
   }
@@ -93,7 +97,7 @@ TEST(SceneFinish, WhatIsFixedToTheFrameLiesOverItAndTheRestUnderIt) {
 
 TEST(SceneFinish, FramesUnderItAreOneWhereItRestsAndNoneOfThemWithGrain) {
   for (const bool grain : {false, true}) {
-    const auto b = build(shot(true, grain).s);
+    const auto b = built(true, grain);
     ASSERT_TRUE(b);
     const auto o = open(*b);
     ASSERT_TRUE(o);
@@ -124,7 +128,7 @@ TEST(SceneFinish, ANumberThatIsNoneAtAFrameIsRefusedThere) {
   Worker w(o);
   ir::Diagnostics d;
   EXPECT_FALSE(w.describe(0, {}, d));
-  EXPECT_NE(messages(d).find("Contrast"), std::string::npos) << messages(d);
+  EXPECT_NE(messages(d).find("contrast"), std::string::npos) << messages(d);
   EXPECT_TRUE(described(w, 3));
 }
 

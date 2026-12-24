@@ -19,7 +19,7 @@ namespace palladion::eval {
 bool check_finish(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
 /// Of a scene with a finish that may change something at some time: whether its picture may be brighter than white
-/// before that (snapshot.fbs FrameSnapshot.above_white).
+/// before that (snapshot.fbs FinishSection.above_white).
 bool may_pass_white(const schema::Composition& composition);
 
 /// Whether a finish can have grain at some time: no frame of the scene is then known to equal its neighbour.

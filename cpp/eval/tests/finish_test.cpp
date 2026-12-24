@@ -6,6 +6,7 @@
 #include <string>
 
 #include "palladion/eval/finish.h"
+#include "palladion/eval/properties.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -53,7 +54,7 @@ TEST(PackageFinish, OnlyOneThatMakesSenseBuilds) {
       {[](Finished& f) { f.over() = {f.inside}; }, "the camera's group"},
       {[](Finished& f) { f.over() = {f.caption, f.caption}; }, "out of order"},
       {[](Finished& f) { f.over() = {99}; }, "does not have"},
-      {[](Finished& f) { f.s.base(f.finish, P::Opacity, constant({0.5})); }, "states Opacity"},
+      {[](Finished& f) { f.s.base(f.finish, P::Opacity, constant({0.5})); }, "states opacity"},
       {[](Finished& f) { f.s.base(f.caption, P::Bloom, constant({0.5})); }, "is a FrameFinish's"},
       {[](Finished& f) { f.s.base(f.finish, P::Grain, constant({std::numeric_limits<double>::quiet_NaN()})); }, "finite"},
   };

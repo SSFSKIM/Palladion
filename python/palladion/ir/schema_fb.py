@@ -16327,7 +16327,8 @@ def OverlaySectionEnd(builder):
 
 
 # What is done to the whole picture (package.fbs FrameFinish), narrowed and held to where each number counts. Absent in a frame
-# where it changes nothing. A number that does nothing beside the others holds its base value.
+# where it changes nothing and whose picture stays under white. A number that does nothing beside the others holds its base
+# value.
 class FinishSection(object):
     __slots__ = ['_tab']
 
@@ -16445,8 +16446,18 @@ class FinishSection(object):
             return obj
         return None
 
+    # The picture may hold light above white before its finish, which the conversion for a screen then bends to what that
+    # shows. One for every frame of a scene, so that no frame of it begins to. Such is that of a scene with a FrameFinish and
+    # shaders of its own (Composition.effects).
+    # FinishSection
+    def AboveWhite(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def FinishSectionStart(builder):
-    builder.StartObject(12)
+    builder.StartObject(13)
 
 def FinishSectionAddBloom(builder, bloom):
     builder.PrependFloat32Slot(0, bloom, 0.0)
@@ -16483,6 +16494,9 @@ def FinishSectionAddTime(builder, time):
 
 def FinishSectionAddFixed(builder, fixed):
     builder.PrependUOffsetTRelativeSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(fixed), 0)
+
+def FinishSectionAddAboveWhite(builder, aboveWhite):
+    builder.PrependBoolSlot(12, aboveWhite, 0)
 
 def FinishSectionEnd(builder):
     return builder.EndObject()
@@ -16551,18 +16565,8 @@ class FrameSnapshot(object):
             return obj
         return None
 
-    # The picture may hold light above white before its finish, which the conversion for a screen then bends to what that
-    # shows. One for every frame of a scene, so that no frame of it begins to. Such is that of a scene with a FrameFinish and
-    # shaders of its own (Composition.effects).
-    # FrameSnapshot
-    def AboveWhite(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
-        if o != 0:
-            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
-        return False
-
 def FrameSnapshotStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(4)
 
 def FrameSnapshotAddView(builder, view):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(view), 0)
@@ -16575,9 +16579,6 @@ def FrameSnapshotAddOverlay(builder, overlay):
 
 def FrameSnapshotAddFinish(builder, finish):
     builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(finish), 0)
-
-def FrameSnapshotAddAboveWhite(builder, aboveWhite):
-    builder.PrependBoolSlot(4, aboveWhite, 0)
 
 def FrameSnapshotEnd(builder):
     return builder.EndObject()

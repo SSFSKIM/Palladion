@@ -489,9 +489,9 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
       if (!draws) return nullptr;
       f.fixed = own_overlay_step(std::move(*draws), in.groups(s->groups()));
     }
-    out.finished(std::move(f));
+    if (static_cast<const eval::FinishNumbers&>(f) != eval::FinishNumbers{} || f.fixed) out.finished(std::move(f));
+    out.above_white(x->above_white());
   }
-  out.above_white(snapshot.above_white());
   return out.finish();
 }
 
@@ -631,8 +631,8 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     return o;
   };
   for (const auto& step : d.overlay) s.overlay->steps.push_back(written(step));
-  if (d.finish) {
-    const Finish& f = *d.finish;
+  if (d.finish || d.above_white) {
+    const Finish f = d.finish ? *d.finish : Finish{};
     s.finish = std::make_unique<S::FinishSectionT>();
     S::FinishSectionT& x = *s.finish;
     x.bloom = f.bloom, x.bloom_from = f.bloom_from, x.halation = f.halation;
@@ -640,8 +640,8 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     x.tint_darks = vec3f(f.tint_darks), x.tint_lights = vec3f(f.tint_lights);
     x.grain = f.grain, x.exposure = f.exposure, x.time = f.time;
     if (f.fixed) x.fixed = written(f.fixed);
+    x.above_white = d.above_white;
   }
-  s.above_white = d.above_white;
   const auto blends = [](const auto& o) {
     return ir::blends_with_ground(
         o->draws.size(), [&](std::size_t i) { return o->draws[i]->blend.value_or(S::BlendMode::Normal); },

@@ -336,7 +336,8 @@ table OverlaySection {
 }
 
 /// What is done to the whole picture (package.fbs FrameFinish), narrowed and held to where each number counts. Absent in a frame
-/// where it changes nothing. A number that does nothing beside the others holds its base value.
+/// where it changes nothing and whose picture stays under white. A number that does nothing beside the others holds its base
+/// value.
 table FinishSection {
   bloom:float (id: 0);                   // at most 1
   bloom_from:float = 1 (id: 1);          // 1 without bloom and halation
@@ -352,6 +353,10 @@ table FinishSection {
   /// The drawings that lie over the finished picture, in the middle of the shutter; absent for none. They are not in the
   /// overlay. Without a base; each blends by Normal or Plus.
   fixed:OverlayStep (id: 11);
+  /// The picture may hold light above white before its finish, which the conversion for a screen then bends to what that
+  /// shows. One for every frame of a scene, so that no frame of it begins to. Such is that of a scene with a FrameFinish and
+  /// shaders of its own (Composition.effects).
+  above_white:bool (id: 12);
 }
 
 table FrameSnapshot {
@@ -359,8 +364,4 @@ table FrameSnapshot {
   tier1:Tier1Section (id: 1);
   overlay:OverlaySection (id: 2);
   finish:FinishSection (id: 3);
-  /// The picture may hold light above white before its finish, which the conversion for a screen then bends to what that
-  /// shows. One for every frame of a scene, so that no frame of it begins to. Such is that of a scene with a FrameFinish and
-  /// shaders of its own (Composition.effects).
-  above_white:bool (id: 4);
 }
