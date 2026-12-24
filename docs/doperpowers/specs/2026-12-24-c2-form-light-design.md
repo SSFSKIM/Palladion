@@ -20,7 +20,7 @@ A form is a list of pieces between **marks**. A mark is a place, a height and a 
 
       h = max(h, v) + max(m - |h - v|, 0)^2 / (4 m)
 
-- **A swell** (a dent where it is negative) adds its mark's `z` times `(1 - d^2 / r^2)^3` within `r`. An eye's hollow in the clip, `exp(-d^2 / r^2)`, is one of 1.9 times the radius.
+- **A swell** (a dent where it is negative) adds its mark's `z` times `(1 - d^2 / r^2)^3` within `r` to the height that the pieces before it give. Before the first capsule or picture that is there, there is nothing to swell, and it counts for nothing. Where a form has none of those, it is flat at height 0, facing the viewer, and is lit as that. An eye's hollow in the clip, `exp(-d^2 / r^2)`, is one of 1.9 times the radius.
 - **A picture**: a height at rest, one channel of a picture of numbers read as a field's set is (quadratic spline, one cell of margin). It fills (0, 0) to (`width`, `height`) at its `place`, 0 and 1 stand for `low` and `high`, lengths, to which its mark's `z` is added; its slope is that of the height as a function of the place now, so it is turned by the bend where the part has a net. It melts as a capsule does. This is what a hand is (its form is swelled from its outline) and a face with fitted normals. A picture has no edge: outside of itself it goes on as at its margin, so its pieces come first and capsules melt onto it.
 
 A piece with a mark whose radius is below 0 isn't there (a picture's is not read). **[binding]** The form is worked out at the pixel, in closed form: height, slope and curvature together. So a light's edge is as fine as the picture at every size, and its width in pixels is known.
