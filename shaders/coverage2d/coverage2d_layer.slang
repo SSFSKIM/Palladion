@@ -7,37 +7,41 @@ float4 layerWide(uint2 c) { return float4(float(c.x & 0xFFFFu), float(c.x >> 16)
 float4 layerBytes(uint c) { return float4(float(c & 255u), float((c >> 8) & 255u), float((c >> 16) & 255u), float(c >> 24)); }
 float3 layerParabola(float x) { return float3((0.5f * (x - 1.0f)) * (x - 2.0f), x * (2.0f - x), (0.5f * x) * (x - 1.0f)); }
 
-// The mean over [a, a + r) of a line of cells, 1 < r < 3: which cells it lies in, and of the last how much.
+// Which cells of a line [a, a + r) lies in, 1 < r < 3: up to four from `first` on, by their shares of it in 256ths.
 struct LayerSpan {
     int first;
-    int last;
-    float s;  // where it begins in the first
-    float e;  // where it ends in the last
-    __init(float a, float r) {
+    int more;  // cells after the first
+    float s;   // where it begins in the first
+    float e;   // where it ends in the last
+    uint w[4];
+    __init(float a, float r, float per) {
         const float b = a + r, c0 = floor(a), c1 = min(floor(b), c0 + 3.0f);
-        first = int(c0), last = int(c1), s = a - c0, e = b - c1;
+        s = a - c0, e = b - c1, first = int(c0), more = int(c1 - c0);
+        const uint3 until = min(uint3(((float3(1.0f, 2.0f, 3.0f) - s) * per) * 256.0f + 0.5f), uint3(256u));
+        w[0] = until.x, w[1] = until.y - until.x, w[2] = until.z - until.y, w[3] = 256u - until.z;
     }
 };
-float4 layerOver(float4 v) { return float4(inverse(v.x), inverse(v.y), inverse(v.z), inverse(v.w)); }
-// What the cell of mean v holds up to t, by the two before it and the two behind. Between cells that hold still on both
-// sides it holds an edge, which lies where the mean says; along a ramp it has a slope; and what is between the two is some
-// of each. A cell that is as one beside it is flat.
-float4 layerTo(float4 l2, float4 l, float4 v, float4 r, float4 r2, float t) {
-    const float4 d = r - l, up = v - l, on = r - v, both = up * on, by = layerOver(abs(d) + 0.001f);
-    const float4 slope = (0.5f * d) * min((8.0f * abs(both)) * (by * by), float4(1.0f));
-    const float4 edge = select(both >= 0.0f, clamp(1.0f - (1.5f * (abs(l - l2) + abs(r2 - r))) * by, float4(0.0f), float4(1.0f)), float4(0.0f));
-    const float4 share = min(abs(on) * by, float4(1.0f));
-    const float4 ramp = v * t + (0.5f * slope) * (t * t - t), step = l * min(float4(t), share) + r * max(t - share, float4(0.0f));
+float layerDot(float4 a, float4 b) { return ((a.x * b.x + a.y * b.y) + a.z * b.z) + a.w * b.w; }
+// How much more the cell c2 holds up to t than its mean times t, by the two before it and the two behind. Between cells
+// that hold still on both sides it holds an edge, which lies where the mean says; along a ramp it has a slope; and what is
+// between the two is some of each. A cell that is as one beside it is flat. All channels have one edge.
+float4 layerHeld(float4 c0, float4 c1, float4 c2, float4 c3, float4 c4, float t) {
+    const float4 d = c3 - c1, up = c2 - c1, on = c3 - c2, before = c1 - c0, behind = c4 - c3;
+    const float by = inverse(layerDot(d, d) + LAYER_STILL), both = layerDot(up, on) * by, moves = (layerDot(before, before) + layerDot(behind, behind)) * by;
+    const float slope = min(8.0f * abs(both), 1.0f) * (0.25f * (t * t - t));
+    const float edge = both >= 0.0f ? clamp(1.0f - 4.0f * moves, 0.0f, 1.0f) : 0.0f;
+    const float share = clamp(layerDot(on, d) * by, 0.0f, 1.0f), first = min(t, share), last = max(t - share, 0.0f);
+    const float4 ramp = d * slope, step = (c1 * first + c3 * last) - c2 * t;
     return ramp + edge * (step - ramp);
 }
-// `c`: five cells about the first, the last of them behind it by two; `t`: five about the last.
-float4 layerMean(float4 c[5], float4 t[5], LayerSpan of, float per) {
-    const int n = of.last - of.first;
-    const float4 head = c[2] - layerTo(c[0], c[1], c[2], c[3], c[4], of.s);
-    const float4 most = n > 1 ? head + c[3] : head;
-    return ((n > 2 ? most + c[4] : most) + layerTo(t[0], t[1], t[2], t[3], t[4], of.e)) * per;
+// What a pixel's two sides cut off a line of eight cells, the first of them two before its first, other than by their shares.
+float4 layerSides(float4 c[8], LayerSpan of) {
+    float4 t[5];
+    [ForceUnroll] for (int k = 0; k < 5; ++k) t[k] = of.more > 2 ? c[k + 3] : of.more > 1 ? c[k + 2] : c[k + 1];
+    return layerHeld(t[0], t[1], t[2], t[3], t[4], of.e) - layerHeld(c[0], c[1], c[2], c[3], c[4], of.s);
 }
-int layerInside(int c) { return clamp(c, -LAYER_BORDER, LAYER_TILE + LAYER_BORDER - 1) + LAYER_BORDER; }
+int layerInside(int c) { return clamp(c, -LAYER_BORDER, LAYER_TILE + LAYER_BORDER - 1); }
+uint2 layerPairs(uint c) { return uint2(c & 0x00FF00FFu, (c >> 8) & 0x00FF00FFu); }  // r and b, g and a
 float2 layerIn(float2 v) { return clamp(v, float2(0.0f), float2(1.0f)); }
 float2 layerLine(float2 t) { return 0.25f * (t * t - t); }
 float2 layerUnder(float2 x) { return (layerIn(x + 0.5f) + layerLine(layerIn(x + 1.5f))) - layerLine(layerIn(x - 0.5f)); }
@@ -69,30 +73,30 @@ float4 layerIn<let TURNS : bool>(uint4* place, uint word, uint* w, float2 q) {
         const uint4 turned = place[LAYER_TURNED / 4];
         if (!TURNS || turned.x == 0u) {
             const float2 v_ = asfloat(grid.zw);
-            const LayerSpan x = LayerSpan(q.x - 0.5f * r, r), y = LayerSpan(q.y - 0.5f * v_.x, v_.x);
-            const int across = x.last - x.first, down = y.last - y.first;  // 1 to 3
-            uint column[8];
-            [ForceUnroll] for (int a = 0; a < 8; ++a) column[a] = uint(layerInside(x.first - 2 + a));
-            float4 rows[8];
-            [ForceUnroll] for (int b = 0; b < 8; ++b) {
-                rows[b] = float4(0.0f);
-                if (b > down + 4) continue;
-                uint* line = cells + uint(layerInside(y.first - 2 + b) * LAYER_PITCH);
-                uint own[8];
-                [ForceUnroll] for (int a = 0; a < 8; ++a) own[a] = line[column[a]];
-                float4 c[5], t[5];
-                [ForceUnroll] for (int k = 0; k < 5; ++k) {
-                    c[k] = layerBytes(own[k]);
-                    t[k] = layerBytes(across > 2 ? own[k + 3] : across > 1 ? own[k + 2] : own[k + 1]);
+            // The cells by their shares; and what the pixel's four sides cut off other than that, each by the line of cells
+            // across it that the pixel sees: so an edge along one side is as exact as one that is read by itself.
+            const LayerSpan x = LayerSpan(q.x - 0.5f * r, r, head.w), y = LayerSpan(q.y - 0.5f * v_.x, v_.x, v_.y);
+            uint* own = cells + uint((y.first + LAYER_BORDER) * LAYER_PITCH + x.first + LAYER_BORDER);
+            uint2 cols[8], rows[8];  // sums of 16 bits a channel
+            [ForceUnroll] for (int k = 0; k < 8; ++k) cols[k] = rows[k] = uint2(0u);
+            [ForceUnroll] for (int k = 0; k < 8; ++k) {
+                const bool core = k >= 2 && k < 6;
+                const int col = core ? k - 2 : layerInside(x.first - 2 + k) - x.first, row = (core ? k - 2 : layerInside(y.first - 2 + k) - y.first) * LAYER_PITCH;
+                [ForceUnroll] for (int o = 0; o < 4; ++o) {
+                    const uint2 c = layerPairs(own[row + o]);
+                    rows[k] += x.w[o] * c;
+                    if (core) cols[o + 2] += y.w[k - 2] * c;
+                    else cols[k] += y.w[o] * layerPairs(own[o * LAYER_PITCH + col]);
                 }
-                rows[b] = layerMean(c, t, x, head.w);
             }
-            float4 c[5], t[5];
-            [ForceUnroll] for (int k = 0; k < 5; ++k) {
-                c[k] = rows[k];
-                t[k] = down > 2 ? rows[k + 3] : down > 1 ? rows[k + 2] : rows[k + 1];
+            const float4 unit = layerWide(ends.zw) * (1.0f / 65280.0f);
+            float4 across[8], down[8];
+            [ForceUnroll] for (int k = 0; k < 8; ++k) {
+                across[k] = float4(float(cols[k].x & 0xFFFFu), float(cols[k].y & 0xFFFFu), float(cols[k].x >> 16), float(cols[k].y >> 16)) * unit;
+                down[k] = float4(float(rows[k].x & 0xFFFFu), float(rows[k].y & 0xFFFFu), float(rows[k].x >> 16), float(rows[k].y >> 16)) * unit;
             }
-            v = layerMean(c, t, y, v_.y);
+            const float4 mean = (((float(x.w[0]) * across[2] + float(x.w[1]) * across[3]) + float(x.w[2]) * across[4]) + float(x.w[3]) * across[5]) * (1.0f / 256.0f);
+            v = layerWide(ends.xy) + (mean + (layerSides(across, x) * head.w + layerSides(down, y) * v_.y));
         } else {
             const float2 axis = asfloat(turned.zw), reach = asfloat(grid.zw);
             const float half_ = 0.5f * r;
@@ -107,9 +111,8 @@ float4 layerIn<let TURNS : bool>(uint4* place, uint word, uint* w, float2 q) {
                     sum += one;
                     v += one * layerBytes(cells[(b + LAYER_BORDER) * LAYER_PITCH + a + LAYER_BORDER]);
                 }
-            v *= inverse(sum);
+            v = layerWide(ends.xy) + ((v * inverse(sum)) * layerWide(ends.zw)) * (1.0f / 255.0f);
         }
-        v = layerWide(ends.xy) + (v * layerWide(ends.zw)) * (1.0f / 255.0f);
     }
     v = clamp(v * (1.0f / 65535.0f), float4(0.0f), float4(1.0f));  // a colour may be more than its alpha: light that was added
     if ((word & LAYER_OPAQUE) != 0u) v.w = 1.0f;
