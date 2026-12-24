@@ -3,18 +3,24 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 import palladion as P
 from palladion import runner
+from palladion.core import invocation
 from palladion.glyphs.structure import TypesetToolProvider
 from palladion.glyphs.tests.test_reveal_built import built  # noqa: F401 (a fixture: daemon, pld-ir, typesetting tool)
+from palladion.layout.tests.test_number_items import measured  # noqa: F401
 from palladion.mobject import using_measure_provider
+from palladion.runner.tests.test_runner import runtime  # noqa: F401
 
 FPS = 20
+ROOT = Path(__file__).resolve().parents[4]
 
 
 @pytest.fixture
@@ -133,6 +139,43 @@ def test_the_cursor_stands_after_the_last_letter(film, place) -> None:
         x += .1 * (k > 0)
         got = seen.moved("cursor", 0 if k == 0 else 2 * k - 1)
         np.testing.assert_allclose([got @ along, got @ across], [x, y], atol=.02 * size, err_msg=f"after {k} letters")
+
+
+def test_the_cursor_goes_from_line_to_line_where_a_width_sets_them(film, measured) -> None:  # noqa: F811
+    for align in (None, "right"):
+        text = P.Text("a few words that go on for some lines", font_size=36, align=align)
+        panel = P.Flex(text, direction="column", width=3)
+        scene = P.Scene(fps=FPS)
+        scene.add(panel)
+        typed = P.TypeWithCursor(text, buff=.1)
+        left = float(typed.cursor.get_left()[0])  # of a bar drawn where it stands, which only moves from there
+        scene.play(typed)
+        seen = film(scene, [text], {"cursor": typed.cursor})
+        n = len(text)
+        at = np.array([[float.fromhex(v) for v in seen.frames[-1][seen.ids[f"0.{i}"]]["world"]][12:15] for i in range(n)])
+        assert len(np.unique(at[:, 1].round(3))) > 3
+        away = np.array([seen.moved("cursor", 2 * k + 1) for k in range(n)]) - at
+        ink = [(g.item.ink[2] - g.item.origin[0]) * text.node.style.font_size for g in text]
+        np.testing.assert_allclose(away[:, 0] + left, np.add(ink, .1), atol=2e-3)
+        assert np.ptp(away[:, 1]) < 1e-3
+
+
+def test_the_cursor_is_on_the_left_of_a_letter_written_from_the_right(film, tmp_path, monkeypatch) -> None:
+    for name in ("Outfit", "Amiri"):
+        shutil.copy(ROOT / f"rust/palladion_typeset/tests/fonts/{name}-subset.ttf", tmp_path)
+    monkeypatch.setattr(invocation, "scene_script", lambda: tmp_path / "s.py")
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "blobs"))
+    font = P.Font("Outfit-subset.ttf", fallback="Amiri-subset.ttf")
+    text, cursor = P.Text("ab سلام 12", font=font), bar()
+    scene = P.Scene(fps=FPS)
+    cursor.move_to(text[0])
+    middle = float(cursor.get_center()[0])
+    want = [float(g.get_right()[0]) + .1 + .05 if i < 2 or i > len(text) - 3 else float(g.get_left()[0]) - .1 - .05 for i, g in enumerate(text)]
+    scene.play(P.TypeWithCursor(text, cursor, buff=.1))
+    seen = film(scene, [text], {"cursor": cursor})
+    np.testing.assert_allclose([seen.moved("cursor", 2 * k + 1)[0] + middle for k in range(len(text))], want, atol=.02)
+    word = P.Text("سلام", font=font)
+    assert P.TypeWithCursor(word).cursor.get_center()[0] == pytest.approx(float(word.get_right()[0]), abs=.02), "it begins there"
 
 
 def test_a_cursor_goes_with_a_text_that_moves_while_it_is_typed(film) -> None:

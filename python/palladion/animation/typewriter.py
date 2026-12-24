@@ -10,13 +10,16 @@ moves while it is typed. It is an object of its own and stays one: Manim makes i
 from __future__ import annotations
 
 import math
+import unicodedata
+from dataclasses import replace
 
 import numpy as np
 
 from palladion import expr as X
 from palladion.geometry.polygram import Rectangle
 from palladion.glyphs.parts import TypesetGlyph
-from palladion.mobject.frame import add, inverse
+from palladion.glyphs.structure import ask_structure
+from palladion.mobject.frame import add, inverse, mul
 from palladion.mobject.lag import is_typeset, lag_units
 from palladion.mobject.membership import to_scene
 from palladion.rate import linear
@@ -185,7 +188,7 @@ class TypeWithCursor(AddTextLetterByLetter):
         scene.play(P.Blink(cursor, blinks=2))
 
     With no `cursor` it is a thin bar as high as a line of the text, in its colour: `typed.cursor`. It stands `buff` after the letter, and
-    before the first one while there is none. `keep_cursor_y`: it stays as high over the line it is at as it was put, from line to line
+    before the first one while there is none: on its left where the letter is of a script written from right to left. `keep_cursor_y`: it stays as high over the line it is at as it was put, from line to line
     of the text; False puts its middle at the middle of the letter. `leave_cursor_on=False` takes it off at the end."""
 
     _mapped_props = ("translation",)
@@ -269,13 +272,43 @@ def _one_text(letters: list, what: str, subject) -> list:
     return [own[0] for own in letters]
 
 
-def _at(glyph) -> np.ndarray:
-    """Its ink's left, foot, right and head, and the baseline it stands on, in its text's coordinates."""
+def _set(letters: list) -> list:
+    """The item of each letter as the picture has it: on the lines that a container's width sets its text on."""
+    from palladion.layout.lettered import wrapped
+    from palladion.layout.reach import width_reaches
+
+    text = letters[0]._equation
+    request = text._request()
+    source = wrapped(text) or request.source
+    if source == letters[0]._typeset_from:
+        if width_reaches(text) is not None and not getattr(text, "ONE_LINE", False) and wrapped(text) is None:
+            text._letter_read()  # refuses: the lines are not known
+        return [g.item for g in letters]
+    items = ask_structure(replace(request, source=source)).items
+    return [items[g.index] for g in letters]
+
+
+def _leftward(letters: list, items: list) -> list[bool]:
+    """Which of the letters are written from right to left. A mark or a sign goes as the letter before it does."""
+    said = letters[0]._typeset_from.encode()
+    ways = [unicodedata.bidirectional(said[it.source[0]:it.source[1]].decode()[:1]) if it.source else "" for it in items]
+    known = [w in ("R", "AL") if w in ("R", "AL", "L", "EN", "AN") else None for w in ways]
+    out, last = [], next((k for k in known if k is not None), False)
+    for k in known:
+        last = last if k is None else k
+        out.append(last)
+    return out
+
+
+def _at(glyph, it) -> np.ndarray:
+    """Its ink's left, foot, right and head, and the baseline it stands on, in its text's coordinates. `it`: its item (`_set`)."""
     from palladion.mobject.frame import frame_of
 
     em, frame = glyph._em(), frame_of(glyph)
-    ink = np.concatenate([np.asarray(a) for a, _ in glyph._local_groups(frame)])
-    o = np.array([glyph.item.origin[0] * em, glyph.item.origin[1] * em, 0.0])
+    o = np.array([it.origin[0] * em, it.origin[1] * em, 0.0])
+    x0, y0, x1, y1 = (v * em for v in it.ink)
+    (ink, _), = frame.map_groups([(np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]]) - o, (None, None, None))])
+    ink = np.asarray(ink) + o
     (moved_to, _), = frame.map_groups([(np.zeros((1, 3)), (None, None, None))])
     base = moved_to[0][1] + o[1] if glyph._equation._structure.syntax == () else 0.0  # an equation is one line
     if ink.dtype == object:
@@ -287,7 +320,8 @@ def _at(glyph) -> np.ndarray:
 def _bar(letters: list) -> Rectangle:
     """A bar as high as a line of the text, before its first letter."""
     text, em = letters[0]._equation, letters[0]._em()
-    x, base = _at(letters[0])[[0, 4]]
+    first = _set(letters[:1])
+    x, base = _at(letters[0], first[0])[[2 if _leftward(letters[:1], first)[0] else 0, 4]]
     lines = text.copy()  # where it stands now, which an animation may have moved
     (at, off), = to_scene(lines, lines._members_frame().map_groups(
         [(np.array([[x, base + _MIDDLE * em, 0.0], [x + 1, base + _MIDDLE * em, 0.0]]), (None, None, None))]))
@@ -307,12 +341,16 @@ class _Way:
 
     def __init__(self, letters: list, cursor, buff: float, keep_y: bool, a_bar: bool):
         self.text, self.cursor, self.buff, self.keep_y = letters[0]._equation, cursor, buff, keep_y
-        at = np.array([_at(g) for g in letters])
-        across = np.concatenate([at[:1, 0], at[:, 2]])
+        items = _set(letters)
+        at, leftward = np.array([_at(g, it) for g, it in zip(letters, items)]), np.array(_leftward(letters, items))
+        near, far = np.where(leftward, at[:, 2], at[:, 0]), np.where(leftward, at[:, 0], at[:, 2])
+        across = np.concatenate([near[:1], far])
         up = np.concatenate([at[:1], at])
         up = up[:, 4] if keep_y else (up[:, 1] + up[:, 3]) / 2
         self.lines, self.over, self.a_bar = sorted({float(y) for y in at[:, 4]}), _MIDDLE * letters[0]._em(), a_bar
-        self.table = X.SampledTable(0, len(letters), np.stack([across, up], axis=1))
+        self.leftward = leftward.any()  # after a letter written from the right the cursor is on its left
+        way = np.concatenate([leftward[:1], leftward])
+        self.table = X.SampledTable(0, len(letters), np.stack([across, up, way][:2 + self.leftward], axis=1).astype(float))
 
     def away(self, follows: bool):
         """`k -> ` how far from where the animation finds it the cursor is after `k` letters. `follows`: the text moves meanwhile."""
@@ -323,6 +361,7 @@ class _Way:
         # The cursor's corners in the text's coordinates: how far to the left it goes, and its middle across the line.
         own = [[_dot(row, [add(c, -o) for c, o in zip(p, at, strict=True)]) for row in back] for p in corners]
         left = _least([p[0] for p in own])
+        right = mul(-1.0, _least([mul(-1.0, p[0]) for p in own])) if self.leftward else None
         middle = (_least([p[1] for p in own]) - _least([-p[1] for p in own])) * .5
         # The one of its lines that the cursor is at, by how far over it it is.
         over = self.over if self.a_bar else middle - self.lines[0]
@@ -333,7 +372,9 @@ class _Way:
 
         def away(k):
             x, y = (X.sampled(self.table, k, c) for c in (0, 1))
-            step = [x + self.buff * X.minimum(k, 1.0) / size - left, (y + over if self.keep_y else y) - middle, 0.0]
+            gap = self.buff * X.minimum(k, 1.0) / size
+            x = x + gap - left if right is None else X.where(X.sampled(self.table, k, 2) > .5, x - gap - right, x + gap - left)
+            step = [x, (y + over if self.keep_y else y) - middle, 0.0]
             to = [add(a, b) for a, b in zip(own[0], step, strict=True)]
             return [add(add(_dot(row, to), t), -r) for row, t, r in zip(now, now_at, ref, strict=True)]
 
