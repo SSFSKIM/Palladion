@@ -186,6 +186,12 @@ class Light:
     shadow: ValueTracker
     said: dict = field(repr=False)
 
+    def shades(self) -> bool:
+        """Whether its parts ever take the light from one another."""
+        node = self.shadow.node
+        v = node.base("value")[0]
+        return bool(node.clips("value")) or isinstance(v, Expr) or float(v) > 0
+
     def __deepcopy__(self, memo) -> Light:  # a copy of a shape stands under the same lamps
         return self
 
@@ -431,6 +437,8 @@ def _light(lamp, name: str, border: tuple, said: Light, grain: float) -> FormLig
         stops.append(s)
     out = FormLight(lamp._lamp, StopList(*stops), ends=_ENDS, cut=cut, grain=grain, on_base=F.ON_BASE[name] if color is None else None)
     out.at, out.softness, out.gain = at - said.more.value, soft * said.edge.value, gain
+    if not lamp.far and said.shades():
+        out.shadowed = said.shadow.value
     return out
 
 
@@ -575,8 +583,7 @@ def _cast(nodes: list) -> None:
     figures: dict = {}
     for node in nodes:
         lit = node.lit
-        shadow = lit.said.shadow.node
-        if lit.body.filled[lit.k] and (shadow.clips("value") or isinstance(v := shadow.base("value"), Expr) or float(v) > 0):
+        if lit.body.filled[lit.k] and lit.said.shades():
             figures.setdefault((id(lit.body), id(lit.figure)), []).append(node)
     for parts in figures.values():
         body = parts[0].lit.body
@@ -590,9 +597,6 @@ def _cast(nodes: list) -> None:
             if others:
                 paint, reach = node.fill_paint.node, SHADOW_REACH * max(thick for _, thick in others) * size
                 paint.casters, paint.shadow = tuple(c for c, _ in others), (reach, reach * SHADOW_SOFT, reach * SHADOW_LIFT)
-                for light in paint.children:
-                    if isinstance(light, FormLight) and not light.lamp.far:
-                        light.shadowed = node.lit.said.shadow.value
             if ways := body.limbs[k]:
                 a, b, c, d, e, f = inner
                 marks = [(a * x + c * y + e, b * x + d * y + f, z * size, r * size) for way in ways for x, y, z, r in way]
