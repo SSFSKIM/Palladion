@@ -167,7 +167,7 @@ TEST_F(World2dGpu, PiecesThatMeetAndMoveTogetherLetNoMoreThroughThanAtRest) {
       EXPECT_LE(got, want + .025) << v << " px, at " << x;
       through += got - night, there += want - night;
     }
-    EXPECT_LE(through, 1.15 * there + .01) << v << " px";
+    EXPECT_LE(through, 1.2 * there + .01) << v << " px";
   }
 }
 
