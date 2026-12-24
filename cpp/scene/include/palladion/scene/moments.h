@@ -40,20 +40,45 @@ class Between {
   Between(const Place& a, const Place& b);
   Between(const Pose& a, const Pose& b);
   /// `sixteenths` of the shutter after its start, 0 to 16.
-  Place at(int sixteenths) const;
-  Pose pose(int sixteenths) const;
+  Place at(double sixteenths) const;
+  Pose pose(double sixteenths) const;
   /// What takes it from where it is at one time to where it is at another.
-  Place way(int from, int to) const;
+  Place way(double from, double to) const;
+  /// How far it turns in the whole shutter, in radians. Where that is 0, way(from, to) is linear in `to`.
+  double turn() const { return 2 * angle_; }
 
  private:
   using Three = std::array<double, 9>;  // three rows of three
-  Three turned(int sixteenths) const;   // the turn in so long, or back
-  Three shape(int sixteenths) const;    // the matrix without its origin
+  Three turned(double sixteenths) const;  // the turn in so long, or back
+  Three shape(double sixteenths) const;   // the matrix without its origin
   Place a_, b_;
   std::array<double, 3> axis_{};
   double angle_ = 0;        // about it, from the one to the other; what does not turn, or into its mirror image, has none
   Three grows_{};           // what is added to `a` meanwhile, before the turn
   bool grows_at_all_ = false;  // more than by rounding
 };
+
+/// The camera of a frame described at two moments at any other. Times are sixteenths of the shutter.
+class EyeBetween {
+ public:
+  /// Of one step, or of the first and the last.
+  explicit EyeBetween(const std::vector<CameraStep>&);
+  bool moves() const { return way_.has_value(); }
+  bool zooms() const { return zooms_; }
+  double turn() const { return way_ ? way_->turn() : 0; }
+  CameraStep lens(double sixteenths) const;  // its projection; the matrix is the first step's
+  Between::Place world_from_view(double sixteenths) const;
+
+ private:
+  CameraStep a_, b_;
+  Between::Place still_{};
+  std::optional<Between> way_;
+  bool zooms_ = false;
+};
+
+/// The frame with a third 3D step between its two, in the middle of the shutter, for one view there: each draw's and each
+/// card's pose and the camera as they are between the two, a formula surface's numbers their mean. It is step 1 of three. The
+/// overlay is as it was. Its light holds still, as it has to in a frame that two moments describe.
+std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two);
 
 }  // namespace palladion::scene

@@ -56,12 +56,14 @@ Brought join(std::span<const Brought> all);
 // `size`: the picture's, where engine.shutter may draw it: then a frame that it draws, and one whose 3D stands still, are
 // described at two moments only, a quarter and three quarters into the shutter, and the overlay is placed at as many as it
 // needs (scene/moments.h). `lit`: so are those whose light is drawn. Which frames these are follows from the frame alone.
+// `middle`: such a frame has a third step in the middle of its shutter (scene::with_middle), for one view there.
 struct Blur {
   eval::Shutter shutter;
   bool only_3d = false;
   bool layers = false;
   std::array<std::uint32_t, 2> size{};
   bool lit = false;
+  bool middle = false;
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);
@@ -74,6 +76,8 @@ class Describer {
  public:
   explicit Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options = {});
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur&, ir::Diagnostics&);
+  // The memory of its descriptions, to count once it is gone too.
+  std::shared_ptr<const scene::FrameBlocks> blocks() const { return worker_.blocks(); }
 
  private:
   // Null where the frame has to be described at every step.
@@ -90,9 +94,12 @@ class Describer {
 // the high-water mark of concurrent evaluations survives for reuse.
 class SceneWorkers final {
  public:
+  // A frame's description by who made it ahead, or null.
+  using Ahead = std::function<std::shared_ptr<const scene::FrameDescription>(std::int64_t frame)>;
   // `made`: brought_by() the same scene, by who has it already. `name`: what its frames are sized as (loop::Described),
-  // the same for the scene before an edit and after; none: its bytes' hash.
-  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {}, std::string name = {});
+  // the same for the scene before an edit and after; none: its bytes' hash. `ahead`: asked before a frame is described
+  // here; it has them under the blur that describe() is asked for.
+  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {}, std::string name = {}, Ahead ahead = {});
   const std::shared_ptr<const scene::OpenedScene> scene;
   const std::string name;
   // brought_by(scene), once.
@@ -100,6 +107,7 @@ class SceneWorkers final {
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics);
 
  private:
+  const Ahead ahead_;
   std::mutex mutex_;
   std::vector<Describer> idle_;
 };
@@ -130,9 +138,10 @@ class FrameMaker final {
 
   // `name`: the frame to a person. `describe` gives its description, or null or an error in the diagnostics.
   // `resources`: the content that the description names by hash. `brought`: the code of its own that it is drawn by.
+  // `alone`: the job draws nothing else, so the frame makes what it reads of kept layers for itself (coverage2d/frame_parts.h).
   std::shared_ptr<loop::Described> make(
       std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&)>& describe,
-      regions::ResourceFn resources, const Brought& brought) const;
+      regions::ResourceFn resources, const Brought& brought, bool alone = false) const;
 
   const graph::TodayRoots& roots() const { return roots_; }
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }

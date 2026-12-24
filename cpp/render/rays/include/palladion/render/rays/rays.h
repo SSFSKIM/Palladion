@@ -79,7 +79,8 @@ std::vector<std::uint32_t> moment_steps(std::uint32_t steps, std::uint32_t momen
 /// Where a draw is at every moment, as `Choice::between` has it.
 class Places {
  public:
-  explicit Places(const scene::Draw3&, std::uint32_t moments = kMoments);
+  /// `middle`: the draw is of a scene that has its Scene3::middle.
+  Places(const scene::Draw3&, bool middle, std::uint32_t moments = kMoments);
   /// Moments of one number show the same place.
   std::uint32_t number(std::uint32_t moment) const;
   scene::Pose at(std::uint32_t moment) const;

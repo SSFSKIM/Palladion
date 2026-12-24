@@ -193,7 +193,7 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
   for (std::uint32_t mover = 0; mover < m.draws.size(); ++mover) {
     const scene::Draw3& w = d.scene3->draw(m.draws[mover]);
     place[m.draws[mover]] = mover + 1;
-    const rays::Places places(w);
+    const rays::Places places(w, d.scene3->middle);
     for (std::uint32_t k = 0; k < kMoments; ++k) {
       float rows[3][4];
       carry(seen_from(at_step(w, step), d.scene3->origin), seen_from(places.at(k), d.scene3->origin), rows);

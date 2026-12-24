@@ -65,6 +65,9 @@ struct ShutterData {
   std::vector<DrawMotion> motions[2];
   std::vector<std::uint32_t> changing;  // the draws whose shape changes, ascending: their motion is drawn (shape.slang)
   std::vector<DrawEnds> ends[2];        // theirs
+  /// Of a frame with a step in the middle of its shutter (scene::with_middle), for one view there: `margin` is what that view
+  /// needs, `ends` its own alone, and its draws' ways are these poses and not `motions`. They are in px of the frame.
+  Poses poses;
 };
 
 /// The same picture from two views that other nodes draw and light, so that light which depends on what is in its way can be

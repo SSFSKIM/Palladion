@@ -45,7 +45,9 @@ static_assert(sizeof(FinishPush) == shaders::push::view_motion::finish::size);
 struct ShapePush {
   Address ends, now, from, to, indices;
   float scale, code;
-  U cull, under, two, none = 0;
+  U cull, under;
+  float ahead;
+  U none = 0;
   Address nearest = 0, given = 0;
 };
 static_assert(sizeof(ShapePush) == shaders::push::view_shape::g::size);
@@ -204,9 +206,16 @@ void cut(Face& face, F&& inside) {
   }
   face = out;
 }
-// The longest motion, in px along either side, that a draw has where a view with the widest margin shows the faces of its
-// box. A box round the camera has things nearer than its faces; they are left out.
-double longest_motion(const regions::Box& box, const float (&mvp)[16], const DrawMotion& motion, double scale, U width, U height) {
+// Where rows of what is added, times w, have a point, from there.
+std::array<double, 2> shift(const float (&dx)[4], const float (&dy)[4], const float (&dw)[4], double x, double y, double z) {
+  const auto dot = [&](const float (&r)[4]) { return r[0] * x + r[1] * y + r[2] * z + r[3]; };
+  const double w = dot(dw);
+  return {(dot(dx) - x * w) / std::max(1 + w, 1e-3), (dot(dy) - y * w) / std::max(1 + w, 1e-3)};
+}
+// The longest way, in px along either side, that a draw has where a view with the widest margin shows the faces of its
+// box: `way` says it of a place there. A box round the camera has things nearer than its faces; they are left out.
+template <class Way>
+double longest_way(const regions::Box& box, const float (&mvp)[16], U width, U height, const Way& way) {
   const double across = 1 + 2. * most_margin(height) / width, down = 1 + 2. * most_margin(height) / height;
   std::array<Point, 8> corner;
   for (std::size_t i = 0; i < 8; ++i)
@@ -219,14 +228,7 @@ double longest_motion(const regions::Box& box, const float (&mvp)[16], const Dra
   };
   double longest = 0;
   const auto take = [&](const Point& p) {
-    const double x = (p[0] / p[3] * .5 + .5) * width, y = (.5 - p[1] / p[3] * .5) * height, z = p[2] / p[3];
-    const auto shift = [&](const float (&e)[3][4]) {
-      const auto dot = [&](const float (&r)[4]) { return r[0] * x + r[1] * y + r[2] * z + r[3]; };
-      const double w = dot(e[2]);
-      return std::array{(dot(e[0]) - x * w) / std::max(1 + w, 1e-3), (dot(e[1]) - y * w) / std::max(1 + w, 1e-3)};
-    };
-    const auto a = shift(motion.end[0]), b = shift(motion.end[1]);
-    longest = std::max({longest, std::fabs(b[0] - a[0]) * scale, std::fabs(b[1] - a[1]) * scale});
+    longest = std::max(longest, way((p[0] / p[3] * .5 + .5) * width, (.5 - p[1] / p[3] * .5) * height, p[2] / p[3]));
   };
   // Most boxes lie wholly in the view, where the faces' corners are the box's, or wholly beyond one of its sides.
   std::array<int, 6> out{};
@@ -1004,16 +1006,19 @@ void shape_uses(PassTemplate& p, const NodeShape& node) {
   for (U e = 0; e < surfaces.size(); ++e)
     if (surfaces[e].first_same == e) p.uses.push_back({SlotRef::input(Surfaces, std::int32_t(e)), Read, gpu::kStageVertex});
 }
-gpu::RenderPipelineDesc shape_pipeline() {
-  auto p = raster_step::pipeline("shutter.shape");
-  p.module = shaders::view_shape(), p.vertex = "vsShape", p.fragment = "fsShape";
+gpu::RenderPipelineDesc shape_pipeline(bool ways) {
+  auto p = raster_step::pipeline(ways ? "shutter.shape.ways" : "shutter.shape");
+  p.module = shaders::view_shape(), p.vertex = "vsShape", p.fragment = ways ? "fsShapeWays" : "fsShape";
+  if (ways) p.colors = {{gpu::Format::RGBA16Float}, {gpu::Format::RGBA16Float}};
   return p;
 }
 void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, U view, U steps, U width, U height, bool translucent, U under) {
   const auto& f = regions::FrameContext::from(c.frame);
   const auto& s = *f.producers.shutter;
   const auto& data = *f.producers.view;
-  const gpu::Attachment targets[] = {{.use = 0}, {.use = 1, .store = false}};
+  const bool ways = steps == 3;
+  const gpu::Attachment both[] = {{.use = 0}, {.use = 1}, {.use = 2, .store = false}}, one[] = {{.use = 0}, {.use = 1, .store = false}};
+  const std::span<const gpu::Attachment> targets = ways ? std::span<const gpu::Attachment>(both) : one;
   const bool any = std::ranges::any_of(s.changing, [&](U draw) { return f.description->scene3->draw(draw).translucent == translucent; });
   auto* e = c.list.render(c.pass, targets, s.changing.empty() ? gpu::RenderArea{} : gpu::RenderArea{0, 0, width, height});
   if (!e) return;
@@ -1029,10 +1034,10 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, U view, U steps, U
     const Address streams = e->address(Named{c}.use(SlotRef::input(Surfaces, std::int32_t(same))));
     const auto& models = f.description->scene3->draw(draw).model;
     const bool mirrored = ClipOf(*f.description, data.width, data.height, p.step).mirrors(models[models.size() == 1 ? 0 : p.step]);
-    const ShapePush push{e->address(c.uses[2][0]) + s.motions[view].size() * sizeof(DrawMotion) + i * sizeof(DrawEnds),
+    const ShapePush push{e->address(c.uses[targets.size()][0]) + s.motions[view].size() * sizeof(DrawMotion) + i * sizeof(DrawEnds),
                          streams + surface->vertices(p.step), streams + surface->vertices(p.from), streams + surface->vertices(p.to),
                          streams + surface->triangles(p.step), p.scale, draw_code(draw),
-                         data.view3d.double_sided(draw) ? 0u : 1u + mirrored, under, steps == 2, 0, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
+                         data.view3d.double_sided(draw) ? 0u : 1u + mirrored, under, steps == 3 ? 1.f : steps == 2 ? .5f : 0.f, 0, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
     e->draw(pipeline, &push, sizeof push, surface->indices());
   }
   e->end();
@@ -1051,22 +1056,34 @@ bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
 ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : view(std::move(data)) {
   const auto& f = *view;
   const auto& v = f.view3d;
+  const U views = v.steps3d == 3 ? 1 : kViews;
   double longest = 0;  // of the ways from a view's instant to its half's ends
   bool unknown = false;
   const auto still = [](const DrawMotion& m) { return std::ranges::all_of(std::as_bytes(std::span(&m, 1)), [](std::byte b) { return b == std::byte{}; }); };
   const Part parts[kViews] = {part(0, v.steps3d), part(1, v.steps3d)};
   const ViewPart own[kViews] = {{parts[0].step, parts[0].from, parts[0].to}, {parts[1].step, parts[1].from, parts[1].to}};
-  auto both = prepare_motions(*f.source, f.width, f.height, own);
-  for (U k = 0; k < kViews; ++k) {
+  if (views == 1) poses = prepare_poses(*f.source, f.width, f.height);
+  auto both = views == 1 ? std::vector<std::vector<DrawMotion>>{} : prepare_motions(*f.source, f.width, f.height, own);
+  for (U k = 0; k < views; ++k) {
     const Part& p = parts[k];
-    motions[k] = std::move(both[k]);
+    if (views > 1) motions[k] = std::move(both[k]);
+    const auto holds = [&](U draw) { return views == 1 ? !poses.draws[draw].count : still(motions[k][draw]); };
     const ClipOf clip(*f.source, f.width, f.height, p.step);
-    const auto longest_of = [&](const regions::Box& box, const float (&to)[16], const DrawMotion& m) {
-      longest = std::max(longest, longest_motion(box, to, m, p.scale * p.reach(), f.width, f.height));
+    const auto longest_of = [&](const regions::Box& box, const float (&to)[16], U draw) {
+      longest = std::max(longest, longest_way(box, to, f.width, f.height, [&](double x, double y, double z) {
+        double most = 0;
+        if (views == 1) {
+          for (const PoseRows& r : std::span(poses.rows).subspan(poses.draws[draw].first, poses.draws[draw].count))
+            for (const double by : shift(r.x, r.y, r.w, x, y, z)) most = std::max(most, std::fabs(by));
+          return most;
+        }
+        const auto& end = motions[k][draw].end;
+        const auto a = shift(end[0][0], end[0][1], end[0][2], x, y, z), b = shift(end[1][0], end[1][1], end[1][2], x, y, z);
+        return std::max(std::fabs(b[0] - a[0]), std::fabs(b[1] - a[1])) * p.scale * p.reach();
+      }));
     };
     for (U draw : v.list->order) {
-      const auto& m = motions[k][draw];
-      if (still(m) && !(v.list->surface(draw) && changes(f.source->scene3->draw(draw)))) continue;
+      if (holds(draw) && !(v.list->surface(draw) && changes(f.source->scene3->draw(draw)))) continue;
       if (v.list->surface(draw)) {
         unknown = true;
         continue;
@@ -1074,11 +1091,10 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
       const auto& models = f.source->scene3->draw(draw).model;
       float to[16];
       std::ranges::copy(clip(models[models.size() == 1 ? 0 : p.step]), to);
-      longest_of(f.mesh(draw).bounds, to, m);
+      longest_of(f.mesh(draw).bounds, to, draw);
     }
     for (const auto& card : v.cards) {
-      const auto& m = motions[k][card.draw];
-      if (still(m)) continue;
+      if (holds(card.draw)) continue;
       regions::Box box{{INFINITY, INFINITY, 0}, {-INFINITY, -INFINITY, 0}};
       for (const auto& g : std::span(v.glyphs).subspan(card.first_glyph, card.glyphs))
         for (int corner = 0; corner < 4; ++corner)
@@ -1086,7 +1102,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
             const float at = g.xf[axis] * g.box[corner & 1 ? 2 : 0] + g.xf[2 + axis] * g.box[corner & 2 ? 3 : 1] + g.xfe[axis];
             box.lo[axis] = std::min(box.lo[axis], at), box.hi[axis] = std::max(box.hi[axis], at);
           }
-      longest_of(box, v.card(p.step, card.draw).mvp, m);
+      longest_of(box, v.card(p.step, card.draw).mvp, card.draw);
     }
   }
   // Two px more, for the reads between pixels.
@@ -1103,13 +1119,14 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
       }
   for (const auto& surface : v.list->surfaces)
     if (surface.layout.steps > 1 && changes(f.source->scene3->draw(surface.draw))) changing.push_back(surface.draw);
-  for (U k = 0; k < kViews && !changing.empty(); ++k) {
+  for (U k = 0; k < views && !changing.empty(); ++k) {
     ends[k] = prepare_ends(*f.source, f.width, f.height, changing, own[k]);
     for (auto& m : ends[k])
       for (auto& e : m.end)
         for (int row : {0, 1})
           for (int c = 0; c < 4; ++c) e[row][c] = float(double(e[row][c]) + double(margin) * e[2][c]);
-    for (U draw : changing) motions[k][draw].end[0][2][3] = kChanges;
+    if (views > 1)
+      for (U draw : changing) motions[k][draw].end[0][2][3] = kChanges;
   }
 }
 

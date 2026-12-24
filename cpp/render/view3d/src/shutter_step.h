@@ -144,6 +144,7 @@ inline Part part(U view, U steps) {
   const float at = (float(step) + .5f) / float(steps), begin = float(view) / 2, end = float(view + 1) / 2;
   // prepare_motions() finds where the half's ends have a thing; what changes its shape goes as far as between the views.
   if (steps == 2) return {step, 0, 1, 1.f, at, begin, end};
+  if (steps == 3) return {1, 0, 2, 1.f, .5f, 0, 1};  // one view in the middle of the whole (scene::with_middle)
   return {step, view * half, view * half + half - 1, float(half) / float(half - 1), at, begin, end};
 }
 // A step's camera; and what draw_code.slang's depths of it are made with: of a range that begins at the eye, as fine as
@@ -161,10 +162,11 @@ void put_motions(const ShutterData&, U view, std::array<U, 2> extent, std::span<
 
 // The pass that draws the motion of the draws that change their shape, those that are `translucent` or the others. Its uses
 // in this order: the shapes and their depth, the motions, each different surface given as a formula,
-// and for `under` the texture of each pixel's nearest draw: its code (1), or one more than it (2).
+// and for `under` the texture of each pixel's nearest draw: its code (1), or one more than it (2). For one view in the
+// middle of the shutter (3 steps) the shapes are two textures, fsShapeWays' of shape.slang, and the pipeline is that one's.
 void record_shapes(graph::RecordContext&, gpu::Pipeline*, U view, U steps, U width, U height, bool translucent, U under = 0);
-void shape_uses(graph::PassTemplate&, const graph::NodeShape&);  // the surfaces', after the first three
-gpu::RenderPipelineDesc shape_pipeline();
+void shape_uses(graph::PassTemplate&, const graph::NodeShape&);  // the surfaces', after the motions
+gpu::RenderPipelineDesc shape_pipeline(bool ways = false);
 
 /// A pass's uses by what they name.
 struct Named {

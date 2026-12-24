@@ -13,7 +13,7 @@ namespace palladion::render {
 namespace overlay2d { struct FrameData; }
 namespace exprnodes { struct FrameData; }
 namespace view3d { struct FrameData; struct ShutterData; }
-namespace coverage2d { class FrameData; class LayerData; class DrawnCards; }
+namespace coverage2d { class FrameData; class LayerData; class DrawnCards; class FrameParts; }
 namespace rays { struct FrameData; }
 namespace package { class FrameData; }
 
@@ -35,6 +35,7 @@ struct Producers {
   std::shared_ptr<const package::FrameData> shaders{};      // of the package's own
   std::shared_ptr<const coverage2d::LayerData> layers{};    // for engine.layer2d
   std::shared_ptr<const coverage2d::DrawnCards> drawn{};    // for engine.cards2d
+  std::shared_ptr<const coverage2d::FrameParts> parts{};    // for engine.parts2d
 };
 
 class FrameContext final : public CompositeFrame {
