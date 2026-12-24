@@ -49,7 +49,7 @@ On `c2/face` (above `c3/core-49`); and light on a figure, places in poses, paint
 | `places` | Where a pose has a hand, a foot or a mark: a place of the scene, a point of the figure, something that moves. An act takes a hand from one to the next in arcs round the shoulder |
 | `palladion.theme.tokens` | Themes (M3) |
 
-Development scenes in `perf/tools/rigs/`: `scholar.py` (a head in five drawings, 41 lines), `boy.py` (a whole figure cut from one picture walks, stops, waves and runs, 89 lines), `portrait.py` (his face through ten expressions, some 60 lines), `fox.py`, `door.py`, `wave.py`; `boy_lit.py` and `portrait_lit.py` (a lamp carried round the two); `hand.py` (his face and his hand on an arm act together); `cloth.py` (plaid, a gradient and a painted arm on limbs that bend); `dusk.py` (a street from day to dusk to night, by three themes).
+Development scenes in `perf/tools/rigs/`: `scholar.py` (a head in five drawings, 41 lines), `boy.py` (a whole figure cut from one picture walks, stops, waves and runs, 89 lines), `portrait.py` (his face through ten expressions, some 60 lines), `fox.py`, `door.py`, `wave.py`; `boy_lit.py` and `portrait_lit.py` (a lamp carried round the two); `hand.py` (his face and his hand on an arm act together); `cloth.py` (plaid, a gradient and a painted arm on limbs that bend); `dusk.py` (a street from day to dusk to night, by three themes); `boy_painted.py` (the boy's rig with painted parts).
 
 Measured on palladion-cpu, whose load was 60 to 110 of 64 cores:
 
@@ -92,7 +92,7 @@ Accepted when a lamp goes round a figure that turns its head and lifts an arm, a
 
 *Stands* (2026-12-24, on `c2/lit-rigs`), but for a texture that goes over into another. A token is a tracker for each of its numbers, so what follows a value follows a theme with nothing beside it. A name no animation changes is written into the package as its number: 16 example scenes built with every default taken from tokens give the same bytes. `scene.animate.set_theme(NIGHT)` moves the trackers; the background may change too (`Composition.background_of`). A drawing with plain colours takes names by `recolor`, its shades with it, and `--theme NIGHT` draws the whole scene in the other.
 
-**M4. Painted layers on the same rig.** An image that bends, by the weights of D2. *Its base stands*: a picture on a part bends with it, on `light-transport`'s nets. Next: a net from a picture's opaque part, so that a painted limb needs no outline of its own, and drawings read from files.
+**M4. Painted layers on the same rig.** An image that bends, by the weights of D2. *Its base stands*: a picture on a part bends with it, on `light-transport`'s nets. *A painted figure stands* (2026-12-24): the boy's own rig, places and acting with his parts painted in gouache (`boy_painted.py`), cut from one sheet of an image model by `crop=`. A picture on a chain or on marks bends by an outline close round what is painted of it, and so does each of `P.Drawings("art/splash/*.png")`. Open: light on what is painted (`light-transport`'s, a painted surface as the form's base), a painted head that turns, a dark where one painted part lies close on another.
 
 **M5. Creatures.** Four legs with their gaits (walk, trot, gallop as when each foot is down), wings, tails, fish. The walk's table takes more feet; the chain is there.
 

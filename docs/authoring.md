@@ -491,6 +491,7 @@ P.run(scene)
 ```
 
 - PNG, JPEG, WebP and GIF, or an array of numbers from 0 to 255, height by width, grey or with 3 or 4 colours. Transparent stays transparent. `height=` or `width=` sizes it; `pixelated=True` keeps its pixels square. A picture has its own colours: no `set_color` changes them. It turns into another with `P.FadeTransform`.
+- `crop=(x, y, width, height)`, in pixels, takes one part of a sheet, and `.at_pixel(x, y)` is where a pixel of the picture is in the scene.
 - Give a picture you push in on more pixels than the frame has: at twice the size it needs twice as many.
 
 ### A drawn picture as shapes
@@ -624,6 +625,65 @@ P.run(scene)
 - A lit drawing is moved, scaled, turned and copied like any other, and its light goes with it. A copy stands under the same lamp; copied in one group with the lamp, it has a lamp of its own.
 - A part may be lit by itself after its group was, or not at all: `flame.set_light(None)`. A text, an image, a shape with a gradient and one that turns into another have no such light yet.
 
+## A figure that acts
+
+A figure is drawings on joints. You say where the joints are and which drawing goes with what; from then on it is moved by poses.
+
+```python
+import palladion as P
+
+D, flat = P.DEGREES, dict(fill_opacity=1, stroke_width=0)
+girl = P.Rig(joints={"hips": (0, 1.9), "chest": (0, 2.8), "neck": (0, 3.25), "head": (0, 3.8),
+                     "shoulder": (.4, 3), "elbow": (.8, 2.4), "hand": (.95, 1.7), "hip": (.2, 1.8), "knee": (.24, 1), "foot": (.22, .12)},
+             chains={"body": "hips chest neck head", "arm": "chest shoulder elbow hand", "leg": "hips hip knee foot"},
+             sides=("arm", "leg"), alive=1)                                                       # typed once, there are two
+for side in ("left", "right"):
+    girl.add(P.Limb(width=(.36, .28, .2), color="#27304f"), on=f"{side} leg")                     # bends along the leg
+    girl.add(P.Limb(width=(.28, .23, .17), color="#d8573c"), on=f"{side} arm")
+girl.add(P.Limb(width=(.85, .75, .3), color="#d8573c"), on="body")
+girl.add(P.Circle(.5, color="#f2c3a0", **flat).move_to((0, 3.9, 0)), on="head")                   # goes whole with the head
+girl.shift(2.6*P.DOWN + 5*P.LEFT)
+
+UP = girl.pose({"right shoulder": 110*D, "right elbow": 40*D, "head": 8*D})                       # a pose is a value
+OUT = UP | {"right elbow": 5*D}
+ball = P.Dot((2.6, .2, 0), radius=.15, color="#f0c040")
+
+scene = P.Scene(fps=24, background="#f3e6cf")
+scene.add(girl, ball)
+scene.play(P.Walk(girl, to=ball.get_left() + P.LEFT, mood="happy"))
+scene.play(P.Act(girl, {.4: UP, .65: OUT, .9: UP, 1.15: OUT, 1.7: girl.rest}))                    # waves
+scene.play(girl["left hand"].animate.reach(ball.live.get_center()))                               # and holds on to it from here
+scene.play(ball.animate.shift(.8*P.UP))
+P.run(scene)
+```
+
+- **Say the acting in poses at their seconds**, `P.Act(girl, {.4: UP, 1.7: girl.rest})`, not joint by joint. It draws back before it goes and passes where it stops, and the hand comes after the elbow. `push=0` takes that out, `push=1.5` says it louder; `overlap=` is how much later each joint is. A pose names only what it moves, so a walk and a wave go together. A moment may be a spoken word, `{voice.cue("hello"): UP}`.
+- `UP | {...}` changes a pose, `P.mix(A, B, .5)` is one between, `UP.mirrored()` the same on the other side, `UP.only("right arm")` a part of it.
+- **`P.Walk(girl, to=door)`** or `by=-3`: her feet don't slide, at any speed. `mood=` is "usual", "tired", "proud", "sneaky", "happy", "shy", "old", "hurried", "jog", "run" and others; `stride=.9, bounce=.1, lean=.2` change one thing of it, `push=` all of it.
+- **`girl["right hand"]`** is a point: read it, turn it (`.animate.set_angle`), follow it, put another thing on it. `.reach(point)` puts a hand or a foot there and keeps it there, `.release()` lets go. In a pose, `{"right hand": {"at": "mouth"}}` is a hand at a place.
+- `alive=1` lets her breathe and shift her weight by herself.
+- What hangs comes after: `loose={"tail": P.Spring(1.7, .25)}` for a chain, a braid, a sash. `P.Spring(2, .3).follow(x.value)` is the same for anything else.
+- **`P.Drawings({"open": hand, "fist": fist})`** is several drawings of one part, shown one at a time or, where they have the same paths, blended: `on="right hand"`, then `{"right hand": "fist"}` in a pose. `P.Drawings(..., along="turn")` is one value along a row of views, `P.Drawings("art/splash/*.png", height=2.4)` a row of files. `marks=` names the same places in each, by which one bends toward the next.
+- **`P.Face(head, eyes=..., brows=..., mouth=...)`** is a head that turns and a face that acts, on places you read off the drawing: `P.Act(face, {.2: {"surprised": 1, "nod": 5*D}, 1.4: "happy"})`, `face.animate.look_at(bird)`.
+
+### Your own drawings, traced or painted
+
+Have each part drawn whole, apart from the others, limbs straight: one sheet, every piece once, nothing touching, on nothing. A joint is a place you read off the picture.
+
+```python
+def part(box, height=4):                                           # x, y, width, height on the sheet, in pixels
+    return P.ImageMobject("boy.png", crop=box, height=height*box[3]/864)
+
+arm = part((140, 400, 85, 400))
+shoulder, elbow, hand = (arm.at_pixel(x, y)[:2] for x, y in ((176, 439), (170, 576), (183, 691)))
+boy = P.Rig(joints={"shoulder": shoulder, "elbow": elbow, "hand": hand}, chains={"arm": "shoulder elbow hand"})
+boy.add(arm, on="arm")                                             # the painting bends with the arm
+```
+
+- A painted part, `P.ImageMobject`, bends by what is painted of it: leave what is round it empty. A drawing, `P.trace("boy.png", crop=..., ground="white")` or `P.SVGMobject`, bends path by path, can be lit (`boy.set_light(lamp)`) and follows a theme. The same rig takes either, or both.
+- Where a limb goes under another part, draw it on under there: the end of a thigh is seen when the leg swings.
+- Cloth and hair bend by places on them: `boy.mark({"hem": (.2, .5)}, on="hips", loose=P.Spring(4, .5))`, then `boy.add(tunic, on=("collar", "waist", "hem"))`.
+
 ## One scene by day and by night
 
 A theme names what a picture is made of: colours, line widths, corners, sizes of type, typefaces, the film's own shadow. A shape says the name.
@@ -714,6 +774,7 @@ scene.play(look.animate.set(amount=.8))
 | lift a thing off the page, let it glow, blur it | `shadow=True`, `glow=True`, `.set_blur(.2)`: [above](#shadows-glows-focus) |
 | light a drawing by a lamp | `drawing.set_light(P.Lamp(candle))`: [above](#light-on-a-drawing) |
 | throw a shadow on the wall or the ground | `P.CastShadow(man, lamp)`, `P.CastShadow(man, ground=y)`: [above](#shadows-glows-focus) |
+| let a figure walk, wave, take things, look | `P.Rig`, `P.Walk`, `P.Act`, `P.Face`: [above](#a-figure-that-acts) |
 | bring in drawn artwork and move its parts | `fox = P.SVGMobject("fox.svg", height=3)`, `fox["arm"]`: [above](#artwork-from-an-svg-file) |
 | take a drawn or painted picture apart and move its parts | `fox = P.trace("fox.png", height=4)`, `fox.select(inside=shape)`: [above](#a-drawn-picture-as-shapes) |
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |

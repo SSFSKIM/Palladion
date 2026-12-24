@@ -352,9 +352,9 @@ def _goes_on(scene, compiler) -> None:
     while stack:
         n = stack.pop()
         stack.extend(n.children)
-        if not n._clips:
+        if not n.clips():
             continue
-        for name in {c.prop.name for c in n._clips}:
+        for name in {c.prop.name for c in n.clips()}:
             clips = n.clips(name)
             left = [ends(c) for c in clips]
             last = max((k for k, v in enumerate(left) if v is not None and any(map(changing, v))), default=-1)
@@ -415,7 +415,7 @@ def _without_spare(root) -> None:
 
     def leaf(e):
         n = e.owner.node if e.op == X.Op.Read and e.owner.channel == "property" else None
-        if type(n) is not Tracker or n._clips:
+        if type(n) is not Tracker or n.clips():
             raise LookupError
         v = n.base("value")[e.owner.component]
         return v if isinstance(v, float) else _numbers([v], leaf)[0]
@@ -425,7 +425,7 @@ def _without_spare(root) -> None:
         n = stack.pop()
         spare = []
         for c in n.children:
-            if c.type_name == "Cast" and getattr(c, "casts", None) == "glow" and not c._clips:
+            if c.type_name == "Cast" and getattr(c, "casts", None) == "glow" and not c.clips():
                 try:
                     if _numbers([c.base("fill_opacity")], leaf)[0] <= 0:
                         spare.append(c)
