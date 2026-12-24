@@ -352,7 +352,7 @@ TEST(SceneStill, ASwitchedCurveIsSampledByTheSkewItStandsAt) {
     Card c;
     const bool skewed = by == P::Skew;
     c.s.tween(c.root, by, c.span(10, 5), constant(skewed ? std::vector<double>{0, 0, 0} : std::vector<double>{1, 1, 1}),
-              constant(skewed ? std::vector<double>{9, 0, 0} : std::vector<double>{9, 9, 1}));
+              constant(skewed ? std::vector<double>{9, 0, 0} : std::vector<double>{200, 200, 1}));
     const auto t = c.s.b.param(0);
     const auto curve = skewed ? c.s.curve(c.root, t, sin(3 * t), 0, 1) : c.s.path_switch(c.root, two_curves(t, sin(3 * t)));
     if (!skewed) c.s.base(curve, P::Choice, constant({2}));
@@ -368,9 +368,9 @@ TEST(SceneStill, ASwitchedCurveIsSampledByTheSkewItStandsAt) {
     for (std::int64_t f = 0; f < kFrames; ++f) {
       ir::Diagnostics d;
       Worker one(o.scene);
-      const auto got = one.describe(f, {4, 180}, d);
+      const auto got = one.describe(f, {2, 360}, d);
       ASSERT_TRUE(got) << messages(d);
-      EXPECT_EQ(got->digest, one.describe_oracle(f, {4, 180})->digest) << skewed << " at " << f;
+      EXPECT_EQ(got->digest, one.describe_oracle(f, {2, 360})->digest) << skewed << " at " << f;
     }
   }
 }
