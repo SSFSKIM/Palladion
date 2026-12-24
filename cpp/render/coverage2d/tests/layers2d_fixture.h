@@ -1,5 +1,5 @@
-// engine.layers2d alone in a graph (drawn_layers.h): its product copied to where the host reads it, and each picture as an
-// Overlay's pixels, for the tests on a device and on the trace.
+// engine.layers2d alone in a graph (drawn_layers.h): its pictures read as a reader of overlays finds them, by the first tile
+// of each, for the tests on a device and on the trace.
 #pragma once
 #include <cstring>
 #include <memory>
@@ -16,12 +16,16 @@
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
+#include "node_fixture.h"
 
 namespace palladion::render::coverage2d::test {
 
 inline constexpr char kPicturesCapture[] = "check.layers2d.capture", kPicturesFrame[] = "check.layers2d.frame";
 
-inline void register_pictures_check(graph::Registry& r) {
+using DrawnNow = std::shared_ptr<std::shared_ptr<const DrawnLayers>>;
+
+// `drawn`: whose pictures the frame that is being recorded has.
+inline void register_pictures_check(graph::Registry& r, const DrawnNow& drawn) {
   using namespace graph;
   std::string error;
   const auto require = [&](bool ok) {
@@ -39,10 +43,11 @@ inline void register_pictures_check(graph::Registry& r) {
   picture.id = kPicturesFrame, picture.stage = Stage::Frame, picture.inputs = {in};
   picture.output = fixed(ProductType{Domain::DisplayLinear, Structure::PerPixel, graph::Coverage::None, {}});
   require(r.add_kind(std::move(picture), &error));
-  Form words = r.form(kLayersForm) ? *r.form(kLayersForm) : throw std::logic_error("no form of the layers' pictures");
-  words.id = "check.layers2d.words";
-  for (Component& c : words.components) c.memory = gpu::Memory::Readback, c.defined_by.clear();  // read whole
-  require(r.add_form(std::move(words), &error));
+  Component pixels;
+  pixels.name = "pixels", pixels.kind = gpu::SlotKind::Bytes, pixels.record_bytes = 16, pixels.memory = gpu::Memory::Readback;
+  Component records = pixels;
+  records.name = "tiles";
+  require(r.add_form({"check.layers2d.words", {pixels, records}, ""}, &error));
   Component one;
   one.name = "words", one.kind = gpu::SlotKind::Bytes, one.record_bytes = 4;
   require(r.add_form({"check.layers2d.picture", {one}, ""}, &error));
@@ -50,24 +55,37 @@ inline void register_pictures_check(graph::Registry& r) {
   c.kind = c.id = kPicturesCapture;
   c.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   c.forms = {"check.layers2d.words", "", {{kLayersForm}}};
-  static constexpr uint64_t kEach[] = {4096, 16};
+  c.exec.modules = {controls::coverage2d_expand()};
+  c.exec.pipelines = {gpu::ComputePipelineDesc{controls::coverage2d_expand(), "coverage_expand", "coverage2d.expand"}};
   c.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    using enum gpu::Access;
     Fragment f;
-    for (uint32_t part = 0; part < 2; ++part) {
-      PassTemplate p;
-      p.name = part ? "tiles" : "pixels", p.kind = gpu::PassKind::Copy;
-      p.uses = {{SlotRef::input(0, 0, part), gpu::Access::Read, gpu::kStageCopy}, {SlotRef::output(Port::Main, part), gpu::Access::Write, gpu::kStageCopy}};
-      if (!part) p.uses.push_back({SlotRef::input(0, 0, 1), gpu::Access::Read, gpu::kStageCopy});  // which says where they are defined
-      f.passes.push_back(std::move(p));
-    }
+    PassTemplate p;
+    p.name = "expand", p.cost = Cost{Cost::Fs::fs(1'000'000'000'000), {}, {}};
+    for (uint32_t part = 0; part < 2; ++part) p.uses.push_back({SlotRef::input(0, 0, part), Read, gpu::kStageCompute});
+    for (uint32_t part = 0; part < 2; ++part) p.uses.push_back({SlotRef::output(Port::Main, part), Write, gpu::kStageCompute});
+    f.passes.push_back(std::move(p));
     return f;
   };
   c.exec.outputs = [](const SizeContext& s) {
     const uint64_t n = s.nodes.front()->params[0].u;
-    return std::vector<std::vector<uint64_t>>{{n * kEach[0], n * kEach[1]}};
+    return std::vector<std::vector<uint64_t>>{{n * 4096, n * 16}};
   };
   c.exec.sizes = [](const SizeContext&) { return Sizes{}; };
-  c.exec.record = [](RecordContext& rc) { rc.list.copy(rc.pass, 0, 0, rc.nodes.front()->params[0].u * kEach[rc.tmpl.name == "tiles"]); };
+  // Each picture is found as a reader finds it: by its first tile alone.
+  c.exec.record = [drawn](RecordContext& rc) {
+    gpu::PassEncoder* e = rc.open();
+    if (!e) return;
+    for (const DrawnLayers::Picture& p : (*drawn)->pictures()) {
+      const struct {
+        uint64_t pixels, tiles, kept, records;
+        uint32_t width, height, step = 0, pad = 0;
+      } push{e->address(rc.uses[0][0]) + 4096 * p.tile, e->address(rc.uses[1][0]) + 16 * p.tile,
+             e->address(rc.uses[2][0]) + 4096 * p.tile, e->address(rc.uses[3][0]) + 16 * p.tile, p.width, p.height};
+      e->dispatch(rc.pipelines[0], &push, sizeof push, (p.width + 15) / 16, (p.height + 15) / 16);
+    }
+    e->end();
+  };
   require(r.add_implementation(c, &error));
   Implementation p = c;
   p.kind = p.id = kPicturesFrame;
@@ -80,7 +98,7 @@ inline void register_pictures_check(graph::Registry& r) {
     f.passes.push_back(std::move(q));
     return f;
   };
-  p.exec.outputs = {};
+  p.exec.modules = {}, p.exec.pipelines = {}, p.exec.outputs = {};
   p.exec.record = [](RecordContext& rc) { rc.list.fill(rc.pass, 0, uint64_t(rc.width) * rc.height * 4, 0); };
   require(r.add_implementation(p, &error));
   for (const auto cls : c.classes)
@@ -93,13 +111,14 @@ struct PicturesWorld {
   std::shared_ptr<const graph::Pipelines> pipelines;
   std::optional<graph::ResolvedPreset> preset;
   schema::PresetSettingsT settings;
+  DrawnNow now = std::make_shared<std::shared_ptr<const DrawnLayers>>();
 
   PicturesWorld(gpu::Device& d, const Options& options) : device(d) {
     graph::Registry r;
     graph::register_graph_tuning(r);
     register_layer2d(r);
     register_layers2d(r, options);
-    register_pictures_check(r);
+    register_pictures_check(r, now);
     std::string error;
     for (const auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
       for (const char* kind : {kLayerKind, kLayersKind})
@@ -122,23 +141,9 @@ struct PicturesRun {
   std::vector<std::vector<Y5>> want;  // the pictures as the CPU draws them
   std::string error, member;
   uint64_t layer_words = 0;  // a kept layer took more than its first size had: it is run again with this many
-  // A picture's pixels, as a reader takes them.
   std::vector<Y5> picture(const DrawnLayers::Picture& p) const {
     std::vector<Y5> out(size_t(p.width) * p.height);
-    for (uint32_t y = 0; y < p.height; ++y)
-      for (uint32_t x = 0; x < p.width; ++x) {
-        const uint32_t* t = &tiles.at(4 * (p.tile + uint64_t(y / 16) * ((p.width + 15) / 16) + x / 16));
-        std::array<uint32_t, 4> v{t[0], t[1], t[2], t[3]};
-        const uint32_t in = y % 16 * 16 + x % 16;
-        const uint64_t from = 4 * 256 * p.tile;
-        if (t[0] == regions::kOverlayStored) std::memcpy(v.data(), &pixels.at(from + 4 * (uint64_t(t[1]) + in)), 16);
-        else if (t[0] == regions::kOverlayOpaque) {
-          const uint32_t* two = &pixels.at(from + 4 * (uint64_t(t[1]) + in / 2) + 2 * (in & 1));
-          v = {two[0], two[1], 0x3C003C00u, 0x3C003C00u};
-        }
-        static_assert(sizeof(Y5) == 16);
-        std::memcpy(&out[size_t(y) * p.width + x], v.data(), 16);
-      }
+    std::memcpy(out.data(), &pixels.at(1024 * p.tile), 16 * out.size());
     return out;
   }
 };
@@ -146,6 +151,7 @@ struct PicturesRun {
 inline PicturesRun run_pictures(PicturesWorld& w, const std::shared_ptr<const DrawnLayers>& drawn, const CpuResources& resources,
                                 std::shared_ptr<LayerStore> store = {}, bool run = true, uint64_t room = 0) {
   PicturesRun out;
+  *w.now = drawn;
   scene::DescriptionBuilder empty;
   scene::View view;
   view.frame_size = {16, 16};
