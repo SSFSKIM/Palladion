@@ -164,6 +164,32 @@ TEST(SceneAround, HolesThatWanderMoveAThing) {
   }
 }
 
+// Nor is a body still while its cutter moves, for it changes its shape; where both rest, a key view has them. A frame drawn
+// alone says what the film's does (AFrameSaysTheSameWhoeverDescribesIt).
+TEST(SceneAround, ACutterThatSweepsMovesItsBody) {
+  for (const bool names : {true, false}) {
+    Room s;
+    const auto n = s.thing(-3, 0, 1);
+    S::NodeKindUnion k;
+    k.Set(S::CutterT{});
+    const auto cutter = s.add(std::move(k), 0, "HalfSpace");
+    s.base(cutter, P::Translation, constant({0, 0, 3}));
+    s.slide(cutter, 60, 60, {0, 0, 3}, {0, 0, 1});
+    if (names) s.pkg->composition->nodes[n]->cut_by = {cutter};
+    const auto o = s.open(180);
+    const auto d = all(o);
+    EXPECT_EQ(d[0]->around->still, (std::vector<std::uint8_t>{1, 1}));
+    EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, !names}));
+    EXPECT_EQ(d[179]->around->still, (std::vector<std::uint8_t>{1, 1}));
+    EXPECT_EQ(keys_of(*d[0]->around) == keys_of(*d[179]->around), !names);
+    const auto& seen = *d[0]->around->keys.at(0).seen->scene3;
+    ASSERT_EQ(seen.cutters.size(), 1u);
+    EXPECT_EQ(seen.draw(1).cut_by, names ? std::vector<std::uint32_t>{0} : std::vector<std::uint32_t>{});
+    ir::Diagnostics why;
+    EXPECT_EQ(Worker(o).describe(90, {1}, why)->digest, d[90]->digest);
+  }
+}
+
 // An edit of a colour lights no key view again; one of a hole does.
 TEST(SceneAround, AnotherColourIsNoOtherKeyView) {
   for (const auto kind : {S::SurfaceMapKind::Cut, S::SurfaceMapKind::Color}) {
