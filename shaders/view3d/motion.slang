@@ -36,8 +36,9 @@ struct MotionPush {
 // What a pixel of the raster holds, and its motion.
 // `store`: false for the motion alone.
 static bool hereChanges = false;  // the pixel shows a draw that changes its shape
-// A fold may have every pixel of its first view stored with the motions, where the raster is read anyway: `tiles` then has the
-// two textures' numbers.
+// A fold may have every pixel of its first view stored with the motions, where the raster is read anyway: `tiles` then names the
+// two textures (the first fields of regions/shutter.slang's ViewRef).
+struct PixelsRef { float4 time; uint2 pad; DescriptorHandle<WTexture2D<float4>> ow; DescriptorHandle<WTexture2D<float4>> s; };
 static bool keepsAll = false;
 static bool shows = false;  // the pixel is not empty background alone
 float2 resolve<let one : bool, let store : bool>(int2 xy) {
@@ -71,13 +72,9 @@ float2 resolve<let one : bool, let store : bool>(int2 xy) {
     }
     if (!store) {
         if (keepsAll) {
-            const uint2 to = uint2(uint(uint64_t(g.tiles)), uint(uint64_t(g.tiles) >> 32));
-            const DescriptorHandle<WTexture2D<float4>> pixels = DescriptorHandle<WTexture2D<float4>>(uint2(to.x, 0u));
-            pixels.Store(xy, roundHalf4((one ? float4(s, ow.w) : ow) * 0.25));
-            if (!one) {
-                const DescriptorHandle<WTexture2D<float4>> pixelsS = DescriptorHandle<WTexture2D<float4>>(uint2(to.y, 0u));
-                pixelsS.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
-            }
+            const PixelsRef to = *(PixelsRef*)g.tiles;
+            to.ow.Store(xy, roundHalf4((one ? float4(s, ow.w) : ow) * 0.25));
+            if (!one) to.s.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
         }
         return motion;
     }

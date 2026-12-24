@@ -64,12 +64,12 @@ struct FoldPush {
     uint2* cells;
 #endif
 #if FOLD_STAGE != LOOK
+    DrawMotion* draws;
     DescriptorHandle<SamplerState> between;
     DescriptorHandle<Texture2DMS<float4>> raster;
     DescriptorHandle<Texture2D<float4>> light;    // csFoldCodes': the picture
     DescriptorHandle<Texture2D<float4>> lightS;
-    DrawMotion* draws;    // for a pixel's own motion, and
-    DescriptorHandle<Texture2DMS<float>> depth;
+    DescriptorHandle<Texture2DMS<float>> depth;   // with `draws` for a pixel's own motion
 #endif
 #if FOLD_STAGE == PICTURE
     DescriptorHandle<RWTexture2D<float4>> picture;
