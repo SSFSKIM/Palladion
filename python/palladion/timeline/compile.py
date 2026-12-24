@@ -58,7 +58,7 @@ from . import group_ends
 from . import late_cues
 from . import mapped
 from . import owners
-from . import solve
+from . import solve, stale
 from . import moments, moves, trails
 from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
@@ -701,6 +701,8 @@ class Compiler(PresenceMixin):
             declare = getattr(h, "_declare_live", None)
             if declare is not None:
                 declare(self)
+        if self.only is None:
+            stale.refuse(self)
         self._assign_during()
         self._hooks("_plan")
         self._check_member_targets()
