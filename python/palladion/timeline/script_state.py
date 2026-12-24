@@ -1900,19 +1900,14 @@ class ScriptState:
         from palladion.mobject.copying import copy_placed, shadowing
         from palladion.mobject.plain_reads import Off
 
-        from .regroup import above
-
         made: dict = {}
         with Off(), shadowing():
             copy_placed(target, made)
         for h, now in pairs:
-            was, new = self.memo.get(id(h)), made[id(now)]
-            self.memo[id(h)] = new
+            new = made[id(now)]
+            self._stands_as(h, new)
             if h.node is not None:
                 self.memo[id(h.node)] = new.node
-            for shadow in (self.memo.get(id(g)) for g in above(h)[1:]):
-                if shadow is not None:
-                    shadow._submobjects = [new if m is was else m for m in shadow._submobjects]
             mark = self.unknown.get(id(h))
             if type(item).__name__ == "Follows" and mark is not None and (mark.reads is _POINTS or item._unplaced):
                 if mark.fields:
@@ -1920,6 +1915,15 @@ class ScriptState:
             else:
                 self.unknown.pop(id(h), None)
             self.pinned.append(h)
+
+    def _stands_as(self, h, new) -> None:
+        """`new` is `h`'s shadow from here on, in the shadows of the groups it is in too."""
+        from .regroup import above
+
+        was, self.memo[id(h)] = self.memo.get(id(h)), new
+        for shadow in (self.memo.get(id(g)) for g in above(h)[1:]):
+            if shadow is not None:
+                shadow._submobjects = [new if m is was else m for m in shadow._submobjects]
 
     def _worn(self, item):
         """The target of `item` as it stands."""
@@ -1951,7 +1955,7 @@ class ScriptState:
         self.unknown.pop(id(source), None)  # what an earlier play left unknown of it is overwritten
         self._mark(source, _Unknown(item, f"leaves {source!r} wearing {target!r}'s points aligned to its own, which "
                                           "this build does not follow at the script's line", _POINTS))
-        self.memo[id(source)] = worn
+        self._stands_as(source, worn)
         self.worn.add(id(source))
         self.pinned.append(source)
 
