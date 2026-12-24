@@ -38,6 +38,7 @@ from palladion.mobject.style import drawn, refuse_solids
 from palladion.theme.colors import color
 from palladion.theme.default import current_theme
 
+from . import delays
 from .animation import Item, _ScoreList, _guard_score
 
 _IN_CALL = False
@@ -272,9 +273,11 @@ class Scene:
         if self._plays:
             _refuse_both(self._plays[0]._play_site, call_site(), played_first=True)
         if item is not None:
-            from .animation import _take_tree, played_again
+            from .animation import Sequential, _take_tree, played_again
 
             item = played_again(item, played=False)
+            if item._delay is not None:
+                item = Sequential(item)
             _take_tree(item)
         self._timeline = item
 
@@ -287,9 +290,11 @@ class Scene:
         return self.core.frame_rate
 
     # -- the play form (root I1 as narrowed for build-time `play`; AD15's play-form rule) ----
-    def play(self, *animations, run_time=None, rate_func=None, **kwargs) -> None:
+    def play(self, *animations, run_time=None, rate_func=None, **kwargs) -> Item:
         """Append one item to the scene's `Sequential` timeline. Multiple arguments
         make a `Parallel`; `run_time` and `rate_func` override each animation's own.
+        Returns what it appended, whose `.start` and `.end` later actions can hang from:
+        `intro = scene.play(...)`, then `.at(intro.start + 1.2)`.
         A scene plays or sets `timeline`, never both (PLAY_AND_TIMELINE). An edit on a
         line after a play happens there, as a play of no length (`mobject.at_line`). An animation
         that has been played plays again."""
@@ -332,10 +337,15 @@ class Scene:
             if rate_func is not None:
                 a.rate_func = rate_func
         item = animations[0] if len(animations) == 1 else Parallel(*animations)
+        if item._delay is not None:
+            item = Sequential(item)
+        vars(item)["_a_play"] = True
+        delays.settle(item)
         self._append(item, site)
+        return item
 
-    def wait(self, duration=1.0, stop_condition=None, **gone) -> None:
-        """Append a `Wait` to the same timeline as `play`.
+    def wait(self, duration=1.0, stop_condition=None, **gone) -> Item:
+        """Append a `Wait` to the same timeline as `play`, and return it.
         A `stop_condition` is Python asked each frame, which a package does not run: refused,
         naming its form."""
         _guard_score("Scene.wait")
@@ -349,7 +359,9 @@ class Scene:
             raise DiagnosticError("MANIM_IDIOM", f"`scene.wait(stop_condition=...)`: {form}.", *call_site())
         if self._timeline is not None:
             _refuse_both(call_site(), None, played_first=False)
-        self._append(Wait(duration), call_site())
+        item = Wait(duration)
+        self._append(item, call_site())
+        return item
 
     def _require_active_script(self, method: str) -> None:
         # Reinstalling a dropped hook here is too late: the arguments may
@@ -876,7 +888,8 @@ class Scene:
         from palladion.layout.fitting import refuse_misfits
         from palladion.layout.moving_in import check_timeline
         try:
-            with plain_reads.Off():  # the hand-over and the compile read bases, never the script's state
+            # the hand-over and the compile read bases, never the script's state
+            with plain_reads.Off(), delays.settled(self._timeline):
                 refuse_misfits(lambda: [*self._handles, *self._timeline_handles()])
                 if self._timeline is not None:
                     check_timeline(self)

@@ -2,7 +2,8 @@
 
 An animation does nothing until it is a leaf of the scene's timeline:
 `scene.timeline = Sequential(...)`, where `Sequential` and `Parallel` nest and
-`Sequential.add(...)` appends. A leaf or group takes `.at(point)` and `.until(point)`:
+`Sequential.add(...)` appends. A leaf or group takes `.delay(s)`, which starts it `s` seconds
+after it would otherwise start (`delays.py`), or `.at(point)`, and `.until(point)`:
 a point is a narration cue, another item's `.start` or `.end`, either of them with
 seconds added or taken (`cue + .5`), or seconds from the scene's start.
 
@@ -157,6 +158,10 @@ class TimePoint(_Anchor):
         return self._said(f"{type(self.item).__name__}.{self.which}")
 
 
+_BOTH = ("{0}: `.at(...)` says the moment it starts, so it takes no `.delay(...)`; to start some seconds after that moment "
+         "add them to it, `.at(x + s)`")
+
+
 def _seconds(v, what: str):
     if isinstance(v, bool) or not isinstance(v, (int, float, Fraction)):
         raise TypeError(f"{what}: seconds, not {type(v).__name__}")
@@ -246,6 +251,7 @@ class Item:
 
     # What few items have, asked of every one: answered here, not by an exception (`Mobject._equation`).
     _native_beat = False
+    _delay = None
     _result_source = None
     _layout_calls = None
 
@@ -268,7 +274,7 @@ class Item:
         # Every public parameter can affect the pose already replayed by
         # ScriptState. The anchors are the private storage of at()/until().
         # Compile-local results and projected operands go directly in vars(item).
-        if "_play_site" in self.__dict__ and (not name.startswith("_") or name in ("_at", "_until")):
+        if "_play_site" in self.__dict__ and (not name.startswith("_") or name in ("_at", "_until", "_delay")):
             _refuse_played_edit()
 
     def __setattr__(self, name, value):
@@ -329,7 +335,33 @@ class Item:
         seconds from the scene's start. A cue can slip up to half a second if
         necessary, with a warning; late=0 requires the word exactly, late=1 allows
         a second. All other points are exact. Returns the item."""
+        if self._delay is not None:
+            raise ValueError(_BOTH.format(type(self).__name__))
         self._at = _pin(point, self, f"{type(self).__name__}.at", late)
+        return self
+
+    def delay(self, seconds):
+        """Starts this item `seconds` after it would otherwise start: in a play or a
+        `Parallel` after that one's start, in a `Sequential` after what stands before it has
+        ended. Below zero, in a `Sequential`, it starts that long before those have ended.
+        `(lo, hi)` is a wait that stretches, as a `run_time` does. Returns the item.
+
+            scene.play(walk, P.FadeIn(note).delay(.8))
+            P.Sequential(P.FadeOut(old), P.FadeIn(new).delay(-.3))
+        """
+        if self._at is not None:
+            raise ValueError(_BOTH.format(type(self).__name__))
+        what = f"{type(self).__name__}.delay"
+        if isinstance(seconds, _Anchor):
+            raise TypeError(f"{what}({seconds!r}): seconds, not a moment: `.at({seconds!r})` starts it there")
+        if isinstance(seconds, tuple):
+            _, *seconds = _length(seconds, what)
+            seconds = tuple(seconds)
+        else:
+            _seconds(abs(seconds) if isinstance(seconds, (int, float, Fraction)) and not isinstance(seconds, bool) else seconds,
+                     what)
+        self._delay = seconds or None
+        self._delay_site = call_site()
         return self
 
     def until(self, point, *, late=None):
@@ -366,6 +398,8 @@ class Item:
             return made[id(self)]
         new = _copy.copy(self)
         new.__dict__.pop("_play_site", None)  # the copy has not played
+        if self._delay is not None:
+            new.__dict__["_at"] = None  # where a delay had put this one (`delays`)
         new._copy_of = self  # its provenance: an owner's copy writes what the owner may (`read_only`)
         made[id(self)] = new
         held = self._stands_for()
@@ -857,8 +891,9 @@ class _Group(Item):
 
     def _copy_tree(self, made: dict):
         new = super()._copy_tree(made)
-        new.items = [it._copy_tree(made) for it in self.items]
-        new._sites = list(self._sites)
+        items, sites = new.__dict__.pop("_as_written", (self.items, self._sites))  # before its delays were settled
+        new.items = [it._copy_tree(made) for it in items]
+        new._sites = list(sites)
         return new
 
     def _site_of(self, index: int):
