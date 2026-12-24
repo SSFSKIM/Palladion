@@ -92,6 +92,17 @@ struct Shape {
   std::array<double, 4> domain{0, 1, 0, 1};  // u from and to, v from and to
 };
 
+/// Takes what lies in it away from the bodies that name it (docs/doperpowers/specs/2026-12-24-solids-cut-open.md).
+struct Cutter {
+  enum class Shape : std::uint8_t {
+    HalfSpace,  // z > 0
+    Box,        // |x|, |y|, |z| < 1/2
+    Ball,       // |p| < 1/2
+    Cylinder,   // x² + y² < 1/4, |z| < 1/2
+  } shape = Shape::HalfSpace;
+  Place place;  // pressed flat it takes nothing away
+};
+
 struct Body {
   std::string name;
   std::uint32_t node = 0;  // of the package
@@ -107,6 +118,10 @@ struct Body {
   std::vector<SurfaceImage> images;  // color, metalness, roughness, emission and opacity are held to their range after them
   std::optional<SurfaceLines> lines;
   double fade = 1;                   // the part of `opacity` that fades lines too: not stated of the surface but of all above it
+  std::vector<std::uint32_t> cut_by;  // of World::cutters
+  bool solid = false;                 // it bounds what lies where it winds around more than zero times: where it is cut a face is left
+  Vec cut_color;                      // of these faces, linear
+  double volume = 0;                  // in its own space, by which one shows where several have a face; 0: its triangles'
   double cut = 0;                    // where a Cut's alpha is under it there is no surface
 };
 
@@ -184,6 +199,7 @@ enum class Surfaces : std::uint8_t {
 struct World {
   Surfaces surfaces = Surfaces::Defined;
   std::vector<Body> bodies;
+  std::vector<Cutter> cutters;
   std::vector<Card> cards;
   std::vector<Lamp> lamps;
   Sky sky;
@@ -302,8 +318,8 @@ class Stage {
   };
   Around around(const Spot& spot, const Vec& way) const;
   bool own_grain(const Spot& spot, const Vec& way, const Meeting& meeting) const;
-  /// Calls `met(Meeting, reach)` for all that a ray meets of every body, as Tree::walk does; the meeting's triangle has
-  /// the body's place among the world's bodies.
+  /// Calls `met(Meeting, reach)` for all that a ray meets of every body, as Tree::walk does, with the body's place among
+  /// the world's bodies; and for the faces of those that are cut.
   template <class F>
   void walk(const Ray& ray, double reach, F&& met) const;
   World world_;
@@ -315,7 +331,12 @@ class Stage {
     Place back;  // from the world to the shape
     Vec low, high;
   };
+  /// What is left of a body that is cut, along a ray to its end: its own surface where that bounds something left, and the
+  /// faces of a solid.
+  void carve(const Mover& mover, const Ray& ray, std::vector<Meeting>& met) const;
   std::vector<Mover> movers_;
+  std::vector<Place> into_;      // by cutter: from the world to its own space
+  std::vector<double> volumes_;  // by body, where it is cut: in the world
   std::vector<std::shared_ptr<const Lobe>> lobes_;  // by body
   std::shared_ptr<const Lobe> paper_;               // the cards'
   std::shared_ptr<const Widths> widths_;            // where an image gives a roughness

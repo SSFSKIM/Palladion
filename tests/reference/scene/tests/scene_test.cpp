@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <functional>
+#include <optional>
 #include <random>
 #include <set>
 
@@ -1145,6 +1146,193 @@ TEST(ExactScene, ASmallLampOutOfFocus) {
       EXPECT_LT(error, 1) << wall;
     }
   }
+}
+
+/// A cube of 2 metres, a ball of radius 1 in facets, and a ring about z: closed and facing outward.
+std::shared_ptr<Shape> cube_shape() {
+  auto s = std::make_shared<Shape>();
+  for (int k = 0; k < 8; ++k) s->points.push_back({k & 1 ? 1.0 : -1.0, k & 2 ? 1.0 : -1.0, k & 4 ? 1.0 : -1.0});
+  s->triangles = {{0, 2, 3}, {0, 3, 1}, {4, 5, 7}, {4, 7, 6}, {0, 1, 5}, {0, 5, 4}, {2, 6, 7}, {2, 7, 3}, {0, 4, 6}, {0, 6, 2}, {1, 3, 7}, {1, 7, 5}};
+  return s;
+}
+/// Of rings of points about z, each closed, from one to the next round and round.
+std::shared_ptr<Shape> ring_shape(double radius, double thick, std::uint32_t n) {
+  auto s = std::make_shared<Shape>();
+  for (std::uint32_t i = 0; i < n; ++i)
+    for (std::uint32_t j = 0; j < n; ++j) {
+      const double a = 2 * kPi * i / n, b = 2 * kPi * j / n, r = radius + thick * std::cos(b);
+      s->points.push_back({r * std::cos(a), r * std::sin(a), thick * std::sin(b)});
+      const std::uint32_t p = i * n + j, q = (i + 1) % n * n + j, u = i * n + (j + 1) % n, v = (i + 1) % n * n + (j + 1) % n;
+      s->triangles.push_back({p, q, v}), s->triangles.push_back({p, v, u});
+    }
+  return s;
+}
+std::shared_ptr<Shape> ball_shape(std::uint32_t n) {
+  auto s = std::make_shared<Shape>();
+  s->points = {{0, 0, -1}, {0, 0, 1}};
+  for (std::uint32_t i = 1; i < n; ++i)
+    for (std::uint32_t j = 0; j < 2 * n; ++j) {
+      const double a = kPi * i / n - kPi / 2, b = kPi * j / n;
+      s->points.push_back({std::cos(a) * std::cos(b), std::cos(a) * std::sin(b), std::sin(a)});
+    }
+  const auto at = [&](std::uint32_t i, std::uint32_t j) { return 2 + (i - 1) * 2 * n + j % (2 * n); };
+  for (std::uint32_t j = 0; j < 2 * n; ++j) {
+    s->triangles.push_back({0, at(1, j + 1), at(1, j)}), s->triangles.push_back({1, at(n - 1, j), at(n - 1, j + 1)});
+    for (std::uint32_t i = 1; i + 1 < n; ++i) s->triangles.push_back({at(i, j), at(i, j + 1), at(i + 1, j + 1)}), s->triangles.push_back({at(i, j), at(i + 1, j + 1), at(i + 1, j)});
+  }
+  return s;
+}
+/// Shows its own colour, and another where it is cut.
+Body cut_body(std::shared_ptr<const Shape> shape, const Vec& skin, const Vec& face, std::vector<std::uint32_t> by) {
+  return {.name = "body", .shape = std::move(shape), .color = skin, .display_referred = true, .cut_by = std::move(by), .solid = true, .cut_color = face};
+}
+
+TEST(ExactScene, SolidsCutOpen) {
+  // What random rays meet first of a ring, a cube and three balls in one another, cut by each shape and by two at once,
+  // against small steps along the ray and what lies in each body and in no cutter there.
+  using Kind = Cutter::Shape;
+  const Frame f(unit(Vec{0.3, -0.5, 0.8}));
+  const Place leaning{f.x, f.y, f.z, {0.15, -0.1, 0.2}};
+  const auto larger = [&](double x, double y, double z) { return Place{leaning.x * x, leaning.y * y, leaning.z * z, leaning.at}; };
+  const std::vector<std::vector<Cutter>> cuts = {{{Kind::HalfSpace, leaning}},
+                                                 {{Kind::Box, larger(1.4, 1.5, 5)}},
+                                                 {{Kind::Ball, {leaning.x * 2.2, leaning.y * 1.9, leaning.z * 2, {0.5, 0.2, 0.7}}}},
+                                                 {{Kind::Cylinder, {leaning.x * 1.6, leaning.y * 1.4, leaning.z * 1.8, {0.3, 0.1, 0.7}}}},
+                                                 {{Kind::HalfSpace, leaning}, {Kind::Ball, {{1.6, 0, 0}, {0.3, 1.6, 0}, {0, 0, 1.6}, {-0.5, 0.2, -0.6}}}}};
+  struct Whole {
+    Body body;
+    std::function<double(const Vec&)> depth;  // over 0 in it, in its own space
+  };
+  const auto in_ball = [](const Vec& p) { return 1 - length(p); };
+  const auto ball = ball_shape(120);
+  const std::vector<std::vector<Whole>> things = {
+      {{cut_body(cube_shape(), {1, 0, 0}, {0, 1, 0}, {}), [](const Vec& p) { return 1 - largest(p); }}},
+      {{cut_body(ring_shape(0.8, 0.4, 240), {1, 0, 0}, {0, 1, 0}, {}), [](const Vec& p) { return 0.4 - std::hypot(std::hypot(p.x, p.y) - 0.8, p.z); }}},
+      {{cut_body(ball, {1, 0, 0}, {0, 1, 0}, {}), in_ball}, {cut_body(ball, {0, 0, 1}, {1, 1, 0}, {}), in_ball}, {cut_body(ball, {0, 1, 1}, {1, 0, 1}, {}), in_ball}}};
+  for (std::size_t t = 0; t < things.size(); ++t)
+    for (std::size_t c = 0; c < cuts.size(); ++c) {
+      World w;
+      w.cutters = cuts[c];
+      const double sizes[] = {1, 0.7, 0.45};
+      for (std::size_t k = 0; k < things[t].size(); ++k) {
+        Body b = things[t][k].body;
+        for (std::uint32_t j = 0; j < w.cutters.size(); ++j) b.cut_by.push_back(j);
+        const double s = sizes[k] * (c == 1 ? -1 : 1);  // mirrored, it is a body as well
+        b.place = {{s, 0, 0}, {0, sizes[k], 0}, {0, 0, sizes[k]}, {0.1 * double(k), 0, 0}};
+        w.bodies.push_back(b);
+      }
+      const auto in_cutter = [&](const Vec& at) {
+        for (const Cutter& x : w.cutters) {
+          const Vec p = x.place.inverse().point(at);
+          if (x.shape == Kind::HalfSpace ? p.z > 0 : x.shape == Kind::Box ? largest(p) < 0.5 : x.shape == Kind::Ball ? length(p) < 0.5 : std::hypot(p.x, p.y) < 0.5 && std::fabs(p.z) < 0.5) return true;
+        }
+        return false;
+      };
+      int wrong = 0, faces = 0, rings[3] = {0, 0, 0};
+      constexpr std::uint32_t kViews = 12, kRays = 250;
+      constexpr int kSteps = 6000;
+      std::optional<Stage> stage;
+      Frame of({0, 0, 1});
+      for (std::uint32_t i = 0; i < kViews * kRays; ++i) {
+        if (i % kRays == 0) {
+          const Pair p = Point(31, i / kRays).pair(0);
+          const double up = 2 * p.a - 1, turn = 2 * kPi * p.b, flat = std::sqrt(1 - up * up);
+          of = Frame({flat * std::cos(turn), flat * std::sin(turn), up});
+          w.camera = {.place = {of.x, of.y, of.z, of.z * 4}, .perspective = false, .height = 2.6};
+          stage.emplace(w, kThreads);
+        }
+        const Pair q = Point(32, i).pair(0);
+        const Vec from = of.z * 4 + of.x * (2.6 * q.a - 1.3) + of.y * (1.3 - 2.6 * q.b);
+        const auto inside = [&](double at) {  // the smallest that is there
+          const Vec x = from - of.z * at;
+          int found = -1;
+          for (std::size_t k = 0; k < w.bodies.size(); ++k)
+            if (things[t][k].depth(w.bodies[k].place.inverse().point(x)) > 0) found = int(k);
+          return found;
+        };
+        Vec want;
+        double last = 0;
+        for (int j = 1; j <= kSteps; ++j) {
+          const double at = 8.0 * j / kSteps;
+          const int now = inside(at);
+          if (now >= 0 && !in_cutter(from - of.z * at)) {
+            double a = last, b = at;
+            for (int m = 0; m < 50; ++m) {
+              const double middle = (a + b) / 2;
+              (inside(middle) >= 0 && !in_cutter(from - of.z * middle) ? b : a) = middle;
+            }
+            const bool face = in_cutter(from - of.z * (b - 1e-7)) && inside(b - 1e-7) >= 0;
+            const Body& body = w.bodies[std::size_t(inside(b + 1e-7))];
+            want = face ? body.cut_color : body.color, faces += face, rings[inside(b + 1e-7)] += face;
+            break;
+          }
+          last = at;
+        }
+        wrong += !(stage->see(q.a, q.b, 1, Point(1, 0), {}).display == want);
+      }
+      EXPECT_LE(wrong, 12) << "thing " << t << ", cut " << c;  // near an edge, by the facets and the steps
+      EXPECT_GT(faces, 150) << t << ", " << c;
+      if (t == 2) EXPECT_GT(std::min({rings[0], rings[1], rings[2]}), 5) << c << ": " << rings[0] << ", " << rings[1] << ", " << rings[2];
+    }
+}
+
+TEST(ExactScene, WhatCutsLeaveForLight) {
+  const auto along = [](const Vec& z, const Vec& at) {
+    const Frame f(z);
+    return Place{f.x, f.y, f.z, at};
+  };
+  World w;
+  w.camera = looking({0, 0, 1}, 1e-6), w.camera.place.at = {0.2, 0.1, 5};
+  w.surfaces = Surfaces::Matte;
+  Body ball = cut_body(ball_shape(40), {1, 1, 1}, {0.5, 0.5, 0.5}, {0});
+  ball.display_referred = false, ball.roughness = 1;
+  const Vec slope = unit({0.6, 0, 0.8}), sun = unit({0.1, -0.2, 0.9});
+  const auto seen = [&] { return Stage(w).see(0.5, 0.5, 1, Point(3, 0), {}); };
+  // A slanted face faces its cutter, whose light it has.
+  w.bodies = {ball}, w.cutters = {{Cutter::Shape::HalfSpace, along(slope, {})}};
+  w.lamps = {{.to = sun, .lux = 2}};
+  EXPECT_NEAR(seen().radiance.x, 0.5 * 2 / kPi * dot(slope, sun), 1e-9);
+  w.bodies[0].place = {{-1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {}};
+  EXPECT_NEAR(seen().radiance.x, 0.5 * 2 / kPi * dot(slope, sun), 1e-9);
+  w.bodies[0].place = {};
+  // A slab between two half spaces lets no light through to a floor; and two that meet leave nothing.
+  Body floor = quad("floor", {0, 0, -3}, {50, 0, 0}, {0, 50, 0});
+  floor.color = {1, 1, 1};
+  w.bodies = {floor, ball}, w.bodies[1].cut_by = {0, 1};
+  w.camera.place.at = {0.2, 0.1, -2};
+  w.lamps[0].to = {0, 0, 1};
+  for (const double half : {0.1, 1e-4, 0.0}) {
+    w.cutters = {{Cutter::Shape::HalfSpace, along({0, 0, 1}, {0, 0, half})}, {Cutter::Shape::HalfSpace, along({0, 0, -1}, {0, 0, -half})}};
+    EXPECT_NEAR(seen().radiance.x, half > 0 ? 0 : 2 / kPi, 1e-9) << half;
+  }
+  w.camera.place.at = {0.2, 0.1, 5};
+  EXPECT_NEAR(seen().radiance.x, 2 / kPi, 1e-9);
+  // Half see-through, a slab is crossed twice.
+  w.cutters = {{Cutter::Shape::HalfSpace, along({0, 0, 1}, {0, 0, 0.1})}, {Cutter::Shape::HalfSpace, along({0, 0, -1}, {0, 0, -0.1})}};
+  w.bodies[1].opacity = 0.5, w.camera.place.at = {0.2, 0.1, -2};
+  EXPECT_NEAR(seen().radiance.x, 2 / kPi / 4, 1e-9);
+}
+
+TEST(ExactScene, CutsAtABodysOwnSide) {
+  // A cutter whose surface lies in a cube's side: outside it the side shows, and inside it, a slab deep, the face below.
+  World w;
+  w.camera = looking({0, 0, 1}, 1e-6), w.camera.place.at = {0.2, 0.1, 5};
+  w.bodies = {cut_body(cube_shape(), {1, 0, 0}, {0, 1, 0}, {0})};
+  const auto shown = [&](Cutter c) {
+    w.cutters = {c};
+    return Stage(w).see(0.5, 0.5, 1, Point(3, 0), {}).display;
+  };
+  using Kind = Cutter::Shape;
+  const Vec skin{1, 0, 0}, face{0, 1, 0};
+  EXPECT_EQ(shown({Kind::HalfSpace, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}}}), skin);
+  EXPECT_EQ(shown({Kind::Box, {{4, 0, 0}, {0, 4, 0}, {0, 0, 1}, {0, 0, 1.5}}}), skin);
+  EXPECT_EQ(shown({Kind::Box, {{4, 0, 0}, {0, 4, 0}, {0, 0, 0.5}, {0, 0, 0.75}}}), face);
+  EXPECT_EQ(shown({Kind::HalfSpace, {{1, 0, 0}, {0, -1, 0}, {0, 0, -1}, {0, 0, -1}}}), skin);  // from its far side down
+  EXPECT_EQ(shown({Kind::Ball, {{4, 0, 0}, {0, 4, 0}, {}, {0, 0, 1}}}), skin);                  // pressed flat it takes nothing
+  // All of it, and a sheet, of which the inside shows.
+  EXPECT_EQ(shown({Kind::Box, {{2, 0, 0}, {0, 2, 0}, {0, 0, 2}, {}}}), Vec{});
+  w.bodies[0].solid = false, w.bodies[0].double_sided = true, w.bodies[0].cut_color = {0, 0, 1};
+  EXPECT_EQ(shown({Kind::Box, {{4, 0, 0}, {0, 4, 0}, {0, 0, 0.5}, {0, 0, 0.75}}}), skin);
 }
 
 TEST(ExactScene, AnEdgeUnderAnOverlay) {
