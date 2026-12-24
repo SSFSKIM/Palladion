@@ -240,12 +240,16 @@ float srgb_value(float linear) {
 
 double curve(OutputTransform t, double light) { return definition(t).encode(std::clamp(light, 0.0, definition(t).most)); }
 
-std::array<float, 3> output_value(OutputTransform t, const float* linear) {
+std::array<float, 3> output_light(OutputTransform t, const float* linear) {
   const Wide& w = wide(t);
   const float r = limited(linear[0]), g = limited(linear[1]), b = limited(linear[2]);
   const auto in = [&](int i) { return (r * w.matrix[i][0] + g * w.matrix[i][1]) + b * w.matrix[i][2]; };
   const Rgb v = shown({in(0), in(1), in(2)}, float(definition(t).most));
-  return {curve_value(t, v.r), curve_value(t, v.g), curve_value(t, v.b)};
+  return {v.r, v.g, v.b};
+}
+std::array<float, 3> output_value(OutputTransform t, const float* linear) {
+  const auto v = output_light(t, linear);
+  return {curve_value(t, v[0]), curve_value(t, v[1]), curve_value(t, v[2])};
 }
 
 std::array<double, 3> exact_shown(std::array<double, 3> light, double peak) {

@@ -1467,7 +1467,9 @@ TEST(OutputReference, TheOtherOutputsTablesAreTheirCurves) {
     const int first = int(std::bit_cast<U>(block[10])), count = int(std::bit_cast<U>(block[11]));
     ASSERT_EQ(block.size(), std::size_t(kOutputBlockHead) + 2 * std::size_t(count) + kLightSteps + 1);
     const auto rule = [&](float r, float g, float b, int i) {
-      const float light = (r * block[3 * i] + g * block[3 * i + 1]) + b * block[3 * i + 2];
+      const float linear[3] = {r, g, b}, own = (r * block[3 * i] + g * block[3 * i + 1]) + b * block[3 * i + 2];
+      const float light = reference::output_light(t, linear)[std::size_t(i)];  // its own, but for what is above white
+      EXPECT_TRUE(light == own || light > own || own > 1) << own;
       const float x = light > 0.0f ? std::min(light, block[9]) : 0.0f;
       const int at = std::clamp(int(std::bit_cast<U>(x) >> 18) - first, 0, count - 1);
       return x * block[kOutputBlockHead + 2 * at] + block[kOutputBlockHead + 2 * at + 1];
@@ -1533,8 +1535,9 @@ TEST(OutputReference, WhiteAndPeakOfEveryOutput) {
   }
   // ST 2084 by its published values: 0.5807 at 203 cd/m2 and 0.7518 at 1,000, of 876 codes from 64.
   EXPECT_EQ(grey(1, ir::OutputTransform::Pq), int(std::lround(64 + 876 * 0.58069)));
-  EXPECT_EQ(grey(1000.f / 203, ir::OutputTransform::Pq), int(std::lround(64 + 876 * 0.75183)));
-  EXPECT_EQ(grey(100, ir::OutputTransform::Pq), int(std::lround(64 + 876 * 0.75183)));
+  // Light above white bends towards the peak: as much light past white as the screen has room for shows at half of that room.
+  EXPECT_NEAR(grey(1000.f / 203, ir::OutputTransform::Pq), 64 + 876 * 0.69768, 0.5);
+  EXPECT_EQ(grey(60000, ir::OutputTransform::Pq), int(std::lround(64 + 876 * 0.75183)));
   EXPECT_EQ(grey(0, ir::OutputTransform::Pq), 64);
 }
 

@@ -99,6 +99,8 @@ float brightness(ir::OutputTransform, const std::array<float, 3>& rgb);
 /// What an output beside sRGB takes of a texel's display-linear value: R'G'B', by the chords and by the curve itself, both
 /// from the same limited light.
 std::array<float, 3> output_value(ir::OutputTransform, const float* linear);
+/// The light that it encodes: in the output's primaries, what is above white bent towards its peak.
+std::array<float, 3> output_light(ir::OutputTransform, const float* linear);
 std::array<double, 3> exact_output_value(ir::OutputTransform, const float* linear);
 /// Light above white, by its definition (exp, a division) in binary64.
 std::array<double, 3> exact_shown(std::array<double, 3> light, double peak);
