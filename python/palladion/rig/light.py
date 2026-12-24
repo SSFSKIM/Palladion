@@ -228,7 +228,7 @@ class Lights:
     distance: np.ndarray
     softness: np.ndarray
     #: Whether the numbers are distances, whose mixes keep a border's width; a form's normals are none.
-    distances: bool = True
+    keeps_width: bool = True
 
     def numbers(self) -> tuple[np.ndarray, tuple[float, float], float]:
         """For the package: (places, rows, columns, 2) whole numbers of 16 bits, distance and softness; the distances that 0
@@ -253,7 +253,7 @@ class Lights:
         w = np.asarray(weights, float)
         d, gx, gy, s = self.read(x, y)
         whole, parts = np.hypot(w @ gx, w @ gy), np.abs(w) @ np.hypot(gx, gy)
-        kept = np.maximum(np.divide(whole, parts, out=np.ones_like(parts), where=parts > 0), KEPT) if self.distances else 1.0
+        kept = np.maximum(np.divide(whole, parts, out=np.ones_like(parts), where=parts > 0), KEPT) if self.keeps_width else 1.0
         return (w @ d + offset) / np.maximum((np.abs(w) @ s + softness) * kept, 1e-12)
 
 
@@ -374,7 +374,7 @@ def relief(own: np.ndarray, box: Sequence[float], *, lines: np.ndarray | None = 
     normal = np.stack([-slope[..., 0], -slope[..., 1], np.ones(mine.shape)]) / np.sqrt(1 + (slope ** 2).sum(-1))
     normal = [n * np.asarray(share, float)[cut] for share in parts for n in normal] if parts is not None else normal
     kept = np.array([fit[0] @ -n @ fit[1] for n in normal])
-    return Lights(around, kept, np.zeros_like(kept), distances=False)
+    return Lights(around, kept, np.zeros_like(kept), keeps_width=False)
 
 
 def toward(lamp: Sequence, place: Sequence, turn=0.0, m=X) -> tuple:

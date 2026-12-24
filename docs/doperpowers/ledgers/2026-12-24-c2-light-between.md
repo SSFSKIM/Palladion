@@ -38,4 +38,10 @@ Two more paintings, so that the lamp stands at four places on a way over the boy
 
 **One channel for a whole way** (at each pixel the lamp's position at which it turns light) was thought through and not made. It holds a pixel that turns once. Here the lids and the skin under the eye are lit, dark and lit again. As the paint reads only the two to four places that count, the saving would be memory alone, 40 to 160 KB a place.
 
+## A part nobody painted under a lamp
+
+The same paint lights a part by its form. The drawn region is blown up like a cushion (a Poisson equation over it, and the root of twice its solution, which makes a long strip half a round bar), with its ink lines as creases; a head takes its rounded `Form`. The three channels are the normals, the weights the lamp's direction in the part's own frame, the offset where light turns to shade. `relief` and `toward` in `rig/light.py`; `FieldPaint.keeps_width` is false for it, since the slopes of normals cancel by nature.
+
+Tried on the boy with the same four lamps (`~/.local/share/palladion-rigs/light/form.png`): hair, neck and cloth read as lit from the right side, also from overhead and from behind him, where nobody painted anything. It throws no shadow of the nose, the chin or the hair, and its shapes are rounder and less chosen than the painted ones. So paintings for faces and for what a shot looks at, the form for limbs and cloth that move.
+
 **Not known.** What it costs on a GPU beside the edge paint; how it looks when the lamp may go anywhere and not along one way. Judged by me from still frames of the film.
