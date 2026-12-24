@@ -436,19 +436,19 @@ def _squares(*keys):
 
 
 def test_a_grouped_placements_window_is_the_groups(counted_solver) -> None:
-    """The high read's case: a grouped animation's clean-up sits on the group's interval while
+    """The high read's case: a grouped animation puts its subject on at the group's interval while
     its event names the member, so the tree's proved window is the group's (`_edge_owner`):
-    `AnimationGroup(FadeTransform(a, b))`, a wait, then `FadeTransform(b, c)` places b at
-    frames 30 and 60, which the tree proves, and no solver is asked."""
+    a, faded away and back in a group, comes on over b at frame 60, which the tree proves, and no
+    solver is asked."""
     import palladion as P
     from palladion import timeline as TL
 
-    a, b, c = _squares("a", "b", "c")
+    a, b = _squares("a", "b")
     s = TL.Scene(fps=30)
-    s.add(a)
-    s.timeline = TL.Sequential(TL.AnimationGroup(P.FadeTransform(a, b)), TL.Wait(1), P.FadeTransform(b, c))
+    s.add(a, b)
+    s.timeline = TL.Sequential(TL.AnimationGroup(P.FadeOut(a)), TL.Wait(1), TL.AnimationGroup(P.FadeIn(a)), TL.Wait(1))
     got = _rank_frames_of(s.to_wire())
-    assert counted_solver == [] and got["b"] == [30, 60]
+    assert counted_solver == [] and got == {"a": [60]}
 
 
 def test_a_grouped_placement_and_the_next_on_one_proved_frame_are_one_step(windows_route) -> None:
@@ -520,15 +520,15 @@ def test_a_build_whose_rank_needs_a_solve_none_answers_is_refused(monkeypatch, t
 
 
 def test_a_clean_up_and_the_next_start_on_one_frame_are_one_rank_step(pld_ir) -> None:
-    """The first transform's clean-up and the second's start both place b on frame 30, at instants
-    the tree keeps apart: b has one rank step there, and the engine builds the wire."""
+    """a leaves and comes back on frame 30, at instants the tree keeps apart: it has one rank step
+    there, and the engine builds the wire."""
     import palladion as P
     from palladion import timeline as TL
 
-    a, b, c, d = _squares("a", "b", "c", "d")
+    a, d = _squares("a", "d")
     s = TL.Scene(fps=30)
     s.add(a, d)
-    s.timeline = TL.Sequential(TL.Parallel(P.FadeTransform(a, b), P.Indicate(d)), P.FadeTransform(b, c), TL.Wait(1))
+    s.timeline = TL.Sequential(TL.Parallel(P.FadeOut(a), P.Indicate(d)), P.FadeIn(a), TL.Wait(1))
     got = _rank_frames_of(s.to_wire())
-    assert all(len(v) == len(set(v)) for v in got.values()) and got["b"] == [30], got
+    assert got == {"a": [30]}, got
     assert pld_ir.build(s).returncode == 0

@@ -161,14 +161,37 @@ def test_a_camera_cut_is_the_end_of_the_same_move(engine, tmp_path) -> None:
     same(ends[0][16], ends[0][-1])
 
 
-def test_a_frame_stated_after_a_play_is_refused_and_named() -> None:
+def test_a_frame_stated_after_a_play_is_a_cut_at_that_line(engine, tmp_path) -> None:
+    ends = []
+    for name in ("line", "play"):
+        s = pld.Scene(fps=FPS)
+        s.add(pld.Square())
+        frame = s.camera.frame
+        frame.set(width=10)
+        s.play(frame.animate(run_time=.5).set(width=8))
+        if name == "line":
+            frame.move_to(pld.UP).scale(2)
+            frame.shift(pld.RIGHT).set_x(3)
+            frame.width = 12
+        else:
+            s.play(frame.animate(run_time=0).move_to((3, 1, 0)).set(width=12))
+        np.testing.assert_allclose([*frame.get_center(), frame.width], [3, 1, 0, 12])
+        s.wait(.5)
+        (tmp_path / name).mkdir()
+        ends.append(pictures(engine, tmp_path / name, s))
+    for one, other in zip(*ends, strict=True):
+        same(one, other)
+    with pytest.raises(AssertionError):
+        same(ends[0][0], ends[0][-1])
+
+
+def test_a_frame_does_not_begin_to_follow_after_a_play() -> None:
     s = pld.Scene(fps=FPS)
-    frame = s.camera.frame
-    frame.set(width=10)
-    s.play(frame.animate.set(width=8))
-    for edit in (lambda: frame.move_to(pld.UP), lambda: frame.scale(2), lambda: setattr(frame, "width", 3)):
-        with pytest.raises(DiagnosticError, match=r"BASE_EDIT_AFTER_TIMELINE.*frame\.animate\(run_time=0\)"):
-            edit()
+    x = pld.Square()
+    s.add(x)
+    s.wait(.5)
+    with pytest.raises(DiagnosticError, match="SCENE_EDIT_AFTER_PLAY.*say it before the first play"):
+        s.camera.frame.add_updater(lambda m: m.move_to(x))
 
 
 def test_a_frame_whose_place_is_not_known_refuses_its_reads() -> None:
