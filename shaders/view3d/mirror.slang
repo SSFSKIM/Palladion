@@ -45,7 +45,9 @@ struct MirrorFrame {
     uint times;
     uint over;         // a bit for each pass of csOver that shares means
     float dulls;       // how much of the lobe before, by the square, widens what a met thing mirrors of the lamps
-    uint pad;
+    uint set;          // of the row of rays' numbers, which another frame's has another place in
+    uint picks;
+    uint pad0, pad1, pad2;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -480,23 +482,40 @@ float3 sentBy(Hit h, float3 from, float3 way, float wide, float3 share, uint mom
         if (which != ~0u) light += part * kept * sum * lampOpen(lamps()[which], m, on_lamp, moment);
         const float3 fill = fillOf(c, m.s.normal), round = part * (1.0 - m.shut);
         const float2 a = u.next();
+        const float shines = polished(m.s, lobe);
+        // What is not in the view gets its light from all round by one ray: a matte way or a mirrored one, as the two count.
+        float mirrors = 1.0;
         if (seen) {
             const LitRound at = { t.roundRest, t.part, t.a, t.b, t.roundRoom, 0u };
             const float4 arrives = leantSky(roundIn(at, p, shown, false, 0.0).part, shown.normal.z, m.s.normal.z);
             light += round * lobe.matte * (c.overhead.rgb * arrives.x + c.horizon.rgb * arrives.y + c.ground.rgb * arrives.z + fill * arrives.w);
+            if (shines <= 0.0) {
+                const Round about = roundIn(at, p, shown, false, 0.0);
+                light += round * (skyLight(m.s, lobe, c.overhead.rgb, c.horizon.rgb, c.ground.rgb).mirrored * lobeOpen(m.s, about) + evenLight(m.s, lobe, fill).mirroredPart() * arrives.w);
+                return light;
+            }
         } else {  // its matte light from all round, by one ray
             const float r = sqrt(a.x), turn = 6.28318531 * a.y;
             const float3 to = above(normalize(mul(float3(r * cos(turn), r * sin(turn), sqrt(max(1.0 - a.x, 1e-6))), openFrame(m.s.normal))), m.flat);
-            const Hit met = hitOf(m.from, to, moment, .3);
-            light += round * lobe.matte * (skyAlong(c, to) * met.through + fill * met.fill);
+            if (g.frame->picks != 0u) {
+                const float matte = dot(lobe.matte, float3(1)), glint = dot(lobe.reflected * lobe.bounces, float3(1));
+                mirrors = clamp(glint / max(matte + glint, 1e-9), .1, shines > 0.0 ? 1.0 : .9);
+                if (matte <= 1e-4 * glint) mirrors = 1.0;
+            }
+            const float pick = u.next().x;
+            if (g.frame->picks == 0u || pick >= mirrors) {
+                const Hit met = hitOf(m.from, to, moment, .3);
+                light += round * lobe.matte * (skyAlong(c, to) * met.through + fill * met.fill) / (g.frame->picks != 0u ? 1.0 - mirrors : 1.0);
+                if (g.frame->picks != 0u) return light;
+            }
         }
         float3 to;
         float density;
         if (!wayOf(mirrorsOf(m.s, m.flat), m.s, u.next(), to, share, density)) return light;
-        share *= lobe.bounces;
+        share *= lobe.bounces / mirrors;
         const Hit next = hitOf(m.from, to, moment, m.s.width);
         const float3 left = round * share * next.before;
-        const float on = step < g.frame->steps && next.far < 1e6 ? polished(m.s, lobe) * saturate(first * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) : 0.0;
+        const float on = step < g.frame->steps && next.far < 1e6 ? shines * saturate(first * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) : 0.0;
         light += round * share * (skyAlong(c, to) * next.through + fill * lerp(next.fill, next.through, on));
         if (on <= 0.0) return light;
         part = left * on;
@@ -528,7 +547,7 @@ Ray rayFor(Asking v, Mirrors m, AroundLight c, uint2 p, uint i) {
     Ray o = (Ray)0;
     // The first rays are one row, by pixels; the further ones another, 64 of a pixel's after another.
     const uint turn = spreadBits(p.x & 255u) | spreadBits(p.y & 255u) << 1, first = g.frame->first;
-    Numbers u = { i < first ? turn * first + i : (1u << 24) + turn * 64u + i - first, 0u };
+    Numbers u = { (i < first ? turn * first + i : (1u << 24) + turn * 64u + i - first) + g.frame->set * 0x1f35a7u, 0u };
     const uint moment = momentOf(u.i * 5u);
     float3 way, share, sent = 0.0;
     const float2 lobe = u.next(), place = u.next() - .5;
