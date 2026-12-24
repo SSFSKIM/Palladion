@@ -163,6 +163,11 @@ std::vector<DrawGroup> listed(const std::vector<S::DrawGroup>& groups) {
 bool finite_draws(std::span<const Draw2> draws) {
   constexpr double kReach = 0x1p64;
   const auto within = [](double x) { return std::fabs(x) <= kReach; };  // false for a NaN
+  const auto share = [](float x) { return x >= 0 && x <= 1; };
+  const auto shares = [&](const auto& list) {
+    return std::all_of(list.stops.begin(), list.stops.end(),
+                       [&](const GradientStop& s) { return share(s.place) && std::all_of(s.color.begin(), s.color.end(), share); });
+  };
   for (const Draw2& d : draws) {
     if (d.gradient) {
       const Gradient& g = *d.gradient;
@@ -170,9 +175,7 @@ bool finite_draws(std::span<const Draw2> draws) {
         if (!std::isfinite(x)) return false;
       for (const double x : {g.from[0], g.from[1], g.from_radius, g.to[0], g.to[1], g.to_radius})
         if (!std::isfinite(x)) return false;
-      for (const GradientStop& s : g.stops->stops)
-        for (const float x : {s.place, s.color[0], s.color[1], s.color[2], s.color[3]})
-          if (!(x >= 0 && x <= 1)) return false;
+      if (!shares(*g.stops)) return false;
     }
     if (d.picture) {
       const PictureUse& u = *d.picture;
@@ -181,6 +184,7 @@ bool finite_draws(std::span<const Draw2> draws) {
     }
     if (d.field) {
       const FieldUse& f = *d.field;
+      if (!shares(*f.stops)) return false;
       if (!std::all_of(f.place.begin(), f.place.end(), within) || !std::all_of(f.grain_place.begin(), f.grain_place.end(), within)) return false;
       for (const double x : {f.offset, f.softness, f.grain_strength})
         if (!within(x)) return false;
@@ -189,6 +193,8 @@ bool finite_draws(std::span<const Draw2> draws) {
     }
     if (d.form) {
       const FormUse& f = *d.form;
+      if (!std::all_of(f.base.begin(), f.base.end(), share) || !std::all_of(f.lights.begin(), f.lights.end(), [&](const FormLight& l) { return shares(*l.stops); }))
+        return false;
       if (!std::all_of(f.place.begin(), f.place.end(), within) || !std::all_of(f.strokes_place.begin(), f.strokes_place.end(), within)) return false;
     }
     if (d.rest && !std::all_of(d.rest->place.begin(), d.rest->place.end(), within)) return false;

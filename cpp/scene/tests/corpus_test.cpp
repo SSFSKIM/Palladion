@@ -300,6 +300,10 @@ TEST(SceneCorpus, LightFromAFormAndALamp) {
           if (x->form) out.push_back(*x->form);
       return out;
     };
+    if (name == "forms-zoomed") {  // the zoom takes the wall, then the arm, off the frame
+      for (const auto& [f, count] : {std::pair{0, 3u}, std::pair{6, 3u}, std::pair{10, 2u}, std::pair{19, 1u}}) EXPECT_EQ(at(f).size(), count) << f;
+      continue;
+    }
     const auto first = at(0), lit = at(6), held = at(10), moved = at(13), late = at(19);
     for (const auto* x : {&first, &lit, &held, &moved, &late}) ASSERT_EQ(x->size(), 3u);
     ASSERT_EQ(first[0].lights.size(), 2u);
@@ -2146,7 +2150,7 @@ TEST(SceneCorpus, LightThatIsNotFiniteIsRefusedWithOneMessage) {
 }
 
 // 0/0, at the first frame, in the colours of the paints that hold a list of stops of their own (C2).
-TEST(SceneCorpus, APaintWhoseColourIsNoNumberIsRefusedWithOneMessage) {
+TEST(SceneCorpus, APaintWhoseColourIsNoNumberIsRefused) {
   const auto refused = [](const char* name, const std::function<void(Package&, std::uint32_t, std::uint32_t, std::vector<std::uint32_t>)>& with) {
     Package s;
     Spans span{s, {}};
@@ -2157,11 +2161,20 @@ TEST(SceneCorpus, APaintWhoseColourIsNoNumberIsRefusedWithOneMessage) {
     span.finish(3);
     auto built = build(s, {}, true);
     ASSERT_TRUE(built) << name;
-    const auto results = expect_same(name, *built);
-    ASSERT_FALSE(results.empty()) << name;
-    EXPECT_EQ(results[0].refused_both, 1u) << name;
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << name << messages(d);
+    Worker w(o);
+    EXPECT_TRUE(w.describe(1, {1}, d)) << name << messages(d);
+    EXPECT_FALSE(w.describe(0, {1}, d)) << name;
+    ASSERT_EQ(d.items().size(), 1u) << name;
+    EXPECT_EQ(d.items()[0].code->code, "SNAPSHOT_INVALID") << name;
   };
   using Ids = std::vector<std::uint32_t>;
+  const auto turn = [](Package& s, std::uint32_t n, P property, Ids to) {
+    std::erase_if(s.pkg->composition->nodes[n]->properties, [&](const auto& p) { return p->id == property; });
+    s.base(n, property, expr(to));
+  };
   const auto form = [](Package& s, std::uint32_t n, std::uint32_t stops) {
     const E zero = s.b.constant(0), one = s.b.constant(1);
     const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {0, 0, 1});
@@ -2169,14 +2182,14 @@ TEST(SceneCorpus, APaintWhoseColourIsNoNumberIsRefusedWithOneMessage) {
     s.paint_with(n, true, paint);
     return paint;
   };
-  refused("form-base-no-number", [&](Package& s, std::uint32_t n, std::uint32_t stops, Ids none) { s.base(form(s, n, stops), P::FillColor, expr(none)); });
-  refused("form-stop-no-number", [&](Package& s, std::uint32_t n, std::uint32_t stops, Ids none) { form(s, n, stops), s.base(stops + 1, P::FillColor, expr(none)); });
-  refused("form-stop-nowhere", [&](Package& s, std::uint32_t n, std::uint32_t stops, Ids none) { form(s, n, stops), s.base(stops + 2, P::StopOffset, expr({none[0]})); });
+  refused("form-base-no-number", [&](Package& s, std::uint32_t n, std::uint32_t stops, Ids none) { turn(s, form(s, n, stops), P::FillColor, none); });
+  refused("form-stop-no-number", [&](Package& s, std::uint32_t n, std::uint32_t stops, Ids none) { form(s, n, stops), turn(s, stops + 1, P::FillColor, none); });
+  refused("form-stop-nowhere", [&](Package& s, std::uint32_t n, std::uint32_t stops, Ids none) { form(s, n, stops), turn(s, stops + 2, P::StopOffset, {none[0]}); });
   refused("field-stop-no-number", [&](Package& s, std::uint32_t n, std::uint32_t stops, Ids none) {
     const auto light = s.field_paint(stops, {4, 4});
     s.field_set(light, eval::test::line_data(8, 4, 1), {-1, 1});
     s.paint_with(n, true, light);
-    s.base(stops + 1, P::FillColor, expr(none));
+    turn(s, stops + 1, P::FillColor, none);
   });
 }
 

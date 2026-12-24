@@ -245,7 +245,10 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     for (size_t k = 0; k < 3; ++k) real(at + LIGHT_LAMP + k, l.lamp[k]);
     real(at + LIGHT_AT, l.at), real(at + LIGHT_SOFTNESS, l.softness), real(at + LIGHT_GRAIN, w[FORM_STROKES] ? l.grain : 0);
     real(at + LIGHT_GAIN, l.gain), real(at + LIGHT_CUT, l.cut);
-    if (l.reach > 0 && !l.far) real(at + LIGHT_REACH_PER, 1 / (l.reach * l.reach));
+    if (l.reach > 0 && !l.far) {
+      if (const double per = 1 / (l.reach * l.reach); per < 0x1p30) real(at + LIGHT_REACH_PER, per);
+      else real(at + LIGHT_GAIN, 0);  // it reaches nowhere
+    }
     if (l.rim_from < l.rim_to) real(at + LIGHT_RIM, l.rim_from), real(at + LIGHT_RIM_PER, 1 / (l.rim_to - l.rim_from));
     const double per = 1 / (l.to - l.from);
     real(at + LIGHT_PER, per), real(at + LIGHT_START, -l.from * per);

@@ -776,7 +776,8 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         if ((p.shape() == schema::FormShape::Picture) != (p.picture() != nullptr))
           bad(piece + (p.picture() ? "with a picture that it does not show" : "without the picture it is"));
         else if (p.picture() && (!(p.width() > 0 && p.height() > 0) || !finite({p.width(), p.height(), p.low(), p.high()}) ||
-                                 (m && !std::all_of(m->begin(), m->end(), [](double v) { return std::isfinite(v); }))))
+                                 (m && !(std::all_of(m->begin(), m->end(), [](double v) { return std::isfinite(v); }) &&
+                                         m->Get(0) * m->Get(3) != m->Get(1) * m->Get(2)))))
           bad(piece + "whose picture has no area, or a number that is not finite");
       }
     }
@@ -792,6 +793,8 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (l->stops() >= count) bad("has no StopList");
       if (!finite({l->from(), l->to(), l->cut(), l->rim_from(), l->rim_to(), l->grain()}) || !(l->from() < l->to()))
         bad("has `from` not below `to`, or a number that is not finite");
+      if (l->grain() != 0 && over == K::FormPaint && !nodes->Get(std::uint32_t(up))->kind_as_FormPaint()->strokes())
+        bad("has a grain, which is its FormPaint's strokes', and that has none");
       if (!(l->rim_from() < l->rim_to()) && !(l->rim_from() == 0 && l->rim_to() == 0)) bad("has `rim_from` not below `rim_to`");
     }
   };
