@@ -22,9 +22,9 @@ using enum gpu::Access;
 enum Port : U { Formulas, Seen };
 enum Param : U { View, Scene, Steps, Width, Height, Overlays };
 enum Slot : U { Motions, Chunks = Motions + kViews, Values, Refs, Counts, Over, Given, kRigid,
-                Shapes = kRigid, ShapeDepth, kAll };
+                Shapes = kRigid, ShapeDepth, ShapeMeshes, kAll };
 enum Pass : U { DrawShapes, Move, Views, ClearCounts, ClearOver, ClearKinds, ClearQueue, Sweep, Clear, Again, Distinct, Sort, Search, Count, Open };
-enum Pipeline : U { CsMoved, CsRefs, CsSweep, CsClear, CsAgain, CsLists, CsKinds, CsSearch, CsCount, CsOpen, DrawShape };
+enum Pipeline : U { CsMoved, CsRefs, CsSweep, CsClear, CsAgain, CsLists, CsKinds, CsSearch, CsCount, CsOpen, DrawShape, DrawShapeCopies };
 struct Placed {
   Pass pass;
   U view;
@@ -49,7 +49,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool shapes) {
   f.slots = {{"motions0", Bytes, Stream}, {"motions1", Bytes, Stream}, {"chunks", Bytes, Stream}, {"values", Bytes, Stream}, {"views"}, {"counts"}, {"over"}, {"given"}};
   if (shapes)
     f.slots.insert(f.slots.end(), {{"shapes", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4},
-                                   {"shapes.depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4}});
+                                   {"shapes.depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4}, {"shapes.meshes", Bytes, Stream}});
   const auto own = [](U s, gpu::Access a, U stage) { return UseTemplate{SlotRef::own(s), a, stage}; };
   const auto product = [](U k, gpu::Access a, U stage) { return UseTemplate{out(k), a, stage}; };
   const auto compute = [](std::vector<UseTemplate> uses, U dispatches, Address pixel_fs) {
@@ -66,7 +66,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool shapes) {
     switch (which) {
       case DrawShapes: {
         PassTemplate p{"", gpu::PassKind::Render, 0, Axis::None,
-                       {own(Shapes, Write, gpu::kStageColorTarget), own(ShapeDepth, Write, gpu::kStageDepthTarget), own(Motions + v, Read, gpu::kStageVertex)}, {}, {}};
+                       {own(Shapes, Write, gpu::kStageColorTarget), own(ShapeDepth, Write, gpu::kStageDepthTarget), own(Motions + v, Read, gpu::kStageVertex), own(ShapeMeshes, Read, gpu::kStageVertex)}, {}, {}, ShapeMeshes};
         shape_uses(p, nodes.front());
         p.cost = Cost{Cost::Fs::fs(8'000'000'000ull), {}, {{"changing", Cost::Fs::fs(9'000'000)}}};
         return p;
@@ -78,6 +78,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool shapes) {
           for (U component : {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}) p.uses.push_back({SlotRef::input(Seen, std::int32_t(k), component), Read, cs});
         }
         if (shapes) p.uses.push_back(own(Shapes, Read, cs));
+        shape_uses(p, nodes.front(), cs);
         return p;
       }
       case Views:
@@ -145,6 +146,7 @@ Sizes sizes(const SizeContext& c, bool shapes) {
   s.slots[Over] = 16;
   s.slots[Given] = lists * kGiven * 4;
   if (shapes) {
+    s.slots[ShapeMeshes] = shape_meshes(*data.view);
     s.extents[Shapes] = s.extents[ShapeDepth] = {c.width, c.height};
     Address corners = 0;
     for (U draw : data.changing) corners += data.view->index_count(draw);
@@ -177,7 +179,7 @@ void record(RecordContext& c, bool shapes, std::span<const Placed> order) {
   const auto& data = data_of(c.frame);
   const U steps = c.nodes.front()->params[Steps].u, n = U(tile_count(c.width, c.height));
   switch (pass) {
-    case DrawShapes: return record_shapes(c, c.pipelines[DrawShape], view, steps, c.width, c.height, false);
+    case DrawShapes: return record_shapes(c, c.pipelines[DrawShape], c.pipelines[DrawShapeCopies], view, steps, c.width, c.height, false);
     case ClearCounts: c.list.fill(c.pass, 0, c.sizes.slots[Counts], 0); return;
     case ClearOver: c.list.fill(c.pass, 0, c.sizes.slots[Over], 0); return;
     case ClearKinds: c.list.fill(c.pass, 0, Address(n) * 4, 0); return;
@@ -188,13 +190,14 @@ void record(RecordContext& c, bool shapes, std::span<const Placed> order) {
   if (!e) return;
   const Named by{c, e};
   if (pass == Move) {
+    const CopiedChunks copied = copied_chunks(c, *e);
     for (U v = shapes ? view : 0; v < (shapes ? view + 1 : kViews); ++v) {
       const auto seen = [&](U component) { return SlotRef::input(Seen, std::int32_t(v), component); };
       const Part q = part(v, steps);
       const auto& eye = camera_of(c.frame, q.step);
       const auto depth = raster_depth(eye);
       const Moved p{by.address(SlotRef::own(Motions + v)), by.address(SlotRef::own(Chunks)), by.address(seen(SurfacesRest)), by.address(out(MotionLists)) + (kOwnLists + v) * Address(n) * kList,
-                    c.width, c.height, q.scale, tolerance(data.view->height), {depth[0], depth[1]}, eye.projection == schema::Projection::Perspective, 0,
+                    c.width, c.height, q.scale, tolerance(data.view->height), {depth[0], depth[1]}, eye.projection == schema::Projection::Perspective, copied.count, copied.chunks,
                     by.handle(seen(SurfacesK)), by.handle(seen(SurfacesS)), by.handle(seen(SurfacesMore)), by.handle(out(v ? MotionNear1 : MotionNear)), by.handle(out(Motion0 + v)),
                     shapes ? by.handle(SlotRef::own(Shapes)) : 0};
       e->dispatch(c.pipelines[CsMoved], &p, sizeof p, tiles(c.width), tiles(c.height));
@@ -286,7 +289,7 @@ void register_shutter_motion(Registry& r, U fits) {
     x.pipelines = {gpu::ComputePipelineDesc{moved, shapes ? "csMovedShapes" : "csMoved", "shutter.moved"}};
     for (const char* entry : {"csRefs", "csSweep", "csClear", "csAgain", "csLists", "csKinds", "csSearch", "csCount", "csOpen"})
       x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, entry, std::string("shutter.motion.") + entry});
-    if (shapes) x.modules.push_back(shaders::view_shape()), x.pipelines.push_back(shape_pipeline());
+    if (shapes) x.modules.push_back(shaders::view_shape()), x.modules.push_back(shaders::view_shape_copies()), x.pipelines.push_back(shape_pipeline()), x.pipelines.push_back(shape_copies_pipeline());
     x.plan = [shapes](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, shapes); };
     x.outputs = outputs;
     x.sizes = [shapes](const SizeContext& c) { return sizes(c, shapes); };

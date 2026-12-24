@@ -233,8 +233,14 @@ std::vector<DrawMotion> prepare_motion(const scene::FrameDescription&, std::uint
 struct DrawEnds {
   float clip[16]{};  // and where step `at` has them: the draw's matrix to clip, column after column
   float end[2][3][4]{};
+  // Of copies, whose own places have the rest of the way: the space all of this is from begins here, as a place has its
+  // translation, and whether the view turns front faces round.
+  float origin_high[3]{};
+  std::uint32_t mirrored = 0;
+  float origin_low[3]{};
+  std::uint32_t pad = 0;
 };
-static_assert(sizeof(DrawEnds) == 160);
+static_assert(sizeof(DrawEnds) == 192);
 std::vector<DrawEnds> prepare_ends(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::span<const std::uint32_t> draws,
                                    std::uint32_t at, std::uint32_t from, std::uint32_t to);
 

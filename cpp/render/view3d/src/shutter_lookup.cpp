@@ -30,13 +30,13 @@ enum LitComponent : U { Ow, S, Edge, Depth, Store };  // graph::kY10's
 // solid once more with the layer's. In the member for draws that change their shape, last, what draws their motion.
 enum Slot : U { Tables, Values, Refs, Motions, Chunks, BelowMotion, BelowNear, Varied, kPlain,
                 LaterMotions = kPlain, GlassMotions, Own = GlassMotions + kViews, Counts, Over, Given, Lists, Kinds, Queue, kLayered };
-enum ShapeSlot : U { Shapes, ShapeDepth, kShapeSlots };
+enum ShapeSlot : U { Shapes, ShapeDepth, ShapeMeshes, kShapeSlots };
 enum Pass : U { ShapesBelow, MoveBelow, ShapesOfGlass, MoveGlass, CopyLists, CopyOwn, Views, ClearCounts, ClearOver, ClearKinds, ClearQueue, Sweep, Clear, Again, Distinct, Sort, ClearVaried, Shade, ShadeOver };
 constexpr const char* kNames[] = {"shapes.under", "moved.under", "shapes.glass", "moved.glass", "copy.lists", "copy.own", "views.given", "clear.counts", "clear.over", "clear.kinds", "clear.queue",
                                   "sweep.glass", "clear.full", "again", "lists", "kinds", "clear.varied", "picture", "overlays"};
 constexpr U kShades = 4;  // still, plain, general, and those with a transparent layer
 enum Pipeline : U { CsRefs, CsOverlays, CsMovedUnder, CsGlassMotion, CsSweep, CsClear, CsAgain, CsLists, CsKinds, CsStill, CsOver = CsStill + kShades, CsOverGlass, CsOne = kShades + 2 /* to the one for one light */,
-                    DrawShape = CsStill + 2 * CsOne };
+                    DrawShape = CsStill + 2 * CsOne, DrawShapeCopies };
 
 struct Asked {
   bool below, several, glass, shapes;
@@ -89,7 +89,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool shapes) {
                                    {"given"}, {"lists"}, {"kinds"}, {"queue"}});
   if (shapes)
     f.slots.insert(f.slots.end(), {{"shapes", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4},
-                                   {"shapes.depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4}});
+                                   {"shapes.depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4}, {"shapes.meshes", Bytes, Stream}});
   const auto own = [](U s, gpu::Access a, U stage) { return UseTemplate{SlotRef::own(s), a, stage}; };
   const auto compute = [](std::vector<UseTemplate> uses, U dispatches, Address pixel_fs) {
     PassTemplate p{"", gpu::PassKind::Compute, 0, Axis::None, std::move(uses), {}, {}};
@@ -129,7 +129,8 @@ Fragment plan(std::span<const NodeShape> nodes, bool shapes) {
       case ShapesBelow:
       case ShapesOfGlass: {
         PassTemplate p{"", gpu::PassKind::Render, 0, Axis::None,
-                       {own(asked.of(Shapes), Write, gpu::kStageColorTarget), own(asked.of(ShapeDepth), Write, gpu::kStageDepthTarget), own(asked.motions(v), Read, gpu::kStageVertex)}, {}, {}};
+                       {own(asked.of(Shapes), Write, gpu::kStageColorTarget), own(asked.of(ShapeDepth), Write, gpu::kStageDepthTarget), own(asked.motions(v), Read, gpu::kStageVertex),
+                        own(asked.of(ShapeMeshes), Read, gpu::kStageVertex)}, {}, {}, asked.of(ShapeMeshes)};
         shape_uses(p, nodes.front());
         if (which == ShapesBelow) p.uses.push_back({motion(MotionNear), Read, gpu::kStageFragment});
         p.cost = Cost{Cost::Fs::fs(8'000'000'000ull), {}, {{"changing", Cost::Fs::fs(9'000'000)}}};
@@ -154,6 +155,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool shapes) {
       case Sort: return lists({own(Own, Read, cs), own(Lists, Read, cs), {motion(MotionKinds), Read, cs}, own(Kinds, ReadWrite, cs), own(Queue, ReadWrite, cs)}, 1, 10'000);
       case MoveBelow: {
         auto p = compute({own(Motions, Read, cs), own(Chunks, Read, cs), {motion(MotionTiles), Read, indirect}, own(BelowMotion, Write, cs), own(BelowNear, Write, cs)}, 1, 50'000);
+        shape_uses(p, nodes.front(), cs);
         if (shapes) p.uses.push_back(own(asked.of(Shapes), Read, cs));
         for (U k : {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}) p.uses.push_back({SlotRef::input(Below, 0, k), Read, cs});
         return p;
@@ -229,6 +231,7 @@ Sizes sizes(const SizeContext& c, bool shapes) {
     s.slots[Queue] = (4 + n) * kKinds * 4;
   }
   if (shapes) {
+    s.slots[asked.of(ShapeMeshes)] = shape_meshes(*f.producers.view);
     s.extents[asked.of(Shapes)] = s.extents[asked.of(ShapeDepth)] = {width, height};
     Address corners = 0;
     for (U draw : f.producers.shutter->changing) corners += f.producers.view->index_count(draw);
@@ -274,8 +277,8 @@ void record(RecordContext& c, bool shapes) {
     case ClearQueue: c.list.fill(c.pass, 0, 16 * kKinds, 0); return;
     case CopyLists: c.list.copy(c.pass, 0, 0, n * kOwnLists * kList); return;
     case CopyOwn: c.list.copy(c.pass, n * kOwnLists * kList, 0, n * kViews * kList); return;
-    case ShapesBelow: return record_shapes(c, c.pipelines[DrawShape], 0, steps, width, height, false, 2);
-    case ShapesOfGlass: return record_shapes(c, c.pipelines[DrawShape], view, steps, width, height, true);
+    case ShapesBelow: return record_shapes(c, c.pipelines[DrawShape], c.pipelines[DrawShapeCopies], 0, steps, width, height, false, 2);
+    case ShapesOfGlass: return record_shapes(c, c.pipelines[DrawShape], c.pipelines[DrawShapeCopies], view, steps, width, height, true);
     default: break;
   }
   auto* e = c.open();
@@ -286,8 +289,9 @@ void record(RecordContext& c, bool shapes) {
     const Part q = part(0, steps);
     const auto& eye = camera_of(c.frame, q.step);
     const auto depth = raster_depth(eye);
+    const CopiedChunks copied = copied_chunks(c, *e);
     const Moved p{by.address(SlotRef::own(Motions)), by.address(SlotRef::own(Chunks)), by.address(seen(SurfacesRest)), by.address(motion(MotionTiles)),
-                  width, height, q.scale, tolerance(c.height), {depth[0], depth[1]}, eye.projection == schema::Projection::Perspective, 0,
+                  width, height, q.scale, tolerance(c.height), {depth[0], depth[1]}, eye.projection == schema::Projection::Perspective, copied.count, copied.chunks,
                   by.handle(seen(SurfacesK)), by.handle(seen(SurfacesS)), by.handle(seen(SurfacesMore)), by.handle(SlotRef::own(BelowNear)), by.handle(SlotRef::own(BelowMotion)),
                   shapes ? by.handle(SlotRef::own(asked.of(Shapes))) : 0};
     e->dispatchIndirect(c.pipelines[CsMovedUnder], &p, sizeof p, by.use(motion(MotionTiles)), 16);
@@ -413,7 +417,7 @@ void register_shutter_lookup(Registry& r, U fits) {
     for (const auto& module : {lookup, lookup_one})
       for (const char* entry : {"csStill", "csPlain", "csGeneral", "csGlass", "csOver", "csOverGlass"})
         x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string(module == lookup ? "shutter.given." : "shutter.given.one.") + entry});
-    if (shapes) x.modules.push_back(shaders::view_shape()), x.pipelines.push_back(shape_pipeline());
+    if (shapes) x.modules.push_back(shaders::view_shape()), x.modules.push_back(shaders::view_shape_copies()), x.pipelines.push_back(shape_pipeline()), x.pipelines.push_back(shape_copies_pipeline());
     x.plan = [shapes](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, shapes); };
     x.sizes = [shapes](const SizeContext& c) { return sizes(c, shapes); };
     x.cpu = [fits, shapes](const CpuContext& c) { upload(c, fits, shapes); };

@@ -210,6 +210,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     emit("view_motion", (here / "motion.slang").read_text())
     emit("view_moved", (here / "moved.slang").read_text())
     emit("view_shape", (here / "shape.slang").read_text())
+    emit("view_shape_copies", "#define SHAPE_COPIES\n" + (here / "shape.slang").read_text())
     emit("overlay_record", (here / "../regions/overlay_record.slang").read_text())
     emit("glass_pixel", (here / "glass_pixel.slang").read_text())
     # SV_SampleIndex requires SampleRateShading for the entire SPIR-V module.

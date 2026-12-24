@@ -100,10 +100,11 @@ struct Moved {
   Address draws, chunks, rest, own;
   U width, height;
   float scale, tolerance, depth[2];
-  U perspective, pad;
+  U perspective, count;
+  Address copies;
   Address k, s, more, near, motion, shapes;
 };
-static_assert(sizeof(Moved) == 112);
+static_assert(sizeof(Moved) == 120);
 
 inline U tiles(U pixels) { return (pixels + kTile - 1) / kTile; }
 // The widest margin of a view, 256 px at 4K, in whole tiles, and what one has that a surface of unknown extent is in.
@@ -117,7 +118,8 @@ inline bool has_layer(const scene::Scene3& s) {
 }
 // Whether some transparent surface or card is display-referred.
 bool display_glass(const void* frame);
-// Whether a surface given as a formula has another shape at another step.
+// Whether its motion follows from no matrix: a surface given as a formula that has another shape at another step, or copies whose
+// rows place them otherwise then.
 bool changes(const scene::Draw3&);
 
 // A view in the middle of its half of the shutter. Step s opens at s / steps, so the shutter's end lies one past the last
@@ -145,11 +147,19 @@ Address motion_bytes(const ShutterData&, U view);
 void put_motions(const ShutterData&, U view, std::array<U, 2> extent, std::span<std::byte> to);
 
 // The pass that draws the motion of the draws that change their shape, those that are `translucent` or the others. Its uses
-// in this order: the shapes and their depth, the motions, each different surface given as a formula,
+// in this order: the shapes and their depth, the motions, its table, each different surface given as a formula and the copies,
 // and for `under` the texture of each pixel's nearest draw: its code (1), or one more than it (2).
-void record_shapes(graph::RecordContext&, gpu::Pipeline*, U view, U steps, U width, U height, bool translucent, U under = 0);
-void shape_uses(graph::PassTemplate&, const graph::NodeShape&);  // the surfaces', after the first three
-gpu::RenderPipelineDesc shape_pipeline();
+void record_shapes(graph::RecordContext&, gpu::Pipeline* surfaces, gpu::Pipeline* copies, U view, U steps, U width, U height, bool translucent, U under = 0);
+void shape_uses(graph::PassTemplate&, const graph::NodeShape&, U stage = gpu::kStageVertex | gpu::kStageIndirect);  // the surfaces', after the first four
+gpu::RenderPipelineDesc shape_pipeline(), shape_copies_pipeline();
+/// Of a frame's copies, where the chunks are that follow `count` others in the triangles' numbers. All there are where nothing is copied.
+struct CopiedChunks {
+  U count = ~0u;
+  Address chunks = 0;
+};
+CopiedChunks copied_chunks(const graph::RecordContext&, const gpu::PassEncoder&);
+/// Bytes of the table that record_shapes writes: where the meshes are.
+Address shape_meshes(const FrameData&);
 
 /// A pass's uses by what they name.
 struct Named {

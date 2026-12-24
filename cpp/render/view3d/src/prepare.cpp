@@ -640,13 +640,24 @@ std::vector<DrawEnds> prepare_ends(const scene::FrameDescription& d, uint32_t wi
                                    uint32_t at, uint32_t from, uint32_t to) {
   std::vector<DrawEnds> out(draws.size());
   const ClipOf clip(d, width, height, at);
-  for (size_t i = 0; i < draws.size(); ++i) std::ranges::copy(clip(at_step(d.scene3->draw(draws[i]).model, at)), out[i].clip);
+  // Copies stand where their places say, from the scene's origin.
+  scene::Pose world{scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+  world.at = d.scene3->origin;
+  const auto pose = [&](size_t i, uint32_t step) -> const scene::Pose& {
+    const scene::Draw3& draw = d.scene3->draw(draws[i]);
+    return draw.copied ? world : at_step(draw.model, step);
+  };
+  for (size_t i = 0; i < draws.size(); ++i) {
+    std::ranges::copy(clip(pose(i, at)), out[i].clip);
+    split(d.scene3->origin, out[i].origin_high, out[i].origin_low);
+    out[i].mirrored = clip.mirrors(world);
+  }
   const uint32_t steps[2] = {from, to};
   for (int e = 0; e < 2; ++e) {
     const auto& cam = at_step(d.view->steps, steps[e]);
     const M4 there = mul(raster_of(width, height), mul(projection(cam, double(width) / height), of(cam.view_from_world)));
     for (size_t i = 0; i < draws.size(); ++i) {
-      const M4 m = mul(there, of(seen_from(at_step(d.scene3->draw(draws[i]).model, steps[e]), d.scene3->origin)));
+      const M4 m = mul(there, of(seen_from(pose(i, steps[e]), d.scene3->origin)));
       for (int c = 0; c < 4; ++c)
         for (int row = 0; row < 3; ++row) out[i].end[e][row][c] = float(m.at(row == 2 ? 3 : row, c));
     }

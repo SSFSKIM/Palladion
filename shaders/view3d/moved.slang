@@ -7,6 +7,7 @@
 #include "surfaces.slang"
 #include "moves.slang"
 #include "distinct.slang"
+struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  // shade.slang's
 
 struct MovedPush {
     DrawMotion* draws;
@@ -18,7 +19,8 @@ struct MovedPush {
     float tolerance; // px between motions that count as one
     float2 depth;    // the raster's depth at a distance (view3d::raster_depth)
     uint perspective;
-    uint pad;
+    uint count;      // of `chunks`; the copies' come after them
+    Chunk* copies;
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
@@ -46,7 +48,8 @@ float2 moved<let shapes : bool>(int2 xy) {
                 }
             }
         }
-        const uint draw = g.chunks[1u + ((triangle - 1u) >> g.chunks[0])];
+        const uint chunk = (triangle - 1u) >> g.chunks[0];
+        const uint draw = chunk < g.count ? g.chunks[1u + chunk] : g.copies[chunk - g.count].draw;
         near = uint2(asuint(1.0 / max(away, 1e-6)), draw + 1u);
         const DrawMotion d = g.draws[draw];
         if (shapes && changes(d)) motion = shapeMotion(g.shapes, xy, drawCode(draw, false));
