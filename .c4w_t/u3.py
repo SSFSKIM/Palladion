@@ -1,0 +1,16 @@
+import palladion as P
+scene = P.Scene(fps=24)
+camera = scene.camera
+wall = P.FullScreenRectangle(fill_color="#d9d2c3", fill_opacity=1, stroke_width=0).scale(1.3).at_distance(40)
+floor = P.Rectangle(width=30, height=3, fill_color="#a08f78", fill_opacity=1, stroke_width=0).move_to((0, -4, 0)).at_distance(30)
+man = P.VGroup(P.Circle(.35, fill_color="#f0c9a0"), P.RoundedRectangle(width=1, height=2.4, corner_radius=.3, fill_color="#2f5d8a").shift(1.6*P.DOWN))
+man.set_fill(opacity=1).set_stroke(width=0).move_to((-6, -1, 0)).at_distance(25)
+tri = P.Polygon((-1.5, -1, 0), (1.5, -1, 0), (1.5, 1.2, 0), color="#b3261e", stroke_width=6)
+labels = P.VGroup(P.MathTex("a").next_to(tri, P.DOWN), P.MathTex("b").next_to(tri, P.RIGHT)).set_color("#222222")
+caption = P.Text("A right triangle", font_size=36, color="#222222").to_edge(P.UP)
+scene.add(wall, floor, man)
+scene.play(P.Create(tri), P.FadeIn(labels), P.FadeIn(caption))
+scene.play(man.animate(run_time=3).shift(12*P.RIGHT), camera.animate(run_time=3).travel(aside=1))
+caption.fix_in_frame()
+scene.play(camera.frame.animate.scale(.7).move_to(tri))
+if __name__ == "__main__": P.run(scene)

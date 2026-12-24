@@ -43,13 +43,15 @@ _OVER = 1e6  # a z_index over every author's: what is fixed to the frame stands 
 _BLENDS = (fb.BlendMode.Normal, fb.BlendMode.Plus, fb.BlendMode.Multiply)
 # What a node may change and still hold its place and its shape.
 _IN_PLACE = frozenset(("opacity", "layer_opacity", "visible", "z_index", "paint_rank", "paint_order", "world_choice",
-                       "fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_scale"))
+                       "fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_scale", "brightness"))
 
 
 class Glass(Group):
     """Stands for the frame in a value, until `place` knows it. Its `seen` is the map by which whatever holds the value is
-    seen, its `scale` and `translation` are the view group's, and its `distance` is how far ahead of the camera the frame
-    lies. It is in no tree."""
+    seen, its `scale` and `translation` are the view group's, its `distance` is how far ahead of the camera the frame lies,
+    and its `lens_shift` is the camera's. It is in no tree."""
+
+    lens_shift = CameraNode.lens_shift
 
 
 @dataclass(frozen=True)
@@ -656,13 +658,15 @@ def _turns(scene) -> bool:
 def _see(compiler, of: dict, camera) -> None:
     """Gives each value that reads the frame (`Glass`) what the frame is to the node that holds it, and has a point of the
     world seen through a frame that moves (`note_sight`)."""
+    from palladion.timeline.presence import _reads_in_scene
     from palladion.timeline.view import moved, replace_reads
 
     scene = compiler.s
     view = scene.__dict__.get("_view")
     still = not moved(view)
     known = {}
-    if of or not still:
+    shifted = camera is not None and "lens_shift" in camera.node.stated_properties()
+    if of or not still or shifted:
         for values, whole in scene.__dict__.get("_sights", ()):
             known.update((id(v), X.lift(w)) for v, w in zip(values, whole(), strict=True) if is_expr(v))
     pane = scene.__dict__.get("_glass")
@@ -682,9 +686,14 @@ def _see(compiler, of: dict, camera) -> None:
             r = e.owner
             if r.channel == "seen":
                 by = n if r.node is pane else r.node
+                if isinstance(by, Tracker) and not still:  # a value goes by the picture, as what is flat does
+                    k = r.component
+                    return view.read("scale", 0) if k in (0, 3) else view.read("translation", k - 4) if k > 3 else X.const(0.0)
                 return X.const(flat[r.component]) if as_laid_out(by) else by.read_seen(r.component, captured=r.captured)
             if r.property == Node.distance.pid:
                 return X.const(ahead)
+            if r.property == CameraNode.lens_shift.pid:
+                return camera.node.read("lens_shift", r.component, captured=r.captured) if shifted else X.const(0.0)
             name = "scale" if r.property == Node.scale.pid else "translation"
             if still:
                 return X.const(1.0 if name == "scale" else 0.0)
@@ -692,7 +701,15 @@ def _see(compiler, of: dict, camera) -> None:
 
         return leaf
 
-    replace_reads(scene.core.root, of_node=of_node, known=known)
+    tops, seen = [scene.core.root], {id(scene.core.root)}
+    for top in tops:  # and the values these read, which are not on the scene yet
+        replace_reads(top, of_node=of_node, known=known)
+        for r in _reads_in_scene(top, compiler.extra_exprs if top is scene.core.root else ()):
+            if isinstance(r.node, Tracker) and not _attached(r.node, scene.core.root):
+                n = next((a for a in _above(r.node) if a.parent is None), r.node)
+                if id(n) not in seen:
+                    seen.add(id(n))
+                    tops.append(n)
 
 
 # -- the tree --------------------------------------------------------------------------------------------

@@ -300,14 +300,17 @@ def test_what_cannot_be_held():
         s.to_wire()
 
 
-def test_when_it_is_said():
+def test_it_is_no_change_to_play_and_after_a_play_it_holds_from_the_line():
     s, _ = scene()
     held = plate()
-    with pytest.raises(NotImplementedError, match="held in the frame for the whole scene"):
+    with pytest.raises(NotImplementedError, match="on a line of its own"):
         held.animate.fix_in_frame()
     s.play(P.FadeIn(held))
-    with pytest.raises(Exception, match="held in the frame for the whole scene\\. Write `mob.fix_in_frame\\(\\)` where the object is made"):
-        held.fix_in_frame()
+    held.fix_in_frame()
+    zoom(s)
+    m = Model(s.to_wire())
+    [of] = [m.comp.Nodes(i) for i in range(m.comp.NodesLength()) if m.comp.Nodes(i).WorldLength()]
+    assert of.WorldLength() == 1 and of.World(0).Stands() == 2 and of.World(0).AsSeen()
 
 
 def test_the_names_manim_has_lead_here():

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import struct
 import subprocess
 from pathlib import Path as File
 
@@ -55,6 +56,15 @@ def scene() -> Scene:
     return s
 
 
+def number(v) -> float:
+    return struct.unpack(">f" if v.startswith("f32:") else ">d", bytes.fromhex(v[4:]))[0] if isinstance(v, str) else v
+
+
+def moved(x: dict) -> list:
+    """Where the map puts the origin."""
+    return [number(v) for v in x["transform"]["m"][4:]] if "transform" in x else [0, 0]
+
+
 def test_a_scene_stands_as_its_record_says(pld_ir, tmp_path) -> None:
     (tmp_path / "s.wire").write_bytes(scene().to_wire())
     built = subprocess.run([pld_ir, "build", str(tmp_path / "s.wire"), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True)
@@ -63,12 +73,12 @@ def test_a_scene_stands_as_its_record_says(pld_ir, tmp_path) -> None:
     assert out.returncode == 0, out.stdout + out.stderr
     frame = json.loads(out.stdout)
     far, near = frame["world"]["layers"]
-    assert (far["z"], near["z"]) == (20, 10)
+    assert (number(far["z"]), number(near["z"])) == (20, 10)
     # The camera has come 2 to the side: as far on the frame's own plane, twice as far on the nearer one.
-    assert far["seen"][0]["transform"]["values"][4] == pytest.approx(-2)
-    assert near["seen"][0]["transform"]["values"][4] == pytest.approx(4 - 4)
-    [flat] = frame["overlay"]["steps"][0]["draws"]
-    assert flat["transform"]["values"][4:] == pytest.approx([2, 10])
+    assert moved(far["seen"][0])[0] == pytest.approx(-2)
+    assert moved(near["seen"][0])[0] == pytest.approx(4 - 4)
+    flat, *_ = frame["overlay"]["steps"][0]["draws"]
+    assert moved(flat) == pytest.approx([2, 10])
 
 
 def test_what_is_not_on_the_scene_is_named() -> None:

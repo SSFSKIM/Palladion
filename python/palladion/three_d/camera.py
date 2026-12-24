@@ -101,7 +101,8 @@ class Camera(FrameCamera, Mobject):
 
     `travel(forward, aside, up)` moves the camera through the world, in units: `scene.camera.animate.travel(12)`. Flat things
     stay where they are on the screen. `aperture` opens the lens: what is not in `focus` is soft, the more the farther it is
-    from there. 0 is all sharp; it is how large, in units of the frame, a far point of light becomes, so 0.1 to 0.5 is a lot.
+    from there. 0 is all sharp, 0.1 is gentle, 0.4 strong: it is how large, in units of the frame, a far point of light
+    becomes while the focus is at 20, and twice that at 10.
     `focus` is what is sharp: a distance, a point of the world, or an object, which is then followed. `lens_shift=(0, 1)`
     shows what is 1 unit higher without turning, so that what stands upright stays so. In a scene of drawings the camera
     looks level along +y, and up is +z.
@@ -184,7 +185,8 @@ class Camera(FrameCamera, Mobject):
     focus = property(lambda self: self._of_lens("focus").value, lambda self, v: self.set(focus=v), doc="""
         How far ahead of the camera it is sharp. Set to a distance, a point of the world, or an object, which it follows.""")
     aperture = property(lambda self: self._of_lens("aperture").value, lambda self, v: self.set(aperture=v), doc="""
-        How much what is out of focus blurs: how large, in units of the frame, a far point of light becomes. 0: all is sharp.""")
+        How much what is out of focus blurs: how large, in units of the frame, a far point of light becomes while the focus
+        is at 20. 0: all is sharp.""")
     lens_shift = property(lambda self: tuple(self._of_lens(n).value for n in ("shift_x", "shift_y")),
                           lambda self, v: self.set(lens_shift=v), doc="""
         (aside, up): shows what is so many units farther there, without turning.""")
@@ -410,15 +412,15 @@ class Camera(FrameCamera, Mobject):
         """`_in_frame` of a scene whose frame moves, whose lens is shifted, or of which some stands in the world."""
         x, y, ahead = self._across(p)
         k = float(current_theme().frame_y_radius) / (X.tan(0.5 * self.fov) * X.maximum(ahead, _NEAREST))
-        shift = [self._lens[n].value if n in self._lens else 0.0 for n in ("shift_x", "shift_y")]
-        return add(x * k, mul(-1.0, shift[0])), add(y * k, mul(-1.0, shift[1])), k
+        glass = self._glass()
+        return x * k + glass.read("lens_shift", 0), y * k + glass.read("lens_shift", 1), k
 
     def _sight(self, p, on=lambda x, y, k: (x, y)):
         """Where `p` is seen, and what `on` makes of it, as a point of the layout."""
         def whole():
             return world.on_glass(self._scene, *on(*self._seen_at(p)))
 
-        if self._scene is not None and (world.in_use() or "shift_x" in self._lens):
+        if self._scene is not None and world.in_use():
             x, y = whole()
         else:
             x, y = on(*self._in_frame(p))

@@ -409,7 +409,8 @@ class Mobject(Placement, StyleMixin):
         return at_distance(self, distance, seen_at, shutter, bottom, top)
 
     def move_to_distance(self, distance) -> Mobject:
-        """Moves an object that has an `at_distance` nearer or farther, as a thing that walks: it grows as it comes.
+        """Moves an object that has an `at_distance` nearer or farther, as a thing that walks: it grows as it comes. The
+        distance is counted as `at_distance`'s is, from where the camera stood then, and not from where it has travelled since.
         `play(fox.animate.move_to_distance(8))`. A line of its own after a play jumps there; a value is followed."""
         from .world import move_to_distance
 

@@ -333,6 +333,47 @@ rule = P.Underline(words)                       # under the text as it broke
 - A function in two pieces is one plot: `ax.plot(f, x_range=(0, 2), discontinuities=[1], dt=.25)` leaves out .75 to 1.25. Fill each piece by itself.
 - With `samples=n`, reads follow the straight pieces that are drawn, not the formula.
 
+## A drawn scene with depth
+
+Give a drawing a distance and it stands in the world, where one camera travels, focuses and blurs. Nothing changes until the camera moves: lay the picture out flat, as always, then say how far each part is.
+
+```python
+import palladion as P
+
+NIGHT, HILL, LEAF, SUIT = "#1b2745", "#31456e", "#0a1020", "#e8b04a"
+
+def tree(x, height):
+    trunk = P.Rectangle(width=.3, height=height, fill_color=LEAF, fill_opacity=1, stroke_width=0)
+    crown = P.VGroup(*(P.Circle(r, fill_color=LEAF, fill_opacity=1, stroke_width=0).shift(at) for r, at in (
+        (1.3, (0, 0, 0)), (1, (-1, -.5, 0)), (.9, (1, -.4, 0)))))
+    return P.VGroup(trunk, crown.next_to(trunk, P.UP, buff=-.8)).move_to((x, -.6, 0))
+
+scene = P.Scene()
+camera = scene.camera
+sky = P.FullScreenRectangle(fill_color=NIGHT, fill_opacity=1, stroke_width=0).scale(1.5).at_distance(200)
+moon = P.Circle(.6, fill_color="#fff3c4", fill_opacity=1, stroke_width=0).move_to((3, 2.2, 0)).at_distance(150)
+hills = P.Ellipse(20, 5, fill_color=HILL, fill_opacity=1, stroke_width=0).move_to((0, -3, 0)).at_distance(60)
+walker = P.VGroup(P.Circle(.22), P.RoundedRectangle(width=.5, height=1, corner_radius=.2).shift(.75*P.DOWN))
+walker.set_fill(SUIT, 1).set_stroke(width=0).move_to((.4, -1.2, 0)).at_distance(24)
+trees = P.VGroup(tree(-4, 5).at_distance(9), tree(4.5, 5).at_distance(12))
+title = P.Text("The walk home").to_edge(P.UP)
+name = camera.label(P.Text("Ada", font_size=30), at=walker)
+
+scene.add(sky, moon, hills, walker, *trees, title)
+camera.aperture = .2
+camera.focus = trees[0]
+scene.play(camera.animate(run_time=4).travel(8).set(focus=walker))
+scene.play(P.FadeIn(name), walker.animate(run_time=2).move_to_distance(15))
+P.run(scene)
+```
+
+- **`x.at_distance(d)`** takes any drawing or `VGroup`: one flat picture, `d` units ahead of the camera. What is flat is at 20. The nearer lies over the farther. Draw a background larger than the frame, for the camera will see past its edges. `play(x.animate.move_to_distance(15))` walks it nearer. All distances are counted from where the camera first stood: once it has travelled 8, what is at 24 is 16 away, and what is at 7 is behind it.
+- **What has no distance is flat**: a title, a caption, a diagram, over the world and sharp, where it always was. `x.make_flat()` after a play takes a thing out of the world where it is seen. `camera.label(words, at=walker)` keeps words beside a far thing as it moves; `camera.project(walker)` is where it is seen, for an arrow.
+- **`camera.animate.travel(forward, aside, up)`** goes through the world, past what is near. `camera.frame.animate.scale(.5)` zooms the flat things too, and moves in by 10 units: what stands nearer than that is passed.
+- **`camera.focus`** is what is sharp: a distance, or an object, which it then follows. **`camera.aperture`** is how soft the rest is; 0, as it starts, is all sharp, .1 is gentle, .4 strong, and more so the nearer the focus. In a finished video what the camera moves past also blurs by its movement; a figure that moves by itself stays sharp. `at_distance(d, shutter=True)` or `False` says otherwise.
+- **Half-transparent things in the world mix as light does**, so mist or a glass pane looks lighter there than flat. Give it less opacity.
+- Drawings at a distance and 3D solids do not share a scene yet.
+
 ## A scene in 3D
 
 Give a scene a solid, a surface or axes in space and it is seen in 3D, lit, from a camera that stands above and to one side. Heights are z (`P.OUT`), x runs to the right and y away. Here discs fill the solid that a curve sweeps about an axis:
@@ -480,7 +521,8 @@ scene.play(look.animate.set(amount=.8))
 | turn, or run along a path | `P.Rotating(mob, angle, about_point=p)`; `P.MoveAlongPath(dot, ax.plot(f))` |
 | move the view | `scene.camera.frame.animate.set(width=6).move_to(dot)`; following: `frame.move_to(dot.live.get_center())` before the first play; a cut: `frame.animate(run_time=0).set(width=4)` |
 | go round a 3D scene | `scene.camera.animate.orbit(60*P.DEGREES)`; for as long as it lasts: `scene.camera.azimuth = .1*X.time()` |
-| hold a title or a counter still while the view moves | `title.to_corner(P.UL).fix_in_frame()`, where it is made; axes hold what they draw too |
+| hold a title or a counter still while the view moves | `title.to_corner(P.UL).fix_in_frame()`; after a play it holds from that line on, where it is seen, until `title.unfix_from_frame()`; axes hold what they draw too |
+| give a drawn scene depth, focus and a moving camera | `hills.at_distance(60)`, `scene.camera.animate.travel(8).set(focus=girl)`: [above](#a-drawn-scene-with-depth) |
 | know the frame | `P.config.frame_width`, `P.config.frame_height`: 14.2 by 8 |
 | **Values** | |
 | number an axis in π, in degrees, in percent or in a unit | `numbers=(P.multiples_of(P.PI, r"\pi"), True)`, `P.multiples_of(P.DEGREES, "°")`, `P.multiples_of(.01, "%")`, `P.multiples_of(1, "cm")`; on a `LiveRange` too |
