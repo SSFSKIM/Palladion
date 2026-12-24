@@ -118,6 +118,7 @@ struct Card {
   std::array<double, 4> box{};  // the lowest x and y and the highest that it may cover
   Place place;
   bool display_referred = false;  // unlit; else paper: roughness 1, both sides, no metal
+  bool mirrored = true;           // a surface may mirror it; an annotation it does not
 };
 
 struct Lamp {
@@ -174,6 +175,9 @@ struct World {
   std::vector<Lamp> lamps;
   Sky sky;
   Fill fill;
+  /// Along a mirrored direction comes the light of what stands there (the definition's "What a surface mirrors"); without
+  /// it only the sky's and the fill's, and what stands there is black.
+  bool neighbours = false;
   Camera camera;
   Vec background;  // display-linear
   std::string look = "film";
@@ -227,7 +231,24 @@ class Stage {
 
  private:
   struct Spot;
-  Vec shade(const Spot& spot, const Point& point, std::uint32_t pair, const Search& search) const;
+  /// A body or a card that a ray meets.
+  struct Met {
+    double at;
+    std::uint32_t node, of;  // which body or card
+    bool card;
+    Meeting surface;
+    double x, y;     // of a card's own space
+    double opacity;  // of a body
+  };
+  /// With `last`, as if there were no World::neighbours.
+  Vec shade(const Spot& spot, const Point& point, std::uint32_t pair, const Search& search, bool last = false) const;
+  /// Puts the cards that `ray` meets, or those of them that surfaces mirror, as far as `end` to what it met, and all in the order in which it is seen.
+  void put_cards(const Ray& ray, double end, bool mirrored, std::vector<Met>& met) const;
+  /// What shows of `met` towards `v`: `opacity` is a card's too, and with `display` only the spot's colour counts. False
+  /// where a card has nothing there.
+  bool shown(const Met& met, const Ray& ray, const Vec& v, Spot& spot, double& opacity, bool& display) const;
+  /// Adds the light of all that stands along `way` to `light`, and gives what that lets through.
+  double neighbours(const Spot& spot, const Vec& way, const Point& point, std::uint32_t pair, Vec& light) const;
   Vec lamp_light(const Spot& spot, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density) const;
   Spot spot(const Meeting& meeting, const Vec& v) const;
   Spot spot(const Card& card, const Vec& at, const Vec& color, const Vec& v) const;

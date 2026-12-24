@@ -45,6 +45,8 @@ struct Pair {
 class Point {
  public:
   Point(std::uint64_t seed, std::uint32_t index) : seed_(seed), index_(index) {}
+  /// The `j`-th of the `of` points that take this one's place among `of` times as many.
+  Point part(std::uint32_t j, std::uint32_t of) const { return {seed_, index_ * of + j}; }
   /// The k-th pair of the point; or the `j`-th of `of` such pairs, which together fill the square as `of` times as many
   /// points do.
   Pair pair(std::uint32_t k, std::uint32_t j = 0, std::uint32_t of = 1) const {

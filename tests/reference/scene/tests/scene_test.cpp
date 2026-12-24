@@ -712,6 +712,103 @@ TEST(ExactScene, AFilmThatFadesInEndsAsAnOpaqueThing) {
   }
 }
 
+TEST(ExactScene, AGlowingRoomInWhatStandsInIt) {
+  // Walls and a ceiling that glow alike, at different distances: a white metal shows them as they are at any width of its
+  // lobe, and any other surface as much of them as it mirrors of an even light. The matte part has the fill alone.
+  const Vec glow{0.4, 0.5, 0.3}, white{1, 1, 1};
+  for (const Paper& p : {Paper{white, 1, 0.02}, Paper{white, 1, 0.4}, Paper{white, 1, 1}, kMetal, kMixed, kGloss})
+    for (const double slant : {15.0, 80.0}) {
+      World w;
+      w.neighbours = true;
+      w.bodies = {floor_of(p), pane(3, glow, 1)};
+      const bool filled = slant < 45;
+      for (const double side : {-2.0, 2.0})
+        for (const bool turned : {false, true}) {
+          Body wall = quad("wall", turned ? Vec{0, side, 1.5} : Vec{side, 0, 1.5}, turned ? Vec{2, 0, 0} : Vec{0, 2, 0}, {0, 0, 1.6});
+          wall.color = {}, wall.emission = glow, wall.casts_shadows = false;
+          w.bodies.push_back(wall);
+        }
+      // With a fill the walls show a colour of their own, so that they neither answer it nor stand in its way.
+      if (filled) {
+        for (std::size_t b = 1; b < w.bodies.size(); ++b) w.bodies[b].display_referred = true, w.bodies[b].color = glow;
+        w.fill = {.radiance = {0.3, 0.2, 0.1}};
+      }
+      const Vec v = slanted(slant);
+      w.camera = looking(v, 1e-6);
+      Vec want;
+      if (p.metalness == 1 && p.color.x == 1) want = glow;  // whatever the lobe
+      else {
+        const Paper::Answer all = p.answer(v);
+        Paper::Answer gloss = all;
+        gloss.matte = {};
+        p.around([&](const Vec& l, double solid) { want += p.sent(gloss, v, l) * glow * solid; });
+        want += all.matte * w.fill.radiance;
+      }
+      expect_everywhere(w, want, "in a glowing room, roughness " + std::to_string(p.roughness) + ", slant " + std::to_string(slant), 0.05);
+    }
+}
+
+TEST(ExactScene, ALitWallInAPolishedFloor) {
+  // What the camera sees of the wall from the floor's far side it sees in the floor: the wall under a sun that a post
+  // bars in part, a panel, the sky and the fill, its metal and gloss included.
+  World w;
+  Body floor = floor_of({{1, 1, 1}, 1, 0}), wall = quad("wall", {1, 0, 0}, {0, 40, 0}, {0, 0, 40}), post = quad("post", {0.7, 0.15, 0.5}, {0, 0.1, 0}, {0, 0, 0.5});
+  wall.color = {0.7, 0.5, 0.3}, wall.roughness = 0.5, wall.metalness = 0.3;
+  post.color = {0.2, 0.5, 0.2}, post.roughness = 0.8;
+  w.bodies = {floor, wall, post};
+  w.lamps = {{.to = unit({-1, 0.5, 0.8}), .lux = 1.5, .across = 0.2},
+             {.kind = Lamp::Kind::Panel, .middle = {-1, 1, 2}, .right = {0, 1, 0}, .up = {1, 0, 0}, .way = {0, 0, -1}, .lumens = 4}};
+  w.sky = {{0.2, 0.3, 0.4}, {0.3, 0.3, 0.3}, {0.1, 0.1, 0.1}};
+  w.fill = {.radiance = {0.1, 0.1, 0.1}, .lean = {0.2, 0.1, -0.3}};
+  for (const double y : {-0.2, 0.06, 0.12}) {  // in the light, by the post's edge, behind it
+    const Vec v = unit({-1, 0, 0.45});
+    World seen = w, in_floor = w;
+    in_floor.neighbours = true;
+    in_floor.camera = looking(v, 1e-6), in_floor.camera.place.at += Vec{0, y, 0};
+    // The same ray after the floor: from its point along the mirrored way.
+    seen.camera = looking({v.x, v.y, -v.z}, 1e-6);
+    seen.camera.place.at = Vec{0, y, 1e-5};
+    const auto mean = [&](World x) {
+      const Stage stage(std::move(x), kThreads);
+      const Picture p = draw(stage, Look("none", ""), {.width = 12, .height = 12, .tolerance = 0.5, .threads = kThreads});
+      Vec m;
+      for (std::size_t i = 0; i < p.samples.size(); ++i) m += Vec{p.value[i * 3], p.value[i * 3 + 1], p.value[i * 3 + 2]} * (255.0 / double(p.samples.size()));
+      return m;
+    };
+    const Vec got = mean(in_floor), want = mean(seen);
+    EXPECT_GT(want.x, 40) << y;
+    for (int k = 0; k < 3; ++k) EXPECT_NEAR(got[k], want[k], 0.4) << y << ", channel " << k;
+  }
+}
+
+TEST(ExactScene, LayersInAMirror) {
+  // Straight up from a white metal: a pane that glows and casts nothing, a card half there, a ceiling half there that
+  // shows its own colour, and the sky and the fill by what these let through. The exposure is 2, and what is not lit by
+  // the scene is white at 1 after it.
+  const Vec glow{0.2, 0.05, 0.1}, sky{0.1, 0.2, 0.3}, fill{0.05, 0.1, 0.02}, ink{0.6, 0.7, 0.2}, shown{0.5, 0.2, 0.7};
+  World w;
+  w.neighbours = true;
+  w.bodies = {floor_of({{1, 1, 1}, 1, 0}), pane(1, glow, 0.4), pane(3, {}, 0.5)};
+  w.bodies[1].metalness = 1, w.bodies[1].roughness = 0, w.bodies[1].casts_shadows = false;  // it mirrors nothing straight back
+  w.bodies[1].double_sided = false;                                                        // and is seen from behind
+  w.bodies[2].color = shown, w.bodies[2].display_referred = true;
+  w.cards = {{.name = "card", .sheet = std::make_shared<Halves>(Paint{ink * 0.5, 0.5}, Paint{ink * 0.5, 0.5}), .box = {-9, -9, 9, 9}, .display_referred = true}};
+  w.cards[0].place.at = {0, 0, 2};
+  w.sky = {sky, sky, {}}, w.fill.radiance = fill;
+  w.camera = looking({0, 0, 1}, 1e-6);
+  w.camera.ev100 -= 1;
+  const Vec behind = shown * 0.5 + (sky + fill) * 0.5 * 2;
+  expect_code(one_code(w), glow * 0.4 * 2 + (decode(ink) * 0.5 + behind * 0.5) * 0.6, "all of them", 0.05);
+  w.cards[0].mirrored = false;
+  expect_code(one_code(w), glow * 0.4 * 2 + behind * 0.6, "a card that is an annotation", 0.05);
+  // Of what a second mirror would show it shows the sky's and the fill's share, as everything did before.
+  w.bodies = {w.bodies[0], pane(1, {}, 1)}, w.cards.clear();
+  w.bodies[1].color = {1, 1, 1}, w.bodies[1].metalness = 1, w.bodies[1].roughness = 0, w.bodies[1].emission = glow;
+  expect_code(one_code(w), (glow + fill * (1 / 2.4)) * 2, "a mirror over a mirror", 0.05);
+  w.neighbours = false;
+  expect_code(one_code(w), fill * (1 / 2.4) * 2, "by the rule without neighbours", 0.05);
+}
+
 TEST(ExactScene, AFormulaIsItselfAndNotItsTriangles) {
   constexpr int n = 40;
   for (const double k : {1.0, -1.0}) {

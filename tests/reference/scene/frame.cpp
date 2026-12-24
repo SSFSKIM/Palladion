@@ -219,7 +219,8 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
   };
   // How many directions to look in from each point: as many more as they, and not the place in the pixel or the lamps,
   // are what makes the points differ, against what each costs in rays.
-  const double rays_else = 1 + 1.5 * double(stage.world().lamps.size()), rays_way = 2;
+  const double lamps = 1.5 * double(stage.world().lamps.size());
+  const double rays_else = 1 + lamps, rays_way = stage.world().neighbours ? 4 + lamps : 2;
   const auto ways_of = [&](int x, int y, const Bend& bend) -> std::uint32_t {
     double parted = 0, all = 0, mean = 0;
     std::uint32_t n = 0;

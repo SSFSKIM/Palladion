@@ -202,6 +202,25 @@ def test_a_frame_without_3d(tmp_path):
     assert draw(tmp_path, square(), size=WIDE, options=("--leave-out", "overlay"))[0].returncode == 3
 
 
+def test_what_a_surface_mirrors(tmp_path):
+    def floor():
+        s = sheet("floor")
+        s.base_color, s.metalness, s.roughness = (1.0, 1.0, 1.0), 1.0, 0.0
+        return s
+
+    def ceiling():
+        s = Surface(positions=[(x, y, 5) for x, y, _ in SHEET["positions"]], indices=SHEET["indices"], key="ceiling")  # its back to the camera
+        s.base_color, s.emission = (0.0, 0.0, 0.0), (0.25, 0.25, 0.25)
+        return s
+
+    for rule, light in ((), 0.0), (("--mirror", "sky"), 0.0), (("--mirror", "neighbours"), 0.25):
+        _, picture, record = draw(tmp_path, floor(), ceiling(), sun(), camera(), options=(*rule, "--surface", "defined"))
+        assert np.allclose(picture, encoded(light) if light else 0, atol=1e-3)
+        assert record["mirror"] == (rule[1] if rule else "sky")
+    run, _, _ = draw(tmp_path, floor(), InWorld(square(), key="card"), sun(), camera(), options=("--mirror", "neighbours"))
+    assert run.returncode == 3 and "mirrored-card" in run.stderr
+
+
 def test_a_crop_is_part_of_the_picture(tmp_path):
     _, whole, _ = draw(tmp_path, sheet(), square(opacity=0.5), sun(), camera(), size=WIDE)
     run = subprocess.run([os.environ["PLD_EXACT_FRAME"], tmp_path / "a.pldn", "--frame", "0", "--size", "32x18", "--crop", "10,4,5x7", "--threads", "2",

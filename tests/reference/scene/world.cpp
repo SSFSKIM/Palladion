@@ -323,6 +323,9 @@ bool Stage::own_grain(const Spot& s, const Vec& way, const Meeting& m) const {
   return true;
 }
 
+/// Surfaces that a ray meets this close together, as a share of the way, are met at one depth.
+constexpr double kSame = 1e-12;
+
 double Stage::open(const Spot& s, const Vec& way, double reach) const {
   ++rays();
   double left = 1;
@@ -463,7 +466,68 @@ Vec Stage::lamp_light(const Spot& s, const Lamp& lamp, Pair pair, const Vec& mir
   return out * lamp.color;
 }
 
-Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Search& search) const {
+void Stage::put_cards(const Ray& ray, double end, bool mirrored, std::vector<Met>& met) const {
+  for (std::uint32_t c = 0; c < world_.cards.size(); ++c) {
+    const Card& card = world_.cards[c];
+    if (mirrored && !card.mirrored) continue;
+    const Vec n = cross(card.place.x, card.place.y);
+    const double t = dot(card.place.at - ray.from, n) / dot(ray.along, n);
+    if (!(t >= 0 && t <= end)) continue;  // edge on, or no plane at all, it is not seen
+    const Vec in = ray.from + ray.along * t - card.place.at, to_x = cross(card.place.y, n), to_y = cross(n, card.place.x);
+    const double px = dot(to_x, in) / dot(n, n), py = dot(to_y, in) / dot(n, n);
+    if (px >= card.box[0] && py >= card.box[1] && px <= card.box[2] && py <= card.box[3]) met.push_back({t, card.node, c, true, {}, px, py, 0});
+  }
+  std::stable_sort(met.begin(), met.end(), [](const Met& a, const Met& b) { return a.at < b.at; });
+  const auto above = [](const Met& a, const Met& b) { return a.node != b.node ? a.node > b.node : a.card && b.card && a.of > b.of; };
+  for (std::size_t i = 1; i < met.size(); ++i)
+    for (std::size_t j = i; j && met[j].at <= met[j - 1].at * (1 + kSame) && above(met[j], met[j - 1]); --j) std::swap(met[j], met[j - 1]);
+}
+
+bool Stage::shown(const Met& m, const Ray& ray, const Vec& v, Spot& s, double& opacity, bool& display) const {
+  if (!m.card) {
+    opacity = m.opacity, display = world_.bodies[m.of].display_referred;
+    s = spot(m.surface, v);
+    return true;
+  }
+  const Card& card = world_.cards[m.of];
+  const Paint paint = card.sheet->at(m.x, m.y);
+  if (!(paint.alpha > 0)) return false;
+  opacity = std::min(paint.alpha, 1.0), display = card.display_referred;
+  const Vec color = decode(held(paint.color / paint.alpha));
+  if (display) s.color = color;
+  else s = spot(card, ray.from + ray.along * m.at, color, v);
+  return true;
+}
+
+double Stage::neighbours(const Spot& s, const Vec& way, const Point& point, std::uint32_t k, Vec& light) const {
+  ++rays();
+  thread_local std::vector<Met> met;  // no neighbour asks for its own in turn
+  met.clear();
+  const Ray ray{s.at, way};
+  double end = 1e300;
+  walk(ray, end, [&](const Meeting& m, double& reach) {
+    if (own_grain(s, way, m)) return;
+    const Body& body = world_.bodies[m.body];
+    const double o = opacity(body, m);
+    if (!(o > 0)) return;
+    met.push_back({m.at, body.node, m.body, false, m, 0, 0, o});
+    if (o >= 1) reach = end = std::min(end, m.at * (1 + kSame));
+  });
+  put_cards(ray, end, true, met);
+  double left = 1;
+  for (std::size_t i = 0; i < met.size() && left > 0; ++i) {
+    double opacity;
+    bool display;
+    Spot y;
+    if (!shown(met[i], ray, -way, y, opacity, display)) continue;
+    // What is not lit by the scene has white at 1 after the exposure.
+    light += (display ? y.color / world_.camera.exposure() : y.emission + shade(y, point, k, {}, true)) * (left * opacity);
+    left *= 1 - opacity, k += 2 + std::uint32_t(world_.lamps.size());
+  }
+  return left;
+}
+
+Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Search& search, bool last) const {
   Vec out;
   const std::uint32_t even_pair = k++, mirrored_pair = k++;
   if (!world_.lamps.empty()) {
@@ -471,7 +535,8 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
     const double density = s.lobe().density(s.from, way);
     for (const Lamp& lamp : world_.lamps) out += lamp_light(s, lamp, point.pair(k++), way, density);
   }
-  if (!skylit_ && !filled_) return out;
+  const bool open_air = skylit_ || filled_, others = world_.neighbours && !last;
+  if (!open_air && !others) return out;
 
   // The sky and the fill come from every side: one direction for the matte part and one for the mirrored part.
   const Vec fill = world_.fill.radiance * std::max(0.0, 1 + dot(s.frame.z, world_.fill.lean));
@@ -479,19 +544,30 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
     const Around a = around(s, s.way(l));
     return (world_.sky.from(s.frame.out(l)) * a.sky + fill * a.fill) * s.shaded;
   };
+  const auto arrives_mirrored = [&](const Vec& l, std::uint32_t pair, std::uint32_t j) {
+    if (!others) return arrives(l);
+    Vec met;
+    const double through = neighbours(s, s.way(l), point.part(j, search.ways), (pair + 64) << 10, met);
+    return (met + (world_.sky.from(s.frame.out(l)) + fill) * through) * s.shaded;
+  };
   // Seen from under its shading normal the lobe's own directions miss most of the light, and the even ones share it.
   const bool odd = s.v.z < kLeastFacing;
   Vec before;
   for (std::uint32_t j = 0; j < search.ways; ++j) {
     Vec found;
-    if (largest(s.matte) > 0 || odd) {
+    if ((largest(s.matte) > 0 && open_air) || odd) {
       double density = 1;
       Pair p = point.pair(even_pair, j, search.ways);
       if (search.bend) p = (*search.bend)(p, density);
       const double r = std::sqrt(p.a), turn = 2 * kPi * p.b;
       const Vec even{r * std::cos(turn), r * std::sin(turn), std::sqrt(1 - p.a)};
-      const Vec sent = s.matte + (odd ? s.mirrored(even) * (kPi / even.z * share(even.z / kPi, s.lobe().density(s.from, even))) : Vec{});
-      const Vec light = sent * arrives(even);
+      const Vec sent = odd ? s.mirrored(even) * (kPi / even.z * share(even.z / kPi, s.lobe().density(s.from, even))) : Vec{};
+      Vec light;
+      if (!others) light = (s.matte + sent) * arrives(even);
+      else {
+        if (open_air) light = s.matte * arrives(even);
+        if (largest(sent) > 0) light += sent * arrives_mirrored(even, even_pair, j);
+      }
       found += light / density;
       if (search.learnt) search.learnt->take(p, luminance(light));
     }
@@ -499,7 +575,7 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
     if (way.z > 0) {
       const double density = s.lobe().density(s.from, way);
       const Vec sent = s.mirrored(way) * ((odd ? share(density, way.z / kPi) : 1) / density);
-      if (largest(sent) > 0) found += sent * arrives(way);
+      if (largest(sent) > 0) found += sent * arrives_mirrored(way, mirrored_pair, j);
     }
     out += found / search.ways;
     if (search.parted && j == 1) *search.parted += std::pow(luminance(found - before) / 2 * world_.camera.exposure(), 2);
@@ -611,19 +687,9 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
     ray = {ray.from + off, ray.along - off / focus};
   }
   ++rays();
-  // All that the ray meets as far as the nearest opaque thing, and then in order of depth. At one depth, as far as
-  // rounding tells, the later node is on top.
-  struct Met {
-    double at;
-    std::uint32_t node, of;  // which body or card
-    bool card;
-    Meeting surface;
-    double x, y;  // of a card's own space
-    double opacity;  // of a body
-  };
+  // All that the ray meets as far as the nearest opaque thing.
   thread_local std::vector<Met> met;
   met.clear();
-  constexpr double kSame = 1e-12;
   const Ray seen{ray.from + ray.along * cam.near, ray.along};
   double end = cam.far - cam.near;
   walk(seen, end, [&](const Meeting& m, double& reach) {
@@ -638,40 +704,16 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
     met.push_back({m.at, body.node, m.body, false, m, 0, 0, o});
     if (o >= 1) reach = end = std::min(end, m.at * (1 + kSame));
   });
-  for (std::uint32_t c = 0; c < world_.cards.size(); ++c) {
-    const Card& card = world_.cards[c];
-    const Vec n = cross(card.place.x, card.place.y);
-    const double t = dot(card.place.at - seen.from, n) / dot(seen.along, n);
-    if (!(t >= 0 && t <= end)) continue;  // edge on, or no plane at all, it is not seen
-    const Vec in = seen.from + seen.along * t - card.place.at, to_x = cross(card.place.y, n), to_y = cross(n, card.place.x);
-    const double px = dot(to_x, in) / dot(n, n), py = dot(to_y, in) / dot(n, n);
-    if (px >= card.box[0] && py >= card.box[1] && px <= card.box[2] && py <= card.box[3]) met.push_back({t, card.node, c, true, {}, px, py, 0});
-  }
-  std::stable_sort(met.begin(), met.end(), [](const Met& a, const Met& b) { return a.at < b.at; });
-  const auto above = [](const Met& a, const Met& b) { return a.node != b.node ? a.node > b.node : a.card && b.card && a.of > b.of; };
-  for (std::size_t i = 1; i < met.size(); ++i)
-    for (std::size_t j = i; j && met[j].at <= met[j - 1].at * (1 + kSame) && above(met[j], met[j - 1]); --j) std::swap(met[j], met[j - 1]);
+  put_cards(seen, end, false, met);
 
   Seen out;
   double left = 1;
   const Vec v = -unit(ray.along);
   for (const Met& m : met) {
-    double opacity = 1;
+    double opacity;
     bool display;
     Spot s;
-    if (m.card) {
-      const Card& card = world_.cards[m.of];
-      const Paint paint = card.sheet->at(m.x, m.y);
-      if (!(paint.alpha > 0)) continue;
-      opacity = std::min(paint.alpha, 1.0), display = card.display_referred;
-      const Vec color = decode(held(paint.color / paint.alpha));
-      if (display) s.color = color;
-      else s = spot(card, seen.from + seen.along * m.at, color, v);
-    } else {
-      const Body& body = world_.bodies[m.of];
-      opacity = m.opacity, display = body.display_referred;
-      s = spot(m.surface, v);
-    }
+    if (!shown(m, seen, v, s, opacity, display)) continue;
     const double share = left * opacity;
     if (display) out.display += s.color * share;
     else {

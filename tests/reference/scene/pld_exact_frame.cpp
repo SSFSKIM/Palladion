@@ -23,7 +23,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 6";
+constexpr const char* kRenderer = "exact-3d 7";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -52,6 +52,8 @@ const char* kUsage =
     "  --fill-reach METRES   how far off a thing darkens the fill (1.2)\n"
     "  --fill-lean G         how far an automatic fill leans against the lamps (0.5; engines before c5/fill-way: 0)\n"
     "  --fill-whole          see-through layers take their whole opacity of the fill, as engines did until 2026-12-24\n"
+    "  --mirror neighbours   a mirrored direction brings the light of what stands there (sky: the sky's alone, and what\n"
+    "                        stands there is black)\n"
     "  --places N            a pixel is the mean of 4 (a rotated grid), 8, 16 or 64 places in it, the light at each exact,\n"
     "                        in place of its whole square: what a renderer with so many samples draws at best at edges\n"
     "  --motion N            draws nothing: how far the corners of what is in the picture move over each of N frames,\n"
@@ -112,7 +114,12 @@ int run(int argc, char** argv) {
     else if (a == "--linear") linear = true;
     else if (a == "--surface") {
       surface = next();
-      if (surface != "matte" && surface != "mirror") throw std::invalid_argument("--surface takes matte or mirror");
+      if (surface != "matte" && surface != "mirror" && surface != "defined") throw std::invalid_argument("--surface takes defined, matte or mirror");
+      if (surface == "defined") surface.clear();
+    } else if (a == "--mirror") {
+      const std::string m = next();
+      if (m != "neighbours" && m != "sky") throw std::invalid_argument("--mirror takes neighbours or sky");
+      choices.neighbours = m == "neighbours";
     } else if (a == "--fill-whole") choices.fill_whole = true;
     else if (a == "--places") ask.places = scene::sample_places(std::stoi(next()));
     else if (a == "--motion") motion = std::stoi(next());
@@ -335,6 +342,7 @@ int run(int argc, char** argv) {
   else j.key("shutter").obj().kv("steps", 1).end();
   j.kv("look", view.name()).kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
   j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole);
+  j.kv("mirror", choices.neighbours ? "neighbours" : "sky");
   if (ask.places.empty()) j.kv("pixel", "whole");
   else j.kv("pixel", std::to_string(ask.places.size()) + " places");
   j.kv("least", int(ask.least) * scene::kBatches);

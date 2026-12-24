@@ -391,6 +391,7 @@ const std::map<std::string, std::string>& may_leave_out() {
   static const std::map<std::string, std::string> kinds = {
       {"overlay", "2D over the 3D view"},
       {"card", "2D in the world"},
+      {"mirrored-card", "with --mirror neighbours: 2D in the world as surfaces mirror it"},
       {"curve-in-space", "lines in the world that face the viewer"},
       {"surface-lines", "surfaces with lines of constant u and v"},
       {"frame-effect", "shaders over the whole frame"},
@@ -661,6 +662,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       }
     kept_->sheets = std::move(sheets);
     for (auto& [node, some] : found) world.cards.insert(world.cards.end(), some.begin(), some.end());
+    // Drawings mirror and annotations do not, and nothing in a package tells which of them a card is.
+    if (choices.neighbours)
+      for (scene::Card& c : world.cards) c.mirrored = false, out.undrawn["mirrored-card"].push_back(c.name);
   });
   if (!has_camera && !world.bodies.empty()) throw std::runtime_error("a scene with surfaces and no camera");
   for (const auto& [node, at] : formulas) {
@@ -704,7 +708,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   if (automatic)
     world.fill = automatic_fill(world.lamps, vec(automatic->mean_color()), automatic->area(), now.nodes[automatic_node][PropertyId::Illuminance][0],
                                 choices.fill_lean);
-  world.fill.reach = choices.fill_reach, world.fill.whole = choices.fill_whole;
+  world.fill.reach = choices.fill_reach, world.fill.whole = choices.fill_whole, world.neighbours = choices.neighbours;
   return out;
 }
 
