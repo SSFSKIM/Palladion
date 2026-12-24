@@ -70,6 +70,14 @@ Along a direction `l` of the mirrored part, `mirrored · B(v)`, comes the light 
 - *At any roughness:* wide lobes mirror their neighbours as polished ones do. Where the engine fades this out as the lobe widens, and where it leaves out cards and densities, that is an approximation whose size the exact picture states.
 - The lamps' own highlights at `x` stay as they are, by what is in the lamps' way.
 
+## All the light
+
+The rules above say what the engine is to draw. Where they stand in for light that surfaces throw on one another (the fill, what a sky sends on, the end of a mirrored chain), a picture exact by them proves the drawing and not the rule. So the exact renderer also draws a frame with **all the light**, the measure of these rules (2026-12-25; the automatic fill had been two to three times too strong and too grey, and nothing said so).
+
+- The surfaces, lamps, skies, what is in the way, the pixel and the look are this page's. What a direction meets sends its whole light towards the point, `L` with its matte and its mirrored part and its emission, by the same rule again, and so on until what is left is below the stated error. Both parts of `f` gather it, over the whole half sphere.
+- There is no automatic fill, and a sky gives all of its light by itself: `b = 0`, nothing sent on and nothing darkened by what is near. A fill that the author states is left out and named in the record.
+- What the scene does not light sends its own colour as light, as in a mirror.
+
 ## See-through surfaces
 
 Along a ray from the camera the surfaces are met in their true order. Each gives `opacity · L` and lets `1 − opacity` of what is behind it through, its highlight included in what its opacity scales *(choice; glass and water with a coat of their own come later, under "Water and glass" in the 3D light design)*. A display-referred surface gives its own colour in place of `L`, into `O` and not into `S`. Surfaces at the same depth lie in the order of `I4`'s `(depth, draw, sub-element)`. Behind all of them is the background, in `O`.
