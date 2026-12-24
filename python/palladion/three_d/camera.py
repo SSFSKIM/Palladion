@@ -12,6 +12,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Camera as CameraNode
+from palladion.mobject.frame import add, mul, multiplied
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point, fold, is_expr, point
@@ -21,7 +22,6 @@ from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 from palladion.timeline.animation import Animation, Change
 
-from .placing import add, mul, multiplied
 from .solids import _refuse
 
 _NEAREST = 1e-3  # of what lies beside or behind the camera, so that it is drawn far outside the frame

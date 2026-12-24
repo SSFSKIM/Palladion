@@ -46,6 +46,7 @@
 #include "render_job.h"
 #include "hang_report.h"
 #include "opened_packages.h"
+#include "saved_shaders.h"
 #include "picture_path.h"
 
 namespace palladion::daemon::jobs {
@@ -221,12 +222,15 @@ ir::OutputTransform output_name(const W::RenderSettings* s) {
 void set_output(schema::PresetSettingsT& settings, const W::RenderSettings* s) { settings.output_transform = ir::name(output_name(s)); }
 
 // The request's preset resolved against this device, before any renderer is made for it.
-rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s) {
+rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s, bool opening) {
   const std::string name = preset_name(s);
   const std::uint32_t w = s ? s->width() : 0, h = s ? s->height() : 0;
   std::string error;
   std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(
-      name, g.device->caps(), w, h, &error, [&](schema::PresetSettingsT& p) { set_shutter(p, s), set_look(p, s); });
+      name, g.device->caps(), w, h, &error, [&](schema::PresetSettingsT& p) {
+        set_shutter(p, s), set_look(p, s);
+        if (opening) eval::choose_shutter(p, 1, 0);
+      });
   if (!preset) throw JobError("preset " + name + ": " + error);
   return std::move(*preset);
 }
@@ -711,6 +715,11 @@ JobReply build_job(const JobRequest& q) {
   o.stage_seconds = &stage_seconds;
   const detail::HangReport hang(q.hung);
   std::optional<ir::BuiltPackage> built = build_package(q.resources[0], d, o);
+  if (r.shader_files()) {
+    std::vector<std::string> files;
+    for (const auto* f : *r.shader_files()) files.push_back(f->str());
+    detail::saved_shaders().built(out.string(), q.resources[0], o, files);
+  }
   flatbuffers::FlatBufferBuilder fbb;
   auto stages = [&] {
     std::vector<flatbuffers::Offset<W::StageTime>> v;
@@ -1233,6 +1242,7 @@ JobReply encode_job(const JobRequest& q) {
   }
   refuse_on_backend_errors(g, errors, "encode");
   report_store_errors(stats, d);
+  report_loose(*pkg, stats.loose, d);
   // The old sidecar describes the old stream: it goes first, the stream takes its name, and the
   // new sidecar is written last, so a sidecar never describes another stream.
   const fs::path sidecar(out.string() + ".json");
@@ -1522,7 +1532,8 @@ JobReply pick_job(const JobRequest& q) {
   Gpu& g = gpu();
   const std::lock_guard alone(g.use);
   const std::uint32_t errors = backend_errors(g);
-  dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
+  // Whatever blur is asked for: what drew a pixel is of one instant, the frame's opening, where no step of a blur stands.
+  dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings(), true), d);
   const auto& settings = *delegate.preset().table.settings;
   const std::uint32_t width = settings.output_width, height = settings.output_height;
   std::vector<std::uint64_t> pixels;
