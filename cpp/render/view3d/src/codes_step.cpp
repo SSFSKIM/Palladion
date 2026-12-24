@@ -48,11 +48,11 @@ void add_uses(PassTemplate& p, U first, gpu::Access a) {
 }
 
 // Whether the last pass has a list to turn into samples.
-constexpr bool stored(U kind, bool bare, tile_step::Has has) { return tile_step::listed(kind, bare, has) && !at_once(kind, bare); }
+constexpr bool stored(U kind, bool bare, tile_sort::Has has) { return tile_sort::listed(kind, bare, has) && !at_once(kind, bare); }
 
-PassTemplate pass(U first, SlotRef values, SlotRef queue, tile_step::Has has) {
+PassTemplate pass(U first, SlotRef values, SlotRef queue, tile_sort::Has has) {
   U lists = 0;
-  for (U k = 0; k < tile_step::kKinds; ++k) lists += stored(k, false, has) + stored(k, true, has);
+  for (U k = 0; k < tile_sort::kKinds; ++k) lists += stored(k, false, has) + stored(k, true, has);
   PassTemplate p{"shutter.codes", gpu::PassKind::Compute, 0, Axis::None,
                  {{values, Read, cs}, {queue, Read, cs | gpu::kStageIndirect}, {SlotRef::own(first + kPicture), Read, cs}}, {}, {}};
   add_uses(p, first, ReadWrite);
@@ -66,15 +66,15 @@ Push at_once(const Named& by, U first, Push p) {
   return p;
 }
 
-void record(const Named& by, gpu::Pipeline* codes, U first, SlotRef values, SlotRef queue, tile_step::Has has) {
+void record(const Named& by, gpu::Pipeline* codes, U first, SlotRef values, SlotRef queue, tile_sort::Has has) {
   Push p;
   p.params = by.address(values), p.queue = by.address(queue);
   p = at_once(by, first, p);
   p.picture = by.handle(SlotRef::own(first + kPicture));
-  for (U k = 0; k < tile_step::kKinds; ++k)
+  for (U k = 0; k < tile_sort::kKinds; ++k)
     for (const bool bare : {false, true}) {
       if (!stored(k, bare, has)) continue;
-      p.which = bare ? tile_step::kKinds + k : k;
+      p.which = bare ? tile_sort::kKinds + k : k;
       by.e->dispatchIndirect(codes, &p, sizeof p, by.use(queue), regions::tile_list::arguments(p.which));
     }
 }
@@ -86,7 +86,7 @@ void add_pipelines(Executable& x, U bits, bool given) {
   const std::string of = std::string(given ? "shutter.given.codes" : "shutter.codes") + std::to_string(bits) + ".";
   for (const auto& [module, lights] : {std::pair{two, ""}, {one, "one."}}) {
     x.modules.push_back(module);
-    for (U k = 0; k < 3; ++k) x.pipelines.push_back(gpu::ComputePipelineDesc{module, tile_step::kPictures[k], of + lights + tile_step::kPictures[k]});
+    for (U k = 0; k < 3; ++k) x.pipelines.push_back(gpu::ComputePipelineDesc{module, tile_sort::kPictures[k], of + lights + tile_sort::kPictures[k]});
   }
   x.pipelines.push_back(gpu::ComputePipelineDesc{two, "csCodes", of + "csCodes"});
 }

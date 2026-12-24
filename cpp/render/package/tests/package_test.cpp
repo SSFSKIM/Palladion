@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "palladion/daemon/jobs/build.h"
+#include "palladion/eval/fields.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/graph/forms.h"
@@ -690,6 +691,153 @@ TEST(PackageGpu, EachPictureIsWhatTheCheckerReadsInTheCode) {
     }
   const Off o = off(many.picture, want, 0);
   EXPECT_LE(o.by, 1.0) << "at " << o.at;
+  EXPECT_TRUE(tk::noErrors(*device));
+}
+
+// Each shows fields by one place a pixel; what is read at a sample's number goes to alpha, or beside.
+const std::string kGrids = R"(import palladion.shader;
+struct Line : IFrameEffect {
+    struct Params { Field1<float3> f; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return float4(p.f.at(at.position.x), p.f.sample(at.pixel.y - 9).y); }
+};
+struct Plane : IFrameEffect {
+    struct Params { Field2<float4> f; float scale; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        if (at.pixel.y >= 48) return p.f.sample(at.pixel - int2(20, 45));
+        return p.f.at(at.position * p.scale);
+    }
+};
+struct Block : IFrameEffect {
+    struct Params { float z; Field3<float> f; Field3<float2> g; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const float3 place = float3(at.position, p.z * at.position.x);
+        return float4(p.f.at(place), p.g.at(place), p.f.sample(int3(at.pixel, 3)));
+    }
+};
+)";
+
+/// A film whose effects each show columns of grids at a moment between two samples, and what each pixel then is.
+struct Grids {
+  struct Shown {
+    U node;
+    U column;
+    U width;
+  };
+  std::vector<std::function<Pixel(const std::function<std::vector<double>(Shown, std::vector<double>)>&, double x, double y, int i, int j)>> want;
+  std::map<U, double> moments;  // of its fields, seconds along their samples
+  std::optional<Film> film;
+
+  static std::vector<float> noise(std::size_t n, U seed, float scale = 1) {
+    std::vector<float> v;
+    U s = seed * 2654435761u + 1;
+    for (std::size_t k = 0; k < n; ++k) s ^= s << 13, s ^= s >> 17, s ^= s << 5, v.push_back(float(s >> 8) * 0x1p-24f * scale);
+    return v;
+  }
+  static std::vector<double> doubles(const std::vector<float>& v) { return {v.begin(), v.end()}; }
+
+  Grids() {
+    film.emplace(kFrameHeight, [&](et::Package& s) { fill(s); });
+  }
+  void fill(et::Package& s) {
+    using et::axis;
+    using et::column_data;
+    std::vector<U> effects;
+    const auto show = [&](const char* type, std::vector<std::pair<const char*, Shown>> of) {
+      const U e = s.shader(At::FrameEffect, type, kGrids);
+      for (const auto& [name, x] : of) s.shader_grid(e, name, x.node, x.column);
+      effects.push_back(e);
+      return e;
+    };
+    constexpr std::int64_t kStep = eval::kFlicksPerSecond / 4;
+    const auto moment = [&](U f, double t) { s.base(f, P::SampleTime, et::constant({t})), moments[f] = t; };
+    moments.clear();
+    // Still colours on a line longer than a texture is wide, then on one that repeats.
+    const U line = s.grid({axis(20000, -3, 0.0003, S::Spread::Reflect)});
+    moments[line] = 0;
+    s.grid_column(line, "c", 3, column_data(noise(60000, 1)), S::ColumnKind::Color);
+    const U ring = s.grid({axis(5, 0.5, -0.75, S::Spread::Repeat)}, kStep);
+    s.grid_column(ring, "kind", 3, {}, S::ColumnKind::Whole), s.grid_column(ring, "v", 3), s.grid_column(ring, "rate", 3), s.grid_column(ring, "eased", 3).rate = 2;
+    s.grid_samples(ring, 1, {column_data(noise(15, 2)), column_data(noise(15, 3)), column_data(noise(15, 4)), column_data(noise(15, 5))});
+    s.grid_samples(ring, 3, {column_data(noise(45, 6)), column_data(doubles(noise(45, 7))), column_data(noise(45, 8, 5)), column_data(noise(45, 9))});
+    moment(ring, 0.35);
+    for (const Shown x : {Shown{line, 0, 3}, {ring, 0, 3}, {ring, 1, 3}, {ring, 3, 3}}) {
+      show("Line", {{"f", x}});
+      const double first = x.node == line ? -3 : 0.5, step = x.node == line ? 0.0003 : -0.75;
+      want.push_back([=](const auto& at, double px, double, int, int j) {
+        const auto v = at(x, {px}), w = at(x, {first + step * (j - 9)});
+        return Pixel{float(v[0]), float(v[1]), float(v[2]), float(w[1])};
+      });
+    }
+    // Light by its alpha, and numbers of 16 bits, followed along the flow.
+    const U plane = s.grid({axis(9, -4, 1), axis(6, 3, -1.25, S::Spread::Reflect)}, kStep);
+    s.grid_column(plane, "flow", 2), s.grid_column(plane, "light", 4, {}, S::ColumnKind::Light), s.grid_column(plane, "v", 4);
+    std::vector<std::uint16_t> halves;
+    for (const float x : noise(3 * 54 * 4, 10)) halves.push_back(std::uint16_t(0x3400 + int(x * 0x0800)));  // 0.25 to 1
+    s.grid_samples(plane, 3, {column_data(noise(3 * 54 * 2, 11, 3)), column_data(noise(3 * 54 * 4, 12)), column_data(halves)});
+    s.grid_of(plane).flow = 0;
+    moment(plane, 0.3);
+    for (const Shown x : {Shown{plane, 1, 4}, {plane, 2, 4}}) {
+      const U e = show("Plane", {{"f", x}});
+      s.shader_value(e, "scale", {0.75});
+      want.push_back([=](const auto& at, double px, double py, int i, int j) {
+        const auto within = [](int k, int n) { return k < 0 ? -k : k >= n ? 2 * (n - 1) - k : k; };
+        const auto v = j >= 48 ? at(x, {-4.0 + std::clamp(i - 20, 0, 8), 3 - 1.25 * within(j - 45, 6)}) : at(x, {px * 0.75, py * 0.75});
+        return Pixel{float(v[0]), float(v[1]), float(v[2]), float(v[3])};
+      });
+    }
+    const U block = s.grid({axis(12, -5, 1), axis(100, -4, 0.08), axis(170, -1, 0.02, S::Spread::Repeat)}, kStep);  // more planes than stand on one another
+    s.grid_column(block, "still", 1, column_data(noise(12 * 100 * 170, 13))), s.grid_column(block, "v", 2);
+    s.grid_samples(block, 2, {column_data(noise(2 * 2 * 12 * 100 * 170, 14))});
+    moment(block, 0.1);
+    s.shader_value(show("Block", {{"f", {block, 0, 1}}, {"g", {block, 1, 2}}}), "z", {0.5});
+    want.push_back([=](const auto& at, double px, double py, int i, int j) {
+      const std::vector<double> place{px, py, 0.5 * px};
+      const auto v = at(Shown{block, 0, 1}, place), g = at(Shown{block, 1, 2}, place), w = at(Shown{block, 0, 1}, {-5.0 + std::min(i, 11), -4 + 0.08 * j, -1 + 0.02 * 3});
+      return Pixel{float(v[0]), float(g[0]), float(g[1]), float(w[0])};
+    });
+    // One plane of three axes, one of them longer than a texture is wide.
+    const U slice = s.grid({axis(20000, -3, 0.0003), axis(4, -1.5, 1), axis(1, 0, 1)});
+    moments[slice] = 0;
+    s.grid_column(slice, "a", 1, column_data(noise(80000, 15))), s.grid_column(slice, "b", 2, column_data(noise(160000, 16)));
+    s.shader_value(show("Block", {{"f", {slice, 0, 1}}, {"g", {slice, 1, 2}}}), "z", {0.5});
+    want.push_back([=](const auto& at, double px, double py, int i, int j) {
+      const std::vector<double> place{px, py, 0.5 * px};
+      const auto v = at(Shown{slice, 0, 1}, place), g = at(Shown{slice, 1, 2}, place), w = at(Shown{slice, 0, 1}, {-3 + 0.0003 * i, -1.5 + std::min(j, 3), 0});
+      return Pixel{float(v[0]), float(g[0]), float(g[1]), float(w[0])};
+    });
+    s.pkg->composition->effects = effects;
+  }
+};
+
+TEST(PackageGpu, NumbersOnAGridAreWhatTheirDefinitionSays) {
+  Grids g;
+  ASSERT_TRUE(g.film->package) << g.film->error;
+  const ir::Container& c = g.film->scene->container();
+  const eval::PackageResources resources{[&c](U i) { return c.resource(i); }, U(c.resources.size())};
+  std::map<U, eval::GridField> fields;
+  const auto read = [&](Grids::Shown x, std::vector<double> place) {
+    auto at = fields.find(x.node);
+    if (at == fields.end()) at = fields.emplace(x.node, eval::GridField(*c.package()->composition()->nodes()->Get(x.node)->kind_as_SampledField(), resources)).first;
+    std::vector<double> v(x.width);
+    at->second.value(x.column, place, at->second.rows().after(g.moments.at(x.node)), v);
+    if (c.package()->composition()->nodes()->Get(x.node)->kind_as_SampledField()->columns()->Get(x.column)->kind() == S::ColumnKind::Color)
+      for (double& p : v) p = p <= 0.04045 ? p / 12.92 : std::pow((p + 0.055) / 1.055, 2.4);
+    return v;
+  };
+  PLD_GPU_OPEN(device, tk::options());
+  Drawer drawer(*device, g.film->package);
+  for (std::size_t k = 0; k < g.want.size(); ++k) {
+    Drawer::Drawn now;
+    ASSERT_NO_FATAL_FAILURE(drawer.draw(k + 1, now, 0, *g.film));
+    ASSERT_EQ(now.picture.size(), kWide * kHigh);
+    Picture want;
+    const double step = kFrameHeight / kHigh;
+    for (U y = 0; y < kHigh; ++y)
+      for (U x = 0; x < kWide; ++x) want.push_back(g.want[k](read, (x + 0.5 - 0.5 * kWide) * step, (0.5 * kHigh - y - 0.5) * step, int(x), int(y)));
+    const Off o = off(now.picture, want, 1.0 / 1024);
+    // On the long line a place in 32 bits is up to a few thousandths of a step off, and its samples have nothing to do with one another.
+    EXPECT_LE(o.by, k == 0 || k + 1 == g.want.size() ? 6.0 : 1.5) << "effect " << k << " at " << o.at;
+  }
   EXPECT_TRUE(tk::noErrors(*device));
 }
 

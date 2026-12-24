@@ -28,7 +28,7 @@
 #include "images_step.h"
 #include "moment_step.h"
 #include "shutter_step.h"
-#include "tile_step.h"
+#include "tile_sort.h"
 
 namespace palladion::render::view3d {
 namespace {
@@ -156,8 +156,8 @@ std::vector<Placed> order(const Member& m, bool overlays, bool cards) {
 }
 
 enum Pipeline : U { DrawView, DrawCutView, DrawUnder, DrawCutUnder, DrawOpen, CsMotion, CsMotionOne, CsUnder, CsUnderOne, CsRefs, CsOverlays, Tiles,
-                    Kernels = Tiles + tile_step::kPipelines /* one for each kind, by the lights and then for bare tiles */,
-                    CsHidden = Kernels + 4 * tile_step::kBoth, CsHiddenGlass, CsOver, CsOverGlass, kRest,
+                    Kernels = Tiles + tile_sort::kPipelines /* one for each kind, by the lights and then for bare tiles */,
+                    CsHidden = Kernels + 4 * tile_sort::kBoth, CsHiddenGlass, CsOver, CsOverGlass, kRest,
                     // Once more for one light; then the glass member's alone.
                     CsMotionGlass = CsHidden + 2 * (kRest - CsHidden), CsMotionGlassOne, CsGlassMotion, CsFinish, CsFinishOne, DrawShape, DrawShapeCopies, GlassStep };
 constexpr const char* kPixelKernels[] = {"csHidden", "csHiddenGlass", "csOver", "csOverGlass"};
@@ -172,24 +172,24 @@ U codes_pipelines(const Member& m) {
 enum CardPipeline : U { CsCards = moment_step::kPipelines, CsCovered, CsAmong, CsAmongStill, CsHiddenCards, CsHiddenOverCards, CsOverCards, kOneCards = CsOverCards + 1 - CsCovered /* to the one for one light */ };
 // The kernels of two modules for each light, the one's for frames in which some card leans.
 constexpr const char* kCardKernels[] = {"csCovered", "csAmong", "csAmongStill", "csHiddenCards", "csHiddenOverCards", "csOverCards"};
-static_assert(std::size(kCardKernels) == kOneCards && CsAmong - CsCovered == tile_step::kAmongCards - tile_step::kCovered && CsAmongStill - CsCovered == tile_step::kAmongStill - tile_step::kCovered);
+static_assert(std::size(kCardKernels) == kOneCards && CsAmong - CsCovered == tile_sort::kAmongCards - tile_sort::kCovered && CsAmongStill - CsCovered == tile_sort::kAmongStill - tile_sort::kCovered);
 U card_pipelines(const Member& m) { return codes_pipelines(m) + (m.bits ? codes_step::kPipelines : 0); }
 // Where the sorted tiles' passes have what they read and write.
-tile_step::Where tiles_at(const Member& m, std::optional<SlotRef> cards) {
-  tile_step::Where at{SlotRef::own(Values), SlotRef::own(Own), SlotRef::own(Lists), SlotRef::own(Counts), SlotRef::own(Given), SlotRef::own(Over),
+tile_sort::Where tiles_at(const Member& m, std::optional<SlotRef> cards) {
+  tile_sort::Where at{SlotRef::own(Values), SlotRef::own(Own), SlotRef::own(Lists), SlotRef::own(Counts), SlotRef::own(Given), SlotRef::own(Over),
                       SlotRef::own(Kinds), SlotRef::own(Queue), SlotRef::own(Second), {}, SlotRef::own(Refs)};
   if (m.glass) at.finished = SlotRef::own(glass_of(m.with.under).shared(Finished));
   at.cards = cards;
   return at;
 }
-tile_step::Pass tiles_of(Pass p) {
+tile_sort::Pass tiles_of(Pass p) {
   switch (p) {
-    case Sweep: return tile_step::Pass::Sweep;
-    case Clear: return tile_step::Pass::Clear;
-    case Again: return tile_step::Pass::Again;
-    case Distinct: return tile_step::Pass::Lists;
-    case Need: return tile_step::Pass::Need;
-    default: return tile_step::Pass::Kinds;
+    case Sweep: return tile_sort::Pass::Sweep;
+    case Clear: return tile_sort::Pass::Clear;
+    case Again: return tile_sort::Pass::Again;
+    case Distinct: return tile_sort::Pass::Lists;
+    case Need: return tile_sort::Pass::Need;
+    default: return tile_sort::Pass::Kinds;
   }
 }
 
@@ -400,7 +400,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
   const SlotRef drawn = member.bits ? SlotRef::own(codes + codes_step::kPicture) : SlotRef::output();
   const auto& pictures = nodes.front().inputs[Pictures];
   const U cards = cards_slot(member, several);
-  const tile_step::Has has = tile_step::with_overlays({glassy, !pictures.empty()}, overlays);
+  const tile_sort::Has has = tile_sort::with_overlays({glassy, !pictures.empty()}, overlays);
   const std::optional<SlotRef> tile_words = pictures.empty() ? std::nullopt : std::optional(SlotRef::own(cards + moment_step::Tiles));
   if (!pictures.empty()) std::ranges::copy(moment_step::slots(), std::back_inserter(f.slots));
   // What a kernel reads the cards themselves by.
@@ -602,12 +602,12 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
       case Distinct:
       case Need:
       case Sort: {
-        auto p = tile_step::uses(tiles_of(which), tiles_at(member, tile_words), layers, v > 0);
+        auto p = tile_sort::uses(tiles_of(which), tiles_at(member, tile_words), layers, v > 0);
         if (which == Sort) overlay_uses(p);
         return p;
       }
       case Shade: {
-        auto p = picture(tile_step::lists(has), Write);
+        auto p = picture(tile_sort::lists(has), Write);
         if (several) p.uses.push_back(own(varied_slot(member), ReadWrite, cs));
         if (member.bits) codes_step::add_uses(p, codes, Write);
         if (!under) return p;
@@ -728,7 +728,7 @@ Sizes sizes(const SizeContext& c, const Member& member) {
   s.slots[Given] = lists * kGiven * 4;
   s.slots[Lists] = lists * kList;
   s.slots[Kinds] = n * 4;
-  s.slots[Queue] = tile_step::queue_bytes(n);
+  s.slots[Queue] = tile_sort::queue_bytes(n);
   s.slots[Second] = 32 + n * 4;
   s.slots[Meshes] = raster_step::addresses_bytes(*f.producers.view);
   if (member.glass) {
@@ -794,7 +794,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   const bool one = one_light(c.frame), glassy = member.glass && has_glass(c.frame);
   const CardPictures* pictures = pictures_of(c.frame);
   const U cards = cards_slot(member, overlays > 1), card_first = card_pipelines(member);
-  const tile_step::Has has{glassy, pictures != nullptr, overlays > 0};
+  const tile_sort::Has has{glassy, pictures != nullptr, overlays > 0};
   const moment_step::Shape cards_shape{c.width, c.height, margin, room.width, room.height};
   const auto glass_pipelines = [&] { return c.pipelines.subspan(GlassStep); };
   switch (pass) {
@@ -837,7 +837,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case ClearCounts: c.list.fill(c.pass, 0, c.sizes.slots[Counts], 0); return;
     case ClearOver: c.list.fill(c.pass, 0, c.sizes.slots[Over], 0); return;
     case ClearKinds: c.list.fill(c.pass, 0, c.sizes.slots[Kinds], 0); return;
-    case ClearQueue: c.list.fill(c.pass, 0, tile_step::kHead, 0); return;
+    case ClearQueue: c.list.fill(c.pass, 0, tile_sort::kHead, 0); return;
     case ClearOwn: c.list.fill(c.pass, 0, c.sizes.slots[Own], 0); return;
     case ClearSecond: c.list.fill(c.pass, 0, 32, 0); return;
     case ClearOpened: c.list.fill(c.pass, 0, 32, 0); return;
@@ -1048,7 +1048,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case Distinct:
     case Need:
     case Sort:
-      tile_step::record({c, e}, c.pipelines.subspan(Tiles, tile_step::kPipelines), tiles_of(pass), tiles_at(member, pictures ? std::optional(SlotRef::own(cards + moment_step::Tiles)) : std::nullopt),
+      tile_sort::record({c, e}, c.pipelines.subspan(Tiles, tile_sort::kPipelines), tiles_of(pass), tiles_at(member, pictures ? std::optional(SlotRef::own(cards + moment_step::Tiles)) : std::nullopt),
                         {.tiles = tiles(width) * tiles(height), .layers = glassy ? 2u : 1u, .view = view, .moments = overlays, .own = 0, .over = 16 * view, .overlays = overlay_refs});
       e->end();
       return;
@@ -1079,15 +1079,15 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   else {
     Push coded;
     if (member.bits) coded = codes_step::at_once({c, e}, codes, p);
-    const auto drawn = tile_step::with_overlays(has, {c, e}, Overlay, overlays);
-    for (U k = 0; k < tile_step::kKinds; ++k)
+    const auto drawn = tile_sort::with_overlays(has, {c, e}, Overlay, overlays);
+    for (U k = 0; k < tile_sort::kKinds; ++k)
       for (const bool bare : {false, true}) {
-        if (!tile_step::listed(k, bare, drawn)) continue;
+        if (!tile_sort::listed(k, bare, drawn)) continue;
         const bool codes_too = member.bits && codes_step::at_once(k, bare);
         Push& q = codes_too ? coded : p;
-        q.which = bare ? tile_step::kKinds + k : k;
-        auto* kernel = k >= tile_step::kBoth ? card_pipeline(CsCovered + k - tile_step::kCovered)
-                                             : c.pipelines[codes_too ? codes_pipelines(member) + codes_step::pipeline(k, one) : Kernels + tile_step::picture(k, one, bare)];
+        q.which = bare ? tile_sort::kKinds + k : k;
+        auto* kernel = k >= tile_sort::kBoth ? card_pipeline(CsCovered + k - tile_sort::kCovered)
+                                             : c.pipelines[codes_too ? codes_pipelines(member) + codes_step::pipeline(k, one) : Kernels + tile_sort::picture(k, one, bare)];
         e->dispatchIndirect(kernel, &q, sizeof q, use(SlotRef::own(Queue)), regions::tile_list::arguments(q.which));
       }
   }
@@ -1112,11 +1112,11 @@ Executable executable(const Member& member) {
   const auto kernel = [&](const auto& module, const char* entry, const std::string& of = "shutter.") { x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, of + entry}); };
   for (const char* entry : {"csMotion", "csMotionOne", "csUnder", "csUnderOne"}) kernel(motion, entry);
   for (const char* entry : {"csRefs", "csOverlays"}) kernel(lookup, entry);
-  std::ranges::copy(tile_step::pipelines(), std::back_inserter(x.pipelines));
+  std::ranges::copy(tile_sort::pipelines(), std::back_inserter(x.pipelines));
   const auto bare = regions::shaders::shutter_bare(), bare_one = regions::shaders::shutter_one_bare();
-  x.modules.insert(x.modules.end(), {tile_step::module(), bare, bare_one});
+  x.modules.insert(x.modules.end(), {tile_sort::module(), bare, bare_one});
   for (const auto& [module, of] : {std::pair{lookup, "shutter."}, {lookup_one, "shutter.one."}, {bare, "shutter.bare."}, {bare_one, "shutter.one.bare."}})
-    for (const char* entry : std::span(tile_step::kPictures).first(tile_step::kBoth)) kernel(module, entry, of);
+    for (const char* entry : std::span(tile_sort::kPictures).first(tile_sort::kBoth)) kernel(module, entry, of);
   for (const auto& [module, of] : {std::pair{lookup, "shutter."}, {lookup_one, "shutter.one."}})
     for (const char* entry : kPixelKernels) kernel(module, entry, of);
   if (member.glass) {
@@ -1319,6 +1319,7 @@ std::uint32_t most_margin(std::uint32_t height) { return tiles((128 * height + 1
 
 bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
   if (!d.scene3 || !d.view || !width || !height || d.scene3->draw_count + d.scene3->cards.size() > kCodedDraws) return false;
+  if (!d.scene3->densities.empty()) return false;  // what lies in the air before a thing at a moment is not asked there yet
   const U margin = most_margin(height);
   // Every pixel may be listed then, 256 to a group of one dispatch.
   if (d.overlay.size() > 1 && Address(width) * height > Address(65535) * 256) return false;

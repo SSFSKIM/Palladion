@@ -92,6 +92,7 @@ uint4 softEdgeAt(uint* table, uint4* places, uint* w, uint2 pixel, RestPlace at)
         stretch = stretch * over_;
     }
     if (!colours) return uint4(fixedOf(clamp(shareAt(2.0f * t), 0.0f, 1.0f)));
+    if (!(t < 0.5f)) return uint4(0u);  // past the edge's end, whatever its last colour is
     const float4 h4 = asfloat(head[4]);
     const EdgeEnds ends = { h4.x, h4.y, h4.z };
     const float4 of = edgeColour(List(table + h3.z, h3.w), ends, t, stretch, 0.0f);

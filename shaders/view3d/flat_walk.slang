@@ -45,6 +45,9 @@ struct Flat {
     uint samples;
     uint draw;
     LayerSpot spot;
+#ifdef VIEW_AIR
+    int2 pixel;
+#endif
     float depth(uint s) { return s < 4u ? sampleDepthAt(z.x, z.yz, s) : z.x; }
 };
 // Its own opaque tiles hold their samples themselves.
@@ -53,6 +56,9 @@ Flat flatAt(uint k, int2 p, FlatGround ground) {
     const CardPicture c = cards[k];
     Flat f;
     f.z = float3(0), f.samples = 0u, f.draw = c.draw, f.spot = cardSpot(gRes.shaded, cards, c, uint2(p));
+#ifdef VIEW_AIR
+    f.pixel = p;
+#endif
     if ((f.spot.word & 7u) == LAYER_EMPTY) return f;
     f.z = c.depthThere(float2(p) + 0.5);
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
@@ -63,7 +69,14 @@ Flat flatAt(uint k, int2 p, FlatGround ground) {
     return f;
 }
 // Its light times alpha, display-linear, and its alpha.
-float4 flatLight(Flat f) { return cardLight(f.spot); }
+float4 flatLight(Flat f) {
+    float4 v = cardLight(f.spot);
+#ifdef VIEW_AIR
+    AirHead* air = viewAir();
+    v.rgb = airOnShown(air, airSum(air, float2(f.pixel) + 0.5, airDistance(air, f.z.x))).over(v.rgb, v.a);
+#endif
+    return v;
+}
 
 struct FlatFold {
     float3 light[4];
