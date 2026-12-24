@@ -447,6 +447,37 @@ def test_a_blurred_picture_is_its_source_spread_where_it_lies(tmp_path):
     close(at(image, 6.2, 1.5), GROUND)
 
 
+def test_a_paint_is_opaque_to_an_inverse_picture(tmp_path):
+    # Beside one another, each the source of an inverse picture that isn't blurred, which paints all of a blue box but where it is.
+    def faint():
+        p = box(-1, -1, 1, 1, (1, 0, 0), .3)
+        return p
+
+    fades = N.Group(faint())
+    fades.opacity = .5
+    glass = paint(box(-1, -1, 1, 1), gradient((0, (1, 1, 1), .2), (1, (1, 1, 1), .6), ends=((-1, 0, 0), (1, 0, 0))))
+    halo = paint(box(-1, -1, 1, 1, opacity=.5), gradient((0, (1, 1, 1), 0), (1, (1, 1, 1), .4), ends=((-1, 0, 0), (1, 0, 0))))
+    washed = edged(faint(), .4, colors=((0, (0, 0, 0), .2), (1, (0, 0, 0), .1)))
+    shown_ = []
+    for k, source in enumerate((faint(), fades, glass, halo, washed)):
+        source = N.Group(source)
+        source.group_part = fb.Part.Source
+        source.translation = (3. * k - 6, 0., 0.)
+        less = N.SoftPicture(source, tinted=True, inverse=True)
+        around = box(3 * k - 7.4, -1.4, 3 * k - 4.6, 1.4, (0, 0, 1))
+        around.add(less)
+        around.fill_paint = N.PaintUse(less)
+        shown_ += [source, around]
+    image = drawn(tmp_path, *shown_)
+    close(at(image, -6, 0), GROUND)
+    close(at(image, -3, 0), over((0, 0, 1), .5))
+    close(at(image, .5, 0), GROUND)
+    for x in (2.2, 3, 3.7):
+        close(at(image, x, 0), over((0, 0, 1), 1 - (x + .05 - 2) / 2))
+    close(at(image, 6, 0), GROUND)
+    close(at(image, 7, 0), over((0, 0, 1), 1 - np.mean(straight(ACROSS / .4))))
+
+
 def test_a_picture_that_is_not_blurred_is_sharp(tmp_path):
     lamp = N.Group(box(-1, -1, 1, 1, (1, 0, 0)), box(0, -1, 2, 1, (0, 1, 0)), line([(-1, 0), (0, 0)], (1, 1, 1), .4))
     lamp.group_part, lamp.opacity = fb.Part.Source, .5

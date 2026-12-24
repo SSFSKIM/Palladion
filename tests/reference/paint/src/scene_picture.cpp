@@ -163,6 +163,8 @@ struct Maker {
   std::vector<std::uint32_t> inside{};                     // the nodes whose subtrees are being drawn, from the outermost
   // The nodes whose Opacity, and whose LayerOpacity, the groups that are being drawn have already.
   std::vector<std::uint32_t> faded{}, layered{};
+  // It is the source of an inverse picture (package.fbs SoftPicture.inverse): a paint counts there as opaque however faint it is.
+  bool opaque_paints = false;
 
   const S::Node& node(std::uint32_t i) const { return *c.nodes()->Get(i); }
   std::string name(std::uint32_t i) const {
@@ -597,7 +599,7 @@ struct Maker {
     e->outline = std::move(r);
     e->softness = std::max(used.softness, 0.0) * std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2]));
     for (const auto& p : used.places) e->places.push_back({on(m, {p.at[0], p.at[1]}), p.share});
-    e->stops = stops_of(i, used.stops);
+    if (!opaque_paints) e->stops = stops_of(i, used.stops);
     e->space = space_of(used.interpolation);
     e->premultiplied = used.premultiplied;
     e->from = used.from;
@@ -834,6 +836,7 @@ struct Maker {
     const Affine a = times(m, used.place);
     inner.near = near / std::sqrt(std::fabs(a[0] * a[3] - a[1] * a[2]));
     inner.out.above_white = out.above_white;
+    inner.opaque_paints = used.tinted && used.inverse;
     inner.begin();
     inner.subtree(used.source, 0, {});
     out.traced.insert(out.traced.end(), inner.out.traced.begin(), inner.out.traced.end());
@@ -959,6 +962,23 @@ struct Maker {
     }
   }
 
+  // Whether in the source of an inverse picture the paint counts as opaque, and not as it shows; and the paint so.
+  static bool opaque_there(const std::optional<eval::EvaluatedPaint>* used) {
+    using Kind = eval::EvaluatedPaint::Kind;
+    if (!used || !*used) return true;
+    const Kind kind = (*used)->kind;
+    return kind == Kind::Solid || kind == Kind::Linear || kind == Kind::Radial || kind == Kind::Image || (kind == Kind::Form && (*used)->color[3] > 0);
+  }
+  static void make_opaque(Paint& p) {
+    if (p.color[3] > 0) p.color[3] = 1;
+    double least = 1, most = 0;
+    for (const Paint::Stop& s : p.stops) least = std::min(least, std::clamp(s.color[3], 0.0, 1.0)), most = std::max(most, std::clamp(s.color[3], 0.0, 1.0));
+    // A gradient that is clear somewhere counts by its strongest stop.
+    if (p.kind == Paint::Kind::Linear || p.kind == Paint::Kind::Radial)
+      for (Paint::Stop& s : p.stops)
+        if (most > 0) s.color[3] = least > 0 ? 1 : std::clamp(s.color[3], 0.0, 1.0) / most;
+  }
+
   void leaf(std::uint32_t i, std::uint32_t group, const std::vector<std::uint32_t>& clips) {
     const eval::EvaluatedNode& n = scene.nodes[i];
     const S::Node& s = node(i);
@@ -971,8 +991,12 @@ struct Maker {
     for (double v : {opacity_of(i), n[S::PropertyId::FillOpacity][0], n[S::PropertyId::StrokeOpacity][0]})
       if (std::isnan(v)) refuse(i, "an opacity that is not a number");
     const double opacity = held(opacity_of(i));
-    const double fill = held(n[S::PropertyId::FillOpacity][0]) * opacity;
-    const double stroke = held(n[S::PropertyId::StrokeOpacity][0]) * opacity;
+    const auto shows = [&](S::PropertyId own, const std::optional<eval::EvaluatedPaint>* used) {
+      const double v = held(n[own][0]);
+      return (opaque_paints && v > 0 && opaque_there(used) ? 1 : v) * opacity;
+    };
+    const double fill = shows(S::PropertyId::FillOpacity, n.paints ? &n.paints->fill : nullptr);
+    const double stroke = shows(S::PropertyId::StrokeOpacity, n.paints ? &n.paints->stroke : nullptr);
     const double width = n[S::PropertyId::StrokeWidth][0] * stroke_scale_of(i);
     const S::Path2D* p = s.kind_as_Path2D();
     if (stroke > 0) finite_or_refuse(i, {width}, "a stroke's width");
@@ -997,8 +1021,9 @@ struct Maker {
         sharp(i, **used, own, m, region, alpha, group, clips, whole);
         return;
       }
-      const auto made = paint(i, used ? *used : none, own, m);
+      auto made = paint(i, used ? *used : none, own, m);
       if (!made) return;
+      if (opaque_paints && opaque_there(used)) make_opaque(*made);
       out.draws.push_back({i, region, group, *made, alpha, clips, nullptr, {1, 0, 0, 1, 0, 0}});
     };
     const auto* ends = fill > 0 && n.paints ? n.paints->edge.get() : nullptr;
@@ -1221,7 +1246,9 @@ struct Maker {
       g.luminance = s.mask_kind() == S::MaskKind::Luminance;
       const std::uint32_t at = std::uint32_t(out.groups.size());
       out.groups.push_back(g);
+      const bool before = std::exchange(opaque_paints, false);  // a mask is what comes and goes
       subtree(*mask, at, outside);
+      opaque_paints = before;
     }
   }
 
