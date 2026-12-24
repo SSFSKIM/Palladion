@@ -1079,6 +1079,39 @@ TEST(Recording, ADispatchPastTheDevicesGroupLimitIsRefused) {
     }
 }
 
+// An indirect call takes its arguments from a use of its pass at kStageIndirect, refused by name otherwise: any use past
+// the pass's, whatever its sign as an int, and one declared for something else. The backend is handed none of them.
+TEST(Recording, AnIndirectCallsArgumentsAreAUseOfItsPassAtTheIndirectStage) {
+    Fixture f;
+    auto pipe = f.d().computePipeline({trace::module("k"), "main", "k"});
+    RenderPipelineDesc rd;
+    rd.module = trace::module("k"), rd.vertex = "main", rd.label = "draw", rd.colors.push_back({Format::RGBA8Unorm});
+    auto draw = f.d().renderPipeline(rd);
+    ASSERT_TRUE(pipe && draw);
+    Builder b;
+    const uint32_t args = b.stream(64), out = b.scratch(64), tex = b.texture();
+    b.compute({{args, R, kStageIndirect}, {out, W, kStageCompute}});
+    b.render({{args, R, kStageIndirect}, {tex, W, kStageColorTarget}});
+    b.lists({0, 1});
+    const PassGraph g = b.build();
+    const uint8_t push[16] = {};
+    for (const uint32_t pass : {0u, 1u})
+        for (const uint32_t use : {0u, 1u, 2u, 0x7FFFFFFFu, 0x80000000u, 0xFFFFFFFEu, 0xFFFFFFFFu}) {
+            SCOPED_TRACE("pass " + std::to_string(pass) + ", use " + std::to_string(use));
+            auto r = f.d().record(f.admit(), g);
+            Attachment to;
+            to.use = 1;
+            PassEncoder* e = pass ? r->list(1)->render(1, {&to, 1}) : r->list(0)->compute(0);
+            ASSERT_TRUE(e) << r->refusal();
+            if (pass) e->drawIndirect(draw.get(), push, 16, use, 0);
+            else e->dispatchIndirect(pipe.get(), push, 16, use, 0);
+            const std::string at = std::string(pass ? "drawIndirect" : "dispatchIndirect") + ": pass " + std::to_string(pass) + ": ";
+            EXPECT_EQ(r->refusal(), use == 0   ? ""
+                                    : use == 1 ? at + "its arguments' use is not declared at kStageIndirect"
+                                               : at + "its arguments' use " + std::to_string(use) + " is not one of the pass's 2");
+        }
+}
+
 // The bump helper's record-time check (gpu.h, the bump helper; residues 31 and 35): an unguarded pool's dispatches add
 // their threads x largest request to the pool's load across the recording, and the one that takes capacity + load to
 // 2^32 is refused, naming the pass and the pool; a guarded pool's check is capacity + kBumpInFlight x largest request,
