@@ -521,6 +521,10 @@ class Shapes:
         return [n for s in self.all for p in s.pairs for d in (p.captured,) for n in (d.source.node, d.target.node, d.place)
                 if n is not None]
 
+    def targets(self) -> set:
+        """The ids of the nodes another object takes the form of."""
+        return {id(n) for s in self.all if s.stays for p in s.pairs if (n := p.captured.target.node) is not None}
+
     def taken(self) -> dict:
         """`id(node) -> "source" or "target"` of what a change of shape begins or ends as."""
         out = {}
