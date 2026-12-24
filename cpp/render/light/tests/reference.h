@@ -41,16 +41,13 @@ inline double visible(double nv, double nl, double a) {
   return .5 / (nl * std::sqrt(nv * nv * (1 - a2) + a2) + nv * std::sqrt(nl * nl * (1 - a2) + a2));
 }
 
-struct Answer {
-  double diffuse = 0, mirrored = 0;
-};
-// What light of one from l becomes, its cosine included.
-inline Answer answer(const Surface& s, V l) {
+// What one bounce mirrors of light of one from l, its cosine included.
+inline double answer(const Surface& s, V l) {
   const double nl = dot(s.n, l);
-  if (nl <= 0) return {};
+  if (nl <= 0) return 0;
   const V h = unit(s.v + l);
   const double f = s.f0 + (1 - s.f0) * fresnel5(dot(s.v, h));
-  return {(1 - f) * s.diffuse / pi * nl, f * height(dot(s.n, h), s.a) * visible(s.nv(), nl, s.a) * nl};
+  return f * height(dot(s.n, h), s.a) * visible(s.nv(), nl, s.a) * nl;
 }
 
 struct Rectangle {
@@ -66,15 +63,15 @@ struct Rectangle {
   }
 };
 
-// The mirrored part under light(l): slopes drawn from the highlight, n x n of them.
+// What one bounce mirrors under light(l): slopes drawn from the highlight, n x n of them, its steepest ones spread out,
+// without which views along the surface lose a fiftieth.
 template <class Light>
 double mirrored(const Surface& s, int n, Light&& light) {
   const V t = across(s.n), b = cross(s.n, t);
   const double nv = s.nv();
-  // The view as the shader has it where it is nearly along the surface.
   double sum = 0;
   for (int i = 0; i < n; ++i) {
-    const double u = (i + .5) / n, tan2 = s.a * s.a * u / (1 - u), c = 1 / std::sqrt(1 + tan2), sine = std::sqrt(tan2) * c;
+    const double k = (i + .5) / n, u = 1 - k * k, tan2 = s.a * s.a * u / (1 - u), c = 1 / std::sqrt(1 + tan2), sine = std::sqrt(tan2) * c;
     for (int j = 0; j < n; ++j) {
       const double p = 2 * pi * (j + .5 * (i & 1) + .25) / n;
       const V h = t * (sine * std::cos(p)) + b * (sine * std::sin(p)) + s.n * c;
@@ -84,13 +81,23 @@ double mirrored(const Surface& s, int n, Light&& light) {
       if (nl <= 0 || vh <= 0) continue;
       const double much = light(l);
       if (much == 0) continue;
-      sum += much * (s.f0 + (1 - s.f0) * fresnel5(vh)) * visible(nv, nl, s.a) * nl * 4 * vh / c;
+      sum += 2 * k * much * (s.f0 + (1 - s.f0) * fresnel5(vh)) * visible(nv, nl, s.a) * nl * 4 * vh / c;
     }
   }
   return sum / n / n;
 }
+// What the bounces after the first multiply that by: a surface of f0 = 1 mirrors all that it gets.
+inline double bounces(Surface s) {
+  const double f0 = s.f0;
+  s.f0 = 1;
+  const double whole = mirrored(s, 160, [](V) { return 1.; }), leaves = std::sqrt(whole);
+  return 1 + f0 * (1 / whole - 1) * leaves / (1 - f0 * (1 - leaves));
+}
 
-// The diffuse part under a rectangle of luminance one, over n x n points of it.
+// What the matte part sends back of any light that falls on it: its colour times what the first bounce leaves of an even one.
+inline double matte(const Surface& s) { return s.diffuse > 0 ? s.diffuse * (1 - mirrored(s, 200, [](V) { return 1.; })) : 0; }
+
+// The matte part under a rectangle of luminance one, over n x n points of it.
 inline double diffuse(const Surface& s, const Rectangle& r, int n) {
   if (!r.lights()) return 0;
   const V k = cross(r.x, r.y);
@@ -99,10 +106,9 @@ inline double diffuse(const Surface& s, const Rectangle& r, int n) {
     for (int j = 0; j < n; ++j) {
       const V p = r.c + r.x * (2 * (i + .5) / n - 1) + r.y * (2 * (j + .5) / n - 1);
       const double d2 = dot(p, p);
-      const V l = p * (1 / std::sqrt(d2));
-      sum += answer(s, l).diffuse * std::abs(dot(l, k)) / d2;
+      sum += std::max(dot(s.n, p), 0.) * std::abs(dot(p, k)) / (d2 * d2);
     }
-  return sum * 4 / n / n;
+  return matte(s) / pi * sum * 4 / n / n;
 }
 
 // The share of the half-sphere round n, by cosine, that a rectangle fills: Lambert's sum over the part above ground.
@@ -123,7 +129,7 @@ inline double share(V n, const Rectangle& r) {
   return sum / (2 * pi);
 }
 
-// The mirrored part under a disc of directions round l, `angle` wide in all, giving one lux to a surface that faces it:
+// What one bounce mirrors under a disc of directions round l, `angle` wide in all, giving one lux to a surface that faces it:
 // n x n directions of the disc and n x n slopes of the highlight, each weighed by both chances.
 inline double under_disc(const Surface& s, V l, double angle, int n) {
   const V t = across(l), b = cross(l, t), p = across(s.n), q = cross(s.n, p);
@@ -133,7 +139,7 @@ inline double under_disc(const Surface& s, V l, double angle, int n) {
     if (dot(s.n, w) <= 0) return;
     const V h = unit(s.v + w);
     const double nh = dot(s.n, h);
-    sum += answer(s, w).mirrored / (by_disc + height(nh, s.a) * nh / (4 * dot(s.v, h)));
+    sum += answer(s, w) / (by_disc + height(nh, s.a) * nh / (4 * dot(s.v, h)));
   };
   for (int i = 0; i < n; ++i)
     for (int j = 0; j < n; ++j) {

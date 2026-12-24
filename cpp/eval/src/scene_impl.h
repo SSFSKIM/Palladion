@@ -172,14 +172,19 @@ struct TrackEval {
 struct KernelInfo {
   ir::Hash hash;
   std::array<std::uint32_t, 3> outputs{};  // x, y, z in the kernel's graph
-  /// The kernel's Time and Read leaves in node order: kTimeLeaf, or kReadLeaf | the
-  /// read's index in the scene (C3 AD6); in the kernel its index is its place here.
+  /// The kernel's Time and Read leaves in node order: kTimeLeaf, kReadLeaf | the
+  /// read's index in the scene (C3 AD6), or the output of `values` it is; in the kernel a
+  /// Read's index is its place here.
   std::vector<std::uint32_t> leaves;
+  /// What the surface reads of tables at one place for all of it, which its kernel has as Reads.
+  std::shared_ptr<const Program> values;  // null where there is none
   std::uint32_t u_samples = 0, v_samples = 0;
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
 };
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;
 inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
+/// The values of the kernel's leaves at the instant `time` with the scene's `reads` there.
+std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads);
 
 class FormulaTable;  // formulas.h
 
@@ -217,6 +222,7 @@ struct NodePrep {
   NodeGeometry geometry;
   Bounds local_bounds;
   const S::PathData* path_data = nullptr;  // a PathResource's points, for box reads
+  double widest = 1;                       // how much wider than its StrokeWidth its stroke gets (path_ops.h widest)
   const S::MeshData* mesh = nullptr;       // a mesh Surface's, for box reads
   // A ParametricCurve: sampled at evaluation, at the tolerance its world transform
   // gives (scene.cpp). One that does not vary with time keeps its samplings, one
@@ -268,6 +274,7 @@ struct NodePrep {
   bool expr_path_time = false;  // its points read time, themselves or through a read (K1.e)
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
+  std::vector<std::uint32_t> surface_reads;  // the Read leaves its expressions reach
   bool surface_varies = false;
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
@@ -408,6 +415,10 @@ struct NodePrep {
   S::Part part = S::Part::Content;
   S::MaskKind mask_kind = S::MaskKind::Alpha;
   bool picture = false, isolate = false;
+  /// A Group that isolates: its Opacity, and what reaches it from above, fades its picture and not each draw of it.
+  /// `mixes`: something under it, in no other group that isolates, blends in a mode that isolating it changes: any but
+  /// Normal, and Plus, which covers nothing, so its light adds to what lies below the group as well.
+  bool fades = false, mixes = false;
   std::int32_t clip = -1, mask = -1;
   S::BlendMode draw_blend() const { return picture ? S::BlendMode::Normal : blend; }
 
@@ -603,7 +614,7 @@ class PlacedMemo {
   void set_cap(std::size_t cap) { cap_ = cap; }
   /// A path's bytes as the cap counts them.
   static std::size_t bytes_of(const EvaluatedPath& p) {
-    return sizeof(EvaluatedPath) + p.verbs.size() + p.points.size() * sizeof(double);
+    return sizeof(EvaluatedPath) + p.verbs.size() + (p.points.size() + p.widths.size()) * sizeof(double);
   }
 
  private:

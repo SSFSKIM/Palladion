@@ -618,9 +618,9 @@ TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) 
     draw.model = {identity};
     b.draw3(draw);  // same mesh, different draw: not part of the change
     draw.model.assign(3, identity);
-    draw.model[0][12] = -3.5f;
-    draw.model[1][12] = -1;
-    draw.model[2][12] = 2.5f;
+    draw.model[0].at[0] = -3.5f;
+    draw.model[1].at[0] = -1;
+    draw.model[2].at[0] = 2.5f;
     b.draw3(draw);
     b.overlay_step({});
     const auto desc = b.finish();
@@ -756,7 +756,7 @@ TEST(View3dRecord, CrowdsFallBackToRectanglesOrUnderAMovingCameraToTheWholeFrame
     draw.model = {slant};
     for (U i = 0; i < still; ++i) b.draw3(draw);
     draw.model.assign(3, slant);
-    draw.model[1][12] = .01f;
+    draw.model[1].at[0] = .01f;
     for (U i = 0; i < movers; ++i) b.draw3(draw);
     b.overlay_step({});
     regions::Producers data;
@@ -1026,9 +1026,9 @@ TEST(CapacityForecast, ColdEdgesDoNotPayTwiceForTheSameDeepStack) {
 
 TEST(CapacityForecast, OnlyCurrentOverTargetTicketsConsumeSlotBudget) {
   // At 100 us the smaller queues get 57, 8 and 1 cold tickets. There
-  // is room for those and the short lists' 7200 after the two pixel
+  // is room for those and the short lists' 14400 after the two pixel
   // planes but no large ticket.
-  PoolLimits limits{57600, (57600 + 66 + 7200) * 8, 100'000'000, 65535, true};
+  PoolLimits limits{57600, (57600 + 66 + 14400) * 8, 100'000'000, 65535, true};
   const PoolLimits::Records counts{100, 3600, 0, 0, 0, 97};
   EXPECT_EQ(limits.active_pages()[3], 0u);
   EXPECT_TRUE(limits.fit(counts));  // the old 97 is ignored
@@ -1046,12 +1046,12 @@ TEST(CapacityForecast, OnePageComesFromTheActualDispatchAndTheSlotsAreJointlyBou
   EXPECT_EQ(caps[0], 32768u);
   EXPECT_EQ(caps[1], 16384u);
   EXPECT_EQ(bounds.active_pages()[1], 693u);
-  EXPECT_TRUE(bounds.fit({32768, 16384, 32800, 30000, 1, 1}));
+  EXPECT_TRUE(bounds.fit({32768, 16384, 32800, 26000, 1, 1}));
   EXPECT_FALSE(bounds.fit({32769, 16384}));
   EXPECT_FALSE(bounds.fit({32768, 16385}));
   EXPECT_FALSE(bounds.fit({32768, 16384, 32800, 35000, 1, 1}));
-  // Unspecified roles still use space: 1800 + 113 + 8 + 1 cold tickets, and the short lists' 7200.
-  bounds.slot_bytes = (57600 + 1922 + 7200) * 8;
+  // Unspecified roles still use space: 1800 + 113 + 8 + 1 cold tickets, and the short lists' 14400.
+  bounds.slot_bytes = (57600 + 1922 + 14400) * 8;
   EXPECT_TRUE(bounds.fit({100}));
   --bounds.slot_bytes;
   EXPECT_FALSE(bounds.fit({100}));
@@ -1133,9 +1133,9 @@ TEST(View3dRecord, DeepColourChecksTheBackOfTheStackAndEveryOpeningId) {
   const auto shot = testing::deep_colour(w, h);
   ASSERT_FALSE(scene::validate_description(*shot.frame, 8).has_errors());
   ASSERT_EQ(scene::scene3_steps(*shot.frame), 1u);
-  auto draws = shot.frame->scene3->draws;
+  auto draws = shot.frame->scene3->runs.front().run->draws;
   ASSERT_EQ(draws.size(), 64u);
-  std::ranges::sort(draws, std::greater{}, [](const auto& d) { return d.model.front()[14]; });
+  std::ranges::sort(draws, std::greater{}, [](const auto& d) { return d.model.front().at[2]; });
   ASSERT_EQ(draws.front().entity, 16u);
   // Independent serial reference for the actual materials, rounded at Y10.
   float rgb[3]{}, t = 1;
@@ -1433,7 +1433,9 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       // data must not pass as ours, even with identical colour sections.
       auto changed = std::make_shared<scene::FrameDescription>(*desc);
       auto scene3 = std::make_shared<scene::Scene3>(*desc->scene3);
-      ++scene3->draws.at(0).entity;
+      auto draws = scene3->runs.front().run->draws;
+      ++draws.at(0).entity;
+      scene3->runs.front().run = scene::make_run3(std::move(draws));
       changed->scene3 = scene3;
       const regions::FrameContext wrong(changed, s, resources, frame->producers);
       auto mismatched = ctx;

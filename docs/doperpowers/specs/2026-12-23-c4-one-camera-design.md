@@ -1,6 +1,6 @@
 # One camera for everything
 
-> **Parent:** [Phase 1](2026-12-05-phase1-studio-visual-core.md), child `C4`, its aim of 2026-12-23. Status: **proposed**, third draft, after `C3`, the Phase 1 writer, `C5-3d-content`, `render-research` and `cinematic-2d` read the others. No objection is open. A prototype outside the engine draws rules 1, 4, 5, 7 and 9; nothing is built in the engine. The study's shot, which the owner judges, can change any of it.
+> **Parent:** [Phase 1](2026-12-05-phase1-studio-visual-core.md), child `C4`, its aim of 2026-12-23. Status: **to be built**; the owner chose it whole on 2026-12-24 ("All four": camera and lens first, then motion blur, then light above white and the finish) after seeing the study's shot. `C3`, the Phase 1 writer, `C5-3d-content`, `render-research` and `cinematic-2d` read the drafts, and no objection is open. How the engine holds and draws layers is [a page of its own](2026-12-24-c4-world-layers-engine-design.md). A prototype outside the engine draws rules 1, 4, 5, 7 and 9.
 
 ## The picture
 
@@ -23,7 +23,7 @@ The names are `C3`'s (2026-12-23). `distance` and not `depth`, which in Manim is
 
 ## The rules
 
-**1. A layer keeps the look it was drawn with.** An author lays everything out in the frame's 8 units, as now, and gives a layer a depth. Seen from the camera it was laid out for, the picture is the same with depths and without; a layer twice as far away is a plane twice as large. So depth never disturbs a composition. The camera meant is the opening one, or the one at a moment the author names, so that a later composition is laid out like the first. This distance is where the layer is laid out: a constant, and the only thing that sets its scale. **Moving a thing to another distance is a movement:** it keeps its true size, so it grows, softens and passes others. What an author measures (`get_center`, `width`, `next_to`) stays in the layout's numbers, whatever the camera does. *(Rejected: true sizes, where a layer shrinks as its depth grows and the layout is redone for every depth.)*
+**1. A layer keeps the look it was drawn with.** An author lays everything out in the frame's 8 units, as now, and gives a layer a depth. Seen from the camera it was laid out for, everything has the place and the size it has without depths; a layer twice as far away is a plane twice as large. (What is half transparent looks lighter, since layers mix as light.) So depth never disturbs a composition. The camera meant is the opening one, or the one at a moment the author names, so that a later composition is laid out like the first. This distance is where the layer is laid out: a constant, and the only thing that sets its scale. **Moving a thing to another distance is a movement:** it keeps its true size, so it grows, softens and passes others. What an author measures (`get_center`, `width`, `next_to`) stays in the layout's numbers, whatever the camera does. *(Rejected: true sizes, where a layer shrinks as its depth grows and the layout is redone for every depth.)*
 
 **2. A thing with a distance is in the world. A thing without one is flat:** drawn over the world, sharp, in its authored colours, and moved by `camera.frame` alone. That is every drawing of today, in 2D scenes and over 3D, and adding a 3D object to a scene changes nothing about the others. What is also fixed to the frame, as a caption is, does not follow `camera.frame` either. **Passing from one to another during a film never jumps:** at that moment the thing keeps its place and size on the screen, and from then on it follows what it now belongs to. So `fix_in_frame()` after a play takes what the camera sees then, and `at_distance` after a play is laid out for the camera of that moment. Only its softness, and what stands before it, change at once.
 
@@ -40,7 +40,7 @@ The names are `C3`'s (2026-12-23). `distance` and not `depth`, which in Manim is
 
 **7. The shutter, then the lens, layer by layer.** A layer is added up over the instants of the shutter as it and the camera move, in as many instants as it moves pixels; that picture is blurred by the lens as it stands in the middle of the shutter; then the layers are combined. Two shapes that must stay joined while they move belong in one layer. The shutter is a choice per layer: a drawing held on twos does not move inside it, and *Spider-Verse* and *Wish* used little or no blur on drawn figures. In place of blur a layer may split its colours apart, by its speed or its softness; built after the shutter and lens themselves.
 
-**8. A layer the camera comes close to grows, softens and fades out** over the last stretch before the lens, by default from 1 unit to half a unit away. It never vanishes from one frame to the next.
+**8. A layer the camera comes close to grows, softens and fades out** over the last stretch before the lens, from a twentieth to a fortieth of the camera's `frame_distance` (1 unit to half a unit by default). It never vanishes from one frame to the next.
 
 **9. 3D is in the same space, and what covers what is exact.** A layer stands on the plane that faces the camera it was laid out for. When the camera turns, it keeps facing the camera, as a painted tree does, or stays and is seen at an angle; the first is the default.
 
@@ -66,10 +66,10 @@ The names are `C3`'s (2026-12-23). `distance` and not `depth`, which in Manim is
 
 ## What the shot showed
 
-Shot 3 of `cinematic-2d`'s four (a square in Syene at noon: 70 drawn layers, a run of 13 metres through them, a 3D well with drawn hands on its rim), drawn by the prototype in [`spikes/c4-camera`](../../../spikes/c4-camera/README.md), whole and with each part left out; and shot 2, a lamp at night, for the light. The owner judges them in `cinematic-2d`'s set. What is an engineering result already:
+Shot 3 of `cinematic-2d`'s four (a square in Syene at noon: 70 drawn layers, a run of 13 metres through them, a 3D well with drawn hands on its rim), drawn by the prototype in [`spikes/c4-camera`](../../../spikes/c4-camera/README.md), whole and with each part left out; and shot 2, a lamp at night, for the light. The owner saw them in `cinematic-2d`'s set. What is an engineering result:
 
 - **The draughtsman's layers landed on the camera without a change,** each given by a distance, a scale and the pixel at the world's origin. Layers moved by hand give the same movement, so the camera's gain is the work saved and the shared space with 3D, and the visible gain comes from the lens.
-- **Drawn figures stay sharp under the shutter by default; scenery blurs.** The blur ate a flying bird's outline and a child's face. An author may choose otherwise for any layer (rule 7).
+- **Drawn figures stay sharp under the shutter by default; scenery blurs** (told to the owner with the question, who had no objection). The blur ate a flying bird's outline and a child's face. An author may choose otherwise for any layer (rule 7).
 - **Layers seen through the camera mix as light.** Mixed as displayed values, a dark leaf out of focus spreads far over the bright square behind it; as light it is thin at its edge, as through a lens. Between sharp layers no difference was seen. Text and diagrams, which are flat, keep today's mixing.
 - **How light above white reaches a screen.** Holding the hue and paling it turned a flame white. Each channel bending towards the peak by itself, after a small part of the excess runs over into the others, takes a flame from orange through yellow to white and paper to white. Colours up to white pass unchanged on either screen.
 - **Glow needs true brightness.** A flame painted at 8 times white gave almost none, at 70 times a lamp's. So the guide must tell authors to give a light its brightness, and leave the glow to the finish.
@@ -89,9 +89,6 @@ Shot 3 of `cinematic-2d`'s four (a square in Syene at noon: 70 drawn layers, a r
 
 | | |
 |---|---|
-| Which node carries the two properties, the constant distance and the movable one; refused under a clip, a mask or an isolated group | the schema's owner, a number of its own after `C3`'s 46, once `C3` and `C4` have the shape |
-| Which layers does the shutter blur by default? Flat 2D is sharp and finished 3D is blurred, by the owner's rulings; this lies between. The proposal: scenery yes, drawn figures no | the owner, on the shot: all, scenery alone, none |
 | A lamp for layers: from their distances, the shadow one throws on the next is one more read of its kept blur, by `cinematic-2d`'s derivation | `light-transport`, with these distances |
 | Haze that thickens with distance: one colour and one length for the scene | step 1, if the shot shows its worth |
-| How much each rule is worth to the eye | the owner, on the shot |
 | A camera that breathes like a held one | later, an animation helper |

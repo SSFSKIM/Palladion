@@ -1,6 +1,7 @@
 #include "palladion/render/view3d/surfaces.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -69,7 +70,7 @@ std::span<const U> front_of(const Context& c) { return data_of(c.frame).front(c.
 // The records of the pixels' other surfaces: three a pixel at most.
 Bytes rest_records(const SizeContext& c) {
   const Bytes pixels = Bytes(c.width) * c.height;
-  return std::min(3 * pixels, c.learned[0].value_or(std::max<Bytes>(1, pixels / 8)));
+  return std::min(3 * pixels, c.learned[0].value_or(first_rest(pixels)));
 }
 
 Sizes sizes(const SizeContext& c, Of of) {
@@ -140,6 +141,10 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 
 }  // namespace
 
+std::uint64_t first_room(std::uint64_t pixels, std::uint32_t part, std::uint32_t along) {
+  return std::max<Bytes>({1, pixels / part, Bytes(along * std::sqrt(double(pixels)))});
+}
+
 std::vector<std::uint32_t> chunk_draws(const FrameData& f) {
   const auto& ids = f.triangle_ids();
   std::vector<U> out{ids.bits};
@@ -155,7 +160,7 @@ void add_kind(Registry& r, std::string id, Grid grid, Reuse reuse, bool wide = f
   NodeKind k;
   k.id = std::move(id);
   k.stage = Stage::Data;
-  k.inputs = view->inputs;
+  k.inputs = {view->inputs.at(0)};  // no pictures of cards
   k.params = view->params;
   Raster raster;
   raster.grid = grid;
@@ -192,6 +197,10 @@ void register_surfaces_kind(Registry& r) {
   const auto texture = [](const char* name, gpu::Format format, const char* defined_by) {
     return Component{name, gpu::SlotKind::Texture, format, gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc, 0, gpu::Memory::Scratch, defined_by};
   };
+  // `rest` lies in the order that the GPU's threads come in, which differs from run to run. So a form that keeps something
+  // under Surface::index declares graph::Form::lies_as_inputs, and nothing kept from frame to frame may hold such an index
+  // without the surfaces themselves beside it, as the sky's key views do. Lamps' shares or a still view that are to be kept
+  // some day need places that follow from the picture alone first.
   require(r.add_form({kSurfacesForm,
                       {texture("k", gpu::Format::RG32Uint, ""), texture("s", gpu::Format::RG32Uint, "k"), texture("more", gpu::Format::R32Uint, "k"),
                        {"rest", gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, 16, gpu::Memory::Scratch, "k"}},

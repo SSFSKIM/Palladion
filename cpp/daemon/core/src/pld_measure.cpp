@@ -1,4 +1,4 @@
-// pld-measure: the `measure` job without the daemon (C1 K3.i), for the typesetting tool's
+// pld-measure: the `measure` job, and those of vector.h, without the daemon (C1 K3.i), for the typesetting tool's
 // provider (palladion.glyphs.structure.TypesetToolProvider, through palladion.client.tool).
 //
 //   pld-measure [--outlines] < REQUEST
@@ -17,10 +17,17 @@
 //     writes it (the bytes its signature hashes and its rectangle flag reads), its transform
 //     a b c d e f], for evidence over a corpus.
 //
-// Exits 2, writing nothing to stdout, when the input is not a MeasureRequest; 1, naming why
+//   pld-measure --job import_svg|trace_picture|shape < ASK
+//
+// One of the jobs of vector.h, by the function the daemon runs. ASK is a payload and its resources:
+// the payload's length and the number of resources, 4 bytes little-endian each, each resource's
+// length in 8 bytes, then the payload and the resources. The reply comes in the same form.
+//
+// Exits 2, writing nothing to stdout, when the input is not a request; 1, naming why
 // on stderr, when the job would fail: the library refuses the batch or returns a structure
 // the job refuses, or a structured reply passes what one daemon message can carry (refused
 // at the same item as the job refuses it, so the two never answer differently).
+#include <signal.h>
 #include <unistd.h>
 
 #include <charconv>
@@ -31,41 +38,19 @@
 #include <cstring>
 #include <exception>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
+#include "palladion/daemon/core/alone.h"
 #include "palladion/daemon/core/measure.h"
+#include "palladion/daemon/core/vector.h"
 #include "palladion/daemon/ipc/wire.h"
 #include "palladion_typeset.h"
 
 namespace {
 
 using namespace palladion::daemon;
-
-bool read_all(int fd, std::vector<std::uint8_t>& out) {
-  std::uint8_t buf[1 << 16];
-  for (;;) {
-    const ssize_t n = ::read(fd, buf, sizeof buf);
-    if (n == 0) return true;
-    if (n < 0) {
-      if (errno == EINTR) continue;
-      return false;
-    }
-    out.insert(out.end(), buf, buf + n);
-  }
-}
-
-bool write_all(const void* data, std::size_t size) {
-  const auto* p = static_cast<const std::uint8_t*>(data);
-  while (size > 0) {
-    const ssize_t n = ::write(STDOUT_FILENO, p, size);
-    if (n < 0 && errno == EINTR) continue;
-    if (n <= 0) return false;
-    p += n;
-    size -= static_cast<std::size_t>(n);
-  }
-  return true;
-}
 
 void put_json_string(std::string& out, const std::string& s) {
   out += '"';
@@ -151,6 +136,40 @@ std::string faces_line(const std::vector<std::optional<std::vector<ItemFace>>>& 
   return out;
 }
 
+int run_job(const char* name) {
+  JobRegistry registry;
+  register_vector_jobs(registry);
+  const JobRegistry::Job* job = registry.find(name);
+  if (!job) {
+    std::fprintf(stderr, "pld-measure: no job %s\n", name);
+    return 2;
+  }
+  Bytes in;
+  if (!read_all(STDIN_FILENO, in)) {
+    std::fprintf(stderr, "pld-measure: cannot read the request: %s\n", std::strerror(errno));
+    return 2;
+  }
+  const std::vector<Bytes> parts = read_ask(in);
+  if (parts.empty() || !job->verify(parts[0])) {
+    std::fprintf(stderr, "pld-measure: stdin is not a request for %s\n", name);
+    return 2;
+  }
+  try {
+    const Roots roots;
+    const JobReply reply = job->run(JobRequest{name, roots, parts[0], std::span(parts).subspan(1), {}});
+    bool written = write_all(STDOUT_FILENO, ask_head(reply.payload, reply.resources)) && write_all(STDOUT_FILENO, reply.payload);
+    for (const Bytes& r : reply.resources) written = written && write_all(STDOUT_FILENO, r);
+    if (!written) {
+      std::fprintf(stderr, "pld-measure: cannot write the reply: %s\n", std::strerror(errno));
+      return 1;
+    }
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "%s\n", e.what());
+    return 1;
+  }
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -158,9 +177,12 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "pld-measure: %s\n", why.c_str());
     return 1;
   }
+  if (argc == 3 && std::strcmp(argv[1], kAloneOption) == 0) return run_vector_job_alone(argv[2]);
+  ::signal(SIGPIPE, SIG_IGN);  // a job's own process may end before it has read its request
+  if (argc == 3 && std::strcmp(argv[1], "--job") == 0) return run_job(argv[2]);
   const bool outlines = argc == 2 && std::strcmp(argv[1], "--outlines") == 0;
   if (argc > 2 || (argc == 2 && !outlines)) {
-    std::fprintf(stderr, "usage: pld-measure [--outlines] < MeasureRequest\n");
+    std::fprintf(stderr, "usage: pld-measure [--outlines] < MeasureRequest\n       pld-measure --job import_svg|trace_picture|shape < ASK\n");
     return 2;
   }
   std::vector<std::uint8_t> request;
@@ -203,8 +225,8 @@ int main(int argc, char** argv) {
     const std::uint8_t prefix[4] = {static_cast<std::uint8_t>(size), static_cast<std::uint8_t>(size >> 8),
                                     static_cast<std::uint8_t>(size >> 16), static_cast<std::uint8_t>(size >> 24)};
     const std::string line = faces_line(faces, outlines);
-    if (!write_all(prefix, sizeof prefix) || !write_all(reply.data(), reply.size()) ||
-        !write_all(line.data(), line.size())) {
+    if (!write_all(STDOUT_FILENO, prefix) || !write_all(STDOUT_FILENO, reply) ||
+        !write_all(STDOUT_FILENO, {reinterpret_cast<const std::uint8_t*>(line.data()), line.size()})) {
       std::fprintf(stderr, "pld-measure: cannot write the reply: %s\n", std::strerror(errno));
       return 1;
     }

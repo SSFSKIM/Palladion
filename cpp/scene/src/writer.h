@@ -214,11 +214,14 @@ struct Clock {
 /// The geometry memo's key of the step's path at instant t (worker.cpp), its live reads taken first by the caller.
 ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::EvalStep& step, std::int64_t t);
 
+class LayerRule;
+
 /// What the worker lends one frame's writer.
 struct FrameContext {
   std::int64_t frame = 0;          // for a defect's message
   std::uint32_t steps = 0;
   Resident* resident = nullptr;    // the generation the frame reads (run()'s pin holds it)
+  std::span<Stretch3> held3;       // D21: per part of the 3D objects, the worker's last run that frames share; empty: none
   const Scene* resident_view = nullptr;  // the worker's ResidentView: how the writer reads the resident scene
   std::span<Kept* const> kept;     // per shutter step of the frame (one when the frame holds)
   std::span<KeptPicture> pictures;  // by picture_slot; empty: none kept
@@ -245,7 +248,11 @@ struct FrameContext {
   /// Under the self-check: the full evaluation at each scene's instant, which every exact world made on
   /// demand is compared with bit for bit (D19); empty, each is evaluated when needed.
   std::span<const EvaluatedScene> full;
+  LayerRule* layers = nullptr;  // layered() will be asked for
 };
+
+/// The groups as a step holds them.
+std::vector<DrawGroup> listed(const std::vector<S::DrawGroup>& groups);
 
 /// Moves the frame's scene to shutter step k's instant and returns it (M3d): the writer calls it for
 /// k = 0, 1, ... in order, and reads a step's scene only until it asks for the next one, so the worker
@@ -265,6 +272,8 @@ class Writer {
   /// ctx.resident (a worker's detail::ResidentHold; the opened scene alone for the oracle, which
   /// reads no generation).
   std::shared_ptr<FrameDescription> run(std::shared_ptr<const void> pin);
+  /// run()'s frame `d` with its kept layers in place of their draws (layers.h); null where it has none.
+  std::shared_ptr<const FrameDescription> layered(const std::shared_ptr<const FrameDescription>& d) const;
   /// The curves a draw of run() read while they were incomplete: (node, Flicks), in the order the
   /// snapshot names them.
   const std::vector<std::pair<std::uint32_t, std::int64_t>>& unresolved() const { return unresolved_; }
@@ -272,21 +281,10 @@ class Writer {
   /// parallel to it: read from the scene of that shutter step while it was the frame's (a held
   /// frame's one scene).
   const std::vector<eval::EvaluatedPath::Refusal>& refusals() const { return refusals_; }
-  /// Of the frame that run() gave: the node of each draw of its 3D section, and where its space's origin is in the world.
-  std::vector<std::uint32_t> draw_nodes() const {
-    std::vector<std::uint32_t> out;
-    for (const Placed3& p : placed3_)
-      if (!p.card) out.push_back(p.node);
-    return out;
-  }
+  /// Of the frame that run() gave: each draw of its 3D section, none in a scene without a light from all round; and where
+  /// its space's origin is in the world.
+  const std::vector<Drawn3>& drawn() const { return drawn_; }
   const std::array<double, 3>& origin() const { return origin_; }
-  /// And, by draw, what holds it in its own space at every step.
-  std::vector<eval::Bounds> draw_boxes() const {
-    std::vector<eval::Bounds> out;
-    for (const Placed3& p : placed3_)
-      if (!p.card) out.push_back(p.box);
-    return out;
-  }
   /// Whether every overlay draw's transform and scene map is finite (validate_snapshot's rule).
   bool overlay_finite() const { return finite_; }
   /// Whether every value of an effect is a finite number.
@@ -440,11 +438,18 @@ class Writer {
   template <class T>
   const T& realize(Slot<T>& slot, std::unique_ptr<T> made, std::uint64_t draws, std::uint64_t paths);
 
-  /// Tier 1 at the frame's instant (the first step's scene): its draws and cards, their
-  /// transforms per step to come (sections_at), as is the light; tier1() seals them once every step is taken.
+  /// Tier 1 at the frame's instant (the first step's scene): the runs it shares with other frames, its own runs' draws
+  /// and its cards, the transforms of those per step to come (sections_at), as is the light; tier1() makes its runs
+  /// and seals the cards once every step is taken.
   void tier1_first();
   std::shared_ptr<const Scene3> tier1();
   std::optional<Draw3> draw3d(std::uint32_t i);
+  /// Part x of the 3D objects as frames share it, where nothing of it changes over this one's instants (D21); null
+  /// where the frame writes it.
+  const Stretch3* shared_run3(std::uint32_t x);
+  Pose pose(const Scene& sc, std::uint32_t i) const;
+  /// The kernel's parameters of node i at scene `sc`, appended to `out`.
+  void kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& out) const;
   std::shared_ptr<const StopList> kept_list(std::shared_ptr<const StopList> list);
   std::optional<Card> card(std::uint32_t root);
   std::shared_ptr<const View> view(const Scene3& scene3) const;
@@ -462,6 +467,8 @@ class Writer {
   std::vector<DrawGroup> groups_of(std::span<const Kept::Piece> pieces, const Scene& sc) const;
   /// The oracle's overlay of scene k (FrameContext::oracle).
   std::shared_ptr<const OverlayStep> oracle_step(std::size_t k);
+  /// layered_'s step k, from steps_'s.
+  void layer(std::size_t k);
   /// Overlay step k (a held resident overlay's one step at k = 0), into steps_.
   void overlay_at(std::size_t k);
   /// The frame's overlay steps from steps_, collapsed to one where they are all equal.
@@ -515,23 +522,33 @@ class Writer {
   std::vector<eval::EvaluatedPath::Refusal> refusals_;  // parallel to unresolved_
   // The frame's sections, taken step by step (run()).
   std::vector<std::shared_ptr<const OverlayStep>> steps_;
+  std::vector<std::shared_ptr<const OverlayStep>> layered_;  // with FrameContext::layers, per step: the same with layers, or null
   std::size_t overlay_first_ = 0;  // unresolved_ before the overlay's first step
   bool overlay_held_ = false;      // a resident overlay with no header: one step
-  std::shared_ptr<Scene3> scene3_;
-  struct Placed3 {  // a Tier-1 draw's or card's transform per step
-    std::uint32_t node = 0;
-    bool card = false;
-    std::size_t index = 0;  // in scene3_'s draws or cards
-    std::vector<Mat4> per_step;
-    eval::Bounds box;
+  std::shared_ptr<Scene3> scene3_;  // null while nothing 3D shows
+  struct Run {                      // the frame's runs in order: one it shares, or its own, whose draws are
+    std::shared_ptr<const Run3> shared;
+    BlockArray<Draw3> draws;
+    BlockArray<Hash> leaves;
+    const std::vector<Drawn3>* drawn = nullptr;  // of one it shares, where boxes_: the worker's Stretch3's
   };
-  std::vector<Placed3> placed3_;
-  struct Kernel3 {  // a kernel draw's parameters per step
-    std::uint32_t node = 0;
-    std::size_t draw = 0;
-    std::vector<std::vector<float>> slices;
+  std::vector<Run> runs3_;
+  std::vector<std::uint32_t> own3_;  // the nodes of the frame's own draws, run after run
+  std::vector<Pose> poses3_;         // and their poses, step after step, each in that order
+  bool boxes_ = false;               // whether the scene has a light from all round, which asks for drawn_
+  std::vector<eval::Bounds> boxes3_;  // where so: what holds each of own3_ in its own space over the steps so far
+  std::vector<Drawn3> drawn_;
+  struct Kernel3 {  // the parameters of an own draw that is a kernel, step after step
+    std::uint32_t node = 0, run = 0, draw = 0;
+    std::vector<float> params;
   };
   std::vector<Kernel3> kernels3_;
+  struct Placed {  // a card's transform per step
+    std::uint32_t node = 0;
+    std::vector<Mat4> per_step;
+    bool still = false;  // Card::still, with FrameContext::layers
+  };
+  std::vector<Placed> cards3_;  // parallel to scene3_'s cards
   std::vector<CameraStep> camera_steps_;
   float exposure_ = 0;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the frame's instant

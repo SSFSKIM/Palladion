@@ -33,6 +33,7 @@ def generate(old, out):
     # local to this directory; use the same sources for the depth and half helpers.
     (out / "palladion").mkdir(exist_ok=True)
     emit("palladion/msaa", (old / "../common/palladion/msaa.slang").read_text())
+    emit("palladion/mirrored", (old / "../common/palladion/mirrored.slang").read_text())
     emit("half16", (old / "half16.slang").read_text())
     for name in ("depth", "card_map"):
         emit("tier1_" + name, read(name))
@@ -94,21 +95,17 @@ uint coverAt(uint triangle, float4 pos) {
 }
 
 // A fragment's premultiplied colour:""")
-    geom = replace(geom, """    float alpha = d.base.a;
-    d.base.rgb = surfaceColour(d, i.value);
-""", """    d.base.rgb = surfaceColour(d, i.value);
-    wearAt(d, i);
-    float alpha = d.base.a;
-""")
+    worn = ("    d.base.rgb = surfaceColour(d, i.value);\n", "    d.base.rgb = surfaceColour(d, i.value);\n    wearAt(d, i);\n")
+    geom = replace(geom, *worn)
     emit("tier1_geometry", geom.replace("i.draw", "gScene.draw"))
     # The one shading model, for kernels: from its first function to where fragments begin.
     model = geom[geom.index("[ForceInline]\nfloat ggxD"):geom.index("// What the images on the draw")]
-    emit("shading", "#pragma once\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
+    emit("shading", "#pragma once\n#include \"palladion/mirrored.slang\"\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
     for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "corners", "images", "surface_image"):
         emit(name, (here / f"{name}.slang").read_text())
-    opaque = replace(read("opaque"), "    d.base.rgb = surfaceColour(d, i.value);\n", "    d.base.rgb = surfaceColour(d, i.value);\n    wearAt(d, i);\n")
+    opaque = replace(read("opaque"), *worn)
     opaque = opaque.replace("i.draw", "gScene.draw") + """
 struct CutOut {
     float4 color : SV_Target0;
@@ -233,6 +230,17 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     emit("view_shade", ids + "#define VIEW_RESOLVE\n" + shallow)
     emit("view_shaded_lists", ids + "#define VIEW_RESOLVE\n" + lists)
     emit("view_opaque_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
+    # The same where some of the surfaces are opaque tiles of cards' pictures, and what draws those and the others.
+    emit("view_shade_cards", ids + "#define VIEW_CARDS\n#define VIEW_RESOLVE\n" + shallow)
+    layout = here / "../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"
+    emit("layer_layout", layout.read_text())
+    emit("coverage2d_layer", replace((here / "../coverage2d/coverage2d_layer.slang").read_text(),
+                                     '"../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"', '"layer_layout.slang"'))
+    emit("card_picture", (here / "card_picture.slang").read_text())
+    emit("flat_walk", (here / "flat_walk.slang").read_text())
+    emit("sort_cards", (here / "sort_cards.slang").read_text())
+    tiles = (here / "card_tiles.slang").read_text()
+    emit("view_card_ids", tiles)
     # The same two over a view's surfaces and lamps' light (lit.slang).
     emit("view_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n" + shallow)
     emit("view_opaque_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)

@@ -118,12 +118,13 @@ inline float tolerance(U height) { return 4 * float(height) / 2160; }  // px bet
 bool one_light(const void* frame);
 // Whether the views have a layer of transparent surfaces and cards.
 inline bool has_layer(const scene::Scene3& s) {
-  return !s.cards.empty() || std::ranges::any_of(s.draws, [](const scene::Draw3& d) { return d.translucent; });
+  return !s.cards.empty() || std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
 }
 // Whether some transparent surface or card is display-referred.
 bool display_glass(const void* frame);
 // Whether a surface given as a formula has another shape at another step.
 bool changes(const scene::Draw3&);
+std::uint64_t changing_shapes(const scene::Scene3&);  // how many do
 
 // A view's half of the shutter. Step s stands at (s + 1/2) / steps: of two steps each is in the middle of its half, and of
 // a multiple of four none is, so the first view takes the one after its half's middle and the second the one before. The

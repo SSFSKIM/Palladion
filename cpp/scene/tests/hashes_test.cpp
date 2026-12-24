@@ -12,6 +12,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <random>
 #include <sstream>
 #include <string>
 
@@ -216,8 +217,6 @@ struct World {
   View v = view();
   Scene3 s;
   World() {
-    seal(m);
-    seal(k);
     auto content = std::make_shared<CardContent>();
     content->draws = {a, b};
     content->hash = card_content_hash(content->draws);
@@ -232,7 +231,9 @@ struct World {
     s.lamps[1].value.values = {{{1, 0, 0}, {}, {0.5f, 0.5f, 0.5f}, 20}};
     const Vec3 even = {0.01f, 0.02f, 0.03f};
     s.sky.values = {{even, even, even}};
-    s.draws = {m, k};
+    s.origin = {0.25, -3, 1e6 + 1.0 / 3};
+    s.add(make_run3({m, k}));
+    s.add(make_run3({k}));
     s.cards = {card};
     s.hash = scene3_hash(s);
   }
@@ -300,11 +301,12 @@ Pre draw2_pre(const Draw2& d) {
     for (double v : g.place) p.f64(v);
     p.f64(g.from[0]).f64(g.from[1]).f64(g.to[0]).f64(g.to[1]).f64(g.from_radius).f64(g.to_radius);
   }
-  if (d.picture) {  // blurred 1, tinted 2, inverse 4, pixelated 8
+  if (d.picture) {  // blurred 1, tinted 2, inverse 4, pixelated 8, past its edges 16 across and 64 along; of a blurred one, kept 16
     const PictureUse& u = *d.picture;
     p.hash(u.soft ? ir::blake3(soft_picture_pre(*u.soft).bytes()) : u.image);
-    p.u8(std::uint8_t((u.soft ? 1 : 0) + 2 * u.tinted + 4 * u.inverse + 8 * u.pixelated));
+    p.u8(std::uint8_t((u.soft ? 1 : 0) + 2 * u.tinted + 4 * u.inverse + 8 * u.pixelated + 16 * int(u.wrap_u) + 64 * int(u.wrap_v) + 16 * (u.soft && u.kept != 0)));
     for (double v : u.place) p.f64(v);
+    if (u.kept != 0) p.f32(u.kept);
   }
   return p;
 }
@@ -349,8 +351,9 @@ std::vector<Hash> q_leaves(const std::vector<Draw2>& records) {
   return out;
 }
 
+/// Its parts, then zeros to whole 64-byte blocks, the domain and its length counted in.
 Pre draw3_pre(const Draw3& d) {
-  Pre p("palladion.scene.draw3.v1");
+  Pre p("palladion.scene.draw3.v2");
   p.u8(std::uint8_t(d.kind));
   if (d.kind == Draw3::Kind::Mesh) {
     p.hash(d.mesh);
@@ -361,10 +364,42 @@ Pre draw3_pre(const Draw3& d) {
     p.u32(d.kernel.u_samples).u32(d.kernel.v_samples).f32s(d.kernel.domain);
   }
   p.u64(d.model.size());
-  for (const Mat4& m : d.model) p.f32s(m);
+  for (const Pose& m : d.model) {
+    p.f32s(m.turn);
+    for (double x : m.at) p.f64(x);
+  }
   p.f32s(d.material.base_color).f32(d.material.metalness).f32(d.material.roughness).f32s(d.material.emission);
-  p.u8(d.translucent).u8(std::uint8_t(d.domain)).u8(d.double_sided);
+  p.u8(d.translucent).u8(std::uint8_t(d.domain)).u8(d.double_sided | d.casts_shadows << 1 | bool(d.color_by) << 2);
   if (d.color_by) p.u8(std::uint8_t(d.color_by->value)).f32(d.color_by->low).f32(d.color_by->high).hash(d.color_by->stops->hash).f32(d.color_by->share);
+  while (p.bytes().size() % 64) p.u8(0);
+  return p;
+}
+
+std::vector<Hash> draw3_hashes(const std::vector<Draw3>& draws) {
+  std::vector<Hash> out;
+  for (const Draw3& d : draws) out.push_back(ir::blake3(draw3_pre(d).bytes()));
+  return out;
+}
+
+Pre run3_pre(const std::vector<Hash>& draws) {
+  Pre p("palladion.scene.run3.v1");
+  p.u64(draws.size());
+  for (const Hash& h : draws) p.hash(h);
+  return p;
+}
+
+/// C(domain, leaves): a piece ends with every leaf whose first byte's low seven bits are zero, and with the last.
+Pre pieces_pre(std::string_view domain, const std::vector<Hash>& leaves) {
+  std::vector<Hash> pieces;
+  for (std::size_t at = 0; at < leaves.size();) {
+    Pre piece("palladion.scene.leaf-piece.v1");
+    do piece.hash(leaves[at]);
+    while (leaves[at++].bytes[0] % 128 != 0 && at < leaves.size());
+    pieces.push_back(ir::blake3(piece.bytes()));
+  }
+  Pre p(domain);
+  p.u64(leaves.size()).u64(pieces.size());
+  for (const Hash& h : pieces) p.hash(h);
   return p;
 }
 
@@ -401,6 +436,7 @@ Pre card_pre(const Card& c) {
   p.u64(c.plane.size());
   for (const Mat4& m : c.plane) p.f32s(m);
   p.u8(std::uint8_t(c.domain)).hash(c.content->hash);
+  if (c.still) p.u8(1);
   return p;
 }
 
@@ -413,17 +449,19 @@ Pre view_pre(const View& v) {
 }
 
 Pre scene3_pre(const Scene3& s) {
-  Pre p("palladion.scene.scene3.v2");
+  Pre p("palladion.scene.scene3.v3");
   p.u64(s.lamps.size());
   for (const Lamp& l : s.lamps) {
     const LampValue& v = l.value.values[0];
     p.f32s(v.direction).f32s(v.color).f32(v.strength);
   }
   p.f32s(s.sky.values[0].overhead);
-  std::vector<Hash> draws, cards;
-  for (const Draw3& d : s.draws) draws.push_back(d.leaf);
+  for (double x : s.origin) p.f64(x);
+  std::vector<Draw3> draws;
+  s.each_draw([&](std::uint32_t, const Draw3& d) { draws.push_back(d); });
+  p.hash(ir::blake3(pieces_pre("palladion.scene.draw3-list.v2", draw3_hashes(draws)).bytes()));
+  std::vector<Hash> cards;
   for (const Card& c : s.cards) cards.push_back(c.leaf);
-  p.hash(ir::blake3(leaves_pre("palladion.scene.draw3-list.v1", draws).bytes()));
   p.hash(ir::blake3(leaves_pre("palladion.scene.card-list.v1", cards).bytes()));
   return p;
 }
@@ -452,13 +490,27 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   put("picture-content", picture_content_pre(*w.p.picture->soft->content),
       [&](Bytes* b) { return picture_content_hash(*w.p.picture->soft->content, b); });
   put("stop-list", stop_list_pre(*w.g.gradient->stops), [&](Bytes* b) { return stop_list_hash(*w.g.gradient->stops, b); });
-  put("draw3-mesh", draw3_pre(w.m), [&](Bytes* b) { return draw3_leaf(w.m, b); });
-  put("draw3-kernel", draw3_pre(w.k), [&](Bytes* b) { return draw3_leaf(w.k, b); });
+  Draw3 coloured = w.m;
+  coloured.color_by = ValueColor{S::SurfaceValue::Y, -1, 2, w.g.gradient->stops, 0.5f};
+  coloured.casts_shadows = false;
+  put("draw3-v2-mesh", draw3_pre(w.m), [&](Bytes* b) { return draw3_hash(w.m, b); });
+  put("draw3-v2-kernel", draw3_pre(w.k), [&](Bytes* b) { return draw3_hash(w.k, b); });
+  put("draw3-v2-coloured", draw3_pre(coloured), [&](Bytes* b) { return draw3_hash(coloured, b); });
+  const auto run = draw3_hashes({w.m, w.k, coloured});
+  put("run3-v1", run3_pre(run), [&](Bytes* b) { return run3_hash(run, b); });
+  put("draw3-list-v2", pieces_pre("palladion.scene.draw3-list.v2", numbered(300)), [&](Bytes* b) {
+    PieceList list;
+    list.add(numbered(300));
+    return list.done("palladion.scene.draw3-list.v2", b);
+  });
   put("card-content-v3", leaves_pre("palladion.scene.card-content.v3", q_leaves({w.a, w.b})),
       [&](Bytes* b) { return card_content_hash(w.card.content->draws, b); });
   put("card", card_pre(w.card), [&](Bytes* b) { return card_leaf(w.card, b); });
+  Card still = w.card;
+  still.still = true;
+  put("card-still", card_pre(still), [&](Bytes* b) { return card_leaf(still, b); });
   put("view", view_pre(w.v), [&](Bytes* b) { return view_hash(w.v, b); });
-  put("scene3-v2", scene3_pre(w.s), [&](Bytes* b) { return scene3_hash(w.s, b); });
+  put("scene3-v3", scene3_pre(w.s), [&](Bytes* b) { return scene3_hash(w.s, b); });
   // An overlay step's list over five records (a whole leaf and one past it), and the step's hash
   // with its header and without.
   const std::vector<Draw2> five = {w.b, w.a, w.c, w.a, w.b};
@@ -616,20 +668,75 @@ TEST(SceneHashes, ALookIsInTheFramesDigestAlone) {
   EXPECT_EQ(view_hash(v), w.v.hash);
 }
 
-/// A surface that throws no shadow is another draw; ink throws none and has one form.
+/// A surface that throws no shadow is another draw.
 TEST(SceneHashes, AShadowlessSurfaceIsAnotherDraw) {
   World w;
   Draw3 d = w.m;
   ASSERT_TRUE(d.casts_shadows && d.domain == S::RadiometricDomain::SceneReferred);
   d.casts_shadows = false;
-  EXPECT_NE(draw3_leaf(d), draw3_leaf(w.m));
+  EXPECT_NE(draw3_hash(d), draw3_hash(w.m));
+}
+
+/// C is a function of the flat list: over stretches cut anywhere, with their pieces made or not, leaves that all end a
+/// piece or none that does, and stretches without a leaf.
+TEST(SceneHashes, AListInStretchesHasTheFlatListsHash) {
+  const std::string_view domain = "palladion.scene.draw3-list.v2";
+  std::vector<std::vector<Hash>> lists = {{}, numbered(1), numbered(2000)};
+  lists.push_back(numbered(200));
+  for (Hash& h : lists.back()) h.bytes[0] = 128;  // each ends a piece
+  lists.push_back(numbered(200));
+  for (Hash& h : lists.back()) h.bytes[0] = 1;  // none does
+  std::mt19937 random(7);
+  for (const std::vector<Hash>& leaves : lists) {
+    const Hash want = ir::blake3(pieces_pre(domain, leaves).bytes());
+    for (std::size_t longest : {1, 2, 9, 40, 300, 5000})
+      for (int round = 0; round < 8; ++round) {
+        PieceList list;
+        for (std::size_t at = 0; at < leaves.size();) {
+          const std::size_t n = std::min<std::size_t>(random() % (longest + 1), leaves.size() - at);
+          LeafStretch s;
+          s.leaves.assign(leaves.begin() + std::ptrdiff_t(at), leaves.begin() + std::ptrdiff_t(at + n));
+          if (random() % 2) make_pieces(s);
+          list.add(s);
+          at += n;
+        }
+        ASSERT_EQ(list.done(domain), want) << leaves.size() << " leaves, stretches of up to " << longest;
+      }
+  }
+}
+
+/// How the 3D draws stand in runs is the engine's own affair: no frame's hash tells it, so an edit that moves a border
+/// changes no other frame.
+TEST(SceneHashes, NoHashTellsHowDrawsStandInRuns) {
+  World w;
+  std::vector<Draw3> draws;
+  for (int k = 0; k < 400; ++k) {
+    draws.push_back(k % 3 ? w.m : w.k);
+    draws.back().model = {translation(float(k), 0, -5)};
+  }
+  const auto hash_in = [&](std::size_t longest, std::uint64_t serial) {
+    Scene3 s = w.s;
+    s.runs.clear(), s.draw_count = 0;
+    for (std::size_t at = 0; at < draws.size(); at += longest) {
+      const auto to = std::min(draws.size(), at + longest);
+      s.add(make_run3({draws.begin() + std::ptrdiff_t(at), draws.begin() + std::ptrdiff_t(to)}, {}, nullptr, serial));
+    }
+    return scene3_hash(s);
+  };
+  const Hash one = hash_in(400, 1);
+  for (std::size_t longest : {1, 7, 32, 150, 400}) {
+    EXPECT_EQ(hash_in(longest, 0), one) << longest;
+    EXPECT_EQ(hash_in(longest, 5), one) << longest;
+  }
+  std::swap(draws[3], draws[4]);
+  EXPECT_NE(hash_in(32, 0), one);
 }
 
 /// What is never opaque is another draw than what fades at this frame. No opaque one says it (ir::validate_snapshot).
 TEST(SceneHashes, GlassIsAnotherDrawThanWhatFades) {
   Draw3 d = World().m, glass = d;
   d.translucent = glass.translucent = glass.glass = true;
-  EXPECT_NE(draw3_leaf(d), draw3_leaf(glass));
+  EXPECT_NE(draw3_hash(d), draw3_hash(glass));
 }
 
 /// Every field of an image on a surface makes another draw, and a draw without one is as it was.
@@ -639,11 +746,11 @@ TEST(SceneHashes, AnImageOnASurfaceIsHashedWhole) {
   SurfaceMap m;
   m.image = filled(7), m.to_image = {1, 0, 0, -1, 0, 1};
   d.maps = {m};
-  std::set<Hash> seen{draw3_leaf(w.m), draw3_leaf(d)};
+  std::set<Hash> seen{draw3_hash(w.m), draw3_hash(d)};
   const auto another = [&](auto change) {
     Draw3 x = d;
     change(x, x.maps[0]);
-    EXPECT_TRUE(seen.insert(draw3_leaf(x)).second);
+    EXPECT_TRUE(seen.insert(draw3_hash(x)).second);
   };
   another([](Draw3&, SurfaceMap& s) { s.kind = S::SurfaceMapKind::Emission; });
   another([](Draw3&, SurfaceMap& s) { s.image = filled(8); });

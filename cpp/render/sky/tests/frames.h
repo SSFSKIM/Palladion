@@ -22,7 +22,7 @@ namespace palladion::render::sky::test {
 
 struct FramesAsk {
   std::uint32_t width = 1920, height = 1080, steps = 1;
-  std::string group = group_of(kQualities[0]);  // for both kinds; or "exact.<rays>" (exact.h)
+  std::string group{};  // for all the kinds; the engine's own where empty; or "exact.<rays>" (exact.h)
   std::uint32_t workers = 0, window = 0;        // 0: the engine's
   bool film = false;  // of more steps than one: blurred as a film's frames are, from two views and over half of each
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver;
@@ -50,7 +50,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     auto& s = *preset.settings;
     s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? 180 : s.shutter_angle;
     for (auto& line : preset.class_preferences)
-      if (line->node == kSkyLight || (!many && line->node == kKeyLight)) line->implementations = {ask.group};
+      if (!ask.group.empty() && (line->node == kSkyLight || (!many && (line->node == kSkyNow || line->node == kKeyLight)))) line->implementations = {ask.group};
   }, parts);
   loop::EngineOptions options;
   options.poolThreads = ask.workers;

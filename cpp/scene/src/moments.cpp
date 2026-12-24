@@ -29,6 +29,7 @@ bool alike(const GeometryRef& a, const GeometryRef& b) {
   if (a.kind != b.kind) return false;
   if (a.hash == b.hash) return true;
   return a.kind == GeometryRef::Kind::Generated && a.path->points.size() == b.path->points.size() &&
+         a.path->widths.size() == b.path->widths.size() &&
          std::ranges::equal(a.path->verbs, b.path->verbs);
 }
 bool alike(const std::optional<Stroke>& a, const std::optional<Stroke>& b) {
@@ -39,7 +40,8 @@ bool alike(const Gradient* a, const Gradient* b) {
 }
 bool alike(const PictureUse* a, const PictureUse* b) {
   return !a == !b && (!a || (!a->soft == !b->soft && (a->soft ? a->soft->hash == b->soft->hash : a->image == b->image) &&
-                             a->tinted == b->tinted && a->inverse == b->inverse && a->pixelated == b->pixelated));
+                             a->tinted == b->tinted && a->inverse == b->inverse && a->pixelated == b->pixelated && !a->kept == !b->kept &&
+                             a->wrap_u == b->wrap_u && a->wrap_v == b->wrap_v));
 }
 /// Whether the two are one thing at two moments.
 bool alike(const Draw2& a, const Draw2& b) {
@@ -55,7 +57,9 @@ Draw2 between(const Draw2& a, const Draw2& b, double t) {
     const Path32 &from = *a.geometry.path, &to = *b.geometry.path;
     std::vector<Vec2> points(from.points.size());
     for (std::size_t k = 0; k < points.size(); ++k) points[k] = mix(from.points[k], to.points[k], t);
-    d.geometry = GeometryRef::generated(make_path32({from.verbs.begin(), from.verbs.end()}, points));
+    std::vector<float> widths(from.widths.size());
+    for (std::size_t k = 0; k < widths.size(); ++k) widths[k] = mix(from.widths[k], to.widths[k], t);
+    d.geometry = GeometryRef::generated(make_path32({from.verbs.begin(), from.verbs.end()}, points, widths));
   }
   d.transform = mix(a.transform, b.transform, t);
   if (a.scene_map) d.scene_map = mix(*a.scene_map, *b.scene_map, t);
@@ -180,7 +184,7 @@ std::vector<std::shared_ptr<const OverlayStep>> overlay_moments(const FrameDescr
   if (two.overlay.size() < 2) return two.overlay;
   if (two.overlay.size() != 2) return {};
   const std::shared_ptr<const OverlayStep>&a = two.overlay[0], &b = two.overlay[1];
-  if (a->draws.size() != b->draws.size() || !a->header != !b->header || a->base != b->base ||
+  if (a->draws.size() != b->draws.size() || !a->header != !b->header || a->base != b->base || a->over_scene != b->over_scene ||
       !std::ranges::equal(a->groups, b->groups, [](const DrawGroup& x, const DrawGroup& y) { return alike(x, y); }))
     return {};
   // From one of the two moments to the other is half the shutter.
@@ -218,6 +222,7 @@ std::vector<std::shared_ptr<const OverlayStep>> overlay_moments(const FrameDescr
         if (order[k] != b->draws[k]) order[k] = &made->emplace_back(between(*order[k], *b->draws[k], t));
       step = make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(made)), a}, header);
       if (a->base) step = with_base(std::move(step), *a->base);
+      if (a->over_scene) step = with_over_scene(std::move(step));
     }
     if (!a->groups.empty()) {
       std::vector<DrawGroup> groups = a->groups;

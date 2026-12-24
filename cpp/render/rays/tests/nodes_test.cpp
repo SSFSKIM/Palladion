@@ -8,10 +8,10 @@ namespace {
 struct Traced : ::testing::Test {
   std::unique_ptr<gpu::trace::TraceDevice> td;
   std::unique_ptr<World> w;
-  void open(U steps, bool with_rays = true) {
+  void open(U steps, bool with_rays = true, gpu::DeviceClass cls = gpu::DeviceClass::VulkanCore) {
     gpu::DeviceOptions o;
     o.rays = with_rays;
-    td = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore, o);
+    td = gpu::trace::TraceDevice::create(cls, o);
     w = std::make_unique<World>(td->device(), td.get(), steps);
   }
   void ask(const std::shared_ptr<const scene::FrameDescription>& d, U camera = 0) {
@@ -86,6 +86,21 @@ TEST_F(Traced, ThePassThatAsksTheSceneReadsAllItNames) {
   w->resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
   ASSERT_NO_FATAL_FAILURE(ask(d));  // kept
   EXPECT_EQ(asked(*w), all);
+}
+
+// A record is the device's own: 64 bytes on Vulkan, 72 on Metal (shaders/gpu/palladion/gpu/rays.slang).
+TEST_F(Traced, TheRecordsTakeWhatTheDeviceReads) {
+  for (const auto& [cls, each] : {std::pair{gpu::DeviceClass::VulkanCore, 64u}, std::pair{gpu::DeviceClass::AppleTile, 72u}}) {
+    w.reset();
+    open(1, true, cls);
+    ASSERT_NO_FATAL_FAILURE(w->open());
+    ASSERT_NO_FATAL_FAILURE(ask(frame({draw(meshes().cube, {at(0)}), draw(meshes().cube, {at(1)}), draw(meshes().hills, {at(2)})})));
+    std::uint64_t records = 0;
+    for (const Unit& u : w->attempts.back().units)
+      for (U s = 0; s < u.slots.size(); ++s)
+        if (u.labels.slots[s].ends_with(".records")) records = u.graph.slots[s].bytes;
+    EXPECT_EQ(records, 3 * each);
+  }
 }
 
 TEST_F(Traced, ASceneOverWhatIsKeptIsKept) {
@@ -307,13 +322,12 @@ TEST_F(Traced, TheScenesKeyFollowsWhatItHoldsAndNothingElse) {
   const auto with = [&](std::size_t which, auto&& change) {
     auto other = draws;
     change(other[which]);
-    scene::seal(other[which]);
     return key(*w, frame(std::move(other)));
   };
   EXPECT_EQ(with(0, [](auto& d) { d.material.base_color = {1, 0, 0, 1}; }), k);
   EXPECT_EQ(with(1, [](auto& d) { d.material.base_color[3] = .9f; }), k) << "how much light passes is the kernel's to read";
   EXPECT_EQ(with(1, [](auto& d) { d.double_sided = true; }), k);
-  EXPECT_NE(with(0, [](auto& d) { d.model[3][12] += .01f; }), k);
+  EXPECT_NE(with(0, [](auto& d) { d.model[3].at[0] += .01f; }), k);
   EXPECT_NE(with(0, [](auto& d) { d.mesh = meshes().fan; }), k);
   EXPECT_NE(with(1, [](auto& d) { d.translucent = false; }), k);
   EXPECT_NE(with(1, [](auto& d) { d.casts_shadows = false; }), k);

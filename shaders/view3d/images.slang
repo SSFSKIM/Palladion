@@ -33,7 +33,11 @@ float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
         const uint x = i % h.across;
         const uint a = x > 0u ? i - 1u : i, b = x + 1u < h.across ? i + 1u : i;
         const float3 way = words3(vertices + 6u * b) - words3(vertices + 6u * a);
-        return float4(way / max(length(way), 1e-30), 1.0);
+        // A range given backwards turns the image and not the normal, which is by the formula's own parameters.
+        const uint y = i / h.across, c = y > 0u ? i - h.across : i, d = y + 1u < h.down ? i + h.across : i;
+        const float3 other = words3(vertices + 6u * d) - words3(vertices + 6u * c);
+        const float side = dot(cross(words3(vertices + 6u * i + 3u), way), other) < 0.0 ? -1.0 : 1.0;
+        return float4(way / max(length(way), 1e-30), side);
     }
     uint* at = vertices + h.tangent + 4u * i;
     return float4(asfloat(at[0]), asfloat(at[1]), asfloat(at[2]), asfloat(at[3]));
@@ -139,7 +143,7 @@ bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2
                 // the surface as much rougher (Toksvig). A little is left out: 8 bits do not hold a length of one.
                 const float2 texels = texelsOf(m);
                 const float covers = max(length(dx * texels), length(dy * texels));
-                const float r = clamp(length(lean) + 0.01, 0.1, 1.0), rough = d.emission.w * d.emission.w;
+                const float r = clamp(length(lean) + 0.01, 0.1, 1.0), held = saturate(d.emission.w), rough = held * held;
                 const float wider = min(2.0 * (1.0 - r) / r * m.strength * m.strength * saturate(covers - 1.0), 0.18);  // as widthInPixel's
                 if (wider > 0.0) d.emission.w = sqrt(sqrt(min(rough * rough + wider, 1.0)));
                 leans = true;

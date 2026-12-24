@@ -97,7 +97,8 @@ class Text(GlyphTypeset):
                  "out of what a later animation acts on, use a VGroup of the letters wanted")
 
     def __init__(self, text: str, *, font_size: float = 48, color=WHITE, font: str = "", weight=NORMAL,
-                 slant=NORMAL, key: str | None = None, glyph_trim_mode: str = "proportion", **manim):
+                 slant=NORMAL, key: str | None = None, glyph_trim_mode: str = "proportion", shadow=None, glow=None,
+                 blend: str = "normal", **manim):
         for name in manim:  # Manim's other arguments: refused, by the form here where there is one
             form = f": write {_MANIM_ARGUMENTS[name]}" if name in _MANIM_ARGUMENTS else ""
             raise TypeError(f"Text takes no {name}={form}")
@@ -118,6 +119,7 @@ class Text(GlyphTypeset):
         self._parts = []
         self._selections_hear = True
         self._self_ref = Ref(self)
+        self._first_effects(shadow, glow, blend)
 
     # -- the lazy base's seams (`palladion.glyphs.typeset`) ------------------------------------
     def _typeset_source(self) -> str:
