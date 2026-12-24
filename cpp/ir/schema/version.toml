@@ -40,5 +40,6 @@
 #     Paints that lie on a drawing at rest: RestMesh with its RestPlaces, PaintUnit.Rest, Path2D.rest, and an alternate's
 #     own rest and paints.
 #     BlendMode.Atop. A SoftPicture's own Translation, Angle and Scale.
-version = 51
-fingerprint = "7c31a5411a4989539b6a792601961ee95b378e35579728ac7c0a37914ec42ed9"
+# 52: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
+version = 52
+fingerprint = "949a54bb465bf672e246d41b6ab6e151e8462db4a78f07a8c6b9cf141511eddf"

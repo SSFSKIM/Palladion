@@ -176,6 +176,12 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
       r.source = std::make_unique<S::ResourceRef>(x.source);
       r.type_name = x.type;
       r.point = S::ShaderPoint(c.point);
+      if (!c.passes.empty()) {
+        S::ShaderBinaryT b;
+        b.entry = "csPackage";
+        b.code = c.passes;
+        r.passes = std::make_unique<S::ResourceRef>(build.add_resource(packed(b)));
+      }
       r.operations = c.operations;
       r.texture_reads = c.texture_reads;
       for (const auto& f : c.fields) {
@@ -229,8 +235,8 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
   const S::ScenePackage& pkg = *container->package();
   const S::Composition& comp = *pkg.composition();
   const double frame_height = comp.frame_size() ? comp.frame_size()->y() : 8, frame_width = comp.frame_size() ? comp.frame_size()->x() : frame_height * 16 / 9;
-  constexpr std::uint32_t kHeight = 360;
-  const std::uint32_t wide = std::clamp(2 * std::uint32_t(std::lround(kHeight * frame_width / frame_height / 2)), 2u, 4096u);
+  // A pixel of a shader with several passes stands on all that they did before, so that its frame is a small one.
+  const auto tried = [&](std::uint32_t height) { return std::pair(std::clamp(2 * std::uint32_t(std::lround(height * frame_width / frame_height / 2)), 2u, 4096u), height); };
 
   const auto row_of = [&](const scene::ShaderCall& c) -> const S::BakedShader& { return *pkg.baked()->shaders()->Get(c.shader); };
   const auto source_of = [&](const scene::ShaderCall& c) {
@@ -251,8 +257,10 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     q->type_line = code.line;
     for (const auto& f : code.fields) q->fields.push_back(std::make_unique<W::FieldT>(*f));
     const bool texel = c.point == S::ShaderPoint::DataTexel;
-    q->width = texel ? c.width : wide;
-    q->height = texel ? c.height : kHeight;
+    q->passes = code.passes;
+    q->operations = code.operations;
+    q->frame_height = frame_height;
+    std::tie(q->width, q->height) = texel ? std::pair(c.width, c.height) : tried(code.passes.empty() ? 360 : 36);
     q->seed = c.seed;
     q->format = std::uint8_t(c.format);
     W::CheckValuesT& given = *q->scene.emplace_back(std::make_unique<W::CheckValuesT>());
@@ -303,8 +311,8 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
       continue;
     }
     for (const auto& m : r->checked->messages) {
-      say(d, ir::code("SHADER_SOURCE"), node, "\"" + x.type + "\" " + m->text, m->file, m->line);
-      ok = false;
+      say(d, m->error ? ir::code("SHADER_SOURCE") : ir::code("SHADER_ADVICE"), node, "\"" + x.type + "\" " + m->text, m->file, m->line);
+      ok = ok && !m->error;
     }
   }
   return ok;

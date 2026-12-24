@@ -521,6 +521,12 @@ Fault Runner::fault_at(std::uint32_t k, std::string what) const {
 
 Outcome Runner::run(std::span<const std::uint32_t> push, std::array<std::uint32_t, 3> thread, std::span<const RunResource> resources, std::uint64_t most) {
   using namespace spv;
+  // A texture it reads may be this module's own work: what an earlier pass wrote.
+  struct Outer {
+    Runner& r;
+    std::vector<Leaf> regs, memory;
+    ~Outer() { r.regs_.swap(regs), r.memory_.swap(memory); }
+  } outer{*this, std::move(regs_), std::move(memory_)};
   regs_ = first_regs_;
   memory_ = first_memory_;
   RunnerOps x{*this, m_, resources, nullptr, 0, {}, 0};

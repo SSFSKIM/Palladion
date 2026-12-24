@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "modules.h"
+#include "palladion/shaderc/passes.h"
 #include "palladion/shaderc/spirv.h"
 #include "wrapper.h"
 
@@ -174,12 +175,19 @@ class Job {
     }
     const auto is = [&](const char* interface) { return layout_->isSubType(type, layout_->findTypeByName(interface)); };
     if (q_.texel) {
-      if (!is("IDataTexel")) return say(q_.type_name + " is no IDataTexel, which a texture is made by");
       point_ = kDataTexel;
-      return texel();
+      repeats_ = is("IDataPasses"), sized_ = is("IPassSize");
+      if (repeats_ == is("IDataTexel")) return say(q_.type_name + (repeats_ ? " is an IDataTexel and an IDataPasses; it is one of them" : " is no IDataTexel and no IDataPasses, which a texture is made by"));
+      return passes() && texel();
     }
-    point_ = is("IFrameFilter") ? kFrameFilter : kFrameEffect;
-    if (point_ == kFrameEffect && !is("IFrameEffect")) return say(q_.type_name + " is neither an IFrameEffect nor an IFrameFilter, which an effect is");
+    const int of = is("IFrameEffect") + is("IFrameFilter") + (repeats_ = is("IFramePasses"));
+    sized_ = is("IPassSize");
+    point_ = is("IFrameEffect") ? kFrameEffect : kFrameFilter;
+    if (of != 1) return say(q_.type_name + (of ? " is several of IFrameEffect, IFrameFilter and IFramePasses; it is one of them" : " is no IFrameEffect, IFrameFilter or IFramePasses, one of which an effect is"));
+    return passes();
+  }
+  bool passes() {
+    if (sized_ && !repeats_) return say(q_.type_name + " is an IPassSize, and runs once; what has passes is an IFramePasses or an IDataPasses");
     return true;
   }
 
@@ -273,10 +281,13 @@ class Job {
   }
 
   /// The wrapper round the type, linked. Null after its message.
-  ComPtr<slang::IComponentType> linked(bool far) {
-    const std::string text = wrapper({point_, format_, main_, q_.type_name, q_.frame_height}, out_->fields, far);
+  enum class Of { Near, Far, Passes };
+  ComPtr<slang::IComponentType> linked(Of of) {
+    const Kernel kernel{point_, format_, main_, q_.type_name, q_.frame_height, repeats_, sized_};
+    const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields) : wrapper(kernel, out_->fields, of == Of::Far);
+    const std::string name = of == Of::Passes ? "passes" : of == Of::Far ? "far" : "near";
     ComPtr<slang::IBlob> d;
-    slang::IModule* m = session_.loadModuleFromSourceString((ours_ + (far ? "pld_far" : "pld_near")).c_str(), (ours_ + (far ? "far/" : "near/") + kWrapperFile).c_str(), text.c_str(), d.writeRef());
+    slang::IModule* m = session_.loadModuleFromSourceString((ours_ + "pld_" + name).c_str(), (ours_ + name + "/" + kWrapperFile).c_str(), text.c_str(), d.writeRef());
     take(d);
     ComPtr<slang::IEntryPoint> entry;
     if (!m || SLANG_FAILED(m->findEntryPointByName(kEntry, entry.writeRef()))) {
@@ -363,16 +374,19 @@ class Job {
   }
 
   void code() {
-    const Block block = block_of(out_->fields);
-    if (block.far && block.textures > kMostTexturesBesideAnAddress) {
-      say("reads " + std::to_string(block.textures) + " textures; one that has more than " + std::to_string(kMostPushedBytes) + " bytes of Params, a texture or a sampler 8 of them, reads " +
-          std::to_string(kMostTexturesBesideAnAddress) + " at the most");
+    const Block block = block_of(out_->fields, repeats_);
+    if (block.far && block.textures > block.most_textures()) {
+      say("reads " + std::to_string(block.textures) + " textures; one that has more than " + std::to_string(block.most_bytes()) + " bytes of Params, a texture or a sampler 8 of them, reads " +
+          std::to_string(block.most_textures()) + " at the most");
       return;
     }
-    const auto pushed = linked(false);
-    const auto shipping = !block.far ? pushed : linked(true);
-    if (!pushed || !shipping) return;
-    out_->kernel = kernel_name(point_, format_);
+    const auto counting = repeats_ ? linked(Of::Passes) : nullptr;
+    const auto pushed = linked(Of::Near);
+    const auto shipping = !block.far ? pushed : linked(Of::Far);
+    if (!pushed || !shipping || (repeats_ && !counting)) return;
+    out_->kernel = kernel_name(point_, format_, repeats_);
+    std::optional<Beside> counts, counts_plain;
+    if (counting) counts.emplace(*this, counting, kShipped), counts_plain.emplace(*this, counting, kPlain);
     std::optional<Beside> metal;
     if (q_.metal) metal.emplace(*this, shipping, kMetal);
     Beside plain(*this, pushed, kPlain);
@@ -413,10 +427,31 @@ class Job {
         push(false, as_bytes(shipped(*m)));
       }
     }
+    if (counts) count(words_of(counts->get()), words_of(counts_plain->get()), block);
     if (metal) {
       if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
       else push(true, "#pragma METAL fp contract(off)\n" + text);
     }
+  }
+
+  /// The code of `passes` and `size`, held to what a shader's is.
+  void count(const std::vector<std::uint32_t>& words, const std::vector<std::uint32_t>& plain, const Block& block) {
+    Given with{kPassesWords + block.words, kPassesWords + block.words + 2, {}, {}};
+    for (const EngineModule& m : modules()) with.engine_files.emplace_back(m.path);
+    with.held = {{kPassesWidth, Type::Int, true, 1, kLargestExtent}, {kPassesHeight, Type::Int, true, 1, kLargestExtent}, {kPassesIndex, Type::Int, true, 0, kMostPasses}};
+    ranges(with, kPassesWords);
+    Fault why;
+    const auto m = parse(words, why);
+    if (!m) return fault(why);
+    const std::vector<Fault> faults = scan(*m, with);
+    for (const Fault& f : faults) fault(f);
+    if (!faults.empty()) return;
+    const auto loops = parse(plain, why, true);
+    if (!loops) return fault(why);
+    const Work all = work(*loops, with);
+    for (const Fault& f : all.faults) fault(f);
+    const std::string bytes = as_bytes(words);
+    out_->passes.assign(bytes.begin(), bytes.end());
   }
 
   static std::string as_bytes(const std::vector<std::uint32_t>& w) { return std::string(reinterpret_cast<const char*>(w.data()), w.size() * 4); }
@@ -435,16 +470,21 @@ class Job {
   Given given(const Block& b) const {
     Given g{b.handles_from(), b.leaves(), {}, {}};  // with the output and the frame
     for (const EngineModule& m : modules()) g.engine_files.emplace_back(m.path);
-    // The wrapper's words but the seed are pixels.
-    for (std::uint32_t k = 0; k < kWrapperWords; ++k)
-      if (k != 6) g.held.push_back({k, Type::Int, false, 0, Given::kMostExtent});
-    std::uint32_t at = kWrapperWords;
+    // The wrapper's words but the seed are pixels, or passes; and two extents in one word, which are unpacked to 16 bits.
+    for (std::uint32_t k = 0; k < b.wrapper_words(); ++k) {
+      if (k == 6 || (b.repeats && k >= kOwnExtent && k <= kBeforeExtent)) continue;
+      const bool pass = b.repeats && k >= kPassIndex;
+      g.held.push_back({k, Type::Int, pass, k == kPassCount && pass ? 1.0 : 0.0, pass ? double(kMostPasses) : Given::kMostExtent});
+    }
+    ranges(g, b.wrapper_words());
+    return g;
+  }
+  void ranges(Given& g, std::uint32_t at) const {
     for (const auto& f : out_->fields) {
       if (f->type > kBool) continue;
       for (std::uint32_t k = 0; k < std::uint32_t(f->size) * f->elements; ++k, ++at)
         if (f->ranged) g.held.push_back({at, f->type == kFloat ? Type::Float : Type::Int, f->type == kInt, f->type == kFloat ? f->low : std::floor(f->low), f->type == kFloat ? f->high : std::ceil(f->high)});
     }
-    return g;
   }
 
   static constexpr const char* kNoMetal = "does not compile for Metal, and does for Vulkan";
@@ -461,6 +501,7 @@ class Job {
   slang::ProgramLayout* layout_ = nullptr;
   Point point_ = kDataTexel;
   Format format_ = kHalf4;
+  bool repeats_ = false, sized_ = false;
 };
 
 }  // namespace
