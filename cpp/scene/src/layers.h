@@ -33,7 +33,6 @@ namespace palladion::scene::detail {
 struct LayerTimes {
   explicit LayerTimes(const OpenedScene::Impl& o);
   std::vector<StillTimes> links, sizes;
-  std::vector<StillTimes> cards;  // when what each of Impl::card_roots shows changes, in its own space
 };
 
 /// The pictures of a layer: more than one where its draws lie deep, for whoever draws one keeps a bounded list a tile.

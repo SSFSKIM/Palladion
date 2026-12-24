@@ -451,6 +451,8 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
     put(u.toClip, pv);
     u.mirrored = det3(v) < 0;
     auto* records = p.records.data() + size_t(k) * p.record_count;
+    // A card that stands while the camera does has the records of the first step.
+    const auto* first = k && view.steps.size() == 1 ? p.records.data() : nullptr;
     // All glyphs of a card share its depth at a sample, so its layers tie exactly. Compose
     // its double matrix once, also for the padding and all its glyphs' inverse maps.
     size_t next = 0;
@@ -458,6 +460,11 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       const auto& card = s.cards[c];
       const auto draw = s.draw_count + c;
       auto& r = records[1 + c];
+      if (first && card.plane.size() == 1) {
+        r = first[1 + c], records[1 + cards + c] = first[1 + cards + c];
+        for (; next < p.glyphs.size() && p.glyphs[next].meta[0] == draw; ++next) records[p.glyphs[next].loc[3]] = first[p.glyphs[next].loc[3]];
+        continue;
+      }
       const M4 clip = transform(r, v, pv, at_step(card.plane, k));
       if (pictured)
         for (size_t col = 0; col < 4; ++col) r.mvp[4 * col + 2] = float(r.mvp[4 * col + 2] * pictured(c).nearer);
