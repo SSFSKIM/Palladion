@@ -44,4 +44,4 @@
 # 53: a background that changes (Composition.background_of), and a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths).
 version = 53
-fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"
+fingerprint = "74692139162cfa37516a275785f5950ee2bbf4871fe36234532d29744c56a22d"

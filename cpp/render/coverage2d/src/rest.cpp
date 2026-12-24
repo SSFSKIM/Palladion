@@ -2,8 +2,9 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include <queue>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 #include "maps.h"
 #include "palladion/render/coverage2d/paint.h"
@@ -17,14 +18,6 @@ struct Triangle {
   std::array<std::array<double, 2>, 3> at, rest;  // its corners, in pixels and at rest
 };
 
-// Can a place inside, up to the slack, lie in the box?
-bool meets(const Triangle& t, const Box& b) {
-  for (size_t k = 0; k < 2; ++k)
-    if (std::max({t.at[0][k], t.at[1][k], t.at[2][k]}) < b[k] || std::min({t.at[0][k], t.at[1][k], t.at[2][k]}) > b[k + 2]) return false;
-  const auto most = [&](const std::array<double, 3>& l) { return l[0] * (l[0] > 0 ? b[2] : b[0]) + l[1] * (l[1] > 0 ? b[3] : b[1]) + l[2]; };
-  const std::array<double, 3> l0{-t.l1[0] - t.l2[0], -t.l1[1] - t.l2[1], 1 - t.l1[2] - t.l2[2]};
-  return most(t.l1) >= 0 && most(t.l2) >= 0 && most(l0) >= 0;
-}
 double distance(const Triangle& t, double x, double y) {  // of its middle
   return std::hypot((t.at[0][0] + t.at[1][0] + t.at[2][0]) / 3 - x, (t.at[0][1] + t.at[1][1] + t.at[2][1]) / 3 - y);
 }
@@ -44,7 +37,8 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
     const double x = double(rest.corners[i][0]), y = double(rest.corners[i][1]);
     corners[i] = {to[0] * x + to[2] * y + to[4], to[1] * x + to[3] * y + to[5]};
   }
-  std::vector<Triangle> all;
+  static thread_local std::vector<Triangle> all;
+  all.clear();
   all.reserve(rest.net->triangles.size() / 3);
   double now = 0, then = 0;
   std::array<double, 3> square{};  // the sum of J^T J times the area at rest: xx, xy, yy
@@ -99,38 +93,57 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
   const auto [x0, x1] = cells(own[0], own[2], width);
   const auto [y0, y1] = cells(own[1], own[3], height);
   const uint32_t columns = uint32_t(x1 - x0 + 1), rows = uint32_t(y1 - y0 + 1);
-  std::vector<std::vector<uint32_t>> in(size_t(columns) * rows);
+  const size_t cell_count = size_t(columns) * rows;
+  // The triangles that a place in a cell can lie in, up to the slack: pairs by triangle, then the cells' lists in one.
+  static thread_local std::vector<std::array<uint32_t, 2>> pairs;
+  size_t many = 0;  // of them, so far
+  std::vector<uint32_t> ends(cell_count, 0);  // how many each cell has, then where its next goes
   for (uint32_t i = 0; i < all.size(); ++i) {
     const Triangle& t = all[i];
     // With some pixels to every side, for those outside of all triangles.
     const auto along = [&](size_t k, int from, int to) {
       const double lo = std::min({t.at[0][k], t.at[1][k], t.at[2][k]}), hi = std::max({t.at[0][k], t.at[1][k], t.at[2][k]});
-      return std::array{int(std::clamp(std::floor((lo - 2) / kCell), double(from), double(to) + 1)), int(std::clamp(std::floor((hi + 2) / kCell), double(from) - 1, double(to)))};
+      return std::array{int(std::clamp((lo - 2) / kCell, double(from), double(to) + 1)), int(std::clamp((hi + 2) / kCell, double(from) - 1, double(to)) + 1) - 1};
     };
     const auto [cx0, cx1] = along(0, x0, x1);
     const auto [cy0, cy1] = along(1, y0, y1);
-    for (int cy = cy0; cy <= cy1; ++cy)
-      for (int cx = cx0; cx <= cx1; ++cx)
-        if (meets(t, {double(kCell * cx - 2), double(kCell * cy - 2), double(kCell * (cx + 1) + 2), double(kCell * (cy + 1) + 2)}))
-          in[size_t(cy - y0) * columns + size_t(cx - x0)].push_back(i);
+    if (cx0 > cx1 || cy0 > cy1) continue;
+    // Each share is largest at one corner of the cells: at the same one in all of them.
+    const std::array<double, 3> l0{-t.l1[0] - t.l2[0], -t.l1[1] - t.l2[1], 1 - t.l1[2] - t.l2[2]};
+    const std::array<std::array<double, 3>, 3> l{t.l1, t.l2, l0};
+    std::array<double, 3> step, row, down;
+    for (size_t s = 0; s < 3; ++s) {
+      step[s] = l[s][0] * kCell, down[s] = l[s][1] * kCell;
+      row[s] = l[s][0] * (kCell * cx0 + (l[s][0] > 0 ? kCell + 2 : -2)) + l[s][1] * (kCell * cy0 + (l[s][1] > 0 ? kCell + 2 : -2)) + l[s][2];
+    }
+    for (int cy = cy0; cy <= cy1; ++cy) {
+      const uint32_t first = uint32_t(cy - y0) * columns - uint32_t(x0);
+      const double a = row[0] + down[0] * (cy - cy0), b = row[1] + down[1] * (cy - cy0), c = row[2] + down[2] * (cy - cy0);
+      if (pairs.size() < many + size_t(cx1 - cx0) + 2) pairs.resize(2 * many + size_t(cx1 - cx0) + 1024);
+      for (int cx = cx0; cx <= cx1; ++cx) {
+        const double n = cx - cx0;
+        const bool in = (a + step[0] * n >= 0) & (b + step[1] * n >= 0) & (c + step[2] * n >= 0);
+        const uint32_t cell = first + uint32_t(cx);
+        pairs[many] = {cell, i}, many += in, ends[cell] += in;
+      }
+    }
   }
   // A cell without one has those of the nearest that has some, going from cell to cell.
-  std::vector<uint32_t> of(in.size(), UINT32_MAX);
-  std::queue<uint32_t> next;
-  for (uint32_t c = 0; c < in.size(); ++c)
-    if (!in[c].empty()) of[c] = c, next.push(c);
+  std::vector<uint32_t> of(cell_count, UINT32_MAX), next;
+  next.reserve(cell_count);
+  for (uint32_t c = 0; c < cell_count; ++c)
+    if (ends[c]) of[c] = c, next.push_back(c);
   if (next.empty()) {  // the net is out of the frame: the triangle nearest to its middle
     uint32_t best = 0;
     const double x = .5 * width, y = .5 * height;
     for (uint32_t i = 1; i < all.size(); ++i)
       if (distance(all[i], x, y) < distance(all[best], x, y)) best = i;
-    in[0] = {best}, of[0] = 0, next.push(0);
+    pairs.assign(1, {0, best}), many = 1, ends[0] = 1, of[0] = 0, next.push_back(0);
   }
-  while (!next.empty()) {
-    const uint32_t c = next.front(), x = c % columns, y = c / columns;
-    next.pop();
+  for (size_t at = 0; next.size() < cell_count; ++at) {
+    const uint32_t c = next[at], x = c % columns, y = c / columns;
     const auto give = [&](uint32_t to) {
-      if (of[to] == UINT32_MAX) of[to] = of[c], next.push(to);
+      if (of[to] == UINT32_MAX) of[to] = of[c], next.push_back(to);
     };
     if (x) give(c - 1);
     if (x + 1 < columns) give(c + 1);
@@ -139,28 +152,25 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
   }
 
   // Only the triangles that a cell names, in their order.
-  std::vector<uint32_t> number(all.size(), 0);
-  for (const auto& cell : in)
-    for (const uint32_t i : cell) number[i] = 1;
+  const std::span<const std::array<uint32_t, 2>> named(pairs.data(), many);
+  std::vector<uint32_t> number(all.size(), UINT32_MAX);
   uint32_t used = 0;
-  for (uint32_t& n : number) n = n ? used++ : UINT32_MAX;
+  for (const auto& [cell, i] : named)
+    if (number[i] == UINT32_MAX) number[i] = used++;
   auto& w = net.words;
-  w.assign(NET_HEADER + 2 * in.size(), 0);
+  const size_t list = NET_HEADER + 2 * cell_count, triangles = (list + many + 3) / 4 * 4;
+  w.assign(triangles + size_t(used) * TRIANGLE_WORDS, 0);
   w[NET_CORNER] = uint32_t(x0 * kCell), w[NET_CORNER + 1] = uint32_t(y0 * kCell), w[NET_COLUMNS] = columns, w[NET_ROWS] = rows, w[NET_SHIFT] = uint32_t(shift);
-  w[NET_LIST] = uint32_t(w.size());
-  std::vector<uint32_t> first(in.size());
-  for (size_t c = 0; c < in.size(); ++c) {
-    first[c] = uint32_t(w.size()) - w[NET_LIST];
-    for (const uint32_t i : in[c]) w.push_back(number[i]);
-  }
-  for (size_t c = 0; c < in.size(); ++c) w[NET_HEADER + 2 * c] = first[of[c]], w[NET_HEADER + 2 * c + 1] = uint32_t(in[of[c]].size());
-  w.resize((w.size() + 3) / 4 * 4);
-  w[NET_TRIANGLES] = uint32_t(w.size());
-  w.reserve(w.size() + size_t(used) * TRIANGLE_WORDS);
+  w[NET_LIST] = uint32_t(list), w[NET_TRIANGLES] = uint32_t(triangles);
+  for (uint32_t c = 0, first = 0; c < cell_count; ++c) w[NET_HEADER + 2 * c] = first, w[NET_HEADER + 2 * c + 1] = ends[c], first += std::exchange(ends[c], first);
+  for (const auto& [cell, i] : named) w[list + ends[cell]++] = number[i];
+  for (size_t c = 0; c < cell_count; ++c)
+    if (of[c] != c) w[NET_HEADER + 2 * c] = w[NET_HEADER + 2 * of[c]], w[NET_HEADER + 2 * c + 1] = w[NET_HEADER + 2 * of[c] + 1];
+  uint32_t* to_word = w.data() + triangles;
+  const auto real = [&](double v) { *to_word++ = std::bit_cast<uint32_t>(float(v)); };
   for (size_t i = 0; i < all.size(); ++i) {
     if (number[i] == UINT32_MAX) continue;
     const Triangle& t = all[i];
-    const auto real = [&](double v) { w.push_back(std::bit_cast<uint32_t>(float(v))); };
     for (const auto& l : {t.l1, t.l2}) real(l[0]), real(l[1]), real(.5 * (l[0] + l[1]) + l[2]);  // of a pixel's number
     std::array<std::array<double, 2>, 3> r;
     const auto& f = net.frame;
