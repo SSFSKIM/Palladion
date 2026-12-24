@@ -24,5 +24,7 @@
 # 44: Composition.sounds (SoundClip): sound effects placed at events of the timeline.
 # 45: shaders the package brings with it: Shader and ShaderValue with ShaderElement and ShaderReach, their source and code
 #     as resources, Composition.effects, Baked.shaders and Baked.shader_build.
-version = 45
-fingerprint = "125c786a1100178ab6742d75f1d108412c5b722fd596381475731b6e20ac4ddc"
+# 47: images on surfaces: Surface.maps (SurfaceMap, SurfaceMapKind) and cut, a mesh's second u, v and its tangents, what
+#     lies past an ImagePaint's edges, and an ImagePaint's own Translation, Angle and Scale.
+version = 47
+fingerprint = "99cf1369b2bd8b06328d5c55ce4736ca081814a96995352ab05dcee763f1c2b1"

@@ -39,10 +39,10 @@ std::vector<graph::UseTemplate> uses(const graph::NodeShape& view);
 graph::Sizes sizes(const graph::SizeContext&);
 void upload(const graph::CpuContext&);
 /// `over`: draws that are drawn over the opaque ones. `keep_depth`: for a later pass, the slot's usage permitting.
-void record(graph::RecordContext&, gpu::Pipeline*, std::span<const std::uint32_t> over = {}, bool keep_depth = false);
-/// The same of what a pixel shows without its nearest draw, in some tiles alone: `pipeline` and `open` are these two, and
+void record(graph::RecordContext&, const raster_step::Pipelines&, std::span<const std::uint32_t> over = {}, bool keep_depth = false);
+/// The same of what a pixel shows without its nearest draw, in some tiles alone: `pipelines` and `open` are these two, and
 /// after the pass's own uses come surfaces.h's OpenTiles (at the indirect and the vertex stage) and OpenNear.
 gpu::RenderPipelineDesc under_pipeline(std::string label), open_pipeline(std::string label);
-void record_under(graph::RecordContext&, gpu::Pipeline* pipeline, gpu::Pipeline* open);
+void record_under(graph::RecordContext&, const raster_step::Pipelines& pipelines, gpu::Pipeline* open);
 
 }  // namespace palladion::render::view3d::id_step

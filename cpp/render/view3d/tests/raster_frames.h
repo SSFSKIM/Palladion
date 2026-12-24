@@ -149,6 +149,7 @@ struct Scene {
   float fov = .9f;
   bool lamp_goes = false;           // the first lamp turns, and it and the sky brighten from step to step
   U camera_step = 0, lamp_step = 0;  // what the first step shows
+  bool images = false;  // on the rings, one for each thing that an image says of a surface
   U pile = 0;  // that many transparent cubes about one place, some of which let nothing through
 };
 
@@ -221,6 +222,16 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
       d.domain = schema::RadiometricDomain::SceneReferred;
       d.material = {{.3f, .6f, .8f, 1}, .1f, .4f, {}};
       d.entity = samples;
+      if (scene.images)
+        for (const auto kind : schema::EnumValuesSurfaceMapKind()) {
+          scene::SurfaceMap m;
+          m.kind = kind, m.image = meshes.pattern;
+          m.to_image = {1, 0, 0, -1, 0, 1};
+          m.wrap_u = m.wrap_v = schema::Spread::Repeat;
+          if (kind == schema::SurfaceMapKind::Emission) d.material.emission = {.2f, .1f, .3f};
+          d.material.roughness = 1;  // which the image takes to a quarter: no highlight that a hair's breadth moves
+          if (kind != schema::SurfaceMapKind::Cut) d.maps.push_back(m);
+        }
       scene::seal(d);
       b.draw3(d);
     }

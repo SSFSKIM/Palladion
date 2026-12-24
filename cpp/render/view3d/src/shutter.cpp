@@ -558,7 +558,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   const bool one = one_light(c.frame), glassy = member.glass && has_glass(c.frame);
   const auto glass_pipelines = [&] { return c.pipelines.subspan(GlassStep); };
   switch (pass) {
-    case Raster: return raster_step::record(c, c.pipelines[DrawView], part(view, steps).step, room);
+    case Raster: return raster_step::record(c, {c.pipelines[DrawView], c.pipelines[overlays_pipeline(member.glass) + 1]}, part(view, steps).step, room);
     case ClearHeads: return glass_step::record_clear(c);
     case InitPools: return glass_step::record_initialize(c);
     case ReportGlass: return glass_step::record_report(c);
@@ -591,7 +591,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   }
   const auto use = [&](SlotRef s) { return Named{c}.use(s); };
   if (pass == RasterUnder)
-    return raster_step::record_under(c, c.pipelines[DrawUnder], part(0, steps).step, room,
+    return raster_step::record_under(c, {c.pipelines[DrawUnder], c.pipelines[overlays_pipeline(member.glass) + 2]}, part(0, steps).step, room,
                                      {c.pipelines[DrawOpen], use(SlotRef::own(slot(0, Near))), use(SlotRef::own(Opened))});
   auto* e = c.open();
   if (!e) return;
@@ -953,6 +953,7 @@ void register_shutter(Registry& r, U most, bool under) {
       };
     }
     x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, "csOverlays", "shutter.csOverlays"});
+    x.pipelines.push_back(raster_step::cut(draw)), x.pipelines.push_back(raster_step::cut(again));
     x.plan = [member](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, member); };
     x.sizes = [member](const SizeContext& c) { return sizes(c, member); };
     x.cpu = [most, member](const CpuContext& c) { upload(c, most, member); };

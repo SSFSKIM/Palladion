@@ -19,10 +19,12 @@ struct FrontArrives : IArriving {
     uint side;
     Surface at;
     bool found;
+    bool leans;  // an image leans the surface from its normal
     float share(uint lamp) { return found ? lampArrives(front->shares[side], sPixel, at, lamp) : 1.0; }
     float4 around(Lit* lit, float up) {
         if (!found || uint64_t(front->around[side].rest) == 0u) return float4(openSky(up), 1.0);
-        return at.index == kFirstSurface ? front->around[side].first.Load(int3(sPixel, 0)) : aroundOf(front->around[side].rest[at.index]);
+        const float4 part = at.index == kFirstSurface ? front->around[side].first.Load(int3(sPixel, 0)) : aroundOf(front->around[side].rest[at.index]);
+        return leans ? leantSky(part, at.normal.z, up) : part;
     }
 }
 float3 litRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool front) {
@@ -33,11 +35,12 @@ float3 litRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool front
     Lit* lit = litOf(gScene.shaded);
     FrontArrives arriving = {};
     arriving.side = (d.meta.x & kFlagGlass) != 0u ? 1u : 0u;
+    arriving.leans = leansBy(d);
     if (sDraw != kNoDraw && (lit->kinds & kFrontLit << arriving.side) != 0u) {
         arriving.front = frontOf(lit);
         const TrianglesOf whose = { gScene.shaded };
         arriving.found = frontSurface(arriving.front->surfaces[arriving.side], lit->camera, whose, sPixel, sDraw, sSamples, world, arriving.at);
     }
-    return litLight(lit, s, gScene.step.env.rgb, arriving);
+    return litLight(lit, s, gScene.step.env.rgb, 1.0 - d.params.z, arriving);
 }
 #define sceneRadiance litRadiance

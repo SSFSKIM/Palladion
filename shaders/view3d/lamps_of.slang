@@ -63,8 +63,8 @@ float3 allRound(AroundLight* c, Scattering s, Lobe lobe, float4 part) {
 }
 #endif
 
-// What a surface sends: its own light, that of all sides, and each lamp's as it arrives.
-float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 env, A arriving) {
+// What a surface sends: its own light, that of all sides, of which its images let `open` in, and each lamp's as it arrives.
+float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 env, float open, A arriving) {
     Lamp* lamps = (Lamp*)(lit->camera + 1);
 #ifdef VIEW_AROUND
     const bool round = true;
@@ -81,9 +81,9 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 env, A arriving) {
     }
     float3 light = s.emitted;
 #ifdef VIEW_ALL_ROUND
-    if (round) light += allRound(around, s, lobe, arriving.around(lit, s.normal.z));
+    if (round) light += allRound(around, s, lobe, arriving.around(lit, s.normal.z) * open);
 #endif
-    if (!round) light += evenLight(s, env).total();
+    if (!round) light += evenLight(s, env * open).total();
     for (uint k = 0; k < lit->lamps; ++k) {
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k]);
         if (one.cosine > 0.0) light += one.total() * arriving.share(k);
