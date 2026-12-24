@@ -258,7 +258,7 @@ class Rows:
     def _make(self, count, numbers, columns: dict, sampled, source, unit) -> None:
         given = dict(columns)
         if bad := [n for n in (*given, *(sampled[1] if sampled else ())) if n in _TAKEN or n.startswith("_")]:
-            _refuse(f"Rows({bad[0]}=...): that name is taken: a row's place or number, or where the numbers are from.", "Give the column another name.")
+            _refuse(f"Rows({bad[0]}=...): that name is taken already: a row's place or number, or where the numbers are from.", "Give the column another name.")
         arrays = {n: _array(n, v) for n, v in given.items() if not callable(v)}
         moved: dict[str, np.ndarray] = {}
         if sampled:

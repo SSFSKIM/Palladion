@@ -202,7 +202,7 @@ def _readers(nodes, tables: set) -> dict[SampledTable, list[int]]:
         for k, v in vars(n).items():
             if k not in ("parent", "children", "_clips"):
                 _expressions(v, held)
-        for c in n._clips:
+        for c in n.clips():
             _expressions([c.start, c.end, c.rate, c.expr], held)
         for t in frozenset().union(*map(reached, held)):
             out[t].append(i)
