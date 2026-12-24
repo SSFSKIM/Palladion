@@ -1,22 +1,24 @@
 """Light on a drawing (C2, docs/doperpowers/specs/2026-12-24-c2-light-authoring.md): `P.Lamp`, `set_light`, and the forms and
 colours an author may say by hand.
 
-`set_light` gives each filled shape of an object the nodes of its light, as children of its own node: a form, which nothing
-says otherwise is the outline swelled, and over it a paint with its lights (package.fbs Form, FormPaint). The shape goes on
-having the colour it has: only as the package is written (`settle`) does the paint take the colour's place, its colours worked
-out from the shape's and the lamps'. So what sets, animates or reads a colour needs to know nothing of light."""
+`set_light` writes down on the node of each filled shape of an object how it is lit (`Lit`). As the package is written, the
+nodes are made of that, for the shape as the script left it (`place`): a form, which nothing says otherwise is the outline
+swelled, and over it a paint with its lights (package.fbs Form, FormPaint). Last (`settle`) the paint takes the place of the
+shape's colour, its colours worked out from the shape's and the lamps'. So what edits, copies, animates or reads a shape needs
+to know nothing of light."""
 
 from __future__ import annotations
 
+import functools
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, NamedTuple, Sequence
 
 import numpy as np
 
 from palladion import expr as X
 from palladion.core import Form as FormNode
-from palladion.core import FormLamp, FormLight, FormPaint, FormPiece, GradientStop, ImagePaint, PaintUse, Path, RestMesh, StopList
+from palladion.core import FormLamp, FormLight, FormPaint, FormPiece, GradientStop, ImagePaint, PaintUse, Path, StopList
 from palladion.core.nodes import Morph
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr
@@ -26,7 +28,7 @@ from palladion.mobject.handle import Mobject
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, is_expr
 from palladion.paint import node as _paint
-from palladion.rig.sheet import lying, nets
+from palladion.rig.sheet import Lying, lying, on_figures, rest_mesh
 
 from . import form as F
 
@@ -54,8 +56,9 @@ class Lamp(Dot):
             raise ValueError("a lamp is at a place, `P.Lamp(candle, front=1.5)`, or shines from a direction, "
                              "`P.Lamp(direction=(-.8, .5, .3))`: say one of the two")
         follows = isinstance(at, Mobject)
-        super().__init__(at.get_center() if follows else (0, 0, 0) if at is None else (*tuple(at)[:2], 0), radius=.02, fill_opacity=0,
-                         color=color, key=key)
+        # A dot nobody sees, whose stroke of no width has an opacity all the same: `set_opacity` and `fade` say it.
+        super().__init__(at.get_center() if follows else (0, 0, 0) if at is None else (*tuple(at)[:2], 0), radius=1e-4, fill_opacity=0,
+                         stroke_opacity=1, stroke_width=0, color=color, key=key)
         if follows:
             self.always.move_to(at)
         self.far = at is None
@@ -71,7 +74,7 @@ class Lamp(Dot):
             self.front = ValueTracker(_number("how far a lamp is before the picture", front, None))
             self.reach = ValueTracker(0.0 if reach is None else _number("a lamp's reach", reach))
             lamp.translation, lamp.reach = (0.0, 0.0, self.front.value), self.reach.value
-        lamp.gain = self.strength.value * self.node.read("opacity") * self.node.read("visible")
+        lamp.gain = self.strength.value * self.node.read("opacity") * self.node.read("visible") * self.node.read("stroke_opacity")
         self.node.add(lamp, self.strength.node, *(() if self.far else (self.front.node, self.reach.node)))
 
 
@@ -126,6 +129,15 @@ class Form:
             raise TypeError("a form is made of `P.Ball`, `P.Capsule` and `P.Dent`, one at least")
         self.pieces, self.melt = pieces, _number("a form's melt", melt)
 
+    def _under(self, memo: dict) -> Form:
+        """It on a copy that `memo` made, whose own parts it names."""
+        def new(v):
+            return memo.get(id(v), v) if isinstance(v, Mobject) else v
+
+        out = Form.__new__(Form)
+        out.melt, out.pieces = self.melt, tuple(replace(p, **{k: new(v) for k, v in vars(p).items()}) for p in self.pieces)
+        return out
+
     def _on(self, node, place) -> FormNode:
         """It on a shape, whose own coordinates `place` takes to the scene's."""
         inner = _paint._inverse(place)
@@ -178,17 +190,23 @@ class Light:
         return self
 
 
+def _empty(node) -> bool:
+    """Whether it has no fill, nor ever will."""
+    v = node.base("fill_opacity")
+    return not isinstance(v, Expr) and float(v) == 0 and not node.clips("fill_opacity")
+
+
 def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush) -> Light | None:
     from palladion.mobject.effects import _refuse
 
     shapes = [m for m in h.get_family() if m.node is not None and _paint.takes_gradients(m.node) and not isinstance(m, Lamp)]
     for m in shapes:
-        off(m.node)
+        m.node.__dict__.pop("lit", None)
     if not lamps:
         return None
     if not all(isinstance(lamp, Lamp) for lamp in lamps):
         raise TypeError(f"light comes from lamps, `P.Lamp(candle)`, not from {next(v for v in lamps if not isinstance(v, Lamp))!r}")
-    if not shapes:
+    if not (shapes := [m for m in shapes if not _empty(m.node)]):
         if h.node is not None:
             _refuse(h, "light")
         raise NotImplementedError(f"{h!r} has no filled shapes, and light is on shapes: a text or an image has none yet")
@@ -209,40 +227,97 @@ def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush) -> Ligh
         lines = [] if not isinstance(m.node, Path) or isinstance(m.node.points, tuple) else F.flattened(m.node.verbs, m.node.points)
         a, b, c, d, e, f = place
         alone.append(Placed(m.node, place, [np.stack([a * p[:, 0] + c * p[:, 1] + e, b * p[:, 0] + d * p[:, 1] + f], 1) for p in lines]))
-    for body in ([Body(alone)] if alone else []) + bodies(figures):
-        if form is None and (odd := next((p for p in body.placed if not p.lines), None)):
-            raise NotImplementedError(f"{_paint._named(odd.node)} has no fixed outline to swell into a form: say its form, `set_light(lamp, form=P.Form(...))`")
+    bodies = ([Body(alone)] if alone else []) + _bodies(figures)
+    if form is None and (odd := next((p for body in bodies for p in body.placed if not p.lines), None)):
+        raise NotImplementedError(f"{_paint._named(odd.node)} has no fixed outline to swell into a form: say its form, `set_light(lamp, form=P.Form(...))`")
+    for body in bodies:
         light_body(body, form, out, grain, brush)
     return out
 
 
 class Placed(NamedTuple):
-    """A shape of a body: its `node`, its `place` as drawn, which takes its own coordinates to the drawing's, its outline's `lines`
-    there, where it bends the net it lies on, and whether it swells besides the whole, which what is painted on it doesn't."""
+    """A shape of a body: its `node`, its `place` as drawn when it was lit, which takes its own coordinates to the drawing's, its
+    outline's `lines` there, how it lies on a figure (`rig.sheet`), and whether it swells besides the whole, which what is painted
+    on it doesn't."""
 
     node: object
     place: tuple
     lines: list
-    rest: RestMesh | None = None
+    on: Lying | None = None
     swells: bool = True
 
 
-class Body(NamedTuple):
-    """Shapes that light takes for one thing. `beside`: more lines that belong to it and aren't lit with it. `relief`: how much
-    higher it is at places of the drawing than its outline swelled. `across`: how large the whole is of which it is a part, in its own
-    lengths: a painter's brush is as wide on a hand as on a coat."""
+class Body:
+    """Shapes lit as one. What is worked out of them serves every copy. `beside`: the lines of more that belong to it and aren't lit
+    with it, each with whether it fills by even and odd. `relief`: how much higher it is at places of the drawing than its outline
+    swelled. `across`: how large the whole is of which it is a part, in its own lengths: a painter's brush is as wide on a hand as on
+    a coat."""
 
-    placed: list
-    beside: Sequence = ()
-    relief: Callable | None = None
-    across: float | None = None
+    def __init__(self, placed: Sequence[Placed], beside: Sequence = (), relief: Callable | None = None, across: float | None = None):
+        self.placed = [p for p in placed if not p.lines or np.ptp(np.vstack(p.lines), 0).min() > 0]  # a level line holds nothing
+        self.nodes, self.lines = [p.node for p in self.placed], [p.lines for p in self.placed]
+        self.evenodd = [_evenodd(n) for n in self.nodes]
+        self.beside, self.relief, self.across = beside, relief, across
+        self.owns: dict = {}
+        self.turned: dict = {}
+
+    @functools.cached_property
+    def grid(self) -> F.Grid:
+        every = np.vstack([p for lines in (*self.lines, *(lines for lines, _ in self.beside)) for p in lines])
+        return F.Grid((*every.min(0), *every.max(0)), 128, 4)
+
+    @functools.cached_property
+    def whole(self) -> np.ndarray:
+        inside = np.zeros((self.grid.rows, self.grid.cols), bool)
+        for lines, evenodd in (*zip(self.lines, self.evenodd), *self.beside):
+            inside |= self.grid.inside(lines, evenodd)
+        z = F.swelled(self.grid, inside)
+        if self.relief is not None:
+            x, y = np.meshgrid(*self.grid.middles())
+            z = z + self.relief(np.stack([x.ravel(), y.ravel()], 1)).reshape(z.shape)
+        return z
+
+    def own(self, k: int) -> tuple:
+        """The whole's swell and some of the k-th shape's own on it, over that shape alone."""
+        if k not in self.owns:
+            p = np.vstack(self.lines[k])
+            own = F.Grid((*p.min(0), *p.max(0)), 64, 3)
+            x, y = own.middles()
+            z = self.grid.seen(self.whole, x[None, :], y[:, None])
+            if self.placed[k].swells:
+                up = F.swelled(own, own.inside(self.lines[k], self.evenodd[k]))
+                z = z + F.share(up.max(), self.whole.max()) * np.maximum(up, -3 * own.cell)
+            low, high = float(z.min()), float(max(z.max(), z.min() + 1e-6))
+            self.owns[k] = own, np.rint((z - low) / (high - low) * 65535).astype(np.uint16), low, high
+        return self.owns[k]
+
+    @functools.cached_property
+    def image(self) -> tuple:
+        return F.strokes(self.grid, self.whole, across=self.across)
+
+    def strokes(self, inner: tuple) -> tuple:
+        """The brush marks for a shape whose own coordinates `inner` takes the drawing's to, and how far they lead there: the way
+        to a mark's middle is along the shape's own axes."""
+        (pixels, reach), (a, b, c, d) = self.image, inner[:4]
+        far = max(abs(a) + abs(c), abs(b) + abs(d))
+        if a > 0 and max(abs(b), abs(c), abs(a - d)) < 1e-3 * far:
+            return pixels, reach * a
+        turn = tuple(round(v / far, 3) for v in (a, b, c, d))
+        if turn not in self.turned:
+            x, y = (pixels[..., k].astype(np.float32) - 128 for k in (0, 1))
+            way = [np.clip(np.rint(128 + u * x + v * y), 0, 255) for u, v in (turn[::2], turn[1::2])]
+            self.turned[turn] = np.dstack([*way, pixels[..., 2:]]).astype(np.uint8)
+            self.turned[turn].setflags(write=False)
+        return self.turned[turn], reach * far
 
 
-def bodies(figures: list) -> list[Body]:
+def _evenodd(node) -> bool:
+    return bool(getattr(node, "fill_rule", 0))
+
+
+def _bodies(figures: list[Lying]) -> list[Body]:
     """Shapes on figures, as the bodies they are (`rig.sheet`)."""
     out, by_body, sizes = [], {}, {}
-    if not figures:
-        return out
     for on in figures:  # how large each figure is as drawn, and its size in the scene
         if on.points is not None and len(on.points):
             box = sizes.setdefault(id(on.by), [on.by, [], []])
@@ -251,55 +326,86 @@ def bodies(figures: list) -> list[Body]:
         a, b, c, d, _, _ = _paint._scene_from_local(by.node, placed=False)
         sizes[key] = max(abs(a * d - b * c) ** .5, 1e-9), float((np.max(high, 0) - np.min(low, 0)).max())
     across = max((size * long for size, long in sizes.values()), default=1.0)
-    for on, rest in zip(figures, nets(figures)):
+    for on in on_figures(figures):
         place = (float(on.M[0, 0]), float(on.M[1, 0]), float(on.M[0, 1]), float(on.M[1, 1]), float(on.t[0]), float(on.t[1]))
         lines = [] if on.points is None else F.flattened(on.verbs, on.points)
-        by_body.setdefault(on.body, {}).setdefault(on.one, (on.by, []))[1].append(Placed(on.path.node, place, lines, rest, on.by._swells(on.path)))
+        placed = Placed(on.path.node, place, lines, on, on.by._swells(on.path))
+        by_body.setdefault(on.body, {}).setdefault(on.one, (on.by, []))[1].append(placed)
     for ones in by_body.values():
         for one, (by, placed) in ones.items():  # a lid lies on the head that it is drawn for, and what is on no other drawing with each
-            beside = [(p.node, p.lines) for p in ones.get((), (by, []))[1]] if one else []
+            beside = [(p.lines, _evenodd(p.node)) for p in ones.get((), (by, []))[1]] if one else []
             out.append(Body(placed, beside, by._relief, across / sizes.get(id(by), (1.0, 0))[0]))
     return out
 
 
+@dataclass(eq=False)
+class Lit:
+    """How a node is lit, written on it as `lit`: as part `k` of `body`, its form the swell of that or `form`. `place` took its
+    own coordinates to the drawing's when it was lit, and `verbs` and `points` were its outline then, None for one that a figure
+    bends, which lies `on` that as it was drawn."""
+
+    body: Body
+    k: int
+    place: tuple
+    verbs: object
+    points: object
+    lamps: tuple
+    form: Form | None
+    said: Light
+    grain: float
+    brush: float
+    on: Lying | None = None
+
+    def under(self, memo: dict) -> Lit:
+        """It on a copy that `memo` made: lit by the lamps copied with it, and by the same ones where they weren't."""
+        lamps = tuple(memo.get(id(lamp), lamp) for lamp in self.lamps)
+        return replace(self, lamps=lamps, form=self.form and self.form._under(memo), on=self.on and self.on.under(memo))
+
+    def now(self, node) -> tuple:
+        """The map from the node's own coordinates to the drawing's as it was lit. An edit since, or a copy placed elsewhere,
+        has moved its points."""
+        points = getattr(node, "points", None)
+        if points is self.points or self.points is None:
+            return self.place
+        moved = None
+        if isinstance(points, tuple) and isinstance(self.points, tuple) and len(points) == len(self.points):
+            if all(a is b or not (is_expr(a) or is_expr(b)) and a == b for a, b in zip(points, self.points)):
+                return self.place
+        if isinstance(points, np.ndarray) and isinstance(self.points, np.ndarray):
+            old, new = self.points.reshape(-1, 2), points.reshape(-1, 2)
+            if not np.array_equal(self.verbs, node.verbs):  # the same curves said otherwise
+                old, new = F.corners(self.verbs, old), F.corners(node.verbs, new)
+            if len(old) == len(new):
+                if np.array_equal(old, new):
+                    return self.place
+                m = _paint.affine(old, new)
+                if np.abs(old @ np.reshape(m[:4], (2, 2)) + m[4:] - new).max() <= 1e-4 * np.ptp(new, 0).max():
+                    moved = m
+        if moved is None or abs(moved[0] * moved[3] - moved[1] * moved[2]) < 1e-12:
+            raise SceneInvalid(f"{_paint._named(node)} has another outline than when it was lit: say `set_light` after the edit", node.site)
+        return _paint._through(self.place, _paint._inverse(moved))
+
+
+_ANY = False  # whether anything was ever lit here
+
+
 def light_body(body: Body, form: Form | None, said: Light, grain: float, brush: float) -> None:
-    """Gives the shapes of one body their light. Without a `form` said by hand they are one swelled from all their outlines."""
-    placed = [p for p in body.placed if not p.lines or np.ptp(np.vstack(p.lines), 0).min() > 0]  # a level line holds nothing
-    every = [(p.node, p.lines) for p in placed if p.lines] + list(body.beside)
-    whole = grid = image = None
-    if every:
-        points = np.vstack([line for _, lines in every for line in lines])
-        grid = F.Grid((*points.min(0), *points.max(0)), 128, 4)
-        inside = np.zeros((grid.rows, grid.cols), bool)
-        for node, lines in every:
-            inside |= grid.inside(lines, bool(getattr(node, "fill_rule", 0)))
-        whole = F.swelled(grid, inside)
-        if body.relief is not None:
-            x, y = np.meshgrid(*grid.middles())
-            whole = whole + body.relief(np.stack([x.ravel(), y.ravel()], 1)).reshape(whole.shape)
-        if brush > 0 or grain > 0:
-            image = F.strokes(grid, whole, across=body.across)
-    for node, place, lines, rest, swells in placed:
-        node.add(made := form._on(node, place) if form is not None else _swelled(node, place, lines, grid, whole, swells))
-        node.add(paint := _painted(node, place, made, said, grid, image, grain, brush))
-        node.rest, paint.unit = rest, "user" if rest is None else "rest"
+    """Lights the shapes of one body. Without a `form` said by hand they are one swelled from all their outlines. It is only
+    written down: a shape may be moved, scaled, turned or copied after."""
+    global _ANY
+    _ANY = True
+    for k, (node, place, _, on, _) in enumerate(body.placed):
+        bent = on is not None and on.sheet is not None
+        verbs, points = (None, None) if bent else (getattr(node, "verbs", None), getattr(node, "points", None))
+        node.lit = Lit(body, k, place, verbs, points, said.lamps, form, said, grain, brush, on if bent else None)
 
 
-def _swelled(node, place, lines, grid, whole, swells: bool = True) -> FormNode:
-    """The whole's swell and some of the shape's own on it, as one picture of heights."""
-    p = np.vstack(lines)
-    own = F.Grid((*p.min(0), *p.max(0)), 64, 3)
-    x, y = own.middles()
-    z = grid.seen(whole, x[None, :], y[:, None])
-    if swells:
-        up = F.swelled(own, own.inside(lines, bool(getattr(node, "fill_rule", 0))))
-        z = z + F.share(up.max(), whole.max()) * np.maximum(up, -3 * own.cell)
-    inner = _paint._inverse(place)
+def _swelled(body: Body, k: int, inner: tuple) -> FormNode:
+    """The swell of the k-th shape, as one picture of heights."""
+    grid, heights, low, high = body.own(k)
     size = F.DEPTH * abs(inner[0] * inner[3] - inner[1] * inner[2]) ** .5
-    low, high = float(z.min()), float(max(z.max(), z.min() + 1e-6))
-    heights = np.rint((z - low) / (high - low) * 65535).astype(np.uint16)
-    piece = FormPiece("picture", (0, 0), heights=heights, size=own.size, low=low * size, high=high * size,
-                      place=_paint._through(inner, (1.0, 0.0, 0.0, 1.0, own.x0, own.y0)))
+    piece = FormPiece("picture", (0, 0), heights=heights, size=grid.size, low=low * size, high=high * size,
+                      place=_paint._through(inner, (1.0, 0.0, 0.0, 1.0, grid.x0, grid.y0)))
     return FormNode([piece], [(0.0, 0.0, 0.0, 0.0)])
 
 
@@ -316,80 +422,109 @@ def _light(lamp, name: str, border: tuple, said: Light, grain: float) -> FormLig
     return out
 
 
-def _painted(node, place, made, said: Light, grid, image, grain: float, brush: float) -> FormPaint:
+def _made(node) -> None:
+    """Gives a node the nodes of its light."""
+    lit = node.lit
+    body, said, place = lit.body, lit.said, lit.now(node)
+    inner = _paint._inverse(place)
+    form = lit.form._on(node, place) if lit.form is not None else _swelled(body, lit.k, inner)
     strokes, reach = None, 0.0
-    if image is not None:
-        pixels, reach = image
-        inner = _paint._inverse(place)
-        turn = np.arctan2(inner[1], inner[0])
-        if abs(turn) > .05 or inner[0] * inner[3] < inner[1] * inner[2]:  # the way to a mark's middle is along the shape's own axes
-            size = abs(inner[0] * inner[3] - inner[1] * inner[2]) ** .5
-            x, y = (pixels[..., k].astype(np.float32) - 128 for k in (0, 1))
-            way = [np.clip(np.rint(128 + (u * x + v * y) / size / 1.415), 0, 255) for u, v in ((inner[0], inner[2]), (inner[1], inner[3]))]
-            pixels, reach = np.dstack([*way, pixels[..., 2:]]).astype(np.uint8), reach * 1.415
-        reach *= _MARKS * abs(inner[0] * inner[3] - inner[1] * inner[2]) ** .5
+    node.add(form)
+    if (lit.brush > 0 or lit.grain > 0) and any(body.lines):
+        pixels, reach = body.strokes(inner)
         node.add(drawn := ImagePaint(pixels))
+        grid = body.grid
         strokes = PaintUse(drawn, _paint._through(inner, (grid.size[0], 0.0, 0.0, grid.size[1], grid.x0, grid.y0)), "user")
-    key, *others = said.lamps
-    grain = _GRAIN * grain if strokes is not None else 0.0
-    out = FormPaint(made, *(_light(lamp, "other", _OTHER, said, grain) for lamp in others),
-                    *(_light(key, name, border, said, grain) for name, border in _BORDERS.items()),
-                    strokes=strokes, reach=reach, share=_SHARE * min(brush, 1.0))
-    out.said = said
-    return out
+    key, *others = lit.lamps
+    grain = _GRAIN * lit.grain if strokes is not None else 0.0
+    node.add(paint := FormPaint(form, *(_light(lamp, "other", _OTHER, said, grain) for lamp in others),
+                                *(_light(key, name, border, said, grain) for name, border in _BORDERS.items()),
+                                strokes=strokes, reach=_MARKS * reach, share=_SHARE * min(lit.brush, 1.0)))
+    paint.by = lit
 
 
-def off(node) -> None:
-    """Takes the light off a shape's node."""
+def _unmade(node) -> None:
     paints = [c for c in node.children if isinstance(c, FormPaint)]
     gone = {id(n) for p in paints for n in (p, p.form, p.strokes and p.strokes.node)}
-    if any(p.unit == "rest" for p in paints):
-        gone.add(id(node.rest))
-        node.rest = None
     for c in [c for c in node.children if id(c) in gone]:
         node.children.remove(c)
         c.parent = None
 
 
 # -- as the package is written ----------------------------------------------------------------------------------------------
-def settle(scene) -> None:
-    """Has the light on each shape of the core `scene` take the place of the shape's colour, and puts the lamps on it that the
-    script didn't."""
-    nodes, stack = [], [scene.root]
+def _under(*roots) -> list:
+    nodes, stack = [], list(roots)
     while stack:
         nodes.append(n := stack.pop())
         stack.extend(n.children)
-    on, kept = {id(n) for n in nodes}, []
-    lit_nodes = {id(n) for n in nodes if any(isinstance(c, FormPaint) for c in n.children)}
-    for node in nodes if lit_nodes else ():
-        if isinstance(node, Morph) and any(id(n) in lit_nodes for n in (node.source, node.target)):
+    return nodes
+
+
+def _top(node):
+    while node.parent is not None:
+        node = node.parent
+    return node
+
+
+def place(core, compiler) -> None:
+    """Makes the light of what a compile begins with, and puts the lamps on the scene that nothing else does."""
+    if not _ANY:
+        return
+    from palladion.mobject.membership import reachable
+    from palladion.timeline.animation import manim_flags
+
+    lit = [n for n in _under(core.root, *compiler.outside()) if n.__dict__.get("lit") is not None]
+    if not lit:
+        return
+    for node in lit:
+        _made(node)
+    comes = [h for item in compiler.items for h in (item._handles() if manim_flags(item)[0] else getattr(item, "introduces", tuple)())]
+    comes = {id(h.node) for h in reachable(comes) if h.node is not None}
+    for lamp in {id(lamp): lamp for n in lit for lamp in n.lit.lamps}.values():
+        top = _top(lamp.node)
+        if top is not core.root and id(lamp.node) not in comes and id(top) not in comes:
+            _shine(core, lamp, top)
+    core.enroll(*compiler.outside())  # what the lamps follow
+
+
+def _shine(core, lamp, top) -> None:
+    core.root.add(top)
+    if top is not lamp.node:  # what it was made one group with was not put on the scene
+        top.visible = 0.0
+
+
+def settle(core) -> None:
+    """Has the light on each shape take the place of the shape's colour."""
+    if not _ANY:
+        return
+    nodes, kept, nets = _under(core.root), [], {}
+    lit = {id(n) for n in nodes if n.__dict__.get("lit") is not None}
+    for node in nodes if lit else ():
+        if isinstance(node, Morph) and any(id(n) in lit for n in (node.source, node.target)):
             raise SceneInvalid("a shape with light on it does not turn into another yet, for its form would have to: fade from one to "
                                "the other, `P.FadeOut(a)` and `P.FadeIn(b)`, or take the light off, `a.set_light(None)`", node.site)
     for node in nodes:
-        paint = next((c for c in node.children if isinstance(c, FormPaint)), None)
-        if paint is None:
+        if id(node) not in lit:
             continue
         if node.fill_paint is not None:
             kept.append(_paint._named(node))
-            off(node)
+            _unmade(node)
             continue
-        said = paint.said
-        for lamp in said.lamps:
-            top = lamp.node
-            while top.parent is not None:
-                top = top.parent
-            if id(top) not in on and top is not scene.root:
-                on.add(id(top))
-                scene.root.add(top)
+        paint = next((c for c in node.children if isinstance(c, FormPaint)), None)
+        if paint is None:  # it came with the compile
+            _made(node)
+            paint = node.children[-1]
+        for lamp in paint.by.lamps:
+            top = _top(lamp.node)
+            if top is not core.root:
+                _shine(core, lamp, top)
             if not lamp.far and isinstance(lamp.node, Path) and not isinstance(lamp.node.points, tuple):
                 p = np.asarray(lamp.node.points).reshape(-1, 2)
                 x, y = (p.min(0) + p.max(0)) / 2
                 lamp._lamp.translation = (float(x), float(y), lamp.front.value)
-        _colour(node, paint, said)
-        node.fill_paint = PaintUse(paint, unit=paint.unit)
-        if node.rest is not None and id(node.rest) not in on:  # its place counts nowhere
-            on.add(id(node.rest))
-            scene.root.add(node.rest)
+        _colour(node, paint, paint.by)
+        node.rest = paint.by.on and rest_mesh(core, paint.by.on, nets)
+        node.fill_paint = PaintUse(paint, unit="user" if node.rest is None else "rest")
     if kept:
         warnings.warn(f"set_light: {', '.join(sorted(set(kept)))} keep their gradient or picture and are not lit: give a shape one "
                       "colour to light it", stacklevel=2)
@@ -402,18 +537,19 @@ def _now(node) -> tuple:
     return tuple(map(float, c)) if still else tuple(node.read("fill_color", k) for k in range(3))
 
 
-def _colour(node, paint, said: Light) -> None:
-    palette, made = said.said["palette"], {}
+def _colour(node, paint, lit: Lit) -> None:
+    said = lit.said.said
+    palette, made = said["palette"], {}
 
     def of(name: str, lamp) -> tuple:
         given = getattr(palette, name, None)
         if given is not None:
             return given[:3]
         if id(lamp) not in made:
-            made[id(lamp)] = F.colours(_now(node), _now(lamp.node), said.said["shade"])
+            made[id(lamp)] = F.colours(_now(node), _now(lamp.node), said["shade"])
         return made[id(lamp)][name]
 
-    paint.fill_color = of("shade", said.lamps[0])
+    paint.fill_color = of("shade", lit.lamps[0])
     for light in paint.children:
         if isinstance(light, FormLight):
             for stop in light.children[0].children:

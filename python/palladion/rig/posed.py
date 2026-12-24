@@ -79,9 +79,6 @@ class Posed(Layer):
     def _sheet(self, name) -> Sheet:
         raise NotImplementedError
 
-    def _netted(self, name, n, M, t, node) -> None:
-        """A net was made for the way `name`, for paths whose coordinates `M`, `t` take to its own."""
-
     def _bind(self) -> None:
         for j in self._places.values():
             j._rig = j._parents[id(self)] = j.node._figure = weakref.ref(self)

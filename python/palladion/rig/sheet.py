@@ -6,7 +6,7 @@ for one rounded thing, so an arm is a limb before the chest and not a swelling o
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Hashable, NamedTuple, Sequence
 
 import numpy as np
@@ -65,7 +65,8 @@ class Seen:
 class Lying:
     """A path of a figure as that was drawn: `M`, `t` take its coordinates to the figure's, and `verbs`, `points` are its outline in
     the latter, None where it has no plain one. What has the same `body` is one body; `one` names the drawing it belongs to, of
-    several that are seen in turn; `sheet` the way it is bent (`Posed._sheet`), None for what a joint carries whole."""
+    several that are seen in turn; `sheet` the way it is bent (`Posed._sheet`), None for what a joint carries whole; `bed` the net
+    under it (`on_figures`)."""
 
     path: object
     by: object
@@ -76,6 +77,11 @@ class Lying:
     t: np.ndarray
     verbs: np.ndarray | None
     points: np.ndarray | None
+    bed: Bed | None = None
+
+    def under(self, memo: dict) -> Lying:
+        """It on a copy that `memo` made, whose figure bends it where that was copied with it."""
+        return replace(self, path=memo.get(id(self.path), self.path), by=memo.get(id(self.by), self.by))
 
 
 def lying(path) -> Lying | None:
@@ -111,29 +117,43 @@ def lying(path) -> Lying | None:
     return Lying(path, by, (id(by), held and held._joint.name), tuple(ones), None, M, t, node.verbs if plain else None, points)
 
 
-def nets(them: Sequence[Lying], margin: float = 0.0) -> list[RestMesh | None]:
-    """For each path the net it lies on, if it bends. What one figure bends in one way shares one, told in the same coordinates."""
-    sheets, made, out = {}, {}, []
+class Bed:
+    """The net under all that one figure bends in one way, in numbers, made when it is first asked for. The copies of the figure
+    share it."""
+
+    def __init__(self):
+        self.outlines: list = []
+        self.net = self.way = None
+
+    def now(self, sheet: Sheet) -> Net:
+        if self.net is None:
+            self.net, self.way = net(self.outlines, sheet.way, moves=sheet.poses, over=sheet.over), sheet.way
+        if sheet.way is self.way:
+            return self.net
+        return replace(self.net, weights=sheet.way.weights(self.net.places))  # by marks that something moves only since then
+
+
+def on_figures(them: Sequence[Lying]) -> list[Lying]:
+    """The same, each that bends with the net it is to lie on, one for all that its figure bends in that way."""
+    beds, out = {}, []
     for m in them:
         if m.sheet is not None:
-            m.by._settle()
-            sheets.setdefault((id(m.by), m.sheet), []).append(m)
-    for m in them:
-        if m.sheet is None:
-            out.append(None)
-            continue
-        key = id(m.by), m.sheet
-        if key not in made:
-            s = m.by._sheet(m.sheet)
-            made[key] = net([(n.verbs, n.points) for n in sheets[key]], s.way, moves=s.poses, margin=margin, over=s.over), {}
-        n, by_map = made[key]
-        at = m.M.tobytes() + m.t.tobytes()
-        if at not in by_map:
-            by_map[at] = rest = on_node(n, m.by._sheet(m.sheet).values, m.M, m.t)
-            m.path.node.add(rest)
-            m.by._netted(m.sheet, n, m.M, m.t, rest)
-        out.append(by_map[at])
+            m = replace(m, bed=beds.setdefault((id(m.by), m.sheet), Bed()))
+            m.bed.outlines.append((m.verbs, m.points))
+        out.append(m)
     return out
+
+
+def rest_mesh(core, on: Lying, made: dict) -> RestMesh:
+    """The net at rest under a path that bends, put on the scene that is being written; `made` keeps those it has. Paths whose
+    coordinates are the same share one."""
+    key = id(on.by), on.sheet, id(on.bed), on.M.tobytes(), on.t.tobytes()
+    if key not in made:
+        on.by._settle()
+        sheet = on.by._sheet(on.sheet)
+        core.root.add(node := on_node(on.bed.now(sheet), sheet.values, on.M, on.t))  # its place counts nowhere
+        made[key] = node
+    return made[key]
 
 
 def on_node(n: Net, values, M: np.ndarray, t: np.ndarray) -> RestMesh:
@@ -161,4 +181,4 @@ def in_reach(marks: Marks) -> list[np.ndarray]:
     return [np.eye(len(marks))[k][:, None] * (np.array(way) * marks.spread / 4) for k in range(len(marks)) for way in ((1, 0), (0, 1))]
 
 
-__all__ = ["Lying", "Sheet", "Ways", "in_reach", "lying", "nets", "on_node", "spread"]
+__all__ = ["Lying", "Sheet", "Ways", "in_reach", "lying", "on_figures", "rest_mesh", "spread"]

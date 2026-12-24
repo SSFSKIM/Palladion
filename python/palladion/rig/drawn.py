@@ -9,7 +9,6 @@ of them is a drawing too: the first one's paths are drawn, each at its own point
 from __future__ import annotations
 
 import math
-from dataclasses import replace
 from typing import Iterable, Mapping, Sequence
 
 import numpy as np
@@ -32,7 +31,7 @@ from .points import Mark
 from .pose import Controls, Pose
 from .posed import Posed
 from .reads import Pair, now, write
-from .sheet import Seen, Sheet, Ways, on_node, spread
+from .sheet import Seen, Sheet, Ways, spread
 from .skeleton import _list
 from .skin import Added
 from .spring import Spring
@@ -90,7 +89,6 @@ class Drawings(Posed):
         self._paths: list = []  # what bends: the path, its drawing, its outline as drawn, and the map from its coordinates
         self._late: list = []  # sets of marks that come after: their names, the spring, the weights as they have them
         self._mixed: list = []  # of drawings that blend: how far each path's points go to each of the others
-        self._nets: list = []  # under its outlines, where a paint lies on them (`sheet`): the way it is bent, the net, its map, its node
         #: The limb of a figure that they are drawn along (`_on_limb`): how it bends, by what values, some poses, and the joint they turn with.
         self._limb: tuple | None = None
         self._tilted: dict = {}  # the drawings' weights along x and y, turned so
@@ -249,9 +247,6 @@ class Drawings(Posed):
             shapes = bendables([(verbs, pts) for _, _, verbs, pts, *_ in mine], sheet.way, moves=sheet.poses, tolerance=min(TOLERANCE, size / 21600))
             for (h, _, _, _, M, t), shape in zip(mine, shapes):
                 bend(h, Bent(self, d, M, t), shape, shape.weights, sheet.values, put=setattr if h._bent is None else write)
-        for d, n, M, t, node in self._nets:
-            sheet = self._sheet(d)
-            write(node, "terms", on_node(replace(n, weights=sheet.way.weights(n.places)), sheet.values, M, t).terms)
 
     def _loose_sets(self, loose: Mapping) -> list:
         out = []
@@ -387,9 +382,6 @@ class Drawings(Posed):
         if captured:
             return self._turn_there(angle=node.read("angle", captured=True))
         return self._turn_there(np, float(now([node.base("angle")], f"how {name!r} is turned")[0]))
-
-    def _netted(self, name, n, M, t, node) -> None:
-        self._nets.append((name, n, M, t, node))
 
     def _posed(self, how, points: np.ndarray, path) -> np.ndarray:
         """Points of a path of it at this line of the script."""

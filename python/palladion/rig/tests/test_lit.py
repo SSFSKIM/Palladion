@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import light
 from palladion.core import nodes as N
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig import Drawings, Limb
@@ -26,6 +27,16 @@ def paints(h) -> list:
 
 def nets_of(h) -> list:
     return [m.node.rest for m in h.get_family() if m.node is not None and getattr(m.node, "rest", None) is not None]
+
+
+def as_written(look, *things, scene=None):
+    """What `look` sees of a scene as its package is written, which is taken back after."""
+    s, out, settle = scene or P.Scene(), [], light.settle
+    s.add(*things)
+    with pytest.MonkeyPatch.context() as at:
+        at.setattr(light, "settle", lambda core: (settle(core), out.append(look())))
+        s.to_wire()
+    return out[0]
 
 
 def under(path) -> tuple[np.ndarray, np.ndarray]:
@@ -47,14 +58,20 @@ def test_each_limb_is_a_body_and_what_lies_on_it_shares_its_net() -> None:
     cuff = Limb(width=.27, color=P.GREEN)
     g.add(cuff, on="left arm")
     g.set_light(P.Lamp((2, 2)))
-    assert len(paints(g)) == 9
+    assert as_written(lambda: len(paints(g)), g) == 9
     bent = [m for m in g.get_family() if getattr(m, "_bent", None) is not None]
     assert {on.body for on in map(lying, bent)} == {(id(g), c) for c in ("left arm", "right arm", "left leg", "right leg", "body")}
     sleeve = next(m for m in g["left arm"] if m is not cuff)
-    assert sleeve.node.rest is cuff.node.rest is not None and sleeve.node.rest is not g["right arm"][0].node.rest
-    assert all((m.node.rest is None) == (getattr(m, "_bent", None) is None) for m in g.get_family() if m.node is not None and any(isinstance(c, N.FormPaint) for c in m.node.children))
-    g.set_light(None)
-    assert not paints(g) and not nets_of(g)
+
+    def shares() -> None:
+        assert sleeve.node.rest is cuff.node.rest is not None and sleeve.node.rest is not g["right arm"][0].node.rest
+        for m in g.get_family():
+            if m.node is not None and any(isinstance(c, N.FormPaint) for c in m.node.children):
+                assert (m.node.rest is None) == (getattr(m, "_bent", None) is None) == (m.node.fill_paint.unit == "user")
+
+    as_written(shares, g)
+    assert not paints(g) and not nets_of(g)  # what is written is not the script's
+    assert as_written(lambda: paints(g) + nets_of(g), g.set_light(None)) == []
 
 
 def test_a_net_goes_where_its_drawing_goes() -> None:
@@ -83,10 +100,11 @@ def test_a_mark_moved_after_the_light_moves_the_net() -> None:
     square = lambda at: P.Square(1, color=P.BLUE, fill_opacity=1).shift(at)  # noqa: E731
     d = Drawings({"a": square(P.ORIGIN), "b": square(P.RIGHT)}, marks={"a": {"l": (-.5, 0), "r": (.5, 0)}, "b": {"l": (.5, 0), "r": (1.8, .2)}})
     d.set_light(P.Lamp((2, 2)))
-    before = [n.terms[1][0].shape for n in nets_of(d)]
+    s = P.Scene()
+    shapes = lambda: [n.terms[1][0].shape for n in nets_of(d)]  # noqa: E731
+    before = as_written(shapes, d, scene=s)
     d["l"].shift((0, .3, 0))
-    d._settle()
-    assert [n.terms[1][0].shape[1] for n in nets_of(d)] == [k + 1 for _, k in before]
+    assert as_written(shapes, scene=s) == [(n, k + 1) for n, k in before] != []
 
 
 def test_one_frame_of_a_lit_figure_is_the_films(pld_ir, tmp_path) -> None:  # noqa: F811
@@ -94,7 +112,8 @@ def test_one_frame_of_a_lit_figure_is_the_films(pld_ir, tmp_path) -> None:  # no
     lamp = P.Lamp((2, 3), front=1)
     g.set_light(lamp)
     twin = g.copy().shift(2 * P.RIGHT)
-    assert nets_of(twin) and not {*map(id, nets_of(g))} & {*map(id, nets_of(twin))}
+    mine, its = as_written(lambda: [{*map(id, nets_of(h))} for h in (g, twin)], g, twin)
+    assert len(mine) == len(its) > 4 and not mine & its
     s = P.Scene(fps=10)
     s.add(g, twin, lamp)
     s.play(g.animate.set_pose({"left elbow": 1.2}), twin.animate.set_pose({"right knee": -.6}), lamp.animate.shift(3 * P.LEFT))

@@ -44,6 +44,21 @@ def flattened(verbs, points) -> list[np.ndarray]:
     return [*out, np.vstack(line)] if len(line) > 1 else out
 
 
+def corners(verbs, points: np.ndarray) -> np.ndarray:
+    """Where the pieces of a path meet, a line's end on its own start left out: the same however its curves are said."""
+    out, line, k = [], [], 0
+    for v in [*map(int, verbs), PathVerb.MoveTo]:
+        if v == PathVerb.MoveTo:
+            while len(line) > 1 and np.allclose(line[0], line[-1], atol=1e-9):
+                line.pop()
+            out, line = out + line, []
+        n = {PathVerb.QuadTo: 2, PathVerb.CubicTo: 3, PathVerb.Close: 0}.get(v, 1)
+        k += n
+        if n and k <= len(points) and not (line and np.allclose(line[-1], points[k - 1], atol=1e-9)):
+            line.append(points[k - 1])
+    return np.reshape(out, (-1, 2))
+
+
 class Grid:
     """Square cells over a box, `cells` along its longer side and `margin` more all round."""
 
