@@ -3,6 +3,9 @@
 // measurements (cpp/render/shadows/tests/world.h). Lambert's light on the draws' plain colours is all the shading here.
 import palladion.gpu.push;
 #include "trace.slang"
+#ifdef MOVES
+uint* copies() { return nullptr; }
+#endif
 #include "arrives.slang"
 
 struct Looks {

@@ -297,23 +297,52 @@ Built white_furnace() {
   return b;
 }
 
-// tier1.h's shading of a dielectric under one light and a constant environment, seen along +Z.
+// What one bounce off GGX slopes sends back of an even light of 1, seen at n.v = `nv`: with the Fresnel term of `f0`, and with
+// F = 1. By Heitz's sampling of the slopes that are seen, whose weight is F G2 / G1, on a grid of 48 by 48.
+std::array<double, 2> one_bounce(double f0, double a, double nv) {
+  constexpr int n = 48;
+  const double pi = 3.14159265358979323846, sv = std::sqrt(1 - nv * nv);
+  const auto lambda = [&](double c) { return (std::sqrt(1 + a * a * (1 - c * c) / (c * c)) - 1) / 2; };
+  const double len = std::sqrt(a * a * sv * sv + nv * nv), vx = a * sv / len, vz = nv / len;  // the view, stretched
+  std::array<double, 2> out{};
+  for (int i = 0; i < n; ++i)
+    for (int j = 0; j < n; ++j) {
+      const double rim = pi / 2 * (i + 0.5) / n, r = std::sin(rim), share = pi * r * std::cos(rim) / (n * n);  // even over the disc, close at its rim
+      const double phi = 2 * pi * (j + 0.5) / n, y = r * std::sin(phi), x = r * std::cos(phi), s = (1 + vz) / 2;
+      const double up = (1 - s) * std::sqrt(1 - y * y) + s * x, along = std::sqrt(std::max(0.0, 1 - y * y - up * up));
+      // The slope's normal on the axes: across, (0, 1, 0); up, the view turned by a right angle away from the pole; along, the view.
+      const double hx = a * (up * -vz + along * vx), hy = a * y, hz = std::max(0.0, up * vx + along * vz);
+      const double h = std::sqrt(hx * hx + hy * hy + hz * hz), vh = (sv * hx + nv * hz) / h, lz = 2 * vh * hz / h - nv;
+      if (lz <= 0) continue;
+      const double g = (1 + lambda(nv)) / (1 + lambda(nv) + lambda(lz)) * share;
+      out[0] += (f0 + (1 - f0) * std::pow(1 - vh, 5)) * g;
+      out[1] += g;
+    }
+  return out;
+}
+
+// A dielectric under one light and an even sky, seen along +Z, by "The surface" of the light's definition
+// (docs/doperpowers/specs/2026-12-24-3d-light-definition.md): the mirrored part is lifted by the light that bounces more than
+// once between the slopes, and the matte part gets what the first bounce leaves.
 Rgb dielectric(const Rgb& base, double roughness, const std::array<double, 3>& n, const std::array<double, 3>& l, double illuminance,
                double environment) {
   const double pi = 3.14159265358979323846, f0 = 0.04, a = std::max(roughness * roughness, 0.002), a2 = a * a;
   const double nl = n[0] * l[0] + n[1] * l[1] + n[2] * l[2], nv = n[2];
-  double specular = 0, fresnel = 0;
+  const auto [first, whole] = one_bounce(f0, a, nv);
+  const double more = 1 + f0 * (1 / whole - 1) * std::sqrt(whole) / (1 - f0 * (1 - std::sqrt(whole)));
+  double specular = 0;
   if (nl > 0) {
     const double len = std::sqrt(l[0] * l[0] + l[1] * l[1] + (l[2] + 1) * (l[2] + 1));  // the half vector (l + v) / len
     const double nh = (n[0] * l[0] + n[1] * l[1] + n[2] * (l[2] + 1)) / len, vh = (l[2] + 1) / len;
-    fresnel = f0 + (1 - f0) * std::pow(1 - vh, 5);
     const double q = nh * nh * (a2 - 1) + 1, distribution = a2 / (pi * q * q);
     const double visibility = 0.5 / (nl * std::sqrt(nv * nv * (1 - a2) + a2) + nv * std::sqrt(nl * nl * (1 - a2) + a2));
-    specular = fresnel * distribution * visibility;
+    specular = (f0 + (1 - f0) * std::pow(1 - vh, 5)) * distribution * visibility;
   }
   Rgb out;
-  for (int c = 0; c < 3; ++c)
-    out[c] = environment * (base[c] * (1 - f0) + f0) + ((1 - fresnel) * base[c] / pi + specular) * illuminance * std::max(nl, 0.0);
+  for (int c = 0; c < 3; ++c) {
+    const double matte = base[c] * (1 - first);
+    out[c] = environment * (matte + first * more) + (matte / pi + specular * more) * illuminance * std::max(nl, 0.0);
+  }
   return out;
 }
 
@@ -360,7 +389,7 @@ const Registrar kNinety{{"c9-overlay-over-90", "opaque labels exactly over brigh
 const Registrar kEdgeNinety{{"c4-edge-over-90", "opaque labels exactly over bright shapes one of whose edges covers 90% of its pixels", edge_over_90}};
 const Registrar kLabel{{"c9-label-on-emitter", "a label riding a moving emissive rectangle over 4 shutter steps", label_on_emitter}};
 const Registrar kFurnace{{"c9-white-furnace", "white spheres in a constant environment before the same colour", white_furnace}};
-const Registrar kSphere{{"c9-lit-sphere", "a dielectric sphere under one light, by tier1.h's shading model", lit_sphere}};
+const Registrar kSphere{{"c9-lit-sphere", "a dielectric sphere under one light, by the light's definition", lit_sphere}};
 
 }  // namespace
 }  // namespace palladion::reference::closedform

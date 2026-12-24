@@ -256,6 +256,47 @@ Paint form(Random& r, const Picture& f) {
   return p;
 }
 
+// The grain's image, some ten of its pixels to one of the picture's or one to ten of them.
+std::shared_ptr<const Pixels> grain(Random& r) {
+  auto made = std::make_shared<Pixels>(*strokes(r));
+  if (r.one_in(3))  // black and white
+    for (std::size_t k = 0; k < made->rgba.size(); ++k)
+      if (k % 4 != 3) made->rgba[k] = made->rgba[k] < 128 ? 0 : 255;
+  return made;
+}
+double strength(Random& r) { return r.one_in(4) ? 1 : r.unit(); }
+
+// `outline`'s, from hard to wider than the picture; what it reaches is all of that.
+std::shared_ptr<const SoftEdge> edge(Random& r, const Picture& f, Region outline, bool nets, std::array<double, 6>& to_edge) {
+  auto made = std::make_shared<SoftEdge>();
+  if (r.one_in(3)) {  // said in other coordinates
+    to_edge = turned(r, 0.3);
+    const auto in = [&](P2 p) { return P2{to_edge[0] * p.x + to_edge[2] * p.y + to_edge[4], to_edge[1] * p.x + to_edge[3] * p.y + to_edge[5]}; };
+    for (Contour& c : outline.contours) {
+      c.start = in(c.start);
+      for (Segment& s : c.segments)
+        for (P2& p : s.p) p = in(p);
+    }
+  }
+  made->outline = std::move(outline);
+  made->softness = r.one_in(12) ? 0 : std::exp(r.in(std::log(0.05), std::log(30.0)));
+  for (int k = r.one_in(2) ? 0 : 1 + r.below(3); k > 0; --k) made->places.push_back({place(r, f, false), r.one_in(3) ? 0 : r.in(0, 2)});
+  if (r.one_in(2)) {
+    made->stops = stops(r);
+    made->space = Paint::Space(r.below(3));
+    made->premultiplied = r.one_in(2);
+    if (r.one_in(3)) made->from = r.in(-0.5, 0), made->to = r.in(0.1, 0.6);
+  }
+  if (r.one_in(2)) {
+    made->image = grain(r);
+    made->grain = strength(r);
+    made->wrap = {Paint::Spread(r.below(3)), Paint::Spread(r.below(3))};
+    made->to_image = turned(r, 0.9);
+    if (nets && !r.one_in(3)) made->net = net(r, f);
+  }
+  return made;
+}
+
 }  // namespace
 
 Picture random_picture(std::uint64_t seed, const Wants& wants) {
@@ -289,7 +330,7 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
       // Another picture, turned and scaled, blurred by half a pixel to a dozen of the frame's.
       Paint& p = d.paint;
       p.kind = Paint::Kind::Soft;
-      p.source = std::make_shared<const Picture>(random_picture(r.next(), {.strokes = true, .gradients = false, .groups = false, .images = wants.images, .lit = wants.lit}));
+      p.source = std::make_shared<const Picture>(random_picture(r.next(), {.strokes = true, .gradients = false, .groups = false, .images = wants.images, .lit = wants.lit, .edges = wants.edges}));
       const double turn = r.in(0, 6.3), k = std::exp(r.in(-0.5, 0.5)), blur = std::exp(r.in(std::log(0.5), std::log(12.0)));
       p.to_gradient = {k * std::cos(turn), k * std::sin(turn), -k * std::sin(turn), k * std::cos(turn), r.in(-3, 12), r.in(-3, 8)};
       p.sigma = {k * blur, k * blur * (r.one_in(2) ? 1 : r.in(0.5, 2))};
@@ -309,6 +350,21 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
       for (auto& t : n.triangles)
         for (P2& q : t.now) q = {m[0] * q.x + m[2] * q.y + m[4], m[1] * q.x + m[3] * q.y + m[5]};
       p.net = std::make_shared<const Net>(std::move(n));
+    }
+    if (wants.edges) {
+      if (Paint& p = d.paint; (p.kind == Paint::Kind::Linear || p.kind == Paint::Kind::Radial) && r.one_in(2)) {
+        if (!p.net) p.from_rest = turned(r, 0.2);
+        p.image = grain(r);
+        p.grain = strength(r);
+        p.wrap = {Paint::Spread(r.below(3)), Paint::Spread(r.below(3))};
+        p.to_image = turned(r, 0.9);
+        if (r.one_in(2)) p.stops.back().place = p.stops[p.stops.size() - 2].place;  // a way that ends at a hard stop
+      }
+      if (Region& g = f.regions[d.region]; !g.stroke && !r.one_in(4)) {
+        d.edge = edge(r, f, g, wants.nets, d.to_edge);
+        const double w = f.width + 1, h = f.height + 1;
+        g = {{{{-1, -1}, {{1, {P2{w, -1}}}, {1, {P2{w, h}}}, {1, {P2{-1, h}}}}, true}}};
+      }
     }
     d.alpha = r.one_in(2) ? 1 : r.in(0.05, 1);
     d.clips = std::move(clips);
