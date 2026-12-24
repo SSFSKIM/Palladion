@@ -62,13 +62,13 @@ struct LayerShare {
   schema::BlendMode blend = schema::BlendMode::Normal;
   double nearness = 0;       // 1 over its distance, where a ray meets it
   std::uint32_t rank = 0;    // CardLayer::rank, SeenLayer::rank
-  std::uint32_t plane = 0;   // of a card its ground's number; 0: it is upright
-  std::uint32_t stands = 0;  // of an upright one that of the ground it stands on
+  std::uint32_t plane = 0;   // CardLayer::ground; 0: it is upright
+  std::uint32_t stands = 0;  // SeenLayer::ground
 };
 /// The order along one ray, from back to front, by places in `layers`: the upright ones as they come there, which is the
 /// frame's (FrameDescription::world); each plane directly behind the first of them, counted from the back, that is nearer
-/// than it; and what lies on one plane right after another there, in paint order. Of two at one distance, to one part in
-/// 10^9, the paint order says which is nearer.
+/// than it; and what lies on one plane right after its ground there, in paint order. Of two at one distance, to one part in
+/// 10^9, the paint order says which is nearer, a plane having its ground's place in it.
 std::vector<std::uint32_t> order_along(std::span<const LayerShare> layers);
 /// What the layers give the pixel in that order, and what they leave of the light behind them.
 ///

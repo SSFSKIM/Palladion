@@ -173,6 +173,10 @@ class Shader {
       if (f->type == kSampler) {
         if (sampler < moment.samplers.size()) r.sampler = {moment.samplers[sampler]->smooth, moment.samplers[sampler]->wrap_u, moment.samplers[sampler]->wrap_v};
         ++sampler;
+      } else if (grid_axes(f->type)) {
+        for (std::uint32_t t = 0; t < kGridTextures; ++t, ++texture)
+          resources_[k++].texture = texture < moment.textures.size() ? grid(*moment.textures[texture], std::uint32_t(texture)) : image(std::uint32_t(texture));
+        continue;
       } else {
         const wire::CheckT* maker = texture < moment.textures.size() ? moment.textures[texture]->maker.get() : nullptr;
         r.texture = maker ? made(*maker) : image(std::uint32_t(texture));
@@ -294,6 +298,18 @@ class Shader {
               Bits o;
               Random r{hashed(x, y, which * 8 + level)};
               for (std::size_t k = 0; k < 4; ++k) o[k] = bits(float(k == 3 && r.below(4) ? 255u : r.below(256)) / 255.0f);
+              return o;
+            }};
+  }
+  // A sample of numbers on a grid: any that its least and its greatest leave, and often those themselves.
+  static RunTexture grid(const wire::CheckTextureT& t, std::uint32_t which) {
+    return {t.width, t.height, 1, [&t, which](std::uint32_t, std::uint32_t x, std::uint32_t y) {
+              Bits o{0, 0, 0, bits(1.0f)};
+              Random r{hashed(x, y, which + 500)};
+              for (std::size_t k = 0; k < std::min<std::size_t>(t.least.size(), 4); ++k) {
+                const std::uint32_t pick = r.below(8);
+                o[k] = bits(pick == 0 ? t.least[k] : pick == 1 ? t.greatest[k] : t.least[k] + (t.greatest[k] - t.least[k]) * r.unit());
+              }
               return o;
             }};
   }

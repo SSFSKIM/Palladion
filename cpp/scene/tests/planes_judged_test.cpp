@@ -41,15 +41,18 @@ struct Random : World {
     s.tween(view, P::Translation, whole(), constant({0, 0, 0}), constant({dice.in(-1, 1), dice.in(-1, 1), 0}));
     s.tween(view, P::Angle, whole(), constant({0}), constant({dice.in(-.5, .5)}));
     // The last of them stands.
-    for (int k = 0; k < 4; ++k) add(k == 3);
+    for (int k = 0; k < 5; ++k) add(k == 4);
   }
+  /// Three entries, by which it may lie or stand on another each time.
   void add(bool stands) {
     const std::uint32_t l = s.group(view);
-    // Two entries, the second from the middle of the scene on, some of them as the first is seen there.
-    const std::uint32_t at = span(std::int64_t(dice.in(5, 13)), 0);
-    entry(l), entry(l, S::Stands::World, at, dice.one_in(2) && !stands);
-    s.base(l, P::WorldChoice, constant({1}));
-    s.tween(l, P::WorldChoice, at, constant({1}), constant({2}));
+    const std::int64_t first = std::int64_t(dice.in(4, 9)), then = std::int64_t(dice.in(first + 1, 15));
+    const std::array<std::uint32_t, 3> at{0, span(first, 0), span(then, 0)};
+    entry(l), s.base(l, P::WorldChoice, constant({1}));
+    for (std::size_t k = 1; k < 3; ++k) {
+      entry(l, S::Stands::World, at[k], !stands && dice.one_in(2));
+      s.tween(l, P::WorldChoice, at[k], constant({double(k)}), constant({double(k + 1)}));
+    }
     const double from = dice.in(8, 14);
     s.base(l, P::Distance, constant({from}));
     s.tween(l, P::Distance, span(1, 12), constant({from}), constant({dice.in(8, 14)}));
@@ -57,17 +60,20 @@ struct Random : World {
     const double a = wall ? 0 : -std::numbers::pi / 2 + dice.in(0, 0.3);
     s.base(l, P::PlaneTurn, constant({std::sin(a / 2), 0, 0, std::cos(a / 2)}));
     if (wall || dice.one_in(3)) s.tween(l, P::PlaneTurn, span(3, 12), dice.turn(0.6), dice.turn(0.6));
-    const std::uint32_t ground = layers.empty() ? 0 : layers[std::size_t(dice.in(0, double(layers.size()) - 1e-9))];
-    const bool lies = !layers.empty() && !stands && dice.one_in(2);
-    for (std::size_t k = 0; k < 2; ++k) {
+    // In plan it lies on what is in plan itself, all the time.
+    const bool plan = !stands && dice.one_in(2);
+    std::vector<std::uint32_t> under;
+    for (const std::uint32_t g : layers)
+      if (!plan || node(g).world[0]->plane == S::LayerPlane::InPlan) under.push_back(g);
+    for (std::size_t k = 0; k < 3; ++k) {
       S::WorldLayerT& e = *node(l).world[k];
-      if (stands || lies) e.on = ground, e.on_as = stands ? S::OnLayer::Stands : S::OnLayer::Lies;
+      if (!under.empty() && (stands || dice.one_in(3) || k * dice.in(0, 1) > 0.4))
+        e.on = under[std::size_t(dice.in(0, double(under.size()) - 1e-9))], e.on_as = stands ? S::OnLayer::Stands : S::OnLayer::Lies;
       if (stands) continue;
-      // In plan only on what is in plan itself.
-      const bool may = !lies || node(ground).world[0]->plane == S::LayerPlane::InPlan;
-      e.plane = may && (k ? node(l).world[0]->plane == S::LayerPlane::InPlan : dice.one_in(2)) ? S::LayerPlane::InPlan : S::LayerPlane::AsSeen;
+      e.plane = plan ? S::LayerPlane::InPlan : S::LayerPlane::AsSeen;
       e.anchor = std::make_unique<S::Vec2>(dice.in(-2, 2), dice.in(-3.5, -1));
     }
+    if (dice.one_in(5)) s.base(l, P::Visible, constant({0}));
     square(l);
     if (!stands) layers.push_back(l);
   }
@@ -76,7 +82,7 @@ struct Random : World {
 TEST(PlanesJudged, EachPlaceIsSeenWhereTheExactRendererSeesIt) {
   int cards = 0, places = 0, refused = 0;
   std::map<std::string, int> why;
-  for (unsigned seed = 1; seed <= 120; ++seed) {
+  for (unsigned seed = 1; seed <= 400; ++seed) {
     Random w(seed);
     w.span.finish(20);
     ir::Diagnostics said;
@@ -112,9 +118,6 @@ TEST(PlanesJudged, EachPlaceIsSeenWhereTheExactRendererSeesIt) {
       for (const SeenLayer& l : frame->world)
         if (const auto on = judge.ground(node_of(l.entity)); on && grounds.contains(*on)) EXPECT_EQ(l.ground, grounds[*on]);
       for (const Card& c : shown) {
-        const S::NodeT& drawn = *w.s.pkg->composition->nodes[node_of(c.entity)];
-        // In plan on another's plan it has that one's own places, which ScenePlanes judges.
-        if (drawn.world[0]->plane == S::LayerPlane::InPlan && drawn.world[0]->on != 0xFFFFFFFFu) continue;
         ++cards;
         if (const auto on = judge.ground(node_of(c.entity)); on && grounds.contains(*on)) EXPECT_EQ(c.layer->ground, grounds[*on]);
         const auto onto = judge.onto_plane(node_of(c.entity));
@@ -147,11 +150,11 @@ TEST(PlanesJudged, EachPlaceIsSeenWhereTheExactRendererSeesIt) {
     }
     if (HasFailure()) return;
   }
-  EXPECT_GT(cards, 400);
+  EXPECT_GT(cards, 2000);
   EXPECT_GT(places, 3000);
   std::string said;
   for (const auto& [text, n] : why) said += std::to_string(n) + " x " + text + "\n";
-  EXPECT_LT(refused, 20) << said;
+  EXPECT_LT(refused, 200) << said;
 }
 
 }  // namespace

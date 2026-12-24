@@ -49,7 +49,10 @@
 # 56: a fill's edge: Edge and its EdgePlaces (EdgeSoftness, Grain), Path2D.edge; LinearGradient.grain, RadialGradient.grain.
 # 57: copies of what a node's children draw, one for each row of a table: Copies.
 # 58: a surface's material by a shader: ShaderPoint.SurfaceMaterial and Surface.shader.
-# 60: the lens of a frame's camera (CameraStep.shift, aperture, focus); drawings on planes (LayerPlane, OnLayer,
+# 59: numbers on a grid: SampledField with its FieldAxis, SampleTime, a shader's field that reads one (ShaderTexture.column,
+#     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
+#     A formula reads one (ExprOp.Field).
+# 63: the lens of a frame's camera (CameraStep.shift, aperture, focus); drawings on planes (LayerPlane, OnLayer,
 #     WorldLayer.plane, on, on_as; PlaneTurn).
-version = 60
-fingerprint = "e81f3a32a21097c901f30025718510beb61538c65f6b0e42a1079d251ee6b333"
+version = 63
+fingerprint = "6c5224285664c528937034d5e83c8f827fbed049bf08db62f04b764a450db884"

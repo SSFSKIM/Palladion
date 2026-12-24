@@ -14,6 +14,7 @@
 #include "palladion/curve/shape_key.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/shaders.h"
+#include "palladion/eval/tables.h"
 #include "palladion/ir/container.h"
 #include "palladion/scene/shaders.h"
 
@@ -26,7 +27,7 @@ using Reply = std::shared_ptr<const W::ReplyT>;
 
 // The messages' numbers are the schema's (shaderc.fbs).
 static_assert(int(S::ShaderFieldType::Float) == 0 && int(S::ShaderFieldType::Bool) == 3 && int(S::ShaderFieldType::Texture) == 4 &&
-              int(S::ShaderFieldType::TextureUint) == 5 && int(S::ShaderFieldType::Sampler) == 6);
+              int(S::ShaderFieldType::TextureUint) == 5 && int(S::ShaderFieldType::Sampler) == 6 && int(S::ShaderFieldType::Field1) == 7 && int(S::ShaderFieldType::Field3) == 9);
 static_assert(int(S::ShaderPoint::DataTexel) == 0 && int(S::ShaderPoint::FrameEffect) == 1 && int(S::ShaderPoint::FrameFilter) == 2 &&
               int(S::ShaderPoint::SurfaceMaterial) == 3);
 static_assert(int(S::TexelFormat::Half) == 0 && int(S::TexelFormat::Half4) == 2 && int(S::TexelFormat::Float) == 3 && int(S::TexelFormat::Uint) == 6 && int(S::TexelFormat::Uint4) == 8);
@@ -274,6 +275,15 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
              x.hash == container->resources[row_of(c).source()->index()].hash;
     });
   };
+  std::map<ir::Hash, std::vector<std::array<double, 2>>> known;  // of samples of numbers on a grid
+  const auto bounds = [&](const scene::FieldSample& s) -> const std::vector<std::array<double, 2>>& {
+    const auto [at, fresh] = known.try_emplace(s.hash);
+    if (fresh) at->second = scene::bounds(s, [&](const ir::Hash& r) {
+      const auto i = std::ranges::find(container->resources, r, [](const auto& x) { return x.hash; }) - container->resources.begin();
+      return container->resource(std::size_t(i));
+    });
+    return at->second;
+  };
   // The question of one call; what others give the same shader joins it.
   const auto question = [&](auto&& self, const scene::ShaderCall& c) -> std::unique_ptr<W::CheckT> {
     auto q = std::make_unique<W::CheckT>();
@@ -297,6 +307,12 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     for (const auto& t : c.textures) {
       given.textures.push_back(std::make_unique<W::CheckTextureT>());
       if (t.made) given.textures.back()->maker = self(self, *t.made);
+      if (t.sample) {
+        auto& to = *given.textures.back();
+        const eval::GridTexture shape = eval::GridTexture::of(t.sample->count);
+        to.width = shape.width, to.height = shape.height;
+        for (const auto& [low, high] : bounds(*t.sample)) to.least.push_back(float(low)), to.greatest.push_back(float(high));
+      }
     }
     for (const auto& s : c.samplers) {
       given.samplers.push_back(std::make_unique<W::CheckSamplerT>());

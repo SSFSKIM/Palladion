@@ -201,16 +201,16 @@ TEST(ScenePlanes, WhatLiesOnAGroundGoesWithIt) {
     if (!at_moment || !later) return;
     const std::size_t cards = shown ? 3 : 2;
     ASSERT_EQ(later->scene3->cards.size(), cards);
-    // In paint order, on one ground; the ground's own rank is counted where it shows.
+    // In paint order, on one ground, whose place there is counted whether it shows or not.
     for (std::size_t k = 0; k < cards; ++k) {
-      EXPECT_EQ(later->scene3->cards[k].layer->rank, k + 1);
-      EXPECT_EQ(later->scene3->cards[k].layer->ground, 1u);
+      EXPECT_EQ(later->scene3->cards[k].layer->rank, shown || k == 0 ? k + 1 : 3);
+      EXPECT_EQ(later->scene3->cards[k].layer->ground, 2u);
     }
     ASSERT_EQ(later->world.size(), 2u);
-    EXPECT_EQ(later->world[0].rank, cards + 2);  // the tree, farther off
+    EXPECT_EQ(later->world[0].rank, 5u);  // the tree, farther off
     EXPECT_EQ(later->world[0].ground, 0u);
-    EXPECT_EQ(later->world[1].rank, cards + 1);
-    EXPECT_EQ(later->world[1].ground, 1u);
+    EXPECT_EQ(later->world[1].rank, 4u);
+    EXPECT_EQ(later->world[1].ground, 2u);
     // At its layout the shadow is as drawn.
     const Card &first = at_moment->scene3->cards[cards - 1], &last = later->scene3->cards[cards - 1];
     const Seen now = seen(*at_moment, first, {1, -2});
@@ -533,7 +533,7 @@ double shown(const std::vector<LayerShare>& layers, double behind = 0) {
 TEST(PlanesSeen, APlaneGoesBehindTheFirstThatIsNearer) {
   using Order = std::vector<std::uint32_t>;
   // The upright ones keep their order, though a smeared one has passed another.
-  std::vector<LayerShare> l = {share(1, 1, 0.05, 1), share(1, 1, 0.12, 2), share(1, 1, 0.1, 3), share(1, 1, 0.11, 4, 1), share(1, 1, 0.11, 5, 1)};
+  std::vector<LayerShare> l = {share(1, 1, 0.05, 1), share(1, 1, 0.12, 2), share(1, 1, 0.1, 3), share(1, 1, 0.11, 4, 4), share(1, 1, 0.11, 5, 4)};
   EXPECT_EQ(order_along(l), (Order{0, 3, 4, 1, 2}));
   l[3].nearness = l[4].nearness = 0.2;
   EXPECT_EQ(order_along(l), (Order{0, 1, 2, 3, 4}));
@@ -541,11 +541,14 @@ TEST(PlanesSeen, APlaneGoesBehindTheFirstThatIsNearer) {
   EXPECT_EQ(order_along(l), (Order{3, 4, 0, 1, 2}));
   l[3].nearness = l[4].nearness = 0.05 * (1 + 1e-10);  // at one distance the paint order counts
   EXPECT_EQ(order_along(l), (Order{0, 3, 4, 1, 2}));
-  l[3].rank = 0;
+  l[0].rank = 6;
   EXPECT_EQ(order_along(l), (Order{3, 4, 0, 1, 2}));
   // Two planes at one place among them go by their own distances.
-  l = {share(1, 1, 0.1, 1), share(1, 1, 0.08, 2, 1), share(1, 1, 0.07, 3, 2), share(1, 1, 0.08, 4, 1)};
+  l = {share(1, 1, 0.1, 1), share(1, 1, 0.08, 2, 2), share(1, 1, 0.07, 3, 3), share(1, 1, 0.08, 4, 2)};
   EXPECT_EQ(order_along(l), (Order{2, 1, 3, 0}));
+  // At one distance each has its ground's place in paint order, though that one is hidden; and nothing is under its ground.
+  l = {share(1, 1, 0.1, 5, 2), share(1, 1, 0.1, 3, 3), share(1, 1, 0.1, 1, 3)};
+  EXPECT_EQ(order_along(l), (Order{0, 1, 2}));
 }
 
 TEST(PlanesSeen, NoGroundCutsWhatStandsOnIt) {

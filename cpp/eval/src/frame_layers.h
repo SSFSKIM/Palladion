@@ -53,8 +53,8 @@ class FrameLayers {
     std::vector<LayerMap> seen;
     LayerMap laid;  // its layout's, or that of the first of the layouts that each began as the one before was seen
     float z = 0, blur = 0, opacity = 1, brightness = 1;
-    /// In a frame with a layer on a plane: its place among all the layers in paint order, from 1, and the ground it stands
-    /// on, by a number which that ground and all that lies on it have (Plane::ground); 0 where none of them is shown.
+    /// In a frame with a layer on a plane: its place among all the layers in paint order, from 1, those on planes counted
+    /// where they are hidden too, and that of the ground it stands on (Plane::ground); 0 where it stands by itself.
     std::uint32_t rank = 0, ground = 0;
     std::array<float, 2> ends{};  // there also `z` as the shutter opens and as it closes
   };
@@ -109,6 +109,9 @@ class FrameLayers {
   std::vector<std::uint32_t> shown();
   /// The layer whose plane layer l is on, by the entries in force; and whether that one is smeared.
   std::optional<std::uint32_t> ground_of(std::uint32_t l) const;
+  /// The same of what a shown layer in the world lies or stands on; nothing of one that stands by itself, or on a thing that
+  /// is on no plane now.
+  std::optional<std::uint32_t> ground_under(std::uint32_t l) const;
   bool smeared(std::uint32_t l) const;
   bool lens_is_finite();
 
@@ -116,7 +119,7 @@ class FrameLayers {
   std::vector<Way> stands_;            // by layer
   std::vector<std::uint32_t> choice_;  // by layer: 0, or its entry, counted from 1
   std::vector<std::int64_t> times_, moments_;
-  std::vector<std::uint32_t> grounds_;  // by layer: the number of the ground whose plane it is, once pictures() or planes() was asked
+  std::vector<std::uint32_t> ranks_;  // by layer: its place in paint order (Picture::rank), once pictures() or planes() was asked
   std::int64_t opens_ = 0, middle_ = 0, closes_ = 0;
   struct Instant {
     std::int64_t t = 0;

@@ -77,15 +77,16 @@ std::array<double, 2> place_behind(const PlaneSeen& plane, const LayerLens& lens
 }
 
 std::vector<std::uint32_t> order_along(std::span<const LayerShare> layers) {
+  const auto place = [&](std::uint32_t k) { return layers[k].plane ? layers[k].plane : layers[k].rank; };
   // Below 0: a is farther than b.
   const auto nearer = [&](std::uint32_t a, std::uint32_t b) {
     const double x = layers[a].nearness, y = layers[b].nearness;
     if (std::fabs(x - y) > 1e-9 * std::max(std::fabs(x), std::fabs(y))) return x < y ? -1 : 1;
-    return layers[a].rank < layers[b].rank ? -1 : 1;
+    return place(a) < place(b) ? -1 : 1;
   };
   std::vector<std::uint32_t> upright;
   struct Plane {
-    std::vector<std::uint32_t> layers;  // in paint order; the first says where the plane is
+    std::vector<std::uint32_t> layers;  // the ground, where it shows, and what lies on it in paint order
     std::size_t before = 0;             // of the upright ones
   };
   std::vector<Plane> planes;
@@ -99,7 +100,7 @@ std::vector<std::uint32_t> order_along(std::span<const LayerShare> layers) {
     at->layers.push_back(k);
   }
   for (Plane& p : planes) {
-    std::ranges::sort(p.layers, {}, [&](std::uint32_t k) { return layers[k].rank; });
+    std::ranges::sort(p.layers, {}, [&](std::uint32_t k) { return std::pair(layers[k].rank != layers[k].plane, layers[k].rank); });
     while (p.before < upright.size() && nearer(upright[p.before], p.layers[0]) < 0) ++p.before;
   }
   // Those that go to one place among the upright ones: by insertion, since what counts as one distance is no order.

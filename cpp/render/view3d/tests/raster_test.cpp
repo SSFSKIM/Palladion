@@ -1,5 +1,6 @@
 // Which frames the forms that read a view's raster take, and that their recordings hold, on the trace device.
 #include "palladion/render/pictures/pictures.h"
+#include "../src/tile_step.h"
 #include "raster_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -104,7 +105,7 @@ TEST(RasterOutputsRegistry, EveryTargetHasMemory) {
 // Everything the form is not made for goes the way it went without it.
 TEST_P(RasterOutputs, OtherFramesGoAsBefore) {
   const auto publish = [](const ProductRequest& r) {
-    EXPECT_TRUE(r.label.starts_with(kY10)) << r.label;
+    EXPECT_TRUE(r.label.starts_with(kStoredView)) << r.label;
     return Answer::Publish;
   };
   const std::string two = loop::name(FusedOutput::Rgba8);
@@ -115,7 +116,7 @@ TEST_P(RasterOutputs, OtherFramesGoAsBefore) {
     Ran expected;
   };
   const Case cases[] = {
-      {"something translucent", {.translucent = true}, {}, {view(), two}},
+      {"something translucent", {.translucent = true}, {}, {view() + (GetParam() == gpu::DeviceClass::AppleTile ? ".tile" : ""), two}},
       {"two steps", {.steps = 2}, {.steps = 2}, {view() + ".opaque", view() + ".opaque", "motion.composite", "loop.out.rgba8"}},
       {"unfused", {}, {.fused = false}, {view() + ".opaque", "motion.composite", "loop.out.rgba8"}},
       {"a kept view", {}, {.store = publish}, {view() + ".opaque", two}},
@@ -165,6 +166,21 @@ TEST(RasterOutputsRegistry, EachFormStandsForTheOpaqueMemberOfItsPolicy) {
       }
     EXPECT_EQ(found, 13u);  // the linear planes are Vulkan's alone
   }
+}
+
+// The tile member's nodes (tile.cpp): as many as the tiles asked for and a third more where they ask alike, and no more than
+// four times that many where a few of them ask for all.
+TEST(TileNodes, AFewDeepTilesDoNotSizeEveryPart) {
+  std::vector<std::uint64_t> asked(64, 30'000);
+  const std::uint64_t alike = tile_step::nodes_needed(asked);
+  EXPECT_GE(alike, 64 * 30'000u);
+  EXPECT_LE(alike, 64 * 30'000u * 4 / 3 + 128);
+  std::ranges::fill(asked, 0);
+  EXPECT_LE(tile_step::nodes_needed(asked), 1024u);
+  asked[7] = 1'000'000;
+  const std::uint64_t one = tile_step::nodes_needed(asked);
+  EXPECT_GE(one, 1'000'000u);
+  EXPECT_LE(one, 4'000'000u);
 }
 
 }  // namespace

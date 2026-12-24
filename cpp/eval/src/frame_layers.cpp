@@ -61,6 +61,12 @@ std::optional<std::uint32_t> FrameLayers::ground_of(std::uint32_t l) const {
   return std::nullopt;
 }
 
+std::optional<std::uint32_t> FrameLayers::ground_under(std::uint32_t l) const {
+  if (stands_[l] == Way::Plane) return ground_of(l);
+  const LayerPrep::Entry& entry = e_.layers[l].entries[choice_[l] - 1];
+  return entry.on < 0 ? std::nullopt : ground_of(std::uint32_t(entry.on));
+}
+
 bool FrameLayers::smeared(std::uint32_t l) const {
   const std::optional<std::uint32_t> g = ground_of(l);
   return g && e_.layers[*g].entries[choice_[*g] - 1].blurred;
@@ -143,9 +149,12 @@ std::optional<FrameLayers::Flat> FrameLayers::flat(std::uint32_t node, std::int6
 
 std::vector<std::uint32_t> FrameLayers::shown() {
   const EvaluatedScene& sc = at(middle_);
-  std::vector<std::uint32_t> shown;  // layers
+  const auto visible = [&](std::uint32_t l) { return sc.nodes[e_.layers[l].node].visible; };
+  std::vector<std::uint32_t> shown;  // layers; and at first the hidden ones that are grounds of theirs
   for (std::uint32_t l = 0; l < e_.layers.size(); ++l)
-    if ((stands_[l] == Way::World || stands_[l] == Way::Plane) && sc.nodes[e_.layers[l].node].visible) shown.push_back(l);
+    if ((stands_[l] == Way::World || stands_[l] == Way::Plane) && visible(l)) shown.push_back(l);
+  for (std::size_t k = 0, all = planes_ ? shown.size() : 0; k < all; ++k)
+    if (const std::optional<std::uint32_t> g = ground_under(shown[k]); g && std::ranges::find(shown, *g) == shown.end()) shown.push_back(*g);
   // In paint order: by the keys of the two nodes that are siblings, each the one or the other or above it.
   const auto above = [&](std::uint32_t l) {
     std::vector<std::uint32_t> up;
@@ -163,12 +172,11 @@ std::vector<std::uint32_t> FrameLayers::shown() {
     const auto [x, y] = std::mismatch(chains[a].begin(), chains[a].end(), chains[b].begin(), chains[b].end());
     return x != chains[a].end() && y != chains[b].end() && key(*x) < key(*y);  // no layer lies above another
   });
-  if (planes_ && grounds_.empty()) {
-    grounds_.assign(e_.layers.size(), 0);
-    std::uint32_t n = 0;
-    for (std::uint32_t l : shown)
-      if (const std::optional<std::uint32_t> g = ground_of(l); g && !grounds_[*g]) grounds_[*g] = ++n;
+  if (planes_ && ranks_.empty()) {
+    ranks_.assign(e_.layers.size(), 0);
+    for (std::uint32_t k = 0; k < shown.size(); ++k) ranks_[shown[k]] = k + 1;
   }
+  std::erase_if(shown, [&](std::uint32_t l) { return !visible(l); });
   return shown;
 }
 
@@ -186,8 +194,7 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
   const EvaluatedScene& sc = at(middle_);
   const std::vector<std::uint32_t> shown = this->shown();
   std::vector<StandingLayer> places;
-  for (std::uint32_t at = 0; at < shown.size(); ++at) {
-    const std::uint32_t l = shown[at];
+  for (const std::uint32_t l : shown) {
     if (stands_[l] != Way::World) continue;
     const LayerPrep::Entry& entry = e_.layers[l].entries[choice_[l] - 1];
     const std::uint32_t node = e_.layers[l].node;
@@ -209,8 +216,8 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
     p.blur = float(lens_disc(*camera(middle_), eye[P::Aperture][0], eye[P::FocusDistance][0], eye[P::NearClip][0], now->z,
                              e_.frame_size[1]));
     if (planes_) {
-      p.rank = at + 1, p.ends = {p.z, p.z};
-      if (const std::optional<std::uint32_t> g = entry.on < 0 ? std::nullopt : ground_of(std::uint32_t(entry.on))) p.ground = grounds_[*g];
+      p.rank = ranks_[l], p.ends = {p.z, p.z};
+      if (const std::optional<std::uint32_t> g = ground_under(l)) p.ground = ranks_[*g];
     }
     p.seen = {now->map};
     std::uint32_t first = choice_[l] - 1;
@@ -239,8 +246,8 @@ std::vector<FrameLayers::Plane> FrameLayers::planes() {
   const std::vector<std::uint32_t> shown = this->shown();
   const auto finite = [](const auto& m) { return std::all_of(m.begin(), m.end(), [](double v) { return std::isfinite(v); }); };
   std::size_t count = 0;
-  for (std::uint32_t rank = 0; rank < shown.size(); ++rank) {
-    const std::uint32_t l = shown[rank], node = e_.layers[l].node;
+  for (const std::uint32_t l : shown) {
+    const std::uint32_t node = e_.layers[l].node;
     if (stands_[l] != Way::Plane) continue;
     if (++count > kMostPlanes) {
       fault(node, "it is the first of the layers on planes that this frame has no room for; it shows " + std::to_string(kMostPlanes));
@@ -248,7 +255,7 @@ std::vector<FrameLayers::Plane> FrameLayers::planes() {
     }
     const EvaluatedNode& n = mid.nodes[node];
     Plane p;
-    p.node = node, p.rank = rank + 1, p.ground = grounds_[*ground_of(l)];
+    p.node = node, p.rank = ranks_[l], p.ground = ranks_[*ground_of(l)];
     p.opacity = float(held(n.opacity) * held(n[P::LayerOpacity][0]));
     p.brightness = float(n.brightness);
     if (!std::isfinite(p.brightness)) {

@@ -529,8 +529,8 @@ struct CardLayer {
   /// Nearer to the eye than this none of it is shown, and all of it from twice that on; evenly between, by the distance of
   /// each of its points. `opacity` doesn't hold that.
   float nearest = 0;
-  std::uint32_t rank = 0;    // its place among the frame's layers in the world, in paint order, from 1
-  std::uint32_t ground = 0;  // the number of the plane it is on; all that lie on one plane share it, and SeenLayer names it
+  std::uint32_t rank = 0;    // its place among the layers in the world, in paint order, from 1; a hidden one on a plane has one too
+  std::uint32_t ground = 0;  // the rank of the one whose plane it is on, its own or another's, shown or not
   bool operator==(const CardLayer&) const = default;
 };
 
@@ -709,6 +709,26 @@ struct Around {
   Hash hash;
 };
 
+/// One sample of a column of a SampledField (package.fbs), as a shader reads it: a texture of its grid (eval::GridTexture).
+struct FieldSample {
+  Hash hash;                  // of its values, their width and its grid's shape; what a frame's hash holds of it
+  Hash resource;              // where the values lie, in no hash: a ColumnData of the package
+  std::uint64_t first = 0;    // and there, its first number
+  std::uint8_t bits = 32;     // to a number there: 16, 32 or 64
+  std::uint8_t width = 1;     // numbers to a place, 1 to 4
+  std::array<std::uint32_t, 3> count{1, 1, 1};  // places along each axis
+  std::uint32_t across = 1;   // GridTexture's
+};
+/// The textures that a field of a shader which is a Field1, Field2 or Field3 has, in their order: the sample at or before
+/// the frame's moment, the one after it, then of the flow or the rate at each. One that nothing reads is the first again.
+inline constexpr std::uint32_t kFieldTextures = 4;
+/// How a field is read (its word after its axes, shader.slang Grid): what lies between the two samples, in the two lowest
+/// bits, then what its numbers are, then for each axis two bits of what lies past its ends (Spread).
+enum FieldForm : std::uint32_t { kFieldStill = 0, kFieldMixed = 1, kFieldCubic = 2, kFieldFollowed = 3, kFieldNearest = 4, kFieldLight = 8, kFieldEncoded = 16, kFieldPast = 5 /* the shift */ };
+/// The words of one with `axes` axes: each axis' count, each one's first place, each one's step, then the form, the share of
+/// the way from the first sample to the second, the seconds between them, and FieldSample::across.
+constexpr std::uint32_t field_words(std::uint32_t axes) { return 3 * axes + 4; }
+
 /// A shader of the package as a frame calls it (package.fbs Shader): its code by name, and what its Params holds.
 struct ShaderCall {
   schema::ShaderPoint point = schema::ShaderPoint::FrameEffect;
@@ -717,13 +737,15 @@ struct ShaderCall {
   /// Its random numbers' only source, whatever its values are (hashes.h shader_seed).
   std::uint32_t seed = 0;
   /// The fields that hold numbers, in the order of Params, one 32-bit word a number (eval::field_bits), held to the range
-  /// the field states. A colour as the scene gives it, sRGB-encoded.
+  /// the field states. A colour as the scene gives it, sRGB-encoded. After all of them the words of the fields that are
+  /// numbers on a grid (field_words), in that order too.
   std::vector<std::uint32_t> values;
   /// The textures and the samplers, likewise. A texture is an image of the package by its resource's hash, or what another
   /// shader makes.
   struct Texture {
-    Hash image;  // zero where `made` is there
+    Hash image;  // zero where one of the others is there
     std::shared_ptr<const ShaderCall> made;
+    std::shared_ptr<const FieldSample> sample;  // kFieldTextures of them for a field that is numbers on a grid
   };
   struct Sampler {
     bool smooth = true;
@@ -768,8 +790,8 @@ struct SeenLayer {
   float z = 0, blur = 0;
   float opacity = 1, brightness = 1;  // over 0 and at most 1; at least 0
   schema::BlendMode blend = schema::BlendMode::Normal;
-  /// In a frame with a layer on a plane alone: its place among all of them in paint order, from 1; and the number of the
-  /// plane it stands on (CardLayer::ground), 0 for none that is shown.
+  /// In a frame with a layer on a plane alone: its place among all of them in paint order, from 1 (CardLayer::rank); and
+  /// that of the ground it stands on, 0 for none.
   /// There also how far off it is as the shutter opens and as it closes, with `z` in the middle on a parabola, as its maps go;
   /// of one that is sharp both are `z`.
   std::uint32_t rank = 0, ground = 0;
