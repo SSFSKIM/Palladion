@@ -439,7 +439,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
       case Shade: {
         auto p = picture(glassy ? kShades : kGeneral + 1, Write);
         if (several) p.uses.push_back(own(varied_slot(member), ReadWrite, cs));
-        if (!under) return p;
+        if (!under) {  // its kernels read these under kUnder alone, but every one of their pointers has to be of something
+          p.uses.push_back(own(Counts, Read, cs));
+          p.uses.push_back(own(Given, Read, cs));
+          return p;
+        }
         std::ranges::find(p.uses, SlotRef::own(Kinds), &UseTemplate::slot)->access = ReadWrite;
         p.uses.push_back(own(Opened, ReadWrite, cs));
         p.uses.push_back(own(Hidden, ReadWrite, cs));
