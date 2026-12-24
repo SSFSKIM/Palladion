@@ -132,7 +132,7 @@ TEST_P(RasterOutputs, LayersInTileMemoryAreDrawnInBands) {
   if (GetParam() != gpu::DeviceClass::AppleTile) GTEST_SKIP() << "no tile memory";
   const Scene scene{.translucent = true};
   for (const bool ids : {false, true}) {
-    Ask ask{.ids = ids, .pools = {{"nodes", 4 << 20}}, .view = view() + ".tile"};
+    Ask ask{.height = 128, .ids = ids, .pools = {{"nodes", 4 << 20}}, .view = view() + ".tile"};
     regions::ProducerCounts one, bands;
     ASSERT_TRUE(ran(scene, ask, true, &one).contains(view() + ".tile"));
     ask.slot_bytes = 32 << 20;  // of 80 MB: three of them, and a fourth of that more
