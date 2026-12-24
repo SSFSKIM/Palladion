@@ -127,6 +127,8 @@ Params package_params(const scene::ShaderCall& call, const ShaderPasses& passes)
 
 /// Whether a description's shutter is one that `two_views` looks up in two views, as far as the graph tells.
 bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots);
+/// Whether a description's 3D is one view: it rests while the shutter is open, or nothing but its lamps changes in it.
+bool one_view(const scene::FrameDescription& d, const TodayRoots& roots);
 /// What an overlay step reads: its engine.layer2d nodes, in the order that its paints name them, and the runs that it is cut
 /// into, each a step of draws with layers of its own (coverage2d::layered_steps).
 struct LayeredStep {

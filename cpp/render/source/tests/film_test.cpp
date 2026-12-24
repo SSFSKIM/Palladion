@@ -364,10 +364,10 @@ TEST_F(FilmTest, ADissolveIsTwoShotsPicturesUnderAMix) {
       EXPECT_EQ(shown.hash, own->graph->picture().hash);
       EXPECT_EQ(shown.context, side);
       EXPECT_EQ(got->contexts[side]->description->digest, own->contexts[0]->description->digest);
-      EXPECT_EQ(own->residents->size(), 2u);
+      EXPECT_EQ(own->residents->size(), 5u) << "beside the meshes their rings and a table, for a sharp view's edges";
     }
     ASSERT_TRUE(got->residents);
-    EXPECT_EQ(got->residents->size(), 3u);
+    EXPECT_EQ(got->residents->size(), 7u);
     if (read) EXPECT_EQ(got->residents, read) << "one set for every frame of the dissolve";
     read = got->residents;
   }

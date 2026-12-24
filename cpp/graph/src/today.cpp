@@ -147,6 +147,19 @@ bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
   return steps >= 4 && steps % 4 == 0 && scene::moving_steps(d) > 1 && (d.overlay.size() <= 1 || (d.overlay.size() == steps && steps <= 8));
 }
 
+namespace {
+// A caller that takes two views for a shutter takes one where only light changes in it: under the mean of its steps,
+// which is what their pictures would add up to, or as it is in the middle where a lamp turns or moves. Not under an
+// overlay that changes too: what it covers at a step is of that step's light (I4).
+bool lamps_change_alone(const scene::FrameDescription& d, const TodayRoots& roots) {
+  return roots.two_views && !roots.ids && d.overlay.size() <= 1 && scene::scene3_steps(d) > 1 && scene::moving_steps(d) == 1;
+}
+}  // namespace
+
+bool one_view(const scene::FrameDescription& d, const TodayRoots& roots) {
+  return d.scene3 && (scene::scene3_steps(d) == 1 || lamps_change_alone(d, roots));
+}
+
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots,
                         std::span<const LayeredStep> layered, std::span<const Params> pictures, const Params* drawn,
                         const PassesOf& passes) {
@@ -157,11 +170,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // The 3D view: one node, or one per step when anything 3D varies inside the shutter.
   const bool has3d = !s3.runs.empty() || !s3.cards.empty() || scene::lit(s3);
   const std::size_t all = has3d ? scene::scene3_steps(d) : 1;
-  // A caller that takes two views for a shutter takes one where only light changes in it: under the mean of its steps,
-  // which is what their pictures would add up to, or as it is in the middle where a lamp turns or moves. Not under an
-  // overlay that changes too: what it covers at a step is of that step's light (I4).
-  const bool still = all > 1 && scene::moving_steps(d) == 1, one_overlay = d.overlay.size() <= 1;
-  const bool lamps_alone = roots.two_views && !roots.ids && still && one_overlay;
+  const bool lamps_alone = has3d && lamps_change_alone(d, roots);
   const std::size_t light = scene::only_dims(s3) ? all : all / 2;
   const std::size_t steps3 = lamps_alone ? 1 : all;
   std::vector<std::optional<NodeRef>> v3(steps3);
@@ -213,7 +222,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
       const Params what{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
-      const bool clean = roots.edges && steps3 == 1 && registry.kind(roots.lit ? "engine.lit3d.clean" : "engine.view3d.clean");
+      const bool clean = roots.edges && one_view(d, roots) && registry.kind(roots.lit ? "engine.lit3d.clean" : "engine.view3d.clean");
       Params drawn_by = what;
       if (clean) drawn_by.push_back(Value::u32(std::uint32_t(view.look)));
       if (!roots.lit) {

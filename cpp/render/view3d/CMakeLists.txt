@@ -34,6 +34,11 @@ pld_test(pld_view3d_surfaces_gpu_test SOURCES tests/surfaces_gpu_test.cpp DEPS $
 pld_test(pld_view3d_lit_gpu_test SOURCES tests/lit_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)
 # Cards read as pictures (card_pictures.h), against the same drawn from their paths and against a frame of many more pixels.
 pld_test(pld_view3d_cards_gpu_test SOURCES tests/cards_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
+# Edges by the area of each surface, through the frame loop.
+pld_test(pld_view3d_edges_gpu_test SOURCES tests/edges_gpu_test.cpp DEPS pld_render_sky pld_sky_check_shaders pld_package_source pld_loop_engine
+  pld_loop_outputs pld_loop_fused_outputs pld_loop_sinks pld_view3d_raster_outputs pld_view3d pld_ir_build pld_eval pld_gpu_testkit LABELS gpu)
+target_include_directories(pld_view3d_edges_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+set_tests_properties(pld_view3d_edges_gpu_test PROPERTIES TIMEOUT 600)
 # Images on surfaces, by every path that shades one.
 pld_test(pld_view3d_images_gpu_test SOURCES tests/images_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
 foreach(test pld_view3d_cards_gpu_test pld_view3d_images_gpu_test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)

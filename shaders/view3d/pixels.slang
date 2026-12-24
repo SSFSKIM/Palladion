@@ -119,7 +119,7 @@ void leaveRange(uint2 p, bool ours, uint lane) {
     GroupMemoryBarrierWithGroupSync();
     const uint2 tile = p / 8u;
     if (lane == 0u)
-        rangesOf((EdgeCounts*)((uint8_t*)gRes.report + gRes.edges->counts))[tile.y * ((gScene.step[0].size.x + 7u) / 8u) + tile.x] =
+        rangesOf((EdgeCounts*)((uint*)gRes.report + gRes.edges->counts / 4u))[tile.y * ((gScene.step[0].size.x + 7u) / 8u) + tile.x] =
             uint2(packShown(uint3(groupMost[0], groupMost[1], groupMost[2])), packShown(uint3(groupMost[3], groupMost[4], groupMost[5])));
 }
 #else

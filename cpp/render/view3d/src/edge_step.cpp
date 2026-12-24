@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -213,6 +214,8 @@ void put_counts(const Sizes& s, std::byte* to) {
 void judge(Judgement& j, std::span<const std::byte> bytes, U first) {
   abi::EdgeCounts counts{};
   if (bytes.size() >= sizeof counts) std::memcpy(&counts, bytes.data(), sizeof counts);
+  if (std::getenv("PLD_EDGE_SAY"))
+    std::fprintf(stderr, "[edges] %u triangles, %u pixels, %u parts, %u crowded, %u tiles cut\n", counts.asked[0], counts.asked[1], counts.asked[2], counts.crowd[3], counts.cut);
   for (U k = 0; k < kCapacities; ++k) {
     // Where pixels or triangles found no room, what comes after them was asked for less than it needs.
     if (counts.asked[k] > counts.room[k]) j.overflowed(first + k, counts.asked[k]);

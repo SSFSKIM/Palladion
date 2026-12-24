@@ -10,6 +10,7 @@ import palladion.gpu.bump;
 static const float kKey = 0.97;   // triangles of one draw whose planes' normals agree so far, and whose depths agree, are one surface
 static const float kReach = 3.0;  // to so many pixels' sides
 static const float kTie = 0.02;   // and what is nearer to each other than this share of one is in front as the raster has it
+static const float kSame = 1e-5;  // nearer than this share of its depth it is in one plane, where the later drawn is in front
 
 // At which places a x + b y + c is not below zero, with x and y from the pixel's corner.
 uint2 halfPlane(float a, float b, float c) {
@@ -42,7 +43,7 @@ static const uint kFew = 16u;  // triangles that one thread takes; what has more
 // Which of sixteen of a tile's triangles, from `from` on, touch a pixel of it. Looked at together: one after another, each
 // would wait for memory.
 uint touching(EdgePixel t, uint from, uint pixel) {
-    const uint count = t.count & ~kEdgeSky;
+    const uint count = countOf(t);
     if (from >= count) return 0u;
     uint* word = (uint*)(touches() + t.first + from) + (pixel >> 5u);
     const uint most = min(count - from, 16u);
@@ -51,12 +52,12 @@ uint touching(EdgePixel t, uint from, uint pixel) {
     return found & ((1u << most) - 1u);
 }
 
-// Which of two surfaces a sample of the pixel shows, where both are at one depth there: 1 the first, 2 the second.
-uint shown(int2 p, uint first, uint second) {
+// Which of two surfaces the pixel's samples show in the places that have both: 1 the first, 2 the second.
+uint shown(int2 p, uint first, uint second, uint2 both) {
     uint id[4], out = 0u;
     seenAt(p, id);
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
-        if (id[s] == 0u) continue;
+        if (id[s] == 0u || !has2(both, sampleAt(s))) continue;
         const uint draw = drawOf(g.shaded, id[s]);
         out |= draw == first ? 1u : draw == second ? 2u : 0u;
     }
@@ -73,7 +74,7 @@ bool surfaces(int2 p, EdgePixel t, out Slot e[kSlots], out bool leave) {
     uint4 todo = 0u;  // of the tile's first 128
     [ForceUnroll] for (uint k = 0; k < 8; ++k) todo[k >> 1u] |= touching(t, 16u * k, pixel) << (16u * (k & 1u));
     uint many = count2(todo.xy) + count2(todo.zw);
-    for (uint k = 128u; k < (t.count & ~kEdgeSky) && many <= kFew; k += 16u) many += touching(t, k, pixel) != 0u ? kFew + 1u : 0u;
+    for (uint k = 128u; k < (countOf(t)) && many <= kFew; k += 16u) many += touching(t, k, pixel) != 0u ? kFew + 1u : 0u;
     if (many > kFew) return false;
     while (any(todo != 0u)) {
         const uint w = todo.x != 0u ? 0u : todo.y != 0u ? 1u : todo.z != 0u ? 2u : 3u, bits = todo[w];
@@ -94,11 +95,12 @@ bool surfaces(int2 p, EdgePixel t, out Slot e[kSlots], out bool leave) {
                 const float d0 = dot(d, here), low = d0 + min(d.x, 0.0) + min(d.y, 0.0), high = d0 + max(d.x, 0.0) + max(d.y, 0.0);
                 uint2 nearer;
                 uint by = 0u;
-                if (max(abs(low), abs(high)) < kTie * side && e[j].draw != plane.draw) by = shown(p, plane.draw, e[j].draw);
+                if (max(abs(low), abs(high)) < kTie * side && e[j].draw != plane.draw) by = shown(p, plane.draw, e[j].draw, both);
                 if (by == 1u || by == 2u) nearer = by == 1u ? ~0u : 0u;
+                else if (max(abs(low), abs(high)) < kSame * zm) nearer = plane.id > e[j].id ? ~0u : 0u;
                 else if (low > 0.0) nearer = ~0u;
                 else if (high < 0.0) nearer = 0u;
-                else if (plane.id > e[j].id) nearer = halfPlane(d.x, d.y, d0);  // of two at one depth the later drawn
+                else if (plane.id > e[j].id) nearer = halfPlane(d.x, d.y, d0);
                 else nearer = ~halfPlane(-d.x, -d.y, -d0);
                 m &= ~(both & ~nearer), e[j].places &= ~(both & nearer);
             }
@@ -140,7 +142,9 @@ void csAreas(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         const EdgePixel t = openPixels()[n];
         p = int2(t.at & 0xffffu, t.at >> 16u);
         bool leave;
-        if (!surfaces(p, t, e, leave)) {
+        if ((t.count & kEdgeCut) != 0u) {
+            // What it sees may have holes, through which the background would show: it stays as the samples have it.
+        } else if (!surfaces(p, t, e, leave)) {
             crowdedOf(g.parts, g.frame->pixels)[listed((EdgeList*)g.counts, 1u, 1u)] = n;
         } else if (!leave) {
             // What none covers is the background's, if a sample round the pixel sees that; else a crack, and the largest's.
@@ -202,7 +206,7 @@ void csCrowd(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         t = openPixels()[n];
         p = int2(t.at & 0xffffu, t.at >> 16u);
     }
-    const uint many = t.count & ~kEdgeSky;
+    const uint many = countOf(t);
     const int2 at = p & 7;
     const uint bit = uint(at.x + 8 * at.y);
     groupNear[lane] = 0u, groupId[lane] = 0u;
@@ -219,9 +223,9 @@ void csCrowd(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             while (any(m != 0u)) {
                 const uint i = m.x != 0u ? firstbitlow(m.x) : 32u + firstbitlow(m.y);
                 if (m.x != 0u) m.x &= m.x - 1u; else m.y &= m.y - 1u;
-                const uint z = asuint(max(depthAt(plane.z, at, i), 1e-30));
-                if (look == 0u) InterlockedMax(groupNear[i], z);
-                else if (z == groupNear[i]) InterlockedMax(groupId[i], plane.id);
+                const float z = max(depthAt(plane.z, at, i), 1e-30);
+                if (look == 0u) InterlockedMax(groupNear[i], asuint(z));
+                else if (z >= asfloat(groupNear[i]) * (1.0 - kSame)) InterlockedMax(groupId[i], plane.id);  // in one plane the later drawn
             }
         }
         GroupMemoryBarrierWithGroupSync();

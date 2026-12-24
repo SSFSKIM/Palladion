@@ -61,10 +61,12 @@ struct EdgeNamed { uint triangles, cut, pad[2]; };
 struct EdgePixel {
     uint at;       // x | y << 16
     uint first;    // its tile's triangles in the pool
-    uint count;    // how many, and kEdgeSky
+    uint count;    // how many, and:
     uint pad;
 };
 static const uint kEdgeSky = 1u << 31u;  // a sample round it sees nothing opaque
+static const uint kEdgeCut = 1u << 30u;  // its tile has more triangles in reach than it may name
+uint countOf(EdgePixel t) { return t.count & 0xffffu; }
 // And of each its surfaces, after this: a word that says where they begin and in the upper four bits how many, 0 to leave the
 // pixel as it is. Then the crowded pixels' numbers, and then the surfaces.
 struct EdgeParts { uint shares, pad[3]; };
@@ -95,6 +97,8 @@ bool has2(uint2 m, uint k) { return (m[k >> 5u] >> (k & 31u) & 1u) != 0u; }
 uint rank2(uint2 m, uint k) { return k < 32u ? countbits(m.x & ((1u << k) - 1u)) : countbits(m.x) + countbits(m.y & ((1u << (k - 32u)) - 1u)); }
 // The places nearest to each sample: a quarter of the pixel, sixteen of them.
 static const uint2 kQuarters[4] = {uint2(kPlaceQuarter0), uint2(kPlaceQuarter1), uint2(kPlaceQuarter2), uint2(kPlaceQuarter3)};
+// And the place where the raster has that sample.
+uint sampleAt(uint s) { return 8u + 16u * s; }
 float2 placeAt(uint k) { return float2(kG2SampleX[k], kG2SampleY[k]) / 128.0; }
 float2 middleOf(uint2 mask) {
     float2 sum = 0.0;

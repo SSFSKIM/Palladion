@@ -184,7 +184,7 @@ void csName(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         if (n < g.frame->pixels) {
             const int2 p = corner + int2(lane & 7u, lane >> 3u);
             const bool sky = (groupSkyRound[lane >> 5u] >> (lane & 31u) & 1u) != 0u;
-            openPixels()[n] = {uint(p.x) | uint(p.y) << 16u, groupFirst, (groupFirst == ~0u ? 0u : groupKept) | (sky ? kEdgeSky : 0u), 0u};
+            openPixels()[n] = {uint(p.x) | uint(p.y) << 16u, groupFirst, (groupFirst == ~0u ? 0u : groupKept) | (sky ? kEdgeSky : 0u) | (cut ? kEdgeCut : 0u), 0u};
         }
     }
     if (groupFirst == ~0u) return;

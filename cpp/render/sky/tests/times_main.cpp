@@ -7,6 +7,7 @@
 //       the middle of what the key views cost, where one was; the mean of all frames; and how many of each kind of
 //       structure and of key views were built in one; and each node by itself, where a frame has several of a kind; and what
 //       asked for a frame again, with how much. UNLIT=1: without shadows, as if the device had no rays.
+//       EDGES: from how much on a sharp frame's edges are cleaned, one of view.h's kEdgeContrasts.
 #include <iostream>
 #include <map>
 #include <numeric>
@@ -14,6 +15,7 @@
 #include "palladion/ir/container.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/lit.h"
 #include "world.h"
 
 namespace palladion::render::sky::test {
@@ -44,7 +46,9 @@ TEST(Package, Times) {
     auto& s = *preset.settings;
     s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = steps, s.shutter_angle = steps > 1 ? 180 : s.shutter_angle;
     for (auto& line : preset.class_preferences)
-      if (!group.empty() && (line->node == kSkyLight || line->node == kSkyNow || line->node == kKeyLight)) line->implementations = {group};
+      if (const char* edges = std::getenv("EDGES"); edges && (line->node == view3d::kClean || line->node == view3d::kLitClean))
+        line->implementations = {view3d::edge_group(std::strtof(edges, nullptr))};
+      else if (!group.empty() && (line->node == kSkyLight || line->node == kSkyNow || line->node == kKeyLight)) line->implementations = {group};
   }, parts);
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,
