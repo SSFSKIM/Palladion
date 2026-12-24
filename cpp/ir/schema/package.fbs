@@ -618,7 +618,8 @@ table SoftPicture {
   /// Of a tinted one: one less that alpha (an inner shadow). In it a paint counts as opaque however faint it is, for the
   /// shadow inside a pane of glass is a card's: a colour, a FormPaint by its surface, and a gradient that is clear nowhere; one
   /// that is clear somewhere, as a halo, counts by its strongest stop, and an image by its own alpha. What comes or goes
-  /// (Opacity, LayerOpacity), a SoftPicture, a FieldPaint and light on nothing count as they show.
+  /// (Opacity, LayerOpacity), a SoftPicture, a FieldPaint and light on nothing count as they show; an Edge is as soft, and
+  /// its colours don't count.
   inverse:bool (id: 2);
   /// The values whose weighted mean a blur takes: the sRGB-encoded ones, or the linear light they stand for.
   interpolation:Interpolation (id: 3);
