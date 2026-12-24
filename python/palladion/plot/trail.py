@@ -123,12 +123,13 @@ class TracedPath(VMobject):
         """Ends the tracing at `point`: an animation's `.start` or `.end`, a narration cue, or
         seconds from the scene's start, as an animation's `until` takes it. The line drawn so
         far stays. It may be written after the animation has been played. Returns the trail."""
-        from palladion.timeline.animation import _point as anchor
+        from palladion.timeline.animation import _point as anchor, told
 
         if hasattr(point, "end") and hasattr(point, "start"):
             raise TypeError("TracedPath.until takes a point in time: write `trail.until(move.end)`, not "
                             "`trail.until(move)`")
         self._until = (anchor(point, None, "TracedPath.until"), call_site())
+        told(self._until[0])
         return self
 
     # -- Manim's way to end it --------------------------------------------------------------
