@@ -188,9 +188,13 @@ def shot(source, directory, env, size, watched=False, flags=(), lean=False):
 @contextmanager
 def warm(directory, size, blobs):
     """The environment of a private daemon that has made one short film: its root is `TMPDIR` there. What stands in for the shots' speech
-    is kept in `blobs`, which outlives the daemon, since another one masters the same packages. That film's speech was recorded, and is heard where the host's store has it."""
+    is kept in `blobs`, which outlives the daemon, since another one masters the same packages. That film's speech was recorded, and is heard where the host's store has it.
+    The GPU's programs that daemons have compiled are kept beside the readings, as a user's cache keeps them from one day to the next."""
     from . import executor, film
+    compiled = blobs.parents[1]/"pipelines"
     with tempfile.TemporaryDirectory(prefix="c11-unseen-", dir="/tmp") as root:
+        if compiled.exists():
+            shutil.copytree(compiled, f"{root}/cache/pipelines")
         env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_DAEMON=str(suite.BIN/"palladiond"), PALLADION_DAEMON_IDLE_EXIT="600")
         try:
             (directory/"film").mkdir(parents=True)
@@ -198,6 +202,8 @@ def warm(directory, size, blobs):
             yield dict(env, PALLADION_BLOB_ROOT=str(blobs), TMPDIR=root)
         finally:
             executor.stop_private(suite.BIN/"palladion", env)
+            if (made := Path(root)/"cache/pipelines").exists():
+                shutil.copytree(made, compiled, dirs_exist_ok=True)
 
 
 def read(which, directory, sizes, names=None, watched=False, sharp=False, lean=False):

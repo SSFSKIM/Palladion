@@ -84,6 +84,24 @@ def test_the_newest_landings_tables_go_by_the_first_video_and_leave_out_what_was
     assert lines[-2:] == ["| `a` | 4.0 | **3.5** | 1.0 | has none | 9.0 | 8.0 |", "| `b` | 4.0 | **7.0** | 5.0 | 2.0 | – | – |"]
 
 
+def test_what_a_daemon_compiled_is_there_for_the_next_one(tmp_path, monkeypatch):
+    from perf.c11 import executor, film
+    found = []
+
+    def finish(script, out, env, *_):
+        kept = Path(env["PALLADION_CACHE_DIR"])/"pipelines"
+        found.append(sorted(p.name for p in kept.iterdir()) if kept.exists() else [])
+        kept.mkdir(parents=True, exist_ok=True)
+        (kept/f"{len(found)}.bin").write_bytes(b"x")
+    monkeypatch.setattr(film, "finish", finish)
+    monkeypatch.setattr(film, "stage", lambda directory, names: [directory/"scene.py"])
+    monkeypatch.setattr(executor, "stop_private", lambda *_: None)
+    for reading in ("one", "two"):
+        with unseen.warm(tmp_path/reading/"1920x1080/warm", "1920x1080", tmp_path/reading/"blobs"):
+            pass
+    assert found == [[], ["1.bin"]] and len(list((tmp_path/"pipelines").iterdir())) == 2
+
+
 def test_a_reading_in_parts_is_packed_whole_and_one_of_two_trees_refused(tmp_path, monkeypatch):
     about = dict(a=dict(family="science"), b=dict(family="science"), c=dict(family="3D with light"))
     (tmp_path/"sets/9").mkdir(parents=True)

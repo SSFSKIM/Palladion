@@ -34,6 +34,7 @@ if len(HERE.parents) > 2 and (standards := HERE.parents[2]/"tests/reference/stan
 SCENES = {n: f"examples/{n}/scene.py" for n in ("gearbox", "classroom", "diorama")}
 DISPLAY = "standard_fhd"  # 24 inches of 1920x1080 at 0.6 m, twice the picture's height; a pixel here is a pixel there
 TILE = 90
+ALONG = 24  # tiles where the eye goes along too: of a large picture those that look worst to the eye at rest
 
 
 # ---------------------------------------------------------------- the pictures of a tree
@@ -213,13 +214,15 @@ def visible(exact, engine, fps, dark=False):
     h, w = exact.shape[1:3]
     lab = 100*oklab(exact)
     rows = []
-    for y, x in tiles(h, w):
-        row = dict(at=[x, y], rest=score(engine[around(y, x)], exact[around(y, x)]))
+    for row in sorted((dict(at=[x, y], rest=score(engine[around(y, x)], exact[around(y, x)])) for y, x in tiles(h, w)), key=lambda r: r["rest"]):
+        rows.append(row)
+        if len(rows) > ALONG:
+            continue
+        x, y = row["at"]
         moved = path(lab, y, x)
         row["pixels_a_frame"] = round(float(np.hypot(*(moved[-1]-moved[0]))/max(len(moved)-1, 1)), 2)
         if row["pixels_a_frame"] > .1:
             row["along"] = score(followed(engine, y, x, moved), followed(exact, y, x, moved), 3)
-        rows.append(row)
     lowest = min(rows, key=lambda r: min(r["rest"], r.get("along", 10)))
     stills = [score(engine[t:t+1], exact[t:t+1]) for t in range(len(exact))]
     t = int(np.argmin(stills))
