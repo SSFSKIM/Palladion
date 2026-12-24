@@ -2691,6 +2691,77 @@ void World::lostCheck(const Core& core, AttemptId att) {
   violation = "lost: attempt " + std::to_string(att) + " is judged to have lost a source, and all it submitted and read is good";
 }
 
+bool World::drawnClean(AttemptId att) const {
+  const auto inst = insts.find(att);
+  if (inst == insts.end()) return false;
+  std::set<std::uint32_t> done;
+  for (std::uint32_t i = 0; i < recs.size(); ++i) {
+    const Rec& r = recs[i];
+    if (r.att != att || r.round != roundsOf.at(att) || r.state == Rec::State::Refused) continue;
+    if (r.state != Rec::State::Done || r.failed || r.overflow || r.submitted != r.segments) return false;
+    for (const Sub& s : subs)
+      if (std::ranges::any_of(s.segs, [&](const Seg& g) { return g.rec == i; }) && (!s.final || s.outcome != Outcome::Completed)) return false;
+    done.insert(r.unit);
+  }
+  return done.size() == inst->second.plans.size();
+}
+
+void World::startStep(const Core& core, const std::vector<Effect>& out) {
+  std::uint32_t stream = 0;
+  for (const JobPlan& j : cfg.jobs) {
+    std::vector<std::uint32_t> starts = j.spec.streams[0].starts;
+    starts.insert(starts.end(), j.laterStarts.begin(), j.laterStarts.end());
+    for (std::uint32_t s = 0; s < j.spec.streams.size(); ++s, ++stream) {
+      if (starts.empty() || core.jobDone(j.spec.id) || core.failure(j.spec.id) != Failure::None) continue;
+      const std::uint32_t most = core.positions(j.spec.id, s);  // none before the job has come
+      const auto current = [&](std::uint32_t p) { return p < most ? core.current(j.spec.id, s, p) : 0; };
+      for (std::size_t i = 0; i < starts.size() && starts[i] < most; ++i) {
+        const std::uint32_t start = starts[i];
+        if (startsShown.contains({stream, start})) continue;
+        const std::uint32_t end = i + 1 < starts.size() ? starts[i + 1] : ~0u;
+        const AttemptId now = current(start);
+        AttemptId& before = startOf[{stream, start}];
+        if (drawnClean(before) || drawnClean(now)) {
+          startsShown.insert({stream, start});
+          startOf.erase({stream, start});
+          continue;
+        }
+        const bool waits = std::ranges::any_of(described, [&](const auto& k) {
+          return std::get<0>(k) == j.spec.id && std::get<1>(k) == s && std::get<2>(k) > start && std::get<2>(k) < end;
+        });
+        witness_.behindStarts += waits;
+        witness_.startsLost += waits && before && before != now;
+        before = now;
+        const auto older = [&] {  // recorded, and not submitted
+          std::uint32_t n = 0;
+          for (std::uint32_t p = 0; p < start; ++p) n += current(p) && core.phase(current(p)) == Phase::Recorded;
+          return n;
+        };
+        const bool recorded = core.phase(now) == Phase::Recorded;
+        witness_.startsRefused += recorded && older();
+        for (const Effect& x : out) {
+          if (x.kind == Effect::Kind::Instantiate && x.stream == stream && x.pos > start && x.pos < end)
+            violation = "start: position " + std::to_string(x.pos) + " is made before the frame at " + std::to_string(start) + ", which begins its shot, is clean";
+          if (x.kind != Effect::Kind::Submit) continue;
+          for (const Effect::Entry& g : x.entries) {
+            const Core::PositionKey of = positionOf(core, g.att);
+            if (recorded && g.att != core.winnerAttempt() && jobPlan(std::get<0>(of)).spec.cls == j.spec.cls && of != pk(j.spec.id, s, start) &&
+                !(std::get<0>(of) == j.spec.id && std::ranges::find(starts, std::get<2>(of)) != starts.end()))
+              violation = "start: position " + std::to_string(std::get<2>(of)) + " is submitted before the frame at " + std::to_string(start) + ", which begins a shot and is recorded";
+            if (of == pk(j.spec.id, s, start)) witness_.startsAhead += older();
+          }
+        }
+        // While it waits for credit the GPU has work: the backlog, and more than the submissions that may be ahead of it.
+        const Ledger& l = core.ledger();
+        if (recorded && !l.editWaiting && !core.loadPaused() && violation.empty() &&
+            (!l.backlog || (cfg.core.mastersAhead && editsLive.empty() && !quiet && l.submissions() <= cfg.core.mastersAhead)))
+          violation = "start: the frame at " + std::to_string(start) + ", which begins a shot, waits for credit with no more than " +
+                      std::to_string(l.submissions()) + " submissions ahead of it";
+      }
+    }
+  }
+}
+
 void World::finalize(Core& core) {
   (void)core;
   for (Sub& s : subs) {
@@ -3008,6 +3079,7 @@ void World::apply(Core& core, const Action& a) {
           }
           begun = std::max(begun, x.pos);
         }
+      if (violation.empty()) startStep(core, out);
       absorb(out);
       // A cancel counts as first only if it came before its job's stop; after it, the stop decides.
       if (e.kind == Event::Kind::CancelAttempt && !deadBefore && !committedBefore) {
@@ -3247,6 +3319,9 @@ void World::apply(Core& core, const Action& a) {
       if (a.kind == Action::Kind::Close) o.closed = x.flag = true;
       else ++o.positions;
       x.value = o.positions;
+      if (const auto& later = cfg.jobs[a.index >> 8].laterStarts;
+          a.kind == Action::Kind::Extend && std::ranges::find(later, o.positions - 1) != later.end())
+        x.starts = {o.positions - 1};
       post(x);
       break;
     }

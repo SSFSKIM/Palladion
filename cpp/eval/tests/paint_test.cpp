@@ -187,6 +187,20 @@ TEST(Pictures, WhatAPictureCannotBeOfIsRefusedByName) {
     s.base(s.camera(), P::Translation, constant({0, -5, 0}));
     s.paint_with(card, true, s.soft_picture(square(s), {1, 1}));
   });
+  for (const bool moves : {false, true})
+    says("has a Skew other than a constant 0; of its own place an ImagePaint takes", [&](Pkg& s, std::uint32_t n) {
+      const auto image = s.image_paint(image_data(2, 1, std::vector<std::uint8_t>(8, 200)));
+      s.paint_with(n, true, image);
+      if (moves)
+        s.tween(image, P::Skew, s.t().root, constant({0, 0, 0}), constant({0.5, 0, 0}));
+      else
+        s.base(image, P::Skew, constant({0.5, 0, 0}));
+    });
+  says("", [&](Pkg& s, std::uint32_t n) {  // what it paints may be skewed
+    const auto image = s.image_paint(image_data(2, 1, std::vector<std::uint8_t>(8, 200)));
+    s.paint_with(n, true, image);
+    s.base(image, P::Skew, constant({0, 0, 0})), s.base(n, P::Skew, constant({0.5, 0, 0}));
+  });
   says("4 bytes for 2 x 1 pixels", [&](Pkg& s, std::uint32_t n) { s.paint_with(n, true, s.image_paint(image_data(2, 1, {1, 2, 3, 4}))); });
   says("draws nothing in 2D", [&](Pkg& s, std::uint32_t) {
     const auto stops = s.stop_list({{0, kRed}});

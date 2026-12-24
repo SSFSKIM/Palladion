@@ -8,6 +8,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <span>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -184,6 +186,20 @@ private:
 // Whether this process asked for the periodic delivery line (PALLADION_GPU_DELIVERY_LINES=1: run_battery.sh and the
 // test wrappers set it; a render's output never carries it otherwise).
 bool deliveryLinesAsked();
+// Whether this process asked for marks (PALLADION_MARKS=1): the Vulkan backend then writes a timestamp after each
+// dispatch, draw, copy and fill (indexed draws: after each run of one pipeline's), and as the delivery watchdog ends the
+// process it first prints, for each submission outstanding on the device, how many were written and the work around the
+// first that was not (marksReport): where a stalled device stands. Read once as a device opens. Unset, nothing is
+// recorded. Metal has no such marks and ignores it.
+bool marksAsked();
+struct MarkState {
+    const std::string* name;  // the work it follows
+    bool done;                // the device wrote it: that work and all before it completed
+};
+// One submission's marks, in its order, as those lines: the totals and the first mark not done; then the marks around
+// it, two entries before and two after, neighbours of one name and state as one entry with its count. `leftOut`: work
+// that got no mark.
+std::string marksReport(const char* api, uint64_t serial, std::span<const MarkState> marks, uint64_t leftOut);
 // A watchdog's line on stderr, written only where the write cannot wait on a reader (a regular file, or fd 2 made
 // non-blocking for the write): the watchdog's thread never blocks on a full pipe.
 void watchdogWrite(const char* text, size_t n);

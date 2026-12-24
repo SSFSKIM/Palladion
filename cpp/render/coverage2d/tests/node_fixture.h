@@ -339,7 +339,12 @@ inline Recorded record_unit(NodeFrame& f, const graph::Instance& in, uint32_t u,
         return r;
       }
   } else {
+    // Where the system leaves the pool less, a large frame has to wait for the memory of the frames before it to be freed.
     auto a = f.device.admit(f.device.frameBudget(), unit.reservation);
+    for (int i = 0; i < 1000 && !a.frame && a.refused.waits(); ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      a = f.device.admit(f.device.frameBudget(), unit.reservation);
+    }
     if (!a.frame) {
       r.error = "not admitted: " + a.what;
       return r;
@@ -407,7 +412,12 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
         if (bytes.size() == w.size() * 4) std::memcpy(w.data(), bytes.data(), bytes.size());
       } else if (bytes.size() == p.y5.size() * 4) std::memcpy(p.y5.data(), bytes.data(), bytes.size()), captured |= 1;
       else if (bytes.size() == p.ids.size() * 4) std::memcpy(p.ids.data(), bytes.data(), bytes.size()), captured |= 2;
-      else if (bytes.size() == p.records.size() * 4) std::memcpy(p.records.data(), bytes.data(), bytes.size());
+      else if (bytes.size() == p.records.size() * 4) {
+        std::memcpy(p.records.data(), bytes.data(), bytes.size());
+        // Where a stored tile's pixels lie is the member's own matter: `y5` was read through it.
+        for (size_t i = 0; i < p.records.size(); i += 4)
+          if (p.records[i] >= regions::kOverlayOpaque) p.records[i + 1] = 0;
+      }
     }
   });
   gpu::Serial last = 0;
@@ -503,7 +513,7 @@ inline Pixels finished(const NodeFrame& f) {
       if (!one_value(drawn, t)) {
         const auto r = drawn.view().tile(t);
         const bool opaque = !f.data->find(step->hash)->lists.plain && (drawn.paints().base || (r[r[1] & kHasComplex ? 10 : 2] & (kEdged | kOpaqueSolid)) == kOpaqueSolid);
-        to[0] = opaque ? regions::kOverlayOpaque : regions::kOverlayStored, to[1] = 256 * t;
+        to[0] = opaque ? regions::kOverlayOpaque : regions::kOverlayStored, to[1] = 0;
       } else {
         const uint32_t across = (p.width + 15) / 16;
         std::memcpy(to, p.y5.data() + 4 * (plane * k + uint64_t(t / across * 16) * p.width + t % across * 16), 16);

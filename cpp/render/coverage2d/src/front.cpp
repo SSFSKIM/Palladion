@@ -258,8 +258,11 @@ bool fits(const FitContext& c, uint64_t from, bool folds) {
     const regions::FrameContext& ctx = regions::FrameContext::from(c.frame);
     const ir::Hash step = step_of(c.nodes);
     if (from && frame_data(ctx).light_steps() == LightSteps::Gpu) from = 1;
-    // Before the input is laid out, which a step left to the CPU does without.
-    if (const uint64_t points = from ? frame_data(ctx).points(step, ctx) : 0; points < from)
+    // Before the input is laid out, which a step left to the CPU does without. The CPU would draw every step of the frame,
+    // so together they have the points.
+    uint64_t points = from ? frame_data(ctx).points(step, ctx) : 0;
+    if (points && points < from) points = frame_data(ctx).points(ctx);
+    if (points < from)
       return c.within("path points short of what the front passes are for", from - points, 0);
     const FrontData* front = frame_data(ctx).front(step, ctx);
     if (!front) return c.within("a step the frame does not have", 1, 0);

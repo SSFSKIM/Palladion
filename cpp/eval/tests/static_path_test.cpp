@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "../src/scene_impl.h"
+#include "palladion/eval/property_set.h"
 #include "palladion/ir/hash.h"
 #include "hand_glyphs.h"
 #include "scene_build.h"
@@ -111,6 +112,23 @@ void same_as_reference(const std::string& name, const Built& built) {
   expect_subset_as_full(name, *e);  // a worker's scene of the nodes that can vary (StepScene)
   std::printf("static-path digest %s: %s (%d frames with overlay steps)\n", name.c_str(),
               ir::blake3(all).hex().c_str(), moving);
+}
+
+TEST(PropertySet, HoldsAPropertyInAnyOfItsWords) {
+  constexpr P kLast = P(64 * PropertySet::kWords - 1);  // the set has a place for it, though the schema has none yet
+  const P ids[] = {P(0), P(63), P(64), kLast};
+  const PropertySet set(ids);
+  for (std::size_t k = 0; k <= std::size_t(kLast); ++k)
+    EXPECT_EQ(set.has(P(k)), std::find(std::begin(ids), std::end(ids), P(k)) != std::end(ids)) << k;
+  for (P p : ids) {
+    PropertySet one;
+    EXPECT_FALSE(set.any(one));
+    one.add(p);
+    EXPECT_TRUE(set.any(one)) << std::size_t(p);
+  }
+  PropertySet others;
+  others.add(P(1)), others.add(P(65));  // the same places in a word as none of `ids`
+  EXPECT_FALSE(set.any(others));
 }
 
 TEST(StaticPath, StaticStepsUnderMovingAncestors) {
