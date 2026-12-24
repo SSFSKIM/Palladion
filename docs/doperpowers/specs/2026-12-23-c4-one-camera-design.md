@@ -77,7 +77,7 @@ Shot 3 of `cinematic-2d`'s four (a square in Syene at noon: 70 drawn layers, a r
 - **At noon, light above white shows little;** the lamp at night shows it.
 - **Work asked for:** 4 screens of layers laid down in an average frame and 16 in the busiest, 2 screens blurred by the lens. Estimated on an L4, not measured: 5 ms an average frame at 1080p, 10 to 15 ms the busiest, four times that at 4K.
 
-**The order of the finish,** agreed with `C12-package-shaders`: the composed picture, bloom and halation, grade, an author's own effects, grain, what is fixed to the frame, the conversion for the output. Effects read and return light that is not clamped.
+**The order of the finish,** agreed with `C12-package-shaders`: the composed picture, bloom and halation, grade, an author's own effects, the bend of what is above white to the output's peak, grain, what is fixed to the frame, the output's codes. Effects read and return light that is not clamped.
 
 ## Order of building
 
