@@ -201,3 +201,14 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
 - [x] (2026-12-25) **The twelve lit frames by the 50th's light** are drawn (480 by 270, 0.25 code, the old pixel rule), with `hub_gear` 1595; the engine's follow when the 50th has closed.
 - [x] (2026-12-25) **`paint_note` 133 at 1920 by 1080** (6759 s on 8 threads): flat 0.27, edges 2.3 RMS, largest 21, against 0.2 to 0.4 at frame 111. It is the moment at which a whole note starts to blur, by less than a pixel: the engine blurs the finished pixels, and a dotted row of small errors runs along each outline, with no shift and no change of width. Nobody sees it in a still; it is the one 2D paint whose edges aren't at rounding.
 - [x] (2026-12-25) Limits to keep out of comparisons, named by the engine's authors: pixels more than about two outside a net's triangles; a field's border in the last cell of its pictures; an outline with a soft edge where it crosses itself; fine grain pixel by pixel, which the engine reads once a pixel (its mean over some pixels counts).
+- [x] (2026-12-25) **Soft edges and light on a flat drawing**, both new with the 50th, at its candidate 4b3ac101a7 on processors, against `exact-2d` 1970e3b9bf (RMS in codes at 480 by 270 and 1920 by 1080, three frames each):
+
+  | Scene | Flat | Edges | Largest | Seen |
+  |---|---|---|---|---|
+  | paint_edge (no grain) | 0.10, 0.15 | 0.45, 1.2 | 12, 19 | a soft edge's outline is taken as a polygon: about 0.35 pixel too far in at 1080 lines (with `C2`) |
+  | paint_lit (clean borders) | 0.05, 0.06 | 0.8, 0.34 | 18, 7 | nothing |
+  | the same with grain and strokes, means over blocks of 24 pixels | 0.03 to 0.5 over the frame | | 0.3 to 3 | grain is read once a pixel, as said |
+
+  `paint_fox` and `paint_grad` at that head as before (edges 0.31 to 0.37).
+- [x] (2026-12-25) **Closed forms on the 50th:** the lit sphere's expected picture still had the shading before the light page (up to 2.6 codes off); worked out again from the page, checked by a second derivation, and an L4 agrees within a code. All 29 closed-form fixtures pass there.
+- [ ] **A picture as the sky** (51st) is on the light page; `exact-3d` builds it after cut solids.
