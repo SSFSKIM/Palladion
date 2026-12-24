@@ -1013,6 +1013,7 @@ bool Preparer::paints(std::uint32_t i) {
         NodePrep::PaintPrep::LightPrep& one = out->lights.emplace_back();
         one.node = at, one.lamp = l->lamp();
         one.common = lit_above(i, l->lamp(), [&](std::uint32_t m) { return e_.nodes[m].parent; });
+        one.apart = lie_apart(*comp_, i, l->lamp());
         one.stops = e_.nodes[l->stops()].children;
         one.light.interpolation = l->interpolation(), one.light.premultiplied = l->premultiplied(), one.light.add = l->add();
         one.light.far = comp_->nodes()->Get(l->lamp())->kind_as_FormLamp()->kind() == S::FormLampKind::Far;
@@ -2688,37 +2689,18 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
     l.at = light[P::LightAt][0], l.softness = std::max(light[P::LightSoftness][0], 0.0);
     l.gain = light[P::LightGain][0] * lamp[P::LightGain][0], l.reach = std::max(lamp[P::LampReach][0], 0.0);
     finite = finite && std::isfinite(light[P::LightSoftness][0]) && std::isfinite(lamp[P::LampReach][0]);
-    // The lamp and the user under the node above both; then into the user, and into the form's space.
-    const std::uint32_t frame = prep.common < 0 ? kWorldFrame : std::uint32_t(prep.common);
-    const std::array<double, 6> u = affine2(e.relative(scene, user, frame, {})), s = affine2(e.relative(scene, prep.lamp, frame, {}));
-    const double det = u[0] * u[3] - u[1] * u[2];
-    if (det == 0) return g;
-    const auto into = [&](double x, double y) {
-      const double a = (u[3] * x - u[2] * y) / det, b = (u[0] * y - u[1] * x) / det;
-      return std::array{(use.place[3] * a - use.place[2] * b) / own, (use.place[0] * b - use.place[1] * a) / own};
-    };
-    // What a length of the frame is there.
-    const double shrink = 1 / std::sqrt(std::fabs(det * own));
-    const auto side = [](const Mat4& m) { return std::sqrt(std::fabs(m[0] * m[5] - m[1] * m[4])); };
+    // In the user's space, then in the form's, where a length is `shrink` times as long.
+    const auto [at, unit] = e.lamp_in(prep.lamp, l.far, user, prep.apart ? std::nullopt : std::optional(prep.common), scene);
+    const auto into = [&](double x, double y) { return std::array{(use.place[3] * x - use.place[2] * y) / own, (use.place[0] * y - use.place[1] * x) / own}; };
+    const double shrink = 1 / std::sqrt(std::fabs(own));
     if (l.far) {
-      const auto& d = lamp[P::Translation];
-      const std::int32_t up = e.nodes[prep.lamp].parent;  // in whose coordinates the direction is
-      std::array<double, 6> m{1, 0, 0, 1, 0, 0};
-      if (up != prep.common) m = affine2(e.relative(scene, std::uint32_t(up), frame, {}));
-      const double unit = std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2])) * shrink;
-      const auto to = into(m[0] * d[0] + m[2] * d[1], m[1] * d[0] + m[3] * d[1]);
-      l.lamp = {to[0] / unit, to[1] / unit, d[2]};
+      const auto to = into(at[0], at[1]);
+      l.lamp = {to[0] / shrink, to[1] / shrink, at[2]};
     } else {
-      double height = 0;  // over the frame, by what each node adds in the units of the one above it
-      for (std::int32_t m = std::int32_t(prep.lamp); m != prep.common; m = e.nodes[std::size_t(m)].parent) {
-        const Mat4 local = e.local_of(scene.node(std::uint32_t(m)), std::uint32_t(m), scene.time, {});
-        height = height * side(local) + local[14];
-      }
-      const auto to = into(s[4] - u[4], s[5] - u[5]);
-      l.lamp = {to[0] - (use.place[3] * use.place[4] - use.place[2] * use.place[5]) / own,
-                to[1] - (use.place[0] * use.place[5] - use.place[1] * use.place[4]) / own, height * shrink};
+      const auto to = into(at[0] - use.place[4], at[1] - use.place[5]);
+      l.lamp = {to[0], to[1], at[2] * shrink};
       const bool falls = l.reach > 0;
-      l.reach *= std::sqrt(std::fabs(s[0] * s[3] - s[1] * s[2])) * shrink;
+      l.reach *= unit * shrink;
       if (falls && l.reach == 0) l.gain = 0;  // a lamp grown from nothing: its light reaches nowhere, not everywhere
     }
     for (const double v : {l.lamp[0], l.lamp[1], l.lamp[2], l.at, l.softness, l.gain, l.reach}) finite = finite && std::isfinite(v);

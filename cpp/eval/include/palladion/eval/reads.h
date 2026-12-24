@@ -326,6 +326,11 @@ inline std::uint32_t layout_space(const schema::Composition& comp, std::uint32_t
     if (std::uint32_t(m) == comp.view_group()) return std::uint32_t(m);
   return 0xFFFFFFFFu;
 }
+/// Whether two 2D nodes lie on planes that may differ: in different layers, or one in the view group and one not. Where
+/// one stands for the other is then a PlaceIn read's answer (package.fbs), and else what is between them alone.
+inline bool lie_apart(const schema::Composition& comp, std::uint32_t a, std::uint32_t b) {
+  return layer_holding(comp, a) != layer_holding(comp, b) || layout_space(comp, a) != layout_space(comp, b);
+}
 /// The Camera node a frame is seen by, the first, or -1.
 inline std::int32_t first_camera(const schema::Composition& comp) {
   for (std::uint32_t i = 0; comp.nodes() && i < comp.nodes()->size(); ++i)

@@ -238,6 +238,7 @@ struct PaintPrep {
   struct LightPrep {
     std::uint32_t node = 0, lamp = 0;
     std::int32_t common = -1;  // the nearest node above the lamp and the user, or the one that holds the other; -1 for none
+    bool apart = false;        // they lie on planes that may differ (reads.h lie_apart)
     std::vector<std::uint32_t> stops;
     EvaluatedPaint::FormLight light;
     double strength = 1, power = 1;
@@ -981,6 +982,27 @@ struct SceneEvaluator::Impl {
   /// A PlaceIn read (package.fbs): the origin of `lamp` for `part`. NaN where the part has no size, or either's layer is laid
   /// out nowhere (check_layouts).
   std::array<double, 3> place_in(std::uint32_t lamp, std::uint32_t part, const StepScene& scene, const Activation& activation) const;
+  /// How a 2D node lies: its own space in its layout's, and the plane that the layout lies on.
+  struct Lying {
+    S::Stands stands = S::Stands::Flat;
+    LaidPlane plane;  // of its layout, in the world, or of the layout or the frame itself
+    std::array<double, 6> own{};
+    std::uint32_t space = kWorldFrame;  // whose space the layout is
+    std::int32_t layer = -1;            // the node
+  };
+  /// Of the two, each on its own plane, or both on one where one stands in the world and the other doesn't; nullopt where
+  /// either's layer is laid out nowhere.
+  std::optional<std::array<Lying, 2>> lying(std::uint32_t lamp, std::uint32_t part, const StepScene& scene, const Activation& activation) const;
+  /// The place of `lamp`'s origin, by how the two lie.
+  std::array<double, 3> place_by(const std::array<Lying, 2>& two, std::uint32_t lamp, const StepScene& scene, const Activation& activation) const;
+  /// A FormLamp in the space of `part`: a near one's place, and what a unit of its own is there; a far one's direction, as
+  /// long as its Translation. Under `common`, a node that holds both or -1, or, where they lie apart (reads.h lie_apart), as
+  /// place_in has it. NaN where the part has no size.
+  struct LampIn {
+    std::array<double, 3> at;
+    double unit = 1;
+  };
+  LampIn lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::int32_t> common, const StepScene& scene) const;
   /// A Seen read: `node`'s map from the layout to the frame, and how far ahead of the eye it stands. NaN where the frame
   /// could not show it.
   std::array<double, 7> seen(std::uint32_t node, const StepScene& scene) const;
