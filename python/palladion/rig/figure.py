@@ -217,7 +217,7 @@ class Rig(Owner):
                 if isinstance(h, Limb) and not len(h._pts):
                     if not isinstance(on, str):
                         raise ValueError(f"{h!r} bends along a chain, not by marks: on= one of {_list(self.skeleton.chains)}")
-                    h._along(Chain([self.skeleton.rest[j] for j in self._joints_along(on)]))
+                    h._along(Chain([self.skeleton.rest[j] for j in self._joints_along(on)], across=np.max(h.limb_width) / 2))
         super().add(*parts)
         paths = [(h, *outline_of(h), *map_of(h, self)) for m in parts for h in outlines(m)]
         paths = [(h, verbs, pts @ M.T + t, M, t) for h, verbs, pts, M, t in paths]
@@ -236,9 +236,9 @@ class Rig(Owner):
         plain = Chain(rest, round=round)
         s, d = plain.place(points) if len(points) else (np.zeros(0), np.zeros(0))
         across = [float(np.abs(d[np.abs(s - at) <= h]).max(initial=0.0)) for at, h in zip(plain.start[1:-1], plain.round)]
-        turn = tuple(plain.round)
         for how, (way, _) in self._columns.items():
-            if how[0] == chain and tuple(way.round) == turn and all(.9 * a <= b <= 1.4 * a + .02 * r for a, b, r in zip(across, way.across, plain.lengths)):
+            if how[0] == chain and np.array_equal(way.asked, plain.asked) and \
+                    all(.9 * a <= b <= 1.4 * a + .02 * r for a, b, r in zip(across, way.across, plain.lengths)):
                 return how
         way = Chain(rest, round=round, across=across)
         nodes = [self._places[j].node for j in names]

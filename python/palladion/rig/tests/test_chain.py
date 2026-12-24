@@ -111,3 +111,25 @@ def test_the_engine_bends_it_as_python_does(pld_ir, tmp_path) -> None:  # noqa: 
         at = np.array([float.fromhex(x) for x in f["hand"]["properties"]["value"]])
         got = np.array([float.fromhex(x) for x in f["limb"]["geometry"]["points"]]).reshape(-1, 2)
         assert np.allclose(got, b.bent(chain.moved([(0, 0), (1, 0), at])), atol=1e-6), k
+
+
+def test_what_is_wide_against_its_bones_bends_over_several_of_them_at_once() -> None:
+    """A fox's tail: no notch on the inside of it, where each bend by itself would be narrower than the tail."""
+    tail = [(0, 0), (.5, .1), (1, 0), (1.5, -.1), (2, 0)]
+    chain = Chain(tail, across=.3)
+    assert (chain.round > .45).all() and len(chain.stretches) == 1
+    s = np.linspace(.02, 1.98, 197)
+    p, way, _, _ = chain.middle(s)
+    wide = .3 * np.sin(np.pi * s / 2)[:, None] * np.c_[-way[:, 1], way[:, 0]]
+    for turns in ((.4, .4, .4), (.6, .6, .5), (.5, -.5, .5)):
+        for side in (1, -1):
+            for flip in (1, -1):
+                q = p + side * wide
+                q = q + chain.weights(q) @ chain.moved(turned(tail, *(flip * a for a in turns)))
+                d = np.diff(q, axis=0)
+                turn = np.arctan2(d[:-1, 0] * d[1:, 1] - d[:-1, 1] * d[1:, 0], (d[:-1] * d[1:]).sum(1))
+                assert np.abs(turn).max() < .25, (turns, side, flip)
+    share = chain._shares(np.linspace(-.1, 2.1, 300))[0]
+    assert share.min() > -1e-12 and np.allclose(share.sum(1), 1)
+    uneven = Chain([(0, 0), (.2, 0), (1.5, 0), (1.7, 0), (3, 0)], across=.3)
+    assert uneven._shares(np.linspace(0, 3, 300))[0].min() > -1e-12
