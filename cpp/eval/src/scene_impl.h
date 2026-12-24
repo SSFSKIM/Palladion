@@ -526,6 +526,26 @@ bool place_shows(const std::vector<NodePrep>& nodes, const Ordered& o, const Nod
   return true;
 }
 
+/// The node whose Opacity reaches node i: its parent, but for a mask or a clip (package.fbs Part).
+inline std::int32_t faded_by(const std::vector<NodePrep>& nodes, std::uint32_t i) {
+  return takes_room(nodes[i].part) ? nodes[i].parent : -1;
+}
+/// EvaluatedNode::within of `o`'s node where it stands beside another: what fades that one's pictures fades it there.
+/// `at` as place_shows takes it, with the Opacity of every node above the node.
+template <class NodeAt>
+double within_place(const std::vector<NodePrep>& nodes, const Ordered& o, const NodeAt& at) {
+  const auto host = [&](std::uint32_t i) -> std::optional<std::uint32_t> {
+    const Ordered* x = nodes[i].ordered;
+    const Ordered::Entry* e = x ? x->at(at(i)[S::PropertyId::Order][0]) : nullptr;
+    return e ? std::optional(e->node) : std::nullopt;
+  };
+  const auto fades = [&](std::uint32_t i) { return nodes[i].fades; };
+  const auto above = [&](std::uint32_t i) { return faded_by(nodes, i); };
+  std::vector<std::uint32_t> around;
+  opacities_around(o.node, [&](std::uint32_t i) { return nodes[i].parent; }, host, fades, above, around);
+  return opacity_apart(o.node, around, true, fades, above, [&](std::uint32_t i) { return at(i)[S::PropertyId::Opacity][0]; });
+}
+
 /// Whether that follows something that varies: `order(node)`, the node's Order; `shows(node)`, of its paint step, whether
 /// it is visible.
 template <class OrderVaries, class ShowsVaries>

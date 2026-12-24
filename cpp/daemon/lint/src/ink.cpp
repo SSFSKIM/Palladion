@@ -201,17 +201,18 @@ eval::EvaluatedScene seen_at(const eval::SceneEvaluator& evaluator, const S::Com
   const std::vector<eval::Ordered> ordered = eval::ordered_nodes(c);
   const eval::Beside beside(ordered, [&](std::uint32_t i) -> const eval::EvaluatedNode& { return s.nodes[i]; });
   const auto parent = [&](std::uint32_t i) { return c.nodes()->Get(i)->parent(); };
+  const auto above = [&](std::uint32_t i) { return eval::takes_room(c.nodes()->Get(i)->part()) ? parent(i) : -1; };  // whose Opacity is in its own
   const auto own = [&](std::uint32_t i) { return std::clamp(s.nodes[i][S::PropertyId::LayerOpacity][0], 0.0, 1.0); };
   std::vector<double> layer(s.nodes.size(), 1), there(s.nodes.size(), 1);
   for (std::uint32_t i = 0; i < s.nodes.size(); ++i) {  // parents precede children
     if (beside.away(i)) {  // the fades of what it left and of what it stands in, each once
       const auto host = [&](std::uint32_t n) { return beside.host(n); };
       for (std::uint32_t a : eval::layers_over(i, parent, host)) layer[i] *= own(a);
-      for (std::uint32_t a : eval::opacities_over(i, parent, host, [&](std::uint32_t n) { return evaluator.fades_as_one(n); })) {
-        std::int32_t up = std::int32_t(i);  // the opacity of those above it is in its own already
-        while (up > std::int32_t(a)) up = parent(std::uint32_t(up));
-        if (up != std::int32_t(a)) there[i] *= s.nodes[a][S::PropertyId::Opacity][0];
-      }
+      std::vector<std::uint32_t> known;
+      for (std::int32_t a = std::int32_t(i); a >= 0; a = above(std::uint32_t(a))) known.push_back(std::uint32_t(a));
+      const std::size_t mine = known.size();
+      eval::opacities_around(i, parent, host, [&](std::uint32_t n) { return evaluator.fades_as_one(n); }, above, known);
+      for (std::size_t k = mine; k < known.size(); ++k) there[i] *= s.nodes[known[k]][S::PropertyId::Opacity][0];
     } else if (parent(i) < 0) {
       layer[i] = own(i);
     } else {
