@@ -137,6 +137,41 @@ TEST(SceneShaders, AFrameHoldsEachEffectsValuesInTheOrderOfItsFields) {
   EXPECT_EQ(blur.reach_unit, S::ReachUnit::Frame);
 }
 
+TEST(SceneShaders, ASurfaceIsDrawnWithTheCallOfItsMaterial) {
+  Package s;
+  Spans span{s, {}};
+  const auto a = s.mesh(0), b = s.mesh(0), plain = s.mesh(0);
+  s.base(b, P::BaseColor, constant({1, 0, 0}));
+  const auto stone = s.shader(At::SurfaceMaterial, "Blur", "stone");
+  const auto radius = s.shader_value(stone, "radius", {1});
+  s.tween(radius, P::ShaderElement, span(10, 10), constant({1, 0, 0, 0}), constant({3, 0, 0, 0}));
+  for (const auto n : {a, b}) s.pkg->composition->nodes[n]->kind.AsSurface()->shader = stone;
+  s.tween(plain, P::Translation, span(30, 5), constant({0, 0, 0}), constant({1, 0, 0}));
+  s.camera();
+  span.finish(40);
+  const auto made = eval::test::build(s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, types()); }, true);
+  ASSERT_TRUE(made);
+  expect_same("a surface's shader", *made);
+  const auto at = frames(*made, 40, 2);
+  ASSERT_EQ(at.size(), 40u);
+  const auto calls = [&](std::size_t f) { return material_calls(*at[f]->scene3); };
+  for (const std::size_t f : {0, 15, 25, 39}) {
+    ASSERT_EQ(calls(f).size(), 1u) << f;  // one for both that wear it
+    EXPECT_EQ(calls(f)[0]->point, At::SurfaceMaterial);
+    std::size_t wear = 0, all = 0;
+    at[f]->scene3->each_draw([&](std::uint32_t, const Draw3& d) { wear += bool(d.shader), ++all; });
+    EXPECT_EQ(wear * 3, all * 2) << f;
+  }
+  EXPECT_EQ(number(calls(0)[0]->values.at(0)), 1.0f);
+  EXPECT_EQ(number(calls(25)[0]->values.at(0)), 3.0f);
+  EXPECT_EQ(at[5]->digest, at[9]->digest);
+  EXPECT_NE(at[15]->digest, at[16]->digest);
+  EXPECT_EQ(at[21]->digest, at[29]->digest);
+  EXPECT_EQ(at[21]->scene3->hash, at[29]->scene3->hash);
+  EXPECT_NE(at[15]->scene3->hash, at[16]->scene3->hash);
+  EXPECT_EQ(calls(0)[0]->seed, calls(39)[0]->seed);
+}
+
 TEST(SceneShaders, FramesDifferWhereWhatTheyCallDoes) {
   Film f = film();
   const auto b = built(f);

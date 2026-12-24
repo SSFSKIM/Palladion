@@ -597,6 +597,40 @@ scene.play(look.animate.set(amount=.8))
 - **A shader may run many times over**, each pass reading all of what the pass before wrote: a wide glow, a flood of distances, a pattern that grows. Write `IFramePasses` for the frame or `IDataPasses` for a texture, and say how often: `static int passes(Params p, int2 extent, float step) { return ...; }`. The count may follow a value the scene moves. With `IPassSize` a pass has a size of its own, so a wide blur can go down to a small picture and up again. Nothing changes in Python, and there is no `reach=`. [`examples/growth`](../examples/growth/scene.py) has one of each.
 - A mistake is told with the file and line, in the Slang or in the script.
 
+### A surface of your own
+
+A shader says what a 3D surface is made of, too: marble, brushed metal, a board with glowing lines. The engine lights it, shadows it and blurs it as its own.
+
+```slang
+import palladion.shader;
+
+struct Marble : ISurfaceMaterial {
+    struct Params {
+        [Range(0.05, 5)] float grain;
+        [Color] float3 stone, vein;
+    };
+    static const uint reads = 0;
+    static Material eval(Params p, MaterialPoint at) {
+        const float bend = sin(3.0 * at.own.y + 2.0 * at.own.z);
+        const float line = 0.5 + 0.5 * sin(6.28 * (at.own.x + 0.3 * bend) / p.grain);
+        const float seen = resolved(p.grain, max(length(at.ownX), length(at.ownY)));
+        return metalRough(lerp(p.stone, p.vein, lerp(0.2, pow(line, 6.0), seen)), 0.0, 0.25);
+    }
+};
+```
+
+```python
+marble = P.ShaderMaterial("look.slang", "Marble", grain=.7, stone="#e8e4dc", vein="#39424f")
+scene.add(P.Sphere(material=marble), P.Torus(.5, .2, material=marble).shift(2 * P.RIGHT))
+scene.play(marble.animate.set(grain=.3))
+```
+
+- **It goes on any surface**: a solid, a `Mesh`, a `ParametricSurface`, `robot["head"].material = marble`. Many share one, and move with its values; `marble.copy()` goes its own way.
+- **Return `metalRough(colour, metal, roughness)`**, and where you like `.emitting(light)`, `.withNormal(direction)` and `.occluded(share)`.
+- **`at.own` is the place on the thing itself**, so a pattern moves and turns with it. A solid is made in one size and stretched: `own` runs over a ball from -1 to 1 whatever its radius. `at.position` is in the scene, `at.normal` faces the viewer, and `...X` and `...Y` are the change to the next pixel.
+- **`reads = kReadsUv`** gives `at.uv`, and `at.sample(p.picture, p.smooth)` a picture by it; `at.tangentNormal(texel * 2 - 1)` turns a normal map's texel for `withNormal`.
+- It is all of the surface's look, so no `color_by=`, image or `roughness=` beside it. A `color=` beside it is the one colour of the light it throws on its neighbours. It cannot cut holes, move the surface or let light through, so it comes on by `GrowFromCenter`, not `FadeIn`. It is drawn on Linux so far.
+
 ## What there is
 
 | To | Write |
@@ -631,6 +665,7 @@ scene.play(look.animate.set(amount=.8))
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
+| make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
 | **On screen** | |
 | lay one thing over another | `z_index=1` or `.set_z_index(-1)`; else what comes on later lies on top |
 | show something at once in a play | `P.Add(mob)`; `scene.add` is for before the first play |

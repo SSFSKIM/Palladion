@@ -112,6 +112,59 @@ TEST(PackageShader, WhatAShaderNamesIsHeldToItsPoint) {
   }
 }
 
+/// `change` made to a scene of a mesh and a formula's surface that wear one material, whose type reads `reads`.
+std::string worn(const std::function<void(Package&, S::SurfaceT& mesh, S::SurfaceT& formula, std::uint32_t shader)>& change, std::uint32_t reads = 0) {
+  Package s;
+  const std::uint32_t mesh = s.mesh(0), formula = s.surface(0, s.b.param(0), s.b.param(1), s.b.constant(0.0));
+  const std::uint32_t stone = s.shader(At::SurfaceMaterial, "Stone", "stone");
+  s.shader_value(stone, "rough", {0.5});
+  const auto of = [&](std::uint32_t n) -> S::SurfaceT& { return *s.pkg->composition->nodes[n]->kind.AsSurface(); };
+  of(mesh).shader = of(formula).shader = stone;
+  s.t().root = s.frames(10);
+  s.camera();
+  change(s, of(mesh), of(formula), stone);
+  ir::Diagnostics d;
+  const std::vector<std::uint8_t> wire = s.wire();
+  auto pb = ir::PackageBuild::from_wire(wire, d);
+  if (!pb) return messages(d);
+  if (ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) {
+    add_shaders(*pb, {{"Stone", {shader_field("rough", T::Float)}}, {"Paper", {}}});
+    for (auto& row : pb->object().baked->shaders) row->reads = reads;
+    if (auto done = pb->finish(d))
+      if (const auto file = ir::parse_container(done->file, ir::Verify::Full, d)) SceneEvaluator::create(*file, d);
+  }
+  return messages(d);
+}
+
+TEST(PackageShader, ASurfaceWearsAMaterialThatFitsIt) {
+  using Surface = S::SurfaceT;
+  using U = std::uint32_t;
+  EXPECT_EQ(worn([](Package&, Surface&, Surface&, U) {}), "");
+  struct Case {
+    std::function<void(Package&, Surface&, Surface&, U)> change;
+    const char* says;
+    U reads = 0;
+  };
+  const Case cases[] = {
+      {[](Package&, Surface& m, Surface&, U) { m.shader = 0; }, "is no Shader"},
+      {[](Package&, Surface& m, Surface&, U) { m.shader = 99; }, "does not have"},
+      {[](Package& s, Surface& m, Surface&, U) { m.shader = s.shader(At::DataTexel, "Paper", "paper"); }, "is not an ISurfaceMaterial's"},
+      {[](Package& s, Surface&, Surface&, U of) { s.pkg->composition->effects = {of}; }, "is a surface's material; an effect is"},
+      {[](Package& s, Surface&, Surface&, U of) { s.base(of, P::ShaderReach, constant({1})); }, "states a reach, and is no effect"},
+      {[](Package&, Surface& m, Surface&, U) { m.color_by = std::make_unique<S::ColorByT>(); }, "a shader's material and a colour by value"},
+      {[](Package&, Surface&, Surface& f, U) { f.lines = std::make_unique<S::SurfaceLinesT>(); }, "a shader's material and lines of u and v"},
+      {[](Package&, Surface& m, Surface&, U) { m.shader = 0xFFFFFFFFu; }, "", kReadsUv},
+      {[](Package&, Surface&, Surface&, U) {}, "reads (u, v), and its mesh has none", kReadsUv},
+      {[](Package&, Surface& m, Surface&, U) { m.shader = 0xFFFFFFFFu; }, "reads a second set of coordinates", kReadsUv2},
+      {[](Package&, Surface&, Surface&, U) {}, "reads a colour or a value of each vertex", kReadsColor},
+  };
+  for (const Case& c : cases) {
+    const std::string said = worn(c.change, c.reads);
+    if (*c.says) EXPECT_NE(said.find(c.says), std::string::npos) << "wanted: " << c.says << "\nsaid: " << said;
+    else EXPECT_EQ(said, "");
+  }
+}
+
 TEST(PackageShader, EachFieldIsGivenOnceInAsManyNumbersAsItsTypeHas) {
   struct Case {
     std::function<void(Look&)> change;
