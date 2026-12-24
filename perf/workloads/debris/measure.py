@@ -494,7 +494,6 @@ def main() -> int:
                 package(o.out, spec)
                 if row == "master":
                     package(o.out, WARM)
-        quiet(1200, max(allowed(r) for r, *_ in left))  # so that nobody waits at the lock while this waits for a build to end
         got = take(left, o.out, o.minutes)
         tried = 0 if got else tried + 1
         without = 0 if got else without + 1
