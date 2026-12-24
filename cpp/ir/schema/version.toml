@@ -44,4 +44,4 @@
 # 53: a fill's lean (snapshot.fbs FillLight.lean) and a 3D draw that lets light through wherever it is (Draw.glass);
 #     where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
 version = 53
-fingerprint = "e24d1791b70db9bdeabbe8c1e42b7be5731ac57aa812761c13e67ddff63db01b"
+fingerprint = "66f6ae603e7586642d6d961a6e92963a09ab45d4010efa27e072875fd042a8fd"
