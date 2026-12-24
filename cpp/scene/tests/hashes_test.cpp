@@ -998,6 +998,7 @@ TEST(SceneHashes, ACutIsHashedWhole) {
   another([](Draw3& x) { x.cut_by = {0, 1}; });
   another([](Draw3& x) { x.cut_by = {0}; });
   another([](Draw3& x) { x.body = false; });
+  another([](Draw3& x) { x.joint = 1; });
   another([](Draw3& x) { x.cut_color.reset(); });
   another([](Draw3& x) { x.cut_color = Vec3{}; });
   for (const std::size_t c : {0, 1, 2}) another([c](Draw3& x) { (*x.cut_color)[c] += .1f; });

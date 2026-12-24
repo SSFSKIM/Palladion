@@ -251,6 +251,23 @@ void outlines(const Solid& s, const Affine& m, const Bound& b, bool reaches, boo
   }
 }
 
+/// Closes what is open of the outlines of a body: from where one ends straight to the nearest place where one begins.
+void close(std::vector<Step>& steps) {
+  std::map<Vec3, int> at;
+  for (const Step& s : steps) --at[s.from], ++at[s.to];
+  std::vector<Vec3> ends, begins;
+  for (const auto& [p, by] : at)
+    for (int k = 0; k < std::abs(by); ++k) (by > 0 ? ends : begins).push_back(p);
+  for (const Vec3& e : ends) {
+    if (begins.empty()) return;
+    const auto far = [&](const Vec3& b) { return dot(minus(b, e), minus(b, e)); };
+    // Of a mesh that is torn all over any will do.
+    const auto near = begins.size() > 4096 ? std::prev(begins.end()) : std::ranges::min_element(begins, {}, far);
+    steps.push_back({e, *near});
+    *near = begins.back(), begins.pop_back();
+  }
+}
+
 /// How often a solid winds around a place in its own space.
 int winding(const Solid& s, const Vec3& q) {
   int out = 0;
@@ -703,10 +720,25 @@ Solid::Solid(std::span<const float> positions, std::span<const U> triangles) : p
     ++g.end;
     for (const U c : triangles_[i].corners)
       for (int k = 0; k < 3; ++k) g.lo[k] = std::min(g.lo[k], points_[3 * c + k]), g.hi[k] = std::max(g.hi[k], points_[3 * c + k]);
-    const Vec3 o = point(triangles_[0].corners[0]);
-    volume_ += dot(minus(point(triangles_[i].corners[0]), o),
-                   cross(minus(point(triangles_[i].corners[1]), o), minus(point(triangles_[i].corners[2]), o))) / 6;
+    apex_ = point(triangles_[0].corners[0]);
+    const Vec3 a = minus(point(triangles_[i].corners[0]), apex_), b = minus(point(triangles_[i].corners[1]), apex_), c = minus(point(triangles_[i].corners[2]), apex_);
+    volume_ += dot(a, cross(b, c)) / 6;
+    const Vec3 up = cross(minus(b, a), minus(c, a));
+    for (std::size_t k = 0; k < 3; ++k) area_[k] += up[k] / 2;
   }
+}
+double volume(std::span<const Piece> pieces) {
+  double sum = 0;
+  Vec3 from{};
+  for (std::size_t i = 0; i < pieces.size(); ++i) {
+    const Affine& m = pieces[i].to_cutter;
+    const Vec3 x{m[0], m[1], m[2]}, y{m[3], m[4], m[5]}, z{m[6], m[7], m[8]}, apex = mapped(m, pieces[i].solid->apex()), &a = pieces[i].solid->area();
+    if (i == 0) from = apex;
+    const Vec3 yz = cross(y, z), zx = cross(z, x), xy = cross(x, y);
+    const Vec3 area{yz[0] * a[0] + zx[0] * a[1] + xy[0] * a[2], yz[1] * a[0] + zx[1] * a[1] + xy[1] * a[2], yz[2] * a[0] + zx[2] * a[1] + xy[2] * a[2]};
+    sum += dot(yz, x) * pieces[i].solid->volume() + dot(minus(apex, from), area) / 3;
+  }
+  return sum;
 }
 std::size_t Solid::bytes() const {
   return points_.capacity() * sizeof(float) + triangles_.capacity() * sizeof(Triangle) + groups_.capacity() * sizeof(Group);
@@ -740,12 +772,13 @@ Faces faces(Shape shape, std::span<const Part> parts, const Fineness& fineness) 
           if (o.shape == Shape::HalfSpace) {
             // As far as anything here goes: the parts' boxes in its space.
             double far = 1;
-            for (const Part& p : parts)
-              for (const Solid::Group& g : p.solid->groups())
-                for (int c = 0; c < 8; ++c) {
-                  const Vec3 q = mapped(o.to_other, mapped(p.to_cutter, {c & 1 ? g.hi[0] : g.lo[0], c & 2 ? g.hi[1] : g.lo[1], c & 4 ? g.hi[2] : g.lo[2]}));
-                  far = std::max({far, std::abs(q[0]), std::abs(q[1]), std::abs(q[2])});
-                }
+            for (const Part& part : parts)
+              for (const Piece& p : part.pieces)
+                for (const Solid::Group& g : p.solid->groups())
+                  for (int c = 0; c < 8; ++c) {
+                    const Vec3 q = mapped(o.to_other, mapped(p.to_cutter, {c & 1 ? g.hi[0] : g.lo[0], c & 2 ? g.hi[1] : g.lo[1], c & 4 ? g.hi[2] : g.lo[2]}));
+                    far = std::max({far, std::abs(q[0]), std::abs(q[1]), std::abs(q[2])});
+                  }
             for (int k = 0; k < 9; ++k) to[k] *= 4 * far;
           }
           others.push_back({&unit(o.shape), to});
@@ -755,7 +788,15 @@ Faces faces(Shape shape, std::span<const Part> parts, const Fineness& fineness) 
   }
   const U first_other = kParts + 2 * U(parts.size());
   std::vector<bool> valid(parts.size());
-  for (std::size_t i = 0; i < parts.size(); ++i) valid[i] = parts[i].solid && std::abs(determinant(parts[i].to_cutter)) > 0;
+  for (std::size_t i = 0; i < parts.size(); ++i)
+    valid[i] = !parts[i].pieces.empty() && std::ranges::all_of(parts[i].pieces, [](const Piece& p) { return p.solid && std::abs(determinant(p.to_cutter)) > 0; });
+  const auto outlines_of = [&](const Part& part, const Bound& b, bool reaches, bool* touches) {
+    std::vector<Step> steps;
+    for (const Piece& p : part.pieces)
+      outlines(*p.solid, p.to_cutter, b, reaches, touches, [&](const Vec3& from, const Vec3& to) { if (from != to) steps.push_back({from, to}); });
+    close(steps);
+    return steps;
+  };
 
   const auto finish = [&](Sheet& sheet, bool disc, U cells, const std::vector<bool>& twice) {
     Mosaic m = sheet.done(kSquare);
@@ -838,9 +879,10 @@ Faces faces(Shape shape, std::span<const Part> parts, const Fineness& fineness) 
     for (U i = 0; i < parts.size(); ++i) {
       if (!valid[i]) continue;
       bool touches = false;
-      const auto as = [&](U label) { return [&steps, label](const Vec3& p, const Vec3& q) { if (p != q) steps.push_back({label, {p, q}}); }; };
-      outlines(*parts[i].solid, parts[i].to_cutter, b, false, &touches, as(kParts + 2 * i));
-      if (touches) outlines(*parts[i].solid, parts[i].to_cutter, b, true, nullptr, as(kParts + 2 * i + 1)), twice[i] = true;
+      for (const Step& s : outlines_of(parts[i], b, false, &touches)) steps.push_back({kParts + 2 * i, s});
+      if (!touches) continue;
+      for (const Step& s : outlines_of(parts[i], b, true, nullptr)) steps.push_back({kParts + 2 * i + 1, s});
+      twice[i] = true;
     }
     if (steps.empty()) return;
     if (open) {
@@ -874,22 +916,21 @@ Faces faces(Shape shape, std::span<const Part> parts, const Fineness& fineness) 
     b.kind = kind, b.rim = fineness.rim;
     std::vector<Sheet> sheets(charts.begin(), charts.end());
     const U cells = std::clamp(U(std::ceil(kPi / 2 / std::max(fineness.inner, 1e-3))), 2u, 256u);
-    const auto draw = [&](U label, const Solid& s, const Affine& m) {
-      outlines(s, m, b, false, nullptr, [&](const Vec3& p, const Vec3& q) {
-        if (p != q)
-          for (Sheet& sheet : sheets) sheet.step(label, p, q);
-      });
+    const auto draw = [&](U label, const Part& part) {
+      for (const Step& s : outlines_of(part, b, false, nullptr))
+        for (Sheet& sheet : sheets) sheet.step(label, s.from, s.to);
       if (kind != Bound::Kind::Ball) return;
-      const Affine back = inverse(m);
       for (Sheet& sheet : sheets) {  // how often it winds around what lies farthest from the chart
         Vec3 far{};
         far[sheet.chart().w] = -sheet.chart().sign / 2;
-        if (const int n = winding(s, mapped(back, far))) sheet.around(label, n);
+        int n = 0;
+        for (const Piece& p : part.pieces) n += winding(*p.solid, mapped(inverse(p.to_cutter), far));
+        if (n) sheet.around(label, n);
       }
     };
     for (U i = 0; i < parts.size(); ++i)
-      if (valid[i]) draw(kParts + 2 * i, *parts[i].solid, parts[i].to_cutter);
-    for (U o = 0; o < others.size(); ++o) draw(first_other + o, *others[o].solid, others[o].to_cutter);
+      if (valid[i]) draw(kParts + 2 * i, parts[i]);
+    for (U o = 0; o < others.size(); ++o) draw(first_other + o, {{{others[o].solid, others[o].to_cutter}}, 0, {}});
     for (Sheet& sheet : sheets) {
       sheet.lattice(cells);
       finish(sheet, false, cells, std::vector<bool>(parts.size(), false));

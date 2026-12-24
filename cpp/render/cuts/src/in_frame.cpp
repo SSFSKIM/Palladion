@@ -179,15 +179,20 @@ scene::Vec3 mean_of_corners(const schema::MeshData& mesh) {
 
 /// A place on a grid far finer than a picture shows, so that a body and a cutter that move together lie alike in every
 /// frame, though each one's matrix is rounded.
-Affine settled(const Affine& m, const Body& b) {
-  Affine o = m;
+struct Grid {
   double size = 0, far = 0;
-  for (std::size_t c = 0; c < 3; ++c) {
-    const double wide = std::max({std::abs(b.lo[c]), std::abs(b.hi[c]), 1e-30});
-    double most = 0;
-    for (std::size_t r = 0; r < 3; ++r) most = std::max(most, std::abs(m[3 * c + r]));
-    size = std::max(size, most * wide), far = std::max(far, most);
+  void reach(const Affine& m, const Body& b) {
+    for (std::size_t c = 0; c < 3; ++c) {
+      const double wide = std::max({std::abs(b.lo[c]), std::abs(b.hi[c]), 1e-30});
+      double most = 0;
+      for (std::size_t r = 0; r < 3; ++r) most = std::max(most, std::abs(m[3 * c + r]));
+      size = std::max(size, most * wide), far = std::max(far, most);
+    }
   }
+};
+Affine settled(const Affine& m, const Grid& g) {
+  Affine o = m;
+  const auto [size, far] = g;
   if (!(size > 0) || !(far > 0)) return o;
   const auto on = [](double v, double step) { return std::round(v / step) * step; };
   const double turn = std::exp2(std::floor(std::log2(far)) - 21), way = std::exp2(std::floor(std::log2(size)) - 21);
@@ -196,22 +201,31 @@ Affine settled(const Affine& m, const Body& b) {
   return o;
 }
 
-/// Whether a face of the body can lie on the cutter's surface: not where the body lies wholly on one side of it.
-bool may_cross(schema::CutterShape shape, const Affine& m, const Body& b) {
-  Vec3 lo, hi;
-  lo.fill(HUGE_VAL), hi.fill(-HUGE_VAL);
+/// Where a body's boxes lie in a cutter's space.
+struct Reach {
+  Vec3 lo{HUGE_VAL, HUGE_VAL, HUGE_VAL}, hi{-HUGE_VAL, -HUGE_VAL, -HUGE_VAL};
   bool within = true;
-  for (int k = 0; k < 8; ++k) {
-    const Vec3 p = mapped(m, {k & 1 ? b.hi[0] : b.lo[0], k & 2 ? b.hi[1] : b.lo[1], k & 4 ? b.hi[2] : b.lo[2]});
-    for (std::size_t c = 0; c < 3; ++c) lo[c] = std::min(lo[c], p[c]), hi[c] = std::max(hi[c], p[c]);
-    within = within && inside(shape, p);
+  void add(schema::CutterShape shape, const Affine& m, const Body& b) {
+    for (int k = 0; k < 8; ++k) {
+      const Vec3 p = mapped(m, {k & 1 ? b.hi[0] : b.lo[0], k & 2 ? b.hi[1] : b.lo[1], k & 4 ? b.hi[2] : b.lo[2]});
+      for (std::size_t c = 0; c < 3; ++c) lo[c] = std::min(lo[c], p[c]), hi[c] = std::max(hi[c], p[c]);
+      within = within && inside(shape, p);
+    }
   }
-  if (within) return false;
-  if (shape == schema::CutterShape::HalfSpace) return hi[2] >= 0;
-  for (std::size_t c = 0; c < 3; ++c)
-    if (lo[c] > 0.5 || hi[c] < -0.5) return false;
-  return true;
-}
+  /// Whether a face of the body can lie on the cutter's surface: not where the body lies wholly on one side of it.
+  bool may_cross(schema::CutterShape shape) const {
+    if (within) return false;
+    if (shape == schema::CutterShape::HalfSpace) return hi[2] >= 0;
+    for (std::size_t c = 0; c < 3; ++c)
+      if (lo[c] > 0.5 || hi[c] < -0.5) return false;
+    return true;
+  }
+  /// Whether the cutter takes anything of the body, else it need not be asked.
+  bool may_meet(schema::CutterShape shape) const {
+    if (shape == schema::CutterShape::HalfSpace) return hi[2] > 0;
+    return lo[0] < 0.5 && lo[1] < 0.5 && lo[2] < 0.5 && hi[0] > -0.5 && hi[1] > -0.5 && hi[2] > -0.5;
+  }
+};
 
 /// How fine the faces of a curved cutter are, from how large it is on the screen. In steps, so that they stay the same
 /// while a camera draws a little nearer.
@@ -322,11 +336,28 @@ struct Faced::Impl {
   };
   Added add(const scene::FrameDescription& d, const ResourceFn& resources, U height, const PointsFn& points) {
     const scene::Scene3& s = *d.scene3;
-    std::vector<std::vector<U>> cut(s.cutters.size());
-    for (const scene::Scene3::Placed& p : s.runs)
-      for (U k = 0; p.run->cut && k < p.run->draws.size(); ++k)
-        if (const Draw3& w = p.run->draws[k]; w.body)
-          for (const U c : w.cut_by) cut.at(c).push_back(p.first + k);
+    struct Whole {  // a body: the draw that says how its faces look, and all that bound it, that one the first
+      std::vector<U> draws;
+    };
+    std::vector<Whole> wholes;
+    std::map<U, std::size_t> joints;
+    const auto each_cut = [&](auto&& f) {
+      for (const scene::Scene3::Placed& p : s.runs)
+        for (U k = 0; p.run->cut && k < p.run->draws.size(); ++k)
+          if (const Draw3& w = p.run->draws[k]; !w.cut_by.empty()) f(p.first + k, w);
+    };
+    each_cut([&](U i, const Draw3& w) {
+      if (!w.body) return;
+      if (w.joint) joints.emplace(w.joint, wholes.size());
+      wholes.push_back({{i}});
+    });
+    if (!joints.empty())
+      each_cut([&](U i, const Draw3& w) {
+        if (const auto at = joints.find(w.joint); w.joint && !w.body && at != joints.end()) wholes[at->second].draws.push_back(i);
+      });
+    std::vector<std::vector<U>> cut(s.cutters.size());  // of `wholes`
+    for (U n = 0; n < wholes.size(); ++n)
+      for (const U c : s.draw(wholes[n].draws[0]).cut_by) cut.at(c).push_back(n);
     const std::size_t steps = scene::scene3_steps(d);
     struct Shape {
       ir::Hash name;
@@ -368,38 +399,56 @@ struct Faced::Impl {
       const scene::Cutter& cutter = s.cutters[c];
       const Fineness fine = fineness_of(d, cutter, height);
       std::size_t all = cutter.place.size();
-      for (const U i : cut[c]) {
-        const Draw3& w = s.draw(i);
-        all = std::max({all, w.model.size(), w.kind == Draw3::Kind::Kernel && w.kernel.leaf_count ? w.kernel.params.size() / w.kernel.leaf_count : 1});
-      }
+      for (const U n : cut[c])
+        for (const U i : wholes[n].draws) {
+          const Draw3& w = s.draw(i);
+          all = std::max({all, w.model.size(), w.kind == Draw3::Kind::Kernel && w.kernel.leaf_count ? w.kernel.params.size() / w.kernel.leaf_count : 1});
+        }
       std::vector<Face> found;
       std::vector<std::pair<ir::Hash, std::shared_ptr<const Meshes>>> had;
       for (std::size_t k = 0; k < all; ++k) {
         std::vector<Part> parts;
         std::vector<U> which;
-        for (const U i : cut[c]) {
-          const Draw3& w = s.draw(i);
-          const auto into = scene::into_cutter(cutter, w, k);
-          if (!into) continue;
-          const Body& body = *shape_at(i, k).body;
-          if (!may_cross(cutter.shape, *into, body)) continue;
-          Part& p = parts.emplace_back();
-          p.solid = &body.solid, p.to_cutter = settled(*into, body);
-          p.volume = std::abs(body.solid.volume() * determinant(scene::cutter_place(scene::step_of(w.model, k))));
+        for (const U n : cut[c]) {
+          const std::vector<U>& of = wholes[n].draws;
+          Part p;
+          Reach reach;
+          Grid grid;
+          for (const U i : of)
+            if (const auto into = scene::into_cutter(cutter, s.draw(i), k)) {
+              const Body& body = *shape_at(i, k).body;
+              reach.add(cutter.shape, *into, body), grid.reach(*into, body);
+              p.pieces.push_back({&body.solid, *into});
+            }
+          if (p.pieces.size() < of.size() || !reach.may_cross(cutter.shape)) continue;
+          const Draw3& w = s.draw(of[0]);
+          p.volume = of.size() == 1 ? std::abs(p.pieces[0].solid->volume() * determinant(scene::cutter_place(scene::step_of(w.model, k))))
+                                    : std::abs(volume(p.pieces) * determinant(scene::cutter_place(scene::step_of(cutter.place, k))));
+          for (Piece& piece : p.pieces) piece.to_cutter = settled(piece.to_cutter, grid);
           for (const U other : w.cut_by) {
             if (other == c) continue;
-            if (const auto there = scene::into_cutter(s.cutters[other], w, k); there && may_meet(s.cutters[other].shape, *there, body))
-              p.others.push_back({s.cutters[other].shape, after(settled(*there, body), inverse(p.to_cutter))});
+            const scene::Cutter& that = s.cutters[other];
+            Reach meets;
+            Grid on;
+            std::optional<Affine> there;
+            for (const U i : of)
+              if (const auto into = scene::into_cutter(that, s.draw(i), k)) {
+                meets.add(that.shape, *into, *shape_at(i, k).body), on.reach(*into, *shape_at(i, k).body);
+                if (i == of[0]) there = into;
+              }
+            if (there && meets.may_meet(that.shape)) p.others.push_back({that.shape, after(settled(*there, on), inverse(p.pieces[0].to_cutter))});
           }
-          which.push_back(i);
+          parts.push_back(std::move(p)), which.push_back(n);
         }
         if (parts.empty()) continue;
         by_rank(parts);
-        scene::Encoder e("palladion.cuts.faces.v1");
+        scene::Encoder e("palladion.cuts.faces.v2");
         e.u8(std::uint8_t(cutter.shape)).raw(&fine, sizeof fine).count(parts);
         for (std::size_t n = 0; n < parts.size(); ++n) {
           const Part& p = parts[n];
-          e.hash(shape_at(which[n], k).name).raw(p.to_cutter.data(), sizeof p.to_cutter).raw(&p.volume, sizeof p.volume).count(p.others);
+          e.count(p.pieces);
+          for (std::size_t i = 0; i < p.pieces.size(); ++i) e.hash(shape_at(wholes[which[n]].draws[i], k).name).raw(p.pieces[i].to_cutter.data(), sizeof(Affine));
+          e.raw(&p.volume, sizeof p.volume).count(p.others);
           for (const Part::Other& o : p.others) e.u8(std::uint8_t(o.shape)).raw(o.to_other.data(), sizeof o.to_other);
         }
         const ir::Hash key = e.done();
@@ -411,8 +460,8 @@ struct Faced::Impl {
         for (std::size_t n = 0; n < parts.size(); ++n) {
           const auto& mesh = (*made)[n];
           if (!mesh) continue;
-          const auto same = std::ranges::find_if(found, [&](const Face& f) { return f.draw == which[n] && f.mesh.hash == mesh->hash; });
-          if (same == found.end()) found.push_back({which[n], *mesh, {k}});
+          const auto same = std::ranges::find_if(found, [&](const Face& f) { return f.draw == wholes[which[n]].draws[0] && f.mesh.hash == mesh->hash; });
+          if (same == found.end()) found.push_back({wholes[which[n]].draws[0], *mesh, {k}});
           else same->at.push_back(k);
         }
       }
@@ -440,17 +489,6 @@ struct Faced::Impl {
     return out;
   }
 
-  /// Whether another cutter takes anything of the body, else it need not be asked.
-  static bool may_meet(schema::CutterShape shape, const Affine& m, const Body& b) {
-    Vec3 lo, hi;
-    lo.fill(HUGE_VAL), hi.fill(-HUGE_VAL);
-    for (int k = 0; k < 8; ++k) {
-      const Vec3 p = mapped(m, {k & 1 ? b.hi[0] : b.lo[0], k & 2 ? b.hi[1] : b.lo[1], k & 4 ? b.hi[2] : b.lo[2]});
-      for (std::size_t c = 0; c < 3; ++c) lo[c] = std::min(lo[c], p[c]), hi[c] = std::max(hi[c], p[c]);
-    }
-    if (shape == schema::CutterShape::HalfSpace) return hi[2] > 0;
-    return lo[0] < 0.5 && lo[1] < 0.5 && lo[2] < 0.5 && hi[0] > -0.5 && hi[1] > -0.5 && hi[2] > -0.5;
-  }
   /// The volumes' order in place of the volumes: those that differ by rounding alone are equal in every frame.
   static void by_rank(std::vector<Part>& parts) {
     std::vector<U> order(parts.size());

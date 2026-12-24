@@ -325,6 +325,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (p.card == std::int32_t(i)) o.card_roots.push_back(i);
     if (p.kind == schema::NodeKind::Light) o.lights.push_back(i);
     if (p.kind == schema::NodeKind::Cutter) o.cutters.push_back(i);
+    if (p.body_with != eval::kNone && !std::ranges::binary_search(o.joints, p.body_with)) o.joints.insert(std::ranges::upper_bound(o.joints, p.body_with), p.body_with);
   }
   const std::span<const char> varying = o.varies->nodes_varying();
   std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for

@@ -256,7 +256,7 @@ TEST(CutsGpu, ACutBodyIsAsOneCutBeforehand) {
           std::vector<U> at;
           for (const Corner& c : whole.corners) at.push_back(U(at.size())), points.insert(points.end(), {float(c.p[0]), float(c.p[1]), float(c.p[2])});
           const cuts::Solid solid(points, at);
-          const cuts::Part part{&solid, cuts::inverse(scene::cutter_place(place)), 1, {}};
+          const cuts::Part part{{{&solid, cuts::inverse(scene::cutter_place(place))}}, 1, {}};
           const cuts::Faces faces = cuts::faces(shape, {&part, 1});
           Shell lid;
           for (const U k : faces.triangles) {
@@ -272,6 +272,37 @@ TEST(CutsGpu, ACutBodyIsAsOneCutBeforehand) {
           if (look.height > 1) EXPECT_GT(off.shown, films.width * films.height / 12u);
           EXPECT_LE(off.pixels, films.width * films.height / 2000u) << "most " << off.most;
         }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A body whose skin is several meshes, as a model's in two materials or a polyhedron's faces: the picture is that of one mesh.
+TEST(CutsGpu, SeveralDrawsBoundOneBody) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev, 160, 120);
+  const auto half = turned({.3, 1, .2}, .7, 1, {.1, -.05, .12}), round = turned({0, 0, 1}, 0, 1.3, {.3, .2, .7});
+  for (const auto& [shape, place] : {std::pair{Shape::HalfSpace, half}, {Shape::Ball, round}}) {
+    const Shell whole = cube(.7);
+    Shells s;
+    scene::Draw3 one = body(s.keep(whole), {.7f, .5f, .2f}, false);
+    one.cut_by = {0}, one.cut_color = scene::Vec3{.8f, .1f, .1f};
+    const Bytes want = films.picture(s, {one}, {{shape, {place}}}, {}, {});
+    std::vector<scene::Draw3> sides;
+    for (std::size_t k = 0; k < 6; ++k) {
+      Shell side;
+      side.corners.assign(whole.corners.begin() + std::ptrdiff_t(6 * k), whole.corners.begin() + std::ptrdiff_t(6 * k + 6));
+      scene::Draw3 d = one;
+      d.mesh = s.keep(side), d.body = k == 0, d.joint = 1;
+      if (k) d.cut_color.reset();
+      sides.push_back(d);
+    }
+    const Bytes got = films.picture(s, sides, {{shape, {place}}}, {}, {});
+    const Off off = apart(got, want);
+    EXPECT_GT(off.shown, films.width * films.height / 12u);
+    EXPECT_EQ(off.pixels, 0u) << "most " << off.most;
+    std::size_t red = 0;
+    for (std::size_t i = 0; i < got.size(); i += 4) red += got[i] > 2 * got[i + 1] && got[i] > 2 * got[i + 2];
+    EXPECT_GT(red, 300u) << "no face";
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

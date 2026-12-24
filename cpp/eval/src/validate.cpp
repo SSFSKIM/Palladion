@@ -1414,6 +1414,12 @@ bool check_cuts(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const schema::Node& n = *nodes->Get(i);
     if (const schema::Cutter* c = n.kind_as_Cutter(); c && c->shape() > schema::CutterShape::MAX)
       refuse(i, " has a shape that is none of the four", ir::code("CUT_INVALID"));
+    if (const schema::Surface* s = n.kind_as_Surface(); s && s->body_with() != kNone) {
+      const std::uint32_t first = s->body_with();
+      const schema::Surface* f = first < i ? nodes->Get(first)->kind_as_Surface() : nullptr;
+      if (!f || !f->body() || f->body_with() != kNone || s->body())
+        refuse(i, " bounds a body with node " + std::to_string(first) + ", which is no earlier Surface with a body of its own", ir::code("CUT_INVALID"));
+    }
     std::vector<std::uint32_t>& by = cuts[i];
     if (n.parent() >= 0 && std::uint32_t(n.parent()) < i) by = cuts[std::uint32_t(n.parent())];
     for (std::uint32_t k = 0; n.cut_by() && k < n.cut_by()->size(); ++k) {
@@ -1430,6 +1436,8 @@ bool check_cuts(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const K kind = n.kind_type();
     if (kind == K::Surface && by.size() > 4)
       refuse(i, " is cut by " + std::to_string(by.size()) + " Cutters; four can act on one surface", ir::code("CUT_UNSUPPORTED"));
+    if (const schema::Surface* s = n.kind_as_Surface(); s && s->body_with() != kNone && s->body_with() < i && cuts[s->body_with()] != by)
+      refuse(i, " bounds a body with node " + std::to_string(s->body_with()) + ", which other Cutters act on", ir::code("CUT_INVALID"));
     if (kind == K::Surface && copied[i]) refuse(i, " is copied for the rows of a table below a node that is cut, and copies can't be cut yet", ir::code("CUT_UNSUPPORTED"));
     if (kind == K::Path2D || kind == K::Text || kind == K::Equation || kind == K::Glyph || kind == K::VolumeField)
       refuse(i, std::string(" is ") + (kind == K::VolumeField ? "a density" : "drawn in 2D") + " below a node that is cut, and only solids can be cut yet",

@@ -39,6 +39,10 @@ class Solid {
   /// `positions`: three numbers each; `triangles`: three of them each.
   Solid(std::span<const float> positions, std::span<const std::uint32_t> triangles);
   double volume() const { return volume_; }  // signed: above 0 where its triangles face outwards
+  /// Of a mesh that is not closed the volume is that of the cones over its triangles from `apex`, the first one's corner; from
+  /// elsewhere it is another, by the triangles' area as a vector.
+  const Vec3& apex() const { return apex_; }
+  const Vec3& area() const { return area_; }
   std::size_t bytes() const;
 
   struct Triangle {
@@ -63,12 +67,21 @@ class Solid {
   std::vector<Triangle> triangles_;
   std::vector<Group> groups_;
   double volume_ = 0;
+  Vec3 apex_{}, area_{};
 };
 
-/// A body that the cutter cuts.
-struct Part {
+/// A mesh of a body.
+struct Piece {
   const Solid* solid = nullptr;
   Affine to_cutter{};   // from its own space to the cutter's
+};
+/// The volume that pieces bound together, in the cutter's space.
+double volume(std::span<const Piece>);
+
+/// A body that the cutter cuts. Pieces that meet along an edge have its corners in the very same places; where they don't
+/// quite, or the body has a hole, a straight line closes the face there.
+struct Part {
+  std::vector<Piece> pieces;
   double volume = 0;    // where it stands: of several bodies at one point the smallest has the face, of equal ones the last
   struct Other {        // the other cutters that take part of it away: from this cutter's space to theirs
     schema::CutterShape shape = schema::CutterShape::HalfSpace;

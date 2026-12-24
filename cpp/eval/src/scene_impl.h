@@ -605,7 +605,8 @@ struct NodePrep : SourcePrep {
   S::LineCap cap = S::LineCap::Butt;
   double miter_limit = 4.0;
   bool double_sided = false;
-  bool body = false;                   // a Surface that bounds a body
+  bool body = false;                   // a Surface that bounds a body, or is the first of those that do together
+  std::uint32_t body_with = kNone;     // of another of them, that first one
   std::vector<std::uint32_t> cut_by;   // the Cutters that act on the node, by itself and all above it, ascending
   S::CutterShape cutter = S::CutterShape::HalfSpace;
   S::Projection projection = S::Projection::Perspective;

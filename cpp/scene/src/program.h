@@ -574,6 +574,7 @@ struct OpenedScene::Impl {
   std::shared_ptr<const std::vector<detail::StillTimes>> card_times;  // when what each shows changes, in its own space
   std::vector<std::uint32_t> lights;
   std::vector<std::uint32_t> cutters;
+  std::vector<std::uint32_t> joints;  // the first of each body that several Surfaces bound, ascending
   /// The scene's shaders (shaders.h); null in one without effects or shaders' materials.
   std::shared_ptr<const detail::ShaderPlan> shaders;
 

@@ -452,7 +452,9 @@ struct Draw3 {
   /// Which of the scene's cutters take part of it away, ascending, four at most; no FrameSnapshot holds any. Where there
   /// are some: whether it bounds a body, whose cut faces are filled, and their linear colour, else the surface's own.
   std::vector<std::uint32_t> cut_by;
+  /// Of several draws that bound one body together, the number that they share, over 0, and `body` is the first's alone.
   bool body = false;
+  std::uint32_t joint = 0;
   std::optional<Vec3> cut_color;
   std::uint32_t entity = 0;
 };

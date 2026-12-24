@@ -6593,8 +6593,19 @@ class Surface(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # Of a Surface that bounds a body only together with others, as a model's skin in two materials or the faces of a
+    # polyhedron do: the first of them, which states `body` and names none itself; else 0xFFFFFFFF. Their triangles taken
+    # together then wind around the body, and its cut faces look as the first says. The same Cutters act on all of them
+    # (CUT_INVALID). While the first is not drawn the others are sheets.
+    # Surface
+    def BodyWith(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def SurfaceStart(builder):
-    builder.StartObject(10)
+    builder.StartObject(11)
 
 def SurfaceAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -6628,6 +6639,9 @@ def SurfaceAddShader(builder, shader):
 
 def SurfaceAddBody(builder, body):
     builder.PrependBoolSlot(9, body, 0)
+
+def SurfaceAddBodyWith(builder, bodyWith):
+    builder.PrependUint32Slot(10, bodyWith, 4294967295)
 
 def SurfaceEnd(builder):
     return builder.EndObject()

@@ -1111,6 +1111,11 @@ table Surface {
   /// It bounds a body, which lies where the surface winds around a point more than zero times, in the surface's own space:
   /// where a Cutter takes part of it away, the face that is left is filled. Else it is a sheet, whose back shows there.
   body:bool (id: 9);
+  /// Of a Surface that bounds a body only together with others, as a model's skin in two materials or the faces of a
+  /// polyhedron do: the first of them, which states `body` and names none itself; else 0xFFFFFFFF. Their triangles taken
+  /// together then wind around the body, and its cut faces look as the first says. The same Cutters act on all of them
+  /// (CUT_INVALID). While the first is not drawn the others are sheets.
+  body_with:uint = 4294967295 (id: 10);
 }
 
 /// Takes away what lies inside it from the solids whose nodes name it (Node.cut_by). It draws nothing. Its node carries it:

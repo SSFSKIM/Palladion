@@ -2,11 +2,13 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <numbers>
 #include <random>
 #include <set>
+#include <utility>
 
 namespace {
 using namespace palladion::render::cuts;
@@ -83,7 +85,7 @@ Faces cut(Shape shape, const Affine& cutter, const std::vector<Body>& bodies, co
   std::vector<Part> parts;
   const Affine back = inverse(cutter);
   for (const Body& b : bodies) {
-    Part p{b.solid, after(back, b.at), b.solid->volume() * std::abs(determinant(b.at)), {}};
+    Part p{{{b.solid, after(back, b.at)}}, b.solid->volume() * std::abs(determinant(b.at)), {}};
     for (const auto& [s, at] : others) p.others.push_back({s, after(inverse(at), cutter)});
     parts.push_back(std::move(p));
   }
@@ -169,6 +171,50 @@ TEST(Faces, TwoCuttersOfOneBody) {
   const Affine round = placed(.5, {0, 0, .2});
   EXPECT_NEAR(area(cut(Shape::HalfSpace, up, body, {{Shape::Ball, round}}), 0, up), 1 - kPi / 16, 1e-4);
   EXPECT_NEAR(area(cut(Shape::Ball, round, body, {{Shape::HalfSpace, up}}), 0, round), 2 * kPi / 16, 1e-3);
+}
+
+TEST(Faces, SeveralMeshesBoundOneBody) {
+  // A ball in three pieces, none of them closed, one of which stands elsewhere in a space of its own.
+  std::vector<float> p[3];
+  std::vector<U> t[3];
+  const auto& all = ball().triangles();
+  for (std::size_t k = 0; k < all.size(); ++k) {
+    const Vec3 a = ball().point(all[k].corners[0]);
+    const int n = a[2] > .3 ? 2 : a[0] > 0;
+    for (const U c : all[k].corners) {
+      const Vec3 v = ball().point(c);
+      t[n].push_back(U(t[n].size()));
+      for (int i = 0; i < 3; ++i) p[n].push_back(float(n == 2 ? v[std::size_t(i)] * 2 - 3 : v[std::size_t(i)]));
+    }
+  }
+  const Solid pieces[3]{{p[0], t[0]}, {p[1], t[1]}, {p[2], t[2]}};
+  const Affine own[3]{placed(1), placed(1), {.5, 0, 0, 0, .5, 0, 0, 0, .5, 1.5, 1.5, 1.5}};
+  for (const auto& [turn, tilt] : kTurns)
+    for (const Shape shape : {Shape::HalfSpace, Shape::Box, Shape::Ball, Shape::Cylinder}) {
+      const Affine cutter = placed(1.1, {.2, .1, .3}, turn, tilt), back = inverse(cutter);
+      Part one{{}, 1, {}};
+      for (int k = 0; k < 3; ++k) one.pieces.push_back({&pieces[k], after(back, own[k])});
+      EXPECT_NEAR(volume(one.pieces) * determinant(cutter), ball().volume(), 1e-5);
+      const Part whole{{{&ball(), back}}, 1, {}};
+      EXPECT_NEAR(area(faces(shape, {&one, 1}), 0, cutter), area(faces(shape, {&whole, 1}), 0, cutter), 1e-5);
+    }
+}
+
+TEST(Faces, AHoleIsClosedStraight) {
+  // A cube without its lid's half: the plane's face runs straight across the gap.
+  std::vector<float> p;
+  std::vector<U> t;
+  for (U k = 0; k < 8; ++k)
+    for (const double x : cube().point(k)) p.push_back(float(x));
+  bool gone = false;
+  for (const auto& tri : cube().triangles()) {
+    const bool lid = std::ranges::all_of(tri.corners, [](U c) { return c >= 4; });
+    if (lid && !std::exchange(gone, true)) continue;
+    t.insert(t.end(), tri.corners.begin(), tri.corners.end());
+  }
+  const Solid torn(p, t);
+  const Affine upright = placed(1, {}, 0, kPi / 2);
+  EXPECT_NEAR(area(cut(Shape::HalfSpace, upright, {{&torn, placed(1)}}), 0, upright), 1, 1e-6);
 }
 
 TEST(Faces, OverlappingShellsAreOneBody) {
