@@ -1043,7 +1043,7 @@ void Preparer::groups() {
       p.picture = !one_draw || leaves;
     }
     any = any || p.picture || p.part != S::Part::Content;
-    p.fades = p.isolate && p.kind == S::NodeKind::Group;
+    p.fades = p.kind == S::NodeKind::Group && (p.isolate || p.blend != S::BlendMode::Normal);
   }
   // Up from each node whose mode asks for it, and into whatever a node that may stand elsewhere can stand in.
   std::vector<std::int32_t> into;
@@ -1670,9 +1670,10 @@ bool Preparer::tracks() {
           break;
         }
         case S::ClipContent::StepClip: {  // C3 AD13: its value is its samples, one per frame
-          // A discrete one, or a held one (sample_mode Hold), changes only at a frame's start, so it
-          // holds from a frame's first shutter step to its last because step_times starts the steps
-          // at the frame's start; any other moves between its samples.
+          // A discrete one, or a held one (sample_mode Hold), changes only at a frame's start (start + kF, F the
+          // frame period rounded down, is at most k Flicks before frame k's, long after the frame before has
+          // closed), so every instant from a frame's opening to its last shutter step sees one sample; any
+          // other moves between its samples.
           ce.copies = step_copies(*clip.content_as_StepClip(), tr.property());
           ce.holds = ce.copies;
           auto r = resolved_.find({t, c});
@@ -2482,6 +2483,19 @@ std::array<double, 4> tight_box(const NodePrep& p, const EvaluatedNode& n) {
   return {b.min[0], b.min[1], b.max[0], b.max[1]};
 }
 
+/// A use's place after the paint's own T R S, which an ImagePaint and a SoftPicture have.
+std::array<double, 6> own_then_place(const NodePrep::PaintPrep& use, const EvaluatedNode& own) {
+  const auto &t = own[S::PropertyId::Translation], &s = own[S::PropertyId::Scale];
+  const double a = own[S::PropertyId::Angle][0];
+  if (t[0] == 0 && t[1] == 0 && s[0] == 1 && s[1] == 1 && a == 0) return use.place;
+  const double c = std::cos(a), n = std::sin(a);
+  const std::array<double, 6> m{c * s[0], n * s[0], -n * s[1], c * s[1], t[0], t[1]}, &q = use.place;
+  std::array<double, 6> out;
+  for (std::size_t k = 0; k < 6; k += 2)
+    for (std::size_t r = 0; r < 2; ++r) out[k + r] = q[r] * m[k] + q[2 + r] * m[k + 1] + (k == 4 ? q[4 + r] : 0);
+  return out;
+}
+
 /// The picture as `user` paints with it: how it lies, what fades it, and by how much it is blurred.
 EvaluatedPaint picture_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep& use, std::uint32_t user,
                           const StepScene& scene) {
@@ -2526,7 +2540,7 @@ EvaluatedPaint picture_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPr
   const std::array<double, 6> u = affine2(e.relative(scene, user, frame, {})), s = affine2(e.relative(scene, use.source, frame, {}));
   const double det = u[0] * u[3] - u[1] * u[2];
   if (det == 0 || s[0] * s[3] - s[1] * s[2] == 0) return g;  // the one or the other is a line
-  // The source's space to the user's, u^-1 s; then the use's own place.
+  // The source's space to the user's, u^-1 s; then the paint's own transform and the use's place.
   const auto into = [&](double x, double y, double* to) {
     to[0] = (u[3] * x - u[2] * y) / det;
     to[1] = (u[0] * y - u[1] * x) / det;
@@ -2535,7 +2549,7 @@ EvaluatedPaint picture_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPr
   into(s[0], s[1], &m[0]);
   into(s[2], s[3], &m[2]);
   into(s[4] - u[4], s[5] - u[5], &m[4]);
-  const auto& a = use.place;
+  const std::array<double, 6> a = own_then_place(use, scene.node(use.node));
   for (std::size_t k = 0; k < 6; k += 2) {
     g.place[k] = a[0] * m[k] + a[2] * m[k + 1] + (k == 4 ? a[4] : 0);
     g.place[k + 1] = a[1] * m[k] + a[3] * m[k + 1] + (k == 4 ? a[5] : 0);
@@ -2672,18 +2686,7 @@ EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& 
   using K = EvaluatedPaint::Kind;
   EvaluatedPaint g;
   if (use.stops.empty() && !use.image) return g;
-  g.place = use.place;
-  if (use.image) {  // T R S of its own, before the place
-    const EvaluatedNode& own = scene.node(use.node);
-    const auto &t = own[S::PropertyId::Translation], &s = own[S::PropertyId::Scale];
-    const double a = own[S::PropertyId::Angle][0];
-    if (t[0] != 0 || t[1] != 0 || s[0] != 1 || s[1] != 1 || a != 0) {
-      const double c = std::cos(a), n = std::sin(a);
-      const std::array<double, 6> m{c * s[0], n * s[0], -n * s[1], c * s[1], t[0], t[1]}, q = g.place;
-      for (std::size_t k = 0; k < 6; k += 2)
-        for (std::size_t r = 0; r < 2; ++r) g.place[k + r] = q[r] * m[k] + q[2 + r] * m[k + 1] + (k == 4 ? q[4 + r] : 0);
-    }
-  }
+  g.place = use.image ? own_then_place(use, scene.node(use.node)) : use.place;
   if (use.box) {
     auto b = user.paint_box;
     double w = b[2] - b[0], h = b[3] - b[1];
@@ -3251,7 +3254,8 @@ void choose_shutter(S::PresetSettingsT& settings, std::uint32_t steps, std::uint
 
 std::int64_t step_time(const FrameGrid& grid, std::int64_t frame, const Shutter& shutter, std::uint32_t step) {
   const std::int64_t start = grid.frame_start(frame), length = grid.frame_start(frame + 1) - start;
-  return start + std::int64_t(__int128(step) * shutter.angle * length / (__int128(360) * shutter.steps));
+  if (shutter.steps == 1) return start;
+  return start + std::int64_t((2 * __int128(step) + 1) * shutter.angle * length / (__int128(720) * shutter.steps));
 }
 
 std::vector<std::int64_t> SceneEvaluator::step_times(std::int64_t frame, const Shutter& shutter) const {

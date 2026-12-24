@@ -194,7 +194,7 @@ struct Placed {
 };
 
 // Is the mean of blends the blend of the means, where one side varies?
-constexpr bool linear_blend(uint32_t mode) { return mode == BLEND_NORMAL || mode == BLEND_SCREEN || mode == BLEND_MULTIPLY; }
+constexpr bool linear_blend(uint32_t mode) { return mode == BLEND_NORMAL || mode == BLEND_SCREEN || mode == BLEND_MULTIPLY || mode == BLEND_ATOP; }
 
 struct GroupTable;  // groups.h
 
