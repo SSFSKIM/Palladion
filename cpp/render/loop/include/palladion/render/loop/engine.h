@@ -217,6 +217,8 @@ struct EngineOptions {
   std::function<bool(JobId, AttemptId, const graph::Unit&)> refusePrepare;
   // Tests only: told of each instance made, on the thread that made it, before the core hears of it.
   std::function<void(JobId, std::uint32_t pos, bool retry, const graph::Instance&)> onInstance;
+  // Tests only: told as a position is laid out ahead of its attempt, on the thread that does it: true before, false after.
+  std::function<void(JobId, std::uint32_t pos, bool begins)> onLayout;
 };
 
 class Residents;
@@ -314,6 +316,7 @@ class Engine {
   std::function<void(AttemptId, std::size_t)> onHoldDropped_;
   class Resolver;
   class ViewsChooser;
+  struct InSource;
   class Capacities;
   class FixedCapacities;
   struct UnitTrack;
@@ -361,6 +364,15 @@ class Engine {
   void dispatch(Effect e);
   void execSched(const Effect& e);
   void execPool(const Effect& e);
+  struct Ahead {
+    JobId job = 0;
+    std::uint32_t stream = 0, pos = 0;
+  };
+  // Has the nodes of a described position do the CPU work that they keep in its frame's data, so that its instance is made
+  // quickly once it may have an attempt. It claims, pins and asks for nothing, and what it finds wrong is the attempt's to say.
+  void layOut(const Ahead& a);
+  // What an instance of the description is made from, but for what an attempt adds. Under eM_.
+  graph::InstanceContext contextOf(const JobRt& job, const Described& d) const;
   void execStream(StreamRt& s, const Effect& e);
 
   void doLoad(const Effect& e);
@@ -487,7 +499,7 @@ class Engine {
   // goes before those of later frames of its stream. A submit is short, its order was settled before it was queued, and
   // an edit can be waiting for a master's.
   std::deque<Effect> pq_[2];
-  bool poolEmpty() const { return pq_[0].empty() && pq_[1].empty() && over_.empty(); }  // under pM_
+  bool poolEmpty() const { return pq_[0].empty() && pq_[1].empty() && over_.empty() && ahead_.empty(); }  // under pM_
   std::uint64_t rng_ = 0;
   bool poolStop_ = false;
   std::uint32_t poolSize_ = 0;  // set before the threads start
@@ -497,11 +509,17 @@ class Engine {
   std::uint32_t masters_ = 0;   // threads inside a master's task, a submit not counted
   std::uint32_t edits_ = 0;     // live edit jobs
   std::chrono::steady_clock::time_point keptUntil_{};
+  bool keptForEdits() const;
   bool masterMayRun() const;
   void editEnded();
   // Under pM_: after the edits' tasks and before the masters'. A backlog of more batches than threads goes first, so an
   // edit that keeps every thread busy holds what a window needs and not what the whole job has drawn.
   std::deque<Over> over_;
+  // Under pM_: positions to lay out while they wait for the start before them, taken when there is nothing else to do. One
+  // takes as long as many tasks, so a thread is left free for what comes meanwhile, the start's tasks above all; a pool of
+  // one takes none.
+  std::deque<Ahead> ahead_;
+  bool mayLayOut() const;
   std::atomic<std::uint32_t> streamBusy_{0};
   std::uint64_t steps_ = 0;     // the scheduler's, for its reclaim
 

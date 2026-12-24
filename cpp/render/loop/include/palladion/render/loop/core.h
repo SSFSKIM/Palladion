@@ -659,7 +659,7 @@ struct Effect {
     Reclaim,      // req: Device::reclaim(); flag: winner's Device pressure (evict first, then take one snapshot)
     SetLimit,     // value: the master class's frame budget limit (S5's edit reserve: Budget::setLimit on its child)
     // Pool (each holds its attempt's effect lease until answered)
-    Describe,     // job, stream, pos
+    Describe,     // job, stream, pos; flag = its attempt waits for the start before it (StreamSpec::starts)
     Instantiate,  // job, att, req; flag = cold (demands first); lastAsk
     Retry,        // job, att, req
     Prepare,      // att, req, unit

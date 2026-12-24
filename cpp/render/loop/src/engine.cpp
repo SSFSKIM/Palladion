@@ -1595,6 +1595,9 @@ void Engine::dispatch(Effect e) {
       }
       {
         std::lock_guard l(pM_);
+        // Its attempt does the work itself from here, or waits for the thread that is at it.
+        if (e.kind == Effect::Kind::Instantiate)
+          std::erase_if(ahead_, [&](const Ahead& a) { return a.stream == e.stream && a.pos == e.pos; });
         std::deque<Effect>& q = pq_[first ? 0 : 1];
         const auto at = e.kind == Effect::Kind::Submit ? q.end() : std::ranges::find_if(q, [&](const Effect& o) {
           return o.kind != Effect::Kind::Submit && o.stream == e.stream && o.pos > e.pos;
@@ -1623,10 +1626,9 @@ void Engine::dispatch(Effect e) {
   }
 }
 
-bool Engine::masterMayRun() const {
-  const bool keep = poolSize_ > 1 && (edits_ || std::chrono::steady_clock::now() < keptUntil_);
-  return masters_ + keep < poolSize_;
-}
+bool Engine::keptForEdits() const { return poolSize_ > 1 && (edits_ || std::chrono::steady_clock::now() < keptUntil_); }
+bool Engine::masterMayRun() const { return masters_ + keptForEdits() < poolSize_; }
+bool Engine::mayLayOut() const { return !ahead_.empty() && pq_[1].empty() && masters_ + keptForEdits() + 1 < poolSize_; }
 
 void Engine::editEnded() {
   {
@@ -1641,18 +1643,24 @@ void Engine::poolLoop() {
   for (;;) {
     Effect e;
     Over over;
+    std::optional<Ahead> ahead;
     bool master = false;
     {
       std::unique_lock l(pM_);
       requireNonWorker("pool queue");
-      while (!poolStop_ && pq_[0].empty() && over_.empty() && (pq_[1].empty() || !masterMayRun())) {
-        if (pq_[1].empty() || edits_) pCv_.wait(l);
+      while (!poolStop_ && pq_[0].empty() && over_.empty() && (pq_[1].empty() || !masterMayRun()) && !mayLayOut()) {
+        if ((pq_[1].empty() && (ahead_.empty() || masters_ + 1 >= poolSize_)) || edits_) pCv_.wait(l);
         else pCv_.wait_until(l, keptUntil_);  // no event marks the linger's end
       }
       if (poolStop_) return;
       if (over_.size() > (pq_[0].empty() ? 0 : poolSize_)) {
         over = std::move(over_.front());
         over_.pop_front();
+      } else if (pq_[0].empty() && pq_[1].empty()) {
+        ahead = ahead_.front();
+        ahead_.pop_front();
+        master = true;
+        ++masters_;
       } else {
         master = pq_[0].empty();
         masters_ += master;
@@ -1670,6 +1678,9 @@ void Engine::poolLoop() {
     if (over.size()) {
       PoolTaskScope scope;
       destroy(std::move(over));
+    } else if (ahead) {
+      PoolTaskScope scope;
+      layOut(*ahead);
     } else {
       execPool(e);
     }
@@ -2466,6 +2477,32 @@ std::shared_ptr<const Described> describe(JobSource& src, std::uint32_t stream, 
 }
 }  // namespace
 
+// The job keeps its source while a task is inside it, so the last reference never goes on this thread.
+struct Engine::InSource {
+  Engine& engine;
+  JobRt* job = nullptr;
+  std::shared_ptr<JobSource> src = nullptr;
+  bool enter(JobId id) {  // under eM_
+    const auto it = engine.jobs_.find(id);
+    if (it == engine.jobs_.end() || !it->second->job.source) return false;
+    job = it->second.get();
+    src = job->job.source;
+    ++job->describing;
+    return true;
+  }
+  ~InSource() {
+    if (!src) return;
+    src.reset();
+    bool ended = false;
+    {
+      std::lock_guard l(engine.eM_);
+      --job->describing;
+      ended = job->ended;
+    }
+    if (ended) engine.reapDue();
+  }
+};
+
 void Engine::execPool(const Effect& e) {
   PoolTaskScope scope;
   switch (e.kind) {
@@ -2473,31 +2510,12 @@ void Engine::execPool(const Effect& e) {
       std::uint32_t local = 0;
       std::shared_ptr<const graph::ResolvedPreset> preset;
       ir::Hash epoch;
-      // The job keeps its source while a task is inside it, so the last reference never goes on this thread.
-      struct Inside {
-        Engine& engine;
-        JobRt* job = nullptr;
-        std::shared_ptr<JobSource> src = nullptr;
-        ~Inside() {
-          if (!src) return;
-          src.reset();
-          bool ended = false;
-          {
-            std::lock_guard l(engine.eM_);
-            --job->describing;
-            ended = job->ended;
-          }
-          if (ended) engine.reapDue();
-        }
-      } in{*this};
+      InSource in{*this};
       {
         std::lock_guard l(eM_);
-        if (auto it = jobs_.find(e.job); it != jobs_.end() && it->second->job.source) {
-          in.job = it->second.get();
-          in.src = in.job->job.source;
+        if (in.enter(e.job)) {
           preset = in.job->job.preset;
           epoch = in.job->job.renderEpoch;
-          ++in.job->describing;
         }
         if (e.stream < streams_.size()) local = streams_[e.stream]->local;
       }
@@ -2532,6 +2550,14 @@ void Engine::execPool(const Effect& e) {
           // Failed here, and never told to the core as described: an attempt at it could wait for a surface or room.
           failJob(e.job, Failure::Instantiation, "position " + std::to_string(e.pos) + ": " + refusal, &e);
           return;
+        }
+        if (e.flag) {  // before the event, whose answer may be the attempt that takes it out again
+          {
+            std::lock_guard l(pM_);
+            const auto at = std::ranges::find_if(ahead_, [&](const Ahead& a) { return a.stream == e.stream && a.pos > e.pos; });
+            ahead_.insert(at, {e.job, e.stream, e.pos});
+          }
+          pCv_.notify_one();
         }
       }
       post(d);
@@ -2693,6 +2719,67 @@ const graph::Form* surfaceRoot(const Described& d, const graph::RegistrySnapshot
 }
 }  // namespace
 
+graph::InstanceContext Engine::contextOf(const JobRt& j, const Described& d) const {
+  graph::InstanceContext c;
+  c.graph = d.graph.get();
+  c.canonical = d.canonical.get();
+  c.plan = d.plan.get();
+  c.registry = j.job.registry;
+  c.preset = d.preset ? d.preset.get() : j.job.preset.get();
+  c.capacities = capacities_.get();
+  c.render_epoch = j.job.renderEpoch;
+  for (const auto& context : d.contexts) {
+    const void* data = context ? context->context() : nullptr;
+    if (&context == d.contexts.data()) c.frame = data;
+    else if (context) c.contexts.push_back({data, {}, context->settings.output_width, context->settings.output_height});
+    else c.contexts.emplace_back();
+  }
+  // frame_at stays unset, in every context: no neighbour context is built yet (S11), and a plan that needs one is refused
+  // (buildInstance).
+  c.pipelines = j.job.pipelines;
+  c.device = &dev_;
+  return c;
+}
+
+// The nodes lay their input out as an instantiation asks whether they fit and how much they need, and find it in the frame's
+// data from then on. So the position is instantiated once with every product kept, which comes to each of its nodes, and the
+// instance, which has no surface and no frame, is dropped.
+void Engine::layOut(const Ahead& a) {
+  if (stopped(a.job)) return;
+  struct KeepsAll final : graph::Resolver {
+    graph::Resolution resolve(const graph::ProductRequest&) override { return {}; }
+  } resolver;
+  InSource in{*this};
+  std::shared_ptr<const Described> desc;
+  graph::InstanceContext ctx;
+  Sized sized;
+  {
+    std::lock_guard l(eM_);
+    if (!in.enter(a.job)) return;
+    const auto it = in.job->described.find({a.stream, a.pos});
+    if (it == in.job->described.end() || !it->second || !it->second->graph || !it->second->canonical || !it->second->plan) return;
+    desc = it->second;
+    ctx = contextOf(*in.job, *desc);
+    sized.own = in.job->ownSizes;
+  }
+  if (std::ranges::any_of(desc->plan->nodes, [](const graph::PlanNode& n) { return n.frame != 0; })) return;
+  ViewsChooser chooser(severalSteps(ctx));
+  const FixedCapacities sizes(*capacities_, options_.capacityMargin, sized);
+  ctx.resolver = &resolver;
+  ctx.chooser = &chooser;
+  ctx.capacities = &sizes;
+  if (options_.onLayout) options_.onLayout(a.job, a.pos, true);
+  {
+    Builders& own = builders();
+    const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);
+    try {
+      (void)graph::instantiate(ctx);
+    } catch (...) {  // the attempt's walk throws it too, and answers for it
+    }
+  }
+  if (options_.onLayout) options_.onLayout(a.job, a.pos, false);
+}
+
 gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   if (dead(e.att)) {
     return {};
@@ -2735,25 +2822,10 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         rt->resolver = std::make_unique<Resolver>(*this, e.att);
         const Described& ds = *rt->described;
         graph::InstanceContext& c = rt->ctx;
-        c.graph = ds.graph.get();
-        c.canonical = ds.canonical.get();
-        c.plan = ds.plan.get();
-        c.registry = j.job.registry;
-        c.preset = ds.preset ? ds.preset.get() : j.job.preset.get();
+        c = contextOf(j, ds);
         c.resolver = rt->resolver.get();
         rt->chooser = std::make_unique<ViewsChooser>(severalSteps(c));
         c.chooser = rt->chooser.get();
-        c.capacities = capacities_.get();
-        c.render_epoch = j.job.renderEpoch;
-        for (const auto& context : ds.contexts) {
-          const void* data = context ? context->context() : nullptr;
-          if (&context == ds.contexts.data()) c.frame = data;
-          else if (context) c.contexts.push_back({data, {}, context->settings.output_width, context->settings.output_height});
-          else c.contexts.emplace_back();
-        }
-        // frame_at stays unset, in every context: no neighbour context is built yet (S11), and a plan that needs one is refused below.
-        c.pipelines = j.job.pipelines;
-        c.device = &dev_;
         // An output root into a surface form (engine.out.surface, S16) writes the surface of the sink's ring the attempt
         // took. One stream has one ring, so a plan with more than one such root, or an attempt with no surface, is left
         // short, and N3 refuses the instance by name ("has no surface to bind"). A surface that does not fit the form

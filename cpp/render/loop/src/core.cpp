@@ -5362,6 +5362,7 @@ void Core::startAttempts() {
         d.job = jid;
         d.stream = si;
         d.pos = p;
+        d.flag = behindStart(st, p);
         emit(d);
       }
       return;
