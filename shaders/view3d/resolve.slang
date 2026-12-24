@@ -20,9 +20,9 @@ struct GlassLayer {      // as regions/shutter.slang's csRefs stores it
     uint flags;           // the margin in the low half, then GLASS_*
     float range;          // draw_code.slang's
     uint pad0;
-    DescriptorHandle<Texture2DMS<float>> depth;  // of the raster
     uint4* overlay;       // the shutter's one overlay, or null where it has none or several
     uint4* overlayTiles;  // (../regions/overlay_record.slang)
+    DescriptorHandle<Texture2DMS<float>> depth;    // of the raster
     DescriptorHandle<Texture2DMS<float4>> raster;
     DescriptorHandle<Texture2D<float2>> solid;     // the solid surfaces' depth and code
     DescriptorHandle<WTexture2D<float4>> ow;       // their light, as motion.slang leaves it

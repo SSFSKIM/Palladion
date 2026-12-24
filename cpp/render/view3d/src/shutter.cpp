@@ -85,7 +85,7 @@ struct RefPush {
   Address to = 0;
   Address ow = 0, s = 0, motion = 0, glass_motion = 0, near = 0, glass_near = 0, glass = 0, display = 0, raster = 0, sharp_ow = 0, sharp_s = 0;
   float at = 0, from = 0, until = 0, range = 0;
-  Address depth = 0;
+  Address depth = 0;  // the first of what csRefs stores
 };
 static_assert(sizeof(RefPush) == regions::shaders::push::shutter::ref::size);
 struct OverlayPush { Address to = 0, pixels = 0, tiles = 0; };
@@ -795,12 +795,12 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
       // glass_pixel.slang's GlassLayer.
       const U flags = margin | (display_glass(c.frame) ? glass_step::kDisplay : 0) | (one ? glass_step::kOne : 0) |
                       (view ? 0 : glass_step::kSharp | (overlays > 1 ? glass_step::kEach : 0));
-      RefPush p{address(SlotRef::own(glass.shared(Layers))) + view * kRef, 0, 0, handle(Color), handle(slot(view, Near)), handle(slot(view, Ow)), handle(slot(view, S)),
+      RefPush p{address(SlotRef::own(glass.shared(Layers))) + view * kRef, 0, handle(Depth), handle(Color), handle(slot(view, Near)), handle(slot(view, Ow)), handle(slot(view, S)),
                 handle(glass.layer(view, Light)), handle(glass.layer(view, Display)), handle(glass.layer(view, GlassNear)), 0, 0,
-                std::bit_cast<float>(c.height << 16 | c.width), std::bit_cast<float>(flags), range, 0, handle(Depth)};
+                std::bit_cast<float>(c.height << 16 | c.width), std::bit_cast<float>(flags), range};
       if (!view) {
         p.sharp_ow = handle(glass.shared(SharpOw)), p.sharp_s = handle(glass.shared(SharpS));
-        if (overlays < 2) p.ow = address(SlotRef::input(Overlay, 0, regions::OverlayPixels)), p.s = address(SlotRef::input(Overlay, 0, regions::OverlayTiles));
+        if (overlays < 2) p.depth = address(SlotRef::input(Overlay, 0, regions::OverlayPixels)), p.ow = address(SlotRef::input(Overlay, 0, regions::OverlayTiles));
       }
       e->dispatch(c.pipelines[CsRefs], &p, sizeof p, 1);
     }
