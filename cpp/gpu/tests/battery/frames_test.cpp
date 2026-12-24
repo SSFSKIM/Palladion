@@ -3,6 +3,7 @@
 // the same bytes", ResidentRange, Staged, Device::flushUploads).
 #include "flow.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 
@@ -355,6 +356,94 @@ TEST(Uploads, AReaderRecordedWhileItsCopyIsQueuedReadsTheNewBytes) {
         EXPECT_EQ(range->state(), RangeState::Published);
         if (testkit::runsKernels(*d))
             for (uint32_t i = 0; i < kN; ++i) ASSERT_EQ(words(c[0])[i], i * salt + 3) << i << (flushFirst ? ", flushed first" : "");
+    }
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// Ranges of many sizes staged and read at once, at their first words, their last and between, by a submission that is
+// made while every copy is still queued. From the second round on each range takes memory a round before it left, which
+// still holds that round's words: a reader ahead of its copy, or a copy that stops short, reads those.
+TEST(Uploads, ReadersRightBehindTheirCopiesReadNoStaleWordAtAnySizeOrOffset) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto scaleAdd = k.compute(shaders::basics(), "csScaleAdd");
+    ASSERT_TRUE(scaleAdd);
+    // Words: one, around the sizes a copy may be cut at (64 B to 64 KiB), across the kept memory's classes, and large.
+    const uint32_t sizes[] = {1,    3,    15,    16,    17,    63,    64,        65,        255,         1023,          1024,
+                              1025, 5000, 16383, 16384, 16385, 70001, 1u << 18, 300007, (1u << 20) + 1, (5u << 20) + 13};
+    constexpr uint32_t kWindow = 2048;
+    struct Read {
+        size_t range;
+        uint32_t from, n, at;  // words of the range, and where they land in the readback
+    };
+    std::vector<Read> reads;
+    uint32_t total = 0;
+    for (size_t i = 0; i < std::size(sizes); ++i) {
+        const uint32_t w = sizes[i], n = std::min(w, kWindow);
+        std::vector<uint32_t> froms{0, w - n};
+        if (w > n) froms.insert(froms.end(), {(w - n) / 2, (w - n) / 3 | 1u});  // one of them at an odd word
+        std::ranges::sort(froms);
+        for (size_t f = 0; f < froms.size(); ++f)
+            if (!f || froms[f] != froms[f - 1]) reads.push_back({i, froms[f], n, total}), total += n;
+    }
+    const auto word = [](uint32_t round, size_t range, uint32_t i) { return mix(i, uint32_t(range), round + 1, i); };
+    Builder b;
+    const uint32_t O = b.readback(uint64_t(total) * 4);
+    b.compute({{O, W, kStageCompute}});
+    const PassGraph g = b.build();
+    std::vector<uint64_t> before;
+    for (uint32_t round = 0; round < 6; ++round) {
+        const bool flushFirst = round % 3 == 2;
+        std::vector<std::shared_ptr<ResidentRange>> ranges;
+        for (size_t i = 0; i < std::size(sizes); ++i) {
+            ranges.push_back(d->allocate(d->residentBudget(), uint64_t(sizes[i]) * 4, "swept"));
+            auto st = d->stage(ranges.back());
+            ASSERT_EQ(st->bytes().size(), uint64_t(sizes[i]) * 4);
+            auto* to = reinterpret_cast<uint32_t*>(st->bytes().data());
+            for (uint32_t x = 0; x < sizes[i]; ++x) to[x] = word(round, i, x);
+            ASSERT_TRUE(st->commit());
+        }
+        auto f = testkit::admit(*d, g);
+        auto r = d->record(f, g);
+        auto cap = Captured::on(r, {O});
+        std::vector<uint64_t> at;
+        for (auto& x : ranges) {
+            const Pin pin = r->pin(x);
+            ASSERT_TRUE(pin.ok()) << r->refusal();
+            at.push_back(pin.address);
+        }
+        if (flushFirst) EXPECT_NE(d->flushUploads(), 0u);
+        const Serial s = recordAndSubmit(*d, r, g, 0, *f, [&](List& l, uint32_t p, Frame&) {
+            PassEncoder* e = l.compute(p);
+            if (!e) return false;
+            for (const Read& x : reads) {
+                WritePush w;
+                w.dst = e->address(0) + uint64_t(x.at) * 4, w.src = at[x.range] + uint64_t(x.from) * 4;
+                w.n = x.n, w.scale = 1;
+                e->dispatch(scaleAdd.get(), &w, sizeof w, (x.n + 63) / 64);
+            }
+            e->end();
+            return true;
+        });
+        ASSERT_NE(s, 0u) << r->refusal();
+        EXPECT_EQ(outcomeOf(*d, s), Outcome::Completed);
+        f->release();
+        if (testkit::runsKernels(*d)) {
+            const auto got = words(cap->get()[0]);
+            ASSERT_EQ(got.size(), total);
+            for (const Read& x : reads)
+                for (uint32_t i = 0; i < x.n; ++i)
+                    ASSERT_EQ(got[x.at + i], word(round, x.range, x.from + i))
+                        << "round " << round << (flushFirst ? ", flushed first" : "") << ", a range of " << sizes[x.range]
+                        << " words, word " << x.from + i << "; the round before had "
+                        << word(round - 1, x.range, x.from + i);
+        }
+        r.reset();
+        ranges.clear();
+        std::ranges::sort(at);
+        if (round && !testkit::guards(*d))
+            EXPECT_EQ(at, before) << "round " << round << " took other memory: nothing stale to read";
+        before = at;
     }
     EXPECT_TRUE(testkit::noErrors(*d));
 }
