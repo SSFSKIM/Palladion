@@ -994,9 +994,17 @@ class PresenceMixin:
 
     def _phase(self, iv, edge: str) -> int:
         """Visibility and placement see one cut: releases, instant edits, starts."""
-        if id(iv) in self.instant_ivs:
+        if self._takes_no_frame(iv):
             return 1
         return 0 if edge == "end" else 2
+
+    def _takes_no_frame(self, iv) -> bool:
+        """Whether `iv` starts and ends on one frame, by its length or by the solve: what it says at its start is over
+        at its end."""
+        if id(iv) in self.instant_ivs:
+            return True
+        frames = None if self.__dict__.get("_solved") is None else self._interval_frames(iv, self._solved)
+        return id(iv) in self.brief if frames is None else frames[0] == frames[1]
 
     def _instant_of(self, item: Item, edge: str) -> tuple:
         """The instant the tree places `item`'s `edge` at (`canonical`), cached."""
@@ -1681,7 +1689,7 @@ class PresenceMixin:
         follows every introduction and finish there of the members of the group it cleans."""
         group = self.item_of.get(id(ev.interval)) if ev.which == "end" else None
         if group is not None and group is not ev.item and self.intervals.get(id(ev.item)) is not ev.interval:
-            inside = [x.order for x in at if x is not ev and id(x.interval) in self.instant_ivs
+            inside = [x.order for x in at if x is not ev and self._takes_no_frame(x.interval)
                       and (x.item is group or self._holds(group, x.item))]
             if inside:
                 return (1, max(inside), 1, ev.order)

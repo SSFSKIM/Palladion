@@ -1595,9 +1595,11 @@ def _bound(fn, capture, arg_family, split):
     """The updater as the trace runs it: a bound method's `__self__` takes the first
     parameter's path (Manim's copy rebinds it to the play's copy: the plan's path rule),
     a handle as its view in the argument's family, an author's object as a stand-in whose
-    handles are views there."""
+    handles are views there. An object that is called is the bound method of its class's `__call__`."""
     from palladion.mobject.handle import Mobject, is_view
 
+    if _author_object(fn) and isinstance(getattr(type(fn), "__call__", None), types.FunctionType):
+        fn = fn.__call__
     name = getattr(fn, "__name__", "the updater")
     if not isinstance(fn, types.MethodType):
         return capture.value(fn, name)
@@ -1606,7 +1608,7 @@ def _bound(fn, capture, arg_family, split):
     if isinstance(own, Mobject):
         me = own if is_view(own) else arg_family.view(own)
     elif _author_object(own) or type(own) is types.SimpleNamespace:
-        me = capture.made[id(own)][1] if id(own) in capture.made else _Stand(own, capture, "self", arg_family)
+        me = capture.made[id(own)][1] if id(own) in capture.made else _stand(own, capture, "self", arg_family)
         capture.made[id(own)] = (own, me)
     else:
         me = capture.value(own, "self")
@@ -2014,14 +2016,14 @@ class _Capture:
         elif isinstance(v, _MUTABLE) and _copyable(v):
             return self._container(v, label, site)
         elif type(v) is types.SimpleNamespace:
-            out = _Stand(v, self, label)
+            out = _stand(v, self, label)
         elif type(v) is tuple:
             return tuple(self.value(x, f"{label}[{i}]", site) for i, x in enumerate(v))
         elif isinstance(v, np.ndarray) and v.dtype != object:
             out = v.copy()
             self.places.append((("array", id(v)), label, v, lambda out=out: out, None))
         elif _author_object(v):
-            out = _Stand(v, self, label)
+            out = _stand(v, self, label)
         else:
             self._pass(v, label)
             return v
@@ -2564,6 +2566,18 @@ class _Stand:
         d["_set"][name] = value
 
 
+class _CalledStand(_Stand):
+    """One of an object that is called as a function."""
+
+    def __call__(self, *args, **kwargs):
+        return self.__getattr__("__call__")(*args, **kwargs)
+
+
+def _stand(obj, capture: _Capture, label: str, family=None) -> _Stand:
+    called = isinstance(getattr(type(obj), "__call__", None), types.FunctionType)
+    return (_CalledStand if called else _Stand)(obj, capture, label, family)
+
+
 def _global_names(code) -> set:
     names = set(code.co_names)
     for c in code.co_consts:
@@ -2573,6 +2587,8 @@ def _global_names(code) -> set:
 
 
 def _updater_name(fn) -> str:
+    if callable(fn) and _author_object(own := getattr(fn, "__self__", fn)) and getattr(fn, "__name__", "__call__") == "__call__":
+        return f"the updater {type(own).__name__}"
     name = getattr(fn, "__name__", None)
     if name and name != "<lambda>":
         return f"the updater {name}"
