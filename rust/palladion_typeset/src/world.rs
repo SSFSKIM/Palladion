@@ -10,6 +10,8 @@ use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
 use typst::{Library, LibraryExt, World};
 
+use crate::faces::Setting;
+
 /// A font licence the allowlist admits (C1 FD2: GUST- and OFL-licensed faces only; no
 /// GPL face is linked into the engine, ledger rule 028f9cb).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +101,9 @@ pub(crate) fn script_shift() -> &'static ScriptShift {
 }
 
 pub(crate) const MONO_FAMILY: &str = "Noto Sans Mono";
+/// The first family that lends a character (`FALLBACK`).
+pub(crate) const SANS: &str = FALLBACK[0];
+pub(crate) const MINUS: char = '\u{2212}';
 /// Where text in a family other than the LaTeX ones takes a character its own faces lack, in
 /// order, the same for every such family (fonts/README-NotoSans.txt says why). The LaTeX
 /// faces come last: they have a few characters no other face has.
@@ -123,19 +128,6 @@ pub(crate) fn families() -> impl Iterator<Item = &'static str> {
 /// Whether `family` is one of the two LaTeX faces (Palladion Math, Palladion Text).
 pub(crate) fn is_latex_family(family: &str) -> bool {
     family.eq_ignore_ascii_case(MATH_FAMILY) || family.eq_ignore_ascii_case(TEXT_FAMILY)
-}
-
-/// Whether a face a request in `family` can draw from has a glyph for `c`: a LaTeX
-/// family's world holds only the two LaTeX faces (`Shared::world`), so equations,
-/// `\text{}` and Palladion Text never reach another face; text in any other family names the
-/// families it falls back to (`FALLBACK`). A family's regular face answers for its styles:
-/// they cover the same characters, but for three rare ones Noto Sans's italics lack.
-pub(crate) fn covered(c: char, family: &str) -> bool {
-    if is_latex_family(family) {
-        own_glyph(c, MATH_FAMILY) || own_glyph(c, TEXT_FAMILY)
-    } else {
-        own_glyph(c, family) || FALLBACK.iter().any(|f| own_glyph(c, f))
-    }
 }
 
 /// Whether `family`'s own regular face has a glyph for `c`.
@@ -320,21 +312,30 @@ impl Shared {
 
     /// A world with the LaTeX faces' book: for equations and text in a LaTeX family.
     pub(crate) fn world(&self, main_text: String) -> EqWorld<'_> {
-        EqWorld { sh: self, book: &self.latex_book, main: Source::new(main_id(), main_text) }
+        EqWorld { sh: self, book: &self.latex_book, own: &[], main: Source::new(main_id(), main_text) }
     }
 
-    /// The world text in `family` is set in: the LaTeX faces' book for a LaTeX family,
-    /// every linked face's for another.
-    pub(crate) fn text_world(&self, family: &str, main_text: String) -> EqWorld<'_> {
-        let book = if is_latex_family(family) { &self.latex_book } else { &self.book };
-        EqWorld { sh: self, book, main: Source::new(main_id(), main_text) }
+    /// The world a text is set in: the LaTeX faces' book for a LaTeX family, every linked
+    /// face's for another, with the author's own faces where it names some.
+    pub(crate) fn text_world(&self, setting: &Setting, main_text: String) -> EqWorld<'_> {
+        let (book, own) = match setting.book() {
+            Some(b) => (&b.book, &b.fonts[..]),
+            None => (if setting.is_latex() { &self.latex_book } else { &self.book }, &[][..]),
+        };
+        EqWorld { sh: self, book, own, main: Source::new(main_id(), main_text) }
     }
 
+    /// The book of every linked face.
+    pub(crate) fn linked_book(&self) -> FontBook {
+        (*self.book).clone()
+    }
 }
 
 pub(crate) struct EqWorld<'a> {
     sh: &'a Shared,
     book: &'a LazyHash<FontBook>,
+    /// The fonts of `book` that are not linked, after those that are.
+    own: &'a [Font],
     main: Source,
 }
 
@@ -364,7 +365,7 @@ impl World for EqWorld<'_> {
         Err(FileError::NotFound(id.vpath().get_without_slash().into()))
     }
     fn font(&self, index: usize) -> Option<Font> {
-        self.sh.fonts.get(index).cloned()
+        self.sh.fonts.get(index).or_else(|| self.own.get(index - self.sh.fonts.len())).cloned()
     }
     fn today(&self, _: Option<typst::foundations::Duration>) -> Option<Datetime> {
         None

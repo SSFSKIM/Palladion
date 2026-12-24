@@ -143,9 +143,19 @@ impl Path {
     }
 }
 
-struct GlyphBuilder {
+pub(crate) struct GlyphBuilder {
     path: Path,
     scale: f32,
+}
+
+impl GlyphBuilder {
+    pub(crate) fn new(scale: f32) -> Self {
+        GlyphBuilder { path: Path::default(), scale }
+    }
+
+    pub(crate) fn finish(self) -> Path {
+        self.path.finish()
+    }
 }
 
 impl ttf_parser::OutlineBuilder for GlyphBuilder {
@@ -171,11 +181,14 @@ impl ttf_parser::OutlineBuilder for GlyphBuilder {
     }
 }
 
-/// Identity of a glyph across the process: its font's data and index, and the glyph id.
+/// Identity of a glyph across the process: its font's data, index and place on its axes, and the
+/// glyph id.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct GlyphKey {
     font_data: usize,
     font_index: u32,
+    /// A digest of the axes' values, for a variable font; else 0.
+    axes: u64,
     pub glyph: u16,
     /// Drawn with Computer Modern's outline where LaTeX sets one (LaTeX content).
     cm: bool,
@@ -186,25 +199,38 @@ pub(crate) struct Glyph {
     pub font_name: Arc<str>,
 }
 
+fn axes_digest(instance: &FontInstance) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    instance.variations().hash(&mut h);
+    h.finish().max(1)
+}
+
 /// A glyph's outline in em (1 em = the font's units per em), read once per process. In
 /// LaTeX content (`tex`) a glyph LaTeX sets as a Computer Modern character is that
 /// character's outline (crate::cm).
 pub(crate) fn glyph(instance: &FontInstance, id: u16, tex: bool) -> (GlyphKey, Arc<Glyph>) {
     let font = instance.font();
     static CACHE: OnceLock<Mutex<HashMap<GlyphKey, Arc<Glyph>>>> = OnceLock::new();
-    let key = GlyphKey { font_data: font.data().as_ptr() as usize, font_index: font.index(), glyph: id, cm: tex };
+    let axes = if font.info().axes.is_empty() { 0 } else { axes_digest(instance) };
+    let key = GlyphKey { font_data: font.data().as_ptr() as usize, font_index: font.index(), axes, glyph: id, cm: tex };
     let cache = CACHE.get_or_init(Default::default);
     if let Some(g) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return (key, g.clone());
     }
-    let name: Arc<str> = font.post_script_name().unwrap_or_else(|| font.info().family.clone()).into();
+    let mut name = font.post_script_name().unwrap_or_else(|| font.info().family.clone());
+    if axes != 0 {
+        // one glyph id stands for as many outlines as the axes have places
+        name.push_str(&format!("@{axes:016x}"));
+    }
+    let name: Arc<str> = name.into();
     // in LaTeX content a glyph LaTeX sets as a Computer Modern character is drawn with that
     // character's own outline (crate::cm); any other with the face's
     let path = tex.then(|| crate::cm::glyph(&name, id)).flatten().unwrap_or_else(|| {
         let ttf = instance.ttf();
-        let mut b = GlyphBuilder { path: Path::default(), scale: 1.0 / f32::from(ttf.units_per_em()) };
+        let mut b = GlyphBuilder::new(1.0 / f32::from(ttf.units_per_em()));
         ttf.outline_glyph(ttf_parser::GlyphId(id), &mut b);
-        b.path.finish()
+        b.finish()
     });
     let g = Arc::new(Glyph { path: Arc::new(path), font_name: name });
     cache.lock().unwrap_or_else(|e| e.into_inner()).insert(key, g.clone());

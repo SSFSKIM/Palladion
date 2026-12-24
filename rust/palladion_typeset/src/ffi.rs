@@ -8,7 +8,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::{Batch, Content, ErrorKind, LayoutNode, Leaf, Output, Request, TexRequest, TextRequest};
 
 /// `PLD_TS_ABI_VERSION` of the header (a test holds the two equal).
-pub const ABI_VERSION: u32 = 7;
+pub const ABI_VERSION: u32 = 8;
 
 pub const PLD_TS_MATH: u32 = 1;
 pub const PLD_TS_TEXT: u32 = 2;
@@ -469,6 +469,49 @@ unsafe fn request<'a>(r: &PldTsRequest) -> Result<Request<'a>, String> {
         }
         k => Err(format!("unknown request kind {k}")),
     }
+}
+
+/// See `include/palladion_typeset.h`.
+///
+/// # Safety
+/// `sha256` points to 32 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pld_typeset_has_font(sha256: *const u8) -> i32 {
+    // SAFETY: the caller's promise.
+    let digest = unsafe { digest(sha256) };
+    i32::from(digest.is_some_and(|d| crate::faces::has(&d)))
+}
+
+/// See `include/palladion_typeset.h`.
+///
+/// # Safety
+/// `sha256` points to 32 bytes, `bytes` to `len` that stay valid for the call; `why`, unless null, is
+/// writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pld_typeset_add_font(sha256: *const u8, bytes: *const u8, len: usize, why: *mut PldTsStr) -> i32 {
+    // SAFETY: the caller's promise, here and below.
+    let Some(file) = (unsafe { digest(sha256) }) else { return PLD_TS_ERR_INVALID };
+    if bytes.is_null() {
+        return PLD_TS_ERR_INVALID;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(bytes, len) };
+    let made = catch_unwind(AssertUnwindSafe(|| crate::faces::add(file, bytes)));
+    let (status, said) = match made {
+        Ok(Ok(())) => return PLD_TS_OK,
+        Ok(Err(e)) => (PLD_TS_ERR_INVALID, e),
+        Err(_) => (PLD_TS_ERR_INTERNAL, "a fault inside the library while the font was read".to_string()),
+    };
+    if !why.is_null() {
+        // Few fonts are refused in a process, and each says a line: it is never freed.
+        let said: &'static str = said.leak();
+        unsafe { *why = PldTsStr { ptr: said.as_ptr().cast(), len: said.len() } };
+    }
+    status
+}
+
+unsafe fn digest(sha256: *const u8) -> Option<crate::faces::Digest> {
+    // SAFETY: the caller promises 32 bytes, aligned for a byte.
+    (!sha256.is_null()).then(|| unsafe { *sha256.cast::<crate::faces::Digest>() })
 }
 
 /// See `include/palladion_typeset.h`.
