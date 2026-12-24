@@ -97,6 +97,8 @@ Shape shape_of(const Node& n, U first) { return shape_of(n.params[kSpreads].u !=
 constexpr char kCells[] = "finish.cells", kCoarse[] = "finish.coarse", kGrainTexels[] = "finish.grain";
 
 constexpr Cost::Fs fs(std::uint64_t v) { return Cost::Fs::fs(v); }
+// From each pass's time on the L4 at 1920x1080 and 3840x2160 (pld-finish-run, 2026-12-24), a little above. Apple's: six times those,
+// not measured yet.
 Cost cost(gpu::DeviceClass c, const char* count, std::uint64_t vulkan_ps, U dispatches = 1) {
   const bool apple = c == gpu::DeviceClass::AppleTile;
   Cost out;
@@ -106,7 +108,7 @@ Cost cost(gpu::DeviceClass c, const char* count, std::uint64_t vulkan_ps, U disp
   return out;
 }
 // What finishing a texel adds to coding it.
-constexpr std::uint64_t kFinishPs = 60;
+constexpr std::uint64_t kFinishPs = 38;
 
 // The passes before the one that finishes, with their slots, added to `f`.
 void add_passes(Fragment& f, const Shape& s, gpu::DeviceClass cls) {
@@ -128,16 +130,16 @@ void add_passes(Fragment& f, const Shape& s, gpu::DeviceClass cls) {
   }
   if (s.grains) {
     f.slots.push_back({"grain"});
-    pass("grain", cost(cls, kGrainTexels, 200), {{own(s.grain), Write}});
+    pass("grain", cost(cls, kGrainTexels, 15), {{own(s.grain), Write}});
   }
   f.slots.push_back({"finish", gpu::SlotKind::Bytes, gpu::Memory::Stream});
   if (!s.spreads) return;
   const SlotRef source = s.joined ? SlotRef::input(kPicturePort, 0, 1) : SlotRef::input(kSourcePort);
-  pass("splat", cost(cls, kCells, 800), {{own(s.spread), Read}, {source, Read}, {own(s.narrow), Write}});
-  pass("part", cost(cls, kCells, 400, 2), {{own(s.spread), Read}, {own(s.narrow), Read}, {own(s.middle), Write}, {own(s.across), Write}});
-  pass("middle", cost(cls, kCoarse, 2'000, 2), {{own(s.spread), Read}, {own(s.middle), Read}, {own(s.wide), Write}, {own(s.middle_blurred), Write}});
-  pass("wide", cost(cls, kCoarse, 200), {{own(s.spread), Read}, {own(s.wide), Read}, {own(s.wide_blurred), Write}});
-  pass("gather", cost(cls, kCells, 800), {{own(s.spread), Read}, {own(s.across), Read}, {own(s.middle_blurred), Read}, {own(s.wide_blurred), Read}, {own(s.glow), Write}});
+  pass("splat", cost(cls, kCells, 290), {{own(s.spread), Read}, {source, Read}, {own(s.narrow), Write}});
+  pass("part", cost(cls, kCells, 75, 2), {{own(s.spread), Read}, {own(s.narrow), Read}, {own(s.middle), Write}, {own(s.across), Write}});
+  pass("middle", cost(cls, kCoarse, 500, 2), {{own(s.spread), Read}, {own(s.middle), Read}, {own(s.wide), Write}, {own(s.middle_blurred), Write}});
+  pass("wide", cost(cls, kCoarse, 950), {{own(s.spread), Read}, {own(s.wide), Read}, {own(s.wide_blurred), Write}});
+  pass("gather", cost(cls, kCells, 80), {{own(s.spread), Read}, {own(s.across), Read}, {own(s.middle_blurred), Read}, {own(s.wide_blurred), Read}, {own(s.glow), Write}});
 }
 // What the pass that finishes reads, in the order in which finish_row does.
 std::vector<UseTemplate> finishing_uses(const Shape& s, bool picture) {
@@ -328,7 +330,7 @@ Implementation stored() {
     p.uses = finishing_uses(s, true);
     p.uses.push_back({SlotRef::output(), gpu::Access::Write, gpu::kStageCompute});
     p.table = s.row;
-    p.cost = cost(pc.device_class, "texels", kFinishPs + 60);
+    p.cost = cost(pc.device_class, "texels", kFinishPs + 40);
     p.cut = CutAxis{"rows", 8, std::nullopt};
     f.passes.push_back(std::move(p));
     return f;
@@ -425,7 +427,7 @@ Implementation source() {
     PassTemplate p;
     p.name = "glow source";
     p.uses = {{SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::output(), gpu::Access::Write, gpu::kStageCompute}};
-    p.cost = cost(pc.device_class, "finish.texels", 60);
+    p.cost = cost(pc.device_class, "finish.texels", 38);
     p.cut = CutAxis{"finish.rows", 4, std::nullopt};
     f.passes = {std::move(p)};
     return f;
