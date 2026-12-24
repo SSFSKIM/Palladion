@@ -90,6 +90,8 @@ constexpr LowerRow kRows[] = {
      "the slopes at its two samples, each the mean of the segments beside it, mixed by f, so that a surface over a "
      "smooth function's samples is lit as smooth, as a mesh of them is; the first and last segment's own at the ends, 0 outside. "
      "A table with corners has its segment's own slope"},
+    {ExprOp::Column, "Column", T::None, F::CpuOnly, 0, "none",
+     "a value of a table of rows: validation refuses it in a parametric surface, and lower() in any graph it is given"},
 };
 
 }  // namespace
@@ -259,6 +261,12 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
     a.live[x] = 1;
     for (std::uint32_t o : nodes[x].operands()) stack.push_back(o);
   }
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (a.live[i] && nodes[i].op == ExprOp::Column) {
+      error = "expression node " + std::to_string(i) + " is a " + std::string(eval::op_row(nodes[i].op).name) +
+              " node, which only the CPU evaluates";
+      return std::nullopt;
+    }
   out.column_of.assign(nodes.size(), kNone);
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     if (!a.live[i] || nodes[i].op != ExprOp::Sampled) continue;

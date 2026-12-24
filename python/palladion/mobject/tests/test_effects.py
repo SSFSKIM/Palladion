@@ -1,0 +1,260 @@
+"""Shadows, glows and blurs of an object."""
+
+from __future__ import annotations
+
+import pytest
+
+import palladion as P
+from palladion.core import nodes as N
+from palladion.ir import schema_fb as fb
+
+
+def card(**kw):
+    return P.RoundedRectangle(corner_radius=.2, width=4, height=2, fill_color="#1c2740", fill_opacity=1, stroke_width=0, **kw)
+
+
+def casts(m, kind):
+    return m._casts[kind]
+
+
+def test_one_word_gives_a_shadow_and_a_glow() -> None:
+    scene = P.Scene()
+    a = card(shadow=True, glow=True)
+    scene.add(a)
+    under = a._laid_under
+    assert all(isinstance(n, N.WholePicture) for n in under) and scene.core.root.children[-len(under) - 1:] == [*under, a.node]
+    assert [n.blend for n in under] == [fb.BlendMode.Normal] * 2 + [fb.BlendMode.Plus] * 5
+    assert a.width == 4 and a.get_family() == [a]
+    assert scene.to_wire() and scene.to_wire(at=0)
+    wide, near = casts(a, "shadow")
+    assert wide.draws[0].base("fill_opacity") == .34 and near.offset.base("value") == (0.0, -.037)
+
+
+def test_what_is_said_changes_and_the_rest_stays() -> None:
+    a = card(shadow=[P.Shadow(blur=.3, color=P.RED)])
+    a.set_shadow(opacity=.5)
+    (one,), (cast,) = a._said_casts["shadow"][0], casts(a, "shadow")
+    assert (one.blur, one.opacity, one.color) == (.3, .5, P.RED) and cast.lengths.base("value") == (.3, 0.0)
+    a.set_shadow(True).set_shadow(blur=.44)
+    assert [round(s.blur, 3) for s in a._said_casts["shadow"][0]] == [.44, .088]
+    a.set_shadow(False)
+    assert not a._laid_under
+    a.set_glow(P.GREEN).set_glow(strength=.5)
+    assert [len(c.draws) for c in casts(a, "glow")] == [2, 1] and all(c.fixed == (True, "srgb") for c in casts(a, "glow"))
+
+
+def test_one_number_makes_a_shadow_darker_or_lighter() -> None:
+    shown = lambda m: [round(c.draws[0].base("fill_opacity"), 4) for c in casts(m, "shadow")]  # noqa: E731
+    assert shown(card(shadow=P.Shadow(strength=2))) == shown(card(shadow=True).set_shadow(strength=2)) == [.68, .5]
+    assert shown(card(shadow=P.Shadow(strength=9))) == [1, 1] and shown(card(shadow=P.Shadow(opacity=.68))) == [.68, .5]
+    a = card(shadow=P.Shadow(blur=.44, offset=(.19, 0), color=P.RED))
+    wide, near = a._said_casts["shadow"][0]
+    assert near.blur == pytest.approx(.088) and near.offset == pytest.approx((.037, 0)) and near.color == P.RED
+    assert len(casts(card(shadow=[P.Shadow()]), "shadow")) == len(casts(card(shadow=P.Shadow(inner=True)), "shadow")) == 1
+    scene, t = P.Scene(), P.ValueTracker(1)
+    scene.add(a, t, card(shadow=P.Shadow(strength=t.value)))
+    scene.play(a.animate.set_shadow(strength=.5), t.animate.set_value(3))
+    assert [x.strength for x in a._said_casts["shadow"][0]] == [.5, .5] and scene.to_wire() and scene.to_wire(at=1)
+
+
+def test_a_neon_tubes_middle_is_nearly_white() -> None:
+    scene = P.Scene()
+    a, b = P.Circle(1, color=P.BLUE, glow=P.Glow(white=.65)), P.Square(glow=True)
+    scene.add(a, b)
+    *_, core = casts(a, "glow")
+    assert a._laid_over == [core.draws[0]] and core.draws[0].blend == fb.BlendMode.Normal and len(casts(b, "glow")) == 2
+    assert scene.core.root.children.index(core.draws[0]) == scene.core.root.children.index(a.node) + 1
+    scene.play(a.animate.set_glow(white=0), b.animate.set_glow(white=.5, strength=2))
+    scene.play(P.Transform(a, b.copy().shift(P.UP)), b.animate.set_glow(False))
+    assert scene.to_wire() and all(scene.to_wire(at=t) for t in (.5, 1.5, 2))
+    with pytest.raises(ValueError, match="from 0 to 1"):
+        P.Glow(white=2)
+
+
+def test_a_shadow_that_comes_with_a_strength_that_follows_stays() -> None:
+    scene, a, t = P.Scene(), card(), P.ValueTracker(1)
+    scene.add(a, t)
+    scene.play(a.animate.set_shadow(P.Shadow(strength=t.value)))
+    assert [c.draws[0].base("fill_opacity") for c in casts(a, "shadow")] == [0, 0]
+    scene.play(t.animate.set_value(2))
+    assert scene.to_wire()
+
+
+def test_glows_of_a_list_keep_their_proportions_and_whiten_once() -> None:
+    a = P.Circle(1, glow=[P.Glow(strength=2), P.Glow(color=P.RED, strength=.5, white=.5)]).set_glow(strength=1)
+    whites = lambda: [c.lengths.base("value")[1] for c in casts(a, "glow") if c.share == 2]  # noqa: E731
+    assert [s.strength for s in a._said_casts["glow"][0]] == [1, .25] and whites() == [.5]
+    a.set_glow(white=.8)
+    assert whites() == [.8]
+
+
+def test_a_glow_changes_its_kind_again_and_again() -> None:
+    scene, a = P.Scene(), P.Circle(1, glow=True)
+    scene.add(a)
+    for given in (P.RED, False, P.Glow(mix="linear"), P.BLUE):
+        scene.play(a.animate.set_glow(given))
+    assert scene.to_wire()
+
+
+def test_an_animation_brings_one_and_takes_it_away() -> None:
+    scene = P.Scene()
+    a, b = card(), card(glow=True)
+    scene.add(a, b)
+    scene.play(a.animate.set_shadow(blur=.5), b.animate.set_glow(strength=2, size=.4))
+    scene.play(a.animate.set_shadow(False), b.animate.set_glow(P.RED))
+    scene.play(a.animate.set_blur(.2))
+    assert casts(a, "shadow")[0].draws[0].base("fill_opacity") == 0.0 and a.node.base("opacity") == 1.0
+    assert scene.to_wire() and scene.to_wire(at=1.5) and scene.to_wire(at=2.5)
+
+
+def test_a_layer_has_them_and_a_group_says_so(tmp_path) -> None:
+    scene = P.Scene()
+    a, b = card(shadow=True), P.Circle(1, glow=True)
+    layer = P.Layer(a, b, shadow=True, glow=P.BLUE, blur=.1)
+    assert [n for n in layer.node.children if isinstance(n, N.WholePicture)] == [*a._laid_under, *b._laid_under]
+    scene.play(P.FadeIn(layer))
+    scene.play(P.Rotate(layer, 1), layer.animate.set_blur(0))
+    assert scene.to_wire()
+    with pytest.raises(ValueError, match="P.Layer"):
+        P.VGroup(card(), card()).set_shadow()
+
+
+def test_copies_have_their_own() -> None:
+    scene = P.Scene()
+    a = card(shadow=True, glow=True)
+    b = a.copy().shift(P.RIGHT)
+    b.set_shadow(opacity=.2)
+    assert casts(b, "shadow")[0].draws[0].fill_paint.node.source is b.node and casts(a, "shadow")[0].draws[0].base("fill_opacity") == .34
+    scene.add(a, b)
+    assert scene.to_wire()
+    assert casts(b, "glow")[0].draws[0].base("fill_opacity") is not casts(a, "glow")[0].draws[0].base("fill_opacity")
+
+
+def test_numbers_may_follow_a_value() -> None:
+    scene, t = P.Scene(), P.ValueTracker(1)
+    lamp = P.Circle(.3, glow=P.Glow(strength=1 + .1 * t.get_value()), shadow=P.Shadow(blur=t.get_value()))
+    assert [len(c.draws) for c in casts(lamp, "glow")] == [8, 8]
+    scene.add(lamp)
+    scene.play(t.animate.set_value(2))
+    assert scene.to_wire()
+
+
+def test_what_cannot_be_is_named() -> None:
+    with pytest.raises(ValueError, match="up to 3.3"):
+        P.Glow(strength=9)
+    with pytest.raises(ValueError, match="offset is"):
+        P.Shadow(offset=(1,))
+    with pytest.raises(TypeError, match="Shadow"):
+        card().set_shadow(3)
+    clip = card()
+    P.Layer(card(), clip=clip)
+    with pytest.raises(ValueError, match="mask="):
+        clip.set_blur(.2)
+
+
+def compiled(scene, seen) -> None:
+    """Calls `seen` with the core scene as its package is written."""
+    from palladion.core import Scene
+
+    write = Scene.to_wire
+
+    def to_wire(core, *a, **kw):
+        seen(core)
+        return write(core, *a, **kw)
+
+    Scene.to_wire = to_wire
+    try:
+        scene.to_wire()
+    finally:
+        Scene.to_wire = write
+
+
+def test_it_fades_with_what_it_casts() -> None:
+    scene = P.Scene()
+    a, b = card(shadow=True), card()
+    b.set_blur(.1)
+    layer = P.Layer(b, mask=P.Circle(1, fill_opacity=1).set_blur(.2))
+    scene.play(P.FadeIn(a, shift=P.UP, scale=.5), P.FadeIn(layer))
+    scene.play(P.FadeOut(a), layer.mask.animate.shift(P.UP))
+
+    def seen(core):
+        whole = a.node.parent
+        assert whole.type_name == "Whole" and whole.isolate and whole.children == [*a._laid_under, a.node]
+        assert len(whole.clips("opacity")) == 2 and not a.node.clips("opacity") and a.node.clips("scale")
+        assert {c.prop.name for n in a._laid_under for c in n.clips()} == {"visible"}
+        assert b.node.group_part == fb.Part.Source and b.node.parent.group_part == fb.Part.Content
+        assert layer.mask.node.parent.group_part == fb.Part.Mask and layer.mask.node.parent.parent is layer.node
+
+    compiled(scene, seen)
+    assert a.node.parent is not None and a.node.parent.type_name == "Scene" or a.node.parent is None
+    assert b.node.group_part == fb.Part.Content
+
+
+def test_what_turns_into_another_casts_what_both_do() -> None:
+    scene = P.Scene()
+    a, b, c = card(shadow=True), P.Circle(1, fill_opacity=1, glow=P.RED).shift(P.UP), P.Star(5, fill_opacity=1, glow=True)
+    scene.add(a)
+    turn = P.ReplacementTransform(a, b)
+    scene.play(turn)
+    scene.play(P.ReplacementTransform(b, c))
+    scene.play(P.FadeOut(c))
+
+    def seen(core):
+        stand = turn._single
+        kinds = [k.kind for k, _, _ in stand._joined]
+        assert kinds == ["shadow", "shadow", "glow", "glow"] and stand.node.parent.type_name == "Whole"
+        assert all(k.lengths.clips("value") for k, _, _ in stand._joined)
+
+    compiled(scene, seen)
+    assert scene.to_wire(at=.5) and scene.to_wire(at=1.5)
+
+
+def test_an_inner_shadow_lies_over_the_object_and_is_cut_from_its_shape() -> None:
+    scene = P.Scene()
+    a = P.Square(fill_opacity=1, shadow=[P.Shadow(), P.Shadow(inner=True)])
+    scene.add(a)
+    (under,), (over,) = a._laid_under, a._laid_over
+    assert scene.core.root.children[-3:] == [under, a.node, over]
+    shape, sheet = over.children
+    assert not shape.fill_paint.node.inverse and sheet.fill_paint.node.inverse
+    assert sheet.group_part == fb.Part.Mask and {n.fill_paint.node.source for n in (shape, sheet)} == {a.node}
+    a.set_shadow(False)
+    assert not a._laid_over and scene.core.root.children[-1] is a.node
+
+
+def test_what_an_animation_left_is_read_and_copied_after_it() -> None:
+    scene = P.Scene()
+    a = P.Square(fill_opacity=1, shadow=True)
+    scene.add(a)
+    scene.play(a.animate.shift(P.UP).set_shadow(blur=.9))
+    assert tuple(a.get_center()) == (0, 1, 0)
+    b = a.copy()
+    assert [c.lengths.base("value")[0] for c in b._casts["shadow"]] == pytest.approx([.9, .18])
+    scene.play(a.animate.set_glow(P.RED))
+    assert a.copy()._casts["glow"][0].lengths.base("value")[1] == 1
+
+
+def test_a_shadow_of_several_keeps_its_proportions() -> None:
+    a = P.Square(shadow=True).set_shadow(offset=(.3, -.3)).set_shadow(opacity=0).set_shadow(opacity=.34)
+    wide, narrow = a._said_casts["shadow"][0]
+    assert narrow.offset == pytest.approx((.3*.037/.19, -.3*.037/.19)) and (wide.opacity, narrow.opacity) == pytest.approx((.34, .25))
+
+
+def test_members_that_turn_into_one_shape_keep_their_shadows() -> None:
+    scene, k = P.Scene(), dict(fill_opacity=1, shadow=P.Shadow())
+    two, one = P.VGroup(P.Square(**k), P.Square(**k).shift(P.RIGHT)), P.Circle(**k)
+    scene.add(two)
+    change = P.ReplacementTransform(two, one)
+    scene.play(change)
+    scene.to_wire()
+    stands = [s for s, _ in change._cast]
+    assert len(stands) == 2 and all(len(s._casts["shadow"]) == 2 for s in stands)
+
+
+def test_what_has_no_picture_of_its_own_is_refused() -> None:
+    for make in (lambda: P.Arrow(P.LEFT, P.RIGHT).set_glow(), lambda: P.VGroup(P.Square()).set_shadow(),
+                 lambda: P.Square().add(P.Circle()).set_blur(.1), lambda: P.Layer(P.Square(), clip=P.Circle().set_blur(.1)),
+                 lambda: P.Layer(P.Square(), clip=P.Circle()).clip.set_shadow()):
+        with pytest.raises((NotImplementedError, ValueError), match="ayer"):
+            make()
+    assert not P.Layer(P.Square(), clip=P.Circle(shadow=True)).clip._laid_under  # a clip is not drawn, nor what it casts
