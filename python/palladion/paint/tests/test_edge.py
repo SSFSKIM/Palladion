@@ -104,3 +104,8 @@ def test_a_place_follows_an_object() -> None:
     assert len(written(scene)[fb.NodeKind.EdgePlace]) == 2
     assert any(isinstance(v, P.expr.Expr) for v in made(leaf).children[0].base("translation"))
     assert isinstance(leaf.node.children[-1], N.Edge)
+    pair, alone = P.VGroup(P.Square(fill_opacity=1), P.Dot()), P.Square(fill_opacity=1).set_edge([(dot, 0), (P.LEFT, 1)])
+    pair[0].set_edge([(pair[1], 0), (P.LEFT, .4)])
+    twin = pair.copy()
+    assert twin[0].node.edged.places[0][0] is twin[1] and alone.copy().node.edged.places[0][0] is dot
+    assert twin[0].node.edged.said is pair[0].node.edged.said

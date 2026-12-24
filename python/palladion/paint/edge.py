@@ -8,7 +8,7 @@ of its edge, and whatever paints the shape, a colour, a gradient, a picture or a
 from __future__ import annotations
 
 import functools
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -49,6 +49,12 @@ class Edged:
     place: tuple
     points: object
     box: tuple | None
+    places: tuple | None = None  # as (a direction or an object, how soft)
+
+    def under(self, memo: dict) -> Edged:
+        """It on a copy that `memo` made: its places are at the objects copied with it, and at the same ones where they weren't."""
+        places = self.places and tuple((memo.get(id(at), at) if isinstance(at, Mobject) else at, soft) for at, soft in self.places)
+        return replace(self, places=places)
 
     def now(self, node) -> tuple:
         """The map from the node's own coordinates to the scene's as it was then, by its outline as that is now."""
@@ -87,14 +93,14 @@ def edged(h, soft, grain, colors) -> SoftEdge | None:
             if by_direction:
                 raise
     if soft is True:
-        soft = .15 if box is None else .2 * min(v for v in box[:2] if v > 0)
+        soft = .15 if box is None else .2 * min((v for v in box[:2] if v > 0), default=.75)
     grain = _number("an edge's grain", grain)
     if not isinstance(grain, Expr) and grain > 1:
         raise ValueError(f"an edge's grain is from 0, none, to 1, all of it, not {grain:g}")
     said = SoftEdge(ValueTracker(1.0 if places else _number("how soft an edge is", soft)), ValueTracker(grain),
-                    {"places": places, "colors": _colors(colors)})
+                    {"colors": _colors(colors)})
     for node, place in mine:
-        node.edged = Edged(said, place, getattr(node, "points", None), box)
+        node.edged = Edged(said, place, getattr(node, "points", None), box, places)
     _ANY = True
     return said
 
@@ -183,7 +189,7 @@ def _made(node) -> None:
     size = abs(inner[0] * inner[3] - inner[1] * inner[2]) ** .5  # what a length of the scene is in the node's own
     out = Edge()
     out.soft = said.soft.value * size
-    for at, soft in said.said["places"] or ():
+    for at, soft in edge.places or ():
         out.add(p := EdgePlace())
         p.soft = soft
         if isinstance(at, Mobject):

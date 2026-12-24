@@ -87,6 +87,15 @@ std::vector<std::vector<Segment>> oriented(std::vector<std::vector<Segment>> of,
     return n;
   };
   const auto fills = [&](int n) { return even_odd ? (n & 1) != 0 : n != 0; };
+  struct Box {  // out of its box a contour goes round nothing
+    double x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY;
+    bool holds(double x, double y) const { return x >= x0 && x <= x1 && y >= y0 && y <= y1; }
+  };
+  std::vector<Box> boxes(of.size());
+  for (size_t k = 0; k < of.size(); ++k)
+    for (const Segment& s : of[k])
+      for (const auto& [x, y] : {std::pair{s.x0, s.y0}, std::pair{s.x1, s.y1}})
+        boxes[k] = {std::min(boxes[k].x0, double(x)), std::min(boxes[k].y0, double(y)), std::max(boxes[k].x1, double(x)), std::max(boxes[k].y1, double(y))};
   std::vector<int> what(of.size(), 1);  // -1: turned about; 0: left out
   for (size_t k = 0; k < of.size(); ++k) {
     const auto& c = of[k];
@@ -98,7 +107,7 @@ std::vector<std::vector<Segment>> oriented(std::vector<std::vector<Segment>> of,
       const Segment& s = c[i * c.size() / 4];
       int n = 0;
       for (size_t o = 0; o < of.size(); ++o)
-        if (o != k) n += turns(of[o], .5 * (double(s.x0) + s.x1), .5 * (double(s.y0) + s.y1));
+        if (o != k && boxes[o].holds(.5 * (double(s.x0) + s.x1), .5 * (double(s.y0) + s.y1))) n += turns(of[o], .5 * (double(s.x0) + s.x1), .5 * (double(s.y0) + s.y1));
       one = !about || *about == n, about = n;
     }
     if (!one) continue;
@@ -132,16 +141,18 @@ bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height
   const double unit = std::sqrt(std::fabs(px[0] * px[3] - px[1] * px[2]));
   if (!(unit > 0) || !std::isfinite(unit)) return false;
   std::vector<Place> places;
+  constexpr double kWidest = 0x1p19;  // in pixels: over a frame such an edge is one share
   double half = .5 * std::max(e.softness, 0.) * unit;
   for (const scene::EdgePlace& p : e.places) {
     const double v = half * std::max(p.softness, 0.), x = px[0] * p.at[0] + px[2] * p.at[1] + px[4], y = px[1] * p.at[0] + px[3] * p.at[1] + px[5];
-    if (!(std::fabs(x) < 0x1p20 && std::fabs(y) < 0x1p20 && v < 0x1p20)) return false;
-    places.push_back({x, y, v});
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(v)) return false;
+    places.push_back({std::clamp(x, -0x1p50, 0x1p50), std::clamp(y, -0x1p50, 0x1p50), std::min(v, kWidest)});  // far zoomed in it still counts
   }
   std::ranges::sort(places, [](const Place& a, const Place& b) { return a.half > b.half; });
   if (!places.empty()) half = places.front().half;
   if (!places.empty() && places.back().half == half) places.clear();
-  if (!(half < 0x1p20)) return false;
+  if (!std::isfinite(half)) return false;
+  half = std::min(half, kWidest);
   const double most = std::max(half, double(EDGE_LEAST));
 
   // The outline in pixels. What lies out of the frame by more than an edge reaches may be cut short.

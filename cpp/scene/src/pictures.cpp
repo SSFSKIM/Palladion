@@ -33,7 +33,7 @@ std::optional<Vec3> one_colour(const PictureContent& c, const std::vector<Seen>&
     if (seen[i] != Seen::Shown) continue;
     if (d.blend != schema::BlendMode::Normal) return std::nullopt;
     if (d.color[3] == 0 || d.opacity == 0) continue;
-    if (d.paint != PaintKind::Solid && !(d.picture && d.picture->tinted)) return std::nullopt;
+    if ((d.paint != PaintKind::Solid && !(d.picture && d.picture->tinted)) || (d.edge && d.edge->stops)) return std::nullopt;
     const Vec3 colour{d.color[0], d.color[1], d.color[2]};
     if (one && *one != colour) return std::nullopt;
     one = colour;

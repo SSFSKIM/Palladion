@@ -359,6 +359,7 @@ TEST(SceneCorpus, SoftEdges) {
     s.pkg->composition->nodes[rubbed]->kind.AsEdge()->stops = stops;
     s.paint_with(sky, true, s.gradient<S::LinearGradientT>(stops, {0, 0, 0}, {1, 0, 0}));
     s.lies_on(arm, net);
+    s.whole_picture(view, s.soft_picture(arm, {0.1, 0.1}));
     s.tween(plain, P::EdgeSoftness, span(4, 4), constant({0}), constant({0.3}));
     s.tween(shared + 2, P::EdgeSoftness, span(9, 2), constant({1}), constant({0.5}));
     s.tween(rubbed, P::EdgeGrain, span(12, 2), constant({0.5}), constant({0}));
@@ -395,7 +396,9 @@ TEST(SceneCorpus, SoftEdges) {
       continue;
     }
     const auto first = at(0), grown = at(8), last = at(19);
-    for (const auto* x : {&first, &grown, &last}) ASSERT_EQ(x->size(), 4u);
+    for (const auto* x : {&first, &grown, &last}) ASSERT_EQ(x->size(), 5u);
+    ASSERT_TRUE(first[4].picture && first[4].picture->soft);
+    EXPECT_FALSE(first[4].picture->soft->alpha);  // the colours across an edge are colours of the picture
     EXPECT_FALSE(first[3].edge);  // of no width it is as any path's
     ASSERT_TRUE(grown[3].edge);
     EXPECT_NEAR(grown[3].edge->softness, 0.3, 1e-12);

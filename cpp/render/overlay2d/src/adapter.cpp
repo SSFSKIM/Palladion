@@ -123,6 +123,7 @@ void display_list(const scene::OverlayStep& step, std::uint32_t index, const sce
     if (d.picture) fail(at, "is painted by a picture; Tier 0 draws solid paints only");
     if (d.form) fail(at, "is painted by a form; Tier 0 draws solid paints only");
     if (d.field) fail(at, "is painted by a field; Tier 0 draws solid paints only");
+    if (d.edge) fail(at, "has a soft edge; Tier 0 draws hard ones only");
     if (d.gradient) fail(at, "is painted by a gradient; Tier 0 draws solid paints only");
     if (d.blend != schema::BlendMode::Normal)
       fail(at, std::string("blends by ") + schema::EnumNameBlendMode(d.blend) + "; Tier 0 draws Normal alone");

@@ -739,7 +739,7 @@ std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size
     const auto& d = s.draws[at];
     for (; group < s.groups.size() && s.groups[group].first <= at; ++group)
       if (s.groups[group].opacity == 0) hidden = std::max(hidden, s.groups[group].last);
-    if ((!d->picture && !d->field && !d->form) || at < hidden || !scene::composed_shows(*d, s.header) || (layers && layers->of(*d))) continue;
+    if ((!d->picture && !d->field && !d->form && !d->edge) || at < hidden || !scene::composed_shows(*d, s.header) || (layers && layers->of(*d))) continue;
     one = {};
     try {
       paint_draw(*d, to_pixels(*d, s.header, float(width) / frame.view->frame_size[0], width, height), width, height, resources, store, one, s.over_scene);

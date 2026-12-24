@@ -272,7 +272,7 @@ std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed>
         c.width_in_view = 0;
         c.entity = 0;
         if (c.stroke) c.stroke->width = float((in_view ? d->width_in_view : double(d->stroke->width)) / size);
-        own(c.geometry.path), own(c.gradient), own(c.picture), own(c.field), own(c.form);
+        own(c.geometry.path), own(c.gradient), own(c.picture), own(c.field), own(c.form), own(c.edge);
         draws.push_back(std::move(c));
       }
     }

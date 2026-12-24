@@ -12,7 +12,7 @@ namespace {
 // More than its passes' rule (bin::Upload::folds) would be no harm, and less a refusal.
 bool step_folds(const scene::OverlayStep& s) {
   return s.base || std::ranges::any_of(s.groups, [](const scene::DrawGroup& g) { return g.clipped || g.isolated(); }) ||
-         std::ranges::any_of(s.draws, [](const scene::Draw2* d) { return d->gradient || d->picture || d->blend != schema::BlendMode::Normal; });
+         std::ranges::any_of(s.draws, [](const scene::Draw2* d) { return d->gradient || d->picture || d->edge || d->blend != schema::BlendMode::Normal; });
 }
 }  // namespace
 
