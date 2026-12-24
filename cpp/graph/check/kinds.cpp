@@ -1227,6 +1227,7 @@ void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, 
 namespace rsh = palladion::graph::rshaders;
 namespace dpush = palladion::graph::rshaders::push::defined;
 namespace tpush = palladion::graph::rshaders::push::table;
+namespace apush = palladion::graph::rshaders::push::absent;
 
 namespace {
 
@@ -1257,6 +1258,20 @@ static_assert(sizeof(PicturesPush) == tpush::gPictures::size &&
               offsetof(PicturesPush, pictures) == tpush::gPictures::offset::pictures &&
               offsetof(PicturesPush, width) == tpush::gPictures::offset::width &&
               offsetof(PicturesPush, output) == tpush::gPictures::offset::output);
+struct PanePush {
+  std::uint64_t glass, report;
+  std::uint32_t count, seed;
+};
+static_assert(sizeof(PanePush) == apush::gPane::size && offsetof(PanePush, report) == apush::gPane::offset::report &&
+              offsetof(PanePush, seed) == apush::gPane::offset::seed);
+struct PanedPush {
+  std::uint64_t glass;
+  std::uint32_t extent[2], pane, pad;
+  std::uint64_t input, output;
+};
+static_assert(sizeof(PanedPush) == apush::gPaned::size && offsetof(PanedPush, pane) == apush::gPaned::offset::pane &&
+              offsetof(PanedPush, input) == apush::gPaned::offset::input &&
+              offsetof(PanedPush, output) == apush::gPaned::offset::output);
 
 }  // namespace
 
@@ -1453,6 +1468,57 @@ void register_lifetime(Registry& r) {
     g.impl(std::move(i), {{table, "csPictures"}});
     g.line(id, id);
   }
+  // g.pane {seed, pane}: a pane, made by a pass of its own and judged on its report, over the picture. A frame whose
+  // `pane` is 0 has neither slot (Sizes::absent). g.pane.never declares neither, and passes the picture on.
+  const auto absent = rsh::absent();
+  for (const bool declares : {true, false}) {
+    const std::string id = declares ? "g.pane" : "g.pane.never";
+    g.kind(stage6(id, {port("in", display())}, {u32("seed"), u32("pane")}));
+    Implementation i;
+    i.kind = i.id = id;
+    i.forms = {"g.f32", "", {}};
+    i.exec.plan = [declares](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      PassTemplate over = pass("over", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)});
+      if (declares) {
+        f.slots.resize(2);
+        f.slots[0].role = "glass";
+        f.slots[1].role = "report";
+        f.slots[1].memory = gpu::Memory::Readback;
+        f.passes = {pass("pane", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC), use(SlotRef::own(1), W, kC)})};
+        f.judged = {{"pane", {1}}};
+        over.uses.push_back(use(SlotRef::own(0), R, kC));
+      }
+      f.passes.push_back(std::move(over));
+      return f;
+    };
+    i.exec.sizes = [declares](const SizeContext& c) {
+      Sizes s;
+      if (!declares) return s;
+      s.slots = {std::uint64_t(c.width) * c.height * 16, 16};
+      if (!c.nodes[0]->params[1].u) s.absent = {0, 1};
+      return s;
+    };
+    i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) { return Judgement{}; };
+    i.exec.record = [pane = threads_1d(absent, "csPane"), over = threads(absent, "csPaned")](RecordContext& c) {
+      const bool makes = c.tmpl.name == "pane";
+      gpu::Pipeline* pl = pipe(c, makes ? 0 : 1);
+      with_pass(c, pl, [&](Pass& p) {
+        const std::uint32_t n = c.width * c.height;
+        if (makes) return dispatch(p, pl, PanePush{p.address(0), p.address(1), n, c.nodes[0]->params[0].u}, groups(n, pane[0]));
+        dispatch(p, pl, PanedPush{p.address(2), {c.width, c.height}, p.has(2), 0, p.handle(0), p.handle(1)},
+                 groups(c.width, over[0]), groups(c.height, over[1]));
+      });
+    };
+    g.impl(std::move(i), {{absent, "csPane"}, {absent, "csPaned"}});
+    g.line(id, id);
+  }
+}
+
+std::array<float, 4> pane_texel(std::uint32_t x, std::uint32_t y, std::uint32_t width, std::uint32_t seed) {
+  const std::uint32_t h = mix(y * width + x, seed, 0x6A, 0);
+  const auto q8 = [h](int shift) { return float(h >> shift & 255) / 256.0f; };
+  return {q8(0), q8(8), q8(16), q8(24)};
 }
 
 std::array<float, 4> ink_texel(std::uint32_t x, std::uint32_t y, std::uint32_t width, std::uint32_t seed) {

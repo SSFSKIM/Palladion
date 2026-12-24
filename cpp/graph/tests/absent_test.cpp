@@ -425,8 +425,8 @@ TEST(Absent, AShadowProductionIsTheSame) {
   }
 }
 
-// A reader left with no judged point reads its views one storage at a time, as one that declares none does; and it folds
-// them as they come (stream_steps).
+// A reader left with no judged point reads its views one storage at a time, as one that declares none does; it folds them
+// as they come (stream_steps); and it takes its turn as an unjudged work does, beside a judged one and others.
 TEST(Absent, AFoldWithNoJudgedPointLeftRecyclesItsViews) {
   const auto kind = [](bool glass, bool without) {
     Kind k;
@@ -453,22 +453,24 @@ TEST(Absent, AFoldWithNoJudgedPointLeftRecyclesItsViews) {
     GraphBuilder b(*w.snapshot());
     std::vector<Input> views;
     for (std::uint32_t k = 0; k < 4; ++k) views.push_back(Input::of(b.add("t.view", seed(k), {{Input::of(b.add("t.fill", den1()))}})));
-    const NodeRef x = b.add("t.part", seed(1), {views});
+    const NodeRef pool = b.add("t.pool", seed(9), {{Input::of(b.add("t.fill", den1()))}});
+    NodeRef x = b.add("t.mix", {}, {{Input::of(pool)}, {Input::of(b.add("t.part", seed(1), {views}))}});
+    x = b.add("t.mix", {}, {{Input::of(x)}, {Input::of(b.add("t.offset", amount(0.5f), {{Input::of(b.add("t.fill", den1()))}}))}});
     b.picture(x);
     b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(x)}}));
     return built(b.build());
   };
   for (const DeviceClass cls : kBoth)
-    for (const std::uint64_t stream_steps : {0u, 1u}) {
-      SCOPED_TRACE(std::string(gpu::className(cls)) + " stream_steps " + std::to_string(stream_steps));
+    for (const auto& [stream_steps, recyclable] : {std::pair{0u, true}, std::pair{1u, true}, std::pair{0u, false}, std::pair{1u, false}}) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + " stream_steps " + std::to_string(stream_steps) + (recyclable ? " recyclable" : ""));
       const auto world = [&](bool glass, bool without) {
         auto w = std::make_unique<Parts>(kind(glass, without), cls);
         Kind view;
         view.id = "t.view";
-        view.plan = [](std::span<const NodeShape>) {
+        view.plan = [recyclable](std::span<const NodeShape>) {
           Fragment f;
           f.passes = {pass("view", PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
-          f.recyclable = true;
+          f.recyclable = recyclable;
           return f;
         };
         w->kind(view);
@@ -481,7 +483,7 @@ TEST(Absent, AFoldWithNoJudgedPointLeftRecyclesItsViews) {
       ASSERT_TRUE(b->in.instance) << b->in.error;
       ASSERT_TRUE(c->in.instance) << c->in.error;
       EXPECT_EQ(a->in.instance->units.back().recycling.views, 0u);
-      EXPECT_EQ(b->in.instance->units.back().recycling.views, 4u) << b->in.instance->print();
+      EXPECT_EQ(b->in.instance->units.back().recycling.views, recyclable ? 4u : 0u) << b->in.instance->print();
       EXPECT_EQ(shape(*b->in.instance), shape(*c->in.instance));
     }
 }
