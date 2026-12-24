@@ -61,17 +61,40 @@ A rare paint: record, list of pieces by cells of 16 pixels, and the lights, in t
 | a figure of one-coloured forms, 1080p / 4K | .748 / .516 | .777 / .538 | 4 % |
 | a head on a net under light, 1080p / 4K | .580 / 1.508 | .605 / 1.590 | 4 to 5 % |
 
-So a tile that holds a net, a field, a form, a soft edge or a gradient with a grain or a light of its own (`PAINT_DRAWN`) is in a list of its own, the fourth beside edges, few and many, and has the kernel that knows them; images and blurred pictures keep the smaller one.
+So a tile that holds a net, a field, a form, a soft edge or a gradient with a grain or a light of its own (`PAINT_DRAWN`) is in a list of its own, the fourth beside edges, few and many, and has the kernel that knows them; images and blurred pictures keep the smaller one. With soft edges and grain from the 50th in as well (2026-12-25): the landscape is 6.49 ms with one kernel and 5.75 with two, the cell 8.64 and 7.68; one-coloured forms pay 3 to 6 % for sharing theirs with the edges.
 
-## 4. Later on the same forms: the shadow of part on part
+## 4. The shadow of part on part
 
-`cinematic-2d` drew the shot without it (2026-12-24): 1.9 % of the picture changes, on the chest under the beard, the sleeve and the far shoulder. It gives depth where the lamp is lifted, and comes after edges and strokes; until then an author lays such a shadow as a drawn shape on the part. The dark at contacts changed 0.1 % and is dropped.
+What stands before a part takes the lamp from it: the beard from the chest, a raised forearm from the sleeve. `cinematic-2d` drew the shot without it (2026-12-24): 1.9 % of the picture changes, on the chest under the beard, the sleeve and the far shoulder; the author of the first remake and `cinematic-2d` both name it among the first things that are missing (2026-12-25). The dark at contacts changed 0.1 % and is dropped. A drawn dark shape on the part (`P.Shadow(atop=True)`) is the soft kind and stays; it darkens every light alike and doesn't follow the lamp.
 
-It needs the heights of the whole figure, each part inside its own outline. Two ways are timed before one is fixed: the line from a place to the lamp against a picture of the figure's heights at half size, drawn by this same 2D engine from the same parts in paint order; and the same line against the pieces themselves, which has no steps but doesn't know the outlines. What holds for either:
+**The casters' own pieces cast it, in closed form.** Three ways were drawn into the target's own frames (90 and 140, 2026-12-25) beside its march through a picture of the figure's heights:
 
-- Where two parts share a pixel its height is one of theirs, never a mean of both. A mean would stand up as a wall along every outline.
-- Its lengths are the figure's, not pixels, so 1080p and 4K show the same shadow.
-- It is a factor of a light's share, by the light's `shadowed` from 0 to 1, and is read half the way to the stroke's middle, so its edge is painted too.
+- *the line to the lamp against the capsules of the other parts' forms*: the beard's shadow on the chest and the forearm's on the sleeve come out as the target's do, to the eye the same shapes;
+- *each caster's outline and one plane through it*: the beard's is missing and a false one lies on the shoulder, since a head isn't one plane;
+- *a picture of the heights* needs a pass of its own before the frame, made anew whenever the figure moves, and has steps.
+
+So the first. Nothing new is made by the author: a rig that is lit already has the pieces. An outline that its pieces don't fill casts a little less than it covers, and that lies under the caster or in the torn edge.
+
+For a place with its height `P` (section 2) and a lamp at `L`, or along `D`, and each capsule of the casters, its heights and the line's divided by its flattening, so that it is round:
+
+    A, B        the points of the line P L and of the capsule's axis that are nearest to one another; r the radius at B
+    share       clamp((r - |A - B|) / softness + 1/2, 0, 1)
+    way         from P to where the line meets the body, across the drawing's plane: to A, less the half chord sqrt(r^2 - |A - B|^2)
+    shadow      share x clamp((reach - way) / (.6 reach), 0, 1); 0 where A is P
+
+- The most of any capsule counts. A light keeps `1 - shadowed x shadow` of its share, `shadowed` its own number, 0 by default: the lamp's three lights are taken, the moon's is not.
+- `P` is lifted by `lift` towards the viewer, so that parts that lie close don't shade one another at their seam.
+- With strokes the shadow is read half the way to the stroke's middle, so its edge is painted as the light's are.
+- Pictures of height and swells cast nothing: a hand's rig gives it a few capsules.
+- **[binding]** Lengths are the drawing's, not pixels, so 1080p and 4K show the same shadow; and a part never shades itself.
+
+```
+FormPaint   + casters:[uint];               // Path2D nodes painted by a FormPaint: the capsules of their forms, where those lie now
+            + shadow_reach:double; shadow_softness:double; shadow_lift:double;
+FormLight   + shadowed:double;              // 0 to 1
+```
+
+A caster may lie in another layer: its marks are taken into the part's space as a lamp is. One that isn't shown casts nothing. Cells of 16 pixels list the capsules that can reach them (the line from the cell towards the lamp, as long as the reach, against the axis across the plane). Expected: some 40 operations a capsule, two or three in a cell that has any.
 
 ## 5. The package
 
