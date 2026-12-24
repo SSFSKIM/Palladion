@@ -120,7 +120,7 @@ struct Field::Impl {
 
 Field::Field(std::shared_ptr<const Picture> source, std::array<double, 2> sigma, bool light) {
   static std::atomic<std::uint64_t> serial{0};
-  impl_ = std::make_unique<Impl>(std::make_shared<const Ready>(*source), sigma, light, ++serial);
+  impl_ = std::make_unique<Impl>(std::make_shared<const Ready>(*source, 2e-4 * std::min(sigma[0], sigma[1])), sigma, light, ++serial);
 }
 Field::~Field() = default;
 
