@@ -37,6 +37,7 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # D2 read (#811, schema 40): both also give the box a gradient lies in, which the memo and the worker carry.
 # C5 read (schema 48): a value of a table has its table's times (facts_through_reads); only a column's formula reads one, and
 # no step evaluates that yet.
-run_geometry	b698ae2172d55e796616bcd3951994e6
+# N1 D2 read (c12/n1-shots): a surface's bounds convert the reads the surface has, not all of the scene's; same bounds.
+run_geometry	2c2d67d3e41592c023affc9a565bfff2
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

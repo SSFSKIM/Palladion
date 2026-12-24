@@ -1,6 +1,6 @@
 #pragma once
 // The strip under a captioned cell of a contact sheet: "#12 f1432 0:47.7", or a label, in a small bitmap face of the
-// digits, A to Z, a to z and "#:._-".
+// digits, A to Z, a to z and "#:._->".
 
 #include <cstdint>
 #include <span>
