@@ -69,6 +69,7 @@ class ShaderError(Exception):
 OP_NAME, OP_EXTENSION, OP_MEMORY_MODEL, OP_ENTRY_POINT, OP_EXECUTION_MODE, OP_CAPABILITY = 5, 10, 14, 15, 16, 17
 OP_DECORATE = 71
 OP_TYPE_INT, OP_CONSTANT, OP_FUNCTION, OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN = 21, 43, 54, 67, 70
+OP_COPY_OBJECT, OP_UCONVERT, OP_SCONVERT, OP_BITCAST, OP_SNEGATE, OP_ISUB, OP_IMUL = 83, 113, 114, 124, 126, 130, 132
 DEC_COHERENT, DEC_BINDING, DEC_DESCRIPTOR_SET = 23, 33, 34
 EXEC_MODEL_STAGE = {0: "vertex", 4: "fragment", 5: "compute"}
 CAP_SAMPLE_MASK_POST_DEPTH_COVERAGE = 4447
@@ -121,10 +122,11 @@ def spirv_interface(words: list[int]) -> dict[str, dict]:
 
 
 def check_pointer_steps(module: str, words: list[int]) -> None:
-    """Refuses a constant negative step from a pointer (`p - 4`), which Slang writes as an access chain with a negative
-    Element: valid SPIR-V, for which NVIDIA's driver reaches other memory (a kernel then hung an L4)."""
+    """Refuses a step back from a pointer, `p - 4` or `p - n`, which Slang writes as an access chain whose Element is a
+    negative constant or a negated value: valid SPIR-V, for which NVIDIA's driver reaches other memory (kernels hung an L4
+    by each)."""
     names = spirv_names(words)
-    widths, negative, function = {}, {}, None
+    widths, negative, zeros, function = {}, {}, set(), None
     for _, op, ops in spirv_instructions(words):
         if op == OP_ENTRY_POINT:
             names[ops[1]] = spirv_string(ops[2:])[0]
@@ -136,12 +138,18 @@ def check_pointer_steps(module: str, words: list[int]) -> None:
             value = sum(w << (32 * i) for i, w in enumerate(ops[2:])) & ((1 << bits) - 1)
             if value >> (bits - 1):
                 negative[ops[1]] = value - (1 << bits)
+            elif not value:
+                zeros.add(ops[1])
+        elif (op == OP_SNEGATE or (op == OP_ISUB and ops[2] in zeros) or (op == OP_IMUL and (ops[2] in negative or ops[3] in negative))
+              or (op in (OP_COPY_OBJECT, OP_UCONVERT, OP_SCONVERT, OP_BITCAST) and ops[2] in negative)):
+            negative[ops[1]] = None  # by a number that only the run knows
         elif op == OP_FUNCTION:
             function = names.get(ops[1], f"%{ops[1]}")
         elif op in (OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN) and ops[3] in negative:
-            raise ShaderError(f"{module}: {function} steps a pointer by {negative[ops[3]]} elements: NVIDIA's driver "
-                              f"reaches other memory for a negative constant step (p - n, p[-n]); work the address out "
-                              f"as a number, in bytes: (T*)(uint64_t(p) - 16ull)")
+            by = "back by a value" if negative[ops[3]] is None else f"by {negative[ops[3]]} elements"
+            raise ShaderError(f"{module}: {function} steps a pointer {by}: NVIDIA's driver reaches other memory for a "
+                              f"negative step (p - n, p[-n]); subtract within one index that is not negative, p[m - n], or "
+                              f"work the address out as a number, in bytes: (T*)(uint64_t(p) - 16ull)")
 
 
 def instruction(op: int, operands: list[int]) -> list[int]:

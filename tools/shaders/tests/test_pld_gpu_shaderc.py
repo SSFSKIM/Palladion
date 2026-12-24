@@ -368,6 +368,19 @@ void csBack() { uint* p = g.p; %s = g.n; }
         shaderc.compile_module(tmp_path / "mod.slang", tmp_path / "out", "test", [], SLANGC, SPIRV_VAL, None, SPIRV_CROSS)
 
 
+@pytest.mark.parametrize("target", ["*(p - g.n)", "*(p + g.n - 2u * (g.n - i))", "p[-int(i)]", "*(p + g.n + -4 * int(i))"])
+def test_a_step_back_from_a_pointer_by_a_value_is_refused(tmp_path, target):
+    kernel = """
+struct Push { uint* p; uint n; };
+[[vk::push_constant]] ConstantBuffer<Push> g;
+[shader("compute")]
+[numthreads(8, 1, 1)]
+void csBack(uint i : SV_GroupIndex) { uint* p = g.p; %s = g.n; }
+"""
+    with pytest.raises(shaderc.ShaderError, match=r"mod: csBack steps a pointer back by a value.*p\[m - n\]"):
+        gpu_compile(tmp_path, kernel % target)
+
+
 def test_steps_forward_and_by_a_64_bit_address_are_kept(tmp_path):
     gpu_compile(tmp_path, """
 struct Push { uint* p; uint n; };
@@ -378,6 +391,7 @@ void csFine() {
     uint* p = g.p;
     p[4] = g.n;
     p[g.n] = g.n;
+    p[g.n - 2u * (g.n - p[1])] = g.n;
     *(uint*)(uint64_t(p) - 16ull) = g.n;
 }
 """)
