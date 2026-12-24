@@ -34,6 +34,8 @@ struct LayerView {
   std::array<uint32_t, LAYER_PLACE_WORDS> place{};
   std::vector<Part> parts;          // that the frame can see, row after row
   std::array<int, 4> reach{};       // the pixels it can show in: from, up to
+  std::array<float, 2> cells{};     // to a unit
+  std::array<int32_t, 2> first{};   // the first part, whose corner the places count from
   std::function<std::shared_ptr<const LayerWords>(uint32_t part)> words;  // drawn by the CPU, asked once
   bool shows() const { return !parts.empty() && reach[0] < reach[2] && reach[1] < reach[3]; }  // anything in the frame
   std::vector<uint32_t> table() const;                                    // its place in the paint table

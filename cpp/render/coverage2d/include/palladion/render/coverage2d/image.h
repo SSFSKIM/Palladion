@@ -10,7 +10,9 @@
 //    read several times. Past 15 to 1 the shorter side counts as a fifteenth of the longer.
 //  * One read is a Catmull-Rom spline over four by four pixels, which at one to one is the image's own pixel. An image
 //    whose pixels are to keep their edges is read between two of them alone, over a stretch as wide as the frame's pixel.
-//  * Past its edges an image goes on as its outermost pixels.
+//  * Past its edges, across and along, an image goes on as its outermost pixels, or it is there again or mirrored. One
+//    that repeats has copies of its own, made of the endless picture. A copy's pixel is as large as so many of the
+//    image's, so a side that they don't divide ends inside one: those past the edge are read between two pixels.
 #pragma once
 #include <memory>
 #include <vector>
@@ -30,6 +32,13 @@ struct ImageCopy {
   uint32_t at(int x, int y) const { return words[size_t(y + IMAGE_BEFORE) * pitch() + size_t(x + IMAGE_BEFORE)]; }
 };
 
+// An image, and what lies past its edges across and along.
+struct ImageSides {
+  ir::Hash image;
+  schema::Spread u = schema::Spread::Pad, v = schema::Spread::Pad;
+  bool operator==(const ImageSides&) const = default;
+};
+
 // Copies kept across frames and shared by a render's workers. Bounded: the image used longest ago goes first.
 // A copy is the same store.
 class ImageStore {
@@ -39,11 +48,11 @@ class ImageStore {
     uint32_t width, height, copies;  // the last copy is one pixel
     bool opaque;
   };
-  Extent extent(const ir::Hash& image, const CpuResources& resources);
+  Extent extent(const ImageSides& image, const CpuResources& resources);
   // Copy `k`, 0 being the image itself, and those before it.
-  std::shared_ptr<const ImageCopy> copy(const ir::Hash& image, uint32_t k, const CpuResources& resources);
+  std::shared_ptr<const ImageCopy> copy(const ImageSides& image, uint32_t k, const CpuResources& resources);
   // The same, when it is asked for.
-  std::shared_ptr<const Later<ImageCopy>> later(const ir::Hash& image, uint32_t k, const CpuResources& resources);
+  std::shared_ptr<const Later<ImageCopy>> later(const ImageSides& image, uint32_t k, const CpuResources& resources);
   size_t bytes() const;    // held now
   uint64_t made() const;   // copies
 

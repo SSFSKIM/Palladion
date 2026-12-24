@@ -33,6 +33,7 @@ namespace palladion::scene::detail {
 struct LayerTimes {
   explicit LayerTimes(const OpenedScene::Impl& o);
   std::vector<StillTimes> links, sizes;
+  std::vector<StillTimes> cards;  // when what each of Impl::card_roots shows changes, in its own space
 };
 
 /// The pictures of a layer: more than one where its draws lie deep, for whoever draws one keeps a bounded list a tile.
@@ -79,6 +80,9 @@ class LayerRule {
   void under(const eval::Shutter& shutter);
   std::size_t bytes() const;
 
+  /// Card::still, of the k-th of Impl::card_roots.
+  bool still_card(std::size_t k, std::int64_t frame);
+
   /// Draws [first, first + count) of a step are node's.
   struct Listed {
     std::uint32_t node = 0, first = 0, count = 0;
@@ -114,7 +118,7 @@ class LayerRule {
   const LayerTimes& times_;
   SharedLayers& shared_;
   eval::Shutter shutter_;
-  std::vector<Held> links_, sizes_;
+  std::vector<Held> links_, sizes_, cards_;
   // The runs of the step before, whose pictures need no search while they stay.
   struct Run {
     SharedLayers::Key key;

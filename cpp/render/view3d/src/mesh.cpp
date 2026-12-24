@@ -30,10 +30,10 @@ const schema::MeshData& verified(std::span<const std::uint8_t> bytes, const std:
   const auto& mesh = *flatbuffers::GetRoot<schema::MeshData>(bytes.data());
   if (!mesh.indices() || !mesh.indices()->size()) invalid("has no triangles");
   // The package check covers vector lengths and index bounds. The shader also needs finite floats.
-  for (const auto* values : {mesh.positions(), mesh.normals()})
+  for (const auto* values : {mesh.positions(), mesh.normals(), mesh.uvs(), mesh.uvs2(), mesh.tangents()})
     if (values)
       for (double x : *values)
-        if (!(std::abs(x) <= std::numeric_limits<float>::max())) invalid("has a non-finite float position or normal");
+        if (!(std::abs(x) <= std::numeric_limits<float>::max())) invalid("has a position, normal, coordinate or tangent that is no finite float");
   return mesh;
 }
 
@@ -57,8 +57,9 @@ struct Metadata {
   std::uint64_t index_offset;
   std::uint32_t index_count, vertex_count;
   regions::Box bounds;
+  PackedMesh::Skin skin;
 };
-static_assert(sizeof(Metadata) == 40);
+static_assert(sizeof(Metadata) == 56);
 constexpr std::size_t stride = 6 * sizeof(float);
 
 Metadata measure(const schema::MeshData& mesh) {
@@ -66,7 +67,20 @@ Metadata measure(const schema::MeshData& mesh) {
   const auto& indices = *mesh.indices();
   const bool smooth = mesh.normals() && mesh.normals()->size();
   const uint32_t count = smooth ? positions.size() / 3 : indices.size();
-  Metadata out{count * stride, indices.size(), count, {}};
+  Metadata out{count * stride, indices.size(), count, {}, {}};
+  // After the indices, for each vertex, what an image on the mesh lies by; what the resource has not takes no room.
+  std::uint64_t words = (out.index_offset + indices.size() * sizeof(uint32_t)) / 4;
+  const auto section = [&](const flatbuffers::Vector<double>* values, uint32_t each) {
+    if (!values || !values->size()) return 0u;
+    const auto at = uint32_t(words);
+    words += std::uint64_t(count) * each;
+    if (words > std::numeric_limits<uint32_t>::max()) throw std::runtime_error("TIER1_RESOURCE_INVALID: a mesh of more than 16 GB");
+    return at;
+  };
+  out.skin.uv = section(mesh.uvs(), 2);
+  out.skin.uv2 = section(mesh.uvs2(), 2);
+  out.skin.tangent = section(mesh.tangents(), 4);
+  out.skin.words = uint32_t(words);
   out.bounds.lo.fill(std::numeric_limits<float>::max());
   out.bounds.hi.fill(std::numeric_limits<float>::lowest());
   // Flat meshes emit only indexed corners, smooth meshes every vertex.
@@ -108,11 +122,23 @@ void write(const schema::MeshData& mesh, const Metadata& layout, std::span<std::
       std::memcpy(index_dst + i * sizeof(uint32_t), tri, sizeof(tri));
     }
   }
+  const auto section = [&](uint32_t at, const flatbuffers::Vector<double>* values, uint32_t each) {
+    if (!at) return;
+    auto* to = dst.data() + std::size_t(at) * 4;
+    for (uint32_t i = 0; i < count; ++i)
+      for (uint32_t k = 0; k < each; ++k, to += sizeof(float)) {
+        const float v = float((*values)[each * (smooth ? i : indices[i]) + k]);
+        std::memcpy(to, &v, sizeof v);
+      }
+  };
+  section(layout.skin.uv, mesh.uvs(), 2);
+  section(layout.skin.uv2, mesh.uvs2(), 2);
+  section(layout.skin.tangent, mesh.tangents(), 4);
   if (auto* counts = regions::CounterScope::current()) counts->mesh_upload_bytes += dst.size();
 }
 
 const std::string kLayout = "view3d.mesh.packed";
-constexpr std::uint32_t kVersion = 1;
+constexpr std::uint32_t kVersion = 2;
 
 Metadata metadata(const loop::ResidentLayout& layout) {
   Metadata out;
@@ -126,7 +152,7 @@ class Loader final : public loop::ResidentLoader {
   loop::ResidentLayout measure(const ir::Hash& id) const override {
     const Metadata m = view3d::measure(verified(bytes(id), "view3d.mesh " + id.hex()));
     loop::ResidentLayout out;
-    out.bytes = m.index_offset + m.index_count * sizeof(uint32_t);
+    out.bytes = std::uint64_t(m.skin.words) * 4;
     static_assert(sizeof m <= sizeof out.metadata);
     std::memcpy(out.metadata.data(), &m, sizeof m);
     return out;
@@ -148,7 +174,7 @@ class Loader final : public loop::ResidentLoader {
 
 PackedMesh packed_mesh(const loop::ResidentLayout& layout) {
   const Metadata m = metadata(layout);
-  return {m.index_offset, m.index_count, m.bounds};
+  return {m.index_offset, m.index_count, m.bounds, m.skin};
 }
 
 std::shared_ptr<const loop::ResidentSet> resident_meshes(loop::ResidentStore& store, std::vector<ir::Hash> meshes,

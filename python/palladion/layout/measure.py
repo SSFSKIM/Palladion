@@ -289,8 +289,8 @@ def _length(node: Node, name: str, value=None, whose: str = "its") -> float | No
 
 
 def flowing(n: Node) -> bool:
-    """Whether the node is in its container's flow on the base."""
-    return n.layout_item is None or n.layout_item.get("in_flow", True)
+    """Whether the node is in its container's flow on the base. What an item casts is not (`mobject/effects.py`)."""
+    return n.casts is None and (n.layout_item is None or n.layout_item.get("in_flow", True))
 
 
 _ITEM_LENGTHS = ("basis", "width", "height")
@@ -450,7 +450,7 @@ def _group_extent(n: Node, item_of: Node, typeset_handles, skip=frozenset()) -> 
     stack = [(c, m) for c in reversed(n.children)]  # each node with its parent's affine into the frame
     while stack:
         c, above = stack.pop()
-        if id(c) in skip or isinstance(c, _Paint):  # what paints a shape has no extent
+        if id(c) in skip or c.casts is not None or isinstance(c, _Paint):  # what paints a shape, or a shape casts, has no extent
             continue
         if isinstance(c, (Equation, Text)):
             h = typeset_handles().get(id(c))

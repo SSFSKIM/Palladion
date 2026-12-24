@@ -100,7 +100,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   exprnodes::register_tape(r);
   register_engine_forms(r);
   register_graph_tuning(r);
-  register_view3d(r);
+  register_view3d(r, ViewStorage::Stored, CountLinks::Granted, TileResolve::PerFrame, true);
   if (both_sorts) register_other_tail_sort(r);
   regions::register_composite(r);
   regions::register_composite_views(r);
@@ -109,6 +109,10 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   loop::test::register_readback_forms(r);
   register_overlay(r, tiled);
   std::string why;
+  coverage2d::register_layer2d(r);
+  coverage2d::register_cards2d(r);
+  for (const char* kind : {coverage2d::kLayerKind, coverage2d::kCardsKind})
+    EXPECT_TRUE(r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) << why;
   const auto add = [&](const Implementation& i) {
     EXPECT_TRUE(r.add_implementation(i, &why)) << why;
     for (auto cls : i.classes) EXPECT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
@@ -145,6 +149,7 @@ struct Meshes {
   // Beside them, a ring given as a formula of u, v and one leaf: its graph, its x, y and z.
   ir::Hash ring;
   std::vector<U> ring_outputs;
+  ir::Hash pattern;  // an image without two texels alike
   Meshes() {
     std::vector<double> p, n;
     std::vector<U> at;
@@ -186,6 +191,12 @@ struct Meshes {
     const auto graph = eval::serialize(b.graph);
     ring = ir::blake3(graph);
     bytes[ring] = graph;
+    std::vector<std::uint8_t> px;
+    for (U i = 0; i < 16 * 16; ++i)
+      for (U c : {60 + i * 47 % 180, 60 + i * 101 % 180, 128 + i % 128, 255u}) px.push_back(std::uint8_t(c));
+    flatbuffers::FlatBufferBuilder fb;
+    fb.Finish(schema::CreateImageDataDirect(fb, 16, 16, &px));
+    keep(pattern, fb);
   }
   std::span<const std::uint8_t> operator()(const ir::Hash& h) const { return bytes.at(h); }
 
@@ -193,10 +204,13 @@ struct Meshes {
   ir::Hash add(const std::vector<double>& p, const std::vector<double>& n, const std::vector<U>& at) {
     flatbuffers::FlatBufferBuilder fb;
     fb.Finish(schema::CreateMeshDataDirect(fb, &p, n.empty() ? nullptr : &n, nullptr, &at));
-    const std::span<const std::uint8_t> b(fb.GetBufferPointer(), fb.GetSize());
-    const auto h = ir::blake3(b);
-    bytes[h].assign(b.begin(), b.end());
+    ir::Hash h;
+    keep(h, fb);
     return h;
+  }
+  void keep(ir::Hash& h, const flatbuffers::FlatBufferBuilder& fb) {
+    const std::span<const std::uint8_t> b(fb.GetBufferPointer(), fb.GetSize());
+    bytes[h = ir::blake3(b)].assign(b.begin(), b.end());
   }
 };
 
@@ -209,6 +223,7 @@ struct Scene {
   float fov = .9f;
   bool lamp_goes = false;           // the first lamp turns, and it and the sky brighten from step to step
   U camera_step = 0, lamp_step = 0;  // what the first step shows
+  bool images = false;  // on the rings, one for each thing that an image says of a surface
   U pile = 0;  // that many transparent cubes about one place, some of which let nothing through
 };
 
@@ -281,6 +296,16 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
       d.domain = schema::RadiometricDomain::SceneReferred;
       d.material = {{.3f, .6f, .8f, 1}, .1f, .4f, {}};
       d.entity = samples;
+      if (scene.images)
+        for (const auto kind : schema::EnumValuesSurfaceMapKind()) {
+          scene::SurfaceMap m;
+          m.kind = kind, m.image = meshes.pattern;
+          m.to_image = {1, 0, 0, -1, 0, 1};
+          m.wrap_u = m.wrap_v = schema::Spread::Repeat;
+          if (kind == schema::SurfaceMapKind::Emission) d.material.emission = {.2f, .1f, .3f};
+          d.material.roughness = 1;  // which the image takes to a quarter: no highlight that a hair's breadth moves
+          if (kind != schema::SurfaceMapKind::Cut) d.maps.push_back(m);
+        }
       b.draw3(d);
     }
   if (scene.translucent) put(meshes.cube, 0, 0, 2.f, .8f, .3f, true, {.5f, .5f, .5f, .4f}, 1, true);
@@ -306,6 +331,7 @@ struct Ask {
   const char* transform = "AgX", *output = "sRGB";
   std::vector<std::pair<std::string, A>> pools;  // of the views' lists, by the capacity's name
   std::string view;  // the member of engine.view3d to draw with, or the device's
+  enum class Cards { Paths, Pictures, PicturesUnordered } cards = Cards::Paths;  // the last: each pixel puts them in order
   const char* shutter = "shutter.lookup";  // the member of engine.shutter that the preset names
   std::function<Answer(const ProductRequest&)> store = [](const ProductRequest&) { return Answer::Keep; };
 };
@@ -392,11 +418,22 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
                         const Ask& ask, Frame& f) {
   std::shared_ptr<const schema::PresetSettingsT> settings;
   ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, ask, {}, f.preset, &settings));
-  f.built = build_today(*desc, *reg, {{kind_of(ask.form)}, false, ask.ids, ask.two_views});
-  ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
   regions::Producers producers;
-  producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store);
+  std::shared_ptr<const CardPictures> pictures;
+  std::vector<Params> kept;
+  if (ask.cards != Ask::Cards::Paths) {
+    const auto layers = std::make_shared<coverage2d::LayerStore>();
+    pictures = card_pictures(*desc, ask.width, ask.height, resources, layers->cells(), {}, {}, ask.cards == Ask::Cards::Pictures);
+    ASSERT_TRUE(pictures);
+    for (const auto& name : pictures->layers.names) kept.push_back(coverage2d::layer_params(name));
+    producers.layers = coverage2d::LayerData::make(pictures->contents, layers);
+    producers.drawn = pictures->drawn;
+  }
+  const auto drawn = producers.drawn ? std::optional(producers.drawn->params()) : std::nullopt;
+  f.built = build_today(*desc, *reg, {{kind_of(ask.form)}, false, ask.ids, ask.two_views}, {}, kept, drawn ? &*drawn : nullptr);
+  ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
+  producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store, std::vector<loop::ResidentRequest>{}, pictures);
   if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view);
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
   f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
@@ -452,7 +489,7 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
           again |= verdict.retry;
           EXPECT_FALSE(verdict.reject);
           for (const auto& [i, demand] : std::span(verdict.demands).first(verdict.count))
-            if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand);
+            if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand), f.capacities.learn(f.inst.instance->capacities.at(i), demand);
           const Work& w = f.inst.instance->works[j.work];
           for (const loop::RowCells& of : loop::kRowCells)
             if (rows && w.fragment->judged[j.point].name == of.point)
