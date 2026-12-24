@@ -529,7 +529,12 @@ struct Engine::JobRt {
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<const Described>> described;
   // What each described position chose for its products, and which keys it put in wants_; both go with its description.
   struct Picks {
-    std::map<Key, bool> keep;
+    struct Pick {
+      bool keep = false;
+      bool under = false;  // its nearest one above is stored: so is this one, as good as
+      bool stored() const { return !keep || under; }
+    };
+    std::map<Key, Pick> keep;
     bool all = false;  // publish everything that fits the store, whatever was chosen
     Sized sized;
     std::uint32_t views = 0;  // of its last instance (Views::views)
@@ -735,7 +740,10 @@ class Engine::Resolver final : public graph::Resolver {
     e_.core_.productAccepted(walk, k, s, bytes);
     if (s.answer == Resolved::Publish) {
       made.insert(k);
-      return reply({graph::Answer::Publish, p, {}, !e_.mayHost(*e_.atts_.at(att_), k)});
+      // Also where another position had begun it and no one asked whether to keep it: what lies under it goes by this.
+      const AttRt& a = *e_.atts_.at(att_);
+      e_.jobs_.at(a.job)->picks[{a.stream, a.pos}].keep[k].keep = false;
+      return reply({graph::Answer::Publish, p, {}, !e_.mayHost(a, k)});
     }
     const Claim& c = claims.at(k);
     return reply({graph::Answer::Read, p, split, true, c.gen == s.gen && c.state == ClaimState::Trusted});
@@ -1812,27 +1820,34 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
   JobRt::Picks& picks = j.picks[{a.stream, a.pos}];
   const auto pick = picks.keep.find(key);
   const auto before = keptAt_.find(key);
-  const bool again = before != keptAt_.end() && before->second->second != at;
+  const bool again = before != keptAt_.end() && before->second->at != at;
   if (again && pick == picks.keep.end()) {
-    const auto& [job, stream, pos] = before->second->second;
+    const auto& [job, stream, pos] = before->second->at;
     ++(jobs_.at(job)->described.contains({stream, pos}) ? j.keptAsks.live : j.keptAsks.gone);
   }
-  bool keep = false;
+  const auto [first, last] = wants_.equal_range(key);
+  const auto own = std::find_if(first, last, [&](const auto& w) { return w.second.at == at; });
+  const Key over = own != last ? own->second.over : 0;
+  bool keep = false, under = pick != picks.keep.end() && pick->second.under;
   if (!fits) {
     keep = true;
   } else if (picks.all || r.offset_read) {
     keep = false;
   } else if (pick != picks.keep.end()) {
-    keep = pick->second;
+    keep = pick->second.keep;
   } else if (const StreamSpec& s = j.job.spec.streams[a.stream - j.firstStream];
              j.job.spec.cls == Class::Master || s.positions > 1 || s.open) {
-    const auto [first, last] = wants_.equal_range(key);
-    keep = !again && std::all_of(first, last, [&](const auto& w) { return w.second == at; });
+    // Whoever wants it finds the one above it, which was asked for before it. Not where it was last kept under another
+    // one, or under none: then what is above it changes, as when an edit moves the camera, and it is found again itself.
+    const auto above = picks.keep.find(over);
+    under = over && above != picks.keep.end() && above->second.stored() && (!again || before->second->over == over) &&
+            std::all_of(first, last, [&](const auto& w) { return w.second.over == over; });
+    keep = under || (!again && std::all_of(first, last, [&](const auto& w) { return w.second.at == at; }));
   }
-  picks.keep[key] = keep;
+  picks.keep[key] = {keep, under};
   if (keep) {
     if (before != keptAt_.end()) keptBefore_.erase(before->second);
-    keptAt_[key] = keptBefore_.emplace(keptBefore_.end(), key, at);
+    keptAt_[key] = keptBefore_.insert(keptBefore_.end(), KeptBefore{key, at, over});
     trimKept();
   }
   return keep;
@@ -1840,7 +1855,7 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
 
 void Engine::trimKept() {
   while (keptBefore_.size() > std::max(kKeptBefore, 2 * wants_.size())) {
-    keptAt_.erase(keptBefore_.front().first);
+    keptAt_.erase(keptBefore_.front().key);
     keptBefore_.pop_front();
   }
 }
@@ -1850,7 +1865,7 @@ void Engine::dropWants(JobRt& j, const Where& at) {
   if (it == j.picks.end()) return;
   for (const Key key : it->second.wants)
     for (auto [w, last] = wants_.equal_range(key); w != last; ++w)
-      if (w->second == at) {
+      if (w->second.at == at) {
         wants_.erase(w);
         break;
       }
@@ -1864,17 +1879,44 @@ Engine::KeptAsks Engine::keptAsks(JobId job) const {
 }
 
 namespace {
-// The keys a position's instance can ask the store for, its plan's shared products, and the form of each.
-std::vector<std::pair<ir::Hash, std::string>> sharedKeys(const Described& d, const graph::ResolvedPreset* preset,
-                                                         const ir::Hash& epoch) {
-  std::vector<std::pair<ir::Hash, std::string>> out;
+// A key that a position's instance can ask the store for: one of its plan's shared products, with its form and the nearest
+// of the others that every path from it to a root goes through (an index into the same list; none: ~0).
+struct SharedKey {
+  ir::Hash key;
+  std::string form;
+  std::uint32_t over = ~0u;
+};
+std::vector<SharedKey> sharedKeys(const Described& d, const graph::ResolvedPreset* preset, const ir::Hash& epoch) {
+  std::vector<SharedKey> out;
   if (!d.graph || !d.canonical || !d.plan || !preset) return out;
   const std::uint64_t limit = preset->tuning("slot_bytes_limit").value_or(0);
+  const std::uint32_t nodes = std::uint32_t(d.plan->nodes.size());
+  constexpr std::uint32_t kNone = ~0u, kUnread = ~1u;
+  std::vector<std::uint32_t> shared(nodes, kNone), over(nodes, kUnread);  // by node: its product here; a node, or kNone
   for (const graph::PlanProduct& p : d.plan->products)
-    if (p.storage == graph::Storage::Shared && p.node < d.canonical->graph_node.size())
-      out.emplace_back(graph::product_key(d.graph->nodes()[d.canonical->graph_node[p.node]].hash, p.port, preset->key,
-                                          epoch, graph::stored_layout(p.form, limit)),
-                       p.form);
+    if (p.storage == graph::Storage::Shared && p.node < d.canonical->graph_node.size()) {
+      shared[p.node] = std::uint32_t(out.size());
+      out.push_back({graph::product_key(d.graph->nodes()[d.canonical->graph_node[p.node]].hash, p.port, preset->key, epoch,
+                                        graph::stored_layout(p.form, limit)), p.form});
+    }
+  if (out.size() < 2) return out;
+  for (const graph::PlanProduct& p : d.plan->products)
+    if (p.root) over[p.node] = kNone;
+  // Every reader comes after what it reads. The first above both of two is found on the way up from each, which goes to
+  // later nodes only.
+  const auto meet = [&](std::uint32_t a, std::uint32_t b) {
+    while (a != b && a != kNone && b != kNone) (a < b ? a : b) = over[std::min(a, b)];
+    return a == b ? a : kNone;
+  };
+  for (std::uint32_t r = nodes; r-- > 0;) {
+    const std::uint32_t through = shared[r] != kNone ? r : over[r];
+    for (const auto& port : d.plan->nodes[r].wiring)
+      for (const graph::ShapeInput& in : port)
+        if (in.from == graph::InputShape::From::Node || (in.from == graph::InputShape::From::OtherFrame && in.present))
+          over[in.node] = over[in.node] == kUnread ? through : meet(over[in.node], through);
+  }
+  for (std::uint32_t n = 0; n < nodes; ++n)
+    if (shared[n] != kNone && over[n] < nodes) out[shared[n]].over = shared[over[n]];
   return out;
 }
 }  // namespace
@@ -2080,7 +2122,7 @@ Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at, bool ahead) 
   std::uint64_t now = 0, later = 0;
   for (const auto& [which, p] : products_) {
     const auto [first, last] = wants_.equal_range(which.first);
-    if (std::any_of(first, last, [&](const auto& w) { return w.second == at; })) continue;  // its own
+    if (std::any_of(first, last, [&](const auto& w) { return w.second.at == at; })) continue;  // its own
     if (ahead && first != last) continue;
     later += p.charge;
     if (p.product.use_count() != 1) continue;
@@ -2567,17 +2609,19 @@ void Engine::execPool(const Effect& e) {
         if (refusal.empty() && desc->residents && !(d.set = residents_->rangeSet(desc->residents)))
           fault = true, refusal = "its resident set is not of this engine's store";
         d.text = desc->name;
-        std::vector<Key> wants;
+        std::vector<Key> wants, over;
         std::map<Key, std::string> forms;
-        if (refusal.empty())
-          for (auto& [hash, form] : sharedKeys(*desc, desc->preset ? desc->preset.get() : preset.get(), epoch)) {
-            wants.push_back(keyOf(hash));
-            if (options_.hostProducts) forms.emplace(wants.back(), std::move(form));
-          }
+        if (refusal.empty()) {
+          auto shared = sharedKeys(*desc, desc->preset ? desc->preset.get() : preset.get(), epoch);
+          for (const SharedKey& k : shared) wants.push_back(keyOf(k.key));
+          for (const SharedKey& k : shared) over.push_back(k.over < wants.size() ? wants[k.over] : 0);
+          if (options_.hostProducts)
+            for (std::size_t k = 0; k < shared.size(); ++k) forms.emplace(wants[k], std::move(shared[k].form));
+        }
         {
           std::lock_guard l(eM_);
           if (!in.job->ended) {
-            for (const Key k : wants) wants_.emplace(k, Where{e.job, e.stream, e.pos});
+            for (std::size_t k = 0; k < wants.size(); ++k) wants_.emplace(wants[k], Want{Where{e.job, e.stream, e.pos}, over[k]});
             JobRt::Picks& picks = in.job->picks[{e.stream, e.pos}];
             picks.wants = std::move(wants), picks.forms = std::move(forms);
           }
@@ -2813,8 +2857,13 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
         c.chooser = rt->chooser.get();
         c.capacities = capacities_.get();
         c.render_epoch = j.job.renderEpoch;
-        c.frame = ds.context ? ds.context->context() : nullptr;
-        // frame_at stays unset: no neighbour context is built yet (S11), and a plan that needs one is refused below.
+        for (const auto& context : ds.contexts) {
+          const void* data = context ? context->context() : nullptr;
+          if (&context == ds.contexts.data()) c.frame = data;
+          else if (context) c.contexts.push_back({data, {}, context->settings.output_width, context->settings.output_height});
+          else c.contexts.emplace_back();
+        }
+        // frame_at stays unset, in every context: no neighbour context is built yet (S11), and a plan that needs one is refused below.
         c.pipelines = j.job.pipelines;
         c.device = &dev_;
         // An output root into a surface form (engine.out.surface, S16) writes the surface of the sink's ring the attempt
