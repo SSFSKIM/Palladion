@@ -400,12 +400,13 @@ void need<let fold : bool>(uint tile) {
     if (fold) {
         const uint2 here = uint2(tile % g.p->tiles.x, tile / g.p->tiles.x);
         const float reach = g.p->tolerance + 2.0;
-        Storing store = {one ? kLight : kWhole};
+        const bool light = one && layers == 1u;  // a transparent layer's lookup asks what lies under it and how that moves
+        Storing store = {light ? kLight : kWhole};
         if (!held)
             for (uint layer = 0; layer < layers; ++layer) {
                 const List all = g.lists[slotOf(0, layer, 1, tile)];
                 for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) {
-                    along(time, tile, unpacked(all.v[m]), one ? 3.0 : reach, store);
+                    along(time, tile, unpacked(all.v[m]), light ? 3.0 : reach, store);
                     if (one && any(bend != 0.0)) along(time, tile, unpacked(all.v[m]) + 0.375 * bend, 3.0, store);
                 }
             }

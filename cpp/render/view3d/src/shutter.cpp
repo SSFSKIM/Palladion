@@ -57,7 +57,7 @@ struct Trial {
   U lookup = of("PLD_LOOKUP");       // shutter_fold.slang's MOMENTS to MIXED
   U lean = of("PLD_LEAN");           // 1: light and look, codes; 2: light, look, codes; each for all of the picture
   U bands = of("PLD_BANDS");         // or band after band
-  bool bent = of("PLD_BENT"), own = of("PLD_OWN_MOTION"), show = of("PLD_FOLD_SHOW"), split = of("PLD_FOLD_SPLIT"), general = of("PLD_FOLD_GENERAL");
+  bool bent = of("PLD_BENT"), own = of("PLD_OWN_MOTION"), show = of("PLD_FOLD_SHOW"), untoned = of("PLD_UNTONED"), split = of("PLD_FOLD_SPLIT"), general = of("PLD_FOLD_GENERAL");
   bool unsorted = of("PLD_NO_MASK");  // today's chain, every tile from both views
 };
 const Trial& trial() { static const Trial t; return t; }
@@ -168,10 +168,11 @@ enum Pipeline : U { DrawView, CsMotion, CsMotionOne, DrawUnder, DrawOpen, CsUnde
 // The last pipeline of either member.
 U overlays_pipeline(bool glass) { return glass ? GlassStep + glass_step::kPipelines : U(CsMotionGlass); }
 // The fold's pipelines, after all of the member's.
+constexpr U kLookups = 6;
 enum FoldPipeline : U { CsTiles, CsTilesGlass, CsTilesGlassOne, CsLight, CsLightOne, CsNeedFold, CsKindsFold, CsPlainBoth, CsStillGlass, CsPlainBothOne, CsStillGlassOne,
-                        CsFoldStill, CsFoldCodes, CsFoldOne, CsFoldOneTwo = CsFoldOne + 5,
-                        CsPictureStill = CsFoldOneTwo + 5, CsPictureOne, CsPictureOneTwo = CsPictureOne + 5,
-                        CsLightStill = CsPictureOneTwo + 5, CsLightStillTwo, CsMeanOne, CsMeanOneTwo = CsMeanOne + 5, CsLook = CsMeanOneTwo + 5, CsLookTwo };
+                        CsFoldStill, CsFoldCodes, CsFoldOne, CsFoldOneTwo = CsFoldOne + kLookups,
+                        CsPictureStill = CsFoldOneTwo + kLookups, CsPictureOne, CsPictureOneTwo = CsPictureOne + kLookups,
+                        CsLightStill = CsPictureOneTwo + kLookups, CsLightStillTwo, CsMeanOne, CsMeanOneTwo = CsMeanOne + kLookups, CsLook = CsMeanOneTwo + kLookups, CsLookTwo };
 U fold_pipeline(const Member& m, FoldPipeline p) { return overlays_pipeline(m.glass) + 3 + p; }
 constexpr const char* kKernels[] = {"csRefs", "csSweep", "csClear", "csAgain", "csLists", "csNeed", "csKinds", "csStill", "csPlain", "csGeneral", "csGlass", "csPlainGlass", "csHidden", "csHiddenGlass", "csOver", "csOverGlass"};
 
@@ -867,7 +868,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     const bool coded = pass != LeanLight && pass != LeanLook, codes = pass == Codes || pass == LeanCodes;
     FoldPush p;
     p.tables = address(SlotRef::own(Tables)), p.params = address(SlotRef::own(Values)), p.queue = address(SlotRef::own(Queue)), p.kinds = address(SlotRef::own(Kinds));
-    p.flags = f.view() << 8 | 1 | U(t.own) << 16 | U(t.bent) << 17 | U(t.show) << 18;
+    p.flags = f.view() << 8 | 1 | U(t.own) << 16 | U(t.bent) << 17 | U(t.show) << 18 | U(t.untoned) << 19;
     Address* to = p.more;  // as its fields follow each other there
     if (coded) *to++ = address(SlotRef::output(graph::Port::Main, SlotRef::kAll, 1)), *to++ = address(SlotRef::own(fold(FoldCells)));
     const bool own = moved && t.own && !t.lean;
@@ -1207,7 +1208,7 @@ Executable executable(const Member& member, U most) {
     const auto kernel = [&](const std::shared_ptr<const gpu::ShaderModule>& m, const std::string& entry, const char* of) { x.pipelines.push_back(gpu::ComputePipelineDesc{m, entry, std::string(of) + entry}); };
     const auto ways = [&](const auto& m, const char* of) {
       for (const char* two : {"", "Two"})
-        for (const char* how : {"", "Reads", "Columns", "Filtered", "Mixed"}) kernel(m, std::string("csFoldOne") + two + how, of);
+        for (const char* how : {"", "Reads", "Columns", "Filtered", "Mixed", "Texel"}) kernel(m, std::string("csFoldOne") + two + how, of);
     };
     kernel(folds, "csFoldStill", "fold."), kernel(folds, "csFoldCodes", "fold."), ways(folds, "fold.");
     if (trial().lean) {

@@ -47,7 +47,7 @@ struct FoldParams {
 struct OverlayRef { uint4* pixels; uint4* tiles; };
 // Of the flags. BENT: a surface's way through the shutter bends (distinct.slang's Fit). SHOW: a tile's class and the length of
 // its way instead of the picture, to count them.
-static const uint OWN_MOTION = 1u << 16u, BENT = 1u << 17u, SHOW = 1u << 18u;
+static const uint OWN_MOTION = 1u << 16u, BENT = 1u << 17u, SHOW = 1u << 18u, UNTONED = 1u << 19u /* no view transform, for what that costs */;
 struct FoldPush {
     float* tables;
     FoldParams* p;
@@ -192,7 +192,7 @@ void leave<let two : bool>(uint i, uint2 out, bool seen, float3 linear, float4 o
 #if FOLD_STAGE == PICTURE
     g.picture[out] = roundHalf4(float4(linear, 1));
 #elif FOLD_STAGE == 0
-    groupPicture[i] = (g.flags & SHOW) != 0u ? float3(shown) : finalValue(linear);
+    groupPicture[i] = (g.flags & SHOW) != 0u ? float3(shown) : (g.flags & UNTONED) != 0u ? linear : finalValue(linear);
 #endif
 #endif
 }
@@ -367,10 +367,16 @@ void columns<let two : bool, let filtered : bool>(float2 at, Way way, out float4
 }
 // Which of them: MOMENTS, 16 texels at each moment; READS, one filtered read a moment; COLUMNS, 4 texels a column; FILTERED,
 // one filtered read a column; MIXED: FILTERED where the way is longer than kSharp px, COLUMNS where it is not.
-static const uint MOMENTS = 0u, READS = 1u, COLUMNS = 2u, FILTERED = 3u, MIXED = 4u;
+// ONE_TEXEL: a single read, for what all else costs.
+static const uint MOMENTS = 0u, READS = 1u, COLUMNS = 2u, FILTERED = 3u, MIXED = 4u, ONE_TEXEL = 5u;
 static const float kSharp = 3.0;
 void lightOver<let two : bool, let how : uint>(float2 at, Way way, uint n, out float4 ow, out float3 s) {
-    if (how == READS) readsDuring<two>(at, way, n, ow, s);
+    if (how == ONE_TEXEL) {
+        ow = g.light.Load(int3(int2(at - way.at(0.5)), 0));
+        s = float3(0);
+        if (two) s = g.lightS.Load(int3(int2(at - way.at(0.5)), 0)).xyz;
+        parted<two>(ow, ow, s);
+    } else if (how == READS) readsDuring<two>(at, way, n, ow, s);
     else if (how == COLUMNS) columns<two, false>(at, way, ow, s);
     else if (how == FILTERED) columns<two, true>(at, way, ow, s);
     else if (how == MIXED) {
@@ -457,6 +463,9 @@ void csFoldOneFiltered(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uin
 void csFoldOneMixed(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 4>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
+void csFoldOneTexel(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, 5>(gid, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
 void csFoldOneTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 0>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
@@ -470,6 +479,9 @@ void csFoldOneTwoFiltered(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, 
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csFoldOneTwoMixed(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 4>(gid, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csFoldOneTwoTexel(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, 5>(gid, lid.xy, i); }
 
 #endif
 
