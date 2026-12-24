@@ -39,6 +39,10 @@ float layer_cells(double rest, double zoom);
 std::optional<LayerPlace> layer_place(const std::array<double, 4>& box, std::array<float, 2> cells, int x, int y);
 // Those that show something, of all or of [x0, x1] x [y0, y1].
 using PartRange = std::array<int64_t, 4>;
+// What of a part lies in the tiles from x, y up to x, y of the layer's grid: the same drawing, of which fewer tiles are kept.
+// Of no tiles: nothing.
+using TileRange = std::array<int64_t, 4>;
+LayerPlace layer_window(const LayerPlace& part, const TileRange& tiles);
 std::vector<std::array<int32_t, 2>> layer_parts(const std::array<double, 4>& box, std::array<float, 2> cells,
                                                 const PartRange& in = {INT32_MIN, INT32_MIN, INT32_MAX, INT32_MAX});
 CellsJob layer_job(std::shared_ptr<const scene::PictureContent> content, std::array<float, 2> cells, const LayerPlace& place);
@@ -67,6 +71,10 @@ class LayerCells {
 struct StepLayers {
   std::vector<LayerName> names;
   std::vector<std::pair<const scene::Draw2*, std::shared_ptr<const LayerView>>> views;
+  // Where the frame makes its parts by itself (frame_parts.h): the nodes that do, as its FrameParts numbers them, which are
+  // this node's inputs in place of a node for each name; and by name, which of those makes it and where its words begin there.
+  std::vector<uint32_t> makers;
+  std::vector<std::pair<uint32_t, uint64_t>> made;
   std::shared_ptr<const LayerView> of(const scene::Draw2&) const;
   // The view of a content that `m` takes to pixels, and its parts among the names; `rest`: layer_cells. Null: the map is
   // none that a layer is read through.
@@ -106,12 +114,15 @@ struct FrameLayers {
   };
   std::vector<Step> steps;
   std::vector<std::shared_ptr<const scene::PictureContent>> contents;  // of all the layers, once each
+  // Where it was asked for: every part that is read, once, and what of it the frame reads, of a part's own place.
+  std::vector<std::pair<LayerName, LayerPlace>> windows;
   size_t parts() const;                                                // that its nodes read, those of two counted twice
 };
 // A function of the package, the frame and its size alone; null: no step reads a layer. `cells` and what `resources`
 // captures must outlive the views. `cut`: off for the tests, every layer is a draw among a step's others. `drawn`: the
-// contents that are drawn in the frame all the same.
+// contents that are drawn in the frame all the same. `windows`: the views read parts that hold only what this frame reads.
 std::shared_ptr<const FrameLayers> frame_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
-                                                const std::shared_ptr<LayerCells>& cells, bool cut = true, std::span<const ir::Hash> drawn = {});
+                                                const std::shared_ptr<LayerCells>& cells, bool cut = true, std::span<const ir::Hash> drawn = {},
+                                                bool windows = false);
 
 }  // namespace palladion::render::coverage2d
