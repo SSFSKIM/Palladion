@@ -259,7 +259,7 @@ std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, 
     r.smooth = c.device.samplerHandle({});
     r.glow_texel[0] = 1.f / float(grid[0]), r.glow_texel[1] = 1.f / float(grid[1]);
     r.glow_shift = U(std::countr_zero(d.cell));
-    const auto read = design_glow_read(d.cell);
+    const auto& read = design_glow_read(d.cell);
     std::memcpy(r.glow_read, read.data(), sizeof r.glow_read);
     r.flags |= kSpread;
   }
@@ -515,7 +515,7 @@ NodeRef add_finish_source(GraphBuilder& b, NodeRef light, const Finish& f) { ret
 
 NodeRef add_finish(GraphBuilder& b, NodeRef light, std::optional<NodeRef> source, std::optional<NodeRef> fixed, const Finish& f, const FinishFrame& frame,
                    const std::function<NodeRef(NodeRef)>& effects) {
-  if (f.none() && !fixed) return effects ? effects(light) : light;
+  if (f.none() && !fixed && !frame.above_white) return effects ? effects(light) : light;
   const auto node = [&](NodeRef over, U stages) {
     const bool first = stages & kLight, last = stages & kFilm, spreads = first && f.spreads(), grains = last && f.grain > 0;
     std::array<float, kValueCount> v{};
@@ -527,7 +527,7 @@ NodeRef add_finish(GraphBuilder& b, NodeRef light, std::optional<NodeRef> source
       std::ranges::copy(f.lights, v.begin() + kLights);
     }
     // Just under the step it breaks up: a colour of the output's own codes then keeps its code.
-    if (last) v[kGrain] = f.grain, v[kDither] = 0.9f / float((1u << frame.bits) - 1);
+    if (last && !f.none()) v[kGrain] = f.grain, v[kDither] = 0.9f / float((1u << frame.bits) - 1);
     return b.add(kFinish,
                  {Value::u32(stages), Value::boolean(spreads), Value::boolean(grains), Value::f32s(v), Value::u32(grains ? U(frame.grain_seed ^ frame.grain_seed >> 32) : 0),
                   Value::u32(last ? U(frame.output) : 0)},
@@ -603,21 +603,28 @@ abi::SpreadBlock design_spread(U width, U height, float bloom, float halation) {
   return d;
 }
 
-std::array<std::array<float, 4>, 16> design_glow_read(U px) {
-  std::array<std::array<float, 4>, 16> out{};
-  for (U i = 0; i < std::min(px, 16u); ++i) {
+using GlowReads = std::array<std::array<float, 4>, 16>;
+static GlowReads glow_reads(U px) {
+  GlowReads out{};
+  for (U i = 0; i < px; ++i) {
     // Between the centres of cells k and k + 1.
     const double at = (i + 0.5) / px - 0.5, k = std::floor(at), t = at - k;
     const double w[4] = {spline3(t + 1), spline3(t), spline3(1 - t), spline3(2 - t)};
-    const double square = w[0] + w[2] + 4 * w[3], cube = -w[0] + w[2] + 8 * w[3];
     const double l0 = std::round(256 * w[1] / (w[0] + w[1])), h0 = std::round(256 * w[3] / (w[2] + w[3]));
+    // Of the places about the spline's own, those that read the narrowest glow, wherever its light lies, most nearly as it does.
     double least = 1e9, low = 0, high = 0, second = 0;
-    for (int m = -16; m <= 16; ++m)
-      for (int n = -16; n <= 16; ++n) {
+    for (int m = -3; m <= 3; ++m)
+      for (int n = -3; n <= 3; ++n) {
         const double l = (l0 + m) / 256, h = (h0 + n) / 256;
         if (l < 0 || l > 1 || h < 0 || h > 1) continue;
-        const double b = (t + 1 - l) / (2 + h - l), a = 1 - b;
-        const double off = std::abs(a * (1 - l) + b * (1 - h) + 4 * b * h - square) + 0.004 * std::abs(-a * (1 - l) + b * (1 - h) + 8 * b * h - cube);
+        const double b = (t + 1 - l) / (2 + h - l), a = 1 - b;  // the two together lie at t
+        const double by[4] = {a * (1 - l) - w[0], a * l - w[1], b * (1 - h) - w[2], b * h - w[3]};
+        double off = 0;
+        for (int x = -12; x <= 12; ++x) {
+          double sum = 0;
+          for (int c = 0; c < 4; ++c) sum += by[c] * std::exp(-0.5 * std::pow((c - 1 - t - x * 0.25) / 1.2, 2));
+          off = std::max(off, std::abs(sum));
+        }
         if (off < least) least = off, low = k - 1 + l, high = k + 1 + h, second = b;
       }
     // From the first texel's edge, past the pad, and just past the 256th for a sampler that cuts off where others round.
@@ -625,6 +632,10 @@ std::array<std::array<float, 4>, 16> design_glow_read(U px) {
     out[i] = {float(low + from), float(high + from), float(second), 0};
   }
   return out;
+}
+const GlowReads& design_glow_read(U px) {
+  static const std::array<GlowReads, 4> all{glow_reads(2), glow_reads(4), glow_reads(8), glow_reads(16)};
+  return all.at(std::size_t(std::countr_zero(px)) - 1);
 }
 
 GrainScale design_grain(U height) {

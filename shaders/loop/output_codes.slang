@@ -29,45 +29,8 @@ uint srgbCode(float x) {
         if (x >= asfloat(kSrgbThreshold[c + s - 1u])) c += s;
     return c;
 }
-// ---- Light above white -----------------------------------------------------------------------------------------------
-//
-// How a screen whose brightest is `peak` times white shows light. Up to white nothing changes. What is brighter runs over a
-// little into the other channels, and then each channel bends towards the peak by itself: a flame goes from orange through
-// yellow to white, and paper to white. On an ordinary screen, whose peak is white, it ends there at once.
-//
-// In products and sums alone, each rounded, so that every device gives the same bits. The run-over is 0.035 over e^(-over / 40),
-// with (1 - over / 10240)^256 for the power; the bend is 1 + room d / (room + d), of what a channel has past white, d.
-float pastWhite(float x) { return x > 1.0 ? min(x, 65504.0) - 1.0 : 0.0; }  // 0 of a NaN
-float runOver(float over) {
-    float e = max(1.0 - over * (1.0 / 10240.0), 0.0);
-    [ForceUnroll] for (uint i = 0; i < 8u; ++i) e *= e;
-    return (0.035 * over) * e;
-}
-// 1 / b of a positive b, to a rounding or two: three steps from a guess by its bits.
-float inverseOf(float b) {
-    float r = asfloat(0x7EF311C3u - asuint(b));
-    [ForceUnroll] for (uint i = 0; i < 3u; ++i) r = r * (2.0 - b * r);
-    return r;
-}
-float3 shownLight(float3 light, float peak) {
-    const float over = max(max(pastWhite(light.x), pastWhite(light.y)), pastWhite(light.z));
-    if (over == 0.0) return light;
-    // From nothing where a channel is below it: a strong colour far above white is, once it is made more saturated.
-    const float more = runOver(over);
-    float3 x = float3(light.x > 0.0 ? light.x + more : more, light.y > 0.0 ? light.y + more : more, light.z > 0.0 ? light.z + more : more);
-    const float room = peak - 1.0;
-    if (room > 0.0)
-        [ForceUnroll] for (uint i = 0; i < 3u; ++i) {
-            const float d = pastWhite(x[i]);
-            if (d > 0.0) x[i] = 1.0 + (room * d) * inverseOf(room + d);
-        }
-    return x;
-}
-
-uint3 finalCode(float3 lin) {
-    const float3 l = shownLight(lin, 1.0);
-    return uint3(srgbCode(l.x), srgbCode(l.y), srgbCode(l.z));
-}
+uint3 finalCode(float3 lin) { return uint3(srgbCode(lin.x), srgbCode(lin.y), srgbCode(lin.z)); }
+// The R'G'B' a load of that RGBA8 texel gives: code / 255, rounded to nearest (N3's exact form of the conversion).
 float3 finalValue(float3 lin) {
     const uint3 c = finalCode(lin);
     return float3(unorm8Value(c.x), unorm8Value(c.y), unorm8Value(c.z));
@@ -196,10 +159,7 @@ float srgbValue(float x) {
     const uint i = uint(clamp(at, 0, kSrgbSegments - 1));
     return v * asfloat(kSrgbSegment[2u * i]) + asfloat(kSrgbSegment[2u * i + 1u]);
 }
-float3 encodedValue(float3 lin) {
-    const float3 l = shownLight(lin, 1.0);
-    return float3(srgbValue(l.x), srgbValue(l.y), srgbValue(l.z));
-}
+float3 encodedValue(float3 lin) { return float3(srgbValue(lin.x), srgbValue(lin.y), srgbValue(lin.z)); }
 float3 paddedEncoded<P : IPicture>(P picture, uint2 source, uint x, uint y) {
     return picture.encodedAt(min(uint2(x, y), source - 1u));
 }
@@ -254,19 +214,12 @@ float curveValue(OutputBlock o, float x) {
     const uint i = OUTPUT_SEGMENTS + 2u * uint(clamp(at, 0, asint(o.at(11u)) - 1));
     return v * o.at(i) + o.at(i + 1u);
 }
-// Light in the output's own primaries, so that a colour which only it can show is not taken for light above white.
-float3 outputLight(OutputBlock o, float3 lin) {
+float3 outputValue(OutputBlock o, float3 lin) {
     const float3 c = float3(finite(lin.x), finite(lin.y), finite(lin.z));
-    float3 l;
+    float3 v;
     [ForceUnroll]
-    for (uint i = 0; i < 3; ++i) l[i] = (c.x * o.at(3u * i) + c.y * o.at(3u * i + 1u)) + c.z * o.at(3u * i + 2u);
-    return l;
-}
-// `shown`: the picture has been bent towards the output's peak already (finish_picture.slang).
-float3 outputValue(OutputBlock o, float3 lin, bool shown = false) {
-    float3 l = outputLight(o, lin);
-    if (!shown) l = shownLight(l, o.at(9u));
-    return float3(curveValue(o, l.x), curveValue(o, l.y), curveValue(o, l.z));
+    for (uint i = 0; i < 3; ++i) v[i] = curveValue(o, (c.x * o.at(3u * i) + c.y * o.at(3u * i + 1u)) + c.z * o.at(3u * i + 2u));
+    return v;
 }
 
 #include "samples10.slang"

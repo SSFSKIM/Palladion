@@ -167,17 +167,32 @@ TEST(FinishGpu, EveryOutputCodesThePictureThatIsStored) {
   struct Extent2 {
     U width, height;
   };
+  // Beside sRGB, a picture that holds none has the same samples too.
+  for (const auto t : {ir::OutputTransform::Rec709, ir::OutputTransform::DisplayP3, ir::OutputTransform::Pq}) {
+    Light dim = picture(161, 97);
+    for (Rgb3& p : dim.px)
+      for (double& c : p) c = std::min(c, 1.0);
+    FinishShot s;
+    s.light = &dim;
+    s.frame.output = t;
+    s.prepare();
+    FinishRun& run = w.of({.wide = true});
+    const auto plain = run(s, OutputKind::Surface10);
+    s.frame.above_white = true;
+    EXPECT_TRUE(run(s, OutputKind::Surface10) == plain) << ir::name(t);
+  }
   for (const Extent2 e : {Extent2{161, 97}, Extent2{66, 302}, Extent2{1366, 48}}) {
     const Light l = picture(e.width, e.height);
-    for (int variant = 0; variant < 4; ++variant) {
+    for (int variant = 0; variant < 5; ++variant) {
       FinishShot s;
       s.light = &l;
       s.finish = everything();
       if (variant == 1) s.finish.bloom = s.finish.halation = 0;             // the picture's own place alone
       if (variant == 2) s.finish = {}, s.finish.bloom = 0.1f;               // no grain, no grade
       if (variant == 3) s.finish = {}, s.finish.grain = 0.02f;
+      if (variant == 4) s.finish = {}, s.frame.above_white = true;             // the bend alone
       s.frame.grain_seed = finish_seed(variant);
-      if (variant % 2 == 0) s.fixed = overlay(e.width, e.height);
+      if (variant % 2 == 0 && variant < 4) s.fixed = overlay(e.width, e.height);
       s.prepare();
       if (variant == 2) s.records = reference::records_of(e.width, e.height, reference::glowing(l, 0));
       const auto both = [&](const FinishOutputs& o, OutputKind k) {
@@ -224,12 +239,24 @@ TEST(FinishGpu, StartsFromNothingWithoutAJump) {
   FinishShot s;
   s.light = &l;
   s.prepare();
-  s.finished = false;
   FinishRun& run = w.of({});
-  const auto none = run(s, OutputKind::Rgba8);
-  s.finished = true;
-  EXPECT_TRUE(run(s, OutputKind::Rgba8) == none);
+  // A picture that can't hold light above white has nothing of it, and one that can but doesn't has the same bytes.
+  Light dim = l;
+  for (Rgb3& p : dim.px)
+    for (double& c : p) c = std::min(c, 1.0);
+  FinishShot plain;
+  plain.light = &dim;
+  plain.prepare();
+  const auto bytes = run(plain, OutputKind::Rgba8);
   for (const std::string& id : run.ran) EXPECT_TRUE(id.find("finish") == std::string::npos) << id;
+  plain.frame.above_white = true;
+  EXPECT_TRUE(run(plain, OutputKind::Rgba8) == bytes);
+  // One that does shows the bend alone.
+  s.frame.above_white = true;
+  const auto none = run(s, OutputKind::Rgba8);
+  const Light want = reference::finished(l, {}, {}, {}, s.frame), got = w.light(s);
+  EXPECT_LE(most(want, got).codes, 0.1);
+  EXPECT_FALSE(none == bytes);
   int far = 0;
   const auto near = [&](const char* what, const Finish& f) {
     s.finish = f;
@@ -302,7 +329,7 @@ TEST(FinishGpu, ALightThatMovesByPartsOfAPixelTakesItsGlowWithIt) {
   World w{*dev, {}};
   // `places` of the light; the glow about it, in codes, and how much it changes: over all of them, and from each to the next.
   struct Change {
-    double all = 0, next = 0;
+    double all = 0, next = 0, far = 0;  // the most, from one to the next, and how far from the light the most is, px
   };
   const auto change = [&](U height, const Lamp& lamp, const Glow& g, const std::vector<std::array<double, 2>>& places, bool own_source) {
     const U width = 400;
@@ -327,17 +354,20 @@ TEST(FinishGpu, ALightThatMovesByPartsOfAPixelTakesItsGlowWithIt) {
       if (!own_source) s.records = reference::records_of(width, height, px);
       s.prepare();
       const Light glow = w.light(s);
-      std::vector<double> codes;
+      std::vector<double> codes, away;
       for (int j = -40; j <= 40; ++j)
         for (int i = -40; i <= 40; ++i) {
           // Its own light is not its glow.
           if (own_source && std::hypot(i, j) < lamp.size / 2 + 6) continue;
-          for (std::size_t c = 0; c < 2; ++c) codes.push_back(255 * reference::encode(sampled(glow, x + i, y + j, c)));
+          for (std::size_t c = 0; c < 2; ++c) codes.push_back(255 * reference::encode(sampled(glow, x + i, y + j, c))), away.push_back(std::hypot(i, j));
         }
       if (low.empty()) low = high = codes;
       else
         for (std::size_t i = 0; i < codes.size(); ++i) out.next = std::max(out.next, std::abs(codes[i] - last[i]));
-      for (std::size_t i = 0; i < codes.size(); ++i) low[i] = std::min(low[i], codes[i]), high[i] = std::max(high[i], codes[i]), out.all = std::max(out.all, high[i] - low[i]);
+      for (std::size_t i = 0; i < codes.size(); ++i) {
+        low[i] = std::min(low[i], codes[i]), high[i] = std::max(high[i], codes[i]);
+        if (high[i] - low[i] > out.all) out.all = high[i] - low[i], out.far = away[i];
+      }
       last = codes;
     }
     return out;
@@ -352,7 +382,7 @@ TEST(FinishGpu, ALightThatMovesByPartsOfAPixelTakesItsGlowWithIt) {
     for (const Lamp lamp : {Lamp{1, 12}, Lamp{1, 70}, Lamp{3, 12}, Lamp{3, 70}})
       for (const Glow& g : kGlows) {
         const Change a = change(height, lamp, g, walk(height, 14, 0.59), false);
-        std::printf("[finish] %4u lines, a light of %.0f px at %.0f, bloom %.2f from %.2f: its glow changes by %.2f of 255\n", height, lamp.size, lamp.light, g.bloom, g.from, a.all);
+        std::printf("[finish] %4u lines, a light of %.0f px at %.0f, bloom %.2f from %.2f: its glow changes by %.2f of 255, %.0f px from it\n", height, lamp.size, lamp.light, g.bloom, g.from, a.all, a.far);
         if (height >= 1080) EXPECT_LE(a.all, 1.0);
       }
   for (const Glow& g : kGlows) {

@@ -5,7 +5,6 @@
 #include <functional>
 #include <thread>
 
-#include "output_reference.h"
 #include "palladion/render/loop/outputs.h"
 
 namespace palladion::render::loop::reference {
@@ -51,6 +50,17 @@ double bend(int degree, double x) { return slope(degree - 1, x + 0.5) - slope(de
 int over(int n, int by) { return (n + by - 1) / by; }
 
 constexpr double kTint[3] = {1.0, 0.22, 0.04};
+
+// Light above white on a screen whose brightest is `peak` times white.
+Rgb3 shown(Rgb3 light, double peak) {
+  const double over = std::max({light[0], light[1], light[2]}) - 1, room = peak - 1;
+  if (over <= 0) return light;
+  for (double& x : light) {
+    x = std::max(x, 0.0) + 0.035 * over * std::exp(-over / 40);
+    if (x > 1) x = room > 0 ? 1 + room * (1 - 1 / (1 + (x - 1) / room)) : 1;
+  }
+  return light;
+}
 
 double inside(double x, double extent, double width) { return 0.5 * (std::erf(x / width / std::sqrt(2.0)) + std::erf((extent - x) / width / std::sqrt(2.0))); }
 
@@ -383,7 +393,7 @@ Light finished(const Light& light, const Light& glow, const std::vector<U>& fixe
       for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 3; ++j) own[std::size_t(i)] += to[i][j] * v[std::size_t(j)];
       if (std::max({own[0], own[1], own[2]}) > 1 + 1e-6) {
-        own = exact_shown(own, peak);
+        own = shown(own, peak);
         // Back, by Cramer's rule.
         const auto det = [](const double (&m)[3][3]) {
           return m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
@@ -402,7 +412,8 @@ Light finished(const Light& light, const Light& glow, const std::vector<U>& fixe
         for (std::size_t c = 0; c < 3; ++c) e[c] += 0.8 * double(f.grain) * (0.35 + 2.6 * mean * (1 - mean)) * g[c];
       }
       const float place = float(x) * 0.06711056f + float(y) * 0.00583715f, w = 52.9829189f * (place - std::floor(place));
-      for (double& c : e) c += 0.9 / double((1u << frame.bits) - 1) * (double(w - std::floor(w)) - 0.5);
+      if (!f.none())
+        for (double& c : e) c += 0.9 / double((1u << frame.bits) - 1) * (double(w - std::floor(w)) - 0.5);
       if (!fixed.empty()) {
         const U* r = &fixed[4 * (std::size_t(y) * light.width + x)];
         const double o[3] = {half_value(r[0] & 0xffff), half_value(r[0] >> 16), half_value(r[1] & 0xffff)}, a = half_value(r[1] >> 16);

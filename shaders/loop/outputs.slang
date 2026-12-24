@@ -40,7 +40,7 @@
 typedef uint64_t PictureWord;
 struct Texels {
     Finish finish;
-    float4 at(uint2 xy) { return float4(finished(finish, xy), -1.0); }
+    float3 at(uint2 xy) { return finished(finish, xy); }
 };
 Texels texelsOf(PictureWord w) {
     const Texels t = { *(Finish*)w };
@@ -51,7 +51,7 @@ Texels texelsOf(PictureWord w) {
 typedef DescriptorHandle<Texture2D<float4>> PictureWord;
 struct Texels {
     PictureWord texture;
-    float4 at(uint2 xy) { return texture.Load(int3(int2(xy), 0)); }
+    float3 at(uint2 xy) { return texture.Load(int3(int2(xy), 0)).rgb; }
 };
 Texels texelsOf(PictureWord w) {
     const Texels t = { w };
@@ -60,20 +60,16 @@ Texels texelsOf(PictureWord w) {
 #endif
 struct Stored : IPicture {
     Texels texels;
-    float3 linearAt(uint2 xy) { return texels.at(xy).rgb; }
+    float3 linearAt(uint2 xy) { return texels.at(xy); }
     float3 valueAt(uint2 xy) { return finalValue(linearAt(xy)); }
     float3 encodedAt(uint2 xy) { return encodedValue(linearAt(xy)); }
 };
 struct StoredWide : IPicture {
     Texels texels;
     OutputBlock output;
-    float3 linearAt(uint2 xy) { return texels.at(xy).rgb; }
+    float3 linearAt(uint2 xy) { return texels.at(xy); }
     float3 valueAt(uint2 xy) { return float3(0); }  // no conversion to 10 bits asks for it
-    // The fourth number of a finished picture is below 0: its light has been bent towards this output's peak (finish.h).
-    float3 encodedAt(uint2 xy) {
-        const float4 t = texels.at(xy);
-        return outputValue(output, t.rgb, t.a < 0.0);
-    }
+    float3 encodedAt(uint2 xy) { return outputValue(output, linearAt(xy)); }
 };
 
 // ---- RGBA8 into Readback memory -----------------------------------------------------------------------------------

@@ -4,7 +4,7 @@
 // In this order. The light half: bloom and halation, then the grade. The film half: the bend towards the screen's peak, grain,
 // what is fixed to the frame. Between the two an author's effects may stand, and then each half is a pass of its own.
 //
-// Included after output_codes.slang. Everything a pass reads is behind one address, `Finish`, which its record callback writes.
+// Everything a pass reads is behind one address, `Finish`, which its record callback writes.
 #include "palladion/glow_source.slang"
 #include "../regions/overlay_record.slang"
 
@@ -106,6 +106,22 @@ float3 turned(float4 rows[3], float3 v) {
     return l;
 }
 
+// How a screen whose brightest is `peak` times white shows light above white: up to white nothing changes. What is brighter runs
+// over a little into the other channels, and then each channel bends towards the peak by itself: a flame goes from orange
+// through yellow to white, and paper to white. A channel below nothing, as a strong colour's is once it is more saturated,
+// starts from nothing. In the output's own primaries, so that a colour which only they can show is not taken for light above
+// white.
+float3 shownLight(float3 light, float peak) {
+    const float over = min(max(max(light.x, light.y), light.z), 65504.0) - 1.0;
+    if (!(over > 0.0)) return light;
+    const float3 past = max(light, 0.0) + 0.035 * over * exp2(over * (-1.4426950409 / 40.0)) - 1.0;
+    const float room = peak - 1.0;
+    // A screen whose peak is white shows nothing past it, and what is fixed to the frame lies over what is shown.
+    if (!(room > 0.0)) return 1.0 + min(past, 0.0);
+    return 1.0 + float3(past.x > 0.0 ? room * past.x / (room + past.x) : past.x, past.y > 0.0 ? room * past.y / (room + past.y) : past.y,
+                        past.z > 0.0 ? room * past.z / (room + past.z) : past.z);
+}
+
 // The light a pixel is finished to, display-linear in sRGB's primaries.
 float3 finishedLight(Finish f, uint2 xy) {
     float3 x = f.picture.Load(int3(int2(xy), 0)).rgb;
@@ -120,10 +136,10 @@ float3 finishedLight(Finish f, uint2 xy) {
     if ((f.flags & FINISH_FILM) == 0u) return x;
 
     if (any(x > 1.0)) {
-        // A screen whose peak is white shows nothing past it, and what is fixed to the frame lies over what is shown.
-        if ((f.flags & FINISH_WIDE) != 0u) x = turned(f.fromOutput, min(shownLight(turned(f.toOutput, x), f.peak), f.peak));
-        else x = min(shownLight(x, f.peak), f.peak);
+        if ((f.flags & FINISH_WIDE) != 0u) x = turned(f.fromOutput, shownLight(turned(f.toOutput, x), f.peak));
+        else x = shownLight(x, f.peak);
     }
+    if (f.grain == nullptr && f.dither == 0.0 && f.overlay == nullptr) return x;
     float3 e = encodeLight(x);
     if (f.grain != nullptr) {
         const float l = clamp((e.x + e.y + e.z) * (1.0 / 3.0), 0.0, 1.0);

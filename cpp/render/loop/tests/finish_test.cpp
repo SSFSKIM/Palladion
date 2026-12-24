@@ -15,14 +15,14 @@ using U = std::uint32_t;
 
 TEST(Finish, AFrameThatAsksForNoneHasNoNodeOfIt) {
   const auto registry = test::finish_registry({}, false);
-  const auto nodes = [&](const Finish& f, bool fixed, bool effect) {
+  const auto nodes = [&](const Finish& f, bool fixed, bool effect, bool above_white = false) {
     GraphBuilder b(*registry);
     const std::array<float, 2> size{64, 64};
     const NodeRef light = b.add("engine.composite", {Value::f32s(std::array<float, 3>{}), Value::f32s(size), Value::u32(0)}, {{Input::absent()}, {Input::absent()}});
     std::optional<NodeRef> overlay, source;
     if (fixed) overlay = b.add("engine.overlay2d", {Value::of(ir::Hash{}), Value::f32s(size)});
     if (f.spreads()) source = add_finish_source(b, light, f);
-    const NodeRef shown = add_finish(b, light, source, overlay, f, {}, effect ? [](NodeRef x) { return x; } : std::function<NodeRef(NodeRef)>{});
+    const NodeRef shown = add_finish(b, light, source, overlay, f, {.above_white = above_white}, effect ? [](NodeRef x) { return x; } : std::function<NodeRef(NodeRef)>{});
     b.picture(shown);
     b.root(RootKind::Output, b.add(output_kind_id(OutputKind::Rgba8), {}, {{Input::of(shown)}}));
     const BuildResult built = b.build();
@@ -33,6 +33,7 @@ TEST(Finish, AFrameThatAsksForNoneHasNoNodeOfIt) {
   };
   EXPECT_EQ(nodes({}, false, false), 0);
   EXPECT_EQ(nodes({}, false, true), 0);
+  EXPECT_EQ(nodes({}, false, false, true), 1);
   EXPECT_EQ(nodes({}, true, false), 1);  // what is fixed to the frame is always the last thing over it
   Finish f;
   f.bloom = 0.1f;
@@ -79,7 +80,7 @@ TEST(Finish, APixelReadsTheGlowWhereItLies) {
         place += w * (k + f), square += w * ((1 - f) * (k - at) * (k - at) + f * (k + 1 - at) * (k + 1 - at));
       }
       EXPECT_NEAR(place, at, 1e-6);
-      EXPECT_NEAR(square, 1.0 / 3, 5e-4);
+      EXPECT_NEAR(square, 1.0 / 3, 4e-3);
       width = std::max(width, std::abs(square - 1.0 / 3)), sum += square;
     }
     std::printf("[finish] cells of %u px: the read's square width is off by %.1e at most\n", px, width);

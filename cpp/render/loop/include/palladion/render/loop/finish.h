@@ -14,8 +14,10 @@
 // lens: of the picture's own light, what is above the level. Past the frame's edge there is no light, and what would have come
 // from there is taken as bright as the widest spread is near it.
 //
-// A frame that asks for no finish has none of these nodes. One that does has the picture finished where the output codes it: a
-// fused form for each output kind, whose bytes are those of the finish stored and then coded.
+// The bend is a part of the output's conversion, and a picture that can hold light above white has it whether or not a finish is
+// asked for (FinishFrame::above_white). One that can't, and asks for none, has none of these nodes: its bytes and its time are
+// what they were. A picture with one is finished where the output codes it: a fused form for each output kind, whose bytes are
+// those of the finish stored and then coded.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -43,7 +45,7 @@ struct Finish {
 
   bool spreads() const { return bloom > 0 || halation > 0; }
   bool grades() const { return contrast != 1 || saturation != 1 || shadows != std::array<float, 3>{} || lights != std::array<float, 3>{}; }
-  /// Whether it changes nothing: then a frame has no finish at all, and its bytes and time are those of none.
+  /// Whether it changes nothing.
   bool none() const { return !spreads() && !grades() && !(grain > 0); }
   bool operator==(const Finish&) const = default;
 };
@@ -52,6 +54,7 @@ struct Finish {
 struct FinishFrame {
   std::uint64_t grain_seed = 0;  // of the frame's own time (finish_seed)
   ir::OutputTransform output = ir::OutputTransform::Srgb;
+  bool above_white = false;      // whether the picture itself can hold light above white: layers in the world, lights, glows
   std::uint32_t bits = 8;        // of the output's samples: what is too fine for them is spread among neighbours, or it shows as bands
 };
 /// The grain of a frame at `time` (Flicks) of a film whose author chose `seed`.
@@ -123,11 +126,11 @@ static_assert(sizeof(FinishRow) == 496);
 
 /// The spread of a picture of this extent.
 abi::SpreadBlock design_spread(std::uint32_t width, std::uint32_t height, float bloom, float halation);
-/// How the pixels of a cell of `px` px (16 at most) read the glow's grid along an axis, by a cubic spline in two of the sampler's
+/// How the pixels of a cell of `px` px (2, 4, 8 or 16) read the glow's grid along an axis, by a cubic spline in two of the sampler's
 /// reads: where each lies, in cells from the first of the pixel's own cell, and what the second counts for. A sampler places a
 /// read in 256ths of a cell, which alone would shake the glow of a light that moves: so both lie on one, and are chosen with their
-/// weight so that together they have the spline's place exactly and its width as nearly as can be.
-std::array<std::array<float, 4>, 16> design_glow_read(std::uint32_t px);
+/// weight so that together they have the spline's place exactly and read a glow as nearly as it does as can be.
+const std::array<std::array<float, 4>, 16>& design_glow_read(std::uint32_t px);
 /// The gain that makes the grain as strong at every size of the picture, and the cells of its noise in a pixel.
 struct GrainScale {
   float cells, gain;

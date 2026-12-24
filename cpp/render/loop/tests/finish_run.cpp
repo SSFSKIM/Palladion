@@ -89,9 +89,10 @@ int main(int argc, char** argv) try {
     arms.push_back({"spread alone", part, true});
     part = f, part.bloom = part.halation = 0;
     arms.push_back({"grade and grain", part, true});
+    arms.push_back({"the bend alone", {}, true});
     for (int lap = -2; lap < laps; ++lap)
       for (const Arm& a : arms) {
-        shot.finish = a.finish, shot.finished = a.finished;
+        shot.finish = a.finish, shot.finished = a.finished, shot.frame.above_white = true;
         test::FinishTimes t;
         run(shot, wide ? graph::OutputKind::Surface10 : graph::OutputKind::Surface, {.timed = true, .each = true}, &t);
         if (lap < 0) continue;
