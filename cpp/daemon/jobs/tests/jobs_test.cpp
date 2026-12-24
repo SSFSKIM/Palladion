@@ -24,6 +24,7 @@
 #include "frame_keys.h"
 #include "jobs_fixture.h"
 #include "mixed.h"
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/graph/key.h"
 #include "palladion/ir/keys.h"
 #include "palladion/scene/frame_program.h"
