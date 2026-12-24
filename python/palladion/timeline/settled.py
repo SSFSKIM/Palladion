@@ -17,7 +17,7 @@ from palladion import expr as X
 from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
 from palladion.mobject.handle import settling
-from palladion.mobject.frame import Frame, add, affine_vector, inverse, linear_of, matmul3, mul
+from palladion.mobject.frame import Frame, add, affine_vector, inverse, linear_of, matmul3, mul, stand_plain
 from palladion.mobject.membership import owner_of, reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
@@ -61,7 +61,8 @@ def _own(h, t):
         return linear_of(node)[row, col]
     held = {p: node.base(p) for p in TRANSFORM}
     try:
-        node.translation, node.rotation, node.angle, node.scale = (0., 0., 0.), (0., 0., 0., 1.), 0., (1., 1., 1.)
+        node.translation = (0., 0., 0.)
+        stand_plain(node)
         return plain_reads._box_component(h, t.channel, t.component)
     finally:
         for p, v in held.items():

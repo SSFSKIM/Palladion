@@ -548,6 +548,11 @@ def solid(node) -> bool:
     return node.KIND == fb.NodeKind.Surface or any(solid(c) for c in node.children)
 
 
+def stand_plain(node) -> None:
+    """Leaves the node no turn, lean or size of its own."""
+    _set_linear(node, _UNTURNED, 0.0, _UPRIGHT, (1.0, 1.0, 1.0))
+
+
 def tilted(node) -> bool:
     """Whether the node's own turn, as authored, is not one about OUT."""
     return any(not _is(c, 0.0) for c in node.current("rotation")[:2])
@@ -1015,7 +1020,7 @@ def edit(node, L, about, v) -> None:
     Frame(node).edit(L, about, v)
 
 
-__all__ = ["Frame", "Hull", "Placed", "Turned", "add", "add_column", "affine_vector", "along_axes", "authored", "box_under",
-           "direction_turn", "edit", "edit_live", "even", "frame_of", "in_plane", "inverse", "is_live", "lengthens", "less", "linear_of",
+__all__ = ["Frame", "Hull", "Placed", "Turned", "add", "add_column", "affine_vector", "along_axes", "authored", "box_under", "carried",
+           "direction_turn", "edit", "edit_live", "even", "frame_of", "in_plane", "inverse", "is_live", "leans", "lengthens", "less", "linear_of",
            "live_box", "map_live", "map_points", "map_rows", "mapped_vector", "matmul3", "matrix", "matrix_quaternion", "moved_place", "mul",
-           "multiplied", "numbers", "parts", "quaternion_matrix", "solid", "taken_in", "tilted", "tilts", "turned", "turned_box", "unrounded"]
+           "multiplied", "numbers", "parts", "quaternion_matrix", "solid", "stand_plain", "taken_in", "tilted", "tilts", "turned", "turned_box", "unrounded"]

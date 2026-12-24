@@ -218,12 +218,13 @@ def test_copy_deepcopy_follows_the_scene_placed_contract() -> None:
     assert both[0] is both[1] and np.allclose(both[0].get_center(), p.get_center())
 
 
-def test_a_copy_whose_composed_transform_shears_says_so() -> None:
+def test_a_copy_of_what_its_owners_make_lean_stands_where_it_is_drawn() -> None:
     p = tri("p")
     inner = InWorld(p).rotate(0.5)
     InWorld(inner).stretch(3, 0, about_point=ORIGIN)
-    with pytest.raises(TypeError, match="composed transform.*shear.*copy the outer owner"):
-        inner.copy()
+    copy = inner.copy()
+    assert copy.node.parent is None and copy.node.skew[0] != 0
+    assert np.allclose(copy.submobjects[0].points, p.points)
 
 
 @pytest.mark.parametrize("order", ["member first", "owner first"])

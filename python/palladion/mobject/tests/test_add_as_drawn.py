@@ -334,12 +334,14 @@ def _tree(*nodes) -> list:
     return [(n.parent, list(n.children)) for n in nodes]
 
 
-def test_a_refusal_of_one_piece_leaves_every_piece_as_it_was() -> None:
-    # The text's turn under the card's stretch is a shear its node cannot hold: refused
-    # after the square was converted, which is undone with the membership.
+def test_a_refusal_of_one_piece_leaves_every_piece_as_it_was(monkeypatch) -> None:
+    # The text is refused after the square was converted, which is undone with the membership.
     from palladion.geometry import Square
     from palladion.mobject import RecordedBoxes, using_measure_provider
     from palladion.text import Text
+
+    def refused(*_):
+        raise TypeError("not this one")
 
     with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
         g = VGroup()
@@ -348,8 +350,9 @@ def test_a_refusal_of_one_piece_leaves_every_piece_as_it_was() -> None:
         sq = Square().move_to(RIGHT)
         t = Text("x")
         t.node.angle = PI / 4
+        monkeypatch.setattr(Text, "_affine_own", refused)
         pts, props, tprops = sq.points.copy(), authored_props(sq.node), authored_props(t.node)
-        with pytest.raises(TypeError, match="shear"):
+        with pytest.raises(TypeError, match="not this one"):
             add_as_drawn(g, sq, t)
         assert g.submobjects == [] and sq.node.parent is None and t.node.parent is None
         assert np.array_equal(sq.points, pts) and authored_props(sq.node) == props and authored_props(t.node) == tprops

@@ -240,6 +240,8 @@ def power_under(lamp: N.Light, power: AimedPower) -> tuple:
     while n is not None:
         if any(c.prop is N.Node.scale for c in n._clips) or any(isinstance(v, Expr) and v.has_time for v in n.base("scale")):
             refuse("changes its scale")
+        if n.clips("skew") or any(isinstance(v, Expr) or v for v in n.base("skew")):
+            refuse("leans")
         try:
             x, y, z = (abs(float(start.component(n, N.P.Scale, k))) for k in range(3))
         except _Unknown:

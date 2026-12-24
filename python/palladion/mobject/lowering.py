@@ -463,7 +463,9 @@ def _base_frame(node):
     """`(W, t)`, `node`'s world transform as its authored bases place it (beneath any
     clips), each None where a base it needs is not a number: `W` the linear part, `t`
     the translation."""
-    from .frame import authored, quaternion_matrix
+    from palladion.core.properties import LINEAR, linear_part
+
+    from .frame import authored
 
     path = []
     while node is not None:
@@ -471,21 +473,18 @@ def _base_frame(node):
         node = node.parent
     W, t = np.identity(3), np.zeros(3)
     for n in reversed(path):
-        lin = [authored(n, name) for name in ("rotation", "angle", "scale")]
+        lin = [authored(n, name) for name in LINEAR]
         if any(isinstance(x, FromCurrent) for x in lin):
             return None, None
-        q, ang, sc = ([fold(c) for c in lin[0]], fold(lin[1] if not isinstance(lin[1], (tuple, list)) else lin[1][0]),
-                      [fold(c) for c in lin[2]])
-        if not all(isinstance(c, (int, float)) for c in (*q, ang, *sc)):
+        q, ang, lean, sc = ([fold(c) for c in (x if isinstance(x, (tuple, list)) else (x,))] for x in lin)
+        if not all(isinstance(c, (int, float)) for c in (*q, *ang, *lean, *sc)):
             return None, None
         tr = authored(n, "translation")
         if t is not None:
             tv = None if isinstance(tr, FromCurrent) else [fold(c) for c in tr]
             t = (t + W @ np.array(tv, dtype=float)) if tv is not None and all(
                 isinstance(c, (int, float)) for c in tv) else None
-        c, s_ = math.cos(ang), math.sin(ang)
-        L = quaternion_matrix(q) @ np.array([[c, -s_, 0.0], [s_, c, 0.0], [0.0, 0.0, 1.0]]) @ np.diag(sc)
-        W = W @ L
+        W = W @ np.array(linear_part(q, ang[0], lean, sc))
     return W, t
 
 
