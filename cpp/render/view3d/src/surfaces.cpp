@@ -192,6 +192,10 @@ void register_surfaces_kind(Registry& r) {
   const auto texture = [](const char* name, gpu::Format format, const char* defined_by) {
     return Component{name, gpu::SlotKind::Texture, format, gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc, 0, gpu::Memory::Scratch, defined_by};
   };
+  // `rest` lies in the order that the GPU's threads come in, which differs from run to run. So a form that keeps something
+  // under Surface::index declares graph::Form::lies_as_inputs, and nothing kept from frame to frame may hold such an index
+  // without the surfaces themselves beside it, as the sky's key views do. Lamps' shares or a still view that are to be kept
+  // some day need places that follow from the picture alone first.
   require(r.add_form({kSurfacesForm,
                       {texture("k", gpu::Format::RG32Uint, ""), texture("s", gpu::Format::RG32Uint, "k"), texture("more", gpu::Format::R32Uint, "k"),
                        {"rest", gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, 16, gpu::Memory::Scratch, "k"}},

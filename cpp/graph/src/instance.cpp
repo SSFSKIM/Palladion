@@ -3613,9 +3613,10 @@ class Build {
       const bool root = P.products[site.index].root && !held;
       // A recycled product's slot is never kept (no root is recycled): its storage serves the group's next product, so
       // what a retry would carry is no longer this one's. The retry draws the group again from its first step.
-      // Nor is one that names other products' structures: a retry may make those anew, and this is made again over them.
+      // Nor is one that names other products' structures, or whose records lie as another's do: a retry may make those
+      // anew, and this is made again over them.
       const Form* form = ctx_.registry->form(P.products[site.index].form);
-      if (form && form->names_inputs) continue;
+      if (form && (form->names_inputs || form->lies_as_inputs)) continue;
       d.kept = d.carried || root || (!member.count(s) && site.last_segment >= 0 && site.last_segment < last_seg);
     }
     for (std::uint32_t w : u.works) {

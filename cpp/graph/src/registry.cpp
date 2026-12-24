@@ -86,6 +86,7 @@ class Item {
     for (std::size_t k = 0; k < f.components.size(); ++k)
       if (const std::string& by = f.components[k].defined_by; !by.empty()) u32(std::uint32_t(k)).text(by);
     if (f.names_inputs) u32(~0u).text("names inputs");
+    if (f.lies_as_inputs) u32(~0u).text("lies as inputs");
     return *this;
   }
   Item& raster(const Raster& r) {
