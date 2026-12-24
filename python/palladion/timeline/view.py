@@ -234,12 +234,15 @@ def _no_reads_of(scene, root: Node, g: Node) -> None:
     the scene's nodes or the group hold. The SDK frames reads of camera content at the group
     itself (`_choose_frames`), after this."""
     zoom = ("property", PropertyId.Scale, 0)
+
+    def named(o) -> bool:
+        return o.node is g and (o.channel, o.property, o.component) != zoom or o.frame is g
+
+    each = [(n, _exprs_of(n)) for n in [*_subtree(root), g]]
+    if not any(map(named, X.reads_in([e for _, exprs in each for e in exprs]))):
+        return
     seen: set[int] = set()
-    for n in [*_subtree(root), g]:
-        values = list(n.stated_properties().values())
-        values += [v for k, v in vars(n).items() if not k.startswith("_") and k not in ("parent", "children")]
-        values += [(c.start, c.end, c.rate, c.expr, c.spring) for c in n.clips()]
-        stack = _exprs(values, [])
+    for n, stack in each:  # which node it is, for the message
         while stack:
             e = stack.pop()
             if id(e) in seen:
@@ -247,7 +250,7 @@ def _no_reads_of(scene, root: Node, g: Node) -> None:
             seen.add(id(e))
             if e.op == ExprOp.Read:
                 o = e.owner
-                if (o.node is g and (o.channel, o.property, o.component) != zoom) or o.frame is g:
+                if named(o):
                     what = "framed at it" if o.node is not g else f"its {o.channel}"
                     raise NotImplementedError(
                         f"{_name(n)} reads the 2D camera's view group ({what}), which only the camera's own reads may "
@@ -593,33 +596,45 @@ def _choose_frames(root: Node, g: Node) -> None:
     _replace_reads(root, leaf)
 
 
+def _held(n: Node) -> list:
+    """A node's geometry and layout members (`points`, `layout_item`, ...), by name."""
+    return [(k, v) for k, v in vars(n).items() if not k.startswith("_") and k not in ("parent", "children")]
+
+
+def _fields(c) -> tuple:
+    return c.start, c.end, c.rate, c.expr, c.spring
+
+
+def _exprs_of(n: Node) -> list:
+    """The expressions in any value `n` holds: its properties, geometry, layout members and clips."""
+    return _exprs([list(n.stated_properties().values()), [v for _, v in _held(n)], [_fields(c) for c in n.clips()]], [])
+
+
 def _replace_reads(root: Node, leaf) -> None:
     """Each read in any value the nodes under `root` hold (their properties, geometry,
     layout members and clips) replaced by `leaf(read)` where that is not None."""
-    new: dict[int, X.Expr] = {}
+    nodes = _subtree(root)
+    exprs = list({id(e): e for n in nodes for e in _exprs_of(n)}.values())  # at once: what they share is walked once
+    new = {id(e): r for e, r in zip(exprs, X.replace_leaves(exprs, leaf), strict=True) if r is not e}
+    if not new:
+        return
 
     def chosen(v):
-        exprs = [e for e in _exprs(v, []) if id(e) not in new]
-        if exprs:
-            for e, r in zip(exprs, X.replace_leaves(exprs, leaf), strict=True):
-                new[id(e)] = r
         return _mapped(v, new)
 
-    for n in _subtree(root):
+    for n in nodes:
         props = n.stated_properties()
         framed = {name: chosen(v) for name, v in props.items()}
         if any(framed[k] is not props[k] for k in props):
             n.replace_stated_properties(framed)
-        for attr, v in list(vars(n).items()):  # its geometry and layout members (`points`, `layout_item`, ...)
-            if attr.startswith("_") or attr in ("parent", "children"):
-                continue
+        for attr, v in _held(n):
             nv = chosen(v)
             if nv is not v:
                 setattr(n, attr, nv)
         for c in n.clips():
-            fields = (c.start, c.end, c.rate, c.expr, c.spring)
-            nv = chosen(fields)
-            if nv is not fields:
+            was = _fields(c)
+            nv = chosen(was)
+            if nv is not was:
                 c.start, c.end, c.rate, c.expr, c.spring = nv
     # A layout pose's values are not reached: the core has no public read of a scene's poses,
     # and nothing the SDK writes into one reads a place (a rate, lengths).
