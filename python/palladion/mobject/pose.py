@@ -22,7 +22,8 @@ from palladion.timeline.animation import Change
 from .frame import _decompose, add, is_live, less, matmul3, matrix, mul, quaternion_matrix
 from .values import fold, is_expr
 
-PARTS = "translation", "rotation", "angle", "scale"
+PARTS = "translation", "rotation", "angle", "skew", "scale"
+LINEAR = PARTS[1:]
 _UNTURNED = (0.0, 0.0, 0.0, 1.0)
 _NEAR = 1e-6
 
@@ -56,15 +57,21 @@ def taken(h) -> Pose:
         raise TypeError(f"the placement of {h._real!r} is what it is on a line of the script: write "
                         "`home = mob.placement` there, then `mob.animate.set(placement=home)`")
     middle = h.get_center()  # refused here where what the plays did to it is not known
-    state = plain_reads.HOOK[0]
     parts = []
     with plain_reads.Off():
         carriers = h._carriers()
         for m in carriers:
-            shown = m if state is None else state.state(m)
-            at = {p: _numbers(shown.node.base(p)) for p in PARTS}
+            at = {p: _numbers(_now(m).node.base(p)) for p in PARTS}
             parts.append(_Part(m, _outline(m), at, _middle(m, at, middle, alone=len(carriers) == 1)))
     return Pose(h, parts, call_site())
+
+
+def _now(m):
+    """`m` as the plays so far have left it."""
+    from palladion.mobject import plain_reads
+
+    state = plain_reads.HOOK[0]
+    return m if state is None else state.state(m)
 
 
 def _numbers(v) -> tuple:
@@ -86,21 +93,25 @@ def _middle(m, at, middle, *, alone: bool) -> tuple:
     from .membership import owner_of
 
     outline = _outline(m)
+    if is_live(*(v for p in LINEAR for v in at[p])):
+        return 0.0, 0.0, 0.0
     if alone and isinstance(outline, np.ndarray) and outline.dtype != object and len(outline):
         return tuple(float(v) for v in (outline.min(axis=0) + outline.max(axis=0)) / 2)
-    if owner_of(m) is not None or is_live(*middle, *(v for p in PARTS for v in at[p])) or not all(at["scale"]):
+    if owner_of(m) is not None or is_live(*middle, *at["translation"]) or not all(at["scale"]):
         return 0.0, 0.0, 0.0
     M = np.asarray(_linear(at), dtype=float)
     return tuple(float(v) for v in np.linalg.solve(M, np.asarray(middle, dtype=float) - np.array(at["translation"], dtype=float)))
 
 
 def _linear(at) -> np.ndarray:
-    """The matrix of a turn and a size, numbers or values."""
-    q, (a,), s = at["rotation"], at["angle"], at["scale"]
+    """The matrix of a turn, a lean and a size, numbers or values."""
+    q, (a,), (xy, xz, yz), s = at["rotation"], at["angle"], at["skew"], at["scale"]
     c, n = (X.cos(a), X.sin(a)) if is_expr(a) else (math.cos(a), math.sin(a))
     M = np.array([[c, mul(-1.0, n), 0.0], [n, c, 0.0], [0.0, 0.0, 1.0]], dtype=object)
     if is_live(*q) or any(q[:3]):
         M = matmul3(matrix(q) if is_live(*q) else quaternion_matrix(q), M)
+    if is_live(xy, xz, yz) or any((xy, xz, yz)):
+        M = matmul3(M, np.array([[1.0, xy, xz], [0.0, 1.0, yz], [0.0, 0.0, 1.0]], dtype=object))
     return matmul3(M, np.diag(np.array(s, dtype=object)))
 
 
@@ -143,6 +154,9 @@ def _alike(m, part, real, pose):
         len(mine) == len(other) if isinstance(m, VMobject) else mine == other)
     if not alike:
         raise _unlike(real, pose)
+    if is_live(*(v for p in PARTS for v in part.at[p])):
+        raise ValueError(f"set(placement=...): {part.handle!r} follows a value, and {m!r} would not: to where it is as the "
+                         "animation starts, `a.animate.move_to(b)`")
     if isinstance(mine, str) and (k := part.handle.node.style.font_size / m.node.style.font_size) != 1:
         part = part._replace(at={**part.at, "scale": tuple(mul(k, s) for s in part.at["scale"])},
                              middle=tuple(c / k for c in part.middle))
@@ -174,13 +188,13 @@ def _since(m, part) -> _Part:
         raise ValueError(f"set(placement=...): {m!r} is another shape than {part.handle!r}, so no place, turn and size make "
                          "it stand as that does: `a.animate.match_height(b).move_to(b)` puts one where the other is")
     L, b = fit
-    if is_live(*(v for p in PARTS[1:] for v in part.at[p])):
+    if is_live(*(v for p in LINEAR for v in part.at[p])):
         raise ValueError(f"set(placement=...): {m!r} is turned or sized by a value and has been edited since: take its "
                          "placement after the edit")
     M = np.asarray(_linear(part.at), dtype=float)
     q, angle, scale = _decompose(M @ L, f"set(placement=...) of {m!r}")
     at = {"translation": tuple(add(t, v) for t, v in zip(part.at["translation"], (M @ b).tolist())),
-          "rotation": q, "angle": (angle,), "scale": scale}
+          "rotation": q, "angle": (angle,), "skew": (0.0, 0.0, 0.0), "scale": scale}
     return _Part(m, now, at, tuple(np.linalg.solve(L, np.array(part.middle) - b).tolist()))
 
 
@@ -213,7 +227,7 @@ def _map(now, then) -> tuple | None:
 
 def give(h, pose) -> None:
     """`h.set(placement=pose)`: an edit of the object as it is made."""
-    from .edits import note_edit
+    from .slots import note_edit
 
     edits, first = [], None
     for m, target in _targets(h, pose):
@@ -222,7 +236,7 @@ def give(h, pose) -> None:
             continue
         now = {p: _numbers(m.node.current(p)) for p in PARTS}
         L = np.identity(3)
-        if any(not _same(a, b) for p in PARTS[1:] for a, b in zip(now[p], target.at[p])):
+        if any(not _same(a, b) for p in LINEAR for a, b in zip(now[p], target.at[p])):
             if is_live(*(v for at in (now, target.at) for p in PARTS for v in at[p])):
                 raise ValueError(f"set(placement=...): {m!r} follows a value and has been turned or sized since: give it back "
                                  "its turn and size by hand")
@@ -254,8 +268,10 @@ def record(view, pose) -> None:
     given = chain.__dict__.setdefault("_poses", [])
     again = chain.__dict__.get("_poses_again")
     # Recorded again on what the script's state has for its objects: the targets the author's line found.
-    targets = _targets(real, pose) if again is None else [
-        (m, t) for m, (_, t) in zip(real._carriers(), again[len(given)], strict=True)]
+    if again is not None:
+        targets = [(m, t) for m, (_, t) in zip(real._carriers(), again[len(given)], strict=True)]
+    else:
+        targets = _targets(real, pose)
     given.append(targets)
     lead = next((m, t) for m, t in targets if t is not None)
     for m, target in targets:
@@ -273,12 +289,9 @@ def changes(v, node, r_of) -> list[Change]:
     if target is None:
         return _along(v, node, first.node, there, r_of)
     way = _Way(node, target, r_of, captured)
-    out = [Change(node, "translation", way.translation, chain=chain, places=True),
-           Change(node, "angle", way.angle, chain=chain, places=True),
-           Change(node, "scale", way.scale, chain=chain, places=True)]
-    if way.turned:
-        out.insert(1, Change(node, "rotation", way.rotation, chain=chain, places=True))
-    return out
+    props = ["translation", "angle", "scale", *["rotation"] * way.turned, *["skew"] * way.leans]
+    return [Change(node, p, getattr(way, p), chain=chain, places=True, keeps=tuple(filter(is_expr, target.at[p])))
+            for p in props]
 
 
 class _Way:
@@ -290,17 +303,27 @@ class _Way:
         self.node, self.r_of, self.to, self.middle = node, r_of, target.at, target.middle
         self.now = {p: tuple(node.read(p, i, captured=captured) for i in range(getattr(type(node), p).components))
                     for p in PARTS}
-        self.turned = solid(node) or bool(node.clips("rotation")) or any(
-            is_expr(x) or abs(x) > 1e-12 for q in (target.at["rotation"], _numbers(node.base("rotation"))) for x in q[:3])
+        self.turned = solid(node) or self._may_be_any("rotation")  # in space
+        self.leans = self._may_be_any("skew")
         if not self.turned:
             self.now["rotation"] = _UNTURNED
+        if not self.leans:
+            self.now["skew"] = 0.0, 0.0, 0.0
+
+    def _may_be_any(self, prop) -> bool:
+        """Whether any of the first three of `prop` may be other than 0, now or at the end."""
+        return bool(self.node.clips(prop)) or any(is_expr(x) or abs(x) > 1e-12 for at in (
+            self.to[prop], _numbers(self.node.base(prop))) for x in at[:3])
 
     def _between(self, p, prop, cur):
         r = self.r_of(p)
         return tuple(add(c, mul(r, less(t, c))) for c, t in zip(cur, self.to[prop], strict=True))
 
-    def scale(self, p, *cur):
-        return self._between(p, "scale", *cur)
+    def scale(self, p, cur):
+        return self._between(p, "scale", cur)
+
+    def skew(self, p, cur):
+        return self._between(p, "skew", cur)
 
     def angle(self, p, cur):
         """It ends on the target's own angle, and starts whole turns from where it is, the nearest way."""
@@ -318,6 +341,7 @@ class _Way:
 
     def linear(self, p) -> np.ndarray:
         return _linear({"scale": self.scale(p, self.now["scale"]), "angle": self.angle(p, self.now["angle"]),
+                        "skew": self.skew(p, self.now["skew"]) if self.leans else self.now["skew"],
                         "rotation": self.rotation(p, self.now["rotation"]) if self.turned else _UNTURNED})
 
     def middle_at(self, p, cur) -> list:
@@ -337,7 +361,7 @@ def _along(v, node, lead, target, r_of) -> list[Change]:
     go back, `lead`."""
     chain, captured = v._vs.builder, v._vs.captured
     way = _Way(lead, target, r_of, captured)
-    if way.turned or node.parent is not lead.parent:
+    if way.turned or way.leans or node.parent is not lead.parent:
         raise NotImplementedError(f"set(placement=...): {v._real!r} came into the group since the placement was taken, and "
                                   "goes along with the others only where they turn in the picture's plane and stand in one "
                                   "group: take it out, or put it back by itself")

@@ -109,6 +109,7 @@ VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_on
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
                               "_members_view", "_own_paint"))
 # The commonest types of a handle's attributes, none of which holds a handle (`_Views._rebound`).
+_ENDS = "ends", "pose"  # edits of a view that leave it at a place of their own, which nothing after them in the chain reads
 _HOLDS_NOTHING = frozenset((type(None), bool, int, float, str, bytes, np.ndarray))
 # Manim's methods that place or transform the handle as a whole: on a container, its own node,
 # which carries its members (every other call of a chain is taken to edit the family).
@@ -203,6 +204,7 @@ class AnimationBuilder(Animation):
         replay = AnimationBuilder(real)(lag_ratio=self.lag_ratio)
         vars(replay)["_made_seq"] = self._made_seq  # the author's line, where `fills` answers
         token = PLACED_AGAIN.set(tuple(self.__dict__.get("_placed_in", ())))
+        vars(replay)["_poses_again"] = self.__dict__.get("_poses")  # where `set(placement=...)` found each is to go
         try:
             for name, args, kwargs in self._calls:
                 getattr(replay, name)(*operand(args), **{k: operand(v) for k, v in kwargs.items()})
@@ -1164,8 +1166,8 @@ class _View:
                                       "write the turn as an animation of its own before this one")
         at = Lin.of(add(node.read_world(13, captured=c), mul(node.read_world(5, captured=c), y + rise * em)))
         for op in ops:
-            if op[0] == "ends":
-                raise _after_ends(self._real)
+            if op[0] in _ENDS:
+                raise _after_ends(self)
             at = _lin_add(at, op[1][1]) if op[0] == "shift" else _lin_affine(at, fold(op[1][1, 1]), op[2][1])
         return at.value()
 
@@ -1191,8 +1193,8 @@ class _View:
         lo = [edge(d) for d in range(3)]
         hi = [edge(d + 3) for d in range(3)]
         for op in ops:
-            if op[0] == "ends":
-                raise _after_ends(self._real)
+            if op[0] in _ENDS:
+                raise _after_ends(self)
             if op[0] == "shift":
                 v = op[1]
                 lo = [_lin_add(lo[d], v[d]) for d in range(3)]
@@ -1303,8 +1305,8 @@ class _View:
             x = [add(add(add(W[i][0] * p[0] if p[0] else 0.0, W[i][1] * p[1] if p[1] else 0.0),
                          W[i][2] * p[2] if p[2] else 0.0), W[i][3]) for i in range(3)]
             for op in self._ops:
-                if op[0] == "ends":
-                    raise _after_ends(self._real)
+                if op[0] in _ENDS:
+                    raise _after_ends(self)
                 x = [add(x[d], op[1][d]) for d in range(3)] if op[0] == "shift" else affine_vector(op[1], x, op[2])
             rows.append(x)
         out = np.empty((len(rows), 3), dtype=object)
@@ -1453,14 +1455,14 @@ class _View:
         return func, L, about
 
     def _shift_own(self, v) -> None:
-        if any(op[0] == "ends" for op in self._ops):
-            raise _after_ends(self._real)
+        if any(op[0] in _ENDS for op in self._ops):
+            raise _after_ends(self)
         self._ops.append(("shift", as_point(v, "shift"), next(_SEQ)))
         _check_move(self)  # refused at the author's line if it cannot follow its owners' edits before it
 
     def _affine_own(self, func, L, about) -> None:
-        if any(op[0] == "ends" for op in self._ops):
-            raise _after_ends(self._real)
+        if any(op[0] in _ENDS for op in self._ops):
+            raise _after_ends(self)
         if L is None:
             raise NotImplementedError(f"{_caller_name()} under `.animate` maps the points of {self._real!r} by a "
                                       "function that is not linear: that is a map of the points, not a change of a "
@@ -1546,6 +1548,18 @@ class _View:
         for m in self._carriers():
             m._affine_own(*m._affine_in(lambda points: points, L, about, local_pivot=local_pivot))
         return self
+
+    @property
+    def placement(self):
+        from .pose import taken
+
+        return taken(self)
+
+    @placement.setter
+    def placement(self, placement) -> None:
+        from .pose import record
+
+        record(self, placement)
 
     def place_in(self, area, align=C.UL, *, breaks=None):
         """What `area.place(mob, align)` does at rest, in motion (`layout.moving_in`)."""
@@ -2233,9 +2247,10 @@ def _overridden(view, name: str):
     return None if f is None or f in known else f
 
 
-def _after_ends(real) -> Exception:
-    return NotImplementedError(f"`.animate` moves, sizes or reads {real!r} after `put_start_and_end_on` (or "
-                               "`set_angle`) in one chain: write that as an animation of its own after this one")
+def _after_ends(view) -> Exception:
+    last = "set(placement=...)" if any(op[0] == "pose" for op in view._ops) else "put_start_and_end_on` (or `set_angle)"
+    return NotImplementedError(f"`.animate` moves, sizes or reads {view._real!r} after `{last}` in one chain: write that as an "
+                               "animation of its own after this one")
 
 
 def _builder_args(builder) -> list[str]:

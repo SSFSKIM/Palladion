@@ -1152,6 +1152,29 @@ class Placement:
         self.background_rectangle = rect
         return self
 
+    @property
+    def placement(self):
+        """Where it stands, how it is turned and how large, on this line of the script. Given back, it undoes every
+        move, turn and change of size since, `place_in` among them; what changed inside it stays changed.
+
+            home = system.placement
+            scene.play(system.animate.scale(.5).to_corner(P.UL))
+            scene.play(system.animate.set(placement=home))
+
+        It fits the object itself and one drawn alike, a copy say: `small = system.copy().scale(.5).to_corner(P.UL)`,
+        then `system.animate.set(placement=small.placement)`. It turns the short way round. An object that follows a
+        value goes on following it. A `VGroup` has no place of its own: each member goes back to its own, one that came
+        in since goes along with the first of the others, and one that has left stays where it is."""
+        from .pose import taken
+
+        return taken(self)
+
+    @placement.setter
+    def placement(self, placement) -> None:
+        from .pose import give
+
+        give(self, placement)
+
     def set(self, **kwargs) -> Placement:
         for attr, value in kwargs.items():
             setattr(self, attr, value)

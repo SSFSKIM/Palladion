@@ -803,12 +803,13 @@ class _Inputs:
         self.compiler._exprs(t.progress("value", lambda p, *_: (a, b), during=self.interval, site=self.site))
         return t, (t.read("value"), t.read("value", 1))
 
-    def apply(self, expr, cur, given):
+    def apply(self, expr, cur, given, keeps=()):
         """`expr` with its parameters bound to `given`; the edit of `cur` once the move begins."""
-        # Only the input of the map stays live. An argument supplied to a
+        # Only the input of the map stays live, and what the move `keeps`. Another argument supplied to a
         # move (e.g. an expression for the distance) holds its end value.
+        kept = {id(e) for root in keeps for e in X.leaves(root)}
         inputs = list({id(e): e for root in expr for e in X.leaves(root)
-                       if e.op in (X.Op.Read, X.Op.Time) and id(e) not in self.held}.values())
+                       if e.op in (X.Op.Read, X.Op.Time) and id(e) not in self.held and id(e) not in kept}.values())
         for i in range(0, len(inputs), 2):
             pair = inputs[i:i+2]
             self.held.update((id(e), read) for e, read in zip(pair, self._pair(*pair)[1], strict=False))
@@ -816,7 +817,7 @@ class _Inputs:
         def bind(e):
             if e.op == X.Op.Param:
                 return given[e.index - 1] if e.index else self.progress
-            return self.held.get(id(e))
+            return None if id(e) in kept else self.held.get(id(e))
 
         out = X.replace_leaves(expr, bind)
         return tuple(x if x is y else X.where(self.active > 0., y, x) for x, y in zip(cur, out, strict=True))
@@ -855,12 +856,12 @@ class Maps:
                     moves[id(writer)] = Move(writer, c.chain, base, drawings, clocks)
                 expr, inputs = moves[id(writer)].expression(c, fn, X.param())
                 given = [X.lift(_components(base(n, p))[i]) for n, p, i in inputs]
-                made.append((c.node, c.prop, tuple(map(X.lift, expr)), given))
+                made.append((c.node, c.prop, tuple(map(X.lift, expr)), given, c.keeps))
             if cuts.instant(iv):
                 live = {(id(c.node), c.prop) for x, es in self.edits.values()
                         if x is iv or cuts.follows(x, iv) for _, c, _, _ in es}
                 before = _Before(compiler, cuts, now, iv, live, drawings)
-                made = [(node, prop, before.expr(expr), given) for node, prop, expr, given in made]
+                made = [(node, prop, before.expr(expr), given, keeps) for node, prop, expr, given, keeps in made]
                 for _, clip in clips:
                     before.take(clip)
                 for node, clip in clips:
@@ -868,9 +869,9 @@ class Maps:
             if edits:
                 inputs = _Inputs(compiler, iv, edits[0][0].site)
                 clocks.add(id(inputs.clock))
-            for node, prop, expr, given in made:
+            for node, prop, expr, given, keeps in made:
                 n = getattr(type(node), prop).components
-                now[id(node), prop] = node, inputs.apply(expr, tuple(given[:n]), given)
+                now[id(node), prop] = node, inputs.apply(expr, tuple(given[:n]), given, keeps)
         for (_, prop), (node, cur) in now.items():
             setattr(node, prop, cur[0] if len(cur) == 1 else cur)
         # Returning accents ride the final binding, even when listed first.
