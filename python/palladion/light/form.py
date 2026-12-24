@@ -59,21 +59,6 @@ def corners(verbs, points: np.ndarray) -> np.ndarray:
     return np.reshape(out, (-1, 2))
 
 
-def resized(old: list, new: list) -> tuple | None:
-    """How the lines `old` were moved and scaled to be `new`, as a paint's place has it, whatever points either has; None if they
-    weren't."""
-    p, q = np.vstack(old), np.vstack(new)
-    low, to, size, wide = p.min(0), q.min(0), np.ptp(p, 0), np.ptp(q, 0)
-    k = wide / size
-    a, b = ((v - low) * k + to for v in (p, np.vstack([np.roll(line, -1, 0) for line in old])))
-    way = b - a
-    for one in np.array_split(q, len(q) // 512 + 1):
-        t = np.clip(((one[:, None] - a) * way).sum(-1) / np.maximum((way ** 2).sum(-1), 1e-300), 0, 1)
-        if np.linalg.norm(one[:, None] - a - t[..., None] * way, axis=-1).min(1).max() > 5e-3 * wide.max():
-            return None
-    return (float(k[0]), 0.0, 0.0, float(k[1]), *map(float, to - low * k))
-
-
 class Grid:
     """Square cells over a box, `cells` along its longer side and `margin` more all round."""
 

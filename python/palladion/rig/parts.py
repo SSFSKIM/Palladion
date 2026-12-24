@@ -260,6 +260,7 @@ class _Due(LinearPath):
 
 def due(path: VMobject, by: Bent) -> None:
     """Has the path bent by `by` from here on, and its outline worked out when something first reads it."""
+    _light_stays(path.node)
     bent_by(path, by)
     for node in both(path.node):
         if node.__dict__.get("bent") is not None:  # what stands for it may have become another thing since
@@ -275,6 +276,7 @@ def bend(path: VMobject, by: Bent, shape: Bendable, columns: np.ndarray, values:
     if not np.array_equal(Mi, np.identity(2)):
         values = [(Mi[0, 0] * x + Mi[0, 1] * y, Mi[1, 0] * x + Mi[1, 1] * y) for x, y in values]
     if type(node) is Path:
+        _light_stays(node)
         if node.widths is not None:
             node.widths = widths_cut(node.verbs, np.asarray(node.points, float).reshape(-1, 2), node.widths, shape.pieces)
         for name in ("verbs", "points"):
@@ -293,6 +295,12 @@ def bend(path: VMobject, by: Bent, shape: Bendable, columns: np.ndarray, values:
         m.flags.writeable = False  # copies share them
     bent_by(path, by)
     ANY[0] = True
+
+
+def _light_stays(node) -> None:
+    """Has the light on a path that is to bend go by its outline as it is now: that is cut, to bend, and edited no more."""
+    if type(node) is Path and (lit := node.__dict__.get("lit")) is not None:
+        node.lit = lit.kept(node)
 
 
 def bent_by(path: VMobject, by: Bent) -> None:
