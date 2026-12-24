@@ -32,7 +32,9 @@ float3 unpackLight(uint w) {
     const float3 c = float3(w & 511u, w >> 9 & 511u, w >> 18 & 511u) * exp2(float(int(w >> 27) - 24));
     return c * c;
 }
-// The slopes as shares of the depth, so that halves hold them wherever the surface is.
+// The slopes as shares of the depth, so that halves hold them wherever the surface is. Of one seen almost from its edge the
+// depth at the pixel's middle may lie beyond every sample's, even below zero.
 static const float kSlopeUnit = 16.0;
-uint packSlopes(float z, float2 slope) { return packHalf2(slope.x / max(z, 1e-12) * kSlopeUnit, slope.y / max(z, 1e-12) * kSlopeUnit); }
-float2 unpackSlopes(float z, uint w) { return unpackHalf2(w) * (max(z, 1e-12) / kSlopeUnit); }
+float slopeUnit(float z) { return max(abs(z), 1e-12) / kSlopeUnit; }
+uint packSlopes(float z, float2 slope) { return packHalf2(slope.x / slopeUnit(z), slope.y / slopeUnit(z)); }
+float2 unpackSlopes(float z, uint w) { return unpackHalf2(w) * slopeUnit(z); }
