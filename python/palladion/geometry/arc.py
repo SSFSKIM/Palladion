@@ -166,7 +166,7 @@ def _arc_of_numbers(start_angle, angle, num_components: int, radius=1.0, centre=
 def arc_between(start, end, angle, num_components: int) -> np.ndarray:
     """The points of `ArcBetweenPoints(start, end, angle, num_components=...)` of numbers, without the object."""
     points = straight(LEFT[None], RIGHT[None]) if angle == 0 else _arc_of_numbers(0, angle, num_components)
-    if np.all(points[0] == points[-1]):
+    if not len(points) or np.all(points[0] == points[-1]):
         return ArcBetweenPoints(start, end, angle, num_components=num_components).points  # which says that it can't be
     return put_on_ends(points, points[0], start, *onto_ends(points[0], points[-1], start, end))
 
