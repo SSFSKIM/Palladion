@@ -120,8 +120,9 @@ float3 finishedLight(Finish f, uint2 xy) {
     if ((f.flags & FINISH_FILM) == 0u) return x;
 
     if (any(x > 1.0)) {
-        if ((f.flags & FINISH_WIDE) != 0u) x = turned(f.fromOutput, shownLight(turned(f.toOutput, x), f.peak));
-        else x = shownLight(x, f.peak);
+        // A screen whose peak is white shows nothing past it, and what is fixed to the frame lies over what is shown.
+        if ((f.flags & FINISH_WIDE) != 0u) x = turned(f.fromOutput, min(shownLight(turned(f.toOutput, x), f.peak), f.peak));
+        else x = min(shownLight(x, f.peak), f.peak);
     }
     float3 e = encodeLight(x);
     if (f.grain != nullptr) {
