@@ -70,15 +70,17 @@ class Capacities {
     std::uint64_t most = 0;  // 0: of no job
   };
   struct Needs {
-    std::array<Need, 4> by{};                // the job that came last first
+    std::array<Need, 4> by{};                // the job whose frame needed it last first
     std::uint64_t past = ~std::uint64_t(0);  // the least that was more than the guess
     void need(JobId job, std::uint64_t demand) {
-      auto it = std::ranges::find(by, job, &Need::job);
+      const auto it = std::ranges::find(by, job, &Need::job);
       if (it == by.end()) {
         std::shift_right(by.begin(), by.end(), 1);
-        it = by.begin(), *it = {job, 0};
+        by.front() = {job, 0};
+      } else {
+        std::rotate(by.begin(), it, it + 1);
       }
-      it->most = std::max(it->most, demand);
+      by.front().most = std::max(by.front().most, demand);
     }
     std::optional<std::uint64_t> past_guess(std::uint64_t most) const { return most >= past ? std::optional(most) : std::nullopt; }
   };

@@ -37,8 +37,8 @@ TEST(Capacities, ANeedThatTheGuessHoldsSaysNothing) {
   EXPECT_EQ(c.get("a", kNodes), Size(3000));
 }
 
-// The most of the last four jobs that drew the scene, however many drew others meanwhile, and however many jobs of it run
-// beside each other.
+// The most of the last four jobs that drew the scene, however many drew others meanwhile, and with two jobs of it that take
+// turns.
 TEST(Capacities, AFallenNeedIsForgottenWithItsJobs) {
   Capacities c;
   c.learn("a", 1, kNodes, 9000);
@@ -52,6 +52,19 @@ TEST(Capacities, AFallenNeedIsForgottenWithItsJobs) {
   c.needed("a", 103, kNodes, 4001);
   EXPECT_EQ(c.get("a", kNodes), Size(4102));
   EXPECT_EQ(c.own("a", 101, kNodes), Size(4101));
+}
+
+// A master beside many frame requests of its scene, each a job of its own: it goes on drawing, so it stays, with the most
+// that any of its frames needed.
+TEST(Capacities, AJobThatStillDrawsIsNotPushedOut) {
+  Capacities c;
+  c.learn("a", 1, kNodes, 9000);
+  for (JobId request = 2; request < 50; ++request) {
+    c.needed("a", request, kNodes, 2000);
+    c.needed("a", 1, kNodes, 3000);
+    EXPECT_EQ(c.get("a", kNodes), Size(9000)) << request;
+    EXPECT_EQ(c.own("a", 1, kNodes), Size(9000)) << request;
+  }
 }
 
 TEST(Capacities, AJobThatAskedForTooMuchIsForgotten) {
