@@ -52,7 +52,7 @@ In `reading_room` the light of moon and sun on floor, tables and in the air (348
 ## A daemon's first video
 
 Extra seconds of the first video over the second, with the formula node:
-- **Pipelines, when nothing is cached** (a new host, driver or engine build): 5 to 8 s. The first frame waits for all 115 of the engine's, made on eight threads in the registry's order. The first 300 frames of a shot use 11 or 12 of them (`rotation`, `reading_room`). The slowest one used takes 1.3 to 1.6 s, which bounds the wait if the needed ones came first and the rest behind the drawing (`c12/pipelines-first`, under way). `loop.fused.linear`, which every one of these videos needs, starts only after 3.4 to 5.6 s. With warm caches all of them take 0.2 to 0.3 s.
+- **Pipelines, when nothing is cached** (a new host, driver or engine build): 5 to 8 s. The first frame waits for all 115 of the engine's, made on eight threads in the registry's order. The first 300 frames of a shot use 11 or 12 of them (`rotation`, `reading_room`). The slowest one used takes 1.3 to 1.6 s, which bounds the wait if the needed ones came first and the rest behind the drawing. `loop.fused.linear`, which every one of these videos needs, starts only after 3.4 to 5.6 s. **#908 makes the needed ones first and draws beside the rest:** the first picture of a cold daemon comes after 2.5 s in place of 6.0 (`rotation`), 2.0 for 9.7 (`volume`), 4.5 for 11.4 (`kirchhoff`), 7.4 for 13.4 (`reading_room`). With warm caches all of them take 0.2 to 0.3 s.
 - **The plan**, which describes every frame before the first is drawn, after which the loop describes each again: 3.5 s in `fourier`, 2.2 to 2.8 in `orbits` and `saddle`, 1.0 to 1.5 in `container_port`, `reading_room` and `cats`, under 0.7 in the others.
 
 ## What `cats` would cost with one picture a card
@@ -74,9 +74,43 @@ So lists would hold at most 8 entries, and at most 0.14 Mpx a frame would be dra
 - *A linear search costing 56 ms a frame in `container_port`.* That trial walked a slower kind of list than the engine's. The engine's own costs 12.1 ms a frame over the whole shot against 5.7 with an index. #862, the index, gave 45 / 29 / 24 s against 82 / 68 / 69 (the host was loaded during the latter) and is closed in favour of #869.
 - *Describing limits `orbits`.* It does not: with every frame described beforehand the loop is no faster. It still costs its processors and its first frame: 94% of its 580,000 curve samplings gave the points of the frame before, and keying a curve by what it reads takes describing from 4.0 to 0.8 ms a frame on one thread (N1's trial; the key lands with `c3/curves`).
 
+## A used daemon
+
+Without the formula node a daemon that had drawn other shots took 52 s for `container_port` where a fresh one took 35.5 (palladion-l4, quiet, five fresh daemons), and `orbits`, which has no formula surface, went from 5.2 to 6.4 s after one video of `kirchhoff`. **The cause is measured:** after three videos of `kirchhoff`, 104 of the scheduler's 145 samples are in `Engine::reclaim`, which walks every product in the store at each step (benchmark-evidence-audit, on da790f565). The formula node (#869) ends it for these shots, since it leaves few products behind; the walk itself is a row of N4's plan, "A step costs the same whatever the store holds". **On an ordinary day the closed 48th doesn't slow down:** 250 edits and 80 videos through one daemon leave a light video at 0.85 s, `raindrop` at 2.5 and an edit's picture at 0.10. Its memory grows from 3.0 to 5.2 GB and stops there, at the bound for opened scenes (`perf/c11/used-daemon.md`).
+
+## The closed 48th, and what the default blur costs
+
+benchmark-evidence-audit's reading of all thirteen shots at 4f7297a04, 1080p, palladion-l4 to itself, a later video of a warm daemon. Finished 3D has motion blur by default since #885.
+
+| Shot | 47th, sharp | 48th, sharp | 48th, as delivered | Blur costs |
+|---|---:|---:|---:|---:|
+| `kirchhoff` | 29.4 | 3.5 | 16.8 | 4.8x |
+| `forces` | 8.5 | 5.7 | 20.0 | 3.5x |
+| `saddle` | 15.2 | 12.4 | 36.9 | 3.0x |
+| `hub_gear` | 12.4 | 10.1 | 30.2 | 3.0x |
+| `container_port` | 53.8 | 9.4 | 25.1 | 2.7x |
+| `reading_room` | 34.1 | 31.6 | 72.6 | 2.3x |
+| `cats` | 111.6 | 50.7 | 115.7 | 2.3x |
+
+Five minutes of video, seconds, sharp then as delivered: science 23 and 61, 3D 84 and 220, illustrated film 208 and 475; mathematics 32 with `ivt` in it. At 4K as delivered: 159, 691 and 1,845, where the 47th took 107, 292 and 1,899 without blur.
+
+**Why blur costs that** (incremental-animation, 1080p, GPU ms a frame by pass, timed one after another beside other work: read shares). No frame of the seven shots falls back to eight 3D pictures. Every moving frame draws two views, at the shutter's opening and at its close, and looks the eight moments up in them.
+
+| | `kirchhoff` | `cats`, `branch` | `cats`, `trick` |
+|---|--:|--:|--:|
+| see-through things, both views (lists built, long ones sorted) | 0.6 | 59.8 | 34.9 |
+| each pixel's motion, both views | 1.15 | 1.8 | 1.7 |
+| the lookup of eight moments | 1.17 | 3.7 | 3.8 |
+| solid raster, both views | 0.29 | 0.6 | 0.4 |
+| labels, all eight, drawn and laid on | 0.19 | 0.3 | 0.4 |
+
+- **The film pays twice for see-through lists,** so cards as pictures and see-through triangles by number count double there.
+- **`kirchhoff` pays for the two passes that touch every pixel, and for its processors:** labels described eight times a frame, 5.3 ms, 22 s over the shot on all threads. Drawing them costs the GPU almost nothing.
+- **Under way (incremental-animation):** the second view only in the tiles where things move against one another, then a label described at the shutter's opening and close alone. The five lit shots are split by 3d-light.
+- **Not the cause:** the new shading (#843). It takes 14 to 16% off the lit `classroom` with blur, leaves other scenes as they were, and made `cube_shell` 1.6 to 1.75 times as slow only on the 47th's tree, where that scene still drew eight pictures; on the closed 48th blur adds 0.2 ms to its 1.8.
+
 ## What is not known
 
-- Why one daemon drew the same shot a third slower than another. Without the formula node a daemon that had drawn other shots took 52 s for `container_port` where a fresh one took 35.5 (palladion-l4, quiet, five fresh daemons), and with #862's index 40 against 22. With #869 the two agree (8.9 and 9.1), so it came with the code made for each package's formulas, and nobody looks further.
 - What limits `container_port` now, at 2.6 ms a picture. Its opaque pass took 2.6 ms of GPU time on the 47th (1.25 million triangles), measured with stamps that slow the passes.
 - `saddle`'s glass plate alone, and whether #870 lowers its second limit.
 - That the encoders hold the three light shots is inferred: the loop alone is about twice as fast. #877 reports 7.9 to 5.1 s for eleven other mathematics shots on palladion-l4, which agrees. I did not run these three with it.
