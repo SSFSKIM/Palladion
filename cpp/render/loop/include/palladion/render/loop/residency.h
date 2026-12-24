@@ -16,6 +16,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -26,7 +27,7 @@
 namespace palladion::render::loop {
 
 // What the bytes are and what they may serve. Equal keys mean equal bytes and equal capability, on every device, in
-// every job. A key names one buffer range.
+// every job. A key names one buffer range, or one texture.
 struct ResidentKey {
   ir::Hash content;            // the source's content hash (a package resource's hash)
   std::string layout;          // the client's layout id, e.g. "view3d.mesh.packed"
@@ -52,10 +53,14 @@ struct ResidentKeyHash {
   }
 };
 
-// What a content takes on the device. Both fields are deterministic functions of the key.
+// What a content takes on the device, and to load. Every field is a deterministic function of the key: none is measured.
 struct ResidentLayout {
-  std::uint64_t bytes = 0;                 // exact size of the one range
+  std::uint64_t bytes = 0;                 // exact size of the one range; a texture's is gpu::textureBytes(texture)
   std::array<std::byte, 64> metadata{};    // the client's: index offset, counts, bounds
+  gpu::TextureDesc texture{};              // with a format, what is there is this texture and no range of bytes
+  // About how long write() takes on an idle core beyond copying the bytes: a picture's decode, say. It only decides how a
+  // set is shared out among the loop's threads (Config::loadNs), so a rough figure serves, and 0 is right for a copy.
+  std::uint64_t writeNs = 0;
 };
 
 // Loads a client's contents. A set keeps it for as long as anything may load that set again, so it owns what it reads
@@ -67,12 +72,13 @@ class ResidentLoader {
   // Once for a content while the store knows it, on the thread that describes the first frame to name it.
   virtual ResidentLayout measure(const ir::Hash& content) const = 0;
   // Fills exactly layout.bytes, each time the content is loaded, on one of the loop's threads. It is never told where
-  // `dst` lives: the range itself where the device maps it, a staging copy's memory where it does not.
+  // `dst` lives: the range itself where the device maps it, a staging copy's memory where it does not, and for a texture
+  // (whose bytes lie as gpu::Device::stage says).
   virtual void write(const ir::Hash& content, const ResidentLayout& layout, std::span<std::byte> dst) const = 0;
   virtual std::string name(const ir::Hash& content) const { return content.hex(); }  // for people
 };
 
-// All that one frame reads through one client. A frame of the same contents, in the same order, gets the same set.
+// What one frame reads in one layout. A frame of the same contents, in the same order, gets the same set.
 struct ResidentRequest {
   std::string layout;  // these three as in ResidentKey, one for them all
   std::uint32_t version = 0;
@@ -92,6 +98,10 @@ class ResidentSet {
   // Pins every range of the set for this recording (N3's RecordContext::pin), by place. An address is valid only inside
   // that recording.
   virtual std::vector<gpu::Pin> pin(const graph::RecordContext&) const = 0;
+  // A texture's handle (gpu::ResidentRange::handle), for the CPU work of an instance of a frame that names this set, to
+  // write into the instance's stream data: the frame's attempt has loaded the set by then. The recording that reads it
+  // there pins the set.
+  virtual std::uint64_t handle(std::uint32_t place) const = 0;
 };
 
 // One per device, shared by every job. Thread-safe. Passed by reference to each producer's FrameData constructor,
@@ -100,7 +110,23 @@ class ResidentSet {
 class ResidentStore {
  public:
   virtual ~ResidentStore() = default;
-  virtual std::shared_ptr<const ResidentSet> request(const ResidentRequest&) = 0;  // throws what the loader does
+  // The set of what one client reads. One that reads several layouts asks for them together: it reads all of them through
+  // this set, whose places are counted through all the requests in their order. Throws what the loader does.
+  virtual std::shared_ptr<const ResidentSet> request(std::span<const ResidentRequest>) = 0;
+  std::shared_ptr<const ResidentSet> request(const ResidentRequest& one) { return request({&one, 1}); }
+  // One set, for Described::residents, of all that a frame reads through several clients that asked each for its own. Each
+  // still reads by its own set: its places, sizes and pin() hold in a frame that names the joined one. A content that two
+  // parts name is one range. A null part is left out, a single one is given back as it is, and none at all is null. The
+  // same parts in the same order give the same set for as long as somebody keeps it. (Not pure: a test's store may have
+  // one client.)
+  virtual std::shared_ptr<const ResidentSet> join(std::span<const std::shared_ptr<const ResidentSet>> parts) {
+    (void)parts;
+    throw std::logic_error("this resident store joins no sets");
+  }
+  // The most that one frame's sets may come to, with the staging of one range beside them. More ends the job, so a client
+  // that can also do without asks for less.
+  virtual std::uint64_t limit() const { return ~std::uint64_t{0}; }
+  virtual std::uint64_t sampler(const gpu::SamplerDesc&) const = 0;  // gpu::Device::samplerHandle
 };
 
 }  // namespace palladion::render::loop

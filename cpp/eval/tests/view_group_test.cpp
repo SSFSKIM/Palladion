@@ -1052,7 +1052,7 @@ TEST(ViewGroup, AReadOfAnUnknownChannelIsRefusedAsUnknown) {
     const std::uint32_t inside = s.path(mark, unit_square());
     const std::uint32_t apart = s.path(0, unit_square());
     s.pkg->composition->nodes[apart]->parent = -1;  // a root of its own
-    place(s, apart, add_read(s, holder ? 0 : inside, S::ReadChannel(4), 0, 0xFFFFFFFFu));
+    place(s, apart, add_read(s, holder ? 0 : inside, S::ReadChannel(int(S::ReadChannel::MAX) + 1), 0, 0xFFFFFFFFu));
     ir::Diagnostics d;
     EXPECT_FALSE(validate_expressions(s.pack(), d));
     const std::string all = messages(d);

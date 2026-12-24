@@ -10,6 +10,7 @@
 
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/linear_path.h"
+#include "palladion/eval/shaders.h"
 
 namespace palladion::eval {
 
@@ -254,6 +255,11 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);
     } else if (const S::ImagePaint* image = n.kind_as_ImagePaint()) {
       check(image->data(), "image", image_data_problem);
+    } else if (const S::Shader* shader = n.kind_as_Shader()) {
+      check(shader->source(), "shader source", shader_source_problem);
+      if (shader->textures())
+        for (const S::ShaderTexture* t : *shader->textures())
+          if (t->image()) check(t->image(), "image", image_data_problem);
     }
   }
   return ok;

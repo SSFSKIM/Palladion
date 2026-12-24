@@ -1,0 +1,104 @@
+// Kept layers (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md): a content that only moves is drawn once, on
+// cells of its own space, and frames read it. One part of one is a product of the graph, engine.layer2d, whose
+// parameters are all it depends on, so any frame may read what another made.
+// (layer_view.h has the cells and the parts, and how a frame reads them.) The product's form is kLayerForm: one component
+// of words, a word a tile of LayerPlace and what those name (layer_layout.h).
+#pragma once
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "palladion/graph/registry.h"
+#include "palladion/graph/today.h"
+#include "palladion/render/coverage2d/bin.h"
+#include "palladion/render/coverage2d/layer_view.h"
+#include "palladion/render/coverage2d/node.h"
+#include "palladion/render/coverage2d/soft.h"
+
+namespace palladion::render::coverage2d {
+
+inline constexpr char kLayerKind[] = "engine.layer2d";
+inline constexpr char kLayerForm[] = "motion.layer2d.v1";
+inline constexpr char kLayerPack[] = "coverage2d.pack";
+
+graph::Params layer_params(const LayerName&);
+LayerName layer_name(std::span<const graph::Value>);
+// What the frame's graph reads (graph::build_today).
+std::vector<graph::LayeredStep> layered_steps(const FrameLayers&);
+
+// What the graph asks of a part in every frame that reads it, whether or not it is made there.
+struct LayerFacts {
+  std::string error;  // it can't be drawn, and nothing below is set; kept for its frame alone
+  LayerPlace place;
+  bool packed = false;  // the front passes can't take it: the CPU draws and packs it, to `words` words
+  bool folds = false;
+  // The words that its tiles are given, and the most that they can take. The two differ by the tiles that hold gradients
+  // alone, which are taken to be smooth; where they aren't, the pack pass's own count corrects it.
+  uint32_t words = 0, most_words = 0;
+  std::vector<graph::Count> counts;
+};
+struct LayerInput {
+  std::shared_ptr<const LayerFacts> facts;
+  bin::Upload upload;  // what it is drawn from, laid out on the host
+  std::shared_ptr<const LayerWords> words;  // or what it is, if it is packed there
+};
+
+// Of the contents and parts that a render's frames named, by their names, so that a frame that only reads a layer lays
+// nothing out. Shared by its workers. Bounded: once a table is full another starts, and what is still found is copied.
+class LayerStore {
+ public:
+  explicit LayerStore(size_t most = 4096);
+  ~LayerStore();
+  std::shared_ptr<const LayerFacts> facts(const LayerName&) const;
+  void keep(const LayerName&, std::shared_ptr<const LayerFacts>);
+  uint64_t laid_out() const;  // parts, so far
+  const std::shared_ptr<LayerCells>& cells() const;  // for frame_layers
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+// The layers a frame may make or read. A part is laid out when its node is sized, or where the store has no facts of it.
+class LayerData {
+ public:
+  static std::shared_ptr<const LayerData> make(std::vector<std::shared_ptr<const scene::PictureContent>> contents,
+                                               std::shared_ptr<LayerStore> store = nullptr, std::shared_ptr<bin::PathStore> paths = nullptr,
+                                               std::shared_ptr<SoftStore> soft = nullptr);
+  ~LayerData();
+  std::shared_ptr<const LayerFacts> facts(const LayerName&, const CpuResources&) const;  // null: the frame has no such content
+  const LayerInput* build(const LayerName&, const CpuResources&) const;  // null: the frame has no such content
+  const LayerInput* find(const LayerName&) const;                        // null: not built
+
+ private:
+  struct Slot;
+  LayerData();
+  std::vector<std::shared_ptr<const scene::PictureContent>> contents_;
+  std::shared_ptr<LayerStore> store_;
+  std::shared_ptr<bin::PathStore> paths_;
+  std::shared_ptr<SoftStore> soft_;
+  mutable std::mutex mutex_;
+  mutable std::vector<std::unique_ptr<Slot>> slots_;
+};
+
+// What a frame reads, and what makes it. The layers that it reads take at most `most` bytes: where all of them would take
+// more, the largest are drawn in the frame. So what is kept still follows from the package, the frame and its size, and a
+// frame never needs more of the store of products than this. Null where it reads none.
+struct FrameReads {
+  std::shared_ptr<const FrameLayers> layers;
+  std::shared_ptr<const LayerData> data;
+};
+inline constexpr uint64_t kMostLayerBytes = uint64_t(3) << 29;  // a sixteenth of a 24 GB device, half of its store
+FrameReads read_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources, const std::shared_ptr<LayerStore>& store,
+                       std::shared_ptr<bin::PathStore> paths = nullptr, std::shared_ptr<SoftStore> soft = nullptr, uint64_t most = kMostLayerBytes);
+
+// The kind, its form and its members: the front passes of engine.overlay2d, for solid steps and for those that fold,
+// drawing into scratch, and the pass that packs it; and for a part that they refuse, the CPU, whose words are uploaded.
+void register_layer2d(graph::Registry& r, const Options& options = {});
+// kLayerForm, where the registry has it not yet: the overlay's members name it, whether or not the kind is there.
+void ensure_layer_form(graph::Registry& r);
+
+}  // namespace palladion::render::coverage2d

@@ -382,9 +382,9 @@ Diff run_entry(gpu::Device& dev, Entry& e, Evaluator ev, const Options& o, const
     ++frames;
     // Every draw of a formula that the description holds, each found where the groups place it and compared with today's
     // Prepass on the draw's own fields: its graph from the package's resources, its outputs, grid and leaves.
-    for (std::uint32_t draw = 0; d->scene3 && draw < d->scene3->draws.size(); ++draw) {
-      const scene::Kernel& k = d->scene3->draws[draw].kernel;
-      if (d->scene3->draws[draw].kind != scene::Draw3::Kind::Kernel || !k.u_samples || !k.v_samples) continue;
+    for (std::uint32_t draw = 0; d->scene3 && draw < d->scene3->draw_count; ++draw) {
+      const scene::Kernel& k = d->scene3->draw(draw).kernel;
+      if (d->scene3->draw(draw).kind != scene::Draw3::Kind::Kernel || !k.u_samples || !k.v_samples) continue;
       const std::uint64_t of_draw = k.leaf_count ? k.params.size() / k.leaf_count : 1;
       ++expected_surfaces, expected_steps += of_draw;
       const auto placed = std::ranges::find(f.surfaces, draw, &FrameSetup::Placed::draw);

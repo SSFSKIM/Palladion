@@ -1572,10 +1572,15 @@ void Engine::dispatch(Effect e) {
         const auto att = atts_.find(e.att);
         const auto job = jobs_.find(e.job || att == atts_.end() ? e.job : att->second->job);
         first = job != jobs_.end() && job->second->job.spec.cls == Class::Edit;
+        if (att != atts_.end()) e.stream = att->second->stream, e.pos = att->second->pos;  // not every effect names them
       }
       {
         std::lock_guard l(pM_);
-        pq_[first ? 0 : 1].push_back(std::move(e));
+        std::deque<Effect>& q = pq_[first ? 0 : 1];
+        const auto at = e.kind == Effect::Kind::Submit ? q.end() : std::ranges::find_if(q, [&](const Effect& o) {
+          return o.kind != Effect::Kind::Submit && o.stream == e.stream && o.pos > e.pos;
+        });
+        q.insert(at, std::move(e));
       }
       pCv_.notify_one();
       return;

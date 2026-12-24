@@ -17,7 +17,8 @@ P = fb.PropertyId
 # (C3 AD9). A paint rank of 0: node order decides. A stop at 0, and a gradient along the
 # first unit of x, its circles without radius. A lamp of one lumen, and a sky white at the
 # horizon and below it. A picture that isn't faded or blurred. No skew, and the node's own
-# place in the paint order.
+# place in the paint order. A layer plain flat (its distance is always stated), as bright as
+# drawn; a lens with no aperture and no shift, sharp at 20 units.
 UNSET: dict[int, tuple[float, ...]] = {
     P.Translation: (0.0, 0.0, 0.0),
     P.Rotation: (0.0, 0.0, 0.0, 1.0),
@@ -60,10 +61,18 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.GroundColor: (1.0, 1.0, 1.0),
     P.LayerOpacity: (1.0,),
     P.BlurSigma: (0.0, 0.0),
+    P.ShaderElement: (0.0, 0.0, 0.0, 0.0),
+    P.ShaderReach: (0.0,),
     P.Skew: (0.0, 0.0, 0.0),
     P.Order: (0.0,),
+    P.WorldChoice: (0.0,),
+    P.Distance: (0.0,),
+    P.Brightness: (1.0,),
+    P.FocusDistance: (20.0,),
+    P.Aperture: (0.0,),
+    P.LensShift: (0.0, 0.0),
 }
 
 # The discrete properties (C3 AD13): a step clip's samples of them are held for the
 # whole frame, never interpolated.
-DISCRETE: frozenset[int] = frozenset({P.Visible, P.Choice, P.Order})
+DISCRETE: frozenset[int] = frozenset({P.Visible, P.Choice, P.Order, P.WorldChoice})

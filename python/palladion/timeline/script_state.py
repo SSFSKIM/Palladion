@@ -478,7 +478,7 @@ class ScriptState:
         self._read: dict = {}  # id -> each node that what the film holds reads
         self._walked: set = set()  # the ids of the values `_reads` has been through
         self._scene = weakref.ref(scene)
-        self._include(scene._handles)
+        self._include(scene._handles + scene._effect_handles())
         self.put = {id(h): h for h in scene._handles}  # what was put on the stage by itself, and is there
         self.memo: dict = {}  # copy_placed's memo: id(real handle or node) -> its shadow
         self.pinned: list = []  # every real a shadow or a mark names, alive as long as the state
@@ -658,7 +658,7 @@ class ScriptState:
             target = e.owner
             node = getattr(target, "node", None)
             if (not isinstance(node, Tracker) or target.channel != "property" or
-                    target.property != Tracker.value.pid or id(node) in writing or node.clips("value")):
+                    target.property != type(node).value.pid or id(node) in writing or node.clips("value")):
                 return None
             key = id(node), target.component
             if key in held:
@@ -1493,6 +1493,7 @@ class ScriptState:
         from palladion.morph.transform import ReplacementTransform, Transform
         from palladion.plot.bars import GrowBars
         from palladion.tex.changing import ChangeDecimalToValue
+        from palladion.three_d.motion import ModelMotion
 
         from .animation import Hold, Wait
 
@@ -1650,6 +1651,9 @@ class ScriptState:
                 return _uncovered(r, (0, 1))
 
             return _Decision.edit(item.mobjects[0], [item.path])
+        if kind is ModelMotion:
+            # Not Manim's. Each part stands where the file has it at `rate_func(1)`, whatever that is.
+            return _Decision.edit(item.mobjects[0], [])
         return _Decision.unknown("is not among the animations whose end this build knows at the script's line")
 
     def _settle(self, leaf: _Leaf) -> bool:

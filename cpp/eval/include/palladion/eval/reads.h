@@ -289,10 +289,13 @@ void read_targets(const schema::Composition& comp, const schema::Read& read,
 inline constexpr schema::PropertyId kGradientProps[] = {schema::PropertyId::GradientFrom, schema::PropertyId::GradientTo};
 inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffset, schema::PropertyId::FillColor,
                                                     schema::PropertyId::Opacity};
+/// A shader of the package, or a value of one (package.fbs Shader).
+inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue; }
 /// A node that only what uses it sees (package.fbs LinearGradient).
 inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
-         k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint;
+         k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint ||
+         is_shader(k);
 }
 /// Whether a node counts in its parent's box and layout (package.fbs Part).
 inline bool takes_room(schema::Part part) { return part == schema::Part::Content || part == schema::Part::Source; }

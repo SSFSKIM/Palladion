@@ -17,7 +17,8 @@ using P = schema::PropertyId;
 // source. Geometry has no components: only a warp clip writes it (C3 AD8). A glyph
 // draws its own item, choice 0 (C3 AD9). A paint rank of 0: node order decides. A lamp of one
 // lumen, a sky white at the horizon and below it. No skew, and the node's own place in the paint
-// order. Visible, Choice and Order are discrete (C3 AD13).
+// order. A layer plain flat, of no distance, as bright as drawn; a lens with no aperture, sharp at 20 units. Visible,
+// Choice, Order and WorldChoice are discrete (C3 AD13).
 constexpr PropertyInfo kRows[] = {
     {P::Translation, "translation", 3, {0, 0, 0, 0}},
     {P::Rotation, "rotation", 4, {0, 0, 0, 1}},
@@ -60,8 +61,16 @@ constexpr PropertyInfo kRows[] = {
     {P::GroundColor, "ground_color", 3, {1, 1, 1}},
     {P::LayerOpacity, "layer_opacity", 1, {1}},
     {P::BlurSigma, "blur_sigma", 2, {0, 0}},
+    {P::ShaderElement, "shader_element", 4, {0, 0, 0, 0}},
+    {P::ShaderReach, "shader_reach", 1, {0}},
     {P::Skew, "skew", 3, {0, 0, 0}},
     {P::Order, "order", 1, {0}, true},
+    {P::WorldChoice, "world_choice", 1, {0}, true},
+    {P::Distance, "distance", 1, {0}},
+    {P::Brightness, "brightness", 1, {1}},
+    {P::FocusDistance, "focus_distance", 1, {20}},
+    {P::Aperture, "aperture", 1, {0}},
+    {P::LensShift, "lens_shift", 2, {0, 0}},
 };
 
 constexpr bool in_order() {

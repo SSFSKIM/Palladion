@@ -32,6 +32,7 @@ from palladion.ir.diagnostics import DiagnosticError
 
 from . import lighting
 from . import nodes as N
+from . import shaders
 from . import timing as T
 from .invocation import scene_script
 
@@ -136,6 +137,7 @@ class Scene:
         self._sounds: list[tuple] = []  # digest, interval, at_end, offset, delay, gain_db, name (`sound`)
         self._layout_poses: list[N.LayoutPose] = []
         self._view_group: N.Node | None = None
+        self.effects: list[shaders.Shader] = []  # done to the whole picture, in this order
         if _register:  # a private measurement wire is never a script to report or materialize
             _made.append(weakref.ref(self, _made.remove))
 
@@ -448,7 +450,7 @@ class Scene:
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
-                 "_blobs", "_narrations", "_generated", "_sounds", "_layout_poses", "_view_group",
+                 "_blobs", "_narrations", "_generated", "_sounds", "_layout_poses", "_view_group", "effects",
                  "_default_lamps", "_fills")
     _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
 
@@ -1183,6 +1185,8 @@ class _Emitter:
             if n.trim_mode != fb.TrimMode.Proportion:
                 fb.GlyphAddTrimMode(b, n.trim_mode)
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
+        if isinstance(n, (shaders.Shader, shaders.ShaderValue)):
+            return shaders.write(self, n)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
@@ -1804,6 +1808,13 @@ class _Emitter:
             if id(s._view_group) not in self.node_index:
                 raise SceneInvalid(self._absent("the view group", s._view_group), s._view_group.site)
             view_group = self.node_index[id(s._view_group)]
+        effects = []
+        for e in s.effects:
+            if id(e) in self.node_index:
+                effects.append(self.node_index[id(e)])
+            elif only is None:
+                raise SceneInvalid(self._absent("an effect of the picture", e), e.site)
+        effects_vec = b.CreateNumpyVector(np.asarray(effects, np.uint32)) if effects else None
         reads_vec = self.vector(fb.CompositionStartReadsVector, reads)
         nodes_vec = self.vector(fb.CompositionStartNodesVector, node_offsets)
         tracks_vec = self.vector(fb.CompositionStartTracksVector, track_offsets)
@@ -1829,6 +1840,8 @@ class _Emitter:
             fb.CompositionAddGenerated(b, generated_vec)
         if sounds_vec is not None:
             fb.CompositionAddSounds(b, sounds_vec)
+        if effects_vec is not None:
+            fb.CompositionAddEffects(b, effects_vec)
         if s._view_group is not None:  # none: no field, as before the member
             fb.CompositionAddViewGroup(b, view_group)
         if s.look not in (None, "film"):  # which a wire that states none reads as

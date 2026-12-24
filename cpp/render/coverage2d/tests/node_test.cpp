@@ -4,6 +4,7 @@
 #include <map>
 #include <set>
 
+#include "kept_scenes.h"
 #include "node_fixture.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
@@ -40,8 +41,9 @@ regions::ResourceFn nothing() {
 TEST(CoverageNode, OneMemberOfAGroupNoPresetNames) {
   const auto reg = registry();
   const auto members = reg->members(kKind, kGroup);
-  ASSERT_EQ(members.size(), 1u);
-  EXPECT_EQ(members[0]->id, kRecords);
+  ASSERT_EQ(members.size(), 2u);
+  EXPECT_EQ(members[0]->id, kStack);
+  EXPECT_EQ(members[1]->id, kRecords);
   for (const auto* m : members) {
     EXPECT_EQ(m->forms.main, regions::kOverlayTiled);
     EXPECT_EQ(m->forms.ids, graph::kIds);
@@ -130,14 +132,14 @@ TEST(CoverageNode, EveryChunkOfEveryListIsDispatchedOnce) {
           EXPECT_EQ(seen.tiles[list], all) << list;
           if (list != "flat ids") tiles += n;
         }
-        const auto passes = node_passes(u);
+        const auto passes = node_passes(u, kComposePass);
         EXPECT_EQ(passes.size(), cut ? tiles : 1u);
         // The first chunk writes; the rest keep what it wrote.
         for (size_t q = 0; q < passes.size(); ++q) {
           const gpu::PassDecl& p = u.graph.passes[passes[q]];
-          ASSERT_EQ(p.useCount, ids ? 6u : 5u);  // the overlay is two slots
+          ASSERT_EQ(p.useCount, ids ? 7u : 6u);  // the overlay is two slots
           for (uint32_t k = 0; k < p.useCount; ++k)
-            EXPECT_EQ(u.graph.uses[p.firstUse + k].access, k < 3    ? gpu::Access::Read
+            EXPECT_EQ(u.graph.uses[p.firstUse + k].access, k < 4    ? gpu::Access::Read
                                                            : q == 0 ? gpu::Access::Write
                                                                     : gpu::Access::ReadWrite);
         }
@@ -196,7 +198,7 @@ TEST(CoverageNode, TheStreamsHoldWhatTheCpuHalfWrites) {
     r = record_unit(f, *in.instance, 0);
   }
   ASSERT_TRUE(r.error.empty()) << r.error;
-  const gpu::PassDecl& p = u.graph.passes[node_passes(u).at(0)];
+  const gpu::PassDecl& p = u.graph.passes[node_passes(u, kComposePass).at(0)];
   for (uint32_t k = 0; k < 3; ++k) {
     const auto& slot = u.graph.slots[u.graph.uses[p.firstUse + k].slot];
     EXPECT_EQ(slot.memory, gpu::Memory::Stream);
@@ -349,11 +351,12 @@ TEST(CoverageNode, ARetryDrawsAndSendsNothingAgain) {
 TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
   const auto reg = registry(fronted());
   const auto members = reg->members(kKind, kGroup);
-  ASSERT_EQ(members.size(), 3u);
-  EXPECT_EQ(members[0]->id, kFront);
-  EXPECT_EQ(members[1]->id, kFrontGroups);
+  ASSERT_EQ(members.size(), 4u);
+  EXPECT_EQ(members[0]->id, kStack);
+  EXPECT_EQ(members[1]->id, kFront);
+  EXPECT_EQ(members[2]->id, kFrontGroups);
   for (const auto* m : members) EXPECT_EQ(m->forms, members[0]->forms);
-  for (const auto& module : members[1]->exec.modules) EXPECT_TRUE(module->noContract) << module->id;
+  for (const auto& module : members[2]->exec.modules) EXPECT_TRUE(module->noContract) << module->id;
   const scene::Draw2 one = square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1);
   const Frame shallow = frame({{one}}), deep = frame({std::vector<scene::Draw2>(G2_MAX_ENT + 1, one)});
   for (const DeviceClass c : kClasses)
@@ -403,6 +406,67 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
   EXPECT_NE(in.error.find("P6 entries"), std::string::npos) << in.error;
 }
 
+// A step with kept layers is one pass that lays them and what its runs show, each a node of its own; what shows nothing is
+// in neither. A draw that blends by what lies below it is one run with all of that.
+TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
+  testing::KeptScenes make(3);
+  const auto ground = make.content(200, 2, true, false), small = make.content(20, 2, false, false);
+  using K = testing::KeptScenes;
+  const auto layer = [](const K::Content& c, double x, uint32_t entity) { return K::layer(c, K::even(1, 0, false, x, 0), 1, entity); };
+  const scene::Draw2 one = square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 9);
+  auto clear = one, shade = one, light = layer(small, 3, 3);
+  clear.opacity = 0;
+  shade.blend = schema::BlendMode::Multiply;
+  light.blend = schema::BlendMode::Plus;
+  const auto below = layer(ground, 0, 1), over = layer(small, 5.5, 2), beside = layer(small, 4000, 4);
+  struct Found {
+    std::vector<uint32_t> under;  // by run
+    std::vector<size_t> draws;
+    uint32_t layers = 0;
+    bool operator==(const Found&) const = default;
+  };
+  const auto found = [&](std::vector<scene::Draw2> draws, std::vector<scene::DrawGroup> groups = {}) {
+    const Frame d = K::frame(std::move(draws), 160, 96, std::move(groups));
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+    NodeFrame f(*dev, registry(fronted()), d, nothing(), {160, 96});
+    EXPECT_TRUE(f.error.empty()) << f.error;
+    const auto in = graph::instantiate(f.ic);
+    EXPECT_TRUE(in.instance) << in.error;
+    if (!in.instance) return Found{};
+    const auto r = record_unit(f, *in.instance, 0);
+    EXPECT_TRUE(r.error.empty()) << r.error;
+    if (r.frame) r.frame->release();
+    const FrameLayers::Step* s = f.data->cut(d->overlay[0]->hash);
+    const graph::Unit& u = in.instance->units.at(0);
+    EXPECT_EQ(node_passes(u, kStackPass).size(), s ? 1u : 0u);
+    const size_t drawn = node_passes(u, "coverage2d.draws").size() + node_passes(u, kComposePass).size();
+    if (!s) {
+      EXPECT_EQ(drawn, 1u);
+      return Found{};
+    }
+    Found out{s->stack->under, {}, uint32_t(s->stack->paints.size())};
+    std::set<ir::Hash> steps;  // two runs of the same draws are one node
+    for (uint32_t k = 0; k < s->runs; ++k) {
+      const auto& run = *f.data->drawn()->overlay[s->first + k];
+      out.draws.push_back(run.draws.size()), steps.insert(run.hash);
+    }
+    EXPECT_EQ(drawn, steps.size());
+    return out;
+  };
+  EXPECT_EQ(found({below, over, clear, beside}), (Found{{}, {}, 2}));
+  EXPECT_EQ(found({below, over, clear, beside, one, over}), (Found{{2}, {1}, 3}));
+  EXPECT_EQ(found({below, over, light, one, over}), (Found{{2}, {2}, 3}));  // one that adds light is as any draw
+  EXPECT_EQ(found({one, below, clear, one, beside, one, over, one}), (Found{{0, 1, 2}, {1, 2, 1}, 2}));
+  EXPECT_EQ(found({below, one, over, shade, one, over, one}), (Found{{0, 1}, {5, 1}, 1}));
+  EXPECT_EQ(found({below, shade}), Found{});
+  EXPECT_EQ(found({below, over, one}, {{.first = 0, .last = 2, .opacity = .5f}}), Found{});
+  // One set apart is as one draw; a multiplied one inside it needs nothing of what is below the group. A clip holds all of its.
+  EXPECT_EQ(found({below, shade, over, one, over}, {{.first = 1, .last = 4, .opacity = .5f}}), (Found{{1}, {3}, 2}));
+  EXPECT_EQ(found({over, one, shade, one, over}, {{.first = 1, .last = 4, .clipped = true}}), (Found{{0}, {4}, 1}));
+  // Past the most runs the lowest are one.
+  EXPECT_EQ(found({one, over, one, over, one, over, one, over, one, over, one, over}), (Found{{0, 1, 2, 3}, {5, 1, 1, 1}, 4}));
+}
+
 // Of what the front passes could draw, the CPU keeps the steps of few points, unless the frame leaves those to the GPU.
 TEST(CoverageNode, AStepOfFewPointsIsTheCpusWhereTheFrameSaysSo) {
   const scene::Draw2 one = square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1);
@@ -440,7 +504,7 @@ TEST(CoverageNode, AStepOfFewPointsIsTheCpusWhereTheFrameSaysSo) {
 
 TEST(CoverageNode, ABrokenPromiseIsNamed) {
   const auto reg = registry(Options{});
-  const auto judge = reg->members(kKind, kGroup)[0]->exec.judge;
+  const auto judge = reg->members(kKind, kGroup)[1]->exec.judge;
   std::array<uint32_t, K_WORDS> report{};
   const auto say = [&] {
     const std::span<const std::byte> bytes = std::as_bytes(std::span(report));
@@ -504,7 +568,7 @@ TEST(CoverageNode, EveryLoopHasAPrice) {
     EXPECT_GT(r.compose.fixed.value(), 0u);
     EXPECT_GT(r.compose.unit.value(), 0u);
     EXPECT_EQ(r.compose.provenance, graph::Cost::Provenance::Provisional);
-    EXPECT_EQ(r.compose.dispatches, 8u);
+    EXPECT_EQ(r.compose.dispatches, 9u);
     EXPECT_GT(r.ids.value(), 0u);
   }
   EXPECT_EQ(cost_rows().size(), std::size(kClasses));

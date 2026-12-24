@@ -18,6 +18,7 @@
 
 #include "cpu_flat.h"
 #include "fold.h"
+#include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/scene/hashes.h"
 #include "path_input.h"
@@ -183,7 +184,7 @@ struct DrawName {
     // Every field by name: one added to either struct stops the build here
     // until it is in the name or known not to matter.
     [[maybe_unused]] const auto& [geometry, place, transform, scene_map, placement, fill_rule, stroke, width_in_view,
-                                  paint, color, opacity, gradient, picture, blend, entity] = d;
+                                  paint, color, opacity, brightness, gradient, picture, blend, entity] = d;
     std::byte* at = reinterpret_cast<std::byte*>(words.data());
     auto put = [&](const auto& v) { std::memcpy(at, &v, sizeof v), at += sizeof v; };
     // The whole of a picture reaches as far as that does.
@@ -1314,7 +1315,7 @@ struct CpuExecutor::Impl {
 
   void build(const scene::OverlayStep& step, int W, int H, float fw, float tolerance,
              const CpuResources& resources, const CpuReuse::Held* from, CpuReuse::Held* keep, bool check,
-             OutlineStore* store, SoftStore* soft, CpuStep& out, CpuProfile* profile) {
+             OutlineStore* store, SoftStore* soft, const StepLayers* layers, CpuStep& out, CpuProfile* profile) {
     Clock::time_point start;
     if (profile) start = Clock::now();
     if (W <= 0 || H <= 0 || W > kGridLimit || H > kGridLimit ||
@@ -1399,7 +1400,10 @@ struct CpuExecutor::Impl {
     out.base_ = step.base ? std::optional(base_colour(*step.base)) : std::nullopt;
     std::deque<scene::Path32> wholes;
     std::unique_ptr<SoftStore> own;
+    size_t outer = 0, hidden = 0;  // draws before `hidden` lie in a group that lets nothing through
     for (size_t i = 0; i < ND; ++i) {  // few, and they grow a list
+      for (; outer < groups.size() && groups[outer].first <= i; ++outer)
+        if (groups[outer].opacity == 0) hidden = std::max<size_t>(hidden, groups[outer].last);
       const auto& d = *inputs[i].draw;
       if (!d.gradient && !d.picture) continue;
       const auto px = to_pixels(d, step.header, scale, W, H);
@@ -1408,10 +1412,12 @@ struct CpuExecutor::Impl {
         continue;
       }
       if (!soft && !own) own = std::make_unique<SoftStore>();
-      out.paints_[i] = paint_picture(d, px, W, H, resources, soft ? *soft : *own, out.pictures_);
+      if (i < hidden) out.paints_[i] = {{}, d.entity, BLEND_PLUS << 4};  // it paints nothing, and no picture is made for it
+      else out.paints_[i] = paint_picture(d, px, W, H, resources, soft ? *soft : *own, out.pictures_, step.over_scene,
+                                           layers ? layers->of(d) : nullptr);
       if (d.geometry.kind != scene::GeometryRef::Kind::Whole) continue;
       auto& path = wholes.emplace_back();  // whole pixels, so it has no edge that shows
-      if (out.paints_[i].kind() == PAINT_PICTURE) path = whole_path(out.pictures_[out.paints_[i].gradient]);
+      if (out.paints_[i].whole()) path = whole_path(out.pictures_[out.paints_[i].gradient]);
       inputs[i].path = &path;
     }
     const int grain = ND >= size_t(pool.size()) * 64 ? 8 : 1;
@@ -1737,13 +1743,15 @@ struct CpuFrame::Impl {
   std::shared_ptr<CpuReuse> reuse;
   std::shared_ptr<OutlineStore> outlines;
   SoftStore* soft = nullptr;
+  std::shared_ptr<const std::vector<StepLayers>> layers;
   std::unique_ptr<Slot[]> steps;
   std::atomic<size_t> retained{0};
 };
 
 CpuFrame::CpuFrame(std::shared_ptr<const scene::FrameDescription> f, int width, int height,
                    CpuResources resources, float tolerance, Keys keys,
-                   std::shared_ptr<CpuReuse> reuse, std::shared_ptr<OutlineStore> outlines, SoftStore* soft)
+                   std::shared_ptr<CpuReuse> reuse, std::shared_ptr<OutlineStore> outlines, SoftStore* soft,
+                   std::shared_ptr<const std::vector<StepLayers>> layers)
     : impl_(std::make_unique<Impl>()) {
   if (!f || !f->view) throw std::invalid_argument("coverage2d: missing frame or view");
   impl_->steps = std::make_unique<Impl::Slot[]>(f->overlay.size());
@@ -1756,6 +1764,7 @@ CpuFrame::CpuFrame(std::shared_ptr<const scene::FrameDescription> f, int width, 
   if (keys == Keys::Write) impl_->reuse = std::move(reuse);
   impl_->outlines = std::move(outlines);
   impl_->soft = soft;
+  impl_->layers = std::move(layers);
 }
 
 CpuFrame::~CpuFrame() = default;
@@ -1773,7 +1782,7 @@ const CpuStep& CpuFrame::sizes(size_t step, CpuExecutor& worker, CpuProfile* pro
     if (f.reuse) turn = f.reuse->begin(), keep = std::make_shared<CpuReuse::Held>();
     worker.impl_->build(*overlay, f.width, f.height, f.frame->view->frame_size[0], f.tolerance, f.resources,
                         turn.from.get(), keep.get(), f.reuse && f.reuse->mode_ == CpuReuse::Mode::Check,
-                        f.outlines.get(), f.soft, *value, profile);
+                        f.outlines.get(), f.soft, f.layers ? &f.layers->at(step) : nullptr, *value, profile);
     if (keep) {
       keep->step = value;
       keep->index();

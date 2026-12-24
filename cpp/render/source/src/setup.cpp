@@ -11,11 +11,13 @@
 #include "palladion/graph/key.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/frame_data.h"
+#include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/package/node.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/shutter.h"
@@ -26,7 +28,7 @@
 namespace palladion::render::source {
 namespace {
 
-void register_overlay(graph::Registry& r, const std::string& name) {
+void register_overlay(graph::Registry& r, const std::string& name, bool layers) {
   overlay2d::Options today;
   today.line = name == overlay2d::kGroup;
   overlay2d::register_overlay2d(r, today);
@@ -36,9 +38,11 @@ void register_overlay(graph::Registry& r, const std::string& name) {
   else if (name == coverage2d::kFront) n5.front_from = 0;
   else if (name != coverage2d::kGroup) throw std::runtime_error("no 2D function \"" + name + "\"");
   coverage2d::register_coverage2d(r, n5);
+  if (layers) coverage2d::register_layer2d(r, n5);
   std::string why;
   for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
     if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+  if (layers && !r.prefer(coverage2d::kLayerKind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
 }
 
 }  // namespace
@@ -48,6 +52,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   graph::register_today_kinds(r);
   exprnodes::register_kind(r);
   exprnodes::register_tape(r);
+  package::register_kinds(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
   view3d::register_view3d(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable
@@ -65,7 +70,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     if (cls != gpu::DeviceClass::AppleTile) regions::register_composite_views(r, parts.reads);
   }
   if (parts.two_views) view3d::register_shutter(r, 64, parts.under);
-  register_overlay(r, parts.overlay);
+  register_overlay(r, parts.overlay, parts.layers);
   if (parts.outputs) {
     parts.outputs(r);
   } else {
@@ -80,6 +85,13 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::Registry
                                                            std::shared_ptr<const exprnodes::Package> formulas) {
   graph::Registry r(base);
   exprnodes::add_kernel_evaluator(r, std::move(formulas));
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::RegistrySnapshot& base,
+                                                           std::shared_ptr<const package::Package> shaders) {
+  graph::Registry r(base);
+  package::add_shaders(r, std::move(shaders));
   return r.freeze();
 }
 

@@ -91,14 +91,26 @@ enum PropertyId : ushort {
                       // draw by itself and lets what they cover through. Inherited by nothing. Base 1, clamped to [0, 1].
   BlurSigma = 40,     // 2: of a SoftPicture, the standard deviations of its Gaussian along x and y of its source's own
                       // space. 0 blurs nothing along that axis; below 0 counts as 0.
-  Skew = 41,          // 3: xy, xz, yz of K, the unit upper triangular map between the size and the turn:
+  ShaderElement = 41, // 4: of a ShaderValue, the numbers it gives; those past its `size` are not read
+  ShaderReach = 42,   // 1: of a Shader that is a FrameFilter, how far from a pixel it reads, in its `reach_unit`
+  Skew = 43,          // 3: xy, xz, yz of K, the unit upper triangular map between the size and the turn:
                       // (x + xy y + xz z, y + yz z, z). With it a node holds every linear map whose determinant is
                       // not 0. Base 0, where K is not in the product at all. A constant 0 on the composition's view
                       // group and what holds it.
-  Order = 42,         // 1: which entry of the node's order_by places it in the paint order: k for entry k - 1; any
+  Order = 44,         // 1: which entry of the node's order_by places it in the paint order: k for entry k - 1; any
                       // other value (0, a fraction, NaN) for none, its own place among its siblings. Base 0. Discrete,
                       // as Visible is. A constant is an integer from 0 to the number of entries; a track holds steps
                       // (tweens over an interval of no length), step, expression and progress clips, none additive.
+  WorldChoice = 45,   // 1, for whole frames: which entry of Node.world holds: 0 none (plain flat), k the entry k - 1.
+                      // Base 0
+  Distance = 46,      // 1: how far the node stands, at its anchor, from the camera it was laid out for; above 0 where an
+                      // entry that stands in the world holds. Its value at an entry's moment sets the entry's scale. Base 0,
+                      // so a layer in the world states it
+  Brightness = 47,    // 1: multiplies the light of the node and its subtree, inherited as Opacity is. Below 0 counts as
+                      // 0; above 1 only under an entry that stands in the world. Base 1
+  FocusDistance = 48, // 1: of a Camera, how far ahead of the eye it is sharp, in units; below 1 counts as 1. Base 20
+  Aperture = 49,      // 1: of a Camera, its lens's diameter in units. Base 0, no blur
+  LensShift = 50,     // 2: of a Camera, by how much its lens moves the picture, in units of the frame. Base 0
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -125,6 +137,12 @@ enum ReadChannel : ubyte {
   AnchorBox = 2,
   /// The same box over every control point, handles included.
   PointsBox = 3,
+  /// Where the node is seen: components 0-5 its map from the layout's coordinates (Node.world) to the frame's, as
+  /// Affine2d's; 6 how far ahead of the eye it stands, at its anchor. Of a node without entries, those of the nearest
+  /// node above it that has some; without one it is plain flat. What is flat or fixed stands on the frame's own plane.
+  /// By the same arithmetic that draws a layer, so a focus on it blurs it by 0. It follows the camera's pose and lens,
+  /// the view group, WorldChoice and Distance, and neither focus nor aperture.
+  Seen = 4,
 }
 
 /// An entry of Composition.reads, which a Read leaf names by its index.
@@ -566,6 +584,73 @@ table ImagePaint {
   tinted:bool (id: 2);       // the user's own colour, times the image's alpha
 }
 
+/// Where the engine calls a shader of the package: each is an interface of the module authors import (palladion.shader,
+/// shaders/package/). A point the reader does not know is refused by name.
+enum ShaderPoint : ubyte {
+  DataTexel = 0,    // IDataTexel: it makes a texture, which other shaders read
+  FrameEffect = 1,  // IFrameEffect: the whole frame, each pixel from its own colour
+  FrameFilter = 2,  // IFrameFilter: the same from the pixels round it too, as far as its reach
+}
+
+/// What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
+/// of unsigned integers. A half is stored rounded to the nearest, ties to even.
+enum TexelFormat : ubyte { Half = 0, Half2 = 1, Half4 = 2, Float = 3, Float2 = 4, Float4 = 5, Uint = 6, Uint2 = 7, Uint4 = 8 }
+
+/// What a sampler gives past a texture's edge.
+enum TextureWrap : ubyte { Clamp = 0, Repeat = 1, Mirror = 2 }
+
+/// What a reach is measured in: the frame's units (Composition.frame_size), so that a film looks alike at every size it
+/// is drawn at, or pixels of whatever size is drawn.
+enum ReachUnit : ubyte { Frame = 0, Pixel = 1 }
+
+/// The texture a field of a shader's Params reads: an image, or what a DataTexel Shader node makes; one of the two.
+/// Whether an image holds colours or numbers is the field's own mark, so it is in the source.
+table ShaderTexture {
+  field:string (id: 0);
+  image:ResourceRef (id: 1);      // an ImageData
+  node:uint = 4294967295 (id: 2);
+}
+
+/// The sampler a field of a shader's Params holds.
+table ShaderSampler {
+  field:string (id: 0);
+  smooth:bool = true (id: 1);  // a mean of the texels round a point, not the nearest one
+  wrap_u:TextureWrap (id: 2);
+  wrap_v:TextureWrap (id: 3);
+}
+
+/// A shader the package brings with it, with the values it is called with: the type `type_name` of `source`. It is a
+/// definition as a gradient is: it draws nothing of its own, and only what names it uses it (Composition.effects; a field of
+/// another shader). Its ShaderValue children give the fields of the type's Params that are numbers.
+///
+/// Visible, its own alone: where it is 0 a FrameEffect or a FrameFilter is left out of the frame, as one that would change
+/// nothing should be, since every frame that holds it has a key of its own.
+///
+/// Its values are those at the frame's own instant, whatever the shutter.
+table Shader {
+  /// On the wire an effect may be a FrameEffect though its type is an IFrameFilter: the build reads the type.
+  point:ShaderPoint (id: 0);
+  source:ResourceRef (id: 1);  // a ShaderSource
+  type_name:string (id: 2);
+  textures:[ShaderTexture] (id: 3);  // by field, unique
+  samplers:[ShaderSampler] (id: 4);  // by field, unique
+  /// A DataTexel's texture: its format, and its size in texels; else unread and 0.
+  format:TexelFormat (id: 5);
+  width:uint (id: 6);
+  height:uint (id: 7);
+  reach_unit:ReachUnit (id: 8);  // ShaderReach's
+}
+
+/// The value of a field of a shader's Params, or of one element of a field that is a matrix or an array: `m[element]`, a
+/// row of a matrix; the rows of an array of matrices follow one another. A child of its Shader. ShaderElement holds it, in
+/// `size` numbers, 1 to 4, which is how many the field's type has. An integer takes the nearest, a bool whether it is
+/// not 0. A field marked as a colour takes the sRGB-encoded values, as every colour of a package but a material's is.
+table ShaderValue {
+  field:string (id: 0);
+  element:uint (id: 1);
+  size:ubyte = 1 (id: 2);
+}
+
 /// What a definition's own coordinates are to its user.
 enum PaintUnit : ubyte {
   User = 0,  // the user's local coordinates
@@ -836,7 +921,12 @@ struct GlyphAlt { source_start:uint; source_end:uint; ordinal:uint; item:uint; }
 
 /// A camera looks along its local -Z with +Y up; the scene's camera is the first
 /// Camera node in node order.
-table Camera { projection:Projection (id: 0); }
+table Camera {
+  projection:Projection (id: 0);
+  /// How far ahead of it lies the plane on which the frame's units are true (Node.world): 4 / tan(fov / 2) of the lens
+  /// it starts with, for a frame 8 high. A constant, so that an animated VerticalFov is a zoom of the lens and no move.
+  frame_distance:double = 20 (id: 1);
+}
 
 /// A field of another kind than the light's holds its default.
 table Light {
@@ -868,6 +958,7 @@ union NodeKind {
   Group, Path2D, Text, Equation, FlexContainer, GridContainer, Surface, Camera, Light,
   SubdivMesh, VolumeField, PointSplatCloud, ImplicitExpr, Sliced4D, SpaceDescriptor, AudioStemNode,
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
+  Shader, ShaderValue,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -901,6 +992,30 @@ enum OrderSide : ubyte {
 struct OrderBy {
   node:uint;
   side:OrderSide;
+}
+
+/// How an entry of Node.world stands: in the world, seen by the scene's camera; flat, moved by the view group's
+/// transform alone; or fixed to the frame.
+enum Stands : ubyte { World = 0, Flat = 1, Fixed = 2 }
+
+/// What an open shutter makes of a layer in the world: seen at one instant, or smeared by its own movement and the
+/// camera's. What moves inside it is never smeared.
+enum LayerShutter : ubyte { Sharp = 0, Blurred = 1 }
+
+/// One way a node, with all under it, stands before the camera, laid out at a moment. The layout's coordinates are those
+/// below the view group (Composition.view_group), or the frame's in a scene without one. eval/world_layers.h has the
+/// arithmetic.
+table WorldLayer {
+  stands:Stands (id: 0);
+  /// The moment whose camera it is laid out for: the camera that the frame at that instant shows, every step that takes
+  /// effect there applied.
+  laid_out_at:TimeAnchor (id: 1);
+  /// It begins as the entry before it in the list is seen by that same camera (the first entry: as plain flat), and not
+  /// as the layout says.
+  as_seen:bool (id: 2);
+  /// The point, in the layout's coordinates, by which it stands in the world. A turn of the camera leaves it in its place.
+  anchor:Vec2 (id: 3);
+  shutter:LayerShutter (id: 4);
 }
 
 table Node {
@@ -955,6 +1070,10 @@ table Node {
   /// Mask or Source itself; and a node above it, but not above the named one, with a clip, a mask or a blend mode, or that
   /// is a Mask or a Source, which act on the picture it would leave.
   order_by:[OrderBy] (id: 17);
+  /// The ways the node stands before the camera, of which WorldChoice picks one at a time. Refused by name
+  /// (LAYER_INVALID, LAYER_UNSUPPORTED): on what is not drawn in 2D on the screen, on a node outside the view group of a
+  /// scene that has one, inside another node that has some, and under anything that makes one picture of several.
+  world:[WorldLayer] (id: 18);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose
@@ -1179,7 +1298,7 @@ enum SampleMode : ubyte { Mix = 0, Hold = 1 }
 /// frame). The clip's kind decides the interpolation, and a step clip's bake carries no
 /// derivatives. Evaluation reads only the samples: at a time t, with i = floor((t -
 /// start) / frame) in integer Flicks, v[i], copied, for a property the property
-/// registry marks discrete (today Visible and Choice), for every property the clip writes
+/// registry marks discrete (today Visible, Choice and WorldChoice), for every property the clip writes
 /// when its sample_mode is Hold (SampleMode), and for any property when t is a frame's
 /// start; otherwise v[i] and v[i+1] mixed at u = (t - frame i's start) / frame
 /// as a Tween mixes the property (Rotation along the shorter arc). At the clip's length the value is v[N], copied, and the
@@ -1407,6 +1526,8 @@ table Composition {
   look:Look (id: 12);
   /// The scene's sound effects, in the order the script adds them.
   sounds:[SoundClip] (id: 13);
+  /// What is done to the whole frame once it is drawn, in this order: Shader nodes, each a FrameEffect or a FrameFilter.
+  effects:[uint] (id: 14);
 }
 
 /// A resource of the package. Its bytes live in the container; `hash` is their
@@ -1593,6 +1714,56 @@ table LayoutTravel {
 /// the surface's area, over the frames that show it, has a lower number and 3% a higher one.
 struct ColorRange { node:uint; low:double; high:double; }
 
+/// What a field of a shader's Params holds.
+enum ShaderFieldType : ubyte { Float = 0, Int = 1, Uint = 2, Bool = 3, Texture = 4, TextureUint = 5, Sampler = 6 }
+
+/// A field of a shader's Params, as the compiler read it.
+table ShaderField {
+  name:string (id: 0);
+  type:ShaderFieldType (id: 1);
+  size:ubyte = 1 (id: 2);    // numbers to an element
+  elements:uint = 1 (id: 3);  // the rows of a matrix, the entries of an array, or their product
+  color:bool (id: 4);        // [Color]
+  range:Vec2 (id: 5);        // [Range(low, high)]: a value is held to it
+  line:uint (id: 6, non_semantic);
+}
+
+enum ShaderTarget : ubyte { Spirv = 0, Metal = 1 }
+
+/// A shader's code inside one of the engine's kernels, named as the engine that builds it names it.
+table ShaderCode {
+  kernel:string (id: 0);
+  target:ShaderTarget (id: 1);
+  /// Of a kernel that holds more of the engine than calls the shader, what of the engine it was compiled with; it runs in
+  /// that engine alone. Absent for one that runs in any.
+  engine:Hash256 (id: 2);
+  code:ResourceRef (id: 3);  // a ShaderBinary
+}
+
+/// What the build makes of a shader's source, one for each source and type the scene's Shader nodes name, in the order
+/// of the first node that names it.
+table BakedShader {
+  source:ResourceRef (id: 0);
+  type_name:string (id: 1);
+  point:ShaderPoint (id: 2);
+  fields:[ShaderField] (id: 3);  // as Params declares them
+  reads:uint (id: 4);            // the type's `reads`, where its point has it
+  codes:[ShaderCode] (id: 5);    // by kernel, then target, then engine
+  /// The most one pixel or texel can take, each loop going round as often as the source allows: operations on one number,
+  /// in additions, and reads of a texture. What a frame's cost is planned with; no pixel depends on it.
+  operations:ulong (id: 6);
+  texture_reads:ulong (id: 7);
+}
+
+/// What compiled the package's shaders. `module` and `compiler` are in every frame key of a frame that a shader draws, as
+/// the module's functions decide its pixels. `generator` is what the engine wrote round each shader and the options it
+/// compiled with: a mistake there is mended by building again, so it is in the render key and in no frame key.
+table ShaderBuild {
+  module:ResourceRef (id: 0);  // a ShaderSource of one file: palladion.shader as the shaders were compiled against it
+  compiler:string (id: 1);
+  generator:Hash256 (id: 2);
+}
+
 /// What the build bakes (FD3): absent in the wire form.
 table Baked {
   solved:[SolvedInterval] (id: 0);   // parallel to Timing.intervals
@@ -1604,6 +1775,8 @@ table Baked {
   layout_travel:[LayoutTravel] (id: 6);  // by node, then start
   trails:[BakedTrail] (id: 7);           // by node, unique, as morphs
   color_ranges:[ColorRange] (id: 8);     // by node, unique
+  shaders:[BakedShader] (id: 9);
+  shader_build:ShaderBuild (id: 10);     // present where `shaders` is
 }
 
 table BuildInfo {

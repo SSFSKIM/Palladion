@@ -215,8 +215,16 @@ class PropertyId(object):
     GroundColor = 38
     LayerOpacity = 39
     BlurSigma = 40
-    Skew = 41
-    Order = 42
+    ShaderElement = 41
+    ShaderReach = 42
+    Skew = 43
+    Order = 44
+    WorldChoice = 45
+    Distance = 46
+    Brightness = 47
+    FocusDistance = 48
+    Aperture = 49
+    LensShift = 50
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -235,6 +243,12 @@ class ReadChannel(object):
     AnchorBox = 2
     # The same box over every control point, handles included.
     PointsBox = 3
+    # Where the node is seen: components 0-5 its map from the layout's coordinates (Node.world) to the frame's, as
+    # Affine2d's; 6 how far ahead of the eye it stands, at its anchor. Of a node without entries, those of the nearest
+    # node above it that has some; without one it is plain flat. What is flat or fixed stands on the frame's own plane.
+    # By the same arithmetic that draws a layer, so a focus on it blurs it by 0. It follows the camera's pose and lens,
+    # the view group, WorldChoice and Distance, and neither focus nor aperture.
+    Seen = 4
 
 
 class MorphRule(object):
@@ -304,6 +318,42 @@ class TrimMode(object):
     # came first.
     Proportion = 0
     ArcLength = 1
+
+
+# Where the engine calls a shader of the package: each is an interface of the module authors import (palladion.shader,
+# shaders/package/). A point the reader does not know is refused by name.
+class ShaderPoint(object):
+    DataTexel = 0
+    FrameEffect = 1
+    FrameFilter = 2
+
+
+# What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
+# of unsigned integers. A half is stored rounded to the nearest, ties to even.
+class TexelFormat(object):
+    Half = 0
+    Half2 = 1
+    Half4 = 2
+    Float = 3
+    Float2 = 4
+    Float4 = 5
+    Uint = 6
+    Uint2 = 7
+    Uint4 = 8
+
+
+# What a sampler gives past a texture's edge.
+class TextureWrap(object):
+    Clamp = 0
+    Repeat = 1
+    Mirror = 2
+
+
+# What a reach is measured in: the frame's units (Composition.frame_size), so that a film looks alike at every size it
+# is drawn at, or pixels of whatever size is drawn.
+class ReachUnit(object):
+    Frame = 0
+    Pixel = 1
 
 
 # What a definition's own coordinates are to its user.
@@ -405,6 +455,8 @@ class NodeKind(object):
     RadialGradient = 22
     SoftPicture = 23
     ImagePaint = 24
+    Shader = 25
+    ShaderValue = 26
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -437,6 +489,21 @@ class Part(object):
 class OrderSide(object):
     InFront = 0
     Behind = 1
+
+
+# How an entry of Node.world stands: in the world, seen by the scene's camera; flat, moved by the view group's
+# transform alone; or fixed to the frame.
+class Stands(object):
+    World = 0
+    Flat = 1
+    Fixed = 2
+
+
+# What an open shutter makes of a layer in the world: seen at one instant, or smeared by its own movement and the
+# camera's. What moves inside it is never smeared.
+class LayerShutter(object):
+    Sharp = 0
+    Blurred = 1
 
 
 # Duration bounds are integer Flicks (1/705,600,000 s); a bound of
@@ -514,6 +581,22 @@ class LayoutState(object):
     FlexContainer = 1
     GridContainer = 2
     LayoutItem = 3
+
+
+# What a field of a shader's Params holds.
+class ShaderFieldType(object):
+    Float = 0
+    Int = 1
+    Uint = 2
+    Bool = 3
+    Texture = 4
+    TextureUint = 5
+    Sampler = 6
+
+
+class ShaderTarget(object):
+    Spirv = 0
+    Metal = 1
 
 
 class Tier1Geometry(object):
@@ -3136,6 +3219,379 @@ def ImagePaintEnd(builder):
 
 
 
+# The texture a field of a shader's Params reads: an image, or what a DataTexel Shader node makes; one of the two.
+# Whether an image holds colours or numbers is the field's own mark, so it is in the source.
+class ShaderTexture(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ShaderTexture()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsShaderTexture(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ShaderTextureBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ShaderTexture
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ShaderTexture
+    def Field(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # ShaderTexture
+    def Image(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ShaderTexture
+    def Node(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+def ShaderTextureStart(builder):
+    builder.StartObject(3)
+
+def ShaderTextureAddField(builder, field):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(field), 0)
+
+def ShaderTextureAddImage(builder, image):
+    builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(image), 0)
+
+def ShaderTextureAddNode(builder, node):
+    builder.PrependUint32Slot(2, node, 4294967295)
+
+def ShaderTextureEnd(builder):
+    return builder.EndObject()
+
+
+
+# The sampler a field of a shader's Params holds.
+class ShaderSampler(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ShaderSampler()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsShaderSampler(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ShaderSamplerBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ShaderSampler
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ShaderSampler
+    def Field(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # ShaderSampler
+    def Smooth(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return True
+
+    # ShaderSampler
+    def WrapU(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ShaderSampler
+    def WrapV(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+def ShaderSamplerStart(builder):
+    builder.StartObject(4)
+
+def ShaderSamplerAddField(builder, field):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(field), 0)
+
+def ShaderSamplerAddSmooth(builder, smooth):
+    builder.PrependBoolSlot(1, smooth, 1)
+
+def ShaderSamplerAddWrapU(builder, wrapU):
+    builder.PrependUint8Slot(2, wrapU, 0)
+
+def ShaderSamplerAddWrapV(builder, wrapV):
+    builder.PrependUint8Slot(3, wrapV, 0)
+
+def ShaderSamplerEnd(builder):
+    return builder.EndObject()
+
+
+
+# A shader the package brings with it, with the values it is called with: the type `type_name` of `source`. It is a
+# definition as a gradient is: it draws nothing of its own, and only what names it uses it (Composition.effects; a field of
+# another shader). Its ShaderValue children give the fields of the type's Params that are numbers.
+#
+# Visible, its own alone: where it is 0 a FrameEffect or a FrameFilter is left out of the frame, as one that would change
+# nothing should be, since every frame that holds it has a key of its own.
+#
+# Its values are those at the frame's own instant, whatever the shutter.
+class Shader(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Shader()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsShader(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ShaderBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Shader
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # On the wire an effect may be a FrameEffect though its type is an IFrameFilter: the build reads the type.
+    # Shader
+    def Point(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # Shader
+    def Source(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Shader
+    def TypeName(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # Shader
+    def Textures(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = ShaderTexture()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Shader
+    def TexturesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Shader
+    def TexturesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
+    # Shader
+    def Samplers(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = ShaderSampler()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Shader
+    def SamplersLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Shader
+    def SamplersIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        return o == 0
+
+    # A DataTexel's texture: its format, and its size in texels; else unread and 0.
+    # Shader
+    def Format(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # Shader
+    def Width(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Shader
+    def Height(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Shader
+    def ReachUnit(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+def ShaderStart(builder):
+    builder.StartObject(9)
+
+def ShaderAddPoint(builder, point):
+    builder.PrependUint8Slot(0, point, 0)
+
+def ShaderAddSource(builder, source):
+    builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(source), 0)
+
+def ShaderAddTypeName(builder, typeName):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(typeName), 0)
+
+def ShaderAddTextures(builder, textures):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(textures), 0)
+
+def ShaderStartTexturesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def ShaderAddSamplers(builder, samplers):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(samplers), 0)
+
+def ShaderStartSamplersVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def ShaderAddFormat(builder, format):
+    builder.PrependUint8Slot(5, format, 0)
+
+def ShaderAddWidth(builder, width):
+    builder.PrependUint32Slot(6, width, 0)
+
+def ShaderAddHeight(builder, height):
+    builder.PrependUint32Slot(7, height, 0)
+
+def ShaderAddReachUnit(builder, reachUnit):
+    builder.PrependUint8Slot(8, reachUnit, 0)
+
+def ShaderEnd(builder):
+    return builder.EndObject()
+
+
+
+# The value of a field of a shader's Params, or of one element of a field that is a matrix or an array: `m[element]`, a
+# row of a matrix; the rows of an array of matrices follow one another. A child of its Shader. ShaderElement holds it, in
+# `size` numbers, 1 to 4, which is how many the field's type has. An integer takes the nearest, a bool whether it is
+# not 0. A field marked as a colour takes the sRGB-encoded values, as every colour of a package but a material's is.
+class ShaderValue(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ShaderValue()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsShaderValue(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ShaderValueBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ShaderValue
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ShaderValue
+    def Field(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # ShaderValue
+    def Element(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ShaderValue
+    def Size(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 1
+
+def ShaderValueStart(builder):
+    builder.StartObject(3)
+
+def ShaderValueAddField(builder, field):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(field), 0)
+
+def ShaderValueAddElement(builder, element):
+    builder.PrependUint32Slot(1, element, 0)
+
+def ShaderValueAddSize(builder, size):
+    builder.PrependUint8Slot(2, size, 1)
+
+def ShaderValueEnd(builder):
+    return builder.EndObject()
+
+
+
 # A use of a definition: `place` takes its coordinates on, before `unit` does (absent: as they are).
 class PaintUse(object):
     __slots__ = ['_tab']
@@ -5066,11 +5522,23 @@ class Camera(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # How far ahead of it lies the plane on which the frame's units are true (Node.world): 4 / tan(fov / 2) of the lens
+    # it starts with, for a frame 8 high. A constant, so that an animated VerticalFov is a zoom of the lens and no move.
+    # Camera
+    def FrameDistance(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 20.0
+
 def CameraStart(builder):
-    builder.StartObject(1)
+    builder.StartObject(2)
 
 def CameraAddProjection(builder, projection):
     builder.PrependUint8Slot(0, projection, 0)
+
+def CameraAddFrameDistance(builder, frameDistance):
+    builder.PrependFloat64Slot(1, frameDistance, 20.0)
 
 def CameraEnd(builder):
     return builder.EndObject()
@@ -5440,6 +5908,100 @@ def CreateOrderBy(builder, node, side):
     return builder.Offset()
 
 
+# One way a node, with all under it, stands before the camera, laid out at a moment. The layout's coordinates are those
+# below the view group (Composition.view_group), or the frame's in a scene without one. eval/world_layers.h has the
+# arithmetic.
+class WorldLayer(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = WorldLayer()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsWorldLayer(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def WorldLayerBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # WorldLayer
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # WorldLayer
+    def Stands(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # The moment whose camera it is laid out for: the camera that the frame at that instant shows, every step that takes
+    # effect there applied.
+    # WorldLayer
+    def LaidOutAt(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = TimeAnchor()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # It begins as the entry before it in the list is seen by that same camera (the first entry: as plain flat), and not
+    # as the layout says.
+    # WorldLayer
+    def AsSeen(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # The point, in the layout's coordinates, by which it stands in the world. A turn of the camera leaves it in its place.
+    # WorldLayer
+    def Anchor(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec2()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # WorldLayer
+    def Shutter(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+def WorldLayerStart(builder):
+    builder.StartObject(5)
+
+def WorldLayerAddStands(builder, stands):
+    builder.PrependUint8Slot(0, stands, 0)
+
+def WorldLayerAddLaidOutAt(builder, laidOutAt):
+    builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(laidOutAt), 0)
+
+def WorldLayerAddAsSeen(builder, asSeen):
+    builder.PrependBoolSlot(2, asSeen, 0)
+
+def WorldLayerAddAnchor(builder, anchor):
+    builder.PrependStructSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(anchor), 0)
+
+def WorldLayerAddShutter(builder, shutter):
+    builder.PrependUint8Slot(4, shutter, 0)
+
+def WorldLayerEnd(builder):
+    return builder.EndObject()
+
+
+
 class Node(object):
     __slots__ = ['_tab']
 
@@ -5667,8 +6229,35 @@ class Node(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
         return o == 0
 
+    # The ways the node stands before the camera, of which WorldChoice picks one at a time. Refused by name
+    # (LAYER_INVALID, LAYER_UNSUPPORTED): on what is not drawn in 2D on the screen, on a node outside the view group of a
+    # scene that has one, inside another node that has some, and under anything that makes one picture of several.
+    # Node
+    def World(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = WorldLayer()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Node
+    def WorldLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Node
+    def WorldIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
+        return o == 0
+
 def NodeStart(builder):
-    builder.StartObject(18)
+    builder.StartObject(19)
 
 def NodeAddId(builder, id):
     builder.PrependUint64Slot(0, id, 0)
@@ -5729,6 +6318,12 @@ def NodeAddOrderBy(builder, orderBy):
 
 def NodeStartOrderByVector(builder, numElems):
     return builder.StartVector(8, numElems, 4)
+
+def NodeAddWorld(builder, world):
+    builder.PrependUOffsetTRelativeSlot(18, flatbuffers.number_types.UOffsetTFlags.py_type(world), 0)
+
+def NodeStartWorldVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def NodeEnd(builder):
     return builder.EndObject()
@@ -6706,7 +7301,7 @@ def CreateExternalRead(builder, read, state):
 # frame). The clip's kind decides the interpolation, and a step clip's bake carries no
 # derivatives. Evaluation reads only the samples: at a time t, with i = floor((t -
 # start) / frame) in integer Flicks, v[i], copied, for a property the property
-# registry marks discrete (today Visible and Choice), for every property the clip writes
+# registry marks discrete (today Visible, Choice and WorldChoice), for every property the clip writes
 # when its sample_mode is Hold (SampleMode), and for any property when t is a frame's
 # start; otherwise v[i] and v[i+1] mixed at u = (t - frame i's start) / frame
 # as a Tween mixes the property (Rotation along the shorter arc). At the clip's length the value is v[N], copied, and the
@@ -8075,8 +8670,36 @@ class Composition(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
         return o == 0
 
+    # What is done to the whole frame once it is drawn, in this order: Shader nodes, each a FrameEffect or a FrameFilter.
+    # Composition
+    def Effects(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # Composition
+    def EffectsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # Composition
+    def EffectsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Composition
+    def EffectsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        return o == 0
+
 def CompositionStart(builder):
-    builder.StartObject(14)
+    builder.StartObject(15)
 
 def CompositionAddNodes(builder, nodes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
@@ -8142,6 +8765,12 @@ def CompositionAddSounds(builder, sounds):
     builder.PrependUOffsetTRelativeSlot(13, flatbuffers.number_types.UOffsetTFlags.py_type(sounds), 0)
 
 def CompositionStartSoundsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def CompositionAddEffects(builder, effects):
+    builder.PrependUOffsetTRelativeSlot(14, flatbuffers.number_types.UOffsetTFlags.py_type(effects), 0)
+
+def CompositionStartEffectsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def CompositionEnd(builder):
@@ -9109,6 +9738,415 @@ def CreateColorRange(builder, node, low, high):
     return builder.Offset()
 
 
+# A field of a shader's Params, as the compiler read it.
+class ShaderField(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ShaderField()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsShaderField(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ShaderFieldBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ShaderField
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ShaderField
+    def Name(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # ShaderField
+    def Type(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ShaderField
+    def Size(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 1
+
+    # ShaderField
+    def Elements(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 1
+
+    # ShaderField
+    def Color(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # ShaderField
+    def Range(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec2()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ShaderField
+    def Line(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+def ShaderFieldStart(builder):
+    builder.StartObject(7)
+
+def ShaderFieldAddName(builder, name):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(name), 0)
+
+def ShaderFieldAddType(builder, type):
+    builder.PrependUint8Slot(1, type, 0)
+
+def ShaderFieldAddSize(builder, size):
+    builder.PrependUint8Slot(2, size, 1)
+
+def ShaderFieldAddElements(builder, elements):
+    builder.PrependUint32Slot(3, elements, 1)
+
+def ShaderFieldAddColor(builder, color):
+    builder.PrependBoolSlot(4, color, 0)
+
+def ShaderFieldAddRange(builder, range):
+    builder.PrependStructSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(range), 0)
+
+def ShaderFieldAddLine(builder, line):
+    builder.PrependUint32Slot(6, line, 0)
+
+def ShaderFieldEnd(builder):
+    return builder.EndObject()
+
+
+
+# A shader's code inside one of the engine's kernels, named as the engine that builds it names it.
+class ShaderCode(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ShaderCode()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsShaderCode(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ShaderCodeBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ShaderCode
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ShaderCode
+    def Kernel(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # ShaderCode
+    def Target(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # Of a kernel that holds more of the engine than calls the shader, what of the engine it was compiled with; it runs in
+    # that engine alone. Absent for one that runs in any.
+    # ShaderCode
+    def Engine(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Hash256()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ShaderCode
+    def Code(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def ShaderCodeStart(builder):
+    builder.StartObject(4)
+
+def ShaderCodeAddKernel(builder, kernel):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(kernel), 0)
+
+def ShaderCodeAddTarget(builder, target):
+    builder.PrependUint8Slot(1, target, 0)
+
+def ShaderCodeAddEngine(builder, engine):
+    builder.PrependStructSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(engine), 0)
+
+def ShaderCodeAddCode(builder, code):
+    builder.PrependStructSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(code), 0)
+
+def ShaderCodeEnd(builder):
+    return builder.EndObject()
+
+
+
+# What the build makes of a shader's source, one for each source and type the scene's Shader nodes name, in the order
+# of the first node that names it.
+class BakedShader(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = BakedShader()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsBakedShader(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def BakedShaderBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # BakedShader
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # BakedShader
+    def Source(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # BakedShader
+    def TypeName(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # BakedShader
+    def Point(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # BakedShader
+    def Fields(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = ShaderField()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # BakedShader
+    def FieldsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # BakedShader
+    def FieldsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
+    # BakedShader
+    def Reads(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # BakedShader
+    def Codes(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = ShaderCode()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # BakedShader
+    def CodesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # BakedShader
+    def CodesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        return o == 0
+
+    # The most one pixel or texel can take, each loop going round as often as the source allows: operations on one number,
+    # in additions, and reads of a texture. What a frame's cost is planned with; no pixel depends on it.
+    # BakedShader
+    def Operations(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
+        return 0
+
+    # BakedShader
+    def TextureReads(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
+        return 0
+
+def BakedShaderStart(builder):
+    builder.StartObject(8)
+
+def BakedShaderAddSource(builder, source):
+    builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(source), 0)
+
+def BakedShaderAddTypeName(builder, typeName):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(typeName), 0)
+
+def BakedShaderAddPoint(builder, point):
+    builder.PrependUint8Slot(2, point, 0)
+
+def BakedShaderAddFields(builder, fields):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(fields), 0)
+
+def BakedShaderStartFieldsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def BakedShaderAddReads(builder, reads):
+    builder.PrependUint32Slot(4, reads, 0)
+
+def BakedShaderAddCodes(builder, codes):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(codes), 0)
+
+def BakedShaderStartCodesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def BakedShaderAddOperations(builder, operations):
+    builder.PrependUint64Slot(6, operations, 0)
+
+def BakedShaderAddTextureReads(builder, textureReads):
+    builder.PrependUint64Slot(7, textureReads, 0)
+
+def BakedShaderEnd(builder):
+    return builder.EndObject()
+
+
+
+# What compiled the package's shaders. `module` and `compiler` are in every frame key of a frame that a shader draws, as
+# the module's functions decide its pixels. `generator` is what the engine wrote round each shader and the options it
+# compiled with: a mistake there is mended by building again, so it is in the render key and in no frame key.
+class ShaderBuild(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ShaderBuild()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsShaderBuild(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ShaderBuildBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ShaderBuild
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ShaderBuild
+    def Module(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ShaderBuild
+    def Compiler(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # ShaderBuild
+    def Generator(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Hash256()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def ShaderBuildStart(builder):
+    builder.StartObject(3)
+
+def ShaderBuildAddModule(builder, module):
+    builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(module), 0)
+
+def ShaderBuildAddCompiler(builder, compiler):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(compiler), 0)
+
+def ShaderBuildAddGenerator(builder, generator):
+    builder.PrependStructSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(generator), 0)
+
+def ShaderBuildEnd(builder):
+    return builder.EndObject()
+
+
+
 # What the build bakes (FD3): absent in the wire form.
 class Baked(object):
     __slots__ = ['_tab']
@@ -9346,8 +10384,42 @@ class Baked(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
         return o == 0
 
+    # Baked
+    def Shaders(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = BakedShader()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Baked
+    def ShadersLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Baked
+    def ShadersIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        return o == 0
+
+    # Baked
+    def ShaderBuild(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ShaderBuild()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def BakedStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(11)
 
 def BakedAddSolved(builder, solved):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(solved), 0)
@@ -9402,6 +10474,15 @@ def BakedAddColorRanges(builder, colorRanges):
 
 def BakedStartColorRangesVector(builder, numElems):
     return builder.StartVector(24, numElems, 8)
+
+def BakedAddShaders(builder, shaders):
+    builder.PrependUOffsetTRelativeSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(shaders), 0)
+
+def BakedStartShadersVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def BakedAddShaderBuild(builder, shaderBuild):
+    builder.PrependUOffsetTRelativeSlot(10, flatbuffers.number_types.UOffsetTFlags.py_type(shaderBuild), 0)
 
 def BakedEnd(builder):
     return builder.EndObject()
@@ -10144,6 +11225,194 @@ def ImageDataStartPixelsVector(builder, numElems):
     return builder.StartVector(1, numElems, 1)
 
 def ImageDataEnd(builder):
+    return builder.EndObject()
+
+
+
+# A file of a shader's source. `path` is as an import finds it, with forward slashes (`noise/cells.slang` for
+# `import noise.cells;`): never where the author's copy lies.
+class ShaderFile(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ShaderFile()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsShaderFile(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ShaderFileBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ShaderFile
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ShaderFile
+    def Path(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # ShaderFile
+    def Text(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+def ShaderFileStart(builder):
+    builder.StartObject(2)
+
+def ShaderFileAddPath(builder, path):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(path), 0)
+
+def ShaderFileAddText(builder, text):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(text), 0)
+
+def ShaderFileEnd(builder):
+    return builder.EndObject()
+
+
+
+# What an author wrote of a shader: first the file that holds its type, then every file that one imports or includes, and
+# those in turn, by path. The module palladion.shader is not among them (package.fbs ShaderBuild).
+class ShaderSource(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ShaderSource()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsShaderSource(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ShaderSourceBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ShaderSource
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ShaderSource
+    def Files(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = ShaderFile()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ShaderSource
+    def FilesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ShaderSource
+    def FilesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+def ShaderSourceStart(builder):
+    builder.StartObject(1)
+
+def ShaderSourceAddFiles(builder, files):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(files), 0)
+
+def ShaderSourceStartFilesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def ShaderSourceEnd(builder):
+    return builder.EndObject()
+
+
+
+# A compiled shader: SPIR-V words, little-endian, or the text of a Metal library; and its entry point's name.
+class ShaderBinary(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ShaderBinary()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsShaderBinary(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ShaderBinaryBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ShaderBinary
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ShaderBinary
+    def Entry(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # ShaderBinary
+    def Code(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 1))
+        return 0
+
+    # ShaderBinary
+    def CodeAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint8Flags, o)
+        return 0
+
+    # ShaderBinary
+    def CodeLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ShaderBinary
+    def CodeIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+def ShaderBinaryStart(builder):
+    builder.StartObject(2)
+
+def ShaderBinaryAddEntry(builder, entry):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(entry), 0)
+
+def ShaderBinaryAddCode(builder, code):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(code), 0)
+
+def ShaderBinaryStartCodeVector(builder, numElems):
+    return builder.StartVector(1, numElems, 1)
+
+def ShaderBinaryEnd(builder):
     return builder.EndObject()
 
 
@@ -12610,8 +13879,16 @@ class Draw2D(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return None
 
+    # Multiplies the light of its colours (description.h Draw2). Never 1, which is absent.
+    # Draw2D
+    def Brightness(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return None
+
 def Draw2DStart(builder):
-    builder.StartObject(11)
+    builder.StartObject(12)
 
 def Draw2DAddEntity(builder, entity):
     builder.PrependUint32Slot(0, entity, 0)
@@ -12645,6 +13922,9 @@ def Draw2DAddSceneMap(builder, sceneMap):
 
 def Draw2DAddBlend(builder, blend):
     builder.PrependUint8Slot(10, blend, None)
+
+def Draw2DAddBrightness(builder, brightness):
+    builder.PrependFloat32Slot(11, brightness, None)
 
 def Draw2DEnd(builder):
     return builder.EndObject()
@@ -13121,6 +14401,280 @@ def OverlaySectionEnd(builder):
 
 
 
+# How a layer in the world is laid down at one instant: from its node's own space to the frame's units, and what
+# multiplies the widths of its strokes.
+class LayerMap(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 56
+
+    # LayerMap
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # LayerMap
+    def Transform(self, obj):
+        obj.Init(self._tab.Bytes, self._tab.Pos + 0)
+        return obj
+
+    # LayerMap
+    def StrokeScale(self): return self._tab.Get(flatbuffers.number_types.Float64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(48))
+
+def CreateLayerMap(builder, transform_m, strokeScale):
+    builder.Prep(8, 56)
+    builder.PrependFloat64(strokeScale)
+    builder.Prep(8, 48)
+    for _idx0 in range(6 , 0, -1):
+        builder.PrependFloat64(transform_m[_idx0-1])
+    return builder.Offset()
+
+
+# A picture that stands in the world (package.fbs WorldLayer; scene/description.h SeenLayer).
+class SeenLayer(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = SeenLayer()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsSeenLayer(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def SeenLayerBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # SeenLayer
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # The layer's node.
+    # SeenLayer
+    def Entity(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # What lies below the node, in the node's own space, and its groups, as an overlay step's. Neither the node's own
+    # opacity, brightness and blend nor anything above it is in them.
+    # SeenLayer
+    def Draws(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = Draw2D()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # SeenLayer
+    def DrawsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SeenLayer
+    def DrawsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+    # SeenLayer
+    def Groups(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 20
+            obj = DrawGroup()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # SeenLayer
+    def GroupsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SeenLayer
+    def GroupsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+    # One; or three where the shutter smears it: at its opening, its middle and just before its closing.
+    # SeenLayer
+    def Seen(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 56
+            obj = LayerMap()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # SeenLayer
+    def SeenLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SeenLayer
+    def SeenIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
+    # SeenLayer
+    def Z(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # SeenLayer
+    def Blur(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # SeenLayer
+    def Opacity(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # SeenLayer
+    def Brightness(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # SeenLayer
+    def Blend(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+def SeenLayerStart(builder):
+    builder.StartObject(9)
+
+def SeenLayerAddEntity(builder, entity):
+    builder.PrependUint32Slot(0, entity, 0)
+
+def SeenLayerAddDraws(builder, draws):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(draws), 0)
+
+def SeenLayerStartDrawsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def SeenLayerAddGroups(builder, groups):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(groups), 0)
+
+def SeenLayerStartGroupsVector(builder, numElems):
+    return builder.StartVector(20, numElems, 4)
+
+def SeenLayerAddSeen(builder, seen):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(seen), 0)
+
+def SeenLayerStartSeenVector(builder, numElems):
+    return builder.StartVector(56, numElems, 8)
+
+def SeenLayerAddZ(builder, z):
+    builder.PrependFloat32Slot(4, z, 0.0)
+
+def SeenLayerAddBlur(builder, blur):
+    builder.PrependFloat32Slot(5, blur, 0.0)
+
+def SeenLayerAddOpacity(builder, opacity):
+    builder.PrependFloat32Slot(6, opacity, 0.0)
+
+def SeenLayerAddBrightness(builder, brightness):
+    builder.PrependFloat32Slot(7, brightness, 0.0)
+
+def SeenLayerAddBlend(builder, blend):
+    builder.PrependUint8Slot(8, blend, 0)
+
+def SeenLayerEnd(builder):
+    return builder.EndObject()
+
+
+
+# The layers in the world, from back to front, one at least.
+class WorldSection(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = WorldSection()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsWorldSection(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def WorldSectionBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # WorldSection
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # WorldSection
+    def Layers(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = SeenLayer()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # WorldSection
+    def LayersLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # WorldSection
+    def LayersIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+def WorldSectionStart(builder):
+    builder.StartObject(1)
+
+def WorldSectionAddLayers(builder, layers):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(layers), 0)
+
+def WorldSectionStartLayersVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def WorldSectionEnd(builder):
+    return builder.EndObject()
+
+
+
 class FrameSnapshot(object):
     __slots__ = ['_tab']
 
@@ -13173,8 +14727,20 @@ class FrameSnapshot(object):
             return obj
         return None
 
+    # Absent in a frame without a layer in the world, whose key is then that of the three sections above. In a frame that
+    # has one, whatever is not per step above, and the overlay, is taken at one instant, the middle of the shutter.
+    # FrameSnapshot
+    def World(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = WorldSection()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def FrameSnapshotStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def FrameSnapshotAddView(builder, view):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(view), 0)
@@ -13184,6 +14750,9 @@ def FrameSnapshotAddTier1(builder, tier1):
 
 def FrameSnapshotAddOverlay(builder, overlay):
     builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(overlay), 0)
+
+def FrameSnapshotAddWorld(builder, world):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(world), 0)
 
 def FrameSnapshotEnd(builder):
     return builder.EndObject()

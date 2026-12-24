@@ -199,7 +199,7 @@ std::shared_ptr<const scene::FrameDescription> golden_description() {
   b.environment({0.0625f, 0.0625f, 0.0625f});
   scene::Draw3 mesh;
   mesh.mesh.bytes.fill(7);
-  mesh.model.push_back({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+  mesh.model.push_back(scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
   mesh.material.base_color = {1, 0.5f, 0.25f, 1};
   b.draw3(mesh);
   scene::Draw2 d;
@@ -241,8 +241,8 @@ Graph golden_graph() {
   return std::move(*r.graph);
 }
 
-// Re-pinned when engine.view3d gained its list of surfaces, and when engine.composite gained the frame's look: the
-// hashes of the kind, and of what reads one, moved.
+// Re-pinned when engine.view3d gained its list of surfaces, when engine.composite gained the frame's look, and when
+// engine.overlay2d gained its lists of kept layers and of runs: the hashes of the kind, and of what reads one, moved.
 TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
   const Graph g = golden_graph();
   std::map<std::string, std::string> by_kind;
@@ -253,15 +253,15 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
     EXPECT_EQ(std::string(pre.begin() + 8, pre.begin() + 8 + std::ptrdiff_t(kNodeDomain.size())), kNodeDomain);
   }
   EXPECT_EQ(by_kind, (std::map<std::string, std::string>{
-                         {"engine.composite", "a55853807ca354fb58bb835a917dd11e11576580f3f20de546ee9022e7ed28c3"},
-                         {"engine.out.rgba8", "f23d066bc4475eb80ffe963ad40ded1fd4b8d0a47c9cae6be3f0e1c8fe667415"},
-                         {"engine.overlay2d", "5909ab9ce7c0962edb98bb6db0e0a077c1da98ca2a4a4ba2c24b2421b30f2899"},
+                         {"engine.composite", "f6dd0b5c55c5e9f79d4f5cfb915869e9deb4a2387a2f93fb94480dd63bb7aa54"},
+                         {"engine.out.rgba8", "0975bd2058eda3affe24c218d0ba7534003a10686b796bab0f793c2c65474e8c"},
+                         {"engine.overlay2d", "4559648afc6a0bfbc5331ca50367f72805bdfe3187f4c212eb6e219a414b0a82"},
                          {"engine.view3d", "9114342cef173e727f4f8f1f35b73f471f053aecbff2db66fd7a6536452a1297"},
                      }));
-  EXPECT_EQ(frame_key(g).hex(), "a6f663abe84b46c90bb1711790340d06d61b83a31853cc1ce65d95c7299eea0c");
+  EXPECT_EQ(frame_key(g).hex(), "9f27969fa0bb43d48effc8a3f24a6d7ae17c4f375235e6c2635f8b291bb2d46b");
 
   // The overlay node's preimage, written out by hand from graph.h's definition: the domain, the kind as text,
-  // vec(parameter) (the step's hash, frame_size as two f32), and vec(port) with no port.
+  // vec(parameter) (the step's hash, frame_size as two f32), and vec(port): the lists of kept layers and of runs, with none.
   Bytes want;
   const auto u64 = [&](std::uint64_t v) {
     for (int k = 0; k < 8; ++k) want.push_back(std::uint8_t(v >> (8 * k)));
@@ -280,6 +280,8 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
     std::memcpy(b, &f, 4);
     want.insert(want.end(), b, b + 4);
   }
+  u64(2);
+  u64(0);
   u64(0);
   const auto f32 = [&](float f) {
     std::uint8_t b[4];
@@ -364,7 +366,7 @@ std::vector<std::string> ids_keys_of(const Graph& g) {
 TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
   EXPECT_EQ(keys_of(eight_step_graph(registry())),
             (std::vector<std::string>{
-                "engine.overlay2d 5909ab9ce7c0962edb98bb6db0e0a077c1da98ca2a4a4ba2c24b2421b30f2899",
+                "engine.overlay2d 4559648afc6a0bfbc5331ca50367f72805bdfe3187f4c212eb6e219a414b0a82",
                 "engine.view3d 9114342cef173e727f4f8f1f35b73f471f053aecbff2db66fd7a6536452a1297",
                 "engine.view3d 966eb339205bddcf09b042b3ba5672f3602a7b237ffe6eeeb7ab2f4bc38b98b3",
                 "engine.view3d ee8dedc63f9e9904bafa7182f800e69f5e3c0f934d7f586814b455020194e121",
@@ -373,10 +375,10 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "engine.view3d 6220f4a36fa9203514e250aada51b342c68254e1d7b185f8e1b9865607a5a739",
                 "engine.view3d be9848157b0faef8adc905cb286bfebbe262877433d58a36a9d4149c5f34042a",
                 "engine.view3d bc17c8324515dc0d4af1ab9bb752c6f1a29199f36ada76d433343486551c89a4",
-                "engine.composite 56c21eb58c1886d0cdaa6afa9ad80c68a9d7733e84bdc898c5ddddca33730e84",
-                "engine.out.rgba8 0805c6755aef2bab1007562fa5def49d09ddea171c1698dc6f54da11d422b9bb",
-                "frame 8d64c57992caaedc8e3bb9c7b980d9892e8575c895d2535250c493d938085378",
-                "product 9be90e5cd7c860805f3f045b6a85565cd5e3e85e82e4d94f79b621f9d22c9452",
+                "engine.composite afb4dd63c48243ffddf3c1e555ded2cafc892fbbe2e255ed25c0a2d9ea3c2f20",
+                "engine.out.rgba8 baa97b7f432465070b5cdf611ef06be78aa8dc28b111fa7e1386735d058b01ae",
+                "frame f855524875e573fdc40f5ad9f6202dd4fb3d1778397b5bdfb0fea93e1b7e1d47",
+                "product fc9ab8611d7edba8249caaf160ba9107c360ec98f37c0c17f7c86891fe9f1e0d",
                 "product d25b34ba87858f22685e06ce1549fe8263e10cd5a1b2f0173e1110aef9575e9a",
                 "product f7fa2658de58286bc4da51576b31b309662bd4e502c5dbec89ab8a50c6dff770",
                 "product 6db98f31cf9b4512e8c8a5ac8af72c79b972b6dd335b2ee6a0d2a4fadcea395a",
@@ -385,12 +387,12 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "product d0f03d7055e327975d323294765dca49d52e7005702fbad668d170ee1cf66b3a",
                 "product 27b066723bbd5a03f6f08de49b55bea8435373b64d24502dcf9113359ad6d917",
                 "product e5822d99334285b15d3f70d71185f85d6d4eff7ab6706ba21a4ef855c1c3bfc9",
-                "product e49e8f72cee4ceded9ec2ab639397b411e6167dd7fa2431e308a262aeb622fd5",
-                "product d09d974d9ee187348c19f871a258d78631cda726c2a521e0a87fd118f77f554b",
+                "product 13ebc8659ad6007675d9899d9eb388d7967131306b42bfa52963016eb92b522e",
+                "product 195f1b19e5d0baae017e379df4677b24cc3162258c5b154496e14e6d4b67341e",
             }));
   EXPECT_EQ(ids_keys_of(eight_step_graph(registry())),
             (std::vector<std::string>{
-                "engine.overlay2d dcc7ac8952e400fab92c23c66fbc9cf7813a4a184e2a2cc10401748b95e79cf4",
+                "engine.overlay2d 2b07a9eff2ac3dd635d0a7c9bd94e11e185316f5014873c940b674a78730680a",
                 "engine.view3d c3077829716b73e6b470dff0754cc6bb7f6d0d4d13395370b3d03ab92741c383",
                 "engine.view3d d719ff4057d06e9e3d3ee491d06d86bcca6e5eaa18cb6e04286636898ee63d00",
                 "engine.view3d c164aa87e375ce3e5b158b61f56550c626550b3025f5fdc51b6ef8c7ecfaa439",
@@ -399,7 +401,7 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "engine.view3d c9b81b88c5ad016aa5640fb0d2709dff1c1445fa5efee50a54b037b94668298d",
                 "engine.view3d 410eb3b5784be7f7c28c9a56bfafd10e897a180d164d26c8d8126e28da2ed2ca",
                 "engine.view3d f2b901e540d62ba887e65400d2a261984654edbdef54da7f52881c98421ceeb6",
-                "engine.composite 5924b48ad69f9599228b83604733395bd3ba24de55e8badd84dff58a984549d9",
+                "engine.composite 3c1756e74583b3f536c71b50c0ae16dcf6545122cffc66c12a6ad2d645cc614e",
             }));
 }
 
@@ -437,8 +439,8 @@ TEST(TodaysGraph, LightAloneThatChangesTakesOneViewWhereAShutterTakesTwo) {
     scene::DescriptionBuilder b;
     b.view(*golden_description()->view);
     b.lamp({.value = {{on, between}, {0, 1, 1, 0}}});
-    scene::Draw3 mesh = golden_description()->scene3->draws[0];
-    if (moves) mesh.model.resize(4, mesh.model[0]), mesh.model[3][12] = 1;
+    scene::Draw3 mesh = golden_description()->scene3->draw(0);
+    if (moves) mesh.model.resize(4, mesh.model[0]), mesh.model[3].at[0] = 1;
     b.draw3(mesh);
     if (!labels) b.overlay_step({});
     for (std::size_t k = 0; k < labels; ++k) {
@@ -494,7 +496,7 @@ TEST(TodaysGraph, SurfacesAreNodesOfTheirOwnReadByEveryStepsView) {
     scene::Draw3 d;
     d.kind = scene::Draw3::Kind::Kernel;
     d.kernel.outputs = {0, 1, 2};
-    const auto draw = [&](std::uint32_t samples, std::vector<float> leaves, std::vector<scene::Mat4> model) {
+    const auto draw = [&](std::uint32_t samples, std::vector<float> leaves, scene::BlockArray<scene::Pose> model) {
       d.kernel.u_samples = d.kernel.v_samples = samples;
       d.kernel.leaf_count = leaves.empty() ? 0 : 1;
       d.kernel.params = std::move(leaves);

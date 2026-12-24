@@ -24,6 +24,7 @@
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/view.h"
+#include "palladion/scene/bridge.h"
 #include "scene_build.h"
 
 namespace palladion::render::source::test {
@@ -95,6 +96,31 @@ TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins
   EXPECT_EQ(ctx.steps(), 2u);
   EXPECT_TRUE(ctx.single_run());  // no moving overlay, so not the general fold's larger record
   EXPECT_EQ(ctx.run_bytes(), 32u * ctx.width() * ctx.height());
+}
+
+// What the closed-form fixtures rest on (closedform.cpp): a frame given as a snapshot, with no package, is made as the
+// package's own frame is. Its key is its own: a snapshot has its 3D draws' places from the camera, a package's frame has
+// them in the world, beside where the camera stands.
+TEST_F(PackageTest, AFrameGivenAsASnapshotIsMadeAsThePackagesIs) {
+  auto device = gpu::trace::TraceDevice::running(cls);
+  loop::Engine engine(*device, {});
+  PackageSource source(workers, {4}, registry, preset, engine.residents());
+  const auto own = source.describe(0, 0);
+  ASSERT_TRUE(own->refusal.empty()) << own->refusal;
+  const auto snapshot = scene::to_snapshot(*own->context->description);
+  const FrameMaker maker(registry, preset, engine.residents(), {{graph::OutputKind::Rgba8}, false, false});
+  const auto given = maker.make("a snapshot", [&](ir::Diagnostics& d) { return scene::describe_snapshot(snapshot, d); },
+                                own->context->resources, workers->brought);
+  ASSERT_TRUE(given->refusal.empty()) << given->refusal;
+  EXPECT_EQ(given->name, "a snapshot");
+  EXPECT_EQ(given->canonical->shape, own->canonical->shape);
+  EXPECT_EQ(given->context->description->overlay[0]->list, own->context->description->overlay[0]->list);
+  EXPECT_EQ(given->residents, own->residents);
+  const auto broken = maker.make("half of one", [&](ir::Diagnostics& d) {
+    return scene::describe_snapshot(std::span(snapshot).first(snapshot.size() / 2), d);
+  }, {}, workers->brought);
+  EXPECT_TRUE(broken->refusal.starts_with("half of one: frame description failed") && broken->refusal.contains("SNAPSHOT_INVALID"))
+      << broken->refusal;
 }
 
 TEST_F(PackageTest, NeighboursTheSceneProvesEqualAreOnePosition) {
@@ -305,9 +331,10 @@ TEST_F(PackageTest, SequentialHandoffBetweenThreadsAndJobsPreservesFrameValues) 
 
 TEST_F(PackageTest, RefusesBadPositionOrMeshInsteadOfDroppingTheDraw) {
   struct Torn final : loop::ResidentStore {
-    std::shared_ptr<const loop::ResidentSet> request(const loop::ResidentRequest& r) override {
-      throw std::runtime_error("view3d.mesh " + r.contents.at(0).hex() + " is torn");
+    std::shared_ptr<const loop::ResidentSet> request(std::span<const loop::ResidentRequest> r) override {
+      throw std::runtime_error("view3d.mesh " + r[0].contents.at(0).hex() + " is torn");
     }
+    std::uint64_t sampler(const gpu::SamplerDesc&) const override { return 0; }
   };
   PackageSource source(workers, {2, -1, opened->duration()}, registry, preset, std::make_shared<Torn>());
   for (auto pos : {1u, 2u}) EXPECT_TRUE(source.describe(0, pos)->refusal.contains("duration"));
@@ -342,8 +369,8 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   loop::Engine engine(*device, {});
   auto store = engine.residents();
   const auto shared = std::make_shared<SceneWorkers>(scene);
-  ASSERT_EQ(shared->formulas->surfaces().size(), 2u);
-  for (const auto& s : shared->formulas->surfaces()) EXPECT_EQ(s.error + s.tape_error, "");
+  ASSERT_EQ(shared->brought.formulas->surfaces().size(), 2u);
+  for (const auto& s : shared->brought.formulas->surfaces()) EXPECT_EQ(s.error + s.tape_error, "");
   // Eight steps, one view a fold: the views still take turns with one view's storage, as without surfaces.
   Parts parts;
   parts.reads = regions::ViewReads::ActiveTiles;
@@ -407,7 +434,7 @@ TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
   ASSERT_TRUE(package);
   ir::Diagnostics diag;
   const SceneWorkers curved(scene::OpenedScene::open(std::move(package->file), diag));
-  const auto plain = add_kernels(*registry, workers->formulas), own = add_kernels(*registry, curved.formulas);
+  const auto plain = add_kernels(*registry, workers->brought.formulas), own = add_kernels(*registry, curved.brought.formulas);
   EXPECT_THROW(make_preset("master-1080p", *registry, *device), std::runtime_error);
   const auto one = make_preset("master-1080p", *plain, *device), other = make_preset("master-1080p", *own, *device);
   EXPECT_EQ(one->key, other->key);
@@ -503,7 +530,7 @@ TEST_F(PackageTest, TheOverlayIsTodaysUnlessN5sIsAskedForByName) {
     };
     const auto today = make_registry(c);
     EXPECT_TRUE(today->members(overlay2d::kKind, coverage2d::kGroup).empty());
-    const auto kernels = add_kernels(*today, workers->formulas);  // the masters name a scene's own formula kernels
+    const auto kernels = add_kernels(*today, workers->brought.formulas);  // the masters name a scene's own formula kernels
     for (const char* preset : {"preview", "master-1080p", "master-4k"}) EXPECT_EQ(drawn_by(*kernels, preset), overlay2d::kGroup) << preset;
     std::set<ir::Hash> contents{today->content_hash()};
     for (const char* name : {coverage2d::kGroup, coverage2d::kFront, coverage2d::kRecords}) {
