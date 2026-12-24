@@ -268,10 +268,15 @@ def deepcopy_at_line(handle, memo, own=None):
 
     if _OFF or _IN_CALL or "_real" in handle.__dict__:
         return copy_placed(handle, memo)
-    own_values(handle, memo, not _internal(sys._getframe(2).f_code.co_filename) if own is None else own)
+    own = not _internal(sys._getframe(2).f_code.co_filename) if own is None else own
+    values = own_values(handle, memo, own)
     there = _there(handle, "copy", 2, copy_memo=memo)
     result = copy_placed(handle, memo) if there is None else there
     rebind_reads(memo)
+    if own and not SHADOW[0]:
+        from palladion.animation.captured import rebind_functions
+
+        rebind_functions(memo, values)
     for v in () if SHADOW[0] else memo.values():
         if isinstance(v, Node):
             forget_plays(v)

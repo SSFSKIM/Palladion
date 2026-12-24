@@ -5,12 +5,17 @@ core node with the same properties and resources, unkeyed (a key names one node,
 the original keeps it) and with no clips (the timeline acts on nodes it names). A
 handle met twice in one family is copied once, so the copy shares as the original
 does. Expressions are shared except for reads within a copied family, which follow
-the corresponding copies.
+the corresponding copies; and the functions that update it, or that it keeps, name in the
+copy an author makes what was copied with it (`animation.captured`).
 """
 
 from __future__ import annotations
 
 import contextlib
+import copy
+import dis
+import functools
+import types
 import weakref
 
 import numpy as np
@@ -51,7 +56,7 @@ def copy_node(node: Node, memo: dict) -> Node:
 
 def _copy_value(v, memo: dict):
     if isinstance(v, Mobject):
-        return _copy_handle(v, memo)
+        return v if id(v) in memo.get(_SHARED, ()) and id(v) not in memo else _copy_handle(v, memo)
     if isinstance(v, Node):
         return copy_node(v, memo)
     if isinstance(v, np.ndarray):
@@ -69,7 +74,86 @@ def _copy_value(v, memo: dict):
         return type(v)(*values) if hasattr(v, "_fields") else values
     if isinstance(v, dict):
         return {k: _copy_value(x, memo) for k, x in v.items()}
+    if type(v) in (set, frozenset):
+        return type(v)(_copy_value(x, memo) for x in v)
+    if _authors(type(v)) and not SHADOW[0]:  # an object of the author's own that a figure keeps goes with it, as in Manim
+        new = memo.get(id(v))
+        if new is None:
+            new = memo[id(v)] = copy.copy(v)
+            vars(new).update({k: _copy_value(x, memo) for k, x in vars(v).items()})
+        return new
     return v
+
+
+@functools.lru_cache(maxsize=None)
+def _authors(cls) -> bool:
+    """Whether `cls` is a plain class of the author's, one that has nothing of a library's or of Python's in it."""
+    from palladion.animation.updaters import _author_class
+
+    return cls is types.SimpleNamespace or cls is not object and cls.__dictoffset__ != 0 and all(
+        c is object or c.__module__ in ("typing", "abc") or _author_class(c) for c in cls.__mro__)
+
+
+# In a copy's memo: the ids of what is copied, and what the copies share (`_note_shared`), by id.
+_FAMILY, _SHARED = "family", "shared"
+
+
+@functools.lru_cache(maxsize=None)
+def _written(cls) -> tuple | None:
+    """Of a class of figures that the author wrote: where its code stands, as (file, first line, last line) of each function,
+    and the attributes that the SDK's own classes under it set. None of any other class."""
+    from palladion.animation.updaters import _author_class
+
+    if not any(map(_author_class, cls.__mro__)):
+        return None
+    lines, theirs = [], set()
+    for c in cls.__mro__:
+        for f in vars(c).values():
+            f = getattr(f, "fget", None) or getattr(f, "func", None) or getattr(f, "__func__", None) or f
+            if not isinstance(f, types.FunctionType):
+                continue
+            if _author_class(c):
+                at = [n for code in _codes(f.__code__) for *_, n in code.co_lines() if n is not None]
+                lines.append((f.__code__.co_filename, min(at), max(at)))
+            else:
+                theirs |= {i.argval for i in dis.get_instructions(f.__code__) if i.opname == "STORE_ATTR"}
+    return lines, theirs
+
+
+def _codes(code) -> list:
+    return [code, *(c for x in code.co_consts if isinstance(x, types.CodeType) for c in _codes(x))]
+
+
+def _note_shared(handle, memo: dict) -> None:
+    """What a figure of the author's class keeps as an attribute, and neither holds nor made in its class's code, is not its
+    own: a clock of the whole scene, the thing it looks at. Its copies keep that same one."""
+    written = _written(type(handle))
+    if written is None:
+        return
+    lines, theirs = written
+    family, shared = memo.get(_FAMILY, ()), memo.setdefault(_SHARED, {})
+
+    def walk(v):
+        if isinstance(v, Mobject):
+            file, line = (v.node.site if v.node is not None else v.__dict__.get("_made_at", ("", 0)))[:2]
+            if id(v) not in family and "_made_inside" not in v.__dict__ and \
+                    not any(file == f and first <= line <= last for f, first, last in lines):
+                shared[id(v)] = v
+            else:
+                v.__dict__["_made_inside"] = True  # its copy's line is the copy's
+        elif isinstance(v, (list, tuple, set, frozenset)):
+            for x in v:
+                walk(x)
+        elif isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif _authors(type(v)):
+            for x in vars(v).values():
+                walk(x)
+
+    for name, v in vars(handle).items():
+        if name[:1] != "_" and name not in theirs:
+            walk(v)
 
 
 SHADOW = [0]  # > 0 while a copy is made that nothing draws, to be read and thrown away: a copy no author has
@@ -100,6 +184,7 @@ def _prepare(handle, memo: dict, family=None):
             keep()  # the room of an item that changes, as its copy is laid out in it
     if memo:
         _share_declarations(family, memo)
+    memo[_FAMILY] = {id(x) for h in family for x in (h, *h.trackers)}
     _copy_top_nodes(family, memo)
     return family
 
@@ -110,6 +195,7 @@ def _copy_handle(handle, memo: dict):
         return got
     new = object.__new__(type(handle))  # no pickle restoration: it would link the original's members to it
     memo[id(handle)] = new
+    _note_shared(handle, memo)
     new.__dict__["_parents"] = {}  # first: a copy reached again through its own values links to it
     for name, v in list(vars(handle).items()):
         if name in ("_members_view", "_slot_owner", "_cut_view"):  # no cached views or external slot links
@@ -224,21 +310,15 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
     return new
 
 
-def own_values(handle, memo: dict, own: bool) -> None:
-    """Before `handle` is copied: the values that belong to it or to a part of it are copied with it, or (`own` False) are
-    the copy's as they are the original's."""
-    family = _handles(handle)
-    values = [t for h in family for t in h.trackers]
-    if not values:
-        return
+def own_values(handle, memo: dict, own: bool) -> list:
+    """Before `handle` is copied: the values that belong to it or to a part of it, which are copied with it, or (`own` False)
+    are the copy's as they are the original's."""
+    values = [t for h in _handles(handle) for t in h.trackers]
     if not own:
         for t in values:
             memo.setdefault(id(t), t)
             memo.setdefault(id(t.node), t.node)
-        return
-    from palladion.animation.updaters import refuse_held
-
-    refuse_held(handle, family, values)
+    return values
 
 
 def _alias(real, new, memo: dict):
@@ -294,24 +374,16 @@ def copy_at_poses(handle, family, poses: dict, memo: dict, line: int):
     return copy_placed(handle, memo, family=family)
 
 
-def rebind_reads(memo: dict) -> None:
-    """Close an author's copy over its own drawing, once all aliases are known.
-
-    A read names both a physical node and, for a live box, the role that a
-    Transform follows. Rebind both, including reads in geometry the handle
-    may lower again. A reference outside the copy remains live. Revisit
-    earlier copies in the same deepcopy: a follower can precede its leader.
-    Internal shadows and compiler copies are not new authoring graphs.
-    """
+def read_in_copy(memo: dict):
+    """For `expr.replace_leaves`: what stands in the copy for a read of something copied. A read names both a physical node
+    and, for a live box, the role that a Transform follows; both are the copy's."""
     from dataclasses import replace
 
     from palladion import expr as X
     from palladion.core.nodes import ReadTarget
-    from palladion.expr.containers import expressions, mapped
 
     from .animate import RoleBox
     from .collection import projection
-    from .handle import Mobject
     from .membership import members_now
 
     roles, proved = {}, set()
@@ -348,6 +420,21 @@ def rebind_reads(memo: dict) -> None:
             return X.read(replace(r, node=node, frame=frame))
         return None
 
+    return leaf
+
+
+def rebind_reads(memo: dict) -> None:
+    """Close an author's copy over its own drawing, once all aliases are known.
+
+    Rebind its reads (`read_in_copy`), including those in geometry the handle
+    may lower again. A reference outside the copy remains live. Revisit
+    earlier copies in the same deepcopy: a follower can precede its leader.
+    Internal shadows and compiler copies are not new authoring graphs.
+    """
+    from palladion import expr as X
+    from palladion.expr.containers import expressions, mapped
+
+    leaf = read_in_copy(memo)
     seen, roots, fields = set(), [], []
     for k, obj in memo.items():
         if not isinstance(obj, (Mobject, Node)) or id(obj) in seen or k == id(obj):

@@ -350,7 +350,7 @@ from fractions import Fraction
 
 import numpy as np
 
-from palladion.expr import Expr, call_site, leaves
+from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.making_order import SEQ
 from palladion.mobject.stepping import TRACING as _STEPPING
@@ -737,7 +737,7 @@ def remove_updater(handle, update_function):
     scene, `AddUpdater`, is ended by `RemoveUpdater`). Returns `handle`."""
     _refuse_in_step(handle, "remove_updater")
     _refuse_on_a_trail([handle], "remove_updater", "remove")
-    _record(handle, _Event("remove", update_function, None, call_site(), n=next(_CALLS)))
+    _record(handle, _Event("remove", _attached_as(handle, update_function), None, call_site(), n=next(_CALLS)))
     return handle
 
 
@@ -824,6 +824,13 @@ def _family(handle, recursive: bool) -> list:
     return list(handle.get_family()) if recursive else [handle]
 
 
+def _attached_as(handle, fn):
+    """The function attached to `handle` that the script knows as `fn` (`captured.attached_as`)."""
+    from .captured import attached_as
+
+    return attached_as(handle, fn)
+
+
 def _attached_now(handle) -> list:
     """The updaters the handle's calls leave attached and running at the scene's start, in
     order (Manim's `updaters` before the first play), or none while suspended there."""
@@ -841,57 +848,6 @@ def _attached_now(handle) -> list:
         else:
             suspended = e.kind == "suspend"
     return [] if suspended else fns
-
-
-def _held_value(fn, things) -> object | None:
-    """The one of `things` the function `fn` holds: in what it closes over, among its bound arguments, or by a name of its
-    module that it uses."""
-    stack, seen = [fn], set()
-    while stack:
-        v = stack.pop()
-        if id(v) in seen:
-            continue
-        seen.add(id(v))
-        if any(v is t for t in things):
-            return v
-        if isinstance(v, Expr):
-            stack += [t for t in things if any(getattr(e.owner, "node", None) is t.node for e in leaves(v))]
-        elif isinstance(v, functools.partial):
-            stack += [v.func, *v.args, *v.keywords.values()]
-        elif isinstance(v, types.MethodType):
-            stack += [v.__func__, v.__self__]
-        elif isinstance(v, types.CodeType):
-            stack += v.co_consts
-        elif isinstance(v, types.FunctionType):
-            codes = [v.__code__]
-            for code in codes:
-                codes += [c for c in code.co_consts if isinstance(c, types.CodeType)]
-            stack += [v.__globals__[n] for code in codes for n in code.co_names if n in v.__globals__]
-            stack += [_contents(c) for c in v.__closure__ or ()]
-            stack += [*(v.__defaults__ or ()), *(v.__kwdefaults__ or {}).values()]
-        elif isinstance(v, (tuple, list)):
-            stack += v
-        elif isinstance(v, dict):
-            stack += v.values()
-    return None
-
-
-def refuse_held(handle, family, values) -> None:
-    """Refuses a copy of `handle` where a function its `family` is updated by holds one of `values`, which the copy has
-    one of its own of: the function would go on reading the first."""
-    from palladion.timeline.authored import receiver
-
-    for h in family:
-        for e in _events(h):
-            if e.kind != "add" or not any(e.fn == f for f in _attached_now(h)) or \
-                    (held := _held_value(e.fn, values)) is None:
-                continue
-            mob = receiver(e.site, "add_updater") or repr(h)
-            raise UpdaterRefused(
-                f"{e.site[0]}:{e.site[1]}: the updater of {mob} reads {held!r}, a value that belongs to what is copied. The copy "
-                "has one of its own, and a function goes on reading the first. Write what follows it as a value: "
-                f"`{mob}.rotate(tracker.value)`, `{mob}.shift(tracker.value * RIGHT)`; or leave the value out of the group, "
-                "and both follow it")
 
 
 def refuse_idle(compiler, nodes) -> None:
@@ -986,7 +942,7 @@ class _RemoveUpdater(_UpdaterItem):
 
     def __init__(self, mobject, update_function):
         _checked(update_function, None, ITEMS["remove"])
-        super().__init__(mobject, update_function)
+        super().__init__(mobject, _attached_as(mobject, update_function))
 
 
 class _ClearUpdaters(_UpdaterItem):
