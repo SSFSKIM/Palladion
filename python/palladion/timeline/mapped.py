@@ -792,10 +792,15 @@ class _Before:
             owner = owner.parent
         within = {id(n): self.copies[id(n)] for n in family if id(n) in self.copies}
 
-        def carried(e):  # what the clip's own node moves: its items, and the box of a row it is in
-            if e.op == X.Op.Read and e.owner.captured and id(e.owner.node) in within:
-                r = e.owner
+        def carried(e):  # what the clip's own node moves: its items, the box of a row it is in, and what stands as it does
+            if e.op != X.Op.Read or not e.owner.captured:
+                return None
+            r = e.owner
+            if id(r.node) in within:
                 return X.read(replace(r, node=within[id(r.node)], frame=r.frame and within.get(id(r.frame), r.frame)))
+            if r.channel not in ("property", "world") and self._reached(r, None, set()):
+                return X.read(replace(r, node=self._copy(r), frame=r.frame and self.copies[id(r.frame)]))
+            return None
 
         def before(v):
             exprs = v if isinstance(v, tuple) else (v,)

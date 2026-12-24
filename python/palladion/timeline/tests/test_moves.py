@@ -678,6 +678,20 @@ def test_a_jump_on_the_frame_the_next_move_starts_counts_once(pld_ir, tmp_path, 
     np.testing.assert_allclose(np.concatenate(_box(_drawn(pld_ir.exe, s, tmp_path)("a", frame))), box, atol=1e-5)
 
 
+def test_two_jumps_of_a_figure_by_its_box_while_a_part_is_accented(pld_ir, tmp_path):
+    ends = []
+    for accented in (False, True):
+        (folder := tmp_path / str(accented)).mkdir()
+        s, g = P.Scene(fps=FPS), Figure(a := _part("a"), _part("b", (3, 0)), _part("c", (-3, 1)))
+        s.add(g)
+        s.play(P.Parallel(*[_wait(.1, P.Indicate(a))] * accented, _wait(.3, g.animate(run_time=0).next_to((1, .5, 0), P.DL)),
+                          _wait(.6, g.animate(run_time=0).rotate(1.5))))
+        s.wait(.1)
+        corners = _drawn(pld_ir.exe, s, folder)
+        ends.append([corners(k, frame) for k in "bc" for frame in (3, 6)])
+    np.testing.assert_allclose(*ends, atol=1e-6)
+
+
 # -- a text or an equation, whose letters its one transform carries -------------------------------------------------
 def _stands(scene, folder, pld_ir) -> dict:
     """How each node stands on the last frame of the film as a script builds it: the matrix to the scene."""
