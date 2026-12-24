@@ -57,6 +57,7 @@ inline void register_pictures_check(graph::Registry& r) {
       PassTemplate p;
       p.name = part ? "tiles" : "pixels", p.kind = gpu::PassKind::Copy;
       p.uses = {{SlotRef::input(0, 0, part), gpu::Access::Read, gpu::kStageCopy}, {SlotRef::output(Port::Main, part), gpu::Access::Write, gpu::kStageCopy}};
+      if (!part) p.uses.push_back({SlotRef::input(0, 0, 1), gpu::Access::Read, gpu::kStageCopy});  // which says where they are defined
       f.passes.push_back(std::move(p));
     }
     return f;
