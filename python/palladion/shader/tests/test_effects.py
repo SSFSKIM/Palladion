@@ -172,17 +172,87 @@ def test_a_copy_is_an_effect_of_its_own():
     assert [w.fields(i)["radius", 0] for i in w.effects] == [(.1,), (.4,)]
 
 
-def test_a_field_named_as_something_an_object_has_goes_through_values():
-    with pytest.raises(ValueError, match=r"values=\{'width'"):
-        smear(width=2)
-    e = smear(values={"width": 2})
-    e.set({"width": 3})
-    s = pl.Scene()
+WORDS = ("light", "width", "color", "opacity", "visible", "z_index", "base", "live", "points", "fields", "node", "set", "copy", "animate", "_step")
+
+
+def test_every_word_but_the_constructors_own_is_a_field():
+    """Whatever an object has by that name: `light` was free on the 49th landing's day and an object's word on the next one's."""
+    for word in WORDS:
+        for made in (smear, lambda **f: pl.ShaderTexture(LOOK, "Paper", size=(8, 8), **f), lambda **f: pl.ShaderMaterial(LOOK, "Stone", **f)):
+            assert word in vars(made(**{word: 2}))["fields"]
+        e, s = smear(**{word: 2}), pl.Scene(fps=10)
+        s.camera.add_effects(e)
+        e.set(**{word: 3})
+        s.play(e.animate.set(**{word: 5}))
+        w = Wire(s)
+        assert w.fields(w.effects[0]) == {("radius", 0): (.1,), (word, 0): (3,)}, word
+        assert [w.table(n, fb.ShaderValue).Field().decode() for n, _ in w.tracks] == [word]
+
+
+def test_a_script_reads_and_sets_its_field_whatever_an_object_has_by_that_name(monkeypatch):
+    s, x = pl.Scene(fps=10), pl.ValueTracker(0)
+    e, dot = smear(light=.5, color=pl.RED, visible=1, set=4), pl.Dot()
     s.camera.add_effects(e)
+    s.add(dot)
+    same = lambda a, b: all(p is q for p, q in zip(a, b, strict=True))  # noqa: E731 - a read is one expression, the same each time
+    assert same([e.light, e.visible, *e.color], [e.value("light"), e.value("visible"), *e.value("color")])
+    dot.add_updater(lambda m: m.set_x(e.light).set_fill(e.color))
+    e.light, e.color = .7, pl.BLUE
+    assert callable(e.set) and e.value("set") is not None  # what it does stays what it does
+    monkeypatch.setattr(type(e).__mro__[2], "radius", property(lambda self: "the object's"), raising=False)  # a word objects gain later
+    assert e.radius is e.value("radius")
+    e.radius = .2
+    s.play(x.animate.set_value(1))
+    w = Wire(s)
+    given = w.fields(w.effects[0])
+    assert given == {("light", 0): (pytest.approx(.7),), ("color", 0): (*pl.BLUE, 1), ("visible", 0): (1,), ("set", 0): (4,), ("radius", 0): (.2,)}
+    assert NUMBERS in {w.comp.Reads(i).Property() for i in range(w.comp.ReadsLength())}  # what the dot follows
+    with pytest.raises(AttributeError, match="no light of its own"):  # the object's, where the shader has no such field
+        smear().light
+
+
+def test_a_field_with_a_word_of_the_constructors_goes_through_values():
+    e = smear(values={"reach": 2, "key": 3, "values": 4})
+    assert e.fields.keys() == {"radius", "reach", "key", "values"} and e.reach is e.value("reach") and e.node.key is None
+    p = pl.ShaderTexture(LOOK, "Paper", size=(8, 8), values={"size": 2})
+    assert p.fields.keys() == {"size"} and p.node.size == (8, 8)
+    with pytest.raises(ValueError, match="'radius' is given twice, in values= and by its name"):
+        smear(values={"radius": 1})
+
+
+# What gives a texture, a material and an effect where a colour or a picture goes: the mark each is refused with, by name.
+GOES = {"Paper": r"Tex2D.*paper=texture", "Stone": r"material=material", "Smear": r"camera\.add_effects\(effect\)"}
+
+
+@pytest.mark.parametrize("given", [
+    lambda x: pl.Square(fill_color=x), lambda x: pl.Square(color=x), lambda x: pl.Line(pl.LEFT, pl.RIGHT, stroke_color=x),
+    lambda x: pl.Square().set_fill(x), lambda x: pl.Square().set_color(x), lambda x: setattr(pl.Square(), "fill_color", x),
+    lambda x: pl.Square().animate.set_fill(x), lambda x: pl.Square().animate.set(fill_color=x), lambda x: pl.VGroup(pl.Square()).set_color(x),
+    lambda x: pl.LinearGradient(pl.RED, x), lambda x: pl.color_gradient([x, pl.RED], 3), lambda x: pl.interpolate_color(pl.RED, x, .5),
+    lambda x: pl.Sphere(color=x), lambda x: pl.Curve3D(lambda t: (t, t, t), color=x), lambda x: pl.Text("a", color=x),
+    lambda x: pl.Scene(background=x), lambda x: pl.Square(shadow=pl.Shadow(color=x)), lambda x: pl.ImageMobject(x), lambda x: pl.ImagePaint(x),
+])
+def test_a_shader_is_no_colour_and_no_picture_and_says_where_it_goes(given):
+    for made in (pl.ShaderTexture(LOOK, "Paper", size=(8, 8), cell=2), pl.ShaderMaterial(LOOK, "Stone"), smear()):
+        with pytest.raises(TypeError, match=f"is no (colour|picture).*({GOES[made.node.type_of]})"):
+            given(made)
+
+
+def test_where_a_texture_goes_is_true():
+    """The three uses the refusal names."""
+    texture = pl.ShaderTexture(LOOK, "Paper", size=(8, 8), cell=2)
+    s = pl.Scene()
+    s.camera.add_effects(pl.ShaderEffect(LOOK, "Grade", paper=texture))
+    s.add(pl.Sphere(material=pl.ShaderMaterial(LOOK, "Stone", paper=texture)))
     s.wait(1)
     w = Wire(s)
-    assert w.fields(w.effects[0])["width", 0] == (3,)
-    assert e.value("width") is not None
+    assert sum(n.KindType() == fb.NodeKind.Shader for n in w.nodes) == 3
+
+
+def test_what_is_no_colour_is_told_what_one_is():
+    for thing in (pl.Square(), 3.5, object()):
+        with pytest.raises(TypeError, match=r"a colour is .* not (<Square>|3.5|<object)"):
+            pl.Square(fill_color=thing)
 
 
 @pytest.mark.parametrize(("line", "error", "says"), [

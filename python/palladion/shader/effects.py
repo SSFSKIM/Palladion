@@ -5,13 +5,14 @@ row of a matrix, so whatever moves a tracker moves it. Pictures, textures and sa
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import numpy as np
 
 from palladion.core import Shader, ShaderValue
 from palladion.core.shaders import REACH_UNITS, WRAPS, Sampler
-from palladion.expr import Expr, call_site, where
+from palladion.expr import Expr, _internal, call_site, where
 from palladion.mobject import at_line
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.tracker import ValueTracker
@@ -78,17 +79,22 @@ def _rows(value, what: str) -> tuple[str, list[tuple]]:
     return "rows", rows
 
 
+_ACTS = ("animate", "always")  # what a shader does by a property: with its methods, what no field's name takes from it
+
+
 class _Shader(Mobject):
-    """What an effect, a material and a texture share."""
+    """What an effect, a material and a texture share.
+
+    **A field's name is the author's**, whatever words an object has or will have. The constructor takes every keyword but its
+    own as a field, `value` and `set` answer for fields alone, and in a line of the script `grade.color` is the field of that
+    name. The engine's own lines, which ask any object for its `visible` or its `color`, get the object's."""
 
     def __init__(self, file, type_name: str, values, fields: dict, *, key, **core):
         cls = type(self).__name__
         if not isinstance(type_name, str) or not type_name.isidentifier():
             raise TypeError(f"{cls}: the second argument is the name of a type of the Slang file, not {type_name!r}")
-        for name in fields:
-            if hasattr(type(self), name) or name.startswith("_") or name in ("fields", "node"):
-                raise ValueError(f"{cls}: {name!r} is a name every object has, so give that field in "
-                                 f"values={{{name!r}: ...}}, and read it as value({name!r})")
+        for name in fields.keys() & (values or {}).keys():
+            raise ValueError(f"{cls}: {name!r} is given twice, in values= and by its name")
         fields = {**(values or {}), **fields}
         site = call_site()[0]
         directory = Path(site).absolute().parent if os.path.exists(site) else Path.cwd()
@@ -119,7 +125,7 @@ class _Shader(Mobject):
     _get_tracked, _set_tracked = ValueTracker._get_tracked, ValueTracker._set_tracked
 
     def __repr__(self) -> str:
-        return f"{type(self).__name__}({self.node.source[0][0]!r}, {self.node.type_of!r})"
+        return f"{self.node.type_name}({self.node.source[0][0]!r}, {self.node.type_of!r})"  # of what `.animate` gives, too
 
     def _taken_with(self) -> list:
         return [*(r for of in self.fields.values() for r in of), *self._reads.values()]
@@ -139,16 +145,22 @@ class _Shader(Mobject):
         kind = self._kinds[name]
         return LiveColor(got[0][:3]) if kind == "colour" else got if kind == "rows" else got[0]
 
+    def __getattribute__(self, name: str):
+        if name in object.__getattribute__(self, "__dict__").get("fields", ()) and _is_field(type(self), name, sys._getframe(1)):
+            raise AttributeError(name)  # so `__getattr__` answers
+        return super().__getattribute__(name)
+
     def __getattr__(self, name: str):
-        if name in self.__dict__.get("fields", ()):
+        if name in self.__dict__.get("fields", ()) and (not hasattr(type(self), name) or _is_field(type(self), name, sys._getframe(1))):
             return self.value(name)
         return super().__getattr__(name)
 
     def __setattr__(self, name: str, value) -> None:
-        if "fields" not in self.__dict__ or name.startswith("_") or name in self.__dict__ or hasattr(type(self), name):
+        if not (name in self.__dict__.get("fields", ()) and _is_field(type(self), name, sys._getframe(1))) and (
+                "fields" not in self.__dict__ or name.startswith("_") or name in self.__dict__ or hasattr(type(self), name)):
             super().__setattr__(name, value)
-        elif not at_line.plays(self, lambda: self.animate(run_time=0).set(**{name: value})):  # a field, or a name `set` refuses
-            self.set(**{name: value})
+        elif not at_line.plays(self, lambda: self.animate(run_time=0).set({name: value})):  # a field, or a name `set` refuses
+            self.set({name: value})
 
     def copy(self):
         """One with fields of its own; the textures it reads are the same ones."""
@@ -186,6 +198,16 @@ class _Shader(Mobject):
             row._set_tracked(row._components(numbers))
 
 
+def _is_field(cls: type, name: str, frame) -> bool:
+    """Whether `name`, a field's, means the field at the line `frame` stands at: in the author's own lines, unless it is
+    what a shader does. An updater's calls are watched by a hook of the same name (`animation.updaters`), which asks for its caller."""
+    if callable(getattr(cls, name, None)) or name in _ACTS:
+        return False
+    while frame.f_code.co_name in ("__getattribute__", "__setattr__"):
+        frame = frame.f_back
+    return not _internal(frame.f_code.co_filename)
+
+
 class ShaderTexture(_Shader):
     """A picture a shader makes, for other shaders to read: `type_name`, an IDataTexel (or an IDataPasses,
     which runs in several passes) of the Slang file `file`, at each of `size=(width, height)` texels.
@@ -214,10 +236,11 @@ class ShaderEffect(_Shader):
         scene.camera.add_effects(grade)
         scene.play(grade.animate.set(amount=.8))
 
-    Each field of the type's `Params` is given by its name: a number, a colour, a vector (up to 4 numbers), a matrix or an
-    array (its rows), a picture (its path, or a height x width x 4 array of uint8), a `ShaderTexture` or a `ShaderSampler`.
-    One whose name every object has goes in `values={"width": 2}`. `grade.amount` reads one as it changes, for another
-    object's expression; one that holds numbers can move, a picture can't.
+    Each field of the type's `Params` is given by its name: a number, a colour, a vector or an array of numbers (a list), a
+    matrix or an array of vectors (a list of its rows), a picture (its path, or a height x width x 4 array of uint8), a
+    `ShaderTexture` or a `ShaderSampler`. Any name will do; one that the constructor itself takes, as `reach`, goes in
+    `values={"reach": 2}`. `grade.amount` reads one as it changes, for another object's expression, and so does
+    `grade.value("amount")`; one that holds numbers can move, a picture can't.
 
     An IFrameFilter reads the pixels round its own, as far as its `reach`: in the frame's units, or with
     `reach_unit="pixels"` in pixels of whatever size is drawn. Leave an effect that does nothing for a while out of the
@@ -346,6 +369,18 @@ def refuse_as_object(what: str, mobjects) -> None:
         if isinstance(m, ShaderMaterial):
             raise TypeError(f"{what}({m!r}): a material draws nothing of its own: give it to a surface, "
                             "`P.Sphere(material=...)`, and add that")
+
+
+def refuse_as_colour(value, what: str = "colour") -> None:
+    """Refuses a shader where a colour is wanted, or a picture (`what`): the one place to lift it for a kind that can be one."""
+    if isinstance(value, ShaderTexture):
+        raise TypeError(f"{value!r} is no {what}: another shader reads it, as a field that is a Tex2D. Give it to one that changes the "
+                        "picture, `P.ShaderEffect(file, type, paper=texture)`, or that a surface is made of, "
+                        "`P.Sphere(material=P.ShaderMaterial(file, type, paper=texture))`")
+    if isinstance(value, ShaderMaterial):
+        raise TypeError(f"{value!r} is no {what}: a surface is made of it, `P.Sphere(material=material)`")
+    if isinstance(value, ShaderEffect):
+        raise TypeError(f"{value!r} is no {what}: it is done to the picture, `scene.camera.add_effects(effect)`")
 
 
 def _makers(node) -> list:

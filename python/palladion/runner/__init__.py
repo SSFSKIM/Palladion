@@ -512,6 +512,29 @@ def _diagnostic_line(d: dict) -> str:
     return f"{where}{d.get('severity', 'error')} {d['code']}: {d['message']}{fix}"
 
 
+_NODE = re.compile(r"\bnodes? \d+")  # a node by its number, in a message
+
+
+def lines_of(diagnostics: list[dict]) -> list[str]:
+    """The lines an author reads of a job's `diagnostics`. Those that differ only in the number of their node are one
+    cause: it is said once, at the first one's line, with how many others there are and where. The native client says
+    the same (cpp/daemon/cli/src/said.h); the report keeps every one."""
+    causes: dict[tuple, list[dict]] = {}
+    for d in diagnostics:
+        causes.setdefault((d.get("severity"), d["code"], _NODE.sub("node", d["message"]), d.get("fix")), []).append(d)
+    out = []
+    for first, *others in causes.values():
+        line = _diagnostic_line(first)
+        if others:
+            here, *places = dict.fromkeys(f"{d['file']}:{d['line']}" if d.get("file") else "" for d in (first, *others))
+            places = [p for p in places if p]
+            line += (f" [{len(others)} other{'s' * (len(others) > 1)} like it"
+                     + (f", at {', '.join(places[:4])}" if places else " from the same line" if here else "")
+                     + (f" and {len(places) - 4} more lines" if len(places) > 4 else "") + "]")
+        out.append(line)
+    return out
+
+
 class Mixed(NamedTuple):
     """A frame made of two pictures, as a passage between two shots shows it (jobs.fbs's MixedFrame)."""
 
@@ -655,14 +678,15 @@ class Runner:
         diags = [json.loads(outcome.Diagnostics(i)) for i in range(outcome.DiagnosticsLength())] if outcome else []
         self.report["jobs"].append({"job": job, "ok": bool(outcome and outcome.Ok()), "seconds": round(seconds, 4),
                                     "diagnostics": diags, **extra})
-        for d in diags if show else ():
-            self._say(d)
+        if show:
+            self._say(*diags)
         return diags
 
-    def _say(self, d: dict) -> None:
-        """Prints a diagnostic, once a run: several jobs of one run can find the same."""
-        if (line := _diagnostic_line(d)) not in self.said:
-            self.said.add(line)
+    def _say(self, *diagnostics: dict) -> None:
+        """Prints diagnostics, each once a run: several jobs of one run can find the same."""
+        new = {line: d for d in diagnostics if (line := _diagnostic_line(d)) not in self.said}
+        self.said.update(new)
+        for line in lines_of(list(new.values())):
             print(line, file=sys.stderr)
 
     # ---------------------------------------------------------------- jobs
@@ -1125,11 +1149,9 @@ class Runner:
             from .accepted import accept
 
             diags = accept(diags, script, invocation.scene_lines)
-        for d in diags[len(earlier):]:
-            if "accepted" in d:
-                self.said.add(_diagnostic_line({k: v for k, v in d.items() if k != "accepted"}))
-            else:
-                self._say(d)
+        found = diags[len(earlier):]
+        self.said.update(_diagnostic_line({k: v for k, v in d.items() if k != "accepted"}) for d in found if "accepted" in d)
+        self._say(*(d for d in found if "accepted" not in d))
         accepted = sum("accepted" in d for d in diags)
         errors = sum(d["severity"] == "error" for d in diags)
         warned = sum(d["severity"] == "warning" for d in diags) - accepted

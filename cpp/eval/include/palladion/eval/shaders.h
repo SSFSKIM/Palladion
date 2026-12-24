@@ -35,6 +35,9 @@ inline bool holds_numbers(schema::ShaderFieldType t) {
          t == schema::ShaderFieldType::Bool;
 }
 
+/// Whether `size` numbers of one ShaderValue are the whole of an array of single numbers (package.fbs ShaderValue).
+inline bool is_whole_array(const schema::ShaderField& f, std::uint32_t size) { return f.size() == 1 && f.elements() > 1 && f.elements() == size; }
+
 /// A number of the scene as the 32 bits a field of this type holds: a float's; the nearest integer, ties to even, as far
 /// as the type reaches; 1 for a bool that is not 0. `given` is finite.
 std::uint32_t field_bits(schema::ShaderFieldType type, double given);
