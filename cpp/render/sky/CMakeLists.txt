@@ -19,7 +19,7 @@ set_tests_properties(pld_render_sky_frames_gpu_test PROPERTIES TIMEOUT 600)
 # What each pass of a package's frames costs. Run by hand (tests/times_main.cpp).
 add_executable(pld-sky-times tests/times_main.cpp)
 target_include_directories(pld-sky-times PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests" "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
-target_link_libraries(pld-sky-times PRIVATE ${_frames} pld_loop_output_reference pld_loop_check_shaders pld_motion_composite pld_exprnodes pld_gpu_trace
+target_link_libraries(pld-sky-times PRIVATE ${_frames} pld_render_shadows pld_loop_output_reference pld_loop_check_shaders pld_motion_composite pld_exprnodes pld_gpu_trace
   pld_gpu_testkit GTest::gtest pld_gpu_test_guard)
 set_target_properties(pld-sky-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # What a package's frames build for their light, counted without a device. Run by hand (tests/count_main.cpp).

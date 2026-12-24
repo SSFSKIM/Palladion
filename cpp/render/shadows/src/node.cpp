@@ -123,7 +123,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     std::vector<UseTemplate> uses;
     const bool sized = !rays::parts::held(pc.device_class);  // by its list
     for (const Used& u : s.uses) uses.push_back({slot(u.what), u.access, gpu::kStageCompute | (u.sizes && sized ? U(gpu::kStageIndirect) : 0u)});
-    if (both && s.glass) uses.push_back({slot(Of::Glass), Read, gpu::kStageCompute});
+    if (both && (s.glass || k == 0)) uses.push_back({slot(Of::Glass), Read, gpu::kStageCompute});
     pass(s.name, gpu::PassKind::Compute, std::move(uses));
     rays::parts::tell(f.passes.back(), pc.device_class, over_of(s));
   }
@@ -268,6 +268,7 @@ void record(RecordContext& c) {
       case Of::Rest: p.rest = e->address(at[0]); break;
     }
   }
+  // Of csFirst too, which looks whether anything translucent is on a way.
   if (c.uses.size() > s.uses.size()) p.glass = e->handle(c.uses.back()[0]);
   gpu::Pipeline* pipeline = c.pipelines[some_moves(n) * steps().size() + mine[at]];
   const Over over = over_of(s);
