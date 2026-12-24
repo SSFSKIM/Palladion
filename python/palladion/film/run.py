@@ -9,7 +9,7 @@ from; a film that can't be built leaves none.
 
     <stem>.film.json    the packages in order, which frames of each are shown, the passages between them, and the music
     <stem>.sheet.png    pictures of every shot (--sheet), 24 a page: `<stem>.sheet.2.png` and on
-    <stem>.frame.png    the frame at a time of the film (--at)
+    <stem>.frame.png    the frame at a time of the film (--at): first by the run of the scene that showed it last time
     <stem>.mp4          the finished video (--encode): every shot, joined, with the speech and the music in one
                         mix; with --sink readback, <stem>.mkv, lossless. `<stem>.rehearsal.mp4` where a scene's
                         speech was rehearsed. Beside it <stem>.mp4.json, its frames and which shot's they are,
@@ -423,16 +423,48 @@ def _show(name: str, run: Run) -> None:
         _say(f"{name}: ended by signal {-run.status}")
 
 
-def _build(film: Film, flags: argparse.Namespace, script: Path, out: Path, builder: Builder, ahead: _Ahead | None
-           ) -> dict[str, Run]:
-    """Every scene's run, by its name; `ahead` is told of each as it ends, and which go first."""
+@dataclass(frozen=True)
+class _Place:
+    """A frame of a scene."""
+
+    scene: str
+    frame: int
+    seconds: Fraction
+
+
+def _shown_last(film: Film, flags: argparse.Namespace, out: Path) -> _Place | None:
+    """What `--at` shows where every scene is as long as its last run left it: the scene's own run draws it, long before
+    the film is known. An edit seldom moves it, and `_frame` asks for the right one all the same. None in a passage."""
+    if flags.at is None:
+        return None
+    try:
+        last = {name: _built(out / name) for name in film.scenes}
+        reel, wrong = cuts(film, [last[s.name] for s in film.shots])
+        what, _ = place_at(flags.at, reel)
+    except Exception:  # noqa: BLE001 - there is no last run, or not of this film
+        return None
+    if wrong or isinstance(what, Mix):
+        return None
+    return _Place(film.shots[what[0]].name, what[1], what[1] / reel.rate)
+
+
+def _build(film: Film, flags: argparse.Namespace, script: Path, out: Path, builder: Builder, ahead: _Ahead | None,
+           shown: _Place | None) -> dict[str, Run]:
+    """Every scene's run, by its name; `ahead` is told of each as it ends, and which go first. The one of `shown` goes
+    before all others, and draws that frame as the film's."""
     runs = {}
-    for name in ahead.order if ahead is not None else film.scenes:
+    order = list(ahead.order if ahead is not None else film.scenes)
+    if shown is not None:
+        order.sort(key=lambda name: name != shown.scene)
+    for name in order:
         shot = film.scenes[name]
         path, names = _scene_command(film, shot, script)
         (out / name / "report.json").unlink(missing_ok=True)  # what is read there is this run's
         runs[name] = Run(path, [*names, "--out", str(out / name), *_shot_flags(flags)],
                          {INSIDE: "1" if ahead is None else "again" if name in ahead.last else "first"})
+        if shown is not None and name == shown.scene:
+            runs[name].arguments += ["--at", str(shown.seconds)]
+            runs[name].environment[R.FILM_FRAME] = str(out / f"{script.stem}.frame.png")
     names = {id(run): name for name, run in runs.items()}
 
     def ended(run: Run) -> None:
@@ -582,10 +614,15 @@ def run_film(film: Film, argv: list[str] | None, script) -> int:
             if flags.encode or flags.all:
                 ahead = _Ahead(film, flags, script_path, out, runner)
                 text = guess.text_of(script_path)
-            runs = _build(film, flags, script_path, out, builder, ahead)
+            shown = _shown_last(film, flags, out)
+            runs = _build(film, flags, script_path, out, builder, ahead, shown)
             if ahead is not None:
                 guess.keep_text(out, script_path, text)
         status = _film(film, flags, runner, script_path, file, runs, size, ahead)
+        if shown is not None:
+            now = runner.report.get("at", {})
+            runner.report["first_frame"] = {"scene": shown.scene, "frame": shown.frame, "same": (shown.scene, shown.frame) == (
+                now.get("scene"), now.get("frame"))}
     finally:
         if ahead is not None:
             ahead.close()
@@ -751,7 +788,7 @@ def _frame(film: Film, flags, runner: Runner, built: list[Built], reel: Reel, si
     i, frame = what
     b = built[i]
     _say(seconds + scene(i, frame))
-    runner.report["at"] = {"seconds": float(flags.at), "name": film.places[i], "frame": frame}
+    runner.report["at"] = {"seconds": float(flags.at), "name": film.places[i], "scene": film.shots[i].name, "frame": frame}
     alone = Runner(out=runner.out, stem=runner.stem, project=runner.project, shutter=runner.shutter,
                    look=runner.look, package_hash=b.package_hash, blob_root=Path(b.blobs) if b.blobs else None)
     alone.report["jobs"].append(b.job)
