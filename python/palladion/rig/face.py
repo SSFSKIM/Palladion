@@ -193,8 +193,8 @@ def line(points, thick, *, side: float = 0.0, each: int = 3) -> tuple[list, np.n
 
 @dataclass(frozen=True)
 class Ink:
-    """The colours of a face, and how thick its lines are: the lash line's half thickness in halves of the eye's height, the
-    mouth's in halves of its width."""
+    """The colours of a face, each a colour or a gradient, and how thick its lines are: the lash line's half thickness in halves
+    of the eye's height, the mouth's in halves of its width. `brow`: as `line`, unless given."""
 
     line: tuple = (.216, .10, .03)
     white: tuple = (.957, .902, .835)
@@ -206,6 +206,7 @@ class Ink:
     tongue: tuple = (.86, .44, .37)
     teeth: tuple = (.98, .95, .90)
     fold: tuple = (.58, .34, .17)
+    brow: tuple | None = None
     lash: float = .125
     lips: float = .045
 
@@ -370,7 +371,7 @@ class Features:
                 self._add(part if k == 0 else f"{part} {k}", part, lambda s, v=d.verbs, p=at_front: (v, carry.bent(p, on(s["line"]) + off - own)), shapes, d.colour,
                           filled=d.filled, line=d.line)
         else:
-            self._add(part, part, lambda s: line(on(s["line"]) + off, np.array(s["thick"]) * size), shapes, ink.line)
+            self._add(part, part, lambda s: line(on(s["line"]) + off, np.array(s["thick"]) * size), shapes, ink.line if ink.brow is None else ink.brow)
         for k, (x, y, long) in enumerate(((.20, .10, .40), (.36, .22, .26))):
 
             def furrow(s, x=x, y=y, long=long):

@@ -79,7 +79,7 @@ class Face(Posed):
     angle to positive x or (aside, up); from where its eyes are unless given. `nose` stands out of the form, `neck` is the place it turns about,
     and `collar` below it one that stays: what is drawn between goes over from the one to the other. `chin` goes down as the mouth opens.
 
-    `ink`: colours and lines of the features, any fields of `Ink` (`{"iris": "#3a6a4a", "lash": .1}`); `shapes`: more shapes for "eyes", "brows" or
+    `ink`: colours, gradients and lines of the features, any fields of `Ink` (`{"iris": "#3a6a4a", "lash": .1}`); `shapes`: more shapes for "eyes", "brows" or
     "mouth", or others in place of the usual; `expressions`: more of them, by name, as poses. `alive`: it blinks by itself, 1 as people do."""
 
     _TYPE = "Face"
@@ -713,6 +713,7 @@ def _numbers(h: Mobject, name: str) -> tuple[float, ...]:
 
 def _ink(ink, eyes) -> Ink:
     from palladion.mobject.effects import _one_color
+    from palladion.paint.gradients import Paint
 
     out = ink if isinstance(ink, Ink) else Ink()
     said = dict(ink) if isinstance(ink, Mapping) else {}
@@ -726,7 +727,7 @@ def _ink(ink, eyes) -> Ink:
             said = {"iris": _numbers(paths[1], "fill_color" if filled[1] else "stroke_color")} | said
             if filled[0]:
                 said = {"white": _numbers(paths[0], "fill_color")} | said
-    return replace(out, **{k: v if isinstance(v, (int, float)) else tuple(_one_color("ink", v))[:3] for k, v in said.items()})
+    return replace(out, **{k: v if isinstance(v, (int, float, Paint)) or v is None else tuple(_one_color("ink", v))[:3] for k, v in said.items()})
 
 
 def _taken_out(m, but: Mobject | None = None) -> None:

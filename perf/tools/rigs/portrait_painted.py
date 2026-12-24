@@ -11,23 +11,16 @@ exec(compile(places, "portrait.py", "exec"))
 
 
 def drawing(name):
-    return P.ImageMobject(ART / f"{name}-painted.png", height=864 * S).shift(at(768, 432))
+    part = P.ImageMobject(ART / f"{name}-painted.png", height=864 * S).shift(at(768, 432))
+    return part.set_shadow(P.Shadow(atop=True, color="#4a1420", opacity=.55, blur=.09, offset=(-.12, -.2))) if name == "hair" else part
 
 
-face = boy_face(alive=1)
-for side in ("right", "left"):
-    face[f"{side} eye white"].set_fill(P.LinearGradient({0: "#b99a86", .35: "#efe0cc", 1: "#f3e6d6"}))
-    face[f"{side} eye iris"].set_fill(P.LinearGradient({0: "#1c0a08", .5: "#3d1c10", 1: "#8a4a24"}))
-    face[f"{side} brow"].set_fill(P.LinearGradient("#4a2412", "#2a120c", direction=P.RIGHT))
-face["mouth inside"].set_fill(P.LinearGradient("#3a0f10", "#7a2a22"))
-face["teeth"].set_fill(P.LinearGradient("#cbb6a2", "#f4e9da"))
-face["tongue"].set_fill(P.LinearGradient("#d8705e", "#a83c38"))
-scene = P.Scene(fps=24, background="#8fa8a0")
-scene.add(face)
-scene.play(face.animate(run_time=1).set(turn=.35))
-scene.play(face.animate(run_time=1).set(turn=-.45, nod=.1))
-scene.play(face.animate(run_time=1).set("happy", turn=0, nod=-.2))
-scene.play(face.animate(run_time=1).set("angry", turn=.1, nod=.2, tilt=.1))
+down = P.LinearGradient
+PAINT = dict(white=down({0: "#b99a86", .35: "#efe0cc", 1: "#f3e6d6"}), shade="#a98672", iris=down({0: "#1c0a08", .5: "#3d1c10", 1: "#8a4a24"}), glow="#9a5a2e", line="#2a120c",
+             brow=down("#5a2c14", "#2a120c", direction=P.RIGHT), mouth=down("#3a0f10", "#7a2a22"), teeth=down("#cbb6a2", "#f4e9da"), tongue=down("#d8705e", "#a83c38"))
+face = boy_face(alive=1, ink=PAINT)
+acting = acting.replace("scene.add(face, arm := boy_arm())", "scene.add(face)").replace('"#cce0db"', '"#8fa8a0"')
+exec(compile(acting.split("if __name__")[0], "portrait.py", "exec"))
 
 if __name__ == "__main__":
     P.run(scene)

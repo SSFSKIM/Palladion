@@ -42,6 +42,18 @@ def test_it_stands_as_it_was_said_and_shows_what_it_is_told() -> None:
     assert f["left brow"].get_center()[1] > f["right brow"].get_center()[1] + .04
 
 
+def test_its_features_are_painted_in_colours_or_gradients() -> None:
+    white, iris = P.LinearGradient("#b99a86", "#f3e6d6"), P.LinearGradient("#1c0a08", "#8a4a24")
+    f = face(ink={"white": white, "iris": iris, "brow": "#7a3010", "line": "#200c08"})
+    assert f["right eye white"].get_fill_color() == white and f["left eye iris"].get_fill_color() == iris
+    assert f["left brow"].get_fill_color() == P.ManimColor("#7a3010") and f["upper lip"].get_fill_color() == P.ManimColor("#200c08")
+    assert face()["left brow"].get_fill_color() == face()["upper lip"].get_fill_color()
+    s = P.Scene(fps=FPS)
+    s.add(f)
+    s.play(f.animate(run_time=.5).set("happy", turn=.3, blink=1))
+    assert s.to_wire() and s.to_wire(at=.25)
+
+
 def test_what_a_face_may_be_told_is_said_with_the_nearest_names() -> None:
     f = face()
     with pytest.raises(KeyError, match="knows no 'hapy': did you mean 'happy'"):
