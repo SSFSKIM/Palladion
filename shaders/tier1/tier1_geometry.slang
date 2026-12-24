@@ -52,10 +52,12 @@ float smithV(float nv, float nl, float a) {
     return 0.5 / max(gv + gl, 1e-7);
 }
 
-// The light from all round at a surface whose normal's z is `up`, with nothing in its way.
+// The light from all round at a surface of this normal, with nothing in its way.
 [ForceInline]
-float3 openLight(float up) {
-    return gScene.step.env.rgb + up * float3(gScene.step.lightDir[0].w, gScene.step.lightDir[1].w, gScene.step.lightDir[2].w);
+float3 openLight(float3 n) {
+    return max(gScene.step.env.rgb + n.x * float3(gScene.step.lightDir[0].w, gScene.step.lightDir[1].w, gScene.step.lightDir[2].w)
+                                   + n.y * float3(gScene.step.lightDir[3].w, gScene.step.lightDir[4].w, gScene.step.lightDir[5].w)
+                                   + n.z * float3(gScene.step.lightDir[6].w, gScene.step.lightDir[7].w, gScene.step.env.w), 0.0);
 }
 
 // The light count a shading entry point is compiled for: NL lights straight-line, or kLightsDynamic
@@ -94,7 +96,7 @@ float3 sceneRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool fro
     float3 cDiff = d.base.rgb * (1.0 - metal);
     float3 f0 = lerp(float3(0.04), d.base.rgb, metal);
     float nv = max(dot(n, v), 1e-4);
-    float3 L = d.emission.rgb + openLight(n.z) * (cDiff * (1.0 - f0) + f0);
+    float3 L = d.emission.rgb + openLight(n) * (cDiff * (1.0 - f0) + f0);
     if (NL == kLightsDynamic) {
         for (uint k = 0; k < gScene.step.band.y; ++k) addLight(L, k, n, v, nv, a, f0, cDiff);
     } else {

@@ -21,8 +21,8 @@ inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlas
 struct StepUniforms {
   float camPos[4];
   float camBack[4];
-  float env[4];                   // the light from all round with nothing in its way (ir::OpenLight): its level
-  float lightDir[kMaxLights][4];  // and, in the first three's fourth numbers, its slope
+  float env[4];                   // the light from all round with nothing in its way (ir::OpenLight): its level;
+  float lightDir[kMaxLights][4];  // and in these' fourth numbers and the last in env's own its slope along x, y and z
   float lightE[kMaxLights][4];
   float background[4];
   std::uint32_t size[4];
@@ -47,11 +47,11 @@ SurfaceCamera surface_camera(const scene::CameraStep&, std::uint32_t width, std:
 // The raster's depth at such a depth d: x + y / d in perspective, x + y * d else.
 std::array<float, 2> raster_depth(const scene::CameraStep&);
 
-// The light from all round at a step, pre-exposed: lit.slang's. The fourth of each is 0.
+// The light from all round at a step, pre-exposed, and the fill's lean (ir::FillValue): lit.slang's. The fourth of each is 0.
 struct AroundLight {
-  float overhead[4], horizon[4], ground[4], fill[4];
+  float overhead[4], horizon[4], ground[4], fill[4], lean[4];
 };
-static_assert(sizeof(AroundLight) == 64);
+static_assert(sizeof(AroundLight) == 80);
 
 struct DrawRecord {
   float mvp[16];

@@ -149,7 +149,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     std::memcpy(c.stream[0].data(), &f, sizeof f);
     Looks l{};
     const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));
-    const auto& fill = d.scene3->fill.at(ask->step);
+    const auto& fill = d.scene3->fill.at(ask->step).color;
     const auto& sky = d.scene3->sky.at(ask->step).overhead;
     for (int k = 0; k < 3; ++k) l.fill[k] = float((fill[k] + sky[k]) * exposure), l.behind[k] = d.view->background[k];
     l.exact = ask->exact, l.draws = U(d.scene3->draws.size());
