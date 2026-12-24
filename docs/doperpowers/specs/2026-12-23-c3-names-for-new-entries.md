@@ -78,6 +78,23 @@ crowd = P.Copies(walker, P.Rows(place=spots, delay=lags, speed=paces))
 
 **Solids cut open** (2026-12-24; not built): `heart.cut_by(P.HalfSpace(P.RIGHT), cut_color="#a33a3a")`. What is given is the region that goes away, a half space or an ordinary box, ball or cylinder; it goes along with the body unless `goes_along=False`; `leave=` names parts that stay whole. [The page](2026-12-24-solids-cut-open.md#what-an-author-writes) has the rest.
 
+**One lamp for drawings and solids** (2026-12-24, agreed with 3d-light; C3 builds it for the 51st). What kind it is follows from what is said of it:
+
+```python
+key  = P.Lamp((-3, -4, 5), size=(2, 1), aim=clock)              # an even panel
+sun  = P.Lamp(direction=(-.8, -.5, .6))                         # far away; angular_size= makes its shadow's edge soft
+bulb = P.Lamp(candle, radius=.03)                               # a small ball (with the local lamps, later)
+spot = P.Lamp((0, 0, 4), radius=.05, angle=30 * P.DEGREES, aim=stage)   # a cone (later)
+scene.add(key, sun)                                             # lights the solids; fox.set_light(lamp) lights a drawing
+key.set(strength=.6 + .1 * X.sin(9 * X.time()))
+panel.mirror_in(face, distance=3)                               # stands where the camera sees it in that face
+```
+
+- `strength=1` lights what it is aimed at, or else the middle of what the camera first sees, as a well exposed picture wants. It is measured once and is a power from then on: a lamp that moves away lights less. `power=` in lumens or `illuminance=` in lux says it in units. `color`, `casts_shadows` and `beam` are as agreed; `picture=` and `soft=` are kept free.
+- The package's `Light(kind=)` gets no name in `P`. The sky and the light from all round are the scene's: `P.Scene(sky=, fill_light=, fill_reach=)`.
+- `scene.camera.sharp_between(near, far)` sets focus and aperture by two distances, points or objects; `--at 2 --measure-exposure` prints the `camera.exposure` that a frame wants (C4, 51st).
+- **Motion that comes in as data** has the form of the crowds: `motion = P.Rows.from_samples(24, dict(place=p, turn=q))`, then `wheel.move_to(motion[3].place)`. A mesh that bends is `P.Mesh(rows, faces)`, a row a point.
+
 **One camera, and layers at a distance** (C4's page `2026-12-23-c4-one-camera-design.md`). `scene.camera` has `look_at`, `distance`, `azimuth`, `elevation`, `fov`, `focus`, `aperture` and `frame`; `P.Camera(...)` is another one, and `page.area("inset").place(P.View(camera))` shows the scene through it. `hills.at_distance(90)` lays a layer out and keeps its look; `figure.animate.move_to_distance(12)` moves it, and it grows. The word is `distance`, since Manim's `depth` is an extent along z. What has no distance is flat, so `hills.at_distance(None)` takes it out of the world again, where it is seen. A thing on the glass is `fix_in_frame()`.
 
 **Drawings on planes** (agreed with C4 on 2026-12-24; C4's page `2026-12-24-c4-leaning-layers-design.md`; not built). One rule: `at_distance` and `stand_on` never change what is seen; `lay_flat` and `lay_on` take a plan and put it there in true size; a card turns by Manim's `rotate`.
