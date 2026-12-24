@@ -6,7 +6,8 @@
 namespace palladion::render::view3d::raster_test {
 
 struct Shutter {
-  U steps = 8;
+  U steps = 8;  // each in the middle of its part of the shutter
+  U overlays = 0;         // of `moving_overlay`, where they are not as many as the steps
   int only = -1;          // one step alone, as a held frame at that instant has it
   float way = 1;          // of the motion below
   bool display = false;   // one still draw is display-referred
@@ -79,9 +80,9 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   using P = std::array<float, 5>;
   const auto overlays = [&] {
     if (s.overlay || s.moving_overlay)
-      for (std::size_t k = 0; k < (s.moving_overlay ? times.size() : 1); ++k) {
+      for (std::size_t k = 0, n = !s.moving_overlay ? 1 : s.overlays ? s.overlays : times.size(); k < n; ++k) {
         scene::Draw2 d;
-        d.opacity = 1 - .01f * float(s.moving_overlay ? 8 * k / times.size() : 0);
+        d.opacity = 1 - .01f * float(8 * k / n);
         b.overlay_step({d});
       }
   };
