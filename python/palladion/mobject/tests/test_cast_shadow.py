@@ -7,11 +7,16 @@ import pytest
 
 import palladion as P
 from palladion import expr as X
+from palladion.core import SoftPicture
 from palladion.ir.schema_fb import ExprOp as Op
+from palladion.mobject import effects
 
 _OPS = {Op.Add: lambda a, b: a + b, Op.Sub: lambda a, b: a - b, Op.Mul: lambda a, b: a * b, Op.Div: lambda a, b: a / b,
         Op.Neg: lambda a: -a, Op.Abs: abs, Op.Max: max, Op.Min: min, Op.Sqrt: math.sqrt, Op.Cos: math.cos, Op.Sin: math.sin,
         Op.Atan2: math.atan2}
+
+
+AT: dict = {}  # an object whose place is read, by its node
 
 
 def ev(e) -> float:
@@ -24,6 +29,8 @@ def ev(e) -> float:
         o = e.owner
         if o.channel == "world":
             return world(o.node).T.flat[o.component]
+        if o.channel.endswith("_box"):
+            return float(AT[id(o.node)].get_center()[o.component % 3])  # its middle, for both ends of a box
         prop = next(k for c in type(o.node).__mro__ for k, p in vars(c).items() if getattr(p, "pid", None) == o.property)
         base = o.node.base(prop)
         return ev(base[o.component] if isinstance(base, tuple) else base)
@@ -78,6 +85,7 @@ def test_on_the_ground_it_leans_from_where_he_stands(lean, length) -> None:
     lambda wall, shadow, *rest: P.Layer(P.Layer(wall, shadow).scale(.5).rotate(-1), *rest).shift(P.LEFT)])
 def test_a_scene_moved_as_one_keeps_its_shadow_where_it_falls(moved) -> None:
     man, lamp = P.Square(1, fill_opacity=1), P.Dot((2, 1, 0))
+    AT[id(lamp.node)] = lamp
     shadow = P.CastShadow(man, lamp, size=1.5)
     flat = P.CastShadow(man, ground=0, lean=-.6, length=.4)
     moved(P.Rectangle(width=9, height=5), P.VGroup(shadow, flat), man, lamp)
@@ -86,18 +94,37 @@ def test_a_scene_moved_as_one_keeps_its_shadow_where_it_falls(moved) -> None:
     assert np.allclose(seen(flat, (1, 2)), (1 - 1.2, .8))
 
 
-def test_a_shape_that_turns_into_another_has_its_shadow_from_a_layer() -> None:
-    scene, shape = P.Scene(), P.Square(1, fill_opacity=1)
-    shadow = P.CastShadow(shape, P.ORIGIN)
-    scene.add(shadow, shape)
-    scene.play(P.Transform(shape, P.Circle(1)))
-    with pytest.raises(NotImplementedError, match="P.Layer"):
-        scene.to_wire()
-    scene, shape = P.Scene(), P.Square(1, fill_opacity=1)
-    scene.add(P.CastShadow(man := P.Layer(shape), P.ORIGIN), man)
-    scene.play(P.ReplacementTransform(shape, other := P.Circle(1)))
-    scene.play(man.animate.shift(P.LEFT))
-    assert other.node.parent is man.node and scene.to_wire()
+def pictured(scene, monkeypatch) -> list:
+    """What the shadows of the scene are of, by type, as the package is written."""
+    seen, was = [], effects.gather
+
+    def gather(core):
+        stack = [core.root]
+        while stack:
+            n = stack.pop()
+            stack.extend(reversed(n.children))
+            seen.extend([n.source.type_name] if isinstance(n, SoftPicture) else [])
+        was(core)
+
+    monkeypatch.setattr(effects, "gather", gather)
+    assert scene.to_wire()
+    return seen
+
+
+def test_it_goes_on_with_what_the_object_turns_into(monkeypatch) -> None:
+    for turn, then in ((P.Transform, []), (P.ReplacementTransform, ["Circle"])):
+        scene, man, other = P.Scene(), P.Square(1, fill_opacity=1), P.Circle(1)
+        shadow = P.CastShadow(man, P.ORIGIN)
+        scene.add(shadow, man)
+        scene.play(turn(man, other))
+        scene.play((man if turn is P.Transform else other).animate.shift(P.LEFT), shadow.animate.set_color(P.RED))
+        once = pictured(scene, monkeypatch)
+        assert sorted(once) == sorted(["Square", "Morph", *then] * 2)
+        assert len(shadow.node.children) == 2 and scene.to_wire() == scene.to_wire()
+    scene, man = P.Scene(), P.Square(1, fill_opacity=1)
+    scene.add(P.CastShadow(man, P.ORIGIN), man)
+    scene.play(P.TransformFromCopy(man, P.Circle(1)))
+    assert pictured(scene, monkeypatch) == ["Square"] * 2
 
 
 def test_it_has_one_colour() -> None:

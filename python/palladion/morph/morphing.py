@@ -306,8 +306,22 @@ class Morphing(ManimAnimation):
                 self._single = Mobject(self._nodes[0])
             self._nodes[0].z_index = band
             self._casting(self._single, self.mobject, self.target_mobject, 0)
+        self._note_stands(ends, grouped)
         self._mark_read_only()
         return pairs
+
+    def _note_stands(self, ends: list, grouped: bool) -> None:
+        """Says whose picture each drawn node goes on with, for the shadows on walls and grounds that are of it."""
+        if self._replaced() is self.target_mobject:  # the source stays: a copy of it is drawn
+            return
+        node = lambda h: getattr(h, "node", None)  # noqa: E731
+        on = bool(self.introduces_at_end())
+        first, last = node(self.mobject), node(self.target_mobject)
+        if grouped and first is not None:
+            _effects.stands(self._group.node, first, last if on else None)
+        for n, (s, t) in zip(self._nodes, ends, strict=True):
+            if not grouped or node(s.handle) is not first:
+                _effects.stands(n, node(s.handle), node(t.handle) if on else None)
 
     def _casting(self, stand, source, target, i: int) -> None:
         for name in ("_casts", "_joined", "_laid_under", "_laid_over"):
@@ -387,18 +401,6 @@ class Morphing(ManimAnimation):
                 "morph's drawn node paints in one slot, which would move the later members below it: morph each "
                 "run of adjacent members separately (one morph per run, in an AnimationGroup), or add the members "
                 "next to each other")
-
-    def _check_thrown(self, compiler, item) -> None:
-        """Refuses to have the drawn node stand for one whose picture a shadow on a wall or on the ground is of
-        (`P.CastShadow`), which would be gone with it: a layer's picture has the drawn node in it."""
-        if self._replaced() is self.target_mobject:  # a copy of the source: that stays
-            return
-        for n in own_nodes([self._replaced()], type(item).__name__):
-            if any(s.node.parent is not None and not _taken_off(compiler, item, s.node) for s in _effects.thrown(n)):
-                raise NotImplementedError(
-                    f"{type(item).__name__} at {item.site[0]}:{item.site[1]}: a `P.CastShadow` is of {self._replaced()!r}, and "
-                    "would be gone once that turns into another shape. Put the shape in a layer and make the shadow of that: "
-                    "`man = P.Layer(shape)`, `P.CastShadow(man, ...)`")
 
     def _refuse_no_points(self, bare: list):
         """SUBJECT_GEOMETRY_UNAVAILABLE at the author's line for the ends of a pair
@@ -737,7 +739,6 @@ class Morphing(ManimAnimation):
         """`_check` for the timeline's item `item`, which plays these pairs (this
         animation, or one that holds it)."""
         self._check_adjacent(compiler, item)
-        self._check_thrown(compiler, item)
         writers, before = compiler.writers, compiler.before
         what, site = type(item).__name__, item.site
         seen: set[int] = set()

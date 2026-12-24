@@ -294,6 +294,7 @@ def tie(h) -> None:
 
 # -- an object that turns into another ------------------------------------------------------------------------------------
 _THROWN: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # an object's node -> the `CastShadow`s of it
+_STANDS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # a drawn change's node -> (whose it was, what comes after it)
 
 
 def throws(h, shadow) -> None:
@@ -301,8 +302,34 @@ def throws(h, shadow) -> None:
     _THROWN.setdefault(h.node, weakref.WeakSet()).add(shadow)
 
 
-def thrown(node) -> list:
-    return list(_THROWN.get(node, ()))
+def stands(node, source, target) -> None:
+    """Notes that `node` is drawn in place of `source`, and `target`, where there is one, after it."""
+    if source is not None:
+        _STANDS[node] = (weakref.ref(source), None if target is None else weakref.ref(target))
+
+
+def settle_shadows(scene) -> None:
+    """Has each shadow of an object of the core `scene` be of what is drawn in the object's place too, while the object
+    turns into another and after, as the package is written."""
+    nodes, stack = [], [scene.root]
+    while stack:
+        nodes.append(n := stack.pop())
+        stack.extend(n.children)
+    on, after = {id(n) for n in nodes}, {}
+    for n in nodes:
+        if (of := _STANDS.get(n)) is not None and (source := of[0]()) is not None:
+            after.setdefault(id(source), []).append((n, None if of[1] is None else of[1]()))
+    for n in nodes:
+        thrown = [s for s in _THROWN.get(n, ()) if id(s.node) in on]
+        more, seen = [n], {id(n)}
+        for x in more if thrown else ():
+            for stand, then in after.get(id(x), ()):
+                for y in (stand, then):
+                    if y is not None and id(y) not in seen and not (y is then and any(id(s.node) in on for s in _THROWN.get(y, ()))):
+                        seen.add(id(y))
+                        more.append(y)
+        for s in thrown:
+            s._settle(*more)
 
 
 def join(stand, source, target) -> None:

@@ -89,14 +89,33 @@ class CastShadow(Layer):
         self._lay(nodes, -p, two, (q0 + r0, q0 - r0), (1.0, 0.0, a, h), (x0 - a * g, g * (1 - h) + y0),
                   (1.0, X.sqrt(a * a + h * h)))
 
+    def _settle(self, *of) -> None:
+        """As the package is written: the pictures are of all of the nodes `of`, the object's own and then what is drawn where
+        the object is not, and each blur is in the measure of what it blurs."""
+        measure = lambda n, k: X.maximum(abs(n.read("scale", k)), effects._LEAST)  # noqa: E731
+        for part in list(self):
+            first = part.node
+            old = first.fill_paint.node
+            blur = old.base("blur_sigma")
+            for other in of[1:]:
+                new = SoftPicture(other, tinted=True)
+                node = effects._node(new, fb.BlendMode.Normal)
+                node.add(new)
+                node.site, node.angle, node.fill_opacity = first.site, first.base("angle"), first.base("fill_opacity")
+                node.fill_color = tuple(first.read("fill_color", k) for k in range(3))
+                new.angle, new.scale, new.translation = old.base("angle"), old.base("scale"), old.base("translation")
+                new.blur_sigma = tuple(b / measure(other, k) for k, b in enumerate(blur))
+                self.node.add(node)
+            old.blur_sigma = tuple(b / measure(of[0], k) for k, b in enumerate(blur))
+
     def _lay(self, nodes, turn, own, size, m, t, grown) -> None:
         """Writes the map `m` (in columns) and `t` of the scene into the nodes: as its two turns and the sizes between them."""
-        source, up = nodes[0].fill_paint.node.source, self.node
+        up = self.node
         a, b, dx, dy = (up.read_world(k) for k in (0, 1, 12, 13))
         x, y = m[0] * dx + m[2] * dy + t[0] - dx, m[1] * dx + m[3] * dy + t[1] - dy
         c, s, r = X.cos(turn), X.sin(turn), X.maximum(X.sqrt(a * a + b * b), 1e-9)
         shift = ((c * x + s * y) / r, (c * y - s * x) / r)
-        wide = [self.blur.value / (X.maximum(abs(source.read("scale", k)), effects._LEAST) * X.maximum(grown[k], .1)) for k in (0, 1)]
+        wide = [self.blur.value / X.maximum(grown[k], .1) for k in (0, 1)]  # for an object of its own size (`_settle`)
         for node, (_, share) in zip(nodes, _TWO, strict=True):
             paint = node.fill_paint.node
             node.angle = turn - X.arctan2(b, a)
