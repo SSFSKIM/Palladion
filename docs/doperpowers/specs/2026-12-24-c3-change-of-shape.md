@@ -1,6 +1,6 @@
 # A change of shape inside the object
 
-> **Parent:** [the SDK's core](2026-12-23-c3-core-design.md), step 5. Stands on [the outline that is a sum](2026-12-23-linear-outline-design.md) (schema 48). Status: design, 2026-12-24; what is marked *settled* was checked in the code. Built on `c3/core-shape`.
+> **Parent:** [the SDK's core](2026-12-23-c3-core-design.md), step 5. Stands on [the outline that is a sum](2026-12-23-linear-outline-design.md) (schema 48). Status: built on `c3/core-shape`, 2026-12-24. What building it settled beyond the first design is under *Settled while building*.
 
 ## What it is
 
@@ -8,7 +8,7 @@
 
 ## What the package holds (schema 49)
 
-- **A captured outline.** `LinearPath` gains `captured: OutlineCapture {source, target, interval, rule, arc, turned}`: the build takes the two outlines, pairs them, and writes the verbs and the matrix (`Baked.outlines`, one entry per node and alternate). An end (`OutlineEnd`) is a node, which of its drawings (`choice`) and what is taken off its points (`move`, below), taken at the interval's start with the steps of that instant applied and clips that begin there left out; the end that is the node's own drawing is taken as it stands where the interval ends (`ReplacementTransform` of something that follows a value ends on it without a jump).
+- **A captured outline.** `LinearPath` gains `captured: OutlineCapture {source, target, interval, rule, arc, turned}`: the build takes the two outlines, pairs them, and writes the verbs and the matrix (`Baked.outlines`, one entry per node and alternate). An end (`OutlineEnd`) is a node, which of its drawings (`choice`) and what is taken off its points (`move`, below), taken at the interval's start with the steps of that instant applied and clips that begin there left out (`place` names the node to measure by where the drawing node itself is one that this instant puts elsewhere); the end that is the node's own drawing is taken as it stands where the interval ends (`ReplacementTransform` of something that follows a value ends on it without a jump).
 - **The matrix is in the node's own coordinates:** an end's points q become W⁻¹(V q − `move`), `V` the end's place in the scene and `W` this node's, both at the start; `move` is in the scene's coordinates. The node's own end is its own bits.
 - **Columns:** x and y of the first outline, x and y of the second, and on an arc (`turned`) the same four turned a quarter in the scene (W⁻¹JW). Their values are the real and imaginary parts of c₀ and c₁, so every pair at one progress shares two or four numbers, an end is exact, and a lean needs nothing more.
 - **`Glyph` draws outlines too:** `Glyph.outlines: [PathAlternate]`, chosen past its items. `PathAlternate` may carry its own ends, corners, fill rule and dash, since the target's look comes with its outline.
@@ -28,7 +28,7 @@ For each pair of Manim's alignment (unchanged, `family.py`), on the node that st
 4. **The way.** `D` is the middle of the target less the middle of the source, of the whole action's two objects, read at the start. It is one ordinary move of the outermost nodes by c₁·D (for `ReplacementTransform` −c₀·D), and `move` takes the same `D` out of the outlines. Under a lag each pair has a progress of its own, and the way stays in the outlines. So the object turns about its own middle while it travels, and other moves add. A part moves in its group's coordinates as they are at the start.
 5. **What has no partner** is a child of the node it repeats, so it moves, turns and fades with it, drawn by the same kind of outline. For `ReplacementTransform` it goes at the end. For `Transform` it stays, since `a` then looks like `b`, and what later actions write of the paint, reveal or outline of the node it repeats is written on it too; only a later change of shape sees it as a part (`len(a)`, `a[i]` and `a.copy()` are what the author made). A leaf of `a` that has become nothing is reached no more. An empty group that a `Transform` fills gets one node that carries what is drawn in it.
 
-**Overlapping moves** compose by `timeline/mapped.py` (*settled: the build refuses them today, whatever the core page says*; `c3/core-lean` builds it). A second change of shape that begins inside the first takes the outline of that moment as its source and stops the first one's way there.
+**Overlapping moves** compose by `timeline/mapped.py`. The way is a `Change(adds=True)`: its edit is a displacement, so other moves add to it and it to them. A second change of shape that begins inside the first takes the outline of that moment as its source, and its own way holds the first one's where that has come (`stops=`).
 
 **Beside a replacement.** `b` stands in `a`'s place from the start, so what begins on `a`, or on the group it is in, while `ReplacementTransform(a, b)` runs acts on `b`. What began on `a` before it, or on a part of `a`, or writes what the replacement's own ends need, has nothing to go on with in `b`: it is refused by name, and the message gives the form that does it, `Transform(a, b)`.
 
@@ -39,6 +39,24 @@ For each pair of Manim's alignment (unchanged, `family.py`), on the node that st
 - **A target that turns or leans otherwise:** in the matrix; the source keeps its own turn. An object flattened at the start is refused by name.
 - **The target later in the film:** untouched, wherever it is; it is copied as it stands at the start. A target that never comes on the screen is kept in the scene, drawing nothing; it may follow a value.
 - **Reads:** a live box, `always` and an updater read the node, which is what is drawn. After a play, plain reads answer from the target's box where it is known. The points an object was made with are not its points after a `Transform`: what computes from them at the build (`put_start_and_end_on`, a path to move along, an arrow's ends) is refused by name, as after a warp, and so is a value of another object that follows its points.
+
+## Settled while building
+
+- **Gradients.** Each stop's colour, opacity and place, and the two ends of the line, change as ordinary properties of the gradient's own nodes; a plain colour is a gradient of one colour where the other end has one (`paint.node.room`, before any animation writes). Refused by name: a linear and a radial one, one placed in the scene, two blend modes.
+- **Whose nodes draw it** (`Shape.drawer`). A `ReplacementTransform` whose target is in sight already, or comes at once with it, is drawn by the source, which goes there and leaves, as in Manim: the target stays as it is meanwhile.
+- **Two that become one.** Several sources of one target (and an arrival that belongs to no leaf) are drawn each by a node of its own: the first by the leaf, the others by children of it.
+- **A part of a changed group acted on alone.** What a change of the group drew beside a leaf is the group's. A move of that part alone leaves it, by a move back inside the leaf; a turn, size or fade of the part alone is refused, naming `ReplacementTransform`.
+- **What follows a value inside the object** and is placed by what the way moves goes the way already, so the way is not written on it twice (`_carried`), and the build takes both ends as they stood before the change (`_comes_round`).
+- **An accent on the paint** (`Indicate`: what leaves a property as it found it) plays on top of what the change makes of it at that moment. Any other paint of the object keeps the property from where it begins.
+- **A change that takes no time** (a rounded run_time, a line of the script that gives a new outline) leaves the target's outline from its frame on, with no way there.
+- **A leaf that became nothing** draws nothing and is counted by no later change, but stands where the first leaf does in the box of the group, which would otherwise jump.
+- **Plotted curves** are cubics whose number the build chooses; a pair cuts both sides at both sides' curves, so a chord of a plot goes to the piece of the other that the author's curve gives it.
+- **Reads at the script's line, after the play.** Beside a change of shape the object's own shifts, paint, and sizes and turns about its own middle that start with it are answered on the result (`script_state._beside_a_shape`); what goes to a place or about a point of the scene is refused, since the way is added to it. After a `Transform` that left another number of parts the group's box and paint are known, its points and the parts are not. A target with fewer curves than its source is drawn with the source's extra ends, so a drawn box that goes by ends can differ from the one read by a few hundredths.
+- **In a layout** an item keeps its slot while it changes; what sets the slots of the layout after a `Transform` of an item is refused, since a slot is the room of the shape the item was made with; the items themselves move as before. A drawing that draws nothing at rest takes no room (`layout_items.cpp`).
+
+## Refused by name
+
+Two changes of one object that begin at once; a second `TransformFromCopy` into one target that has not come yet; what began before a `ReplacementTransform`, or acts on a part of its source, while it runs; another object's own end, or an arc, where the object is flattened or out of the plane; an end in another plane, across the camera's view group, in another scene; an end without control points of its own (redraw slots, lattices, trails); `path_func`; a warp and a change of shape of one object that overlap; a label that is placed by avoidance and changes its shape; a Python step that reads the box of what changes shape; an end never shown whose value changes.
 
 ## Deleted
 

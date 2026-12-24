@@ -256,6 +256,16 @@ def test_what_takes_a_place_has_its_z_index(pld_ir, tmp_path):
     assert [seen(ev, f) for f in (5, 12, 21)] == ["c b", "c d", "d c"]  # d has said its own, for when it is there
 
 
+def test_an_object_of_several_parts_has_its_own_z_index_once_it_is_there(pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    axes, over, plate = P.Axes((0, 2), (0, 1)), P.Axes((0, 3), (0, 1), key="over").set_z_index(2), shape("plate").set_z_index(1)
+    s.add(axes)
+    s.play(P.ReplacementTransform(axes, over))
+    s.play(P.FadeIn(plate))
+    ev = film(pld_ir, tmp_path, s)
+    assert [ev.prop("over", "z_index", f)[0] for f in (5, 10, 15)] == [0, 2, 2]
+
+
 def test_a_z_index_of_what_replaced_a_part(pld_ir, tmp_path):
     s = P.Scene(fps=10)
     ax, big, c = P.Axes(x_range=(-2, 2), y_range=(-1, 1), x_length=4, y_length=2), P.Square(6), P.Circle(1.5)
