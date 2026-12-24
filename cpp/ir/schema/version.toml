@@ -47,4 +47,4 @@
 #     world and Draw2D.brightness.
 # 55: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
 version = 55
-fingerprint = "f4cfbe1eef987d1086de21449eb28a2aadb34344d5a61dd064f9d46237d0be69"
+fingerprint = "a02ac724f303ad100df25809b62cdf9453bcac1cf1735e87f2a3a9c9a8eb9fed"

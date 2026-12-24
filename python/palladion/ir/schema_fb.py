@@ -236,6 +236,7 @@ class PropertyId(object):
     FocusDistance = 56
     Aperture = 57
     LensShift = 58
+    Shade = 59
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -3857,6 +3858,9 @@ def FormEnd(builder):
 # Where light comes from, for the forms of a drawing. A definition with a place: it is moved, animated, read and held by
 # a group as any node, and one lamp lights every part that names it. A height counts the square root of the area that a
 # map gives a unit square, and so do a reach and a direction on their way into a part.
+# A lamp and a part in different layers (Node.world), or one of them outside the view group, stand to each other as a
+# PlaceIn read has it, a far one's direction and a near one's reach too: by the planes that the layers were laid down on,
+# whichever way each faces, and by no camera.
 # FillColor is its colour, for the lights that are `on_base`.
 class FormLamp(object):
     __slots__ = ['_tab']

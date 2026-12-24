@@ -282,7 +282,8 @@ TEST(PlaceInRead, IsWhereALampStandsForAFormInAnotherLayer) {
   s.base(lamp, P::LampReach, constant({2}));
   const auto part = w.at(b, {1, 0, 0});
   const auto by_lamp = lit(w, part, lamp), by_sun = lit(w, part, sun), by_flat = lit(w, part, on_view), beside = lit(w, held, sun);
-  const auto place = w.holder(lamp, C::PlaceIn, part), flat_place = w.holder(on_view, C::PlaceIn, part);
+  // A definition is no node that a read may ask of, so groups stand where the lamps do.
+  const auto place = w.holder(w.at(held, {1, 0.5, 2}), C::PlaceIn, part), flat_place = w.holder(w.at(w.view, {2, 1, 3}), C::PlaceIn, part);
   // Two points of the space that the sun lies in: its direction, there.
   const auto from = w.at(held, {0, 0, 0}), to = w.at(held, {3, 0, 4});
   const auto at_from = w.holder(from, C::PlaceIn, part), at_to = w.holder(to, C::PlaceIn, part);
