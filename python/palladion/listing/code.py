@@ -68,7 +68,9 @@ class Code(KeyedGroup):
     `code.code_lines` are the lines, `code.line_numbers` the numbers and `code.background` the card. `language` is taken from a
     file's ending. `background` is "rectangle", "window" or None. `font`, `font_size` and `line_spacing` are as in `P.Text`; what else a
     `P.Text` takes goes in `paragraph_config`, and what a rectangle takes in `background_config`, with `buff`, the card's margin.
-    `formatter_style` is a style of Pygments, "monokai" say (`Code.get_styles_list()`), and has its card.
+    `formatter_style` is a style of Pygments and has its card (`Code.get_styles_list()`). Those whose every word is read well in a film:
+    "palladion", "github-dark", "native", "monokai" and "night-owl" on a dark card, "xcode" and "default" on a light one. Others have
+    words near the colour of their card, as "vim" its comments.
 
     The listing keeps its lines: in an area it is made smaller where it is too wide (`area.place(code)`)."""
 

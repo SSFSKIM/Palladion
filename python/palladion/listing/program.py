@@ -2,7 +2,7 @@
 
 Lines first, as a diff has them: those that say the same, however far they are indented, stay; one that is gone here and
 there again elsewhere has moved. Lines that changed face the ones in their place that are most like them, word by
-word. What has no other half fades where it stands. Numbers pair by the number they show, and the card with the card.
+word, and first those that stand as far in and begin alike: the last `return` of a function is its last one again. What has no other half fades where it stands. Numbers pair by the number they show, and the card with the card.
 
 The three things happen one after another, as an editor's hand would do them: what goes fades, what stays moves, and what is new
 comes into the room that is made."""
@@ -17,7 +17,8 @@ from palladion.morph.family import _Mob
 from palladion.text.ranges import Bytes
 
 _WORDS = re.compile(r"\w+|[^\w\s]")
-_ALIKE = .5  # a changed line faces another it shares at least this much of
+_ALIKE = .5  # a changed line faces another it shares at least this much of, or that begins alike and is as far in
+_AS_FAR_IN, _NEAR = .5, .05  # what the same indentation, and the same place, count beside what two lines share
 # How much of the play each of the three takes, and how much of it runs into the next.
 _TIMES, _INTO = {"out": .32, "stay": .5, "in": .36}, .1
 
@@ -35,23 +36,29 @@ def pair_lines(old: list[str], new: list[str]) -> tuple[list[tuple[int, int]], l
         if op == "equal":
             same += zip(range(i0, i1), range(j0, j1), strict=True)
             continue
-        faced = _facing(a[i0:i1], b[j0:j1])
+        faced = _facing(old[i0:i1], new[j0:j1])
         changed += [(i0 + i, j0 + j) for i, j in faced]
         gone += [i for i in range(i0, i1) if a[i] and i - i0 not in {i for i, _ in faced}]
         come += [j for j in range(j0, j1) if b[j] and j - j0 not in {j for _, j in faced}]
     for i in gone:  # one that says enough to be known again, elsewhere
-        if len(_WORDS.findall(a[i])) > 1 and (j := next((j for j in come if b[j] == a[i]), None)) is not None:
+        there = [j for j in come if b[j] == a[i]] if len(_WORDS.findall(a[i])) > 1 else []
+        if there:
+            j = min(there, key=lambda j: (_indent(new[j]) != _indent(old[i]), abs(j - i)))
             same.append((i, j))
             come.remove(j)
     return same, changed
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
 
 
 def _facing(a: list[str], b: list[str]) -> list[tuple[int, int]]:
     """Lines most alike, in their order: the pairs whose likeness adds up to most."""
     if not a or not b or len(a) * len(b) > 40_000:
         return []
-    words = [[_WORDS.findall(line) for line in side] for side in (a, b)]
-    likeness = [[_alike(x, y) for y in words[1]] for x in words[0]]
+    said = [[(_WORDS.findall(line), _indent(line), i / len(side)) for i, line in enumerate(side)] for side in (a, b)]
+    likeness = [[_alike(x, y) for y in said[1]] for x in said[0]]
     best = [[0.0] * (len(b) + 1) for _ in range(len(a) + 1)]
     for i in range(len(a) - 1, -1, -1):
         for j in range(len(b) - 1, -1, -1):
@@ -68,11 +75,15 @@ def _facing(a: list[str], b: list[str]) -> list[tuple[int, int]]:
     return out
 
 
-def _alike(a: list[str], b: list[str]) -> float:
+def _alike(one: tuple, other: tuple) -> float:
+    """How much two lines are one line: each its words, its indentation, and its place among those that changed."""
+    (a, far_a, at_a), (b, far_b, at_b) = one, other
     if not a or not b:
         return 0.0
-    share = difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
-    return share if share >= _ALIKE else 0.0
+    share, as_far = difflib.SequenceMatcher(None, a, b, autojunk=False).ratio(), far_a == far_b
+    if share < _ALIKE and not (as_far and a[0] == b[0]):
+        return 0.0
+    return share + _AS_FAR_IN * as_far + _NEAR * (1 - abs(at_a - at_b))
 
 
 def pair_letters(old: str, new: str) -> dict[tuple[int, int], tuple[int, int]]:

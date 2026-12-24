@@ -31,6 +31,17 @@ def test_a_changed_line_faces_the_one_most_like_it_word_by_word():
     assert (0, 10) not in at, "30 is no part of 300"
 
 
+def test_a_changed_line_faces_the_one_as_far_in_and_in_its_place():
+    old = ["def f(n):", "    if n < 2:", "        return n", "    return f(n - 1) + f(n - 2)"]
+    new = ["def f(n):", "    a, b = 0, 1", "    for _ in range(n):", "        a, b = b, a + b", "    return a"]
+    same, changed = pair_lines(old, new)
+    assert same == [(0, 0)] and changed == [(3, 4)], "the last return, though the first one shares more with it"
+    same, changed = pair_lines(["x = 1", "y = 2", "x = 3"], ["x = 4", "z()", "x = 5"])
+    assert changed == [(0, 0), (2, 2)]
+    same, _ = pair_lines(["g(x)", "a()", "b()"], ["a()", "b()", "    g(x)", "c()", "g(x)"])
+    assert (0, 4) in same, "of two places it may have moved to, the one as far in"
+
+
 def test_a_line_unlike_all_others_faces_none():
     assert pair_lines(["for x in xs:"], ["return None"]) == ([], [])
 
