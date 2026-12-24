@@ -240,7 +240,7 @@ std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const 
     const auto& draws = card.content->draws;
     if (draws.size() > 65535) throw std::invalid_argument("tier1.cards[" + std::to_string(c) + "]: more than 65535 draws");
     slots.push_back(uint32_t(p.entities.size()));
-    if (pictured && pictured(c, 0).pictured) {
+    if (pictured && pictured(c).pictured) {
       p.entities.push_back(card.entity);
       continue;
     }
@@ -415,7 +415,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       auto& r = records[draw];
       const M4 clip = transform(r, v, pv, at_step(card.plane, k));
       if (pictured)
-        for (size_t col = 0; col < 4; ++col) r.mvp[4 * col + 2] = float(r.mvp[4 * col + 2] * pictured(c, k).nearer);
+        for (size_t col = 0; col < 4; ++col) r.mvp[4 * col + 2] = float(r.mvp[4 * col + 2] * pictured(c).nearer);
       r.base[3] = 1;
       r.emission[3] = 1;  // lit paper: roughness 1, no metal or emission
       r.meta[0] = kFlagTranslucent | (card.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u);
@@ -555,9 +555,9 @@ M4 raster_of(uint32_t width, uint32_t height) {  // clip to pixels
 }
 }  // namespace
 
-std::array<double, 16> card_clip(const scene::FrameDescription& d, size_t card, uint32_t width, uint32_t height, uint32_t step) {
-  const auto& cam = at_step(d.view->steps, step);
-  return mul(mul(projection(cam, double(width) / height), of(cam.view_from_world)), of(at_step(d.scene3->cards.at(card).plane, step))).m;
+std::array<double, 16> card_clip(const scene::FrameDescription& d, size_t card, uint32_t width, uint32_t height) {
+  const auto& cam = d.view->steps.front();
+  return mul(mul(projection(cam, double(width) / height), of(cam.view_from_world)), of(d.scene3->cards.at(card).plane.front())).m;
 }
 
 std::vector<DrawEnds> prepare_ends(const scene::FrameDescription& d, uint32_t width, uint32_t height, std::span<const uint32_t> draws,

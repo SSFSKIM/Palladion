@@ -19,10 +19,7 @@
 #include "palladion/render/view3d/view.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
-#include "palladion/render/coverage2d/layer.h"
-#include "card_step.h"
 #include "glass_step.h"
-#include "id_step.h"
 
 namespace palladion::render::view3d {
 namespace {
@@ -32,7 +29,6 @@ using Address = std::uint64_t;
 using enum gpu::Access;
 
 constexpr U kViews = 2;
-constexpr U kCardsMost = CardPictures::kMost, kShadedBytes = 32 /* abi::Shaded */, kFlatNodes = 8;
 
 // motion.slang's.
 struct MotionPush {
@@ -95,7 +91,7 @@ constexpr U kOverlays = 8;  // the most that a shutter has
 constexpr Address kOverlayRef = 16;
 
 enum Param : U { Background, FrameSize, Look, View, Scene, Steps };
-enum Port : U { Surfaces, Overlay, Pictures };
+enum Port : U { Surfaces, Overlay };
 // Each view's own, twice; then one raster for both, and the lookup's.
 enum ViewSlot : U { Uniforms, Records, Motions, Ow, S, Motion, Near, kViewSlots };
 enum Slot : U { Color = kViews * kViewSlots, Depth, Tables, Values, Refs, Own, Counts, Over, Given, Lists, Kinds, Queue, kSlots,
@@ -116,53 +112,31 @@ struct Glass {
   U end() const { return base + kGlassFirst + glass_step::kSlots; }
 };
 Glass glass_of(bool under) { return {under ? U(kUnderSlots) : U(kSlots)}; }
-// With cards read as pictures, after all others, each view's: the records of what it reads of them, their addresses, and
-// the runs and bins of their tiles (card_step.h).
-enum CardSlot : U { CardRecords, CardShaded, CardRuns, kCardSlots };
 enum Pass : U { Raster, ClearHeads, InitPools, ClearSeen, ClearGlass, ClearDisplay, BuildGlass, ShapesOf, MotionOf, GlassArguments, GlassLayers, GlassResolve, ShapesOfGlass, MotionOfGlass, ReportGlass,
                 Views, ClearCounts, ClearOver, ClearKinds, ClearQueue, Sweep, Clear, Again, Distinct, Sort, ClearVaried, Shade, ShadeOver,
                 // The layer under the nearest surfaces, over the samples that the still tiles have been copied from.
-                RasterUnder, ShapesUnder, MotionUnder, ViewUnder, ShadeHidden, ClearOpened, ClearHidden,
-                CardAddresses, ClearBins, SortTiles, JoinCards, CardLayer };
+                RasterUnder, ShapesUnder, MotionUnder, ViewUnder, ShadeHidden, ClearOpened, ClearHidden };
 struct Member {
   bool under = true, glass = false;
 };
 U varied_slot(const Member& m) { return m.glass ? glass_of(m.under).end() : glass_of(m.under).base; }
-struct Cards {
-  U base;
-  U operator()(U view, CardSlot s) const { return base + view * kCardSlots + s; }
-};
-Cards cards_of(const Member& m, bool overlays) { return {varied_slot(m) + overlays}; }
-// struct Resolve of a kernel over the cards (resolve.slang, GLASS_CARDS).
-struct CardPush {
-  Address step, draws, heads, nodes, report;
-  U first_row = 0, width = 0;
-  Address layer, shaded, seen;
-  U view_width, view_height;
-  Address raster, depth;
-};
-static_assert(sizeof(CardPush) == shaders::push::view_glass_cards::gScene::size);
 struct Placed {
   Pass pass;
   U view = 0;
 };
 // The passes in their order. The first view last: its samples stay in the raster for the pixels that are copied.
-std::vector<Placed> order(const Member& m, bool overlays, bool cards) {
+std::vector<Placed> order(const Member& m, bool overlays) {
   std::vector<Placed> out;
   for (U v : {1u, 0u}) {
-    if (cards)
-      for (Pass p : {CardAddresses, ClearBins, SortTiles}) out.push_back({p, v});
     out.push_back({Raster, v});
     if (m.glass) {
       out.push_back({ClearHeads, v});
       if (v == 1) out.push_back({InitPools, v});
       for (Pass p : {ClearSeen, ClearGlass, ClearDisplay, BuildGlass, ShapesOf}) out.push_back({p, v});
-      if (cards) out.push_back({JoinCards, v});
     }
     out.push_back({MotionOf, v});
     if (m.glass)
-      for (Pass p : {GlassArguments, GlassLayers, GlassResolve, CardLayer, ShapesOfGlass, MotionOfGlass})
-        if (p != CardLayer || cards) out.push_back({p, v});
+      for (Pass p : {GlassArguments, GlassLayers, GlassResolve, ShapesOfGlass, MotionOfGlass}) out.push_back({p, v});
   }
   if (m.glass) out.push_back({ReportGlass});
   for (Pass p : {Views, ClearCounts, ClearOver, ClearKinds, ClearQueue, Sweep, Clear, Again, Distinct, Sort}) out.push_back({p});
@@ -184,8 +158,6 @@ enum Pipeline : U { DrawView, CsMotion, CsMotionOne, DrawUnder, DrawOpen, CsUnde
                     CsMotionGlass = CsStill + 2 * CsOne, CsMotionGlassOne, CsGlassMotion, DrawShape, GlassStep };
 // The last pipeline of either member.
 U overlays_pipeline(bool glass) { return glass ? GlassStep + glass_step::kPipelines : U(CsMotionGlass); }
-// After that one, where cards are read as pictures.
-enum CardPipeline : U { AddressesOf, SortRuns, DrawTiles, DrawTilesUnder, JoinLists, LayerOfCards };
 constexpr const char* kKernels[] = {"csRefs", "csSweep", "csClear", "csAgain", "csLists", "csKinds", "csStill", "csPlain", "csGeneral", "csGlass", "csHidden", "csHiddenGlass", "csOver", "csOverGlass"};
 
 U tiles(U pixels) { return (pixels + kTile - 1) / kTile; }
@@ -213,13 +185,6 @@ bool has_glass(const void* frame) {
   const auto& v = regions::FrameContext::from(frame).producers.view->view3d;
   return !v.translucent.empty() || !v.glyphs.empty();
 }
-// Null too where none of its cards shows anything in either view: then no product is an input, and the node has no slot for them.
-const CardPictures* pictures_of(const void* frame) {
-  const CardPictures* all = regions::FrameContext::from(frame).producers.view->pictures.get();
-  return all && all->products() ? all : nullptr;
-}
-// Its layer is made of lists, of cards' pictures, or of both.
-bool has_layer(const void* frame) { return has_glass(frame) || pictures_of(frame); }
 // Whether a surface given as a formula has another shape at another step.
 bool changes(const scene::Draw3& d) {
   if (d.kind != scene::Draw3::Kind::Kernel) return false;
@@ -355,11 +320,6 @@ std::string name_of(Pass p, U view) {
     case ShadeHidden: return "shutter.hidden";
     case ClearOpened: return "shutter.clear.opened";
     case ClearHidden: return "shutter.clear.hidden";
-    case CardAddresses: return of("cards.addresses");
-    case ClearBins: return of("cards.clear");
-    case SortTiles: return of("cards.sort");
-    case JoinCards: return of("cards.join");
-    case CardLayer: return of("cards.layer");
   }
   return "";
 }
@@ -407,20 +367,6 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
   const auto& overlays = nodes.front().inputs[Overlay];
   const bool several = overlays.size() > 1;
   if (several) f.slots.push_back({"varied"});
-  const bool pictures = glassy && !nodes.front().inputs[Pictures].empty();
-  const Cards cards = cards_of(member, several);
-  for (U v = 0; pictures && v < kViews; ++v) f.slots.insert(f.slots.end(), {{"cards", Bytes, Stream}, {"cards.addresses"}, {"cards.runs"}});
-  const auto card_products = [&](PassTemplate& p, U stage) {
-    const auto& list = nodes.front().inputs[Pictures];
-    for (U e = 0; e < list.size(); ++e)
-      if (list[e].first_same == e) p.uses.push_back({SlotRef::input(Pictures, std::int32_t(e)), Read, stage});
-  };
-  // What a kernel or a fragment reads a view's cards by.
-  const auto card_uses = [&](PassTemplate& p, U v, U stage) {
-    p.uses.push_back(own(cards(v, CardShaded), Read, stage)), p.uses.push_back(own(cards(v, CardRecords), Read, stage)), p.uses.push_back(own(cards(v, CardRuns), Read, stage));
-    card_products(p, stage);
-  };
-  constexpr U drawing = gpu::kStageVertex | gpu::kStageFragment | gpu::kStageIndirect;
   const auto overlay_uses = [&](PassTemplate& p) {
     for (U k = 0; k < overlays.size(); ++k) {
       p.uses.push_back({SlotRef::input(Overlay, std::int32_t(k), regions::OverlayPixels), Read, cs});
@@ -470,37 +416,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
   const auto pass = [&](Pass which, U v) -> PassTemplate {
     const auto o = glass.own(v);
     switch (which) {
-      case Raster: {
-        auto p = draw(v);
-        if (pictures) card_uses(p, v, drawing);
-        return p;
-      }
-      case CardAddresses: {
-        auto p = compute({own(cards(v, CardShaded), Write, cs), own(cards(v, CardRecords), Read, cs), own(slot(v, Uniforms), Read, cs), own(slot(v, Records), Read, cs)},
-                         8 + U(nodes.front().inputs[Pictures].size() + kCardsMost) / 14, 0);
-        card_products(p, cs);
-        return p;
-      }
-      case ClearBins: return fill(cards(v, CardRuns));
-      case SortTiles: {
-        auto p = compute({own(cards(v, CardRuns), ReadWrite, cs), own(cards(v, CardShaded), ReadWrite, cs), own(cards(v, CardRecords), Read, cs), own(slot(v, Uniforms), Read, cs)},
-                         card_step::kMostSorts, 0);
-        card_products(p, cs);
-        p.cost->counts = {{"card tiles", Cost::Fs::fs(400'000)}};
-        return p;
-      }
-      case JoinCards:
-      case CardLayer: {
-        const bool join = which == JoinCards;
-        auto p = compute({own(slot(v, Uniforms), Read, cs), own(slot(v, Records), Read, cs), own(o(glass_step::Heads), join ? ReadWrite : Read, cs),
-                          own(Color, Read, cs), own(Depth, Read, cs)}, 1, 100'000);
-        const Uses more = join ? Uses{own(o(glass_step::Nodes), ReadWrite, cs), own(o(glass_step::Pools), ReadWrite, cs)}
-                               : Uses{own(glass.shared(Layers), Read, cs), own(glass.shared(Seen), ReadWrite, cs)};
-        p.uses.insert(p.uses.end(), more.begin(), more.end());
-        card_uses(p, v, cs);
-        if (!join) glass_layer(p, v, ReadWrite);
-        return p;
-      }
+      case Raster: return draw(v);
       case ClearHeads: return glass_step::clear(o);
       case InitPools: return glass_step::initialize(o);
       case ClearSeen: return fill(glass.shared(Seen));
@@ -594,7 +510,6 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
         std::ranges::find(p.uses, SlotRef::own(Color), &UseTemplate::slot)->access = ReadWrite;
         p.uses.push_back(own(slot(0, Near), Read, gpu::kStageFragment));
         p.uses.push_back(own(Opened, Read, gpu::kStageVertex | gpu::kStageIndirect));
-        if (pictures) card_uses(p, 0, drawing);
         return p;
       }
       case MotionUnder:
@@ -618,7 +533,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
     }
     throw std::logic_error("shutter: no such pass");
   };
-  for (const auto& [which, v] : order(member, several, pictures)) {
+  for (const auto& [which, v] : order(member, several)) {
     auto p = pass(which, v);
     p.name = name_of(which, v);
     f.passes.push_back(std::move(p));
@@ -661,17 +576,6 @@ Sizes sizes(const SizeContext& c, const Member& member) {
     s.slots.push_back(16 + Address(c.width) * c.height * 4);
     s.extents.push_back({0, 0});
   }
-  const CardPictures* pictures = member.glass ? pictures_of(c.frame) : nullptr;
-  if (pictures) {
-    const Cards cards = cards_of(member, several);
-    s.slots.resize(cards.base + kViews * kCardSlots), s.extents.resize(s.slots.size(), {0, 0});
-    for (U v = 0; v < kViews; ++v) {
-      const auto& view = pictures->views[v];
-      s.slots[cards(v, CardRecords)] = std::max<Address>(16, card_step::record_bytes(view));
-      s.slots[cards(v, CardShaded)] = kShadedBytes + pictures->products() * sizeof(Address) + card_step::kDrawBytes;
-      s.slots[cards(v, CardRuns)] = card_step::run_bytes(view, room.width, room.height);
-    }
-  }
   for (U v = 0; v < kViews; ++v) {
     s.slots[slot(v, Uniforms)] = sizeof(StepUniforms);
     s.slots[slot(v, Records)] = std::max<Address>(1, f.producers.view->view3d.record_count) * sizeof(DrawRecord);
@@ -698,7 +602,7 @@ Sizes sizes(const SizeContext& c, const Member& member) {
   s.slots[Kinds] = n * 4;
   s.slots[Queue] = (4 + n) * kKinds * 4;
   if (member.glass) {
-    const bool display = display_glass(c.frame), any = has_layer(c.frame), lists = has_glass(c.frame);
+    const bool display = display_glass(c.frame), any = has_glass(c.frame);
     using Extent = std::array<U, 2>;
     const Extent whole = {room.width, room.height}, none = {1, 1};
     for (U v = 0; v < kViews; ++v) {
@@ -712,11 +616,10 @@ Sizes sizes(const SizeContext& c, const Member& member) {
     s.extents[glass.shared(Shapes)] = s.extents[glass.shared(ShapeDepth)] = changing.empty() ? none : whole;
     s.slots[glass.shared(Layers)] = kViews * kRef;
     s.slots[glass.shared(Seen)] = 16 + n * 4;
-    if (!glass_step::sizes(c, lists ? room.width : 1, lists ? room.height : 1, kViews, glass.own(0), s)) return s;
+    if (!glass_step::sizes(c, any ? room.width : 1, any ? room.height : 1, kViews, glass.own(0), s)) return s;
     Address corners = 0;
     for (U draw : changing) corners += f.producers.view->index_count(draw);
     s.counts.push_back({"changing", corners / 3, std::nullopt});
-    if (pictures) s.counts.push_back({"card tiles", std::max(pictures->views[0].tiles, pictures->views[1].tiles), std::nullopt});
   }
   if (c.slot_bytes_limit && std::ranges::max(s.slots) > c.slot_bytes_limit) s.error = "the shutter's lists exceed the contiguous byte limit";
   std::ranges::copy(raster_step::counts(c.frame, width, height), std::back_inserter(s.counts));
@@ -738,14 +641,10 @@ void upload(const CpuContext& c, U fits, const Member& member) {
     const auto& ends = f.producers.shutter->ends[v];
     if (!ends.empty()) std::memcpy(c.stream[slot(v, Motions)].data() + motions.size() * sizeof(DrawMotion), ends.data(), ends.size() * sizeof(DrawEnds));
   }
-  if (const auto* pictures = member.glass ? pictures_of(c.frame) : nullptr) {
-    const Cards cards = cards_of(member, c.nodes.front()->inputs[Overlay].size() > 1);
-    for (U v = 0; v < kViews; ++v) card_step::put_records(*pictures, v, f.description->scene3->draw_count, margin, {}, 0, c.stream[cards(v, CardRecords)].data());
-  }
   regions::composite_step::upload(c, Tables);
   const float scale = float(f.height()) / 2160;  // the distances are a 4K picture's
   const U width = f.width() + 2 * margin, height = f.height() + 2 * margin;
-  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, 4, kViews, member.glass && has_layer(c.frame), fits, margin, 2 * scale, 0, {}};
+  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, 4, kViews, member.glass && has_glass(c.frame), fits, margin, 2 * scale, 0, {}};
   const auto& cameras = f.description->view->steps;
   const auto& eye = cameras[std::min<std::size_t>(part(0, steps).step, cameras.size() - 1)];
   if (eye.projection == schema::Projection::Perspective) p.far = eye.near / (eye.far - eye.near);  // prepare.cpp's projection
@@ -791,29 +690,10 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   const auto room = target(c.width, c.height, margin);
   const Address pixels = Address(room.width) * room.height;
   const U overlays = U(c.nodes.front()->inputs[Overlay].size());
-  const bool one = one_light(c.frame), glassy = member.glass && has_layer(c.frame), lists = member.glass && has_glass(c.frame);
+  const bool one = one_light(c.frame), glassy = member.glass && has_glass(c.frame);
   const auto glass_pipelines = [&] { return c.pipelines.subspan(GlassStep); };
-  // Uses are found by what they name.
-  const auto use = [&](SlotRef s) {
-    const auto it = std::ranges::find(c.tmpl.uses, s, &UseTemplate::slot);
-    return it == c.tmpl.uses.end() || c.uses[std::size_t(it - c.tmpl.uses.begin())].empty() ? ~0u : c.uses[std::size_t(it - c.tmpl.uses.begin())][0];
-  };
-  const CardPictures* pictures = member.glass ? pictures_of(c.frame) : nullptr;
-  const Cards cards = cards_of(member, overlays > 1);
-  const auto card_pipeline = [&](CardPipeline p) { return c.pipelines[overlays_pipeline(true) + 3 + p]; };  // after those of what has cut-outs
-  // The opaque tiles of the view's cards, with what is given of the push block.
-  const auto draw_tiles = [&](CardPipeline which, U nearest = ~0u) -> raster_step::More {
-    if (!pictures) return {};
-    return [&, which, nearest](gpu::PassEncoder& e, Address step, Address records) {
-      const U shaded = use(SlotRef::own(cards(view, CardShaded)));
-      const Address runs = e.address(use(SlotRef::own(cards(view, CardRuns)))) + card_step::runs_offset(pictures->views[view], room.width, room.height);
-      card_step::draw_tiles(e, card_pipeline(which), step, records, e.address(shaded), runs, e.address(use(SlotRef::own(cards(view, CardRecords)))), nearest == ~0u ? 0 : e.handle(nearest), shaded,
-                            kShadedBytes + pictures->products() * sizeof(Address));
-    };
-  };
   switch (pass) {
-    case Raster: return raster_step::record(c, {c.pipelines[DrawView], c.pipelines[overlays_pipeline(member.glass) + 1]}, part(view, steps).step, room, draw_tiles(DrawTiles));
-    case ClearBins: c.list.fill(c.pass, 0, card_step::bin_bytes(pictures->views[view], room.width, room.height), 0); return;
+    case Raster: return raster_step::record(c, {c.pipelines[DrawView], c.pipelines[overlays_pipeline(member.glass) + 1]}, part(view, steps).step, room);
     case ClearHeads: return glass_step::record_clear(c);
     case InitPools: return glass_step::record_initialize(c);
     case ReportGlass: return glass_step::record_report(c);
@@ -822,7 +702,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case ShapesOfGlass: return record_shapes(c, view, steps, room, pass == ShapesOfGlass);
     case ShapesUnder: return record_shapes(c, 0, steps, room, false, true);
     case BuildGlass:
-      if (!lists) {
+      if (!glassy) {
         const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
         if (auto* e = c.list.render(c.pass, {&extent, 1}, {})) e->end();
         return;
@@ -844,58 +724,19 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case ClearVaried: c.list.fill(c.pass, 0, 16, 0); return;
     default: break;
   }
+  // Uses are found by what they name.
+  const auto use = [&](SlotRef s) {
+    const auto it = std::ranges::find(c.tmpl.uses, s, &UseTemplate::slot);
+    return it == c.tmpl.uses.end() || c.uses[std::size_t(it - c.tmpl.uses.begin())].empty() ? ~0u : c.uses[std::size_t(it - c.tmpl.uses.begin())][0];
+  };
   if (pass == RasterUnder)
     return raster_step::record_under(c, {c.pipelines[DrawUnder], c.pipelines[overlays_pipeline(member.glass) + 2]}, part(0, steps).step, room,
-                                     {c.pipelines[DrawOpen], use(SlotRef::own(slot(0, Near))), use(SlotRef::own(Opened))},
-                                     draw_tiles(DrawTilesUnder, use(SlotRef::own(slot(0, Near)))));
+                                     {c.pipelines[DrawOpen], use(SlotRef::own(slot(0, Near))), use(SlotRef::own(Opened))});
   auto* e = c.open();
   if (!e) return;
   const auto address = [&](SlotRef s) { const U u = use(s); return u == ~0u ? 0 : e->address(u); };
   const auto handle = [&](U s) { return e->handle(use(SlotRef::own(s))); };
   const float range = depth_range(c.frame, part(view, steps).step);
-  if (pass == CardAddresses) {
-    card_step::Addresses to(*e, card_pipeline(AddressesOf), address(SlotRef::own(cards(view, CardShaded))));
-    for (const Address at : {address(SlotRef::own(slot(view, Uniforms))), address(SlotRef::own(slot(view, Records))), address(SlotRef::own(cards(view, CardRecords))), Address(0)}) to.put(at);
-    const auto& list = c.nodes.front()->inputs[Pictures];
-    const auto product = [&](std::size_t i) {
-      std::size_t same = 0;
-      while (list[same].node != list[i].node) ++same;
-      return address(SlotRef::input(Pictures, std::int32_t(same)));
-    };
-    const std::size_t kept = pictures->layers.names.size();
-    for (std::size_t i = 0; i < kept; ++i) to.put(product(i));
-    if (pictures->drawn)
-      for (const auto& drawn : pictures->drawn->laid()) to.put(product(kept) + drawn.first);
-    for (const Address word : card_step::draw_words(*pictures, view)) to.put(word);
-    to.send();
-    e->end();
-    return;
-  }
-  if (pass == SortTiles) {
-    card_step::record_sort(*e, card_pipeline(SortRuns), pictures->views[view], address(SlotRef::own(cards(view, CardShaded))), address(SlotRef::own(cards(view, CardRuns))), room.width, room.height);
-    e->end();
-    return;
-  }
-  if (pass == JoinCards || pass == CardLayer) {
-    const auto o = glass.own(view);
-    CardPush p{};
-    p.step = address(SlotRef::own(slot(view, Uniforms))), p.draws = address(SlotRef::own(slot(view, Records)));
-    if (lists) p.heads = address(SlotRef::own(o(glass_step::Heads)));
-    p.width = room.width, p.view_width = width, p.view_height = height;
-    p.shaded = address(SlotRef::own(cards(view, CardShaded))), p.raster = handle(Color), p.depth = handle(Depth);
-    if (pass == CardLayer) {
-      p.layer = address(SlotRef::own(glass.shared(Layers))) + view * kRef;
-      p.seen = address(SlotRef::own(glass.shared(Seen)));
-      e->dispatch(card_pipeline(LayerOfCards), &p, sizeof p, tiles(width), tiles(height));
-    } else if (lists) {
-      const U pools = use(SlotRef::own(o(glass_step::Pools)));
-      p.nodes = address(SlotRef::own(o(glass_step::Nodes))), p.report = e->address(pools) + view * glass_step::kHeader + glass_step::kReport;
-      e->bump({pools, view * glass_step::kHeader, U(c.sizes.slots[o(glass_step::Nodes)] / 4), 8 * kFlatNodes, 0, gpu::BumpForm::Guarded});
-      e->dispatch(card_pipeline(JoinLists), &p, sizeof p, (width + 7) / 8, (height + 7) / 8);
-    }
-    e->end();
-    return;
-  }
   const Address own_lists = Address(view) * 2 * tiles(width) * tiles(height) * kList;
   if (pass == MotionOf) {
     const auto o = glass.own(view);
@@ -904,7 +745,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     p.range = range;
     if (member.glass) p.shapes = handle(glass.shared(Shapes));
     if (glassy) {
-      if (lists) p.heads = address(SlotRef::own(o(glass_step::Heads)));
+      p.heads = address(SlotRef::own(o(glass_step::Heads)));
       p.queues = address(SlotRef::own(o(glass_step::Pools))) + view * glass_step::kHeader + glass_step::kQueues;
       p.seen = address(SlotRef::own(glass.shared(Seen)));
       p.target_width = room.width, p.target_height = room.height;
@@ -932,7 +773,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     return;
   }
   if (pass == GlassResolve) {
-    if (lists) glass_step::record_resolve(c, *e, glass_pipelines(), view, pixels, address(SlotRef::own(glass.shared(Layers))) + view * kRef);
+    glass_step::record_resolve(c, *e, glass_pipelines(), view, pixels, address(SlotRef::own(glass.shared(Layers))) + view * kRef);
     e->end();
     return;
   }
@@ -1068,11 +909,6 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data) : view(std::move
         if (v.surface(draw)) unknown = true;
         else longest = std::max(longest, longest_motion(f.mesh(draw).bounds, v.records[std::size_t(p.step) * v.record_count + draw].mvp, m, p.scale, f.width, f.height));
       }
-    for (U c = 0; f.pictures && c < f.pictures->boxes.size(); ++c) {
-      const U draw = f.source->scene3->draw_count + c;
-      if (const auto& box = f.pictures->boxes[c]; f.pictures->has(c) && box.lo[0] < box.hi[0] && !still(motions[k][draw]))
-        longest = std::max(longest, longest_motion(box, v.records[std::size_t(p.step) * v.record_count + draw].mvp, motions[k][draw], p.scale, f.width, f.height));
-    }
     for (const auto& card : v.cards) {
       const auto& m = motions[k][card.draw];
       if (still(m)) continue;
@@ -1111,10 +947,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data) : view(std::move
   }
 }
 
-std::array<U, 2> shutter_steps(U steps) { return {part(0, steps).step, part(1, steps).step}; }
-U shutter_margin(U height) { return most_margin(height); }
-
-void register_shutter(Registry& r, U most, bool under, bool cards) {
+void register_shutter(Registry& r, U most, bool under) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_shutter: " + error); };
   const auto *view = r.kind("engine.view3d"), *composite = r.kind("engine.composite");
@@ -1123,7 +956,7 @@ void register_shutter(Registry& r, U most, bool under, bool cards) {
   k.id = kShutter;
   k.stage = composite->stage;
   k.conversion = composite->conversion;
-  k.inputs = {view->inputs.at(0), composite->inputs.at(1), view->inputs.at(1)};
+  k.inputs = {view->inputs.at(0), composite->inputs.at(1)};
   k.params = {composite->params.at(0), composite->params.at(1), composite->params.at(2), view->params.at(0), view->params.at(1), {"steps", ParamType::U32}};
   k.output = composite->output;
   require(r.add_kind(std::move(k), &error));
@@ -1145,7 +978,7 @@ void register_shutter(Registry& r, U most, bool under, bool cards) {
       i.needs.push_back({"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }});
       i.needs.push_back({"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }});
     }
-    i.forms = {regions::kPicture, "", {std::vector<std::string>{exprnodes::kForm}, {regions::kOverlay, regions::kOverlayTiled}, {coverage2d::kLayerForm}}};
+    i.forms = {regions::kPicture, "", {std::vector<std::string>{exprnodes::kForm}, {regions::kOverlay, regions::kOverlayTiled}}};
     const auto raster = shaders::view_coded(), motion = shaders::view_motion(), lookup = regions::shaders::shutter(), lookup_one = regions::shaders::shutter_one();
     const auto below = shaders::view_under(), open = shaders::view_open();
     auto& x = i.exec;
@@ -1176,28 +1009,13 @@ void register_shutter(Registry& r, U most, bool under, bool cards) {
     }
     x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, "csOverlays", "shutter.csOverlays"});
     x.pipelines.push_back(raster_step::cut(draw)), x.pipelines.push_back(raster_step::cut(again));
-    const bool pictures = glass && cards;
-    if (pictures) {
-      const auto sort = shaders::sort_cards(), coded = shaders::view_card_coded(), below_cards = shaders::view_card_under(), layer = shaders::view_glass_cards();
-      x.modules.insert(x.modules.end(), {shaders::addresses(), sort, coded, below_cards, layer});
-      x.pipelines.push_back(id_step::addresses_pipeline());
-      x.pipelines.push_back(gpu::ComputePipelineDesc{sort, "csSortCards", "shutter.cards.sort"});
-      for (const auto& [module, label] : {std::pair{coded, "shutter.cards"}, {below_cards, "shutter.cards.under"}}) {
-        auto p = raster_step::pipeline(label);
-        p.module = module, p.vertex = "vsTiles", p.fragment = "fsTileLight";
-        x.pipelines.push_back(p);
-      }
-      for (const char* entry : {"csJoinCards", "csCards"}) x.pipelines.push_back(gpu::ComputePipelineDesc{layer, entry, std::string("shutter.") + entry});
-    }
     x.plan = [member](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, member); };
     x.sizes = [member](const SizeContext& c) { return sizes(c, member); };
     x.cpu = [most, member](const CpuContext& c) { upload(c, most, member); };
-    x.record = [member, orders = std::array{order(member, false, false), order(member, true, false), order(member, false, glass), order(member, true, glass)}](RecordContext& c) {
-      const auto& in = c.nodes.front()->inputs;
-      record(c, member, orders[(in[Overlay].size() > 1) + 2 * !in[Pictures].empty()]);
+    x.record = [member, orders = std::array{order(member, false), order(member, true)}](RecordContext& c) {
+      record(c, member, orders[c.nodes.front()->inputs[Overlay].size() > 1]);
     };
-    x.fits = [glass, pictures](const FitContext& c) {
-      if (!pictures && pictures_of(c.frame)) return c.within("cards read as pictures", 1, 0);
+    x.fits = [glass](const FitContext& c) {
       return fits(c) && (glass || (raster_step::fits(c) && c.within("surfaces that change shape", changing_shapes(*regions::FrameContext::from(c.frame).description->scene3), 0)));
     };
     require(r.add_implementation(std::move(i), &error));

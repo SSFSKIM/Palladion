@@ -13,10 +13,6 @@ struct ResolveReport {
 #else
 #define Kept WTexture2D
 #endif
-#ifdef GLASS_CARDS
-#include "shade.slang"
-#include "card_picture.slang"
-#endif
 #ifdef VIEW_GLASS
 // Of a view of engine.shutter: its transparent layer by itself (glass_pixel.slang), over the samples of its raster.
 struct GlassLayer {      // as regions/shutter.slang's csRefs stores it
@@ -46,13 +42,6 @@ struct Resolve {
     uint firstRow;
     uint width;
     GlassLayer* layer;
-#ifdef GLASS_CARDS
-    Shaded* shaded;
-    uint* seen;  // motion.slang's
-    uint2 view;  // px of the view, in textures that may be larger
-    DescriptorHandle<Texture2DMS<float4>> raster;
-    DescriptorHandle<Texture2DMS<float>> opaqueDepth;
-#endif
 };
 #else
 struct Resolve {
