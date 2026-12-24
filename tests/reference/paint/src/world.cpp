@@ -48,7 +48,10 @@ struct Sums {
 class Lit {  // a layer's picture as light
  public:
   Lit(std::shared_ptr<const Ready> picture, double cell, double near, bool plus)
-      : cells_(std::move(picture), {cell, cell}, near, plus ? area::Means::LayerWithPlus : area::Means::Layer, 0.25) {}
+      : cells_(std::move(picture), {cell, cell}, near, plus ? area::Means::LayerWithPlus : area::Means::Layer, 0.25) {
+    static std::atomic<std::int64_t> serial{0};
+    serial_ = ++serial;
+  }
 
   // The ellipse of the picture that a disc of the frame covers; lengths in cells of a level.
   struct Disc {
@@ -77,15 +80,26 @@ class Lit {  // a layer's picture as light
     const std::int64_t x0 = tile_of(low.x - d.side()), x1 = tile_of(high.x + d.side());
     const std::int64_t y0 = tile_of(low.y - d.high), y1 = tile_of(high.y + d.high);
     const std::size_t across = std::size_t(x1 - x0 + 1);
-    thread_local std::vector<std::shared_ptr<Sums>> held;
-    held.clear();
-    bool alike = true;
-    for (std::int64_t y = y0; y <= y1; ++y)
-      for (std::int64_t x = x0; x <= x1; ++x) {
-        held.push_back(tile(level, x, y));
-        alike = alike && held.back()->v.empty() && held.back()->same == held.front()->same;
-      }
-    if (alike) return held.front()->same;
+    // The tiles about it, most often those about the pixel before it: threads don't meet at the lock for each.
+    struct Around {
+      std::array<std::int64_t, 6> key{};
+      std::vector<std::shared_ptr<Sums>> held;
+      bool alike = true;
+    };
+    thread_local Around around;
+    if (const std::array<std::int64_t, 6> key{serial_, level, x0, x1, y0, y1}; around.key != key) {
+      around.key = {};
+      around.held.clear();
+      around.alike = true;
+      for (std::int64_t y = y0; y <= y1; ++y)
+        for (std::int64_t x = x0; x <= x1; ++x) {
+          around.held.push_back(tile(level, x, y));
+          around.alike = around.alike && around.held.back()->v.empty() && around.held.back()->same == around.held.front()->same;
+        }
+      around.key = key;
+    }
+    const std::vector<std::shared_ptr<Sums>>& held = around.held;
+    if (around.alike) return held.front()->same;
 
     double sum[4] = {}, area = 0;
     const auto quarter = [](double s) {  // the integral of sqrt(1 - s^2) from 0
@@ -148,6 +162,7 @@ class Lit {  // a layer's picture as light
         }
     });
   }
+  std::int64_t serial_;  // no two share one
   area::Cells cells_;
   mutable area::Tiles<Sums> tiles_;
 };
@@ -305,7 +320,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
         backs[std::size_t(k)] = *back;
         if (l.blurred < 1) laid[std::size_t(k)] = std::make_unique<Laid>(l.ready, to, *back, width, height, level);
       });
-      area::parallel_for(height, options.threads, [&](int j) {
+      area::parallel_for_rows(height, options.threads, [&](int j) {
         const std::size_t at = std::size_t(j) * std::size_t(width), w = std::size_t(width);
         std::vector<std::uint8_t> open(wanted.begin() + std::ptrdiff_t(at), wanted.begin() + std::ptrdiff_t(at + w));
         if (std::none_of(open.begin(), open.end(), [](std::uint8_t v) { return v != 0; })) return;

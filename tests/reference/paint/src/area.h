@@ -48,6 +48,16 @@ void parallel_for(int n, int threads, F&& fn) {  // each index writes its own ou
   if (failed) std::rethrow_exception(failed);
 }
 
+// The same for the rows of a picture, some that lie together at a time: what they share is worked out once, and threads on
+// neighbouring rows would wait for one another.
+template <class F>
+void parallel_for_rows(int n, int threads, F&& fn) {
+  constexpr int together = 24;
+  parallel_for((n + together - 1) / together, threads, [&](int c) {
+    for (int j = c * together; j < std::min(n, (c + 1) * together); ++j) fn(j);
+  });
+}
+
 inline double x_at(const Edge& e, double y) {
   if (y <= e.ya) return e.xa;
   if (y >= e.yb) return e.xb;

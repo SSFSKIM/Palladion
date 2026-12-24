@@ -36,7 +36,7 @@ OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
   if (only != nullptr) std::copy_n(only, pixels, wanted.begin());
   const auto pass = [&](int k, bool all, auto&& take) {
     m.level(k);
-    area::parallel_for(height, m.options.threads, [&](int j) {
+    area::parallel_for_rows(height, m.options.threads, [&](int j) {
       const std::size_t at = std::size_t(j) * std::size_t(width);
       const std::uint8_t* want = wanted.data() + at;
       if (!all && std::none_of(want, want + width, [](std::uint8_t v) { return v != 0; })) return;
