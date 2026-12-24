@@ -28,11 +28,11 @@ An agent that writes a film needs figures that act: that stand, turn, walk, reac
 
 - *What is said of a figure* goes through one class, `posed.Posed`: named points, controls, poses, reaches. `Rig`, `Drawings` and `Face` are it, and each is a `P.Layer`, with a fade, a clip and a shadow of its own. A `Face` or `Drawings` put on a rig is in the rig's poses.
 
-**D7. Light takes a figure for bodies, and lies on a net under what bends** (2026-12-24). What goes together is one body: all on one joint, all along one chain, a whole face with its hair. Each is swelled from its outline as it was drawn, a face with a nose, eyes' hollows and cheeks besides. A part a joint carries has its form in its own coordinates. A part that bends names a `RestMesh`, a net of some 100 to 600 triangles moved by the same weights and values as its outline (D2), and its brush marks, grain and heights are read where the drawing lay at rest. Several paths on one chain share a net. A form an author says by hand (`P.Form`) may name joints instead. Any other paint can lie on the same nets; that is M4.
+**D7. Light takes a figure for bodies, and lies on a net under what bends** (2026-12-24). What goes together is one body: all on one joint, all along one chain, a whole face with its hair. Each is swelled from its outline as it was drawn, a face with a nose, eyes' hollows and cheeks besides. A part a joint carries has its form in its own coordinates. A part that bends names a `RestMesh`, a net of some 100 to 600 triangles moved by the same weights and values as its outline (D2), and its brush marks, grain and heights are read where the drawing lay at rest. Several paths on one chain share a net. A form an author says by hand (`P.Form`) may name joints instead. Gradients, patterns and pictures on a part that bends lie on the same nets, which are made as the package is written, one for each way of bending.
 
 ## What is there
 
-On `c2/face` (above `c3/core-49`), and light on a figure on `c2/lit-rigs`, which has `light-transport`'s and `C2-shapes-svg`'s branches in it.
+On `c2/face` (above `c3/core-49`); and light on a figure, places in poses, paints that bend and themes on `c2/lit-rigs`, which has `c2/face` and `light-transport`'s and `C2-shapes-svg`'s branches in it.
 
 | Module of `palladion.rig` | Gives |
 |---|---|
@@ -46,8 +46,10 @@ On `c2/face` (above `c3/core-49`), and light on a figure on `c2/lit-rigs`, which
 | `sheet`, `net` | Which shapes of a figure are one body, how each lay as drawn, and the net under those that bend |
 | `light` | Light painted on a part for several places of a lamp, made into numbers that mix (`2026-12-24-c2-light-between.md`) |
 | `spring`, `loose` | A value that comes after another; a sash, a braid, a tail |
+| `places` | Where a pose has a hand, a foot or a mark: a place of the scene, a point of the figure, something that moves. An act takes a hand from one to the next in arcs round the shoulder |
+| `palladion.theme.tokens` | Themes (M3) |
 
-Development scenes in `perf/tools/rigs/`: `scholar.py` (a head in five drawings, 41 lines), `boy.py` (a whole figure cut from one picture walks, stops, waves and runs, 89 lines), `portrait.py` (his face through ten expressions, some 60 lines), `fox.py`, `door.py`, `wave.py`; `boy_lit.py` and `portrait_lit.py` (a lamp carried round the two).
+Development scenes in `perf/tools/rigs/`: `scholar.py` (a head in five drawings, 41 lines), `boy.py` (a whole figure cut from one picture walks, stops, waves and runs, 89 lines), `portrait.py` (his face through ten expressions, some 60 lines), `fox.py`, `door.py`, `wave.py`; `boy_lit.py` and `portrait_lit.py` (a lamp carried round the two); `hand.py` (his face and his hand on an arm act together); `cloth.py` (plaid, a gradient and a painted arm on limbs that bend); `dusk.py` (a street from day to dusk to night, by three themes).
 
 Measured on palladion-cpu, whose load was 60 to 110 of 64 cores:
 
@@ -58,7 +60,14 @@ Measured on palladion-cpu, whose load was 60 to 110 of 64 cores:
 | Drawn whole, in three parts and one frame alone (software Vulkan, 960x540, no cache) | 216 of 216 frames the same bytes |
 | Bending one elbow otherwise | changes that arm's 11 outlines and no other |
 
-Not measured: what drawing him costs a GPU, unlit or lit.
+What drawing them lit costs an L4, by `light-transport`, clocks held (tree 0c62f6ae64; the whole 2D node, a first frame, the least of 12):
+
+| | 1080p | 4K |
+|---|---|---|
+| The boy under two lamps, 189 draws | 0.70 ms | 0.52 ms |
+| His face over half the frame, 202 draws | 0.59 ms | 1.55 ms |
+
+Describing such a frame takes the CPU 2.4 to 3.8 ms (the boy) and 1.5 to 2.5 ms (the face), of which the nets are .02 to .03 ms and the outlines .1 to .4 ms: the rest is the light's own records, which `light-transport` is looking at.
 
 ## Milestones
 
@@ -69,7 +78,7 @@ Not measured: what drawing him costs a GPU, unlit or lit.
 - a joint, a chain, a drawing or a pose that doesn't exist is refused at the author's line with the nearest names;
 - an act moves as animation does unless told otherwise: it goes back before it goes, past where it stops, and its parts come one after another. The owner chose the pushed way of moving as the default (2026-12-24), of two clips shown side by side. How much is one number an author sets.
 
-**M2. Face and hands.** *The face stands*: of twelve expressions shown without names an agent that had seen none of it named all twelve as meant or nearly. Open: hands on an arm (drawings with marks), several drawn views of one head behind one set of expressions, for turns past 25 degrees, and in an act the eyes before the brows before the mouth. Brows, lids, eyes that look, mouths and hands as parts of a pose; a blink that hides a change of drawing; expressions mixed from others. Accepted when one head carries eight expressions an onlooker names without being told, and goes between any two of them without a fold.
+**M2. Face and hands.** *The face stands*: of twelve expressions shown without names an agent that had seen none of it named all twelve as meant or nearly. Hands stand too (2026-12-24): eight drawings of a hand on an arm that poses put at places. Open: several drawn views of one head behind one set of expressions, for turns past 25 degrees, and in an act the eyes before the brows before the mouth. Brows, lids, eyes that look, mouths and hands as parts of a pose; a blink that hides a change of drawing; expressions mixed from others. Accepted when one head carries eight expressions an onlooker names without being told, and goes between any two of them without a fold.
 
 **M2b. Light that lies on a figure.** *First pictures* (2026-12-24): one `set_light(lamp)` lights the boy and his face, and marks and light stay on them as they move. Open: the scholar's shot against its clips, a GPU's time, shadow of part on part (`light-transport`'s). It comes before themes and creatures, since painterly light is the look finished first. The target is the scholar's shot as `cinematic-2d` first made it (`set/0-the-film.mp4`): the owner took back the judgement of the same day against it, and with it "Drawn light" (2026-12-24: "this does reach the bar. this is what I'd call good"), as an example of the bar and not the one style. Its light is worked out: each part has a rough form of balls and tapered capsules between the rig's marks, melted together, and the lamp's place against that form says where a palette is read, with edges broken by grain, brush marks that stick to the part and hard shadows from what stands in front (`src/s2_light.py`).
 - *From the form in its pose* first, worked out on the frame and not baked at rest: `Form` and its paint by `light-transport` (`docs/doperpowers/specs/2026-12-24-c2-form-light-design.md`), the author's side by `C2-shapes-svg`. **From here come the forms**: a limb's from its joints and widths without the author writing a body, an imported part's from its outline's width along its chain, a head's from its marks, the heights of hands and faces from the drawing, all following the joints as ordinary values.
@@ -81,7 +90,9 @@ Accepted when a lamp goes round a figure that turns its head and lifts an arm, a
 
 **M3. Themes.** Scripts 5 and 6's tokens: colour, line, corner, type; and a film's own shadow and glow (strength, softness, direction, colour), so that `shadow=True` and `glow=True` give the film's and an object may still set its own (the names agreed with `C2-shapes-svg`). *Begins* with M1, and needs `C2-shapes-svg`'s gradients for tuples of colours. Accepted when one scene is drawn in three themes with no line of it changed, a dusk falls over it as an animation, and a constant theme costs a frame nothing.
 
-**M4. Painted layers on the same rig.** An image that bends, by the weights of D2. *Begins* when `light-transport`'s paint through a mesh is there (need 5 of the ledger).
+*Stands* (2026-12-24, on `c2/lit-rigs`), but for a texture that goes over into another. A token is a tracker for each of its numbers, so what follows a value follows a theme with nothing beside it. A name no animation changes is written into the package as its number: 16 example scenes built with every default taken from tokens give the same bytes. `scene.animate.set_theme(NIGHT)` moves the trackers; the background may change too (`Composition.background_of`). A drawing with plain colours takes names by `recolor`, its shades with it, and `--theme NIGHT` draws the whole scene in the other.
+
+**M4. Painted layers on the same rig.** An image that bends, by the weights of D2. *Its base stands*: a picture on a part bends with it, on `light-transport`'s nets. Next: a net from a picture's opaque part, so that a painted limb needs no outline of its own, and drawings read from files.
 
 **M5. Creatures.** Four legs with their gaits (walk, trot, gallop as when each foot is down), wings, tails, fish. The walk's table takes more feet; the chain is there.
 

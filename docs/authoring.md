@@ -624,6 +624,30 @@ P.run(scene)
 - A lit drawing is moved, scaled, turned and copied like any other, and its light goes with it. A copy stands under the same lamp; copied in one group with the lamp, it has a lamp of its own.
 - A part may be lit by itself after its group was, or not at all: `flame.set_light(None)`. A text, an image, a shape with a gradient and one that turns into another have no such light yet.
 
+## One scene by day and by night
+
+A theme names what a picture is made of: colours, line widths, corners, sizes of type, typefaces, the film's own shadow. A shape says the name.
+
+```python
+DAY = P.Theme(ink="#2b1d2f", coat="#d8573c", sky=("#8fd0ee", "#fdf3da"), line=3, corner=.12, title=P.Font("fonts/Fraunces.ttf"),
+              edge=lambda theme: theme["coat"].darker(.3), background="#fdf3da", color="ink", stroke_width="line", shadow=P.Shadow(color="ink", opacity=.25))
+NIGHT = DAY.but(coat="#6a3357", sky=("#0b1030", "#3b2a5e"), background="#0b1030", line=4)
+
+scene = P.Scene(theme=DAY)
+hill = P.Rectangle(fill_color=P.LinearGradient("sky"), stroke_width=0)
+card = P.RoundedRectangle(corner_radius="corner", fill_color="coat", stroke_color="edge", shadow=True)
+name = P.Text("Mira", font="title", font_size=60)            # told no colour, it has the theme's
+ring = P.Circle(stroke_width=P.token("line") * 2)            # P.token(...) is the value, for arithmetic
+
+scene.play(scene.animate.set_theme(NIGHT), run_time=4)       # dusk falls over everything that names a token
+scene.set_theme(coat="#ffffff")                              # and from this line on another coat
+```
+
+- `python3 scene.py --theme NIGHT` draws the whole scene in the other theme, into `scene.NIGHT.out/`.
+- A drawing that came with plain colours follows the theme by `boy.recolor({"#e46b40": "coat", "#37210a": "ink"}, near=.3)`; `near=` takes the shades of each colour along.
+- A theme that stays costs a frame nothing. In one that changes, two values go into each other when they are alike: a colour and a colour, two gradients of as many colours. A typeface and a size of type are set once, and a theme with others is refused as a goal.
+- `theme["coat"]` is the plain colour of a theme; `DAY.but(...)` works what is a function out again.
+
 ## A look of your own
 
 Where gradients and blends stop, write the pixel yourself: about twenty lines of [Slang](https://shader-slang.org) in a file beside the script. [`examples/print`](../examples/print/scene.py) turns a landscape into a two-ink print this way.
