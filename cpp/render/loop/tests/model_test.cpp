@@ -207,6 +207,7 @@ void coverageBudget(WorldConfig& w) {
       {"resident/undescribed/room", {100'000, 0}},
       {"revoked-under-a-lease", {0, 1'000}},
       {"shared-claim-two-classes/takeover", {0, 1'000}},
+      {"start/tight", {0, 1'000}},
       {"two-rejections-in-a-pack", {0, 1'000}},
       {"winner-on-producer-waiting-on-claim", {0, 3'000}},
       {"winner-on-two-neighbours", {0, 3'000}},
