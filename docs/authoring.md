@@ -560,7 +560,7 @@ P.run(scene)
 - The offset is the scene's: a card that turns keeps its shadow on the same side. `P.Shadow(inner=True)` falls inside the shape, as if it were cut out of the page.
 - **`P.CastShadow(man, lamp)`** is the shadow he throws on the wall behind him: his outline, `size=1.36` times as large, seen from the lamp, an object or a point. Put it between the wall and him, `scene.add(wall, shadow, man, lamp)`: it follows both, whatever they do, fades with him, and goes on with what he turns into. A shift of the shadow itself does nothing: `offset=` pushes it. `clip=shelves.copy()` holds it to a shape.
 - **`P.CastShadow(girl, ground=girl.get_bottom()[1])`** lies on the ground from that height on: `lean=.6` to the right for each unit she is high, `length=.35` up the picture for each, or towards us where that is negative. `color=`, `opacity=`, `blur=` are as a shadow's.
-- A room lit by the lamp, with his shadow in the light: [below](#a-room-that-a-lamp-lights).
+- A room lit by the lamp, with his shadow in the light: [below](#a-room-that-a-lamp-lights). The lamp's light on him: [below too](#light-on-a-drawing).
 - `shadow.size`, `.lean`, `.length` and `.blur` are trackers: `shadow.size.animate.set_value(1.6)` as the lamp comes nearer.
 - **`.set_blur(.2)`** draws a thing out of focus, `.animate.set_blur(0)` pulls it into focus. `P.Layer(..., blur=.2)` takes its parts together, and a mask with a blur has a soft edge.
 - A `P.VGroup` has no picture of its own, and an arrow is a shaft and a tip: put them in a `P.Layer` for one shadow, glow or blur, `P.Layer(arrow, glow=True)`.
@@ -588,6 +588,39 @@ scene.add(moonlit, P.CastShadow(man, flame, opacity=.58), room, man, flame)
 scene.play(flame.animate.shift(1.8*P.UP), run_time=2)
 P.run(scene)
 ```
+
+### Light on a drawing
+
+Draw it flat, in its own colours, and say where the lamp is:
+
+```python
+import palladion as P
+
+scene = P.Scene()
+night = P.FullScreenRectangle(fill_color="#241c33", fill_opacity=1, stroke_width=0)
+candle = P.Dot((-2.4, 2.2, 0), radius=.1, color="#fff2c0", glow=True)
+pot = P.RoundedRectangle(corner_radius=.9, width=2.6, height=2.2, fill_color="#3f8f86", fill_opacity=1, stroke_width=0).shift(.8*P.DOWN)
+rim = P.RoundedRectangle(corner_radius=.22, width=2, height=.45, fill_color="#d9d2c0", fill_opacity=1, stroke_width=0).next_to(pot, P.UP, buff=-.2)
+leaves = P.VGroup(*(P.Ellipse(width=.5, height=1.7, fill_color=c, fill_opacity=1, stroke_width=0).rotate(a).move_to((x, 1.5, 0))
+                    for c, a, x in (("#4f7d3a", .5, -.45), ("#6fa04a", -.4, .4))))
+plant = P.VGroup(leaves, pot, rim)
+
+lamp = P.Lamp(candle, front=1.4, reach=4)
+moon = P.Lamp(direction=(.8, .5, .3), color="#5989ff")
+plant.set_light(lamp, moon)
+
+scene.add(night, plant, candle)
+scene.play(candle.animate.shift(4.8*P.RIGHT), run_time=3)
+scene.play(plant.light.more.animate.set_value(.3))
+P.run(scene)
+```
+
+- **`P.Lamp(candle, front=1.4)`** is where the candle is, that far in front of the picture: near it, and it lights an edge; further, and it lights the front. **`P.Lamp(direction=(-.8, .5, .3))`** is far away on that side, a moon or a sun. A lamp isn't seen: draw the flame.
+- **`fox.set_light(lamp, moon)`** lights every filled shape of a drawing, a group or an artwork you brought in. The first lamp counts: from it come a border where light turns, the light, and hot light. The colours follow from each shape's own, so `set_color` goes on working, and an eye stays dark.
+- `color=` is the lamp's and `shade=` the colour of what no lamp reaches. `lamp.front`, `.strength` and `.reach` (where it is half as strong) are trackers, and a lamp fades and moves as a dot does.
+- `fox.light.more` brings the light further round him, `fox.light.edge` makes its borders wider; both are trackers. `grain=0, brush=0` gives clean borders.
+- By hand: `palette=P.Palette(shade="#46263f", seam="#b23f1e", light="#ea8a42", hot="#ffc684")`, and a form of what the drawing doesn't say, `form=P.Form(P.Ball(head, .5), P.Capsule(chin, nose, (.2, .08), height=(.3, .5)), P.Dent(eye, .12, .1), melt=.06)`. A piece's place is a point or an object, which it follows.
+- A part may be lit by itself after its group was, or not at all: `flame.set_light(None)`. A text, an image, a shape with a gradient and one that turns into another have no such light yet.
 
 ## A look of your own
 
@@ -652,6 +685,7 @@ scene.play(look.animate.set(amount=.8))
 | fill or stroke with a gradient, light a scene | `fill_color=P.LinearGradient(a, b)`, `P.RadialGradient(a, (a, 0))`, `blend="screen"`: [above](#paint-with-light) |
 | give a shape paper, cloth, a photograph, a brush's texture | `fill_color=P.ImagePaint("paper.png", width=3)`: [above](#paper-cloth-a-photograph-on-a-shape) |
 | lift a thing off the page, let it glow, blur it | `shadow=True`, `glow=True`, `.set_blur(.2)`: [above](#shadows-glows-focus) |
+| light a drawing by a lamp | `drawing.set_light(P.Lamp(candle))`: [above](#light-on-a-drawing) |
 | throw a shadow on the wall or the ground | `P.CastShadow(man, lamp)`, `P.CastShadow(man, ground=y)`: [above](#shadows-glows-focus) |
 | bring in drawn artwork and move its parts | `fox = P.SVGMobject("fox.svg", height=3)`, `fox["arm"]`: [above](#artwork-from-an-svg-file) |
 | take a drawn or painted picture apart and move its parts | `fox = P.trace("fox.png", height=4)`, `fox.select(inside=shape)`: [above](#a-drawn-picture-as-shapes) |

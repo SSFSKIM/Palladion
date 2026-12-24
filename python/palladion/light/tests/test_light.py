@@ -70,7 +70,7 @@ def test_strokes_lead_to_the_middle_of_their_marks() -> None:
 
 def test_a_lit_drawing_in_the_package() -> None:
     scene, candle = P.Scene(), P.Dot((2, 1, 0))
-    lamp, moon = P.Lamp(candle, height=1, reach=3), P.Lamp(direction=(-1, .5, .3), color="#5989ff")
+    lamp, moon = P.Lamp(candle, front=1, reach=3), P.Lamp(direction=(-1, .5, .3), color="#5989ff")
     man = P.VGroup(P.Circle(1, color=P.RED, fill_opacity=1), P.Square(.5, color=P.BLUE, fill_opacity=1), P.Line())
     man.set_light(lamp, moon)
     scene.add(man, candle)

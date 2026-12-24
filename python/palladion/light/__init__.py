@@ -38,16 +38,16 @@ _GRAIN, _MARKS, _SHARE = 1.1, .6, .55
 
 
 class Lamp(Dot):
-    """Where light on drawings comes from: `P.Lamp(candle, height=1.5)` follows the candle, `height` over the picture towards the
-    viewer, and `P.Lamp(direction=(-.8, .5, .3))` is far away on that side. It is seen by what it lights alone
+    """Where light on drawings comes from: `P.Lamp(candle, front=1.5)` follows the candle, `front` before the picture, towards
+    the viewer, and `P.Lamp(direction=(-.8, .5, .3))` is far away on that side. It is seen by what it lights alone
     (`fox.set_light(lamp)`); draw the flame yourself.
 
-    It is moved, coloured and faded as a dot is. `height`, `strength` and `reach` are trackers:
-    `lamp.height.animate.set_value(.5)`. At `reach` from it its light is half as strong; None: as strong everywhere."""
+    It is moved, coloured and faded as a dot is. `front`, `strength` and `reach` are trackers:
+    `lamp.front.animate.set_value(.5)`. At `reach` from it its light is half as strong; None: as strong everywhere."""
 
-    def __init__(self, at=None, *, direction=None, height=1.5, color=F.LAMP, strength=1.0, reach=None, key: str | None = None):
+    def __init__(self, at=None, *, direction=None, front=1.5, color=F.LAMP, strength=1.0, reach=None, key: str | None = None):
         if (at is None) == (direction is None):
-            raise ValueError("a lamp is at a place, `P.Lamp(candle, height=1.5)`, or shines from a direction, "
+            raise ValueError("a lamp is at a place, `P.Lamp(candle, front=1.5)`, or shines from a direction, "
                              "`P.Lamp(direction=(-.8, .5, .3))`: say one of the two")
         follows = isinstance(at, Mobject)
         super().__init__(at.get_center() if follows else (0, 0, 0) if at is None else (*tuple(at)[:2], 0), radius=.02, fill_opacity=0,
@@ -64,11 +64,11 @@ class Lamp(Dot):
             far = X.sqrt(x * x + y * y + z * z)
             lamp.translation = (x / far, y / far, z / far)
         else:
-            self.height = ValueTracker(_number("a lamp's height", height, None))
+            self.front = ValueTracker(_number("how far a lamp is before the picture", front, None))
             self.reach = ValueTracker(0.0 if reach is None else _number("a lamp's reach", reach))
-            lamp.translation, lamp.reach = (0.0, 0.0, self.height.value), self.reach.value
+            lamp.translation, lamp.reach = (0.0, 0.0, self.front.value), self.reach.value
         lamp.gain = self.strength.value * self.node.read("opacity") * self.node.read("visible")
-        self.node.add(lamp)
+        self.node.add(lamp, self.strength.node, *(() if self.far else (self.front.node, self.reach.node)))
 
 
 @dataclass(frozen=True)
@@ -204,6 +204,13 @@ def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush) -> Ligh
             raise NotImplementedError(f"{m!r} has no fixed outline to swell into a form: say its form, `set_light(lamp, form=P.Form(...))`")
         a, b, c, d, e, f = place
         placed.append((m.node, place, [np.stack([a * p[:, 0] + c * p[:, 1] + e, b * p[:, 0] + d * p[:, 1] + f], 1) for p in lines]))
+    light_body(placed, form, out, grain, brush)
+    return out
+
+
+def light_body(placed: list, form: Form | None, said: Light, grain: float, brush: float) -> None:
+    """Gives the shapes of one body their light: for each its node, its place as drawn (which takes its own coordinates to the
+    drawing's) and its outline's lines there. Without a form of their own they are one body swelled from all their outlines."""
     placed = [p for p in placed if not p[2] or np.ptp(np.vstack(p[2]), 0).min() > 0]  # a level line holds nothing
     every = [p for _, _, lines in placed for p in lines]
     whole = grid = image = None
@@ -217,8 +224,7 @@ def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush) -> Ligh
             image = F.strokes(grid, whole)
     for node, place, lines in placed:
         node.add(made := form._on(node, place) if form is not None else _swelled(node, place, lines, grid, whole))
-        node.add(_painted(node, place, made, out, grid, image, grain, brush))
-    return out
+        node.add(_painted(node, place, made, said, grid, image, grain, brush))
 
 
 def _swelled(node, place, lines, grid, whole) -> FormNode:
@@ -297,6 +303,7 @@ def settle(scene) -> None:
             continue
         if node.fill_paint is not None:
             kept.append(_paint._named(node))
+            off(node)
             continue
         said = paint.said
         for lamp in said.lamps:
@@ -309,7 +316,7 @@ def settle(scene) -> None:
             if not lamp.far and isinstance(lamp.node, Path) and not isinstance(lamp.node.points, tuple):
                 p = np.asarray(lamp.node.points).reshape(-1, 2)
                 x, y = (p.min(0) + p.max(0)) / 2
-                lamp._lamp.translation = (float(x), float(y), lamp.height.value)
+                lamp._lamp.translation = (float(x), float(y), lamp.front.value)
         _colour(node, paint, said)
         node.fill_paint = PaintUse(paint)
     if kept:
