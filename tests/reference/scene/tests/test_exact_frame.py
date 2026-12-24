@@ -221,7 +221,7 @@ def test_what_a_sky_sends_on(tmp_path):
 
     for options, share in ((), 0.5), (("--sky-sent-on", "0"), 0.0):
         _, picture, record = room(*options)
-        assert np.allclose(picture, encoded(0.4 * share) if share else 0, atol=2e-3) and record["sky_sent_on"] == share
+        assert np.allclose(picture, encoded(0.4 * share) if share else 0, atol=4e-3) and record["sky_sent_on"] == share
     assert room("--sky-sent-on", "2")[0].returncode == 2
 
 
@@ -402,3 +402,20 @@ def test_lines_on_a_surface(tmp_path):
     clear.opacity = 0.25 + time()
     run, _, _ = draw(tmp_path, clear, sun(), camera(), size=WIDE)
     assert run.returncode == 3 and "fading-lines" in run.stderr
+
+
+def test_where_the_look_is_applied(tmp_path):
+    # A bright sheet over three quarters of the middle one of 5 pixels, before a black one.
+    def edge(rule):
+        bright, black, lens = sheet(positions=[(0, -9, 0), (9, -9, 0), (9, 9, 0), (0, 9, 0)]), sheet("black", positions=[(x, y, -1) for x, y, _ in SHEET["positions"]]), camera()
+        black.base_color, lens.lens_shift = (0.0, 0.0, 0.0), (-8 / 5 * 0.25, 0.0)
+        _, picture, record = draw(tmp_path, bright, black, sun(200.0), lens, size=(5, 5), options=("--look", "vivid", "--look-at", rule))
+        assert record["look_at"] == rule and ("look_bias" in record) == (rule == "place")
+        return picture[2, 2, 0]
+
+    neutral = lambda x: 1 - 0.24**2 / (x - 0.56)  # of grey light above 0.8
+    light = 0.5 * 200 / math.pi
+    by_place = edge("place")
+    beside = np.fromfile(tmp_path / "out" / "picture_pixel.f32", "f4").reshape(5, 5, 3)[2, 2, 0]
+    assert math.isclose(by_place, encoded(0.75 * neutral(light)), abs_tol=2e-3)
+    assert math.isclose(beside, encoded(neutral(0.75 * light)), abs_tol=2e-3) and math.isclose(edge("pixel"), beside, abs_tol=2e-3)

@@ -34,7 +34,14 @@ class Over {
 /// Hammersley's points for 64. Throws for another number.
 std::vector<Pair> sample_places(int n);
 
+/// Where the look is applied (root I4).
+enum class LookAt : std::uint8_t {
+  Place,  // to the mean light of each place in the pixel, over the shutter, the lens and the light: the pixel is the mean of these
+  Pixel,  // to the mean light of the pixel, as engines did up to the 50th
+};
+
 struct Ask {
+  LookAt look_at = LookAt::Place;
   int width = 0, height = 0;
   std::uint64_t seed = 1;
   double tolerance = 0.25;          // the standard error sought, in codes
@@ -52,7 +59,9 @@ struct Ask {
 struct Picture {
   int width = 0, height = 0;
   std::vector<float> value;              // RGB, sRGB-encoded, 0 to 1; NaN where not asked for
-  std::vector<float> error;              // RGB, the standard error of each in codes
+  std::vector<float> error;              // RGB, the standard error of each in codes, and with it what the look of noisy means may leave
+  std::vector<float> by_pixel, by_pixel_error;  // of LookAt::Place: from the same points the same as LookAt::Pixel has it
+  double look_bias = 0, look_bias_most = 0;     // what the look of noisy means may leave, in codes: the mean over the pixels, and the most
   std::vector<std::uint32_t> samples;    // points of each pixel, all batches together
   std::vector<float> radiance;           // RGB, the pixel's mean scene-referred light before exposure and look
   std::vector<float> radiance_error;     // its standard error, absolute

@@ -24,7 +24,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 13";
+constexpr const char* kRenderer = "exact-3d 14";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -32,10 +32,13 @@ const char* kUsage =
     "Writes DIR/picture.f32 (RGB float32, row-major from the top left, sRGB-encoded, not rounded; 0 to 1, but the light of\n"
     "layers in the world above it where it is above white, which bent.f32 and the PNG show as a screen does),\n"
     "DIR/error.f32 (the standard error of each value, in codes), DIR/points.u32, DIR/picture.png and\n"
-    "DIR/record.json.\n"
+    "DIR/record.json. Of a frame with 3D also picture_pixel.f32 and error_pixel.f32: --look-at pixel, of the same points.\n"
     "What it does not draw it refuses by name (exit status 3).\n"
     "\n"
     "  --look NAME           film, vivid or soft, in place of the scene's; none: light as it is\n"
+    "  --look-at PLACE       place: the look is of the mean light at each place in the pixel, over the shutter and the lens, and\n"
+    "                        the pixel is the mean of these (root I4 since 2026-12-25); pixel: of the pixel's mean light, as\n"
+    "                        engines had it up to the 50th\n"
     "  --tolerance CODES     the standard error sought (0.25)\n"
     "  --seed N              another seed gives an independent picture (1)\n"
     "  --samples-times N     N times the points a pixel was found to need (1; a power of two)\n"
@@ -96,7 +99,11 @@ int run(int argc, char** argv) {
       if (std::sscanf(next().c_str(), "%dx%d", &ask.width, &ask.height) != 2) throw std::invalid_argument("--size takes WxH");
     } else if (a == "--out") out = next();
     else if (a == "--look") look = next();
-    else if (a == "--tolerance") ask.tolerance = std::stod(next());
+    else if (a == "--look-at") {
+      const std::string at = next();
+      if (at != "place" && at != "pixel") throw std::invalid_argument("--look-at takes place or pixel");
+      ask.look_at = at == "place" ? scene::LookAt::Place : scene::LookAt::Pixel;
+    } else if (a == "--tolerance") ask.tolerance = std::stod(next());
     else if (a == "--seed") ask.seed = std::stoull(next());
     else if (a == "--samples-times") ask.times = std::uint32_t(std::stoul(next()));
     else if (a == "--most") most = std::uint32_t(std::stoul(next()));
@@ -356,13 +363,17 @@ int run(int argc, char** argv) {
       }
       of = std::move(some);
     };
-    cut(picture.value, 3), cut(drawing.bent, 3), cut(picture.error, 3), cut(picture.samples, 1), cut(picture.radiance, 3), cut(picture.radiance_error, 3);
+    cut(picture.value, 3), cut(drawing.bent, 3), cut(picture.error, 3), cut(picture.by_pixel, 3), cut(picture.by_pixel_error, 3), cut(picture.samples, 1), cut(picture.radiance, 3), cut(picture.radiance_error, 3);
     pixels = std::size_t(crop[2]) * std::size_t(crop[3]), ask.width = crop[2], ask.height = crop[3];
   }
   std::filesystem::create_directories(out);
   write_raw(out + "/picture.f32", picture.value.data(), picture.value.size() * sizeof(float));
   if (!drawing.bent.empty()) write_raw(out + "/bent.f32", drawing.bent.data(), drawing.bent.size() * sizeof(float));
   write_raw(out + "/error.f32", picture.error.data(), picture.error.size() * sizeof(float));
+  if (!picture.by_pixel.empty()) {
+    write_raw(out + "/picture_pixel.f32", picture.by_pixel.data(), picture.by_pixel.size() * sizeof(float));
+    write_raw(out + "/error_pixel.f32", picture.by_pixel_error.data(), picture.by_pixel_error.size() * sizeof(float));
+  }
   write_raw(out + "/points.u32", picture.samples.data(), picture.samples.size() * sizeof(std::uint32_t));
   if (linear) {
     write_raw(out + "/radiance.f32", picture.radiance.data(), picture.radiance.size() * sizeof(float));
@@ -393,7 +404,10 @@ int run(int argc, char** argv) {
   if (exact) j.kv("shutter", "exact").kv("angle", angle).kv("instants", instants);
   else if (steps > 1) j.key("shutter").obj().kv("steps", steps).kv("angle", angle).end();
   else j.key("shutter").obj().kv("steps", 1).end();
-  j.kv("look", view.name()).kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
+  j.kv("look", view.name()).kv("look_at", ask.look_at == scene::LookAt::Place ? "place" : "pixel");
+  // How much of the errors stated is what the look of a mean over few points may leave, in codes.
+  if (!flat && ask.look_at == scene::LookAt::Place) j.key("look_bias").obj().kv("mean", picture.look_bias).kv("most", picture.look_bias_most).end();
+  j.kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
   j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole).kv("sky_sent_on", choices.sky_sent_on).kv("color_past_range", "matte");
   std::set<std::uint32_t> past_range;  // the surfaces whose stated colour, or a corner's, is so at an instant; palettes are not looked into
   for (const auto& stage : all.stages)

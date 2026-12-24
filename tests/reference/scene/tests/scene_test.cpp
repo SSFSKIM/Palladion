@@ -1070,6 +1070,83 @@ TEST(ExactScene, LinesOnASurface) {
   }
 }
 
+/// Grey light through a look that bends hard.
+Vec filmed(double light) { return Look("vivid", "")({light, light, light}); }
+
+/// Of pixel (x, 0), by `at`, with the error that is stated.
+void expect_code(const Picture& p, int x, double linear, const std::string& what, double slack = 0.05) {
+  const double got = double(p.value[std::size_t(x) * 3]) * 255, error = double(p.error[std::size_t(x) * 3]);
+  EXPECT_LT(error, 0.5) << what;
+  EXPECT_NEAR(got, code(linear), 4 * error + slack) << what;
+}
+
+TEST(ExactScene, TheLookOfEachPlaceInThePixel) {
+  const Look film("vivid", "");
+  const Ask ask{.width = 5, .height = 1, .tolerance = 0.25, .threads = kThreads};
+  // A lamp's edge over a wall, through a third of the middle pixel; five pixels are 5 metres.
+  World w;
+  w.camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 5}}, .perspective = false, .height = 1, .ev100 = std::log2(1 / 1.2)};
+  w.bodies = {quad("wall", {}, {50, 0, 0}, {0, 50, 0}), quad("lamp", {25 - 0.5 + 2.0 / 3, 0, 1}, {25, 0, 0}, {0, 50, 0})};
+  for (Body& b : w.bodies) b.color = {}, b.roughness = 1;
+  w.bodies[0].emission = {0.05, 0.05, 0.05}, w.bodies[1].emission = {50, 50, 50};
+  const double dark = filmed(0.05).x, white = filmed(50).x;
+  {
+    const Picture p = draw(Stage(w), film, ask);
+    expect_code(p, 2, dark * 2 / 3 + white / 3, "an edge");
+    expect_code(p, 0, dark, "beside it");
+    EXPECT_NEAR(double(p.by_pixel[2 * 3]) * 255, code(filmed(0.05 * 2 / 3 + 50.0 / 3).x), 0.5);
+    Ask old = ask;
+    old.look_at = LookAt::Pixel;
+    const Picture q = draw(Stage(w), film, old);
+    expect_code(q, 2, filmed(0.05 * 2 / 3 + 50.0 / 3).x, "an edge, the pixel's light first");
+    EXPECT_TRUE(q.by_pixel.empty());
+  }
+  // The lamp there for a quarter of the shutter, over what is not lit: as before a black wall where that is black, as a
+  // quarter of the page covered where it is white, and between them by the colour.
+  for (const double behind : {0.0, 0.3, 1.0}) {
+    std::vector<std::unique_ptr<const Stage>> instants;
+    for (int k = 0; k < 16; ++k) {
+      World at = w;
+      at.background = {behind, behind, behind};
+      at.bodies.erase(at.bodies.begin());
+      if (k % 4 != 1) at.bodies.clear();
+      instants.push_back(std::make_unique<const Stage>(std::move(at)));
+    }
+    const Picture p = draw(instants, film, ask);
+    const double o = 0.75 * behind, k = o / 0.75;
+    expect_code(p, 4, o + (1 - k) * filmed(12.5).x + k * 0.25 * white, "crossing " + std::to_string(behind));
+    expect_code(p, 0, behind, "nothing there");
+  }
+  // One that is half see-through and rests covers half, and one before what shines more than white leaves it its share.
+  w.bodies.erase(w.bodies.begin()), w.bodies[0].opacity = 0.5, w.background = {0.4, 0.4, 0.4};
+  expect_code(draw(Stage(w), film, ask), 4, 0.2 + 0.5 * white, "half see-through");
+}
+
+TEST(ExactScene, ASmallLampOutOfFocus) {
+  // Half a pixel wide and 300 bright, seen as a disc of 5 pixels' radius: at every place of the disc it is there in
+  // 1 of some 300 places on the lens, and shows as so much of its light before a black wall does.
+  World w;
+  const double pixel = 0.01;  // of a metre at a metre
+  w.camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {}}, .height = 1 * pixel, .ev100 = std::log2(1 / 1.2), .aperture = 10 * pixel, .focus = 1e6};
+  w.bodies = {quad("lamp", {0, 0, -1}, {0.25 * pixel, 0, 0}, {0, 0.25 * pixel, 0})};
+  w.bodies[0].color = {}, w.bodies[0].emission = {300, 300, 300};
+  const double share = 0.25 / (kPi * 25);
+  const Look film("vivid", "");
+  for (const bool wall : {true, false}) {
+    World at = w;
+    if (wall) {
+      at.bodies.push_back(quad("wall", {0, 0, -50}, {500, 0, 0}, {0, 500, 0}));
+      at.bodies[1].color = {}, at.bodies[1].roughness = 1;
+    }
+    const Picture p = draw(Stage(at), film, {.width = 5, .height = 1, .tolerance = 0.5, .least = 1024, .most = 65536, .threads = kThreads});
+    for (const int x : {0, 2}) {
+      const double got = double(p.value[std::size_t(x) * 3]) * 255, error = double(p.error[std::size_t(x) * 3]);
+      EXPECT_NEAR(got, code(filmed(300 * share).x), 4 * error + 0.1) << wall;
+      EXPECT_LT(error, 1) << wall;
+    }
+  }
+}
+
 TEST(ExactScene, AnEdgeUnderAnOverlay) {
   // Root I4's own case: a pixel half white and half black, half under an opaque white sheet. 128 with the sheet over the
   // white half, 255 with it over the black one. Then a half-open sheet over a third of it, by I4's formula.
@@ -1290,7 +1367,9 @@ TEST(ExactScene, TheShutterIsTheMeanBeforeTheLook) {
   std::vector<std::unique_ptr<const Stage>> stages;
   for (const World& w : worlds) stages.push_back(std::make_unique<const Stage>(w, trees, 1));
   const Picture p = draw(stages, Look("vivid", ""), {.width = 1, .height = 1, .threads = 1});
-  expect_code(Vec{p.value[0], p.value[1], p.value[2]} * 255, Vec{0.075, 0.075, 0.075} + pbr_neutral({8, 4, 1}) * 0.25, "one of four");
+  const Vec behind{0.075, 0.075, 0.075};
+  expect_code(Vec{p.value[0], p.value[1], p.value[2]} * 255, behind + pbr_neutral({2, 1, 0.25}) * 0.9 + pbr_neutral({8, 4, 1}) * (0.1 * 0.25), "one of four");
+  expect_code(Vec{p.by_pixel[0], p.by_pixel[1], p.by_pixel[2]} * 255, behind + pbr_neutral({8, 4, 1}) * 0.25, "one of four, by its cover");
 }
 
 TEST(ExactScene, APalette) {
