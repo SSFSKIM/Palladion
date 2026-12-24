@@ -127,6 +127,9 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
     for (const std::string& n : graph::builtin_preset_names()) known += " " + n;
     throw std::runtime_error("no built-in preset \"" + std::string(name) + "\" (built-in:" + known + ")");
   }
+  if (name == "preview" && device.deviceClass() == gpu::DeviceClass::AppleTile)
+    for (auto& line : preset->class_preferences)
+      if (line->node == sky::kKeyLight) line->implementations = {sky::group_of(sky::kQuickKeyQuality)};
   if (change) change(*preset);
   loop::choose_output(*preset);
   std::string why;

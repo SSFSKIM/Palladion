@@ -69,6 +69,10 @@ struct Quality {
 inline constexpr Quality kQualities[] = {{1080, 4, 16}, {1080, 4, 32}, {0, 4, 16}, {540, 4, 16}, {1080, 8, 64}, {1080, 2, 16}, {1080, 8, 256}, {1080, 16, 256}, {1080, 32, 256}, {270, 4, 16}};
 /// A key view serves the many frames about it, and is worth more rays than what a frame asks for itself.
 inline constexpr Quality kKeyQuality = kQualities[6];
+/// The key views' of a Mac's quick look (the preset "preview"; finished files keep the other). On an M2 Pro one costs 20 to 28 ms,
+/// where 1080.4.16 costs 170 to 180; four example scenes are off by .15 to 1.3 codes of 255 on average with it and by .10 to .7
+/// with that.
+inline constexpr Quality kQuickKeyQuality = kQualities[9];
 std::string group_of(const Quality&);  // "1080.4.16"
 /// What the key views' sides are divided by under a preset.
 std::uint32_t divide_of(const graph::ResolvedPreset&);
