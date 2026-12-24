@@ -126,21 +126,67 @@ bool faces(CastLamp l, Spot s) {
     return dot(d, s.normal) + abs(dot(l.u, s.normal)) * l.halfU + abs(dot(l.v, s.normal)) * l.halfV > 0.0 &&
            (l.kind == kCastTwoSided || dot(d, l.away) < 0.0);
 }
+// A panel's point `on`, from -1 to 1 each way, spread evenly by the angle that the panel is seen under and not over its area:
+// from near it most of its light comes from a small part, and points spread over all of it say little of that part, and too
+// little on the whole. `middle`: the panel's, in its own axes with the surface at 0. Returned: the point in the same axes, and
+// the angle, or 0 where it is too small for the arithmetic. (Urena, Fajardo, King: "An Area-Preserving Parametrization for
+// Spherical Rectangles", 2013.)
+float3 byAngle(float3 middle, float2 half, float2 on, out float angle) {
+    const float2 low = middle.xy - half, high = middle.xy + half;
+    const float z = abs(middle.z), square = z * z;
+    const float2 lows = low / sqrt(low * low + square), highs = high / sqrt(high * high + square);
+    const float a = acos(lows.y * highs.x) + acos(-highs.x * highs.y) - 6.28318531, b = acos(highs.y * lows.x) + acos(-lows.x * lows.y);
+    angle = a + b;
+    if (!(angle > 1e-3)) {
+        angle = 0.0;
+        return 0.0;
+    }
+    const float2 u = on * .5 + .5;
+    const float turn = u.x * a + (u.x - 1.0) * b, f = (highs.y + cos(turn) * lows.y) / -sin(turn);
+    const float c = min(1.0 / sqrt(f * f + lows.y * lows.y), .9999999);
+    const float x = clamp((f < 0.0 ? -c : c) * z / sqrt(1.0 - c * c), low.x, high.x);
+    const float away = x * x + square;
+    const float h0 = low.y / sqrt(away + low.y * low.y), h1 = high.y / sqrt(away + high.y * high.y), h = lerp(h0, h1, u.y);
+    return float3(x, h * h < .999999 ? clamp(h * sqrt(away / (1.0 - h * h)), low.y, high.y) : (h < 0.0 ? low.y : high.y), middle.z);
+}
 // Towards a point of the lamp: the direction, the distance, and the weight of its light on the surface.
 float3 towards(CastLamp l, float3 from, float2 on, float3 normal, out float far, out float weight) {
-    const float3 aside = l.u * (on.x * l.halfU) + l.v * (on.y * l.halfV);
     if (l.kind == kCastSun) {
-        const float3 d = normalize(aside - l.away);
+        const float3 d = normalize(l.u * (on.x * l.halfU) + l.v * (on.y * l.halfV) - l.away);
         far = 1e6;
         weight = max(dot(normal, d), 0.0);
         return d;
     }
-    float3 d = l.at + aside - from;
+    // Of a panel that the surface's horizon cuts, the least rectangle that holds what is above it: points that say nothing
+    // would leave their work to the few that do, the same few over the whole picture.
+    float2 half = float2(l.halfU, l.halfV);
+    float3 to = l.at - from;
+    const float2 rise = half * float2(dot(l.u, normal), dot(l.v, normal));
+    const float2 cut = -(dot(to, normal) + abs(rise.yx)) / rise;
+    const float2 first = select(rise > 0.0, max(cut, -1.0), -1.0), last = select(rise < 0.0, min(cut, 1.0), 1.0);
+    if (all(first < last)) {
+        const float2 at = (first + last) * .5 * half;
+        to += l.u * at.x + l.v * at.y;
+        half *= (last - first) * .5;
+    }
+    const float3 middle = float3(dot(to, l.u), dot(to, l.v), dot(to, l.away));
+    const float3 past = float3(max(abs(middle.xy) - half, 0.0), middle.z);
+    if (dot(past, past) < 4.0 * max(half.x * half.x, half.y * half.y)) {  // nearer than its longer side is long
+        float angle;
+        const float3 p = byAngle(middle, half, on, angle);
+        if (angle > 0.0) {
+            far = max(length(p), 1e-12);
+            const float3 d = (l.u * p.x + l.v * p.y + l.away * p.z) / far;
+            weight = l.kind == kCastTwoSided || p.z < 0.0 ? max(dot(normal, d), 0.0) * angle : 0.0;
+            return d;
+        }
+    }
+    float3 d = to + l.u * (on.x * half.x) + l.v * (on.y * half.y);
     const float square = dot(d, d);
     far = sqrt(square);
     d /= far;
     const float leaves = -dot(l.away, d);
-    weight = max(dot(normal, d), 0.0) * (l.kind == kCastTwoSided ? abs(leaves) : max(leaves, 0.0)) / square;
+    weight = max(dot(normal, d), 0.0) * (l.kind == kCastTwoSided ? abs(leaves) : max(leaves, 0.0)) / square * (4.0 * half.x * half.y);
     return d;
 }
 
