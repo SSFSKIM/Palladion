@@ -261,6 +261,21 @@ struct PaintPrep {
   std::array<double, 6> place{1, 0, 0, 1, 0, 0};
   S::Spread wrap_u = S::Spread::Pad, wrap_v = S::Spread::Pad;  // an ImagePaint's
   std::uint32_t rest = 0xFFFFFFFFu;  // the RestMesh it lies on, of one whose unit is Rest
+  EvaluatedPaint::Grain grain;       // a gradient's, but for its strength
+};
+
+/// A path's Edge, prepared, with what of it no instant changes.
+struct EdgePrep {
+  std::uint32_t node = 0;
+  std::vector<std::uint32_t> places, stops;  // its EdgePlace nodes, and the GradientStops of its list
+  EvaluatedEdge edge;
+  /// Calls `f` with each node that its values are of, and the properties they are.
+  template <class F>
+  void each_value(F&& f) const {
+    f(node, std::span<const S::PropertyId>(kEdgeProps));
+    for (const std::uint32_t p : places) f(p, std::span<const S::PropertyId>(kEdgePlaceProps));
+    for (const std::uint32_t s : stops) f(s, std::span<const S::PropertyId>(kStopProps));
+  }
 };
 
 /// A path's source, prepared: a node's own, or one of its PathSwitch's alternates.
@@ -331,6 +346,7 @@ struct SourcePrep {
   bool own_time = false;
   /// What its fill and stroke are painted with; an alternate's, where it brings none of its own, are the path's.
   std::shared_ptr<const PaintPrep> fill_paint, stroke_paint;
+  std::uint32_t grain_rest = 0xFFFFFFFFu;  // the RestMesh that the grain of its edge lies on
 
   /// Its points are made anew at each instant.
   bool per_instant() const { return curve_varies || expr_path.per_instant || linear.per_instant; }
@@ -521,15 +537,17 @@ struct NodePrep : SourcePrep {
     float strength = 1;
   };
   std::vector<MapPrep> maps;
+  std::shared_ptr<const EdgePrep> edge;  // a path's
   float cut = 0;
   /// The net that a RestMesh has at rest, in its package's resources; its corners now are its geometry's points.
   const S::RestPlaces* net = nullptr;
   /// What its fill or stroke takes from elsewhere in the scene, so that its Gradient step follows what it waits for (PictureWaits).
   bool paints_from_scene() const {
-    return any_paint([](const PaintPrep& use) { return use.soft || use.form != 0xFFFFFFFFu || use.rest != 0xFFFFFFFFu; });
+    return any_paint([](const PaintPrep& use) { return use.soft || use.form != 0xFFFFFFFFu || use.rest != 0xFFFFFFFFu; }) ||
+           any_source([](const SourcePrep& s) { return s.grain_rest != 0xFFFFFFFFu; });
   }
   bool uses_paint() const {
-    return any_paint([](const PaintPrep&) { return true; });
+    return edge || any_paint([](const PaintPrep&) { return true; });
   }
   /// Each of its own paints, and each that an alternate has in place of one.
   template <class F>
@@ -550,7 +568,7 @@ struct NodePrep : SourcePrep {
   }
   /// Its alternates do not all paint alike, so what it paints with follows its Choice, as its geometry does.
   bool repaints() const {
-    return std::any_of(alternates.begin(), alternates.end(), [&](const SourcePrep& a) { return a.fill_paint != fill_paint || a.stroke_paint != stroke_paint; });
+    return std::any_of(alternates.begin(), alternates.end(), [&](const SourcePrep& a) { return a.fill_paint != fill_paint || a.stroke_paint != stroke_paint || a.grain_rest != grain_rest; });
   }
   /// A SoftPicture names it; it is a Source or lies under one, so no frame paints it; it is a path without a source,
   /// filled with a whole SoftPicture.
@@ -607,6 +625,7 @@ bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
     for (std::uint32_t s : use.stops) follows = follows || any(s, std::span<const S::PropertyId>(kStopProps));
     for (std::uint32_t s : use.sets) follows = follows || any(s, std::span<const S::PropertyId>(kSetProps));
   });
+  if (p.edge) p.edge->each_value([&](std::uint32_t n, std::span<const S::PropertyId> ids) { follows = follows || any(n, ids); });
   return follows;
 }
 
@@ -1372,6 +1391,7 @@ struct RebaseInput {
   /// composed with T(q0) (rebased_affine); decide_rebase reads it for the seams' decisions.
   std::array<double, 6> to_scene{};
   bool fill = false, stroke = false;  // whether each draw shows (the caller's opacity and width gates)
+  double soft = 0;                    // how wide the fill's edge is, in the draw's own units (EvaluatedEdge::widest)
   double reach = 0;                   // the stroke's: stroke_reach's value
   std::array<double, 2> frame_size{};
   RebaseForm form = RebaseForm::Switch;  // the tests force the other two; Plain answers Plain, no work

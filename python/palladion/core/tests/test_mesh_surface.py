@@ -120,6 +120,39 @@ def test_the_compiled_normals_are_the_sdks_own_bits():
             unit_normals(*bad)
 
 
+def test_the_compiled_smooth_normals_are_the_sdks_own():
+    """`smoothed` in the module the build made and in NumPy: the same vertices and triangles, and the same normals but for
+    their last bits, on soups, seams, slivers, folds and shells with both their sides."""
+    if builder.compiled("smooth_normals") is None:
+        if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1":
+            pytest.fail(str(builder.report()))
+        pytest.skip("no compiled writer, or one built before smooth_normals")
+    rng, meshes_ = np.random.default_rng(11), []
+    v, f = ball(12)
+    for case in range(60):
+        p, t = [(v, f), (CUBE, CUBE_FACES), (rng.integers(0, 4, (30, 3)).astype(float), rng.integers(0, 30, (80, 3))),
+                (rng.normal(size=(40, 3)), rng.integers(0, 40, (60, 3)))][case % 4]
+        p, t = p * rng.uniform(0.01, 100, 3), t[rng.permutation(len(t))[: len(t) - case % 7]]
+        if case % 3 == 0:  # a seam: each corner its own vertex, moved by less than 32 bits tell apart
+            p, t = p[t.reshape(-1)], np.arange(t.size).reshape(-1, 3)
+            p = p + rng.uniform(-1, 1, p.shape) * (2.0**-26 * np.abs(p).max())
+        if case % 5 == 0:
+            t = np.vstack([t, t[:, ::-1]])
+        if case % 4 < 2:  # a corner on the middle of an edge: a sliver, and what lies beside it
+            a, b, c = t[0]
+            p = np.vstack([p, [(p[a] + p[b]) / 2]])
+            t = np.vstack([t[1:], [(a, len(p) - 1, c), (len(p) - 1, b, c), (a, b, len(p) - 1)]])
+        meshes_.append((p, t.astype(np.uint32), rng.choice([0.2, 0.6, 1.5, math.pi])))
+    for p, t, angle in meshes_:
+        got = smoothed(p, t, angle)
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(builder, "compiled", lambda name: None)
+            want = smoothed(p, t, angle)
+        for k in (0, 1, 3):
+            assert got[k].dtype == want[k].dtype and np.array_equal(got[k], want[k])
+        assert np.abs(got[2] - want[2]).max() < 1e-9
+
+
 def test_a_mesh_may_state_its_numbers_type_in_any_way():
     v, f = ball(8)
     want = [a.tobytes() for a in Surface(positions=v, indices=f, normals=v).mesh]
