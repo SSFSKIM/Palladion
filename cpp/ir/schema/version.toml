@@ -46,5 +46,6 @@
 #     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
 #     world and Draw2D.brightness.
 # 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
-version = 55
-fingerprint = "f76cec2c7287386bb6d2df3d005a104089f0c0cd15f6564b67f02dcea64a8e39"
+# 56: the finish: FrameFinish with its ten properties (Bloom to Exposure), Composition.finish and a snapshot's finish.
+version = 56
+fingerprint = "3d649996758b9a9646f37473f3d8a7199a82a0f8036cfa3c325611aaf1c1451b"

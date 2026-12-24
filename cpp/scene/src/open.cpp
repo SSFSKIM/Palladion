@@ -186,6 +186,8 @@ std::vector<ir::Hash> OpenedScene::meshes() const {
   return out;
 }
 
+bool OpenedScene::may_finish() const { return impl_->e->finish >= 0 || impl_->e->above_white; }
+bool OpenedScene::has_finish() const { return impl_->e->finish >= 0; }
 bool OpenedScene::draws_3d() const { return impl_->evaluator->draws_3d(); }
 bool OpenedScene::has_world() const { return impl_->e->in_world; }
 bool OpenedScene::shows_world(std::int64_t frame) const {
@@ -784,6 +786,7 @@ bool OpenedScene::holds_between(std::int64_t a, std::int64_t b, const eval::Shut
   // From the opening, where a frame of several steps has none but reads something: Varies::runs asks the same.
   const std::int64_t from = ev.grid().frame_start(a), to = eval::last_instant(*impl_->e, b, shutter);
   if (from == to) return true;  // one instant: nothing can change inside it
+  if (a != b && impl_->e->grain) return false;  // each frame's is its own
   detail::Varies::Scratch scratch = impl_->varies->scratch();
   return impl_->varies->holds(a, b, detail::Span{from, to}, scratch);
 }
@@ -792,6 +795,10 @@ bool OpenedScene::holds_between(std::int64_t a, std::int64_t b, const eval::Shut
 // the last step of the other. Neighbours' spans overlap, so what holds over each of them holds over all of them together.
 std::vector<OpenedScene::Run> OpenedScene::runs(std::int64_t first, std::int64_t end, const eval::Shutter& shutter) const {
   std::vector<Run> out;
+  if (impl_->e->grain) {  // each frame's is its own
+    for (std::int64_t f = first; f < end; ++f) out.push_back({f, 1});
+    return out;
+  }
   impl_->varies->runs(first, end, shutter, out);
   return out;
 }

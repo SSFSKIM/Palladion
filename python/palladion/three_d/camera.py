@@ -29,6 +29,7 @@ from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 from palladion.timeline.animation import Animation, Change
 
+from . import finish
 from .solids import _refuse
 
 _NEAREST = 1e-3  # of what lies beside or behind the camera, so that it is drawn far outside the frame
@@ -119,6 +120,12 @@ class Camera(FrameCamera, Mobject):
     `lens_shift=(0, 1)` shows what is 1 unit higher without turning, so that what stands upright stays so. In a scene of
     drawings the camera looks level along +y, and up is +z.
 
+    What its lens, its film and the developing do to the whole picture: `bloom` (bright light glows round itself), `halation`
+    (a red rim round what is brighter than white), `contrast`, `saturation`, `tint_darks` and `tint_lights` (a colour for the
+    dark and for the light parts), `grain` and `exposure` (in stops: -1 is half the light). `scene.camera.set(bloom=1, grain=1)`
+    are the natural amounts, 0 is none and 2 twice that. What `fix_in_frame()` holds is under none of them. A film takes
+    them for all its scenes, `P.Film(..., grain=1)`.
+
     For 3D content:
 
     It looks at `look_at` (a point, an object to keep in the middle as it moves, or a point that follows a value) from
@@ -137,13 +144,15 @@ class Camera(FrameCamera, Mobject):
 
     _QUANTITIES = ("distance", "azimuth", "elevation", "fov")
     _LENS = ("focus", "aperture", "lens_shift")
+    _FINISH = tuple(finish.WORDS)
     _LEVEL = {"azimuth": (-60 * C.DEGREES, -90 * C.DEGREES), "elevation": (25 * C.DEGREES, 0.0)}  # as made; for drawings
 
     def __init__(self, look_at=C.ORIGIN, distance=20, azimuth=_LEVEL["azimuth"][0], elevation=_LEVEL["elevation"][0],
                  fov=2 * math.atan(4 / 20), *, focus=None, aperture=None, lens_shift=None, near: float = 0.1,
-                 far: float = 1000.0, key: str | None = None):
+                 far: float = 1000.0, key: str | None = None, **of_the_picture):
         Mobject.__init__(self, CameraNode(key=key, type_name="Camera"))
         self._lens = {}  # what is said of the lens: its trackers, by name
+        self._finish = finish.Said()
         self._came = None  # how far it has come at each moment, for a focus given as a distance (`_coming`)
         self._given = {"azimuth": azimuth != self._LEVEL["azimuth"][0], "elevation": elevation != self._LEVEL["elevation"][0]}
         self._to_go = None  # how far it travels before the first frame, and the line that says so
@@ -166,7 +175,8 @@ class Camera(FrameCamera, Mobject):
         tilt, turn = 0.5 * (math.pi / 2 - self.elevation), 0.5 * (self.azimuth + math.pi / 2)
         node.rotation = tuple(multiplied((0.0, 0.0, X.sin(turn), X.cos(turn)), (X.sin(tilt), 0.0, 0.0, X.cos(tilt))))
         self._posed = True  # stated by an author who made it; `_of_scene` makes a scene's own
-        self.set(**{k: v for k, v in (("focus", focus), ("aperture", aperture), ("lens_shift", lens_shift)) if v is not None})
+        self.set(**{k: v for k, v in (("focus", focus), ("aperture", aperture), ("lens_shift", lens_shift)) if v is not None},
+                 **of_the_picture)
 
     def _give(self, scene) -> Camera:
         if self._scene is not None and self._scene is not scene:
@@ -205,6 +215,29 @@ class Camera(FrameCamera, Mobject):
     lens_shift = property(lambda self: tuple(self._of_lens(n).value for n in ("shift_x", "shift_y")),
                           lambda self, v: self.set(lens_shift=v), doc="""
         (aside, up): shows what is so many units farther there, without turning.""")
+
+    # What is done to the whole picture, all but what `fix_in_frame()` holds.
+    bloom = finish.word("bloom", """
+        How much of what is brighter than `bloom_from` glows round itself, as in a real lens: 1 is natural, 2 twice that.""")
+    bloom_from = finish.word("bloom_from", """
+        The light above which `bloom` acts: 1 is white, so that paper does not glow and a lamp does. 0 is all light, a haze.""")
+    halation = finish.word("halation", """
+        A red rim round what is brighter than white, as film has it: 1 is natural.""")
+    contrast = finish.word("contrast", """
+        1 leaves it. More darkens what is darker than `contrast_around` and lightens what is lighter.""")
+    contrast_around = finish.word("contrast_around", """
+        The light that keeps its place under `contrast`: 0.18, a middle grey. Near 1 white paper stays white, and every colour
+        below it deepens.""")
+    saturation = finish.word("saturation", """How strong all colours are: 1 leaves them, 0 is grey.""")
+    tint_darks = finish.word("tint_darks", """
+        A colour towards which the dark parts lean, `P.TEAL`; None for none. Only its hue and how strong it is count: it
+        makes nothing lighter or darker. Read, it is what is added at a `tint` of 1.""")
+    tint_lights = finish.word("tint_lights", """The same for the light parts, `P.ORANGE`.""")
+    tint = finish.word("tint", """How much of `tint_darks` and `tint_lights` is added.""")
+    grain = finish.word("grain", """The grain of film, another on each frame: 1 is natural.""")
+    exposure = finish.word("exposure", """
+        How much light the whole picture gets, in stops: 1 is twice the light, -1 half of it, and
+        `scene.camera.animate.set(exposure=-12)` is a fade to black. What is fixed to the frame, as a caption, stays as it is.""")
 
     def _quantity(self, name: str):
         self._posed = True
@@ -325,9 +358,12 @@ class Camera(FrameCamera, Mobject):
 
     def _stated(self, values: dict) -> list[tuple[ValueTracker, object]]:
         """Each tracker and what it is given, checked."""
-        self._posed = True
+        self._posed = self._posed or any(name not in self._FINISH for name in values)
         out = []
         for name, value in values.items():
+            if name in self._FINISH:
+                out += self._finish.stated(name, value)
+                continue
             if name == "look_at":
                 out += zip(self._target, _seen_point(value), strict=True)
                 continue
@@ -336,7 +372,7 @@ class Camera(FrameCamera, Mobject):
                 out += self._stated_lens(name, value)
                 continue
             if name not in self._QUANTITIES:
-                raise TypeError(f"Camera has no {name!r}: look_at, {', '.join((*self._QUANTITIES, *self._LENS))}" + (
+                raise TypeError(f"Camera has no {name!r}: look_at, {', '.join((*self._QUANTITIES, *self._LENS, *self._FINISH))}" + (
                     ". travel(...) is a method, `camera.travel(12)`" if name == "travel" else ""))
             v = fold(value)
             if not is_expr(v):
@@ -445,9 +481,9 @@ class Camera(FrameCamera, Mobject):
     @property
     def animate(self) -> CameraMove:
         """`scene.camera.animate.travel(forward, aside, up)`, `.orbit(azimuth, elevation)` and `.set(focus=, aperture=,
-        lens_shift=, look_at=, distance=, azimuth=, elevation=, fov=)` and `.sharp_between(near, far)`, together or alone:
-        each quantity goes from where it is then to what is stated, so that the camera swings round.
-        `scene.camera.animate(run_time=4)` gives the timing."""
+        lens_shift=, look_at=, distance=, azimuth=, elevation=, fov=)` or of `bloom=`, `exposure=` and the others that are
+        done to the picture, and `.sharp_between(near, far)`, together or alone: each quantity goes from where it is then to
+        what is stated, so that the camera swings round. `scene.camera.animate(run_time=4)` gives the timing."""
         return CameraMove(self)
 
     # -- the scene it is handed over with --------------------------------------------------------
@@ -476,6 +512,7 @@ class Camera(FrameCamera, Mobject):
         steps = self._join()
         if self._came is not None:
             self._count(steps)
+        self._finish.write(self._scene.core, self._own_moves())
 
     def _starts(self, angles) -> list:
         """Where the point it looks at is on the first frame, what it travels before that included, the way it looks then."""
@@ -572,8 +609,9 @@ class Camera(FrameCamera, Mobject):
         together = together or self._came is not None and turns and any(m._moves(t) for t in self._target for m in moves)
         went = {}  # by the move: how far ahead it takes what it looks at
         looks = {}  # by the move, and which angle: that before it
-        for t in (*pose, *self._lens.values()):
-            lens = any(t is x for x in self._lens.values())
+        alone = [*self._lens.values(), *self._finish.trackers()]  # each goes by itself, whatever the pose does
+        for t in (*pose, *alone):
+            lens = any(t is x for x in alone)
             mine = [m for m in moves if m._moves(t)]
             if not (lens and (self._overlap(mine) or any(is_expr(fold(m._ends[t][0])) for m in mine)) or together and not lens):
                 continue

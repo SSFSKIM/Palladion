@@ -201,10 +201,10 @@ bool LayerRule::beside(std::uint32_t node, const Scene& sc) const {
 
 LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step, const Scene& sc, std::int64_t frame) {
   const eval::NodePrep& p = e_.nodes[l.node];
-  if (p.lattice || p.clipped_curve || p.whole || l.apart) return {};
+  if (p.lattice || p.clipped_curve || p.whole || l.apart || e_.fixed(p.entity)) return {};  // fixed: it may lie over a finish
   bool strokes = false;
   for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
-    if (d->place == Place::Own || d->geometry.kind == GeometryRef::Kind::Whole) return {};
+    if (d->place == Place::Own || d->geometry.kind == GeometryRef::Kind::Whole || d->brightness > 1) return {};  // a kept part ends at white
     strokes = strokes || d->stroke;
   }
   Standing out{-1, {std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max()}};

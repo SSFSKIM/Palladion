@@ -236,6 +236,16 @@ class PropertyId(object):
     FocusDistance = 56
     Aperture = 57
     LensShift = 58
+    Bloom = 59
+    BloomFrom = 60
+    Halation = 61
+    Contrast = 62
+    ContrastAround = 63
+    Saturation = 64
+    TintDarks = 65
+    TintLights = 66
+    Grain = 67
+    Exposure = 68
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -535,6 +545,7 @@ class NodeKind(object):
     FormPaint = 32
     FormLight = 33
     RestMesh = 34
+    FrameFinish = 35
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -6665,6 +6676,82 @@ def CameraEnd(builder):
 
 
 
+# What the camera's lens, its film and the developing do to the whole picture (docs/doperpowers/specs/
+# 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Exposure, and it
+# states no other. It draws nothing. A composition has one at most, which Composition.finish names, a root or directly
+# under the root of all; it holds nothing (FINISH_INVALID).
+#
+# Its values are those at the frame's own instant, whatever the shutter, and those at the middle of the shutter in a frame
+# with a layer in the world, as all else there. In this order: Exposure, on the light of 3D before its look and on what is
+# drawn, the background with it, as light; bloom and halation; contrast, saturation and the tints; Composition.effects; the
+# grain. All but what is fixed to the frame, which is laid over the finished picture (`over`).
+class FrameFinish(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = FrameFinish()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsFrameFinish(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def FrameFinishBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # FrameFinish
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # The nodes whose flat drawings, with those under them, are fixed to the frame, in order, each once: outside the view
+    # group and no other's child. Those that are painted after all that isn't lie over the finished picture, and the rest
+    # under it. Each blends by Normal or Plus (FINISH_UNSUPPORTED). So does a layer while the entry of its that holds is
+    # Stands.Fixed, and it is not named here.
+    # FrameFinish
+    def Over(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # FrameFinish
+    def OverAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # FrameFinish
+    def OverLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # FrameFinish
+    def OverIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+def FrameFinishStart(builder):
+    builder.StartObject(1)
+
+def FrameFinishAddOver(builder, over):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(over), 0)
+
+def FrameFinishStartOverVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def FrameFinishEnd(builder):
+    return builder.EndObject()
+
+
+
 # A field of another kind than the light's holds its default.
 class Light(object):
     __slots__ = ['_tab']
@@ -10270,8 +10357,16 @@ class Composition(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
         return o == 0
 
+    # The scene's FrameFinish node; 0xFFFFFFFF for none.
+    # Composition
+    def Finish(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def CompositionStart(builder):
-    builder.StartObject(16)
+    builder.StartObject(17)
 
 def CompositionAddNodes(builder, nodes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
@@ -10350,6 +10445,9 @@ def CompositionAddColumnReads(builder, columnReads):
 
 def CompositionStartColumnReadsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def CompositionAddFinish(builder, finish):
+    builder.PrependUint32Slot(16, finish, 4294967295)
 
 def CompositionEnd(builder):
     return builder.EndObject()
@@ -16764,6 +16862,195 @@ def WorldSectionEnd(builder):
 
 
 
+# What is done to the whole picture (package.fbs FrameFinish), narrowed and held to where each number counts. Absent in a frame
+# where it changes nothing and whose picture stays under white. A number that does nothing beside the others holds its base
+# value.
+class FinishSection(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = FinishSection()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsFinishSection(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def FinishSectionBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # FinishSection
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # FinishSection
+    def Bloom(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FinishSection
+    def BloomFrom(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 1.0
+
+    # FinishSection
+    def Halation(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FinishSection
+    def Contrast(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 1.0
+
+    # FinishSection
+    def ContrastAround(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.18
+
+    # FinishSection
+    def Saturation(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 1.0
+
+    # FinishSection
+    def TintDarks(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3f()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # FinishSection
+    def TintLights(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3f()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # FinishSection
+    def Grain(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FinishSection
+    def Exposure(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 1.0
+
+    # FinishSection
+    def Time(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # The drawings that lie over the finished picture, in the middle of the shutter; absent for none. They are not in the
+    # overlay. Without a base; each blends by Normal or Plus.
+    # FinishSection
+    def Fixed(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = OverlayStep()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # The picture may hold light above white before its finish, which the conversion for a screen then bends to what that
+    # shows. One for every frame of a scene, so that no frame of it begins to. Such is that of a scene with a layer
+    # that may stand in the world, and that of one with a FrameFinish and shaders of its own (Composition.effects).
+    # FinishSection
+    def AboveWhite(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # The overlay's own light may pass white: a draw of it then has a brightness above 1, and what is added by Plus goes on.
+    # One for every frame of a scene too: of one with a FrameFinish where something in it can. Never of `fixed`.
+    # FinishSection
+    def OverlayAbove(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def FinishSectionStart(builder):
+    builder.StartObject(14)
+
+def FinishSectionAddBloom(builder, bloom):
+    builder.PrependFloat32Slot(0, bloom, 0.0)
+
+def FinishSectionAddBloomFrom(builder, bloomFrom):
+    builder.PrependFloat32Slot(1, bloomFrom, 1.0)
+
+def FinishSectionAddHalation(builder, halation):
+    builder.PrependFloat32Slot(2, halation, 0.0)
+
+def FinishSectionAddContrast(builder, contrast):
+    builder.PrependFloat32Slot(3, contrast, 1.0)
+
+def FinishSectionAddContrastAround(builder, contrastAround):
+    builder.PrependFloat32Slot(4, contrastAround, 0.18)
+
+def FinishSectionAddSaturation(builder, saturation):
+    builder.PrependFloat32Slot(5, saturation, 1.0)
+
+def FinishSectionAddTintDarks(builder, tintDarks):
+    builder.PrependStructSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(tintDarks), 0)
+
+def FinishSectionAddTintLights(builder, tintLights):
+    builder.PrependStructSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(tintLights), 0)
+
+def FinishSectionAddGrain(builder, grain):
+    builder.PrependFloat32Slot(8, grain, 0.0)
+
+def FinishSectionAddExposure(builder, exposure):
+    builder.PrependFloat32Slot(9, exposure, 1.0)
+
+def FinishSectionAddTime(builder, time):
+    builder.PrependInt64Slot(10, time, 0)
+
+def FinishSectionAddFixed(builder, fixed):
+    builder.PrependUOffsetTRelativeSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(fixed), 0)
+
+def FinishSectionAddAboveWhite(builder, aboveWhite):
+    builder.PrependBoolSlot(12, aboveWhite, 0)
+
+def FinishSectionAddOverlayAbove(builder, overlayAbove):
+    builder.PrependBoolSlot(13, overlayAbove, 0)
+
+def FinishSectionEnd(builder):
+    return builder.EndObject()
+
+
+
 class FrameSnapshot(object):
     __slots__ = ['_tab']
 
@@ -16828,8 +17115,18 @@ class FrameSnapshot(object):
             return obj
         return None
 
+    # FrameSnapshot
+    def Finish(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = FinishSection()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def FrameSnapshotStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def FrameSnapshotAddView(builder, view):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(view), 0)
@@ -16842,6 +17139,9 @@ def FrameSnapshotAddOverlay(builder, overlay):
 
 def FrameSnapshotAddWorld(builder, world):
     builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(world), 0)
+
+def FrameSnapshotAddFinish(builder, finish):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(finish), 0)
 
 def FrameSnapshotEnd(builder):
     return builder.EndObject()

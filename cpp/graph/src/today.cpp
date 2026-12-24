@@ -109,6 +109,12 @@ const char* output_kind_id(OutputKind k) {
   return "?";
 }
 
+Value look_param(schema::Look look, float exposure) {
+  const auto half = std::bit_cast<std::uint16_t>(_Float16(std::clamp(exposure, 0x1p-24f, 65504.f)));
+  return Value::u32(std::uint32_t(look) | (exposure == 1 ? 0u : std::uint32_t(half) << 16));
+}
+float look_exposure(std::uint32_t param) { return param >> 16 ? float(std::bit_cast<_Float16>(std::uint16_t(param >> 16))) : 1; }
+
 std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s) {
   std::vector<Input> out;
   for (const render::exprnodes::Group& g : render::exprnodes::groups_of(s))
@@ -150,7 +156,7 @@ bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots,
                         std::span<const LayeredStep> layered, std::span<const Params> pictures, const Params* drawn,
-                        const PassesOf& passes, const WorldInputs* world) {
+                        const PassesOf& passes, const WorldInputs* world, const FinishBy& finish) {
   GraphBuilder b(registry);
   const scene::View& view = *d.view;
   const scene::Scene3& s3 = *d.scene3;
@@ -263,8 +269,12 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     overlay_in.push_back(d.overlay.empty() ? Input::absent() : at(ov, k));
   }
   if (overlay_in.empty()) overlay_in.push_back(Input::absent());
-  const Value look = Value::u32(std::uint32_t(view.look));
+  const Value look = look_param(view.look, has3d && d.finish ? d.finish->exposure : 1);
   NodeRef comp;
+  // Kept before the lists go into their nodes.
+  const auto over = [&](std::size_t k) { return d.overlay.empty() ? Input::absent() : at(ov, k); };
+  std::optional<Seen> seen;
+  if (has3d && !pair) seen = {at(v3, steps3 / 2), {}, {}, over(ov.size() / 2)};
   if (!d.world.empty()) {
     if (!world || has3d || ov.size() > 1) {
       BuildResult r;
@@ -321,6 +331,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const Input motion = Input::of(b.add("engine.shutter.motion", std::move(all), {surfaces, {Input::of(two)}, layered ? std::vector<Input>{glass[1]} : std::vector<Input>{}, {need}}));
     const NodeRef under = b.add("engine.surfaces.under.wide", what(first), {surfaces, {motion}, {need}});
     const Input below = lit(under, first);
+    // The first view, which is drawn whole, about a quarter into the shutter.
+    seen = {{}, light, layered ? glass[0] : Input::absent(), over(ov.size() / 4), need};
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
                  {surfaces, {need, motion}, {light, later, below}, {Input::of(under)}, std::move(overlay_in), std::move(glass)});
   } else if (pair) {
@@ -339,9 +351,12 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       if (t.made) all.push_back(Input::of(b.add(package_texel_kind(t.made->format), params(*t.made), {made(*t.made)})));
     return all;
   };
-  NodeRef shown = comp;
-  for (const auto& e : d.effects)
-    shown = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, params(*e), {{Input::of(shown)}, made(*e)});
+  const std::function<NodeRef(NodeRef)> effects = [&](NodeRef over) {
+    for (const auto& e : d.effects)
+      over = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, params(*e), {{Input::of(over)}, made(*e)});
+    return over;
+  };
+  const NodeRef shown = finish ? finish(b, comp, effects, seen) : effects(comp);
   b.picture(shown);
   add_roots(b, shown, roots, comp);
   return b.build();

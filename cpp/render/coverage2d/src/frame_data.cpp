@@ -141,6 +141,16 @@ std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::Fr
   std::shared_ptr<FrameData> out(new FrameData);
   out->frame_ = std::move(frame);
   out->layers_ = std::move(layers);
+  if (const auto& finish = out->frame_->finish; finish && finish->fixed) {
+    auto all = std::make_shared<scene::FrameDescription>(*out->drawn());
+    all->overlay.push_back(finish->fixed);
+    out->all_ = std::move(all);
+    if (out->layers_) {
+      auto with = std::make_shared<FrameLayers>(*out->layers_);
+      with->drawn = out->all_, with->read.emplace_back();
+      out->layers_ = std::move(with);
+    }
+  }
   const auto& steps = out->drawn()->overlay;
   for (uint32_t k = 0; k < steps.size(); ++k) {
     if (!steps[k] || out->slot(steps[k]->hash)) continue;
@@ -269,9 +279,10 @@ const FrontData& FrameData::lay_out(Slot& own, const regions::FrameContext& cont
     auto& u = s->front.upload;
     try {
       const DrawnLayers::Picture* p = s->picture;
+      const bool above = p ? pictures_->above() : drawn()->overlay.at(s->front.step)->above;  // as CpuFrame has it
       u = bin::build(p ? *p->frame : *drawn(), s->front.step, int(p ? p->width : context.settings.output_width),
                      int(p ? p->height : context.settings.output_height), context.resources, kCurveTolerance, paths_.get(), true,
-                     soft_.get(), &resident_, p ? p->read() : read(s->front.step), p && pictures_->folds(), {}, p && pictures_->above());
+                     soft_.get(), &resident_, p ? p->read() : read(s->front.step), p ? pictures_->folds() : above, {}, above);
     } catch (const std::exception& e) {
       u = {};
       u.refusal = *e.what() ? e.what() : "coverage2d: a step could not be laid out";

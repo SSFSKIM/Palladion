@@ -774,7 +774,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     return;
   }
   Push p;
-  p.flags = f.view() << 8 | 1 | (under ? kUnder : 0) | overlays << 16;
+  p.flags = f.look() << 8 | 1 | (under ? kUnder : 0) | overlays << 16;
   if (glassy) {
     const bool display = display_glass(c.frame);
     p.flags |= (display ? kDisplayGlass : 0) | (one ? kSharpOne : 0);

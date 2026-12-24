@@ -300,6 +300,8 @@ class Writer {
   bool cards_finite() const { return cards_finite_; }  // the same of the draws on cards
   /// Whether every value of an effect is a finite number.
   bool effects_finite() const { return effects_finite_; }
+  /// The name of a number of the scene's finish that is none at the frame's start, or nothing.
+  const std::string& finish_fault() const { return finish_fault_; }
 
  private:
   static constexpr std::size_t kResident = std::size_t(-1);  // a scene index: the resident scene
@@ -333,6 +335,9 @@ class Writer {
   template <class Emit, class Apart>
   void paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emit&& emit, Apart&& apart) const;
   bool stands_apart(std::uint32_t i) const { return ctx_.stand && ctx_.stand->apart(i); }
+  /// Whether something may be fixed to the frame, and whether a draw of `entity` is: it may lie over the finish.
+  bool fixes() const { return !e_.fixed_entity.empty() || (ctx_.stand && !e_.fixes_entity.empty()); }
+  bool fixed(std::uint32_t entity) const { return ctx_.stand ? ctx_.stand->fixed(entity) : e_.fixed(entity); }
   /// Where each mover placed at this step goes (D6), in the order they are drawn: by segment and gap, then by key
   /// and node, as paint() sorts those side by side.
   struct Insert {
@@ -598,6 +603,8 @@ class Writer {
   float exposure_ = 0;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the opening
   bool effects_finite_ = true;
+  std::optional<eval::FinishNumbers> finish_;  // at the opening
+  std::string finish_fault_;
   std::optional<eval::LightSteps> light_;  // a frame with a 3D draw or card: its light, step by step
   std::vector<std::optional<EvaluatedScene>> own_full_;  // full_node's, by scene, when the frame lends none
   std::vector<std::uint32_t> chain_;  // exact_values' scratch: a node and its ancestors below the group

@@ -124,6 +124,17 @@ enum PropertyId : ushort {
   Aperture = 57,      // 1: of a perspective Camera, its lens's diameter in units; an orthographic one states none but 0.
                       // Base 0, no blur
   LensShift = 58,     // 2: of a Camera, by how much its lens moves the picture, in units of the frame. Base 0
+  // Of a FrameFinish (which says what they are); every one but BloomFrom, ContrastAround and Exposure is held to 0 and more.
+  Bloom = 59,         // 1: the share of the light that a lens scatters, at most 1. Base 0
+  BloomFrom = 60,     // 1: the light above which it does, white being 1; 0, and below, is all light. Base 1
+  Halation = 61,      // 1: how much of the light above white comes back red through the film. Base 0
+  Contrast = 62,      // 1: a power of the light about ContrastAround. Base 1
+  ContrastAround = 63, // 1: the light that keeps its place under it, over 0. Base 0.18
+  Saturation = 64,    // 1: base 1
+  TintDarks = 65,     // 3: added to the dark part, sRGB-encoded; of either sign. Base 0
+  TintLights = 66,    // 3: added to the light part. Base 0
+  Grain = 67,         // 1: the film's grain, its deviation in encoded values. Base 0
+  Exposure = 68,      // 1: stops, by which all light is multiplied. Base 0
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -1119,6 +1130,23 @@ table Camera {
   frame_distance:double = 20 (id: 1);
 }
 
+/// What the camera's lens, its film and the developing do to the whole picture (docs/doperpowers/specs/
+/// 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Exposure, and it
+/// states no other. It draws nothing. A composition has one at most, which Composition.finish names, a root or directly
+/// under the root of all; it holds nothing (FINISH_INVALID).
+///
+/// Its values are those at the frame's own instant, whatever the shutter, and those at the middle of the shutter in a frame
+/// with a layer in the world, as all else there. In this order: Exposure, on the light of 3D before its look and on what is
+/// drawn, the background with it, as light; bloom and halation; contrast, saturation and the tints; Composition.effects; the
+/// grain. All but what is fixed to the frame, which is laid over the finished picture (`over`).
+table FrameFinish {
+  /// The nodes whose flat drawings, with those under them, are fixed to the frame, in order, each once: outside the view
+  /// group and no other's child. Those that are painted after all that isn't lie over the finished picture, and the rest
+  /// under it. Each blends by Normal or Plus (FINISH_UNSUPPORTED). So does a layer while the entry of its that holds is
+  /// Stands.Fixed, and it is not named here.
+  over:[uint] (id: 0);
+}
+
 /// A field of another kind than the light's holds its default.
 table Light {
   kind:LightKind (id: 0);
@@ -1218,7 +1246,7 @@ union NodeKind {
   Group, Path2D, Text, Equation, FlexContainer, GridContainer, Surface, Camera, Light,
   SubdivMesh, VolumeField, PointSplatCloud, ImplicitExpr, Sliced4D, SpaceDescriptor, AudioStemNode,
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
-  Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
+  Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh, FrameFinish,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -1790,6 +1818,8 @@ table Composition {
   effects:[uint] (id: 14);
   /// What the scene's Column leaves read, by their `index`.
   column_reads:[ColumnRead] (id: 15);
+  /// The scene's FrameFinish node; 0xFFFFFFFF for none.
+  finish:uint = 4294967295 (id: 16);
 }
 
 /// A resource of the package. Its bytes live in the container; `hash` is their

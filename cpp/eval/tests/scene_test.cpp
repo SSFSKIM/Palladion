@@ -2147,6 +2147,9 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   using V = S::PathVerb;
   const auto pressed = s.path(0, path_data({V::MoveTo, V::LineTo, V::LineTo}, {0, 0, 1, 0, 1, 1}, {0.5f, 1, 0.25f}));
   s.base(pressed, P::TrimEnd, constant({0.75}));  // cut, so its points are the frame's
+  const auto finish = s.picture_finish({pressed});
+  s.base(finish, P::Bloom, constant({0.25}));
+  s.base(finish, P::Grain, constant({0.01}));  // so that it holds the frame's time
   s.pkg->composition->background = std::make_unique<S::Vec3>(0.1, 0.2, 0.3);
   b = build(s);
   if (!b) return {};

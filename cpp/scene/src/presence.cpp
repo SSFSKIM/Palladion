@@ -468,7 +468,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
     const eval::NodePrep& p = e_.nodes[n];
     const bool screen = p.embedding == S::Embedding::Screen && p.card < 0 && p.kind != S::NodeKind::Surface &&
                         p.kind != S::NodeKind::Light && p.kind != S::NodeKind::Camera &&
-                        !eval::is_shader(p.kind) && !above[n] &&
+                        !eval::is_shader(p.kind) && p.kind != S::NodeKind::FrameFinish && !above[n] &&
                         std::int32_t(n) != e_.camera;
     if (!screen) {
       need[j] = all;

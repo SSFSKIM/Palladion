@@ -130,6 +130,29 @@ TEST(SceneWorld, AnOpenShutterGivesThreeMapsAndOneInstantOfEverythingElse) {
   EXPECT_EQ(rest->world[1].seen.size(), 1u) << "nothing moves";
 }
 
+// Under a finish a layer lies over it while it is fixed to the frame, and under it before; a frame with a world has its
+// finish as it is in the middle of the shutter.
+TEST(SceneWorld, WhatALayerIsUnderAFinish) {
+  World w;
+  w.square(w.view);
+  const auto l = w.layer(10);
+  w.square(l);
+  w.entry(l, S::Stands::Fixed, w.span(12, 6), true);
+  w.choose(l, 12, 2);
+  w.s.tween(w.s.picture_finish({}), P::Bloom, w.span(0, 24), constant({0}), constant({0.75}));
+  const Opened o = opened(w, 24);
+  const auto before = described(o, 8, 4), after = described(o, 16, 4);
+  if (!before || !after) return;
+  EXPECT_TRUE(before->above_white && after->above_white);
+  ASSERT_TRUE(before->finish && after->finish);
+  EXPECT_FLOAT_EQ(before->finish->bloom, 8.25f / 32);
+  EXPECT_FALSE(before->finish->fixed);
+  EXPECT_FLOAT_EQ(after->finish->bloom, 16.0f / 32);
+  ASSERT_TRUE(after->finish->fixed);
+  EXPECT_EQ(after->finish->fixed->draws.size(), 1u);
+  EXPECT_EQ(after->overlay[0]->draws.size(), 1u);
+}
+
 TEST(SceneWorld, ALayerPassesBetweenItsWaysOnAFrame) {
   World w;
   const auto l = w.layer(10);
@@ -387,7 +410,7 @@ TEST(SceneWorld, AnyTreeWithLayersIsTheEvaluatorsOwn) {
         }
         const auto d = w.square(parent, pick(2) ? 0.1 : 0);
         if (!still) moving(d);
-        if (pick(4) == 0) s.base(d, P::Brightness, constant({bright ? real(0, 5) : real(0, 1)}));
+        if (pick(4) == 0) s.base(d, P::Brightness, constant({bright || seed % 3 == 0 ? real(0, 5) : real(0, 1)}));
       }
     };
     for (int n = 0; n < 5; ++n) {
@@ -419,6 +442,7 @@ TEST(SceneWorld, AnyTreeWithLayersIsTheEvaluatorsOwn) {
         w.choose(g, 1 + pick(18), 1 + pick(entries));
       fill(g, stands);
     }
+    if (seed % 3 == 0) s.tween(s.picture_finish({}), P::Bloom, w.span(2, 20), constant({0}), constant({1}));
     w.span.finish(kLength);
     const auto b = build(s);
     ASSERT_TRUE(b) << seed;

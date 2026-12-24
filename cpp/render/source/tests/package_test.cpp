@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <future>
+#include <map>
 #include <mutex>
 #include <numeric>
 #include <set>
@@ -18,6 +19,7 @@
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/engine.h"
+#include "palladion/render/loop/finish.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/overlay2d/frame_data.h"
@@ -25,6 +27,7 @@
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
 #include "scene_build.h"
@@ -618,7 +621,7 @@ TEST_F(PackageTest, OnlyAWorldsOwnSceneReadsKeptPicturesForIt) {
   loop::Engine engine(*device, {});
   Parts parts;
   parts.overlay = "coverage2d";
-  const auto usual = make_registry(gpu::DeviceClass::VulkanCore, parts), more = add_world(*usual);
+  const auto usual = add_finish(*make_registry(gpu::DeviceClass::VulkanCore, parts)), more = add_world(*usual);  // its picture may pass white
   const auto world = std::make_shared<SceneWorkers>(moving_layer(true)), flat = std::make_shared<SceneWorkers>(moving_layer(false));
   ASSERT_TRUE(world->brought.world);
   ASSERT_FALSE(flat->brought.world);
@@ -662,7 +665,7 @@ TEST_F(PackageTest, OnAMacAFrameWithALayerInTheWorldIsRefusedByNameAndTheOthersA
   loop::Engine engine(*device, {});
   Parts parts;
   parts.overlay = "coverage2d";
-  const auto registry = make_registry(gpu::DeviceClass::AppleTile, parts);
+  const auto registry = add_finish(*make_registry(gpu::DeviceClass::AppleTile, parts));
   const auto shared = std::make_shared<SceneWorkers>(moving_layer(true));
   PackageSource source(shared, {4, 6}, registry, make_preset("preview", *registry, *device), engine.residents());
   EXPECT_EQ(source.describe(0, 0)->refusal, "");
@@ -819,7 +822,8 @@ std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<co
                                                               std::vector<std::int64_t> frames, const Asked& o = {}) {
   Parts parts;
   parts.overlay = o.overlay;
-  const auto registry = make_registry(o.cls, parts);
+  auto registry = make_registry(o.cls, parts);
+  if (scene->may_finish()) registry = add_finish(*registry);
   auto input = graph::builtin_preset("preview", *registry).value();
   input.settings->shutter_steps = o.steps;
   std::string why;
@@ -834,13 +838,80 @@ std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<co
                        {{graph::OutputKind::Rgba8}, false, o.ids}, ViewBounds::Whole, Positions::Frames, {}, o.kept);
   std::vector<std::shared_ptr<const loop::Described>> out;
   for (std::uint32_t pos = 0; pos < count; ++pos) {
-    // A frame that holds a mesh needs the engine and the device to let go of it: each keeps them for as long.
+    // A frame that holds a mesh needs the engine and the device to let go of it, and its graph the registry: each keeps them
+    // for as long.
     auto frame = source.describe(0, pos);
     const loop::Described* at = frame.get();
-    out.emplace_back(at, [engine, frame = std::move(frame)](const loop::Described*) mutable { frame.reset(); });
+    out.emplace_back(at, [engine, registry, frame = std::move(frame)](const loop::Described*) mutable { frame.reset(); });
     EXPECT_TRUE(out.back()->refusal.empty()) << out.back()->refusal;
   }
   return out;
+}
+
+// A finish in a frame's graph: over the composite, with what is fixed to the frame over it, which the 2D nodes draw as they draw
+// the overlay. Before it begins, the frame is that of the scene without one.
+TEST_F(PackageTest, AFinishStandsOverTheCompositeAndUnderWhatIsFixedToTheFrame) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  const auto shot = [](bool mesh, bool finish) {
+    eval::test::Package p;
+    const auto fades = p.frames(4);
+    p.t().root = p.seq({p.frames(2), fades, p.frames(6)});
+    const auto view = p.group();
+    p.pkg->composition->view_group = view;
+    if (mesh) p.camera(), p.mesh(0);
+    p.base(p.path(view, eval::test::unit_square()), P::StrokeWidth, constant({.1}));
+    const auto caption = p.path(0, eval::test::unit_square());
+    p.base(caption, P::StrokeWidth, constant({.2}));
+    if (finish) {
+      const auto f = p.picture_finish({caption});
+      p.tween(f, P::Exposure, fades, constant({0}), constant({-1}));
+      p.tween(f, P::Halation, fades, constant({0}), constant({.1}));
+    }
+    auto package = eval::test::build(p);
+    ir::Diagnostics diag;
+    return package ? scene::OpenedScene::open(std::move(package->file), diag) : nullptr;
+  };
+  for (const bool mesh : {false, true})
+    for (const char* overlay : {overlay2d::kGroup, coverage2d::kGroup})
+      for (const std::uint32_t steps : {1u, 8u}) {
+        SCOPED_TRACE(std::string(overlay) + (mesh ? ", 3D, " : ", flat, ") + std::to_string(steps) + " steps");
+        const auto scene = shot(mesh, true), bare = shot(mesh, false);
+        ASSERT_TRUE(scene && bare);
+        const Asked with{.overlay = overlay, .steps = steps};
+        const auto f = described(scene, {0, 8}, with), plain = described(bare, {0}, with);
+        ASSERT_TRUE(f[0]->graph && f[1]->graph && plain[0]->graph);
+        EXPECT_EQ(f[0]->frameKey, plain[0]->frameKey);
+        const auto& d = *f[1]->contexts[0]->description;
+        ASSERT_TRUE(d.finish && d.finish->fixed);
+        EXPECT_EQ(d.finish->fixed->draws.size(), d.overlay.at(0)->draws.size());
+        std::map<std::string, std::vector<const graph::Node*>> nodes;
+        for (const graph::Node& n : f[1]->graph->nodes()) nodes[n.kind->id].push_back(&n);
+        EXPECT_EQ(nodes[loop::kFinish].size(), 1u);
+        // The glow of a frame with 3D starts from a view and the overlay over it, a flat one's from the picture.
+        EXPECT_EQ(nodes[loop::kFinishSource].size(), mesh ? 0u : 1u);
+        ASSERT_EQ(nodes[view3d::kGlowLight].size(), mesh ? 1u : 0u);
+        if (mesh) {
+          const graph::Node& glow = *nodes[view3d::kGlowLight][0];
+          EXPECT_EQ(std::ranges::count_if(glow.inputs, [](const auto& port) { return port.at(0).from != graph::Input::From::Absent; }), 2);
+          EXPECT_EQ(glow.params[1].f[0], .5f);
+        }
+        EXPECT_EQ(nodes["engine.overlay2d"].size(), 2u);
+        ASSERT_EQ(nodes["engine.composite"].size(), 1u);
+        EXPECT_EQ(graph::look_exposure(nodes["engine.composite"][0]->params[2].u), mesh ? .5f : 1.f);  // only a look sees it
+        const auto& made = f[1]->contexts[0]->producers;
+        for (const ir::Hash& step : {d.overlay[0]->hash, d.finish->fixed->hash}) {
+          if (made.coverage) {
+            const auto* drawn = made.coverage->build(step, *f[1]->contexts[0]);
+            EXPECT_TRUE(drawn && drawn->error.empty() && !drawn->lists.tiles.empty());
+            const auto* front = made.coverage->front(step, *f[1]->contexts[0]);
+            EXPECT_TRUE(front && front->upload.refusal.empty());
+          } else {
+            const auto* drawn = made.overlay->build(step, d.view->frame_size, *f[1]->contexts[0]);
+            EXPECT_TRUE(drawn && drawn->error.empty() && drawn->words);
+          }
+        }
+      }
 }
 
 // Where the GPU has a 3D view to draw, the CPU keeps the light steps.
