@@ -683,6 +683,22 @@ void count_draw(U vertices) {
     counts->view_triangles += vertices / 3;
   }
 }
+}  // namespace
+// Trial (scratch/3d-edges): what the raster of one view draws. On llvmpipe an address is a pointer of the process.
+namespace trial {
+Solids* solids = nullptr;
+void Solids::frame(const FrameData& f, std::uint32_t k) {
+  const auto& v = f.view3d;
+  width = f.width, height = f.height;
+  step = v.steps.at(k);
+  step.band[1] = v.lights;
+  records.assign(v.records.begin() + std::ptrdiff_t(k) * v.record_count, v.records.begin() + std::ptrdiff_t(k + 1) * v.record_count);
+  double_sided = v.double_sided;
+  cards = std::uint32_t(v.cards.size());
+  look = f.source->view ? std::uint32_t(f.source->view->look) : 0;
+}
+}  // namespace trial
+namespace {
 // The meshes and the surfaces of `draws`, the surfaces' products being the pass's uses from `first` on (use_surfaces).
 // False where a mesh cannot be pinned: the recording is refused and the pass is not ended.
 bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline, abi::Raster push, const FrameData& f,
@@ -708,6 +724,7 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
       push.indices = pin.address + mesh.index_offset;
     }
     const U indices = f.index_count(draw);
+    if (trial::solids) trial::solids->draws.push_back({draw, indices, push.vertices, push.indices, bool(v.records[std::size_t(k) * v.record_count + draw].meta[0] & kFlagTranslucent)}), trial::solids->frame(f, k);
     // Trial (scratch/old-bytes): the raster's own culling (1 the front faces, 2 the back ones, as Vulkan has them).
     // PLD_CULL=2 also culls what is declared two-sided: a wrong picture, whose time bounds what knowing closed meshes brings.
     static const int cull = std::getenv("PLD_CULL") ? std::atoi(std::getenv("PLD_CULL")) : 0;

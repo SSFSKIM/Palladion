@@ -48,6 +48,24 @@ struct FrameData final {
   TriangleIds ids_;
 };
 
+// Trial (scratch/3d-edges): what the raster of one view draws, for a study off the GPU.
+namespace trial {
+struct Solids {
+  struct Draw {
+    std::uint32_t draw, indices;
+    std::uint64_t vertices, triangles;
+    bool translucent;
+  };
+  std::vector<Draw> draws;
+  std::uint32_t width = 0, height = 0, cards = 0, look = 0;
+  StepUniforms step{};
+  std::vector<DrawRecord> records;
+  std::vector<std::uint8_t> double_sided;
+  void frame(const FrameData&, std::uint32_t k);
+};
+extern Solids* solids;  // where a view's raster is told, or none
+}  // namespace trial
+
 // Optional bounds for restricted composition. Same draws, every shutter step.
 regions::Footprint footprint(std::shared_ptr<const FrameData>);
 
