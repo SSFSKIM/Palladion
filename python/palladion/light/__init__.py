@@ -16,6 +16,8 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import Form as FormNode
 from palladion.core import FormLamp, FormLight, FormPaint, FormPiece, GradientStop, ImagePaint, PaintUse, Path, StopList
+from palladion.core.nodes import Morph
+from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr
 from palladion.geometry.arc import Dot
 from palladion.mobject.effects import _number, _one_color
@@ -297,6 +299,11 @@ def settle(scene) -> None:
         nodes.append(n := stack.pop())
         stack.extend(n.children)
     on, kept = {id(n) for n in nodes}, []
+    lit_nodes = {id(n) for n in nodes if any(isinstance(c, FormPaint) for c in n.children)}
+    for node in nodes if lit_nodes else ():
+        if isinstance(node, Morph) and any(id(n) in lit_nodes for n in (node.source, node.target)):
+            raise SceneInvalid("a shape with light on it does not turn into another yet, for its form would have to: fade from one to "
+                               "the other, `P.FadeOut(a)` and `P.FadeIn(b)`, or take the light off, `a.set_light(None)`", node.site)
     for node in nodes:
         paint = next((c for c in node.children if isinstance(c, FormPaint)), None)
         if paint is None:

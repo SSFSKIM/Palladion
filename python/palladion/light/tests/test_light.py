@@ -108,6 +108,12 @@ def test_what_has_no_light_is_said() -> None:
         P.Text("a").set_light(lamp)
     with pytest.raises(NotImplementedError, match="fox.light.more"):
         P.Square().animate.set_light(lamp)
+    for turn in (P.Transform, P.ReplacementTransform):
+        scene, a = P.Scene(), P.Square(fill_opacity=1).set_light(lamp)
+        scene.add(a)
+        scene.play(turn(a, P.Circle(1)))
+        with pytest.raises(Exception, match="does not turn into another yet"):
+            scene.to_wire()
     scene, two = P.Scene(), P.Square(fill_opacity=1, fill_color=P.LinearGradient(P.RED, P.BLUE))
     scene.add(two.set_light(lamp))
     with pytest.warns(UserWarning, match="keep their gradient"):
