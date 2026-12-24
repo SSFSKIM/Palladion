@@ -344,6 +344,7 @@ def mean_light(pixels: np.ndarray, alpha: bool, cut: float = 0.0) -> np.ndarray:
 
 
 def _mean_color(start: _Start, n: N.Surface) -> np.ndarray:
+    """What the surface sends on of the light on it, for each colour: at most all, also of one stated brighter than that."""
     share = 0.0 if n.color_by is None else min(max(float(start.component(n, N.P.ColorByShare, 0)), 0.0), 1.0)
     mean = np.zeros(3)
     if share < 1:
@@ -354,7 +355,7 @@ def _mean_color(start: _Start, n: N.Surface) -> np.ndarray:
     if share > 0:
         stops = np.array([c for c, _ in n.color_by.stops])
         mean = mean + share * np.where(stops <= 0.04045, stops / 12.92, ((stops + 0.055) / 1.055) ** 2.4).mean(axis=0)
-    return mean
+    return np.minimum(mean, 1.0)
 
 
 class _AtPoint(_Start):
