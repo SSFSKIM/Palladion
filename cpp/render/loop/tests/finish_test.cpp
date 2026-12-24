@@ -44,6 +44,31 @@ TEST(Finish, AFrameThatAsksForNoneHasNoNodeOfIt) {
   EXPECT_EQ(nodes(f, true, true), 1);
 }
 
+TEST(Finish, ASpreadWithoutItsSmallPictureIsRefusedByName) {
+  // A picture whose form has none, and no node that makes it.
+  const auto registry = test::finish_registry({}, false);
+  GraphBuilder b(*registry);
+  const std::array<float, 2> size{64, 64};
+  Finish f;
+  f.bloom = 0.1f;
+  const NodeRef light = b.add("engine.composite", {Value::f32s(std::array<float, 3>{}), Value::f32s(size), Value::u32(0)}, {{Input::absent()}, {Input::absent()}});
+  const NodeRef shown = add_finish(b, light, std::nullopt, std::nullopt, f, {});
+  b.picture(shown);
+  b.root(RootKind::Output, b.add(output_kind_id(OutputKind::Rgba8), {}, {{Input::of(shown)}}));
+  const BuildResult built = b.build();
+  ASSERT_TRUE(built.graph);
+  std::string why;
+  const auto preset = resolve_preset(*builtin_preset("preview", *registry), *registry, gpu::DeviceClass::VulkanCore, {}, &why);
+  ASSERT_TRUE(preset) << why;
+  std::string said;
+  try {
+    said = lower(canonical(*built.graph).shape, *preset, *registry).error;
+  } catch (const std::exception& e) {
+    said = e.what();
+  }
+  EXPECT_NE(said.find("small picture"), std::string::npos) << said;
+}
+
 TEST(Finish, EverySpreadHasAllOfItsLightAndItsWidth) {
   for (const U height : {97u, 360u, 540u, 720u, 971u, 972u, 1080u, 1440u, 1943u, 1944u, 2160u, 4320u}) {
     const abi::SpreadBlock d = design_spread(height * 16 / 9, height, 1, 1);

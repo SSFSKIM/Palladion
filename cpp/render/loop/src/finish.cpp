@@ -86,6 +86,7 @@ Shape shape_of(bool spreads, bool grains, U first) {
 Shape shape_of(const NodeShape& n, U first) {
   Shape s = shape_of(n.param("spreads")->u != 0, n.param("grains")->u != 0, first);
   s.joined = n.inputs[kPicturePort].at(0).form == kFinishLight;
+  require(!s.spreads || s.joined || n.inputs[kSourcePort].at(0).from != InputShape::From::Absent, "it spreads light, and neither the picture nor a node of its own holds the small picture");
   const auto& fixed = n.inputs[kFixedPort].at(0);
   s.fixed = fixed.from != InputShape::From::Absent;
   s.tiled = fixed.form == regions::kOverlayTiled;
