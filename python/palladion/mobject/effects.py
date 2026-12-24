@@ -702,7 +702,7 @@ class EffectsMixin:
         """The edge `set_edge` gave it."""
         edge = self.__dict__.get("_edge")
         if edge is None:
-            raise ValueError(f"{self!r} has no edge of its own: `set_edge(.3)` gives it one")
+            raise AttributeError(f"{self!r} has no edge of its own: `set_edge(.3)` gives it one")
         return edge
 
     def _set_casts(self, kind: str, given, changes: dict):
