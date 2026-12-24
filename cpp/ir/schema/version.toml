@@ -44,4 +44,4 @@
 # 53: a fill's lean (snapshot.fbs FillLight.lean) and a 3D draw that lets light through wherever it is (Draw.glass).
 # 54: copies of what a node's children draw, one for each row of a table: Copies.
 version = 54
-fingerprint = "e24d1791b70db9bdeabbe8c1e42b7be5731ac57aa812761c13e67ddff63db01b"
+fingerprint = "0c83e994a50e8ddc7a83da62d71bfdd63461cf7712b6421f96635f89588de050"

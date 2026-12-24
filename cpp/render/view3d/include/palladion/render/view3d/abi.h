@@ -32,8 +32,8 @@ struct Raster {
   std::uint32_t first, bits;
   std::uint64_t glyphs, curves, words;
   std::uint64_t heads, counter, nodes;
-  std::uint64_t shaded;  // of a build whose fragments light what is transparent
-  std::uint64_t opaque_depth, opaque_draw, others;
+  std::uint64_t shaded, others;  // the first of a build whose fragments light what is transparent
+  std::uint64_t opaque_depth, opaque_draw;
 };
 static_assert(sizeof(Raster) == 128);
 

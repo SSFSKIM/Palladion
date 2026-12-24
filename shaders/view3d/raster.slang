@@ -17,6 +17,7 @@ struct Raster {
     BumpCounter* counter;
     uint* nodes;
     Shaded* shaded;  // of a build whose fragments light what is transparent (lit_through.slang)
+    Chunk* others;   // of the two that `chunks` may be, the other
 #if defined(VIEW_UNDER) && defined(VIEW_IDS)
     DescriptorHandle<Texture2D<uint2>> nearest;   // in y, one more than each pixel's nearest draw, which is left out; 0: none
 #elif defined(VIEW_UNDER)
@@ -29,7 +30,6 @@ struct Raster {
 #else
     DescriptorHandle<Texture2DMS<uint>> opaqueDraw;  // VIEW_IDS: the triangles' numbers
 #endif
-    Chunk* others;  // of those two the one that `chunks` isn't
 };
 [[vk::push_constant]] ConstantBuffer<Raster> gScene;
 #define gBuild gScene

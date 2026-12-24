@@ -31,8 +31,8 @@
 # draws, materials, cards and what the cards show) is written of its opening, evaluated apart where that differs
 # (worker.cpp State::open, varies.cpp opening_steps); each step's values, the origin and the exposure come from the steps.
 # C5 read (schema 54): a snapshot refuses copies by name, and holds none; what an ancestor's copies vary by is varies.cpp's own.
-frame_snapshot.cpp	d2d27a051f7349eabd4fa2ed79b36acf
-static_path.cpp	56ca6e4f321018e3fa28370f102ba195
+frame_snapshot.cpp	1c9f61495c67379e3f7ea1a12285a86b
+static_path.cpp	8fb08cecbdc7de399834687a7e86beef
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
