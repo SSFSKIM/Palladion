@@ -18,7 +18,7 @@ using namespace palladion::reference;
 namespace {
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 3";
+constexpr const char* kRenderer = "exact-3d 4";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -45,12 +45,9 @@ const char* kUsage =
     "  --fill-reach METRES   how far off a thing darkens the fill (1.2)\n"
     "  --fill-lean G         how far an automatic fill leans against the lamps (0.5; engines before c5/fill-way: 0)\n"
     "  --fill-whole          see-through layers take their whole opacity of the fill, as engines did until 2026-12-24\n"
+    "  --card-paths          each drawing of a card lit by itself, as engines did until c12/card-pictures\n"
     "  --threads N           (half of the processors)\n"
     "  --leave-out A,B       kinds of content to draw the frame without, named in the record:\n";
-
-struct Refused : std::runtime_error {
-  using std::runtime_error::runtime_error;
-};
 
 std::string joined(const std::vector<std::string>& v) {
   std::string s;
@@ -61,7 +58,6 @@ std::string joined(const std::vector<std::string>& v) {
 int run(int argc, char** argv) {
   std::string file, out, look, only;
   std::int64_t frame = -1;
-  std::set<std::string> leave_out;
   bool linear = false, exact = false, held = false;
   int steps = 0, angle = 360, instants = 64;
   std::string surface;
@@ -101,11 +97,12 @@ int run(int argc, char** argv) {
       surface = next();
       if (surface != "matte" && surface != "mirror") throw std::invalid_argument("--surface takes matte or mirror");
     } else if (a == "--fill-whole") choices.fill_whole = true;
+    else if (a == "--card-paths") choices.card_paths = true;
     else if (a == "--leave-out") {
       std::stringstream s(next());
       for (std::string k; std::getline(s, k, ',');) {
         if (!scene::may_leave_out().contains(k)) throw std::invalid_argument("--leave-out does not know '" + k + "'");
-        leave_out.insert(k);
+        choices.leave_out.insert(k);
       }
     } else if (a.starts_with("--") || !file.empty()) throw std::invalid_argument("does not take " + a);
     else file = a;
@@ -138,29 +135,45 @@ int run(int argc, char** argv) {
     return times;
   };
   // Every instant read and made ready; what of it all is told in `told`.
+  struct Instants {
+    std::vector<std::unique_ptr<const scene::Stage>> stages;
+    std::vector<std::shared_ptr<const scene::Over>> overlays;  // one for each, or none, or null where nothing shows
+  };
   scene::Reading told;
   const auto stages_of = [&](int many, const scene::Choices& with) {
     scene::Reader reader(package->container(), *evaluator, with);
     told = {};
     std::vector<scene::World> worlds;
+    Instants all;
     for (const std::int64_t t : times_of(many)) {
       scene::Reading one = reader.at(t, held ? std::optional(opens) : std::nullopt);
       if (!surface.empty()) one.world.surfaces = surface == "matte" ? scene::Surfaces::Matte : scene::Surfaces::Mirror;
       worlds.push_back(std::move(one.world));
-      told.departure = std::max(told.departure, one.departure), told.formulas = one.formulas;
+      all.overlays.push_back(one.overlay);
+      told.departure = std::max(told.departure, one.departure), told.chords = std::max(told.chords, one.chords), told.formulas = one.formulas;
       for (auto& [kind, nodes] : one.undrawn) told.undrawn[kind] = nodes;
     }
     std::string refused;
     for (const auto& [kind, nodes] : told.undrawn)
-      if (!leave_out.contains(kind)) refused += "\n  " + kind + ": " + joined(nodes);
+      if (!choices.leave_out.contains(kind)) refused += "\n  " + kind + ": " + joined(nodes);
     if (!refused.empty()) throw Refused("this frame holds what is not drawn yet:" + refused);
     if (look.empty()) look = worlds[0].look;
     const scene::Trees trees(worlds);
-    std::vector<std::unique_ptr<const scene::Stage>> stages;
-    for (scene::World& w : worlds) stages.push_back(std::make_unique<const scene::Stage>(std::move(w), trees, ask.threads));
-    return stages;
+    for (scene::World& w : worlds) all.stages.push_back(std::make_unique<const scene::Stage>(std::move(w), trees, ask.threads));
+    return all;
   };
-  const auto stages = stages_of(instants, choices);
+  static const struct : scene::Over {
+    scene::Paint mean(int, int) const override { return {}; }
+    double error(int, int) const override { return 0; }
+    double alpha(double, double) const override { return 0; }
+  } nothing;
+  const auto drawn_of = [&](const Instants& all, const scene::Look& view, scene::Ask with) {
+    const auto& o = all.overlays;
+    if (std::any_of(o.begin(), o.end(), [](const auto& p) { return p != nullptr; }))
+      for (std::size_t k = 0; k < (std::equal(o.begin() + 1, o.end(), o.begin()) ? 1 : o.size()); ++k) with.over.push_back(o[k] ? o[k].get() : &nothing);
+    return scene::draw(all.stages, view, with);
+  };
+  const Instants all = stages_of(instants, choices);
   scene::Reading reading = std::move(told);
   if (choices.grid && reading.formulas) reading.undrawn["formula-between-samples"];
   if (surface == "matte") reading.undrawn["gloss"];
@@ -168,7 +181,8 @@ int run(int argc, char** argv) {
   const std::size_t pixels = std::size_t(ask.width) * std::size_t(ask.height);
   if (!only.empty()) ask.only = read_raw_u8(only, ask.width, ask.height, 1).v;
   const scene::Look view(look, PALLADION_AGX_OCIO);
-  const scene::Picture picture = scene::draw(stages, view, ask);
+  ask.covered = linear;
+  const scene::Picture picture = drawn_of(all, view, ask);
 
   // What more points do not better: every sixteenth pixel again with twice the instants, or a formula's triangles twice as
   // close. The two pictures' own errors are in the change too, so what they alone would make is stated beside it.
@@ -182,7 +196,7 @@ int run(int argc, char** argv) {
     some.only.assign(pixels, 0);
     std::size_t n = 0;
     for (std::size_t i = 0; i < pixels; ++i) some.only[i] = scene::mix(i ^ 0x51) % 16 == 0 && (ask.only.empty() || ask.only[i]);
-    const scene::Picture p = scene::draw(stages_of(many, with), view, some);
+    const scene::Picture p = drawn_of(stages_of(many, with), view, some);
     Change c{name};
     for (std::size_t i = 0; i < pixels * 3; ++i) {
       const double off = (double(p.value[i]) - picture.value[i]) * 255;
@@ -231,7 +245,7 @@ int run(int argc, char** argv) {
   if (exact) j.kv("shutter", "exact").kv("angle", angle).kv("instants", instants);
   else if (steps > 1) j.key("shutter").obj().kv("steps", steps).kv("angle", angle).end();
   else j.key("shutter").obj().kv("steps", 1).end();
-  j.kv("look", view.name()).kv("held_at_opening", held || stages.size() == 1).kv("renderer", kRenderer);
+  j.kv("look", view.name()).kv("held_at_opening", held || all.stages.size() == 1).kv("renderer", kRenderer);
   j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole);
   j.kv("seed", (unsigned long long)ask.seed).kv("tolerance", ask.tolerance).kv("samples_times", int(ask.times));
   j.key("samples").obj().kv("min", drawn ? int(fewest) : 0).kv("mean", drawn ? points / double(drawn) : 0).kv("max", int(highest)).end();
@@ -240,6 +254,8 @@ int run(int argc, char** argv) {
   for (const Change& c : changes) j.kv(c.name, c.rms).kv(c.name + "_largest", c.largest).kv(c.name + "_noise", c.noise);
   j.end();
   j.kv("formula_surfaces", reading.formulas).kv("formula_departure_pixels", reading.departure).kv("formula_finer", choices.finer);
+  j.kv("overlay", std::any_of(all.overlays.begin(), all.overlays.end(), [](const auto& p) { return p != nullptr; }));
+  j.kv("cards", all.stages[0]->world().cards.size()).kv("card_paths", choices.card_paths).kv("card_chords_pixels", reading.chords);
   j.key("left_out").obj();
   for (const auto& [kind, nodes] : reading.undrawn) j.kv(kind, nodes.size());
   j.end();

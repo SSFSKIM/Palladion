@@ -35,7 +35,7 @@ Vec backdrop(const Sums& s, double points, const Look& look) {
 }
 
 /// A class's light under its overlay: laid in encoded values over the light that it leaves open (root I4).
-Vec laid(const Tally& t, double points, const Look& look, const Over::Paint& paint) {
+Vec laid(const Tally& t, double points, const Look& look, const Paint& paint) {
   const auto decoded = [&](double o, double b) { return decode(o + (1 - paint.alpha) * encode(b)); };
   if (paint.alpha == 0 && paint.color == Vec{}) return backdrop(t.all, points, look);
   if (paint.alpha == 1) return decode(paint.color);
@@ -47,7 +47,7 @@ Vec laid(const Tally& t, double points, const Look& look, const Over::Paint& pai
 struct Classes {
   std::vector<std::uint32_t> of;     // by instant; empty: all in one
   std::vector<double> share{1};      // of the shutter
-  std::vector<Over::Paint> paint{{}};
+  std::vector<Paint> paint{{}};
 };
 
 /// A round of a pixel's points: for each batch and class, their sums and how many they are.
@@ -144,6 +144,10 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
         const Point point(mix(pixel + b), i);
         const Pair p = point.pair(0);
         const std::size_t k = instant(point), c = b * classes.share.size() + (classes.of.empty() ? 0 : classes.of[k]);
+        if (!ask.covered && classes.paint[c % classes.share.size()].alpha == 1) {
+          ++to_round.points[c];  // whatever is behind it
+          continue;
+        }
         const Stage::Seen seen = instants[k]->see((x + p.a) / w, (y + p.b) / h, aspect, point, search);
         ++to_round.points[c];
         if (const Over* o = over(k)) to_round.tally[c].add(seen, o->alpha(x + p.a, y + p.b));
@@ -211,8 +215,9 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
     for (int x = 0; x < w; ++x) {
       if (!near_wanted(x, y)) continue;
       const Bend bend = bend_of(x, y);
-      const std::uint32_t many = ways[at(x, y)] = ways_of(x, y, bend);
       const Classes classes = classes_of(x, y);
+      const bool hidden = !ask.covered && std::all_of(classes.paint.begin(), classes.paint.end(), [](const Paint& p) { return p.alpha == 1; });
+      const std::uint32_t many = ways[at(x, y)] = hidden ? 1 : ways_of(x, y, bend);
       Round round(classes.share.size());
       std::uint32_t n = 0;
       // Where the overlay changes, every class has points in every batch.

@@ -69,6 +69,29 @@ struct Body {
   bool double_sided = false, casts_shadows = true;
 };
 
+/// 2D at a point: sRGB-encoded, premultiplied.
+struct Paint {
+  Vec color;
+  double alpha = 0;
+};
+
+/// 2D drawings on a plane, mixed into one picture as they are flat.
+class Sheet {
+ public:
+  virtual ~Sheet() = default;
+  virtual Paint at(double x, double y) const = 0;
+};
+
+/// A sheet in the world, in the plane z = 0 of its own space. In no light's way.
+struct Card {
+  std::string name;
+  std::uint32_t node = 0;
+  std::shared_ptr<const Sheet> sheet;
+  std::array<double, 4> box{};  // the lowest x and y and the highest that it may cover
+  Place place;
+  bool display_referred = false;  // unlit; else paper: roughness 1, both sides, no metal
+};
+
 struct Lamp {
   enum class Kind : std::uint8_t { Sun, Panel } kind = Kind::Sun;
   std::string name;
@@ -114,6 +137,7 @@ enum class Surfaces : std::uint8_t {
 struct World {
   Surfaces surfaces = Surfaces::Defined;
   std::vector<Body> bodies;
+  std::vector<Card> cards;
   std::vector<Lamp> lamps;
   Sky sky;
   Fill fill;
@@ -173,6 +197,9 @@ class Stage {
   Vec shade(const Spot& spot, const Point& point, std::uint32_t pair, const Search& search) const;
   Vec lamp_light(const Spot& spot, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density) const;
   Spot spot(const Meeting& meeting, const Vec& v) const;
+  Spot spot(const Card& card, const Vec& at, const Vec& color, const Vec& v) const;
+  /// The rest of a spot that has its place, normals, colour and lobe.
+  void made_of(Spot& spot, const Vec& shading_normal, const Vec& v, double metalness) const;
   /// What a lamp `reach` away still sends through all that stands before it.
   double open(const Spot& spot, const Vec& way, double reach) const;
   /// What of the sky and of the fill comes along `way`.
@@ -196,6 +223,7 @@ class Stage {
   };
   std::vector<Mover> movers_;
   std::vector<std::shared_ptr<const Lobe>> lobes_;  // by body
+  std::shared_ptr<const Lobe> paper_;               // the cards'
   std::vector<double> grain_;                       // by body: how far off a formula's triangles may meet its own points
   bool skylit_ = false, filled_ = false;
 };

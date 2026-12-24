@@ -5,11 +5,14 @@
 #include <thread>
 
 #include "palladion/eval/expr_program.h"
+#include "palladion/reference/overlay.h"
+#include "palladion/reference/scene_picture.h"
 
 namespace palladion::reference::scene {
 namespace {
 
 using schema::PropertyId;
+using Drawing = reference::Picture;  // of 2D; the other Picture is what a frame comes to
 
 Vec held(const Vec& v, double most) { return {std::clamp(v.x, 0.0, most), std::clamp(v.y, 0.0, most), std::clamp(v.z, 0.0, most)}; }
 Vec vec(const std::array<double, 4>& p) { return {p[0], p[1], p[2]}; }
@@ -212,13 +215,90 @@ Palette palette_of(const schema::ColorBy& by, double share, const schema::SceneP
   return p;
 }
 
+/// A view's overlay. The threads are for what is found of it once.
+class Laid : public Over {
+ public:
+  Laid(Drawing picture, int threads) : overlay_(std::move(picture), {.tolerance_codes = 0.05, .threads = threads}), image_(overlay_.draw(Ground::Nothing)) {
+    overlay_.nothing(0, 0);
+  }
+  const Drawing& picture() const { return overlay_.picture(); }
+  Paint mean(int x, int y) const override {
+    const double* v = &image_.rgba[at(x, y)];
+    return {{v[0], v[1], v[2]}, v[3] > 1 - 1e-9 ? 1 : v[3]};
+  }
+  double error(int x, int y) const override {
+    const float* e = &image_.error[at(x, y)];
+    return double(std::max({e[0], e[1], e[2]}) + e[3]);
+  }
+  double alpha(double x, double y) const override { return overlay_.alpha(x, y); }
+
+ private:
+  std::size_t at(int x, int y) const { return (std::size_t(y) * std::size_t(image_.width) + std::size_t(x)) * 4; }
+  Overlay overlay_;
+  OverlayImage image_;
+};
+
+/// A card's picture, by the card's own coordinates.
+class Drawn : public Sheet {
+ public:
+  Drawn(Drawing picture, P2 origin, double scale, int threads) : overlay_(std::move(picture), {.threads = threads}), origin_(origin), scale_(scale) {
+    overlay_.nothing(0, 0);
+  }
+  bool is(const Drawing& picture, P2 origin, double scale) const { return origin == origin_ && scale == scale_ && picture == overlay_.picture(); }
+  Paint at(double x, double y) const override {
+    const Rgba c = overlay_.at(origin_.x + scale_ * x, origin_.y - scale_ * y);
+    return {{c.r, c.g, c.b}, c.a};
+  }
+
+ private:
+  Overlay overlay_;
+  P2 origin_;
+  double scale_;
+};
+
+/// How large a card is seen where it is seen largest: pixels to one of its units. 0: it is not in front of the camera.
+double seen_scale(const reference::Card& card, const Place& place, const Camera& camera, const Choices& choices) {
+  const auto along = [&](std::size_t k, double f) {
+    const double from = (k ? -1 : 1) * (card.box[k] - (k ? card.origin.y : card.origin.x)), to = (k ? -1 : 1) * (card.box[k + 2] - (k ? card.origin.y : card.origin.x));
+    return (from + (to - from) * f) / card.pixels_per_unit;
+  };
+  const double unit = std::max(length(place.x), length(place.y));
+  double in_view = 0, in_front = 0;
+  constexpr int kAcross = 32;
+  for (int i = 0; i <= kAcross; ++i)
+    for (int j = 0; j <= kAcross; ++j) {
+      const Vec to = place.point({along(0, double(i) / kAcross), along(1, double(j) / kAcross), 0}) - camera.place.at;
+      const double depth = -dot(to, camera.place.z), size = camera.height * (camera.perspective ? depth : 1) / 2;
+      if (!(depth >= camera.near) || !(size > 0)) continue;
+      const double pixels = unit * choices.height / (2 * size);
+      in_front = std::max(in_front, pixels);
+      if (std::fabs(dot(to, camera.place.y)) <= 1.1 * size && std::fabs(dot(to, camera.place.x)) <= 1.1 * size * choices.width / choices.height)
+        in_view = std::max(in_view, pixels);
+    }
+  return in_view > 0 ? in_view : in_front;
+}
+
+/// Each draw of a picture in a picture of its own.
+std::vector<Drawing> parted(const Drawing& whole) {
+  if (whole.groups.size() > 1) throw Refused("groups on a card lit path by path");
+  std::vector<Drawing> out;
+  for (Draw d : whole.draws) {
+    Drawing one{.width = whole.width, .height = whole.height, .background = whole.background};
+    const auto take = [&](std::uint32_t& region) { one.regions.push_back(whole.regions[region]), region = std::uint32_t(one.regions.size() - 1); };
+    take(d.region);
+    for (std::uint32_t& c : d.clips) take(c);
+    one.draws = {std::move(d)};
+    out.push_back(std::move(one));
+  }
+  return out;
+}
+
 }  // namespace
 
 const std::map<std::string, std::string>& may_leave_out() {
   static const std::map<std::string, std::string> kinds = {
       {"overlay", "2D over the 3D view"},
       {"card", "2D in the world"},
-      {"see-through", "surfaces that are not opaque"},
       {"surface-lines", "surfaces with lines of constant u and v"},
       {"surface-map", "surfaces with images on them"},
       {"frame-effect", "shaders over the whole frame"},
@@ -240,6 +320,8 @@ struct Reader::Kept {
   eval::EvaluatedScene held;
   std::optional<std::int64_t> held_at;
   std::map<std::uint32_t, Traced> formulas;  // by node, as it was at the last instant read
+  std::map<std::pair<std::uint32_t, std::size_t>, std::shared_ptr<const Drawn>> sheets;  // by node and part of it
+  std::shared_ptr<const Laid> overlay;
 };
 
 Reader::Reader(const ir::Container& package, const eval::SceneEvaluator& evaluator, const Choices& choices)
@@ -267,6 +349,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   if (scene.generated() && scene.generated()->size()) out.undrawn["generated-video"].push_back("the composition's generated clips");
 
   std::vector<std::pair<std::uint32_t, std::size_t>> formulas;  // the node, and which body
+  std::vector<std::string> over, carded;                        // 2D that shows
   if (scene.effects())
     for (const std::uint32_t i : *scene.effects())
       if (now.nodes[i][PropertyId::Visible][0] != 0) out.undrawn["frame-effect"].push_back(name_of(*nodes.Get(i), i));
@@ -314,7 +397,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         if (e.geometry.kind == eval::NodeGeometry::Kind::None || !eval::opacity_shows(e.opacity)) break;
         const bool inked = e.paints || eval::fill_shows(e[PropertyId::FillOpacity][0]) ||
                            eval::stroke_shows(eval::stroke_width(e), e[PropertyId::StrokeOpacity][0]);
-        if (inked) refuse(e.embedding == schema::Embedding::Screen ? "overlay" : "card");
+        if (inked) (e.embedding == schema::Embedding::Screen ? over : carded).push_back(name);
         break;
       }
       case schema::NodeKind::Light: {
@@ -395,6 +478,63 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       default: refuse("node of a kind this renderer does not know");
     }
   }
+  const auto flat = [&](const char* kind, const std::vector<std::string>& shown, auto&& take) {
+    if (shown.empty()) return;
+    if (choices.leave_out.contains(kind)) {
+      out.undrawn[kind] = shown;
+      return;
+    }
+    try {
+      take();
+    } catch (const Refused& e) {
+      out.undrawn[kind].push_back(e.what());
+    }
+  };
+  flat("overlay", over, [&] {
+    Drawing picture = screen_picture(package, evaluator, now, choices.width, choices.height);
+    if (picture.draws.empty()) return;
+    if (!kept_->overlay || !(kept_->overlay->picture() == picture)) kept_->overlay = std::make_shared<const Laid>(std::move(picture), choices.threads);
+    out.overlay = kept_->overlay;
+  });
+  flat("card", carded, [&] {
+    if (!has_camera) throw std::runtime_error("a scene with cards and no camera");
+    const eval::EvaluatedScene& drawings = opening ? kept_->held : now;
+    // Their boxes tell how large each is seen; then each is drawn four times as large, so that its chords cannot show.
+    std::map<double, std::vector<std::uint32_t>> scales;
+    for (const reference::Card& c : cards(package, evaluator, drawings, 1)) {
+      const double seen = seen_scale(c, Place::of(now.nodes[c.node].world), world.camera, choices);
+      if (!(seen > 0) || !std::isfinite(seen)) continue;
+      const double size = std::max(c.box[2] - c.box[0], c.box[3] - c.box[1]) + 1;
+      const double scale = std::exp2(std::min(std::ceil(std::log2(4 * seen)), std::floor(std::log2(8192 / size))));
+      scales[scale].push_back(c.node);
+      out.chords = std::max(out.chords, 0.0005 * seen / scale);
+    }
+    std::map<std::pair<std::uint32_t, std::size_t>, std::shared_ptr<const Drawn>> sheets;
+    std::map<std::uint32_t, std::vector<scene::Card>> found;
+    for (const auto& [scale, these] : scales)
+      for (reference::Card& c : cards(package, evaluator, drawings, scale)) {
+        if (std::find(these.begin(), these.end(), c.node) == these.end()) continue;
+        std::vector<Drawing> parts;
+        if (choices.card_paths) parts = parted(c.picture);
+        else parts.push_back(std::move(c.picture));
+        for (std::size_t k = 0; k < parts.size(); ++k) {
+          const std::pair key{c.node, k};
+          const auto before = kept_->sheets.find(key);
+          sheets[key] = before != kept_->sheets.end() && before->second->is(parts[k], c.origin, scale)
+                            ? before->second
+                            : std::make_shared<const Drawn>(std::move(parts[k]), c.origin, scale, choices.threads);
+          found[c.node].push_back({.name = name_of(*nodes.Get(c.node), c.node),
+                                   .node = c.node,
+                                   .sheet = sheets[key],
+                                   .box = {(c.box[0] - c.origin.x) / scale, (c.origin.y - c.box[3]) / scale, (c.box[2] - c.origin.x) / scale,
+                                           (c.origin.y - c.box[1]) / scale},
+                                   .place = Place::of(now.nodes[c.node].world),
+                                   .display_referred = c.display_referred});
+        }
+      }
+    kept_->sheets = std::move(sheets);
+    for (auto& [node, some] : found) world.cards.insert(world.cards.end(), some.begin(), some.end());
+  });
   if (!has_camera && !world.bodies.empty()) throw std::runtime_error("a scene with surfaces and no camera");
   for (const auto& [node, at] : formulas) {
     const schema::Surface& surface = *nodes.Get(node)->kind_as_Surface();

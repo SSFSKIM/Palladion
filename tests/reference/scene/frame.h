@@ -16,12 +16,9 @@ inline constexpr int kBatches = 16;
 /// 2D over the view at one instant, as root I4 lays it: sRGB-encoded, premultiplied.
 class Over {
  public:
-  struct Paint {
-    Vec color;
-    double alpha = 0;
-  };
   virtual ~Over() = default;
-  /// The mean over a pixel's square of the exact composite, and its bound in codes.
+  /// The mean over a pixel's square of the exact composite, and its bound in codes. Where its alpha is 1 it is so at
+  /// every point.
   virtual Paint mean(int x, int y) const = 0;
   virtual double error(int x, int y) const = 0;
   /// The alpha at a point of the picture, in pixels.
@@ -42,6 +39,7 @@ struct Ask {
   std::uint32_t times = 1;          // as many points as were found to be needed, times this
   std::vector<std::uint8_t> only;   // one for each pixel, or empty: the pixels to draw where not all
   int threads = 1;
+  bool covered = false;             // the radiance also of pixels that `over` covers whole
   std::vector<const Over*> over;    // what lies over the view at each instant (one may serve several), or empty
 };
 

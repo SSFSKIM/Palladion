@@ -9,8 +9,8 @@
 #include <vector>
 
 #include "palladion/eval/scene.h"
+#include "frame.h"
 #include "palladion/ir/container.h"
-#include "world.h"
 
 namespace palladion::reference::scene {
 
@@ -21,6 +21,10 @@ struct Reading {
   /// Of the formula surfaces: how far their triangles lie from them at the most, in pixels; and how many there are.
   double departure = 0;
   std::size_t formulas = 0;
+  /// The 2D over the view, or none; the same one as an instant before that shows the same.
+  std::shared_ptr<const Over> overlay;
+  /// Of the cards: how far the chords of their curves lie from them at the most, in pixels.
+  double chords = 0;
 };
 
 struct Choices {
@@ -32,6 +36,11 @@ struct Choices {
   // What the frame is drawn at: how fine a formula's triangles must be.
   int width = 0, height = 0;
   int threads = 1;
+  /// Kinds that are neither drawn nor looked into, only named: may_leave_out's.
+  std::set<std::string> leave_out;
+  /// Each drawing of a card as a sheet by itself, lit alone and laid on those below it as light, as engines did until
+  /// c12/card-pictures.
+  bool card_paths = false;
 };
 
 /// Reads the instants of a frame, and gives them the shapes they have in common.
@@ -40,8 +49,8 @@ class Reader {
   /// All three outlive it.
   Reader(const ir::Container& package, const eval::SceneEvaluator& evaluator, const Choices& choices);
   ~Reader();
-  /// With `opening`, what the engine holds over a frame's shutter is as it was then: the exposure, and the surfaces'
-  /// materials and opacities.
+  /// With `opening`, what the engine holds over a frame's shutter is as it was then: the exposure, the surfaces'
+  /// materials and opacities, and the cards' drawings.
   Reading at(std::int64_t flicks, std::optional<std::int64_t> opening = {});
 
  private:
