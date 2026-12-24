@@ -39,7 +39,7 @@ import contextlib
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 from fractions import Fraction
-from functools import cached_property, cmp_to_key
+from functools import cached_property, cmp_to_key, partial
 
 from palladion import expr as X
 from palladion.core import FROM_CURRENT, Node, Shader
@@ -1978,7 +1978,7 @@ class Compiler(PresenceMixin):
         if c.tween is not None and not relative and not inside:
             start, end, rate = c.tween
             clip = node.tween(c.prop, start=start, to=end, during=interval, release=release, site=site,
-                              rate=None if rate is None else lambda p: rated(rate, p))
+                              rate=None if rate is None else partial(rated, rate))
             self._exprs(clip)
             if not release and c.prop in TRANSFORM:
                 self.moves.record(self, c, interval, clip, lambda p, *cur: tuple(c.value(p, cur)))

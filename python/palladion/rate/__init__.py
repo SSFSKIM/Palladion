@@ -19,6 +19,8 @@ from __future__ import annotations
 import math
 import sys
 from functools import wraps
+from types import FunctionType
+from weakref import WeakSet
 
 import numpy as np
 
@@ -62,6 +64,23 @@ def _clip(v, lo, hi):
     if _is(v):
         return X.minimum(X.maximum(v, lo), hi)
     return min(max(v, lo), hi)
+
+
+_PURE: WeakSet = WeakSet()  # this module's rate functions, and what they return of one another
+
+
+def _is_pure(rate) -> bool:
+    """Whether `rate(t)` is known to say the same whenever it is asked: the function itself is one of this module's. An
+    author's may draw a random number, count its calls or read what a play sets, one made by the decorators here or
+    wrapped as one of these included."""
+    return type(rate) is FunctionType and rate in _PURE
+
+
+def _as_pure(result, func, *numbers):
+    """`result`, a function of `func` and `numbers` alone, pure where `func` is."""
+    if _is_pure(func) and all(type(v) in (int, float, np.float64, Expr) for v in numbers):
+        _PURE.add(result)
+    return result
 
 
 def unit_interval(function):
@@ -170,7 +189,7 @@ def not_quite_there(func=smooth, proportion: float = 0.7):
     def result(t, *args, **kwargs):
         return proportion * func(t, *args, **kwargs)
 
-    return result
+    return _as_pure(result, func, proportion)
 
 
 @zero
@@ -196,7 +215,7 @@ def squish_rate_func(func, a: float = 0.4, b: float = 0.6):
                                                      lambda: (t - a) / X.where(same, 1.0, b - a)))
         return X.where(same, a, func(new_t, *args, **kwargs))
 
-    return result
+    return _as_pure(result, func, a, b)
 
 
 @unit_interval
@@ -400,6 +419,8 @@ RATE_FUNCTIONS = (
     "ease_in_back", "ease_out_back", "ease_in_out_back", "ease_in_elastic", "ease_out_elastic",
     "ease_in_out_elastic", "ease_in_bounce", "ease_out_bounce", "ease_in_out_bounce",
 )
+
+_PURE.update(f for name, f in list(globals().items()) if name in RATE_FUNCTIONS and hasattr(f, "__wrapped__"))
 
 # Manim's module name for these, as authors write it (`rate_functions.smooth`): this module.
 rate_functions = sys.modules[__name__]

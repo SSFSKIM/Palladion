@@ -19,7 +19,7 @@ import numpy as np
 from palladion.mobject import spin
 from palladion.rate import linear
 from palladion.theme import constants as C
-from palladion.timeline.animation import Change, moved
+from palladion.timeline.animation import Change, moved, rated
 
 from . import _direct as D
 from ._base import ScoreValue
@@ -116,7 +116,7 @@ class Rotating(_Turn):
     def _shape(self, t):
         """Manim's `Rotating` turns by `rate_func(alpha)` itself: `reverse_rate_function`
         reaches nothing."""
-        return self.rate_func(t)
+        return rated(self.rate_func, t)
 
 
 __all__ = ["Rotate", "Rotating"]

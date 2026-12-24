@@ -20,7 +20,7 @@ out of the plane, a read of the points themselves.
 
 from __future__ import annotations
 
-from palladion.timeline.animation import Change
+from palladion.timeline.animation import Change, rated
 
 from ._base import ManimAnimation
 
@@ -55,7 +55,7 @@ class Recorded(ManimAnimation):
     def _shape(self, t):
         """The progress the recorded edits see at the rate function's argument `t` (a
         member's, lag applied: Manim's `get_sub_alpha`, reversed where it is)."""
-        r = self.rate_func(1 - t if self.reverse_rate_function else t)
+        r = rated(self.rate_func, 1 - t if self.reverse_rate_function else t)
         return 1.0 - r if self.backwards else r
 
     def changes(self) -> list[Change]:

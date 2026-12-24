@@ -55,7 +55,7 @@ from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import guard_score as _guard_score
-from palladion.rate import linear, smooth
+from palladion.rate import _is_pure, linear, smooth
 from palladion.mobject.handle import Mobject, family_nodes, take
 from palladion.core import PLACING, Node
 from palladion.mobject import edits
@@ -79,9 +79,10 @@ def rates_kept():
 
 
 def rated(rate, p):
-    """`rate(p)`: in a compile, traced once for each expression `p`."""
+    """`rate(p)`: in a compile, one of `palladion.rate`'s own is traced once for each expression `p`. An author's function
+    is called each time: it may draw a random number, count its calls or read what `changes` set."""
     kept = _RATED[0]
-    if kept is None or type(p) is not Expr:
+    if kept is None or type(p) is not Expr or not _is_pure(rate):
         return rate(p)
     got = kept.get((id(rate), id(p)))
     if got is None:

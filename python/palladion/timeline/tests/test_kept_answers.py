@@ -3,7 +3,9 @@ the scene list and its top nodes, and what a wire of one frame, or of a scene no
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import functools
 import random
 import warnings
 from fractions import Fraction
@@ -12,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 import palladion as P
+from palladion import rate as R
 from palladion.core import Group, Tracker
 from palladion.mobject.handle import Mobject
 from palladion.timeline import compile as C
@@ -314,3 +317,46 @@ def test_a_change_with_another_value_is_what_replace_makes() -> None:
     f = lambda p, cur: (p,)  # noqa: E731
     got, want = c.of(f), dataclasses.replace(c, value=f)
     assert type(got) is type(want) and vars(got) == vars(want) and got is not c and vars(c)["value"] is not f
+
+
+# -- the rate functions --------------------------------------------------------------------------------
+def test_only_this_packages_rate_functions_are_known_to_be_pure() -> None:
+    @functools.wraps(R.smooth)
+    def wrapped(t):
+        return R.smooth(t) * random.random()
+
+    own = [getattr(R, n) for n in R.RATE_FUNCTIONS if n not in ("squish_rate_func", "not_quite_there")]
+    made = [R.squish_rate_func(R.smooth, .1, .5), R.not_quite_there(), R.not_quite_there(R.squish_rate_func(R.linear))]
+    assert all(map(R._is_pure, own + made))
+    theirs = [wrapped, lambda t: t, R.unit_interval(lambda t: t), R.squish_rate_func(wrapped), R.not_quite_there(wrapped),
+              functools.partial(R.smooth, inflection=5), R.squish_rate_func(R.smooth, Fraction(1, 3)), print, None, []]
+    assert not any(map(R._is_pure, theirs))
+
+
+@pytest.mark.usefixtures("needs_solver")
+@pytest.mark.parametrize("play", [
+    lambda g, r: g.animate(rate_func=r).shift(P.RIGHT), lambda g, r: g.animate(rate_func=r, lag_ratio=.2).set_color(P.RED),
+    lambda g, r: P.Indicate(g, rate_func=r), lambda g, r: P.FadeIn(g, rate_func=r, shift=P.UP),
+    lambda g, r: P.Rotating(g, rate_func=r), lambda g, r: P.FadeOut(g, rate_func=r, reverse_rate_function=True, lag_ratio=.1),
+    lambda g, r: P.Create(g, rate_func=r),
+], ids=range(7))
+def test_an_authors_rate_function_is_called_for_each_member(monkeypatch, play) -> None:
+    """One that says something else each time gives each member its own: as often called, and the same wire, as where
+    nothing is shared. One of the package's own is shared, to the same wire."""
+    def made(own):
+        asked = []
+
+        def drawn(t):
+            asked.append(t)
+            return t * (1 + len(asked) / 8)
+
+        s = P.Scene(fps=10)
+        g = P.VGroup(*[P.Square(.2).shift(i * P.RIGHT) for i in range(3)])
+        s.add(g)
+        s.play(play(g, R.smooth if own else drawn))
+        return len(asked), _wire(s)
+
+    kept = [made(own) for own in (False, True)]
+    monkeypatch.setattr(C, "rates_kept", contextlib.nullcontext)
+    assert kept == [made(own) for own in (False, True)]
+    assert kept[0][0] >= 3
