@@ -21,7 +21,7 @@ using enum gpu::Access;
 enum Port : U { Formulas, Seen };
 enum Param : U { View, Scene, Steps, Width, Height, Overlays };
 enum Slot : U { Motions, Chunks = Motions + kViews, Values, Refs, Counts, Over, Given, kRigid,
-                Records = kRigid, Shapes = Records + kViews, ShapeDepth, kAll };
+                Shapes = kRigid, ShapeDepth, kAll };
 enum Pass : U { DrawShapes, Move, Views, ClearCounts, ClearOver, ClearKinds, ClearQueue, Sweep, Clear, Again, Distinct, Sort, Search, Count, Open };
 enum Pipeline : U { CsMoved, CsRefs, CsSweep, CsClear, CsAgain, CsLists, CsKinds, CsSearch, CsCount, CsOpen, DrawShape };
 struct Placed {
@@ -47,8 +47,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool shapes) {
   f.cpu = true;
   f.slots = {{"motions0", Bytes, Stream}, {"motions1", Bytes, Stream}, {"chunks", Bytes, Stream}, {"values", Bytes, Stream}, {"views"}, {"counts"}, {"over"}, {"given"}};
   if (shapes)
-    f.slots.insert(f.slots.end(), {{"records0", Bytes, Stream}, {"records1", Bytes, Stream},
-                                   {"shapes", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4},
+    f.slots.insert(f.slots.end(), {{"shapes", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4},
                                    {"shapes.depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4}});
   const auto own = [](U s, gpu::Access a, U stage) { return UseTemplate{SlotRef::own(s), a, stage}; };
   const auto product = [](U k, gpu::Access a, U stage) { return UseTemplate{out(k), a, stage}; };
@@ -66,8 +65,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool shapes) {
     switch (which) {
       case DrawShapes: {
         PassTemplate p{"", gpu::PassKind::Render, 0, Axis::None,
-                       {own(Shapes, Write, gpu::kStageColorTarget), own(ShapeDepth, Write, gpu::kStageDepthTarget), own(Motions + v, Read, gpu::kStageVertex),
-                        own(Records + v, Read, gpu::kStageVertex)}, {}, {}};
+                       {own(Shapes, Write, gpu::kStageColorTarget), own(ShapeDepth, Write, gpu::kStageDepthTarget), own(Motions + v, Read, gpu::kStageVertex)}, {}, {}};
         shape_uses(p, nodes.front());
         p.cost = Cost{Cost::Fs::fs(8'000'000'000ull), {}, {{"changing", Cost::Fs::fs(9'000'000)}}};
         return p;
@@ -146,7 +144,6 @@ Sizes sizes(const SizeContext& c, bool shapes) {
   s.slots[Over] = 16;
   s.slots[Given] = lists * kGiven * 4;
   if (shapes) {
-    for (U v = 0; v < kViews; ++v) s.slots[Records + v] = std::max<Address>(sizeof(DrawRecord), raster_step::records_bytes(*data.view));
     s.extents[Shapes] = s.extents[ShapeDepth] = {c.width, c.height};
     Address corners = 0;
     for (U draw : data.changing) corners += data.view->index_count(draw);
@@ -162,14 +159,10 @@ std::vector<std::vector<Address>> outputs(const SizeContext& c) {
   return {{(kOpenWords + n) * 4, 0, 0, 0, 0, n * kOwnLists * kList + n * kViews * kList, n * 4, (4 + n) * kKinds * 4}};
 }
 
-void upload(const CpuContext& c, U fits, bool shapes) {
+void upload(const CpuContext& c, U fits) {
   const auto& data = data_of(c.frame);
   const U steps = c.nodes.front()->params[Steps].u;
-  std::array<std::byte, sizeof(StepUniforms)> step;  // no pass reads it
-  for (U v = 0; v < kViews; ++v) {
-    put_motions(data, v, c.stream[Motions + v]);
-    if (shapes) raster_step::upload(c.frame, part(v, steps).step, {c.width, c.height, data.margin}, step, c.stream[Records + v]);
-  }
+  for (U v = 0; v < kViews; ++v) put_motions(data, v, {c.width, c.height}, c.stream[Motions + v]);
   const auto chunks = chunk_draws(*data.view);
   std::memcpy(c.stream[Chunks].data(), chunks.data(), chunks.size() * sizeof(U));
   Params p = params_of(c.frame, c.width, c.height, steps, fits);
@@ -296,7 +289,7 @@ void register_shutter_motion(Registry& r, U fits) {
     x.plan = [shapes](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, shapes); };
     x.outputs = outputs;
     x.sizes = [shapes](const SizeContext& c) { return sizes(c, shapes); };
-    x.cpu = [fits, shapes](const CpuContext& c) { upload(c, fits, shapes); };
+    x.cpu = [fits](const CpuContext& c) { upload(c, fits); };
     x.record = [shapes, passes = order(shapes)](RecordContext& c) { record(c, shapes, passes); };
     x.fits = [shapes](const FitContext& c) { return shapes || c.within("surfaces that change shape", data_of(c.frame).changing.size(), 0); };
     require(r.add_implementation(std::move(i), &error));

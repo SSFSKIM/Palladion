@@ -6,26 +6,43 @@
 //
 // The includer has tier1_scene.slang's records and defines SHADED, a Shaded*.
 #pragma once
+#include "places.slang"
 struct Chunk {
     uint draw;
-    uint mesh;      // whose address: Shaded's list
-    uint vertices;  // words from there to the draw's: a position and a normal each
-    uint indices;   // words from there to those of the chunk's first triangle
+    uint place;    // in the numbers of the run that `places` names: of what stands once, the draw
+    uint looks;    // the draw's run, over its flags (places.slang)
+    uint places;   // the place's, over the same flags
+    uint mesh;     // which of Shaded's
+    uint indices;  // the first of the chunk's, among the mesh's
     uint triangles;
 };
-struct MeshWords { uint* words; };
+struct Mesh {
+    uint* vertices;  // six words each: a position and a normal
+    uint* indices;
+};
+struct Words { uint* words; };
 // What a view's kernels shade from. The addresses are known only while a frame is recorded: addresses.slang writes this,
-// and after it one address for each mesh and for each surface given as a formula.
+// and after it a Mesh for each mesh and for each surface given as a formula.
 struct Shaded {
     StepUniforms* step;
-    DrawRec* draws;
+    DrawRec* draws;  // tier1_scene.slang's, of what is no surface
+    Run* runs;
     Chunk* chunks;
+    Chunk* more;     // those after the first `count`
     uint bits;
-    uint count;  // of the chunks
+    uint count;
+    uint pictures;   // of `more`: the cards read as pictures, whose records (card_picture.slang) follow them
+    uint pad;
 };
 
-Chunk chunkOf(Shaded* v, uint id) { return v->chunks[(id - 1u) >> v->bits]; }
-uint drawOf(Shaded* v, uint id) { return v->chunks[(id - 1u) >> v->bits].draw; }
+Chunk chunkOf(Shaded* v, uint id) {
+    const uint k = (id - 1u) >> v->bits;
+    return k < v->count ? v->chunks[k] : v->more[k - v->count];
+}
+uint drawOf(Shaded* v, uint id) {
+    const uint k = (id - 1u) >> v->bits;
+    return k < v->count ? v->chunks[k].draw : v->more[k - v->count].draw;
+}
 
 #ifdef SHADED
 #include "shading.slang"
@@ -34,34 +51,36 @@ uint drawOf(Shaded* v, uint id) { return v->chunks[(id - 1u) >> v->bits].draw; }
 #endif
 #include "images.slang"
 float2 pictureSize() { return float2(SHADED->step[0].size.xy); }
-Corners cornersOf(uint id, Chunk chunk, DrawRec d) {
-    uint* mesh = ((MeshWords*)(SHADED + 1))[chunk.mesh].words;
-    uint* at = mesh + chunk.indices + 3u * ((id - 1u) & ((1u << SHADED->bits) - 1u));
-    return cornersAt(mesh + chunk.vertices, uint3(at[0], at[1], at[2]), d);
+Look lookOf(Chunk c) { return lookOf(SHADED->runs, c.looks, c.draw, SHADED->step); }
+Placed placeOf(Chunk c) { return placeOf(SHADED->runs, c.places, c.place, SHADED->step); }
+Corners cornersOf(uint id, Chunk chunk, Placed place) {
+    const Mesh mesh = ((Mesh*)(SHADED + 1))[chunk.mesh];
+    uint* at = mesh.indices + chunk.indices + 3u * ((id - 1u) & ((1u << SHADED->bits) - 1u));
+    return cornersAt(mesh.vertices, uint3(at[0], at[1], at[2]), place, SHADED->step);
 }
-float3 worldPoint(DrawRec d, float3 at) { return (d.model[0] * at.x + d.model[1] * at.y + d.model[2] * at.z + d.model[3]).xyz; }
-float3 worldNormal(DrawRec d, float3 n) { return (d.normal[0] * n.x + d.normal[1] * n.y + d.normal[2] * n.z).xyz; }
 
 // Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
 float4 triangleColour(uint id, int2 p) {
     const Chunk chunk = chunkOf(SHADED, id);
 #ifdef VIEW_CARDS
     if (chunk.mesh == kCardChunk) {  // an opaque tile, or a pixel beside one: its alpha is one but for rounding
-        const float4 c = cardPicture(SHADED, chunk.vertices, uint2(p));
+        const float4 c = cardPicture(SHADED, chunk.indices, uint2(p));
         return float4(roundHalf3(c.rgb / max(c.a, 1.0 / 65536.0)), 0.0);
     }
 #endif
-    DrawRec d = SHADED->draws[chunk.draw];
-    const bool display = (d.meta.x & kFlagDisplay) != 0u;
-    const bool images = hasImages(d);
+    Look d = lookOf(chunk);
+    const bool display = (chunk.looks & kFlagDisplay) != 0u;
+    const bool images = hasImages(chunk.looks);
     if (display && d.meta.w == 0u && !images) return float4(roundHalf3(d.base.rgb), 0.0);
-    const Corners t = cornersOf(id, chunk, d);
+    const Placed place = placeOf(chunk);
+    const Corners t = cornersOf(id, chunk, place);
+    d.meta.y = place.mirrored ? 1u : 0u;
     const float3 w = t.shares(float2(p) + 0.5, pictureSize()), at = t.point(w);
     d.base.rgb = surfaceColour(d, d.meta.w == 0u ? 0.0 : dot(d.base.rgb, at) + d.params.y);
-    float3 normal = worldNormal(d, t.normal(w)), leant;
-    if (images && wearImages(d, SHADED->draws, t, float2(p) + 0.5, pictureSize(), leant)) normal = leant;
+    float3 normal = place.normal(t.normal(w)), leant;
+    if (images && wearImages(d, place, SHADED->draws, t, float2(p) + 0.5, pictureSize(), leant)) normal = leant;
     if (display) return float4(roundHalf3(d.base.rgb), 0.0);
-    return float4(roundHalf3(sceneRadiance<kLightsDynamic>(d, worldPoint(d, at), normal, t.front)), 1.0);
+    return float4(roundHalf3(sceneRadiance<kLightsDynamic>(d, place.point(at), normal, t.front)), 1.0);
 }
 
 // The colours of a pixel's four samples; `background`, which is display-linear, where nothing opaque is drawn.

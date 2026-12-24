@@ -29,7 +29,7 @@ enum LitComponent : U { Ow, S, Edge, Depth, Store };  // graph::kY10's
 // solid once more with the layer's. In the member for draws that change their shape, last, what draws their motion.
 enum Slot : U { Tables, Values, Refs, Motions, Chunks, BelowMotion, BelowNear, Varied, kPlain,
                 LaterMotions = kPlain, GlassMotions, Own = GlassMotions + kViews, Counts, Over, Given, Lists, Kinds, Queue, kLayered };
-enum ShapeSlot : U { Records, Shapes = Records + kViews, ShapeDepth, kShapeSlots };
+enum ShapeSlot : U { Shapes, ShapeDepth, kShapeSlots };
 enum Pass : U { ShapesBelow, MoveBelow, ShapesOfGlass, MoveGlass, CopyLists, CopyOwn, Views, ClearCounts, ClearOver, ClearKinds, ClearQueue, Sweep, Clear, Again, Distinct, Sort, ClearVaried, Shade, ShadeOver };
 constexpr const char* kNames[] = {"shapes.under", "moved.under", "shapes.glass", "moved.glass", "copy.lists", "copy.own", "views.given", "clear.counts", "clear.over", "clear.kinds", "clear.queue",
                                   "sweep.glass", "clear.full", "again", "lists", "kinds", "clear.varied", "picture", "overlays"};
@@ -87,8 +87,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool shapes) {
     f.slots.insert(f.slots.end(), {{"motions1", Bytes, Stream}, texture("glass.motion0", gpu::Format::RG16Float), texture("glass.motion1", gpu::Format::RG16Float), {"own"}, {"counts"}, {"over"},
                                    {"given"}, {"lists"}, {"kinds"}, {"queue"}});
   if (shapes)
-    f.slots.insert(f.slots.end(), {{"records0", Bytes, Stream}, {"records1", Bytes, Stream},
-                                   {"shapes", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4},
+    f.slots.insert(f.slots.end(), {{"shapes", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4},
                                    {"shapes.depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4}});
   const auto own = [](U s, gpu::Access a, U stage) { return UseTemplate{SlotRef::own(s), a, stage}; };
   const auto compute = [](std::vector<UseTemplate> uses, U dispatches, Address pixel_fs) {
@@ -129,8 +128,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool shapes) {
       case ShapesBelow:
       case ShapesOfGlass: {
         PassTemplate p{"", gpu::PassKind::Render, 0, Axis::None,
-                       {own(asked.of(Shapes), Write, gpu::kStageColorTarget), own(asked.of(ShapeDepth), Write, gpu::kStageDepthTarget), own(asked.motions(v), Read, gpu::kStageVertex),
-                        own(asked.of(ShapeSlot(Records + v)), Read, gpu::kStageVertex)}, {}, {}};
+                       {own(asked.of(Shapes), Write, gpu::kStageColorTarget), own(asked.of(ShapeDepth), Write, gpu::kStageDepthTarget), own(asked.motions(v), Read, gpu::kStageVertex)}, {}, {}};
         shape_uses(p, nodes.front());
         if (which == ShapesBelow) p.uses.push_back({motion(MotionNear), Read, gpu::kStageFragment});
         p.cost = Cost{Cost::Fs::fs(8'000'000'000ull), {}, {{"changing", Cost::Fs::fs(9'000'000)}}};
@@ -230,7 +228,6 @@ Sizes sizes(const SizeContext& c, bool shapes) {
     s.slots[Queue] = (4 + n) * kKinds * 4;
   }
   if (shapes) {
-    for (U v = 0; v < kViews; ++v) s.slots[asked.of(ShapeSlot(Records + v))] = std::max<Address>(sizeof(DrawRecord), raster_step::records_bytes(*f.producers.view));
     s.extents[asked.of(Shapes)] = s.extents[asked.of(ShapeDepth)] = {width, height};
     Address corners = 0;
     for (U draw : f.producers.shutter->changing) corners += f.producers.view->index_count(draw);
@@ -252,11 +249,8 @@ void upload(const CpuContext& c, U fits, bool shapes) {
   if (asked.glass) p.glass = 1;
   else p.far = 0;
   std::memcpy(c.stream[Values].data(), &p, sizeof p);
-  std::array<std::byte, sizeof(StepUniforms)> step;  // no pass reads it
-  for (U v = 0; shapes && v < (asked.glass ? kViews : U(asked.below)); ++v)
-    raster_step::upload(c.frame, part(v, steps).step, {width, height, data.margin}, step, c.stream[asked.of(ShapeSlot(Records + v))]);
-  if (asked.below || asked.glass) put_motions(data, 0, c.stream[Motions]);
-  if (asked.glass) put_motions(data, 1, c.stream[LaterMotions]);
+  if (asked.below || asked.glass) put_motions(data, 0, {width, height}, c.stream[Motions]);
+  if (asked.glass) put_motions(data, 1, {width, height}, c.stream[LaterMotions]);
   if (!asked.below) return;
   const auto chunks = chunk_draws(*data.view);
   std::memcpy(c.stream[Chunks].data(), chunks.data(), chunks.size() * sizeof(U));

@@ -33,7 +33,7 @@ static_assert(sizeof(MotionPush) == shaders::push::view_motion::g::size && sizeo
 static_assert(sizeof(GlassPush) == shaders::push::view_motion::layer::size);
 // shape.slang's.
 struct ShapePush {
-  Address clip, ends, now, from, to, indices;
+  Address ends, now, from, to, indices;
   float scale, code;
   U cull, under;
   Address nearest = 0, given = 0;
@@ -379,7 +379,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
       case ShapesUnder: {
         PassTemplate p{"", gpu::PassKind::Render, 0, Axis::None,
                        {own(glass.shared(Shapes), Write, gpu::kStageColorTarget), own(glass.shared(ShapeDepth), Write, gpu::kStageDepthTarget),
-                        own(slot(v, Motions), Read, gpu::kStageVertex), own(slot(v, Records), Read, gpu::kStageVertex)}, {}, {}};
+                        own(slot(v, Motions), Read, gpu::kStageVertex)}, {}, {}};
         shape_uses(p, nodes.front());
         if (which == ShapesUnder) p.uses.push_back(own(slot(0, Near), Read, gpu::kStageFragment));
         p.cost = Cost{fixed, {}, {{"changing", Cost::Fs::fs(9'000'000)}}};
@@ -499,7 +499,7 @@ Sizes sizes(const SizeContext& c, const Member& member) {
   }
   for (U v = 0; v < kViews; ++v) {
     s.slots[slot(v, Uniforms)] = sizeof(StepUniforms);
-    s.slots[slot(v, Records)] = std::max<Address>(sizeof(DrawRecord), raster_step::records_bytes(*f.producers.view));
+    s.slots[slot(v, Records)] = raster_step::records_bytes(*f.producers.view);
     s.slots[slot(v, Motions)] = motion_bytes(*f.producers.shutter, v);
     for (ViewSlot t : {Ow, S, Motion, Near}) s.extents[slot(v, t)] = {room.width, room.height};
     if (one) s.extents[slot(v, S)] = {1, 1};
@@ -553,11 +553,12 @@ void upload(const CpuContext& c, U fits, const Member& member) {
   const U steps = c.nodes.front()->params[Steps].u, margin = f.producers.shutter->margin;
   for (U v = 0; v < kViews; ++v) {
     const Part p = part(v, steps);
-    raster_step::upload(c.frame, p.step, target(f.width(), f.height(), margin), c.stream[slot(v, Uniforms)], c.stream[slot(v, Records)]);
+    const auto room = target(f.width(), f.height(), margin);
+    raster_step::upload(c.frame, p.step, room, c.stream[slot(v, Uniforms)], c.stream[slot(v, Records)]);
     // Both by the light of the shutter's middle: a tile that holds still is the first view's alone, and beside one that
     // moves and takes from both it would stand out where a lamp dims.
     raster_step::light_at(c.frame, steps / 2, c.stream[slot(v, Uniforms)]);
-    put_motions(*f.producers.shutter, v, c.stream[slot(v, Motions)]);
+    put_motions(*f.producers.shutter, v, {room.width, room.height}, c.stream[slot(v, Motions)]);
   }
   regions::composite_step::upload(c, Tables);
   Params p = params_of(c.frame, f.width() + 2 * margin, f.height() + 2 * margin, steps, fits);
@@ -813,9 +814,10 @@ Params params_of(const void* frame, U width, U height, U steps, U fits) {
 Address motion_bytes(const ShutterData& s, U view) {
   return std::max<Address>(1, s.motions[view].size()) * sizeof(DrawMotion) + s.ends[view].size() * sizeof(DrawEnds);
 }
-void put_motions(const ShutterData& s, U view, std::span<std::byte> to) {
+void put_motions(const ShutterData& s, U view, std::array<U, 2> extent, std::span<std::byte> to) {
   const auto &motions = s.motions[view];
-  const auto &ends = s.ends[view];
+  auto ends = s.ends[view];
+  for (DrawEnds& m : ends) widen(m.clip, s.view->width, s.view->height, extent, s.margin);
   if (!motions.empty()) std::memcpy(to.data(), motions.data(), motions.size() * sizeof(DrawMotion));
   if (!ends.empty()) std::memcpy(to.data() + motions.size() * sizeof(DrawMotion), ends.data(), ends.size() * sizeof(DrawEnds));
 }
@@ -847,10 +849,12 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, U view, U steps, U
     std::size_t same = 0;
     while (list[same].node != list[surface->group].node) ++same;
     const Address streams = e->address(Named{c}.use(SlotRef::input(Surfaces, std::int32_t(same))));
-    const ShapePush push{e->address(c.uses[3][0]) + draw * sizeof(DrawRecord), e->address(c.uses[2][0]) + s.motions[view].size() * sizeof(DrawMotion) + i * sizeof(DrawEnds),
+    const auto& models = f.description->scene3->draw(draw).model;
+    const bool mirrored = ClipOf(*f.description, data.width, data.height, p.step).mirrors(models[models.size() == 1 ? 0 : p.step]);
+    const ShapePush push{e->address(c.uses[2][0]) + s.motions[view].size() * sizeof(DrawMotion) + i * sizeof(DrawEnds),
                          streams + surface->vertices(p.step), streams + surface->vertices(p.from), streams + surface->vertices(p.to),
                          streams + surface->triangles(p.step), p.scale, draw_code(draw),
-                         data.view3d.double_sided(draw) ? 0u : 1u + data.view3d.mirrored(p.step, draw), under, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
+                         data.view3d.double_sided(draw) ? 0u : 1u + mirrored, under, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
     e->draw(pipeline, &push, sizeof push, surface->indices());
   }
   e->end();
@@ -877,11 +881,21 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
   for (U k = 0; k < kViews; ++k) {
     const Part p = part(k, v.steps3d);
     motions[k] = prepare_motion(*f.source, f.width, f.height, p.step, p.from, p.to);
+    const ClipOf clip(*f.source, f.width, f.height, p.step);
+    const auto longest_of = [&](const regions::Box& box, const float (&to)[16], const DrawMotion& m) {
+      longest = std::max(longest, longest_motion(box, to, m, p.scale, f.width, f.height));
+    };
     for (U draw : v.list->order) {
       const auto& m = motions[k][draw];
       if (still(m) && !(v.list->surface(draw) && changes(f.source->scene3->draw(draw)))) continue;
-      if (v.list->surface(draw)) unknown = true;
-      else longest = std::max(longest, longest_motion(f.mesh(draw).bounds, v.records[std::size_t(p.step) * v.record_count + draw].mvp, m, p.scale, f.width, f.height));
+      if (v.list->surface(draw)) {
+        unknown = true;
+        continue;
+      }
+      const auto& models = f.source->scene3->draw(draw).model;
+      float to[16];
+      std::ranges::copy(clip(models[models.size() == 1 ? 0 : p.step]), to);
+      longest_of(f.mesh(draw).bounds, to, m);
     }
     for (const auto& card : v.cards) {
       const auto& m = motions[k][card.draw];
@@ -893,7 +907,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
             const float at = g.xf[axis] * g.box[corner & 1 ? 2 : 0] + g.xf[2 + axis] * g.box[corner & 2 ? 3 : 1] + g.xfe[axis];
             box.lo[axis] = std::min(box.lo[axis], at), box.hi[axis] = std::max(box.hi[axis], at);
           }
-      longest = std::max(longest, longest_motion(box, v.records[std::size_t(p.step) * v.record_count + card.draw].mvp, m, p.scale, f.width, f.height));
+      longest_of(box, v.card(p.step, card.draw).mvp, m);
     }
   }
   // A view stands for as long before its instant as after it. Two px more, for the reads between pixels.
@@ -912,7 +926,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
     if (surface.layout.steps > 1 && changes(f.source->scene3->draw(surface.draw))) changing.push_back(surface.draw);
   for (U k = 0; k < kViews && !changing.empty(); ++k) {
     const Part p = part(k, v.steps3d);
-    ends[k] = prepare_ends(*f.source, f.width, f.height, changing, p.from, p.to);
+    ends[k] = prepare_ends(*f.source, f.width, f.height, changing, p.step, p.from, p.to);
     for (auto& m : ends[k])
       for (auto& e : m.end)
         for (int row : {0, 1})

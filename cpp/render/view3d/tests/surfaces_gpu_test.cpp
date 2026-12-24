@@ -7,6 +7,7 @@
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_view3d_control_shaders.h"
+#include "placed.h"
 #include "raster_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -268,7 +269,7 @@ struct Oracle {
     std::vector<U> draws(list.opaque().begin(), list.opaque().end());
     if (front) draws.insert(draws.end(), list.order.begin() + (of == Of::Glass ? list.glass : list.fading), list.order.begin() + (of == Of::Glass ? list.others : list.glass));
     for (const U draw : draws) {
-      const DrawRecord& r = f.view3d.records[draw];
+      const DrawRecord r = record_of(f.view3d, 0, draw);
       const auto* mesh = flatbuffers::GetRoot<schema::MeshData>(meshes(f.source->scene3->draw(draw).mesh).data());
       const auto& p = *mesh->positions();
       const auto& at = *mesh->indices();
@@ -381,8 +382,7 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
     if (of == Of::Front || of == Of::Glass) {  // of describe()'s six see-through things, by the first one's number
       const U first = read.data->source->scene3->draw_count - 6;
       const ChunkRange range = read.data->front(of == Of::Glass);
-      std::vector<abi::Chunk> chunks(read.data->triangle_ids().chunks);
-      read.data->set->put_chunks(0, reinterpret_cast<std::byte*>(chunks.data()));
+      const std::vector<abi::Chunk>& chunks = read.data->set->chunks;
       std::set<U> drawn;
       for (U k = 0; k < range.count; ++k) drawn.insert(chunks[range.first + k].draw);
       EXPECT_EQ(drawn, of == Of::Glass ? (std::set<U>{first + 1, first + 3}) : (std::set<U>{first, first + 2}));

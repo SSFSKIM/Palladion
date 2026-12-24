@@ -28,14 +28,14 @@ struct SurfaceImage {
 
 // Every module that shades is made twice (bind.py, with_images; cpp's images_step.h), and the one without VIEW_IMAGES is for
 // what has none: asking each surface made frames without an image 7 to 10 % slower on an L4.
-#ifdef VIEW_IMAGES
-bool hasImages(DrawRec d) { return (d.meta.x >> 2 & kImageKinds) != 0u; }
-bool leansBy(DrawRec d) { return (d.meta.x >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
-bool isCut(DrawRec d) { return (d.meta.x >> 2 & kCutKind) != 0u; }
+#ifdef VIEW_IMAGES  // `flags`: a look's meta.x, or a chunk's
+bool hasImages(uint flags) { return (flags >> 2 & kImageKinds) != 0u; }
+bool leansBy(uint flags) { return (flags >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
+bool isCut(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
 #else
-bool hasImages(DrawRec d) { return false; }
-bool leansBy(DrawRec d) { return false; }
-bool isCut(DrawRec d) { return false; }
+bool hasImages(uint flags) { return false; }
+bool leansBy(uint flags) { return false; }
+bool isCut(uint flags) { return false; }
 #endif
 
 float2 cornerUv(ImageHead h, uint* vertices, uint i, uint set) {
@@ -80,7 +80,7 @@ float2 texelsOf(SurfaceImage m) { return float2((m.bits >> 2 & 16383u) + 1u, (m.
 // them is no hole (pictures.h, Kind::Cut), and so large a share of the samples sees it. Of the sixteen
 // samples of a block of four pixels exactly that share, and which ones another draw, triangle and block has at random, so
 // that what lies behind shows through several layers by as much as it should.
-uint cutCover(DrawRec d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
+uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
     static const float2 kSamples[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
     SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
     const ImageHead head = *(ImageHead*)entry;
@@ -109,10 +109,10 @@ uint cutCover(DrawRec d, DrawRec* draws, Corners t, uint2 pixel, float2 size, ui
     return cover;
 }
 
-// `d` gets what its images say at `place`, in pixels of a picture of `size`; params.z the share of the light from all
+// `d` gets what its images say at `p`, in pixels of a picture of `size`; params.z the share of the light from all
 // sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene.
-bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2 size, out float3 normal) {
-    float3 wx, wy, w = sharesAt(t, place, size, wx, wy);
+bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal) {
+    float3 wx, wy, w = sharesAt(t, p, size, wx, wy);
     w = max(w, 0.0);  // a pixel's centre may lie outside of what it sees
     w /= max(w.x + w.y + w.z, 1e-30);
     normal = 0.0;
@@ -148,11 +148,11 @@ bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2
                              e = cornerTangent(head, t.vertices, t.at.z);
                 // In the scene, so that a surface that is stretched unevenly leans as far as another.
                 const float3 upright = t.normal(w), on = a.xyz * w.x + b.xyz * w.y + e.xyz * w.z;
-                const float3 up = normalize((d.normal[0] * upright.x + d.normal[1] * upright.y + d.normal[2] * upright.z).xyz);
-                float3 along = (d.model[0] * on.x + d.model[1] * on.y + d.model[2] * on.z).xyz;
+                const float3 up = normalize(place.normal(upright));
+                float3 along = place.way(on);
                 along -= up * dot(up, along);
                 along /= max(length(along), 1e-30);
-                const float side = dot(cross(d.model[0].xyz, d.model[1].xyz), d.model[2].xyz) < 0.0 ? -a.w : a.w;
+                const float side = a.w * place.side;
                 // The image's two ways, by u and v: it leans along them, however it lies.
                 const float2 right = m.u.xy / max(length(m.u.xy), 1e-30), upwards = m.v.xy / -max(length(m.v.xy), 1e-30);
                 const float2 by = (right * lean.x + upwards * lean.y) * m.strength;

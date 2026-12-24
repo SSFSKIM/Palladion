@@ -3,31 +3,60 @@
 
 namespace palladion::render::view3d::abi {
 
+// places.slang: where a draw stands in the scene's world at a step, and what it looks like. Neither has the camera or the
+// exposure in it, so what holds still has the same ones in every frame.
+struct Place {
+  float turn[9];           // the matrix without the translation, column after column
+  float high[3], low[3];   // the translation as the sum of two
+  std::uint32_t word;      // kMirrors; the other bits are its writer's
+};
+inline constexpr std::uint32_t kMirrors = 1;
+struct Look {
+  float base[4], emission[4], params[4];
+  std::uint32_t meta[4];  // as DrawRecord's; none of them mirrors
+};
+static_assert(sizeof(Place) == 64 && sizeof(Look) == 64);
+// Draws that follow one another, whose places and looks lie together.
+struct Run {
+  std::uint64_t places, looks;
+  std::uint32_t first, pad;  // the draw of the first of each
+};
+static_assert(sizeof(Run) == 24);
+inline constexpr std::uint32_t kRunFrom = 12;  // of Chunk::looks and places: the run, over the flags of its draw
+inline constexpr std::uint32_t kMostRuns = 1u << (32 - kRunFrom);
+
 // Per recording only. Handles follow pointers and scalars in both Slang targets.
 // raster.slang: `first` is the number of the first triangle, less one, or 6 * first_glyph for cards.
 struct Raster {
-  std::uint64_t step, draws, chunks, meshes;
+  std::uint64_t step, draws, runs, chunks, meshes;
   std::uint32_t first, bits;
   std::uint64_t glyphs, curves, words;
   std::uint64_t heads, counter, nodes;
   std::uint64_t shaded;  // of a build whose fragments light what is transparent
   std::uint64_t opaque_depth, opaque_draw;
 };
-static_assert(sizeof(Raster) == 112);
+static_assert(sizeof(Raster) == 120);
 
-// shade.slang: what a view's triangles are drawn and shaded from. `meshes`, by Chunk::mesh, are the frame's resident ones
-// by place and then its surfaces given as a formula, in the order of the view's list.
+// shade.slang: what a view's triangles are drawn and shaded from. The same at every step.
 struct Chunk {
-  std::uint32_t draw, mesh, vertices, indices;  // the last two in words from the mesh's address
+  std::uint32_t draw, place;    // the place in the numbers of its run: of what stands once, the draw
+  std::uint32_t looks, places;  // the runs that have the draw's look and the place, from kRunFrom on, over the draw's flags
+  std::uint32_t mesh;           // of the meshes', DrawSet::meshes and then its surfaces given as a formula
+  std::uint32_t indices;        // the first of the chunk's
   std::uint32_t triangles;
 };
-static_assert(sizeof(Chunk) == 20);
-struct Shaded {
-  std::uint64_t step, draws, chunks, bits;  // the chunks' count in the high half of `bits`; then the meshes' addresses
+static_assert(sizeof(Chunk) == 28);
+struct Mesh {
+  std::uint64_t vertices, indices;  // a formula's surface's at the step
 };
-static_assert(sizeof(Shaded) == 32);
-inline constexpr std::uint32_t kCardChunk = UINT32_MAX;  // Chunk::mesh of a card's picture, whose CardPicture is `vertices`
-// card_picture.slang: after the chunks, one for each card read as a picture, and then the words of their places.
+static_assert(sizeof(Mesh) == 16);
+struct Shaded {  // then a Mesh each, and after them a Run each
+  std::uint64_t step, draws, runs, chunks, more;  // `more`: the chunks after the first `count`
+  std::uint32_t bits, count, pictures, pad;       // `pictures`: how many of them are cards', whose CardPictures follow
+};
+static_assert(sizeof(Shaded) == 56);
+inline constexpr std::uint32_t kCardChunk = UINT32_MAX;  // Chunk::mesh of a card's picture, whose CardPicture is `indices`
+// card_picture.slang: after the cards' chunks, one for each card read as a picture, and then the words of their places.
 struct CardPicture {
   float plane[4];
   std::uint32_t draw, id;  // its chunk's first number
@@ -56,7 +85,7 @@ struct Addresses {  // addresses.slang's
 static_assert(sizeof(Addresses) == 24);
 inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 
-// images.slang: a draw's images are entries of this size among the draws' records, the first of them what its corners hold.
+// images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold.
 struct ImageHead {
   std::uint32_t uv[2], tangent;  // in words from the draw's vertices
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
