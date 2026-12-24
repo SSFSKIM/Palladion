@@ -15,7 +15,8 @@ count goes up in steps, all of them moving and all but one standing, and each st
     video    `palladion master` as a user runs it, by a daemon that is up: from the package to the finished file
 
 A ladder ends at the first step whose frame takes over --stop milliseconds, or whose script takes over 20 s. The machine's
-lock is held (`tools/measure --quiet-gpu`) for --minutes at a time. DIR/rows.jsonl keeps the rows as they come; a second
+lock is held (`tools/measure --quiet-gpu`) for --minutes at a time. On a machine where others leave programs on the GPU
+that ask nothing of it, `--shared` takes the lock alone. Each row says how many processors other programs used beside it. DIR/rows.jsonl keeps the rows as they come; a second
 start goes on where the first ended. A step whose frames don't hold as many things as its row says, or whose picture is
 empty, is no measurement: it is reported and the exit status is 1.
 
@@ -211,7 +212,7 @@ def ended(rows: dict, shot: Shot, steps: str, below: list[int], stop: float) -> 
 
 
 def inner(a) -> int:
-    from measure import Daemon
+    from measure import Daemon, busy, others, ours
 
     out, until = a.out, time.monotonic() + 60 * a.minutes
     rows = read(out)
@@ -219,8 +220,12 @@ def inner(a) -> int:
     below = lambda s: [t.count for t, _ in shots if (t.kind, t.way) == (s.kind, s.way) and t.count < s.count]  # noqa: E731
     file = (out / "rows.jsonl").open("a")
 
-    def keep(row: str, shot: Shot, got: dict, **more):
-        said = {"row": row, "kind": shot.kind, "count": shot.count, "way": shot.way, **more, "load": round(os.getloadavg()[0], 1), "at": time.strftime("%FT%TZ", time.gmtime()), **got}
+    def now() -> tuple:
+        return busy(), ours(), time.monotonic()
+
+    def keep(row: str, shot: Shot, got: dict, since: tuple, **more):
+        said = {"row": row, "kind": shot.kind, "count": shot.count, "way": shot.way, **more, "others": round(others(since=since), 1),
+                "at": time.strftime("%FT%TZ", time.gmtime()), **got}
         rows[key(said)] = said
         file.write(json.dumps(said) + "\n")
         file.flush()
@@ -232,9 +237,11 @@ def inner(a) -> int:
         # The packages first, some at a time, the small ones first: a script that takes long has no larger one after it.
         for n in sorted({s.count for s, _ in shots}):
             left = [s for s, _ in shots if s.count == n and ("author", *key_of(s)) not in rows and not ended(rows, s, "", below(s), a.stop)]
+            since = now()
             with ThreadPoolExecutor(4) as pool:
-                for s, got in zip(left, pool.map(lambda s: author(s, out, env), left)):
-                    keep("author", s, got)
+                made = list(pool.map(lambda s: author(s, out, env), left))
+            for s, got in zip(left, made):
+                keep("author", s, got, since)
             if time.monotonic() > until:
                 return 0
         stages = Stages(out)
@@ -245,12 +252,14 @@ def inner(a) -> int:
                 if not package.exists() or ended(rows, shot, steps, below(shot), a.stop):
                     continue
                 if ("frame", *key_of(shot), steps) not in rows:
+                    since = now()
                     got = frame(stages, package, steps)
                     if steps == all_steps[0]:
                         got["covered"] = covered(package, env)
-                    keep("frame", shot, got, steps=steps)
+                    keep("frame", shot, got, since, steps=steps)
                 if ("video", *key_of(shot), steps) not in rows:
-                    keep("video", shot, video(package, steps, out, env), steps=steps)
+                    since = now()
+                    keep("video", shot, video(package, steps, out, env), since, steps=steps)
                 if time.monotonic() > until or (out / "stop").exists():
                     stages.close()
                     return 0
@@ -322,7 +331,7 @@ def crossing(steps: list[tuple[int, float]], limit: float) -> str:
     return f"{steps[-1][0]:,} or more"
 
 
-def table(out: Path) -> str:
+def table(out: Path) -> tuple[str, bool]:
     rows, all_kinds = read(out), kinds()
     summary, tables, bad = [], [], []
     for kind, k in all_kinds.items():
@@ -405,6 +414,7 @@ def main() -> int:
     a.add_argument("--long", action="store_true", help="the larger counts too")
     a.add_argument("--stop", type=float, default=12, help="a ladder ends past a frame of so many milliseconds")
     a.add_argument("--minutes", type=float, default=12, help="how long the machine is held at once")
+    a.add_argument("--shared", action="store_true", help="hold the lock without asking that nobody else have a program on the GPU")
     a.add_argument("--table", action="store_true")
     a.add_argument("--inner", action="store_true", help=argparse.SUPPRESS)
     o = a.parse_args()
@@ -418,7 +428,8 @@ def main() -> int:
         (o.out / "whole").unlink(missing_ok=True)
         begun = time.monotonic()
         while not (o.out / "whole").exists() and not (o.out / "stop").exists():
-            rc = subprocess.run([str(ROOT / "tools/measure"), "--quiet-gpu", sys.executable, __file__, *sys.argv[1:], "--inner"]).returncode
+            rc = subprocess.run([str(ROOT / "tools/measure"), *([] if o.shared else ["--quiet-gpu"]), sys.executable, __file__, *sys.argv[1:], "--inner"],
+                                env={**os.environ, "PALLADION_DEBRIS_ROW": f"{os.getpid()}"}).returncode
             if rc:
                 return rc
         print(f"took {time.monotonic() - begun:.0f} s, with the waits for the machine", file=sys.stderr)
