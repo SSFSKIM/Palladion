@@ -550,6 +550,41 @@ TEST(View3dPrepare, FilmsAreFaintRadiantSurfacesThatHoldStill) {
   EXPECT_FALSE(l.holds(0, {&begins, 1})) << "it is a film no longer";
 }
 
+TEST(View3dPrepare, WhatLiesInTheAirHasTwoNumbersAfterAllDraws) {
+  const auto with = [](schema::RadiometricDomain domain) {
+    scene::DescriptionBuilder b;
+    b.view(ortho());
+    scene::Draw3 film;
+    film.mesh.bytes[0] = 7;
+    film.model = {identity};
+    film.translucent = true;
+    film.domain = schema::RadiometricDomain::SceneReferred;
+    film.material.base_color[3] = .01f;
+    b.draw3(film);
+    b.density({scene::Density::Kind::Ball, false, domain, {1, 1, 1}, 1, {}, {{}}, {}});
+    b.overlay_step({});
+    return b.finish();
+  };
+  const auto light = with(schema::RadiometricDomain::SceneReferred), shown = with(schema::RadiometricDomain::DisplayReferred);
+  const auto p = prepare_view(*light, preset(), {});
+  EXPECT_EQ(p.draw_count, 1u);
+  EXPECT_EQ(p.air_draws, 1u);
+  EXPECT_EQ(p.display, std::vector<uint32_t>{1u << 2}) << "the second is light as it is shown";
+  ASSERT_EQ(p.record_count, 3u);  // nobody's and the air's
+  for (const uint32_t of : {1u, 2u}) {
+    const uint32_t slot = p.records[of].meta[2];
+    ASSERT_EQ(slot, 1u);  // after the draws'
+    EXPECT_EQ(p.entities.at(slot - 1), 0u);
+  }
+  // Before a film the air would show light of the other kind, which one blend cannot hold.
+  EXPECT_TRUE(p.list->films_taken);
+  EXPECT_LT(p.list->films, p.list->films_end);
+  const auto q = prepare_view(*shown, preset(), {});
+  EXPECT_FALSE(q.list->films_taken);
+  EXPECT_EQ(q.list->films, q.list->films_end);
+  EXPECT_EQ(q.list->order.size(), 1u);
+}
+
 TEST(View3dPrepare, RefusesLeavesOfAnotherShutterAndMissingCardResources) {
   scene::DescriptionBuilder b;
   b.view(ortho());
