@@ -472,8 +472,12 @@ TEST(ImagesGpu, ANumberOfItsOwnColoursASurface) {
         b = a;
         b.color_by->value = formula ? schema::SurfaceValue::Formula : schema::SurfaceValue::Vertex;
         if (formula) b.color_by->output = s.ring_outputs[0];
-        const Bytes want = films.picture(s, {a}, path.how);
-        EXPECT_LE(most(films.picture(s, {b}, path.how), want), 1);
+        const Bytes want = films.picture(s, {a}, path.how), got = films.picture(s, {b}, path.how);
+        // But where a pixel's centre lies past the edge of the triangle it sees: a number is taken at the edge there.
+        EXPECT_LE(most(got, want), formula ? 8 : 1);
+        std::size_t off = 0;
+        for (std::size_t i = 0; i < want.size() && i < got.size(); ++i) off += std::abs(int(got[i]) - int(want[i])) > 1;
+        EXPECT_LT(off, want.size() / 200);
         b.color_by->low = 0;
         EXPECT_GT(most(films.picture(s, {b}, path.how), want), 8) << "the number does not show";
       }
@@ -499,9 +503,10 @@ TEST(ImagesGpu, LinesAreAsWideAsStatedAndFadeWhereTheyCrowd) {
   const auto mesh = s.square({0, 0, 1}, true);
   const auto holes = s.image(8, 4, [](U x, U) { return std::array<U, 4>{255, 255, 255, x < 4 ? 0u : 255u}; });
   for (const Path& path : paths(*dev))
-    for (const double width : {.6, 1.4, 3.})
+    for (const double width : {.6, 1.2, 2.6})
       for (const double narrow : {1., .5})
         for (const bool cut : {false, true}) {
+          if (16 * narrow < 6 * width) continue;  // they fade there
           SCOPED_TRACE(std::string(path.name) + " " + std::to_string(width) + " px, " + std::to_string(narrow) + (cut ? ", cut" : ""));
           scene::Draw3 d = sheet(mesh, false);
           d.material.base_color = {.8f, .5f, .2f, 1};

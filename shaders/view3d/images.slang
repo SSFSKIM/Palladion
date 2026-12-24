@@ -114,6 +114,7 @@ float linesCover(float at, float2 by, float width) {
 // sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene.
 bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2 size, out float3 normal) {
     float3 wx, wy, w = sharesAt(t, place, size, wx, wy);
+    const float3 past = w;
     w = max(w, 0.0);  // a pixel's centre may lie outside of what it sees
     w /= max(w.x + w.y + w.z, 1e-30);
     normal = 0.0;
@@ -194,7 +195,9 @@ bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2
         const SurfaceLines l = *(SurfaceLines*)((SurfaceImage*)draws + (d.meta.x >> 11) + 1 + countbits(d.meta.x >> 2 & kImageKinds));
         const float2 a = cornerUv(head, t.vertices, t.at.x, 0u), b = cornerUv(head, t.vertices, t.at.y, 0u) - a,
                      c = cornerUv(head, t.vertices, t.at.z, 0u) - a;
-        const float2 at = (a + b * w.y + c * w.z) * l.every + l.from;
+        // Lines run on past the triangle's edge, or they would break where two meet. Where a triangle is seen so much from
+        // the side that this leads far, they are too close to be seen.
+        const float2 at = (a + b * past.y + c * past.z) * l.every + l.from;
         const float2 dx = (b * wx.y + c * wx.z) * l.every, dy = (b * wy.y + c * wy.z) * l.every;
         const float along = linesCover(at.x, float2(dx.x, dy.x), l.width), across = linesCover(at.y, float2(dx.y, dy.y), l.width);
         d.base.rgb = lerp(d.base.rgb, l.color, (along + across - along * across) * l.opacity);
