@@ -13,7 +13,6 @@ from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.core.nodes import CAPS, JOINS
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
-from palladion.ir.diagnostics import DiagnosticError
 
 ROUND = {"cap_style": "round", "joint_type": "round"}
 WORD = {**{("cap", v): k for k, v in CAPS.items()}, **{("join", v): k for k, v in JOINS.items()}}
