@@ -123,6 +123,12 @@ def _share(x: float) -> str:
     return "none" if x == 0 else "under 0.1%" if x < .001 else f"{100 * x:.1f}%" if x < .1 else f"{100 * x:.0f}%"
 
 
+def _stands(stops: float) -> str:
+    """How far from a middle grey, to a tenth."""
+    far = f"{abs(stops):.1f}"
+    return "at a middle grey" if far == "0.0" else f"{far} stop{'' if far == '1.0' else 's'} {'over' if stops > 0 else 'under'} a middle grey"
+
+
 def _why(none: int, what: str, when: str) -> str:
     no = J.Unmetered
     return {no.Hidden: f"too little of {what} is seen at {when} to measure: it is hidden, outside the frame or very small",
@@ -172,7 +178,8 @@ def measure(runner, package, preset: str, size: tuple[int, int], at, thing: str,
     away = "" if not r.Farthest() else f", {r.Nearest():.3g} m away" if f"{r.Nearest():.3g}" == f"{r.Farthest():.3g}" else \
         f", {r.Nearest():.3g} to {r.Farthest():.3g} m away"
     print(f"palladion: scene.camera.exposure = {r.Exposure():.1f}\n"
-          f"    measured on {what} at {float(at):g} s ({_share(r.Share())} of the frame{away}); the scene has {r.Stated():.1f} there. {alone}"
+          f"    measured on {what} at {float(at):g} s ({_share(r.Share())} of the frame{away}); the scene has {r.Stated():.1f} there, "
+          f"and it stands {_stands(r.Stated() - r.Exposure())} as it is. {alone}"
           f"Under {r.Exposure():.1f}, {_share(r.AboveWhite())} of the frame is above white (light over {r.White():g}) and "
           f"{_share(r.BelowBlack())} below black (under {r.Black():g})", file=sys.stderr, flush=True)
     return True

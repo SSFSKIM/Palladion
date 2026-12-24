@@ -115,8 +115,8 @@ def test_the_line_to_paste_and_what_it_was_measured_on(capsys) -> None:
     assert ok
     first, rest = said.split("\n", 1)
     assert first == "palladion: scene.camera.exposure = 2.9"
-    assert rest == ("    measured on clock at 1.5 s (14% of the frame, 1.2 to 1.52 m away); the scene has -1.0 there. Under 2.9, 0.4% of the "
-                    "frame is above white (light over 7.54) and 31% below black (under 0.0044)\n")
+    assert rest == ("    measured on clock at 1.5 s (14% of the frame, 1.2 to 1.52 m away); the scene has -1.0 there, and it stands 3.9 stops "
+                    "under a middle grey as it is. Under 2.9, 0.4% of the frame is above white (light over 7.54) and 31% below black (under 0.0044)\n")
     q = asked["request"]
     assert (q.Frame(), [q.Nodes(i) for i in range(q.NodesLength())]) == (45, [4, 9])
     assert q.Settings().ShutterAngle() == 0, "whatever blur the picture has"
