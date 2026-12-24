@@ -116,6 +116,10 @@ void packLayer(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (any(tile >= uint2(g.across, g.down))) return;
     uint failed = 0u;
     [ForceUnroll] for (uint i = K_ERROR; i < K_PAIRS; ++i) failed |= g.front[i];
+#ifdef STRIPS
+    for (uint k = 0u; k < g.strips[STRIPS_COUNT]; ++k)
+        [ForceUnroll] for (uint i = K_ERROR; i < K_PAIRS; ++i) failed |= g.front[g.strips[STRIPS_WORDS + STRIP_WORDS * k + STRIP_REPORT] + i];
+#endif
     if (failed != 0u) {
         if (lane == 0u) g.out[tile.y * g.across + tile.x] = 0u;
         return;

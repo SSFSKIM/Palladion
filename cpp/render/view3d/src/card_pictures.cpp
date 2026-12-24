@@ -359,16 +359,17 @@ std::optional<Leaning> leaning(const scene::FrameDescription& d, U card, U step,
   if (plane[3] != 0 || plane[7] != 0) out.map.keep.push_back({plane[3], plane[7], plane[15]});
   return out;
 }
-// Those in one plane, or about one, have the depth of the one that is met first, to the bit: then their order is the records'.
+bool one_plane(const std::array<double, 3>& a, const std::array<double, 3>& b) {  // or about one
+  double most = 0, off = 0;
+  for (std::size_t k = 0; k < 9; ++k) {
+    const auto at = [&](const auto& z) { return z[0] * kAcross[k % 3] + z[1] * kAcross[k / 3] + z[2]; };
+    most = std::max(most, std::fabs(at(a))), off = std::max(off, std::fabs(at(a) - at(b)));
+  }
+  return off <= kPlane * most;
+}
+// Those in one plane have the depth of the one that is met first, to the bit: then their order is the records'.
 std::array<double, 3> depth_of(std::vector<std::array<double, 3>>& known, const std::array<double, 3>& own) {
-  const auto same = std::ranges::find_if(known, [&](const auto& o) {
-    double most = 0, off = 0;
-    for (std::size_t k = 0; k < 9; ++k) {
-      const auto at = [&](const auto& z) { return z[0] * kAcross[k % 3] + z[1] * kAcross[k / 3] + z[2]; };
-      most = std::max(most, std::fabs(at(o))), off = std::max(off, std::fabs(at(o) - at(own)));
-    }
-    return off <= kPlane * most;
-  });
+  const auto same = std::ranges::find_if(known, [&](const auto& o) { return one_plane(o, own); });
   if (same != known.end()) return *same;
   known.push_back(own);
   return own;
@@ -605,6 +606,23 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
   if (!d.scene3 || d.scene3->cards.empty() || (!shutter && scene::scene3_steps(d) != 1)) return nullptr;
   Barred barred;
   auto out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred);
+  if (!shutter) {
+    // Of cards that lean in one plane all are pictures or none is: a picture's depth and that of paths don't tie to the bit.
+    std::vector<std::pair<U, std::array<double, 3>>> lean;
+    for (U c = 0; c < d.scene3->cards.size(); ++c)
+      if (!d.scene3->cards[c].content->draws.empty() && !placed(d, c, 0, width, height).parallel)
+        if (const auto at = leaning(d, c, 0, width, height)) lean.push_back({c, at->depth});
+    for (const auto& [paths, plane] : lean) {
+      if (out->has(paths)) continue;
+      for (const auto& [c, own] : lean)
+        if (out->has(c) && one_plane(plane, own)) barred.resize(d.scene3->cards.size()), barred[c] = true;
+    }
+    if (!barred.empty()) {
+      for (const auto& [c, own] : lean)
+        if (!out->has(c)) barred[c] = true;  // one that had no room before may have it now
+      out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred);
+    }
+  }
   if (shutter) {
     // The views keep one sheet of what is see-through at a pixel. A card that would lie between two parts of it goes in too.
     const auto& cards = d.scene3->cards;
@@ -644,48 +662,57 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
       const auto& b = *box;
       return extent_of({{float(b[0]), float(b[1]), 0}, {float(b[2]), float(b[3]), 0}}, steps, width, height, [&](U step) { return card_clip(d, c, width, height, step); });
     };
-    for (U c = 0; c < cards.size(); ++c)
-      if (!out->has(c) && !cards[c].content->draws.empty())
-        if (const auto own = extent(c)) sheet.push_back(*own);
+    const std::vector<Extent> surfaces = std::move(sheet);
     struct Picture {
       U card;
       const CardPictures::Card* leans;
       Extent at;
       bool behind = false, before = false;  // some part of the sheet
     };
-    std::vector<Picture> pictures;
-    if (!sheet.empty())
-      for (const auto& o : out->cards)
-        if (const auto own = extent(o.card)) pictures.push_back({o.card, o.leans ? &o : nullptr, *own});
     // The view keeps the sheet's depth in halves, and cards that lie so little behind it are laid before it.
     constexpr double kLaid = 0x1p-9;  // twice moment_cards.slang's cardRankOf
     const double range = std::min(depth_range(*d.view, steps[0]), depth_range(*d.view, steps[1]));
-    for (std::size_t i = 0; i < sheet.size(); ++i) {
-      const Extent part = sheet[i];
-      for (auto& p : pictures) {
-        if ((p.behind && p.before) || !part.meets(p.at)) continue;
-        if (p.leans) {  // by which side of its plane the part is on; what stands on it is before it
-          for (std::size_t v = 0; v < 2; ++v) {
-            if (part.corners[v].empty()) p.behind = p.before = true;
-            for (const auto& [x, y, z] : part.corners[v]) {
-              const auto& d = p.leans->depth_at[v];
-              const double there = d[0] * x + d[1] * y + d[2];
-              (z >= there - 4 * kPlane * std::fabs(there) ? p.behind : p.before) = true;
-            }
-          }
-        } else {
-          p.behind = p.behind || part.near * (1 + 2 * kPlane) >= p.at.far, p.before = p.before || farther(part.far, kLaid, range) < p.at.near;
-        }
-        if (!p.behind || !p.before) continue;
-        barred.resize(cards.size()), barred[p.card] = true;
-        sheet.push_back(p.at);
-      }
-    }
-    if (!barred.empty()) {
-      // Those that had no room are parts of the sheet by now.
+    // Without one card another may lose its place in the order, so this ends when no more go.
+    for (bool again = true; again;) {
+      again = false;
+      sheet = surfaces;
       for (U c = 0; c < cards.size(); ++c)
-        if (!out->has(c)) barred[c] = true;
-      out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred);
+        if (!out->has(c) && !cards[c].content->draws.empty())
+          if (const auto own = extent(c)) sheet.push_back(*own);
+      std::vector<Picture> pictures;
+      if (!sheet.empty())
+        for (const auto& o : out->cards)
+          if (const auto own = extent(o.card)) pictures.push_back({o.card, o.leans ? &o : nullptr, *own});
+      for (std::size_t i = 0; i < sheet.size(); ++i) {
+        const Extent part = sheet[i];
+        for (auto& p : pictures) {
+          if ((p.behind && p.before) || !part.meets(p.at)) continue;
+          if (p.leans) {  // by which side of its plane the part is on; what stands on it is before it, but what lies on it is not
+            for (std::size_t v = 0; v < 2; ++v) {
+              if (part.corners[v].empty()) p.behind = p.before = true;
+              bool clear = false;
+              for (const auto& [x, y, z] : part.corners[v]) {
+                const auto& d = p.leans->depth_at[v];
+                const double there = d[0] * x + d[1] * y + d[2];
+                (z >= there - 4 * kPlane * std::fabs(there) ? p.behind : p.before) = true;
+                clear = clear || farther(z, kLaid, range) >= there;
+              }
+              p.before = p.before || !clear;
+            }
+          } else {
+            p.behind = p.behind || part.near * (1 + 2 * kPlane) >= p.at.far, p.before = p.before || farther(part.far, kLaid, range) < p.at.near;
+          }
+          if (!p.behind || !p.before) continue;
+          barred.resize(cards.size()), barred[p.card] = again = true;
+          sheet.push_back(p.at);
+        }
+      }
+      if (again) {
+        // Those that had no room are parts of the sheet by now.
+        for (U c = 0; c < cards.size(); ++c)
+          if (!out->has(c)) barred[c] = true;
+        out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred);
+      }
     }
   }
   return out->cards.empty() ? nullptr : out;

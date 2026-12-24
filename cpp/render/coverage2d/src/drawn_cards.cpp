@@ -90,10 +90,14 @@ DrawnCards::Input DrawnCards::lay(const DrawnCard& c, const CpuResources& resour
       in.rows.emplace_back();
       continue;
     }
+    if (std::max(row.place.drawn_across, row.place.drawn_down) > uint32_t(kGridLimit) / LAYER_TILE) {
+      in.upload.refusal = "a strip larger than the front passes' grid";
+      return in;
+    }
     CellsJob of{row.content, {1, 0, 0, 1, -double(LAYER_TILE) * row.place.x, -double(LAYER_TILE) * row.place.y}, LAYER_TILE * row.place.drawn_across, LAYER_TILE * row.place.drawn_down, {true, false, 0}, {}, {}};
     in.rows.push_back(bin::build(*cells_frame(of, resources), 0, int(of.width), int(of.height), resources, tier0::kFlattenTolerance, paths, true, soft));
-    if (!in.rows.back()) {
-      in.upload.refusal = in.rows.back().refusal;
+    if (!in.rows.back() || in.rows.back().folds) {
+      in.upload.refusal = in.rows.back() ? "a strip that folds" : in.rows.back().refusal;
       return in;
     }
   }

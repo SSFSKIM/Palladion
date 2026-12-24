@@ -365,7 +365,7 @@ struct Several {
     const LayerPlace* place;
     uint64_t first;  // of its words in the product, in bytes
     U words;
-    const DrawnCard* plane = nullptr;  // one with strips, each of which comes after it
+    const DrawnCard* plane = nullptr;  // one with strips, each of which comes after it where it shows something
     bool light = false;                // a drawing on a plane, or a strip of it
   };
   std::vector<One> all;
@@ -379,7 +379,8 @@ Several several_of(const void* frame, std::span<const Node* const> nodes) {
     for (size_t i = 0; i < cards.cards().size(); ++i) {
       const DrawnCard& c = cards.cards()[i];
       out.all.push_back({&cards.laid()[i].upload, &c.place, cards.laid()[i].first, cards.laid()[i].words, c.rows.empty() ? nullptr : &c, c.light});
-      for (size_t k = 0; k < c.rows.size(); ++k) out.all.push_back({&cards.laid()[i].rows[k], &c.rows[k].place, 0, 0, nullptr, c.light});
+      for (size_t k = 0; k < c.rows.size(); ++k)
+        if (c.rows[k].place.drawn_across) out.all.push_back({&cards.laid()[i].rows[k], &c.rows[k].place, 0, 0, nullptr, c.light});
     }
     out.bytes = cards.bytes();
     return out;
@@ -614,19 +615,25 @@ Sizes sizes(const SizeContext& c) {
   return s;
 }
 
-// layer_layout.h's of a drawing's strips, which are the drawings after it.
-std::vector<U> strip_words(const DrawnCard& c, std::span<const Drawing> rows) {
+// layer_layout.h's of a drawing's strips: of those that show something the drawings are the ones after it.
+std::vector<U> strip_words(const DrawnCard& c, const Drawing* own) {
   const auto real = [](double v) { return std::bit_cast<U>(float(v)); };
   const PlaneStrips& s = c.strips;
   const double from = std::floor(s.at);
-  std::vector<U> out{U(rows.size()), U(s.turned), real(s.slope), real(s.at - from), real(s.side), U(int(from)), U(LAYER_TILE * c.place.x), U(LAYER_TILE * c.place.y)};
-  for (size_t i = 0; i < rows.size(); ++i) {
+  std::vector<U> out{U(c.rows.size()), U(s.turned), real(s.slope), real(s.at - from), real(s.side), U(int(from)), U(LAYER_TILE * c.place.x), U(LAYER_TILE * c.place.y)};
+  const Drawing* row = own;
+  for (size_t i = 0; i < c.rows.size(); ++i) {
     const LayerPlace& p = c.rows[i].place;
     const auto& strip = s.all[i];
+    if (!p.drawn_across) {
+      out.insert(out.end(), {strip.cells, real(strip.from), real(strip.to), 0, 0, 0, 0, 0, 0, 0, 0, 0});
+      continue;
+    }
+    ++row;
     out.insert(out.end(), {strip.cells, real(strip.from), real(strip.to), U(LAYER_TILE * p.x), U(LAYER_TILE * p.y + int(strip.cells) * int(s.first(i) - from)), p.drawn_across,
-                           U(rows[i].at[layer_slot(LayerPixels, false)] / 16), U(rows[i].at[layer_slot(LayerTiles, false)] / 16), p.drawn_down, 0, 0, 0});
+                           U(row->at[layer_slot(LayerPixels, false)] / 16), U(row->at[layer_slot(LayerTiles, false)] / 16), p.drawn_down, U((row->at[Report] - own->at[Report]) / 4), 0, 0});
   }
-  if (out.size() != STRIPS_WORDS + STRIP_WORDS * rows.size()) throw std::logic_error("coverage2d: a strip's words");
+  if (out.size() != STRIPS_WORDS + STRIP_WORDS * c.rows.size()) throw std::logic_error("coverage2d: a strip's words");
   return out;
 }
 
@@ -644,7 +651,7 @@ void cpu(const CpuContext& c) {
     std::memcpy(to(Constants), u.constants.data(), sizeof u.constants);
     std::memcpy(to(Constants) + sizeof u.constants, pattern.data(), sizeof pattern);
     if (d.plane) {
-      const auto words = strip_words(*d.plane, std::span(&d + 1, d.plane->rows.size()));
+      const auto words = strip_words(*d.plane, &d);
       std::memcpy(to(Constants) + 4 * kConstantWords, words.data(), 4 * words.size());
     }
     if (!u.draws.empty()) std::memcpy(to(Draws), u.draws.data(), u.draws.size() * sizeof(bin::Draw));

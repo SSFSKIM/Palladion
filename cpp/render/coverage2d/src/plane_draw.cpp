@@ -384,6 +384,18 @@ PlaneStrips plane_strips(const scene::PictureContent& content, const PlaneMap& m
       out.all.back().from = end(k - 1);
     }
   }
+  // And of them what the window has, else a horizon far over the picture would have rows drawn that nobody sees.
+  double nearest = INFINITY, farthest = -INFINITY;
+  for (const double a : {low, high})
+    for (const double b : {window[over], window[2 + over]}) {
+      const double d = out.side * (b - out.at - out.slope * a);
+      nearest = std::min(nearest, d), farthest = std::max(farthest, d);
+    }
+  std::erase_if(out.all, [&](const PlaneStrips::Strip& s) { return s.to <= nearest || s.from >= farthest; });
+  if (!out.all.empty()) {
+    out.all.front().to = std::min(out.all.front().to, std::ceil(farthest));
+    out.all.back().from = std::max(out.all.back().from, std::floor(nearest));
+  }
   return out;
 }
 

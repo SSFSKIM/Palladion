@@ -137,6 +137,27 @@ TEST(PlaneDraw, ALineNarrowsAsItGoesAway) {
   EXPECT_NEAR(drawing->box[1], .5 * kHigh + 1.5 * kHigh / 50, .01);
 }
 
+// A floor of thin stones, seen level and from a camera that looks down: rows that the picture doesn't have are not drawn.
+TEST(PlaneDraw, StripsAreOfTheRowsThatThePictureHas) {
+  scene::PictureContent content;
+  for (int y = -40; y < 40; ++y) content.draws.push_back(fill({0, 1, 1, 1}, {{-40, y + .02}, {40, y + .02}, {40, y + .98}, {-40, y + .98}}));
+  const std::array<double, 4> window{0, 0, kWide, kHigh};
+  const auto level = plane_strips(content, seen(0, -1.5707963267948966, {0, -1.5}, 0), window, {});
+  ASSERT_FALSE(level.all.empty());
+  EXPECT_EQ(level.all.back().from, 0);
+  const auto map = seen(0, -1.5707963267948966, {0, -1.5}, 0);
+  const auto below = [&](double px) {  // the same floor, of which the picture begins so far under the horizon
+    auto m = map;
+    for (size_t k = 0; k < 3; ++k) m.y[k] -= (px + .5 * kHigh) * m.w[k];
+    return plane_strips(content, m, window, {});
+  };
+  EXPECT_TRUE(below(2000).all.empty());
+  const auto some = below(6);
+  ASSERT_FALSE(some.all.empty());
+  EXPECT_LT(some.all[0].cells, kMostCells);
+  EXPECT_GE(some.all.back().from, 5);
+}
+
 TEST(PlaneDraw, WhatHasAnotherPaintIsRefusedAndWhatIsOutOfSightLeftOut) {
   scene::PictureContent content;
   content.draws = {fill({0, 1, 1}, {{0, 0}, {1, 0}, {0, 1}}), fill({0, 1, 1}, {{900, 0}, {901, 0}, {900, 1}})};

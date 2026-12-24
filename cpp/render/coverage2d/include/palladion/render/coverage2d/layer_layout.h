@@ -51,4 +51,5 @@
 #define STRIP_U 3        // int, two: its first cell, along the horizon, and across it from STRIPS_FROM on
 #define STRIP_ACROSS 5   // tiles in a row
 #define STRIP_PIXELS 6   // where its overlay begins after the node's first, by 16 bytes: the pixels, then the tiles
-#define STRIP_DOWN 8     // tiles in a column
+#define STRIP_DOWN 8     // tiles in a column; 0: nothing shows in it, and none of the rest is there
+#define STRIP_REPORT 9   // its front passes' report, in words from the drawing's own

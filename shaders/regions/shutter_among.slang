@@ -100,28 +100,30 @@ void partsOf(Found found, uint v, float t, CardPlaces places, out Parts to) {
     float near = found.near;
     if (found.over == Over.Own)
         for (uint j = 0; j < 4u; ++j) near = max(near, solidNear(r, texel(q, 5u + (j & 1u) + 4u * (j >> 1u))));
-    // For each pixel of the read the places of its two things, and how many of its samples have the nearer one.
-    uint3 pixels[16];
+    // For each pixel of the read the places of its two things, and how many of its samples have the nearer one, as its ranks.
+    uint pixels[16];
     uint2 last = uint2(~0u);
-    uint3 its = uint3(0u);
+    uint its = 0u;
     uint low = places.until, high = 0u;
     float front = found.over == Over.Found ? near : 0.0;
     float2 there = found.sheet;
     for (uint j = 0; j < 16u; ++j) {
-        pixels[j] = uint3(~0u);
+        pixels[j] = ~0u;
         if (abs(weight(q, j)) < 1.0 / 1024.0) continue;
         const int3 on = texel(q, j);
         const uint2 kept = among.ranks.Load(on);
         if (any(kept != last)) {
             last = kept;
             const uint one = kept.x & kRankMask, two = kept.x >> kRankBits & kRankMask, a = kept.y & 0xffffu, b = kept.y >> 16u;
-            its.x = places.of(one, a, t);
-            its.y = one == two && a == b ? its.x : places.of(two, b, t);
-            its.z = kept.x >> 2u * kRankBits;
+            its = places.of(one, a, t);
+            its |= (one == two && a == b ? its : places.of(two, b, t)) << kRankBits | kept.x >> 2u * kRankBits << 2u * kRankBits;
         }
         pixels[j] = its;
         // The others only sharpen the read: they go with the one of these that is nearest among the cards.
-        if (innermost(j)) low = min(low, min(its.x, its.y)), high = max(high, max(its.x, its.y));
+        if (innermost(j)) {
+            const uint one = its & kRankMask, two = its >> kRankBits & kRankMask;
+            low = min(low, min(one, two)), high = max(high, max(one, two));
+        }
         if (found.over != Over.Own) continue;
         const float sheetAt = r.near1.Load(on).x;
         if (sheetAt > front && sheetAt < near) front = sheetAt, there = float2(on.xy) + 0.5;
@@ -149,7 +151,8 @@ void partsOf(Found found, uint v, float t, CardPlaces places, out Parts to) {
     float4 over = float4(0), most = float4(0);
     float3 overS = float3(0), mostS = float3(0);
     for (uint j = 0; j < 16u; ++j) {
-        if (pixels[j].x == ~0u) continue;
+        if (pixels[j] == ~0u) continue;
+        const uint one = pixels[j] & kRankMask, two = pixels[j] >> kRankBits & kRankMask;
         const int3 on = texel(q, j);
         const float w = weight(q, j);
         const bool about = innermost(j);
@@ -169,11 +172,11 @@ void partsOf(Found found, uint v, float t, CardPlaces places, out Parts to) {
             }
         }
         const float through = covered ? layer.through : 1.0;
-        const uint placeOne = clamp(pixels[j].x, low, high), placeTwo = clamp(pixels[j].y, low, high);
+        const uint placeOne = clamp(one, low, high), placeTwo = clamp(two, low, high);
         const uint k1 = placeOne - low < high - placeOne || low == high ? 0u : 1u, k2 = placeTwo - low < high - placeTwo || low == high ? 0u : 1u;
         if (about && k1 == 1u) second = min(second, placeOne);
         if (about && k2 == 1u) second = min(second, placeTwo);
-        const float share = pixels[j].x != pixels[j].y ? 0.25 * float(pixels[j].z) : 0.0;
+        const float share = one != two ? 0.25 * float(pixels[j] >> 2u * kRankBits) : 0.0;
         if (covered) {
             const float under = between ? (k1 == 1u ? share : 0.0) + (k2 == 1u ? 1.0 - share : 0.0) : 1.0;
             over += w * under * layer.ow, overS += w * under * layer.s;
