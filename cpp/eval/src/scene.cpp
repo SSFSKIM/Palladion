@@ -1812,7 +1812,7 @@ Mat4 SceneEvaluator::Impl::local_of(const EvaluatedNode& n, std::uint32_t i, std
   if (p.glyph) {
     // T(origin) * local * L(linear): the item's placement plays the part a layout
     // origin does, and its linear part applies to the outline first (glyph_nodes.h).
-    // The chosen item's; at the empty choice, choice 0's (C3 AD9).
+    // The chosen item's; choice 0's at the empty choice (C3 AD9) and for its outlines.
     const GlyphPrep& g = p.glyph_item(p.chosen(n).value_or(0));
     Mat4 linear = kIdentity;
     linear[0] = g.linear[0];

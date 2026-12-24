@@ -359,9 +359,10 @@ struct NodePrep : SourcePrep {
   /// Slot item k's entry, its bounds made on first use (from `placed`, item k's placed path, where given).
   const Entry& entry(std::uint32_t k, const EvaluatedPath* placed = nullptr) const;
 
-  /// A Glyph's number of choices, and choice k's item (`glyph_prep`'s layout behind these two).
+  /// A Glyph's number of items, and the one whose placement drawing k has: item k, choice 0's for its outlines
+  /// (`glyph_prep`'s layout behind these two).
   std::size_t glyph_choices() const { return glyph_prep.size(); }
-  const GlyphPrep& glyph_item(std::uint32_t k) const { return glyph_prep[k]; }
+  const GlyphPrep& glyph_item(std::uint32_t k) const { return glyph_prep[k < glyph_prep.size() ? k : 0]; }
   /// The drawing at an instant whose evaluated node is `n` (reads.h drawings_of), or nothing at the empty choice: a
   /// glyph's choice k (glyph_nodes.h glyph_choice), its item k in `choice_items` and after those its outlines; a slot's
   /// item and a switch's alternate k - 1 for its Choice k (slot_choice); 0 for a node that does not choose.
