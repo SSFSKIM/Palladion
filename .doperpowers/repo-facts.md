@@ -68,16 +68,14 @@ requirements and never relaxes a plan.
     gets the default.
   - `PALLADION_FRAME_PATH` says who draws a video (`palladion master`, `palladion chunks`,
     `scene.py --encode`) and a picture (`palladion frame`, `sheet`, `storyboard` and `preview`,
-    a script's own frame and sheets). Unset: on Linux the frame loop (C12), and the present
+    a script's own frame and sheets). Unset: the frame loop (C12), and the present
     renderer for what the loop refuses, which a line with `FRAME_LOOP_REFUSED` in the daemon's
-    log says, and of a video standard error and `--json`'s `loop_refused` too; on a Mac the
-    present renderer, but for a picture asked for while the loop makes a video, and for a
-    package that only the loop can draw (a gradient, a group that shows as one, a blend mode;
-    of a film, those shots, and its sheet whole), whose `render` and `keys` are the loop's on
-    Linux too. `present`: the
+    log says, and of a video standard error and `--json`'s `loop_refused` too. A package that
+    only the loop can draw (a gradient, a group that shows as one, a blend mode) has its
+    `render` and `keys` by the loop as well. `present`: the
     present renderer. `loop`: the loop alone, whose refusal is an error, and `render` and `keys`
     are the loop's too, while `pick`, `encode` and `render --entity` are refused there so far:
-    these five are the present renderer's where the variable isn't `loop`. So on Linux the
+    these five are the present renderer's where the variable isn't `loop`. So the
     render key that `frame` prints isn't the one `keys` gives; its `renderer` says who drew.
     The loop keeps no frame cache. One daemon serves unset and
     `present`; `loop` has its own, by its socket's name, and `palladion daemon status` and
@@ -87,6 +85,10 @@ requirements and never relaxes a plan.
     encoders' surfaces. `PALLADION_GPU_ADAPTER` picks its device
     by a part of the name; Mesa's CPU driver is taken only so (`llvmpipe`, with
     `VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD`).
+  - `PALLADION_MARKS=1`, for a hung GPU on Vulkan (`cpp/gpu`; Metal ignores it): as the stall watchdog
+    ends the process it first prints, for each submission outstanding on the device, the dispatch, draw,
+    copy or fill the device had not finished and its neighbours. Each of them then writes a timestamp, so
+    set it for a diagnosis, never for a timed run. `cpp/gpu/src/watchdog.h` (`marksAsked`) says more.
 - Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and
   sanitizer builds have it always): every snapshot is checked in full where it is produced,
   and every canonical encoding the frame key's plan writes is compared with the reflective
@@ -279,7 +281,9 @@ requirements and never relaxes a plan.
     run id.
   - Another project's session queues with `~/.local/bin/mini-run` on the mini, a copy of
     `machine_queue.py` and `gate_announce.py` installed from `main`: whoever changes the format of
-    the queue's files installs it again.
+    the queue's files installs it again. A `mini-run` job that states `--cores` and `--gb` (and
+    `--gpu`) runs beside others within the machine's budget (10 cores, 9 GB, one GPU job); one that
+    states nothing, or `--alone`, has the machine to itself, and so has every gate node.
   - Never write `~/.local/state/ci-quiet`. Leave the other project's processes and app on the
     mini alone.
   - The measurement lock and the mini's one gate slot are unchanged.

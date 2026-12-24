@@ -300,7 +300,7 @@ class Scene:
         _guard_score("Scene.play")  # before overriding even the first argument's length or rate
         from palladion.mobject.handle import Mobject
 
-        from .animation import Animation, Parallel, Sequential, _length
+        from .animation import Animation, Parallel, Sequential, _length, refuse_passage
         from .composition import AnimationGroup
 
         self._require_active_script("play")  # before applying overrides to the arguments
@@ -318,6 +318,7 @@ class Scene:
             if isinstance(a, Mobject):
                 raise TypeError(f"s.play({a!r}): play takes animations; to change {a!r}, write `{a!r}.animate.<method>(...)`")
             if not isinstance(a, Item):
+                refuse_passage(a)
                 raise TypeError(f"s.play takes animations, Sequential and Parallel, not {type(a).__name__}")
             if (run_time is not None or rate_func is not None) and not isinstance(a, Animation):
                 given = "run_time=" if run_time is not None else "rate_func="
@@ -1027,6 +1028,7 @@ class Scene:
         or the timeline names and every owner whose node is emitted above one (`_emitted`:
         a part introduced alone hands its whole over, as adding the whole would); then
         refuses a depth an in-world plane would not draw, over the same handles."""
+        from palladion.mobject.effects import tie
         from palladion.mobject.embed import refuse_off_plane
         from palladion.mobject.handle import settling
         from palladion.mobject.membership import reachable
@@ -1071,6 +1073,9 @@ class Scene:
 
             prepare_items(self._timeline_items())
             handles = _emitted(list(self._handles) + self._timeline_handles())  # with what a prepare declared
+            for m in handles:
+                if "_casts" in m.__dict__:
+                    tie(m)
         for m in handles:
             refuse_off_plane(m)
 

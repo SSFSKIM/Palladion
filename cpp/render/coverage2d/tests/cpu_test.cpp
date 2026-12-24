@@ -1,4 +1,5 @@
 #include "palladion/render/coverage2d/cpu.h"
+#include "palladion/render/coverage2d/soft.h"
 
 #include <flatbuffers/flatbuffers.h>
 #include <gtest/gtest.h>
@@ -33,7 +34,7 @@ Draw2 shape(uint32_t id = 3) {
 // strokes' outlines and the last maps, which both sides take from N5's one
 // definition.
 void compare(const CpuStep& step, const FrameDescription& f, size_t i,
-             std::span<const uint8_t> resource = {}, float tolerance = .05f) {
+             std::span<const uint8_t> resource = {}, float tolerance = kCurveTolerance) {
   auto v = step.view();
   t0::OverlayLists lists;
   const CpuResources resources = [&](const ir::Hash&) { return resource; };
@@ -100,34 +101,50 @@ TEST(CoverageCpu, ViewStrokeEvenOddDeepAndEmptyReuseOneWorker) {
 
 // The scalar model, given the same paints by draw, on lists that carry no colour of their own.
 TEST(CoverageCpu, GradientsAndBlendsAreTheModels) {
-  size_t gradients = 0, inside = 0, based = 0;
+  size_t gradients = 0, inside = 0, based = 0, pictures = 0;
+  SoftStore soft;
   for (const auto& scene : testing::PaintScenes::all()) {
     SCOPED_TRACE(scene.name);
     const auto& from = *scene.frame->overlay.at(0);
     std::vector<Draw2> bare;
     std::vector<Paint> draws;
     std::vector<PlacedGradient> placed;
+    std::vector<PlacedPicture> seen;
     const float px = float(scene.width) / scene.frame->view->frame_size[0];
     for (const auto* d : from.draws) {
-      draws.push_back(paint_of(*d, to_pixels(*d, from.header, px, scene.width, scene.height), scene.width, scene.height, placed));
+      const auto map = to_pixels(*d, from.header, px, scene.width, scene.height);
+      draws.push_back(d->picture ? paint_picture(*d, map, scene.width, scene.height, testing::scene_images, soft, seen, from.over_scene) : paint_of(*d, map, scene.width, scene.height, placed));
+      if (draws.back().kind() == PAINT_PICTURE) {
+        const auto& at = seen[draws.back().gradient].reach;
+        const auto box = picture_box(*d, map, testing::scene_images);
+        ASSERT_TRUE(box);
+        for (size_t k = 0; k < 2; ++k)
+          EXPECT_TRUE(at[k] >= at[k + 2] || ((*box)[k] <= at[k] && at[k + 2] <= (*box)[k + 2])) << at[k] << " " << at[k + 2] << " " << (*box)[k] << " " << (*box)[k + 2];
+      }
       auto& b = bare.emplace_back(*d);
-      b.gradient = nullptr, b.paint = PaintKind::Solid, b.blend = schema::BlendMode::Normal, b.color = {0, 0, 0, d->color[3]};
+      if (d->geometry.kind == GeometryRef::Kind::Whole) {
+        scene::Path32 path;
+        if (draws.back().kind() == PAINT_PICTURE) path = whole_path(seen[draws.back().gradient]);
+        for (auto& p : path.points) p = {p[0] - .5f * float(scene.width), .5f * float(scene.height) - p[1]};
+        b.geometry = GeometryRef::generated(make_path32({path.verbs.begin(), path.verbs.end()}, {path.points.begin(), path.points.end()})), b.transform = {1, 0, 0, 1, 0, 0};
+      }
+      b.picture = nullptr, b.gradient = nullptr, b.paint = PaintKind::Solid, b.blend = schema::BlendMode::Normal, b.color = {0, 0, 0, d->color[3]};
     }
     DescriptionBuilder db;
     db.view(*scene.frame->view);
     db.overlay_step(std::move(bare));
     const auto plain = db.finish();
     t0::OverlayLists lists;
-    testing::tier0_lists(*plain, scene.width, scene.height, {}, .05f, lists);
+    testing::tier0_lists(*plain, scene.width, scene.height, {}, kCurveTolerance, lists);
     std::vector<std::vector<LastMap>> maps;
-    testing::n5_lists(*plain, scene.width, scene.height, {}, .05f, lists, maps);
+    testing::n5_lists(*plain, scene.width, scene.height, {}, kCurveTolerance, lists, maps);
     t0::ThreadPool pool(1);
     Output expected;
-    const Paints paints(draws, placed, from.base ? std::optional(base_colour(*from.base)) : std::nullopt);
-    Model(pool).render(lists.steps.at(0), expected, {}, .05f, maps.at(0), &paints);
+    const Paints paints(draws, placed, from.base ? std::optional(base_colour(*from.base)) : std::nullopt, nullptr, seen);
+    Model(pool).render(lists.steps.at(0), expected, {}, kCurveTolerance, maps.at(0), &paints);
 
     CpuExecutor worker(2);
-    CpuFrame frame(scene.frame, scene.width, scene.height);
+    CpuFrame frame(scene.frame, scene.width, scene.height, testing::scene_images);
     const auto& step = frame.sizes(0, worker);
     for (size_t t = 0; t < step.view().index.size(); ++t) {
       ASSERT_EQ(step.view().index[t].key, expected.index[t].key) << t;
@@ -138,8 +155,9 @@ TEST(CoverageCpu, GradientsAndBlendsAreTheModels) {
     ASSERT_EQ(result.pixels, expected.pixels);
     ASSERT_EQ(result.entity, expected.entity);
     ASSERT_NO_THROW(testing::check_streams(step));
-    gradients += step.paints().gradients.size(), based += from.base.has_value();
+    gradients += step.paints().gradients.size(), based += from.base.has_value(), pictures += seen.size();
   }
+  EXPECT_GT(pictures, 60u);
   EXPECT_GT(gradients, 100u);
   EXPECT_GT(inside, 100u);
   EXPECT_GT(based, 5u);
@@ -167,7 +185,7 @@ TEST(CoverageCpu, AChangeOfPaintAloneDrawsNoCoverage) {
     db.view(*scene.frame->view);
     db.overlay_step(*draws, std::nullopt, scene.frame->view->background);
     const auto f = db.finish();
-    CpuFrame kept(f, scene.width, scene.height, {}, .05f, Keys::Write, reuse), fresh(f, scene.width, scene.height);
+    CpuFrame kept(f, scene.width, scene.height, {}, kCurveTolerance, Keys::Write, reuse), fresh(f, scene.width, scene.height);
     const auto &a = kept.sizes(0, worker), &b = fresh.sizes(0, worker);
     size_t busy = 0;
     for (const auto& ix : b.view().index) busy += ix.length != 0;
@@ -272,7 +290,7 @@ TEST(CoverageCpu, KeysAreOnlyWrittenOnRequest) {
   db.overlay_step({a, b});
   auto f = db.finish();
   CpuExecutor worker(2);
-  CpuFrame keyed(f, 80, 80), plain(f, 80, 80, {}, .05f, Keys::Skip);
+  CpuFrame keyed(f, 80, 80), plain(f, 80, 80, {}, kCurveTolerance, Keys::Skip);
   CpuProfile profile;
   const auto& k = keyed.sizes(0, worker);
   const auto& p = plain.sizes(0, worker, &profile);
@@ -293,7 +311,7 @@ TEST(CoverageCpu, KeysAreOnlyWrittenOnRequest) {
   DescriptionBuilder moved;
   moved.view(view);
   moved.overlay_step({a, b});
-  CpuFrame other(moved.finish(), 80, 80, {}, .05f, Keys::Skip);
+  CpuFrame other(moved.finish(), 80, 80, {}, kCurveTolerance, Keys::Skip);
   const auto& o = other.sizes(0, worker);
   size_t proven = 0;
   for (size_t t = 0; t < p.view().index.size(); ++t) {
@@ -446,8 +464,8 @@ TEST(CoverageCpu, ReuseCopiesOnlyWhatStayedAndChangesNothing) {
       const auto was = picture(edit.before), is = picture(edit.after);
       auto on = std::make_shared<CpuReuse>(), checked = std::make_shared<CpuReuse>(CpuReuse::Mode::Check);
       for (const auto& reuse : {on, checked}) {
-        CpuFrame first(was, 128, 96, {}, .05f, Keys::Write, reuse), again(was, 128, 96, {}, .05f, Keys::Write, reuse);
-        CpuFrame next(is, 128, 96, {}, .05f, Keys::Write, reuse), fresh(is, 128, 96);
+        CpuFrame first(was, 128, 96, {}, kCurveTolerance, Keys::Write, reuse), again(was, 128, 96, {}, kCurveTolerance, Keys::Write, reuse);
+        CpuFrame next(is, 128, 96, {}, kCurveTolerance, Keys::Write, reuse), fresh(is, 128, 96);
         EXPECT_EQ(first.sizes(0, worker).reused(), 0u);
         EXPECT_EQ(again.sizes(0, worker).reused(), busy(first.prepared(0)));
         EXPECT_EQ(again.prepared(0).reused_draws(), 0u);  // seen twice now, so kept from here on
@@ -527,8 +545,8 @@ TEST(CoverageCpu, ReuseKeepsADrawUntilAFieldOfItsShapeChanges) {
         auto reuse = std::make_shared<CpuReuse>(mode);
         const auto f = picture(&change);
         const auto was = picture(nullptr);
-        CpuFrame first(was, 256, 192, {}, .05f, Keys::Write, reuse), again(was, 256, 192, {}, .05f, Keys::Write, reuse);
-        CpuFrame next(f, 256, 192, {}, .05f, Keys::Write, reuse), fresh(f, 256, 192);
+        CpuFrame first(was, 256, 192, {}, kCurveTolerance, Keys::Write, reuse), again(was, 256, 192, {}, kCurveTolerance, Keys::Write, reuse);
+        CpuFrame next(f, 256, 192, {}, kCurveTolerance, Keys::Write, reuse), fresh(f, 256, 192);
         first.sizes(0, worker);
         again.sizes(0, worker);
         const auto& step = next.sizes(0, worker);
@@ -549,11 +567,11 @@ TEST(CoverageCpu, ReuseForgetsOnRequestAndIgnoresOtherExtentsAndTolerances) {
     expect_same(step, fresh.sizes(0, worker));
     return step.reused();
   };
-  EXPECT_EQ(build(128, 96, .05f), 0u);
-  EXPECT_GT(build(128, 96, .05f), 0u);
+  EXPECT_EQ(build(128, 96, kCurveTolerance), 0u);
+  EXPECT_GT(build(128, 96, kCurveTolerance), 0u);
   reuse->clear();
   EXPECT_EQ(reuse->bytes(), 0u);
-  EXPECT_EQ(build(128, 96, .05f), 0u);
+  EXPECT_EQ(build(128, 96, kCurveTolerance), 0u);
   EXPECT_EQ(build(128, 96, .04f), 0u);
   EXPECT_EQ(build(96, 128, .04f), 0u);  // as many tiles
   EXPECT_EQ(build(256, 192, .04f), 0u);
@@ -577,14 +595,14 @@ TEST(CoverageCpu, ReuseLooksInTheNewestFinishedStep) {
   const auto old = picture({slow}), now = picture({at(3, 40, 20)});
   auto reuse = std::make_shared<CpuReuse>();
   CpuExecutor worker(1), other(1);
-  CpuFrame second(now, 128, 96, {}, .05f, Keys::Write, reuse);
+  CpuFrame second(now, 128, 96, {}, kCurveTolerance, Keys::Write, reuse);
   CpuFrame first(old, 128, 96, [&](const ir::Hash&) {
     second.sizes(0, other);
     return data;
-  }, .05f, Keys::Write, reuse);
+  }, kCurveTolerance, Keys::Write, reuse);
   first.sizes(0, worker);
   EXPECT_EQ(second.prepared(0).reused(), 0u);  // did not wait for the first
-  CpuFrame third(now, 128, 96, {}, .05f, Keys::Write, reuse);
+  CpuFrame third(now, 128, 96, {}, kCurveTolerance, Keys::Write, reuse);
   EXPECT_EQ(third.sizes(0, worker).reused(), busy(second.prepared(0)));
 }
 
@@ -597,7 +615,7 @@ TEST(CoverageCpu, ReuseServesLaterShutterSteps) {
   const auto f = db.finish();
   CpuExecutor worker(2);
   auto reuse = std::make_shared<CpuReuse>();
-  CpuFrame frame(f, 128, 96, {}, .05f, Keys::Write, reuse), fresh(f, 128, 96);
+  CpuFrame frame(f, 128, 96, {}, kCurveTolerance, Keys::Write, reuse), fresh(f, 128, 96);
   for (size_t i = 0; i < 3; ++i) {
     expect_same(frame.sizes(i, worker), fresh.sizes(i, worker));
     EXPECT_EQ(frame.prepared(i).reused() > 0, i > 0);
@@ -617,7 +635,7 @@ TEST(CoverageCpu, TheCheckCatchesAWrongMatch) {
     const auto& right = fresh.sizes(0, worker);
     for (auto mode : {CpuReuse::Mode::Copy, CpuReuse::Mode::Check}) {
       auto reuse = std::make_shared<CpuReuse>(mode);
-      CpuFrame first(picture(edit.before), 128, 96, {}, .05f, Keys::Write, reuse), next(is, 128, 96, {}, .05f, Keys::Write, reuse);
+      CpuFrame first(picture(edit.before), 128, 96, {}, kCurveTolerance, Keys::Write, reuse), next(is, 128, 96, {}, kCurveTolerance, Keys::Write, reuse);
       const auto index = first.sizes(0, worker).view().index;
       for (size_t t = 0; t < index.size(); ++t) const_cast<Index&>(index[t]).key = right.view().index[t].key;
       if (mode == CpuReuse::Mode::Check) EXPECT_THROW(next.sizes(0, worker), std::logic_error);
@@ -645,7 +663,7 @@ TEST(CoverageCpu, TheCheckCatchesAWrongDraw) {
   for (auto mode : {CpuReuse::Mode::Copy, CpuReuse::Mode::Check}) {
     auto reuse = std::make_shared<CpuReuse>(mode);
     auto draw = [&](const std::vector<uint8_t>& data) {
-      CpuFrame frame(f, 128, 96, [&](const ir::Hash&) { return std::span<const uint8_t>(data); }, .05f, Keys::Write, reuse);
+      CpuFrame frame(f, 128, 96, [&](const ir::Hash&) { return std::span<const uint8_t>(data); }, kCurveTolerance, Keys::Write, reuse);
       return frame.sizes(0, worker).reused_draws();
     };
     EXPECT_EQ(draw(right), 0u);
@@ -800,6 +818,34 @@ TEST(CoverageCpu, ResourceOnceAcrossConcurrentSizingAndExactCopy) {
   EXPECT_EQ(std::memcmp(p.data(), step->paints().data(), p.size()), 0);
   EXPECT_THROW(step->copy_to(i, {}, p), std::invalid_argument);
   EXPECT_GE(frame.retained_bytes(), sizeof(CpuFrame) + sizeof(CpuStep) + sizes.index + sizes.words + sizes.paint);
+}
+
+TEST(CoverageCpu, AResourcesWidthsAreItsStrokes) {
+  schema::PathDataT path;
+  path.verbs = {0, 1, 1}, path.points = {-4, -3, 3.25, -2.875, 5.75, 2}, path.widths = {0, 1, .25f};
+  flatbuffers::FlatBufferBuilder buf;
+  buf.Finish(schema::PathData::Pack(buf, &path));
+  std::span<const uint8_t> data(buf.GetBufferPointer(), buf.GetSize());
+  auto words = [&](const GeometryRef& g, float opacity = 1) {
+    auto d = shape();
+    d.geometry = g, d.stroke = Stroke{1.5f, schema::LineJoin::Round, schema::LineCap::Round, 4}, d.opacity = opacity;
+    DescriptionBuilder db;
+    View view;
+    view.frame_size = {18, 9};
+    db.view(view);
+    db.overlay_step({d});
+    auto f = db.finish();
+    CpuFrame frame(f, 180, 90, [&](const ir::Hash&) { return data; });
+    CpuExecutor ex(2);
+    (void)frame.sizes(0, ex);
+    const auto v = frame.prepared(0).view();
+    return std::vector<uint32_t>(reinterpret_cast<const uint32_t*>(v.words.data()), reinterpret_cast<const uint32_t*>(v.words.data()) + v.words.size_bytes() / 4);
+  };
+  const std::vector<Vec2> points{{-4, -3}, {3.25f, -2.875f}, {5.75f, 2}};
+  const auto got = words(GeometryRef::resource(ir::blake3(data)));
+  EXPECT_FALSE(got.empty());
+  EXPECT_EQ(got, words(GeometryRef::generated(make_path32({0, 1, 1}, points, {0, 1, .25f}))));
+  EXPECT_NE(got, words(GeometryRef::generated(make_path32({0, 1, 1}, points))));
 }
 }  // namespace
 }  // namespace palladion::render::coverage2d

@@ -18,6 +18,7 @@ struct Compose {
     uint* paints;    // the paint table
     uint4* pixels;   // the overlay's: a stored tile's 256 places are together (an opaque one's, by halves)
     uint4* records;  // the overlay's: one a tile
+    uint4* places;   // the pictures' (coverage2d_places.slang)
     uint* found;     // the check build: eight words a tile
     uint width;
     uint height;
@@ -27,7 +28,8 @@ struct Compose {
     uint values;     // first word of the flat tiles' values
     uint empties;    // tiles of the empty list, the first of the records' and the flat ids'
     uint flats;      // tiles of the flat list, which come next
-    uint edged;      // the edged list's first word: its tiles are the records' last
+    uint edged;      // the edged list's first word: its tiles are the records' last. 0 in the front passes, whose lists have
+                     // not counted them
     uint points;     // the four 3D positions' samples, a byte each
     uint columns;    // groups in a row of the dispatch
     uint base;       // 1 + the row that the draws lie on; 0: on nothing. With PAINTS, whose kernels write the ids or not as
@@ -35,6 +37,7 @@ struct Compose {
     uint ends;       // the groups' ends' first word in `paints`
     uint one;        // of the levels' kernels, not 0: the list's tiles have one value each, which goes to `records`, 256 tiles
                      // a group; and this is the word of `tiles` that says how many
+    uint64_t* products;  // of a step that reads kept layers: where each of them is
     DescriptorHandle<WTexture2D<uint>> ids;
 };
 [[vk::push_constant]] ConstantBuffer<Compose> g;
@@ -74,9 +77,16 @@ void storeId(uint2 at, uint entity) {
 #endif
     g.ids.Store(p, entity);
 }
-// A producer may put a stored tile's pixels anywhere; these are where all
-// tiles in order would put them.
-uint placeOf(uint tile) { return 256u * tile; }
+// A producer may put a stored tile's pixels anywhere. These lie together, in
+// the tiles' order (streams.h, `stored`); the front passes' where all tiles in
+// order would put them.
+uint placeOf(uint tile) {
+    if (g.edged == 0u) return 256u * tile;
+    const uint tiles = columns() * ((g.height + 15u) / 16u);
+    // One index: a pointer less a uint is a pointer plus nearly 2^32.
+    const uint stored = g.edged - 2u * ((tiles + 31u) / 32u - tile / 32u);
+    return 256u * (g.tiles[stored + 1u] + countbits(g.tiles[stored] & ((1u << (tile & 31u)) - 1u)));
+}
 // Whether all of an edged tile is opaque, which its record says: it begins at the last draw that hides all below.
 bool opaqueTile(uint* record) {
     return PAINTS != 0 && (based() || (record[(record[1] & 1u) != 0u ? 10u : 2u] >> 30) == 1u);
@@ -87,18 +97,11 @@ void store<let IDS : bool>(uint tile, uint q, uint2 p, uint4 y5, uint entity, bo
     if (IDS && (PAINTS == 0 || (g.base >> 31) != 0u)) storeId(p, entity);
 }
 
-struct Row {
-    uint4 color;
-    uint4 rest;
-    float keep() { return asfloat(rest[PAINT_KEEP - 4]); }
-    uint entity() { return rest[PAINT_ENTITY - 4]; }
-    uint what() { return PAINTS != 0 ? rest[PAINT_WHAT - 4] : 0u; }
-};
 Row rowOf(uint entry) {
     uint4* at = (uint4*)g.paints + PAINT_WORDS / 4 * (entry & 0x3FFFFFFFu);
     return Row(at[0], at[1]);
 }
-Drawn drawnAt(Row row, uint2 pixel) { return drawn(g.paints, row.color, row.keep(), row.what(), pixel); }
+Drawn drawnAt<let RARE : bool>(Row row, uint2 pixel) { return drawnBy<RARE>(g.paints, g.places, g.products, row, pixel); }
 bool based() { return PAINTS != 0 && (g.base & 0x7FFFFFFFu) != 0u; }
 uint4 baseColor() {
     if (!based()) return uint4(0u);
@@ -114,14 +117,14 @@ struct Points {
         keep = float4(based() ? 0.0f : 1.0f);
         entity = 0u;
     }
-    [mutating] void cover(uint bits, float k, Row row) {
+    [mutating] void cover(uint bits, float4 k, Row row) {
         if ((bits & 1u) != 0u) {
-            keep.x *= k;
+            keep.x *= k.x;
             entity = row.entity();
         }
-        if ((bits & 2u) != 0u) keep.y *= k;
-        if ((bits & 4u) != 0u) keep.z *= k;
-        if ((bits & 8u) != 0u) keep.w *= k;
+        if ((bits & 2u) != 0u) keep.y *= k.y;
+        if ((bits & 4u) != 0u) keep.z *= k.z;
+        if ((bits & 8u) != 0u) keep.w *= k.w;
     }
 };
 
@@ -196,7 +199,7 @@ void coverage_records(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     Flat f = flatAt(i);
 #ifdef COVERAGE2D_FAULT_COLOUR_STEP
-    if (i == 0u) f.y5.x ^= 1u;
+    if (i == 0u) f.y5.x ^= 4u;  // more than the one unit that the comparison allows KosmicKrisp
 #endif
     g.records[f.tile] = f.y5;
 #ifdef COVERAGE2D_FOUND
@@ -239,7 +242,7 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
             const uint hit = w.next(entry);
             if (hit == 0u) continue;
             let row = rowOf(entry);
-            const Drawn d = drawnAt(row, p);
+            const Drawn d = drawnAt<false>(row, p);
 #if PAINTS
             const uint v = hit == 1u ? 65536u | (15u << 17) : w.record[hit];
             c = blend(d.mode, c, scaled(d.color, v & 0x1FFFFu));
@@ -349,7 +352,7 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
             const uint hit = w.next(entry);
             if (hit == 0u) continue;
             let row = rowOf(entry);
-            const Drawn d = drawnAt(row, p);
+            const Drawn d = drawnAt<false>(row, p);
 #if PAINTS
             const uint2 m = hit == 1u ? uint2(0xFFFFFFFFu, 0xFFFFFFFFu) : uint2(w.record[hit], w.record[hit + 1u]);
             {

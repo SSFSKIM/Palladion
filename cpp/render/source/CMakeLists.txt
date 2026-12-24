@@ -1,13 +1,13 @@
 # The residency interface exports the loop headers without the engine.
 pld_library(pld_package_source SOURCES src/package.cpp src/setup.cpp src/film.cpp
   PUBLIC_DEPS pld_loop_residency pld_scene pld_render_context pld_motion_composite pld_exprnodes pld_render_package
-  DEPS pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d_raster_outputs pld_view3d pld_loop_outputs pld_loop_fused_outputs)
+  DEPS pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d_raster_outputs pld_view3d pld_loop_outputs pld_loop_fused_outputs pld_loop_mix)
 
 pld_test(pld_package_source_test SOURCES tests/package_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d pld_gpu_trace pld_loop_engine pld_loop_outputs pld_loop_sinks)
 target_include_directories(pld_package_source_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 pld_test(pld_film_source_test SOURCES tests/film_test.cpp
-  DEPS pld_package_source pld_exprnodes pld_ir_build pld_gpu_trace pld_loop_engine)
+  DEPS pld_package_source pld_exprnodes pld_ir_build pld_gpu_trace pld_loop_engine pld_loop_mix pld_loop_sinks pld_daemon_build)
 target_include_directories(pld_film_source_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 add_test(NAME pld_classroom_rate_report_test COMMAND "${Python3_EXECUTABLE}" -m unittest discover
   -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p "test_*.py")
@@ -26,6 +26,8 @@ target_compile_definitions(pld-source-2d PRIVATE $<$<TARGET_EXISTS:pld_loop_enco
 add_executable(pld-source-runs tests/runs.cpp)
 target_link_libraries(pld-source-runs PRIVATE pld_package_source pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs
   pld_loop_sinks pld_overlay2d pld_view3d)
+add_executable(pld-source-fade tests/fade.cpp)
+target_link_libraries(pld-source-fade PRIVATE pld_package_source pld_exprnodes pld_loop_engine pld_loop_sinks)
 # The closed-form fixtures through the loop (ci/jobs.d/c4.toml). It links nothing of the old renderer: from cpp/render/frame
 # come K6's fixtures and the build's table of view transforms.
 add_executable(pld-loop-closedform tests/closedform.cpp)
@@ -59,11 +61,13 @@ endif()
 add_executable(pld-source-spare tests/spare_room.cpp)
 target_link_libraries(pld-source-spare PRIVATE pld_package_source pld_loop_engine pld_loop_outputs
   pld_loop_sinks pld_overlay2d pld_view3d pld_perf_w3d)
+add_executable(pld-source-cut tests/cut.cpp)
+target_link_libraries(pld-source-cut PRIVATE pld_package_source pld_loop_engine pld_loop_outputs pld_loop_sinks pld_ir_build pld_coverage2d_cpu)
 add_executable(pld-source-legacy tests/legacy.cpp tests/driver_memory.cpp)
 target_link_libraries(pld-source-legacy PRIVATE pld_render_delegate pld_media ${CMAKE_DL_LIBS})
 # driver_memory.cpp stands in front of two loader entry points, also for a shared library's calls.
 set_target_properties(pld-first-3d pld-source-2d pld-source-legacy PROPERTIES ENABLE_EXPORTS ON)
-foreach(target pld-first-3d pld-source-2d pld-source-runs pld-source-spare pld-source-warm pld-source-legacy pld-loop-closedform)
+foreach(target pld-first-3d pld-source-2d pld-source-runs pld-source-fade pld-source-spare pld-source-cut pld-source-warm pld-source-legacy pld-loop-closedform)
   target_compile_options(${target} PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
   set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endforeach()

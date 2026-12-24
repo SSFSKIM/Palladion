@@ -4351,6 +4351,38 @@ TEST(Watchdog, TheDeliveryLineNamesItsCaseTheCpuTimeOverTheStallAndDeliverysRate
     EXPECT_GT(detail::processCpuNs(), 0u);
 }
 
+// The lines a stall prints of a submission's marks (PALLADION_MARKS=1): the totals, and the work around the first mark
+// not done.
+TEST(Watchdog, AStallsMarksNameTheFirstWorkNotDoneAndItsNeighbours) {
+    std::deque<std::string> names;  // each mark's own string, as a backend's are
+    std::vector<detail::MarkState> marks;
+    const auto add = [&](const char* name, bool done, int count = 1) {
+        for (int i = 0; i < count; ++i) marks.push_back({&names.emplace_back(name), done});
+    };
+    add("early", true);
+    add("bin", true, 40);
+    add("sort", true);
+    add("walk", true);  // the same work, some of it done: two entries
+    add("walk", false, 3);
+    add("resolve", false);
+    add("copy, pass 9", false);
+    add("late", false);
+    EXPECT_EQ(detail::marksReport("vulkan", 7, marks, 0),
+              "[gpu][vulkan] marks: submission 7: 43 of 49 done; the first not done is number 44, walk\n"
+              "    done      sort\n"
+              "    done      walk\n"
+              "    not done  walk x 3\n"
+              "    not done  resolve\n"
+              "    not done  copy, pass 9\n");
+    // Nothing done; everything done, with work past the last query; none at all.
+    EXPECT_EQ(detail::marksReport("vulkan", 8, std::span(marks).subspan(43, 3), 0),
+              "[gpu][vulkan] marks: submission 8: 0 of 3 done; the first not done is number 1, walk\n"
+              "    not done  walk x 3\n");
+    EXPECT_EQ(detail::marksReport("vulkan", 9, std::span(marks).first(42), 5),
+              "[gpu][vulkan] marks: submission 9: 42 of 42 done; 5 more pieces of work got no mark\n");
+    EXPECT_EQ(detail::marksReport("vulkan", 10, {}, 0), "[gpu][vulkan] marks: submission 10: 0 of 0 done\n");
+}
+
 // The judgement on fixed figures (ns over the stall's wall time; CPU and wait are sums over the process's threads): the
 // starved arm's own shape, a spin and many threads working on each system, a sleep, and the boundaries the shares draw.
 TEST(Watchdog, AStallIsJudgedFromItsCpuTimeAndItsThreadsRunQueueWait) {
@@ -14502,6 +14534,91 @@ TEST(Frame, AStreamSlotBindsToTheFramesRegionOfItsKeyInEveryGraph) {
     EXPECT_EQ(f.t->bytes(*r1, s).data(), region.data());
 }
 
+// A slot written as it is recorded (SlotDecl::recorded): two rows of a table read by two passes, in a segment of its
+// own, then a pass in a second segment.
+PassGraph tableGraph(bool recorded, uint32_t& table, uint64_t bytes = 512) {
+    Builder g;
+    table = g.stream(bytes, 7);
+    g.slot(table).recorded = recorded;
+    const uint32_t out = g.scratch(256, 1);
+    g.compute({{table, R, kStageCompute}, {out, W, kStageCompute}});
+    g.compute({{table, R, kStageCompute}, {out, RW, kStageCompute}});
+    g.compute({{out, RW, kStageCompute}});
+    g.lists({0, 2}).segments({0, 1});
+    return g.build();
+}
+
+// A retry is recorded while a segment of the recording it replaces is still in flight, and writes other addresses: the
+// segment in flight reads its own. The control binds the frame's one region of the key, as a slot without the flag does:
+// the retry's bytes are then what the first one's GPU reads.
+TEST(Frame, WhatIsWrittenAsItIsRecordedIsItsRecordingsAlone) {
+    for (const bool recorded : {true, false}) {
+        SCOPED_TRACE(recorded ? "of its recording" : "control: the frame's region");
+        Fixture f;
+        auto frame = f.admit(8 * KiB, 2 * KiB);
+        uint32_t table = 0;
+        const PassGraph g = tableGraph(recorded, table);
+        const auto rows = [&](Recording& r, uint8_t value) {  // the first list's two passes, each writing its row
+            for (uint32_t p = 0; p < 2; ++p) {
+                PassEncoder* e = r.list(0)->compute(p);
+                ASSERT_TRUE(e) << r.refusal();
+                std::span<std::byte> all = e->stream(0);
+                EXPECT_EQ(all.empty(), !recorded);
+                if (!recorded) all = frame->stream(7, 512).bytes;
+                ASSERT_EQ(all.size(), 512u);
+                std::memset(all.data() + 256 * p, value + int(p), 256);
+                EXPECT_TRUE(e->stream(1).empty()) << "a scratch slot is no table";
+                e->end();
+                EXPECT_TRUE(e->stream(0).empty()) << "the pass has ended";
+            }
+            ASSERT_TRUE(r.list(0)->end());
+        };
+        if (!recorded) ASSERT_EQ(frame->stream(7, 512).bytes.size(), 512u);
+        auto first = f.d().record(frame, g);
+        ASSERT_EQ(first->state(), RecordingState::Recording) << first->refusal();
+        rows(*first, 0x11);
+        ASSERT_NE(f.submit(first, 0), 0u);
+        first->drop();  // the retry's cause; its segment 0 is on the GPU
+        auto retry = f.d().record(frame, g);
+        ASSERT_EQ(retry->state(), RecordingState::Recording) << retry->refusal();
+        rows(*retry, 0x22);
+        EXPECT_EQ(uint8_t(f.t->bytes(*first, table)[0]), recorded ? 0x11 : 0x22);
+        EXPECT_EQ(uint8_t(f.t->bytes(*first, table)[256]), recorded ? 0x12 : 0x23);
+        EXPECT_EQ(uint8_t(f.t->bytes(*retry, table)[256]), 0x23);
+        EXPECT_EQ(f.d().errorCount(), 0u);
+        f.t->completeAll();
+        retry->drop();
+        EXPECT_EQ(frame->used(), recorded ? 0u : 512u) << "a table goes back with its recording";
+    }
+}
+
+// The rules on the flag are met by every graph, one whose shape without it was recorded before included (validate's
+// answer is remembered by shape), and the poison fills the slot, whose contents are dead when it is bound.
+TEST(Frame, WhatIsWrittenAsItIsRecordedIsAStreamSlotAndPoisoned) {
+    DeviceOptions o;
+    o.poison = true, o.poisonPattern = 0xA5A5A5A5u;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto frame = f.admit(8 * KiB, 2 * KiB);
+    uint32_t table = 0;
+    auto r = f.d().record(frame, tableGraph(true, table));
+    uint32_t v = 0;
+    std::memcpy(&v, f.t->bytes(*r, table).data(), 4);
+    EXPECT_EQ(v, 0xA5A5A5A5u);
+    PassEncoder* e = r->list(0)->compute(0);
+    ASSERT_TRUE(e);
+    EXPECT_NE(e->address(0), 0u);
+    r->drop();
+    EXPECT_TRUE(e->stream(0).empty()) << "the recording has stopped";
+    Builder g;
+    const uint32_t s = g.scratch();
+    g.compute({{s, W, kStageCompute}});
+    EXPECT_NE(f.d().record(frame, g.build())->state(), RecordingState::Refused);
+    g.slot(s).recorded = true;
+    auto refused = f.d().record(frame, g.build());
+    EXPECT_EQ(refused->state(), RecordingState::Refused);
+    EXPECT_NE(refused->refusal().find("written as it is recorded"), std::string::npos) << refused->refusal();
+}
+
 TEST(Frame, AKeptSlotSurvivesItsGraphAndNothingElseDoes) {
     Fixture f;
     auto frame = f.admit(8 * KiB);
@@ -16805,7 +16922,12 @@ TEST(Budget, AfterItsGrowthAGraphAndItsStreamRegionsChargeNothing) {
             Builder g;
             const uint32_t rb = g.readback(bytes());
             g.fill(rb);
-            for (uint32_t s = 0, n = pick(4); s < n; ++s) g.copy(g.stream(bytes(), 100 + s), rb);
+            for (uint32_t s = 0, n = pick(4); s < n; ++s) {
+                const uint32_t x = g.stream(bytes(), 100 + s);
+                // One in three is written as it is recorded: placed anew for this recording, whatever region its key has.
+                g.slot(x).recorded = !pick(3);
+                g.copy(x, rb);
+            }
             for (uint32_t s = 0, n = 1 + pick(4); s < n; ++s) {
                 const uint32_t x = g.scratch(bytes(), 1000 + pick(1u << 20) * 8 + s);
                 g.slot(x).kept = !pick(2);
@@ -16819,7 +16941,7 @@ TEST(Budget, AfterItsGrowthAGraphAndItsStreamRegionsChargeNothing) {
             ASSERT_EQ(frame->grow(now, {}), Grow::Granted);
             grown += more > 0;
             for (const SlotDecl& d : now.slots)
-                if (d.memory == Memory::Stream && d.kind == SlotKind::Bytes) {
+                if (d.memory == Memory::Stream && d.kind == SlotKind::Bytes && !d.recorded) {
                     moved += round > 0;
                     ASSERT_FALSE(frame->stream(d.key, d.bytes).bytes.empty());
                 }

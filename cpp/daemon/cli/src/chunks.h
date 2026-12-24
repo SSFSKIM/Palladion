@@ -12,17 +12,25 @@
 
 #include "palladion/daemon/cli/client.h"
 #include "palladion/daemon/cli/film.h"
+#include "palladion/daemon/jobs/wire/jobs_generated.h"
 #include "palladion/media/video.h"
 
 namespace palladion::daemon::cli {
 
 struct PictureOptions {
-  std::filesystem::path package;
-  std::string package_hash;
+  struct Package {
+    std::filesystem::path path;
+    std::string hash;
+  };
+  // One, or those of the two shots that a passage goes between: `mixed` then has its frames, by their places here.
+  std::vector<Package> packages;
+  std::vector<jobs::wire::MixedFrame> mixed;
+  bool passages = false;  // the film has some: jobs.fbs says what follows for its shots
   std::int64_t first = 0, end = 0;  // the package's frames that are the video, [first, end); 0 and 0: all
   std::string preset, sink;  // the sink "hardware" or "readback"
   std::uint32_t width = 0, height = 0;
   std::string look;  // --look; empty: the package's own
+  std::string output_transform;  // --output-transform; empty: sRGB
   std::uint32_t bits = 0;  // of the video's samples: 8, 10 (drawn so, by the frame loop alone), or 0 for the daemon's choice
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // as given; 0: not
   bool cache = true, cache_write = false;  // the frame cache, which is the present renderer's
@@ -31,7 +39,8 @@ struct PictureOptions {
   // Each render epoch's chunks go into a directory of its own beneath `out`: a film's shots may be drawn by two
   // renderers, and a key is one entry to a directory.
   bool by_epoch = false;
-  // The chunks that start in frames [first, end): ranges that meet cover each chunk once, wherever they are cut.
+  // The chunks that start in frames [first, end): ranges that meet cover each chunk once, wherever they are cut. A film's
+  // passage is one's whole, that of the range with its first frame.
   std::optional<std::pair<std::int64_t, std::int64_t>> range;
   // Directories of chunks other machines made (`palladion chunks`), looked in first. One made on another backend, with
   // another shader pack or colour configuration, or by an engine build that is neither this daemon's nor named here, is
@@ -75,17 +84,18 @@ struct Picture {
   int jobs = 0;  // chunk_encode jobs
 };
 
-/// The pictures of a film's shots, in order, with `options` but for the package and its frames. `options.range` is the
-/// film's: a shot outside it has a picture of no chunks. A package that is the whole video may be a shot from 0 to 0.
-/// All shots are planned first, and what is missing of those that the frame loop draws is one job; the present renderer
-/// has one for each of its shots. Nothing, the reason printed on standard error, when a package is refused, or two
-/// shots' pictures are not of one size and rate. DaemonError as Client::call throws it; the chunks made until then stay
+/// The pictures of a film's parts (Film::parts), in order, with `options` but for the packages and their frames.
+/// `options.range` is the film's: a part outside it has a picture of no chunks. A package that is the whole video may be a
+/// shot from 0 to 0.
+/// All are planned first, and what is missing of those that the frame loop draws is one job; the present renderer
+/// has one for each of its shots. A passage is the loop's alone, and so are the shots beside it: where it refuses one of
+/// them, the film is refused. Nothing, the reason printed on standard error, then, when a package is refused, or when two
+/// parts' pictures are not of one size and rate. DaemonError as Client::call throws it; the chunks made until then stay
 /// in the store.
-std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureOptions& options,
-                                                  const std::vector<Film::Shot>& shots);
+std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureOptions& options, const Film& film);
 
-/// What the run did over all shots: the sums, every chunk (counted from its own shot's first frame), and what the shots
-/// share. Its keys and epoch are empty, since each shot has its own; `renderer` is "both" where the shots' differ.
+/// What the run did over all parts: the sums, every chunk (counted from its own part's first frame), and what the parts
+/// share. Its keys and epoch are empty, since each part has its own; `renderer` is "both" where the shots' differ.
 Picture together(const std::vector<Picture>& pictures);
 
 }  // namespace palladion::daemon::cli

@@ -11,7 +11,7 @@ std::vector<std::string> readbackFfmpegArgs(const VideoFormat& format, bool nv12
     // The input is tagged as the output is: ffmpeg converts frames whose tags differ from the output's (an untagged
     // input's matrix and range included), and passes on only what the frames carry. RGB frames carry the primaries and
     // the transfer; a matrix and a range belong to Y'CbCr.
-    std::vector<std::string> tags = ffmpegTagArgs();
+    std::vector<std::string> tags = ffmpegTagArgs(videoTags(format.output));
     if (!nv12) tags.resize(4);
     args.insert(args.end(), tags.begin(), tags.end());
     for (const char* a : {"-i", "pipe:0"}) args.push_back(a);

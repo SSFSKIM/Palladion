@@ -8,7 +8,8 @@ the usage status unless it is given the script it means, `run(scene, script=...)
 
     python3 scene.py [--build] [--lint] [--dump] [--sheet] [--storyboard] [--strip A-B] [--render] [--encode] [--all]
                      [--preset NAME] [--size WxH] [--look NAME] [--shutter-angle DEGREES]
-                     [--shutter-steps N] [--sink hardware|readback] [--bits 8|10] [--out DIR]
+                     [--shutter-steps N] [--sink hardware|readback] [--bits 8|10]
+                     [--output-transform NAME] [--out DIR]
                      [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse] [--strict]
                      [--at SECONDS] [--scene NAME]
 
@@ -52,7 +53,9 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        <stem>.mkv, lossless (FFV1, FLAC); and <stem>.mp4.json (or .mkv.json)
                        listing each frame's render key and the chunks they are in. Presets
                        master-1080p and master-4k write HEVC Main 10, whose slow gradients show no
-                       bands, and others 8 bits; --bits says which
+                       bands, and others 8 bits; --bits says which. --output-transform makes it in
+                       Rec.709, "Display P3" or PQ (HDR10) in place of sRGB, in 10 bits; every still and
+                       sheet beside it stays sRGB
     <stem>.vtt         its captions (--encode), from the narration's words; <stem>.mkv.vtt for the .mkv
     report.json        each job's result, diagnostics, timings, and the client's report lines;
                        `builder`: whether the script ran in a fresh Python or in the spare one
@@ -63,7 +66,7 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        marked `P.cached` saved or why it can't be kept (palladion/results)
 
 The frame cache (FD6, FD14) is the present renderer's; the frame loop, which draws the frame, the sheet
-and the video on Linux ($PALLADION_FRAME_PATH, `.doperpowers/repo-facts.md`), keeps no frames. Every job of
+and the video ($PALLADION_FRAME_PATH, `.doperpowers/repo-facts.md`), keeps no frames. Every job of
 the present renderer that makes frames serves a frame whose render key has an
 entry under the cache root's frames/, and the sheet and render jobs write an entry for each frame
 they render, so a second run of an unchanged scene renders nothing; the encode job writes only
@@ -147,7 +150,7 @@ import time
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
-from typing import NoReturn
+from typing import NamedTuple, NoReturn
 
 import flatbuffers
 
@@ -250,6 +253,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
+OUTPUT_TRANSFORMS = ("sRGB", "Rec.709", "Display P3", "PQ")  # palladion/ir/output_transform.h's
 FILM_LOOK = "PALLADION_FILM_LOOK"  # in the environment of a film's scene: the look of one that states none
 
 
@@ -305,6 +309,9 @@ def _parser(strict: bool) -> _Parser:
     p.add_argument("--bits", type=int, choices=(8, 10), default=None,
                    help="of the video's samples (--encode): 10 is HEVC Main 10, for slow gradients without bands and "
                         "players that know it (default: 10 for a master preset, 8 for the others)")
+    p.add_argument("--output-transform", choices=OUTPUT_TRANSFORMS, default=None, metavar="NAME",
+                   help="what the video's samples are (--encode): sRGB (default), Rec.709 (gamma 2.4), 'Display P3' or "
+                        "PQ (HDR10, graphics white at 203 nits); all but sRGB in 10 bits. Stills and sheets are sRGB")
     p.add_argument("--strict", action="store_true",
                    help="lint, and fail on any warning the script does not accept (`# lint: ok CODE why`)")
     p.add_argument("--rehearse", action="store_true",
@@ -500,6 +507,34 @@ def _diagnostic_line(d: dict) -> str:
     where = f"{d['file']}:{d['line']}: " if d.get("file") else ""
     fix = f" ({d['fix']})" if d.get("fix") else ""
     return f"{where}{d.get('severity', 'error')} {d['code']}: {d['message']}{fix}"
+
+
+class Mixed(NamedTuple):
+    """A frame made of two pictures, as a passage between two shots shows it (jobs.fbs's MixedFrame)."""
+
+    first: tuple[Path, str, int]  # a package, its hash, and the frame
+    over: tuple[Path, str, int] | int  # as `first`; or a colour, 0xRRGGBB
+    weight: Fraction  # of the second over the rest of the first
+
+
+def _packages_of(b: flatbuffers.Builder, start, m: Mixed) -> tuple[int, dict]:
+    """A request's `packages`, which the vector's `start` opens, for one mixed frame; and the fields of its
+    MixedFrame, which is written in place."""
+    pictures = [m.first] if isinstance(m.over, int) else [m.first, m.over]
+    refs = []
+    for path, digest, _ in pictures:
+        at, digest = b.CreateString(str(path)), b.CreateString(digest)
+        J.PackageRefStart(b)
+        J.PackageRefAddPath(b, at)
+        J.PackageRefAddHash(b, digest)
+        refs.append(J.PackageRefEnd(b))
+    start(b, len(refs))
+    for x in reversed(refs):
+        b.PrependUOffsetTRelative(x)
+    plain = isinstance(m.over, int)
+    return b.EndVector(), dict(
+        frame=m.first[2], overFrame=0 if plain else m.over[2], weightNum=m.weight.numerator, weightDen=m.weight.denominator,
+        package=0, overPackage=0 if plain else 1, color=m.over if plain else 0, over=J.Over.Color if plain else J.Over.Picture)
 
 
 @dataclass
@@ -720,11 +755,11 @@ class Runner:
         b.Finish(J.SheetRequestEnd(b))
         return self._sheet(bytes(b.Output()))
 
-    def sheet_of_parts(self, parts: list[tuple[Path, str, list[int], list[str] | None]], out: Path, preset: str,
-                       size: tuple[int, int], *, cache: bool = True, first_cell: int = 1) -> bool:
+    def sheet_of_parts(self, parts: list[tuple[Path, str, list[int], list[str] | None] | tuple[Mixed, str]], out: Path,
+                       preset: str, size: tuple[int, int], *, cache: bool = True, first_cell: int = 1) -> bool:
         """One captioned sheet of several packages: a cell for each frame of each `(package, hash, frames, labels)`,
         in order. A label is its cell's caption; with None for `labels` a caption is as `sheet` has it, the cell's
-        number (from `first_cell`), frame and time."""
+        number (from `first_cell`), frame and time. `(Mixed, label)` is the cell of a frame made of two pictures."""
         b = flatbuffers.Builder(1024)
 
         def vector(start, items: list, prepend) -> int:
@@ -734,7 +769,20 @@ class Runner:
             return b.EndVector()
 
         made = []
-        for package, package_hash, frames, labels in parts:
+        for part in parts:
+            if isinstance(part[0], Mixed):
+                lv = vector(J.SheetPartStartLabelsVector, [b.CreateString(part[1])], b.PrependUOffsetTRelative)
+                refs, fields = _packages_of(b, J.SheetPartStartPackagesVector, part[0])
+                J.SheetPartStartMixedVector(b, 1)
+                J.CreateMixedFrame(b, **fields)
+                mv = b.EndVector()
+                J.SheetPartStart(b)
+                J.SheetPartAddPackages(b, refs)
+                J.SheetPartAddMixed(b, mv)
+                J.SheetPartAddLabels(b, lv)
+                made.append(J.SheetPartEnd(b))
+                continue
+            package, package_hash, frames, labels = part
             pkg, ph = b.CreateString(str(package)), b.CreateString(package_hash)
             fv = vector(J.SheetPartStartFramesVector, frames, b.PrependInt64)
             if labels is not None:
@@ -831,7 +879,34 @@ class Runner:
         J.FrameRequestAddCache(b, cache)
         J.FrameRequestAddRenderer(b, by)
         b.Finish(J.FrameRequestEnd(b))
-        payload, dt = self._job("frame", bytes(b.Output()), (), "FrameReply")
+        ok = self._frame_of(bytes(b.Output()), at, index)
+        if ok:  # said now: the run may go on to longer work
+            print(f"palladion: frame {index} ({float(index / rate):.6g} s): {out}", file=sys.stderr, flush=True)
+        return ok
+
+    def mixed_frame(self, mixed: Mixed, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
+                    cache: bool = True) -> bool:
+        """A film's frame at `at` seconds, in a passage: two pictures in one."""
+        b = flatbuffers.Builder(256)
+        sid, o, by = b.CreateString(_schema_id()), b.CreateString(str(out)), b.CreateString(renderer_asked())
+        st = self._settings(b, preset, size)
+        refs, fields = _packages_of(b, J.FrameRequestStartPackagesVector, mixed)
+        J.FrameRequestStart(b)
+        J.FrameRequestAddJobsSchema(b, sid)
+        J.FrameRequestAddSettings(b, st)
+        J.FrameRequestAddOut(b, o)
+        J.FrameRequestAddCache(b, cache)
+        J.FrameRequestAddRenderer(b, by)
+        J.FrameRequestAddPackages(b, refs)
+        J.FrameRequestAddMixed(b, J.CreateMixedFrame(b, **fields))
+        b.Finish(J.FrameRequestEnd(b))
+        ok = self._frame_of(bytes(b.Output()), at, mixed.first[2])
+        if ok:
+            print(f"palladion: {float(at):.6g} s of the film: {out}", file=sys.stderr, flush=True)
+        return ok
+
+    def _frame_of(self, request: bytes, at: Fraction, index: int) -> bool:
+        payload, dt = self._job("frame", request, (), "FrameReply")
         r = J.FrameReply.GetRootAs(payload, 0)
         oc = r.Outcome()
         self._record("frame", dt, oc, {
@@ -839,10 +914,7 @@ class Runner:
             "source": (r.Source() or b"").decode(), "render_key": (r.RenderKey() or b"").decode(),
             "renderer": (r.Renderer() or b"").decode(),
             "backend_errors": r.BackendErrors(), "job_seconds": round(r.JobSeconds(), 6)})
-        ok = bool(oc and oc.Ok()) and r.BackendErrors() == 0
-        if ok:  # said now: the run may go on to longer work
-            print(f"palladion: frame {index} ({float(index / rate):.6g} s): {out}", file=sys.stderr, flush=True)
-        return ok
+        return bool(oc and oc.Ok()) and r.BackendErrors() == 0
 
     def render_key(self, package: Path, preset: str, size: tuple[int, int], index: int, renderer: str = "") -> str:
         """Frame `index`'s render key in the package built last: a hash of what it draws and how, by the
@@ -915,8 +987,8 @@ class Runner:
         return self.frame(package, out, preset, size, at, cache=cache)
 
     def encode(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, narrated: bool,
-               sink: str = "hardware", bits: int | None = None, cache: bool = True, cache_write: bool = False,
-               held: Held | None = None) -> bool:
+               sink: str = "hardware", bits: int | None = None, output_transform: str | None = None, cache: bool = True,
+               cache_write: bool = False, held: Held | None = None) -> bool:
         """The finished video: the native `palladion master`, beside this client's palladiond, which needs
         no Python and does the whole of it (the picture in chunks, the sound, the captions). The report has
         its picture as `encode` and, for a narrated scene, the sound and the join as `master`.
@@ -928,7 +1000,8 @@ class Runner:
         if done is not None:
             t0 = held.began
         else:
-            cmd, env = self._master(package, out, preset, size, sink=sink, bits=bits, cache=cache, cache_write=cache_write)
+            cmd, env = self._master(package, out, preset, size, sink=sink, bits=bits, output_transform=output_transform,
+                                    cache=cache, cache_write=cache_write)
             t0 = time.perf_counter()
             try:
                 done = subprocess.run(cmd, env=env, stdout=subprocess.PIPE,
@@ -957,13 +1030,15 @@ class Runner:
         return ok
 
     def encode_ahead(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, sink: str = "hardware",
-                     bits: int | None = None, cache: bool = True, cache_write: bool = False) -> Held:
+                     bits: int | None = None, output_transform: str | None = None, cache: bool = True,
+                     cache_write: bool = False) -> Held:
         """Begins `encode`, whose files get their names only when `encode` is called with what this returns."""
-        cmd, env = self._master(package, out, preset, size, sink=sink, bits=bits, cache=cache, cache_write=cache_write)
+        cmd, env = self._master(package, out, preset, size, sink=sink, bits=bits, output_transform=output_transform,
+                                cache=cache, cache_write=cache_write)
         return Held([*cmd, "--hold"], env, package)
 
     def _master(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, sink: str,
-                bits: int | None, cache: bool, cache_write: bool) -> tuple[list[str], dict[str, str]]:
+                bits: int | None, output_transform: str | None, cache: bool, cache_write: bool) -> tuple[list[str], dict[str, str]]:
         """`palladion master`'s command and environment. This process's clients hang up."""
         c = self.connect()
         cmd = [str(c.daemon.with_name("palladion")), "master", str(package), "--json", "--out", str(out),
@@ -972,6 +1047,7 @@ class Runner:
         if size != (0, 0):
             cmd += ["--size", f"{size[0]}x{size[1]}"]
         cmd += ["--bits", str(bits)] if bits else []
+        cmd += ["--output-transform", output_transform] if output_transform else []
         cmd += ["--package-hash", self.package_hash] if self.package_hash else []
         for flag, value in zip(("--shutter-angle", "--shutter-steps"), self.shutter):
             cmd += [flag, str(value)] if value else []
@@ -1642,7 +1718,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             # A rehearsal's silence is never taken for a delivery, whatever directory it was sent to.
             name = f"{stem}.rehearsal" if "rehearsal" in runner.report else stem
             video = out / f"{name}.{'mkv' if flags.sink == 'readback' else 'mp4'}"
-            if want_encode and not runner.encode(package, video, flags.preset, size, sink=flags.sink, bits=flags.bits, cache=cache,
+            if want_encode and not runner.encode(package, video, flags.preset, size, sink=flags.sink, bits=flags.bits,
+                                                 output_transform=flags.output_transform, cache=cache,
                                                  cache_write=cache and flags.cache_write,
                                                  narrated=_composition(wire).NarrationsLength() > 0):
                 status = EXIT_ERROR

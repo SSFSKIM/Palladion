@@ -5,6 +5,9 @@
 #include <cmath>
 #include <fstream>
 #include <limits>
+#include <string>
+#include <tuple>
+#include <vector>
 
 #include "args.h"
 #include "json.h"
@@ -123,8 +126,16 @@ std::string shot(const std::string& name, int first, int end, const std::string&
   return R"({"name": ")" + name + R"(", "package": "shots/)" + name + R"(.pldn", "package_hash": ")" + kHash +
          R"(", "first": )" + std::to_string(first) + R"(, "end": )" + std::to_string(end) + more + "}";
 }
-std::string film(const std::string& shots, const std::string& music = "", const std::string& more = "") {
-  return R"({"format": "palladion.film/1", "rate": [30000, 1001], "shots": [)" + shots + R"(], "music": [)" + music + "]" + more + "}";
+std::string film(const std::string& shots, const std::string& music = "", const std::string& more = "",
+                 const std::string& passages = "") {
+  return R"({"format": "palladion.film/2", "rate": [30000, 1001], "shots": [)" + shots + R"(], "passages": [)" + passages +
+         R"(], "music": [)" + music + "]" + more + "}";
+}
+std::string dissolve(int after, int frames) {
+  return R"({"after": )" + std::to_string(after) + R"(, "kind": "dissolve", "frames": )" + std::to_string(frames) + "}";
+}
+std::string through(int after, const std::string& frames, const std::string& color = "#102030") {
+  return R"({"after": )" + std::to_string(after) + R"(, "kind": "through", "color": ")" + color + R"(", "frames": )" + frames + "}";
 }
 std::string music(const std::string& end, const std::string& offset) {
   return R"({"name": "theme", "blob": ")" + kHash + R"(", "start": 5, "end": )" + end + R"(, "offset": )" + offset +
@@ -153,12 +164,58 @@ TEST(CliFilm, ReadsShotsWhereTheOnesBeforeEnd) {
   EXPECT_FALSE(looks_like_film("PLDN"));
 }
 
+using Part = std::tuple<bool, std::size_t, std::int64_t, std::int64_t>;  // a passage?, which, at, frames
+std::vector<Part> parts_of(const palladion::daemon::cli::Film& f) {
+  std::vector<Part> out;
+  for (const auto& p : f.parts()) out.emplace_back(p.passage, p.index, p.at, p.frames);
+  return out;
+}
+
+// Up from a colour, a dissolve, down and up, and down at the end.
+TEST(CliFilm, PassagesStandBetweenShots) {
+  std::string e;
+  const auto f = parse_film(film(shot("a", 0, 40) + "," + shot("b", 15, 45) + "," + shot("c", 0, 20), "", "",
+                                 through(-1, "[0, 4]") + "," + dissolve(0, 5) + "," + through(1, "[3, 2]") + "," + through(2, "[6, 0]")),
+                            "/films", e);
+  ASSERT_TRUE(f) << e;
+  EXPECT_EQ(f->frames(), 40 - 5 + 30 + 20) << "a dissolve overlaps its shots, and a fade doesn't";
+  EXPECT_EQ(f->shots[1].at, 35);
+  EXPECT_EQ(f->shots[1].clock(), 20);
+  EXPECT_EQ(f->shots[1].frames(), 30) << "the whole picture, for the sound";
+  EXPECT_EQ(f->shots[2].at, 65);
+  EXPECT_EQ(parts_of(*f), (std::vector<Part>{{true, 0, 0, 4}, {false, 0, 4, 31}, {true, 1, 35, 5}, {false, 1, 40, 22}, {true, 2, 62, 5},
+                                             {false, 2, 67, 12}, {true, 3, 79, 6}}));
+  EXPECT_EQ(f->called(f->passages[0]), "the fade through #102030 before \"a\"");
+  EXPECT_EQ(f->called(f->passages[1]), "the dissolve from \"a\" to \"b\"");
+  EXPECT_EQ(f->called(f->passages[3]), "the fade through #102030 after \"c\"");
+
+  using Row = std::tuple<std::size_t, std::int64_t, std::int64_t, std::int64_t, std::int64_t, std::int64_t>;  // shot, frame, over, its frame, weight, of
+  const auto rows = [&](std::size_t i) {
+    std::vector<Row> out;
+    for (const auto& m : f->mixed(f->passages[i]))
+      out.emplace_back(m.shot, m.frame, m.over ? std::int64_t(*m.over) : -1, m.over_frame, m.weight, m.of);
+    return out;
+  };
+  // As palladion/film/tests/test_film.py has them of the SDK.
+  EXPECT_EQ(rows(0), (std::vector<Row>{{0, 0, -1, 0, 1, 1}, {0, 1, -1, 0, 3, 4}, {0, 2, -1, 0, 1, 2}, {0, 3, -1, 0, 1, 4}}));
+  EXPECT_EQ(rows(1), (std::vector<Row>{{0, 35, 1, 15, 1, 6}, {0, 36, 1, 16, 1, 3}, {0, 37, 1, 17, 1, 2}, {0, 38, 1, 18, 2, 3}, {0, 39, 1, 19, 5, 6}}));
+  EXPECT_EQ(rows(2), (std::vector<Row>{{1, 42, -1, 0, 1, 3}, {1, 43, -1, 0, 2, 3}, {1, 44, -1, 0, 1, 1}, {2, 0, -1, 0, 2, 3}, {2, 1, -1, 0, 1, 3}}));
+  EXPECT_EQ(rows(3).front(), (Row{2, 14, -1, 0, 1, 6}));
+  EXPECT_EQ(rows(3).back(), (Row{2, 19, -1, 0, 1, 1}));
+
+  // Without one, a part is a shot.
+  const auto plain = parse_film(film(shot("a", 0, 40) + "," + shot("b", 15, 45)), "/films", e);
+  ASSERT_TRUE(plain) << e;
+  EXPECT_EQ(parts_of(*plain), (std::vector<Part>{{false, 0, 0, 40}, {false, 1, 40, 30}}));
+}
+
 TEST(CliFilm, RefusesByName) {
-  const std::string one = shot("one", 0, 40);
+  const std::string one = shot("one", 0, 40), two = one + "," + shot("two", 0, 20);
   const struct { std::string text, says; } cases[] = {
       {"{", ""},
       {"[]", "format"},
-      {R"({"format": "palladion.film/2", "sound": 1})", "palladion.film/2"},
+      {R"({"format": "palladion.film/1", "sound": 1})", "palladion.film/1"},
+      {R"({"format": "palladion.film/2", "rate": [30, 1], "shots": [], "music": []})", "no \"passages\""},
       {film(""), "no shot"},
       {film(one, "", R"(, "title": "x")"), "\"title\""},
       {film(shot("one", 0, 40, R"(, "wipe": 1)")), "shot 1 has a field this engine does not know: \"wipe\""},
@@ -172,6 +229,20 @@ TEST(CliFilm, RefusesByName) {
       {film(one, music("20", "[0.5, 1]")), "\"offset\""},
       {film(one, music("20", "[9000000000000000000, 1]")), "past the end of any file"},
       {film(one, music("9", "[0, 1]")), "fades are longer"},
+      {film(two, "", "", "3"), "passage 1: its \"kind\""},
+      {film(two, "", "", R"({"after": 0, "kind": "wipe", "frames": 3})"), "passage 1: its \"kind\""},
+      {film(two, "", "", R"({"after": 0, "kind": "dissolve", "frames": 3, "color": "#000000"})"), "\"color\""},
+      {film(two, "", "", R"({"after": 0, "kind": "through", "frames": [3, 3]})"), "no \"color\""},
+      {film(two, "", "", through(0, "[3, 3]", "black")), "#RRGGBB"},
+      {film(two, "", "", dissolve(0, 0)), "\"frames\""},
+      {film(two, "", "", dissolve(-1, 3)), "between two shots"},
+      {film(two, "", "", dissolve(1, 3)), "between two shots"},
+      {film(two, "", "", through(2, "[3, 0]")), "\"after\" is 2 of 2 shots"},
+      {film(two, "", "", through(0, "[3, 0]")), "0 where there is none"},
+      {film(two, "", "", through(1, "[3, 3]")), "0 where there is none"},
+      {film(two, "", "", dissolve(0, 3) + "," + through(0, "[3, 3]")), "passage 2: the one before it stands at the same place"},
+      {film(two, "", "", dissolve(0, 20)), "shot 2 \"two\" shows 20 frames, and its passages take 20"},
+      {film(two, "", "", dissolve(0, 12) + "," + through(1, "[8, 0]")), "its passages take 20"},
   };
   for (const auto& c : cases) {
     std::string e;

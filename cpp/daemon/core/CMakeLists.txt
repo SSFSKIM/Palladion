@@ -1,11 +1,11 @@
 # cpp/daemon/core/ — owner K3 (C1 FD2, FD14, contract Y8): palladiond: the engine build
-# id, the job registry K9 extends, the server loop, the `measure` and `shutdown` jobs,
+# id, the job registry K9 extends, the server loop, the `measure`, `import_svg`, `shape` and `shutdown` jobs,
 # and the executable, written to build/<preset>/bin/palladiond.
 find_package(blake3 CONFIG REQUIRED)
 find_program(PALLADION_PYTHON3 python3 REQUIRED)
 
 pld_library(pld_daemon_core
-  SOURCES src/build_id.cpp src/jobs.cpp src/measure.cpp src/builtin_jobs.cpp src/job_queue.cpp
+  SOURCES src/build_id.cpp src/jobs.cpp src/measure.cpp src/alone.cpp src/vector.cpp src/builtin_jobs.cpp src/job_queue.cpp
           src/server.cpp
   DEPS BLAKE3::blake3 pld_typeset pld_daemon_item_outline pld_ir
   PUBLIC_DEPS pld_daemon_ipc)
@@ -25,7 +25,7 @@ if(APPLE)
 endif()
 set_target_properties(palladiond PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-# The `measure` job without the daemon (K3.i): what the typesetting tool's provider asks
+# The `measure`, `import_svg` and `shape` jobs without the daemon (K3.i): what the typesetting tool's provider asks
 # (palladion.glyphs.structure.TypesetToolProvider), so it reports what the job reports.
 add_executable(pld-measure src/pld_measure.cpp)
 target_compile_options(pld-measure PRIVATE -Wall -Wextra)

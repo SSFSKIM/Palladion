@@ -149,11 +149,11 @@ constexpr uint32_t defaultReclaimIdleMs(DeviceClass) { return 600'000; }
 struct DeviceOptions {
     SyncMode sync = SyncMode::Derived;
     Mutation mutation = Mutation::None;
-    // Poison: every frame-local slot that is neither carried nor Stream, and every surface plane, is filled with
-    // `poisonPattern` at binding, a product's component as a producer first binds its memory, and on every class a
-    // target Write that discards clears to the pattern instead. A test that runs twice with two patterns and gets the
-    // same bytes has shown that nothing read what it did not write (rule 3's claim), and that no pass leaned on a
-    // discarded target keeping its contents. Not covered:
+    // Poison: every frame-local slot that is neither carried nor one of the frame's stream regions, and every surface
+    // plane, is filled with `poisonPattern` at binding, a product's component as a producer first binds its memory, and
+    // on every class a target Write that discards clears to the pattern instead. A test that runs twice with two
+    // patterns and gets the same bytes has shown that nothing read what it did not write (rule 3's claim), and that no
+    // pass leaned on a discarded target keeping its contents. Not covered:
     //  - a producer after a failed one on the same memory. It is given no fill, since what an earlier segment settled
     //    stays, so what the failed one wrote can hide what it leaves out.
     //  - a texture, frame-local or a product's component. It has no CPU view, so no fill reaches it, only the clear of a
@@ -202,6 +202,9 @@ struct DeviceOptions {
     // own (timing it orders its queue), and Metal reads no interval. Tests and tools that read the interval turn it on;
     // a rate is measured with it off (the plan's residue 37).
     bool submissionTiming = false;
+    // Vulkan: how many timestamps one command list may write; those past it are not written. More only for a program that
+    // times every dispatch of a frame, which may have hundreds.
+    uint32_t timestampsPerList = 64;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -285,6 +288,7 @@ enum class LayerRule : int64_t {
     FeedbackLate = 9,            // Metal: a submission's commit feedback did not arrive within its bound
     TimestampsUnwritten = 10,    // a submission's timestamps were not all written
     Injected = 11,               // a test's injection with no native code
+    TurnLost = 12,               // Metal: a submission's acceleration structure builds ran out of their order
 };
 const char* incidentScopeName(IncidentScope);
 const char* incidentSourceName(IncidentSource);
@@ -1138,9 +1142,10 @@ public:
     // A Stream slot binds to the region of its key in every graph of the frame, with no kept and no carried, and a
     // recording that names it holds it until its last submitted segment completes. A region no recording holds may move
     // when it grows; one a recording holds stays where it is for that recording, and a larger request gives a new
-    // region. Refused (empty bytes): Wait, its ticket the obstacle met (Frame when the frame's reservation cannot hold
-    // it: grow first; Budget or Growth for a new chunk's extra credit; Bound, Gate or Device for its memory), or Never
-    // (the frame released, or memory the device can never give).
+    // region. The caller writes it only while no submitted segment that reads it is unfinished: the layer makes no call
+    // wait, and what such a segment then reads is undefined. Refused (empty bytes): Wait, its ticket the obstacle met
+    // (Frame when the frame's reservation cannot hold it: grow first; Budget or Growth for a new chunk's extra credit;
+    // Bound, Gate or Device for its memory), or Never (the frame released, or memory the device can never give).
     struct StreamAnswer {
         std::span<std::byte> bytes;  // empty exactly when refused
         Refusal refused;
@@ -1162,7 +1167,8 @@ public:
     // frame-local slots. First the regions of its Stream slots, in the graph's order, as Frame::stream(key, the slot's
     // bytes) places each: none for a slot whose key has a region of at least its bytes on the frame. A region that is
     // outgrown gives its range back once the new one is placed, unless a recording holds it: then it stays. Then the
-    // other slots, as record places them; a carried slot takes none. Each is placed in its kind's usable chunks, first fit,
+    // other slots, one written as it is recorded (SlotDecl::recorded) among them, as record places them; a carried slot
+    // takes none. Each is placed in its kind's usable chunks, first fit,
     // at its placement alignment, among the free ranges the frame's placements leave, else in a new chunk, at the
     // reservation the figure itself would give the frame (a new chunk takes its size class where the reservation holds
     // it, else its block's size: the figure is one at which that placement needs no more). 0 when the graph and its
@@ -1499,6 +1505,10 @@ public:
     // DescriptorHandle<RaytracingAccelerationStructure> takes it (Rays).
     virtual uint64_t handle(uint32_t use) const = 0;
     virtual Location location(uint32_t use) const = 0;
+    // The CPU's view of the whole of a slot written as it is recorded (SlotDecl::recorded) that a use names, to write
+    // until the pass ends, and not to read (it may be uncached). Passes recorded at once on several lists write parts of
+    // their own. Empty for any other slot, for a refused one, and once the recording has stopped.
+    virtual std::span<std::byte> stream(uint32_t use) const = 0;
     // Compute passes. A dispatch of zero groups records nothing; one past DeviceFacts::limits.maxDispatch in any
     // dimension refuses the recording (an indirect one's counts are the GPU's, and its writer keeps them in bounds).
     virtual void dispatch(Pipeline*, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y = 1, uint32_t z = 1) = 0;
@@ -1545,6 +1555,10 @@ public:
     // structure's object is RefusalKind::Physical and counts none.
     virtual void buildBottom(std::span<const BottomBuild>) = 0;
     virtual void buildTop(const TopBuild&) = 0;
+    // What an InstanceRecord names each of `from` by, bottom-level structures the pass Reads: 8 bytes each, in order,
+    // from `offset` (a multiple of 8) of `use`, a Read of a Stream slot written as it is recorded (SlotDecl::recorded),
+    // before this call returns.
+    virtual void references(std::span<const StructurePlace> from, uint32_t use, uint64_t offset) = 0;
     // The bytes each of `from`, built with StructureDesc::compact, takes once compacted: a uint64 each, in order, from
     // `offset` (a multiple of 8) of `use`, a Write of a byte slot at kStageCopy (a Readback slot, normally). At most
     // kCompactedSizesPerList in one list.
@@ -1674,7 +1688,8 @@ struct IndexSource {
 //    or named by an instance; a ReadWrite where they are refitted in place;
 //  - a build's scratch: a Write of a frame-local Scratch slot;
 //  - vertices, indices and transforms: a Read of a byte slot (none in Readback memory or an encoder's surface), or the pass is flagged kPassBuildPinned and names pins;
-//  - instance records: a Read of a Stream slot, which buildTop fills;
+//  - instance records: a Read of a Stream slot written as it is recorded (SlotDecl::recorded), which buildTop fills, or
+//    of any slot that passes of the graph filled (InstanceRecord);
 //  - compacted sizes: a Write of a byte slot at kStageCopy; every other use is at kStageStructure.
 // A Compute pass that asks rays Reads the top-level structure's slot at kStageCompute and, beside it, every slot that
 // holds a bottom-level structure the top-level one names: the query reads those too, and nothing but the declaration
@@ -1698,8 +1713,8 @@ struct IndexSource {
 // memory can feed them. So memory passes from one use to another by kind and size as it does without rays. Every such
 // buffer starts at a multiple of structureAlign, and so does every slot and component in it.
 //
-// On Metal, when it is built: a structure is an object placed in a heap, not a range of a buffer, which is why it is
-// named by place and never by address, why its alignment is a fact, and why no pass copies or fills it.
+// On Metal a structure is an object placed in a heap, not a range of a buffer, which is why it is named by place and
+// never by address, why its alignment is a fact, and why no pass copies or fills it.
 
 // Why a device with these facts has no rays, by name (empty where it has them): for a pass that states its need of them
 // as its preset is resolved, and the text of every refusal above.
@@ -1711,7 +1726,8 @@ struct TriangleDesc {
     uint32_t triangles = 0;
     uint32_t stride = 12;    // bytes from a vertex to the next, a multiple of 4; its position is its first three floats
     bool indexed = true;     // three uint32 indices a triangle; else its vertices in order
-    bool transformed = false;  // its positions go through a transform of its own as it is built (TriangleData::transform)
+    // Its positions go through a transform of its own as it is built (TriangleData::transform): RayFacts::setTransforms.
+    bool transformed = false;
     bool opaque = true;      // false: every query sees the triangle as a candidate, and says itself whether it is hit
     bool operator==(const TriangleDesc&) const = default;
 };
@@ -1783,16 +1799,37 @@ struct Instance {
     Opacity opacity = Opacity::AsBuilt;
     StructurePlace structure;  // a bottom-level one, of an earlier pass or graph: a Read use of this pass
 };
+// An instance as a Vulkan device's build reads it (VkAccelerationStructureInstanceKHR). Metal reads the same in a
+// layout of its own, the transform by its columns, RayFacts::instanceBytes each. A graph whose own passes write the records
+// (some thousands are sooner written by a kernel than one by one here) sizes them by that, and its kernel writes them
+// through palladion.gpu.rays (shaders/gpu/palladion/gpu/rays.slang), which knows both.
+struct InstanceRecord {
+    float transform[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};  // Instance::transform
+    uint32_t index = 0;      // Instance::index, and the mask in its upper 8 bits
+    uint32_t flags = 0;      // in its upper 8 bits: instanceFlags
+    uint64_t structure = 0;  // what PassEncoder::references writes
+};
+static_assert(sizeof(InstanceRecord) == 64);
+// The upper 8 bits of an InstanceRecord's `flags`: both sides of a triangle are always hit.
+constexpr uint32_t instanceFlags(Instance::Opacity o) {
+    return 1u | (o == Instance::Opacity::Opaque ? 4u : 0u) | (o == Instance::Opacity::NonOpaque ? 8u : 0u);
+}
 struct TopBuild {
     const StructureDesc* desc = nullptr;
     uint32_t into = 0;  // a use: the whole slot is its own
     uint32_t scratch = 0;
     uint64_t scratchOffset = 0;
-    // Where the layer writes the instances' records, before this call returns: a Stream slot, DeviceFacts::rays
+    // Where the layer writes the instances' records, before this call returns: a Stream slot written as it is recorded
+    // (SlotDecl::recorded; any other is the frame's, which another recording's passes may be reading), DeviceFacts::rays
     // .instanceBytes each from an offset that is a multiple of 16.
     uint32_t records = 0;
     uint64_t recordsOffset = 0;
     std::span<const Instance> instances;  // at most desc->instances; none is a structure no ray meets
+    // In place of `instances`: `count` records (InstanceRecord) that an earlier pass of the graph wrote, in any memory a pass may
+    // read, whose structures are all among `named`. The layer sees no record: one that names another is the caller's
+    // breach, with no defined result.
+    uint32_t count = 0;
+    std::span<const StructurePlace> named;  // each a Read use of this pass
 };
 
 // The event of one completed segment, inside Recording::onSegment. A segment's verdict is given when its hook returns,

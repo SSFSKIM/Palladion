@@ -32,10 +32,10 @@ CodeDiff diff_codes(const ImageU8& ref, const ImageU8& cand, const std::vector<i
 // ---- isolated pixels (xbackend-3d) ---------------------------------------------------------
 
 // The pixels beyond 8 codes, each with whether it is isolated: no in-image neighbour (its eight,
-// or the five or three it has at the image's edge or corner) differs between the images by more
-// than 1 code in any channel. xbackend-3d excepts an isolated pixel from "none
+// or the five or three it has at the image's edge or corner) is beyond 8 codes too. xbackend-3d excepts an isolated pixel from "none
 // beyond 8 codes" (K6.i): two rasterisers snap a vertex to their 1/256-pixel grids from positions
-// a few ulps apart, so one 3D sample of a pixel at an edge can be covered on one backend only.
+// a few ulps apart, so one 3D sample of a pixel at an edge can be covered on one backend only. The same edge can turn a
+// sample of the pixel beside it, by a few codes where the two colours are close.
 //
 // What it gives up (FD15): a single isolated pixel that is wrong on one backend (a one-sample
 // firefly, a one-sample crack) is not caught. In resolved pixels it cannot be told from a tie;
@@ -50,7 +50,7 @@ struct IsolatedPixel {
   std::array<int, 4> ref{}, cand{};  // its value on each image
   bool isolated = false;
 };
-std::vector<IsolatedPixel> pixels_beyond(const ImageU8& ref, const ImageU8& cand);  // the profile's 8 and 1, fixed
+std::vector<IsolatedPixel> pixels_beyond(const ImageU8& ref, const ImageU8& cand);  // the profile's 8, fixed
 
 // Per-pixel largest channel difference, black at 0, a ramp saturating at 8 codes, and any
 // pixel at 1 code or more never black (S1's heatmap).

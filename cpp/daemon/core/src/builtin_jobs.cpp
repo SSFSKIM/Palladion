@@ -15,6 +15,7 @@
 
 #include "palladion/daemon/core/jobs.h"
 #include "palladion/daemon/core/measure.h"
+#include "palladion/daemon/core/vector.h"
 
 namespace palladion::daemon {
 namespace {
@@ -41,6 +42,7 @@ void pause_hook(StoreStage stage, const std::filesystem::path& entry) {
 
 void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
   register_measure_job(registry);
+  register_vector_jobs(registry);
 
   // Stops the daemon once its reply is sent. Lane::Alone, so it runs after the jobs ahead of
   // it in every lane, patient ones aside; the connections of the jobs still queued are closed, and their
