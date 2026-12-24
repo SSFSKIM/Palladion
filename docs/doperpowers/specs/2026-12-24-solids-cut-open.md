@@ -1,6 +1,6 @@
 # Solids cut open: a shape that takes part of them away, and the face that is left
 
-Format page for the ledger's row of the same name. Written 2026-12-24 by the schema's owner, after `science-animation`'s count of 204 random moments in 102 science films: see-through or cut-open things are in 19 % of them, 46 % in chemistry and cells, 33 % each in medicine and machines, and "an opened body, machine or ground at work" is a kind of moment of its own (8 %). Its map of the engine found cutting by a plane on no page. Open to objections from its readers: `C5-3d-content`, `3d-light`, `C12-densities`, `Palladion-advisor`, `C9`, `C3`. Status: **a shape, not built.**
+Format page for the ledger's row of the same name. Written 2026-12-24 by the schema's owner, after `science-animation`'s count of 204 random moments in 102 science films: see-through or cut-open things are in 19 % of them, 46 % in chemistry and cells, 33 % each in medicine and machines, and "an opened body, machine or ground at work" is a kind of moment of its own (8 %). Its map of the engine found cutting by a plane on no page. Settled the same day with `C5-3d-content`, `3d-light`, `Palladion-advisor`, `C9` and `C3`; `C12-densities` has not written. Status: **settled, being built.** `C5-cut-open` builds the record, the import and what the camera sees; `3d-light` the rays, after the picture as the sky, its shadow and sky part earlier if the other half is ready first.
 
 ## What it is for
 
@@ -42,7 +42,7 @@ table Cutter { shape:CutterShape (id: 0); }      // a NodeKind
 - **For light a cut face is a surface like any other:** it stops shadow rays, darkens sky and fill at its own distance, and is mirrored.
 - **A sheet** (an open mesh, a formula surface that does not close) is cut and not filled. The SDK's ready-made solids say `body` themselves; the import says it of a mesh whose every edge has two triangles that run along it in opposite directions and whose volume is above zero (a closed mesh that faces inwards is a room and no body); an author may say otherwise, and is told so where the volume is not above zero.
 - **Copies:** a Cutter that a `Copies` node or something above it names cuts the crowd where it stands; one that lies below a copied child is each copy's own.
-- **Refused by name until built:** drawings, cards and labels below a node that is cut, and densities, for which a cut is a shorter stretch of the ray in the same formula. More than four Cutters on one surface.
+- **Refused by name until built:** a body below `Copies` that is cut (its copies' places are known on the GPU alone; copies that stand or flow inside a cut body are not cut and are drawn); drawings, cards and labels below a node that is cut, and densities, for which a cut is a shorter stretch of the ray in the same formula. More than four Cutters on one surface.
 
 ## Notes for the builders (advice)
 
