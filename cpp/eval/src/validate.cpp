@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "palladion/eval/copies.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lights.h"
@@ -82,6 +83,7 @@ struct Context {
   std::uint32_t params = 0;  // the domain parameters an ExprRef here may read
   std::uint32_t components = 0;  // inside a Track: its property's component count
   bool of_row = false;    // a Column's formula: a Column leaf may stand here
+  bool of_property = false;  // the value a node states of a property
   bool captures = false;  // a ProgressClip's value, a WarpClip's map or a StepClip's step: a captured read may stand here
 
   /// "field.field[item].field<Member>"
@@ -118,7 +120,7 @@ class WalkPlan {
     std::vector<const Table*> members;           // Union: by type; null for one that leads to no expression
     std::optional<std::uint32_t> params;         // the parameters this field defines
     bool with_components = false;                // and the property's components
-    bool of_row = false, captures = false;
+    bool of_row = false, of_property = false, captures = false;
     std::string sink;
   };
   struct Table {
@@ -224,6 +226,7 @@ class WalkPlan {
       if (t.name == "ProgressClip" && field == "value") out.params = 2, out.with_components = out.captures = true;
       if (t.name == "WarpClip" && field == "map") out.params = 3, out.captures = true;  // progress, x, y
       if (t.name == "Column" && field == "formula") out.params = 2, out.of_row = true;  // the row, its author's number
+      if (t.name == "Property" && field == "value") out.of_property = true;
       // Progress, the previous sample's components, elapsed seconds, the frame period (C3 AD13).
       if (t.name == "StepClip" && field == "step") out.params = 3, out.with_components = out.captures = true;
       t.fields.push_back(std::move(out));
@@ -271,7 +274,7 @@ void walk(const WalkPlan::Table& o, const flatbuffers::Table& t, Context ctx, co
     if (!c.sink && !f.sink.empty()) c.sink = &f.sink;
     if (f.params) c.params = *f.params + (f.with_components ? ctx.components : 0);
     c.captures = c.captures || f.captures;
-    c.of_row = f.of_row;
+    c.of_row = f.of_row, c.of_property = f.of_property;
     switch (f.kind) {
       case WalkPlan::Field::Kind::Table: walk(*f.table, *held, c, visit); break;
       case WalkPlan::Field::Kind::Tables: {
@@ -436,7 +439,10 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
   const schema::NodeKind kind = n.kind_type();
   switch (id) {
     case schema::PropertyId::TrimStart:
-    case schema::PropertyId::TrimEnd: return kind != schema::NodeKind::Path2D && kind != schema::NodeKind::Glyph;
+    case schema::PropertyId::TrimEnd: {
+      const schema::Surface* s = n.kind_as_Surface();
+      return kind != schema::NodeKind::Path2D && kind != schema::NodeKind::Glyph && !(s && s->lines());
+    }
     case schema::PropertyId::Choice: return kind != schema::NodeKind::Glyph && !is_slot(n) && !is_switch(n);
     case schema::PropertyId::StopOffset: return kind != schema::NodeKind::GradientStop;
     case schema::PropertyId::GradientFrom:
@@ -459,7 +465,8 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
       const schema::Light* l = n.kind_as_Light();
       return !l || l->kind() != schema::LightKind::Sky;
     }
-    case schema::PropertyId::LayerOpacity: return !shows_in_2d(kind);
+    case schema::PropertyId::LayerOpacity:
+    case schema::PropertyId::Brightness: return !shows_in_2d(kind);
     case schema::PropertyId::BlurSigma: return kind != schema::NodeKind::SoftPicture;
     case schema::PropertyId::ShaderElement: return kind != schema::NodeKind::ShaderValue;
     case schema::PropertyId::ShaderReach: return kind != schema::NodeKind::Shader;
@@ -471,13 +478,22 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::LightGain: return kind != schema::NodeKind::FormLamp && kind != schema::NodeKind::FormLight;
     case schema::PropertyId::LightAt:
     case schema::PropertyId::LightSoftness: return kind != schema::NodeKind::FormLight;
+    case schema::PropertyId::WorldChoice:
+    case schema::PropertyId::Distance: return !n.world() || n.world()->size() == 0;
+    case schema::PropertyId::FocusDistance:
+    case schema::PropertyId::Aperture:
+    case schema::PropertyId::LensShift: return kind != schema::NodeKind::Camera;
+    case schema::PropertyId::EdgeSoftness: return kind != schema::NodeKind::Edge && kind != schema::NodeKind::EdgePlace;
+    case schema::PropertyId::Grain:
+      return kind != schema::NodeKind::Edge && kind != schema::NodeKind::LinearGradient && kind != schema::NodeKind::RadialGradient;
     default: return false;
   }
 }
 
 /// The properties valid on some node kinds only, set or animated (a track holding a clip) on any
 /// other, where they would do nothing: refused, a typeset node pointed at its glyphs. TrimStart and
-/// TrimEnd are a path's visible range (C3 AD8), a Path2D's or a Glyph's outline; Choice selects the
+/// TrimEnd are a path's visible range (C3 AD8), a Path2D's or a Glyph's outline, or the shares of its u range a
+/// surface's lines were counted over; Choice selects the
 /// item a Glyph draws (C3 AD9), and a read of it names a Glyph too. Each property a node states is
 /// checked; one diagnostic per node, for the first it states on the wrong kind.
 bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
@@ -536,6 +552,11 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              "");
       continue;
     }
+    if (id == P::EdgeSoftness || id == P::Grain) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
+             id == P::EdgeSoftness ? " is an Edge's or an EdgePlace's" : " is an Edge's, a LinearGradient's or a RadialGradient's", "");
+      continue;
+    }
     if (id == P::ShaderElement || id == P::ShaderReach) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
              id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : " is a Shader's", "");
@@ -549,6 +570,15 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     if (id == P::LayerOpacity) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): layer_opacity",
              " fades the picture of what a node draws in 2D; this one draws nothing there", "");
+      continue;
+    }
+    if (id == P::WorldChoice || id == P::Distance || id == P::Brightness || id == P::FocusDistance || id == P::Aperture ||
+        id == P::LensShift) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
+             id == P::Brightness ? " is the light of what a node draws in 2D; this one draws nothing there"
+             : id == P::WorldChoice || id == P::Distance ? " is a layer's, a node with entries in Node.world"
+                                                         : " is a Camera's",
+             "");
       continue;
     }
     const bool choice = id == P::Choice;
@@ -901,6 +931,20 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (f->grain()) check_image(i, f->grain(), "'s grain");
     }
     check_form(i, up);
+    const bool place = kind(i) == K::EdgePlace, in_edge = up >= 0 && kind(std::uint32_t(up)) == K::Edge;
+    if (place && !in_edge) refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under no Edge");
+    if (in_edge && !place && kind(i) != K::StopList)
+      refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under an Edge, which holds its EdgePlaces and a StopList alone");
+    if (up >= 0 && kind(std::uint32_t(up)) == K::EdgePlace)
+      refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under an EdgePlace, which holds nothing");
+    if (const schema::Edge* e = n.kind_as_Edge()) {
+      if (!(e->from() < e->to()) || !std::isfinite(e->to() - e->from()))
+        refuse(ir::code("PAINT_INVALID"), i, name(i) + " has `from` not below `to`, or an end that is not finite");
+      if (e->grain()) check_image(i, e->grain(), "'s grain");
+    }
+    const schema::LinearGradient* linear = n.kind_as_LinearGradient();
+    const schema::RadialGradient* radial = n.kind_as_RadialGradient();
+    if (const schema::PaintUse* grain = linear ? linear->grain() : radial ? radial->grain() : nullptr) check_image(i, grain, "'s grain");
     const schema::Path2D* path = n.kind_as_Path2D();
     if (path && path->source_type() == schema::PathSource::NONE) {
       const schema::PaintUse* use = path->fill_paint();
@@ -910,6 +954,18 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                name(i) + " is a Path2D with no source; only one whose fill is a SoftPicture that is not inverse has none");
       else if (path->stroke_paint())
         refuse(ir::code("PAINT_INVALID"), i, name(i) + "'s stroke paint has no path to paint: the node has no source");
+    }
+    if (path && path->edge() != kNone) {
+      const std::string what = name(i) + "'s edge";
+      if (path->edge() >= count || kind(path->edge()) != K::Edge)
+        refuse(ir::code("PAINT_INVALID"), i, what + " is " + named(path->edge()) + ", which is no Edge");
+      if (path->source_type() == schema::PathSource::NONE)
+        refuse(ir::code("PAINT_INVALID"), i, what + " has no outline to lie on: the node has no source");
+      if (n.part() == schema::Part::Clip)
+        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " is a clip's, which shows what is inside it or not; a mask can be soft");
+      if (card[i]) refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " on an in-world card is not drawn yet");
+      if (path->source_type() == schema::PathSource::LatticeLines)
+        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " on LatticeLines, whose lines have no fill");
     }
     if (up >= 0 && kind(std::uint32_t(up)) == K::RestMesh)
       refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under a RestMesh, which holds nothing");
@@ -971,6 +1027,264 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(ir::code("BLEND_UNSUPPORTED"), i,
              what + "in a scene with 3D content, " + name(*solid) +
                  ", over which only Normal and Plus can be drawn yet. Isolate a group around it and what it is to blend with");
+  }
+  return ok;
+}
+
+// ------------------------------------------------------------------ layers in the world (C4)
+
+/// Node.world and what goes with it, as far as the package alone shows it (package.fbs WorldLayer): where entries may be
+/// and what each holds. What depends on an instant (a distance, the view group's scale, which entry holds) is refused
+/// there, with the frame named.
+bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  using K = schema::NodeKind;
+  using P = schema::PropertyId;
+  const schema::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  if (nodes == nullptr) return true;
+  const std::uint32_t count = nodes->size();
+  const auto has = [&](std::uint32_t i) { return nodes->Get(i)->world() && nodes->Get(i)->world()->size(); };
+  // Per node: whether it states a property, or a track animates it.
+  std::vector<char> distance(count, 0), brightness(count, 0), fades(count, 0);
+  const auto states = [&](std::uint32_t i, P id) {
+    if (id == P::Distance) distance[i] = 1;
+    if (id == P::Brightness) brightness[i] = 1;
+    if (id == P::LayerOpacity) fades[i] = 1;
+  };
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (const auto* props = nodes->Get(i)->properties())
+      for (const schema::Property* p : *props) {
+        const schema::Constant* c = p->value_as_Constant();
+        if (!(c && c->values() && c->values()->size() == 1 && c->values()->Get(0) == 1 && p->id() != P::Distance)) states(i, p->id());
+      }
+  if (const auto* tracks = comp->tracks())
+    for (const schema::Track* tr : *tracks)
+      if (tr->node() < count && tr->clips() && tr->clips()->size()) states(tr->node(), tr->property());
+  bool any = false;
+  for (std::uint32_t i = 0; i < count && !any; ++i) any = has(i) || brightness[i];
+  if (!any) return true;
+
+  bool ok = true;
+  const auto refuse = [&](const ir::DiagnosticCode& code, std::uint32_t i, const std::string& what) {
+    ir::Diagnostic& x = d.add(code, what);
+    Context ctx;
+    ctx.node = i;
+    locate(x, pkg, ctx);
+    ok = false;
+  };
+  const auto kind = [&](std::uint32_t i) { return nodes->Get(i)->kind_type(); };
+  const auto name = [&](std::uint32_t i) {
+    return "node " + std::to_string(i) + " (" + schema::EnumNameNodeKind(kind(i)) + ")";
+  };
+  const auto parent = [&](std::uint32_t i) -> std::int64_t {
+    const std::int32_t up = nodes->Get(i)->parent();
+    return up < std::int32_t(i) ? up : -1;
+  };
+  const std::uint32_t view = comp->view_group();
+  // Per node: on an in-world card; whether it shows as one with what is under it; the nearest node with entries at or
+  // above it, and whether one of its entries stands in the world; whether it is in the view group.
+  // Up from the leaves: a node with 3D content, one with entries and one of lattice lines at or below it.
+  std::vector<char> card(count, 0), one(count, 0), viewed(count, 0), world(count, 0);
+  std::vector<std::int64_t> layer(count, -1), solid_in(count, -1), layer_in(count, -1), lines_in(count, -1);
+  std::vector<char> clipped(count, 0);
+  std::optional<std::uint32_t> solid, camera;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    const std::int64_t up = parent(i);
+    card[i] = n.embedding() == schema::Embedding::Inherit ? up >= 0 && card[std::size_t(up)]
+                                                          : n.embedding() == schema::Embedding::PlanarInWorld;
+    if (kind(i) == K::Surface || (card[i] && kind(i) != K::Group && shows_in_2d(kind(i)))) {
+      solid_in[i] = i;
+      if (!solid) solid = i;
+    }
+    if (kind(i) == K::Camera && !camera) camera = i;
+    if (const schema::Path2D* path = n.kind_as_Path2D(); path && path->source_type() == schema::PathSource::LatticeLines) lines_in[i] = i;
+    if (up >= 0 && (n.part() == schema::Part::Clip || n.part() == schema::Part::Mask)) clipped[std::size_t(up)] = 1;
+    viewed[i] = i == view || (up >= 0 && viewed[std::size_t(up)]);
+    world[i] = up >= 0 && world[std::size_t(up)];
+    layer[i] = up >= 0 ? layer[std::size_t(up)] : -1;
+    if (has(i)) {
+      layer[i] = i;
+      for (const schema::WorldLayer* e : *n.world()) world[i] = world[i] || e->stands() == schema::Stands::World;
+    }
+  }
+  for (std::uint32_t i = count; i-- > 0;) {
+    one[i] = nodes->Get(i)->isolate() || fades[i] || clipped[i] || nodes->Get(i)->blend() != schema::BlendMode::Normal;
+    if (has(i)) layer_in[i] = i;
+    if (const std::int64_t up = parent(i); up >= 0)
+      for (auto* in : {&solid_in, &layer_in, &lines_in})
+        if ((*in)[i] >= 0) (*in)[std::size_t(up)] = (*in)[i];
+  }
+  const auto* timing = comp->timing();
+  const std::uint32_t intervals = timing && timing->intervals() ? timing->intervals()->size() : 0;
+  const std::uint32_t cues = comp->cues() ? comp->cues()->size() : 0;
+
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    if (brightness[i] && (solid_in[i] >= 0 || card[i]))
+      refuse(ir::code("LAYER_UNSUPPORTED"), i,
+             name(i) + " has a brightness and " + (card[i] ? "lies on an in-world card" : "holds 3D content, " + name(std::uint32_t(solid_in[i]))) +
+                 "; a brightness acts on what is drawn in 2D on the screen. Light 3D content, or change its emission");
+    if (brightness[i] && !world[i])
+      if (const auto* props = n.properties())
+        for (const schema::Property* p : *props)
+          if (const schema::Constant* c = p->id() == P::Brightness ? p->value_as_Constant() : nullptr;
+              c && c->values() && c->values()->size() == 1 && c->values()->Get(0) > 1)
+            refuse(ir::code("LAYER_INVALID"), i, name(i) + " has a brightness above 1 and stands in no world; what is flat has no light above white");
+    // Where a layer lies among the others is said by its depth, and what one shows is drawn apart from the frame.
+    if (const auto* by = n.order_by())
+      for (const schema::OrderBy* e : *by) {
+        if (e->node() >= count) continue;  // check_orders'
+        const std::uint32_t o = e->node();
+        const std::string why = layer_in[i] >= 0       ? (layer_in[i] == i ? "it has" : name(std::uint32_t(layer_in[i])) + " in it has") + std::string(" entries of its own")
+                                : has(o)               ? "that one has entries of its own"
+                                : layer[i] != layer[o] ? "the two do not lie in one layer"
+                                                       : "";
+        if (why.empty()) continue;
+        refuse(ir::code("LAYER_UNSUPPORTED"), i,
+               name(i) + " is ordered by " + name(o) + ", and " + why +
+                   "; a node with entries is painted by its distance, and what it holds by itself. Order nodes that lie in the same one");
+        break;
+      }
+    if (const schema::SoftPicture* soft = n.kind_as_SoftPicture(); soft && soft->source() < count && layer_in[soft->source()] >= 0)
+      refuse(ir::code("LAYER_INVALID"), i, name(i) + " is the picture of " + name(soft->source()) + ", which holds " +
+                                               name(std::uint32_t(layer_in[soft->source()])) +
+                                               ", a layer with a place of its own before the camera; one picture cannot hold it");
+    if (!has(i)) continue;
+    const std::string what = name(i) + ", a layer (it has entries in Node.world),";
+    if (!shows_in_2d(kind(i))) {
+      refuse(ir::code("LAYER_INVALID"), i, what + " draws nothing in 2D");
+      continue;
+    }
+    if (n.part() != schema::Part::Content)
+      refuse(ir::code("LAYER_INVALID"), i, what + " is a " + schema::EnumNamePart(n.part()) + ", which shows only through what uses it");
+    if (card[i])
+      refuse(ir::code("LAYER_UNSUPPORTED"), i, what + " lies on an in-world card; a card's place in the world is its transform");
+    else if (solid_in[i] >= 0)
+      refuse(ir::code("LAYER_UNSUPPORTED"), i, what + " holds 3D content, " + name(std::uint32_t(solid_in[i])) +
+                                                   "; 3D content stands in the world by its transform");
+    else if (world[i] && solid)
+      refuse(ir::code("LAYER_UNSUPPORTED"), i, what + " stands in the world of a scene with 3D content, " + name(*solid) +
+                                                   ", which is not drawn yet");
+    if (lines_in[i] >= 0)
+      refuse(ir::code("LAYER_UNSUPPORTED"), i, what + " holds LatticeLines, " + name(std::uint32_t(lines_in[i])) +
+                                                   ", whose lines are drawn for the frame's view");
+    if (view < count && (!viewed[i] || i == view))
+      refuse(ir::code("LAYER_INVALID"), i, what + " does not lie below the view group, node " + std::to_string(view));
+    for (std::int64_t up = parent(i); up >= 0; up = parent(std::uint32_t(up))) {
+      const std::uint32_t a = std::uint32_t(up);
+      if (has(a)) {
+        refuse(ir::code("LAYER_INVALID"), i, what + " lies inside another, " + name(a) + "; what is in a layer stands where the layer stands");
+        break;
+      }
+      if (one[a] || nodes->Get(a)->part() != schema::Part::Content) {
+        refuse(ir::code("LAYER_INVALID"), i, what + " lies under " + name(a) +
+                                                 ", which makes one picture of what it holds (a clip, a mask, a blend, a "
+                                                 "layer_opacity, an isolate). Put that on the layer, or give the entries to what holds it");
+        break;
+      }
+    }
+    if (world[i] && n.blend() != schema::BlendMode::Normal && n.blend() != schema::BlendMode::Plus && n.blend() != schema::BlendMode::Multiply)
+      refuse(ir::code("LAYER_UNSUPPORTED"), i, what + " blends by " + schema::EnumNameBlendMode(n.blend()) +
+                                                   "; a layer in the world blends by Normal, Plus or Multiply. Isolate a group "
+                                                   "inside it around what is to blend by another");
+    if (world[i] && !distance[i]) refuse(ir::code("LAYER_INVALID"), i, what + " stands in the world and states no distance");
+    if (world[i]) {
+      const schema::Camera* seen = camera ? nodes->Get(*camera)->kind_as_Camera() : nullptr;
+      if (!seen)
+        refuse(ir::code("LAYER_INVALID"), i, what + " stands in the world of a scene without a camera");
+      else if (seen->projection() != schema::Projection::Perspective)
+        refuse(ir::code("LAYER_INVALID"), i, what + " stands in the world before an orthographic camera, " + name(*camera) +
+                                                 ", to which every distance looks alike; it needs a perspective one");
+      else if (!(seen->frame_distance() > 0) || !std::isfinite(seen->frame_distance()))
+        refuse(ir::code("LAYER_INVALID"), *camera, name(*camera) + " has a frame_distance that is not a number above 0");
+    }
+    if (const auto* props = n.properties())
+      for (const schema::Property* p : *props)
+        if (const schema::Constant* c = p->id() == P::WorldChoice ? p->value_as_Constant() : nullptr; c && c->values() && c->values()->size() == 1)
+          if (const double v = c->values()->Get(0); !(v >= 0 && v <= n.world()->size() && v == std::floor(v)))
+            refuse(ir::code("LAYER_INVALID"), i, what + " has a world_choice of " + std::to_string(v) + "; it is an integer from 0, plain flat, to " +
+                                                     std::to_string(n.world()->size()) + ", the number of its entries");
+    for (std::uint32_t k = 0; k < n.world()->size(); ++k) {
+      const schema::WorldLayer& e = *n.world()->Get(k);
+      const std::string entry = "entry " + std::to_string(k + 1) + " of " + name(i);
+      const schema::TimeAnchor* at = e.laid_out_at();
+      if (e.stands() > schema::Stands::MAX || e.shutter() > schema::LayerShutter::MAX)
+        refuse(ir::code("LAYER_INVALID"), i, entry + " stands, or meets the shutter, in no way there is");
+      if (!at)
+        refuse(ir::code("LAYER_INVALID"), i, entry + " has no moment (laid_out_at) whose camera it is laid out for");
+      else if (at->kind() > schema::TimeAnchorKind::MAX ||
+               ((at->kind() == schema::TimeAnchorKind::IntervalStart || at->kind() == schema::TimeAnchorKind::IntervalEnd) && at->index() >= intervals) ||
+               (at->kind() == schema::TimeAnchorKind::Cue && at->index() >= cues))
+        refuse(ir::code("LAYER_INVALID"), i, entry + " is laid out at an interval or a cue the timing does not have");
+      if (e.anchor() && !(std::isfinite(e.anchor()->x()) && std::isfinite(e.anchor()->y())))
+        refuse(ir::code("LAYER_INVALID"), i, entry + " has an anchor that is not finite");
+    }
+  }
+  return ok;
+}
+
+/// An orthographic camera's rays are parallel, so it has no lens to open: of Aperture it may state a constant 0.
+bool check_lens(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  using P = schema::PropertyId;
+  const schema::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  if (!nodes) return true;
+  const auto parallel = [&](std::uint32_t i) {
+    const schema::Camera* c = i < nodes->size() ? nodes->Get(i)->kind_as_Camera() : nullptr;
+    return c && c->projection() == schema::Projection::Orthographic;
+  };
+  bool ok = true;
+  const auto refuse = [&](std::uint32_t i, const std::string& what) {
+    ir::Diagnostic& x = d.add(ir::code("LAYER_INVALID"), "node " + std::to_string(i) + " (Camera) is orthographic and " + what +
+                                                             "; its rays are parallel, so nothing it sees is out of focus. An aperture "
+                                                             "needs a perspective camera");
+    Context ctx;
+    ctx.node = i;
+    locate(x, pkg, ctx);
+    ok = false;
+  };
+  for (std::uint32_t i = 0; i < nodes->size(); ++i)
+    if (const auto* props = parallel(i) ? nodes->Get(i)->properties() : nullptr)
+      for (const schema::Property* p : *props) {
+        if (p->id() != P::Aperture) continue;
+        const schema::Constant* c = p->value_as_Constant();
+        const bool one = c && c->values() && c->values()->size() == 1;
+        if (!one || c->values()->Get(0) != 0) refuse(i, one ? "has an aperture of " + std::to_string(c->values()->Get(0)) : "computes an aperture");
+      }
+  if (const auto* tracks = comp->tracks())
+    for (const schema::Track* tr : *tracks)
+      if (tr->property() == P::Aperture && tr->clips() && tr->clips()->size() && parallel(tr->node())) refuse(tr->node(), "has its aperture animated");
+  return ok;
+}
+
+/// The PlaceIn reads: of two 2D nodes.
+bool check_places(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  const schema::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  if (!nodes || !comp->reads()) return true;
+  for (std::uint32_t i = 0; i < nodes->size(); ++i)
+    if (nodes->Get(i)->parent() >= std::int32_t(i)) return true;  // refused by another check
+  bool ok = true;
+  const auto solid = [&](std::uint32_t i) {
+    if (nodes->Get(i)->kind_type() != schema::NodeKind::Group && !shows_in_2d(nodes->Get(i)->kind_type())) return true;
+    std::int32_t m = std::int32_t(i);
+    while (m >= 0 && nodes->Get(std::uint32_t(m))->embedding() == schema::Embedding::Inherit) m = nodes->Get(std::uint32_t(m))->parent();
+    return m >= 0 && nodes->Get(std::uint32_t(m))->embedding() != schema::Embedding::Screen;
+  };
+  for (std::uint32_t r = 0; r < comp->reads()->size(); ++r) {
+    const schema::Read& e = *comp->reads()->Get(r);
+    if (e.channel() != schema::ReadChannel::PlaceIn || e.node() >= nodes->size() || e.frame() >= nodes->size()) continue;  // the shape's (read_entry_invalid)
+    const auto refuse = [&](const std::string& what) {
+      ir::Diagnostic& x = d.add(ir::code("LAYER_INVALID"), "Composition.reads[" + std::to_string(r) + "] asks for the place of node " + std::to_string(e.node()) +
+                                                               " in node " + std::to_string(e.frame()) + ", " + what);
+      Context ctx;
+      ctx.node = e.node();
+      locate(x, pkg, ctx);
+      ok = false;
+    };
+    if (const bool lamp = solid(e.node()); lamp || solid(e.frame()))
+      refuse("and node " + std::to_string(lamp ? e.node() : e.frame()) + " is not drawn in 2D on the screen; in 3D, World reads give places");
   }
   return ok;
 }
@@ -2240,6 +2554,8 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::FormPaint:
       case schema::NodeKind::FormLight:
       case schema::NodeKind::RestMesh:
+      case schema::NodeKind::Edge:
+      case schema::NodeKind::EdgePlace:
       case schema::NodeKind::Table:
       case schema::NodeKind::FlexContainer:
       case schema::NodeKind::GridContainer:
@@ -2733,6 +3049,9 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_property_kinds(pkg, diagnostics) && members;
   members = check_paints(pkg, diagnostics) && members;
   members = check_orders(pkg, diagnostics, resources) && members;
+  members = check_layers(pkg, diagnostics) && members;
+  members = check_lens(pkg, diagnostics) && members;
+  members = check_places(pkg, diagnostics) && members;
   members = check_colors(pkg, diagnostics) && members;
   members = check_maps(pkg, diagnostics) && members;
   members = check_lights(pkg, diagnostics) && members;
@@ -2760,6 +3079,8 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
     return false;
   }
   if (!check_column_reads(pkg, graph, diagnostics)) return false;
+  std::vector<std::int32_t> copied;  // by node: the Copies above it
+  if (!check_copies(pkg, graph, diagnostics, copied)) return false;
   // Binding times through reads (reads.h), and the order they need: a cycle of
   // reads is EXPR_READ_CYCLE.
   auto through = facts_through_reads(pkg, graph, to.facts, diagnostics);
@@ -2813,7 +3134,10 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
                            "], a captured read, which is taken at a clip's start: valid only in a ProgressClip's "
                            "value, a WarpClip's map or a StepClip's step");
       }
-    if (!holds_column.empty() && !ctx.of_row)
+    // A value of what is copied may be of the copy's row, and of others beside it (check_copies).
+    const bool of_a_copy = !holds_column.empty() && ctx.of_property && ctx.node >= 0 && copied[std::size_t(ctx.node)] >= 0 &&
+                           std::ranges::any_of(outputs, [&](std::uint32_t o) { return holds_column[o] & 2; });
+    if (!holds_column.empty() && !ctx.of_row && !of_a_copy)
       for (std::uint32_t o : outputs) {
         if (!holds_column[o]) continue;
         const bool none = holds_column[o] & 2;

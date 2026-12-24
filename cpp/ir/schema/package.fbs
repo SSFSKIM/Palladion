@@ -60,7 +60,8 @@ enum PropertyId : ushort {
   TrimStart = 25,     // 1: the start of the visible range of a Path2D or a Glyph's chosen outline,
                       // measured by that node's trim_mode (C3 AD8). A package stating it
                       // on any other node kind is refused at validation (on a Text or an Equation, trim
-                      // its glyphs).
+                      // its glyphs), but for a Surface with `lines`: the shares TrimStart to TrimEnd of the
+                      // u range they are counted over, which is then not the surface's own.
   TrimEnd = 26,       // 1: the end of that range
   DashOffset = 27,    // 1: shifts a Path2D's dash pattern along the path (Path2D.dash)
   MorphProgress = 28, // 1: a Morph path's progress from its source (0) to its target (1)
@@ -110,6 +111,21 @@ enum PropertyId : ushort {
   LightGain = 50,     // 1: of a FormLamp and of a FormLight, multiplied: how strong it is before `cut`. Base 1
   LightAt = 51,       // 1: of a FormLight, where between -1 and 1 its border lies (FormPaint's q)
   LightSoftness = 52, // 1: of a FormLight, how wide that border is, in q. Below 0 counts as 0
+  WorldChoice = 53,   // 1, for whole frames: which entry of Node.world holds: 0 none (plain flat), k the entry k - 1.
+                      // Base 0
+  Distance = 54,      // 1: how far the node stands, at its anchor, from the camera it was laid out for; above 0 where an
+                      // entry that stands in the world holds. Its value at an entry's moment sets the entry's scale. Base 0,
+                      // so a layer in the world states it
+  Brightness = 55,    // 1: multiplies the light of the node and its subtree, inherited as Opacity is. Below 0 counts as
+                      // 0; above 1 only under an entry that stands in the world: a stated one is refused elsewhere, and
+                      // what an animation takes above 1 counts as 1 while its layer is flat. Base 1
+  FocusDistance = 56, // 1: of a Camera, how far ahead of the eye it is sharp, in units; no nearer than its
+                      // NearClip. Base 20
+  Aperture = 57,      // 1: of a perspective Camera, its lens's diameter in units; an orthographic one states none but 0.
+                      // Base 0, no blur
+  LensShift = 58,     // 2: of a Camera, by how much its lens moves the picture, in units of the frame. Base 0
+  EdgeSoftness = 59,  // 1: of an Edge, how wide it is, in its user's units; of an EdgePlace, a share of that. Below 0 counts as 0
+  Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -136,6 +152,27 @@ enum ReadChannel : ubyte {
   AnchorBox = 2,
   /// The same box over every control point, handles included.
   PointsBox = 3,
+  /// Where the node is seen: components 0-5 its map from the layout's coordinates (Node.world) to the frame's, as
+  /// Affine2d's; 6 how far ahead of the eye it stands, at its anchor. Of a node without entries, those of the nearest
+  /// node above it that has some; without one it is plain flat. What is flat or fixed stands on the frame's own plane.
+  /// By the same arithmetic that draws a layer, so a focus on it blurs it by 0. It follows the camera's pose and lens,
+  /// the view group, WorldChoice and Distance, and neither focus nor aperture.
+  Seen = 4,
+  /// The place of `node`'s origin, a lamp's, for the 2D node `frame`, a part that it lights: in the part's own space,
+  /// whether the one is above the other or not. 0 and 1 across, through every transform between the two; 2 towards the
+  /// viewer: how much nearer the lamp's layer stands than the part's, and before it the lamp's own Translation z with
+  /// those of the nodes above it, up to below its layer or the view group, each in its parent's units. All three are in
+  /// the part's units, of an uneven one the third in those of its area's square root.
+  ///
+  /// Two layers in the world stand on the planes that they were laid down on, at their Distances, wherever the camera
+  /// has gone since. Two that are both flat, or both fixed, lie on one plane. Of any other two, each is taken as it
+  /// lies in its own layout's coordinates, as if both lay flat on one plane, and no Distance counts: where the author
+  /// saw them, a layer being laid down where its layout has it. For something fixed, whose coordinates are the frame's,
+  /// that is its place on the screen only while the view group is at rest; by the part's Seen, its map from the layout
+  /// to the frame, a light can follow the screen. So this read follows no camera, and a picture lit by it stays as it
+  /// is while the camera moves. A WorldChoice that names no entry counts as 0 here. NaN only for a part that has no
+  /// size.
+  PlaceIn = 5,
 }
 
 /// An entry of Composition.reads, which a Read leaf names by its index.
@@ -159,7 +196,7 @@ table Read {
   /// nothing at or above `frame`. A captured read takes that product at the clip's
   /// start. 0xFFFFFFFF (the default) is the world, as without the field. Refused at
   /// validation (PACKAGE_INVALID) on a Property read and when `frame` is not the node or
-  /// an ancestor of it.
+  /// an ancestor of it. Of a PlaceIn read it is the part, any node.
   frame:uint = 4294967295 (id: 5);
 }
 
@@ -530,11 +567,18 @@ table StopList {}
 /// properties and tracks, and they paint nothing of their own. Whatever holds them, only what uses them sees them: they
 /// have no geometry, box, slot in a layout or place in the paint order, and no transform, opacity or visibility
 /// above them reaches them. `stops` is the index of a StopList, the gradient's own or another's; 0xFFFFFFFF for none.
+///
+/// `grain` is an ImagePaint of which only the image and its sides count, its place in the coordinates of who paints with
+/// the gradient, at rest where the gradient lies so. Between two stops, a share f of the way, it breaks the colours up as
+/// strongly as s = Grain: f' = 1/2 + (f - 1/2 + s (g - 1/2)) / (1 - s), g the image's light and f' kept in [0, 1]. So the
+/// stops stay as they are; at 1 there are grains of the two colours alone, as many of the second as f is, where the image has
+/// as many pixels of each light. It ends as a pixel comes to be as wide as the way, or as two of the image's.
 table LinearGradient {
   stops:uint = 4294967295 (id: 0);
   spread:Spread (id: 1);
   interpolation:Interpolation (id: 2);
   premultiplied:bool (id: 3);  // interpolate colours multiplied by their alpha
+  grain:PaintUse (id: 4);
 }
 
 /// Coordinate t lies on the circle whose centre and radius are GradientFrom's and GradientTo's mixed by t; where
@@ -544,6 +588,7 @@ table RadialGradient {
   spread:Spread (id: 1);
   interpolation:Interpolation (id: 2);
   premultiplied:bool (id: 3);
+  grain:PaintUse (id: 4);
 }
 
 /// The blurred picture of what node `source` and its subtree draw, as a paint: a shadow, a glow and a blur are each a
@@ -567,7 +612,8 @@ table RadialGradient {
 /// that is a clip; a user on an in-world card; the interpolation OkLab; a Skew but a constant 0.
 table SoftPicture {
   source:uint = 4294967295 (id: 0);
-  tinted:bool (id: 1);   // the user's own FillColor or StrokeColor, times the picture's alpha, in place of its colours
+  tinted:bool (id: 1);   // the user's own FillColor or StrokeColor, times the picture's alpha, in place of its colours; its
+                         // light is then the user's Brightness alone, where else the source's multiplies it
   inverse:bool (id: 2);  // of a tinted one: one less that alpha (an inner shadow)
   /// The values whose weighted mean a blur takes: the sRGB-encoded ones, or the linear light they stand for.
   interpolation:Interpolation (id: 3);
@@ -710,6 +756,7 @@ enum ShaderPoint : ubyte {
   FrameEffect = 1,  // IFrameEffect: the whole frame, each pixel from its own colour
   FrameFilter = 2,  // IFrameFilter: the same from the pixels round it too, as far as its reach; or IFramePasses, from
                     // all of them, in several passes, which states no reach
+  SurfaceMaterial = 3,  // ISurfaceMaterial: how each point of a surface scatters light and what it emits (Surface.shader)
 }
 
 /// What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
@@ -741,7 +788,7 @@ table ShaderSampler {
 
 /// A shader the package brings with it, with the values it is called with: the type `type_name` of `source`. It is a
 /// definition as a gradient is: it draws nothing of its own, and only what names it uses it (Composition.effects; a field of
-/// another shader). Its ShaderValue children give the fields of the type's Params that are numbers.
+/// another shader; Surface.shader). Its ShaderValue children give the fields of the type's Params that are numbers.
 ///
 /// Visible, its own alone: where it is 0 a FrameEffect or a FrameFilter is left out of the frame, as one that would change
 /// nothing should be, since every frame that holds it has a key of its own.
@@ -792,6 +839,30 @@ table RestMesh {
   terms:[LinearTerm] (id: 1);  // at least one
 }
 
+/// How a fill ends at its outline: soft, as wide as EdgeSoftness from where it begins inside to where the last of it is
+/// outside, the outline in the middle, and 0 as any path's. Its EdgePlace children make it wider here and narrower there: at a
+/// point it is EdgeSoftness times the mean of their own, each counting by 1 / its distance squared. Across it the fill counts
+/// as much as the share of a round kernel as wide, (1 - r^2)^2, that lies inside the outline, whatever it is painted with.
+///
+/// With stops, the fill is multiplied by their colour at the depth instead, which has a share of its own where they say so:
+/// their offset 0 stands for depth `from` and 1 for `to`, where the edge begins at depth -1/2, the outline is at 0 and 1/2 is
+/// its end, all of them as over a straight outline.
+///
+/// `grain`, an ImagePaint of which only the image and its sides count, breaks the edge up as strongly as Grain, 1 leaving
+/// nothing of it but grains: they lie as thick as the share was. Its unit is User; where the fill is one colour or lies at
+/// rest, and the path has a drawing at rest, the grain lies there. It is a definition as a gradient is.
+table Edge {
+  stops:uint = 4294967295 (id: 0);  // a StopList, its own or another's
+  from:double = -0.5 (id: 1);
+  to:double = 0.5 (id: 2);
+  interpolation:Interpolation (id: 3);
+  premultiplied:bool (id: 4);
+  grain:PaintUse (id: 5);
+}
+
+/// A place of the Edge it lies under: its Translation, x and y in the coordinates of the path that has the edge.
+table EdgePlace {}
+
 /// A use of a definition: `place` takes its coordinates on, before `unit` does (absent: as they are).
 table PaintUse {
   node:uint (id: 0);
@@ -819,6 +890,8 @@ table Path2D {
   stroke_paint:PaintUse (id: 9);
   /// A RestMesh, for the paints whose unit is Rest: a WarpClip on such a path is refused. Several paths may name one.
   rest:uint = 4294967295 (id: 10);
+  /// An Edge, of the fill and not of the stroke, whatever the fill is painted with, but for a whole SoftPicture.
+  edge:uint = 4294967295 (id: 11);
 }
 
 table TextStyle {
@@ -1029,6 +1102,10 @@ table Surface {
   casts_shadows:bool = true (id: 5);
   maps:[SurfaceMap] (id: 6);          // by kind, one at most of each; a Color not beside color_by
   cut:double (id: 7);                 // of a Cut map, over 0 and at most 1; else 0
+  /// A Shader node of point SurfaceMaterial, which gives the material at every point; else 0xFFFFFFFF. Metalness, Roughness
+  /// and Emission are then not read, and BaseColor is the one colour that a Fill sees. Not on display-referred
+  /// content, nor beside color_by, maps or opacity below 1; a mesh has what the type `reads`.
+  shader:uint = 4294967295 (id: 8);
 }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }
@@ -1076,7 +1153,12 @@ struct GlyphAlt { source_start:uint; source_end:uint; ordinal:uint; item:uint; }
 
 /// A camera looks along its local -Z with +Y up; the scene's camera is the first
 /// Camera node in node order.
-table Camera { projection:Projection (id: 0); }
+table Camera {
+  projection:Projection (id: 0);
+  /// How far ahead of it lies the plane on which the frame's units are true (Node.world): 4 / tan(fov / 2) of the lens
+  /// it starts with, for a frame 8 high. A constant, so that an animated VerticalFov is a zoom of the lens and no move.
+  frame_distance:double = 20 (id: 1);
+}
 
 /// A field of another kind than the light's holds its default.
 table Light {
@@ -1086,13 +1168,21 @@ table Light {
   width:double (id: 2);                 // Rectangle: metres
   height:double (id: 3);
   two_sided:bool (id: 4);               // Rectangle: it shines along its local +Z too, with half of Power each way
-  casts_shadows:bool = true (id: 5);    // Directional, Rectangle: what it lights has shadows
+  /// Directional, Rectangle: what it lights has shadows. Environment, Sky: what stands in its way darkens it, as it does
+  /// in any case beside a Fill, which holds true.
+  casts_shadows:bool = true (id: 5);
   /// Fill: its light is what the composition's surfaces send on of what its suns and rectangles give at that instant,
-  /// from the surfaces' two constants below, times its Illuminance; its LightColor counts for nothing.
+  /// from the surfaces' constants below, times its Illuminance; its LightColor counts for nothing.
   automatic:bool (id: 6);
-  /// The surfaces as the composition starts: the mean of their BaseColor by area, and their area in square metres.
+  /// The surfaces as the composition starts: the mean by area of what they send on evenly of the light on them, and their area
+  /// in square metres. A surface sends on its BaseColor, and of what is metal nothing: it throws light back one way, as a
+  /// mirror. The mean of the rest is not taken darker than a luminance of 0.35.
   mean_color:Vec3 (id: 7);
   area:double (id: 8);
+  /// The middle of the box about them in the world, and how far from it the farthest of their points is. Of what a rectangle
+  /// gives, all lands on them where it stands within that, and from twice as far only what their size there would have.
+  middle:Vec3 (id: 9);
+  reach:double (id: 10);
 }
 
 /// How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
@@ -1158,6 +1248,21 @@ table ColumnRead {
   component:uint (id: 2);
 }
 
+/// Copies of what its children draw, one for each row of a Table that is there. A copy is the child its row says, sized,
+/// then turned, then put at its place, in this node's space. What moves a child moves it in every copy alike. A Surface
+/// below it may say its BaseColor, Metalness, Roughness and Emission by expressions of the row (a Column leaf without a
+/// row): those are each copy's own. The columns are those of its table, 0xFFFFFFFF for none.
+table Copies {
+  table:uint (id: 0);             // the node
+  place:uint = 4294967295 (id: 1);  // a Place 3 wide; none: this node's origin
+  turn:uint = 4294967295 (id: 2);   // a Turn; none: as the child is
+  size:uint = 4294967295 (id: 3);   // a Number, 1 wide or 3 for one along each axis; none: 1
+  shown:uint = 4294967295 (id: 4);  // a Number or Whole 1 wide: at 0 the row has no copy; none: all have
+  /// A Whole or a Number 1 wide: which child that is content, from 0, a Number to the nearest; one that is none of them,
+  /// no copy. None: the first, which is then the only one.
+  which:uint = 4294967295 (id: 5);
+}
+
 // Reserved for Phases 2-5 (root I2): tagged slots, empty until their phase.
 table SubdivMesh {}
 table VolumeField {}
@@ -1172,6 +1277,7 @@ union NodeKind {
   SubdivMesh, VolumeField, PointSplatCloud, ImplicitExpr, Sliced4D, SpaceDescriptor, AudioStemNode,
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
+  Edge, EdgePlace, Copies,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -1194,6 +1300,30 @@ enum Part : ubyte {
   /// It is not painted: only the SoftPictures that name it, or a node under it, show it. It counts in its group's box and
   /// layout as Content does, and may be a root.
   Source = 3,
+}
+
+/// How an entry of Node.world stands: in the world, seen by the scene's camera; flat, moved by the view group's
+/// transform alone; or fixed to the frame.
+enum Stands : ubyte { World = 0, Flat = 1, Fixed = 2 }
+
+/// What an open shutter makes of a layer in the world: seen at one instant, or smeared by its own movement and the
+/// camera's. What moves inside it is never smeared.
+enum LayerShutter : ubyte { Sharp = 0, Blurred = 1 }
+
+/// One way a node, with all under it, stands before the camera, laid out at a moment. The layout's coordinates are those
+/// below the view group (Composition.view_group), or the frame's in a scene without one. eval/world_layers.h has the
+/// arithmetic.
+table WorldLayer {
+  stands:Stands (id: 0);
+  /// The moment whose camera it is laid out for: the camera that the frame at that instant shows, every step that takes
+  /// effect there applied.
+  laid_out_at:TimeAnchor (id: 1);
+  /// It begins as the entry before it in the list is seen by that same camera (the first entry: as plain flat), and not
+  /// as the layout says.
+  as_seen:bool (id: 2);
+  /// The point, in the layout's coordinates, by which it stands in the world. A turn of the camera leaves it in its place.
+  anchor:Vec2 (id: 3);
+  shutter:LayerShutter (id: 4);
 }
 
 enum OrderSide : ubyte {
@@ -1259,6 +1389,10 @@ table Node {
   /// Mask or Source itself; and a node above it, but not above the named one, with a clip, a mask or a blend mode, or that
   /// is a Mask or a Source, which act on the picture it would leave.
   order_by:[OrderBy] (id: 17);
+  /// The ways the node stands before the camera, of which WorldChoice picks one at a time. Refused by name
+  /// (LAYER_INVALID, LAYER_UNSUPPORTED): on what is not drawn in 2D on the screen, on a node outside the view group of a
+  /// scene that has one, inside another node that has some, and under anything that makes one picture of several.
+  world:[WorldLayer] (id: 18);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose
@@ -1483,7 +1617,7 @@ enum SampleMode : ubyte { Mix = 0, Hold = 1 }
 /// frame). The clip's kind decides the interpolation, and a step clip's bake carries no
 /// derivatives. Evaluation reads only the samples: at a time t, with i = floor((t -
 /// start) / frame) in integer Flicks, v[i], copied, for a property the property
-/// registry marks discrete (today Visible and Choice), for every property the clip writes
+/// registry marks discrete (today Visible, Choice and WorldChoice), for every property the clip writes
 /// when its sample_mode is Hold (SampleMode), and for any property when t is a frame's
 /// start; otherwise v[i] and v[i+1] mixed at u = (t - frame i's start) / frame
 /// as a Tween mixes the property (Rotation along the shorter arc). At the clip's length the value is v[N], copied, and the

@@ -4,16 +4,18 @@
 #include <span>
 
 #include "scenes.h"
+#include "surfaces_here.h"
 
 namespace palladion::render::shadows::test {
 namespace {
 namespace tk = gpu::testkit;
 
-#define PLD_SHADOWS_OPEN(dev)                      \
-  gpu::DeviceOptions dev##Options = tk::options(); \
-  dev##Options.rays = true;                        \
-  PLD_GPU_OPEN(dev, dev##Options);                 \
-  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+#define PLD_SHADOWS_OPEN(dev)                       \
+  gpu::DeviceOptions dev##Options = tk::options();  \
+  dev##Options.rays = true;                         \
+  PLD_GPU_OPEN(dev, dev##Options);                  \
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts()); \
+  if (const auto why = view3d::test::surfaces_refusal(*dev); !why.empty()) GTEST_SKIP() << why;
 
 const Box kFloor{{0, 0, -.5f}, {8, 8, .5f}};
 
@@ -298,6 +300,38 @@ TEST(ShadowsGpu, AClosedRoomIsDark) {
   }
 }
 
+// An edge narrower than a pixel is the share of the pixel that it leaves in the light, whichever way it goes: rays that start
+// from a part of the pixel alone draw it as steps.
+TEST(ShadowsGpu, ASharpEdgeIsEvenAcrossItsPixels) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 480, w.ask->height = 270, w.ask->exact = 256;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  for (const float turn : {.1f, .5f, 1.2f}) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {16, 9};
+    scene::CameraStep c;
+    const float s = std::sin(turn), o = std::cos(turn);
+    c.view_from_world = {o, s, 0, 0, -s, o, 0, 0, 0, 0, 1, 0, 0, 0, -20, 1};
+    c.projection = schema::Projection::Orthographic;
+    c.ortho_height = 2, c.near = .1f, c.far = 100;
+    v.steps = {c};
+    b.view(v);
+    b.lamp(sun({.3f, .1f, 1}, .004f));
+    b.draw3(box(kFloor)), b.draw3(box({{0, 0, .1f}, {.5f, .4f, .01f}}));
+    const auto d = b.finish();
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    double off = 0;
+    U some = 0;
+    for (const Seen& at : w.seen)
+      if (at.arrived[0] > .1f && at.arrived[0] < .9f && at.picture[3] == 1) off += std::abs(at.arrives[0] - at.arrived[0]), ++some;
+    std::printf("[shadows] an edge turned by %.1f: %.4f off, %u pixels\n", double(turn), off / some, some);
+    EXPECT_GT(some, 100u);
+    EXPECT_LT(off / some, .09);  // .07 by the 16 rays; .15 from between the four samples alone
+  }
+}
+
 // A surface that changes its shape has another at each moment, none of which is to shade the one that the view shows.
 TEST(ShadowsGpu, AShapeThatChangesDoesNotShadeItself) {
   PLD_SHADOWS_OPEN(dev);
@@ -346,7 +380,7 @@ TEST(ShadowsGpu, TwoRaysSeeClearGlassThroughTheWholeShutter) {
       }
       if (near > .1) most = std::max(most, std::abs(w.seen[std::size_t(y) * 320 + x].arrives[0] - want));
     }
-  EXPECT_LT(most, .04);
+  EXPECT_LT(most, .045);  // the part of one moment, whose edge the camera's place decides, is .035 of it
 }
 
 // A sun that is under the floor for the shutter's first half is asked about in its second.
@@ -440,6 +474,54 @@ TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
       EXPECT_LT(mean / n, .01);
       EXPECT_LT(std::abs(bias / n), .002);
       EXPECT_LT(far, n / 2500);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+/// A panel whose middle is `at`, turned about y by `lean` and then about z by `turn`; without a lean it shines down.
+scene::LampValue stands(std::array<float, 3> at, float lean, float turn) {
+  const float a = std::cos(lean), b = std::sin(lean), c = std::cos(turn), s = std::sin(turn);
+  return {{}, {a * c, a * s, -b, 0, -s, c, 0, 0, b * c, b * s, a, 0, at[0], at[1], at[2], 1}, {1, 1, 1}, 100};
+}
+
+// Panels as a scene may have them, in a heap whose glass is seen through, beside many rays a surface: one stands upright in
+// the middle, cuts the floor and what is about it and shines both ways; one goes by and turns within the shutter; one is
+// wide and low. At two moments of the shutter, and over the whole of it.
+TEST(ShadowsGpu, PanelsThatStandMoveAndCutAreNearWhatManyRaysFind) {
+  PLD_SHADOWS_OPEN(dev);
+  auto upright = panel(0, 1.6f, 1), passing = panel(1.5f, .8f, .5f), low = panel(1.4f, 2, 1.2f, -.6f);
+  upright.two_sided = true;
+  upright.value.values = {stands({.2f, .1f, .3f}, float(M_PI / 2), .4f)};
+  std::vector<scene::LampValue> way;
+  for (U k = 0; k < 4; ++k) way.push_back(stands({-1.f + .15f * float(k), -.5f + .05f * float(k), 1.5f}, -.4f - .1f * float(k), .2f * float(k)));
+  passing.value = decltype(passing.value)::of(way);
+  const auto heaped = heap(23, 4, 0);
+  scene::DescriptionBuilder b;
+  b.view(*heaped->view);
+  for (const auto& l : {upright, passing, low}) b.lamp(l);
+  heaped->scene3->each_draw([&](U, const scene::Draw3& w) { b.draw3(w); });
+  const auto d = b.finish();
+  for (const bool whole : {false, true}) {
+    World w(*dev);
+    w.ask->width = 960, w.ask->height = 540, w.ask->exact = 1024, w.ask->whole = whole;
+    ASSERT_NO_FATAL_FAILURE(w.open(4));
+    for (const U step : {0u, 3u}) {
+      w.ask->step = step;
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+      for (U j = 0; j < 3; ++j) {
+        double mean = 0, bias = 0;
+        U far = 0;
+        for (const Seen& s : w.seen) {
+          const double a = s.arrives[j] - s.arrived[j];
+          mean += std::abs(a), bias += a, far += std::abs(a) > .25;
+        }
+        const double n = double(w.seen.size());
+        std::printf("[shadows] %s step %u, panel %u: %.4f off, %+.5f on the whole, %u of %.0f by a quarter\n", whole ? "whole," : "at", step, j, mean / n, bias / n, far, n);
+        EXPECT_LT(mean / n, .02);
+        EXPECT_LT(std::abs(bias / n), .003);
+        EXPECT_LT(far, n / 1000);
+      }
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));

@@ -12,6 +12,7 @@
 
 #include "palladion/eval/properties.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/shaders.h"
 #include "node_marks.h"
 #include "scene_impl.h"
 
@@ -25,6 +26,10 @@ constexpr std::uint32_t kProps = std::uint32_t(kPropertyCount);
 constexpr std::uint32_t kStepsPerNode = kProps + 5;  // properties, transform, paint, geometry, gradient, content
 
 bool is_glyph(const S::Node& n) { return n.kind_type() == S::NodeKind::Glyph; }
+/// What the eye is made of besides the camera's place and the view group's: all that says where a layer is seen, and not
+/// how sharp (package.fbs ReadChannel.Seen).
+constexpr S::PropertyId kEyeProps[] = {S::PropertyId::VerticalFov, S::PropertyId::LensShift};
+constexpr S::PropertyId kStandProps[] = {S::PropertyId::WorldChoice, S::PropertyId::Distance};
 /// The properties that can change a node's points (path operations, morph), with its
 /// world transform and its geometry's own expressions: what a box read depends on.
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
@@ -55,6 +60,13 @@ bool is_curve(const S::Node& n) {
   return std::any_of(s->alternates()->begin(), s->alternates()->end(),
                      [](const S::PathAlternate* a) { return a->source_type() == S::PathSource::ParametricCurve; });
 }
+/// Calls `eye` with the scene's camera where it has one, and `group` with its view group where it has one: what places the
+/// eye that a Seen read asks of, each with its ancestors.
+template <class F>
+void each_eye(const S::Composition& comp, F&& of) {
+  if (const std::int32_t camera = first_camera(comp); camera >= 0) of(std::uint32_t(camera));
+  if (comp.view_group() < comp.nodes()->size()) of(comp.view_group());
+}
 bool is_box(S::ReadChannel c) { return c == S::ReadChannel::AnchorBox || c == S::ReadChannel::PointsBox; }
 /// Whether `p` of node `n` is a morph's style: a value of its MorphProgress.
 bool morph_style(const S::Node& n, S::PropertyId p) {
@@ -84,6 +96,7 @@ struct Roots {
 
   explicit Roots(const S::Composition& comp) {
     const auto* nodes = comp.nodes();
+    std::optional<Graph> graph;  // of one with copies
     for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
       const S::Node& n = *nodes->Get(i);
       if (const auto* props = n.properties())
@@ -98,11 +111,16 @@ struct Roots {
           append_node(g, ps->x());
           append_node(g, ps->y());
           append_node(g, ps->z());
+          if (const S::ColorBy* c = s->color_by(); c && c->value() == S::SurfaceValue::Formula) append_node(g, c->formula());
         }
       } else if (const S::Form* f = n.kind_as_Form()) {
         append(g, f->values());
       } else if (const S::RestMesh* net = n.kind_as_RestMesh(); net && net->terms()) {
         for (const S::LinearTerm* t : *net->terms()) append(g, t->values());
+      }
+      if (n.kind_as_Copies()) {  // its rows
+        if (!graph) graph = from_schema(comp.expr());
+        g = row_sources(comp, *graph, i).outputs;
       }
       if (!g.empty()) geometry[i] = std::move(g);
     }
@@ -239,6 +257,19 @@ bool places(S::PropertyId p) {
 
 void read_targets(const S::Composition& comp, const S::Read& read, std::span<const std::vector<std::uint32_t>> children,
                   std::span<const std::uint32_t> frames, std::vector<ReadTarget>& out) {
+  // What a layer states of itself, and not where its parents place it.
+  const auto layer = [&](std::uint32_t n) {
+    if (const std::int32_t l = layer_holding(comp, n); l >= 0) out.push_back({std::uint32_t(l), std::uint32_t(l)});
+  };
+  if (read.channel() == S::ReadChannel::PlaceIn) {
+    for (const std::uint32_t n : {read.node(), read.frame()}) out.push_back({n, layout_space(comp, n)}), layer(n);
+    return;
+  }
+  if (read.channel() == S::ReadChannel::Seen) {
+    layer(read.node());
+    each_eye(comp, [&](std::uint32_t m) { out.push_back({m, kWorldFrame}); });
+    return;
+  }
   if (!is_box(read.channel())) {
     if (read.node() != read.frame()) out.push_back({read.node(), read.frame()});
     return;
@@ -246,6 +277,26 @@ void read_targets(const S::Composition& comp, const S::Read& read, std::span<con
   std::vector<std::uint32_t> sub;
   subtree(read.node(), children, sub);
   for (std::uint32_t x : sub) out.push_back({x, higher(comp, read.frame(), frames[x])});
+}
+
+std::vector<std::uint32_t> nodes_read(const S::Composition& comp, std::uint32_t node, S::ReadChannel channel, std::uint32_t frame) {
+  std::vector<std::uint32_t> out{node};
+  const auto layer = [&](std::uint32_t n) {
+    const std::int32_t l = layer_holding(comp, n);
+    if (l >= 0) out.push_back(std::uint32_t(l));
+    return l >= 0;
+  };
+  bool eye = channel == S::ReadChannel::Seen;
+  if (eye) layer(node);
+  if (channel == S::ReadChannel::PlaceIn) {
+    out.push_back(frame);
+    const bool lamp = layer(node), part = layer(frame);
+    eye = lamp || part;
+  }
+  if (eye) each_eye(comp, [&](std::uint32_t m) { out.push_back(m); });
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
 }
 
 std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, S::PropertyId property) {
@@ -270,7 +321,11 @@ std::optional<std::string> read_entry_invalid(const S::Composition& comp, std::u
     return "only a Property read names a property (Translation otherwise)";
   const std::uint32_t n = read_components(channel, property);
   if (component >= n) return "component " + std::to_string(component) + " of " + std::to_string(n);
-  if (frame == kWorldFrame) return std::nullopt;
+  if (frame == kWorldFrame)
+    return channel == S::ReadChannel::PlaceIn ? std::optional<std::string>("a PlaceIn read names no part (frame) to answer for") : std::nullopt;
+  if (channel == S::ReadChannel::Seen) return "a Seen read names a frame; it answers in the frame's own coordinates";
+  if (channel == S::ReadChannel::PlaceIn)
+    return frame < nodes ? std::nullopt : std::optional("a PlaceIn read's part, node " + std::to_string(frame) + ", does not exist");
   const std::string at =
       frame < nodes ? node_name(comp, frame) : "node " + std::to_string(frame) + ", which does not exist";
   if (channel == S::ReadChannel::Property)
@@ -301,6 +356,10 @@ std::vector<std::size_t> read_dependencies(const S::Composition& comp, std::uint
     for (std::int32_t m = std::int32_t(m0); std::uint32_t(m) != frame; m = parent_of(std::uint32_t(m)))
       local_props(std::uint32_t(m));
   };
+  auto of_layer = [&](std::uint32_t m) {
+    if (const std::int32_t l = layer_holding(comp, m); l >= 0)
+      for (S::PropertyId p : kStandProps) out.push_back(step_index(std::uint32_t(l), K::Property, p));
+  };
   switch (channel) {
     case S::ReadChannel::Property:
       out = {step_index(node, K::Property, property)};
@@ -314,6 +373,19 @@ std::vector<std::size_t> read_dependencies(const S::Composition& comp, std::uint
         out = {step_index(node, K::Transform)};
       else
         in_frame(node);
+      break;
+    case S::ReadChannel::Seen:
+      each_eye(comp, [&](std::uint32_t m) { out.push_back(step_index(m, K::Transform)); });
+      if (const std::int32_t camera = first_camera(comp); camera >= 0)
+        for (S::PropertyId p : kEyeProps) out.push_back(step_index(std::uint32_t(camera), K::Property, p));
+      of_layer(node);
+      break;
+    case S::ReadChannel::PlaceIn:
+      for (const std::uint32_t n : {node, frame}) {
+        const std::uint32_t space = layout_space(comp, n);
+        for (std::int32_t m = std::int32_t(n); m >= 0 && std::uint32_t(m) != space; m = parent_of(std::uint32_t(m))) local_props(std::uint32_t(m));
+        of_layer(n);
+      }
       break;
     default: {
       std::vector<std::uint32_t> sub;
@@ -341,6 +413,8 @@ std::uint32_t read_components(S::ReadChannel channel, S::PropertyId property) {
     case S::ReadChannel::World: return 16;
     case S::ReadChannel::AnchorBox:
     case S::ReadChannel::PointsBox: return 6;
+    case S::ReadChannel::Seen: return 7;
+    case S::ReadChannel::PlaceIn: return 3;
     default: return 0;
   }
 }
@@ -420,12 +494,25 @@ void each_source(const S::Composition& comp, const ReadAt& e, std::span<const st
       placed(std::uint32_t(m));
     }
   };
+  const auto of_layer = [&](std::uint32_t node) {
+    if (const std::int32_t l = layer_holding(comp, node); l >= 0)
+      for (S::PropertyId p : kStandProps) of_property(std::uint32_t(l), p);
+  };
   switch (e.channel) {
     case S::ReadChannel::Property:
       of_property(e.node, e.property);
       return;
     case S::ReadChannel::World:
       of_world(e.node, e.frame);
+      return;
+    case S::ReadChannel::Seen:
+      each_eye(comp, [&](std::uint32_t m) { of_world(m, kWorldFrame); });
+      if (const std::int32_t camera = first_camera(comp); camera >= 0)
+        for (S::PropertyId p : kEyeProps) of_property(std::uint32_t(camera), p);
+      of_layer(e.node);
+      return;
+    case S::ReadChannel::PlaceIn:
+      for (const std::uint32_t n : {e.node, e.frame}) of_world(n, layout_space(comp, n)), of_layer(n);
       return;
     default: {
       std::vector<std::uint32_t> sub;
@@ -671,8 +758,10 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       for (std::uint32_t c = 0; tr->clips() && c < tr->clips()->size() && !external; ++c)
         if (const auto* st = tr->clips()->Get(c)->content_as_StepClip())
           external = st->source() != S::StepSource::Traced;
+  bool stands = false;  // a node with entries: its layout is made at its moment, from a part of the scene (captures.h)
+  for (std::uint32_t i = 0; i < count && !stands; ++i) stands = has_layers(*comp->nodes()->Get(i));
   if ((reads == nullptr || reads->size() == 0) && !warps && !morphs && !gradients && ordered.empty() &&
-      !external) {  // node by node, as without reads
+      !external && !stands) {  // node by node, as without reads
     out.order = std::move(natural);
     return out;
   }
@@ -703,7 +792,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   found.reserve(steps);
   const auto waits_for = [&](std::size_t step, std::size_t dep) { found.emplace_back(std::uint32_t(step), std::uint32_t(dep)); };
   const auto children = content_of(*comp);
-  std::vector<std::vector<std::uint32_t>> painted_children(gradients ? count : 0);  // each node's but for Sources
+  std::vector<std::vector<std::uint32_t>> painted_children(gradients || stands ? count : 0);  // each node's but for Sources
   for (std::uint32_t i = 0; i < painted_children.size(); ++i)
     if (const S::Node& n = *comp->nodes()->Get(i); n.parent() >= 0 && n.part() != S::Part::Source)
       painted_children[std::size_t(n.parent())].push_back(i);
@@ -732,7 +821,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     constexpr S::PropertyId drawn[] = {S::PropertyId::StrokeScale,  S::PropertyId::FillColor,     S::PropertyId::FillOpacity,
                                        S::PropertyId::StrokeColor, S::PropertyId::StrokeOpacity, S::PropertyId::StrokeWidth};
     constexpr S::PropertyId below[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity,
-                                       S::PropertyId::ZIndex, S::PropertyId::PaintRank};
+                                       S::PropertyId::ZIndex, S::PropertyId::PaintRank, S::PropertyId::Brightness};
     const std::size_t s = shown(source);
     std::set<std::uint32_t> above;  // the nodes above some of them that are none of them: a place that goes through them
     std::set<std::uint32_t> held;
@@ -752,7 +841,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     }
     for (const std::uint32_t a : above) {
       constexpr S::PropertyId ids[] = {S::PropertyId::StrokeScale, S::PropertyId::Opacity, S::PropertyId::Visible,
-                                       S::PropertyId::LayerOpacity};
+                                       S::PropertyId::LayerOpacity, S::PropertyId::Brightness};
       wait(s, a, ids), wait_place(s, a);
     }
     // Where each of those that may be ordered stands, and whether that place shows.
@@ -797,6 +886,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           if (known.insert(e->node()).second) over.push_back(e->node());
     }
   };
+  for (std::uint32_t i = 0; stands && i < count; ++i)
+    if (has_layers(*comp->nodes()->Get(i))) picture(i);
   std::vector<std::vector<std::size_t>> read_deps(read_count);
   // The nodes under a box read in a frame whose geometry steps need not wait for their
   // transforms: their points do not follow their current placement (not a curve; a
@@ -831,6 +922,10 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       waits_for(geometry(i), prop(i, S::PropertyId::Choice));
     if (uses_paint(*comp->nodes()->Get(i))) {
       waits_for(gradient(i), geometry(i));
+      if (const std::uint32_t shader = material_of(*comp->nodes()->Get(i)); shader < count && comp->nodes()->Get(shader)->kind_as_Shader())
+        for (const std::uint32_t s : shaders_of(*comp, shader))
+          for (const std::uint32_t c : children[s])
+            if (comp->nodes()->Get(c)->kind_as_ShaderValue()) waits_for(gradient(i), prop(c, S::PropertyId::ShaderElement));
       for (const S::PaintUse* use : paint_uses(*comp->nodes()->Get(i))) {
         if (use->node() >= count) continue;  // validation refuses it
         if (comp->nodes()->Get(use->node())->kind_as_ImagePaint() || comp->nodes()->Get(use->node())->kind_as_SoftPicture())
@@ -845,7 +940,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           picture(source);
           const std::int32_t common = common_above(i, source, up);
           for (std::int32_t m = std::int32_t(i); m != common; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
-          constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity};
+          constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity,
+                                             S::PropertyId::Brightness};
           for (std::int32_t m = std::int32_t(source); m != common; m = up(std::uint32_t(m)))
             wait_place(s, std::uint32_t(m)), wait(s, std::uint32_t(m), fades);
           layers(s, i, source);
@@ -878,6 +974,13 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
         if (list >= count) continue;
         for (std::uint32_t c : children[list])
           for (S::PropertyId p : kStopProps) waits_for(gradient(i), prop(c, p));
+      }
+      if (const std::uint32_t e = edge_of(*comp->nodes()->Get(i)); e < count) {
+        wait(gradient(i), e, kEdgeProps);
+        for (std::uint32_t c : children[e])
+          if (comp->nodes()->Get(c)->kind_type() == S::NodeKind::EdgePlace) wait(gradient(i), c, kEdgePlaceProps);
+        if (const std::uint32_t list = stops_of(*comp->nodes()->Get(e)); list < count)
+          for (std::uint32_t c : children[list]) wait(gradient(i), c, kStopProps);
       }
       if (const S::Path2D* path = comp->nodes()->Get(i)->kind_as_Path2D())
         each_drawing(*path, [&](const auto& drawing) {
@@ -1035,7 +1138,13 @@ std::optional<NodeReach> NodeReach::of(const S::ScenePackage& pkg, ir::Diagnosti
         if (x >= graph.nodes.size() || stamp[x] == mark) continue;
         stamp[x] = mark;
         const ExprNode& n = graph.nodes[x];
-        if (n.op == ExprOp::Read) read_targets(*comp, *reads->Get(n.index), children, placed, t);  // in range
+        if (n.op == ExprOp::Read) {  // in range
+          const S::Read& r = *reads->Get(n.index);
+          read_targets(*comp, r, children, placed, t);
+          if (r.channel() == S::ReadChannel::PlaceIn)  // its own two only as far up as it takes them; the rest whole
+            for (const std::uint32_t x : nodes_read(*comp, r.node(), r.channel(), r.frame()))
+              if (x != r.node() && x != r.frame()) t.push_back({x, kWorldFrame});
+        }
         for (std::uint32_t o : n.operands()) stack.push_back(o);
       }
       std::sort(t.begin(), t.end());

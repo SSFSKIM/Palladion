@@ -573,7 +573,7 @@ struct OpenedScene::Impl {
   std::vector<std::uint32_t> card_roots;
   std::shared_ptr<const std::vector<detail::StillTimes>> card_times;  // when what each shows changes, in its own space
   std::vector<std::uint32_t> lights;
-  /// The scene's shaders (shaders.h); null in one without effects.
+  /// The scene's shaders (shaders.h); null in one without effects or shaders' materials.
   std::shared_ptr<const detail::ShaderPlan> shaders;
 
   // Paint order (D6). A mover is a node whose ZIndex, PaintRank or Order step can vary; every other
@@ -716,7 +716,8 @@ struct OpenedScene::Impl {
   /// rewrite: they mark it moved, and its writer keeps its records unless a property step ran on
   /// it or an ancestor below the view group, or an Opacity or Visible step on the group or above,
   /// since they were written (Kept). Not a lattice, a curve cut to the view, or a node with a
-  /// layout pose or travel on its chain below the group (each reads what moves).
+  /// layout pose or travel on its chain below the group (each reads what moves), and none that may stand beside another
+  /// node (Node.order_by), itself or by what holds it: what fades it changes with its place.
   std::vector<char> moves_only;
   /// Per node: the view group or one of its ancestors (whose Opacity and Visible steps a draw in
   /// view reads; their transform and stroke scale are the header's).

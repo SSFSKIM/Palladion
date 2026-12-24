@@ -8,7 +8,6 @@
 // This header is the layout's one statement for every consumer (engine.view3d's list port, the harnesses): it depends
 // on abi.h's constants alone, neither on prepass.h nor on cpp/rhi, and on no GPU. A consumer binds the product as a read
 // at the vertex stage and keeps the draw ids, the primitive ids and the cell order (abi.h's grid, cells and triangles).
-// Its offsets equal today's Prepass `Outputs` for the same grid and steps (tests/layout_test.cpp).
 #pragma once
 #include <cstdint>
 

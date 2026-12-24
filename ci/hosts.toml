@@ -164,7 +164,9 @@ local_platform = "linux-x86_64"
 ci = "ubuntu-22.04"
 # The hosted runner (4 cores) runs the scene corpus reduced under the sanitizer: its value is a
 # clean environment, and palladion-cpu runs the whole corpus (cpp/scene/tests/corpus.h).
-ci_env = { PALLADION_REDUCED_CORPUS = "1" }
+# The frame loop's model is searched whole here and nowhere else: a landing passes this check, and
+# every other suite searches a share of it (cpp/render/loop/tests/model.h).
+ci_env = { PALLADION_REDUCED_CORPUS = "1", PALLADION_LOOP_MODEL_WHOLE = "1" }
 # One runner ran all of it in 95 to 105 minutes (2026-12-15), the two builds and the two test
 # suites one after another; the suites' slices balance by ci/shards.toml.
 ci_lanes = [
