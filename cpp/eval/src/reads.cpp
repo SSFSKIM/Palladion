@@ -257,8 +257,16 @@ bool places(S::PropertyId p) {
 
 void read_targets(const S::Composition& comp, const S::Read& read, std::span<const std::vector<std::uint32_t>> children,
                   std::span<const std::uint32_t> frames, std::vector<ReadTarget>& out) {
+  // What a layer states of itself, and not where its parents place it.
+  const auto layer = [&](std::uint32_t n) {
+    if (const std::int32_t l = layer_holding(comp, n); l >= 0) out.push_back({std::uint32_t(l), std::uint32_t(l)});
+  };
+  if (read.channel() == S::ReadChannel::PlaceIn) {
+    for (const std::uint32_t n : {read.node(), read.frame()}) out.push_back({n, layout_space(comp, n)}), layer(n);
+    return;
+  }
   if (read.channel() == S::ReadChannel::Seen) {
-    out.push_back({read.node(), read.node()});  // what it states of itself, and not where its parents place it
+    layer(read.node());
     each_eye(comp, [&](std::uint32_t m) { out.push_back({m, kWorldFrame}); });
     return;
   }
@@ -293,8 +301,11 @@ std::optional<std::string> read_entry_invalid(const S::Composition& comp, std::u
     return "only a Property read names a property (Translation otherwise)";
   const std::uint32_t n = read_components(channel, property);
   if (component >= n) return "component " + std::to_string(component) + " of " + std::to_string(n);
-  if (frame == kWorldFrame) return std::nullopt;
+  if (frame == kWorldFrame)
+    return channel == S::ReadChannel::PlaceIn ? std::optional<std::string>("a PlaceIn read names no part (frame) to answer for") : std::nullopt;
   if (channel == S::ReadChannel::Seen) return "a Seen read names a frame; it answers in the frame's own coordinates";
+  if (channel == S::ReadChannel::PlaceIn)
+    return frame < nodes ? std::nullopt : std::optional("a PlaceIn read's part, node " + std::to_string(frame) + ", does not exist");
   const std::string at =
       frame < nodes ? node_name(comp, frame) : "node " + std::to_string(frame) + ", which does not exist";
   if (channel == S::ReadChannel::Property)
@@ -325,6 +336,10 @@ std::vector<std::size_t> read_dependencies(const S::Composition& comp, std::uint
     for (std::int32_t m = std::int32_t(m0); std::uint32_t(m) != frame; m = parent_of(std::uint32_t(m)))
       local_props(std::uint32_t(m));
   };
+  auto of_layer = [&](std::uint32_t m) {
+    if (const std::int32_t l = layer_holding(comp, m); l >= 0)
+      for (S::PropertyId p : kStandProps) out.push_back(step_index(std::uint32_t(l), K::Property, p));
+  };
   switch (channel) {
     case S::ReadChannel::Property:
       out = {step_index(node, K::Property, property)};
@@ -343,7 +358,14 @@ std::vector<std::size_t> read_dependencies(const S::Composition& comp, std::uint
       each_eye(comp, [&](std::uint32_t m) { out.push_back(step_index(m, K::Transform)); });
       if (const std::int32_t camera = first_camera(comp); camera >= 0)
         for (S::PropertyId p : kEyeProps) out.push_back(step_index(std::uint32_t(camera), K::Property, p));
-      for (S::PropertyId p : kStandProps) out.push_back(step_index(node, K::Property, p));
+      of_layer(node);
+      break;
+    case S::ReadChannel::PlaceIn:
+      for (const std::uint32_t n : {node, frame}) {
+        const std::uint32_t space = layout_space(comp, n);
+        for (std::int32_t m = std::int32_t(n); m >= 0 && std::uint32_t(m) != space; m = parent_of(std::uint32_t(m))) local_props(std::uint32_t(m));
+        of_layer(n);
+      }
       break;
     default: {
       std::vector<std::uint32_t> sub;
@@ -372,6 +394,7 @@ std::uint32_t read_components(S::ReadChannel channel, S::PropertyId property) {
     case S::ReadChannel::AnchorBox:
     case S::ReadChannel::PointsBox: return 6;
     case S::ReadChannel::Seen: return 7;
+    case S::ReadChannel::PlaceIn: return 3;
     default: return 0;
   }
 }
@@ -451,6 +474,10 @@ void each_source(const S::Composition& comp, const ReadAt& e, std::span<const st
       placed(std::uint32_t(m));
     }
   };
+  const auto of_layer = [&](std::uint32_t node) {
+    if (const std::int32_t l = layer_holding(comp, node); l >= 0)
+      for (S::PropertyId p : kStandProps) of_property(std::uint32_t(l), p);
+  };
   switch (e.channel) {
     case S::ReadChannel::Property:
       of_property(e.node, e.property);
@@ -462,7 +489,10 @@ void each_source(const S::Composition& comp, const ReadAt& e, std::span<const st
       each_eye(comp, [&](std::uint32_t m) { of_world(m, kWorldFrame); });
       if (const std::int32_t camera = first_camera(comp); camera >= 0)
         for (S::PropertyId p : kEyeProps) of_property(std::uint32_t(camera), p);
-      for (S::PropertyId p : kStandProps) of_property(e.node, p);
+      of_layer(e.node);
+      return;
+    case S::ReadChannel::PlaceIn:
+      for (const std::uint32_t n : {e.node, e.frame}) of_world(n, layout_space(comp, n)), of_layer(n);
       return;
     default: {
       std::vector<std::uint32_t> sub;

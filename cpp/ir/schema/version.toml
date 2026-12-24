@@ -25,6 +25,7 @@
 # 45: shaders the package brings with it: Shader and ShaderValue with ShaderElement and ShaderReach, their source and code
 #     as resources, Composition.effects, Baked.shaders and Baked.shader_build.
 # 46: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
-#     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen), and a snapshot's world and Draw2D.brightness.
+#     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
+#     world and Draw2D.brightness.
 version = 46
 fingerprint = "1decc1d7449c9724db14e5ea58e5e7786e2a2d2bee03a8d1fa435204d5ff11e8"

@@ -79,13 +79,14 @@ Carry carry_of(const EvalImpl& e, const OpenOptions& options) {
     const std::string at = "read " + std::to_string(r) + " (of node " + std::to_string(x.node) + ")";
     const bool test_unknown = options.unknown_read >= 0 && std::uint32_t(options.unknown_read) == r;
     const bool known = !test_unknown && (x.channel == C::Property || x.channel == C::World ||
-                                         x.channel == C::AnchorBox || x.channel == C::PointsBox || x.channel == C::Seen);
+                                         x.channel == C::AnchorBox || x.channel == C::PointsBox || x.channel == C::Seen || x.channel == C::PlaceIn);
     if (!known) {
       off(OpenCounts::Carry::UnknownChannel, at + ": a channel N1 has no rule for");
       continue;
     }
-    // A Seen read takes the group's own world, which is always exact, and a node's own properties.
-    if (x.channel == C::Property || x.channel == C::Seen || x.node >= count) continue;
+    // A Seen read takes the group's own world, which is always exact, and a node's own properties; a PlaceIn read what
+    // lies below the group.
+    if (x.channel == C::Property || x.channel == C::Seen || x.channel == C::PlaceIn || x.node >= count) continue;
     const bool box = x.channel != C::World;
     if (box && above[x.node]) {
       off(OpenCounts::Carry::BoxAboveGroup, at + ": a box read of a node that holds the view group");

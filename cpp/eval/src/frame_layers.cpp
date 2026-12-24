@@ -37,6 +37,23 @@ FrameLayers::FrameLayers(const SceneEvaluator::Impl& e, std::int64_t frame, cons
     any_ = any_ || way != Way::Plain;
     world_ = world_ || (way == Way::World && n.visible);
   }
+  for (const SceneEvaluator::Impl::PlaceUse& use : e.place_uses) {
+    const EvalStep& step = e.clip_graph->steps().order[use.step];
+    const S::Read& read = *e.pkg->composition()->reads()->Get(use.read);
+    std::string why;
+    (void)e.place_in(read.node(), read.frame(), StepScene(const_cast<EvaluatedScene&>(sc)), {}, &why);
+    if (why.empty()) continue;
+    if (const std::int32_t t = step.kind == EvalStep::Kind::Property   ? e.clip_graph->track_of(step.node, step.property)
+                               : step.kind == EvalStep::Kind::Geometry ? e.clip_graph->track_of(step.node, P::Geometry)
+                                                                       : -1;
+        t >= 0) {
+      std::vector<std::uint32_t> taken;  // by what is in force
+      e.clip_graph->in_force(std::uint32_t(t), {opens_, false, false, true}, nullptr, nullptr, taken, nullptr);
+      if (std::find(taken.begin(), taken.end(), use.read) == taken.end()) continue;
+    }
+    fault(step.node, "it asks for the place of node " + std::to_string(read.node()) + " in node " + std::to_string(read.frame()) + ", and of the two " + why +
+                         "; two that both stand in the world, both lie flat or are both fixed have one");
+  }
   if (world_ && shutter.steps > 1) {
     const std::int64_t length = e.grid.frame_start(frame + 1) - opens_;
     middle_ = opens_ + std::int64_t(__int128(shutter.angle) * length / 720);

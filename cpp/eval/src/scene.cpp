@@ -712,7 +712,7 @@ bool Preparer::run() {
       const S::Read& e = *reads->Get(r);
       e_.read_entries.push_back({e.node(), e.channel(), e.property(), e.component(), e.captured(), e.frame()});
       const bool box = e.channel() == S::ReadChannel::AnchorBox || e.channel() == S::ReadChannel::PointsBox;
-      if (box || e.channel() == S::ReadChannel::Seen || (e.channel() == S::ReadChannel::World && e.frame() != kWorldFrame))
+      if (box || e.channel() == S::ReadChannel::Seen || e.channel() == S::ReadChannel::PlaceIn || (e.channel() == S::ReadChannel::World && e.frame() != kWorldFrame))
         e_.read_groups[{e.node(), e.channel(), e.frame()}].push_back(r);
       if (box && e.frame() != kWorldFrame)
         mark_framed_subtree(
@@ -769,6 +769,9 @@ void Preparer::layers() {
   }
   if (e_.layers.empty()) return;
   const ReadGraph& graph = e_.clip_graph->steps();
+  for (std::uint32_t s = 0; s < graph.order.size(); ++s)
+    for (const std::uint32_t r : graph.order[s].reads)
+      if (const S::Read& read = *comp_->reads()->Get(r); read.channel() == S::ReadChannel::PlaceIn) e_.place_uses.push_back({s, r});
   const auto take = [&](std::uint32_t node, EvalStep::Kind kind, std::initializer_list<S::PropertyId> props = {}) {
     if (kind != EvalStep::Kind::Property) e_.layer_steps.push_back(graph.position[step_index(node, kind)]);
     for (S::PropertyId p : props) e_.layer_steps.push_back(graph.position[step_index(node, EvalStep::Kind::Property, p)]);
@@ -2046,6 +2049,11 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, cons
         take_group([&](std::uint32_t c) { return v[c]; });
         break;
       }
+      case S::ReadChannel::PlaceIn: {
+        const std::array<double, 3> v = place_in(e.node, e.frame, scene, activation);
+        take_group([&](std::uint32_t c) { return v[c]; });
+        break;
+      }
       default: {
         const std::array<double, 6> box = read_box(e, scene, activation);
         take_group([&](std::uint32_t c) { return box[c]; });
@@ -2110,6 +2118,7 @@ double SceneEvaluator::Impl::read_value(const ReadEntry& e, const StepScene& sce
       if (e.node != e.frame && !masked.empty() && masked[e.node]) return std::numeric_limits<double>::quiet_NaN();
       return relative(scene, e.node, e.frame, activation)[e.component];
     case S::ReadChannel::Seen: return seen(e.node, scene)[e.component];
+    case S::ReadChannel::PlaceIn: return place_in(e.node, e.frame, scene, activation)[e.component];
     default: return read_box(e, scene, activation)[e.component];
   }
 }

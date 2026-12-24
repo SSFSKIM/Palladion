@@ -276,6 +276,18 @@ inline bool is_definition(schema::NodeKind k) {
 }
 /// Whether a node stands before the camera in ways of its own (package.fbs Node.world): a layer.
 inline bool has_layers(const schema::Node& n) { return n.world() && n.world()->size() > 0; }
+/// The layer that holds node `n`, itself or the nearest above it, or -1. No layer lies in another.
+inline std::int32_t layer_holding(const schema::Composition& comp, std::uint32_t n) {
+  std::int32_t m = std::int32_t(n);
+  while (m >= 0 && !has_layers(*comp.nodes()->Get(std::uint32_t(m)))) m = comp.nodes()->Get(std::uint32_t(m))->parent();
+  return m;
+}
+/// The node whose space a 2D node is laid out in: the view group where that is above it, else the scene (0xFFFFFFFF).
+inline std::uint32_t layout_space(const schema::Composition& comp, std::uint32_t n) {
+  for (std::int32_t m = comp.nodes()->Get(n)->parent(); m >= 0; m = comp.nodes()->Get(std::uint32_t(m))->parent())
+    if (std::uint32_t(m) == comp.view_group()) return std::uint32_t(m);
+  return 0xFFFFFFFFu;
+}
 /// The Camera node a frame is seen by, the first, or -1.
 inline std::int32_t first_camera(const schema::Composition& comp) {
   for (std::uint32_t i = 0; comp.nodes() && i < comp.nodes()->size(); ++i)

@@ -45,6 +45,10 @@ Place place_of(const LaidOut& l, double distance) {
 
 }  // namespace
 
+const char* stands_name(schema::Stands s) {
+  return s == schema::Stands::World ? "in the world" : s == schema::Stands::Flat ? "flat" : "fixed";
+}
+
 std::array<double, 6> after(const std::array<double, 6>& a, const std::array<double, 6>& b) {
   return {a[0] * b[0] + a[2] * b[1],        a[1] * b[0] + a[3] * b[1],
           a[0] * b[2] + a[2] * b[3],        a[1] * b[2] + a[3] * b[3],
@@ -136,6 +140,61 @@ SeenAt seen_by(const LaidOut& l, const SeeingCamera& now, double distance) {
   const Vec2d a = l.seen(l.anchor), back = turned(linear, a);
   const std::array<double, 6> move{linear[0], linear[1], -linear[1], linear[0], at[0] - back[0], at[1] - back[1]};
   return {{after(move, l.seen.affine), l.seen.stroke * scale}, z};
+}
+
+LaidPlane laid_plane(const LaidOut& l, double distance) {
+  LaidPlane out;
+  std::array<double, 6> m = l.seen.affine;
+  if (l.stands != schema::Stands::World) {
+    if (l.stands == schema::Stands::Flat) {  // the layout's frame undone: at any camera it lies so on what is plain flat
+      const SeeingCamera& then = l.camera;
+      const auto back = [&](const Vec2d& v) {
+        const Vec2d r = unturned(then.turn, v);
+        return Vec2d{r[0] / then.zoom, r[1] / then.zoom};
+      };
+      if (!l.as_seen) m = then.frame.affine;
+      const Vec2d u = back({m[0], m[1]}), v = back({m[2], m[3]}), o = back({m[4] - then.frame.affine[4], m[5] - then.frame.affine[5]});
+      m = {u[0], u[1], v[0], v[1], o[0], o[1]};
+    }
+    out.origin = {m[4], m[5], 0}, out.u = {m[0], m[1], 0}, out.v = {m[2], m[3], 0};
+    return out;
+  }
+  const SeeingCamera& c = l.camera;
+  const Place p = place_of(l, distance);
+  const double unit = l.distance / c.lens;
+  const auto across = [&](const Vec2d& frame) {  // a step in the frame, on the plane
+    const Vec2d s = unturned(c.turn, frame);
+    Vec3d out;
+    for (std::size_t k = 0; k < 3; ++k) out[k] = (c.right[k] * s[0] + c.up[k] * s[1]) * unit;
+    return out;
+  };
+  const Vec2d a = l.seen(l.anchor);
+  const Vec3d back = across({m[4] - a[0], m[5] - a[1]});
+  for (std::size_t k = 0; k < 3; ++k) {
+    out.origin[k] = c.at[k] + c.right[k] * p.across[0] + c.up[k] * p.across[1] + c.ahead[k] * p.ahead + back[k];
+    out.toward[k] = -c.ahead[k];
+  }
+  out.u = across({m[0], m[1]}), out.v = across({m[2], m[3]});
+  return out;
+}
+
+Vec3d place_between(const LaidPlane& lamp, const Vec2d& at, double height, const LaidPlane& part, const std::array<double, 6>& own) {
+  const auto cross = [](const Vec3d& a, const Vec3d& b) {
+    return Vec3d{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+  };
+  const auto size = [&](const Vec3d& u, const Vec3d& v) {
+    const Vec3d n = cross(u, v);
+    return std::sqrt(std::sqrt(dot(n, n)));
+  };
+  const double rise = height * size(lamp.u, lamp.v);
+  Vec3d u, v, d;
+  for (std::size_t k = 0; k < 3; ++k) {
+    u[k] = part.u[k] * own[0] + part.v[k] * own[1], v[k] = part.u[k] * own[2] + part.v[k] * own[3];
+    d[k] = (lamp.origin[k] - part.origin[k]) + lamp.u[k] * at[0] + lamp.v[k] * at[1] + lamp.toward[k] * rise - part.u[k] * own[4] - part.v[k] * own[5];
+  }
+  const double uu = dot(u, u), uv = dot(u, v), vv = dot(v, v), area = uu * vv - uv * uv, ud = dot(u, d), vd = dot(v, d);
+  if (!(area > 0)) return {std::nan(""), std::nan(""), std::nan("")};
+  return {(vv * ud - uv * vd) / area, (uu * vd - uv * ud) / area, dot(d, part.toward) / size(u, v)};
 }
 
 double lens_disc(const SeeingCamera& now, double aperture, double focus, double z, double height) {

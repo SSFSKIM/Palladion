@@ -130,9 +130,16 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
     layer_base_.push_back(base);
   }
   if (!layers_.empty()) {
-    seen_node_.assign(reads ? reads->size() : 0, kNone);
-    for (std::uint32_t r = 0; r < seen_node_.size(); ++r)
-      if (reads->Get(r)->channel() == S::ReadChannel::Seen) seen_node_[r] = reads->Get(r)->node();
+    read_layers_.assign(reads ? reads->size() : 0, {-1, -1});
+    for (std::uint32_t r = 0; r < read_layers_.size(); ++r) {
+      const S::Read& read = *reads->Get(r);
+      const auto of = [&](std::uint32_t n) {
+        const std::int32_t l = layer_holding(comp, n);
+        return l < 0 ? -1 : layer_of_[std::size_t(l)];
+      };
+      if (read.channel() == S::ReadChannel::Seen) read_layers_[r] = {of(read.node()), -1};
+      if (read.channel() == S::ReadChannel::PlaceIn) read_layers_[r] = {of(read.node()), of(read.frame())};
+    }
     const auto step = [&](std::uint32_t node, EvalStep::Kind kind, S::PropertyId p = {}) { eye_.push_back(steps_.position[step_index(node, kind, p)]); };
     if (const std::int32_t c = first_camera(comp); c >= 0) {
       step(std::uint32_t(c), EvalStep::Kind::Transform);
@@ -200,8 +207,9 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
 
 void ClipGraph::layouts_needed(std::span<const std::uint32_t> reads, const Leave& leave, const Memo& reader,
                                std::vector<Memo>& needs) const {
-  for (std::uint32_t r : reads) {
-    const std::int32_t k = seen_node_[r] == kNone ? -1 : layer_of_[seen_node_[r]];
+  std::set<std::int32_t> asked;
+  for (std::uint32_t r : reads) asked.insert(read_layers_[r].begin(), read_layers_[r].end());
+  for (std::int32_t k : asked) {
     if (k < 0) continue;
     std::int32_t choice = layer_base_[std::size_t(k)];
     if (const std::int32_t t = track_of(layers_[std::size_t(k)].node, S::PropertyId::WorldChoice); t >= 0) {
@@ -249,7 +257,8 @@ std::optional<Memo> ClipGraph::later_layout(std::uint32_t track, std::uint32_t c
   }
   std::set<std::uint32_t> asked;
   for (std::uint32_t r : reads)
-    if (seen_node_[r] != kNone && layer_of_[seen_node_[r]] >= 0) asked.insert(std::uint32_t(layer_of_[seen_node_[r]]));
+    for (const std::int32_t l : read_layers_[r])
+      if (l >= 0) asked.insert(std::uint32_t(l));
   for (std::uint32_t l : asked)
     for (std::uint32_t k = 0; k < layers_[l].entries.size(); ++k) {
       const Memo m{Memo::Kind::Layout, l, k};
@@ -1162,7 +1171,8 @@ std::array<double, 7> SceneEvaluator::Impl::seen(std::uint32_t node, const StepS
     out[6] = z;
     return out;
   };
-  const std::int32_t layer = clip_graph->layer_of(node);
+  std::int32_t layer = layer_holding(*pkg->composition(), node);
+  if (layer >= 0) node = std::uint32_t(layer), layer = clip_graph->layer_of(node);
   const std::optional<std::uint32_t> choice = layer < 0 ? 0 : choice_of(std::uint32_t(layer), scene.node(node));
   if (!choice) return out;
   if (*choice == 0) return is(now->frame.affine, now->frame_plane());
@@ -1171,6 +1181,53 @@ std::array<double, 7> SceneEvaluator::Impl::seen(std::uint32_t node, const StepS
   if (!memo.fault.empty() || (memo.laid.stands == S::Stands::World && !(distance > 0))) return out;
   const SeenAt at = seen_by(memo.laid, *now, distance);
   return is(at.map.affine, at.z);
+}
+
+std::array<double, 3> SceneEvaluator::Impl::place_in(std::uint32_t lamp, std::uint32_t part, const StepScene& scene,
+                                                     const Activation& activation, std::string* why) const {
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+  const S::Composition& comp = *pkg->composition();
+  struct Side {
+    S::Stands stands = S::Stands::Flat;
+    LaidPlane plane;  // of its layout, in the world, or of the layout or the frame itself
+    std::array<double, 6> own{};  // its own space in the layout's
+    std::int32_t layer = -1;      // the node
+  };
+  const auto side = [&](std::uint32_t n) -> std::optional<Side> {
+    Side s;
+    const std::uint32_t space = layout_space(comp, n);
+    s.own = affine2(relative(scene, n, space, activation));
+    s.layer = layer_holding(comp, n);
+    if (!masked.empty() && (masked[n] || (s.layer >= 0 && masked[std::size_t(s.layer)]))) return std::nullopt;
+    if (space == kWorldFrame && view_group != kWorldFrame) s.stands = S::Stands::Fixed;
+    if (s.layer < 0) return s;
+    const EvaluatedNode& l = scene.node(std::uint32_t(s.layer));
+    const std::uint32_t k = std::uint32_t(clip_graph->layer_of(std::uint32_t(s.layer)));
+    const std::optional<std::uint32_t> choice = choice_of(k, l);
+    if (!choice) return std::nullopt;
+    if (*choice == 0) return s;
+    const LayoutMemo& memo = layout_of(k, *choice - 1);
+    if (!memo.fault.empty()) return std::nullopt;
+    s.stands = memo.laid.stands;
+    s.plane = laid_plane(memo.laid, l[S::PropertyId::Distance][0]);
+    return s;
+  };
+  const std::optional<Side> from = side(lamp), to = side(part);
+  if (!from || !to) return {nan, nan, nan};
+  if (from->stands != to->stands) {
+    if (why) *why = std::string("one is ") + stands_name(from->stands) + " and the other " + stands_name(to->stands);
+    return {nan, nan, nan};
+  }
+  // The lamp's own height over its layout: what each node adds, in the units of the one above it.
+  double height = 0;
+  const std::uint32_t space = layout_space(comp, lamp);
+  bool below = true;  // its layer
+  for (std::int32_t m = std::int32_t(lamp); m >= 0 && std::uint32_t(m) != space; m = nodes[std::size_t(m)].parent) {
+    const Mat4 local = local_of(scene.node(std::uint32_t(m)), std::uint32_t(m), scene.time, activation);
+    below = below && (m != from->layer || std::uint32_t(m) == lamp);
+    height = height * std::sqrt(std::fabs(local[0] * local[5] - local[1] * local[4])) + (below ? local[14] : 0);
+  }
+  return place_between(from->plane, {from->own[4], from->own[5]}, height, to->plane, to->own);
 }
 
 bool SceneEvaluator::Impl::check_layouts(ir::Diagnostics& d) const {

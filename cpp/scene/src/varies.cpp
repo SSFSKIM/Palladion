@@ -230,6 +230,9 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
         break;
       case S::ReadChannel::Seen:  // the steps of the eye and of the node's place; a layout is a constant
         break;
+      case S::ReadChannel::PlaceIn:  // as World in a frame, of both nodes
+        for (const std::uint32_t n : {entry.node, entry.frame}) chain(std::int32_t(n), eval::layout_space(*e.pkg->composition(), n), d.placed);
+        break;
       case S::ReadChannel::World:
         // In the world frame, the node's transform step. In a frame, the locals of the node and
         // its ancestors below the frame (their transform properties' steps, in read_steps), and

@@ -35,7 +35,7 @@
 //
 // A layer's layout (package.fbs WorldLayer; world_layers.h) is one more computation of this kind, made once per entry:
 // from the camera that the frame of its moment shows (state 3 there) and, where it begins as seen, from the entry before
-// it and the node's Distance in that instant's left limit. A Seen read needs the layout of the entry in force. A layout's
+// it and the node's Distance in that instant's left limit. A Seen or a PlaceIn read needs the layout of the entry in force. A layout's
 // moment may lie later than the instant that asks, so with layers a cycle need not lie at one instant.
 #pragma once
 #include <algorithm>
@@ -291,7 +291,8 @@ class ClipGraph {
   std::vector<Layer> layers_;
   std::vector<std::int32_t> layer_base_;  // by layer: its node's own WorldChoice where it is a constant, else -1
   std::vector<std::int32_t> layer_of_;  // by node; empty without layers
-  std::vector<std::uint32_t> seen_node_;  // by read: the node a Seen read asks of, else kNone; empty without layers
+  // By read: the layers a Seen or a PlaceIn read asks of, places in layers(), else -1; empty without layers.
+  std::vector<std::array<std::int32_t, 2>> read_layers_;
   std::vector<std::uint32_t> eye_;      // the steps that say what the camera shows (layout_steps), but the node's Distance
   std::vector<std::int32_t> property_track_;  // by step_index: the track of a property step, or -1
   std::vector<std::int32_t> geometry_track_;  // by node: its Geometry track, or -1

@@ -769,6 +769,12 @@ struct SceneEvaluator::Impl {
   bool in_world = false;
   /// What a frame's layers are placed by (frame_layers.h): positions in ReadGraph::order.
   std::vector<std::uint32_t> layer_steps;
+  /// The steps that take a live PlaceIn read, each with it, in a package with layers: whether its two nodes stand so that
+  /// they have a place for one another is looked at in every frame.
+  struct PlaceUse {
+    std::uint32_t step = 0, read = 0;
+  };
+  std::vector<PlaceUse> place_uses;
   double frame_distance = 20;  // package.fbs Camera.frame_distance
   /// How entry `entry` of layer `layer` is laid out; computed when first asked.
   const LayoutMemo& layout_of(std::uint32_t layer, std::uint32_t entry) const;
@@ -779,6 +785,10 @@ struct SceneEvaluator::Impl {
   std::optional<SeeingCamera> seeing(const StepScene& scene, std::string& why) const;
   /// A layer's entry in force by its WorldChoice: 0 for plain flat, k for the entry k - 1; nothing where it names none.
   std::optional<std::uint32_t> choice_of(std::uint32_t layer, const EvaluatedNode& n) const;
+  /// A PlaceIn read (package.fbs): the origin of `lamp` for `part`. NaN where the two have no place for one another, and then
+  /// `why`; or where either's layer is laid out nowhere.
+  std::array<double, 3> place_in(std::uint32_t lamp, std::uint32_t part, const StepScene& scene, const Activation& activation,
+                                 std::string* why = nullptr) const;
   /// A Seen read: `node`'s map from the layout to the frame, and how far ahead of the eye it stands. NaN where the frame
   /// could not show it.
   std::array<double, 7> seen(std::uint32_t node, const StepScene& scene) const;
