@@ -197,7 +197,12 @@ struct NodePrep {
   std::uint32_t child = 0;   // and which of that one's children it is or lies below
   /// Of a Copies (package.fbs): the columns by which its rows are placed; its table is `table`'s of Impl::rows.
   struct CopiesPrep {
-    std::uint32_t table = kNone, place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone;
+    std::uint32_t table = kNone;
+    std::shared_ptr<const RowAsk> places;
+    /// What the surfaces below it have by the row, one for all of them: null for nothing. The k-th value wanted is a
+    /// surface's property.
+    std::shared_ptr<const RowAsk> looks;
+    std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
   };
   std::shared_ptr<const CopiesPrep> copies;
   /// Below the composition's view group (package.fbs Composition.view_group): its overlay
@@ -637,7 +642,7 @@ struct SceneEvaluator::Impl {
   FrameGrid grid{1, 1};
   std::int64_t duration = 0;
   Graph graph;
-  std::optional<RowTables> rows;  // of a package with copies
+  std::shared_ptr<const RowTables> rows;  // of a package with copies
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   /// The nodes with an `ops_source` that can switch between the resource and its cut, ascending.

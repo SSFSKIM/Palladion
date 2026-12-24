@@ -395,6 +395,7 @@ class Preparer {
   bool geometry(std::uint32_t i);
   bool paints(std::uint32_t i);
   void groups();
+  void copies();
   bool source(std::uint32_t i, const S::Path2D& path);
   bool surface(std::uint32_t i, const S::ParametricSurface& s);
   bool color_by(std::uint32_t i, const S::ColorBy& c);
@@ -556,8 +557,9 @@ bool Preparer::run() {
     if (comp_->nodes()->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents_.insert(comp_->nodes()->Get(i)->parent());
   if (const auto* nodes = comp_->nodes(); nodes && std::any_of(nodes->begin(), nodes->end(), [](const S::Node* n) { return n->kind_as_Copies(); })) {
     std::string error;
-    e_.rows = RowTables::open(pkg, e_.graph, resources, error);
-    if (!e_.rows) return invalid(error);
+    auto rows = RowTables::open(pkg, e_.graph, resources, error);
+    if (!rows) return invalid(error);
+    e_.rows = std::make_shared<const RowTables>(std::move(*rows));
   }
   e_.nodes.resize(count);
   if (const auto* entities = pkg.entities())
@@ -626,6 +628,7 @@ bool Preparer::run() {
     }
   }
   if (!tracks()) return false;
+  copies();
   for (NodePrep& p : e_.nodes) p.clipped_curve = p.clipped_curve && clips_curve(p);
   groups();
   if (e_.defer_missing_bakes)  // a Morph without its bake is deferred as a Spring is (EvaluatorOptions)
@@ -809,7 +812,7 @@ bool Preparer::node(std::uint32_t i) {
       return true;
     case S::NodeKind::Copies: {
       const S::Copies& c = *n.kind_as_Copies();
-      p.copies = std::make_shared<const NodePrep::CopiesPrep>(NodePrep::CopiesPrep{c.table(), c.place(), c.turn(), c.size(), c.shown(), c.which()});
+      p.copies = std::make_shared<const NodePrep::CopiesPrep>(NodePrep::CopiesPrep{c.table(), nullptr, nullptr, {}});  // copies() has the rest
       return true;
     }
     case S::NodeKind::Camera:
@@ -899,6 +902,22 @@ bool Preparer::paints(std::uint32_t i) {
   p.stroke_paint = of(path->stroke_paint());
   p.whole = path->source_type() == S::PathSource::NONE;
   return ok;
+}
+
+/// What each Copies asks of its table's rows, once every node is there.
+void Preparer::copies() {
+  for (std::uint32_t i = 0; e_.rows && i < e_.nodes.size(); ++i) {
+    if (!e_.nodes[i].copies) continue;
+    auto made = std::make_shared<NodePrep::CopiesPrep>(*e_.nodes[i].copies);
+    made->places = std::make_shared<const RowAsk>(e_.rows->placing(*comp_->nodes()->Get(i)->kind_as_Copies(), copied_children_[i]));
+    std::vector<std::uint32_t> columns;
+    for (std::uint32_t k = i + 1; k < e_.nodes.size(); ++k)
+      for (const S::PropertyId id : {S::PropertyId::BaseColor, S::PropertyId::Metalness, S::PropertyId::Roughness, S::PropertyId::Emission})
+        if (e_.nodes[k].copied == std::int32_t(i))
+          if (const std::uint32_t column = e_.rows->own(k, id); column != kNone) columns.push_back(column), made->look_of.push_back({k, id});
+    if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
+    e_.nodes[i].copies = std::move(made);
+  }
 }
 
 /// Which nodes show as one (NodePrep::picture), once every node and track is there (validate.cpp check_groups holds

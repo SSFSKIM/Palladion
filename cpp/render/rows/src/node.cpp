@@ -1,0 +1,375 @@
+#include <algorithm>
+#include <bit>
+#include <cstring>
+#include <optional>
+#include <stdexcept>
+#include <tuple>
+
+#include "palladion/graph/graph.h"
+#include "palladion/render/expr/rows.h"
+#include "palladion/render/exprnodes/kernels.h"
+#include "palladion/render/regions/context.h"
+#include "palladion/render/rows/rows.h"
+#include "palladion/shaders/pld_rows_shaders.h"
+
+namespace palladion::render::rows {
+namespace {
+
+using namespace graph;
+using eval::kNone;
+using Of = eval::RowPlan::Value::Of;
+using U = std::uint32_t;
+using Bytes = std::uint64_t;
+using exprnodes::kFold;
+constexpr U kThreads = 64;
+
+// rows.slang's.
+struct Mix {
+  Bytes x = 0, y = 0, x_rate = 0, y_rate = 0, x_places = 0, y_places = 0, numbers = 0;
+  float add[3]{};
+  float share = 0, seconds = 0;
+  U first = 0, rows = 0, width = 0, kind = 0, at = 0;
+};
+static_assert(sizeof(Mix) == 96);
+struct Places {
+  U place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone, itself = kNone;
+  U sizes = 0, children = 0, rows = 0, units = 0, matrices = 0, whichs = 0;
+};
+static_assert(sizeof(Places) == 48);
+struct Keep {
+  U first = 0, from = 0, to = 0, words = 0;
+};
+struct Push {
+  Bytes records = 0, values = 0, out = 0;
+  U base = 0, end = 0, first = 0, count = 0;
+};
+static_assert(sizeof(Push) == shaders::push::rows::gPass::size);
+
+U groups(Bytes n) { return U((n + kThreads - 1) / kThreads); }
+
+/// A node's work laid out: its records without the addresses, and how many units each pass has.
+struct Prepared {
+  struct Stored {
+    Mix mix;
+    const eval::RowTable* table;
+    const eval::RowPlan::Value* value;
+    eval::RowTable::Moment moment;
+    bool mixed;
+  };
+  std::vector<Stored> mixes;
+  struct Formula {
+    const Package::Kernel* kernel;
+    U after;
+    exprnodes::Record record;  // its leaves and constants by their words in the stream
+  };
+  std::vector<Formula> formulas;  // by what stands before them, then by structure
+  std::vector<U> levels;          // where in `formulas` each level begins, and the end
+  std::optional<Places> places;
+  std::vector<Keep> keeps;
+  std::vector<Bytes> units;       // of each pass: the mix, the levels, the last
+  std::vector<U> stream;          // what the passes read of the CPU: the formulas' records, their leaves and constants, the last pass's records
+  Bytes last = 0;                 // where those are, in words
+  Bytes values = 0;               // the words of all values
+  Layout out;
+  std::string error;
+};
+
+template <class T>
+void put(std::vector<U>& words, const T& t) {
+  static_assert(sizeof t % 4 == 0);
+  const std::size_t at = words.size();
+  words.resize(at + sizeof t / 4);
+  std::memcpy(words.data() + at, &t, sizeof t);
+}
+
+Prepared prepare(const eval::RowWork& w, const Package& package, U levels) {
+  Prepared p;
+  const eval::RowPlan& plan = w.ask->plan;
+  p.out = layout_of(w);
+  p.units.assign(levels + 2, 0);
+  const auto& placing = w.ask->placing;
+  // A stored place that is also read by formulas stands twice: as it is, and from where it is counted.
+  const bool counted = placing && placing->place != kNone && placing->origin != std::array<double, 3>{};
+  std::vector<U> at;
+  Bytes words = 0;
+  const auto region = [&](const eval::RowPlan::Value& v) { return std::exchange(words, words + Bytes(w.steps) * v.rows * v.width); };
+  std::vector<Bytes> places;
+  for (const auto& v : plan.values) places.push_back(region(v));
+  const Bytes relative = counted ? region(plan.values[placing->place]) : 0;
+  p.values = words;
+  if (words > UINT32_MAX || p.out.words > UINT32_MAX) {
+    p.error = "engine.rows: " + std::to_string(std::max(words, p.out.words)) + " values for all rows at all steps, over 2^32";
+    return p;
+  }
+  for (const Bytes b : places) at.push_back(U(b));
+
+  const auto stored = [&](const eval::RowPlan::Value& v, U to, bool absolute) {
+    const eval::RowTable& t = *w.tables->table(v.table);
+    for (U s = 0; s < w.steps; ++s) {
+      Prepared::Stored x{{}, &t, &v, w.moment(s, v.table), false};
+      x.mixed = v.of == Of::Stored && t.sampled(v.column) && x.moment.share > 0 && v.kind != schema::ColumnKind::Whole;
+      if (absolute && v.of == Of::Stored)
+        for (int k = 0; k < 3; ++k) x.mix.add[k] = float(t.origin(v.column)[k]);
+      x.mix.share = float(x.moment.share), x.mix.seconds = float(t.seconds());
+      x.mix.first = U(p.units[0]), x.mix.rows = v.rows, x.mix.width = v.width, x.mix.kind = U(v.kind);
+      x.mix.at = to + s * v.rows * v.width;
+      p.units[0] += groups(v.rows);
+      p.mixes.push_back(x);
+    }
+  };
+  std::vector<std::pair<const eval::RowPlan::Value*, U>> leaves;  // of each formula, where its leaves begin at a step
+  U leaf_stride = 0;
+  for (const auto& v : plan.values) leaves.emplace_back(&v, leaf_stride), leaf_stride += U(v.leaves.size());
+  for (U k = 0; k < plan.values.size(); ++k) {
+    const auto& v = plan.values[k];
+    if (v.of == Of::Formula) {
+      const Package::Kernel* kernel = package.find(Package::name(v));
+      if (!kernel || !kernel->lowered) {
+        p.error = kernel ? kernel->error : "engine.rows: a formula of a table was not lowered when the package opened";
+        return p;
+      }
+      if (v.after >= levels) throw std::logic_error("engine.rows: more formulas one behind the other than the package has");
+      exprnodes::Record r;
+      r.job[expr::kRowsCount] = v.rows;
+      r.job[expr::kRowsLeafStride] = w.steps > 1 ? leaf_stride : 0;
+      r.job[expr::kRowsOut] = at[k], r.job[expr::kRowsOutStride] = v.rows * v.width;
+      r.job[expr::kRowsTurn] = v.kind == schema::ColumnKind::Turn;
+      if (v.itself != kNone)
+        r.job[expr::kRowsHere] = 1, r.job[expr::kRowsItself] = at[v.itself], r.job[expr::kRowsItselfStride] = plan.values[v.itself].rows;
+      r.main = groups(v.rows);
+      p.formulas.push_back({kernel, v.after, r});
+      p.formulas.back().record.pad = k;  // whose it is, until the sort is done
+      continue;
+    }
+    stored(v, at[k], true);
+  }
+  if (counted) stored(plan.values[placing->place], U(relative), false);
+
+  std::ranges::stable_sort(p.formulas, {}, [](const Prepared::Formula& f) { return std::pair(f.after, f.kernel->structure); });
+  for (U level = 0, k = 0; level <= levels; ++level) {
+    p.levels.push_back(k);
+    for (; k < p.formulas.size() && p.formulas[k].after == level; ++k) {
+      p.formulas[k].record.first[0] = U(p.units[1 + level]);
+      p.units[1 + level] += Bytes(p.formulas[k].record.main) * w.steps;
+    }
+  }
+  p.stream.resize(p.formulas.size() * (sizeof(exprnodes::Record) / 4));
+  const U leaves_at = U(p.stream.size());
+  for (const float f : w.leaves) p.stream.push_back(std::bit_cast<U>(f));
+  for (std::size_t f = 0; f < p.formulas.size(); ++f) {
+    exprnodes::Record& r = p.formulas[f].record;
+    const auto& v = plan.values[std::exchange(r.pad, 0)];
+    r.leaves = leaves_at + leaves[std::size_t(&v - plan.values.data())].second;
+    r.aux = U(p.stream.size());
+    for (const float c : p.formulas[f].kernel->lowered->constants) p.stream.push_back(std::bit_cast<U>(c));
+    for (const auto& u : v.uses) {
+      const auto& of = plan.values[u.value];
+      put(p.stream, expr::Use{at[u.value] + u.component, of.rows * of.width, of.width, of.rows});
+    }
+    std::memcpy(p.stream.data() + f * (sizeof r / 4), &r, sizeof r);
+  }
+  p.last = p.stream.size();
+  if (placing) {
+    const auto word = [&](U v) { return v == kNone ? kNone : at[v]; };
+    Places x{counted ? U(relative) : word(placing->place), word(placing->turn), word(placing->size), word(placing->shown), word(placing->which),
+             word(placing->itself)};
+    x.sizes = placing->size == kNone ? 0 : plan.values[placing->size].width, x.children = placing->children;
+    x.rows = p.out.rows, x.units = groups(p.out.rows), x.matrices = U(p.out.matrices), x.whichs = U(p.out.which);
+    p.units.back() = Bytes(x.units) * w.steps;
+    p.places = x;
+    put(p.stream, x);
+  } else {
+    for (std::size_t k = 0; k < plan.wanted.size(); ++k) {
+      const auto& v = plan.values[plan.wanted[k]];
+      const Keep x{U(p.units.back()), at[plan.wanted[k]], U(p.out.kept[k]), U(Bytes(w.steps) * v.rows * v.width)};
+      p.units.back() += groups(x.words);
+      p.keeps.push_back(x);
+      put(p.stream, x);
+    }
+  }
+  if (p.stream.empty()) p.stream.push_back(0);
+  return p;
+}
+
+const FrameData& frame_data(const void* frame) {
+  const auto& data = regions::FrameContext::from(frame).producers.rows;
+  if (!data) throw std::invalid_argument("the frame context holds no data of tables (rows::FrameData)");
+  return *data;
+}
+const eval::RowWork& work_of(const void* frame, const Node& node) {
+  const eval::RowWork* w = frame_data(frame).find(node.params[0].hash);
+  if (!w) throw std::invalid_argument("engine.rows: the frame asks for no rows of hash " + node.params[0].hash.hex());
+  return *w;
+}
+
+enum Slot : U { Input, Values, Table };
+enum Pipe : U { MixPipe, PlacePipe, KeepPipe, Kernels };
+std::string axis(U pass) { return "rows." + std::to_string(pass); }
+
+struct Impl {
+  U levels = 0, kernels = 0;
+};
+
+Fragment plan(const Impl& im) {
+  using enum gpu::Access;
+  Fragment f;
+  f.cpu = true;
+  f.slots = {{"input", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"values"}, {"stored", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+  using Fs = Cost::Fs;
+  // Provisional: a pass's fixed term and a workgroup's are engine.expr_surface's (exprnodes/cost.cpp), whose evaluation the
+  // formulas' is; what is stored reads two samples a row, which a figure of the same size covers.
+  const auto pass = [&](std::string name, U at, std::vector<UseTemplate> uses, U dispatches) {
+    PassTemplate p;
+    p.name = std::move(name);
+    p.uses = std::move(uses);
+    Cost c;
+    c.fixed = Fs::fs(25'000'000'000), c.unit = Fs::fs(24'000'000), c.dispatches = std::max<U>(1, dispatches);
+    p.cost = c;
+    p.cut = CutAxis{axis(at), 1, std::nullopt};
+    f.passes.push_back(std::move(p));
+  };
+  constexpr U cs = gpu::kStageCompute;
+  pass("rows.mix", 0, {{SlotRef::own(Table), Read, cs}, {SlotRef::own(Values), Write, cs}}, 1);
+  f.passes.back().table = Table;
+  for (U k = 0; k < im.levels; ++k)
+    pass("rows.formula." + std::to_string(k), 1 + k, {{SlotRef::own(Input), Read, cs}, {SlotRef::own(Values), ReadWrite, cs}}, im.kernels);
+  pass("rows.place", 1 + im.levels, {{SlotRef::own(Input), Read, cs}, {SlotRef::own(Values), Read, cs}, {SlotRef::output(Port::Main), Write, cs}}, 1);
+  return f;
+}
+
+Sizes sizes(const SizeContext& c, const Impl& im) {
+  Sizes s;
+  try {
+    const FrameData& fd = frame_data(c.frame);
+    if (!fd.package) throw std::invalid_argument("engine.rows: the frame's data holds no opened package");
+    const Prepared p = prepare(work_of(c.frame, *c.nodes.front()), *fd.package, im.levels);
+    s.error = p.error;
+    const Bytes limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
+    if (const Bytes most = 4 * std::max(p.values, p.out.words); s.error.empty() && most > limit)
+      s.error = "engine.rows: the values of all rows need " + std::to_string(most) + " bytes as one buffer; the device binds at most " + std::to_string(limit);
+    if (!s.error.empty()) return s;
+    // A pass that has nothing to do is one unit that does nothing.
+    for (U k = 0; k < p.units.size(); ++k) s.counts.push_back({axis(k), std::max<Bytes>(1, p.units[k]), std::nullopt});
+    s.slots = {4 * p.stream.size(), std::max<Bytes>(4, 4 * p.values), std::max<Bytes>(sizeof(Mix), p.mixes.size() * sizeof(Mix))};
+  } catch (const std::exception& e) {
+    s.error = e.what();
+  }
+  return s;
+}
+
+void record(RecordContext& c, const Impl& im) {
+  const FrameData& fd = frame_data(c.frame);
+  const Prepared p = prepare(work_of(c.frame, *c.nodes.front()), *fd.package, im.levels);
+  const U pass = c.template_index;
+  const Bytes begin = c.chunk.end ? c.chunk.begin : 0, end = std::min(p.units[pass], c.chunk.end ? c.chunk.end : p.units[pass]);
+  gpu::PassEncoder* e = c.open();
+  if (!e) return;
+  const auto send = [&](gpu::Pipeline* pipe, const auto& push, Bytes units) {
+    if (units) e->dispatch(pipe, &push, sizeof push, U(std::min<Bytes>(units, kFold)), U((units + kFold - 1) / kFold));
+  };
+  if (pass == 0) {
+    const Bytes values = e->address(c.uses[1][0]);
+    std::vector<gpu::Pin> pins;
+    const bool reads = std::ranges::any_of(p.mixes, [](const auto& m) { return m.value->of != Of::Row || !m.table->all_there(m.moment.k); });
+    if (reads) pins = fd.residents->set()->pin(c);
+    const auto row = c.table(*e);
+    if (row.bytes.empty() || std::ranges::any_of(pins, [](const gpu::Pin& x) { return !x.ok(); })) return;  // the recording is refused
+    std::size_t to = 0;
+    for (const Prepared::Stored& s : p.mixes) {
+      Mix m = s.mix;
+      const Residents& r = *fd.residents;
+      const U k = s.moment.k;
+      if (!s.table->all_there(k)) m.x_places = pins[r.places(*s.table, k)].address;
+      if (s.value->of == Of::Number) m.numbers = pins[r.numbers(*s.table)].address;
+      if (s.value->of == Of::Stored) m.x = pins[r.part(*s.table, s.value->column, k)].address;
+      if (s.mixed) {
+        m.y = pins[r.part(*s.table, s.value->column, k + 1)].address;
+        if (!s.table->all_there(k + 1)) m.y_places = pins[r.places(*s.table, k + 1)].address;
+        if (const U rate = s.table->rate(s.value->column); rate != kNone)
+          m.x_rate = pins[r.part(*s.table, rate, k)].address, m.y_rate = pins[r.part(*s.table, rate, k + 1)].address;
+      }
+      std::memcpy(row.bytes.data() + to, &m, sizeof m);
+      to += sizeof m;
+    }
+    if (begin < end) send(c.pipelines[MixPipe], Push{row.address, values, 0, U(begin), U(end), 0, U(p.mixes.size())}, end - begin);
+  } else if (pass <= im.levels) {
+    const Bytes in = e->address(c.uses[0][0]), values = e->address(c.uses[1][0]);
+    for (U k = p.levels[pass - 1]; k < p.levels[pass];) {  // the formulas of one kernel together
+      U to = k;
+      while (to < p.levels[pass] && p.formulas[to].kernel->structure == p.formulas[k].kernel->structure) ++to;
+      const Bytes from = std::max<Bytes>(begin, p.formulas[k].record.first[0]);
+      const Bytes until = std::min<Bytes>(end, to < p.levels[pass] ? p.formulas[to].record.first[0] : p.units[pass]);
+      if (from < until) send(c.pipelines[Kernels + p.formulas[k].kernel->structure], exprnodes::ExprPush{in, in, in, values, values, U(from), U(until), k, to - k}, until - from);
+      k = to;
+    }
+  } else if (begin < end) {
+    const Bytes in = e->address(c.uses[0][0]) + 4 * p.last;
+    send(c.pipelines[p.places ? PlacePipe : KeepPipe],
+         Push{in, e->address(c.uses[1][0]), e->address(c.uses[2][0]), U(begin), U(end), 0, U(p.keeps.size())}, end - begin);
+  }
+  e->end();
+}
+
+}  // namespace
+
+void register_kind(Registry& r) {
+  NodeKind k;
+  k.id = kKind;
+  k.stage = Stage::Data;
+  k.conversion = Conversion::None;
+  k.scene_form = SceneForm::None;
+  ParamDecl rows;
+  rows.name = "rows";
+  rows.type = ParamType::Hash;
+  k.params = {rows};
+  k.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
+  k.ids = false;
+  k.reuse = Reuse::Shared;
+  k.stochastic = false;
+  k.frame_cache = false;
+  std::string error;
+  Component words;
+  words.name = "words";
+  words.kind = gpu::SlotKind::Bytes;
+  words.record_bytes = 4;
+  if (!r.add_kind(std::move(k), &error) || !r.add_form({kForm, {words}, ""}, &error)) throw std::logic_error("rows: " + error);
+}
+
+std::size_t add_rows(Registry& r, std::shared_ptr<const Package> package) {
+  if (!package) throw std::logic_error("rows: the implementation needs its package");
+  const auto fixed = shaders::rows();
+  Implementation i;
+  i.kind = kKind;
+  i.id = kImplementation;
+  i.group = kGroup;
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  i.forms = {kForm, "", {}};
+  i.exec.modules = {fixed};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{fixed, "rowsMix", "rows.mix"}, gpu::ComputePipelineDesc{fixed, "rowsPlace", "rows.place"},
+                      gpu::ComputePipelineDesc{fixed, "rowsKeep", "rows.keep"}};
+  for (const auto& lowered : package->structures()) {
+    const auto m = exprnodes::kernel_module(*lowered, exprnodes::production_emit_options());
+    i.exec.modules.push_back(m);
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{m, expr::kKernelEntry, m->id});
+  }
+  const Impl im{package->levels(), U(package->structures().size())};
+  i.exec.plan = [im](std::span<const NodeShape>, const PlanContext&) { return plan(im); };
+  i.exec.sizes = [im](const SizeContext& c) { return sizes(c, im); };
+  i.exec.outputs = [](const SizeContext& c) {
+    // What `sizes` refuses is laid out at one record, so that its refusal is the one it names.
+    const FrameData& fd = frame_data(c.frame);
+    const eval::RowWork* w = fd.find(c.nodes.front()->params[0].hash);
+    return std::vector<std::vector<std::uint64_t>>{{w ? std::max<Bytes>(4, 4 * layout_of(*w).words) : 4}};
+  };
+  i.exec.cpu = [im](const CpuContext& c) {
+    const FrameData& fd = frame_data(c.frame);
+    const Prepared p = prepare(work_of(c.frame, *c.nodes.front()), *fd.package, im.levels);
+    std::memcpy(c.stream[Input].data(), p.stream.data(), 4 * p.stream.size());
+  };
+  i.exec.record = [im](RecordContext& c) { record(c, im); };
+  std::string error;
+  if (!r.add_implementation(std::move(i), &error)) throw std::logic_error("rows: " + error);
+  return package->structures().size();
+}
+
+}  // namespace palladion::render::rows
