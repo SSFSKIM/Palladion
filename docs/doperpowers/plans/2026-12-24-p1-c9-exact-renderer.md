@@ -161,3 +161,12 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
   | paint_inner | 0.10 | 1.73 | 12.0 | 37 |
 
   An RMS of 0.29 is rounding to whole codes alone. So 2D paints are right at the size that is watched, but for the inner shadow's edge, the fault known from the small frames, whose repair (`Atop`) comes with the 50th landing. `target_cell` is a little too light along its rims (34,000 pixels by 0.4 code in the mean, 15 in the worst), likely the same fault, to be seen on that head. `paint_note` follows.
+- [x] (2026-12-24) **Lamps, second look** (`c5/surface-light` 70b9ef0e7, twelve frames at 480 by 270). The bright specks at edges in two of the frames are gone; the cause was light read for other surfaces when a frame was drawn a second time. RMS over the frame, in flat places and at edges, in codes:
+
+  | Scene | Whole | Flat | Edges | Mean R, G, B |
+  |---|---|---|---|---|
+  | diorama, 4 frames | 3.6 to 3.8 | 1.2 to 1.4 | 5.8 to 6.0 | +0.7 +0.3 +0.3 |
+  | classroom, 4 frames | 5.5 to 7.2 | 3.2 to 4.0 | 9.2 to 11.4 | +0.2 +0.4 +0.5 |
+  | gearbox, 4 frames | 11.1 to 11.4 | 5.9 to 6.4 | 19.3 | +3.7 +3.5 +3.2 |
+
+  `diorama` and `classroom` lie at what four sample places a pixel cost at edges. In `gearbox` and on `classroom`'s walls it is still the sky's light, whose cure is on another branch; the twelve are drawn again with it.
