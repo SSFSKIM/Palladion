@@ -74,7 +74,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   if (parts.lit && cls == gpu::DeviceClass::VulkanCore) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r);
-    if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
+    if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r), sky::register_mirror(r);
   }
   if (parts.folds) {
     parts.folds(r);

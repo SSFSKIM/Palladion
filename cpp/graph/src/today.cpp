@@ -184,6 +184,12 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (taken && !*taken) *taken = {seen, std::move(shares), step};
     return out;
   };
+  const auto mirrored = [&](NodeRef seen, const std::vector<Input>& around, std::uint32_t step, std::uint32_t light, bool whole) {
+    std::vector<Input> out;
+    if (!around.empty() && roots.mirrored)
+      if (const auto n = roots.mirrored(b, surfaces, seen, around.front().node, step, light, whole)) out.push_back(Input::of(*n));
+    return out;
+  };
   // The same of the nearest transparent surfaces of the view `what`, of those that fade and of glass: the products for
   // engine.lit3d's last three ports.
   using Fronts = std::array<First, 2>;
@@ -221,7 +227,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       auto [shares, around] = arriving(seen, step, lamps_alone);
       std::array<std::vector<Input>, 3> front;
       if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", what, step, lamps_alone);
-      v3[k] = b.add("engine.lit3d", what, {surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(front[0]), std::move(front[1]), std::move(front[2])});
+      auto mirror = mirrored(seen, around, step, step, lamps_alone);
+      v3[k] = b.add("engine.lit3d", what, {surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror), std::move(front[0]), std::move(front[1]), std::move(front[2])});
     }
 
   // The overlay: one node per step with draws (equal hashes become one node).
@@ -271,8 +278,9 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr) {
       auto [shares, around] = arriving(seen, step, true, taken);
       shaded = shaded || !shares.empty() || !around.empty();
+      auto mirror = mirrored(seen, around, step, steps / 2, false);
       return Input::of(b.add("engine.lit3d.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)},
-                             {surfaces, {Input::of(seen)}, std::move(shares), std::move(around)}));
+                             {surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror)}));
     };
     // What is transparent in a view, by itself; `opened`: the tiles it is drawn in, or none for all.
     const bool layered = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
@@ -282,7 +290,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       std::array<std::vector<Input>, 3> front;
       if (shaded) front = fronts("engine.surfaces.front.wide", what(step), step, true, &taken_fronts, opened);
       glass.push_back(Input::of(b.add("engine.shutter.glass", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)},
-                                      {surfaces, {}, {}, {}, std::move(front[0]), std::move(front[1]), std::move(front[2]), {light}, opened})));
+                                      {surfaces, {}, {}, {}, {}, std::move(front[0]), std::move(front[1]), std::move(front[2]), {light}, opened})));
     };
     // All of the first view; by what it shows the second one, in the tiles where it is wanted.
     Params all = what(steps);

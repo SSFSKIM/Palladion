@@ -94,6 +94,10 @@ class Lit {
   /// `first`: the view of the same frame whose kSkyNow is to be taken from, for the second of a blurred one.
   std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1, bool nearest = false,
                                     const graph::TodayRoots::FirstView* first = nullptr);
+  /// mirror.h's node, for the opaque surfaces of a view of which `add` made `around`; none where nothing in the frame is polished
+  /// enough. `formulas`: the frame's surfaces given as a formula. `light`: the step whose light it is; `whole`: as `add` had it.
+  std::optional<graph::NodeRef> mirror(graph::GraphBuilder&, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, graph::NodeRef around,
+                                       std::uint32_t step, std::uint32_t light, bool whole) const;
   /// The data of the nodes that are not made from the frame's own (loop::Described::others), once the graph is built.
   /// `formulas`: the scene's, for the key views' own surfaces. `kept`: the key views' data by what they are of, for frames near one another to share.
   using Contexts = std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>>;

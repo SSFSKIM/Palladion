@@ -12,13 +12,15 @@ struct Arriving : IArriving {
     float share(uint lamp) { return lampArrives(shares, p, at, lamp); }
 #ifdef VIEW_AROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
+    float4 mirrored(Lit* lit) { return mirrorIn(lit->mirror, p, at); }
 #endif
 };
 
-// Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
-float4 surfaceLight(Lit* lit, Surface f, int2 p) {
+// What the surface scatters at its point, by its draw and by what its images say there. Not of one that has its light already,
+// which is d.base's colour.
+Scattering scatteringOf(SurfaceCamera* camera, Surface f, int2 p, out DrawRec d) {
     const Chunk chunk = chunkOf(SHADED, f.triangle);
-    DrawRec d = SHADED->draws[chunk.draw];
+    d = SHADED->draws[chunk.draw];
     float3 normal = f.normal;
     if (d.meta.w != 0u || hasImages(d)) {  // what is linear over the triangle; the surface's point may lie past its edge
         const Corners t = cornersOf(f.triangle, chunk, d);
@@ -33,10 +35,17 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
         }
     }
     holdMaterial(d);
-    if (!f.lit) return float4(roundHalf3(d.base.rgb), 0.0);
-    const float3 at = surfacePoint(lit->camera, p, f);
+    if (!f.lit) return (Scattering)0;
+    const float3 at = surfacePoint(camera, p, f);
     const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at) : SHADED->step[0].camBack.xyz;
-    const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, toEye);
+    return metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, toEye);
+}
+
+// Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
+float4 surfaceLight(Lit* lit, Surface f, int2 p) {
+    DrawRec d;
+    const Scattering s = scatteringOf(lit->camera, f, p, d);
+    if (!f.lit) return float4(roundHalf3(d.base.rgb), 0.0);
     const Arriving arriving = { lit->shares, f, p, leansBy(d) };
     return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, 1.0 - d.params.z, arriving)), 1.0);
 }

@@ -6,7 +6,8 @@
 //       no key view was lit, each node's milliseconds, the middle of theirs, and each pass's; and
 //       the middle of what the key views cost, where one was; the mean of all frames; and how many of each kind of
 //       structure and of key views were built in one; and each node by itself, where a frame has several of a kind; and what
-//       asked for a frame again, with how much. UNLIT=1: without shadows, as if the device had no rays.
+//       asked for a frame again, with how much. UNLIT=1: without shadows, as if the device had no rays. MIRROR: one of
+//       mirror.h's qualities.
 #include <iostream>
 #include <map>
 #include <numeric>
@@ -45,6 +46,8 @@ TEST(Package, Times) {
     s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = steps, s.shutter_angle = steps > 1 ? 180 : s.shutter_angle;
     for (auto& line : preset.class_preferences)
       if (!group.empty() && (line->node == kSkyLight || line->node == kSkyNow || line->node == kKeyLight)) line->implementations = {group};
+    for (auto& line : preset.class_preferences)
+      if (const char* mirror = std::getenv("MIRROR"); mirror && line->node == kSkyMirror) line->implementations = {mirror};
   }, parts);
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,
