@@ -56,4 +56,4 @@
 # 61: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
 #     A field's grain goes past its image's edges as that says of its sides, and has no alpha.
 version = 61
-fingerprint = "53bf25cab455196220567766deb6dd942164ecbcf5cbad057722523a489e4cc5"
+fingerprint = "3415556c718479b5addcade9afd38cdabd677bd94bd68d39eaf547eec6c587f0"
