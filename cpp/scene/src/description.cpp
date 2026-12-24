@@ -711,14 +711,14 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
   if (out.items().empty()) {  // else the snapshot would read what is absent or misnamed
     FrameDescription bare = d;  // a snapshot has no pictures yet: a colour of each one's own stands for it
     for (auto& step : bare.overlay) {
-      if (std::none_of(step->draws.begin(), step->draws.end(), [](const Draw2* x) { return x->picture || x->field || x->form || x->edge || x->rest; })) continue;
+      if (std::none_of(step->draws.begin(), step->draws.end(), [](const Draw2* x) { return needs_pictures(*x) || x->rest; })) continue;
       auto block = std::make_shared<std::vector<Draw2>>();
       std::vector<const Draw2*> order;
       block->reserve(step->draws.size());
       for (const Draw2* x : step->draws) {
         Draw2& s = block->emplace_back(*x);
         order.push_back(&s);
-        if (!x->picture && !x->field && !x->form && !x->edge && !x->rest) continue;
+        if (!needs_pictures(*x) && !x->rest) continue;
         const Hash own = draw2_hash(*x);
         s.paint = PaintKind::Solid;
         s.color = {float(own.bytes[0]) / 255, float(own.bytes[1]) / 255, float(own.bytes[2]) / 255, x->color[3]};

@@ -9,7 +9,6 @@ import numpy as np
 
 from palladion.core import ImagePaint, PaintUse
 from palladion.core.nodes import _Gradient
-from palladion.expr import Expr
 
 from . import node as _paint
 
@@ -34,13 +33,6 @@ def grains() -> np.ndarray:
     pixels = np.dstack([value, value, value, np.full_like(value, 255)])
     pixels.setflags(write=False)
     return pixels
-
-
-def ever(node, prop: str) -> bool:
-    """Whether this number of `node` is ever another than 0."""
-    v = node.base(prop)
-    v = v[0] if isinstance(v, tuple) else v
-    return bool(node.clips(prop)) or isinstance(v, Expr) or v != 0
 
 
 def use(node, place) -> PaintUse:
@@ -80,5 +72,5 @@ def settle(core) -> None:
     for node in nodes(core.root):
         for part in _paint.PARTS:
             paint = _paint.paint_of(node, part)
-            if paint is not None and isinstance(paint.node, _Gradient) and paint.node.grain is None and ever(paint.node, "strength"):
+            if paint is not None and isinstance(paint.node, _Gradient) and paint.node.grain is None and _paint.ever(paint.node, "strength"):
                 paint.node.grain = use(node, _in_scene(node))

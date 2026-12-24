@@ -370,9 +370,16 @@ def read(node, part: str, value=_base) -> Paint | None:
                   for n in paint.stop_list().children)
     across = use.place.across if isinstance(use.place, InScene) else None
     out = gradient_of(isinstance(paint, RadialNode), stops, tuple(ends), _NAMES[paint.mix], _SPREAD_NAMES[paint.spread],
-                      across, in_scene=not own and across is None, grain=value(paint, "strength")[0])
+                      across, in_scene=not own and across is None, grain=value(paint, "strength")[0] if ever(paint, "strength") else 0.0)
     out.along_sheen = vars(paint).get("along_sheen", False)
     return out
+
+
+def ever(node, prop: str) -> bool:
+    """Whether this number of `node` is ever another than 0."""
+    v = node.base(prop)
+    v = v[0] if isinstance(v, tuple) else v
+    return bool(node.clips(prop)) or isinstance(v, Expr) or v != 0
 
 
 def _pictured(use: PaintUse | None) -> bool:
@@ -506,7 +513,7 @@ def targets(node, part: str, paint) -> list:
     stops = use.node.stop_list().children
     if not isinstance(paint, Gradient):  # its colours become one; places and ends stay
         return [x for n in stops for x in ((n, "fill_color", tuple(paint)), (n, "opacity", (1.0,)))]
-    grained = paint.grained() or use.node.clips("strength") or _base(use.node, "strength") != (0.0,)
+    grained = paint.grained() or ever(use.node, "strength")
     return _values(use.node, paint.with_count(len(stops)), _ends(paint), paint.grain if grained else None)
 
 

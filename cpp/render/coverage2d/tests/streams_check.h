@@ -130,7 +130,14 @@ inline Seen check_streams(const CpuStep& step) {
     if (draws[i].kind() != PAINT_SOLID && draws[i].kind() != PAINT_SOFT) {
       const auto& g = draws.gradients[draws[i].gradient];
       hold(std::ranges::equal(std::span(p, 3), g.form, {}, {}, [](float f) { return std::bit_cast<uint32_t>(f); }), "a gradient's form differs");
-      if (draws[i].net) {
+      if (!g.stops.empty()) {
+        const auto place = std::span(paints).subspan(p[PAINT_MORE], PLACE_FIRST + g.stops.size());
+        hold(place[PLACE_REACH] == std::bit_cast<uint32_t>(g.reach) && place[PLACE_GRAIN] == g.grain * (PICTURE_WORDS / 4) &&
+                 place[PLACE_STRENGTH] == std::bit_cast<uint32_t>(g.strength) && place[PLACE_STOPS] == g.stops.size() &&
+                 std::ranges::equal(place.subspan(PLACE_FIRST), g.stops, {}, {}, [](float f) { return std::bit_cast<uint32_t>(f); }),
+             "a gradient's grain differs");
+        if (draws[i].net) bent(place[PLACE_NET]);
+      } else if (draws[i].net) {
         const auto place = std::span(paints).subspan(p[PAINT_MORE], PLACE_WORDS + 4);
         hold(place[PLACE_REACH] == std::bit_cast<uint32_t>(g.reach), "a bent gradient's reach differs");
         bent(place[PLACE_NET]);

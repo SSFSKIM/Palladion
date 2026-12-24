@@ -1020,7 +1020,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     if (!scene::composed_shows(*d,s.header)) continue;
     U original = index++;
     const bool nothing = (d->color[3]*d->opacity == 0 && !clips) || at < hidden;
-    if (nothing && (d->picture || d->field || d->form || d->edge)) continue;  // so that none is made for it
+    if (nothing && scene::needs_pictures(*d)) continue;  // so that none is made for it
     const bool solid = d->paint == scene::PaintKind::Solid && !d->edge;
     if (!solid && !soft) soft = &own.emplace();
     const Paint paint = solid ? paint_of(*d,{},width,height,drawn.gradients)

@@ -256,9 +256,9 @@ F4 grained_at(const List& list, const PlacedGradient& g, uint32_t spread, float 
   uint32_t i = 0;
   const uint32_t n = uint32_t(g.stops.size());
   while (i < n && !(q < g.stops[i])) ++i;
-  if (i == 0 || i == n) return list.mean(spread, t, extent);
-  const float from = g.stops[i - 1], to = g.stops[i], wide = to - from, per = inverse(wide), part = extent * per;
-  if (!(part < 1.f)) return list.mean(spread, t, extent);
+  const float from = i == 0 ? 1.f : g.stops[i - 1], to = i == n ? 0.f : g.stops[i], half = .5f * extent;
+  if (!(q - half >= from && q + half <= to)) return list.mean(spread, t, extent);  // over a stop, where it may jump
+  const float wide = to - from, per = inverse(wide), part = extent * per;
   const float much = g.strength * (1.f - part), over = inverse(std::max(1.f - much, part));
   const float f = std::clamp(.5f + (((q - from) * per - .5f) + much * (light - .5f)) * over, 0.f, 1.f);
   List::Piece p;

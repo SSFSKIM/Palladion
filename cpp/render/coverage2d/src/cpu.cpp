@@ -1408,7 +1408,7 @@ struct CpuExecutor::Impl {
       if (d.paint == scene::PaintKind::Solid && !d.edge) continue;
       const auto px = to_pixels(d, step.header, scale, W, H);
       if (!soft && !own) own = std::make_unique<SoftStore>();
-      if (i < hidden && !d.gradient) out.paints_[i] = {{}, d.entity, BLEND_PLUS << 4};  // it paints nothing, and no picture is made for it
+      if (i < hidden && scene::needs_pictures(d)) out.paints_[i] = {{}, d.entity, BLEND_PLUS << 4};  // it paints nothing, and no picture is made for it
       else out.paints_[i] = paint_draw(d, px, W, H, resources, soft ? *soft : *own, out.placed_, step.over_scene, layers ? layers->of(d) : nullptr);
       if (d.geometry.kind != scene::GeometryRef::Kind::Whole && !d.edge) continue;
       auto& path = wholes.emplace_back();  // whole pixels, so it has no edge that shows

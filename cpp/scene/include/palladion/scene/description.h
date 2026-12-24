@@ -333,6 +333,8 @@ struct Draw2 {
   schema::BlendMode blend = schema::BlendMode::Normal;
   std::uint32_t entity = 0;
 };
+/// Whether pictures are made for what paints it, which nobody needs where it shows nothing.
+inline bool needs_pictures(const Draw2& d) { return d.picture || d.field || d.form || d.edge || (d.gradient && d.gradient->grain.strength != 0); }
 
 /// An ExprIR surface evaluated on the GPU (KernelGeometry).
 struct Kernel {

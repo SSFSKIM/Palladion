@@ -247,9 +247,11 @@ float4 grainedAt(List list, uint4* w, float t, float extent, float light) {
         from_ = to_;
         ++i;
     }
-    if (i == 0u || i == n) return list.mean(t, extent);
+    if (i == 0u) from_ = 1.0f;
+    if (i == n) to_ = 0.0f;
+    const float half_ = 0.5f * extent;
+    if (!(q - half_ >= from_ && q + half_ <= to_)) return list.mean(t, extent);  // over a stop, where it may jump
     const float wide = to_ - from_, per = inverse(wide), part = extent * per;
-    if (!(part < 1.0f)) return list.mean(t, extent);
     const float much = asfloat(rest[PLACE_STRENGTH - PLACE_NET]) * (1.0f - part), over_ = inverse(max(1.0f - much, part));
     const float f = clamp(0.5f + (((q - from_) * per - 0.5f) + much * (light - 0.5f)) * over_, 0.0f, 1.0f);
     const float at = min(from_ + f * wide, asfloat(asuint(to_) - 1u));

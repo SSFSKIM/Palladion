@@ -189,7 +189,7 @@ def _made(node) -> None:
 
 def _grained(node) -> None:
     """Gives the edge its grain's picture, if it ever has a grain."""
-    if _grain.ever(node.edged.said.grain.node, "value"):
+    if _paint.ever(node.edged.said.grain.node, "value"):
         node.edge.grain = _grain.use(node, _paint._inverse(node.edged.now(node)))
     else:
         node.edge.strength = 0.0

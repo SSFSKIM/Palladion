@@ -41,6 +41,18 @@ def test_it_animates_with_its_gradient() -> None:
     scene.add(b)
     scene.play(b.animate.set_fill(P.LinearGradient("#f0a070", "#102030"), 1))
     assert not paint.paint_of(b.node, "fill").node.clips("strength")
+    scene.play(P.Transform(b, P.Circle().set_fill(P.LinearGradient("#102030", "#f0a070"), 1)))
+    assert len(written(scene)[fb.NodeKind.ImagePaint]) == 1
+
+
+def test_its_grain_follows_a_tracker() -> None:
+    scene, much = P.Scene(), P.ValueTracker(.2)
+    a = P.Square().set_fill(P.LinearGradient("#102030", "#f0a070", grain=much.value), 1)
+    scene.add(a, much)
+    scene.play(much.animate.set_value(1))
+    assert len(written(scene)[fb.NodeKind.ImagePaint]) == 1
+    scene.play(a.animate.set_fill(P.LinearGradient("#f0a070", "#102030"), 1))
+    assert paint.paint_of(a.node, "fill").node.clips("strength")
 
 
 def test_more_colours_leave_its_grain() -> None:
