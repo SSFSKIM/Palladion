@@ -253,7 +253,10 @@ class Layer(Owner):
         return undo
 
     def _between(self, h, src, dst):
-        """The map that keeps `h` where it is drawn as it goes from `src` to `dst`; None where the two agree."""
+        """The map that keeps `h` where it is drawn as it goes from `src` to `dst`; None where the two agree, and for what
+        stands where something else puts it (`PLACES_ITSELF`: a rig's joints, and what holds a part of it)."""
+        if getattr(type(h), "PLACES_ITSELF", False):
+            return None
         sides = []
         for o in (src, dst):
             above, stops = o, False

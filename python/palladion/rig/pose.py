@@ -23,13 +23,17 @@ _OUT = {"x": 0.0, "y": 0.0}  # of a mark
 class Controls:
     """What a rig's poses may speak of: the joints and chains of a skeleton, if it has one, and parts made of several drawings,
     each with its drawings' names, the one it is at rest first. `pairs`: names for two parts at once, `{"eyes": ("right eye",
-    "left eye")}`. `whole`: names for a whole of parts, each with what may be said of it, `{"face": EXPRESSIONS}`."""
+    "left eye")}`. `whole`: names for a whole of parts, each with what may be said of it, `{"face": EXPRESSIONS}`. `rows`: for a part
+    whose drawings stand along one value, that value's name and each drawing's place, `{"head": ("turn", {"front": 0, "side": 1})}`.
+    `alone`: the one part there is, whose name may be left out."""
 
     def __init__(self, skeleton: Skeleton | None = None, drawings: Mapping[str, Sequence[str]] | None = None, *,
-                 pairs: Mapping[str, Sequence[str]] | None = None, whole: Mapping[str, Mapping[str, Mapping]] | None = None):
+                 pairs: Mapping[str, Sequence[str]] | None = None, whole: Mapping[str, Mapping[str, Mapping]] | None = None,
+                 rows: Mapping[str, tuple[str, Mapping]] | None = None, alone: str | None = None):
         self.skeleton = Skeleton({"root": (0, 0)}) if skeleton is None else skeleton
         self.drawings = {p: tuple(d) for p, d in (drawings or {}).items()}
         self.pairs, self.whole = {n: tuple(p) for n, p in (pairs or {}).items()}, dict(whole or {})
+        self.rows, self.alone = dict(rows or {}), alone
         self.marks: tuple[str, ...] = ()  # places a drawing bends by: a pose says how far each is out of its own
         if both := {*self.drawings, *self.pairs, *self.whole} & {*self.skeleton.rest, *self.skeleton.chains}:
             raise ValueError(f"{sorted(both)[0]!r} is a joint or a chain and a part with drawings: a pose would not say which it means")
@@ -41,7 +45,12 @@ class Controls:
         an expression and `{"face": {"happy": .5, "surprised": .3}}` some way to two. What comes later in the dict goes over
         what came before."""
         out: dict = {}
-        for name, v in {**(says or {}), **more}.items():
+        says = {self.alone: says} if isinstance(says, str) and self.alone else {**(says or {}), **more}
+        if self.alone:
+            mine = {n: v for n, v in says.items() if n in self.drawings[self.alone] or n == self.rows.get(self.alone, ("",))[0]}
+            if mine and mine.keys() != {self.alone}:
+                says = {n: v for n, v in says.items() if n not in mine} | {self.alone: mine}
+        for name, v in says.items():
             if name in self.whole:
                 out.update(self._expression(name, v))
                 continue
@@ -50,8 +59,16 @@ class Controls:
                     out.update(self._drawing(part, v))
                 continue
             if name in self.drawings:
-                out.update(self._drawing(name, v))
-                continue
+                if name not in self.skeleton.rest:
+                    out.update(self._drawing(name, v))
+                    continue
+                # What lies on a joint may be called as it: an angle is the joint's, and what is no angle and no stretch is the drawing's.
+                limb = {k: x for k, x in v.items() if k in ("turn", "stretch")} if isinstance(v, _Mapping) else {} if isinstance(v, str) else v
+                if drawn := {k: x for k, x in v.items() if k not in limb} if isinstance(v, _Mapping) else isinstance(v, str) and v:
+                    out.update(self._drawing(name, drawn))
+                if isinstance(limb, dict) and not limb:
+                    continue
+                v = limb
             if name in self.marks:
                 if isinstance(v, (str, _Mapping)) or np.shape(v) not in ((2,), (3,)):
                     raise TypeError(f"{name!r} is a mark, and a pose says how far it is out of its place, (x, y), not {v!r}")
@@ -101,16 +118,40 @@ class Controls:
                 raise KeyError(e.args[0] + parts) from None
 
     def _drawing(self, part: str, v) -> dict:
-        names = self.drawings[part]
+        names, row = self.drawings[part], self.rows.get(part)
+        if isinstance(v, _Mapping) and v.keys() == {"drawing"}:
+            v = v["drawing"]
+        if row is not None:
+            along, places = row
+            if isinstance(v, _Mapping) and v.keys() == {along}:
+                v = v[along]
+            if isinstance(v, str) and v in places:
+                v = places[v]
+            if isinstance(v, (str, _Mapping)):
+                raise KeyError(f"{part!r} stands along {along!r}: a pose says where, {{{along!r}: ...}}, or which drawing, one of {_list(names)}, "
+                               f"not {v!r}")
+            return {(part, ("along", along)): _number(part, v)}
         if not isinstance(v, (str, _Mapping)):
             raise TypeError(f"{part!r} is made of drawings, and a pose names one of {_list(names)}, or some with how much of each, not {v!r}")
         given = {v: 1.0} if isinstance(v, str) else {k: _number(part, x) for k, x in v.items()}
         if odd := [d for d in given if d not in names]:
             raise KeyError(f"{part!r} has no drawing {odd[0]!r}; there are {_list(names)}")
-        weights = dict.fromkeys(names, 0.0) | given
-        if names[0] not in given:
-            weights[names[0]] = 1.0 - sum(given.values())
-        return {(part, ("drawing", d)): w for d, w in weights.items()}
+        return {(part, ("drawing", d)): w for d, w in self.weights(names, given, whole=True).items()}
+
+    @staticmethod
+    def weights(names: Sequence[str], given: Mapping, whole: bool = False) -> dict:
+        """The drawings' weights where so much of some is wanted. The first has what the others leave; so where it is itself given,
+        all of them are, and make 1. `whole`: with those nothing is said of, which are then 0."""
+        first, *others = names
+        out = {**(dict.fromkeys(others, 0.0) if whole or first in given else {}), **given}
+        if first in given:
+            total = sum(given.values())
+            if isinstance(total, float) and abs(total - 1.0) > 1e-9:
+                raise ValueError(f"{first!r} is the drawing the others go from: it has what they leave, {1 - total + given[first]:g} here, not "
+                                 f"{given[first]:g}. Say how much of the others")
+        else:
+            out[first] = 1.0 - sum(v for n, v in out.items())
+        return {n: out[n] for n in names if n in out}
 
     @property
     def rest(self) -> "Pose":
@@ -123,7 +164,9 @@ class Controls:
 
     def value_at_rest(self, control) -> float:
         name, what = control
-        return {**_REST, **_OUT}[what] if isinstance(what, str) else float(self.drawings[name][0] == what[1])
+        if isinstance(what, str):
+            return {**_REST, **_OUT}[what]
+        return next(iter(self.rows[name][1].values())) if what[0] == "along" else float(self.drawings[name][0] == what[1])
 
 
 class Pose(_Mapping):
@@ -169,17 +212,16 @@ class Pose(_Mapping):
     def mirrored(self) -> "Pose":
         """Left for right: the same gesture on the other side, and what is in the middle turned the other way. A figure seen from
         the side goes on looking to that side, so its back stays and only its limbs are changed."""
-        def swapped(name: str) -> str:
+        def swapped(name: str, what) -> str:
+            among = (self.of.skeleton.rest, self.of.marks) if isinstance(what, str) else (self.of.drawings,)
             for a, b in (SIDES, SIDES[::-1]):
-                if name.startswith(a + " "):
-                    other = b + name[len(a):]
-                    if other in self.of.skeleton.rest or other in self.of.drawings or other in self.of.marks:
-                        return other
+                if name.startswith(a + " ") and any(b + name[len(a):] in names for names in among):
+                    return b + name[len(a):]
             return name
 
         out = {}
         for (name, what), v in self._says.items():
-            to = swapped(name)
+            to = swapped(name, what)
             other_way = what == "x" or to == name and what in ("turn", "swing")
             out[to, what] = -v if other_way and not self.of.skeleton.profile else v
         return Pose(out, self.of)

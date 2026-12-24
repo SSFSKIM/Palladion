@@ -8,6 +8,7 @@ import functools
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import Tracker
 from palladion.mobject.membership import _PROBE, _affine
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, point
@@ -65,10 +66,14 @@ def _reader():
 
 
 def write(node, prop: str, value) -> None:
-    """A property's new expression, on the node and on what stands for it in the script's own account of the film."""
+    """A property's new expression, on the node and on what stands for it in the script's own account of the film. A value or a
+    joint that is written so is nothing but its expressions, whatever is played: `_follows` says that to those who ask what the
+    plays left it at."""
     from palladion.timeline.script_state import current
 
     setattr(node, prop, value)
+    if isinstance(node, Tracker):
+        node._follows = True
     state = current()
     if state is not None and (shadow := state.memo.get(id(node))) is not None:
         setattr(shadow, prop, value)

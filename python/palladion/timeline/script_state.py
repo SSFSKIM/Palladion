@@ -660,8 +660,8 @@ class ScriptState:
                 return None
             target = e.owner
             node = getattr(target, "node", None)
-            if target.channel == "property" and getattr(node, "type_name", None) == "Joint":  # nothing but its expressions
-                v = (self.memo.get(id(node)) or node).base(node.property_names()[target.property])
+            if target.channel == "property" and "_follows" in getattr(node, "__dict__", ()):  # nothing but its expressions
+                v = node.base(node.property_names()[target.property])
                 v = fold(X.replace_leaves((X.lift(v[target.component] if isinstance(v, tuple) else v),), resolve)[0])
                 return None if isinstance(v, X.Expr) else X.lift(v)
             if (not isinstance(node, Tracker) or target.channel != "property" or
@@ -1926,9 +1926,8 @@ class ScriptState:
 
         if node is self._scene().__dict__.get("_view"):
             return self._view_at(node, prop)
-        if node.type_name == "Joint":  # a figure's (`rig.points`): nothing but its expressions, and they read what the plays left
-            left = self.memo.get(id(node))
-            return (node if left is None else left).current(prop)
+        if "_follows" in node.__dict__:  # a figure's (`rig.reads.write`): nothing but its expressions, and they read what the plays left
+            return node.current(prop)
 
         by_node, n = self._over
         for h in self.pinned[n:]:

@@ -18,6 +18,7 @@ from . import walk as G
 from .figure import Rig
 from .reads import current_value, now
 from .pose import Pose, act
+from .posed import Posed
 from .skeleton import _list
 
 #: Rows a second of what an act or a walk says: between two of them a hand is right to a twentieth of a pixel of a 4K frame.
@@ -30,18 +31,20 @@ class Act(Animation):
     does, back a little before it goes and past where it stops; `push` is how much of that, 0 for none. It lasts until the last
     joint has come to rest; `run_time` plays all of it in another time.
 
+    What is made of several drawings has poses too: `P.Act(head, {.3: "rising", .8: {"turn": .9}})`.
+
     A pose names only what it moves, so another play can move the other arm at the same time."""
 
     _SETS_VALUES = True  # its changes say where they end: a line after it reads that (`ScriptState._decide`)
 
-    def __init__(self, rig: Rig, poses: Mapping[float, Pose | Mapping], *, overlap: float | Mapping[str, float] = .06, push: float = 1.0,
+    def __init__(self, rig: Posed, poses: Mapping[float, Pose | Mapping | str], *, overlap: float | Mapping[str, float] = .06, push: float = 1.0,
                  run_time=None, rate_func=linear, key: str | None = None):
-        if not isinstance(rig, Rig):
-            raise TypeError(f"an act is a rig's, not a {type(rig).__name__}'s")
+        if not isinstance(rig, Posed):
+            raise TypeError(f"an act is of a P.Rig or a P.Drawings, which have poses, not of a {type(rig).__name__}")
         self._poses = {float(t): p if isinstance(p, Pose) else rig.pose(p) for t, p in poses.items()}
         for p in self._poses.values():
             rig._mine(p)
-        self._how = {"overlap": overlap, "push": push}
+        self._how, self._rig = {"overlap": overlap, "push": push}, rig
         start = rig.get_pose()
         self._work_out(start)
         for c in self._ways:  # each has its value from here on, whichever play comes first
@@ -53,7 +56,7 @@ class Act(Animation):
         """The way of each control that is anywhere other than where it began."""
         self._start = start
         ways = act(self._poses, start, **self._how)
-        self._ways = {c: w for c, w in ways.items() if np.any(w.values != w.values[0])}
+        self._ways = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) and self._rig._has(c)}
         self.seconds = max([float(w.times[-1]) for w in self._ways.values()] or [max(self._poses) or 1.0])
         self._table = None
 

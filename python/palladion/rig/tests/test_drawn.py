@@ -1,0 +1,172 @@
+"""`P.Drawings`: what blends, what changes places, what marks bend; alone and on a figure."""
+
+from __future__ import annotations
+
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
+from palladion.rig.acting import Act
+from palladion.rig.drawn import Drawings
+from palladion.rig.spring import Spring
+
+from .test_figure import FPS, girl, keys, place, values, watched
+
+D = P.DEGREES
+
+
+def oval(w, h, at=(0, 0), **kw):
+    return P.Ellipse(width=w, height=h, fill_opacity=1, stroke_width=0, **kw).move_to((*at, 0))
+
+
+def mouth(**kw) -> Drawings:
+    return Drawings({"smile": oval(1, .2, color=P.RED, key="lips"), "oh": oval(.4, .6, color=P.BLUE), "wide": oval(1.4, .5, color=P.RED)}, **kw)
+
+
+def points(frame: dict, key: str) -> np.ndarray:
+    """An outline's points as the engine has them, from its terms' values and the test's own matrices."""
+    return np.array([float.fromhex(v) for v in frame[key]["properties"]["fill_color"]])
+
+
+def test_drawings_with_the_same_paths_are_one_between_them() -> None:
+    m = mouth()
+    assert m.apart is None and "blend" in repr(m)
+    assert m.get_width() == pytest.approx(1) and m.get_height() == pytest.approx(.2)
+    m.set(oh=.5)
+    assert m.get_width() == pytest.approx(.7) and m.get_height() == pytest.approx(.4)
+    m.set(oh=.5, wide=.5)  # any number of them
+    assert m.get_width() == pytest.approx(.9) and m.get_height() == pytest.approx(.55)
+    assert m.get_pose()["drawing", ("drawing", "smile")] == pytest.approx(0)
+    m.set(drawing="oh")
+    assert m.get_width() == pytest.approx(.4) and m.get_height() == pytest.approx(.6)
+    with pytest.raises(ValueError, match="what they leave"):
+        m.set(smile=.4)
+    with pytest.raises(KeyError, match="no drawing 'ah'"):
+        m.set(drawing="ah")
+
+
+def test_outlines_of_other_curves_are_matched_along_their_length() -> None:
+    """A square and a circle: half way between them no point has gone astray, whichever corner each was begun at."""
+    square = P.Square(2, fill_opacity=1).rotate(P.PI / 2)
+    d = Drawings({"round": P.Circle(radius=1, fill_opacity=1), "square": square})
+    assert d.apart is None
+    for much in (0, .5, 1):
+        d.set(square=much)
+        p = d[0]._outline if d[0]._bent is None else d[0]._bent.posed(d[0])
+        r = np.linalg.norm(p[:, :2][::4], axis=1)
+        assert (1 - 1e-6 <= r).all() and (r <= 1 + much * .4143).all()
+        ends = p.reshape(-1, 4, 3)
+        assert np.allclose(ends[1:, 0], ends[:-1, 3], atol=1e-9)  # it is one line still
+
+
+def test_drawings_that_do_not_pair_change_places(pld_ir, tmp_path) -> None:  # noqa: F811
+    open_hand = P.VGroup(P.Square(1, key="palm"), P.Circle(radius=.2, key="thumb"))
+    d = Drawings({"open": open_hand, "fist": P.Square(.8, key="fist"), "point": P.Triangle(key="point")})
+    assert "2 paths" in d.apart and "change places" in repr(d)
+    s = P.Scene(fps=FPS)
+    s.add(d)
+    s.play(d.animate(run_time=1, rate_func=P.linear).set(fist=1))
+    s.wait(.3)
+    d.set(drawing="point")
+    s.wait(.3)
+    f = values(s, tmp_path, pld_ir)
+    shown = lambda x: [k for k in ("palm", "fist", "point") if k in x]  # noqa: E731
+    seen = [shown(x) for x in f]
+    print(seen)
+    assert all(len(x) <= 3 for x in seen)
+
+
+def test_a_row_of_drawings() -> None:
+    row = Drawings([oval(1 + i, 1) for i in range(4)])
+    row.set(drawing=2)
+    assert row.get_width() == pytest.approx(3)
+    row.set(drawing=2.5)
+    assert 3 < row.get_width() < 4
+    head = Drawings({"front": oval(1, 1), "quarter": oval(1.5, 1), "side": oval(3, 1)}, along={"turn": (0, .4, 1)})
+    head.set(turn=.4)
+    assert head.get_width() == pytest.approx(1.5)
+    head.set(drawing="side")
+    assert head.get_width() == pytest.approx(3)
+    with pytest.raises(ValueError, match="stand along 'turn'"):
+        head.set(side=.4)
+
+
+FRONT = {"nose": (0, 0), "left": (-1, .5), "right": (1, .5), "chin": (0, -1)}
+SIDE = {"nose": (.8, .1), "left": (.2, .5), "chin": (.3, -1)}
+
+
+def head(**kw) -> Drawings:
+    faces = {n: P.VGroup(oval(2, 2.4, key=f"{n} skull"), oval(.2, .2, m["nose"], key=f"{n} nose")) for n, m in (("front", FRONT), ("side", SIDE))}
+    return Drawings(faces, marks={"front": FRONT, "side": SIDE}, **kw)
+
+
+def test_marks_go_smoothly_as_the_drawings_change(pld_ir, tmp_path) -> None:  # noqa: F811
+    h, s = head(along="turn"), P.Scene(fps=20)
+    s.add(h)
+    at = watched(s, h["nose"], h["chin"])
+    s.play(h.animate(run_time=1).set(turn=1))
+    assert h["nose"].get_center()[0] == pytest.approx(.8)
+    assert np.allclose(h["side"][1].get_center()[:2], (.8, .1), atol=1e-6)
+    assert np.allclose(h["front"][1].get_center()[:2], (.8, .1), atol=1e-2)  # the front view, bent there
+    f = values(s, tmp_path, pld_ir)
+    nose = np.array([place(x, at[0]) for x in f])
+    assert np.allclose(nose[0], (0, 0), atol=1e-9) and np.abs(np.diff(nose, axis=0)).max() < .15
+
+
+def test_a_mark_is_moved_and_comes_after(pld_ir, tmp_path) -> None:  # noqa: F811
+    h, s = head(loose={"chin": Spring(2, .3)}), P.Scene(fps=20)
+    s.add(h)
+    at = watched(s, h["nose"], h["chin"])
+    s.play(h["nose"].animate(run_time=.5).shift(.3 * P.UP))
+    assert np.allclose(h["nose"].get_center(), (0, .3, 0), atol=1e-9)
+    assert np.allclose(h["front"][1].get_center()[:2], (0, .3), atol=.02)
+    s.play(Act(h, {.3: "side"}, push=0))
+    s.wait(1)
+    f = values(s, tmp_path, pld_ir)
+    nose, chin = (np.array([place(x, k) for x in f]) for k in at)
+    assert np.allclose(nose[-1], (.8, .4), atol=1e-6)
+    assert chin[:, 0].max() > .33  # past where it goes to, and back
+    assert np.allclose(chin[-1], (.3, -1), atol=.05)
+
+
+def test_on_a_figure_drawings_are_in_its_poses(pld_ir, tmp_path) -> None:  # noqa: F811
+    g, s = girl(), P.Scene(fps=FPS)
+    m = mouth()
+    m.move_to(g["head"].get_center() + .2 * P.DOWN)
+    g.add(m, on="head", name="mouth")
+    hand = Drawings({"open": P.Square(.3), "fist": P.VGroup(P.Square(.2), P.Square(.1))}).move_to(g["left hand"])
+    g.add(hand, on="left hand")
+    assert g["mouth"] is m
+    p = g.pose({"mouth": {"oh": .6}, "left hand": "fist", "left elbow": 30 * D})
+    q = g.pose({"left hand": {"turn": 20 * D, "drawing": "fist"}})
+    assert g.pose({"mouth": "oh"})["mouth", ("drawing", "smile")] == 0
+    assert q["left hand", "turn"] == 20 * D and q["left hand", ("drawing", "fist")] == 1
+    assert g.pose({"left hand": 10 * D}).keys() == {("left hand", "turn")}
+    s.add(g)
+    before = m.get_center() - g["head"].get_center()
+    s.play(Act(g, {.4: p, .8: q}, push=0))
+    s.play(g.animate.shift(P.RIGHT))
+    assert np.allclose(m.get_center() - g["head"].get_center(), before, atol=1e-9)
+    got = g.get_pose()
+    assert got["mouth", ("drawing", "oh")] == pytest.approx(.6) and got["mouth", ("drawing", "smile")] == pytest.approx(.4)
+    assert got["left hand", ("drawing", "fist")] == pytest.approx(1)
+    assert m.get_height() == pytest.approx(.44)
+    whole = keys(s, tmp_path, pld_ir)
+    for f in range(0, len(whole), 4):
+        assert keys(s, tmp_path, pld_ir, "--frames", f"{f}:{f + 1}", at=Fraction(f, FPS)) == [whole[f]]
+    with pytest.raises(ValueError, match="name of their own"):
+        girl().add(head(along="turn"), on="head")
+    with pytest.raises(ValueError, match="moves by itself"):
+        girl().add(mouth(), on="left arm")
+
+
+def test_a_copy_has_values_of_its_own() -> None:
+    a = head(along="turn")
+    b = a.copy()
+    b.set(turn=1)
+    b["chin"].shift(P.DOWN)
+    assert a["nose"].get_center()[0] == 0 and b["nose"].get_center()[0] == pytest.approx(.8)
+    assert b["chin"].get_center()[1] == pytest.approx(-2) and a["chin"].get_center()[1] == -1

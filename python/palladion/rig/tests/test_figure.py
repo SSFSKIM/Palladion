@@ -163,7 +163,7 @@ def test_it_says_what_there_is_when_a_name_is_wrong() -> None:
         g["left hand"].shift(P.UP)
     with pytest.raises(ValueError, match="another figure's"):
         g.set_pose(girl().rest)
-    with pytest.raises(TypeError, match="a rig's"):
+    with pytest.raises(TypeError, match="which have poses"):
         Act(P.Dot(), {})
 
 

@@ -19,26 +19,27 @@ from palladion.timeline.animation import Change
 from .reads import NONE3, now
 
 if TYPE_CHECKING:
-    from .figure import Rig
+    from .posed import Posed
 
 
 class Place(Mobject):
     """A named point of a figure (`_owner`, whose `_places` it is in)."""
 
-    _BOUNDARY_ANCHORS = True
+    _BOUNDARY_ANCHORS = PLACES_ITSELF = True
 
-    def __init__(self, rig: "Rig", name: str, at: Sequence[float]):
+    def __init__(self, rig: "Posed", name: str, at: Sequence[float]):
         super().__init__(Path([fb.PathVerb.MoveTo], [(0.0, 0.0)], type_name="Joint"))
         self.name = name
         self._rig = weakref.ref(rig)
         self.node.fill_opacity = self.node.stroke_opacity = 0.0
+        self.node._follows = True  # nothing but its expressions (`reads.write`)
         self.node.translation = (float(at[0]), float(at[1]), 0.0)
 
     def __repr__(self) -> str:
         return f"<{type(self).__name__} {self.name!r}>"
 
     @property
-    def rig(self) -> "Rig":
+    def rig(self) -> "Posed":
         """The figure; of a copy that the script's account of the film keeps (`copying.shadowing`), still the figure itself."""
         return self._rig()
 
