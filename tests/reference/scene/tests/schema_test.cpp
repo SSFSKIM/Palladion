@@ -1,0 +1,78 @@
+// What a package can hold of a 3D picture, against what this renderer was told of: a kind, a field or a value that the
+// schema gains fails here until package.cpp draws it, refuses it by name, or it is written down as no part of a picture.
+#include <gtest/gtest.h>
+
+#include <map>
+#include <set>
+#include <string>
+
+#include "palladion/ir/schema.h"
+
+namespace {
+
+using Names = std::set<std::string>;
+const auto& schema() { return palladion::ir::schema(); }
+
+Names fields(const char* table) {
+  Names out;
+  for (const reflection::Field* f : *palladion::ir::object(std::string("palladion.schema.") + table).fields())
+    if (!f->name()->str().ends_with("_type")) out.insert(f->name()->str());
+  return out;
+}
+Names values(const std::string& name) {
+  Names out;
+  for (const reflection::Enum* e : *schema().enums())
+    if (e->name()->str() == "palladion.schema." + name)
+      for (const reflection::EnumVal* v : *e->values()) out.insert(v->name()->str());
+  return out;
+}
+
+TEST(ExactSceneSchema, EveryFieldIsKnown) {
+  // Drawn or refused in package.cpp, but for those said to be no picture's.
+  const std::map<const char*, Names> known = {
+      {"Composition", {"nodes", "background", "look", "generated", "effects",
+                       // read by the evaluator, or of 2D, sound and time
+                       "expr", "tracks", "timing", "cues", "frame_size", "narrations", "reads", "layout_poses", "view_group", "sounds"}},
+      {"Node", {"parent", "key", "type_name", "kind", "properties", "blend", "part", "isolate", "label",
+                "id", "embedding", "domain",  // as evaluated
+                "provenance", "layout_item", "avoid", "mask_kind"}},
+      {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut"}},
+      {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high"}},
+      {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
+      {"MeshResource", {"data"}},
+      {"MeshData", {"positions", "normals", "indices", "values", "colors",
+                    "uvs", "uvs2", "tangents"}},  // of Surface.maps
+      {"Camera", {"projection"}},
+      {"Light", {"kind", "angular_size", "width", "height", "two_sided", "casts_shadows", "automatic", "mean_color", "area"}},
+  };
+  for (const auto& [table, names] : known) EXPECT_EQ(fields(table), names) << table;
+}
+
+TEST(ExactSceneSchema, EveryValueIsKnown) {
+  const std::map<std::string, Names> known = {
+      {"LightKind", {"Directional", "Environment", "Rectangle", "Sky", "Fill"}},
+      {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource"}},
+      {"SurfaceValue", {"X", "Y", "Z", "Formula", "Vertex"}},
+      {"Interpolation", {"Encoded", "Linear", "OkLab"}},
+      {"Projection", {"Perspective", "Orthographic"}},
+      {"Look", {"Film", "Vivid", "Soft"}},
+      {"RadiometricDomain", {"Inherit", "DisplayReferred", "SceneReferred"}},
+      {"Embedding", {"Inherit", "Screen", "PlanarInWorld", "Curve3D"}},
+      {"Part", {"Content", "Clip", "Mask", "Source"}},
+      {"NodeKind",
+       {"NONE", "Group", "FlexContainer", "GridContainer", "Tracker", "Camera", "Light", "Surface", "Path2D", "Text", "Equation", "Glyph",
+        "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
+        "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode"}},  // refused
+      {"PropertyId",
+       {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "LightColor",
+        "Illuminance", "VerticalFov", "OrthoHeight", "NearClip", "FarClip", "ExposureEv100", "ColorByShare", "Power", "HorizonColor",
+        "GroundColor", "LayerOpacity",
+        // of 2D and of definitions
+        "ZIndex", "FillColor", "FillOpacity", "StrokeColor", "StrokeOpacity", "StrokeWidth", "Value", "StrokeScale", "TrimStart", "TrimEnd",
+        "DashOffset", "MorphProgress", "Geometry", "Choice", "PaintRank", "StopOffset", "GradientFrom", "GradientTo", "BlurSigma",
+        "ShaderElement", "ShaderReach"}},
+  };
+  for (const auto& [name, names] : known) EXPECT_EQ(values(name), names) << name;
+}
+
+}  // namespace

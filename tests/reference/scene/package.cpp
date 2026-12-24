@@ -191,7 +191,9 @@ const std::map<std::string, std::string>& may_leave_out() {
       {"overlay", "2D over the 3D view"},
       {"card", "2D in the world"},
       {"see-through", "surfaces that are not opaque"},
-      {"surface-lines", "lines on a surface"},
+      {"surface-lines", "surfaces with lines of constant u and v"},
+      {"surface-map", "surfaces with images on them"},
+      {"frame-effect", "shaders over the whole frame"},
   };
   return kinds;
 }
@@ -213,6 +215,9 @@ Reading read(const ir::Container& package, const eval::SceneEvaluator& evaluator
 
   std::optional<eval::Graph> graph;
   std::vector<std::pair<const schema::ParametricSurface*, std::size_t>> formulas;  // and which body
+  if (scene.effects())
+    for (const std::uint32_t i : *scene.effects())
+      if (now.nodes[i][PropertyId::Visible][0] != 0) out.undrawn["frame-effect"].push_back(name_of(*nodes.Get(i), i));
   const schema::Light* automatic = nullptr;
   std::size_t automatic_node = 0;
   bool has_camera = false;
@@ -246,7 +251,9 @@ Reading read(const ir::Container& package, const eval::SceneEvaluator& evaluator
       case schema::NodeKind::GradientStop:
       case schema::NodeKind::StopList:
       case schema::NodeKind::SoftPicture:
-      case schema::NodeKind::ImagePaint: break;  // paints, which draw nothing by themselves
+      case schema::NodeKind::ImagePaint:
+      case schema::NodeKind::Shader:
+      case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
       case schema::NodeKind::Path2D:
       case schema::NodeKind::Text:
       case schema::NodeKind::Equation:
@@ -296,6 +303,7 @@ Reading read(const ir::Container& package, const eval::SceneEvaluator& evaluator
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
         if (surface.lines() && (surface.lines()->u() || surface.lines()->v())) not_drawn("surface-lines");
+        if (surface.maps() && surface.maps()->size()) not_drawn("surface-map");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
         if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
         if (!drawn) break;
