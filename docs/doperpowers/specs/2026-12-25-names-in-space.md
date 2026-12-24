@@ -1,0 +1,125 @@
+# Names on things in space
+
+> **Parent:** [Phase 1](2026-12-05-phase1-studio-visual-core.md), child `C3`. Owner: `C3-names-in-space`. Status: draft of 2026-12-25; the placing is tried outside the engine, nothing of the engine's part is built. **To be agreed before it is built upon:** the record (with the package's writer) and the words (with `C3-Manim-Advisor`).
+
+## What it is for
+
+An author names the parts of a heart, an engine, a car or a planet that turns, and gets names that stand clear of each other and of the thing, that move calmly, whose leaders end on their parts, and that go when their part does. Names and leader lines are in 53% of 204 random moments of science films and carry 17% ([study](../ledgers/2026-12-24-science-animation-study.md)). Today `scene.camera.label` follows a point: a name whose part goes behind the body stays, points at the wrong thing, and runs into the next name.
+
+## What films do
+
+19 moments from 14 makers, looked at as frames (one agent's search, a third of it looked at again; YouTube; no film of the BBC, Apple or a museum was found; screen recordings of anatomy programs counted apart).
+
+- **Edited films avoid the case.** In 11 of 19 nothing named is ever hidden: names are off before a large turn, a cut takes them, the body goes to glass or comes apart. They come back as the movement settles (JPL, Animagraffs, Jared Owen, Nucleus).
+- **Where a part is hidden while named,** the leader or its end goes faint (3), the name stays solid and the part's outline is drawn through the body (2), or the name is an object in the scene and the scene cuts it (3; it looks right on a map or a floor, and like a fault elsewhere). Nobody dashes a leader, and nobody fades a name out because its part went: by hand it is too much work. The fades that they do have take 0.4 s.
+- **Words stand still or ride smoothly, and the leader takes up the movement.** Two to six names at a time; eleven around a station at rest. No name was seen changing places with another.
+- **They stand in level rows or columns outside the thing** (JPL, Efficient Engineer), **or loosely round it, each near its part** (Jared Owen, VOKA, Exploded Works).
+- **Coming on:** a mark on the part, the leader grows out of it, the word fades in at its end, the next name 5 frames later. One name may lead to several parts.
+- **Size:** capitals 1.6 to 3.1% of the frame's height, leaders 0.1 to 0.5%.
+
+So a name that knows is no imitation: it does what makers would do if a machine did the work, and a large turn no longer has to be bare.
+
+## The idea
+
+**The whole shot is planned at the build, and a frame reads the plan.** What makes labels calm is knowing what comes: on which side a name should come up because its part will travel left, that a spoke will cross for only two frames, that a part will be gone in a moment. A frame's own depth knows none of that. A name placed or shown by a formula of one instant sits at half strength for as long as the camera rests with its part at an edge, and flips to and fro there when it drifts.
+
+A bake after the other bakes (springs, steps, morphs) evaluates the scene at instants over the time the names are used, asks rays on the processor whether each place is seen, plans, and leaves for each name its place, side and strength over time. Any frame alone reads them (root `I3`). The frame loop, both backends and the kept overlays stay as they are, and a film without names pays nothing.
+
+*Not taken:* the share of a small ball that the camera sees, by the GPU from the view's depth (gradual only by where things are and not in time; no expression can read it; the overlay's keys would depend on the 3D view). `P.LabelColumn`'s closed formula (right for marks on a plot; it cannot change sides, takes no account of what is hidden, and grows with the cube of its length).
+
+## Is it seen
+
+- **A place is seen** where nothing that hides stands between it and the eye, it is ahead of the camera, and it lies in the frame. An answer is yes or no.
+- **What hides:** the scene's solids that are drawn at that instant, by how much each lets through on the way: seen while more than 40% gets by. So glass doesn't hide, a shell at 20% doesn't, one at 80% does, and a body that is made see-through brings up the names of what is in it. What a cutter took away hides nothing, and a cut face hides.
+- **What doesn't, and the guide says so:** shaders that draw in space, densities, drawings on cards. An author can state any name's strength by an expression of their own.
+- **The part itself never hides its name.** Where only a point is given, on a thing that has no part there, the thing hides it once the point is on the far side; what the ray meets within a fiftieth of the thing's size of the point doesn't count.
+- **From yes and no to a name's strength:** a gap or a flash too short to matter is left out (hidden for less than 0.35 s: the name stays; seen for less than 0.8 s: it isn't shown). Then a fade of 0.3 s at each end, so that the name is gone as the part goes. At rest a name is there or not, never half.
+- **A name whose part moves too fast to be read goes too,** and comes back as it settles, as films do.
+- **At a cut** (the camera or the thing jumps between two frames) names change at once, and nothing is smoothed across it.
+- **Fixed for every machine:** instants on the frame grid, one ray a place, no clock and no chance.
+
+## Where a name stands
+
+**In margins** (the default): two columns, left and right of the thing, clear of the farthest it reaches while the shot lasts. Each name is level with its part or as near as the others allow. **Beside** its part, on a short leader: for a thing that fills the frame, for one that travels, and for few names.
+
+What holds for both:
+- **A name's course is made of pieces.** Within a piece it glides. Between two it goes out and comes on elsewhere, 0.2 s each. So a name never crosses another, and never runs across the picture.
+- **Where to change is the cheapest course over the whole shot** (dynamic programming): a side costs by how far the part is across the middle, a change costs what 1.2 s of that do. Changes that fall while the part is hidden cost nothing, which is where most fall.
+- **In a margin** the order is planned the same way pair by pair, the places are the least-squares ones of `LabelColumn` with room that opens before a name comes and closes after it went, and one filter over time smooths all of a column, which keeps every gap.
+- **Beside,** each name chooses among 16 seats round its part; a seat costs by what it covers: other names, their leaders and marks, the thing itself, the frame's edge. A name that finds none for a while isn't shown for it, and the build says which.
+- **Room is kept** for a name that comes on later, so that naming one after another moves nothing.
+- **The point on the part** that the leader ends on is chosen too, if only the part is given: of points strewn over its surface, the one that is seen longest and lies nearest the middle of what is seen of it. It stays on the material, and changes only between two pieces.
+- **The leader** ends on a dot with a dark rim, passes over the thing with a thin dark edge so that it reads on bone and on black alike, and stops short of the word.
+
+*Tried on 2026-12-25* outside the engine, on four shots: a skull with 14 names through a full turn and swaying, a car with 13 through 230 degrees and in a push from far to near. No two names ever touched; the fastest moved 0.74 units a second, a tenth of the frame's height; two to three pieces a name in a full turn. In margins the skull looks like a plate from an atlas that turns. The push shows what margins can't do and beside can.
+
+## What an author writes
+
+```python
+names = scene.camera.names({heart["aorta"]: "Aorta", heart["left ventricle"]: "Left ventricle", heart["apex"]: "Apex"})
+scene.play(P.FadeIn(names))                              # one after another: the dot, the leader, the word
+scene.play(heart.animate.rotate(200 * P.DEGREES, axis=P.OUT), run_time=8)
+
+names = scene.camera.names({}, around=heart)             # or named as the voice comes to them
+scene.play(P.FadeIn(names["Aorta"]))                     # a name with its leader, like any object
+
+scene.camera.names({(skull, (.2, -.9, 1.1)): "Nasal bone"})      # a point of a thing, where it has no part of its own
+scene.camera.names({...}, stand="beside")
+scene.camera.names({...}, hidden=.35)                    # stays, dimmed, its leader dashed; 0 is the default: it goes
+scene.camera.names({(wheel_1, wheel_2): "Drive wheels"})   # one name, several parts
+wall.set_opacity(1 - .8 * names["Pump"].seen)            # `seen`, 0 to 1, for anything
+```
+
+Words are text, or any flat object. `within=` is an area, the frame less a margin unless given.
+
+## The record
+
+```
+enum NameStand : ubyte { Margins = 0, Beside = 1 }
+/// What a name leads to.
+table NamePlace {
+  node:uint (id: 0);             // it goes with this node; `point` is in the node's own space
+  point:Vec3 (id: 1);            // absent: the build finds one on the surfaces of the node and what is below it, which then don't hide it
+}
+table Name {
+  shown_by:uint (id: 0);         // the node by which the author shows and fades it: when it is needed
+  width:double (id: 1);          // the room of its words, frame units
+  height:double (id: 2);
+  places:[NamePlace] (id: 3);    // one at least
+}
+/// Places names round things that the camera sees. It draws nothing: what stands where is read of it (ReadChannel.Name).
+table Names {                    // a NodeKind
+  names:[Name] (id: 0);
+  around:[uint] (id: 1);         // nodes; the names keep clear of all below them
+  stand:NameStand (id: 2);
+  keeps_hidden:bool (id: 3);     // a name whose place is hidden keeps its place
+  area:[double] (id: 4);         // x, y of the lowest and the highest corner
+  gap:double (id: 5);
+  buff:double (id: 6);
+  fade:double (id: 7);           // seconds
+}
+ReadChannel.Name                 // of a Names node; component 32 n + c for its nth name. c: 0, 1 the middle of the words' inner
+                                 // edge; 2 the side, 1 where they run to the right and -1 to the left; 3 how much it shows;
+                                 // 4 how much its place is seen; 5 + 3 p .. 7 + 3 p its pth place, in that node's space
+Baked.names                      // by node: for each name its pieces (first and last instant, side, places) and its course in them
+```
+
+- **No circle.** The bake works out the scene with every `Name` read at "shown and seen". A solid's opacity may follow one; it then counts as it is while the part is seen. A camera, a place or a solid's movement that depends on one is refused at the author's line.
+- What a frame reads is a formula of its time and a few numbers, on the processor. No renderer changes.
+
+## What the build costs
+
+Instants 30 a second at most, only while names are used; the scene is evaluated once for each, all names together. Meshes get a tree of boxes once, kept by their content. Aim: 10 ms for a shot of 10 s with 20 names on the MacBook, 2 ms of that for one frame's preview, where what doesn't change with an edit is kept by what it depends on. Copies from a table are asked by their balls first and only then by triangle; formula surfaces are evaluated on a coarse grid, once if they stand still.
+
+## Judged by
+
+1. In every frame of the test shots and of new ones: no two names touch, none lies past the frame, in margins none lies on the thing; each leader's end is on its part; each name that shows has its part in view, against the depth of the drawn picture. A frame alone equals the film's.
+2. No name moves more than 0.05 units in a frame, but where its piece begins.
+3. Looked at in motion by me and by one who hasn't built it: first my shots, then an organ, a machine, a map or planet, a molecule and a cut body that I haven't tuned for.
+4. The build's time as above, and a film without names as fast and with the same bytes as before.
+
+## Order
+
+1. The bake: seen, then margins, then beside. In C++ (`cpp/eval`), with the lab's shots as its first cases.
+2. The words, the leader and how names come on.
+3. New shots, the guide, review.
