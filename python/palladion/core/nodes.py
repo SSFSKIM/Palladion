@@ -436,18 +436,6 @@ def _copied_value(v):
     return v
 
 
-@dataclass(frozen=True)
-class WorldLayer:
-    """One way a node, with all under it, stands before the camera (package.fbs WorldLayer), laid out for the camera
-    of the moment `at` (a `timing.TimePoint`)."""
-
-    stands: int  # fb.Stands
-    at: object
-    as_seen: bool = False
-    anchor: tuple[float, float] = (0.0, 0.0)
-    blurred: bool = False
-
-
 class Node:
     """A composition node. Subclasses set `KIND`; `type_name` defaults to the class name."""
 
@@ -621,10 +609,6 @@ class Node:
                 return k
         self.order_by = (*self.order_by, entry)
         return len(self.order_by)
-
-    # -- before the camera (package.fbs Node.world) -------------------------------------
-    # The ways it stands there, of which `world_choice` picks one at a time.
-    world: tuple[WorldLayer, ...] = ()
 
     # -- as an item of a layout container (C3 V8) ------------------------------------
     # What the node states as an item of its parent flex or grid container (package.fbs

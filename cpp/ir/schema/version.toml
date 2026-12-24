@@ -31,4 +31,4 @@
 # 49: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
 #     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's world and Draw2D.brightness.
 version = 49
-fingerprint = "0"
+fingerprint = "797b49a11f82fa0b3d1659d32e78c8388096d6ff689de5fcf7a1390cbe4e1543"
