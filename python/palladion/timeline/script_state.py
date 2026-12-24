@@ -111,17 +111,18 @@ class _Leaf:
     leaf it shares an object with in no usable order, why, and a remedy. `span`: its part of the time of `place`
     (None where that is not known), and `shown`, the part from its introductions to its removals. `spans`: the frames it
     runs over beside others of its object, for each way that their times may fall (`ScriptState._times`), and `looks`,
-    whether it goes by what it finds where it starts."""
+    whether it goes by what it finds where it starts; `kept`: the distances and orders among them that this goes by and
+    that hold only as long as none of them waits (`Order.assumed`)."""
 
     __slots__ = ("item", "decision", "place", "written", "end", "clip", "groups", "group_holds", "held",
-                 "tangle", "sealed", "span", "shown", "spans", "looks")
+                 "tangle", "sealed", "span", "shown", "spans", "looks", "kept")
 
     def __init__(self, item, decision: _Decision, place, written=None, end=None):
         self.item, self.decision, self.place, self.written, self.end = item, decision, place, written, end
         self.clip, self.groups, self.group_holds, self.held = place, (), False, {}
         self.tangle, self.sealed = None, False
         self.span = self.shown = WHOLE
-        self.spans, self.looks = (), True
+        self.spans, self.looks, self.kept = (), True, {}
 
 
 def _leave_the_same(a, b) -> bool:
@@ -516,6 +517,8 @@ class ScriptState:
 
     def __init__(self, scene):
         self.assumed = {}  # the order of two that a read takes from the moments they are held to (`order.Order`)
+        self.if_kept: dict[int, list] = {}  # id(real) -> what is to be in `assumed` once a read goes by how it stands
+        self._found: list = []  # the same of what the edits being taken go by
         self._occupants = None  # ownership graph, lazy until the first ordered replacement
         self._introductions = []
         self._replacements: dict[int, list] = {}  # unresolved member -> possible later occupants
@@ -915,10 +918,12 @@ class ScriptState:
         for unit in units:
             if self._filled() != filled:  # an earlier leaf filled a slot
                 unit = [self._refilled(leaf) for leaf in unit]
+            self._found = []
             for leaf in unit:
                 leaf.held = self._held(leaf, holds, order)
                 self._fits_now(leaf, waiting)
             if (len(unit) > 1 or unit[0].spans) and self._together(unit, writing):
+                self._goes_by(unit, unit[0].kept)
                 continue
             for leaf in unit:
                 self._slots(leaf, leaf.tangle is None)
@@ -928,6 +933,7 @@ class ScriptState:
                     cut = self._prepared(leaf, writing)
                     if cut is not None:
                         cut.publish()
+            self._goes_by(unit)
         self._answers.clear()
 
     def _fits(self, acting, order) -> dict:
@@ -1163,19 +1169,45 @@ class ScriptState:
         same whichever way their times fall."""
         from .settled import Together
 
-        edits, made = [leaf for leaf in leaves if leaf.decision.kind != _NOOP], None
+        edits = [leaf for leaf in leaves if leaf.decision.kind != _NOOP]
         if any(self._marked(leaf.decision.subject, whole=False) for leaf in edits):
             return False
-        for spans in zip(*(leaf.spans for leaf in edits)):
-            got = Together(self, edits, spans, writing).cuts
-            if got is None or made is not None and not _leave_the_same(made, got):
-                return False
-            made = made or got
+        made, *others = [Together(self, edits, x, writing).cuts for x in zip(*(leaf.spans for leaf in edits))] or [()]
+        if made is None or not all(got is not None and _leave_the_same(made, got) for got in others):
+            return False
         for leaf in leaves:
             self._slots(leaf, True)
-        for cut in made or ():
+        for cut in made:
             cut.publish()
         return True
+
+    def _goes_by(self, leaves, kept=None) -> None:
+        """Keeps that where `leaves` leave their objects goes by `kept`, and by what that of the objects they read does."""
+        from palladion.mobject.membership import reachable
+
+        if not kept and not self.if_kept:
+            return
+        for leaf in leaves:
+            try:
+                written = reachable(_touched(leaf.item))
+                read = {id(x) for x in _contributors(reachable([*leaf.item._handles(), *leaf.decision.operands, *written]))}
+            except ValueError:  # a family that cannot be walked, whose state is not known
+                continue
+            by = {id(one): one for one in (kept, *self._found, *(k for x in read for k in self.if_kept.get(x, ()))) if one}
+            for x in written if by else ():
+                self.if_kept[id(x)] = [*by.values()]
+                self.pinned.append(x)
+
+    def _went_by(self, objects) -> None:
+        """A read goes by how `objects` stand: what that goes by is to hold even where something waits (`late_cues`)."""
+        from .order import take_up
+
+        for one in [one for x in objects for one in self.if_kept.get(id(x), ())] if self.if_kept else ():
+            if self.cut is not None:
+                self._found.append(one)
+                continue
+            take_up(self.assumed, one)
+            one.clear()
 
     @staticmethod
     def _go_by_the_moment(unit, leaves, uses, order) -> set:
@@ -1206,31 +1238,27 @@ class ScriptState:
             return True
         places = [leaf.place for leaf, _ in edits]
         starts = order.starts(places)
-        if exact := all(least == most and least is not None for least, most in starts):
-            ways = [[least for least, _ in starts]]
-        else:  # as they are where every moment is kept, or a frame more
+        if not (exact := all(least == most and least is not None for least, most in starts)):
             starts = (order.kept() or order).starts(places)
             if any(None in x or x[1] - x[0] > order.core.frame for x in starts):
                 return False
-            ways = [[least for least, _ in starts]]
-            ways += [[most if x is y else least for y, (least, most) in enumerate(starts)] for x, (a, b) in enumerate(starts) if a < b]
-            in_turn = sorted(range(len(places)), key=lambda i: ways[0][i])
-            if not all(order.no_sooner(places[i], places[j]) for i, j in zip(in_turn, in_turn[1:])):
-                return False
+            for place, (least, most) in zip(places[1:], starts[1:]):
+                order.assume(places[0], "start", place, "start", least)
+                order.assume(place, "start", places[0], "start", -most)
+        ways = [[least for least, _ in starts]]  # and each a frame later, where the rounding may have it so
+        ways += [[most if x is y else least for y, (least, most) in enumerate(starts)] for x, (a, b) in enumerate(starts) if a < b]
         lengths = [x.length for x in places]
         if all(kind == "fixed" for kind, *_ in lengths):
             lengths = [T.nearest_frame(T.to_flicks(lo), order.core.frame) for _, lo, *_ in lengths]
+            for place, n in zip(places, lengths):
+                if T.to_flicks(place.length[1]) != n * order.core.frame:
+                    order.assume(place, "start", place, "end", n * order.core.frame)
         elif exact and len(set(lengths)) == 1 and len({*ways[0]}) == 1:
             lengths = [1] * len(places)
         else:
             return False
         first = min(map(min, ways))
         ways = [[(at - first) // order.core.frame for at in way] for way in ways]
-        if not exact:  # and one after another, as they may be where some wait: then nothing goes by when they start
-            at = [0] * len(places)
-            for i, j in zip(in_turn, in_turn[1:]):
-                at[j] = at[i] + lengths[i]
-            ways.append(at)
         for i, (leaf, u) in enumerate(edits):
             leaf.spans, leaf.looks = [(way[i], way[i] + lengths[i]) for way in ways], u.own or bool(u.reads)
         return True
@@ -1378,12 +1406,16 @@ class ScriptState:
                     stack.extend(sharing.pop(i, ()))
             if len(unit) > 1:
                 together.append(unit)
-        together = [sorted(unit) for unit in _with_what_is_amid(together, after)]
-        for unit in together:
-            for i in self._go_by_the_moment(unit, leaves, uses, order):
-                unit.remove(i)
-        together = [unit for unit in together if unit and self._times([leaves[i] for i in unit], [uses[i] for i in unit], order)]
-        return [[leaves[i] for i in unit] for unit in _in_turn(after, together)]
+        known, noted = [], order.assumed
+        for unit in _with_what_is_amid(together, after):
+            order.assumed = {}
+            unit = sorted(unit - self._go_by_the_moment(unit, leaves, uses, order))
+            if unit and self._times([leaves[i] for i in unit], [uses[i] for i in unit], order):
+                known.append(unit)
+                for i in unit:
+                    leaves[i].kept = order.assumed
+        order.assumed = noted
+        return [[leaves[i] for i in unit] for unit in _in_turn(after, known)]
 
     def _tangle(self, leaf, other, why: str, remedy: str) -> None:
         """A leaf that shares an object with `other` and no order: what it writes is unknown,
@@ -2014,6 +2046,7 @@ class ScriptState:
         for h in (*by_node.get(id(node), ()), self.controls.get(id(node)), self.shows.get(id(node))):
             if h is None:
                 continue
+            self._went_by([h])
             mark = self.unknown.get(id(h))
             if mark is not None and mark.reads is None or mark is not None and prop in (mark.fields or ()):
                 raise _ValueUnknown(f"the {_written(mark.item)} at {_where(getattr(mark.item, 'site', None))}, which its "
@@ -2115,7 +2148,7 @@ class ScriptState:
         version = (self.plays, MEMBERSHIP[0], AVOIDS[0])
         # A whole copy also reads companions and must populate the caller's memo,
         # even when a preceding geometry read could use the handle as-is.
-        kept = self._answers.get(id(h)) if copy_memo is None else None
+        kept = self._answers.get(id(h)) if copy_memo is None and not self.if_kept else None
         if kept is not None and kept[0]() is h and kept[1] == version:
             if kept[2] == "self":
                 return None
@@ -2145,7 +2178,9 @@ class ScriptState:
                     mark.reads is _POINTS or x is h and self.unplaced(h) and len(mark.fields) == 1)):
                 _refuse_unknown(h, name, x, mark, edit)
             partly = True
-        for x in _contributors(family):
+        contributors = _contributors(family)
+        self._went_by(contributors)
+        for x in contributors:
             placed = placed or self.shadowed(x)
             taken = taken or "_taken_by" in vars(x)
             got = self.updated.get(id(x))

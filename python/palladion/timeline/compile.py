@@ -691,6 +691,7 @@ class Compiler(PresenceMixin):
         self.pins()
         # The solve page's B1: the solve of the table as it stands, then the owners' table (the
         # model's first order question) and its refusal.
+        late_cues.keep_lengths(self)
         self._solve_now()
         for group, beat, short, long in self._fractional_groups:
             start, end = self._interval_frames(beat, self.require_solve())

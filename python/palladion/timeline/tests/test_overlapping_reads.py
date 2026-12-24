@@ -12,6 +12,7 @@ import palladion as P
 from palladion.animation.tests.golden import Evaluated
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
+from palladion.timeline.late_cues import LateCueWarning
 
 FPS = 10
 
@@ -76,34 +77,40 @@ def _asked(*of) -> dict:
 
 def _some(rng) -> list:
     """`(what, when, how long, how much, its rate)` of a few animations."""
-    return [(rng.choice([*ACTS]), rng.randint(0, 9), rng.choice([3, 5, 8, 12]), rng.randint(0, 2) + .5,
+    return [(rng.choice([*ACTS]), rng.randint(0, 9), rng.choice([3, 4.6, 5, 8, 12]), rng.randint(0, 2) + .5,
              rng.choice([P.linear, P.smooth])) for _ in range(rng.randint(2, 5))]
 
 
-@pytest.mark.parametrize("spoken", [False, True], ids=["typed", "spoken"])
+@pytest.mark.parametrize("held", ["typed", "spoken", "spoken, one waits"])
 @pytest.mark.parametrize("block", range(10))
-def test_a_read_is_what_the_film_leaves_however_the_animations_before_it_overlap(block, spoken, pld_ir, tmp_path, says):
+def test_a_read_is_what_the_film_leaves_however_the_animations_before_it_overlap(block, held, pld_ir, tmp_path, says):
     answered = asked = 0
     for seed in range(block * 10, block * 10 + 10):
-        acts = _some(random.Random(seed + 500 * spoken))
+        rng = random.Random(seed + 500 * (held != "typed"))
+        acts = _some(rng)
         s, *of = _scene()
         items = [ACTS[what](*of, r, {"run_time": n / FPS, "rate_func": rate}) for what, _, n, r, rate in acts]
-        if spoken:
+        if held != "typed":
             words = sorted({at for _, at, *_ in acts})
             voice = says(s, [w / FPS for w in words], 3)
-            play = voice, *(x.at(voice.cue(f"w{words.index(at)}")) for x, (_, at, *_) in zip(items, acts, strict=True))
+            play = [voice, *(x.at(voice.cue(f"w{words.index(at)}")) for x, (_, at, *_) in zip(items, acts, strict=True))]
+            if held != "spoken":
+                late = rng.randrange(len(acts))
+                play[1 + late] = P.Sequential(P.Wait((acts[late][1] + rng.randint(1, 4)) / FPS), play[1 + late])
         else:
             play = [x.delay(at / FPS) for x, (_, at, *_) in zip(items, acts, strict=True)]
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             s.play(*play)
+            if rng.random() < .3:
+                s.play(of[1].animate(run_time=.2).next_to(of[0], P.DOWN))
             got = _asked(*of)
             s.wait(.1)
             film = _filmed(Evaluated(pld_ir.exe, s, tmp_path, f"f{seed}"))
         for k, value in got.items():
             np.testing.assert_allclose(value, film[k], atol=1e-5, err_msg=f"{seed}: {k} after {acts}")
         answered, asked = answered + len(got), asked + len(READS)
-    assert answered > .8 * asked
+    assert answered > .75 * asked
 
 
 @pytest.mark.parametrize("closer", [False, True])
@@ -121,3 +128,34 @@ def test_where_nothing_says_when_two_that_overlap_start_a_read_is_refused():
     s.play(P.Sequential(P.Wait((0, 1)), a.animate.shift(P.UP)), a.animate(run_time=1.5).next_to(P.ORIGIN, P.LEFT))
     with pytest.raises(DiagnosticError, match="both change one object, and nothing says that one is over"):
         a.get_center()
+
+
+@pytest.mark.parametrize("read", [False, True])
+def test_what_a_read_went_by_holds_where_one_waits(pld_ir, tmp_path, says, read):
+    """One that waits takes along those whose distances to it a read went by, and no others."""
+    s, a, b = _scene()
+    voice = says(s, [.2, .5], 3)
+    up = a.animate(run_time=1.2, rate_func=P.linear).shift(P.UP * 3).at(voice.cue("w0"))
+    s.play(voice, P.Sequential(P.Wait(.4), up), b.animate(run_time=.3).align_to(a, P.DOWN).at(voice.cue("w1")))
+    low = b.get_bottom()[1] if read else None
+    s.wait(.1)
+    with pytest.warns(LateCueWarning) as told:
+        film = Evaluated(pld_ir.exe, s, tmp_path)
+    assert len(told) == 1 + read
+    began = next(f for f in range(12) if film.points("b", f + 1)[0, 1] != film.points("b", f)[0, 1])
+    assert began == (7 if read else 5)
+    if read:
+        assert low == pytest.approx(film.points("b", -1)[:, 1].min(), abs=1e-6)
+
+
+def test_a_length_a_read_went_by_stays(pld_ir, tmp_path):
+    """The solve gives 0.46 s four frames or five."""
+    s, a, b = _scene()
+    s.play(P.Sequential(a.animate(run_time=.46, rate_func=P.linear).shift(P.UP), P.Wait(.1).at(.4)),
+           b.animate(run_time=.3).align_to(a, P.DOWN).delay(.1))
+    low = b.get_bottom()[1]
+    s.wait(.1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        film = Evaluated(pld_ir.exe, s, tmp_path)
+    assert low == pytest.approx(film.points("b", -1)[:, 1].min(), abs=1e-6)

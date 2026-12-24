@@ -78,6 +78,12 @@ def length(item, frame: int) -> int | None:
     return flicks if kind == "fixed" and flicks % frame == 0 else None
 
 
+def take_up(assumed: dict, more: dict) -> None:
+    """Has `assumed` hold what `more` does as well."""
+    for key, (a, b, flicks) in more.items():
+        assumed[key] = a, b, max(flicks, assumed.get(key, (flicks,))[-1])
+
+
 class Order:
     def __init__(self, play: Item, core, assumed: dict | None = None, *, proved: Order | None = None):
         self.play, self.core = play, core
@@ -182,8 +188,7 @@ class Order:
         return self._kept
 
     def assume(self, a, edge: str, b, other: str, flicks: int) -> bool:
-        key = id(a), edge, id(b), other
-        self.assumed[key] = a, b, max(flicks, self.assumed.get(key, (0,))[-1])
+        take_up(self.assumed, {(id(a), edge, id(b), other): (a, b, flicks)})
         return True
 
     def _before(self, a, b) -> bool:
@@ -293,4 +298,4 @@ class Order:
             yield True
 
 
-__all__ = ["Order", "compiled", "length"]
+__all__ = ["Order", "compiled", "length", "take_up"]

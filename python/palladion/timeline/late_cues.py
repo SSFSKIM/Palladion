@@ -63,10 +63,19 @@ class Pin:
         return f"{_name(self.item)}.{self.edge}({point})"
 
 
+def keep_lengths(c):
+    """Has what a script read went by for so many frames last as many."""
+    for (a, edge, b, other), (item, _, frames) in c.s._script.assumed.items() if c.s._script is not None else ():
+        if (a, edge, other) == (b, "start", "end") and a in c.intervals:
+            c.intervals[a].min = c.intervals[a].preferred = c.intervals[a].max = frames
+
+
 def recover(c, original):
     """Has each pin that can't be met wait in the compile's table; refuses those that would wait too long."""
     # What a script read may already have answered by the order that two moments gave.
     for (a, edge, b, other), (before, after, least) in c.s._script.assumed.items() if c.s._script is not None else ():
+        if a == b:
+            continue
         if a not in c.intervals or b not in c.intervals:
             raise original
         c.core.constrain(getattr(c.intervals[a], edge), getattr(c.intervals[b], other), lo=T.Flicks(least),
