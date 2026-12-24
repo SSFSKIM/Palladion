@@ -54,6 +54,7 @@ TEST(TileClass, CardsOverATileLeaveNoneThatIsReadAsAWhole) {
     EXPECT_EQ(withCards(kind, 1), kind == ALONG ? PLAIN : kind == ALONG_GLASS ? GLASS : kind);
     EXPECT_EQ(withCards(kind, 2), COVERED);
     EXPECT_EQ(withCards(kind, 3), AMONG_CARDS);
+    EXPECT_EQ(withCards(kind, 4), AMONG_STILL);
   }
 }
 
@@ -83,7 +84,7 @@ TEST(TileClass, TheListsAreThoseThatTheNodesDrawFrom) {
   EXPECT_EQ(tile_step::lists({.bare = false}), 4u);
   EXPECT_TRUE(tile_step::listed(tile_step::kPlain, false, {.cards = true, .laden = false}));  // for cards that lie over it
   for (const auto& [here, there] : {std::pair{STILL, tile_step::kStill}, {ALONG, tile_step::kAlong}, {ALONG_GLASS, tile_step::kAlongGlass},
-                                    {PLAIN, tile_step::kPlain}, {GENERAL, tile_step::kGeneral}, {GLASS, tile_step::kGlass}, {COVERED, tile_step::kCovered}, {AMONG_CARDS, tile_step::kAmongCards}})
+                                    {PLAIN, tile_step::kPlain}, {GENERAL, tile_step::kGeneral}, {GLASS, tile_step::kGlass}, {COVERED, tile_step::kCovered}, {AMONG_CARDS, tile_step::kAmongCards}, {AMONG_STILL, tile_step::kAmongStill}})
     EXPECT_EQ(here, there);
 }
 

@@ -169,9 +169,9 @@ U codes_pipelines(const Member& m) {
   return m.glass ? GlassStep + glass : U(CsMotionGlass);
 }
 // Behind those, where a frame's cards are read as pictures: moment_step's, then these.
-enum CardPipeline : U { CsCards = moment_step::kPipelines, CsCovered, CsAmong, CsHiddenCards, CsHiddenOverCards, CsOverCards, kOneCards = CsOverCards + 1 - CsCovered /* to the one for one light */ };
-constexpr const char* kCardKernels[] = {"csCovered", "csAmong", "csHiddenCards", "csHiddenOverCards", "csOverCards"};
-static_assert(std::size(kCardKernels) == kOneCards && CsAmong - CsCovered == tile_step::kAmongCards - tile_step::kCovered);
+enum CardPipeline : U { CsCards = moment_step::kPipelines, CsCovered, CsAmong, CsAmongStill, CsHiddenCards, CsHiddenOverCards, CsOverCards, kOneCards = CsOverCards + 1 - CsCovered /* to the one for one light */ };
+constexpr const char* kCardKernels[] = {"csCovered", "csAmong", "csAmongStill", "csHiddenCards", "csHiddenOverCards", "csOverCards"};
+static_assert(std::size(kCardKernels) == kOneCards && CsAmong - CsCovered == tile_step::kAmongCards - tile_step::kCovered && CsAmongStill - CsCovered == tile_step::kAmongStill - tile_step::kCovered);
 U card_pipelines(const Member& m) { return codes_pipelines(m) + (m.bits ? codes_step::kPipelines : 0); }
 // Where the sorted tiles' passes have what they read and write.
 tile_step::Where tiles_at(const Member& m, std::optional<SlotRef> cards) {
