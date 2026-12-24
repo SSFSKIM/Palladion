@@ -323,28 +323,30 @@ std::shared_ptr<const LayerWords> window_words(const LayerWords& all, const Laye
 // The views read windows of their parts: of each what any draw of the frame reads.
 void open_windows(std::vector<std::vector<Seen>>& all, std::vector<std::pair<LayerName, LayerPlace>>& windows) {
   std::vector<std::pair<LayerPlace, TileRange>> need;  // by window: the part and the tiles
-  const auto each = [&](auto&& f) {
-    for (auto& step : all)
-      for (Seen& s : step)
-        for (const auto& [part, name] : s.names) f(s, part, name, size_t(std::ranges::find(windows, name, &std::pair<LayerName, LayerPlace>::first) - windows.begin()));
-  };
-  each([&](Seen& s, uint32_t part, const LayerName& name, size_t at) {
-    if (at == windows.size()) windows.push_back({name, {}}), need.push_back({s.view->parts[part].at, s.need});
-    TileRange& r = need[at].second;
-    r = {std::min(r[0], s.need[0]), std::min(r[1], s.need[1]), std::max(r[2], s.need[2]), std::max(r[3], s.need[3])};
-  });
+  std::map<std::tuple<ir::Hash, std::array<float, 2>, int32_t, int32_t>, size_t> known;
+  std::vector<size_t> window;  // of each name, in the order of the walk
+  for (auto& step : all)
+    for (Seen& s : step)
+      for (const auto& [part, name] : s.names) {
+        const auto [it, fresh] = known.try_emplace({name.content, name.cells, name.x, name.y}, windows.size());
+        window.push_back(it->second);
+        if (fresh) windows.push_back({name, {}}), need.push_back({s.view->parts[part].at, s.need});
+        TileRange& r = need[it->second].second;
+        r = {std::min(r[0], s.need[0]), std::min(r[1], s.need[1]), std::max(r[2], s.need[2]), std::max(r[3], s.need[3])};
+      }
   for (size_t i = 0; i < windows.size(); ++i) windows[i].second = layer_window(need[i].first, need[i].second);
+  auto next = window.begin();
   for (auto& step : all)
     for (Seen& s : step) {
       if (s.names.empty()) continue;
       std::vector<std::array<LayerPlace, 2>> of(s.view->parts.size());  // the part and its window
       for (size_t i = 0; i < of.size(); ++i) of[i][0] = s.view->parts[i].at;
-      each([&](Seen& other, uint32_t part, const LayerName&, size_t at) {
-        if (&other != &s) return;
+      for (const auto& [part, name] : s.names) {
+        const size_t at = *next++;
         LayerView::Part& p = s.view->parts[part];
         p.x += windows[at].second.x - p.at.x, p.y += windows[at].second.y - p.at.y;
         p.at = of[part][1] = windows[at].second;
-      });
+      }
       s.view->words = [whole = std::move(s.view->words), of = std::move(of)](uint32_t part) { return window_words(*whole(part), of[part][0], of[part][1]); };
     }
 }

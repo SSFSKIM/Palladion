@@ -820,6 +820,12 @@ Judgement judge_pictures(U point, std::span<const std::span<const std::byte>> wo
 
 }  // namespace
 
+std::vector<uint64_t> front_slots(const bin::Upload& u) {
+  Sizes own;
+  front_sizes(u, own);
+  return {own.slots.begin(), own.slots.end()};
+}
+
 uint64_t front_from(const Options& o) {
   if (o.members == Options::Members::Front) return 0;
   if (o.front_from) return *o.front_from;

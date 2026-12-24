@@ -21,18 +21,29 @@ std::shared_ptr<const FrameParts> FrameParts::make(FrameLayers& frame, std::vect
   auto out = std::make_shared<FrameParts>();
   std::vector<std::pair<uint32_t, uint64_t>> at(inputs.size());  // by window: its maker, and where it is there
   std::vector<std::vector<uint8_t>> named;                       // by maker what its hash is of
-  std::array<uint32_t, 2> open{UINT32_MAX, UINT32_MAX}, tiles{};  // the maker that takes more, by whether it folds
+  struct Open {  // the maker that takes more, and what it has so far
+    uint32_t maker = UINT32_MAX, tiles = 0;
+    size_t places = 0;
+    std::vector<uint64_t> bytes;
+  };
+  std::array<Open, 2> open;  // by whether it folds
   for (size_t i = 0; i < inputs.size(); ++i) {
     const auto& [name, window] = frame.windows[i];
     if (!window.tiles()) continue;  // the frame reads nothing of it
     bin::Upload& upload = inputs[i].upload;
     const uint32_t own = (window.across + 2) * (window.down + 2);
-    uint32_t& maker = open[upload.folds];
-    if (maker == UINT32_MAX || tiles[upload.folds] + own > kMostMakerTiles) {
-      maker = uint32_t(out->makers_.size()), tiles[upload.folds] = 0;
+    Open& to = open[upload.folds];
+    // Its lists are of the whole part, however little is read of it.
+    const std::vector<uint64_t> lists = parts::front_slots(upload);
+    bool room = to.maker != UINT32_MAX && to.tiles + own <= kMostMakerTiles && to.places + upload.paints.places.size() <= parts::kMostPlaces;
+    for (size_t k = 0; room && k < lists.size(); ++k) room = to.bytes[k] + lists[k] <= kMostMakerSlot;
+    if (!room) {
+      to = {uint32_t(out->makers_.size()), 0, 0, std::vector<uint64_t>(lists.size())};
       out->makers_.emplace_back().folds = upload.folds, named.emplace_back();
     }
-    tiles[upload.folds] += own;
+    to.tiles += own, to.places += upload.paints.places.size();
+    for (size_t k = 0; k < lists.size(); ++k) to.bytes[k] += lists[k];
+    const uint32_t maker = to.maker;
     Maker& by = out->makers_[maker];
     const auto put = [&](const auto& v) {
       const auto* p = reinterpret_cast<const uint8_t*>(&v);

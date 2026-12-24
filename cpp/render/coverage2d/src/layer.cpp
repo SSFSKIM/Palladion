@@ -285,6 +285,10 @@ FrameReads read_alone(const scene::FrameDescription& frame, int width, int heigh
     std::vector<LayerInput> inputs;
     for (LayerInput* in : of) inputs.push_back(std::move(*in));
     auto parts = FrameParts::make(*layers, std::move(inputs));
+    // A shared part asks for the room of its gradients' tiles once its pack has counted them; these ask for all at once.
+    uint64_t all = 0;
+    for (const FrameParts::Maker& m : parts->makers()) all += m.bytes;
+    if (all > most) return {std::move(layers), nullptr, nullptr};
     return {std::move(layers), nullptr, std::move(parts)};
   }
 }

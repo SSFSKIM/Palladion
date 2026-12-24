@@ -34,6 +34,7 @@ struct PlacesPush {
 static_assert(sizeof(PlacesPush) == 120);
 constexpr uint32_t kMostPlaces = 1 << 14;  // one pass writes: as many as thousands of blurred draws have
 graph::PassTemplate places_pass(gpu::DeviceClass, uint32_t paints, uint32_t places);
+std::vector<uint64_t> front_slots(const bin::Upload&);  // the bytes that the front passes take for it, by buffer
 gpu::ComputePipelineDesc places_kernel(std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules);
 inline uint64_t places_bytes(const PaintTable& t) { return std::max<uint64_t>(t.places.size() * sizeof t.places[0], 16); }
 void record_places(graph::RecordContext& c, const PaintTable& table, uint64_t at, gpu::Pipeline* pipeline, bool residents = true);  // `residents`: it is of the frame's own step

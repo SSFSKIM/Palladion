@@ -23,7 +23,7 @@ class FrameParts {
     uint64_t first = 0;  // of its words in the product, in bytes
     uint32_t words = 0;  // after its tiles'
   };
-  // A node: parts of one sort, whose pixels take at most kMostMakerTiles tiles, or one part.
+  // A node: parts of one sort, whose pixels take at most kMostMakerTiles tiles and whose lists fit the device's buffers and one pass, or one part.
   struct Maker {
     std::vector<uint32_t> parts;
     bool folds = false;
@@ -32,6 +32,7 @@ class FrameParts {
     graph::Params params() const;  // the hash of all that it draws, and kCardsRoom
   };
   static constexpr uint32_t kMostMakerTiles = 1 << 16;  // 256 MB of pixels
+  static constexpr uint64_t kMostMakerSlot = 1 << 27;   // the bytes of a buffer of its lists: what the least of the devices binds at once
   // `inputs`: by window of the frame's layers what it is drawn from. Tells every step where its parts are made.
   static std::shared_ptr<const FrameParts> make(FrameLayers& frame, std::vector<LayerInput> inputs);
   const std::vector<Part>& parts() const { return parts_; }
