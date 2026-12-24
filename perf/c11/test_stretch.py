@@ -154,6 +154,29 @@ cp {tmp_path}/all/$at.png "$to"; echo "{{\\"tier1\\": $has}}"
     for name in ("drawn", "halved", "file"):
         found = stretch.folder(tmp_path/"out"/name)
         assert sorted(found) == list(range(7, 16)) and all(np.abs(p-grey[k]).max() <= 1 for k, (p, _) in found.items()), name
+    stretch.file(tmp_path/"tree", tmp_path/"scene.pldn", tmp_path/"movie.mkv", 7, 2, tmp_path/"small", screen="32x18")
+    seen = {name: stretch.folder(tmp_path/"small"/name)[7][0] for name in ("drawn", "halved", "file")}
+    assert all(p.shape == (18, 32, 3) and np.abs(p-seen["drawn"]).max() <= 2 for p in seen.values()) and np.ptp(seen["drawn"]) > 100
+
+
+def test_a_files_colour_is_spread_from_where_the_file_says_it_lies(tmp_path):
+    # One column of colour samples is red. They lie on the left of their two pixels, so the red is as wide on either side of that pixel.
+    tools = tmp_path/"tree/build/release/bin"
+    tools.mkdir(parents=True)
+    stretch.write_png(tmp_path/"grey.png", np.full((36, 64, 3), 128, "u1"))
+    (tools/"palladion").write_text(f"""#!/bin/sh
+[ "$1" = frame ] || exit 0
+while [ "$1" != --png ]; do shift; done
+cp {tmp_path}/grey.png "$2"; echo '{{"tier1": false}}'
+""")
+    (tools/"palladion").chmod(0o755)
+    red = np.full((18, 32), 512, "<u2")
+    red[:, 16] = 700
+    raw = np.full((36, 64), 500, "<u2").tobytes()+np.full((18, 32), 512, "<u2").tobytes()+red.tobytes()
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-s", "64x36", "-r", "60", "-i", "-", "-chroma_sample_location", "left", "-c:v", "ffv1", tmp_path/"movie.mkv"], input=raw, check=True)
+    stretch.file(tmp_path/"tree", tmp_path/"scene.pldn", tmp_path/"movie.mkv", 0, 1, tmp_path/"out")
+    line = stretch.folder(tmp_path/"out/file")[0][0][18, :, 0]
+    assert line.argmax() == 32 and abs(line[31]-line[33]) <= 1 and line[31]-line[0] == pytest.approx((line[32]-line[0])/2, abs=1.5)
 
 
 def test_the_page_says_what_the_stills_scored():

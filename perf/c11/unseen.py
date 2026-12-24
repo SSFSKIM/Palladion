@@ -82,7 +82,7 @@ def video(package, out, env, size, *flags):
     wall, beside = time.monotonic() - start, others(before, look())
     require(done.returncode == 0, f"no video: {done.stderr[-1500:]}")
     said = json.loads(done.stdout)["encode"]
-    return dict(seconds=round(wall, 3), others=beside, fps=said["rate"][0]/said["rate"][1], **{k: said[k] for k in ("frames", "rendered", "renderer", "loop_refused")})
+    return dict(seconds=round(wall, 3), others=beside, bytes=Path(out).stat().st_size, fps=said["rate"][0]/said["rate"][1], **{k: said[k] for k in ("frames", "rendered", "renderer", "loop_refused")})
 
 
 def look():
