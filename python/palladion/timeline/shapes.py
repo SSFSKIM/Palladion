@@ -80,12 +80,12 @@ class Pair:
     own: bool
     leaves: tuple = ()
     shape: Shape = None
-    beside: N.Node | None = None  # of one that comes or goes where it stands: the nearest that does neither
+    beside: N.Node | None = None  # of one that comes or goes by its opacity: the nearest that does neither
 
     @property
-    def in_place(self) -> bool:
-        """Whether it only comes or goes, where it stands (a part of an equation the other one lacks)."""
-        return self.source.faded != self.target.faded and self.source.handle is self.target.handle
+    def passing(self) -> bool:
+        """Whether it comes or goes by its opacity: a part that the other one lacks."""
+        return self.source.faded != self.target.faded
 
 
 @dataclass(eq=False)
@@ -102,6 +102,8 @@ class Shape:
     nodes: tuple = ()  # the object's outermost nodes, which its way moves
     hidden: list = field(default_factory=list)  # the leaves whose own ink is not to be seen beside what a child draws
     carrier: Mobject | None = None  # what holds the pairs of an object that draws nothing
+    apart: tuple | None = None  # how far its way goes, where the object's own place goes it; `jumps`: from its first frame
+    jumps: bool = False
 
     def at(self, p, index: int):
         """The progress of pair `index` at the animation's own progress `p`."""
@@ -177,6 +179,9 @@ class Shapes:
         self._begins: set[int] = set()  # the instants at which a child takes the paint it begins with
         self._order: dict[tuple, bool] = {}
         self._aside: dict[int, bool] = {}  # id(a replacement) -> whether its target is in sight (`beside`)
+        self._aims: list[tuple] = []  # (the clip, who plays it, its interval) of what may go to where a target will stand
+        self.stated = False  # whether every way is written
+        self._ways: dict[tuple, tuple] = {}
         self.stage = OnStage(compiler)
         for item in compiler.items:
             if (whole := item._reshapes) is not None:
@@ -391,7 +396,7 @@ class Shapes:
             self._carriers.setdefault(id(handle), []).append(shape)
         if tree is not None:
             self._give(shape, tree)
-            if any(p.in_place for p in shape.pairs):
+            if any(p.passing for p in shape.pairs):
                 self._beside(shape, tree)
         return shape
 
@@ -421,7 +426,7 @@ class Shapes:
                 its += walk(k)
             still = next((p.node for p in its if not p.source.faded and not p.target.faded), None)
             for p in its:
-                p.beside = p.beside or (still if p.in_place else None)
+                p.beside = p.beside or (still if p.passing else None)
             return its
 
         walk(tree)
@@ -587,6 +592,71 @@ class Shapes:
                     self._paint(shape, pair)
         c.current = None
         self._choices()
+        self.stated = True
+        for clip, by, during in self._aims:
+            for name in ("start", "end", "expr"):
+                if isinstance(v := getattr(clip, name), tuple):
+                    setattr(clip, name, self.aimed(by, during, v))
+
+    # -- what goes to a target ---------------------------------------------------------------------
+    def aims(self, clip, by, during) -> None:
+        """`clip` of the animations `by` may go by the box of what a replacement beside it puts on the screen."""
+        if not self.stated:
+            self._aims.append((clip, by, during))
+
+    def aimed(self, by, during, values: tuple) -> tuple:
+        """`values` of what `by` plays over `during`, where a box taken at its start is that of a replacement's target on
+        its way (`label.animate.next_to(b)` beside `ReplacementTransform(a, b)`): of `b` as it will stand, not of what it
+        draws then in the place of `a`."""
+        if not self.stated or not any(s.drawer == "target" for s in self.all) or not any(isinstance(v, Expr) for v in values):
+            return values
+
+        def leaf(e):
+            r = e.owner
+            if e.op != X.Op.Read or not r.captured or not r.channel.endswith("_box") or r.drawing is not None:
+                return None
+            its = [n for n in _subtree(r.node) if isinstance(n, N.DRAWS)]
+            found = [next((s for s in self._on_its_way(by, during) for p in s[0].pairs if p.node is n), None) for n in its]
+            own = [(n, s) for n, s in zip(its, found, strict=True) if s is None or any(p.own and p.node is n for p in s[0].pairs)]
+            shapes = {id(s): s for _, s in own}
+            if len(shapes) != 1 or (one := own[0][1]) is None or any(self.own(n) is None for n, _ in own):
+                return None
+            (shape, later), d = one, r.component % 3
+            went = 0.0
+            if (later or shape.jumps) and d < 2 and any(shape.apart):
+                if r.frame is not None or any(isinstance(x, Expr) for x in shape.apart):
+                    return None
+                u, v, *_ = shape.shares(shape.progress.read("value", 0, captured=True), 0)
+                x, y = shape.apart
+                went = -(u * x - v * y) if d == 0 else -(u * y + v * x)
+            pick = X.minimum if r.component < 3 else X.maximum
+            return reduce(pick, [n.read_box(r.channel.removesuffix("_box"), r.component, captured=True, frame=r.frame,
+                                            drawing=self.own(n)) for n, _ in own]) - went
+
+        return tuple(X.replace_leaves(values, leaf)) if any(isinstance(v, Expr) for v in values) else values
+
+    def _on_its_way(self, by, during) -> tuple:
+        """`(shape, whether it has gone a part of the way)` for each replacement whose target is on its way as `during`
+        begins, but for those `by` plays or whose target it moves itself."""
+        c, key = self.compiler, (tuple(map(id, by)), id(during))
+        if key in self._ways:
+            return self._ways[key]
+        out = []
+        for s in self.all:
+            whole = s.clock.interval
+            if s.drawer == "source" or any(w is s.item or c._holds(s.item, w) or c._holds(w, s.item) for w in by):
+                continue
+            if during is whole or c._instant_of(c.item_of[id(during)], "start") == c._instant_of(c.item_of[id(whole)], "start"):
+                later = False
+            elif (got := c._solved_pair(whole, during)) is None or not got[0][0] <= got[1][0] < got[0][1]:
+                continue
+            else:
+                later = got[0][0] < got[1][0]
+            above = {id(n): n for p in s.pairs for n in _above(p.node)}.values()
+            if not any(w is x for n in above for prop in PLACING if hasattr(type(n), prop) for x in c.writers(n, prop) for w in by):
+                out.append((s, later))
+        self._ways[key] = tuple(out)
+        return self._ways[key]
 
     def _refuse_lost(self, shape: Shape) -> None:
         """Refuses what changes an object, or what holds it, while a replacement of it runs, where that does not reach
@@ -857,6 +927,7 @@ class Shapes:
             self.round.add(id(shape.clock.interval))
         carried = {} if apart is None or shape.drawer == "source" else self._carried(shape)
         jumps = bool(beside or carried)
+        shape.apart, shape.jumps = (None if carried else apart) or (0.0, 0.0), jumps
         taken_there = id(shape.clock.interval) in self.round  # from where it stood before it is put there
         for pair in shape.pairs if jumps else ():
             with_it = next((carried[id(n)] for n in _above(pair.node) if id(n) in carried), (False, False))
@@ -1162,9 +1233,9 @@ class Shapes:
     def bind_boxes(self) -> None:
         """A leaf that has become nothing stands, in the box of what it belongs to, where the first leaf does, which
         always draws something. And what is placed by the box of an object (`x.always.next_to(eq)`) follows a part
-        that comes or goes where it stands by as much as is seen of it, from the nearest part that stays: the box
-        would jump otherwise."""
-        coming = {id(its[0].node): its for its in self._of.values() if any(p.in_place for p in its)}
+        that comes or goes by as much as is seen of it, from the nearest part that stays: the box would go to where
+        nothing is seen otherwise, and jump."""
+        coming = {id(its[0].node): its for its in self._of.values() if any(p.passing for p in its)}
         parts = {id(p.node): p.node for s in self.all if s.stays for p in s.pairs if not p.own}
         if not coming and not self._gone and not parts:
             return
@@ -1203,7 +1274,7 @@ class Shapes:
                 bound = edge(n, r)
                 for p in self._of.get(id(n), ()):
                     share = p.shape.at(p.shape.moving, p.index)
-                    if p.in_place and p.beside is not None:
+                    if p.beside is not None:
                         share = X.minimum(X.maximum(share if p.source.faded else 1.0 - share, 0.0), 1.0)
                         near = edge(p.beside, r)
                         bound = X.where(share <= 0.0, near, X.where(share >= 1.0, bound, near * (1.0 - share) + bound * share))

@@ -99,3 +99,19 @@ def test_a_label_put_beside_what_moved_as_it_changed_shape_is_there(pld_ir, tmp_
         s.add(a)
         s.play(change(a, b), a.animate.shift(P.UP))
         np.testing.assert_allclose((a if change is P.Transform else b).get_center(), (2, 1, 0), atol=1e-9)
+
+
+@pytest.mark.parametrize("change", [P.ReplacementTransform, P.FadeTransform, P.TransformMatchingShapes, P.TransformFromCopy, P.Transform])
+@pytest.mark.parametrize("arc, start", [(0, 0.), (0, .4), (2., .4)])
+def test_a_label_goes_to_where_a_target_will_stand_from_the_start_or_later(change, arc, start, pld_ir, tmp_path) -> None:  # noqa: F811
+    if arc and change is not P.ReplacementTransform:
+        return
+    s = P.Scene(fps=10)
+    a, label = P.Circle(1.).shift(2 * P.LEFT), P.Triangle(key="label").scale(.2)
+    b = P.VGroup(P.Square(.5), P.Circle(.3).next_to((.4, 0, 0), P.RIGHT)).move_to((3, 1, 0))
+    s.add(a, label)
+    shape = change(a, b, **({"path_arc": arc} if arc else {}))
+    s.play(shape, label.animate.next_to(b, P.UP).at(shape.start + start))
+    s.wait(.2)
+    at = drawn_box(Evaluated(pld_ir, s, tmp_path), [label])
+    np.testing.assert_allclose(((at[0] + at[2]) / 2, at[1]), (3, 1.3 + P.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER), atol=1e-9)

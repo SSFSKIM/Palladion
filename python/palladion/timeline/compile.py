@@ -250,6 +250,11 @@ class Compiler(PresenceMixin):
         return Lens(self)
 
     @cached_property
+    def _reshapes(self) -> bool:
+        """Whether an animation changes a shape."""
+        return any(getattr(item, "_changes_shape", False) for item in self.items)
+
+    @cached_property
     def shapes(self):
         """The changes of shape on the timeline (`shapes.py`)."""
         from .shapes import Shapes
@@ -1978,14 +1983,24 @@ class Compiler(PresenceMixin):
         self.stands.wrote(self.current, c)
         site = self.current.site if self.current is not None else None
         inside = mode in (_Write.MAP, _Write.SET, _Write.KEEP)  # the edit is the binding's, no clip
+        goes = self._reshapes and c.prop in TRANSFORM
+
+        def aimed(what):
+            if not goes:
+                return what
+            if isinstance(what, tuple):
+                return self.shapes.aimed(writers, interval, what)
+            self.shapes.aims(what, writers, interval)
+
         if c.tween is not None and not relative and not inside:
             start, end, rate = c.tween
             clip = node.tween(c.prop, start=start, to=end, during=interval, rate=rate, release=release, site=site)
             self._exprs(clip)
+            aimed(clip)
             if not release and c.prop in TRANSFORM:
-                self.moves.record(self, c, interval, clip, lambda p, *cur: tuple(c.value(p, cur)))
+                self.moves.record(self, c, interval, clip, lambda p, *cur: aimed(tuple(c.value(p, cur))))
             elif c.prop in TRANSFORM:
-                self.moves.record(self, c, interval, None, lambda p, *cur: tuple(c.value(p, cur)), mode.name)
+                self.moves.record(self, c, interval, None, lambda p, *cur: aimed(tuple(c.value(p, cur))), mode.name)
             self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate, c.prop),
                                begin=_tween_at(FROM_CURRENT if start is None else start, end, rate, c.prop, 0.0))
             return
@@ -2000,7 +2015,7 @@ class Compiler(PresenceMixin):
             out = tuple(c.value(p, cur))
             if finish is not None:  # the clip ends on what finish() leaves (its end value is at p = 1)
                 out = tuple(_select_end(p, f, v) for f, v in zip(finish(cur), out, strict=True))
-            return out
+            return aimed(out)
 
         def fn(p, *cur):
             out = edit(p, *cur)
@@ -2017,6 +2032,7 @@ class Compiler(PresenceMixin):
             self.bound[id(node), c.prop] = self.bound.get((id(node), c.prop), 0) + 1
         else:
             clip = self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
+            aimed(clip)
             if c.form is not None:
                 self.stands.drew(c, clip, fn, delta if relative else None)
             if relative:
