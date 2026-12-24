@@ -218,7 +218,9 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
         v3[k] = b.add("engine.view3d", what, {surfaces, cards});
         continue;
       }
-      const NodeRef seen = b.add("engine.surfaces", what, {surfaces});
+      // What lies over the opaque things is held against their raster.
+      const bool over = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
+      const NodeRef seen = b.add(over ? "engine.surfaces.drawn" : "engine.surfaces", what, {surfaces});
       const std::uint32_t step = steps3 == 1 ? 0 : std::uint32_t(k);
       auto [shares, around] = arriving(seen, step, lamps_alone);
       std::array<std::vector<Input>, 3> front;

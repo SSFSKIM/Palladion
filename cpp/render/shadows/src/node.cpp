@@ -488,7 +488,7 @@ void register_shadows(Registry& r) {
     i.id = group_of(asked);
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}}};
+    i.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {rays::kSceneForm}}};
     auto& x = i.exec;
     x.modules = variants();
     for (const U moves : {0u, 2u})

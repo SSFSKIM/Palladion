@@ -727,7 +727,7 @@ void register_sky(Registry& r) {
       i.id = group_of(quality);
       i.classes = {gpu::DeviceClass::VulkanCore};
       i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-      i.forms = {key ? kKeyForm : view3d::kAroundForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}}};
+      i.forms = {key ? kKeyForm : view3d::kAroundForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {rays::kSceneForm}}};
       if (form == Form::Frame) i.forms.inputs.insert(i.forms.inputs.end(), {{kKeyForm}, {view3d::kAroundForm}, {view3d::kSurfacesForm}});
       auto& x = i.exec;
       x.modules = modules;

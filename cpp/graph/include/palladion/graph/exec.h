@@ -104,6 +104,7 @@ struct Component {
   /// The defining component is no component defined by another. A surface form has no such component, a Readback one is
   /// none, and no ids port is stored in a form with one (Registry::add_form, add_implementation).
   std::string defined_by;
+  std::uint32_t samples = 1;  // Texture: a pixel's, more than one only of what a raster draws and kernels read (gpu.h, msaaRefusal)
   bool operator==(const Component&) const = default;
 };
 

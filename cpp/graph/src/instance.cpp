@@ -1450,7 +1450,7 @@ class Build {
         Piece pc;
         pc.component = c;
         pc.desc.kind = gpu::SlotKind::Texture;
-        pc.desc.texture = {comp.format, rw, rh, 1, 1, 1, comp.usage};
+        pc.desc.texture = {comp.format, rw, rh, 1, 1, comp.samples, comp.usage};
         pc.desc.label = label;
         layout_[q].push_back(pc);
         continue;

@@ -388,7 +388,7 @@ void FrameData::put_images(std::span<std::byte> records) const {
 }
 
 bool reads_view(std::string_view kind) {
-  return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
+  return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kDrawnSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
          kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterGlass ||
          kind == kFrontSurfaces || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
          kind.starts_with(kKeySurfaces);
@@ -692,6 +692,10 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     if (lit) f.passes[Build].uses.push_back(own(Shaded, Read, fr));
   }
   for (const auto pass : {Opaque, Build}) use_surfaces(f.passes[pass], nodes.front(), vf);
+  if (lit) {  // what is lit from its surfaces has their depth from there
+    auto& uses = f.passes[Resolve].uses;
+    uses.erase(uses.begin() + 6, uses.begin() + 8);
+  }
   if (nodes.front().ids) {
     auto& uses = f.passes[Resolve].uses;
     uses.push_back(own(Entities, Read, cs));
@@ -701,8 +705,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
   // class reuses the dead head and count planes for private depth keys.
   auto& uses = f.passes[Tail].uses;
   uses = f.passes[Resolve].uses;
-  uses[8].access = ReadWrite;
-  if (nodes.front().ids) uses[10].access = ReadWrite;
+  const U products = lit ? 6 : 8;
+  uses[products].access = ReadWrite;
+  if (nodes.front().ids) uses[products + 2].access = ReadWrite;
   uses.push_back(own(Indirect, Read, gpu::kStageIndirect));
   using Price = Cost::Fs;
   const auto fixed = Price::fs(1'000 * tail::rates(apple).fixed);
@@ -726,8 +731,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     f.slots.resize(RasterExtent);
     // Remove the two list bindings; every other operand stays in order.
     resolve.uses.erase(resolve.uses.begin() + 2, resolve.uses.begin() + 4);
-    // What is lit from its surfaces draws nothing: no raster to read either.
-    if (lit) f.slots.resize(DrawId), resolve.uses.erase(resolve.uses.begin() + 4, resolve.uses.begin() + 6);
+    if (lit) f.slots.resize(DrawId);  // it draws nothing
     std::vector<PassTemplate> selected;
     for (auto index : opaque_passes)
       if (!lit || index != Opaque) selected.push_back(std::move(f.passes[index]));
@@ -783,6 +787,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     if (lit) lit_step::front_uses(f.passes[0], nodes.front(), cs);
     if (lit && lists)
       for (const U p : {Build + 1u, Build + 2u}) lit_step::front_uses(f.passes[p], nodes.front(), fr);  // and the films
+    if (lit && lists && nodes.front().inputs[lit_step::Seen][0].form == kDrawnForm)
+      for (auto& pass : f.passes)  // the opaque raster, which alone writes them, is then absent with its slots
+        for (auto& use : pass.uses)
+          if (use.access == Read && (use.slot == SlotRef::own(DrawId) || use.slot == SlotRef::own(Depth)))
+            use.slot = SlotRef::input(lit_step::Seen, 0, use.slot.index == DrawId ? U(DrawnIds) : U(DrawnDepth));
     if (lit) f.passes.insert(f.passes.begin() + 1, PassTemplate{"clear left", Fill, 0, Axis::None, {own(Slot(f.slots.size() - 1), Write, copy)}, {}, {}});
   }
   return f;
@@ -973,6 +982,11 @@ bool has_films(const Fragment& fragment, const FrameData& f) {
   return !f.pictures && std::ranges::any_of(f.films(), [](const ChunkRange& r) { return r.count != 0; }) && std::ranges::none_of(fragment.passes, named);
 }
 
+// Whether the form reads the opaque raster of its surfaces' node, and draws none (kDrawnForm).
+bool drawn_before(const Fragment& fragment) {
+  return std::ranges::any_of(fragment.passes, [](const PassTemplate& p) { return std::ranges::contains(p.uses, SlotRef::input(lit_step::Seen, 0, DrawnDepth), &UseTemplate::slot); });
+}
+
 Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve choice) {
   Sizes s;
   const FrameData* data;
@@ -1024,6 +1038,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   s.slots.insert(s.slots.end(), {0, lists_words * 4, places + nodes * 32, Bytes(s.bands) * 12});
   if (!apple) s.slots.push_back(0);
   if (lit) s.slots.push_back(left_bytes(c.width, c.height));
+  if (lit && drawn_before(c.fragment)) s.absent = {DrawId, Depth};
   if (f.pictures) {
     s.slots.push_back(runs_offset(f) + std::max<Bytes>(f.pictures->tiles, 1) * abi::kRunBytes);
     s.counts.push_back({"card tiles", f.pictures->tiles, std::nullopt});
@@ -1330,7 +1345,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   };
   if (pass == Resolve || pass == Tail || pass == ResolveLeft) {
     const U counter = lists ? 4 : 2;
-    const U output = counter + (lit && !lists ? 2 : 4);
+    const U output = counter + (lit ? 2 : 4);
     const auto& y = c.uses[output];
     const bool deep = pass == Tail, left = pass == ResolveLeft;
     const U left_use = U(std::ranges::find(c.tmpl.uses, SlotRef::own(lists ? LeftOver : LeftOverOpaque), &UseTemplate::slot) - c.tmpl.uses.begin());
@@ -2030,7 +2045,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     coverage2d::ensure_layer_form(r);
     i.forms.inputs.push_back({coverage2d::kLayerForm});
   }
-  if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {{kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}});
+  if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {{kSurfacesForm, kDrawnForm}, {kLampSharesForm}, {kAroundForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}});
   const auto tail32 = tail32_pipeline(device_tail_sort(cls), shaded), tail128 = tail128_pipeline(device_tail_sort(cls), shaded);
   auto& x = i.exec;
   x.modules = {shaded ? shaders::view_ids() : shaders::view_opaque(), metal ? shaders::view_count_build_metal() : shaders::view_see(),

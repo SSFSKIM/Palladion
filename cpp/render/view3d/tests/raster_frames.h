@@ -352,7 +352,7 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
   if (ask.lit) {
     const A pixels = A(ask.width) * ask.height;
     for (const char* member : {"lit.surfaces", "lit.surfaces.opaque"}) capacities.learn({kLit, member, "edges", preset.key}, pixels);
-    capacities.learn({kSurfaces, "surfaces.ids", "rest", preset.key}, 3 * pixels);
+    for (const char* kind : {kSurfaces, kDrawnSurfaces}) capacities.learn({kind, "surfaces.ids", "rest", preset.key}, 3 * pixels);
   }
   if (ask.wide) {
     const A pixels = A(ask.width + 256) * (ask.height + 256);

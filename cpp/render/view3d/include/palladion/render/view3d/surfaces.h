@@ -26,6 +26,14 @@ inline constexpr char kSurfaces[] = "engine.surfaces";
 inline constexpr char kSurfacesForm[] = "surfaces.v1";
 enum SurfacesComponent : std::uint32_t { SurfacesK, SurfacesS, SurfacesMore, SurfacesRest };
 
+/// The same nodes, which give their raster too, for engine.lit3d where something transparent lies over the view: what is
+/// drawn there is held against the opaque things' depth, and nobody draws them again. For who reads surfaces alone it is
+/// kSurfacesForm, whose components come first. Never kept for another frame: the raster is as large as four pictures.
+/// ids    R32Uint at 4 samples       the triangle that a sample sees (ids.slang), 0 for none
+/// depth  Depth32Float at 4 samples  its depth, reversed
+inline constexpr char kDrawnSurfaces[] = "engine.surfaces.drawn", kDrawnForm[] = "surfaces.drawn.v1";
+enum DrawnComponent : std::uint32_t { DrawnIds = SurfacesRest + 1, DrawnDepth };
+
 // surfaces.slang's.
 struct Surfaces {
   std::uint64_t rest = 0;                // an address

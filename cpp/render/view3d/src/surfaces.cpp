@@ -30,12 +30,13 @@ struct Find {
 static_assert(sizeof(Find) == shaders::push::find_surfaces::g::size && sizeof(Find) <= gpu::kPushBytes);
 constexpr U kRecordWords = 4;
 
-enum class Of { View, Front, Under };  // which surfaces: engine.surfaces', engine.surfaces.front's, engine.surfaces.under's
+enum class Of { View, Drawn, Front, Under };  // which surfaces: engine.surfaces', the same with their raster, engine.surfaces.front's, engine.surfaces.under's
 enum Slot : U { Initial = id_step::kSlots, Pool, Report, Left };
 constexpr U kOpen = 1, kNear = 2;  // a wide view's ports after engine.view3d's
 template <class N>
 bool opened(const N& node) { return node.inputs.size() > kOpen && !node.inputs[kOpen].empty(); }
 enum Pass : U { Addresses, Numbers, Initialize, ClearLeft, FindSurfaces, FindLeft, Keep };
+constexpr U kFound = 2;  // of the last but one's uses, the first that they write
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
@@ -46,18 +47,24 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of) {
   f.slots.push_back({"pool"});
   f.slots.push_back({"report", gpu::SlotKind::Bytes, gpu::Memory::Readback});
   f.slots.push_back({"left"});
-  PassTemplate find{"surfaces", gpu::PassKind::Compute, 0, Axis::None,
-                    {{SlotRef::own(id_step::kIds), Read, cs}, {SlotRef::own(Left), ReadWrite, cs}, {SlotRef::output(), Write, cs}}, {}, {}};
+  // The raster is the node's own, or part of what it gives.
+  const auto raster = [of](U slot) { return of != Of::Drawn ? SlotRef::own(slot) : SlotRef::output(Port::Main, slot == id_step::kIds ? U(DrawnIds) : U(DrawnDepth)); };
+  PassTemplate draw = id_step::pass(pc.device_class, nodes.front());
+  for (auto& use : draw.uses)
+    if (use.slot == SlotRef::own(id_step::kIds) || use.slot == SlotRef::own(raster_step::kDepth)) use.slot = raster(use.slot.index);
+  PassTemplate find{"surfaces", gpu::PassKind::Compute, 0, Axis::None, {{raster(id_step::kIds), Read, cs}, {SlotRef::own(Left), ReadWrite, cs}}, {}, {}};
+  for (const U component : {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}) find.uses.push_back({SlotRef::output(Port::Main, component), Write, cs});
   for (auto& use : id_step::uses(nodes.front())) find.uses.push_back(use);
   // Twice what an L4 took, raster included, for Classroom at 4K when one kernel did every pixel: 1.73 ms, which is 209 ps a
   // pixel. The second may have them all to do.
   find.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs(400'000)}}};
   PassTemplate left = find;
   left.name = "surfaces left";
-  left.uses[1] = {SlotRef::own(Left), Read, cs | gpu::kStageIndirect}, left.uses[2].access = ReadWrite;
+  left.uses[1] = {SlotRef::own(Left), Read, cs | gpu::kStageIndirect};
+  for (U k = 0; k < 4; ++k) left.uses[kFound + k].access = ReadWrite;
   left.uses.push_back({SlotRef::own(Pool), ReadWrite, cs});
   find.cut = CutAxis{"rows", 1, std::nullopt};
-  f.passes = {id_step::addresses_pass(nodes.front()), id_step::pass(pc.device_class, nodes.front()),
+  f.passes = {id_step::addresses_pass(nodes.front()), std::move(draw),
               {"initialize pool", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Initial), Read, copy}, {SlotRef::own(Pool), Write, copy}}, {}, {}},
               {"clear left", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Left), Write, copy}}, {}, {}},
               std::move(find), std::move(left),
@@ -115,7 +122,7 @@ void record(RecordContext& c, Of of) {
     case Numbers: {
       const raster_step::Pipelines pipelines{c.pipelines[1], c.pipelines[3], c.pipelines[1]};
       if (of == Of::Under) return id_step::record_under(c, pipelines, c.pipelines[4]);
-      return id_step::record(c, pipelines, of == Of::Front ? front_of(c) : ChunkRange{}, false, opened(*c.nodes.front()) ? c.pipelines[4] : nullptr);
+      return id_step::record(c, pipelines, of == Of::Front ? front_of(c) : ChunkRange{}, of == Of::Drawn, opened(*c.nodes.front()) ? c.pipelines[4] : nullptr);
     }
     case Initialize:
     case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
@@ -124,14 +131,14 @@ void record(RecordContext& c, Of of) {
   }
   auto* e = c.open();
   if (!e) return;
-  const auto& out = c.uses[2];
+  const auto out = [&](U component) { return c.uses[kFound + component][0]; };
   const bool left = c.template_index == FindLeft;
   const U begin = left ? 0 : U(c.chunk.begin), end = left ? c.height : U(c.chunk.end), pool = c.uses.back()[0];
   if (left) e->bump({pool, 0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 3 * kRecordWords, 0, gpu::BumpForm::Guarded});
   U from = 1;  // the first number that it looks for
   if (of == Of::Front) from = front_of(c).count ? (front_of(c).first << data_of(c.frame).triangle_ids().bits) + 1 : UINT32_MAX;
-  const Find push{e->address(c.uses[3][0]), left ? e->address(pool) : 0, e->address(out[SurfacesRest]), e->address(c.uses[1][0]), {0, begin}, {c.width, end}, from, 0,
-                  e->handle(c.uses[0][0]), e->handle(out[SurfacesK]), e->handle(out[SurfacesS]), e->handle(out[SurfacesMore])};
+  const Find push{e->address(c.uses[kFound + 4][0]), left ? e->address(pool) : 0, e->address(out(SurfacesRest)), e->address(c.uses[1][0]), {0, begin}, {c.width, end}, from, 0,
+                  e->handle(c.uses[0][0]), e->handle(out(SurfacesK)), e->handle(out(SurfacesS)), e->handle(out(SurfacesMore))};
   if (left) e->dispatchIndirect(c.pipelines.back(), &push, sizeof push, c.uses[1][0], 0);
   else e->dispatch(c.pipelines[2], &push, sizeof push, (c.width + 7) / 8, (end - begin + 7) / 8);
   e->end();
@@ -209,10 +216,19 @@ void register_surfaces_kind(Registry& r) {
   // under Surface::index declares graph::Form::lies_as_inputs, and nothing kept from frame to frame may hold such an index
   // without the surfaces themselves beside it, as the sky's key views do. Lamps' shares or a still view that are to be kept
   // some day need places that follow from the picture alone first.
-  require(r.add_form({kSurfacesForm,
-                      {texture("k", gpu::Format::RG32Uint, ""), texture("s", gpu::Format::RG32Uint, "k"), texture("more", gpu::Format::R32Uint, "k"),
-                       {"rest", gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, 16, gpu::Memory::Scratch, "k"}},
-                      "", false}, &error));
+  Form found{kSurfacesForm,
+             {texture("k", gpu::Format::RG32Uint, ""), texture("s", gpu::Format::RG32Uint, "k"), texture("more", gpu::Format::R32Uint, "k"),
+              {"rest", gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, 16, gpu::Memory::Scratch, "k"}},
+             "", false};
+  require(r.add_form(found, &error));
+  const auto target = [&](const char* name, gpu::Format format, U usage) {
+    Component c{name, gpu::SlotKind::Texture, format, usage | gpu::kTexSampled};
+    c.samples = 4;
+    found.components.push_back(std::move(c));
+  };
+  found.id = kDrawnForm;
+  target("ids", gpu::Format::R32Uint, gpu::kTexColorTarget), target("depth", gpu::Format::Depth32Float, gpu::kTexDepthTarget);
+  require(r.add_form(std::move(found), &error));
   const auto cleared = [](const char* name, gpu::Format format) {  // where a view is not drawn
     return Component{name, gpu::SlotKind::Texture, format, gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc | gpu::kTexColorTarget};
   };
@@ -221,6 +237,7 @@ void register_surfaces_kind(Registry& r) {
   require(r.add_form({kShutterForm, {words("tiles", 4), cleared("near", gpu::Format::RG32Uint), cleared("motion", gpu::Format::RG16Float), cleared("glass", gpu::Format::RG16Float),
                                      words("lists", 40), words("kinds", 4), words("queue", 4)}, "", false}, &error));
   add_kind(r, kSurfaces, Grid::frame(), Reuse::Shared);
+  add_kind(r, kDrawnSurfaces, Grid::frame(), Reuse::Frame);
   add_kind(r, kWideSurfaces, Grid::frame(), Reuse::Frame, true);
   add_kind(r, kFrontSurfaces, Grid::frame(), Reuse::Shared, false, true);
   add_kind(r, kWideFrontSurfaces, Grid::frame(), Reuse::Frame, true, true);
@@ -236,7 +253,7 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
   i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
              {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
              {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }}};
-  i.forms = {kSurfacesForm, "", {std::vector<std::string>{exprnodes::kForm}}};
+  i.forms = {of == Of::Drawn ? kDrawnForm : kSurfacesForm, "", {std::vector<std::string>{exprnodes::kForm}}};
   auto& x = i.exec;
   x.modules = {shaders::addresses(), shaders::view_ids(), shaders::find_surfaces()};
   x.pipelines = {id_step::addresses_pipeline(), id_step::pipeline("surfaces.view"),
@@ -262,8 +279,8 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
 }
 }  // namespace
 
-void register_surfaces(Registry& r) { 
-  implement(r, kSurfaces), implement(r, kWideSurfaces, Of::View, true);
+void register_surfaces(Registry& r) {
+  implement(r, kSurfaces), implement(r, kDrawnSurfaces, Of::Drawn), implement(r, kWideSurfaces, Of::View, true);
   implement(r, kFrontSurfaces, Of::Front), implement(r, kWideFrontSurfaces, Of::Front, true);
 }
 

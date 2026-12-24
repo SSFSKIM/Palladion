@@ -85,6 +85,8 @@ class Item {
     // What defines a component, only where one does, after everything else, so that a form with none keeps its item.
     for (std::size_t k = 0; k < f.components.size(); ++k)
       if (const std::string& by = f.components[k].defined_by; !by.empty()) u32(std::uint32_t(k)).text(by);
+    for (std::size_t k = 0; k < f.components.size(); ++k)
+      if (f.components[k].samples != 1) u32(~0u).text("samples").u32(std::uint32_t(k)).u32(f.components[k].samples);
     if (f.names_inputs) u32(~0u).text("names inputs");
     if (f.lies_as_inputs) u32(~0u).text("lies as inputs");
     return *this;
@@ -273,6 +275,9 @@ bool Registry::add_form(Form f, std::string* error) {
     if (f.names_inputs && c.kind != gpu::SlotKind::Structure)
       return fail(error, "form '" + f.id + "' says its structures name its inputs' (Form::names_inputs), and its component '" +
                              c.name + "' is no structure");
+    if (c.samples != 1 && (!c.samples || c.kind != gpu::SlotKind::Texture || f.surface))
+      return fail(error, "form '" + f.id + "': component '" + c.name + "' with " + std::to_string(c.samples) +
+                             " samples: only a texture that is no surface's plane has several, and none has 0");
     if (c.kind == gpu::SlotKind::Texture && c.format == gpu::Format::Undefined)
       return fail(error, "form '" + f.id + "': texture component '" + c.name + "' has no format");
     if (c.kind == gpu::SlotKind::Bytes && c.record_bytes == 0)
