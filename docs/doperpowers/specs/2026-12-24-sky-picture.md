@@ -33,6 +33,7 @@ struct SkyCap { direction:Vec3; half_angle:double; }
 - **Several** add up, as several environments do. A build refuses the second picture (`NOT_DRAWN_YET`) until one is drawn into another.
 - **Behind the scene.** Where the camera sees it, it lies infinitely far behind everything, as light of the scene: exposure, lens, finish and look apply to it, and what is seen through glass or haze has it behind. The flat `background` is then not seen; `unseen` leaves it.
 - **Refused by name:** `LIGHT_INVALID` for a picture on another kind of light, of another shape or form, a value that is not finite or is below 0, more than 8 caps, one whose half angle is not above 0 and at most 10 degrees.
+- **Who else may read halves.** Every other reader of an `ImageData` (`ImagePaint`, `SurfaceMap`, a picture of a `FieldSet`) refuses one of halves by name until it has a use for it; a map of what a surface gives off is the first likely one. The refusal stands in each reader and not in the resource's own check, so it can be lifted there without a change of the schema.
 
 What follows from the picture (the numbers for matte light, the smaller copies by width of the mirrored lobe, the caps' fill) is no part of the record. It is made as the picture is loaded and is keyed by the picture's hash and the caps. If a measurement says that this is too slow, it goes into `Baked`.
 
@@ -61,6 +62,8 @@ A pass beside the scene's surfaces: each sample that no surface covers reads the
 
 - **Motion blur.** As the camera or the sky turns, the background moves over the picture by a formula of the pixel alone. The passes that blur along a surface's motion need that motion where no surface is; to settle with `incremental-animation`.
 - **What the lens does with it** (`C4-frame-output`): it is infinitely far, and a bright lamp out of focus must stay a bright disc, so the lens reads it before the look and not clamped.
+
+**An orthographic camera** sees one colour: all its pixels look the same way, so all read one direction. That is the true picture and agrees with what is seen straight through glass, so the rule stays, and the build tells the author so, with `seen=False` and a flat `background` as the way out.
 
 ## Judged by
 
