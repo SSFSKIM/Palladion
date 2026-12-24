@@ -28,7 +28,7 @@ using enum gpu::Access;
 
 enum Port : U { Formulas, Motion, Lit, Below, Overlay, Layer };
 enum Param : U { Background, FrameSize, Look, View, Scene, Steps };
-enum LitComponent : U { Ow, S, Edge, Depth, Store };  // graph::kY10's
+enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 // In the member for draws that change their shape, last, what draws the motion of those in the layer under the nearest.
 enum Slot : U { Tables, Values, Refs, Motions, Chunks, BelowMotion, BelowNear, Varied, Queue, kPlain, Shapes = kPlain, ShapeDepth, ShapeMeshes, kShaped };
 enum Pass : U { ShapesBelow, MoveBelow, Views, ClearQueue, File, ClearVaried, Shade, ShadeOver, Codes };
@@ -431,7 +431,7 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
     if (shapes) i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
                            {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
                            {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
-    i.forms = {regions::kPackagePicture, "", {surface_forms(), {kShutterForm}, {kY10}, {kSurfacesForm}, {regions::kOverlay, regions::kOverlayTiled}, {kGlassForm}}};
+    i.forms = {regions::kPackagePicture, "", {surface_forms(), {kShutterForm}, {kStoredView}, {kSurfacesForm}, {regions::kOverlay, regions::kOverlayTiled}, {kGlassForm}}};
     i.exec = lookup_executable(shapes, middle, with);
     require(r.add_implementation(std::move(i), &error));
   }

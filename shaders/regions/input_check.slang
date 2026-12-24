@@ -11,7 +11,6 @@ struct ViewPush {
     DescriptorHandle<RWTexture2D<float4>> ow;
     DescriptorHandle<RWTexture2D<float4>> s;
     DescriptorHandle<RWTexture2D<uint>> edge;
-    DescriptorHandle<RWTexture2D<float>> depth;
     DescriptorHandle<RWTexture2D<uint>> entity;
 };
 [[vk::push_constant]] ConstantBuffer<ViewPush> v;
@@ -33,7 +32,6 @@ void csView(uint3 t : SV_DispatchThreadID) {
     // One past the store, and indices whose address would wrap or leave the allocation.
     static const uint stale[3] = { v.extent.x * v.extent.y + 1u, 0x7fffffffu, 0xffffffffu };
     if (!edge && (v.x >> 31) != 0u) v.edge[p] = stale[i % 3u];
-    v.depth[p] = mover ? 0.5 : 0.0;
     // Only sample zero has green light. The overlay occludes just this sample.
     for (uint j = 0; j < 4u; ++j) {
         uint rg = (lit ? 0x4000u : 0u) | (j == 0 ? 0x40000000u : 0u);
