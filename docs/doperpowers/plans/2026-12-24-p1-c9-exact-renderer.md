@@ -158,9 +158,10 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
   | target_calculus | 0.29 | 0.36 | 3.9 | 11 |
   | target_landscape | 0.26 | 0.33 | 3.2 | 8 |
   | target_cell | 0.28 | 0.40 | 4.4 | 15 |
+  | paint_note | 0.29 | 0.53 | 0.9 | 7 |
   | paint_inner | 0.10 | 1.73 | 12.0 | 37 |
 
-  An RMS of 0.29 is rounding to whole codes alone. So 2D paints are right at the size that is watched, but for the inner shadow's edge, the fault known from the small frames, whose repair (`Atop`) comes with the 50th landing. `target_cell` is a little too light along its rims (34,000 pixels by 0.4 code in the mean, 15 in the worst), likely the same fault, to be seen on that head. `paint_note` follows.
+  An RMS of 0.29 is rounding to whole codes alone. So 2D paints are right at the size that is watched, but for the inner shadow's edge, the fault known from the small frames, whose repair (`Atop`) comes with the 50th landing. `target_cell` is a little too light along its rims (34,000 pixels by 0.4 code in the mean, 15 in the worst), likely the same fault, to be seen on that head. `paint_note`'s third frame, a blur of 0.13 pixel over blurs, is drawn at 480 by 270 alone so far (1.27 at edges, 14 at the most).
 - [x] (2026-12-24) **Lamps, second look** (`c5/surface-light` 70b9ef0e7, twelve frames at 480 by 270). The bright specks at edges in two of the frames are gone; the cause was light read for other surfaces when a frame was drawn a second time. RMS over the frame, in flat places and at edges, in codes:
 
   | Scene | Whole | Flat | Edges | Mean R, G, B |
