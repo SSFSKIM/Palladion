@@ -64,7 +64,7 @@ def slice_tube(u, v):
 
 # No colour and no lamp are stated, so the surface has the colour of its height, thin lines of r and of the angle, and
 # the light that a scene without lamps gets: three large ones, on black.
-surface = ParametricSurface(ripple, resolution=(128, 192), lines=(10, 36), roughness=0.36, key="ripple")
+surface = ParametricSurface(ripple, resolution=(128, 192), lines=(10, 36), roughness=0.3, key="ripple")
 curve = Surface(slice_tube, samples=(241, 13), double_sided=True, domain="display", key="slice")
 curve.base_color = linear("#ffd43b")
 

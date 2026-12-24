@@ -77,7 +77,7 @@ def test_the_lamps_stand_round_the_first_camera():
         assert az == pytest.approx(bz) and az > 0  # from above
         turned = math.cos(0.7) * ax - math.sin(0.7) * ay, math.sin(0.7) * ax + math.cos(0.7) * ay
         assert turned == pytest.approx((bx, by))
-    assert b[0][0] * math.sin(0.7) - b[0][1] * math.cos(0.7) > 0.5  # the key from the camera's left
+    assert b[0][0] * math.sin(0.7) - b[0][1] * math.cos(0.7) > 0.3  # the key from the camera's left
     assert b[1][0] * math.sin(0.7) - b[1][1] * math.cos(0.7) < -0.5  # and the rim from its right
     c = math.cos(0.7) * math.sin(1.1), math.sin(0.7) * math.sin(1.1), math.cos(1.1)  # where the camera stands
     key, rim, fill = (sum(p * q for p, q in zip(lamp, c)) for lamp in b)

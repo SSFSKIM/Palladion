@@ -18,9 +18,9 @@ from palladion.ir import schema_fb as fb
 # in linear light; the lux it gives there; and whether it casts shadows. The fill shines from beside the camera, so it
 # reaches every side the camera sees, and the shadows that it does not throw would lie behind things; the rim, from behind,
 # takes the edge alone.
-LAMPS = (("key", -120.0, 50.0, 2.6, (1.4, 1.4), (1.0, 0.94, 0.86), 4.0, True),
+LAMPS = (("key", -141.0, 57.0, 2.5, (1.4, 1.4), (1.0, 0.94, 0.86), 4.0, True),
          ("rim", 110.0, 20.0, 2.5, (1.5, 0.6), (0.50, 0.70, 1.0), 1.7, False),
-         ("fill", 15.0, -8.0, 3.9, (2.1, 1.25), (0.70, 0.78, 1.0), 1.0, False))
+         ("fill", 15.0, -8.0, 3.9, (2.1, 1.25), (0.70, 0.78, 1.0), 1.2, False))
 KEY = "palladion.default_light."
 
 # The looks of a scene: how its light becomes colour (cpp/ir's look.h).
