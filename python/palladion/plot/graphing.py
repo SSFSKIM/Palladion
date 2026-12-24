@@ -989,7 +989,8 @@ class GraphMethods:
             color = _midpoint_colour(color)
         region = _filled(MovingRegion(points, **kwargs), color, opacity)
         leaf = _area_edge.input_leaf()
-        region._edges = _area_edge.Edges(0., 1., [_area_edge.Side(leaf, X.substitute(edge, {0: leaf}), self._area_room())], whole, n)
+        region._edges = _area_edge.Edges(0., 1., [_area_edge.Side(leaf, X.substitute(edge, {0: leaf}), self._area_room())], whole, n,
+                                         site=X.call_site())
         return region
 
     def _held_samples(self, function):
@@ -1408,7 +1409,8 @@ class GraphMethods:
         if not any(map(_sampled_plot, graphs)):  # samples are the curve as they are
             sides = [self._area_side(g, a, b, what) for g in graphs]
             if None not in sides:
-                region._edges = _area_edge.Edges(a, b, sides, whole, len(xs) - 1, self._trace_scaling(graph), _plotted_ends(graph))
+                region._edges = _area_edge.Edges(a, b, sides, whole, len(xs) - 1, self._trace_scaling(graph), _plotted_ends(graph),
+                                                 X.call_site())
         return region
 
     def _area_side(self, graph, a, b, what: str):

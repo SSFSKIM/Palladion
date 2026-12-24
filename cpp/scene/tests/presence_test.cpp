@@ -137,6 +137,32 @@ TEST(ScenePresence, AReadOfANodeOffScreenRunsItsSourceWhileItsReaderIsPresent) {
   EXPECT_EQ(runs[5].length, 5);
 }
 
+/// A square whose place reads the clock, shown by an expression of time and no track, from the middle of frame 8 to the
+/// middle of frame 12: found frame by frame, by halving (varies' `kLooks`), and at every shutter step.
+TEST(ScenePresence, AVisibleOfTheClockIsFoundFrameByFrame) {
+  Package s;
+  Spans span{s, {}};
+  const auto clock = square(s, 0, 0, 0, false);
+  s.base(clock, P::Translation, expr({sin(s.b.time() * 3.0).id, s.b.constant(0.0).id, s.b.constant(0.0).id}));
+  const double frame = eval::FrameGrid::seconds(s.frame);
+  s.base(clock, P::Visible,
+         expr({(select(lt(s.b.constant(8.5 * frame), s.b.time()), s.b.constant(1), s.b.constant(0)) *
+                select(lt(s.b.time(), s.b.constant(12.5 * frame)), s.b.constant(1), s.b.constant(0)))
+                   .id}));
+  square(s, 0, 1, 0);
+  span.finish(200);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  expect_same("shown-by-the-clock", *b);
+  const auto o = open(*b);
+  ASSERT_TRUE(o);
+  EXPECT_TRUE(o->counts().presence) << o->counts().presence_off;
+  const auto runs = o->runs(0, 200, {4});
+  ASSERT_EQ(runs.size(), 7u);  // frames 0 to 7, five that move, and the rest
+  EXPECT_EQ(runs[0].length, 8);
+  EXPECT_EQ(runs[6].length, 187);
+}
+
 /// A Visible that reads what its source's step makes of its value besides evaluating it: a rotation, which the step
 /// normalizes. Its expression's w is 2, its normalized w at most 1, so a square shown where w < 1.5 is shown at every
 /// instant; it is not taken as hidden on the expression's own enclosure.

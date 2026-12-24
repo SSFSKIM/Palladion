@@ -86,7 +86,8 @@ class Table(KeyedGroup):
 
     Each row is as tall as its tallest entry, as Manim's; with `even_rows=True` all are as tall as the
     tallest of the table. An entry that changes, a number with a `value_range`, keeps the room of its
-    widest value. `arrange_in_grid_config` takes what `VGroup.arrange_in_grid` takes, as `col_alignments`."""
+    widest value. `font=`, as `P.Text` takes it, sets the entries it makes; a label is an object with its own.
+    `arrange_in_grid_config` takes what `VGroup.arrange_in_grid` takes, as `col_alignments`."""
 
     # One object made of pieces (V8's protocol): a layout container refuses it as an item until
     # it has a node of its own, rather than laying its pieces out as separate items.
@@ -98,7 +99,7 @@ class Table(KeyedGroup):
                  include_background_rectangle: bool = False, background_rectangle_color=BLACK,
                  element_to_mobject=Text, element_to_mobject_config: dict | None = None,
                  arrange_in_grid_config: dict | None = None, line_config: dict | None = None, *,
-                 even_rows: bool = False, key: str | None = None, **kwargs) -> None:
+                 even_rows: bool = False, font=None, key: str | None = None, **kwargs) -> None:
         self.row_labels = row_labels
         self.col_labels = col_labels
         self.top_left_entry = top_left_entry
@@ -112,7 +113,7 @@ class Table(KeyedGroup):
         self.include_background_rectangle = include_background_rectangle
         self.background_rectangle_color = as_color(background_rectangle_color)
         self.element_to_mobject = element_to_mobject
-        self.element_to_mobject_config = {} if element_to_mobject_config is None else element_to_mobject_config
+        self.element_to_mobject_config = {**({} if font is None else {"font": font}), **(element_to_mobject_config or {})}
         self.arrange_in_grid_config = {} if arrange_in_grid_config is None else arrange_in_grid_config
         self.line_config = {} if line_config is None else line_config
         self._row_height = None  # with `even_rows`, that of every row's entries

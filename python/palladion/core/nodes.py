@@ -795,6 +795,10 @@ class Node:
         """Takes off `clip`, one of the node's own."""
         self._clips = [c for c in self._clips if c is not clip]
 
+    def put_clip_for(self, clip: Clip) -> None:
+        """Puts the clip that was written last where `clip`, one of the node's own, was, and takes that off."""
+        self._clips = [self._clips[-1] if c is clip else c for c in self._clips[:-1]]
+
     @classmethod
     def property_names(cls) -> Mapping[int, str]:
         """Property ids to their spelling on this node, including inherited properties."""

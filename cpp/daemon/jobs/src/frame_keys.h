@@ -4,11 +4,13 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
 #include <vector>
 
+#include "palladion/eval/loose_curves.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/exprnodes/package.h"
@@ -42,9 +44,15 @@ struct Shown {
 };
 Shown shown_by(const scene::FrameDescription&);
 
-// Each of `frames`, on as many threads as help. Nothing, with the reason, when one has no description.
+// Each of `frames`, on as many threads as help. Nothing, with the reason, when one has no description. The curves they draw
+// unresolved go to `loose`.
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>&,
-                                                  std::span<const std::int64_t> frames, const render::source::Blur&, ir::Diagnostics&);
+                                                  std::span<const std::int64_t> frames, const render::source::Blur&, ir::Diagnostics&,
+                                                  eval::LooseCurves& loose);
+void add_loose(const scene::FrameDescription&, std::int64_t frame, eval::LooseCurves& to);
+// What is said of them, once for each curve (PLOT_APPROXIMATE), over the frames of [first, end).
+void report_loose(const dl::PackageFrames&, const eval::LooseCurves&, ir::Diagnostics&, std::int64_t first = 0,
+                  std::int64_t end = std::numeric_limits<std::int64_t>::max());
 
 // What a video asks of its packages before one of their frames is drawn. A plan leaves it here for the chunks that follow
 // it and for the next plan.
@@ -68,6 +76,7 @@ std::string loop_only(const schema::ScenePackage&);
 
 struct PlannedFrames {
   std::vector<ir::Hash> keys;  // of every frame (Shown::key)
+  eval::LooseCurves loose;     // the curves they draw unresolved
   std::shared_ptr<const render::exprnodes::Package> formulas;  // render/source's formulas_of
 };
 using PackagePlan = std::shared_ptr<const PlannedFrames>;

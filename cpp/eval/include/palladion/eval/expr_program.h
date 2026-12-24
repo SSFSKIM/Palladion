@@ -74,6 +74,13 @@ class Program {
                                         std::uint32_t param_count, std::string& error,
                                         std::span<const NodeFacts> facts = {});
 
+  /// The program in two: `instant`, which reads no parameter, and `line`, which reads neither the time
+  /// nor `reads` of the caller's but `instant`'s outputs as its reads 0, 1, and so on. `line` at the
+  /// values `instant` has at a time and reads is this program there, bit for bit: they are all of the
+  /// instant that it depends on. (Defined in expr_program.cpp; both hold what this one does.)
+  struct Split;
+  Split split() const;
+
   std::size_t output_count() const { return outputs_.size(); }
   std::uint32_t param_count() const { return param_count_; }
 
@@ -107,6 +114,9 @@ class Program {
   friend class FormulaProgram;  // cpp/eval/src/formula_program.h
   friend class Formulas;  // cpp/eval/src/formulas.h
 
+  /// Drops the nodes not in `kept`, which holds what every node in it reads.
+  void keep(std::span<const char> kept);
+
   std::vector<Node> nodes_;                    // the live subgraph, topologically ordered
   std::vector<std::uint32_t> operands_;        // into nodes_
   std::vector<std::uint32_t> top_;             // the nodes evaluated outside every loop
@@ -115,6 +125,10 @@ class Program {
   std::vector<std::shared_ptr<const SampledTable>> tables_;  // what Sampled nodes read
   std::uint32_t loops_ = 0;
   std::uint32_t param_count_ = 0;
+};
+
+struct Program::Split {
+  Program instant, line;
 };
 
 }  // namespace palladion::eval
