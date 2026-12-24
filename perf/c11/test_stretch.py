@@ -134,3 +134,14 @@ def test_a_finished_files_frames_stand_beside_the_drawn_ones_of_the_same_number(
     for name in ("drawn", "halved", "file"):
         found = stretch.folder(tmp_path/"out"/name)
         assert sorted(found) == list(range(7, 16)) and all(np.abs(p-grey[k]).max() <= 1 for k, (p, _) in found.items()), name
+
+
+def test_the_page_says_what_the_stills_scored():
+    from statistics import mean
+    page, d = (stretch.HERE.parent/"stretch.md").read_text(), json.loads((stretch.HERE.parent/"stretch/lit-stills.json").read_text())
+    for scene in ("diorama", "gearbox", "classroom"):
+        old, new = ([v for k, v in stills.items() if k.startswith(scene)] for stills in (d["before"]["stills"], d["stills"]))
+        under = lambda v: sum(t["score"] < 9.75 for t in v["tiles"])
+        cells = [f"{mean(v['whole'] for v in old):.2f} → **{mean(v['whole'] for v in new):.2f}**", f"{min(v['worst'] for v in old):.2f} → **{min(v['tiles'][0]['score'] for v in new):.2f}**",
+                 f"{mean(v['under'] for v in old):.0f} → {mean(map(under, new)):.0f}", *(f"{mean(v['parts'][k] for v in old):.2f} → {mean(v['parts'][k] for v in new):.2f}" for k in ("edges", "others"))]
+        assert f"| `{scene}`, {len(new)} | " + " | ".join(cells) + " |" in page

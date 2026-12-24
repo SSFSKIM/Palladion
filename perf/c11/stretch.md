@@ -5,15 +5,18 @@ picture* ([the 3D picture's design](../../docs/doperpowers/specs/2026-12-24-c12-
 that of a tree: it draws a stretch of neighbouring frames as a finished video has them, blur and light and all, and holds them against
 the exact renderer's pictures of the same frames.
 
-**The light that is being built for 3D is there in one of three scenes, and far off in two.** Twelve paused frames, sharp, 480 by 270, against the exact ones. The floor's first value is 9.75:
+**The light that is being built for 3D is within the floor in two of four scenes, but for thin edges. In the other two polished metal and a dark room are still over it.** Paused frames, sharp, 480 by 270, against the exact ones, before and after
+the light learnt where the sky is hidden. The floor's first value is 9.75:
 
-| Four frames of each | Whole picture | Worst place | Places under 9.75 | Its edges alone | All but the edges |
+| Paused frames | Whole picture | Worst place | Places under 9.75, of 18 | Its edges alone | All but the edges |
 |---|---:|---:|---:|---:|---:|
-| `diorama` | 9.77 to 9.79 | 9.47 to 9.58 | 6 or 7 of 18 | 9.76 to 9.78 | 9.92 to 9.95 |
-| `gearbox` | 8.38 to 8.40 | 6.09 to 6.45 | 12 of 18 | 8.46 to 8.49 | 8.98 to 9.04 |
-| `classroom` | 7.99 to 8.09 | 5.83 to 6.85 | all 18 | 8.46 to 8.53 | 8.62 to 8.81 |
+| `diorama`, 4 | 9.77 → **9.81** | 9.47 → **9.62** | 6 → 6 | 9.77 → 9.81 | 9.94 → 9.97 |
+| `hub_gear`, 2 | **9.60** | **9.24** | 12 | 9.60 | 9.99 |
+| `gearbox`, 4 | 8.39 → **9.22** | 6.09 → **8.19** | 12 → 10 | 8.48 → 9.26 | 9.02 → 9.73 |
+| `classroom`, 4 | 8.06 → **8.46** | 5.83 → **6.54** | 18 → 18 | 8.48 → 8.76 | 8.74 → 9.13 |
 
-The branch `c5/surface-light` at 70b9ef0e7, not on `main` yet: what `main` draws has no shadow from the sky at all. The moving stretches with blur follow when the exact renderer has drawn them.
+Means of the frames, and the worst place of any. The branches `c5/surface-light` at 70b9ef0e7 and `c5/sky-key-views` at dfcfb2201, a trial head; neither is on `main`, which draws no shadow from the sky at all.
+The moving stretches with blur follow.
 
 ## The worst places, and who cures them
 
@@ -21,17 +24,17 @@ The branch `c5/surface-light` at 70b9ef0e7, not on `main` yet: what `main` draws
 
 | Score | Where, in frame 300 | What one sees | Cause | Cured by |
 |---:|---|---|---|---|
-| 6.3 | `gearbox`, the spare gear on the desk (357, 225) | brass without its dark sides, 17 to 21 codes too light | metal mirrors a sky that the gear itself hides | 3d-light, its sky branch |
-| 6.7 to 6.8 | `classroom`, the chairs in front (357 and 435, 225) | tubes that shine in a dark room | the same: the room hides that sky | 3d-light, its sky branch |
-| 6.8 to 7.1 | `classroom`, the blackboard and its wall (279 and 357, 135) | a grid of blotches, about 5 codes, on a surface of 5 to 25 | the sky's light is found for coarse blocks | 3d-light |
-| 7.7 | `gearbox`, the wheels behind the glass (201 and 279, 135) | bright and flat, no wheel darkens the next | the same as the spare gear, and polished rings mirror nothing near them | 3d-light: the sky branch, then reflections by ray |
-| 7.8 | `gearbox`, the foot and its shadow (279, 225) | the shadow too light, 9 to 11 codes | part the same; the rest is open | 3d-light |
+| 6.9 to 7.1 | `classroom`, the chairs in front (435 and 357, 225) | highlights that run on down the tubes, broken into dashes, and a second one that isn't there | polished metal takes the mean of what is hidden round about, and not whether the mirrored direction is open | 3d-light, rays along the mirrored direction |
+| 7.9 to 8.0 | `classroom`, the blackboard and its wall (357 and 279, 135) | a brighter rim on the board's right and lower edge, about 5 codes; inside it 1 to 2 | the sky's light is found for coarse blocks | 3d-light |
+| 8.4 to 8.8 | `gearbox`, the ring round the glass, the wheels and the ends of their axles (357, 201 and 279, 135) | grey where the exact picture is black | the same as the chairs | 3d-light, the same rays |
+| 9.2 to 9.4 | `hub_gear`, spokes and teeth | bright spokes a pixel wide come out as dashes | four places in a pixel | study 4 |
 | 9.6 | `diorama`, six places | nothing at normal size; edges when enlarged | four places in a pixel | study 4, for the places that need it |
 
-The causes are read from the difference picture and from what 3d-light knows of that commit; the last two of the first five are my reading. Every tile's score: [`lit-stills.json`](stretch/lit-stills.json).
+What the first cure did: the spare gear on `gearbox`'s desk went from 6.3 to 9.4, its foot's shadow from 7.8 to 9.4, and the board lost its blotches. The causes are read from the difference picture
+and from what 3d-light knows of its code. Every tile's score: [`lit-stills.json`](stretch/lit-stills.json).
 
 **Edges by themselves are at the limit, not over it.** With exact light and nothing else wrong, four places in a pixel leave the worst place of a paused frame at 9.66 to 9.70 (480 by 270; `classroom`, `diorama`, `gearbox`) and 9.75 (`kirchhoff`,
-1920 by 1080); eight places leave 9.80 to 9.89. The bright slivers that jump on `gearbox`'s rims while it turns are the hardest case known: 9.65 to 9.87, sharp, at 1080p.
+1920 by 1080); eight places leave 9.80 to 9.89. Bright lines a pixel wide on black are harder: `hub_gear` at 480 by 270, where nothing but edges is wrong, stands at 9.24 and 9.36. At 1080p its spokes are four times as wide. The bright slivers that jump on `gearbox`'s rims while it turns are the hardest case known: 9.65 to 9.87, sharp, at 1080p.
 "Its edges alone" in the first table is lower because metal that is too light is brightest at its edges.
 
 ## The two numbers
@@ -49,22 +52,26 @@ exact pictures show moving there.
 The design's first value was "the worst hundredth of a frame's pixels under 2" (OKLab times 100). One number can't do it: **at the size where each is
 just seen (9.75), kinds of error lie ten times apart.**
 
-| Just seen | Codes, RMS | Difference, worst hundredth | Its change from frame to frame |
-|---|---:|---:|---:|
-| Brightness that jumps once | 0.89 | 0.5 | 0.5 |
-| Brightness that flickers from frame to frame | 1.14 | 0.4 | 0.9 |
-| Blotches that stand on the screen | 1.23 | 1.1 | 0.1 |
-| Blotches that lie on the surface | 1.28 | 1.2 | 0.3 |
-| Grain that stands on the screen | 1.34 | 1.2 | 0.1 |
-| Grain that lies on the surface | 1.34 | 1.2 | 1.7 |
-| Blotches, new ones in every frame | 1.75 | 1.7 | 2.3 |
-| Grain, new in every frame | 1.94 | 1.7 | 2.5 |
-| Edges from four places in a pixel | 2.20 | 4.3 | 6.1 |
-| A shade that is off, on part of the surface | 2.44 | 1.3 | 1.3 |
+| Just seen | Codes, RMS | in the dark | in the finished file | Difference, worst hundredth | Its change from frame to frame |
+|---|---:|---:|---:|---:|---:|
+| Brightness that jumps once | 0.89 | 1.15 | 0.54 | 0.5 | 0.5 |
+| Brightness that flickers from frame to frame | 1.14 | 1.52 | 0.59 | 0.4 | 0.9 |
+| Blotches that stand on the screen | 1.23 | **0.34** | 1.30 | 1.1 | 0.1 |
+| Blotches that lie on the surface | 1.28 | **0.39** | 1.11 | 1.2 | 0.3 |
+| Grain that stands on the screen | 1.34 | 1.34 | 1.55 | 1.2 | 0.1 |
+| Grain that lies on the surface | 1.34 | 1.45 | 1.33 | 1.2 | 1.7 |
+| Blotches, new ones in every frame | 1.75 | 0.58 | 1.38 | 1.7 | 2.3 |
+| Grain, new in every frame | 1.94 | 2.03 | 1.53 | 1.7 | 2.5 |
+| Edges from four places in a pixel | 2.20 | 1.20 | 1.88 | 4.3 | 6.1 |
+| A shade that is off, on part of the surface | 2.44 | 0.86 | 1.87 | 1.3 | 1.3 |
 
 [`stretch_errors.py`](stretch_errors.py) makes them: a wide picture with soft shades and hard edges goes by at two pixels a frame, 60 frames a second, and each error is made
-larger until it is seen, by the eye at rest or going along, whichever sees it sooner.
+larger until it is seen, by the eye at rest or going along, whichever sees it sooner. *In the dark* the same picture lies between 4 and 30 codes and the room is dark, as somebody
+watches a film of a night scene (`--night`). *In the finished file* both go through the encoder of a finished video first (`--encoded`); the picture without any error then stands at 9.77.
 
+- **In a dark picture blotches are seen at a third of a code.** That is below one step of an 8-bit picture. So a dark room's light has to be right to about a quarter of what a bright one allows.
+- **The encoder alone brings this picture to 9.77, and the floor is 9.75.** So a finished video has little left for anything else. How it stands on real shots is measured next. It hides none of the kinds,
+  and noise that is new in every frame, just seen, more than doubles the file.
 - **What changes all over the picture at once is dearest:** a step in exposure or fill, or light taken from another view, is seen at half a unit.
 - **Noise that is new in every frame may be half as large again** as noise that stands still or lies on the surface, since the eye averages it.
 - **Edges cost little:** four places in a pixel are off by twice the "2" and just seen.
@@ -89,4 +96,4 @@ An exact stretch is good for a tree while the scene is the same, so the command 
 - One screen and one distance: 200 cd/m², a contrast of 1000, an office's light. 4K at twice the picture's height is easier, since a pixel is half as large to the eye; at once its height
   (65 inches from 0.8 m) a pixel is as large as here. The paused frames have a score of their own.
 - Two stretches of 24 frames at 480 by 270. Fine shadows and thin wires are coarser there than in a 1080p video of the same scene.
-- What the video's encoder adds is not in it: at 1080p the finished files of flat shots are 54 to 56 dB from the exact picture ([unseen shots](unseen-1.md)).
+- What the video's encoder adds to a real shot is not in it yet: at 1080p the finished files of flat shots are 54 to 56 dB from the exact picture ([unseen shots](unseen-1.md)).

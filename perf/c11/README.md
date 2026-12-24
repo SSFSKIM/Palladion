@@ -26,7 +26,8 @@ The thirteen shots were unseen when [the forty-seventh](unseen-1.md) was read. W
 **The pictures.** In flat shots 99.9% of the pixels are within 3 of 255 codes of
 the exact picture ([C9's comparison](../../docs/doperpowers/plans/2026-12-24-p1-c9-exact-renderer.md), six of the new
 authors' shots and an example), and in [every one of 264 pictures](renderer-quality.md) the present renderer is nearer to it than the one before.
-No 3D picture has been held against an exact one yet; C9 is doing it.
+3D is held against exact pictures since 2026-12-24, [as a viewer sees it](stretch.md): what `main` draws has no shadow from the sky and is
+plainly off where something hides it; with the light that is being built, two of four scenes differ at thin edges only and two still in polished metal.
 
 ## How far to trust it
 
