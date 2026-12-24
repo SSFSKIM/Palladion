@@ -1,0 +1,119 @@
+diff --git a/cpp/render/sky/tests/frames.h b/cpp/render/sky/tests/frames.h
+index c84e607a1..06f231343 100644
+--- a/cpp/render/sky/tests/frames.h
++++ b/cpp/render/sky/tests/frames.h
+@@ -3,6 +3,7 @@
+ #include <algorithm>
+ #include <chrono>
+ #include <cstdio>
++#include <cstdlib>
+ #include <functional>
+ #include <memory>
+ #include <mutex>
+@@ -48,6 +49,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
+     };
+   loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), "preview", [&](schema::PresetT& preset) {
+     auto& s = *preset.settings;
++    if (const char* view = std::getenv("PLD_VIEW")) s.view_transform = view;
+     s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? 180 : s.shutter_angle;
+     for (auto& line : preset.class_preferences)
+       if (line->node == kSkyLight || (!many && line->node == kKeyLight)) line->implementations = {ask.group};
+diff --git a/shaders/frame/CMakeLists.txt b/shaders/frame/CMakeLists.txt
+index edecbcad7..5c768cced 100644
+--- a/shaders/frame/CMakeLists.txt
++++ b/shaders/frame/CMakeLists.txt
+@@ -12,7 +12,13 @@ set(_pld_views
+   "AgX|cpp/render/frame/colour/agx.ocio|Linear Rec.709 (sRGB)|sRGB - Display|AgX"
+   "ACES 2.1|ocio://cg-config-v5.0.0_aces-v2.1_ocio-v2.6|Linear Rec.709 (sRGB)|sRGB - Display|ACES 2.0 - SDR 100 nits (Rec.709)"
+   "AgX film|cpp/render/frame/colour/agx.ocio|Linear Rec.709 (sRGB)|sRGB - Display|AgX film"
+-  "Khronos PBR Neutral|shaders/frame/pbr_neutral.slang|Linear Rec.709 (sRGB)|sRGB - Display|pbrNeutral")
++  "Khronos PBR Neutral|shaders/frame/pbr_neutral.slang|Linear Rec.709 (sRGB)|sRGB - Display|pbrNeutral"
++  "debug:radianceHigh|shaders/frame/debug/radianceHigh.slang|Linear Rec.709 (sRGB)|sRGB - Display|radianceHigh"
++  "debug:radianceLow|shaders/frame/debug/radianceLow.slang|Linear Rec.709 (sRGB)|sRGB - Display|radianceLow"
++  "debug:inkColour|shaders/frame/debug/inkColour.slang|Linear Rec.709 (sRGB)|sRGB - Display|inkColour"
++  "debug:inkAlpha|shaders/frame/debug/inkAlpha.slang|Linear Rec.709 (sRGB)|sRGB - Display|inkAlpha"
++  "debug:drawnLight|shaders/frame/debug/drawnLight.slang|Linear Rec.709 (sRGB)|sRGB - Display|drawnLight"
++  "debug:sceneShare|shaders/frame/debug/sceneShare.slang|Linear Rec.709 (sRGB)|sRGB - Display|sceneShare")
+ 
+ set(_gen "${CMAKE_CURRENT_BINARY_DIR}/generated")
+ set(_view_args "")
+diff --git a/shaders/frame/debug/drawnLight.slang b/shaders/frame/debug/drawnLight.slang
+new file mode 100644
+index 000000000..233676ccb
+--- /dev/null
++++ b/shaders/frame/debug/drawnLight.slang
+@@ -0,0 +1,4 @@
++// Spike c4-pq-looks, not for the engine. The display-referred light of the 3D pass, O' (closeRun), as the code of an 8-bit picture.
++float3 drawnLight(float3 x) {
++    return float3(0.0);
++}
+diff --git a/shaders/frame/debug/inkAlpha.slang b/shaders/frame/debug/inkAlpha.slang
+new file mode 100644
+index 000000000..3e7321fa6
+--- /dev/null
++++ b/shaders/frame/debug/inkAlpha.slang
+@@ -0,0 +1,4 @@
++// Spike c4-pq-looks, not for the engine. The overlay's alpha (closeRun), as the code of an 8-bit picture.
++float3 inkAlpha(float3 x) {
++    return float3(0.0);
++}
+diff --git a/shaders/frame/debug/inkColour.slang b/shaders/frame/debug/inkColour.slang
+new file mode 100644
+index 000000000..76c99f304
+--- /dev/null
++++ b/shaders/frame/debug/inkColour.slang
+@@ -0,0 +1,4 @@
++// Spike c4-pq-looks, not for the engine. The overlay's premultiplied colour (compose_step.slang's closeRun gives it), as the code of an 8-bit picture.
++float3 inkColour(float3 x) {
++    return float3(0.0);
++}
+diff --git a/shaders/frame/debug/radianceHigh.slang b/shaders/frame/debug/radianceHigh.slang
+new file mode 100644
+index 000000000..d3bb174bc
+--- /dev/null
++++ b/shaders/frame/debug/radianceHigh.slang
+@@ -0,0 +1,5 @@
++// Spike c4-pq-looks, not for the engine. The high byte of log2 of the scene's light, 16 bits over [2^-16, 2^16], as the code of an 8-bit picture.
++float3 radianceHigh(float3 x) {
++    const float3 v = floor(clamp((log2(max(x, float3(1.0 / 65536.0))) + 16.0) / 32.0, 0.0, 1.0) * 65535.0 + 0.5);
++    return floor(v / 256.0) / 255.0;
++}
+diff --git a/shaders/frame/debug/radianceLow.slang b/shaders/frame/debug/radianceLow.slang
+new file mode 100644
+index 000000000..f1d828dd1
+--- /dev/null
++++ b/shaders/frame/debug/radianceLow.slang
+@@ -0,0 +1,5 @@
++// Spike c4-pq-looks, not for the engine. The low byte of it, as the code of an 8-bit picture.
++float3 radianceLow(float3 x) {
++    const float3 v = floor(clamp((log2(max(x, float3(1.0 / 65536.0))) + 16.0) / 32.0, 0.0, 1.0) * 65535.0 + 0.5);
++    return (v - 256.0 * floor(v / 256.0)) / 255.0;
++}
+diff --git a/shaders/frame/debug/sceneShare.slang b/shaders/frame/debug/sceneShare.slang
+new file mode 100644
+index 000000000..f44843bf5
+--- /dev/null
++++ b/shaders/frame/debug/sceneShare.slang
+@@ -0,0 +1,4 @@
++// Spike c4-pq-looks, not for the engine. The scene light's weight W' (closeRun), as the code of an 8-bit picture.
++float3 sceneShare(float3 x) {
++    return float3(0.0);
++}
+diff --git a/shaders/regions/compose_step.slang b/shaders/regions/compose_step.slang
+index 6795502f7..042aebcdd 100644
+--- a/shaders/regions/compose_step.slang
++++ b/shaders/regions/compose_step.slang
+@@ -60,6 +60,13 @@ OverlayRec unpackOverlay(uint4 words) {
+ // An overlay may add light and cover nothing (coverage2d's `plus`): alpha 0 with a colour, or more colour than alpha. The
+ // sum then saturates at white. Without such light no sum is above one, so that the bound is only taken there.
+ float3 closeRun(float4 ow, float4 s, OverlayRec ov) {
++    // Spike c4-pq-looks: the parts of a pixel, each as its own 8-bit picture (shaders/frame/debug).
++    const uint part = g.flags >> 8 & 0xffu;
++    if (part >= 6u && part <= 7u) return ow.w > 0.0 ? toneMap(s.xyz / ow.w) : float3(0);
++    if (part == 8u) return srgbDecode(ov.o);
++    if (part == 9u) return srgbDecode(float3(ov.a));
++    if (part == 10u) return ow.xyz / s.w;
++    if (part == 11u) return srgbDecode(float3(ow.w / s.w));
+     if (ov.a == 1.0) return srgbDecode(ov.o);
+     float m = s.w;
+     float3 B = ow.xyz / m;
