@@ -130,7 +130,8 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   // The pieces that count, by cells over what the draw shows.
   const auto& pieces = f.form->pieces;
   std::vector<Bounds> all(pieces.begin(), pieces.end());
-  int shift = 4;
+  // Pictures of heights are alike everywhere: one cell for all.
+  int shift = std::ranges::all_of(pieces, [](const auto& p) { return p.shape == Shape::Picture; }) ? 16 : 4;
   const auto cells_over = [&](int s) {
     return std::array{int((*box)[0]) >> s, int((*box)[1]) >> s, int((*box)[2]) >> s, int((*box)[3]) >> s};
   };
