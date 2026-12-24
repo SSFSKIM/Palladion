@@ -173,7 +173,8 @@ std::vector<std::uint8_t> snapshot(const perf::w3d::Workload& scene, Shot shot, 
   return {fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()};
 }
 
-void compare_pixels(const frame::CpuFrame& expected, const frame::CpuFrame& actual) {
+// `most`: the steps of a code that may lie between them.
+void compare_pixels(const frame::CpuFrame& expected, const frame::CpuFrame& actual, U most = 0) {
   ASSERT_EQ(expected.rgba8.size(), count * 4);
   ASSERT_EQ(actual.rgba8.size(), expected.rgba8.size());
   ASSERT_EQ(expected.entity.size(), count);
@@ -183,10 +184,10 @@ void compare_pixels(const frame::CpuFrame& expected, const frame::CpuFrame& actu
     U delta = 0;
     for (U k = i * 4; k < i * 4 + 4; ++k)
       delta = std::max(delta, U(std::abs(int(expected.rgba8[k]) - int(actual.rgba8[k]))));
-    if (delta) ++changed;
+    if (delta > most) ++changed;
     worst = std::max(worst, delta);
     if (expected.entity[i] != actual.entity[i]) ++wrong_ids;
-    if (delta || expected.entity[i] != actual.entity[i]) first = std::min(first, i);
+    if (delta > most || expected.entity[i] != actual.entity[i]) first = std::min(first, i);
   }
   if (first != count) {
     ADD_FAILURE() << changed << " pixels differ, largest code delta " << worst << ", " << wrong_ids
@@ -757,8 +758,8 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
       ASSERT_EQ(split->span(), u.passes.size() - 1);
       const bool outer = focus == 0 || focus == steps - 1;
       for (auto stage : {breakdown::Opaque, breakdown::Build, breakdown::Report}) {
-        // A pass and its boundary; two passes where the opaque raster's addresses are written first.
-        const U each = 2 + (stage == breakdown::Opaque && d.deviceClass() == gpu::DeviceClass::VulkanCore);
+        // A pass and its boundary; two passes where the opaque raster's addresses are written first and films blended last.
+        const U each = 2 + (stage != breakdown::Report && d.deviceClass() == gpu::DeviceClass::VulkanCore);
         ASSERT_EQ(split->outer.ns[stage], each * (focus ? U(outer) : 2u));
         ASSERT_EQ(split->middle.ns[stage], each * (focus ? U(!outer) : steps - 2));
       }
@@ -1492,7 +1493,9 @@ void check_region_pools(gpu::Device& d, gpu::trace::TraceDevice* trace, bool emp
   if (trace) return;
   ASSERT_EQ(result.accepted.front(), result.accepted.back());
   ASSERT_EQ(result.accepted.front()[2], 112 * 112);
-  const Pools expected{9 * area, 0, area, 0, 0, 0, 0};
+  // Of nine fragments four have places of their own where a kernel shades.
+  const U pooled = d.deviceClass() == gpu::DeviceClass::VulkanCore ? 9 - abi::kNear : 9;
+  const Pools expected{pooled * area, 0, area, 0, 0, 0, 0};
   for (U k = 1; k + 1 < steps; ++k) ASSERT_EQ(result.accepted[k], expected);
 }
 
@@ -2490,7 +2493,7 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
         ASSERT_GT(r.demand[2], 0u);
         if (split) {
           ASSERT_EQ(r.attempts, 1u);
-          ASSERT_EQ(meter.stamps, (d.deviceClass() == gpu::DeviceClass::VulkanCore ? 12 : 10) * meter.views);  // two a pass
+          ASSERT_EQ(meter.stamps, (d.deviceClass() == gpu::DeviceClass::VulkanCore ? 14 : 10) * meter.views);  // two a pass
           for (auto name : {"opaque", "build", "resolve", "tail args", "tail"})
             ASSERT_TRUE(meter.ns.contains(name)) << name;
         }
@@ -2637,8 +2640,9 @@ void check_legacy() {
     Result control, actual, repeat;
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, control,
                                       Fold::Whole, Arithmetic::Default));
-    compare_pixels(expected, control);
-    if (::testing::Test::HasFailure()) return;  // no attribution is possible without an exact control
+    // Where a see-through fragment keeps its colour in 32 bits, a code can fall on the other side of a step.
+    compare_pixels(expected, control, d->deviceClass() == gpu::DeviceClass::VulkanCore ? 1 : 0);
+    if (::testing::Test::HasFailure()) return;  // no attribution is possible without such a control
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, actual));
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, repeat));
     compare_pixels(actual, repeat);
