@@ -1358,6 +1358,13 @@ def draw(node: Node, captured: Captured) -> int:
     return own + len(node.drawings)
 
 
+def undraw(node: Node) -> None:
+    """Takes the last of the outlines that were given to `node` (`draw`)."""
+    node.drawings = node.drawings[:-1]
+    if not node.drawings and own_drawing(node) == 1:
+        node._props.pop(P.Choice, None)
+
+
 def redrawn(node: Node) -> bool:
     """Whether the node ends the film with another outline than the one it was made with."""
     if not getattr(node, "drawings", ()):

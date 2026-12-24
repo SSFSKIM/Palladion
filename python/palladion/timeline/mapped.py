@@ -736,6 +736,9 @@ class _Before:
         core = self.compiler.core
         copy = top.copy(keep_clip=lambda c: c.prop is not Node.visible and not self._after(c.interval))
         copy.visible = False
+        for n in _subtree(copy):  # the outlines it is yet to take, the last of them, are not drawn here
+            while getattr(n, "drawings", ()) and self._after(n.drawings[-1].during):
+                N.undraw(n)
         pairs = list(zip(_subtree(top), _subtree(copy), strict=True))
         within = {id(old): new for old, new in pairs}
         self.copies.update(within)

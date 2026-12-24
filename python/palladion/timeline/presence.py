@@ -1420,6 +1420,8 @@ class PresenceMixin:
             item = ev.item
             self.current = item
             step = self._step_at(ev, 0, "placement")
+            if prop == "choice":  # asked for by what reads the object at one instant (`mapped._Before`)
+                self.item_of[id(step)] = item
             held = (v, 0.0) if two else v
             n.tween(prop, start=held, to=held, during=step, site=item.site)
             current = v

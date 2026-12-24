@@ -515,6 +515,7 @@ class Shapes:
                         setattr(d, role, replace(e, choice=self.drawing(e.node, shape.item)))
             c.tween(shape.progress, "value", start=(0.0, 0.0), to=(1.0, 0.0), during=shape.clock)
             self._way(shape)
+            self._points(shape)
             for pair in shape.pairs:
                 if shape.by._repaints or not pair.own:
                     self._paint(shape, pair)
@@ -715,6 +716,18 @@ class Shapes:
             d = pair.captured
             setattr(d, role, replace(getattr(d, role), move=tuple(sign * x for x in apart)))
         return held, known[1] is not None
+
+    def _points(self, shape: Shape) -> None:
+        """An end that is a point lies in the middle of what its object draws itself, without what this change draws in it."""
+        for pair in shape.pairs:
+            for role in ("source", "target"):
+                e, end = getattr(pair, role), getattr(pair.captured, role)
+                if not end.point or end.node is None:
+                    continue
+                its = [(e.handle, end.node)]
+                at = self._middle_known(its, shape.item) or self._middle(its, shape.item, False)
+                setattr(pair.captured, role, replace(
+                    end, node=None, move=tuple(m - x for m, x in zip(end.move or (0.0, 0.0), at, strict=True))))
 
     def _middle(self, leaves, item, captured: bool) -> tuple:
         out = []
