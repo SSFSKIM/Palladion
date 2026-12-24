@@ -95,7 +95,8 @@ class Morphing(ManimAnimation):
     # -- what a subclass says --------------------------------------------------------
     def _families(self, tree) -> list[tuple[End, End]]:
         """The aligned pairs (source end, target end), in Manim's order; `tree(handle)`: a family as this animation finds it."""
-        return align(tree(self.mobject), tree(self.target_mobject), type(self).__name__)
+        self._aligned = tree(self.target_mobject)
+        return align(tree(self.mobject), self._aligned, type(self).__name__)
 
     def _drawn_by(self):
         """The handle that draws the change: the one on the screen afterwards."""
@@ -149,13 +150,13 @@ class Morphing(ManimAnimation):
     def _plan_as(self, compiler, item) -> None:
         """Gives the nodes their drawings, for the timeline's `item`: this animation, or the one that holds it."""
         what = type(item).__name__
-        self._aligned = None  # the object's family, aligned, where what comes after finds it so (a `Transform`)
+        self._aligned = None  # the family of what draws it, aligned, where what comes after finds it so
         ends = self._families(lambda h: compiler.shapes.tree(item, h, what, item.site))
         self._check_ends(compiler, item, ends)
         beside = not self._stays and compiler.shapes.beside(item)
         self._shape = compiler.shapes.plan(
             item, self, ends, stays=self._stays, drawer="source" if self._stays or beside else "target",
-            handle=self.mobject if beside else self._drawn_by(), tree=self._aligned)
+            handle=self.mobject if beside else self._drawn_by(), tree=None if beside else self._aligned)
 
     def _check_ends(self, compiler, item, ends) -> None:
         for pair in ends:

@@ -99,9 +99,11 @@ class Transform(Morphing):
     later lines name, move and colour. The target never comes on screen (use ReplacementTransform for that).
 
     Its place goes to the target's, as `.animate.shift` would take it there: what else moves it meanwhile adds, so with a
-    `shift` beside it, or a value it follows, it ends at the target's place and that much further. It turns, grows, fades
-    and takes a colour from other plays while it changes. One that begins while another of the same object still runs
-    goes on from the shape it has then.
+    `shift` beside it, or in a group that moves, it ends at the target's place and that much further. What places it by a
+    value goes on doing so: a label that an updater or `always.next_to` holds at a dot changes its shape at the dot, and
+    only along an axis that the value leaves alone does it go to the target's place. It turns, grows, fades and takes a
+    colour from other plays while it changes. One that begins while another of the same object still runs goes on from the
+    shape it has then.
 
     Where the target has more parts, `mobject[i]` and `len(mobject)` stay what they were: what is added belongs to the
     part it grew out of, and moves and is coloured with it. Where it has fewer, the parts left over end as nothing.

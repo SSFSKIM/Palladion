@@ -208,6 +208,7 @@ class Lens:
         if not affected and not redrawn:
             return
 
+        made = compiler.shapes.made if redrawn else lambda n: n
         candidates, consumers, points = {}, {}, {}
         frames = compiler.model_frames() or {}
         paints = (PropertyId.FillOpacity, PropertyId.StrokeOpacity, PropertyId.StrokeWidth,
@@ -227,7 +228,7 @@ class Lens:
                 if read.drawing is not None:
                     continue  # a change of shape's, taken once as it begins
                 consumers.setdefault(id(read.node), []).append((node, item))
-                if read.channel == "world" and all(n is not read.node for n in _above(node)) and (
+                if read.channel == "world" and all(made(n) is not read.node for n in _above(node)) and (
                         play := redrawn.get(id(read.node))) is not None and item is not play and not before(item, play):
                     points[id(node), id(play)] = node, read.node, play
                 paint = read.channel == "property" and read.property in paints

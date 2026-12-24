@@ -523,6 +523,7 @@ class ScriptState:
         self._schedule: list = []  # (the play, the item) of each updater item, in order
         self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
         self.worn: set[int] = set()  # ids of the sources whose shadow is a copy of their target
+        self._inside: dict[int, object] = {}  # id(a part of such a source) -> the source, whose shadow has other parts
         self.redrawn: set[int] = set()  # ids of what a play gave another outline, so that its node stands otherwise than its shadow's
         self.plays = 0  # the plays applied
         self.line = 0  # where the last one stands in the order the script made things (`making_order`)
@@ -898,6 +899,8 @@ class ScriptState:
             for leaf in unit:
                 leaf.held = self._held(leaf, holds, order)
                 self._fits_now(leaf, waiting)
+                if self._inside and leaf.decision.kind != _NOOP:
+                    self._apart_from_its_whole(leaf.item)
             if len(unit) > 1 and self._from_one_start(unit, writing):
                 continue
             for leaf in unit:
@@ -1810,6 +1813,17 @@ class ScriptState:
             self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
                                                     f"({type(e).__name__}: {e})")
 
+    def _apart_from_its_whole(self, item) -> None:
+        """An edit of a part alone, of what a play gave a form of other parts: which of these it moves or paints is known to
+        the build, so a read of the whole is not answered here from then on."""
+        from palladion.mobject.membership import reachable
+
+        its = {id(x) for h in _touched(item) for x in reachable([h])}
+        for whole in {id(w): w for k in its if (w := self._inside.get(k)) is not None and id(w) not in its}.values():
+            self._mark(whole, _Unknown(item, f"acts on a part of {whole!r} alone, whose parts are not those it was made with "
+                                             "since a play gave it another form", _PAINT if _paints_only(item) else None,
+                                       remedy=f"Read {whole!r} before that line, or act on the whole of it. "))
+
     def inner(self, h, node):
         """The shadow of `node`, one of the gradient of `h`'s."""
         from palladion.paint.node import alike, nodes_of
@@ -1880,6 +1894,7 @@ class ScriptState:
         follows = type(item).__name__ == "Follows"
         for h, now in pairs:
             new = made[id(now)]
+            self._inside.pop(id(h), None)
             if not follows:
                 self.redrawn.add(id(h))
             lost = self._wears(h, new, item)
@@ -1948,6 +1963,7 @@ class ScriptState:
                               f"they were: read {target!r}")
         for real in reachable([source])[1:]:
             self._mark(real, mark)
+            self._inside[id(real)] = source
         self._mark_above(source, mark)
         self.unknown.pop(id(source), None)  # what an earlier play left unknown of it is overwritten
         self._mark(source, _Unknown(item, f"leaves {source!r} wearing {target!r}'s points aligned to its own, which "

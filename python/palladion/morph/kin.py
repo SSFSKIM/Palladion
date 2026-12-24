@@ -28,7 +28,8 @@ class TransformFromCopy(Morphing):
 
     def _families(self, tree):
         # Manim aligns the target (its subject) with a copy of the source
-        return [(s, t) for t, s in align(tree(self.target_mobject), tree(self.mobject), type(self).__name__)]
+        self._aligned = tree(self.target_mobject)
+        return [(s, t) for t, s in align(self._aligned, tree(self.mobject), type(self).__name__)]
 
     def replaces(self):
         return []

@@ -3794,6 +3794,8 @@ def _play_moves(item, node, prop):
     from palladion.ir.schema_fb import ExprType as Type
 
     try:
+        if prop == "translation" and getattr(item, "_stays", False) and getattr(item, "_shape", None) is not None:
+            return item._shape.goes(node)  # a `Transform`, whose way there is written once every clip is
         changes = [c for c in item.changes() if c.node is node and c.prop == prop]
     except Exception:  # noqa: BLE001  unread: every component taken as moved
         return None

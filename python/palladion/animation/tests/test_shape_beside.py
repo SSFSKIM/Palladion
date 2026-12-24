@@ -11,6 +11,7 @@ from palladion.core.scene import SceneInvalid
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 
+from .golden import written
 from .ink import corners, ink, run
 from .test_transform_typeset_build import daemon, release  # noqa: F401
 
@@ -72,8 +73,6 @@ def test_a_graph_with_a_pole_becomes_what_it_is_told_to(film, f) -> None:
 
 # -- what a compile costs --------------------------------------------------------------------------
 def test_a_change_after_a_move_costs_as_many_reads_as_it_has_parts() -> None:
-    from palladion.animation.tests.golden import written
-
     def size(n) -> int:
         s = P.Scene(fps=10)
         a, b = (P.VGroup(*(make(.1 * k) for k in range(n))) for make in (sq, ci))
@@ -86,7 +85,6 @@ def test_a_change_after_a_move_costs_as_many_reads_as_it_has_parts() -> None:
 
 
 def test_one_change_after_another_looks_at_what_overlaps_it_alone(monkeypatch) -> None:
-    from palladion.animation.tests.golden import written
     from palladion.timeline import shapes
 
     asked = []
@@ -269,13 +267,13 @@ def warp(m):
     lambda a, b: (P.ApplyComplexFunction(lambda z: z * z, b), P.ReplacementTransform(a, b)),
     lambda a, b: (P.Sequential(P.Wait(.4), warp(b)), P.ReplacementTransform(a, b)),
 ))
-def test_a_warp_beside_a_change_of_shape_is_refused_by_name(film, make) -> None:
+def test_a_warp_beside_a_change_of_shape_is_refused_by_name(make) -> None:
     s, a, b = P.Scene(fps=10), sq(-2.), ci(2., 1., 1.)
     s.add(a)
-    with pytest.raises((DiagnosticError, NotImplementedError, SceneInvalid, ValueError)) as why:
+    with pytest.raises(DiagnosticError, match="test_shape_beside.py") as why:
         s.play(*make(a, b))
-        film(s)
-    assert "shape" in str(why.value) and "test_shape_beside.py" in str(why.value) + str(getattr(why.value, "site", ""))
+        written(s)
+    assert why.value.code == "MANIM_FORM_UNSUPPORTED"
 
 
 # -- one part ---------------------------------------------------------------------------------------
@@ -344,22 +342,37 @@ def _drop(ev) -> float:
 
 
 # -- by name, or as said ---------------------------------------------------------------------------
-def test_two_changes_of_one_object_at_once_are_refused(film) -> None:
+def test_two_changes_of_one_object_at_once_are_refused() -> None:
     for order in (0, 1):
         s, a = P.Scene(fps=10), sq(-2.)
         s.add(a)
         its = [P.Transform(a, ci(0.)), P.ReplacementTransform(a, ci(2.))]
-        with pytest.raises((DiagnosticError, NotImplementedError, SceneInvalid)) as why:
+        with pytest.raises(DiagnosticError, match="both change the shape"):
             s.play(*its[::-1] if order else its)
-            film(s)
-        assert "both change the shape" in str(why.value)
+            written(s)
 
 
-def test_an_object_goes_the_way_its_updater_leaves_open(film) -> None:
+def test_an_object_that_a_value_places_changes_its_shape_there(film) -> None:
+    v = P.ValueTracker(0.)
+    s, a, dot = P.Scene(fps=10), sq(0.), P.Dot()
+    dot.add_updater(lambda m: m.move_to((v.get_value(), 0., 0.)))
+    a.always.next_to(dot, P.UP, buff=.1)
+    s.add(a, dot)
+    s.play(P.Transform(a, ci(2., 1.)), v.animate.set_value(1.), run_time=.5)
+    ev = film(s)
+    (got,) = boxes(ev, last(ev), a)
+    assert np.allclose(got[[0, 2]], [.5, 1.5], atol=1e-3) and abs(got[1] - .18) < 1e-3, got
+
+
+@pytest.mark.parametrize("y", (0., 1.))
+def test_and_a_way_that_its_updater_would_drop_is_refused(film, y) -> None:
     s, a, v = P.Scene(fps=10), sq(0.), P.ValueTracker(0.)
     s.add(a)
     a.add_updater(lambda m: m.set_x(v.get_value()))
-    s.play(P.Transform(a, ci(2., 1.)), v.animate.set_value(1.), run_time=.5)
+    s.play(P.Transform(a, ci(2., y)), v.animate.set_value(1.), run_time=.5)
+    if y:
+        with pytest.raises(Exception, match="passes its y through unchanged"):
+            written(s)
+        return
     ev = film(s)
-    (got,) = boxes(ev, last(ev))
-    assert np.allclose(got, [.5, .5, 1.5, 1.5], atol=1e-3), got
+    assert np.allclose(boxes(ev, last(ev)), [[.5, -.5, 1.5, .5]], atol=1e-3)
