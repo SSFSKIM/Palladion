@@ -884,7 +884,7 @@ class Shapes:
                     base = base if isinstance(base, tuple) else (base,)
                     if any(isinstance(x, Expr) for x in base):
                         return None
-                    if n.clips(prop) and c.held(n, prop, at=item, alongside=beside) != tuple(map(float, base)):
+                    if n.clips(prop) and self._held(n, prop, item, beside) != tuple(map(float, base)):
                         return None
                 n = n.parent
             try:
@@ -952,7 +952,7 @@ class Shapes:
         c, item = self.compiler, shape.item
 
         def value(n, prop) -> tuple:
-            return c.held(n, prop, at=item) or tuple(n.read(prop, k, captured=True) for k in range(getattr(type(n), prop).components))
+            return self._held(n, prop, item) or tuple(n.read(prop, k, captured=True) for k in range(getattr(type(n), prop).components))
 
         for part in gradients.PARTS:
             sides = [None if role == own else leaf_of(e) or self._drawn(e, f"{part}_color", 3, item)[0]
@@ -967,7 +967,7 @@ class Shapes:
                 if not pair.own:
                     self._begin(shape, n, prop, known[0], at[0])
                 elif None in at and not live:
-                    known[at.index(None)] = c.held(n, prop, at=item)
+                    known[at.index(None)] = self._held(n, prop, item)
                 if known[0] is not None and known[0] == known[1]:
                     continue
 
@@ -987,6 +987,13 @@ class Shapes:
         self._begins.add(id(step))
         node.progress(prop, lambda p, *cur: value, during=step, site=shape.item.site)
 
+    def _held(self, node, prop: str, item, beside: tuple = ()) -> tuple | None:
+        """What `node`'s `prop` is as `item` begins, where that is a number known here: what an updater leaves is not,
+        whose steps are written after this."""
+        c = self.compiler
+        stepped = (id(node), prop) in c.__dict__.get("_stepped", ())
+        return None if stepped else c.held(node, prop, at=item, alongside=beside)
+
     def _drawn(self, end, prop: str, k: int, item) -> tuple:
         """`(value, number)`: an end's `prop` as the change begins, a number or a read held from there, and the number
         where it is known."""
@@ -997,14 +1004,14 @@ class Shapes:
             v = style_of(end.handle)[prop]
             v = tuple(map(float, v)) if isinstance(v, tuple) else (float(v),)
             return v, v
-        number = self.compiler.held(node, prop, at=item)
+        number = self._held(node, prop, item)
         return number or tuple(node.read(prop, i, captured=True) for i in range(k)), number
 
     def _shown(self, node, item) -> dict:
         """What `node`'s opacity and its owners' come to as `item` begins: `node id -> number or read`, those of 1 left out."""
         out, c = {}, self.compiler
         while node is not None and node is not c.core.root and node.type_name != "Scene":
-            held = c.held(node, "opacity", at=item)
+            held = self._held(node, "opacity", item)
             if held != (1.0,):
                 out[id(node)] = held[0] if held is not None else node.read("opacity", captured=True)
             node = node.parent
