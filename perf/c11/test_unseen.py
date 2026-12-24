@@ -81,6 +81,10 @@ def test_the_newest_landings_tables_go_by_the_first_video_and_leave_out_what_was
     now = dict(shots=shots, sizes={small: dict(a=row(3., 1., 1.), b=row(7., 5., 5.)), large: dict(a=row(9., 8., 8.))})
     unseen.settle(now, small, [dict(sizes={small: dict(a=row(4., 1., 1.05))})])
     assert now["sizes"][small]["a"]["firsts"] == [3., 4.]
+    beside = row(9., 1., 1.)
+    beside["first"]["others"] = 2.5
+    unseen.settle(now, small, [dict(sizes={small: dict(a=row(4., 1., 1.05))}), dict(sizes={small: dict(a=beside)})])
+    assert now["sizes"][small]["a"]["firsts"] == [3., 4.] and now["sizes"][small]["a"]["disturbed"] == [9.]
     lines = unseen.landings(before, now, dict(shots=dict(b=shots["b"]), sizes={small: dict(b=row(2., 1., 1.))}))
     assert "| science | 10 | 8.0 | **10.5** | 6.0 | 5.5 | – | – |" in lines  # 4K has one of the two: no figure of the family's
     assert lines[-2:] == ["| `a` | 4.0 | **3.5** | 1.0 | has none | 9.0 | 8.0 |", "| `b` | 4.0 | **7.0** | 5.0 | 2.0 | – | – |"]
@@ -236,9 +240,9 @@ def test_the_forty_eighths_page_says_what_its_records_hold():
 
 
 def test_the_confidence_page_says_how_far_the_unseen_shots_spread():
-    first, later = (json.loads((unseen.SETS/"1"/f"{n}.json").read_text()) for n in ("reading", "reading-48"))
+    first, later, newest = (json.loads((unseen.SETS/"1"/f"{n}.json").read_text()) for n in ("reading", "reading-48", "reading-49"))
     raw = unseen.SETS.with_name("confidence.md").read_text()
-    assert "\n".join(unseen.spread(later)) in raw
+    assert "\n".join(unseen.spread(newest)) in raw
     small = unseen.score(first, "1920x1080")
     off = [small[f]["seconds"]/float(unseen.AIMS[f]["library"]) for f in ("mathematics", "science", "illustrated film")]
     assert f"took {min(off):.0f} to {max(off):.0f} times what our library's shots" in " ".join(raw.split())
@@ -251,13 +255,11 @@ def test_the_confidence_page_says_how_far_the_unseen_shots_spread():
 
 def test_the_first_time_is_told_from_the_later_ones():
     records = [json.loads((unseen.SETS/"1"/f"{n}.json").read_text()) for n in ("reading", "reading-48")]
-    lines, pages = unseen.firsts(*records), {n: " ".join(unseen.SETS.with_name(n).read_text().replace("**", "").split()) for n in ("unseen-1-48.md", "unseen-1.md", "README.md", "confidence.md")}
+    lines, pages = unseen.firsts(*records), {n: " ".join(unseen.SETS.with_name(n).read_text().replace("**", "").split()) for n in ("unseen-1-48.md", "unseen-1.md")}
     assert "\n".join(lines) in unseen.SETS.with_name("unseen-1-48.md").read_text()
     maths, science, solid, film = ([c.strip() for c in line.split("|")[2:-1]] for line in lines)
     assert f"takes {maths[2]} s for five minutes of mathematics, not {maths[3]}, and {science[2]} for science, {solid[2]} for 3D and {film[2]} for the film" in pages["unseen-1-48.md"]
     assert f"mathematics {maths[0]} s and not {maths[1]}, of science {science[0]}; the film the same" in pages["unseen-1.md"]
-    assert f"mathematics | {maths[2]}, made again {maths[3]} |" in pages["README.md"] and f"3D | {solid[2]}, again {solid[3]}; again" in pages["README.md"]
-    assert f"mathematics {maths[2]} s, then {maths[3]}; 3D {solid[2]}, then {solid[3]}" in pages["confidence.md"]
     rows = records[1]["sizes"]["1920x1080"]
     longer = lambda n: (unseen.newly(rows[n]), sum(m["seconds"] for m in rows[n]["masters"])/2)
     assert "`ivt` ({:.1f} s, then {:.1f})".format(*longer("ivt")) in pages["unseen-1-48.md"] and "`fourier` ({:.1f}, {:.1f})".format(*longer("fourier")) in pages["unseen-1-48.md"]

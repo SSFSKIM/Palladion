@@ -315,7 +315,8 @@ def score(record, size):
 
 def settle(record, size, passes):
     """Where two passes over a shot are more than a tenth apart it is read twice more, and stands with the second quickest of the four.
-    `passes` is every other reading of that size on the same host and tree; the record keeps the seconds of each."""
+    `passes` is every other reading of that size on the same host and tree; the record keeps the seconds of each. A first video during which
+    others kept a processor or more busy is told apart as disturbed."""
     for name in record["shots"]:
         rows = sorted((r["sizes"][size][name] for r in passes+[record] if len(r["sizes"][size].get(name, {}).get("masters", ())) == 2), key=five_minutes)
         if rows:
@@ -323,8 +324,10 @@ def settle(record, size, passes):
             if max(found[0], found[-1]) > 1.1*min(found[0], found[-1]):
                 require(len(found) == 4, f"{name}: {found} don't agree")
                 record["sizes"][size][name] = rows[1]
-            if len(new := sorted(r["first"]["seconds"] for r in rows if "first" in r)) > 1:
-                record["sizes"][size][name]["firsts"] = new
+            timed = [r["first"] for r in rows if "first" in r]
+            quiet = [f for f in timed if f.get("others", 0) < 1] or timed  # it describes every frame twice, so a neighbour's work on the processors shows
+            if timed and (len(timed) > 1 or quiet != timed):
+                record["sizes"][size][name].update(firsts=sorted(f["seconds"] for f in quiet), disturbed=sorted(f["seconds"] for f in timed if f not in quiet))
             record.setdefault("passes", {})[name] = found
 
 
@@ -394,13 +397,13 @@ def families(record):
 
 
 def spread(record, size="1920x1080"):
-    """confidence.md's: how far a family's figure hangs on which shots are in it."""
+    """confidence.md's: how far a family's figure hangs on which shots are in it, by first videos."""
     out = ["| Seconds for five minutes | All its shots | Its quickest shot | Its slowest | Without any one of them |", "|---|---:|---:|---:|---:|"]
-    five = lambda rows: 18000*sum(mean(m["seconds"] for m in r["masters"]) for r in rows)/sum(r["masters"][0]["frames"] for r in rows)
+    five = lambda rows: 18000*sum(map(newly, rows))/sum(r["masters"][0]["frames"] for r in rows)
     for family in AIMS:
         rows = [r for n, r in record["sizes"][size].items() if record["shots"][n]["family"] == family and five_minutes(r)]
         if len(rows) > 1:
-            each, less = sorted(map(five_minutes, rows)), sorted(five([r for r in rows if r is not one]) for one in rows)
+            each, less = sorted(five([r]) for r in rows), sorted(five([r for r in rows if r is not one]) for one in rows)
             out.append(f"| {family}, {len(rows)} shots | {five(rows):.0f} | {each[0]:.0f} | {each[-1]:.0f} | {less[0]:.0f} to {less[-1]:.0f} |")
     return out
 

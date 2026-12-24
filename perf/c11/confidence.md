@@ -6,11 +6,11 @@ leaving out one shot of a family's four moves that family's figure by up to a fa
 
 | Seconds for five minutes | All its shots | Its quickest shot | Its slowest | Without any one of them |
 |---|---:|---:|---:|---:|
-| mathematics, 4 shots | 32 | 10 | 89 | 14 to 40 |
-| science, 4 shots | 61 | 11 | 107 | 45 to 75 |
-| 3D with light, 4 shots | 220 | 132 | 389 | 164 to 249 |
+| mathematics, 4 shots | 37 | 11 | 83 | 22 to 46 |
+| science, 4 shots | 56 | 14 | 97 | 41 to 68 |
+| 3D with light, 4 shots | 229 | 147 | 399 | 173 to 257 |
 
-The [forty-eighth landing's reading](unseen-1-48.md) at 1080p, as delivered. So these figures tell a miss by three times from a
+The [forty-ninth landing's reading](unseen-1-49.md) at 1080p, each scene's first video, with 3D's blur. So these figures tell a miss by three times from a
 hit, and can't tell one by a fifth. For somebody who makes one video the range says more than the sum. The illustrated film is one film and has no
 range at all.
 
@@ -19,7 +19,7 @@ range at all.
 | From | To | Does it carry? |
 |---|---|---|
 | a video | the same video again, host and tree unchanged | Within 4% one right after the other, but for one pair 7% apart. Between passes ten of twelve shots agree within a tenth and [two were 38 and 40% apart](unseen-1.md#how-it-was-read), so a figure that a decision hangs on is read twice |
-| a later video of a scene | the first one, which is what somebody gets | No: [five minutes of mathematics 62 s, then 32; 3D 256, then 220](unseen-1-48.md#the-first-time-takes-longer-and-it-is-what-one-gets) |
+| a later video of a scene | the first one, which is what somebody gets | No: [five minutes of mathematics 37 s, then 22; 3D 229, then 210](unseen-1-49.md). [Why](unseen-1-48.md#the-first-time-takes-longer-and-it-is-what-one-gets) |
 | a shot | the same shot after all the others, in one daemon | Ten of thirteen within a tenth, [two are 12 and 14% slower](unseen-1-48.md#shot-by-shot). A shot in 3D right after a heavier one takes [half as long again](used-daemon.md) |
 | shots we tuned on | shots we didn't | Mostly: [4.2 times as fast against 3.3](renderer-transfer.md) |
 | our library | a new author's scene | No: [2 to 16 times off](unseen-1.md) |
@@ -35,8 +35,8 @@ range at all.
 
 - **Narrated shots by new authors, and a second maker.** All thirteen are silent and written by one model. [The second set](unseen.md#from-the-second-set-on)
   has words and two makers.
-- **3D with real shadows and lamps.** The first set's authors baked their light or went without.
-- **Whether a 3D picture is right in motion.** Fourteen paused frames of four lit scenes [are scored against exact ones](stretch.md); stretches with blur follow.
+- **The time of 3D with real shadows and lamps.** The first set's authors baked their light or went without, and the shadows come with the fiftieth.
+- **Whether a 3D picture is right in every kind of scene.** Fourteen paused frames of four lit scenes and two moving stretches [are scored against exact ones](stretch.md), at 480 by 270.
 - **Characters that act, and video cuts from generative models.** The library has none.
 - **Other machines.** All of it is one kind of GPU, an NVIDIA L4 with 16 processors. Of a Mac there is [one shot](metal/README.md), on the renderer before this one.
 - **Whether people see a difference.** For 3D [a model of the eye](stretch.md) says so now; no person has been asked, and the flat shots' figures are distances alone.

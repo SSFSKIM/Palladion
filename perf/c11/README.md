@@ -2,14 +2,14 @@
 
 C11's record: what was timed and compared, on which scenes, and how far it carries.
 
-**What somebody gets on one NVIDIA L4 at 1080p.** On the forty-eighth landing (2026-12-24), unless a row says another:
+**What somebody gets on one NVIDIA L4 at 1080p.** On the forty-ninth landing (2026-12-25), unless a row says another:
 
 | | Seconds | Measured on |
 |---|---:|---|
-| Five minutes of a new author's mathematics | 62, made again 32 | [four shots](unseen-1-48.md) |
-| of their science | 73, again 61 | four |
-| of their 3D | 256, again 220; again without motion blur 84 | four |
-| of their illustrated film | 490, again 475; again without motion blur 208 | one film |
+| Five minutes of a new author's mathematics | 37, made again 22 | [four shots](unseen-1-49.md) |
+| of their science | 56, again 45 | four |
+| of their 3D | 229, again 210; again without motion blur 82 | four, their light baked |
+| of their illustrated film | 479, again 470; again without motion blur 208 | one film |
 | Five minutes of our own library's mathematics, science, 3D and film | 7.5, 10.3, 16 to 31, 28 | [its shots](library/README.md) on the forty-seventh, whose 3D had neither blur nor lamps |
 | An edit, until its picture is there, on the forty-seventh | 0.1 to 0.3 | [three scenes](edit-during-master.md), medians |
 | the same while a film is being made | 0.1 to 0.5, the slowest of 120 0.9 | the same, beside three films |
@@ -31,7 +31,7 @@ plainly off where something hides it; with the light that is being built, two of
 
 **What it can show.** Thirteen new authors wanted eight things that the library didn't have on the forty-seventh, first of all lamps that cast shadows, then
 gradients ([their notes](unseen/1/notes.md)). A figure holds for the picture that its shots hold: the four 3D shots above bake their light into thousands of
-coloured meshes, so 256 s is no figure for lit 3D. [Each aim names its level](../../docs/doperpowers/specs/2026-12-11-below-package-design.md), and from the second set on each figure does. And [how many things of a kind](counts.md) can move while a video is still made within its aim: thousands of shapes, letters or solid objects, but not four see-through films.
+coloured meshes, so 229 s is no figure for lit 3D. [Each aim names its level](../../docs/doperpowers/specs/2026-12-11-below-package-design.md), and from the second set on each figure does. And [how many things of a kind](counts.md) can move while a video is still made within its aim: thousands of shapes, letters or solid objects, but not four see-through films.
 
 ## How far to trust it
 
@@ -44,7 +44,7 @@ kind of figure carries](confidence.md) has the rest, and what nothing here cover
 | Kind | Question | Page |
 |---|---|---|
 | **Scenes by new authors** | What does somebody get whose scene nobody here has seen? | [thirteen shots on the forty-seventh](unseen-1.md), [how such a set is drawn, written and read](unseen.md) |
-| | What did a landing change for them, once they were known? | [the same on the forty-eighth](unseen-1-48.md) |
+| | What did a landing change for them, once they were known? | [the forty-ninth](unseen-1-49.md), [the forty-eighth](unseen-1-48.md) |
 | **Our own scenes** | What is in the library, and what does each shot ask of a renderer? | [library](library/README.md) |
 | | Does the present renderer's lead hold on shots it wasn't tuned on? | [43 shots](renderer-transfer.md) |
 | | Are its pictures as good, before and after encoding? | [22 shots against the exact area](renderer-quality.md) |
