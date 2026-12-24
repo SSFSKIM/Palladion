@@ -249,6 +249,39 @@ TEST(Fields, WhatDoesNotFitTogetherIsRefusedByName) {
   says("is a FieldPaint's", [](Pkg& s, std::uint32_t n, std::uint32_t) { s.base(n, P::FieldOffset, constant({1})); });
 }
 
+TEST(Edges, WhatDoesNotFitTogetherIsRefusedByName) {
+  using Pkg = Package;
+  const auto says = [](const std::string& what, const std::function<void(Pkg&, std::uint32_t, std::uint32_t, S::EdgeT&)>& with) {
+    const std::string said = said_of([&](Pkg& s, std::uint32_t n) {
+      const auto e = s.edge(0.2, {{0, 0, 1}, {1, 0, 0.5}}), stops = s.stop_list({{0, kRed}, {1, kBlue}}), photo = s.image_paint(image_data(1, 1, {1, 2, 3, 4}));
+      S::EdgeT& edge = s.edge_with(n, e);
+      edge.stops = stops;
+      edge.grain = std::make_unique<S::PaintUseT>();
+      edge.grain->node = photo;
+      with(s, n, e, edge);
+    });
+    if (what.empty()) EXPECT_EQ(said, "");
+    else EXPECT_NE(said.find(what), std::string::npos) << what << "\nsaid: " << said;
+  };
+  says("", [](Pkg&, std::uint32_t, std::uint32_t, S::EdgeT&) {});
+  says("which is no Edge", [](Pkg& s, std::uint32_t n, std::uint32_t, S::EdgeT&) { s.pkg->composition->nodes[n]->kind.AsPath2D()->edge = n; });
+  says("lies under no Edge", [](Pkg& s, std::uint32_t, std::uint32_t e, S::EdgeT&) { s.pkg->composition->nodes[e + 1]->parent = 0; });
+  says("holds its EdgePlaces and a StopList alone", [](Pkg& s, std::uint32_t, std::uint32_t e, S::EdgeT&) { square(s, e); });
+  says("lies under an EdgePlace, which holds nothing", [](Pkg& s, std::uint32_t, std::uint32_t e, S::EdgeT&) { square(s, e + 1); });
+  says("a gradient's stops are a StopList", [](Pkg&, std::uint32_t n, std::uint32_t, S::EdgeT& edge) { edge.stops = n; });
+  says("`from` not below `to`", [](Pkg&, std::uint32_t, std::uint32_t, S::EdgeT& edge) { edge.to = -1; });
+  says("which is no ImagePaint", [](Pkg&, std::uint32_t n, std::uint32_t, S::EdgeT& edge) { edge.grain->node = n; });
+  says("its unit is User", [](Pkg&, std::uint32_t, std::uint32_t, S::EdgeT& edge) { edge.grain->unit = S::PaintUnit::Rest; });
+  says("is an Edge's or an EdgePlace's", [](Pkg& s, std::uint32_t n, std::uint32_t, S::EdgeT&) { s.base(n, P::EdgeSoftness, constant({1})); });
+  says("is an Edge's", [](Pkg& s, std::uint32_t, std::uint32_t e, S::EdgeT&) { s.base(e + 1, P::EdgeGrain, constant({1})); });
+  says("has no outline to lie on", [](Pkg& s, std::uint32_t, std::uint32_t e, S::EdgeT&) { s.edge_with(s.whole_picture(0, s.soft_picture(square(s), {1, 1})), e); });
+  says("a mask can be soft", [](Pkg& s, std::uint32_t, std::uint32_t e, S::EdgeT&) {
+    const auto clip = square(s, s.group());
+    s.pkg->composition->nodes[clip]->part = S::Part::Clip;
+    s.edge_with(clip, e);
+  });
+}
+
 TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   struct Made {
     std::uint32_t user, form, lamp, paint, light;

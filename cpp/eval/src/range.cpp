@@ -888,6 +888,8 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::FormPaint:
     case S::NodeKind::FormLight:
     case S::NodeKind::RestMesh:
+    case S::NodeKind::Edge:
+    case S::NodeKind::EdgePlace:
     case S::NodeKind::Table:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
@@ -1725,6 +1727,8 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::LightGain:
     case S::PropertyId::LightAt:
     case S::PropertyId::LightSoftness:
+    case S::PropertyId::EdgeSoftness:
+    case S::PropertyId::EdgeGrain:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -2043,6 +2047,8 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::LightGain:
     case S::PropertyId::LightAt:
     case S::PropertyId::LightSoftness:
+    case S::PropertyId::EdgeSoftness:
+    case S::PropertyId::EdgeGrain:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:

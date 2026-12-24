@@ -463,7 +463,9 @@ class Writer {
   /// The kernel's parameters of node i at scene `sc`, appended to `out`.
   void kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& out) const;
   std::shared_ptr<const StopList> kept_list(std::shared_ptr<const StopList> list);
-  std::shared_ptr<const Rest> at_rest(const eval::EvaluatedPaint& g, const std::array<double, 2>* q0);
+  std::shared_ptr<const StopList> listed(const std::vector<eval::EvaluatedPaint::Stop>& from, S::Interpolation interpolation, bool premultiplied);
+  template <class Paint>
+  std::shared_ptr<const Rest> at_rest(const Paint& g, const std::array<double, 2>* q0);
   std::optional<Card> card(const Scene& s0, std::uint32_t root);
   std::shared_ptr<const View> view(const Scene3& scene3) const;
   /// The overlay of scene k in paint order: resident records by reference to the generation's
@@ -585,6 +587,9 @@ class Writer {
   /// seams' decisions and a Written draw's scene map read.
   bool painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
                const std::array<double, 2>* q0);
+  bool coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
+                const std::array<double, 2>* q0);
+  void edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<double, 2>* q0);
   /// painted() with a SoftPicture: `place` its use's, over the geometry as re-based; `sc`: the scene of the draw.
   void blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, const Affine2d& place, const std::array<double, 4>& color,
                float alpha, const Scene& sc);

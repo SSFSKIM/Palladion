@@ -39,6 +39,16 @@ std::uint64_t mix(std::uint64_t h, const eval::EvaluatedPaint& g) {
   return h;
 }
 
+std::uint64_t mix(std::uint64_t h, const eval::EvaluatedEdge& e) {
+  h = mix(mix(mix(h, e.softness), e.grain_strength), std::uint64_t(e.places.size()));
+  for (const auto& p : e.places) h = mix(mix(mix(h, p.at[0]), p.at[1]), p.share);
+  for (const auto& stop : e.stops) {
+    h = mix(h, stop.place);
+    for (double v : stop.color) h = mix(h, v);
+  }
+  return h;
+}
+
 // A path without a source, filled with a whole blurred picture.
 bool whole(const eval::EvaluatedNode& n) {
   return n.geometry.kind == K::None && n.paints && n.paints->fill && n.paints->fill->kind == eval::EvaluatedPaint::Kind::Soft;
@@ -59,6 +69,7 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
   if (n.paints) {
     for (const auto* g : {&n.paints->fill, &n.paints->stroke}) h = *g ? mix(h, **g) : mix(h, std::uint64_t(0));
     for (const eval::EvaluatedPaint& image : n.paints->maps) h = mix(h, image);
+    if (n.paints->edge) h = mix(h, *n.paints->edge);
   }
   if (n.geometry.path) {
     for (double v : n.geometry.path->points) h = mix(h, v);

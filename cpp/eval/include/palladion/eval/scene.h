@@ -313,9 +313,39 @@ struct EvaluatedPaint {
   std::shared_ptr<const EvaluatedPath> corners;
   schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // past the image's edges
 };
+/// A fill's soft edge (package.fbs Edge), all of its numbers finite. Its places are in the node's local coordinates, `share`
+/// 0 at least; `grain_place` takes the unit square of the grain's image there, or, with `net`, to the drawing at rest.
+struct EvaluatedEdge {
+  struct Place {
+    std::array<double, 2> at{};
+    double share = 0;
+    bool operator==(const Place&) const = default;
+  };
+  double softness = 0;
+  std::vector<Place> places;
+  std::vector<EvaluatedPaint::Stop> stops;  // none: the share alone
+  double from = -.5, to = .5;
+  schema::Interpolation interpolation = schema::Interpolation::Encoded;
+  bool premultiplied = false;
+  ir::Hash grain;  // zero: none
+  std::array<double, 6> grain_place{1, 0, 0, 1, 0, 0};
+  std::array<std::uint32_t, 2> grain_size{};
+  schema::Spread grain_u = schema::Spread::Pad, grain_v = schema::Spread::Pad;
+  double grain_strength = 0;
+  const schema::RestPlaces* net = nullptr;
+  std::shared_ptr<const EvaluatedPath> corners;
+
+  /// How wide it is where it is widest.
+  double widest() const {
+    double most = places.empty() ? 1 : 0;
+    for (const Place& p : places) most = std::max(most, p.share);
+    return softness * most;
+  }
+};
 /// What a node's fill and stroke use, each absent where its own colour paints it, and what a surface's maps do, by kind.
 struct NodePaints {
   std::optional<EvaluatedPaint> fill, stroke;
+  std::shared_ptr<const EvaluatedEdge> edge;  // the fill's, where it is not a plain one
   std::vector<EvaluatedPaint> maps;
 };
 

@@ -881,7 +881,8 @@ std::shared_ptr<const StopList> Writer::kept_list(std::shared_ptr<const StopList
 
 /// The drawing at rest that a paint lies on, its corners in the draw's geometry: re-based about `q0` before they are
 /// narrowed, as the geometry is.
-std::shared_ptr<const Rest> Writer::at_rest(const eval::EvaluatedPaint& g, const std::array<double, 2>* q0) {
+template <class Paint>
+std::shared_ptr<const Rest> Writer::at_rest(const Paint& g, const std::array<double, 2>* q0) {
   const auto made = [&](const std::array<double, 2>& about) {
     const std::vector<double>& xy = g.corners->points;
     std::vector<Vec2> corners(xy.size() / 2);
@@ -898,6 +899,47 @@ std::shared_ptr<const Rest> Writer::at_rest(const eval::EvaluatedPaint& g, const
 /// gradient paints nothing. `q0`: the point its geometry is re-based about, as its maps are.
 bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color, float alpha,
                      const std::array<double, 2>* q0) {
+  if (!coloured(d, n, i, color, alpha, q0)) return false;
+  if (color == P::FillColor && n.paints && n.paints->edge && prep(i).part != S::Part::Clip) edged(d, *n.paints->edge, q0);
+  return true;
+}
+
+namespace {
+/// An image's pixels, y down from its first corner, to its unit square, y up; then its place.
+Affine2d of_pixels(const Affine2d& m, const std::array<std::uint32_t, 2>& size) {
+  const double w = 1.0 / size[0], h = 1.0 / size[1];
+  return {m[0] * w, m[1] * w, -m[2] * h, -m[3] * h, m[2] + m[4], m[3] + m[5]};
+}
+}  // namespace
+
+std::shared_ptr<const StopList> Writer::listed(const std::vector<eval::EvaluatedPaint::Stop>& from, S::Interpolation interpolation, bool premultiplied) {
+  std::vector<GradientStop> stops;
+  stops.reserve(from.size());
+  for (const auto& s : from)
+    stops.push_back({f32(s.place), {f32(s.color[0]), f32(s.color[1]), f32(s.color[2]), f32(s.color[3])}});
+  return kept_list(make_stop_list(std::move(stops), interpolation, premultiplied));
+}
+
+/// The edge of `d`, a fill whose paint is there: what its places and its grain lie in is re-based as the geometry is.
+void Writer::edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<double, 2>* q0) {
+  EdgeUse e;
+  e.softness = from.softness;
+  for (const auto& p : from.places) e.places.push_back({p.at, p.share});
+  if (!from.stops.empty()) e.stops = listed(from.stops, from.interpolation, from.premultiplied), e.from = from.from, e.to = from.to;
+  if (from.grain_strength > 0) {
+    e.grain = from.grain, e.grain_place = of_pixels(from.grain_place, from.grain_size), e.grain_strength = from.grain_strength;
+    e.grain_u = from.grain_u, e.grain_v = from.grain_v;
+    if (from.net && !d.rest) d.rest = at_rest(from, q0);
+  }
+  if (q0) {
+    for (EdgePlace& p : e.places) p.at[0] -= (*q0)[0], p.at[1] -= (*q0)[1];
+    if (!d.rest && from.grain_strength > 0) e.grain_place[4] -= (*q0)[0], e.grain_place[5] -= (*q0)[1];
+  }
+  d.edge = make_edge(std::move(e));
+}
+
+bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color, float alpha,
+                      const std::array<double, 2>* q0) {
   d.blend = prep(i).draw_blend();
   if (prep(i).part == S::Part::Clip) {  // its paint shows nowhere, so it is always the same one
     d.color = {0, 0, 0, 1};
@@ -919,11 +961,6 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
   // At rest the paint's places stand, and the net is re-based in their stead.
   const std::array<double, 2>* const posed = q0;
   if (g.net) d.rest = at_rest(g, q0), q0 = nullptr;
-  // An image's pixels, y down from its first corner, to its unit square, y up; then its place.
-  const auto of_pixels = [](const Affine2d& m, const std::array<std::uint32_t, 2>& size) -> Affine2d {
-    const double w = 1.0 / size[0], h = 1.0 / size[1];
-    return {m[0] * w, m[1] * w, -m[2] * h, -m[3] * h, m[2] + m[4], m[3] + m[5]};
-  };
   if (g.kind == K::Soft || g.kind == K::Image) {
     Affine2d place = g.place;
     if (q0) place[4] -= (*q0)[0], place[5] -= (*q0)[1];
@@ -942,13 +979,6 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
     d.picture = std::move(use);
     return true;
   }
-  const auto listed = [&](const std::vector<eval::EvaluatedPaint::Stop>& from, S::Interpolation interpolation, bool premultiplied) {
-    std::vector<GradientStop> stops;
-    stops.reserve(from.size());
-    for (const auto& s : from)
-      stops.push_back({f32(s.place), {f32(s.color[0]), f32(s.color[1]), f32(s.color[2]), f32(s.color[3])}});
-    return kept_list(make_stop_list(std::move(stops), interpolation, premultiplied));
-  };
   if (g.kind == K::Form) {
     using Shape = FormPiece::Shape;
     const eval::EvaluatedPaint::Form& from = *g.form;
@@ -1622,6 +1652,7 @@ bool Writer::rebased_draws(const R& rn, const eval::Mat4& transform, std::vector
   in.fill = fill.has_value();
   in.stroke = stroke.has_value();
   in.reach = stroke ? stroke_reach(e_, rn, Reader::W2) : 0;
+  in.soft = n.paints && n.paints->edge ? n.paints->edge->widest() : 0;
   in.frame_size = e_.frame_size;
   in.form = form_;
   eval::RebaseDecision d = eval::decide_rebase(in);

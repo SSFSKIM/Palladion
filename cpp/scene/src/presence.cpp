@@ -566,6 +566,10 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
           for (std::uint32_t stop : use.stops)
             for (P q : eval::kStopProps) of(stop, q);
         });
+        if (p.edge)
+          p.edge->each_value([&](std::uint32_t node, std::span<const P> ids) {
+            for (P q : ids) at(prop_step[std::size_t(node) * K + std::size_t(q)]);
+          });
         break;
     }
   };
