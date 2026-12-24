@@ -9,7 +9,8 @@ Runs on the machine whose GPU is asked about. `--before` is what `main` holds on
 or a built checkout on this machine is named; it is built here, in a checkout kept from run to run
 (~/.local/share/palladion-landing), so that a landing's build compiles what the last landing changed. `--after` is this
 checkout's release build. Each side makes the packages of the same scripts (set.json) with its own SDK and draws them with
-its own daemon, raw, before any encoder.
+its own daemon, raw, before any encoder. The drawing is 20 to 40 seconds of the GPU: `--line` takes a shared machine's line
+for that part alone.
 
 Writes DIR/report.md, DIR/report.json (every frame's hash too) and, for changed frames, DIR/pictures/<frame>/: before.png,
 after.png, difference.png (mid grey where nothing changed, 16 steps for each code) and close.png, the place that changed
@@ -22,7 +23,9 @@ import argparse
 import fcntl
 import json
 import os
+import pickle
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -48,7 +51,10 @@ SCRIPTS = ("examples", "perf/c11/unseen/1", "perf/c11/library/classroom", "perf/
 PRESET = "master-1080p"
 PICTURES_MB = 44  # of the 64 that a gate node may hand back
 KEPT = ("HOME", "USER", "LOGNAME", "LANG", "TMPDIR", "SSL_CERT_FILE", "VK_DRIVER_FILES", "VK_ADD_LAYER_PATH", "PALLADION_DEPS",
-        "PALLADION_MACHINE_ENV", "PALLADION_GPU_ADAPTER", "PALLADION_BUILD_LOAD", "CMAKE_BUILD_PARALLEL_LEVEL")
+        "PALLADION_MACHINE_ENV", "PALLADION_GPU_ADAPTER", "PALLADION_LOOP_FRAMES_MB", "PALLADION_BUILD_LOAD", "CMAKE_BUILD_PARALLEL_LEVEL")
+
+
+NO_GPU = {"PALLADION_GPU_ADAPTER": "none is asked for"}  # a daemon opens the GPU with its first job, and packages need none
 
 
 def say(text: str) -> None:
@@ -71,16 +77,16 @@ class Tree:
 
     def __post_init__(self) -> None:
         self.bin = self.root / "build/release/bin"
-        self.work.mkdir(parents=True)
-        self.runtime.mkdir(mode=0o700)
+        self.work.mkdir(parents=True, exist_ok=True)
+        self.runtime.mkdir(mode=0o700, exist_ok=True)
         # Nothing of the caller's tools/env: another checkout's install, SDK and daemon.
         self.env = {k: os.environ[k] for k in KEPT if k in os.environ} | {
             "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "PALLADION_FRAME_PATH": "loop",
             "PALLADION_RUNTIME_DIR": str(self.runtime), "PALLADION_CACHE_DIR": str(self.work / "cache"),
             "PALLADION_DAEMON": str(self.bin / "palladiond"), "PYTHONDONTWRITEBYTECODE": "1"}
 
-    def run(self, *cmd) -> subprocess.CompletedProcess:
-        return subprocess.run([str(self.root / "tools/env"), *map(str, cmd)], env=self.env, cwd=self.work, capture_output=True, text=True)
+    def run(self, *cmd, **env: str) -> subprocess.CompletedProcess:
+        return subprocess.run([str(self.root / "tools/env"), *map(str, cmd)], env=self.env | env, cwd=self.work, capture_output=True, text=True)
 
     def scripts(self) -> Path:
         """This landing's SDK beside the new landing's scripts, which find it from where they lie."""
@@ -94,14 +100,14 @@ class Tree:
     def package(self, name: str, about: dict) -> tuple[Path | None, str]:
         """The scene's package, or why there is none."""
         out = self.work / "packages" / name
-        done = self.run("python3", self.scripts() / about["script"], *about.get("args", ()), "--build", "--out", out)
+        done = self.run("python3", self.scripts() / about["script"], *about.get("args", ()), "--build", "--out", out, **NO_GPU)
         if done.returncode and (own := self.root / about["script"]).exists() and own.read_bytes() != (ROOT / about["script"]).read_bytes():
             shutil.rmtree(out, ignore_errors=True)  # a script changed with the SDK: this landing has the one that goes with it
-            done = self.run("python3", own, *about.get("args", ()), "--build", "--out", out)
+            done = self.run("python3", own, *about.get("args", ()), "--build", "--out", out, **NO_GPU)
         package = next((out / about.get("shot", "")).glob("*.pldn"), None)  # a film has a directory for each shot
         return (package, "") if done.returncode == 0 and package else (None, tail(done.stderr or done.stdout))
 
-    def draw(self, package: Path, ask: Ask, out: Path) -> dict:
+    def draw(self, package: Path | str, ask: Ask, out: Path) -> dict:
         """Raw frames of a package: {"hashes": {frame: hash}, "at": directory}, or {"refused": why}."""
         done = self.run(self.bin / "palladion", "render", package, "--preset", ask.preset, "--size", ask.size, *ask.shutter(),
                         "--frames", ",".join(map(str, ask.frames)), "--no-cache", "--out", out)
@@ -247,14 +253,21 @@ def compared(job: tuple) -> dict:
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("scenes", nargs="*")
-    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--out", type=Path)
     p.add_argument("--before", default="main")
     p.add_argument("--after", default=str(ROOT))
     p.add_argument("--set", type=Path, default=HERE / "set.json")
     p.add_argument("--exact", type=Path, help="the directory of the exact renderer (default: the new landing's build)")
     p.add_argument("--keep", type=Path, help="leave the packages and the raw frames in this new directory")
+    p.add_argument("--line", default="", help="a command that waits for this machine's GPU and runs what follows it: only the drawing goes through it")
+    p.add_argument("--draw", type=Path, help=argparse.SUPPRESS)
     a = p.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that its daemons and its files go with it
+    if a.draw:
+        draw(a.draw)
+        return 0
+    if not a.out:
+        p.error("--out")
     a.out = a.out.resolve()
     a.out.mkdir(parents=True, exist_ok=True)
     scenes = json.loads(a.set.read_text())["scenes"]
@@ -270,7 +283,7 @@ def main() -> int:
 
     with (HOME / "lock").open("w") as lock:  # one run at a time: the checkout is one
         fcntl.flock(lock, fcntl.LOCK_EX)
-        scratch = a.keep or Path(tempfile.mkdtemp(prefix="pld-landing-"))
+        scratch = a.keep and a.keep.resolve() or Path(tempfile.mkdtemp(prefix="pld-landing-"))
         runtime = Path(tempfile.mkdtemp(prefix="pld-lf-", dir="/tmp"))  # short: a socket's path has 104 bytes
         trees: dict[str, Tree] = {}
         try:
@@ -289,6 +302,30 @@ def main() -> int:
                 shutil.rmtree(scratch, ignore_errors=True)
 
 
+def draw(scratch: Path) -> None:
+    """Every frame of both landings, by each one's own daemon."""
+    said = json.loads((scratch / "draw.json").read_text())
+    trees = {side: Tree(side, Path(root), "", Path(work), Path(runtime)) for side, root, work, runtime in said["trees"]}
+    made = {(side, n): (package, why) for side, n, package, why in said["made"]}
+    todo = [Ask(n, size, tuple(frames), angle, preset) for n, size, frames, angle, preset in said["asks"]]
+    drawn: dict[tuple[str, Ask], dict] = {}
+    crossed: dict[Ask, dict] = {}
+    try:
+        for side, tree in trees.items():
+            for ask in todo:
+                package, why = made[side, ask.scene]
+                drawn[side, ask] = tree.draw(package, ask, scratch / side / "frames" / ask.name(0)) if package else {"refused": f"no package: {why}"}
+        # Where a landing's SDK writes another package, the new renderer's picture of the old package tells the two apart.
+        for ask in todo:
+            old = drawn["before", ask]
+            if "files" in old and not said["same_package"][ask.scene] and old["hashes"] != drawn["after", ask].get("hashes"):
+                crossed[ask] = trees["after"].draw(made["before", ask.scene][0], ask, scratch / "crossed" / ask.name(0))
+    finally:
+        for tree in trees.values():
+            tree.stop()
+    (scratch / "drawn.pickle").write_bytes(pickle.dumps((drawn, crossed)))
+
+
 def report(a: argparse.Namespace, scenes: dict, trees: dict[str, Tree], scratch: Path, clock: dict, lap) -> int:
     t = time.monotonic()
     made: dict[tuple[str, str], tuple[Path | None, str]] = {}
@@ -297,22 +334,21 @@ def report(a: argparse.Namespace, scenes: dict, trees: dict[str, Tree], scratch:
     with ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 3)) as pool:
         jobs = {(side, n): pool.submit(tree.package, n, about) for n, about in scenes.items() for side, tree in trees.items()}
         made = {k: j.result() for k, j in jobs.items()}
+    for tree in trees.values():
+        tree.stop()
     lap("packages", t)
 
     t = time.monotonic()
     todo = asks(scenes)
-    drawn: dict[tuple[str, Ask], dict] = {}
-    for side, tree in trees.items():
-        for ask in todo:
-            package, why = made[side, ask.scene]
-            drawn[side, ask] = tree.draw(package, ask, scratch / side / "frames" / ask.name(0)) if package else {"refused": f"no package: {why}"}
-    # Where a landing's SDK writes another package, the new renderer's picture of the old package tells the two apart.
-    crossed: dict[Ask, dict] = {}
     same_package = {n: None not in (x := made["before", n][0], y := made["after", n][0]) and x.read_bytes() == y.read_bytes() for n in scenes}
-    for ask in todo:
-        old = drawn["before", ask]
-        if "files" in old and not same_package[ask.scene] and old["hashes"] != drawn["after", ask].get("hashes"):
-            crossed[ask] = trees["after"].draw(made["before", ask.scene][0], ask, scratch / "crossed" / ask.name(0))
+    # The GPU's part in a process of its own, so that a machine's line for its GPU holds nothing else (--line).
+    (scratch / "draw.json").write_text(json.dumps({
+        "trees": [[side, str(tree.root), str(tree.work), str(tree.runtime)] for side, tree in trees.items()],
+        "asks": [[k.scene, k.size, k.frames, k.angle, k.preset] for k in todo], "same_package": same_package,
+        "made": [[side, n, str(package) if package else None, why] for (side, n), (package, why) in made.items()]}))
+    if subprocess.run([*shlex.split(a.line), sys.executable, __file__, "--draw", scratch]).returncode:
+        raise SystemExit("the frames were not drawn")
+    drawn, crossed = pickle.loads((scratch / "drawn.pickle").read_bytes())
     lap("frames", t)
 
     t = time.monotonic()
