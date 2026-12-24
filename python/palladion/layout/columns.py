@@ -26,12 +26,12 @@ import math
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Tracker
+from palladion.core import PLACING, Tracker
 from palladion.expr import call_site
 from palladion.geometry import Line
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VGroup
-from palladion.mobject.frame import frame_of
+from palladion.mobject.frame import frame_of, is_live, matmul3
 from palladion.mobject.handle import Mobject, family_nodes, is_view
 from palladion.mobject.in_frame import goes_with
 from palladion.mobject.membership import owner_of, scene_linear
@@ -45,7 +45,6 @@ from .areas import Area
 from .ink import Reads, Unread
 
 LEADERS = "moved", "always", "never"
-_PLACING = "translation", "rotation", "angle", "scale"
 _PAD = .06  # between a mark and its leader, and between the leader and its label
 
 
@@ -172,8 +171,7 @@ class _Row(VGroup):
             self._plan.first = self._plan.levels_now(self) or ()
         return super()._taken_with()
 
-    def _declare_steps(self, compiler) -> None:
-        super()._declare_steps(compiler)
+    def _declare_live(self, compiler) -> None:
         _follow_shifts(compiler)
 
 
@@ -255,7 +253,7 @@ class _Mark:
         for n in nodes.values():
             if n.avoid is not None or isinstance(n, (Flex, Grid)):
                 return True
-            for prop in ("translation", "rotation", "angle", "scale", "geometry", "trim_start", "trim_end",
+            for prop in (*PLACING, "geometry", "trim_start", "trim_end",
                          "dash_offset"):
                 if hasattr(type(n), prop) and (n.clips(prop) or compiler.writers(n, prop)):
                     if not compiler.recorded(n, prop) or not all(map(_returns, compiler.writers(n, prop))):
@@ -533,7 +531,7 @@ class _Plan:
                     raise ValueError(f"{who}: {_named(h)} was moved after the column was made, or its size changed. The "
                                      "column places its labels: place the plot and its marks first and make the column "
                                      "last")
-                for prop in _PLACING:
+                for prop in PLACING:
                     for w in compiler.writers(m.node, prop):
                         if not _returns(w):  # (a fade ends where the column has the label)
                             raise ValueError(
@@ -594,7 +592,7 @@ def _reaches(node, moved) -> bool:
 
 def _stands(m) -> list:
     """Where a member's node has it, and a path's own points, which an edit may move instead."""
-    return [v for part in (*map(m.node.base, _PLACING), vars(m).get("_pts", ()))
+    return [v for part in (*map(m.node.base, PLACING), vars(m).get("_pts", ()))
             for v in np.asarray(part, dtype=object).ravel()]
 
 
@@ -662,10 +660,10 @@ def _reading(number, dim: int) -> tuple[int, float]:
     """Which way of a number's own runs along x (0) or y (1) of the scene, 0 where it reads and
     1 where it is high, and its sign there: a number may be turned by quarters."""
     above, M = scene_linear(number), frame_of(number).M
-    try:
-        row = np.asarray((M if above is None else above @ M)[dim, :2], dtype=float)
-    except (TypeError, ValueError):  # turned by a value
+    row = np.asarray(M if above is None else matmul3(above, M))[dim, :2]
+    if is_live(*row):  # turned by a value
         return dim, 1.
+    row = row.astype(float)
     own = int(np.argmax(np.abs(row)))
     return own, 1. if row[own] >= 0 else -1.
 

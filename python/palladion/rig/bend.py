@@ -1,0 +1,243 @@
+"""A drawing bent by named marks: the smoothest map of the plane that takes each mark where it is put, applied to curves
+and not only to their points.
+
+The map is a thin-plate spline through the marks: a point at rest p goes to p + sum of w_k(p) d_k, d_k how far mark k has
+moved and w_k(p) a weight that only the marks' places at rest decide. So a bent outline is a constant matrix times the
+marks' moves, which is what the core's `LinearPath` draws.
+
+A curve's control points moved one by one don't give the bent curve. Here every curve becomes cubics, each end goes where
+the map takes it, and each handle follows the map's slope at its own end: a cubic so made agrees with the true bent curve
+in place and direction at both ends, joints that were smooth stay smooth exactly, and what is left between the ends falls
+with the fourth power of the piece's length. `bendable` cuts a curve, once and at rest, into as many equal parts of its
+parameter as keep that error under a tolerance for marks moved as far as `reach`."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Mapping, Sequence
+
+import numpy as np
+
+from palladion.core import LinearPath
+from palladion.core.linear import AT_REST, outline_columns
+from palladion.ir import schema_fb as fb
+
+_V = fb.PathVerb
+#: A tenth of a pixel of a 4K frame of the usual height, 8 units over 2160 lines.
+TOLERANCE = 0.1 * 8 / 2160
+#: At most this many pieces of one curve: beyond it the marks stand closer together than the drawing can follow.
+MOST = 64
+#: Where along a piece the error is looked at.
+_AT = np.array([.2, .35, .5, .65, .8])
+
+
+class Marks:
+    """Named places on a drawing at rest. `loose` above 0 lets the drawing miss a mark a little and stay smoother."""
+
+    def __init__(self, rest: Mapping[str, Sequence[float]], *, loose: float = 0.0):
+        if len(rest) < 1:
+            raise ValueError("marks: give at least one named place")
+        self.names = tuple(rest)
+        self.rest = np.array([tuple(rest[n])[:2] for n in self.names], dtype=np.float64)
+        if not np.all(np.isfinite(self.rest)):
+            raise ValueError("a mark's place is two finite numbers")
+        n = len(self.rest)
+        apart = np.linalg.norm(self.rest[:, None] - self.rest[None], axis=-1) + np.where(np.eye(n), np.inf, 0)
+        if n > 1 and not apart.min() > 1e-9 * max(1.0, np.abs(self.rest).max()):
+            a, b = np.unravel_index(np.argmin(apart), apart.shape)
+            raise ValueError(f"the marks {self.names[a]!r} and {self.names[b]!r} stand on one place")
+        #: How far the marks lie from their middle, in the root mean square; 1 with one mark.
+        self.spread = float(np.sqrt(((self.rest - self.rest.mean(axis=0)) ** 2).sum(1).mean())) if n > 1 else 1.0
+        self._centre = self.rest.mean(axis=0)
+        self._scale = 1 / self.spread
+        q = (self.rest - self._centre) * self._scale
+        # One mark carries the drawing along; marks on one line stretch and slant it; three apart take any map of the plane.
+        across = np.linalg.matrix_rank(q, tol=1e-6) if n > 1 else 0
+        self._q = q
+        self._plane = {0: np.zeros((0, 2)), 1: np.linalg.svd(q)[2][:1], 2: np.eye(2)}[int(across)]
+        flat = np.c_[np.ones(n), q @ self._plane.T]
+        k = flat.shape[1]
+        block = np.block([[_u(_r2(q, q)) + loose * np.eye(n), flat], [flat.T, np.zeros((k, k))]])
+        self._solve = np.linalg.inv(block)[:, :n]
+
+    def __len__(self) -> int:
+        return len(self.names)
+
+    def weights(self, points) -> np.ndarray:
+        """One row a point, one column a mark. Each row adds up to 1: marks that all move alike carry the drawing."""
+        z = self._local(points)
+        return np.c_[_u(_r2(z, self._q)), np.ones(len(z)), z @ self._plane.T] @ self._solve
+
+    def slopes(self, points) -> np.ndarray:
+        """How the weights change along x and along y: points x 2 x marks."""
+        z = self._local(points)
+        r2 = _r2(z, self._q)
+        bend = (z[:, None] - self._q[None]) * (np.log(np.maximum(r2, 1e-300)) + 1)[..., None]  # of r^2 log(r^2) / 2
+        flat = np.broadcast_to(np.c_[np.zeros(len(self._plane.T)), self._plane.T], (len(z), 2, 1 + len(self._plane)))
+        return np.concatenate([bend.transpose(0, 2, 1), flat], axis=2) @ self._solve * self._scale
+
+    def bent(self, points, moves) -> np.ndarray:
+        """Points where the map takes them, the marks moved by `moves` (marks x 2)."""
+        p = np.asarray(points, dtype=np.float64).reshape(-1, 2)
+        return p + self.weights(p) @ np.asarray(moves, dtype=np.float64)
+
+    def _local(self, points) -> np.ndarray:
+        return (np.asarray(points, dtype=np.float64).reshape(-1, 2) - self._centre) * self._scale
+
+
+def _r2(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    return ((a[:, None] - b[None]) ** 2).sum(-1)
+
+
+def _u(r2: np.ndarray) -> np.ndarray:
+    return np.where(r2 > 0, r2 * np.log(np.maximum(r2, 1e-300)), 0) / 2
+
+
+@dataclass(frozen=True)
+class Bendable:
+    """An outline ready to bend: cubics alone (and its moves and closes), their points at rest, how many pieces each of
+    the author's curves became, and each point's weights, a row a point."""
+
+    verbs: np.ndarray
+    points: np.ndarray
+    pieces: np.ndarray
+    weights: np.ndarray
+
+    def bent(self, moves) -> np.ndarray:
+        return self.points + self.weights @ np.asarray(moves, dtype=np.float64)
+
+    def path(self, moves: Sequence[tuple], **kw) -> LinearPath:
+        """The core's node: `moves` one (x, y) a mark, numbers or expressions, 0 where it stands at rest."""
+        return LinearPath(self.verbs, [(outline_columns(self.points), AT_REST), (self.weights.astype(np.float32), moves)],
+                          pieces=self.pieces, **kw)
+
+
+def cubics(verbs, points) -> list[tuple[np.ndarray, bool]]:
+    """Each subpath as its cubics (n x 4 x 2) and whether it closes. A line and a quadratic become the cubic that is the
+    same curve; the line a close draws, where the ends are apart, is written out."""
+    p, out, at = np.asarray(points, dtype=np.float64).reshape(-1, 2), [], 0
+    here = start = None
+    curves: list = []
+
+    def done(closed: bool) -> None:
+        nonlocal curves
+        if curves or here is not None:
+            out.append((np.array(curves, dtype=np.float64).reshape(-1, 4, 2) if curves else np.array([[start] * 4]), closed))
+        curves = []
+
+    def line(a, b):
+        return a, (a + a + b) / 3, (a + b + b) / 3, b
+
+    for v in verbs:
+        if v == _V.MoveTo:
+            if curves:
+                done(False)
+            here = start = p[at]
+            at += 1
+        elif v == _V.LineTo:
+            curves.append(line(here, p[at]))
+            here, at = p[at], at + 1
+        elif v == _V.QuadTo:
+            a, q, b = here, p[at], p[at + 1]
+            curves.append((a, (a + 2 * q) / 3, (b + 2 * q) / 3, b))
+            here, at = b, at + 2
+        elif v == _V.CubicTo:
+            curves.append((here, *p[at:at + 3]))
+            here, at = p[at + 2], at + 3
+        else:
+            if np.any(here != start):
+                near = np.all(np.abs(start - here) <= 1e-6 + 1e-5 * np.abs(here))
+                if near and curves:  # one point up to rounding, as a trim and a stroke take it: made one
+                    curves[-1] = (*curves[-1][:3], start)
+                else:
+                    curves.append(line(here, start))
+            done(True)
+            here = start
+    if curves:
+        done(False)
+    return out
+
+
+def _piece(c: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """The parts [a, b] of the cubics `c` (n x 4 x 2), as cubics."""
+    def at(t, k):  # de Casteljau, `k` the parameters of the three steps
+        q = c
+        for s in k(t):
+            q = q[:, :-1] + (q[:, 1:] - q[:, :-1]) * s[:, None, None]
+        return q[:, 0]
+    return np.stack([at(None, lambda _: (a, a, a)), at(None, lambda _: (a, a, b)), at(None, lambda _: (a, b, b)),
+                     at(None, lambda _: (b, b, b))], axis=1)
+
+
+def _cut(c: np.ndarray, n: np.ndarray) -> np.ndarray:
+    """Each cubic cut into n equal parts of its parameter, the parts' ends shared bit for bit."""
+    which = np.repeat(np.arange(len(c)), n)
+    j = np.concatenate([np.arange(k) for k in n]) if len(n) else np.zeros(0)
+    out = _piece(c[which], j / n[which], (j + 1) / n[which])
+    first, last = j == 0, j == n[which] - 1
+    out[first, 0], out[last, 3] = c[which][first, 0], c[which][last, 3]
+    out[1:][~first[1:], 0] = out[:-1][~first[1:], 3]
+    return out
+
+
+def _rows(marks: Marks, c: np.ndarray) -> np.ndarray:
+    """The weights of the cubics' four points: an end's own, a handle's by the slope at its own end."""
+    n = len(c)
+    ends = np.concatenate([c[:, 0], c[:, 3]])
+    w, s = marks.weights(ends), marks.slopes(ends)
+    offsets = np.concatenate([c[:, 1] - c[:, 0], c[:, 2] - c[:, 3]])
+    h = w + np.einsum("nd,ndk->nk", offsets, s)
+    return np.stack([w[:n], h[:n], h[n:], w[n:]], axis=1)
+
+
+def _error(marks: Marks, c: np.ndarray, reach: float, moves: Sequence[np.ndarray] | None) -> np.ndarray:
+    """For each cubic, the most that a bend misses the true bent curve by: under each of `moves`, or for marks that move by
+    `reach` at most, the sum over the marks of how far the cubic of a weight is from that weight along the curve."""
+    basis = np.stack([(1 - _AT) ** 3, 3 * _AT * (1 - _AT) ** 2, 3 * _AT ** 2 * (1 - _AT), _AT ** 3], axis=1)
+    on = np.einsum("tk,nkd->ntd", basis, c).reshape(-1, 2)
+    true = marks.weights(on).reshape(len(c), len(_AT), -1)
+    made = np.einsum("tk,nkm->ntm", basis, _rows(marks, c))
+    off = true - made
+    if moves is None:
+        return np.abs(off).sum(-1).max(1) * reach
+    if not len(moves):
+        return np.zeros(len(c))
+    return np.max([np.linalg.norm(off @ m, axis=-1).max(1) for m in moves], axis=0)
+
+
+def bendable(verbs, points, marks: Marks, *, reach: float | None = None, moves: Sequence[np.ndarray] | None = None,
+             tolerance: float = TOLERANCE) -> Bendable:
+    """The outline ready to bend by `marks`: no curve of it misses the true bent one by more than `tolerance` while no mark
+    has moved farther than `reach` (a quarter of the marks' spread unless given: about as far as a drawing bends well, and a
+    longer reach costs little, the pieces growing with its fourth root); or, where it is known how the marks move, under
+    each of `moves` (marks x 2), which takes fewer pieces. A chain, and what goes from one way of bending to another, have
+    no such distance and need `moves`."""
+    if reach is None and moves is None and not hasattr(marks, "spread"):
+        raise ValueError(f"bendable: a {type(marks).__name__} is cut for the poses it will take: give some of them as `moves`, "
+                         f"each from its `moved(...)`" + (", or `chain.poses()`" if hasattr(marks, "poses") else ""))
+    if reach is None:
+        reach = marks.spread / 4 if moves is None else 0.0
+    out_verbs, out_points, pieces, weights = [], [], [], []
+    for c, closed in cubics(verbs, points):
+        if len(c) == 1 and np.all(c == c[0, 0]):
+            n = np.ones(1, dtype=int)
+        else:
+            n = np.ones(len(c), dtype=int)
+            for _ in range(8):  # an error falls with the fourth power of the count: two or three rounds settle it
+                e = np.maximum.reduceat(_error(marks, _cut(c, n), reach, moves), np.r_[0, np.cumsum(n)[:-1]])
+                more = (e > tolerance) & (n < MOST)
+                if not more.any():
+                    break
+                grown = np.ceil(n * (e / tolerance) ** .25 * 1.02).astype(int)
+                n = np.where(more, np.clip(grown, n + 1, MOST), n)
+            c = _cut(c, n)
+        rows = _rows(marks, c)
+        out_verbs.append(np.r_[_V.MoveTo, np.full(len(c), _V.CubicTo), [_V.Close] * closed])
+        out_points += [c[:1, 0], c[:, 1:].reshape(-1, 2)]
+        weights += [rows[:1, 0], rows[:, 1:].reshape(-1, len(marks))]
+        pieces.append(n)
+    empty = np.zeros((0, 2))
+    return Bendable(np.concatenate(out_verbs).astype(np.uint8) if out_verbs else np.zeros(0, np.uint8),
+                    np.concatenate(out_points) if out_points else empty,
+                    np.concatenate(pieces).astype(np.uint32) if pieces else np.zeros(0, np.uint32),
+                    np.concatenate(weights) if weights else np.zeros((0, len(marks))))

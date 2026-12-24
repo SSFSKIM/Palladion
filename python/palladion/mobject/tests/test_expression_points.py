@@ -227,12 +227,12 @@ def test_manims_builders_and_placements_run_on_expressions() -> None:
     for r in (0.5, 2.0, -3.0):
         assert np.allclose(at(s.points, radius(r)), smooth(r, exprs=False).points)
         assert np.allclose(at(ln.points, radius(r)), line(r, exprs=False).points)
-    with pytest.raises(TypeError, match=r"apply_matrix\(\[\[cos"):
-        ln.rotate(R)  # a turn by an expression names its form on an expression path
-    a = X.const(0.0) + R  # an angle that is an expression
+    a = X.const(0.0) + R  # an angle that is an expression: as a matrix, and as a turn
+    turned = line(R).rotate(R, about_point=ORIGIN)
     ln.apply_matrix(np.array([[X.cos(a), -X.sin(a)], [X.sin(a), X.cos(a)]], dtype=object), about_point=ORIGIN)
     ref = line(1.25, exprs=False).rotate(1.25, about_point=ORIGIN)
-    assert np.allclose(at(ln.points, radius(1.25)), ref.points)
+    for m in (ln, turned):
+        assert np.allclose(at(m.points, radius(1.25)), ref.points)
 
 
 # -- reads -----------------------------------------------------------------------------------
@@ -274,23 +274,34 @@ def test_a_read_that_needs_a_number_raises_the_guard_at_the_authors_line(read) -
 
 # -- refusals --------------------------------------------------------------------------------
 
-def test_a_constant_path_given_expression_points_refuses_naming_the_construction() -> None:
-    edits = [
-        lambda p: p.set_points_as_corners([ORIGIN, point([R, 1, 0])]),
-        lambda p: p.add_line_to(point([R, 1, 0])),
-        lambda p: p._set_points(circle(R).points),
-        lambda p: p.scale(R),
-        lambda p: p.stretch(R, 0),
-        lambda p: p.apply_matrix(np.array([[R, 0], [0, 1]], dtype=object)),
-        lambda p: VGroup(p, circle(R)).scale(R),  # one member is a constant path
-    ]
-    for edit in edits:
-        p = square()
-        before = np.array(p.points)
-        with pytest.raises(TypeError, match=r"expression_points=True") as e:
-            edit(p)
-        assert "expression path" in str(e.value) and "V1's schema" not in str(e.value)
-        np.testing.assert_array_equal(p.points, before)
+EDITS = [
+    lambda p, r: p.set_points_as_corners([ORIGIN, point([r, 1, 0])]),
+    lambda p, r: p.add_line_to(point([r, 1, 0])),
+    lambda p, r: p.set_points(circle(r).points),
+    lambda p, r: p.scale(r),
+    lambda p, r: p.stretch(r, 0),
+    lambda p, r: p.apply_matrix(np.array([[r, 0], [0, 1]], dtype=object if isinstance(r, X.Expr) else float)),
+    lambda p, r: VGroup(p, circle(r)).scale(r)[0],
+    lambda p, r: p.set_points_as_corners([ORIGIN, point([r, 1, 0])]).rotate(r).add_line_to(point([1, r, 0])).shift(r * UP),
+]
+
+
+@pytest.mark.parametrize("edit", EDITS)
+def test_a_path_made_of_numbers_follows_the_values_it_is_given(edit) -> None:
+    """The object is the one it was: its node, and what refers to it."""
+    p = square()
+    node = p.node
+    q = edit(p, R)
+    assert q is p and p.node is node
+    for r in (0.5, 2.0):
+        assert np.allclose(at(p.points, radius(r)), edit(square(), r).points, atol=1e-12)
+
+
+def test_a_turn_and_a_size_by_a_value_leave_the_points_numbers() -> None:
+    for edit in (lambda m, r: m.scale(r), lambda m, r: m.rotate(r), lambda m, r: m.stretch(r, 0)):
+        p = edit(square().shift(RIGHT), R)
+        assert not p._expression_path and p.node.points.dtype != object
+        assert np.allclose(at(p.points, radius(1.3)), edit(square().shift(RIGHT), 1.3).points, atol=1e-12)
 
 
 def test_a_captured_read_in_a_paths_points_is_refused_naming_live_reads() -> None:
@@ -367,10 +378,17 @@ def test_a_refused_append_leaves_the_path_as_it_was() -> None:
 
 
 def test_a_refused_appended_path_leaves_the_path_as_it_was() -> None:
+    captured = ValueTracker(2.0).node.read("value", 0, captured=True)
     q = VMobject().start_new_path(RIGHT)
-    with pytest.raises(TypeError, match="expression_points=True"):
-        q.append_vectorized_mobject(circle(R))
-    assert np.array_equal(q.points, [RIGHT])
+    with pytest.raises(TypeError, match="captured"):
+        q.add_points_as_corners([(captured, 0, 0)])
+    assert np.array_equal(q.points, [RIGHT]) and not q._expression_path
+
+
+def test_a_path_of_values_joins_a_path_of_numbers() -> None:
+    q = VMobject().start_new_path(RIGHT)
+    q.append_vectorized_mobject(circle(R))
+    assert np.allclose(at(q.points, radius(2.0))[-1], at(circle(R).points, radius(2.0))[-1]) and q._expression_path
 
 
 def test_a_layout_items_points_are_admitted_and_keep_their_structure() -> None:
@@ -503,8 +521,8 @@ def test_a_deep_scale_factor_is_formatted_only_on_refusal_and_bounded() -> None:
     for _ in range(3000):  # deeper than Python's recursion limit as a tree
         e = e * 1.0001 + 0.5
     VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UP]).scale(e, about_point=ORIGIN)
-    with pytest.raises(TypeError, match="expression_points=True") as refused:
-        square().scale(e)
+    with pytest.raises(TypeError, match="ends at a number") as refused:
+        square().animate.rotate(e)
     assert len(str(refused.value)) < 1500
 
 

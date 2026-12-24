@@ -40,7 +40,7 @@ from .values import fold, is_expr
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
-_WHOLE = {int(p.pid): name for name in ("opacity", "layer_opacity", "z_index", "paint_rank") for p in [getattr(Group, name)]}
+_WHOLE = {int(p.pid): name for name in ("opacity", "layer_opacity", "z_index", "paint_rank", "paint_order") for p in [getattr(Group, name)]}
 _SOLID = frozenset((fb.NodeKind.Surface, fb.NodeKind.SubdivMesh, fb.NodeKind.VolumeField, fb.NodeKind.PointSplatCloud,
                     fb.NodeKind.ImplicitExpr, fb.NodeKind.Sliced4D, fb.NodeKind.Camera, fb.NodeKind.Light,
                     fb.NodeKind.Tracker))
@@ -389,6 +389,12 @@ def gather(scene) -> None:
         up.children[:] = out
     if not lifted:
         return
+    stack = [root]
+    while stack:  # what is drawn beside one of them is drawn beside it with all it casts
+        n = stack.pop()
+        stack.extend(n.children)
+        if n.order_by:
+            n.order_by = tuple((lifted.get(id(o), o), behind) for o, behind in n.order_by)
 
     def leaf(e):
         if e.op == Op.Read and e.owner.channel == "property" and (group := lifted.get(id(e.owner.node))) is not None and \
@@ -410,9 +416,10 @@ def _together(src, up, nodes: list) -> Group:
         _as_item(src, up)
     group = Group(type_name="Whole")
     group.site, group.isolate, group.layout_item = src.site, True, src.layout_item
-    group.group_part, group.blend = src.group_part, src.blend
+    group.group_part, group.blend, group.order_by = src.group_part, src.blend, src.order_by
     blurred = any(getattr(n, "casts", None) == "blur" for n in nodes)
     src.group_part, src.blend, src.layout_item = fb.Part.Source if blurred else fb.Part.Content, fb.BlendMode.Normal, None
+    src.order_by = ()
     for n in nodes:
         n.give(group if n is src else Group(), _taken(up).values())
         n.parent = group

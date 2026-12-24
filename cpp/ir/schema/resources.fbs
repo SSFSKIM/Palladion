@@ -97,10 +97,24 @@ table BakedTrackData {
   derivatives:[double] (id: 3);
 }
 
-/// The verbs of an ExprPath (package.fbs, C3 AD6): PathVerb values, whose points
-/// are the path's expressions.
+/// The verbs of an ExprPath or a LinearPath (package.fbs, C3 AD6): PathVerb values, whose points
+/// are the path's expressions, or its sum.
 table PathVerbs {
   verbs:[ubyte] (id: 0);
+  /// Where an outline's curves were cut into shorter ones, how many pieces each became: one count per curve before the
+  /// cut, in drawing order, together the number of LineTo, QuadTo and CubicTo verbs, each at least 1. The pieces are
+  /// equal parts of the curve's parameter. Absent: no curve was cut. What counts curves (a trim or a dash by proportion)
+  /// counts the ones before the cut; a line that a Close draws is one more, as ever.
+  pieces:[uint] (id: 1);
+}
+
+/// The constant matrix of a LinearTerm (package.fbs): `rows` by `columns` finite real entries, a column after another,
+/// in `wide` (binary64) or in `narrow` (binary32, widened before any arithmetic); the other is absent.
+table LinearData {
+  rows:uint (id: 0);
+  columns:uint (id: 1);
+  wide:[double] (id: 2);
+  narrow:[float] (id: 3);
 }
 
 /// A Morph's bake (package.fbs MorphBake, C3 AD8): the source and target aligned to

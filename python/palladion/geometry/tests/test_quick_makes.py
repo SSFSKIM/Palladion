@@ -92,7 +92,7 @@ GROUPS = [
     [SQUARE], [SQUARE, np.array([(3, 0, 0), (4, 0, 1), (3.5, 2, 0)])], [[(1, 2, 3)]], [[(0, 0, 0)], SQUARE],
     [SQUARE, [(0, 0, 0), (0, -1, 0), (-1, 0, 0)]],  # starts where the last ends: one subpath
     [SQUARE[:3], [(1e-7, 0, 0), (0, -1, 0), (-1, 0, 0)]], [[(-0.0, 1 / 3, -0.0), (1e300, 1, 1), (1e-300, 2, 2)]],
-    [[P.UP, P.LEFT * np.float64(.1), P.RIGHT / 7], (P.DOWN, P.DL)],
+    [[P.UP, P.LEFT * np.float64(.1), P.RIGHT / 7], (P.DOWN, P.DL)], [[(0, 0, 0), (1, 1), (2, 0)]],  # a point in the plane
 ]
 
 
@@ -115,7 +115,7 @@ def test_a_polygram_with_a_corner_that_moves_takes_the_longer_way() -> None:
         got, want = P.Polygram(*groups), _grown(*groups)
         assert np.array_equal(got.node.verbs, want.node.verbs) and len(got.node.points) == len(want.node.points)
         assert all(repr(a) == repr(b) for a, b in zip(got.node.points, want.node.points, strict=True))
-    for wrong in ([SQUARE, []], [[(0, 0, 0), (1, 1)]], [[0, 0, 0]], [[("a", 0, 0)]]):
+    for wrong in ([SQUARE, []], [[0, 0, 0]], [[("a", 0, 0)]]):
         with pytest.raises(Exception) as a:
             P.Polygram(*wrong)
         with pytest.raises(Exception) as b:

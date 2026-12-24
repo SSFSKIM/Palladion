@@ -33,7 +33,7 @@ def moving_dot(effect):
     t = ValueTracker(0)
     dot = Dot(key="dot")
     dot.node.translation = (t.value, 0.0, 0.0)
-    s = Scene(fps=30, frame_clock="exact")
+    s = Scene(fps=30)
     s.add(dot)
     s.timeline = Sequential(Parallel(effect(dot), t.animate(rate_func=linear).set_value(2)), Wait(0.1))
     return s
@@ -58,7 +58,7 @@ def test_only_the_explicitly_held_member_stops_following_and_releases_at_the_joi
     a, b = Dot(key="a"), Dot(key="b")
     a.node.translation = (t.value, 1.0, 0.0)
     b.node.translation = (t.value, -1.0, 0.0)
-    s = Scene(fps=30, frame_clock="exact")
+    s = Scene(fps=30)
     s.add(a, b)
     s.timeline = Sequential(Parallel(AnimationGroup(FadeIn(a, suspend_mobject_updating=True), FadeIn(b)),
                                      t.animate(rate_func=linear).set_value(2)), Wait(0.1))
@@ -71,7 +71,7 @@ def test_only_the_explicitly_held_member_stops_following_and_releases_at_the_joi
 def test_an_accent_travels_with_a_live_anchor_after_an_earlier_move(pld_ir, tmp_path):
     leader, follower = Dot(key="leader"), Dot(key="follower")
     follower.always.next_to(leader, UP)
-    s = Scene(fps=30, frame_clock="exact")
+    s = Scene(fps=30)
     s.add(leader, follower)
     s.timeline = Sequential(leader.animate.shift((1, 0, 0)),
                             Parallel(Indicate(follower), leader.animate(rate_func=linear).shift((2, 0, 0))),
@@ -153,7 +153,7 @@ def test_a_suppressed_scale_cannot_move_the_dot_about_its_edge(moving, grouped, 
     if moving:
         dot.node.translation = (x.value, 0., 0.)
     dot.node.scale = (size.value, size.value, 1.)
-    s = Scene(fps=30, frame_clock="exact")
+    s = Scene(fps=30)
     s.add(dot)
     scale = dot.animate(suspend_mobject_updating=False).scale(2, about_edge=RIGHT)
     s.timeline = Sequential(Parallel(AnimationGroup(scale) if grouped else scale,
@@ -168,7 +168,7 @@ def test_a_suppressed_scale_cannot_move_the_dot_about_its_edge(moving, grouped, 
 def test_a_partial_affine_cannot_keep_a_pivot_computed_for_both_operations():
     dot = Dot(radius=1)
     dot.node.scale = (ValueTracker(1).value, 1., 1.)
-    s = Scene(fps=30, frame_clock="exact")
+    s = Scene(fps=30)
     s.add(dot)
     s.timeline = dot.animate(suspend_mobject_updating=False).scale(2, about_edge=RIGHT).rotate(1)
     with pytest.raises(NotImplementedError, match="pivot.*suspend_mobject_updating"):
@@ -203,6 +203,9 @@ def test_a_disjoint_sibling_hold_still_freezes_after_the_local_effect(pld_ir, tm
     assert ev.prop("dot", "translation", 30)[0] == 2
 
 
-def test_a_group_cannot_choose_one_base_for_local_and_absolute_writers():
-    with pytest.raises(NotImplementedError, match="translation.*Sequential"):
-        moving_dot(lambda d: AnimationGroup(Indicate(d), d.animate.shift((5, 0, 0)))).to_wire()
+def test_an_accent_and_a_move_in_one_group_both_follow(pld_ir, tmp_path):
+    ev = Evaluated(pld_ir, moving_dot(lambda d: AnimationGroup(Indicate(d), d.animate(rate_func=linear).shift((5, 0, 0)))),
+                   tmp_path)
+    for k in range(31):
+        assert ev.prop("dot", "translation", k) == pytest.approx([7 * k / 30, 0, 0]), k
+    assert ev.prop("dot", "scale", 15)[0] == pytest.approx(1.2)

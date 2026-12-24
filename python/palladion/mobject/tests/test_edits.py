@@ -38,7 +38,7 @@ def _tracked():
     """A tracker a dot follows, on a scene."""
     t = P.ValueTracker(0.0)
     d = P.Dot().shift(t.value * P.RIGHT)
-    s = TL.Scene(fps=10, frame_clock="manim")
+    s = TL.Scene(fps=10)
     s.add(d)
     return s, t
 
@@ -55,7 +55,7 @@ def test_a_value_set_between_two_animations_of_it_is_named_at_its_line() -> None
     e = str(w.message)
     assert (w.filename, w.lineno) == (__file__, here), e
     assert "set_value(...) edits the base of" in e and "after the `.animate` chain at test_edits.py:" in e
-    assert "before the first animation of" in e and "`mob.animate(run_time=0).set_value(...)`" in e
+    assert "before the first animation of" in e and "`Do(mob.set_value, ...)`" in e
 
 
 def test_a_member_removed_between_animations_of_its_group_is_named() -> None:
@@ -63,7 +63,7 @@ def test_a_member_removed_between_animations_of_its_group_is_named() -> None:
     fades the square alone; the removal as a base edit keeps Write from writing it: named."""
     sq, ci = P.Square().shift(1.5 * P.LEFT), P.Circle().shift(1.5 * P.RIGHT)
     g = P.VGroup(sq, ci)
-    s = TL.Scene(fps=10, frame_clock="manim")
+    s = TL.Scene(fps=10)
     items = [P.Write(g, run_time=1), P.FadeOut(ci, run_time=1)]
     here = sys._getframe().f_lineno; g.remove(ci)  # noqa: E702
     items.append(P.FadeOut(g, run_time=1))
@@ -84,7 +84,7 @@ def test_each_remedy_builds_with_no_warning() -> None:
     clean(s)
     sq, ci = P.Square().shift(1.5 * P.LEFT), P.Circle().shift(1.5 * P.RIGHT)  # the members themselves
     g = P.VGroup(sq, ci)
-    s = TL.Scene(fps=10, frame_clock="manim")
+    s = TL.Scene(fps=10)
     s.timeline = TL.Sequential(P.Write(g, run_time=1), P.FadeOut(ci, run_time=1), P.FadeOut(sq, run_time=1))
     clean(s)
 
@@ -100,14 +100,14 @@ def test_an_animation_never_played_names_nothing() -> None:
 def test_named_reaches_the_members_of_a_named_group_and_the_groups_holding_a_named_member() -> None:
     sq, ci = P.Square(), P.Circle()
     g = P.VGroup(sq, ci)
-    s = TL.Scene(fps=10, frame_clock="manim")
+    s = TL.Scene(fps=10)
     write = P.Write(g)
     here = sys._getframe().f_lineno; sq.shift(P.UP)  # noqa: E702 - a member of the named group
     s.timeline = TL.Sequential(write)
     assert [w.lineno for w in warned(s)] == [here]
     sq, ci = P.Square(), P.Circle()
     g = P.VGroup(sq, ci)  # never named itself
-    s = TL.Scene(fps=10, frame_clock="manim")
+    s = TL.Scene(fps=10)
     s.add(g)
     fade = P.FadeOut(ci)
     here = sys._getframe().f_lineno; g.set_color(P.RED)  # noqa: E702 - a group holding the named member
@@ -119,7 +119,7 @@ def test_a_node_write_after_an_animation_of_it_is_named_at_the_animation() -> No
     """A write on the node goes through no handle; it is found by the paint it leaves, at the
     animation's line, the nearest one known."""
     sq = P.Square()
-    s = TL.Scene(fps=10, frame_clock="manim")
+    s = TL.Scene(fps=10)
     here = sys._getframe().f_lineno; write = P.Write(sq)  # noqa: E702
     sq.node.fill_color = (1.0, 0.0, 0.0)
     s.timeline = TL.Sequential(write)
@@ -128,7 +128,7 @@ def test_a_node_write_after_an_animation_of_it_is_named_at_the_animation() -> No
     assert "has its fill_color written (`node.fill_color = ...`, now" in str(w.message)
     sq = P.Square()  # before the animation: the base, as meant
     sq.node.fill_color = (1.0, 0.0, 0.0)
-    s = TL.Scene(fps=10, frame_clock="manim")
+    s = TL.Scene(fps=10)
     s.timeline = TL.Sequential(P.Write(sq))
     clean(s)
     clean(s)  # a second hand-over: what the first wrote is its base
@@ -166,36 +166,37 @@ def test_a_node_write_names_the_setter_that_writes_that_property_and_it_builds(p
     from palladion.mobject.edits import _paint
 
     sq = P.Square()
-    s = TL.Scene(fps=10, frame_clock="manim")
+    s = TL.Scene(fps=10)
     write = P.Write(sq)
     setattr(sq.node, prop, value)
     s.timeline = TL.Sequential(write)
     (w,) = warned(s)
-    assert f"`mob.animate(run_time=0).{setter}`" in str(w.message), str(w.message)
+    do = f"Do(mob.{setter.replace('(', ', ', 1)}"
+    assert f"`{do}`" in str(w.message), str(w.message)
     call = setter if given is None else setter.replace("...", given)
     other = P.Square()
     eval(f"other.{call}")  # noqa: S307 - the remedy's call, as worded
     assert _paint(other.node)[prop] == pytest.approx(_paint(sq.node)[prop])
     mob = P.Square()
-    s = TL.Scene(fps=10, frame_clock="manim")
-    s.timeline = TL.Sequential(P.Write(mob), eval(f"mob.animate(run_time=0).{call}"))  # noqa: S307
+    s = TL.Scene(fps=10)
+    s.timeline = TL.Sequential(P.Write(mob), eval("P." + (do if given is None else do.replace("...", given))))  # noqa: S307
     clean(s)
 
 
 def test_a_write_of_a_shapes_own_opacity_names_a_supported_alternative_that_builds() -> None:
     sq = P.Square()
-    s = TL.Scene(fps=10, frame_clock="manim")
+    s = TL.Scene(fps=10)
     write = P.Write(sq)
     sq.node.opacity = 0.25
     s.timeline = TL.Sequential(write)
     (w,) = warned(s)
     e = str(w.message)
     assert "no handle setter writes a shape's own opacity" in e
-    assert "`mob.animate(run_time=0).set_opacity(0.25, family=False)`" in e and "`FadeOut(mob)`" in e
+    assert "`Do(mob.set_opacity, 0.25, family=False)`" in e and "`FadeOut(mob)`" in e
     assert "a fade ends at 0 or at full opacity, not at 0.25, so it draws otherwise" in e
     mob = P.Square()
-    s = TL.Scene(fps=10, frame_clock="manim")
-    s.timeline = TL.Sequential(P.Write(mob), mob.animate(run_time=0).set_opacity(0.25, family=False))
+    s = TL.Scene(fps=10)
+    s.timeline = TL.Sequential(P.Write(mob), P.Do(mob.set_opacity, 0.25, family=False))
     clean(s)
 
 
@@ -205,7 +206,7 @@ def test_what_an_item_only_reads_is_named_too() -> None:
     for make, focus in ((lambda sq, d: P.FocusOn(d), P.Dot), (lambda sq, d: P.FadeIn(sq, target_position=d), P.Dot),
                         (lambda sq, d: P.FocusOn(d), lambda: P.VGroup(P.Dot()))):  # a group: a handle with no node
         sq, d = P.Square(), focus()
-        s = TL.Scene(fps=10, frame_clock="manim")
+        s = TL.Scene(fps=10)
         s.add(sq, d)
         item = make(sq, d)
         here = sys._getframe().f_lineno; d.shift(P.RIGHT)  # noqa: E702
@@ -219,13 +220,13 @@ def test_what_an_item_only_reads_is_named_too() -> None:
 
 def test_a_setter_edit_is_named_once_at_its_line_and_a_later_node_write_still_at_the_item() -> None:
     sq = P.Square()
-    s = TL.Scene(fps=10, frame_clock="manim")
+    s = TL.Scene(fps=10)
     write = P.Write(sq)
     here = sys._getframe().f_lineno; sq.set_color(P.RED)  # noqa: E702
     s.timeline = TL.Sequential(write)
     assert [w.lineno for w in warned(s)] == [here]  # its fill and stroke are the setter's: not named again
     sq = P.Square()
-    s = TL.Scene(fps=10, frame_clock="manim")
+    s = TL.Scene(fps=10)
     at = sys._getframe().f_lineno; write = P.Write(sq)  # noqa: E702
     here = sys._getframe().f_lineno; sq.set_color(P.RED)  # noqa: E702
     sq.node.fill_color = (0.0, 0.0, 1.0)  # after the setter: the node's write, which it does not explain
@@ -263,7 +264,7 @@ def test_an_opacity_write_on_a_node_that_draws_nothing_of_its_own_names_a_fade_t
     from palladion.core import Group
 
     g = P.Mobject(Group(P.Square().node))
-    s = TL.Scene(fps=10, frame_clock="manim")
+    s = TL.Scene(fps=10)
     fade = P.FadeIn(g)
     g.node.opacity = 0.5
     s.timeline = TL.Sequential(fade)
@@ -272,13 +273,13 @@ def test_an_opacity_write_on_a_node_that_draws_nothing_of_its_own_names_a_fade_t
     assert all("set_opacity" not in t for t in texts if "draws nothing" in t), texts
     assert any("a fade ends at 0 or at full opacity, not at 0.5, so it draws otherwise" in t for t in texts), texts
     g = P.Mobject(Group(P.Square().node))  # written to 0: a fade out ends there, and nothing is added
-    s = TL.Scene(fps=10, frame_clock="manim")
+    s = TL.Scene(fps=10)
     fade = P.FadeIn(g)
     g.node.opacity = 0.0
     s.timeline = TL.Sequential(fade)
     texts = [str(w.message) for w in warned(s) if "draws nothing" in str(w.message)]
     assert texts and all("a fade ends" not in t for t in texts), texts
     mob = P.Mobject(Group(P.Square().node))
-    s = TL.Scene(fps=10, frame_clock="manim")
+    s = TL.Scene(fps=10)
     s.timeline = TL.Sequential(P.FadeIn(mob), P.FadeOut(mob))
     clean(s)

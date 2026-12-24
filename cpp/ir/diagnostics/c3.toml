@@ -22,8 +22,8 @@ fix = "Materialize the external TeX the build lists first, or pass the read itse
 
 [BASE_EDIT_AFTER_TIMELINE]
 severity = "error"
-summary = "A handle's base state was edited after the timeline took its node, as if the edit happened at that point in time; it would change the object from the first frame instead."
-fix = "Write the change on the timeline where it happens: mob.animate.<method>(...) to tween it, or its instant form; a change the message names another form for (visibility, z-order, avoidance) takes that form."
+summary = "An object was edited after scene.timeline took it: a line there has no moment of its own, so it would change the object from the first frame."
+fix = "Write the change into the timeline where it happens: Do(mob.<method>, ...) for at once, mob.animate.<method>(...) to tween it."
 
 [READ_ONLY_HANDLE]
 severity = "error"
@@ -221,13 +221,13 @@ fix = "The message names what to change for this read's class: separate plays, a
 
 [SCENE_EDIT_AFTER_PLAY]
 severity = "error"
-summary = "The scene's lists (add, remove, ...) were edited after a play: they are where the plays start from, so the edit would take effect from the first frame, where Manim's takes effect at that line."
-fix = "Write the zero-length play that does it at that line (s.play(Add(x)) for add, s.play(FadeOut(x, run_time=0)) for remove), or make the edit before the first play."
+summary = "An edit after a play that cannot be made at its line, where it would happen: it would change the film from its first frame instead."
+fix = "Make the edit before the first play, or write the form the message names."
 
 [BASE_EDIT_AFTER_ITEM]
 severity = "warning"
 summary = "A base edit (a value, a style, a place, members, or a write on the node) of an object was made after an animation of it, and the timeline plays that animation: every animation plays from the base, so the edit shows from the first frame, before that animation. Where it was meant at that point of the timeline, as an edit between two of Manim's plays is, the frame is not the one meant. The scene builds; the warning names the edit."
-fix = "To hold from the scene's start, make the edit before the first animation of the object is made; to start at a point of the timeline, put a zero-length animation of the same change there (mob.animate(run_time=0).<method>(...)). The message names the edit's line and the animation's."
+fix = "To hold from the scene's start, make the edit before the first animation of the object is made; to start at a point of the timeline, put the same change among its items there (Do(mob.<method>, ...)). The message names the edit's line and the animation's."
 
 [PLAY_SCRIPT_EDIT]
 severity = "error"
@@ -243,11 +243,6 @@ fix = "Finish the plays and waits of one scene before handing it over or startin
 severity = "warning"
 summary = "A scene was made while another scene that played (s.play, s.wait) had not been handed over: one scene's script is read at a time, so from that line a plain read of the first scene's objects answers where they are before its timeline, not where its plays leave them."
 fix = "Build one scene per script, or hand the first scene over (first.to_wire(), or run it) before making the next; the message names the first scene's class, the line that made it and its first play."
-
-[PLAY_COWRITE]
-severity = "error"
-summary = "Two animations write one object in the same play under Manim's frame clock (Scene(frame_clock=\"manim\")). On Manim's frame clock this build cannot draw both writers in release order: a later transform can overwrite an earlier change from its own starting copy. The refusal names an alternative where one is proved to keep Manim's frames."
-fix = "To show both animations, put them in separate plays, one after the other in a root Sequential. This changes the frames. Or use the default clock to compose independent channels in parallel."
 
 [GROUP_INSTANT_JOIN]
 severity = "error"
@@ -288,3 +283,10 @@ fix = "Write `samples=(nu, nv)` on the core node, or `ParametricSurface(resoluti
 severity = "error"
 summary = "Content placed in areas of the frame (Area.place) does not fit them: an equation or text is too wide or too tall on any lines at the type size allowed, a later one needs smaller type than the area has, or a stack is too tall. The message lists every one with its area and what is lacking."
 fix = "Where the message names a type scale, give it to the area (page.area(name, type_scale=...)); else shorten the content, break it (breaks=[...] for an equation), or give its area more of the page."
+
+# -- Drawing order beside a named object (package.fbs Node.order_by, Order).
+
+[ORDER_INVALID]
+severity = "error"
+summary = "An object is ordered beside one it cannot stand beside (itself, one it holds, one that holds it, one that is ordered by it in turn, or anything that is not 2D content of the picture), or its order picks none of the objects it lists."
+fix = "Name a 2D object outside it that is not itself ordered by it, and change the order by steps; the message says which of these it is."

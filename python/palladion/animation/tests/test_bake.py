@@ -1,6 +1,6 @@
 """The Python stepped bake's first stage (M1's page, section 1a's stage 1; acceptance by
 stage, section 2): an updater the tracer cannot follow, run in Python by the loop (`record`)
-and played back from its samples by a second compile (`provide`), on the default frame clock.
+and played back from its samples by a second compile (`provide`).
 
 The built package is evaluated frame by frame (`golden.Evaluated`, which needs `pld-ir`), and
 the loop reads the build's solve (also `pld-ir`), so most of these tests need it."""
@@ -17,10 +17,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from palladion import Add, AddUpdater, AnimationGroup, Dot, FadeIn, Indicate, ValueTracker, VGroup
+from palladion import Add, AddUpdater, AnimationGroup, Dot, FadeIn, Indicate, Square, ValueTracker, VGroup
 from palladion.animation import bake, running, updaters
 from palladion.animation.do import Do
 from palladion.animation.updaters import UpdaterRefused
+from palladion.core import UNPLACED
 from palladion.expr import time
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear, smooth
@@ -161,10 +162,8 @@ def test_every_read_of_a_property_goes_through_the_source_but_one_the_call_wrote
         m.shift(C.RIGHT * dt)
         seen["d after"] = m.get_x()  # the call's own write: taken, not the source's
 
-    source = _Fixed({("d", "translation"): (5.0, 0.0, 0.0), ("e", "translation"): (-3.0, 0.0, 0.0)})
-    for k in ("rotation", "angle", "scale"):
-        for n in ("d", "e"):
-            source.values[(n, k)] = {"rotation": (0.0, 0.0, 0.0, 1.0), "angle": (0.0,), "scale": (1.0, 1.0, 1.0)}[k]
+    source = _Fixed({**{(n, k): v for n in ("d", "e") for k, v in UNPLACED.items()},
+                     ("d", "translation"): (5.0, 0.0, 0.0), ("e", "translation"): (-3.0, 0.0, 0.0)})
     writes = bake.Builder(source).call(d, [(step, 0.5)], 0)
     assert seen == {"e before": -3.0, "d before": 5.0, "d after": 5.5}
     ((node, value),) = writes.values()
@@ -374,6 +373,36 @@ def test_a_traced_updater_forced_through_the_bake_gives_its_traced_values(pld_ir
     assert n == len(ev.frames)
     for k in range(n):
         assert ev.prop("d", "translation", k) == traced.prop("d", "translation", k), k
+
+
+def test_a_turn_given_as_a_matrix_bakes_as_the_turn_and_a_lean_is_refused_by_name(pld_ir, tmp_path):
+    turns = []  # Python state, so the updater bakes
+
+    def film(edit):
+        d = Square(0.5)
+        d.node.key = "d"
+        d.shift(C.RIGHT).add_updater(edit)
+        s = scene(d, timeline=Sequential(Wait(0.5)))
+        baked(s)
+        return s
+
+    def matrix(m, dt):
+        turns.append(dt)
+        m.apply_matrix([[math.cos(.1), -math.sin(.1)], [math.sin(.1), math.cos(.1)]], about_point=C.UP)
+
+    def said(m, dt):
+        turns.append(dt)
+        m.rotate(.1, about_point=C.UP)
+
+    def leans(m, dt):
+        turns.append(dt)
+        m.apply_matrix([[1, .1], [0, 1]])
+
+    a, b = (golden.Evaluated(pld_ir, film(f), tmp_path, f.__name__) for f in (matrix, said))
+    for k in range(6):
+        np.testing.assert_allclose(a.points("d", k), b.points("d", k), atol=1e-9)
+    with pytest.raises(UpdaterRefused, match="the updater leans.*leans or mirrors it aslant.*`rotate`"):
+        film(leans)
 
 
 # -- acceptance 5: a time-varying read raises -----------------------------------------------------
@@ -1092,14 +1121,16 @@ def test_do_cannot_edit_the_score_through_an_existing_object(pld_ir, edit):
     assert s.requests == []
 
 
-def test_a_saved_scene_add_is_still_a_scene_edit_in_a_do(pld_ir):
+def test_a_scene_add_in_a_do_happens_there(pld_ir, tmp_path):
     d, extra = dot("d"), dot("extra")
     d.add_updater(_runner(SimpleNamespace(v=1.0)))
     s = Scene(fps=FPS)
     s.add(d)
     s.timeline = Sequential(Wait(0.2), Do(s.add, extra), Wait(0.2))
-    with pytest.raises(DiagnosticError, match="BAKE_MAKES_MOBJECT"):
-        bake.record(s)
+    baked(s)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    at = round(.2 * FPS)
+    assert [ev.drawn(f) for f in (at - 1, at)] == [["d"], ["d", "extra"]]
 
 
 def test_a_do_cannot_change_defaults_for_the_next_build(pld_ir):
@@ -1237,7 +1268,7 @@ def test_a_bake_scene_builds_to_the_same_bytes_in_two_fresh_processes(pld_ir, tm
     assert any([v[1] for v in t] == ys for t in tracks)
 
 
-@pytest.mark.parametrize("target", ["scene", "children", "clock", "camera"])
+@pytest.mark.parametrize("target", ["scene", "children", "setting", "camera"])
 def test_admission_cannot_edit_the_score_even_if_caught(pld_ir, tmp_path, target):
     # No Do to bypass admission. A trace must not edit the script even once, and
     # a caught edit is fatal, not a reason to try the callback again in a bake.
@@ -1248,7 +1279,7 @@ def test_admission_cannot_edit_the_score_even_if_caught(pld_ir, tmp_path, target
     frame = s.camera.frame
     height = frame.height
     fn, args = {"scene": (s.clear, ()), "children": (root.add, (delayed,)),
-                "clock": (setattr, (s, "frame_clock", "manim")), "camera": (frame.scale, (2,))}[target]
+                "setting": (setattr, (s, "plane_lines", "manim")), "camera": (frame.scale, (2,))}[target]
 
     def step(m, dt):
         try:
@@ -1262,7 +1293,7 @@ def test_admission_cannot_edit_the_score_even_if_caught(pld_ir, tmp_path, target
     s.timeline = root
     with pytest.raises(DiagnosticError, match="BAKE_EDITS_TIMELINE"):
         s.to_wire()
-    assert root.items == [before] and s.frame_clock == "exact" and frame.height == height
+    assert root.items == [before] and s.plane_lines == "lattice" and frame.height == height
     # Admission reads every attachment (even a later-removed one). Take the
     # offending operation out of this callback, then build the very same scene.
     fn, args = abs, (1,)
@@ -1297,7 +1328,7 @@ def test_a_trace_can_read_but_not_edit_captured_group_timings(pld_ir, tmp_path, 
     assert len(timings) == 1
 
 
-@pytest.mark.parametrize("target", ["anchor", "timings", "clock", "animate", "layout"])
+@pytest.mark.parametrize("target", ["anchor", "timings", "setting", "animate", "layout"])
 def test_a_saved_method_or_alias_cannot_edit_retained_score_values(pld_ir, tmp_path, target):
     from palladion import Flex
 
@@ -1312,12 +1343,12 @@ def test_a_saved_method_or_alias_cannot_edit_retained_score_values(pld_ir, tmp_p
     timings = list(group.timings)
     extra = Flex(dot("b")).animate
     action = {"anchor": Do(setattr, cut, "which", "start"), "timings": Do(group.timings.clear),
-              "clock": Do(setattr, s, "frame_clock", "manim"), "animate": Do(anim.set_opacity, .25, family=False),
+              "setting": Do(setattr, s, "plane_lines", "manim"), "animate": Do(anim.set_opacity, .25, family=False),
               "layout": Do(extra.add, dot("c"))}[target]
     s.timeline = Sequential(first, action, group)
     with pytest.raises(DiagnosticError, match="BAKE_EDITS_TIMELINE"):
         bake.record(s)
-    assert cut.which == "end" and group.timings == timings and s.frame_clock == "exact"
+    assert cut.which == "end" and group.timings == timings and s.plane_lines == "lattice"
     s.timeline = Sequential(first, group)
     baked(s)
     ev = golden.Evaluated(pld_ir, s, tmp_path)

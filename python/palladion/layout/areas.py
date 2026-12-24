@@ -102,8 +102,12 @@ class Area:
         with a warning, however much that takes; one that fits keeps its size.
 
         `scene.play(mob.animate.place_in(area))` does the same in motion, from where the object is."""
+        from palladion.mobject import at_line
+
         from .fitting import place
 
+        if at_line.plays(mob, lambda: mob.animate(run_time=0).place_in(self, align, breaks=breaks)):
+            return mob
         return place(self, mob, align, breaks)
 
     @property
@@ -179,7 +183,7 @@ def page_area(grid, name: str, type_scale) -> Area:
     b = measure.solve_areas(grid, names)[name]
     corners = np.array([[b.x0, b.y0, 0.0], [b.x1, b.y0, 0.0], [b.x1, b.y1, 0.0], [b.x0, b.y1, 0.0]])
     (at, moving), = to_scene(grid, frame_of(grid).map_groups([(corners, (None, None, None))]))
-    if any(v is not None for v in moving):
+    if at.dtype == object or any(v is not None for v in moving):
         raise ValueError(f"{what}: the grid stands where an expression puts it, and an area is a fixed rectangle: "
                          "place the grid with numbers")
     at = np.asarray(at, dtype=float)

@@ -39,15 +39,15 @@ namespace palladion::eval {
 /// What evaluation keeps of a node's ExprPath.
 struct ExprPathPrep {
   std::vector<std::uint8_t> verbs;         // PathVerb values
+  std::shared_ptr<const std::vector<std::uint32_t>> pieces;  // null: no curve was cut (PathVerbs.pieces)
   std::vector<std::uint32_t> points;       // its outputs, x and y per point
   std::shared_ptr<const Program> program;  // `points` compiled, no parameter
   bool per_instant = false;                // realized at each instant, not once
 };
 
 /// What is wrong with an ExprPath whose PathVerbs resource is `bytes` and whose
-/// points hold `outputs` expression outputs, or empty when they agree: a verified
-/// PathVerbs buffer, every verb a PathVerb, the first (if any) MoveTo, and two
-/// outputs per point its verbs consume.
+/// points hold `outputs` expression outputs, or empty when they agree: verbs without a
+/// problem (linear_path.h path_verbs_problem), and two outputs per point they consume.
 std::string expr_path_problem(std::span<const std::uint8_t> bytes, std::size_t outputs);
 
 /// The refusal (PACKAGE_INVALID) of a node's ExprPath, after the node's name and a

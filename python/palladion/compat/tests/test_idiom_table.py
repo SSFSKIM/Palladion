@@ -71,8 +71,8 @@ def test_the_diagnosed_methods_of_ad3():
     _raises(lambda: palladion.always_redraw(lambda: sq), "tracker.value")
     _raises(lambda: sq.generate_target(), "mob.animate")
     _raises(lambda: sq.save_state(), "mob.animate")
-    _raises(lambda: sq.become(VMobject()), "build `dst` in `mob`'s place",
-            "`ReplacementTransform(mob, dst, run_time=0)`")
+    _raises(lambda: sq.become(VMobject()), "Before the first play, make the shape `mob` is to have",
+            "write `Do(mob.become, other)`")
     assert isinstance(palladion.Transform(sq, VMobject()), palladion.morph.Transform)  # the persistent morph
 
 
@@ -80,7 +80,7 @@ def test_points_read_on_a_path_and_raise_when_assigned():
     sq = VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0)])
     assert np.array_equal(sq.points[0], (0, 0, 0))
     _raises(lambda: setattr(sq, "points", np.zeros((4, 3))), "path methods")
-    _raises(lambda: sq.set_points(np.zeros((4, 3))), "path methods")
+    assert not np.any(sq.set_points(np.zeros((4, 3))).points)
     _raises(lambda: setattr(VGroup(sq), "points", np.zeros((4, 3))), "path methods")
     _raises(lambda: VGroup(sq).points, "path methods")  # a collection has no path of its own
 
@@ -240,18 +240,18 @@ def test_restore_of_what_names_its_own_text_raises_that_text() -> None:
 
 
 def test_become_names_a_remedy_that_is_not_become_and_each_remedy_builds():
-    """`become`'s rows name what to write instead, never `become` itself, and each remedy,
-    applied as worded, builds: `dst` in `mob`'s place before the timeline, and on the timeline
-    `ReplacementTransform(mob, dst, ...)`, after which a later item names `dst`."""
-    from palladion import FadeOut, ReplacementTransform, Sequential, Square
+    """`become`'s rows name what to write instead, and each remedy, applied as worded, builds: `dst` in `mob`'s
+    place before the first play, `mob.become(other)` after one, `Do(mob.become, other)` in a timeline, and for a
+    chain `ReplacementTransform(mob, dst, ...)`, after which a later item names `dst`."""
+    from palladion import Do, FadeOut, ReplacementTransform, Sequential, Square, Wait
     from palladion import rate as R
 
     mob, other = Square(), Square().shift((2, 0, 0))
-    _raises(lambda: mob.become(other), "ReplacementTransform(mob, dst, run_time=0)", "other.copy()")
+    _raises(lambda: mob.become(other), "`mob.become(other)` is as Manim's", "`Do(mob.become, other)`", "other.copy()")
     _raises(lambda: mob.animate.become(other), "`ReplacementTransform(mob, dst, run_time=..., rate_func=...)` where "
             "the chain was", "`dst = other.copy().shift(RIGHT)`")
     for r in ROWS:
-        if r.name == "become":
+        if r.name == "become" and r.receiver == "animate":
             assert "become" not in r.form, r
         elif r.name in ("restore", "save_state", "match_points", "generate_target"):
             assert "become" not in r.form, r  # the shared rows lose only the become clause
@@ -259,6 +259,19 @@ def test_become_names_a_remedy_that_is_not_become_and_each_remedy_builds():
     dst = other
     s.add(dst)
     s.timeline = Sequential(FadeOut(dst))
+    s.to_wire()
+    mob, other = Square(), Square().shift((2, 0, 0))  # after a play, and as an item
+    s = Scene()
+    s.add(mob)
+    s.wait(1)
+    mob.become(other)
+    assert mob.get_center()[0] == 2
+    s.wait(1)
+    s.to_wire()
+    mob = Square()
+    s = Scene()
+    s.add(mob)
+    s.timeline = Sequential(Wait(1), Do(mob.become, other), Wait(1))
     s.to_wire()
     mob, other = Square(), Square().shift((2, 0, 0))  # the chain's form: its later calls on `dst` first
     dst = other.copy().shift((1, 0, 0))
@@ -362,3 +375,35 @@ def test_the_rows_of_a_receiver_are_the_askers_own():
     want = {r.name: r for r in ROWS if (r.receiver, r.check) == ("Mobject", "raise")}
     rows_at("Mobject").clear()
     assert rows_at("Mobject") == want and want
+
+
+# -- arguments of Manim's frame clock, gone from the SDK ---------------------------------------
+
+@pytest.mark.parametrize("op,want", [
+    (lambda: Scene(fps=30, frame_clock="manim"),
+     "`Scene(frame_clock=...)` is gone: a scene has one timeline, and plays at its own times. "
+     "Fix: Leave frame_clock out."),
+    (lambda: Scene(frame_clock="exact"), "Leave frame_clock out."),
+    (lambda: Scene(frame_clock=None), "Leave frame_clock out."),
+    (lambda: Wait(1, frozen_frame=True),
+     "`Wait(frozen_frame=...)` is gone: a wait lets its time pass, and what follows a value goes on following it. "
+     "Fix: Leave frozen_frame out; to hold a thing still, hold the value it follows."),
+    (lambda: Wait(1, frozen_frame=False), "Leave frozen_frame out"),
+    (lambda: palladion.Wait(1, frozen_frame=None), "Leave frozen_frame out"),
+    (lambda: Scene().wait(1, frozen_frame=True), "Leave frozen_frame out"),
+])
+def test_an_argument_of_manims_frame_clock_says_it_is_gone_and_what_to_write(op, want):
+    """Any value of it, `None` among them, at the author's own line, and a TypeError as an
+    unknown keyword is."""
+    assert isinstance(_raises(op, want), TypeError)
+
+
+@pytest.mark.parametrize("op,name", [
+    (lambda: Scene(clock="manim"), "clock"),
+    (lambda: Wait(1, frozen=True), "frozen"),
+    (lambda: Scene().wait(1, frozen=True), "frozen"),
+])
+def test_any_other_unknown_argument_is_pythons_own_type_error(op, name):
+    with pytest.raises(TypeError, match=f"unexpected keyword argument '{name}'$") as info:
+        op()
+    assert not isinstance(info.value, DiagnosticError)

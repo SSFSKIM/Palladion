@@ -52,6 +52,7 @@ import weakref
 
 import numpy as np
 
+from palladion.core import PLACING
 from palladion.expr import _internal
 
 # Each import here names a module, never the package (`from . import x` waits on the package's
@@ -94,8 +95,7 @@ PROPERTY_READS = ("color", "fill_color", "stroke_color", "points")
 # The play form's script state while a play-form scene answers reads (`script_state.ScriptState`),
 # else None: set by the scene at its first play.
 HOOK: list = [None]
-_PLACING = ("translation", "rotation", "angle", "scale")  # a node above the handle moves it by these
-_SHAPING = _PLACING + ("geometry",)  # a node of its family by these and its points
+_SHAPING = PLACING + ("geometry",)  # a node of its family by these and its points
 
 _READS: dict[int, tuple] = {}  # id(handle) -> (weakref to it, [Read])
 _OFF = 0  # compiles running (`Compiler.compile`): their reads are the engine's, not the author's
@@ -221,6 +221,8 @@ def note(handle, name: str, args: tuple, kwargs: dict, value, depth: int) -> Non
     if _OFF or _IN_CALL or HOOK[0] is not None or "_real" in handle.__dict__:
         return
     caller = sys._getframe(depth)
+    if caller.f_code.co_filename.endswith("/mobject/at_line.py"):  # which stands before the method that read
+        caller = caller.f_back
     if _internal(caller.f_code.co_filename):
         return
     number = _number(value)
@@ -255,15 +257,18 @@ def _there(handle, name: str, depth: int, *, copy_memo=None):
     return None
 
 
-def deepcopy_at_line(handle, memo):
-    """All handle copies read the whole pose and share one alias map per operation."""
+def deepcopy_at_line(handle, memo, own=None):
+    """All handle copies read the whole pose and share one alias map per operation. Whether the copy has values of its
+    `own` in the place of those that belong to it is asked of the caller where it isn't said: an author's has, and one the
+    SDK draws beside the original follows what that does."""
     from palladion.core import Node
     from palladion.layout.measure import forget_plays
 
-    from .copying import SHADOW, copy_placed, rebind_reads
+    from .copying import SHADOW, copy_placed, own_values, rebind_reads
 
     if _OFF or _IN_CALL or "_real" in handle.__dict__:
         return copy_placed(handle, memo)
+    own_values(handle, memo, not _internal(sys._getframe(2).f_code.co_filename) if own is None else own)
     there = _there(handle, "copy", 2, copy_memo=memo)
     result = copy_placed(handle, memo) if there is None else there
     rebind_reads(memo)
@@ -427,7 +432,7 @@ def _nodes(handle):
     node = getattr(handle, "node", None)
     n = node
     while n is not None:
-        out.setdefault(id(n), (n, set()))[1].update(_PLACING)
+        out.setdefault(id(n), (n, set()))[1].update(PLACING)
         n = n.parent
     for m in handle.get_family():
         mn = getattr(m, "node", None)

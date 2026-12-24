@@ -20,15 +20,15 @@ from palladion import expr as X
 from palladion.core import Group, Surface
 from palladion.core.nodes import FILL_RULES
 from palladion.expr import call_site
+from palladion.mobject.frame import Hull, add, direction_turn, is_live, map_live, matrix_quaternion, mul
 from palladion.mobject.owner import Owner
 from palladion.mobject.values import as_point, fold, is_expr, point
 from palladion.theme import constants as C
 from palladion.theme.colors import BLUE, WHITE
 
-from . import placing, shapes
+from . import shapes
 from .coloring import SurfaceHandle, surface_color
 from .images import finish
-from .placing import Hull, add, is_live, mul
 from .shapes import Shape
 
 _LIVE_SIDES = 128  # of a round thing whose size is not known when it is made
@@ -74,7 +74,7 @@ def _direction(direction, what: str):
         length = X.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
     elif not (length := float(np.linalg.norm(d.astype(float)))):
         _refuse(f"{what}(direction={direction!r}) has no direction: its length is 0")
-    return placing.direction_turn(d, length)
+    return direction_turn(d, length)
 
 
 def _see_through(node, opacity) -> None:
@@ -222,16 +222,16 @@ def _between(start, end, what: str):
         length = math.sqrt(sum(float(c) ** 2 for c in v))
         if not length:
             _refuse(f"{what}: its two ends are one point, {tuple(float(c) for c in a)}")
-        return a, b, placing.direction_turn(v, length), length, v
+        return a, b, direction_turn(v, length), length, v
     length = X.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
-    return a, b, placing.direction_turn(v, length), X.maximum(length, _SHORT), v
+    return a, b, direction_turn(v, length), X.maximum(length, _SHORT), v
 
 
 def _end(solid, z: float):
     """Where the middle of a line's or a tip's foot (`z` 0) or top (1) stands in the scene."""
     from palladion.mobject.membership import to_scene
 
-    (a, off), = to_scene(solid, placing.map_live(solid.node, np.array([(0., 0., z)])))
+    (a, off), = to_scene(solid, map_live(solid.node, np.array([(0., 0., z)])))
     return point([a[0][k] if off[k] is None else add(a[0][k], off[k]) for k in range(3)])
 
 
@@ -486,7 +486,7 @@ class SolidOfRevolution(Solids):
             across = across if sums >= 0 else -across
             flipped = [r._replace(points=np.stack([(r.points - c[:2]) @ across, (r.points - c[:2]) @ along], -1)) for r in runs]
             x = np.array((*across, 0.0))
-            way = placing.matrix_quaternion(np.column_stack([x, np.cross(d, x), d]))
+            way = matrix_quaternion(np.column_stack([x, np.cross(d, x), d]))
         else:
             flipped, way = runs, (0., 0., 0., 1.) if d[2] > 0 else (1., 0., 0., 0.)
         lines = [(self._closed(line, what), r) for line, r in _lines(flipped, False)]

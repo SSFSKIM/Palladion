@@ -95,13 +95,15 @@ std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureC
       same = false;
     }
   }
-  return same ? c : make_picture_content(std::move(draws), c->groups);
+  return same ? c : make_picture_content(std::move(draws), c->groups, c->loose);
 }
 
 }  // namespace
 
-std::shared_ptr<const PictureContent> make_picture_content(std::vector<Draw2> draws, std::vector<DrawGroup> groups) {
+std::shared_ptr<const PictureContent> make_picture_content(std::vector<Draw2> draws, std::vector<DrawGroup> groups,
+                                                           std::vector<eval::IncompleteDraw> loose) {
   auto c = std::make_shared<PictureContent>();
+  c->loose = std::move(loose);
   c->draws = std::move(draws);
   c->groups = std::move(groups);
   c->hash = picture_content_hash(*c);

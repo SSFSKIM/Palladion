@@ -21,9 +21,8 @@ so they mean here what they mean in Manim, with Manim's defaults:
   `clean_up_from_scene`). A class whose presence is not its subjects' (a morph's
   target) overrides `introduces` / `removes` / `introduces_at_end` as before.
 - With no `suspend_mobject_updating`, expressions stay live on channels the animation
-  does not write. Explicit True holds them over the play. The historical clock and
-  stepped callbacks still take their class defaults (True unless the class passes
-  False, as `MoveAlongPath` does).
+  does not write. Explicit True holds them over the play. Stepped callbacks take
+  their class defaults (True unless the class passes False, as `MoveAlongPath` does).
 - `name`: Manim's display name; kept, and draws nothing.
 
 A subclass keeps Manim's own signature (its positional parameters and their defaults,

@@ -25,8 +25,10 @@ equals for moves, scales and stretches. Differences, named:
 - Reads that need the points themselves (`get_start`, `point_from_proportion`, a
   boundary point) and a read after a turn in the same chain are refused: the engine
   reads boxes, and the box of a turned shape is not the turn of its box. So are edits
-  of control points (a warp's, AD8), `z_index`, and a change of a collection's
-  members, which is not a value of progress (`Add`, `FadeIn`, `FadeOut`).
+  of control points (a warp's, AD8), and a change of a collection's members, which is
+  not a value of progress (`Add`, `FadeIn`, `FadeOut`).
+- `set_z_index`, `set_order` and `visible` are no values of progress either: they hold
+  from the frame the chain starts in, and the rest of it takes its time.
 - `lag_ratio` starts the letters of one text one after another, and the members of a
   collection, a text among them whole, where Manim counts every letter of it (`lag.py`).
 - `put_start_and_end_on` and `Line.set_angle` read the line's two ends themselves (its
@@ -59,6 +61,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.compat import idioms
+from palladion.core import PLACING
 from palladion.core.nodes import ReadTarget
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import PropertyId
@@ -70,6 +73,8 @@ from palladion.theme.colors import _computed, srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.timeline.animation import Animation, Change, _length
 
+from . import at_line
+from .at_line import IN_PLACE
 from .frame import add, affine_vector
 from . import constant_points as CP
 from . import manim_math as mm
@@ -78,6 +83,7 @@ from .lag import is_typeset, lag_index, lag_units
 from . import stepping as _stepping
 from . import style as _style
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward, _toward_arc
+from .frame import in_plane
 from .placement import OWN_READS_LIVE
 from .style import STROKE_WIDTH_UNIT, _is_zero, _one_value, _paint_color, undrawn_field
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
@@ -103,7 +109,7 @@ POINTWISE_FORMS = {"apply_function": "ApplyPointwiseFunction", "apply_complex_fu
 # has its handles rebound to the chain's views, `_Views._make`). A typeset's own paint (`_own_paint`)
 # is copied once: the chain's own record, whose later edits the real one's does not follow.
 VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_only", "_style", "_background", "_pts",
-                              "_unfilled", "_fill_said",
+                              "_unfilled", "_fill_said", "_stroke_forms",
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
                               "_members_view", "_own_paint", "_casts", "_said_casts", "_cast_ends", "_cast_nodes", "_says",
@@ -176,7 +182,7 @@ class AnimationBuilder(Animation):
     `group.animate(lag_ratio=.2)` its members, a text among them one member whole.
     """
 
-    _mapped_props = ("translation", "angle", "rotation", "scale")
+    _mapped_props = PLACING
     _path_arc = None  # Manim's `path_arc`, signed about OUT; None for the straight path (`_path_arc`)
 
     def __init__(self, mobject):
@@ -424,7 +430,7 @@ class AnimationBuilder(Animation):
         return self
 
     def __getattr__(self, name: str):
-        if name.startswith("_") or "_views" not in self.__dict__:
+        if name.startswith("_") and name not in IN_PLACE or "_views" not in self.__dict__:
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
         real = self.mobjects[0]
         if "_read_only" in real.__dict__ and callable(getattr(type(real), name, None)):  # a method, not a probe
@@ -673,6 +679,13 @@ class AnimationBuilder(Animation):
     def _groupable(self) -> bool:
         return not self._layout_calls
 
+    def _said(self) -> list:
+        return [(what, v._real, value) for v in self._views.views.values()
+                for what, value in v.__dict__.get("_says", {}).items()]
+
+    def _writes_own_clips(self) -> bool:
+        return bool(self._said())  # what it says has a moment of its own, also in a lagged group
+
     def emit(self, compiler, interval) -> None:
         if self._layout_calls:
             self.mobjects[0]._layout_pose(list(self._layout_calls), interval=interval, rate_func=self.rate_func,
@@ -778,13 +791,12 @@ def _declares_on_demand(real) -> bool:
 
 
 def _membership(real, name: str, via: str = ".animate") -> Exception:
+    line = "before the first play" if real._owns_members() else "on a line between two plays"
+    how = f"write `x.{name}({'y' if name == 'remove' else '...'})` {line}"
     if name in ("add", "insert", "add_to_back", "add_background_rectangle"):
-        how = "introduce the new member with `Add(x)` (at once) or `FadeIn(x)`, after adding it to the collection " \
-              "before the timeline"
+        how += ", or bring the new object on with `FadeIn(y)`"
     elif name == "remove":
-        how = "take it off screen with `FadeOut(x, run_time=0)` (at once) or `FadeOut(x)`"
-    else:
-        how = "set the order before the first animation of the collection is made"
+        how += ", or take it off screen with `FadeOut(y)`"
     return TypeError(f"`{via}.{name}(...)` on {real!r} changes its members, which is not a value that moves: {how}"
                      " (a layout container animates its members' slots; a plain collection has none)")
 
@@ -807,9 +819,17 @@ class RoleBox(ReadTarget):
 
     role: object = None
     attachment: bool = False
+    epoch: int = 0  # how often the script had changed the role's members (`timeline.regroup`) when it was read
+    then: object = None  # the instant whose finding it is (`timeline.mapped._Before`), where that is not now
 
     def _key(self):
-        return (*super()._key(), id(self.role), self.attachment)
+        return (*super()._key(), id(self.role), self.attachment, self.epoch, id(self.then))
+
+    @property
+    def group(self):
+        """The role, with the members it had when it was read."""
+        stood = vars(self.role).get("_stood", ())
+        return stood[self.epoch] if self.epoch < len(stood) else self.role
 
 
 class _Views:
@@ -1080,6 +1100,8 @@ class _View:
                                   f"{self._real!r}: a change of the points is a warp (C3 AD8): write it with V5's "
                                   "warp animations")
 
+    _live = False  # a path's node may turn it by a value; its view reads what the engine has, or refuses
+
     # A path's points and the translation beside them are written only by an edit of the
     # points, refused on a view before the shared node is touched (the path's setters
     # clear the node's transform before they lower the points).
@@ -1151,6 +1173,7 @@ class _View:
         if self._turned:
             return self._turned_box(which, ops)
         c = self._vs.captured
+        role = self._real if role is None else role
 
         def edge(d):
             # Running views can serve a concrete edge instead of a read.
@@ -1158,8 +1181,8 @@ class _View:
             value = node.read_box(which, d, captured=c)
             if not c and is_expr(value) and value.op == X.Op.Read:
                 value = X.read(RoleBox(node, which + "_box", PropertyId.Translation, d, False,
-                                       role=self._real if role is None else role,
-                                       attachment=getattr(self._vs, "attachment", False)))
+                                       role=role, attachment=getattr(self._vs, "attachment", False),
+                                       epoch=len(vars(role).get("_stood", ()))))
             return Lin.of(value)
 
         lo = [edge(d) for d in range(3)]
@@ -1207,7 +1230,7 @@ class _View:
         of the box. The points are the path's own, constant in its node's coordinates,
         carried to the scene by the node's world transform captured at the start (any
         clip before may have moved it), then through the chain's edits, and reduced."""
-        from palladion.three_d.placing import turned_box
+        from .frame import turned_box
 
         if (solid := turned_box(self._real, ops, self._vs.captured)) is not None:
             return [Lin.of(x) for x in solid[0]], [Lin.of(x) for x in solid[1]]
@@ -1452,7 +1475,10 @@ class _View:
             return
         L = L.astype(float)
         if turn is None and np.any(np.abs(L - np.diag(np.diag(L))) > _TOL):
-            _refuse_linear(self, L, about)
+            plane = in_plane(L) if getattr(self._vs.builder, "WHOLE", False) else None
+            if plane is None or plane[2] is not None:
+                _refuse_linear(self, L, about)
+            turn = plane[0]
         self._ops.append(("affine", L, about, turn, next(_SEQ)))
         if turn is not None:
             self._turned = True
@@ -1779,24 +1805,43 @@ class _View:
             # its paint record. Record actual writes, including resets.
             self.__dict__.setdefault("_undrawn_paint", set()).add(name)
 
+    def _set_stroke_form(self, name: str, value, family: bool = True, member: bool = False):
+        raise NotImplementedError(f"`.animate.set_{name}(...)`: how a stroke is drawn at its ends and corners holds for "
+                                  f"the whole film. Give {name}= where the object is made, or morph it into one drawn "
+                                  "the other way")
+
+    @property
+    def become(self):
+        raise AttributeError("become")  # Manim's, whose row says what to write (`compat.idioms`)
+
+    # What is no value of progress: it holds from the frame the chain starts in (`AnimationBuilder._said`).
+    def _say(self, what: str, value) -> None:
+        self.__dict__.setdefault("_says", {})[what] = value
+
     @property
     def z_index(self):
-        return self._real.z_index  # the handle's getter: its node's, when it has one
+        return self.__dict__.get("_says", {}).get("z_index", self._real.z_index)
 
     @z_index.setter
     def z_index(self, value) -> None:
-        raise NotImplementedError("`.animate.set_z_index(...)`: z_index is not interpolated (Manim sets it at once); "
-                                  "set it before the first animation of the object is made")
+        self.set_z_index(value)
 
     @property
     def visible(self):
-        return self._real.visible
+        return self.__dict__.get("_says", {}).get("visible", self._real.visible)
 
     @visible.setter
     def visible(self, value) -> None:
-        raise NotImplementedError(f"`.animate` sets visible on {self._real!r}: a change of presence is not a value "
-                                  "of progress; write it as an animation of presence (FadeOut / FadeIn, or a "
-                                  "Remove / Add of the object), or set visible before the timeline")
+        Mobject.visible.fset(self, value)
+
+    def _put_z_index(self, value) -> None:
+        self._say("z_index", value)
+
+    def _put_visible(self, value) -> None:
+        self._say("visible", value)
+
+    def _put_order(self, order: str) -> None:
+        self._say("order", order)
 
     # A tracker's value (tracker.py): read when the animation starts, a target recorded.
     def _get_tracked(self) -> tuple:
@@ -1927,8 +1972,7 @@ def refuse_filled_since(compiler, item, handles, what: str, *, chain: bool = Fal
                 f"{_line_of(met[-1][-1])} has given it as it is. " + (
                     f"To change that fill too, say both, in a chain of {of} alone: {both}; to leave it, "
                     "`.animate.set_stroke(opacity=...)`" if chain else
-                    "Say first what its fill is, in a play before this one: "
-                    "`scene.play(shape.animate(run_time=0).set_fill(opacity=...))`"))
+                    "Say first what its fill is, on a line before this play: `shape.set_fill(opacity=...)`"))
         if held is not None and held[0] > 0:
             raise NotImplementedError(
                 f"{what} of {h!r} was written while it had no fill, and it has one, of opacity {held[0]:g}, when this "
@@ -2097,6 +2141,7 @@ class _LiveView(_View):
 
     _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _set_number = _set_casts = _refuse_points = _refuse
     put_start_and_end_on = place_in = set_angle = _kernel_put_start_and_end_on = _kernel_set_angle = _refuse
+    _set_stroke_form = _refuse
 
     # `.live`'s reads of the engine, refused in a stepped bake's call when they run: a view made
     # before the call (a saved `m.live.get_center`) reads the source alone, around the call's edits
@@ -2287,6 +2332,14 @@ def _refuse_linear(view, L, about) -> None:
     matrix = "[" + ", ".join("[" + ", ".join(num(x) for x in row) + "]" for row in M) + "]"
     point = "(" + ", ".join(num(c) for c in (about if about is not None else (0.0, 0.0, 0.0))) + ")"
     builder = view._vs.builder
+    if getattr(builder, "WHOLE", False):
+        from palladion.animation.updaters import UpdaterRefused
+
+        call = getattr(view._vs, "who", None)
+        raise UpdaterRefused(
+            f"{call() if call is not None else 'an updater'} maps {view._real!r} by the matrix {matrix} about {point}, which "
+            "leans or mirrors it aslant. A node holds a move, a turn and a size along its own axes, and no lean yet: turn "
+            f"it with `rotate`, size it with `scale` or `stretch`, or play `ApplyMatrix({matrix}, mob)` on the timeline")
     given = ", ".join(_builder_args(builder)) if builder is not None else "run_time=1"
     subject = builder.mobjects[0] if builder is not None else view._real  # what `.animate` was called on
     file, line = call_site()
@@ -2331,7 +2384,11 @@ class Always:
     (`b.live`), so `a` follows `b` at every instant. `a`'s own reads are its base: it
     keeps the offset from `b` that the method gives its base shape (Manim's updater
     re-reads `a` each frame, which differs only if something else also changes `a`),
-    except a box that follows a value, which is read at each instant (`OWN_READS_LIVE`)."""
+    except a box that follows a value, which is read at each instant (`OWN_READS_LIVE`).
+
+    It returns `a`, so it can stand where `a` is made: `label = Text("mass").always.next_to(ball)`.
+    What follows in the chain is an edit like any other (`.shift(UP)` puts `a` that far from its
+    place beside `b`); for a second thing to follow, write `.always` again."""
 
     def __init__(self, handle):
         self._handle = handle
@@ -2343,14 +2400,17 @@ class Always:
         views = _Views(captured=False)
 
         def update(*args, **kwargs):
+            if at_line.plays(self._handle, lambda: at_line.always_item(self._handle, name, args, kwargs)):
+                return self
             token = OWN_READS_LIVE.set(True)  # a box that follows a value is read at each instant here
             try:
                 method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
             finally:
                 OWN_READS_LIVE.reset(token)
-            return self
+            return self._handle
 
         update.__code__ = update.__code__.replace(co_name=name)  # read as the author's method (`_caller_name`)
+        update._always = self._handle, name
         return update
 
 

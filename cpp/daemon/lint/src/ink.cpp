@@ -4,6 +4,7 @@
 #include <cmath>
 #include <span>
 
+#include "palladion/eval/paint_order.h"
 #include "palladion/eval/reads.h"
 
 namespace palladion::daemon::lint {
@@ -197,11 +198,27 @@ std::vector<std::uint32_t> Ink::cover(const eval::EvaluatedScene& s, std::uint32
 
 eval::EvaluatedScene seen_at(const eval::SceneEvaluator& evaluator, const S::Composition& c, std::int64_t flicks) {
   eval::EvaluatedScene s = evaluator.evaluate(flicks);
-  std::vector<double> layer(s.nodes.size(), 1);
+  const std::vector<eval::Ordered> ordered = eval::ordered_nodes(c);
+  const eval::Beside beside(ordered, [&](std::uint32_t i) -> const eval::EvaluatedNode& { return s.nodes[i]; });
+  const auto parent = [&](std::uint32_t i) { return c.nodes()->Get(i)->parent(); };
+  const auto own = [&](std::uint32_t i) { return std::clamp(s.nodes[i][S::PropertyId::LayerOpacity][0], 0.0, 1.0); };
+  std::vector<double> layer(s.nodes.size(), 1), there(s.nodes.size(), 1);
   for (std::uint32_t i = 0; i < s.nodes.size(); ++i) {  // parents precede children
-    const std::int32_t up = c.nodes()->Get(i)->parent();
-    layer[i] = std::clamp(s.nodes[i][S::PropertyId::LayerOpacity][0], 0.0, 1.0) * (up < 0 ? 1.0 : layer[std::size_t(up)]);
-    s.nodes[i].opacity *= layer[i];
+    if (beside.away(i)) {  // the fades of what it left and of what it stands in, each once
+      const auto host = [&](std::uint32_t n) { return beside.host(n); };
+      for (std::uint32_t a : eval::layers_over(i, parent, host)) layer[i] *= own(a);
+      for (std::uint32_t a : eval::opacities_over(i, parent, host, [&](std::uint32_t n) { return evaluator.fades_as_one(n); })) {
+        std::int32_t up = std::int32_t(i);  // the opacity of those above it is in its own already
+        while (up > std::int32_t(a)) up = parent(std::uint32_t(up));
+        if (up != std::int32_t(a)) there[i] *= s.nodes[a][S::PropertyId::Opacity][0];
+      }
+    } else if (parent(i) < 0) {
+      layer[i] = own(i);
+    } else {
+      layer[i] = own(i) * layer[std::size_t(parent(i))];
+      there[i] = there[std::size_t(parent(i))];
+    }
+    s.nodes[i].opacity *= layer[i] * there[i];
   }
   return s;
 }
@@ -219,8 +236,16 @@ Ink::Ink(const eval::SceneEvaluator& evaluator, const S::Composition& c)
         if (layer(p->id())) thinned_[i] = 1;
     if (!eval::takes_room(nodes_[i]->part()) && nodes_[i]->parent() >= 0) thinned_[std::size_t(nodes_[i]->parent())] = 1;
   }
-  for (std::uint32_t i = 0; i < thinned_.size(); ++i)  // parents precede children
-    if (nodes_[i]->parent() >= 0 && thinned_[std::size_t(nodes_[i]->parent())]) thinned_[i] = 1;
+  const std::vector<eval::Ordered> ordered = eval::ordered_nodes(c);
+  for (bool again = true; again;) {
+    for (std::uint32_t i = 0; i < thinned_.size(); ++i)  // parents precede children
+      if (nodes_[i]->parent() >= 0 && thinned_[std::size_t(nodes_[i]->parent())]) thinned_[i] = 1;
+    again = false;
+    for (const eval::Ordered& o : ordered)  // and one that may stand in such a group's picture
+      for (const eval::Ordered::Entry& e : o.by)
+        if (const std::int32_t up = nodes_[e.node]->parent(); up >= 0 && thinned_[std::size_t(up)] && !thinned_[o.node])
+          thinned_[o.node] = 1, again = true;
+  }
 }
 
 double Ink::hiding(const eval::EvaluatedScene& s, std::uint32_t i) const {

@@ -24,16 +24,7 @@ namespace S = palladion::schema;
 constexpr std::uint32_t kProps = std::uint32_t(kPropertyCount);
 constexpr std::uint32_t kStepsPerNode = kProps + 5;  // properties, transform, paint, geometry, gradient, content
 
-/// What a node's world transform is made of (with its parent's world). A Glyph's also takes its
-/// Choice: the chosen item's placement is in it (glyph_nodes.h), and so is its outline's box.
-constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::PropertyId::Rotation,
-                                             S::PropertyId::Angle, S::PropertyId::Scale};
-/// What its linear part is made of: what a curve's sampling follows (scene.cpp run_geometry).
-constexpr S::PropertyId kLinearProps[] = {S::PropertyId::Rotation, S::PropertyId::Angle, S::PropertyId::Scale};
 bool is_glyph(const S::Node& n) { return n.kind_type() == S::NodeKind::Glyph; }
-/// What its inherited paint state is made of (with its parent's).
-constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
-                                         S::PropertyId::StrokeScale};
 /// The properties that can change a node's points (path operations, morph), with its
 /// world transform and its geometry's own expressions: what a box read depends on.
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
@@ -45,20 +36,24 @@ constexpr S::PropertyId kMorphStyleProps[] = {S::PropertyId::FillColor, S::Prope
                                               S::PropertyId::StrokeColor, S::PropertyId::StrokeOpacity,
                                               S::PropertyId::StrokeWidth};
 
-/// A redraw slot (C3's redraw floor; package.fbs PathChoice): its Choice selects its points.
+/// A redraw slot or a switch (package.fbs PathChoice, PathSwitch): its Choice selects its points.
 bool is_slot(const S::Node& n) {
   const S::Path2D* path = n.kind_as_Path2D();
-  return path && path->source_type() == S::PathSource::PathChoice;
+  return path && (path->source_type() == S::PathSource::PathChoice || path->source_type() == S::PathSource::PathSwitch);
 }
 bool is_morph(const S::Node& n) {
   const S::Path2D* path = n.kind_as_Path2D();
   return path && path->source_type() == S::PathSource::Morph;
 }
 /// A curve: sampled at the frame tolerance through its world transform's stretch, so its
-/// points follow its world transform's linear part (scene.cpp run_geometry).
+/// points follow its world transform's linear part (scene.cpp run_geometry). So is a switch with one among its alternates.
 bool is_curve(const S::Node& n) {
   const S::Path2D* path = n.kind_as_Path2D();
-  return path && path->source_type() == S::PathSource::ParametricCurve;
+  if (!path) return false;
+  const S::PathSwitch* s = path->source_as_PathSwitch();
+  if (!s || !s->alternates()) return path->source_type() == S::PathSource::ParametricCurve;
+  return std::any_of(s->alternates()->begin(), s->alternates()->end(),
+                     [](const S::PathAlternate* a) { return a->source_type() == S::PathSource::ParametricCurve; });
 }
 bool is_box(S::ReadChannel c) { return c == S::ReadChannel::AnchorBox || c == S::ReadChannel::PointsBox; }
 /// Whether `p` of node `n` is a morph's style: a value of its MorphProgress.
@@ -97,13 +92,7 @@ struct Roots {
             append(property[key(i, p->id())], p->value_type(), p->value());
       std::vector<std::uint32_t> g;
       if (const S::Path2D* path = n.kind_as_Path2D()) {
-        if (const S::ParametricCurve* c = path->source_as_ParametricCurve()) {
-          append_node(g, c->x());
-          append_node(g, c->y());
-          append_node(g, c->z());
-        } else if (const S::ExprPath* e = path->source_as_ExprPath()) {
-          append(g, e->points());
-        }
+        each_point_root(*path, [&](std::uint32_t o) { append_node(g, o); });
       } else if (const S::Surface* s = n.kind_as_Surface()) {
         if (const S::ParametricSurface* ps = s->source_as_ParametricSurface()) {
           append_node(g, ps->x());
@@ -670,6 +659,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   for (std::uint32_t i = 0; i < count && !morphs; ++i) morphs = is_morph(*comp->nodes()->Get(i));
   bool gradients = false;  // a use of one: its step comes after its definition's, which may be later nodes
   for (std::uint32_t i = 0; i < count && !gradients; ++i) gradients = uses_paint(*comp->nodes()->Get(i));
+  // A node with an order_by: its place shows as the nodes it may be ordered by do, which may be later nodes.
+  const std::vector<Ordered> ordered = comp ? ordered_nodes(*comp) : std::vector<Ordered>{};
   // An external StepClip (step_bake.h): the stage asks for reads the package does not
   // declare, through the steps' dependencies (read_dependencies).
   bool external = false;
@@ -678,7 +669,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       for (std::uint32_t c = 0; tr->clips() && c < tr->clips()->size() && !external; ++c)
         if (const auto* st = tr->clips()->Get(c)->content_as_StepClip())
           external = st->source() != S::StepSource::Traced;
-  if ((reads == nullptr || reads->size() == 0) && !warps && !morphs && !gradients && !external) {  // node by node, as without reads
+  if ((reads == nullptr || reads->size() == 0) && !warps && !morphs && !gradients && ordered.empty() &&
+      !external) {  // node by node, as without reads
     out.order = std::move(natural);
     return out;
   }
@@ -709,9 +701,10 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   found.reserve(steps);
   const auto waits_for = [&](std::size_t step, std::size_t dep) { found.emplace_back(std::uint32_t(step), std::uint32_t(dep)); };
   const auto children = content_of(*comp);
-  std::vector<std::vector<std::uint32_t>> all_children(gradients ? count : 0);
-  for (std::uint32_t i = 0; i < all_children.size(); ++i)
-    if (const std::int32_t up = comp->nodes()->Get(i)->parent(); up >= 0) all_children[std::size_t(up)].push_back(i);
+  std::vector<std::vector<std::uint32_t>> painted_children(gradients ? count : 0);  // each node's but for Sources
+  for (std::uint32_t i = 0; i < painted_children.size(); ++i)
+    if (const S::Node& n = *comp->nodes()->Get(i); n.parent() >= 0 && n.part() != S::Part::Source)
+      painted_children[std::size_t(n.parent())].push_back(i);
   auto prop = [](std::uint32_t node, S::PropertyId p) { return std::size_t(node) * kStepsPerNode + std::size_t(p); };
   auto transform = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps; };
   auto paint = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps + 1; };
@@ -726,9 +719,11 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     wait(s, node, kTransformProps);
     if (is_glyph(*comp->nodes()->Get(node))) waits_for(s, prop(node, S::PropertyId::Choice));
   };
-  // A SoftPicture's source: what it and its subtree draw in its own space (package.fbs SoftPicture). A clip or a mask
-  // counts here, and a Source below it does not: it is painted there no more than anywhere.
+  // A SoftPicture's source: what its place holds, drawn in its own space (package.fbs SoftPicture): it and its subtree,
+  // but for what may stand elsewhere, and whatever may stand beside a node in there. A clip or a mask counts here, and a
+  // Source below it does not: it is painted there no more than anywhere.
   std::vector<char> pictured(count, 0);
+  const auto up = [&](std::uint32_t m) { return comp->nodes()->Get(m)->parent(); };
   const auto picture = [&](std::uint32_t source) {
     if (pictured[source]) return;
     pictured[source] = 1;
@@ -737,16 +732,67 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     constexpr S::PropertyId below[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity,
                                        S::PropertyId::ZIndex, S::PropertyId::PaintRank};
     const std::size_t s = shown(source);
-    std::vector<std::uint32_t> stack{source};
-    while (!stack.empty()) {
-      const std::uint32_t m = stack.back();
-      stack.pop_back();
+    std::set<std::uint32_t> above;  // the nodes above some of them that are none of them: a place that goes through them
+    std::set<std::uint32_t> held;
+    const std::vector<std::uint32_t> inside = may_hold(source, painted_children, ordered);
+    if (!ordered.empty()) held.insert(inside.begin(), inside.end());
+    for (const std::uint32_t m : inside) {
       wait(s, m, drawn);
       waits_for(s, geometry(m));
       if (uses_paint(*comp->nodes()->Get(m))) waits_for(s, gradient(m));
       if (m != source) wait(s, m, below), wait_place(s, m);
-      for (std::uint32_t c : all_children[m])
-        if (comp->nodes()->Get(c)->part() != S::Part::Source) stack.push_back(c);
+      if (ordered.empty()) continue;
+      const std::int32_t common = common_above(m, source, up);  // -1, or a node that holds both
+      if (common == std::int32_t(source)) continue;
+      for (std::int32_t a = up(m); a != common; a = up(std::uint32_t(a)))
+        if (!held.contains(std::uint32_t(a))) above.insert(std::uint32_t(a));
+      for (std::int32_t a = std::int32_t(source); a != common; a = up(std::uint32_t(a))) above.insert(std::uint32_t(a));
+    }
+    for (const std::uint32_t a : above) {
+      constexpr S::PropertyId ids[] = {S::PropertyId::StrokeScale, S::PropertyId::Opacity, S::PropertyId::Visible,
+                                       S::PropertyId::LayerOpacity};
+      wait(s, a, ids), wait_place(s, a);
+    }
+    // Where each of those that may be ordered stands, and whether that place shows.
+    std::vector<std::uint32_t> asked;
+    std::set<std::uint32_t> known;
+    const auto ask = [&](std::uint32_t m) {
+      const auto* by = comp->nodes()->Get(m)->order_by();
+      if (by && by->size() && known.insert(m).second) asked.push_back(m);
+    };
+    for (const std::uint32_t m : held) ask(m);
+    for (const std::uint32_t a : above) ask(a);
+    for (std::size_t k = 0; k < asked.size(); ++k) {
+      const std::uint32_t m = asked[k];
+      waits_for(s, prop(m, S::PropertyId::Order));
+      for (const S::OrderBy* e : *comp->nodes()->Get(m)->order_by()) {
+        ask(e->node());
+        const std::int32_t common = common_above(e->node(), source, up);
+        for (std::int32_t a = up(e->node()); a >= 0 && a > common; a = up(std::uint32_t(a)))
+          waits_for(s, prop(std::uint32_t(a), S::PropertyId::Visible)), ask(std::uint32_t(a));
+      }
+    }
+  };
+  // A use of the picture of a node that may stand elsewhere, or whose user may: whether the source shows, and what fades
+  // the one and not the other (scene.cpp picture_of), whichever places they take.
+  const auto layers = [&](std::size_t s, std::uint32_t user, std::uint32_t source) {
+    const auto listed = [&](std::uint32_t m) { return comp->nodes()->Get(m)->order_by(); };
+    bool placed = false;
+    for (const std::uint32_t n : {user, source})
+      for (std::int32_t a = std::int32_t(n); a >= 0; a = up(std::uint32_t(a)))
+        placed = placed || (listed(std::uint32_t(a)) && listed(std::uint32_t(a))->size());
+    if (!placed) return;
+    waits_for(s, paint(source));
+    std::vector<std::uint32_t> over{user, source};
+    std::set<std::uint32_t> known(over.begin(), over.end());
+    for (std::size_t k = 0; k < over.size(); ++k) {
+      const std::uint32_t m = over[k];
+      waits_for(s, prop(m, S::PropertyId::LayerOpacity)), waits_for(s, prop(m, S::PropertyId::Opacity));
+      if (listed(m) && listed(m)->size()) waits_for(s, prop(m, S::PropertyId::Order));
+      if (const std::int32_t a = up(m); a >= 0 && known.insert(std::uint32_t(a)).second) over.push_back(std::uint32_t(a));
+      if (const auto* by = listed(m))
+        for (const S::OrderBy* e : *by)
+          if (known.insert(e->node()).second) over.push_back(e->node());
     }
   };
   std::vector<std::vector<std::size_t>> read_deps(read_count);
@@ -795,12 +841,12 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           waits_for(s, prop(use->node(), S::PropertyId::BlurSigma));
           waits_for(s, shown(source));
           picture(source);
-          const auto up = [&](std::uint32_t m) { return comp->nodes()->Get(m)->parent(); };
           const std::int32_t common = common_above(i, source, up);
           for (std::int32_t m = std::int32_t(i); m != common; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
           constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity};
           for (std::int32_t m = std::int32_t(source); m != common; m = up(std::uint32_t(m)))
             wait_place(s, std::uint32_t(m)), wait(s, std::uint32_t(m), fades);
+          layers(s, i, source);
         }
         if (comp->nodes()->Get(use->node())->kind_type() == S::NodeKind::FieldPaint) {
           for (S::PropertyId p : kFieldProps) waits_for(gradient(i), prop(use->node(), p));
@@ -835,6 +881,13 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     if (is_morph(*comp->nodes()->Get(i)))
       for (S::PropertyId p : kMorphStyleProps)
         waits_for(prop(i, p), prop(i, S::PropertyId::MorphProgress));
+  }
+  for (const Ordered& o : ordered) {  // scene_impl.h place_shows
+    waits_for(paint(o.node), prop(o.node, S::PropertyId::Order));
+    for (std::uint32_t by : o.reach) {
+      waits_for(paint(o.node), prop(by, S::PropertyId::Order));
+      if (const std::int32_t p = comp->nodes()->Get(by)->parent(); p >= 0) waits_for(paint(o.node), paint(std::uint32_t(p)));
+    }
   }
   for (std::size_t s = 0; s < steps; ++s)
     for (std::uint32_t r : natural[s].reads) {
@@ -1094,6 +1147,24 @@ std::vector<std::uint32_t> NodeReach::Chains::to(std::uint32_t target) const {
 
 namespace {
 
+/// Gives `put` the points of the cubic with the four points x, y at `p` where, carried through `w`, it turns
+/// back along x, y or z.
+template <class Put>
+void turns(const double* p, const Mat4& w, Put&& put) {
+  for (int row = 0; row < 3; ++row) {
+    double v[4];
+    for (int k = 0; k < 4; ++k) v[k] = w[row] * p[2 * k] + w[4 + row] * p[2 * k + 1];
+    // The derivative over 3: a t^2 + 2 b t + c.
+    const double a = (v[3] - v[0]) - 3 * (v[2] - v[1]), b = (v[0] - v[1]) + (v[2] - v[1]), c = v[1] - v[0];
+    const double root = std::sqrt(b * b - a * c), q = -(b + std::copysign(root, b));
+    for (const double t : {q / a, c / q}) {
+      if (!(t > 0 && t < 1)) continue;  // none, a NaN
+      const double u = 1 - t, k[4] = {u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t};
+      put(k[0] * p[0] + k[1] * p[2] + k[2] * p[4] + k[3] * p[6], k[0] * p[1] + k[1] * p[3] + k[2] * p[5] + k[3] * p[7]);
+    }
+  }
+}
+
 /// subtree_box over the scene's node `at(m)`: a whole scene's, or a step's (scene_impl.h StepScene).
 template <class NodeAt>
 std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
@@ -1156,17 +1227,20 @@ std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
     }
     if (const auto p = path(m)) {
       const Mat4& w = in_frame ? in_frame(m) : n.world;
-      auto put = [&](std::size_t k) {
-        if (2 * k + 1 >= p->points.size()) return;
-        const double x = p->points[2 * k], y = p->points[2 * k + 1];
+      auto put_at = [&](double x, double y) {
         add(w[0] * x + w[4] * y + w[12], w[1] * x + w[5] * y + w[13], w[2] * x + w[6] * y + w[14]);
       };
-      if (!anchors) {
+      auto put = [&](std::size_t k) {
+        if (2 * k + 1 < p->points.size()) put_at(p->points[2 * k], p->points[2 * k + 1]);
+      };
+      if (!anchors && !p->traced) {
         for (std::size_t k = 0; 2 * k + 1 < p->points.size(); ++k) put(k);
         continue;
       }
       std::size_t at = 0;
       for (std::uint8_t v : p->verbs) {
+        if (p->traced && S::PathVerb(v) == S::PathVerb::CubicTo && at > 0 && 2 * at + 5 < p->points.size())
+          turns(&p->points[2 * at - 2], w, put_at);
         const auto verb = S::PathVerb(v);
         const std::size_t count = verb == S::PathVerb::Close     ? 0
                                   : verb == S::PathVerb::QuadTo  ? 2

@@ -5,10 +5,9 @@ from weakref import WeakKeyDictionary
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Flex, Grid
+from palladion.core import PLACING, Flex, Grid
 
 LANE = .12
-_PLACEMENT = "translation", "rotation", "angle", "scale"
 
 
 def _perp(v):
@@ -33,7 +32,7 @@ def _basis(x):
 def _shared(body, shaft, clips):
     """Drop a common placement only when the actual programs coincide.
     Expression nodes are interned; lagged members have different programs."""
-    for prop in _PLACEMENT:
+    for prop in PLACING:
         if body.stored(prop) is not shaft.stored(prop):
             return False
         if not clips:
@@ -50,7 +49,7 @@ def _shared(body, shaft, clips):
 
 
 def _placed(node, clips=True):
-    return any(node.stored(p) is not None or (clips and node.clips(p)) for p in _PLACEMENT)
+    return any(node.stored(p) is not None or (clips and node.clips(p)) for p in PLACING)
 
 
 def _placement(node):
@@ -78,10 +77,10 @@ def _outline(body):
     """Fit the entire original outline, including handles. A change that
     isn't affine (even with the same point count) is a new shape."""
     p = body._pts[:, :2]
-    if len(p) != len(body._outline) or body.node.clips("geometry"):
+    if len(p) != len(body._affine_rows) or body.node.clips("geometry"):
         return None
     fit = body._fit @ p
-    if not np.allclose(body._outline @ fit, p, atol=1e-10, rtol=0):
+    if not np.allclose(body._affine_rows @ fit, p, atol=1e-10, rtol=0):
         return None
     return fit[2], fit[:2].T
 
@@ -172,9 +171,9 @@ def remember(graph, positions, layered):
         h._vertex_name = k
         h._original = h._pts.copy()
         h._origin = positions[k][:2]
-        h._outline = np.column_stack((h._pts[:, :2] - h._origin, np.ones(len(h._pts))))
-        h._fit = np.linalg.pinv(h._outline)
-        h._radius = _length(h._outline[0, :2])
+        h._affine_rows = np.column_stack((h._pts[:, :2] - h._origin, np.ones(len(h._pts))))
+        h._fit = np.linalg.pinv(h._affine_rows)
+        h._radius = _length(h._affine_rows[0, :2])
     for edge, shaft in graph.edges.items():
         for mark in (shaft, graph.tips.get(edge)):
             if mark is None:
@@ -206,8 +205,8 @@ def _feedback(mark, links):
 
     # A world read waits on placement, not paint. A box also waits
     # on geometry. Captures look backwards and cannot form a cycle.
-    geometry = _PLACEMENT + ("geometry", "trim_start", "trim_end", "dash_offset")
-    stack = [(h.node, _PLACEMENT) for h in (*mark._ends, mark) if _placed(h.node)]
+    geometry = PLACING + ("geometry", "trim_start", "trim_end", "dash_offset")
+    stack = [(h.node, PLACING) for h in (*mark._ends, mark) if _placed(h.node)]
     seen = set()
     while stack:
         node, fields = stack.pop()
@@ -227,7 +226,7 @@ def _feedback(mark, links):
                 stack.append((n, (n.property_names()[r.property],)))
                 continue
             while n is not None and n is not r.frame:
-                stack.append((n, _PLACEMENT))
+                stack.append((n, PLACING))
                 n = n.parent
             if r.channel in ("anchor_box", "points_box"):
                 for x in _subtree(r.node):
@@ -235,7 +234,7 @@ def _feedback(mark, links):
                     if (other := links.get(id(x))) is not None:
                         if other._ends == mark._ends:
                             return True
-                        stack.extend((body.node, _PLACEMENT) for body in other._ends)
+                        stack.extend((body.node, PLACING) for body in other._ends)
     return False
 
 
@@ -301,7 +300,7 @@ def settle(compiler, mark):
         if (base := _attachment(mark, mark._ends, clips=False)) is not None:
             _refuse(name, base[0])
         for body in mark._ends:
-            if any(earlier is None or id(w) in earlier for p in _PLACEMENT for w in compiler.writers(body.node, p)):
+            if any(earlier is None or id(w) in earlier for p in PLACING for w in compiler.writers(body.node, p)):
                 _refuse(name, body)
     _, shared, ends = plan
     new = _draw(mark, shared, ends)

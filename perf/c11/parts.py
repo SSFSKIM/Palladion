@@ -112,8 +112,8 @@ def _recorded_panel():
     # The independent CPU inventory defines membership. Do not let a new
     # workload expand a historical comparison or an incomplete archive shrink it.
     record = json.loads((Path(__file__).parent/"screen30/noto/inputs.json").read_bytes())
-    return _shots([s["name"] for s in record["shots"] if s["split"] == "development"
-                   and s["family"] in ("math", "illustration")])
+    return {s["name"]: s for s in record["shots"] if s["split"] == "development"
+            and s["family"] in ("math", "illustration")}
 
 
 def pack(a, b, shot):
@@ -129,6 +129,9 @@ def inputs():
     archive = json.loads(gzip.decompress(ARCHIVE.read_bytes()))
     shots = _recorded_panel()
     require(shots.keys() == archive.keys(), "wrong panel")
+    # The scripts that nine shots had then are gone (library/native-cuts.md). The others are still those recorded.
+    live = _shots([name for name in shots if name not in suite.NATIVE_CUTS.values()])
+    require(all(shot["edit_sha256"] == shots[name]["edit_sha256"] for name, shot in live.items()), "stale keys")
     result = {}
     for name, record in archive.items():
         shot = shots[name]
@@ -141,7 +144,7 @@ def inputs():
 
 def build(destination):
     archive = {}
-    for name, shot in _recorded_panel().items():
+    for name, shot in _shots(list(_recorded_panel())).items():
         with suite.private_build(shot) as (root, script, env):
             _, a = suite._build(shot, script, root/"first", env)
             suite.edit(shot, script)

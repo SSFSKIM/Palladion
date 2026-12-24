@@ -35,9 +35,10 @@ cannot read (a surface's, which the build makes; a laid-out one's where the meas
 not answer the layout), naming a fade of each by a shift given as numbers. Differences
 from Manim: the copy is made of the target as authored, where Manim copies it as it
 stands when the animation is built, so a target
-moved by an animation before this one is refused. The clean-up's `scene.add(target)`
-brings a target of the scene's own to the top (`places_at_end`), and one drawn inside an
-owner off screen until then comes on with its owner, as its frame, at the top. Open (V3's
+moved by an animation before this one is refused; and the copy and then the target take the
+source's place in the order (`_takes_place_of`), where Manim's play and its clean-up bring
+them to the top. A target drawn inside an owner off screen until then comes on with its
+owner, as its frame. Open (V3's
 question, who holds a target after a clean-up): a target drawn inside an owner already
 on screen stays in its owner's place, where Manim's `scene.add` takes it out of the owner
 and draws it above everything (`test_transform_fade.py`, a strict xfail).
@@ -50,6 +51,7 @@ from dataclasses import replace as _with
 
 from palladion.animation._base import ManimAnimation
 from palladion.animation.fading import unwrapped
+from palladion.core import PLACING
 from palladion.expr import Expr
 from palladion.mobject.lag import is_typeset, lag_units
 from palladion.timeline.animation import Change, _handles_only
@@ -206,18 +208,13 @@ class FadeTransform(ManimAnimation):
     def introduces(self):
         return self._copies()
 
-    def places(self):
-        # Manim's play adds the group of the two at the top: the source above what it was
-        # below, the copy above the source
-        return ((self.mobject, "front"), *((c, "front") for c in self._copies()))
+    def _takes_place_of(self):
+        """Whose place what this brings on takes: the source keeps it, and the copy and then the target lie
+        directly over it."""
+        return self.mobject
 
     def introduces_at_end(self):
         return [(self.target_mobject, None)]  # Manim's clean-up: `scene.add(target)`, the original
-
-    def places_at_end(self):
-        # the clean-up's `scene.add(target)` re-adds a target already on screen at the top
-        # (the kernel's `places_at_end`; one that lacks it leaves the target in its place)
-        return [(self.target_mobject, "front")]
 
     def removes(self):
         return (self.mobject, *self._copies())
@@ -302,7 +299,7 @@ def check_copied(compiler, item, targets) -> None:
             seen.add(id(p))
             owners.append(p)
             p = p.parent
-    for n, props in [*((n, _MOVED) for n in nodes), *((p, _PLACED) for p in owners)]:
+    for n, props in [*((n, _MOVED) for n in nodes), *((p, PLACING) for p in owners)]:
         for prop in props:
             for w in writers(n, prop):
                 if w is item or before(item, w):
@@ -345,8 +342,7 @@ def _same(held, base) -> bool:
         and all(float(a) == float(b) for a, b in zip(held, base, strict=True))
 
 
-_PLACED = ("translation", "angle", "rotation", "scale")
-_MOVED = ("translation", "angle", "rotation", "scale", "geometry", "opacity", "fill_color", "fill_opacity",
+_MOVED = (*PLACING, "geometry", "opacity", "fill_color", "fill_opacity",
           "stroke_color", "stroke_opacity", "stroke_width")
 
 

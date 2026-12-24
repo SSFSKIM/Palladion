@@ -4,9 +4,10 @@ and C3's, built on these.
 """
 
 from .nodes import (FROM_CURRENT, Avoid, Camera, ColorBy, Dash, Equation, ExprPath, Flex, Glyph, GradientStop, Grid,
-                    GridTrack, Group, ImagePaint, LatticeLines, LayoutPose, Light, LinearGradient, Morph, Node, PaintUse,
-                    ParametricCurve, Path, RadialGradient, SampledCurve, SoftPicture, StepTrail, StopList, Surface,
-                    SurfaceKeywordWarning, SurfaceLines, Text, TextStyle, Tracker, Updater, WholePicture)
+                    GridTrack, Group, ImagePaint, LatticeLines, LayoutPose, Light, LinearGradient, LinearPath, Morph, Node,
+                    PaintUse, ParametricCurve, Path, PathSwitch, RadialGradient, SampledCurve, SoftPicture, StepTrail, StopList,
+                    Surface, SurfaceKeywordWarning, SurfaceLines, Text, TextStyle, Tracker, Updater, WholePicture)
+from .properties import LINEAR, PLACING, UNPLACED
 from .scene import Blob, Scene
 from .shaders import Shader, ShaderValue
 from .tables import Table
@@ -15,7 +16,7 @@ from .timing import SCENE_START, Flicks, to_flicks
 __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "SampledCurve", "Text", "Equation", "TextStyle",
            "Flex", "Grid", "Surface", "SurfaceLines", "SurfaceKeywordWarning", "Camera", "Light", "FROM_CURRENT", "Flicks", "to_flicks",
            "SCENE_START",
-           "ExprPath", "LatticeLines", "Morph", "Dash", "Glyph", "Tracker", "GridTrack", "LayoutPose", "Avoid", "Updater",
+           "ExprPath", "LinearPath", "PathSwitch", "LatticeLines", "Morph", "Dash", "Glyph", "Tracker", "GridTrack", "LayoutPose", "Avoid", "Updater",
            "StepTrail", "ColorBy", "PaintUse", "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture",
-           "WholePicture", "ImagePaint",
+           "WholePicture", "ImagePaint", "LINEAR", "PLACING", "UNPLACED",
            "Shader", "ShaderValue", "Table"]

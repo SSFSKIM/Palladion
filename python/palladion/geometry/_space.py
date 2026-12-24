@@ -21,7 +21,7 @@ from palladion import expr as X
 from palladion.expr import Expr
 from palladion.mobject import manim_math as mm
 from palladion.mobject.manim_math import angle_between_vectors, normalize  # noqa: F401 (re-exported)
-from palladion.mobject.values import Vector, pack, point
+from palladion.mobject.values import Vector, in_plane, pack, point
 from palladion.theme.constants import OUT, RIGHT, TAU
 
 
@@ -151,6 +151,7 @@ def cross(v1, v2) -> np.ndarray:
 
 def line_intersection(line1, line2) -> np.ndarray:
     if varies(line1) or varies(line2):
+        line1, line2 = ([in_plane(p) for p in line] for line in (line1, line2))
         # Manim's products of homogeneous points. A difference, named: where the lines
         # are parallel Manim raises, and here the point is the first line's start (the
         # shape built on it is degenerate there, and finite).

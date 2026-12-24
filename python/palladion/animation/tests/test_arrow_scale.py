@@ -321,3 +321,77 @@ def test_recorded_refusals_stand() -> None:
     with pytest.raises(NotImplementedError, match=r"^<Arrow>: its points are no turn, scale and move of its "
                                                   r"node's own"):
         s.to_wire()
+
+
+@pytest.mark.parametrize("held", ["", "by itself", "by its group"])
+@pytest.mark.parametrize("kind", ["Arrow", "Vector", "CurvedArrow", "DoubleArrow"])
+def test_an_arrow_that_follows_a_value_grows_from_its_start_to_wherever_its_end_is(kind, held, pld_ir, tmp_path) -> None:
+    """At each frame it is the arrow of that frame's value, scaled about its start by the progress; of the value it
+    started with, while its updating is suspended."""
+    import palladion as P
+
+    from .test_fading import _extents
+
+    def ends(u):
+        return (P.ORIGIN if kind == "Vector" else P.LEFT + u * P.UP), 2 * P.RIGHT + u * (P.UP - .5 * P.RIGHT)
+
+    def arrow(u, **kw):
+        a, b = ends(u)
+        return P.Vector(b, key="a", **kw) if kind == "Vector" else getattr(P, kind)(a, b, key="a", **kw)
+
+    v = P.ValueTracker(0)
+    film = P.Scene(fps=30)
+    grow = P.GrowArrow(arrow(v.value), run_time=1, rate_func=P.linear,
+                       **({"suspend_mobject_updating": True} if held == "by itself" else {}))
+    if held == "by its group":
+        grow = P.AnimationGroup(grow, rate_func=P.linear, suspend_mobject_updating=True)
+    film.play(grow, v.animate(run_time=1, rate_func=P.linear).set_value(1))
+    film.wait(.2)
+    frames = (6, 15, 24, 33)
+    for k, got in zip(frames, _extents(pld_ir, film, tmp_path, "film", frames), strict=True):
+        a = min(k / 30, 1)
+        still = arrow(0 if held and k < 30 else a)
+        x, y = np.asarray(still.get_start(), dtype=float)[:2]
+        parts = [np.asarray(m.points, dtype=float)[:, :2] for m in still.family_members_with_points()]
+        want = sorted((x + a * (l - x), x + a * (r - x), y + a * (b - y), y + a * (t - y))
+                      for (l, b), (r, t) in ((q.min(axis=0), q.max(axis=0)) for q in parts))
+        assert np.allclose(sorted(got.values()), want, atol=1e-5), (k, got, want)
+
+
+@pytest.mark.parametrize("place", ["shifted", "always", "in a group"])
+def test_an_arrow_whose_place_alone_follows_a_value_grows_in_a_lagged_group(place, pld_ir, tmp_path) -> None:
+    """Refused as a member that reads live state. It grows from its start, wherever that is at each frame."""
+    import palladion as P
+
+    from . import golden
+
+    v, d = P.ValueTracker(0), P.Dot(3 * P.LEFT + P.DOWN, key="d")
+    arrow = P.Arrow(P.LEFT + P.DOWN, P.RIGHT, buff=0, key="arrow")
+    arrow.tip.node.key = "tip"
+    if place == "shifted":
+        arrow.shift((0, v.value, 0))
+    elif place == "in a group":
+        P.VGroup(arrow, P.Dot()).shift((0, v.value, 0))
+    else:
+        d.shift((0, v.value, 0))
+        arrow.always.next_to(d, P.UP)
+    start = np.asarray(arrow._local_points(False)[0], dtype=float)  # of its shaft, and so where its tip grows from
+    film = P.Scene(fps=30)
+    film.add(d)
+    film.play(P.LaggedStart(P.Wait(.2), P.GrowArrow(arrow, rate_func=P.linear), lag_ratio=1, rate_func=P.linear),
+              v.animate(run_time=1.2, rate_func=P.linear).set_value(1))
+    film.wait(.2)
+    ev = golden.Evaluated(pld_ir, film, tmp_path)
+
+    def world(key, frame):
+        """How large it is drawn, and where the arrow's start is by its place."""
+        m = np.array([float.fromhex(c) for c in ev.node(key, frame)["world"]]).reshape(4, 4).T
+        return m[0, 0], m[:3, :3] @ start + m[:3, 3]
+
+    for key in ("arrow", "tip"):
+        size, end = world(key, 40)
+        assert size == pytest.approx(1)
+        for k in (6, 9, 15, 24, 33):
+            size, at = world(key, k)
+            assert size == pytest.approx((k - 6) / 30, abs=1e-6)
+            assert np.allclose(at, end + (min(k / 36, 1) - 1) * P.UP, atol=1e-6), (key, k)

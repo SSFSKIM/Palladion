@@ -31,7 +31,7 @@ from palladion.core import Node
 
 from .frame import frame_of
 from .handle import Mobject
-from .membership import _PROBE, drawn_through, held, register_owner
+from .membership import _PROBE, _affine, drawn_through, held, register_owner
 
 _CONTAINERS = ("FlexContainer", "GridContainer")
 
@@ -93,8 +93,8 @@ class Owner(Mobject):
     def _member_linear(self, member: Mobject) -> np.ndarray:
         """The linear part of `_member_groups` for `member`, read through it: what a
         vector (a shift) needs."""
-        (a, _), = self._member_groups(member, [(_PROBE.copy(), (None, None, None))])
-        return (a[1:] - a[0]).T
+        (a, off), = self._member_groups(member, [(_PROBE.copy(), (None, None, None))])
+        return _affine(a, off)[0]
 
     # A change of the members settles this owner and those above it (`Mobject._members_changed`):
     # the node's children are the members' nodes, in paint order, whichever of `add`,

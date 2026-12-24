@@ -28,7 +28,7 @@ table FromCurrent {}
 union Value { Constant, ExprRef, FromCurrent }
 
 /// Animatable properties. Component count and meaning in the comment; the evaluator
-/// (K1.d) composes a node's local transform as T * R * Rz(angle) * S.
+/// (K1.d) composes a node's local transform as T * R * Rz(angle) * K * S, K the matrix of Skew.
 enum PropertyId : ushort {
   Translation = 0,    // 3: metres in world; frame units for Screen content (z orders nothing)
   Rotation = 1,       // 4: unit quaternion x, y, z, w
@@ -94,14 +94,22 @@ enum PropertyId : ushort {
                       // space. 0 blurs nothing along that axis; below 0 counts as 0.
   ShaderElement = 41, // 4: of a ShaderValue, the numbers it gives; those past its `size` are not read
   ShaderReach = 42,   // 1: of a Shader that is a FrameFilter, how far from a pixel it reads, in its `reach_unit`
-  FieldOffset = 43,   // 1: of a FieldPaint, what is added to the distance, in its own lengths: below 0 the light swells
-  FieldSoftness = 44, // 1: of a FieldPaint, what is added to the softness, in its own lengths
-  FieldWeight = 45,   // 1: of a FieldSet, how much of the mix it is. Base 1
-  FormMelt = 46,      // 1: of a Form, how far apart two pieces' heights may be and still melt into one. Below 0 counts as 0
-  LampReach = 47,     // 1: of a FormLamp, how far from it, in its own units, its light is half as strong. 0: it doesn't fall off
-  LightGain = 48,     // 1: of a FormLamp and of a FormLight, multiplied: how strong it is before `cut`. Base 1
-  LightAt = 49,       // 1: of a FormLight, where between -1 and 1 its border lies (FormPaint's q)
-  LightSoftness = 50, // 1: of a FormLight, how wide that border is, in q. Below 0 counts as 0
+  Skew = 43,          // 3: xy, xz, yz of K, the unit upper triangular map between the size and the turn:
+                      // (x + xy y + xz z, y + yz z, z). With it a node holds every linear map whose determinant is
+                      // not 0. Base 0, where K is not in the product at all. A constant 0 on the composition's view
+                      // group and what holds it.
+  Order = 44,         // 1: which entry of the node's order_by places it in the paint order: k for entry k - 1; any
+                      // other value (0, a fraction, NaN) for none, its own place among its siblings. Base 0. Discrete,
+                      // as Visible is. A constant is an integer from 0 to the number of entries; a track holds steps
+                      // (tweens over an interval of no length), step, expression and progress clips, none additive.
+  FieldOffset = 45,   // 1: of a FieldPaint, what is added to the distance, in its own lengths: below 0 the light swells
+  FieldSoftness = 46, // 1: of a FieldPaint, what is added to the softness, in its own lengths
+  FieldWeight = 47,   // 1: of a FieldSet, how much of the mix it is. Base 1
+  FormMelt = 48,      // 1: of a Form, how far apart two pieces' heights may be and still melt into one. Below 0 counts as 0
+  LampReach = 49,     // 1: of a FormLamp, how far from it, in its own units, its light is half as strong. 0: it doesn't fall off
+  LightGain = 50,     // 1: of a FormLamp and of a FormLight, multiplied: how strong it is before `cut`. Base 1
+  LightAt = 51,       // 1: of a FormLight, where between -1 and 1 its border lies (FormPaint's q)
+  LightSoftness = 52, // 1: of a FormLight, how wide that border is, in q. Below 0 counts as 0
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -380,9 +388,59 @@ table PathChoice {
   alternates:[PathAlt] (id: 0);
 }
 
+/// A term of a LinearPath's sum: a LinearData resource, one row per point of the path, and two outputs of
+/// `values`, x then y, for each of its columns.
+table LinearTerm {
+  data:ResourceRef (id: 0);
+  values:ExprRef (id: 1);
+}
+
+/// An outline that is a sum: control point i is
+///   p(i) = sum over the terms, in order, over each term's columns k, in order, of M(i, k) v(k),
+/// M(i, k) the term's constant matrix and v(k) = (x, y) its values at the instant. M is a real number, so x and y are
+/// two separate sums, in binary64, every product and every addition rounded by itself (none is fused): a column whose
+/// value's coordinate is 0 (of either sign) is left out of that coordinate's sum, the sum starts as the first product
+/// that is not left out, and is +0 where all are. (A coordinate of 1 therefore takes the entry's own bits, and an
+/// outline whose x and y are the two columns, under (1, 0) and (0, 1), is that outline's bits.) The values may read
+/// time and other nodes live, as an ExprPath's points may; a captured read is refused.
+///
+/// `verbs` names a PathVerbs resource. Everything after the points is as for an ExprPath: evaluated on the CPU into
+/// the snapshot's inline path, made once when no value varies, a point that is not finite no error, trims, dashes and
+/// warps on the points. Refused: a term whose LinearData has another number of rows than the verbs consume points, or
+/// whose values are not two per column; a path with points and no term.
+table LinearPath {
+  verbs:ResourceRef (id: 0);
+  terms:[LinearTerm] (id: 1);
+}
+
+/// One of several sources of a path in one node. The node's Choice property selects alternates[k - 1] at an instant
+/// where it is k, 1 <= k <= the number of alternates; at 0 (the base) the node draws nothing, has no geometry and adds
+/// nothing to a box. The path is the chosen source's as if it were the node's own: its points, then the node's warps,
+/// dash and trim. Only the chosen source is evaluated at an instant, and the values of its live reads alone say whether
+/// the outline is another one. Which nodes the package counts as read, for order and for cycles, is over every
+/// alternate.
+///
+/// Choice holds for whole frames, so that a frame's shutter steps show one drawing. Its base is a Constant, its clips are
+/// zero-length Tweens to a value (an instant's write) and StepClips; a write whose value is an expression stands where a
+/// StepClip starts, and gives its sample 0. Refused at load (PACKAGE_INVALID): any other clip there; a constant, or a
+/// StepClip's sample, that is not an integer from 0 to the number of alternates; an alternate that is a Morph,
+/// LatticeLines, a StepTrail, a PathChoice or a PathSwitch, whose geometry is made for the node it stands in; a Geometry
+/// track on a node whose Choice has a track (a warp takes the points at its clip's start, which are one alternate's); a
+/// Morph whose source or target is such a node with a tracked Choice.
+table PathSwitch {
+  alternates:[PathAlternate] (id: 0);
+}
+
 /// Geometry sources are an extensible union (FD4): a path deformed through ExprIR
 /// is an appended member, and what a path is does not change.
-union PathSource { PathResource, ParametricCurve, SampledCurve, ExprPath, Morph, LatticeLines, StepTrail, PathChoice }
+union PathSource {
+  PathResource, ParametricCurve, SampledCurve, ExprPath, Morph, LatticeLines, StepTrail, PathChoice, LinearPath, PathSwitch
+}
+
+/// An alternate of a PathSwitch.
+table PathAlternate {
+  source:PathSource (id: 1);
+}
 
 /// How TrimStart and TrimEnd measure a path (C3 AD8). Both clamp to [0, 1]. The path is drawn whole where
 /// TrimStart <= 0 and TrimEnd >= 1, and not at all where either is NaN.
@@ -390,7 +448,8 @@ union PathSource { PathResource, ParametricCurve, SampledCurve, ExprPath, Morph,
 /// TrimEnd = TrimStart; NaN stays empty.
 enum TrimMode : ubyte {
   /// A proportion of the source's own curves: Manim's proportion of curves (pointwise_become_partial), for
-  /// a source whose curves are its verbs (a PathResource, an ExprPath, a Morph, a SampledCurve's segments).
+  /// a source whose curves are its verbs (a PathResource, an ExprPath, a Morph, a SampledCurve's segments). Where the
+  /// source's PathVerbs says how many pieces each curve was cut into, the curves counted are the ones before the cut.
   ///
   /// (schema 32) A ParametricCurve has no curves of its own: its chords are the evaluator's (FD11) and
   /// change with the view. On one, TrimStart and TrimEnd are positions s on its parameter range, in the
@@ -1117,6 +1176,17 @@ enum Part : ubyte {
   Source = 3,
 }
 
+enum OrderSide : ubyte {
+  InFront = 0,  // painted directly after the whole of the named node
+  Behind = 1,   // painted directly before it
+}
+
+/// A node another may be ordered by (Node.order_by), and on which side of it.
+struct OrderBy {
+  node:uint;
+  side:OrderSide;
+}
+
 table Node {
   /// NodeId (FD5): 64 bits of BLAKE3(parent's id, local key), computed by the
   /// build, never by Python; 0 in the wire form.
@@ -1149,6 +1219,26 @@ table Node {
   isolate:bool (id: 15);
   /// What of its Mask child counts; never None.
   mask_kind:MaskKind = Alpha (id: 16);
+  /// The nodes this one may be ordered by; its Order picks one, or none. While one is picked, what the node draws, all
+  /// it holds included, is painted directly after the whole of the named node (InFront) or directly before it (Behind),
+  /// wherever that node is painted then, whatever either's ZIndex. Several on one side of one node are painted by their
+  /// own ZIndex, PaintRank and node order. The node's transform, Opacity and stroke scale stay its parents'. It is
+  /// hidden where its parents hide it, and where a parent of the named node, or of a node that one is ordered by in
+  /// turn, is hidden; a named node that is itself hidden keeps its place, and hides nothing beside it.
+  ///
+  /// It is then in every picture the named node's place is in, and shows as they do: faded, clipped, masked, blended, and
+  /// drawn into the SoftPictures of whatever holds that place; and in none of the nodes above itself that do not hold the
+  /// place. Of those it keeps the LayerOpacity, and the Opacity of a group that isolates, which fade what it and its
+  /// subtree draw as one, and, where one isolates, that they blend among themselves. None of them fades it twice: one that
+  /// a node holding the place keeps in the same way fades it there.
+  ///
+  /// Refused by name (ORDER_INVALID): an entry that names the node itself, a node it holds or one that holds it, or
+  /// what the composition does not have; a circle of any length, each node followed to its parent and to every node it
+  /// lists; a side that is not one of the two; for the node and for the named one, anything but 2D content of the
+  /// overlay: Screen content of a kind that draws or groups, with no Surface and no in-world card in it, that is no Clip,
+  /// Mask or Source itself; and a node above it, but not above the named one, with a clip, a mask or a blend mode, or that
+  /// is a Mask or a Source, which act on the picture it would leave.
+  order_by:[OrderBy] (id: 17);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose
@@ -1686,8 +1776,8 @@ table TypesetResult {
 /// when the leaf has padding). Evaluation reads `origin` and requires it.
 ///
 /// `min` and `max` are the border box of the node's extent under its measured linear
-/// part, R * Rz(angle) * S in PropertyId's composition order. Each of Rotation, Angle
-/// and Scale is taken at its base value where that value's binding time is Constant,
+/// part, R * Rz(angle) * K * S in PropertyId's composition order. Each of Rotation, Angle,
+/// Skew and Scale is taken at its base value where that value's binding time is Constant,
 /// and as the identity otherwise. The extent is projected onto the container's plane
 /// (its x and y), as Manim's `arrange` reads a 3D box. Translation is never measured:
 /// a base translation offsets the node from its slot. The dump and lint take drawn

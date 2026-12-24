@@ -76,7 +76,7 @@ def stage(name: str, tmp: Path) -> tuple[Path, str]:
         (dest / "scene.py").write_text(SHAPES)
     else:
         src = ROOT / where
-        shutil.copytree(src, dest, ignore=shutil.ignore_patterns("*.out", "__pycache__", "native", "test_*"))
+        shutil.copytree(src, dest, ignore=shutil.ignore_patterns("*.out", "__pycache__", "test_*"))
         found = next((d for d in (src, src.parent) if (d / "palladion.json").is_file()), None)
         if found:
             shutil.copyfile(found / "palladion.json", dest / "palladion.json")

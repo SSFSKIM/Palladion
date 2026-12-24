@@ -335,6 +335,7 @@ def _placed(part) -> tuple[list[list], bool]:
     try:
         groups = (to_scene(part, frame_of(part).map_groups([(part._vertices, _NONE)])) if corners else
                   part._placed_groups(False))
+        groups = [(np.asarray(points), moved) for points, moved in groups]
     except (NotImplementedError, TypeError, ValueError) as e:
         raise Unread(f"it cannot be read as numbers ({e})") from None
     if not corners and isinstance(part.node, ExprPath) and not any(

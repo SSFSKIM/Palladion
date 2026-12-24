@@ -81,6 +81,29 @@
 
 namespace palladion::eval {
 
+/// Calls `visit(expression)` for every ExprGraph node that the points of a path are computed from: a Path2D's source,
+/// each of a PathSwitch's alternates (`path` then a PathAlternate). kNone where a ParametricCurve has no z.
+template <class Path, class F>
+void each_point_root(const Path& path, F&& visit) {
+  const auto ref = [&](const schema::ExprRef* r) {
+    if (r && r->outputs())
+      for (std::uint32_t o : *r->outputs()) visit(o);
+  };
+  if (const auto* c = path.source_as_ParametricCurve()) {
+    visit(c->x());
+    visit(c->y());
+    visit(c->z());
+  } else if (const auto* e = path.source_as_ExprPath()) {
+    ref(e->points());
+  } else if (const auto* l = path.source_as_LinearPath()) {
+    if (l->terms())
+      for (const auto* t : *l->terms()) ref(t->values());
+  } else if (const auto* s = path.source_as_PathSwitch()) {
+    if (s->alternates())
+      for (const auto* a : *s->alternates()) each_point_root(*a, visit);
+  }
+}
+
 /// Read.frame's default: the world (no frame).
 inline constexpr std::uint32_t kWorldFrame = 0xFFFFFFFFu;
 
@@ -413,10 +436,13 @@ struct LocalPath {
   std::span<const std::uint8_t> verbs;
   std::span<const double> points;
   std::span<const double> solid = {};  // a surface's points instead: x, y and z of each
+  /// A curve sampled in cubics (plot.h CurveForm): neither its handles nor where one cubic ends and the
+  /// next begins are its author's, so its box, of either kind, is of the line itself.
+  bool traced = false;
 };
 
 /// The box of node `node`'s subtree in `scene` (the header): over every control
-/// point, or only the anchors (the on-curve points), each carried through its node's
+/// point, or only the anchors (the on-curve points), or of a `traced` path its line, each carried through its node's
 /// world transform, or through `in_frame(m)` when it is given (R(m) of a read in a
 /// frame); min x, y, z then max x, y, z, and zeros when the subtree has no point.
 /// `children` lists each node's children; `path(i)` gives node i's path, or nothing

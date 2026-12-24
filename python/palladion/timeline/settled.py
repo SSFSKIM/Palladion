@@ -9,19 +9,22 @@ binding itself; a released channel leaves it alone.
 from __future__ import annotations
 
 import copy
+from types import SimpleNamespace
+
+import numpy as np
 
 from palladion import expr as X
 from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
 from palladion.mobject.effects import restate
 from palladion.mobject.handle import settling
-from palladion.mobject.frame import add, linear_of, mul
-from palladion.mobject.membership import reachable, scene_affine, scene_linear
+from palladion.mobject.frame import Frame, add, affine_vector, inverse, linear_of, matmul3, mul
+from palladion.mobject.membership import owner_of, reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
 
 from .animation import TRANSFORM, Parallel
-from .mapped import Move, maps
+from .mapped import Move, maps, moves_what_swings
 
 _UNKNOWN = plain_reads._NotNumbers
 _HELD = ("moves a live value that another animation of its play holds (suspend_mobject_updating=True), and "
@@ -40,7 +43,7 @@ def _world(h, component):
         return float(col == 3)
     if col < 3:
         M, A = linear_of(h.node), scene_linear(h)
-        return (M if A is None else A @ M)[row, col]
+        return (M if A is None else matmul3(A, M))[row, col]
     t = h.node.base("translation")
     above = scene_affine(h)
     if above is None:
@@ -50,6 +53,100 @@ def _world(h, component):
     for k in range(3):
         value = add(value, mul(A[row, k], t[k]))
     return value
+
+
+def _own(h, t):
+    node = h.node
+    if t.channel == "world":
+        col, row = divmod(t.component, 4)
+        return linear_of(node)[row, col]
+    held = {p: node.base(p) for p in TRANSFORM}
+    try:
+        node.translation, node.rotation, node.angle, node.scale = (0., 0., 0.), (0., 0., 0., 1.), 0., (1., 1., 1.)
+        return plain_reads._box_component(h, t.channel, t.component)
+    finally:
+        for p, v in held.items():
+            setattr(node, p, v if len(_components(v)) > 1 else _components(v)[0])
+
+
+def _edited(node, read, **held):
+    """What `read()` gives with other values of `node`'s own."""
+    before = {p: node.base(p) for p in held}
+    try:
+        for p, v in held.items():
+            setattr(node, p, v)
+        return read()
+    finally:
+        for p, v in before.items():
+            setattr(node, p, v if len(_components(v)) > 1 else _components(v)[0])
+
+
+def together(state, cuts, lengths) -> list | None:
+    """What edits that start together and change one place leave, as the compile makes one of them (`moves.py`):
+    `(handle, property, value, False)` of each. None where that takes more than their ends: a move that goes on after one
+    to a place has reached it."""
+    from . import moves
+
+    edits, of, handles = [], {}, {}
+    for i, cut in enumerate(cuts):
+        handles.update(cut.handles)
+        edit = moves.Edit(cut.item, None, 0, 1, index=i, by=(cut.item,))
+        for h, c in cut.changes:
+            if c.prop in TRANSFORM:
+                edit.takes(c.node, c.prop, lambda p, *cur, c=c: tuple(
+                    c.finish(cur) if c.finish is not None and p == 1. else c.value(p, cur)), adds=c.adds)
+                if c.stops is not None:
+                    return None
+        edits.append(edit)
+        of[id(edit)] = cut
+
+    def start(node, prop):
+        h = handles[id(node)]
+        pose = state.state(h)
+        if prop == "translation" and isinstance(pose, Typeset):
+            pose._typeset_frame()
+        if (mark := state.unknown.get(id(h))) and prop in mark.fields:
+            raise _UNKNOWN
+        return _components(pose.node.base(prop))
+
+    def capture(edit, e):
+        got = of[id(edit)]._capture(e)
+        return e if got is None else got
+
+    def place(edit, node):
+        pose = state.state(handles[id(node)])
+        at = _edited(pose.node, lambda: [plain_reads._box_component(pose, "anchor_box", i) for i in range(3)],
+                     scale=(0., 0., 0.))
+        if (above := scene_affine(pose)) is None:
+            return at
+        return affine_vector(inverse(above[0]), [add(a, mul(-1., b)) for a, b in zip(at, above[1], strict=True)], (0., 0., 0.))
+
+    def box(edit, r, linear):
+        pose = state.state(handles[id(r.node)])
+        node = pose.node
+        turned = node.copy()
+        Frame(turned).edit(np.asarray(linear, dtype=float), node.base("translation"), None)
+        return _edited(node, lambda: plain_reads._box_component(pose, r.channel, r.component),
+                       **{p: turned.base(p) for p in TRANSFORM if p != "translation"})
+
+    out = []
+    found = SimpleNamespace(start=start, capture=capture, place=place, box=box)
+    for nid in dict.fromkeys(n for e in edits for n in e.nodes):
+        mine = [e for e in edits if nid in e.nodes]
+        node = mine[0].nodes[nid]
+        if any(lengths[a.index] > lengths[b.index] and any(b.placed(node, p).any() for p in TRANSFORM)
+               for a in mine for b in mine):
+            return None
+        try:
+            pose = moves.Together(node, mine, found).pose(when=moves.END)
+        except _UNKNOWN:
+            pose = {}
+        except Exception as e:  # noqa: BLE001 - a box that is not known at the script's line
+            pose, cuts[-1].reason = {}, f"could not be followed at the script's line ({type(e).__name__}: {e})"
+        for prop in dict.fromkeys(p for e in mine for n, p in e.values if n == nid):
+            value = pose.get(prop) or (None,) * getattr(type(node), prop).components
+            out.append((handles[nid], prop, tuple(None if v is None else cuts[0]._number(v) for v in value), False))
+    return out
 
 
 class Cut:
@@ -64,6 +161,7 @@ class Cut:
         self.handles = {}
         self.cache = {}
         self.reason = ""
+        self.changes = []  # those that write a value which lasts, each with its handle
         with settling(), plain_reads.Off(), plain_reads.at_cut(state, self):
             self.writes = list(self._writes())
 
@@ -82,9 +180,13 @@ class Cut:
         if not t.captured:
             return None  # resolve live controls together, including those in captured boxes
         h = self.handles.get(id(t.node))
-        if t.frame is not None or h is None:
+        if h is None:
             raise _UNKNOWN
         start = self.state.state(h)
+        own = t.frame is not None  # what the node itself holds: its turn and size, or its box in its own coordinates
+        if own and not (t.frame is t.node.parent and t.component < 12 if t.channel == "world" else
+                        t.frame is t.node and owner_of(start) is None):
+            raise _UNKNOWN
         if t.channel == "property":
             prop = t.node.property_names()[t.property]
             mark = self.state.unknown.get(id(h))
@@ -106,7 +208,9 @@ class Cut:
         if not linear and (placed := _placed(h)) is not None and not _moves_whole(self.item.mobjects[0], placed):
             self.reason = _placed_why(h, placed)
             raise _UNKNOWN
-        if world:
+        if own:
+            value = _own(start, t)
+        elif world:
             value = _world(start, t.component)
         elif t.channel in ("points_box", "anchor_box"):
             value = plain_reads._box_component(start, t.channel, t.component)
@@ -197,7 +301,7 @@ class Cut:
             chain = getattr(item, "target", None)
 
         self.casts = []
-        family = reachable(item._handles())
+        family = reachable([*item._handles(), *([t] if (t := vars(item).get("tracker")) is not None else ())])
         self.handles = {id(h.node): h for h in _contributors(family) if h.node is not None}
         inner = {id(n): h for h in self.handles.values() for n in nodes_of(h.node)}
         if chain is not None:
@@ -209,12 +313,11 @@ class Cut:
                 for prop in v.__dict__.get("_undrawn_paint", ()):
                     record, key = undrawn_field(v, prop)
                     yield h, prop, tuple(map(self._number, _components(record[key]))), True
-        historical = self.state._scene().frame_clock == "manim"
         for change in item.changes():
             if change.node.casts is not None or change.node.parent is not None and change.node.parent.casts is not None:
                 continue  # of a shadow, a glow or a blur: said again of the state (`publish`)
             if id(change.node) in inner:  # a colour of a shape's gradient
-                if resumes_binding(change.node, change.prop, historical=historical):
+                if resumes_binding(change.node, change.prop):
                     continue  # it follows a value, which comes back at the end
                 h, shadow = inner[id(change.node)], self.state.inner(inner[id(change.node)], change.node)
                 start = _components(shadow.base(change.prop))
@@ -222,9 +325,9 @@ class Cut:
                 yield h, (change.node, change.prop), tuple(map(self._number, to)), False
                 continue
             h = self.handles[id(change.node)]
-            if resumes_binding(change.node, change.prop, historical=historical):
+            if resumes_binding(self.state.state(h).node, change.prop):
                 held = self.held.get(id(change.node), False)
-                if historical or held or not maps(item, change.prop):
+                if held or not maps(item, change.prop):
                     continue  # the live value comes back at the end
                 if held is None:
                     self.reason = self.reason or _HELD
@@ -232,6 +335,10 @@ class Cut:
                 else:
                     yield h, change.prop, tuple(self._map(h, change, item)), False
                 continue
+            if moves_what_swings(item, change):
+                yield h, change.prop, tuple(self._map(h, change, item)), False
+                continue
+            self.changes.append((h, change))
             yield h, change.prop, tuple(map(self._number, self._end(h, change))), False
 
     def publish(self):

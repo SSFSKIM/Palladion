@@ -69,7 +69,7 @@ from pathlib import Path
 
 from palladion import expr as X
 from palladion import rate as _rate
-from palladion.core import Group, Node
+from palladion.core import UNPLACED, Group, Node
 from palladion.expr.containers import expressions as _exprs, mapped as _mapped
 from palladion.ir.schema_fb import ExprOp, PropertyId
 from palladion.mobject import in_frame as _in_frame
@@ -81,8 +81,6 @@ _stepping.register(globals())
 
 VIEW_TYPE = "View"
 
-_DEFAULTS = {"translation": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0, 1.0), "angle": (0.0,),
-             "scale": (1.0, 1.0, 1.0)}
 _SPATIAL = ("world", "anchor_box", "points_box")
 # `palladion.rate`'s functions that map [0, 1] into [0, 1] (a test samples them): the rates
 # a zoom takes, its height kept between its two ends.
@@ -270,7 +268,7 @@ def _moved(g: Node | None) -> list[str]:
         v = g.stored(name)
         if v is None:
             continue
-        if any(isinstance(x, X.Expr) for x in v) or tuple(float(x) for x in v) != _DEFAULTS[name]:
+        if any(isinstance(x, X.Expr) for x in v) or tuple(float(x) for x in v) != UNPLACED[name]:
             out.append(name)
     return out
 
@@ -481,6 +479,14 @@ def _followed(g: Node) -> bool:
     return all(isinstance(x, X.Expr) and x.op == ExprOp.Mul and x.args[0] is neg for x in t[:2])
 
 
+def refuse_pan(scene) -> None:
+    """Refuses to move the centre of a camera that follows a value."""
+    if (g := scene.__dict__.get("_view")) is not None and _followed(g):
+        raise ValueError(
+            "The camera already follows a live centre. To pan while following, add a ValueTracker "
+            "offset to that centre and animate the offset; to zoom alone, omit move_to or shift.")
+
+
 def frame_changes(scene, *, center=None, height=None, factor=None, by=None, rate=None) -> list:
     """The changes that take the camera's frame from where it is when they start to
     centre `center` and height `height` (either kept where not given), as Manim's
@@ -494,9 +500,8 @@ def frame_changes(scene, *, center=None, height=None, factor=None, by=None, rate
     `(1 - r) h0 + r h1` stays between two positive ones. The group's scale is `(k, k, 1)`
     and its translation `-k · c`, the start read from the group's current values (its
     scale captured at the start). A camera that follows a value keeps its centre on it,
-    at the magnification in effect. On the native clock, compose a pan into
-    that expression; only the historical clock drops the pan as the pinned
-    updater did. One of the camera's calls: the values its
+    at the magnification in effect; a pan is composed into that expression.
+    One of the camera's calls: the values its
     changes give are marked as the camera's."""
     from .animation import Change
 
@@ -512,10 +517,8 @@ def frame_changes(scene, *, center=None, height=None, factor=None, by=None, rate
     c1 = None if center is None else (float(center[0]), float(center[1]))
     f1 = None if factor is None else _factor(factor)
     d1 = None if by is None else (float(by[0]), float(by[1]))
-    if (c1 is not None or d1 is not None) and _followed(g) and scene.frame_clock != "manim":
-        raise ValueError(
-            "The camera already follows a live centre. To pan while following, add a ValueTracker "
-            "offset to that centre and animate the offset; to zoom alone, omit move_to or shift.")
+    if c1 is not None or d1 is not None:
+        refuse_pan(scene)
     if h1 is not None:
         _magnification(scene, h1)
     zooms = h1 is not None or f1 is not None

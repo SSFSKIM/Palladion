@@ -625,13 +625,7 @@ FrameReach::FrameReach(const S::ScenePackage& pkg) : pkg_(pkg) {
       for (const S::Property* p : *props)
         roots_of(i, p->id(), [&](std::vector<std::uint32_t>& out) { put_value(out, p->value_type(), p->value()); });
     if (const S::Path2D* path = n.kind_as_Path2D()) {
-      if (const S::ParametricCurve* c = path->source_as_ParametricCurve()) {
-        put_node(own[i], c->x());
-        put_node(own[i], c->y());
-        put_node(own[i], c->z());
-      } else if (const S::ExprPath* e = path->source_as_ExprPath()) {
-        put_ref(own[i], e->points());
-      }
+      eval::each_point_root(*path, [&](std::uint32_t x) { put_node(own[i], x); });
     } else if (const S::Surface* sf = n.kind_as_Surface()) {
       if (const S::ParametricSurface* ps = sf->source_as_ParametricSurface()) {
         put_node(own[i], ps->x());
@@ -870,13 +864,7 @@ SinkReach::SinkReach(const S::ScenePackage& pkg) : pkg_(pkg) {
       for (const S::Property* p : *props)
         put_prop(i, p->id(), [&](std::vector<std::uint32_t>& out) { put_value(out, p->value_type(), p->value()); });
     if (const S::Path2D* path = n.kind_as_Path2D()) {
-      if (const S::ParametricCurve* c = path->source_as_ParametricCurve()) {
-        put_node(roots[i], c->x());
-        put_node(roots[i], c->y());
-        put_node(roots[i], c->z());
-      } else if (const S::ExprPath* e = path->source_as_ExprPath()) {
-        put_ref(roots[i], e->points());
-      }
+      eval::each_point_root(*path, [&](std::uint32_t x) { put_node(roots[i], x); });
     } else if (const S::Surface* sf = n.kind_as_Surface()) {
       if (const S::ParametricSurface* ps = sf->source_as_ParametricSurface()) {
         put_node(roots[i], ps->x());

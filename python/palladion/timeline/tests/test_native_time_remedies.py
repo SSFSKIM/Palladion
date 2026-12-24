@@ -1,4 +1,4 @@
-"""A rejected timing idiom must not send a scene to a different clock."""
+"""A rejected timing idiom names a form that keeps the scene's own time."""
 
 import pytest
 
@@ -8,9 +8,7 @@ from palladion.timeline.tests.test_timeline import by_label, narrated, square
 
 
 def _refusal(op):
-    text = refusal(op, "MANIM_IDIOM")
-    assert "frame_clock" not in text and "frozen_frame" not in text
-    return text
+    return refusal(op, "MANIM_IDIOM")
 
 
 def _build(pld_ir, scene):
@@ -20,7 +18,7 @@ def _build(pld_ir, scene):
 
 
 @pytest.mark.parametrize("method", ["wait_until", "wait"])
-def test_measured_wait_keeps_its_frame_count_without_switching_clock(method, pld_ir):
+def test_measured_wait_keeps_its_frame_count(method, pld_ir):
     s = P.Scene(fps=30)
 
     def never():
@@ -30,7 +28,7 @@ def test_measured_wait_keeps_its_frame_count_without_switching_clock(method, pld
         text = _refusal(lambda: s.wait_until(never))
     else:
         text = _refusal(lambda: s.wait(stop_condition=never))
-    remedy(text, "scene.wait(F", scene=s, F=23, fps=30)  # historical play rounding gives 24
+    remedy(text, "scene.wait(F", scene=s, F=23, fps=30)  # Manim's frame loop gives 24
     s.play(P.Wait(1, key="after"))
     assert _build(pld_ir, s)["after"] == (23, 53)
 

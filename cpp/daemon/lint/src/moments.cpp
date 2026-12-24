@@ -101,6 +101,8 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
     if (nodes[i]->kind_type() == S::NodeKind::Camera || nodes[i]->kind_type() == S::NodeKind::Light) view.push_back(i);
   }
 
+  const std::vector<eval::Ordered> ordered = eval::ordered_nodes(c);
+
   const eval::FrameGrid& grid = evaluator.grid();
   in_parallel(count, [&] { return Ink(evaluator, c); }, [&](std::size_t k, Ink& ink) {
     const eval::EvaluatedScene s = seen_at(evaluator, c, grid.frame_start(frame(k)));
@@ -127,11 +129,21 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
       }
       effect[at] = mix(mix(effect[at], in_part[i] ? look(x) : std::uint64_t(0)), x[P::LayerOpacity][0]);
     }
-    for (std::uint32_t i = 0; i < effect.size(); ++i)  // parents precede children
-      if (nodes[i]->parent() >= 0 && effect[std::size_t(nodes[i]->parent())])
-        effect[i] = mix(effect[i], effect[std::size_t(nodes[i]->parent())]);
+    if (!effect.empty()) {  // on all it holds, and on what stands in it beside a node of its own
+      const eval::Beside beside(ordered, [&](std::uint32_t i) -> const eval::EvaluatedNode& { return s.nodes[i]; });
+      const std::vector<std::uint64_t> own = beside.empty() ? std::vector<std::uint64_t>{} : effect;
+      const auto parent = [&](std::uint32_t i) { return nodes[i]->parent(); };
+      for (std::uint32_t i = 0; i < n; ++i) {  // parents precede children
+        if (beside.away(i)) {
+          for (std::uint32_t a : eval::layers_over(i, parent, [&](std::uint32_t m) { return beside.host(m); }))
+            if (a != i && own[a]) effect[i] = mix(effect[i], own[a]);
+        } else if (parent(i) >= 0 && effect[std::size_t(parent(i))]) {
+          effect[i] = mix(effect[i], effect[std::size_t(parent(i))]);
+        }
+      }
+    }
     std::vector<std::pair<std::uint32_t, Box>> under;  // flat nodes painted so far
-    for (std::uint32_t i : paint_order(children, roots, s)) {
+    for (std::uint32_t i : paint_order(children, roots, ordered, s)) {
       const eval::EvaluatedNode& x = s.nodes[i];
       std::uint64_t h = look(x);
       if (!h) continue;
@@ -139,13 +151,7 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
       if (x.paints)
         for (const auto* use : {&x.paints->fill, &x.paints->stroke})
           if (*use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft) {  // and what the picture is of
-            std::vector<std::uint32_t> stack{(*use)->source};
-            while (!stack.empty()) {
-              const std::uint32_t m = stack.back();
-              stack.pop_back();
-              h = mix(h, look(s.nodes[m])) | 1;
-              stack.insert(stack.end(), below[m].begin(), below[m].end());
-            }
+            for (const std::uint32_t m : eval::may_hold((*use)->source, below, ordered)) h = mix(h, look(s.nodes[m])) | 1;
           }
       if (whole(x)) {
         out[i] = h;

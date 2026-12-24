@@ -10,13 +10,12 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import ColorBy
 from palladion.expr import call_site
-from palladion.mobject import stepping
+from palladion.mobject import frame, stepping
 from palladion.mobject.handle import Mobject
 from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
-from . import placing
 from .images import ImagePaint, lay, lean, shine, shone, uncover, worn
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -30,7 +29,7 @@ class SurfaceHandle(Mobject):
     changes shape answers through `.live`."""
 
     _expression_path = True  # a factor that follows a value may scale it: its node's transform takes one
-    _HULL = None  # its outline in closed form (`placing.Hull`), for one whose size or direction follows a value
+    _HULL = None  # its outline in closed form (`frame.Hull`), for one whose size or direction follows a value
 
     def _points(self) -> np.ndarray:
         """Its own points, n x 3, before its node's transform."""
@@ -47,7 +46,7 @@ class SurfaceHandle(Mobject):
         return kept[2]
 
     def _point_groups(self, anchors: bool) -> list:
-        return placing.map_points(self.node, self._points(), self._HULL)
+        return frame.map_points(self.node, self._points(), self._HULL)
 
     def get_critical_point(self, direction):
         from palladion.mobject.handle import is_view
@@ -56,11 +55,11 @@ class SurfaceHandle(Mobject):
         from palladion.mobject.values import point
 
         if (is_view(self) or _IN_CALL and stepping.CALL.get() is not None or self._submobjects or owner_of(self) is not None
-                or placing.numbers(self.node)):
+                or frame.numbers(self.node)):
             return super().get_critical_point(direction)
         toward = np.sign(_direction(direction))  # said outright, so that what follows it stays a short expression
-        low, high = placing.live_box(self.node, self._points(), self._HULL)
-        return point([hi if s > 0 else lo if s < 0 else placing.mul(0.5, placing.add(lo, hi))
+        low, high = frame.live_box(self.node, self._points(), self._HULL)
+        return point([hi if s > 0 else lo if s < 0 else frame.mul(0.5, frame.add(lo, hi))
                       for lo, hi, s in zip(low, high, toward)])
 
     def _has_own_points(self) -> bool:
@@ -76,7 +75,7 @@ class SurfaceHandle(Mobject):
         whole = node.components
 
         def part(u, v):
-            along = placing.mul(high - low, start) + low + (end - start) * (u - low)
+            along = frame.mul(high - low, start) + low + (end - start) * (u - low)
             return X.substitute(whole, {0: along, 1: v})
 
         return part
@@ -101,7 +100,7 @@ class SurfaceHandle(Mobject):
         if _IN_CALL and (call := stepping.CALL.get()) is not None:
             call.refuse_edit(self, "the frame")
         _guard_edit(self)
-        placing.edit(self.node, L, about, v)
+        frame.edit(self.node, L, about, v)
 
     def _shine(self, name: str):
         image = shone(self.node, name)

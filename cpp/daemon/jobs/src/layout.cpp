@@ -3,11 +3,11 @@
 // written to `baked.layout`.
 //
 // What an item is (layout_items.cpp). An item of a container takes the box of its extent under
-// its measured linear part, R * Rz(angle) * S in PropertyId's composition order, each of
-// Rotation, Angle and Scale at its base value where that value's binding time is Constant
+// its measured linear part, R * Rz(angle) * K * S in PropertyId's composition order, each of
+// Rotation, Angle, Skew and Scale at its base value where that value's binding time is Constant
 // (the validator's analysis of the expression graph, for an expression) and the identity
-// otherwise: a scale or turn that is an expression of time acts on top of the layout and takes no room. A Constant reached through a scene read cannot be evaluated
-// before layout and is refused, naming the node and the property. The extent is projected onto the container's plane (x and y).
+// otherwise: a scale or turn that is an expression of time acts on top of the layout and takes no
+// room. A Constant reached through a scene read cannot be evaluated before layout and is refused, naming the node and the property. The extent is projected onto the container's plane (x and y).
 // An item's own translation is never measured: it offsets the item from its slot. `min` and
 // `max` are that box and `origin` is where the item's local origin falls in it, so the
 // evaluator's placement (the parent, a translation by `origin`, then the node's own transform

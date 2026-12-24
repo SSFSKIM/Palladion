@@ -29,7 +29,10 @@ _stepping.register(globals())
 
 
 class ValueTracker(Mobject):
-    """Manim's `ValueTracker`: a number the scene's expressions read."""
+    """Manim's `ValueTracker`: a number the scene's expressions read. `girl.add(tracker)` makes it belong to `girl`: a
+    copy of her has one of its own (`girl.trackers`)."""
+
+    _VALUE = True
 
     def __init__(self, value=0, *, key: str | None = None):
         super().__init__(Tracker(key=key))

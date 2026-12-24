@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
+import re
 from pathlib import Path
 
 
@@ -18,10 +20,11 @@ def beside(site: str) -> Path:
     return scene_script() or Path(os.path.abspath(site))
 
 
-def read(name: str | os.PathLike, script: Path) -> bytes:
-    """The bytes of a file named in `script`, from the blob store, where they are put by their hash. A file outside the
-    project is read as `palladion-materializer import` took it. Without a project the script's directory stands for it."""
-    from palladion.core.invocation import named
+def kept(name: str | os.PathLike, script: Path) -> Path:
+    """Where the blob store has a file named in `script`: put there by its hash, which is the name it has there. A file
+    outside the project is taken as `palladion-materializer import` took it. Without a project the script's directory
+    stands for it."""
+    from palladion.core.invocation import build_scope, named
     from palladion_materializer.blobstore import BlobStore
     from palladion_materializer.blobstore.resolve import resolve_asset
     from palladion_materializer.codes import PROJECT_NOT_FOUND, MaterializerError
@@ -29,6 +32,15 @@ def read(name: str | os.PathLike, script: Path) -> bytes:
     from palladion_materializer.formats.lockfile import lock_dir_for
 
     path = script.parent / Path(os.path.expanduser(os.fspath(name)))
+    scope = build_scope.get()
+    store = BlobStore.default(scope.blob_root if scope is not None else None)
+    try:
+        st = os.stat(path)
+        seen = str(path), str(script), str(store.root), st.st_ino, st.st_size, st.st_mtime_ns
+        if (blob := _SEEN.get(seen)) is not None and blob.is_file():
+            return blob
+    except OSError:
+        seen = None  # of a file that isn't here, an import may tell
     try:
         try:
             root = project_of_directory(script.parent).root
@@ -37,9 +49,49 @@ def read(name: str | os.PathLike, script: Path) -> bytes:
                 raise
             root = script.parent
         held = LockDirectory(lock_dir_for(named(script)))
-        store = BlobStore.default()
-        return store.get(resolve_asset(path, root, held.load() if held.path.is_dir() else None, store)).read_bytes()
+        blob = store.get(resolve_asset(path, root, held.load() if held.path.is_dir() else None, store))
     except MaterializerError as e:
         raise FileUnread(str(e)) from None
     except OSError as e:
         raise FileUnread(f"{path}: {e.strerror or e}") from None
+    _KEPT[blob.name] = blob
+    if seen is not None:
+        _SEEN[seen] = blob
+    return blob
+
+
+def read(name: str | os.PathLike, script: Path) -> bytes:
+    """The bytes of a file named in `script`, from the blob store (`kept`)."""
+    return kept(name, script).read_bytes()
+
+
+_KEPT: dict[str, Path] = {}  # by its digest in hex, each file this process put in a store
+_SEEN: dict[tuple, Path] = {}  # by the file as it is on the disk, so that naming it again writes nothing
+_DIGEST = re.compile(rb"sha256:([0-9a-f]{64})")
+
+
+def size(digest: str) -> int:
+    """How large a file this process has kept is; 0 for another."""
+    return _KEPT[digest].stat().st_size if digest in _KEPT else 0
+
+
+def named_in(data: bytes) -> list[str]:
+    """The digests of the files that a request or a package names in a string, `sha256:<64 hex digits>`."""
+    return list(dict.fromkeys(d.decode() for d in _DIGEST.findall(data) if d.decode() in _KEPT))
+
+
+def hand(client, data: bytes) -> None:
+    """Sees to it that the daemon finds the files which `data`, about to be sent through `client`, names: in the store
+    the client's jobs name, or the default one where they name none yet."""
+    if not (digests := named_in(data)):
+        return
+    from palladion_materializer.blobstore import BlobStore
+
+    root = client.roots.blobs
+    if root is None:
+        root = BlobStore.default().root.resolve()
+        client.roots = dataclasses.replace(client.roots, blobs=root)
+    store = BlobStore(root)
+    for d in digests:
+        if not store.has("sha256:" + d):
+            store.put_file(_KEPT[d], expect="sha256:" + d)

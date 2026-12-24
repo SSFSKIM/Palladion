@@ -286,3 +286,34 @@ def test_a_plot_is_dashed_by_manims_control_points() -> None:
     s.add(ax, dashed, graph)
     s.timeline = Sequential(Create(dashed))
     s.to_wire()
+
+
+def test_paint_given_to_the_dashes_is_theirs_and_the_rest_the_sources() -> None:
+    import palladion as P
+
+    ring = P.Circle(color=P.BLUE, stroke_width=3, stroke_opacity=.8)
+    plain = P.DashedVMobject(ring)
+    assert (plain.get_stroke_color(), plain.get_stroke_width(), plain.get_stroke_opacity()) == (P.BLUE, 3, .8)
+    red = P.DashedVMobject(ring, color=P.RED, stroke_width=9, stroke_opacity=.5)
+    assert (red.get_stroke_color(), red.get_stroke_width(), red.get_stroke_opacity()) == (P.RED, 9, .5)
+    assert P.DashedVMobject(ring, 8, .5, 0, P.RED).get_stroke_color() == P.RED  # by place, as in Manim
+    assert P.DashedVMobject(ring, color=P.WHITE).get_stroke_color() == P.WHITE  # said, though it is the default
+    assert P.DashedVMobject(ring, stroke_color=P.GREEN).get_stroke_color() == P.GREEN
+    filled = P.DashedVMobject(ring, fill_color=P.GREEN, fill_opacity=.4)
+    assert (filled.get_fill_color(), filled.get_fill_opacity(), filled.get_stroke_color()) == (P.GREEN, .4, P.BLUE)
+    arrow = P.DashedVMobject(P.Arrow(color=P.BLUE), color=P.RED)
+    assert arrow.get_stroke_color() == arrow.tip.get_fill_color() == P.RED
+
+
+@pytest.mark.parametrize("moving", [False, True])
+def test_paint_given_to_the_dashes_of_a_plot(moving) -> None:
+    import palladion as P
+
+    k = P.ValueTracker(1)
+    ax = P.Axes(x_range=(0, 2), y_range=(0, 2))
+    curve = ax.plot((lambda x: k.value * x) if moving else (lambda x: x), color=P.BLUE)
+    dashed = P.DashedVMobject(curve, color=P.RED, stroke_width=8)
+    assert (dashed.get_stroke_color(), dashed.get_stroke_width()) == (P.RED, 8)
+    assert P.DashedVMobject(curve).get_stroke_color() == P.BLUE == curve.get_stroke_color()
+    with pytest.raises(TypeError, match="colour"):
+        P.DashedVMobject(curve, colour=P.RED)

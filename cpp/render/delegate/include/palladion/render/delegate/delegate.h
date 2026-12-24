@@ -34,6 +34,7 @@
 #include <string_view>
 #include <vector>
 
+#include "palladion/eval/loose_curves.h"
 #include "palladion/eval/opened_package.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
@@ -119,9 +120,10 @@ class PackageFrames {
   /// The 2D frame's width and height in units (Composition.frame_size); 0 x 0 when unset.
   std::array<double, 2> frame_size() const;
 
-  /// The serialized FrameSnapshot of `frame` under `shutter` (SceneEvaluator::snapshot).
+  /// The serialized FrameSnapshot of `frame` under `shutter` (SceneEvaluator::snapshot, `loose` too).
   std::optional<std::vector<std::uint8_t>> snapshot(std::int64_t frame, const eval::Shutter& shutter,
-                                                    ir::Diagnostics& diagnostics) const;
+                                                    ir::Diagnostics& diagnostics,
+                                                    eval::LooseCurves* loose = nullptr) const;
   /// Bytes by hash: a resource of the package or a kernel the evaluator derived. Empty for
   /// any other hash. Valid while this object lives.
   std::span<const std::uint8_t> resource(const ir::Hash& hash) const;
@@ -219,6 +221,7 @@ struct RenderStats {
   /// waited for the oldest copy or for a writer to release a buffer (back-pressure).
   std::uint64_t cache_ring_waits = 0;
   EntryWriter::Counts cache_writes;  // where the cache's writes spent their time (the cost table)
+  eval::LooseCurves loose;           // the curves the frames drew unresolved
 };
 
 struct RenderOptions {

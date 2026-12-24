@@ -148,10 +148,18 @@ class BraceLabel(KeyedGroup):
 
 
 class BraceText(BraceLabel):
-    """A `BraceLabel` whose label is `Text`."""
+    """A `BraceLabel` whose label is `Text`: `BraceText(box, "width", LEFT)`. Manim takes the label's
+    constructor in the direction's place; a function or a class given there is that."""
 
-    def __init__(self, obj, text, label_constructor=Text, **kwargs) -> None:
-        super().__init__(obj, text, label_constructor=label_constructor, **kwargs)
+    def __init__(self, obj, text, *args, brace_direction=DOWN, label_constructor=Text, **kwargs) -> None:
+        if len(args) > 2:
+            raise TypeError("BraceText takes its object, its text, and a direction and a constructor of the label")
+        for given in args:
+            if callable(given):
+                label_constructor = given
+            else:
+                brace_direction = given
+        super().__init__(obj, text, brace_direction, label_constructor, **kwargs)
 
 
 __all__ = ["BraceLabel", "BraceText"]

@@ -39,6 +39,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import PLACING
 from palladion.core import nodes as N
 from palladion.paint.node import carry
 from palladion.core import timing as T
@@ -47,7 +48,6 @@ from palladion.ir.schema_fb import ExprOp, PathVerb, PropertyId
 
 _FAR = 1e30  # the box of a trail with no samples: beyond any point, so a group's min and max pass it by
 _FLAT = 1e-30  # a determinant below this has no inverse: the trail is scaled to nothing
-_TRANSFORM = ("translation", "rotation", "angle", "scale")
 _SHAPE = ("geometry", "trim_start", "trim_end", "morph_progress")
 _PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
 _BOXES = ("anchor_box", "points_box")
@@ -289,8 +289,11 @@ class _Tracing:
         if keep and rest is not None:
             step(holder, lambda s: tuple(s.value), self.updater, self._during(b, rest))
         line = N.StepTrail(holder, holder, keep=keep, join="round", cap="round", type_name="TracedLine")
-        if sharp:
+        if sharp or node.cap != N.CAPS["butt"] or "cap_style" in self.handle._stroke_forms:
+            # round where pieces meet, unless another was asked
             line.cap = node.cap
+        if "joint_type" in self.handle._stroke_forms:
+            line.join = node.join
         line.site = self.site
         for prop in _PAINT:  # the trail's own paint, as it changes
             n = getattr(type(node), prop).components
@@ -378,7 +381,7 @@ def _reached(compiler, reads, captured: bool = False) -> tuple:
             continue
         n, row = r.node, None
         while n is not None and n is not r.frame:
-            take(n, _TRANSFORM)
+            take(n, PLACING)
             if n.avoid is not None:  # placed again by a pose of its own
                 rows[id(n)] = n
             if isinstance(n.parent, N._Container) and n.parent is not r.frame:
@@ -393,7 +396,7 @@ def _reached(compiler, reads, captured: bool = False) -> tuple:
                 for m in _tree(d):
                     if isinstance(m, N.Morph):
                         morphs[id(m)] = m
-                    take(m, _TRANSFORM + _SHAPE)
+                    take(m, PLACING + _SHAPE)
                     stack.extend(_reads([*_exprs_of(m, "points"), *_exprs_of(m, "components")]))
     return list(out.values()), list(morphs.values()), met, list(rows.values())
 
@@ -406,8 +409,6 @@ def _exprs_of(node, name) -> tuple:
 # -- what a trail refuses ---------------------------------------------------------------------
 def _check(compiler, h) -> None:
     node, site = h.node, h.node.site
-    if compiler._manim_clock():
-        refuse(site, f'{h!r}: a trail is not available under Scene(frame_clock="manim"): leave frame_clock out')
     if any(isinstance(n, N.Camera) for n in _tree(compiler.core.root)):
         refuse(site, f"{h!r} is drawn flat, in the plane of the screen, and this scene has a 3D camera: a trail in "
                      "3D is not available yet. Draw the path itself, `ParametricFunction(f, t_range=(0, t.value))` "

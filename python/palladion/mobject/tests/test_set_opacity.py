@@ -337,7 +337,7 @@ def test_an_animation_that_shows_by_opacity_after_an_updater_gave_a_fill(tmp_pat
     def show(f):
         return P.ShowIncreasingSubsets(P.VGroup(f.r, f.d))
 
-    with pytest.raises(NotImplementedError, match=r"Say first what its fill is.*run_time=0\).set_fill"):
+    with pytest.raises(NotImplementedError, match=r"Say first what its fill is, on a line before this play"):
         Followed(*before, show).s.to_wire()
     f = Followed(*before, lambda f: f.r.animate(run_time=0).set_fill(opacity=.6), show)
     assert f.last(tmp_path, pld_ir) == (1, 1)
@@ -399,6 +399,20 @@ def test_a_change_of_no_time_to_a_paint_that_follows_a_value_says_it_never_shows
 
     with pytest.warns(PaintComesBackWarning, match="takes no time, so what it sets never shows"):
         live(LIVE["opacity"][0], lambda m: m.animate(run_time=0).set_opacity(.2)).to_wire()
+
+
+@pytest.mark.parametrize("make", [lambda v: disc().set_points_as_corners([(0, 0), (v.value, 0), (1, 1)]),
+                                  lambda v: P.DoubleArrow().scale(v.value)], ids=["points", "an arrow's size"])
+def test_a_play_that_bends_an_outline_that_follows_a_value_says_it_goes_back(make):
+    from palladion.timeline.compile import PaintComesBackWarning
+
+    for play in (lambda m: P.ApplyMatrix([[1, .3], [0, 1]], m), lambda m: P.PhaseFlow(lambda p: np.array([1 + p[0], p[1], 0]), m)):
+        with pytest.warns(PaintComesBackWarning, match="the outline follows a value, and .* holds only while") as got:
+            live(make, play).to_wire()
+        assert sum(w.category is PaintComesBackWarning for w in got) == 1
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", PaintComesBackWarning)
+        live(make, P.ApplyWave).to_wire()
 
 
 @pytest.mark.parametrize("play", [lambda m: m.animate(rate_func=P.there_and_back).set_opacity(.2), P.Indicate, P.FadeOut,

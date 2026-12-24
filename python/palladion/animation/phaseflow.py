@@ -46,7 +46,9 @@ the rate inside a frame moves nothing that Manim's frames do not.
   not a `VMobject` (a `Group`, whose handles Manim maps as points).
 - Manim's `suspend_mobject_updating=False` and `rate_func=linear` are the defaults; the
   rate function is applied to the play's progress as Manim's `interpolate_mobject` applies
-  it, so `lag_ratio` and `reverse_rate_function` change nothing, as there.
+  it, so `lag_ratio` and `reverse_rate_function` change nothing, as there. An outline that
+  follows a value flows while this plays, and goes back; with `suspend_mobject_updating=False`
+  given, it stays with its value.
 """
 
 from __future__ import annotations
@@ -56,6 +58,7 @@ from fractions import Fraction
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import PLACING
 from palladion.core.timing import FLICKS_PER_SECOND, to_flicks
 from palladion.rate import linear
 from palladion.timeline.compile import Clock
@@ -119,7 +122,7 @@ class PhaseFlow(ManimAnimation):
                "later; flow the members one after another as `LaggedStart(*(PhaseFlow(function, m) for m in group), "
                "lag_ratio=...)`")
 
-    def __init__(self, function, mobject, virtual_time: float = 1, suspend_mobject_updating: bool = False,
+    def __init__(self, function, mobject, virtual_time: float = 1, suspend_mobject_updating: bool | None = None,
                  rate_func=linear, *, run_time=1.0, lag_ratio: float = 0.0, reverse_rate_function: bool = False,
                  name: str | None = None, remover: bool = False, introducer: bool = False, key: str | None = None):
         what = type(self).__name__
@@ -128,7 +131,8 @@ class PhaseFlow(ManimAnimation):
                              "frame): give a fixed run_time")
         super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio,
                          reverse_rate_function=reverse_rate_function, name=name, remover=remover,
-                         suspend_mobject_updating=suspend_mobject_updating, introducer=introducer, key=key)
+                         suspend_mobject_updating=bool(suspend_mobject_updating), introducer=introducer, key=key)
+        self._takes_over = suspend_mobject_updating is None
         self.function, self.virtual_time = function, virtual_time
         self._velocity, self._plane_only = _traced_flow(function, what)
 
@@ -240,7 +244,6 @@ class PhaseFlow(ManimAnimation):
             compiler.warp(member.node, self._map(n, alpha, member), during=clock, smooth_handles=smooth)
 
 
-_TRANSFORM = ("translation", "rotation", "angle", "scale")
 # What else shapes a node's points, as the evaluator's box read depends on it
 # (reads.cpp, kGeometryProps): a reveal writes the trim, not the geometry.
 _SHAPING = ("trim_start", "trim_end", "dash_offset", "morph_progress")
@@ -258,7 +261,7 @@ def _inputs(target) -> list:
         n = n.parent
     if target.channel == "property":
         return [(node, _prop_name(node, target.property))]
-    out = [(n, p) for n in above for p in _TRANSFORM if hasattr(type(n), p)]
+    out = [(n, p) for n in above for p in PLACING if hasattr(type(n), p)]
     if target.channel in ("anchor_box", "points_box"):
         stack = list(node.children)
         below = [node]
@@ -266,7 +269,7 @@ def _inputs(target) -> list:
             c = stack.pop()
             below.append(c)
             stack.extend(c.children)
-        out += [(n, p) for n in below[1:] for p in _TRANSFORM if hasattr(type(n), p)]
+        out += [(n, p) for n in below[1:] for p in PLACING if hasattr(type(n), p)]
         out += [(n, "geometry") for n in below if hasattr(n, "warp")]
         out += [(n, p) for n in below for p in _SHAPING if hasattr(type(n), p)]
     return out

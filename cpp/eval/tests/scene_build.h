@@ -49,6 +49,43 @@ inline std::vector<std::uint8_t> path_verbs(const std::vector<S::PathVerb>& verb
   return path_verbs(v);
 }
 
+/// A path of moves, lines and cubics with each cubic as `n` chords: one point to a verb, and with n = 1
+/// the points its verbs end at.
+inline EvaluatedPath in_chords(const EvaluatedPath& p, int n = 1) {
+  EvaluatedPath out;
+  out.complete = p.complete, out.refusal = p.refusal, out.loose = p.loose;
+  const double* q = p.points.data();
+  for (std::uint8_t v : p.verbs) {
+    const bool cubic = v == std::uint8_t(S::PathVerb::CubicTo);
+    for (int i = 1; cubic && i < n; ++i) {
+      const double t = double(i) / n, u = 1 - t;
+      out.verbs.push_back(std::uint8_t(S::PathVerb::LineTo));
+      for (int k = 0; k < 2; ++k)
+        out.points.push_back(u * u * u * q[k - 2] + 3 * u * u * t * q[k] + 3 * u * t * t * q[k + 2] + t * t * t * q[k + 4]);
+    }
+    q += cubic ? 6 : 2;
+    out.verbs.push_back(cubic ? std::uint8_t(S::PathVerb::LineTo) : v);
+    out.points.insert(out.points.end(), q - 2, q);
+  }
+  return out;
+}
+/// The same, its curves cut into `pieces`.
+inline std::vector<std::uint8_t> path_verbs(const std::vector<S::PathVerb>& verbs, const std::vector<std::uint32_t>& pieces) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  std::vector<std::uint8_t> v;
+  for (S::PathVerb x : verbs) v.push_back(std::uint8_t(x));
+  return finish(fbb, S::CreatePathVerbsDirect(fbb, &v, &pieces));
+}
+/// A LinearData resource: `entries` a column after another, as doubles or (`narrow`) as floats.
+inline std::vector<std::uint8_t> linear_data(std::uint32_t rows, const std::vector<double>& entries, bool narrow = false) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  const std::uint32_t columns = rows ? std::uint32_t(entries.size() / rows) : 0;
+  const std::vector<float> small(entries.begin(), entries.end());
+  return finish(fbb, S::CreateLinearDataDirect(fbb, rows, columns, narrow ? nullptr : &entries, narrow ? &small : nullptr));
+}
+
 /// The square [-1, 1]^2, closed.
 inline std::vector<std::uint8_t> unit_square() {
   using V = S::PathVerb;
@@ -110,6 +147,9 @@ inline E manim_smooth(Builder& b, E t) {
   const E inside = b.op(ExprOp::And, b.op(ExprOp::Le, b.constant(0.0), t), b.op(ExprOp::Le, t, b.constant(1.0)));
   return select(inside, clipped, select(lt(t, b.constant(0.0)), b.constant(0.0), b.constant(1.0)));
 }
+
+/// The y of a curve with no point to draw (it overflows): it is drawn as nothing (PLOT_EMPTY).
+inline E no_finite_point(E t) { return exp(t + 1000.0); }
 
 /// A package under construction: node 0 is the root group.
 struct Package : Scene {
@@ -335,6 +375,13 @@ struct Package : Scene {
     k.Set(std::move(p));
     return add(std::move(k), parent, "ParametricCurve");
   }
+  /// `node`'s path under a pattern of more dashes than a path may have, if it is a unit long: a frame that draws it is
+  /// refused (PLOT_UNRESOLVED).
+  void overdash(std::uint32_t node) {
+    auto dash = std::make_unique<S::DashT>();
+    dash->pattern = {1e-7, 1e-7};
+    pkg->composition->nodes[node]->kind.AsPath2D()->dash = std::move(dash);
+  }
   /// A Path2D whose points are expressions, x and y per point interleaved, its
   /// verbs a PathVerbs resource (path_verbs).
   std::uint32_t expr_path(std::uint32_t parent, std::vector<std::uint8_t> verbs, const std::vector<E>& xy) {
@@ -347,6 +394,46 @@ struct Package : Scene {
     S::NodeKindUnion k;
     k.Set(std::move(p));
     return add(std::move(k), parent, "ExprPath");
+  }
+  /// A term of a LinearPath: a LinearData's bytes, and x, y of each column's value.
+  struct Term {
+    std::vector<std::uint8_t> data;
+    std::vector<E> values;
+  };
+  S::LinearPathT linear(std::vector<std::uint8_t> verbs, const std::vector<Term>& terms) {
+    S::LinearPathT l;
+    l.verbs = std::make_unique<S::ResourceRef>(ref(std::move(verbs)));
+    for (const Term& t : terms) {
+      auto x = std::make_unique<S::LinearTermT>();
+      x->data = std::make_unique<S::ResourceRef>(ref(t.data));
+      x->values = std::make_unique<S::ExprRefT>();
+      for (const E& v : t.values) x->values->outputs.push_back(v.id);
+      l.terms.push_back(std::move(x));
+    }
+    return l;
+  }
+  std::uint32_t path2d(std::uint32_t parent, S::PathSourceUnion source, std::string type_name) {
+    S::Path2DT p;
+    p.source = std::move(source);
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    return add(std::move(k), parent, std::move(type_name));
+  }
+  std::uint32_t linear_path(std::uint32_t parent, std::vector<std::uint8_t> verbs, const std::vector<Term>& terms) {
+    S::PathSourceUnion u;
+    u.Set(linear(std::move(verbs), terms));
+    return path2d(parent, std::move(u), "LinearPath");
+  }
+  /// A PathSwitch of these sources; its Choice is the caller's to set.
+  std::uint32_t path_switch(std::uint32_t parent, std::vector<S::PathSourceUnion> alternates) {
+    S::PathSwitchT s;
+    for (S::PathSourceUnion& a : alternates) {
+      s.alternates.push_back(std::make_unique<S::PathAlternateT>());
+      s.alternates.back()->source = std::move(a);
+    }
+    S::PathSourceUnion u;
+    u.Set(std::move(s));
+    return path2d(parent, std::move(u), "PathSwitch");
   }
   std::uint32_t sampled(std::uint32_t parent, double lo, double hi, std::uint32_t dims, const std::vector<double>& v) {
     S::SampledCurveT c;

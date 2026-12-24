@@ -96,6 +96,23 @@ def test_a_group_of_live_views_reads_its_members_boxes_as_the_live_group_does() 
         M.VGroup(a.live, b.live).get_all_points()
 
 
+def test_always_gives_back_the_object_where_it_is_made() -> None:
+    import palladion as P
+
+    k = P.ValueTracker(0)
+    ball = P.Dot((k.value, 0, 0))
+    made = P.Square(.4)
+    assert made.always.next_to(ball, P.UP) is made
+    made.shift(P.UP)  # a plain edit, as in `P.Square(.4).always.next_to(ball, P.UP).shift(P.UP)`
+    chained = P.Square(.4).always.next_to(ball, P.UP).shift(P.UP)
+    assert str(chained.node.base("translation")) == str(made.node.base("translation"))
+    assert "read(" in str(made.node.base("translation")[0])
+    s = P.Scene(fps=30)
+    s.add(ball)
+    s.play(P.FadeIn(P.Square(.4).always.next_to(ball, P.UP)), k.animate.set_value(2))
+    s.to_wire()
+
+
 def test_a_views_private_attributes_hold_views_of_its_family_alone() -> None:
     """What a view copies of its handle: a handle anywhere but in a private attribute as its view, there only one of the
     family (a private attribute may keep another's handle); a later value again, one unchanged not."""

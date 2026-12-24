@@ -3,7 +3,7 @@
  * One call typesets a batch: LaTeX equations, text, `Tex` paragraphs, and layout trees
  * whose leaves are equations or text. It returns one result arena that owns every byte it points to;
  * pld_typeset_free releases all of it. The library reads no file and no network (its
- * fonts are built in), runs the batch's requests in parallel, and never unwinds into C:
+ * fonts are built in, or given by pld_typeset_add_font), runs the batch's requests in parallel, and never unwinds into C:
  * a failure it detects (bad input, a limit, a caught panic) is a per-request status with a
  * message. Input limits bound what it can foresee; a stack overflow or a hang inside the
  * layout engine on input past them is not caught here, and is the daemon watchdog's to
@@ -60,6 +60,30 @@
  * the request can draw from has fails the request with PLD_TS_ERR_GLYPH instead of
  * drawing an empty box. The LaTeX faces cover Latin scripts and Greek; the Noto text faces cover
  * Latin, Greek and Cyrillic; no linked face covers CJK.
+ *
+ * An author's own faces, and what else a text is set with. In place of a family's name a text
+ * request's font may hold CSS declarations (what holds a colon is read so):
+ *   font-family: "fonts/Recoleta-Bold.otf" sha256:<64 hex digits> 0, "Noto Serif"
+ *     The families in the order a character is looked for in, before those above. A name followed
+ *     by the SHA-256 of a font file and the number of a face in it is that face, whose file the
+ *     caller has given (pld_typeset_add_font); the name is said in messages. A name alone is a
+ *     linked family. The caller chooses the face that fits the weight and slant it wants;
+ *     `weight` and the italic flag choose among the linked families' faces.
+ *   font-variation-settings: "wght" 650, "opsz" 48
+ *     Places on a variable font's axes, each held to the axis's range. An axis not named here
+ *     takes its place from `weight` (wght), from the italic flag (ital, slnt), 100 (wdth) or
+ *     10 (opsz), else the font's default.
+ *   font-feature-settings: "ss01", "liga" 0
+ *     OpenType features by tag, on where no number follows.
+ *   line-height: 1.2
+ *     From one line's baseline to the next, in em; 0.975 where it is not said.
+ * Only font-family is required. A glyph with a picture and no outline, as emoji have, fails the
+ * request with PLD_TS_ERR_GLYPH.
+ *
+ * Right to left. Letters of a script written so are shaped and joined as it asks. The first letter
+ * of a text says which way its lines run, and at which side they start; its items are in the order
+ * it is read.
+ *
  * In text in a LaTeX face (a PLD_TS_TEXT request in Palladion Text or Palladion Math,
  * and \text{} and its kin), a character Unicode
  * decomposes as <super> or <sub> (the digits of x², H₂O) is set as its base raised or
@@ -145,7 +169,10 @@ extern "C" {
 /* Bumped on any change to this file's types or semantics. The value is taken at landing:
  * whichever branch lands second re-takes the next unused number here and in ffi.rs's
  * ABI_VERSION (a test holds them equal); nothing else names it.
- *   The version after 6, since K3 2b: the entry point is pld_typeset_checked, which is
+ *   8: a text request's font may hold declarations (Fonts), and pld_typeset_add_font and
+ *      pld_typeset_has_font give the library an author's own faces. Text takes what its face lacks
+ *      from the Noto faces, in one order; a weight is 1 to 1000. The types are version 7's.
+ *   7, since K3 2b: the entry point is pld_typeset_checked, which is
  *      given the caller's PLD_TS_ABI_VERSION and sizeof(PldTsRequest) and returns
  *      PLD_TS_ERR_VERSION before reading any request when either differs from the
  *      library's (pld_typeset is removed, so a stale caller fails to link);
@@ -202,7 +229,7 @@ extern "C" {
  *      design, with its bold and italic) and text inside equations (\text and its kin)
  *      is set in it; PldTsContent.ink is exact (version 2 bounded control points, so its
  *      box could be larger than the ink). Every version-2 type is unchanged. */
-#define PLD_TS_ABI_VERSION 7u
+#define PLD_TS_ABI_VERSION 8u
 
 /* "No index": a root's parent, an unattributed item's node and source range. */
 #define PLD_TS_NONE 0xFFFFFFFFu
@@ -260,8 +287,9 @@ typedef struct PldTsRequest {
   uint32_t kind;       /* PLD_TS_MATH, PLD_TS_TEXT, PLD_TS_LAYOUT or PLD_TS_TEX */
   uint32_t flags;      /* PLD_TS_TEXT_ITALIC (text) */
   PldTsStr source;     /* math, text, or a Tex's string */
-  PldTsStr font;       /* text: a bundled family; empty is the library's default text family */
-  uint32_t weight;     /* text: CSS weight 100-900; 0 is 400 */
+  PldTsStr font;       /* text: a linked family, or declarations (Fonts); empty is the library's
+                          default text family */
+  uint32_t weight;     /* text: CSS weight 1-1000; 0 is 400 */
   float wrap_width;    /* text: wrap width in em; 0 sets the text on one line; negative or
                           non-finite is PLD_TS_ERR_INVALID. A line fits a wrap width it
                           exceeds by at most 1e-4 of the text's em, or 2e-7 of the width
@@ -519,6 +547,16 @@ typedef struct PldTsResults {
   const float* points; /* x, y pairs */
   size_t point_count;  /* in pairs */
 } PldTsResults;
+
+/* Gives the library a TrueType or OpenType file by its SHA-256, 32 bytes, for the requests after it
+ * to name its faces by (Fonts). The library copies the bytes and keeps them while the process lives;
+ * a file it has is taken again for nothing. The caller has checked that the bytes have that digest.
+ * PLD_TS_ERR_INVALID for bytes that are no font, with the reason in *why unless `why` is null; the
+ * reason stays readable. Thread-safe. */
+int32_t pld_typeset_add_font(const uint8_t* sha256, const uint8_t* bytes, size_t len, PldTsStr* why);
+
+/* 1 when the library has been given the file with that SHA-256, else 0. Thread-safe. */
+int32_t pld_typeset_has_font(const uint8_t* sha256);
 
 /* Typesets `count` requests. `abi` and `request_size` are the caller's PLD_TS_ABI_VERSION
  * and sizeof(PldTsRequest) (pld_typeset_batch below passes them): when either is not the

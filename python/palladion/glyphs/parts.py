@@ -178,7 +178,7 @@ class TypesetGlyph(VectorFamily, Mobject):
                             "(C3 AD8)")
         em, o = self._em(), self.item.origin
         about_x = [fold(about[0] - o[0] * em), fold(about[1] - o[1] * em), about[2]]
-        frame_of(self).edit(np.asarray(L, dtype=float), about_x, None)
+        frame_of(self).edit(L, about_x, None)
 
     def _geometry_children(self) -> list:
         return []

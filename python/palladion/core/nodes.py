@@ -21,7 +21,7 @@ import math
 import operator
 import re
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from types import FunctionType, MappingProxyType
@@ -53,10 +53,10 @@ hint only, so an access in a thread outside the call still takes the full `_STEP
 # Each node class's animatable properties by id. Properties are written in the class body, so a class's are fixed.
 _PROP_NAMES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _PROPS: dict[tuple[type, str], Prop] = {}  # `Node._prop`'s answers
-_LINEAR = P.Rotation, P.Angle, P.Scale
+_LINEAR = P.Rotation, P.Angle, P.Skew, P.Scale
 _NUMBERS = frozenset((float, int))
 _FLOAT = frozenset((float,))
-_PLACED = P.Translation, P.Rotation, P.Angle, P.Scale
+_PLACED = P.Translation, *_LINEAR
 
 
 class FromCurrent:
@@ -338,6 +338,7 @@ class Clip:
     release: bool = False  # absent from its end: the property returns to what it would be without it
     site: tuple = ("<unknown>", 0)
     updater: object = None  # step: its Updater, which orders it among a frame's step clips
+    hold: bool = False  # step: each sample is the value for its whole frame
 
 
 _DEFER = [False]  # whether a clip's functions wait to be traced (`deferring`)
@@ -425,6 +426,9 @@ class Node:
     translation = Prop(P.Translation, 3)
     rotation = Prop(P.Rotation, 4, (0.0, 0.0, 0.0, 1.0))
     angle = Prop(P.Angle, 1)
+    # xy, xz, yz of the upper triangular map between the size and the turn (package.fbs Skew): the transform is
+    # T * R * Rz(angle) * K * S, and with the six numbers of size and skew, every map that flattens nothing.
+    skew = Prop(P.Skew, 3)
     scale = Prop(P.Scale, 3)
     opacity = Prop(P.Opacity, 1)
     visible = Prop(P.Visible, 1)
@@ -432,6 +436,7 @@ class Node:
     # Paint order among siblings of equal z_index, ties in node order: written by the timeline's
     # presence pass (Manim's place in the scene list), not an authoring name.
     paint_rank = Prop(P.PaintRank, 1)
+    paint_order = Prop(P.Order, 1)  # beside a node (a value `beside` gives), or 0, its own place among its siblings
     stroke_scale = Prop(P.StrokeScale, 1)
     layer_opacity = Prop(P.LayerOpacity, 1)  # of the picture the node and its subtree make, as one
 
@@ -488,7 +493,8 @@ class Node:
         For a capture in the same scene, `keep_clip` selects clips to copy throughout
         the subtree. They keep their intervals and reads but have new clip records.
         Nodes it only names (a Morph's source and target) are shared, not copied, and a
-        base that reads another node still reads that node.
+        base that reads another node still reads that node; but a node drawn beside one that
+        is copied with it (`beside`) is drawn beside that copy.
 
         Identity (FD5): with no key, each node of the copy takes its `NodeId` where it is
         attached, from its parent's id, its `type_name` (kept from the original) and its
@@ -514,7 +520,7 @@ class Node:
             else:
                 parent.children.append(c)
             made[id(n)] = c
-            if c.NAMES:
+            if c.NAMES or c.order_by:
                 naming.append(c)
             if c.READS:
                 readers.append(c)
@@ -530,6 +536,8 @@ class Node:
                                            for m in named))
                 elif named is not None and (new := made.get(id(named))) is not None:
                     setattr(c, name, new)
+            if c.order_by:  # beside the copy of a node copied with it
+                c.order_by = tuple((made.get(id(o), o), behind) for o, behind in c.order_by)
         for c in readers:
             c.copied(made)
         return out
@@ -560,6 +568,37 @@ class Node:
             c.parent = self
             self.children.append(c)
         return self
+
+    # -- in the paint order beside another node (package.fbs Node.order_by) ------------
+    # The nodes this one can be drawn beside, each with whether behind it: entry k - 1 is what a
+    # value k of `paint_order` picks. Empty (the class's) for one that has only its own place.
+    order_by: tuple[tuple[Node, bool], ...] = ()
+
+    def beside(self, node: Node, *, behind: bool = False) -> int:
+        """The value of `paint_order` that places the node beside `node`: drawn, with all it holds,
+        directly after the whole of `node`, or with `behind` directly before it, wherever that is
+        drawn then and whatever either's `z_index`. It keeps its own parents' transform and
+        opacity, and is hidden where a parent of `node` is; several beside one node on one side
+        are drawn by their own `z_index`. As the base value it holds from the first frame; an
+        instant tween changes it at a time, and to 0 puts it back in its own place.
+
+        It is then in every picture `node`'s place is in: faded, clipped, masked and blurred with it, and shown by what
+        paints with one. Of the groups it leaves it keeps the fade (`layer_opacity`)::
+
+            sword.paint_order = sword.beside(hand)
+            sword.tween("paint_order", to=sword.beside(hand, behind=True), during=instant)
+
+        What it may not stand beside (itself, a node it holds or that holds it, one that is
+        ordered by it in turn, 3D content, a clip, a mask) the build refuses by name (`ORDER_INVALID`), and a
+        group it would leave that has a clip, a mask or a blend mode, or that only pictures show."""
+        if not isinstance(node, Node):
+            raise TypeError(f"a node is drawn beside a Node, not {type(node).__name__}")
+        entry = node, bool(behind)
+        for k, (o, side) in enumerate(self.order_by, 1):
+            if o is node and side is entry[1]:
+                return k
+        self.order_by = (*self.order_by, entry)
+        return len(self.order_by)
 
     # -- as an item of a layout container (C3 V8) ------------------------------------
     # What the node states as an item of its parent flex or grid container (package.fbs
@@ -715,16 +754,17 @@ class Node:
         return call.current(self, prop)
 
     def is_unplaced(self) -> bool:
-        """Whether the node states no translation, rotation, angle or scale, outside a stepped bake's call (whose
+        """Whether the node states no translation, rotation, angle, skew or scale, outside a stepped bake's call (whose
         frame's values `current` gives): its transform is the identity."""
         return self._props.keys().isdisjoint(_PLACED) and not (_ANY and _STEPPING.get() is not None)
 
     def is_unturned(self) -> bool:
-        """Whether `current` gives the identity for the rotation, the angle and the scale."""
+        """Whether `current` gives the identity for the rotation, the angle, the skew and the scale."""
         if _ANY and _STEPPING.get() is not None:
             return all(not isinstance(a, Expr) and a == b
-                       for a, b in zip((*self.current("rotation"), self.current("angle"), *self.current("scale")),
-                                       (*UNSET[P.Rotation], *UNSET[P.Angle], *UNSET[P.Scale]), strict=True))
+                       for a, b in zip((*self.current("rotation"), self.current("angle"), *self.current("skew"),
+                                        *self.current("scale")),
+                                       itertools.chain(*(UNSET[pid] for pid in _LINEAR)), strict=True))
         held = self._props
         for pid in _LINEAR:
             v = held.get(pid)
@@ -851,16 +891,17 @@ class Node:
 
     # -- a recurrence, iterated once per frame and baked (C3 AD13) -------------------
     def step(self, prop: str, fn, *, during, updater: Updater | None = None, release: bool = False,
-             site=None) -> Clip:
+             hold: bool = False, site=None) -> Clip:
         """Steps `prop` once per frame over `during` by `fn(s)`, which returns the
         property's components from a `StepState`: `s.value` the value at the previous
         frame (the current value on the absolute layer at the clip's start), `s.dt` the
         frame period in seconds, `s.elapsed` the seconds since the clip's start and
         `s.progress` the clip's progress, both at the frame being stepped. The build
         iterates it and bakes one sample per frame; playback is that sample at a frame,
-        held for the whole frame on a discrete property (visible, choice), and between
-        frames on any other mixed as a tween mixes (a rotation by the shorter arc). Reads in it (`node.read(...)`) are the scene's; marked
-        captured, taken at the clip's start.
+        held for the whole frame on a discrete property (visible, choice) or with `hold`,
+        and between frames on any other mixed as a tween mixes (a rotation by the shorter
+        arc). Reads in it (`node.read(...)`) are the scene's; marked captured, taken at the
+        clip's start.
 
         `fn` may be a sequence of such functions: they run in order on one state (each
         one's `s.value` the one before's result) and trace to one step, which is how two
@@ -903,7 +944,7 @@ class Node:
         if updater is not None and not isinstance(updater, Updater):
             raise TypeError(f"{what}: updater is an Updater or None, not {type(updater).__name__}")
         clip = Clip(p, during, "step", expr=value, release=bool(release), site=site_of(site),
-                    updater=Updater() if updater is None else updater)
+                    updater=Updater() if updater is None else updater, hold=bool(hold))
         self._clips.append(clip)
         return clip
 
@@ -1160,6 +1201,33 @@ class Path(_Path2D):
             raise ValueError("points are (x, y) pairs")
 
 
+POINTS_TAKEN = {fb.PathVerb.MoveTo: 1, fb.PathVerb.LineTo: 1, fb.PathVerb.QuadTo: 2, fb.PathVerb.CubicTo: 3,
+             fb.PathVerb.Close: 0}
+
+
+def _path_verbs(verbs) -> np.ndarray:
+    """Verbs as bytes. Each entry as given, compared in its own type before the narrowing (256 is not MoveTo, 1.99 not
+    LineTo): real integral values only, no bool; and the first of them a MoveTo."""
+    items = verbs if isinstance(verbs, np.ndarray) or np.ndim(verbs) == 0 else list(verbs)
+    raw = np.asarray(items)
+    if raw.dtype.kind not in "iuf" or (
+            isinstance(items, list) and any(isinstance(v, (bool, np.bool_)) for v in items)):
+        raise ValueError("verbs are PathVerb values")
+    flat = raw.reshape(-1)
+    if raw.dtype.kind == "f" and not bool(np.all(np.isfinite(flat) & (flat == np.floor(flat)))):
+        raise ValueError("verbs are PathVerb values")
+    if any(int(v) not in POINTS_TAKEN for v in flat):
+        raise ValueError("verbs are PathVerb values")
+    out = _array(raw, np.uint8, "verbs").reshape(-1)  # a scalar is a stream of one
+    if out.size and out[0] != fb.PathVerb.MoveTo:
+        raise ValueError("the verbs start with MoveTo: a segment has no point to start from")
+    return out
+
+
+def _points_used(verbs: np.ndarray) -> int:
+    return sum(POINTS_TAKEN[int(v)] for v in verbs)
+
+
 class WholePicture(_Path2D):
     """A SoftPicture painted whole, as far as it reaches: a path without a source of its own."""
 
@@ -1175,33 +1243,109 @@ class ExprPath(_Path2D):
     with MoveTo (when there are any) and consume one point each (MoveTo, LineTo),
     two (QuadTo), three (CubicTo) or none (Close)."""
 
-    _CONSUMES = {fb.PathVerb.MoveTo: 1, fb.PathVerb.LineTo: 1, fb.PathVerb.QuadTo: 2, fb.PathVerb.CubicTo: 3,
-                 fb.PathVerb.Close: 0}
-
     def __init__(self, verbs, points, *children: Node, **kw):
         super().__init__(*children, **kw)
-        # Each entry as given, compared in its own type before the narrowing to bytes
-        # (256 is not MoveTo, 1.99 not LineTo): real integral values only, no bool.
-        items = verbs if isinstance(verbs, np.ndarray) or np.ndim(verbs) == 0 else list(verbs)
-        raw = np.asarray(items)
-        if raw.dtype.kind not in "iuf" or (
-                isinstance(items, list) and any(isinstance(v, (bool, np.bool_)) for v in items)):
-            raise ValueError("verbs are PathVerb values")
-        flat = raw.reshape(-1)
-        if raw.dtype.kind == "f" and not bool(np.all(np.isfinite(flat) & (flat == np.floor(flat)))):
-            raise ValueError("verbs are PathVerb values")
-        if any(int(v) not in self._CONSUMES for v in flat):
-            raise ValueError("verbs are PathVerb values")
-        self.verbs = _array(raw, np.uint8, "verbs").reshape(-1)  # a scalar is a stream of one
-        if self.verbs.size and self.verbs[0] != fb.PathVerb.MoveTo:
-            raise ValueError("the verbs start with MoveTo: a segment has no point to start from")
+        self.verbs = _path_verbs(verbs)
         pts = [tuple(p) for p in points]
         if any(len(p) != 2 for p in pts):
             raise ValueError("points are (x, y) pairs")
-        used = sum(self._CONSUMES[int(v)] for v in self.verbs)
+        used = _points_used(self.verbs)
         if used != len(pts):
             raise ValueError(f"the verbs consume {used} points, and {len(pts)} are given")
         self.points = tuple(lift(c) for p in pts for c in p)
+
+
+class LinearPath(_Path2D):
+    """A 2D path that is a sum (package.fbs LinearPath): `terms` are pairs of a constant matrix, one row per point and any
+    number of columns, and one (x, y) value per column, each a number or an Expr; a point is its row times the values.
+    A matrix of float32 is stored as such, any other as float64. The sum begins with the first column whose value's
+    coordinate isn't 0, so an outline under (1, 0), (0, 1) (`linear.outline_columns`) is that outline to the last bit.
+
+    `pieces`, where the outline's curves were cut into shorter ones: how many each became, in drawing order, the pieces
+    equal parts of the curve's parameter; what counts curves (a trim or a dash by proportion) counts the ones before."""
+
+    def __init__(self, verbs, terms, *children: Node, pieces: Sequence[int] | None = None, **kw):
+        super().__init__(*children, **kw)
+        self.verbs = _path_verbs(verbs)
+        rows = _points_used(self.verbs)
+        self.terms = tuple(self._term(k, rows, *t) for k, t in enumerate(terms))
+        if rows and not self.terms:
+            raise ValueError(f"the verbs consume {rows} points, and no term gives them")
+        self.pieces = None if pieces is None else self._cuts(pieces)
+
+    @staticmethod
+    def _term(k: int, rows: int, matrix, values) -> tuple[np.ndarray, tuple[Expr, ...]]:
+        m = np.asarray(matrix)
+        m = _array(m, np.float32 if m.dtype == np.float32 else np.float64, f"term {k}'s matrix")
+        if m.ndim != 2 or m.shape[0] != rows:
+            raise ValueError(f"term {k}'s matrix has shape {m.shape}; it has one row for each of the path's {rows} points")
+        if not np.all(np.isfinite(m)):
+            raise ValueError(f"term {k}'s matrix holds a number that is not finite")
+        pairs = [tuple(v) for v in values]
+        if len(pairs) != m.shape[1] or any(len(v) != 2 for v in pairs):
+            raise ValueError(f"term {k} has {m.shape[1]} columns: give it one (x, y) for each, not {len(pairs)}")
+        return m, tuple(lift(c) for v in pairs for c in v)
+
+    def _cuts(self, pieces) -> np.ndarray:
+        out = _array(pieces, np.uint32, "pieces").reshape(-1)
+        want = iter(out)
+        left = 0
+        for v in self.verbs:
+            if v in (fb.PathVerb.MoveTo, fb.PathVerb.Close):
+                if left:
+                    raise ValueError("a curve's pieces run over the end of its subpath")
+                continue
+            if not left:
+                left = int(next(want, 0))
+                if not left:
+                    raise ValueError("the pieces do not add up to the path's segments, each at least 1")
+            left -= 1
+        if left or next(want, None) is not None:
+            raise ValueError("the pieces do not add up to the path's segments")
+        return out
+
+    @property
+    def points(self) -> tuple[Expr, ...]:
+        """The expressions its points are computed from: every term's values."""
+        return tuple(v for _, values in self.terms for v in values)
+
+
+class PathSwitch(_Path2D):
+    """One of several drawings in one node (package.fbs PathSwitch): `choice` k from 1 draws `alternates[k - 1]` as if its
+    outline were this node's own, under this node's place, paint, trim and dash; 0, the base, draws nothing. Each
+    alternate is a Path, ExprPath, LinearPath, ParametricCurve or SampledCurve that stands in no tree: only its outline
+    counts. A choice holds for whole frames: set it at instants, or step it (`Node.step`)."""
+
+    choice = Prop(P.Choice, 1)
+
+    def __init__(self, alternates: Sequence[_Path2D], *children: Node, **kw):
+        super().__init__(*children, **kw)
+        self.alternates = tuple(alternates)
+        for k, a in enumerate(self.alternates):
+            if not isinstance(a, (Path, ExprPath, LinearPath, ParametricCurve, SampledCurve)):
+                raise TypeError(f"alternate {k + 1} is a {type(a).__name__}: give a Path, ExprPath, LinearPath, "
+                                "ParametricCurve or SampledCurve")
+            if a.children or a._clips or a.parent is not None:
+                raise ValueError(f"alternate {k + 1} has children, clips or a parent of its own: only its outline is used")
+
+    _HELD = ("a switch's choice is held for whole frames, and a {} gives it at any instant: set it at instants, or "
+             "step it (`Node.step`), which gives it once a frame")
+
+    def spring(self, prop: str, **kw) -> Clip:
+        if prop == "choice":
+            raise ValueError(self._HELD.format("spring"))
+        return super().spring(prop, **kw)
+
+    def follow(self, prop: str, *args, **kw) -> Clip:
+        if prop == "choice":
+            raise ValueError(self._HELD.format("follow()"))
+        return super().follow(prop, *args, **kw)
+
+    @property
+    def points(self) -> tuple[Expr, ...]:
+        """The expressions any alternate's outline is computed from."""
+        return tuple(x for a in self.alternates for v in (getattr(a, "points", None), getattr(a, "components", None))
+                     if isinstance(v, tuple) for x in v)
 
 
 class Morph(_Path2D):
@@ -2026,7 +2170,7 @@ def _markers(markers) -> tuple[int, ...]:
     return out
 
 
-__all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",
+__all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "LinearPath", "PathSwitch", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",
            "Equation", "TextStyle", "Glyph", "Tracker", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface",
            "SurfaceKeywordWarning", "Camera",
            "Light", "SurfaceLines", "FROM_CURRENT", "Clip", "Prop", "ReadTarget"]

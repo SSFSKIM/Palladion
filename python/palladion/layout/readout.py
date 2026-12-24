@@ -12,19 +12,21 @@ answers (`.live`, `.always`, `.animate`); a read in Python gives the same corner
 from __future__ import annotations
 
 import weakref
+from dataclasses import replace
 
 import numpy as np
 
 from palladion.core import Group as _CoreGroup
 from palladion.core import Tracker
 from palladion.expr import Expr
+from palladion.glyphs.structure import ask_structure
 from palladion.mobject.copying import SHADOW
-from palladion.mobject.frame import frame_of
+from palladion.mobject.frame import Placed, frame_of
 from palladion.mobject.handle import Mobject, is_taken, is_view
 from palladion.mobject.membership import held, owner_of
 from palladion.mobject.owner import Owner
 from palladion.mobject.typeset import Typeset
-from palladion.mobject.values import fold
+from palladion.mobject.values import fold, is_expr
 from palladion.tex.numbers import DecimalNumber
 from palladion.text import Text
 from palladion.text.text import EM_PER_FONT_SIZE
@@ -56,25 +58,31 @@ class Readout(Owner):
     are the parts, each animated by itself; to change a value animate the tracker it reads.
 
     The strings are as large as the first number, equation or text given with them, or of
-    `font_size`; they take `color`, `font`, `weight` and `slant` as `P.Text` does."""
+    `font_size`; they take `font`, `weight` and `slant` as `P.Text` does, and a number with
+    `mob_class=P.Text` has their face. `color` is the line's: the
+    words', and that of each number and equation that is given none (is white)."""
 
     _VECTOR = True
     KEEPS_ROOM = True  # its box is the room its numbers are kept, whatever they show
 
-    def __init__(self, *parts, font_size: float | None = None, color=WHITE, key: str | None = None, **text) -> None:
+    def __init__(self, *parts, font_size: float | None = None, color=None, key: str | None = None, **text) -> None:
         if not parts:
             raise ValueError('P.Readout needs its parts: P.Readout("speed ", P.DecimalNumber(v.value, value_range=(0, 9)))')
         for p in parts:
             _check(p)
         size = font_size or next((_size_beside(p) for p in parts if isinstance(p, Typeset)), 48)
         written = [p if isinstance(p, Mobject) or not p.strip() else
-                   Text(p.strip(), font_size=size, color=color, **text) for p in parts]
+                   Text(p.strip(), font_size=size, color=WHITE if color is None else color, **text) for p in parts]
+        if color is not None:
+            for p in parts:
+                if isinstance(p, Typeset):
+                    _colour(p, color)
         lines = [_Line(m) for m in written if isinstance(m, Mobject)]
         em = max(line.em for line in lines) or size * EM_PER_FONT_SIZE
-        right, boxes = None, []
+        right, boxes, space = None, [], _space(written)
         for k, line in _with_lines(parts, lines):
             if right is not None:
-                right += (SPACE if _spaced(parts, last, k) else TOUCH) * em
+                right += (space if _spaced(parts, last, k) else TOUCH) * em
             boxes.append(line.put(0. if right is None else right, em))
             right, last = boxes[-1][2], k
         a = np.array(boxes)
@@ -189,6 +197,8 @@ class Readout(Owner):
 
     def _base_box(self, which: str):
         (at, moving), = self._point_groups(which == "anchor")
+        if isinstance(at, Placed):  # turned or sized by a value: only that it has a box is asked of this
+            at = at.points
         by = np.array([_at_start(v) for v in moving])
         return (at.min(axis=0) + by).tolist(), (at.max(axis=0) + by).tolist()
 
@@ -214,7 +224,26 @@ def _size_beside(p) -> float:
     """The font size of words as large as `p`: digits of the text's font stand higher than an
     equation's of the same em."""
     em = p.node.style.font_size * (_scene_scale(p) or 1.)
-    return (em if isinstance(p, Text) else .9 * em) / EM_PER_FONT_SIZE
+    return (em if p._KIND == "text" else .9 * em) / EM_PER_FONT_SIZE
+
+
+def _space(parts) -> float:
+    """The room between two parts, in ems: of a face for code, what a space of its own leaves."""
+    words = next((p for p in parts if isinstance(p, Text)), None)
+    if words is None or words.node.style.font_family in ("Noto Serif", "Palladion Text"):
+        return SPACE
+    a, b = ask_structure(replace(words._request(), source="n n")).items
+    return b.ink[0] - a.ink[2]
+
+
+def _colour(p, color) -> None:
+    """Gives a number, an equation or a text the line's colour, but for what of it has a colour of its own."""
+    white = [m for m in p.get_family() if not any(map(is_expr, c := m.get_color())) and c == WHITE]
+    if len(white) == len(p.get_family()):
+        p.set_color(color)
+    else:
+        for m in white:
+            m.set_color(color, family=False)
 
 
 def _with_lines(parts, lines):

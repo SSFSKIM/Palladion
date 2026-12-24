@@ -7,10 +7,9 @@ from typing import NamedTuple
 
 import numpy as np
 
-from palladion.mobject.frame import quaternion_matrix
+from palladion.mobject.frame import direction_turn, quaternion_matrix
 
 from . import shapes
-from .placing import direction_turn
 
 _CORNER = math.radians(30)  # points whose line turns by more have a corner there, by less a bend
 _STEP = math.radians(15)  # of the rings that go round a corner

@@ -18,6 +18,7 @@ use std::time::Instant;
 mod cm;
 mod css;
 mod emitter;
+mod faces;
 pub mod ffi;
 mod frame;
 mod boxtree;
@@ -82,9 +83,10 @@ impl TsError {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TextRequest<'a> {
     pub text: &'a str,
-    /// A bundled family; `None` is the default text family (`world::TEXT_FAMILY`).
+    /// A linked family's name, or declarations that name an author's own faces beside them
+    /// (`faces::Setting::parse`); `None` is the default text family (`world::TEXT_FAMILY`).
     pub family: Option<&'a str>,
-    /// CSS weight (100-900); 0 is 400.
+    /// CSS weight (1-1000); 0 is 400.
     pub weight: u16,
     pub italic: bool,
     /// Wrap width in em; `None` sets the text on one line per paragraph.
@@ -560,6 +562,11 @@ pub enum Schedule {
 /// race. It does see a thread's start and join (pthread_create and pthread_join), the only
 /// hand-offs the sequential schedule makes.
 pub const SCHEDULE: Schedule = if cfg!(feature = "sequential") { Schedule::Sequential } else { Schedule::Pooled };
+
+/// Gives the library an author's font file by its SHA-256, for texts to name its faces by.
+pub fn add_font(sha256: [u8; 32], bytes: &[u8]) -> Result<(), String> {
+    faces::add(sha256, bytes)
+}
 
 /// Typeset a batch. Requests run in parallel (`SCHEDULE`); the results, and the outline
 /// table they share, depend only on the requests (not on scheduling).

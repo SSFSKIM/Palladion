@@ -31,8 +31,8 @@ class CleanUp(Animation):
         return [(self.mobjects[0], self.how)]
 
 
-def _scene(timeline, *added, frame_clock=None):
-    s = TL.Scene(fps=10, **({} if frame_clock is None else {"frame_clock": frame_clock}))
+def _scene(timeline, *added):
+    s = TL.Scene(fps=10)
     s.add(*added)
     s.timeline = TL.Sequential(timeline, TL.Wait(0.5))
     return s

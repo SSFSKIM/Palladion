@@ -3,7 +3,7 @@ the ratchet over every recorded case the SDK can write.
 
 Two hand rows of the scene-list record: one the SDK draws as Manim does at every play boundary,
 and one where a replacement's source stays on Manim's list through a second group that holds it
-(row9: `p` in `g` and `h`, `ReplacementTransform(p, t)`), which trunk takes off.
+(row9: `p` in `g` and `h`, `ReplacementTransform(p, t)`), which the SDK takes off.
 
 **The ratchet.** Every case is read (`listdiff.reading`) and compared with the committed list
 (`listdiff_residue.json`: each case that does not match at every boundary, with why: refused by
@@ -12,6 +12,9 @@ order, apart, and their causes). A case that matched and no longer does fails, a
 listed case whose reading is no longer its entry, one that now matches included: the list is
 rewritten (`python -m palladion.timeline.tests.listdiff --engine <pld-ir>`) with the change
 that moved it, and each move is checked against the pinned Manim's record it is read from.
+Order differs in most of them on purpose: what replaces another takes its place, and what is on
+screen keeps its own, where Manim adds both again at the end of its list (rule 4 of the core's
+design page, 2026-12-23).
 The list is the solved route's; where the windows route (no solver) reads a case otherwise,
 `listdiff_windows.json` holds that route's entry, and the ratchet is held on both.
 Without the engine the cases the list names as rejected are not read; with it (`pld_ir`)
@@ -29,14 +32,9 @@ def test_a_row_drawn_as_manim_draws_it_matches_at_every_boundary() -> None:
 
 
 def test_a_source_another_group_still_holds_is_a_difference_in_presence() -> None:
-    """On native presence: the historical comparison still draws `p` as Manim does
-    (`test_listpresence`)."""
-    from palladion.timeline.listpresence import TREE
-
-    scene = LD.scene_of(CASES["row9"])
-    (_, _, _, w0, g0), (_, kind, _, w, g) = LD.compare(CASES["row9"], scene, scene._to_wire(TREE))
+    (_, _, _, w0, g0), (_, kind, _, w, g) = LD.compare(CASES["row9"])
     assert LD.kind_of(g0, w0) == "match"
-    assert kind == "end" and LD.kind_of(g, w) == "presence" and "p" in w and "p" not in g
+    assert kind == "end" and LD.kind_of(g, w) == "presence" and "p" in w and "p" not in g and "t" in g
 
 
 def test_manims_side_is_read_from_the_records_at_every_boundary() -> None:
@@ -96,16 +94,9 @@ def test_the_ratchet_holds_with_every_case_built(pld_ir) -> None:
     assert not wrong, f"{len(wrong)} cases moved (rewrite the list with the change that moved them): {wrong[:10]}"
 
 
-# Without the solve, structural ordering alone cannot coalesce all
-# rank steps on one frame. A production build requires the solver.
-RANK_UNSETTLED_ON_WINDOWS = {
-    "own0108": "two rank steps of x0 on frame 60",
-}
-
-
 def test_the_ratchet_holds_on_the_windows_route_with_every_case_built(windows_route, pld_ir) -> None:
     """The windows route's list with every case built, so the cases the engine rejects there
-    (`RANK_UNSETTLED_ON_WINDOWS` among them) stay pinned as rejected."""
+    stay pinned as rejected."""
     tmp = pld_ir.tmp
 
     def build(wire: bytes) -> bool:
@@ -115,13 +106,5 @@ def test_the_ratchet_holds_on_the_windows_route_with_every_case_built(windows_ro
         return subprocess.run([pld_ir.exe, "build", str(tmp / "case.wire"), "-o", str(tmp / "case.pldn")],
                               capture_output=True).returncode == 0
 
-    from palladion.timeline.listpresence import TREE
-
-    listed, cases = LD.listed(windows=True), LD.cases()
-    assert {n: listed.get(n) for n in RANK_UNSETTLED_ON_WINDOWS} == {
-        "own0108": {"rejected": True},
-    }
-    on_tree = {n: LD.reading(cases[n], build, TREE) for n in RANK_UNSETTLED_ON_WINDOWS}
-    assert all(r == {"rejected": True} for r in on_tree.values()), on_tree
     wrong = _ratchet(build)
     assert not wrong, f"{len(wrong)} cases moved (rewrite the list with the change that moved them): {wrong[:10]}"

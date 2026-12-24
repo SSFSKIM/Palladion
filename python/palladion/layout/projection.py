@@ -26,8 +26,7 @@ def _identify(out, source):
 def _components(source, *, inside=False):
     # An item's translation is added after placement. Below a Group it contributes
     # to the bounds. A property varying in even one component acts as unset.
-    linear = ("rotation", "angle", "scale")
-    for prop in (*linear, "translation") if inside else linear:
+    for prop in (*core.LINEAR, "translation") if inside else core.LINEAR:
         if source.stored(prop) is not None and (value := _base(source, prop, (), refuse=True)):
             yield prop, value
 
@@ -110,6 +109,12 @@ def _leaf(source):
     out, page = _geometry(source)
     # A Group measures its whole subtree. A direct typeset item needs only
     # its glyphs: both for their placement and for the re-wrapping check.
+    if isinstance(out, core.Text) and getattr(getattr(source, "_palladion_owner", None), "ONE_LINE", False):
+        line, out = out, core.Group()  # what the wire gives the build (`lettered.own_lines`): no width sets it again
+        _identify(line, source)
+        out.children.append(line)
+        _beneath(source, line, page, False)
+        return out
     group = isinstance(out, core.Group)
     if isinstance(out, core.Text) and not any(letter_placed(c) for c in source.children if isinstance(c, core.Glyph)):
         return out  # letters that stand where the text sets them change nothing, and hold no lines of a width

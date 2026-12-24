@@ -107,7 +107,7 @@ import numbers
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import LatticeLines
+from palladion.core import PLACING, UNPLACED, LatticeLines
 from palladion.geometry.line import Arrow, Line
 from palladion.mobject import Mobject, VGroup
 from palladion.mobject.frame import frame_of
@@ -129,13 +129,11 @@ LADDER = (2, 5)
 # transform, the opacity and stroke scale its subtree carries) across every line the plane
 # draws; a reveal's (the visible range, visibility) by which spans write it.
 _PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "dash_offset", "z_index")
-_MOVE = ("translation", "rotation", "angle", "scale", "opacity", "stroke_scale")
+_MOVE = (*PLACING, "opacity", "stroke_scale")
 _CARRIED = ("opacity", "stroke_scale")
 _REVEAL = ("trim_start", "trim_end", "visible")
 _COPIED = ("stroke_color", "stroke_width", "stroke_opacity", "stroke_scale", "opacity", "z_index")
 _STROKE = ("stroke_color", "stroke_width", "stroke_opacity")
-_IDENTITY = {"translation": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0, 1.0), "angle": (0.0,),
-             "scale": (1.0, 1.0, 1.0)}
 
 
 class _Lattice(Mobject):
@@ -460,6 +458,7 @@ class NumberPlane(Axes):
                 v = src.stored(name)
                 if v is not None:
                     setattr(lat.node, name, v)
+            lat.node.cap, lat.node.join = src.cap, src.join
 
     @keeping
     def get_vector(self, coords, **kwargs) -> Arrow:
@@ -520,7 +519,7 @@ class NumberPlane(Axes):
             n = start
             while n is not None and id(n) not in seen:
                 seen.add(id(n))
-                for name, default in _IDENTITY.items():
+                for name, default in UNPLACED.items():
                     if n.clips(name):
                         return True
                     v = n.stored(name)
@@ -590,6 +589,8 @@ class NumberPlane(Axes):
                     if _spans(t.node.clips(name)) != _spans(lat.node.clips(name)):
                         return f"a line's {name} is animated apart from the plane"
             for t in lat._twins[1:]:
+                if (t.node.cap, t.node.join) != (first.cap, first.join):
+                    return "a line's ends are drawn unlike line 0's"
                 for name in (*_PAINT, *_CARRIED):
                     if not _same(t.node.stored(name), first.stored(name)) or \
                             not _same_clips(t.node.clips(name), first.clips(name)):

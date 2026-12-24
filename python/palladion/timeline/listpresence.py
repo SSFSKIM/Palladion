@@ -1,107 +1,43 @@
-"""Presence from the scene-list model (C3 AD17, design M; stage A): the model's verdicts at
-every play boundary, and whether the model decides the scene at all.
+"""When Manim's scene list holds an object: the replay `Compiler.on_lists` answers from, by
+which an updater runs as long as its object is on the lists.
 
-Manim's picture at a play boundary is its lists: what is drawn is the family of the scene
-list then the foreground, flattened, each object at its last place, in that order
-(`scenelist.py`, checked against the pinned Manim at every play's start and after every
-play by `test_scenelist` and `test_owners`). `verdicts` plays the timeline through the
-model once (`scenelist.from_timeline`, from the lists `scene.add` and the rest left
-before the timeline, members as the hand-over leaves them) and keeps, after the lists
-before the timeline and after each play's begin, each `Succession` member's set-up and
-each play's end, the top nodes drawn, in paint order: a handle the lists draw stands for
-its node (a collection has none: its members are on the lists), and a node inside an
-owner for the owner's top node, which the SDK draws whole (visibility and order below
-an owner's node are presence's own, named differences). Each such step sits on the edge
-of the timeline item its play stands for (a member's start for a set-up), so its writes
-are placed by the tree, never by solved times.
+`entries` plays the timeline through the scene-list model once (`scenelist.from_timeline`, from
+the lists `scene.add` and the rest left before the timeline, members as the hand-over leaves
+them) and records, per object, the edges between which it is in the family of the list. Who is
+on screen, and in which order, is `presence.py`'s; nothing here draws.
 
-**The model fails closed to the tree** (C3's ruling on stage C's high read, 2026-12-14). It
-decides a scene, and so reorders anything, only where every group shape the timeline holds
-is one it proves against the release; any other shape is a stop, drawn by the tree, byte-equal
-to the tree's arm. The proved shapes (`_unproved` decides, here and nowhere else):
+**Where the model does not know** (`Verdicts.stop`), the caller refuses or does without. It
+stops on:
 
-- plays in sequence: `Sequential`s, nested in one another at any depth, and the calls Manim
-  makes between their plays (`Scene.add`, `Scene.remove`: `scenelist.from_timeline`);
-- a `Parallel`'s leaves that begin together (no anchor, a length fixed before the solve): one
-  Manim play, or, where they end apart, its plays with one begin (`scenelist._CoBegin`; their
-  fades' copies paint in Manim's order of the fades, each its members' order,
-  `PresenceMixin._model_order`);
-- a lagged group as one leaf (`AnimationGroup`, `LaggedStart`, `Succession`), as the closed
-  table (`table`) plays it.
-
-A group nested in a `Parallel` at any depth (a `Sequential` or a `Parallel` as a child of a
-`Parallel` beside another child that plays; a narration plays nothing, so a narration beside
-one `Sequential` leaves that `Sequential` in the Parallel's place) is not proved: the release writes it as Manim's structural group
-(`AnimationGroup(group=Group())`, `Succession(group=Group())`), whose set-up order among its
-siblings', member additions and between-play calls the model does not port, so it stops there
-before playing anything. So does a leaf of a `Parallel` that holds other plays and does not
-begin with them (an anchor, or a length the solve sets): its play begins apart from the one
-begin the model ports.
-
-**A play whose authored duration is under one frame is not proved either** (C3's ruling D, on
-the fail-closed wave's fourth read): the model stops on it, a remover or not (`_sub_frame`,
-classified once per compile from the authored run times before the declaration pass,
-`PresenceMixin.classify_sub_frame_plays`), and the tree decides its timing: a scene with one is
-drawn by the tree throughout, as on trunk, so its shapes keep trunk's behaviour, refusals
-included. Manim draws such a play once; parity is to come as a proved feature in the compile's
-timing solve, not in presence.
-
-**Where the model does not decide** (`Verdicts.stop`, the whole scene then drawn by
-presence's tree logic, `presence.py`, as before the model ran):
-
-- a group shape outside the proved set above (`_unproved`);
-- a play whose authored duration is under one frame (`_sub_frame`, above);
-- an item the model does not port, or one that declares to presence what the model does
-  not reproduce (`_unported`): a class not on the model's closed table (`table`: each
-  exact class a recorded case plays with Manim's lists, and the model class it is played
-  as), or one on it played as another model class. One named exception to the table
-  (C3's ruling, 2026-12-12): a class Manim has no counterpart of has no Manim run to
-  record, and what it does to the lists is what it declares, so it plays as Manim's base
-  `Animation` with the flags its declarations give (`animation.manim_flags`), where they
-  pass the base `Animation`'s checks below, its declarations its own. The set is closed
-  (`_native_class`): an author's class whose only SDK base is `timeline.Animation` (a
-  test's or an example's own), or one the SDK lists by name with its reason
-  (`NATIVE_SDK`: `SpringTo`, `GeneratedVideo`, `GrowBars`); any other SDK class the table lacks is a
-  stop, whatever the coverage table files it under (`FrameAnimation`'s one persisting
-  frame is not a fresh empty `Mobject` at every move); a declaration (`introduces`, `removes`,
-  `replaces`, `introduces_at_end`, `places`, `places_at_end`) written outside the SDK; a
-  Succession holding a Succession under a member; a
-  layout call or a structural pose (an `.animate` that moves a member between
-  containers); an item the model plays as Manim's base `Animation` that declares more
-  than its subject on and off by its two flags; one the SDK draws as a replacement of its
-  subject where the Manim class the model plays keeps it (`ClockwiseTransform`); a group
-  with presence of its own;
-- the model stops: Manim raises there, or a play reaches what the model does not port
-  (`scenelist.Unmodelled`, the guards included), or anything else the model raises. A stop
-  costs the scene only this fallback, never a refusal, so the arm needs no exact pairing
-  where Manim's alignment pads a member list: every alignment between two objects may
-  change both sides' families, and a padding stop built for the arm is built at that
-  family level (the guards' exact record is the refusal's, not the arm's);
-- two edits with no proven order (`_order_stop`): the model applies events in time order
-  and takes an order between two only from proof (the tree; frames the compile proves
-  before the solve, `scenelist._windows`; on one frame proven shared, Manim's order for an
-  instant's events), never authored order as a stand-in for time. Where two events that
-  may each edit the lists (any but a Wait's where the scene has no foreground: its entry,
-  an empty mobject nothing else names, holds no member and draws nothing; with a
-  foreground, its play's `Scene.add` takes the foreground families out and appends them
-  again, splitting an entry that holds one) have none, the lists may come out otherwise in the other order, so the scene
-  stops. So does a frame proven shared on
-  which the model's canonical order takes a set-up before another play's clean-up, where
-  Manim's plays give the clean-ups first. A decided scene is then right whichever way the
-  solve places two unproven events: of any two, one edits nothing, so each change the arm
-  writes is made at the edge of the event that makes it;
+- a group shape outside those `_unproved` admits: plays in sequence (`Sequential`s nested in one
+  another at any depth, and `Scene.add` and `Scene.remove` between their plays); a `Parallel`'s
+  leaves that begin together; a lagged group as one leaf, as the closed table (`table`) plays it.
+  A `Sequential` or `Parallel` beside another child of a `Parallel` is not one, nor a leaf that
+  does not begin with the other plays beside it (an anchor, or a length the solve sets);
+- a play whose authored duration is under one frame (`_sub_frame`,
+  `PresenceMixin.classify_sub_frame_plays`);
+- an item the model does not port, or one that declares what the model does not reproduce
+  (`_unported`): a class not on the model's closed table, or one on it played as another model
+  class. A class Manim has no counterpart of plays as Manim's base `Animation` with the flags its
+  declarations give (`animation.manim_flags`), where they pass the base `Animation`'s checks:
+  an author's class whose only SDK base is `timeline.Animation`, or one the SDK lists by name
+  with its reason (`NATIVE_SDK`);
+- Manim raising there, a play reaching what the model does not port (`scenelist.Unmodelled`), or
+  anything else the model raises;
+- two edits with no proven order (`_order_stop`): the model takes an order between two events
+  only from proof (the tree; frames the compile proves before the solve, `scenelist._windows`; on
+  one frame proven shared, Manim's order for an instant's events), never authored order as a
+  stand-in for time. So does a frame proven shared on which the model's canonical order takes a
+  set-up before another play's clean-up, where Manim's plays give the clean-ups first;
+- a part of an owner on the list without the owner (`_Tops.alone`);
 - an owner whose members the author edited where Manim's replace had kept them
   (`_ManimLists.unfollowed`);
-- plays holding a group that run longer than `FRAME_LIMIT` frames in all (an
-  implementation limit).
-
-Nothing here changes the scene, its handles or the compile: on the default path the
-verdicts are computed and not read (stage A).
+- plays holding a group that run longer than `FRAME_LIMIT` frames in all.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import NamedTuple
 
 from . import replacements
@@ -113,83 +49,17 @@ DECLARATIONS = ("introduces", "introduces_at_end", "removes", "replaces", "place
 
 # An implementation limit, not part of the rule: the model plays Manim's frame loop over every
 # frame of every play that holds a group (`scenelist._frame_activations`), so such plays longer
-# than this in all (an hour at 60 fps) are a stop, drawn by the tree, rather than a compile that
-# pays for every frame.
+# than this in all (an hour at 60 fps) are a stop, rather than a compile that pays for every frame.
 FRAME_LIMIT = 216_000
-
-
-class _TreeOnly:
-    def __repr__(self) -> str:
-        return "TREE_ONLY"
-
-
-# The arm (`compile.wire`'s) that does not run the model at all: the tree's presence alone, as
-# before the model ran in presence. A scene the model stops on is byte-equal on it and on the
-# default (AD17 binding 2).
-TREE_ONLY = _TreeOnly()
-
-
-class _Tree:
-    """The tree's arm: the model runs and gives its verdicts (`Compiler.model_verdicts`), and the
-    tree's presence draws every scene, decided or not (the default before AD17's stage C)."""
-
-    def __repr__(self) -> str:
-        return "TREE"
-
-
-TREE = _Tree()
-
-
-class _Model:
-    """The model's arm, the default (AD17 stage C): a scene the model decides is drawn by it,
-    its order written by presence's order writer (`PresenceMixin.write_model_order`); a stop
-    is drawn by the tree's presence throughout."""
-
-    def write_order(self, compiler, order) -> None:
-        compiler.write_model_order(order)
-
-    def __repr__(self) -> str:
-        return "MODEL"
-
-
-MODEL = _Model()
-
-
-@dataclass
-class Step:
-    """The model's verdict at one boundary: after `kind` ("begin", "frame": a `Succession`
-    member's set-up, "end") of a play, which sits on `edge` ("start" or "end") of the
-    timeline item `item`, `index` in the model's order of events. `drawn`: the top nodes
-    drawn, in paint order (on an arm only: a default compile reads no drawn set). `play`:
-    the SDK items the play stands for, its members' included."""
-
-    kind: str
-    item: object
-    edge: str
-    index: int
-    drawn: list
-    play: list
-    copies: dict = field(default_factory=dict)  # id(a fade's SDK item) -> its copy's place (`_Tops.drawn`)
 
 
 @dataclass
 class Verdicts:
-    """`stop`: why the model does not decide the scene (None: it does). `initial`: the
-    top nodes drawn before the timeline, in paint order. `steps`: one per boundary, in the
-    model's order. `named`: every top node the model draws at some step, by id. `finish`:
-    the ids of the leaves a `Succession` sets up only in its finish (Manim's frame loop
-    never reaches their start), whose play draws them from its end alone. The drawn sets
-    (`initial`, each step's `drawn`, `named`) are computed on an arm only. `fact`: the stop
-    as a clause another message can quote. `reached`: the instants `(id(item), at)` the
-    run applied, up to its stop (`_reached`; `Compiler.model_reached`)."""
+    """`stop`: why the model does not play the scene to its end (None: it does). `fact`: the
+    stop as a clause another message can quote, no remedy and no final period."""
 
     stop: str | None = None
-    fact: str | None = None  # the stop as a clause, no remedy and no final period (`ModelStops.fact`)
-    initial: list = field(default_factory=list)
-    steps: list = field(default_factory=list)
-    named: dict = field(default_factory=dict)
-    finish: set = field(default_factory=set)
-    reached: set = field(default_factory=set)
+    fact: str | None = None
 
 
 def verdicts(compiler, watch=None) -> Verdicts:
@@ -260,8 +130,6 @@ def entries(compiler) -> tuple[Verdicts, dict]:
     which it is not. The family is Manim's `get_mobject_family_members` over the model's
     lists (the members as the lists hold them); a copy the model made (`Made`) is in it by
     id, which no handle shares (handles outlive the run)."""
-    from .animation import played
-
     spans: dict = {}
     held: set = set()
 
@@ -290,8 +158,6 @@ def _at(item) -> str:
 def _remove_place(root, item) -> str:
     """Where V5's `Remove` `item` stands, of the places the model does not take it in:
     anchored, the whole timeline, or the container that holds it."""
-    from .animation import played
-
     if item._at is not None or item._until is not None:
         return "placed with `.at` or `.until`"
     stack = [played(root)]
@@ -305,8 +171,6 @@ def _remove_place(root, item) -> str:
 
 
 def _verdicts(compiler, watch=None) -> Verdicts:
-    from .animation import played
-
     scene, root_node = compiler.s, compiler.core.root
     root = compiler.root_item
     out = Verdicts()
@@ -325,7 +189,7 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         return out
     for item in compiler.__dict__.get("_sub_frame", ()):  # classified before the declaration pass
         out.stop = (f"the model stops: {type(item).__name__} at {_at(item)}: its authored duration is under one "
-                    "frame; the tree decides its timing")
+                    "frame")
         out.fact = f"a play whose authored duration is under one frame, at {_at(item)}"
         return out
     manim = scene._manim
@@ -335,9 +199,7 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         out.fact = "an owner's members were edited where Manim's replace kept them"
         return out
 
-    arm = getattr(compiler, "arm", None) not in (None, TREE, TREE_ONLY)  # the drawn sets: what the model's arm draws
     tops = _Tops(sl, root_node)
-    out.initial = tops.drawn()[0] if arm else []
     if (alone := tops.alone()) is not None:
         _stop_part_alone(out, alone, "before the timeline")
         return out
@@ -354,7 +216,6 @@ def _verdicts(compiler, watch=None) -> Verdicts:
             out.fact = f"a Remove {where}, at {_at(item)}"
             return out
     if plays is None:
-        _name(out, out.initial)
         return out
     fps = float(scene.frame_rate)
     looped = []
@@ -372,9 +233,9 @@ def _verdicts(compiler, watch=None) -> Verdicts:
     order = SL._Order(plays, fps, solved)
     owned = compiler.__dict__.get("_owners")
     taken = getattr(getattr(owned, "scene_list", None), "contradicted", ())
-    # the owners' table orders a Par by the tree's windows only where presence stops by that name
+    # the owners' table orders a Par by the tree's windows only where this run stops by that name
     assert {c.text for c in taken} <= {c.text for c in order.contradicted}, \
-        f"internal: the owners' table took the tree's order at {[c.text for c in taken]}, presence did not"
+        f"internal: the owners' table took the tree's order at {[c.text for c in taken]}, the lists' run did not"
     if order.contradicted:
         out.stop = f"the model stops: {order.contradicted[0].text}"
         out.fact = order.contradicted[0].text
@@ -405,16 +266,13 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         if why is not None:
             out.stop = out.fact = why  # already a clause naming both plays
             return out
-    # as `scenelist.run` sets up a run, guards on (the compile's), no order check (presence's
-    # own rule for edits with no proven order, `_order_stop`)
+    # as `scenelist.run` sets up a run, guards on (the compile's), no order check (`_order_stop`'s)
     sl._guarded = True
     sl._open = SL._under_par(plays)  # `_guard`'s: plays another play may be open beside
     sl._pads, sl._reversed = {}, {}
     sl._fg_start = [(f, sl.family(f)) for f in sl.foreground_mobjects]
     sl._marks = None
     plans: dict = {}
-    if not isinstance(plays, SL.Play):  # the lists before the timeline; a root that is its own play is
-        out.reached.add((id(played(root)), "begin"))  # reached at that play's begin event alone, below
     for ev in order.events:
         sl._event = ev.index
         try:
@@ -422,30 +280,13 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         except (SL.ManimRaises, SL.Unmodelled) as e:
             out.stop, out.fact = f"the model stops: {e}", _stop_fact(e, ev)
             return out
-        out.reached |= _reached(ev, compiler)
-        if ev.kind == "begin" and ev.play is plays:
-            out.reached.add((id(played(root)), "begin"))
         if (alone := tops.alone()) is not None:
             _stop_part_alone(out, alone, f"after the {ev.kind} of {_play_name(ev)}")
             return out
-        step = _step(ev, tops, compiler, arm)
-        if step is not None:
-            out.steps.append(step)
         if watch is not None:
             edge = _edge(ev, compiler)
             if edge is not None:
                 watch(edge, sl)
-    for p in looped:  # the members Manim's loop never sets up: the Succession's finish does
-        done = p._framed(fps)[1]
-        for a in SL._all_animations(p.animations):
-            if isinstance(a, SL.Succession):
-                for k in range(1, len(a.animations)):
-                    it = getattr(a.animations[k], "item", None)
-                    if (id(a), k) not in done and it is not None:
-                        out.finish |= {id(x) for x in _leaves([it])}
-    _name(out, out.initial)
-    for s in out.steps:
-        _name(out, s.drawn)
     return out
 
 
@@ -453,7 +294,7 @@ def _unproved(root) -> tuple[str, str] | None:
     """The fail-closed rule (the module's docstring): for the first child of a `Parallel`, in
     the timeline's order, that takes the Parallel out of the proved set, the model's stop and
     its fact; None where every group shape is one the model proves."""
-    from .animation import Animation as SdkAnimation, Parallel, Sequential, played
+    from .animation import Animation as SdkAnimation, Parallel, Sequential
 
     def plays(c) -> bool:  # a narration, or a call between plays, plays nothing on the lists
         return isinstance(c, (Sequential, Parallel, SdkAnimation)) and not SL._no_play(c)
@@ -486,19 +327,18 @@ def _unproved(root) -> tuple[str, str] | None:
     what = type(item).__name__
     if why == "nested":
         return (f"the model stops: the {what} at {_at(item)} is nested in a Parallel, a group shape the model does "
-                "not prove (the release's structural group), so the tree draws the scene",
+                "not prove (the release's structural group)",
                 f"a {what} nested in a Parallel, at {_at(item)}")
     return (f"the model stops: the {what} at {_at(item)} is in a Parallel beside other plays and does not begin with "
-            "them (an anchor, or a length the solve sets), a group shape the model does not prove, so the tree draws "
-            "the scene", f"a {what} in a Parallel that does not begin with its other plays, at {_at(item)}")
+            "them (an anchor, or a length the solve sets), a group shape the model does not prove",
+            f"a {what} in a Parallel that does not begin with its other plays, at {_at(item)}")
 
 
 def _stop_part_alone(out, alone, when: str) -> None:
     part, top = alone
     what = f"{type(part).__name__} {getattr(part.node, 'key', None) or ''}".rstrip()
     owner = top.key or top.type_name
-    out.stop = (f"the model stops: {when}, Manim's list holds {what} without its owner {owner}, so Manim draws "
-                f"the part alone, where presence draws {owner} whole")
+    out.stop = f"the model stops: {when}, Manim's list holds {what} without its owner {owner}"
     out.fact = f"{what} on Manim's list without its owner {owner} ({when})"
 
 
@@ -527,53 +367,25 @@ def _lists(scene) -> SL.SceneList:
     return SL.SceneList(list(manim.mobjects), list(manim.foreground), members=members)
 
 
-def initial_lists(scene) -> SL.SceneList:
-    """The scene's lists before its timeline, as the model starts from them (the public
-    seam for a consumer outside this module)."""
-    return _lists(scene)
-
-
 def _plays(node) -> list:
     if isinstance(node, SL.Play):
         return [node]
     return [p for c in node.children for p in _plays(c)]
 
 
-def _name(out: Verdicts, nodes) -> None:
-    for n in nodes:
-        out.named.setdefault(id(n), n)
-
-
 class _Tops:
-    """What the top nodes of the model's lists are, asked after every event. An event leaves nearly every entry of the
-    lists as it was, so what an entry's family gives is kept with that family (`SceneList._family_list`)."""
+    """The top nodes of the model's lists, asked after every event. An event leaves nearly every entry of the lists as it
+    was, so what an entry's family gives is kept with that family (`SceneList._family_list`)."""
 
     def __init__(self, sl, root_node):
         self.sl, self.root, self.of = sl, root_node, {}  # id(entry) -> (its family, `_entry`'s answer)
 
-    def _entries(self) -> list:
-        out = []
-        for m in SL.list_update(self.sl.mobjects, self.sl.foreground_mobjects):
-            family = self.sl._family_list(m)
-            kept = self.of.get(id(m))
-            if kept is None or kept[0] is not family:
-                kept = self.of[id(m)] = family, self._entry(family)
-            out.append(kept[1])
-        return out
-
     def _entry(self, family) -> tuple:
-        """`(whole, parts, places)` of a family: the ids of the top nodes it holds the own handles of; by the id of
-        any other top node, the first part below it (`alone`); and what it draws by key, each at its last place
-        (`drawn`)."""
-        whole, parts, places = set(), {}, {}
+        """`(whole, parts)` of a family: the ids of the top nodes it holds the own handles of, and by the id of any other
+        top node the first part below it."""
+        whole, parts = set(), {}
         for h in family:
-            if isinstance(h, SL.Made):
-                if h.kind == "copy" and isinstance(h.animation, SL.FadeTransform) \
-                        and getattr(h.animation, "item", None) is not None:
-                    places.pop(id(h), None)
-                    places[id(h)] = None, id(h.animation.item)
-                continue
-            n = getattr(h, "node", None)
+            n = None if isinstance(h, SL.Made) else getattr(h, "node", None)
             if n is None:
                 continue
             top = n
@@ -585,47 +397,22 @@ class _Tops:
                 whole.add(id(top))
             else:
                 parts.setdefault(id(top), (h, top))
-            places.pop(id(top), None)
-            places[id(top)] = top, None
-        return whole, {tid: part for tid, part in parts.items() if tid not in whole}, places
+        return whole, {tid: part for tid, part in parts.items() if tid not in whole}
 
     def alone(self):
         """A mobject the model's lists hold whose node is a part below an owner's node, where no
-        entry holds that owner's own handle: `(part, owner's top node)`, else None. Manim draws
-        such a part alone (a remover's subject never on screen, a member its owner's removal left
-        on the list); presence draws an owner's node whole, below it today's visibility (AD17
-        binding 1), so it would draw the owner's other members and not the part: a stop."""
-        got, parts = self._entries(), {}
-        for _, some, _ in got:
-            for tid, part in some.items():
+        entry holds that owner's own handle: `(part, owner's top node)`, else None (a remover's
+        subject never on screen, a member its owner's removal left on the list): a stop."""
+        got, parts = [], {}
+        for m in SL.list_update(self.sl.mobjects, self.sl.foreground_mobjects):
+            family = self.sl._family_list(m)
+            kept = self.of.get(id(m))
+            if kept is None or kept[0] is not family:
+                kept = self.of[id(m)] = family, self._entry(family)
+            got.append(kept[1])
+            for tid, part in kept[1][1].items():
                 parts.setdefault(tid, part)
-        return next((part for tid, part in parts.items() if not any(tid in whole for whole, *_ in got)), None)
-
-    def drawn(self) -> tuple[list, dict]:
-        """The top nodes the model's lists draw now, in paint order (each at its last place):
-        Manim's renderer draws `list_update(mobjects, foreground_mobjects)`, the scene list
-        without its foreground entries and then the whole foreground in its order. And where each
-        open fade's copy draws among them: by its SDK item's id, the top node drawn just below it
-        (None: below them all). Manim's `FadeTransform` plays `Group(source, target.copy())`
-        (transform.py:846), which the play's begin appends to the scene list (`Scene.add`,
-        scene.py:509-514); the camera draws the families of `list_update(mobjects,
-        foreground_mobjects)` with each object at its last place (`extract_mobject_family_members`,
-        `remove_list_redundancies`: family.py, iterables.py:257). So the copy draws at its group's
-        place, and its source at the source's last place: directly below the copy where nothing
-        later holds the source, above it where the foreground or a later entry does."""
-        place: dict = {}
-        for *_, some in self._entries():
-            for key, got in some.items():
-                place.pop(key, None)
-                place[key] = got
-        drawn, copies, below = [], {}, None
-        for top, copied in place.values():
-            if top is None:
-                copies.setdefault(copied, below)
-            else:
-                drawn.append(top)
-                below = top
-        return drawn, copies
+        return next((part for tid, part in parts.items() if not any(tid in whole for whole, _ in got)), None)
 
 
 def _sdk_items(animations) -> list:
@@ -634,19 +421,6 @@ def _sdk_items(animations) -> list:
         it = getattr(a, "item", None)
         if it is not None:
             out.append(it)
-    return out
-
-
-def _leaves(items) -> list:
-    """The leaf animations under the SDK's `items` (the items themselves where leaves)."""
-    out, stack = [], [played(x) for x in items]
-    while stack:
-        x = stack.pop()
-        kids = getattr(x, "animations", None)
-        if kids:
-            stack.extend(played(k) for k in kids)
-        else:
-            out.append(x)
     return out
 
 
@@ -681,42 +455,16 @@ def _edge(ev, compiler) -> tuple | None:
     return None if item is None else (item, at)
 
 
-def _reached(ev, compiler) -> set:
-    """The instants `(id(item), at)` an applied event stands for (`Compiler.model_reached`):
-    a play's begin ("begin") and clean-up ("end") at the play's own item, the items of its
-    direct animations and the item its edges sit on (`_edge`); a `Succession` member set up
-    mid-play (at a frame: "setup") at the member."""
-    if ev.kind == "frame":
-        edge = _edge(ev, compiler)
-        return set() if edge is None else {(id(edge[0]), "setup")}
-    at = "begin" if ev.kind == "begin" else "end"
-    items = {ev.play.item, *(a.item for a in ev.play.animations)}
-    edge = _edge(ev, compiler)
-    if edge is not None:
-        items.add(edge[0])
-    return {(id(x), at) for x in items if x is not None}
-
-
-def _step(ev, tops, compiler, arm: bool = True) -> Step | None:
-    edge = _edge(ev, compiler)
-    if edge is None:
-        return None
-    drawn, copies = tops.drawn() if arm else ([], {})
-    return Step("frame" if ev.kind == "frame" else ev.kind, edge[0], "end" if edge[1] == "end" else "start",
-                ev.index, drawn, _sdk_items(ev.play.animations), copies)
-
-
 def _together(play, compiler, at: str = "begin"):
     """The item whose edges a play of a `Parallel`'s leaves ending together sits on: the
     `Parallel` itself where the play is all of it (so its end is the instant the tree names
     for what follows it), else its first leaf. It reads the tree (the model never reads an
-    interval, so it answers from the frame clock's declaration pass on): a timeline group,
-    which the compile always makes an interval of. Where the compile read solved frames
-    (never under Manim's frame clock), the clean-up ("end") sits on the `Parallel` only
+    interval): a timeline group, which the compile always makes an interval of. Where the
+    compile read solved frames, the clean-up ("end") sits on the `Parallel` only
     where the `Parallel`'s solved end is the play's (the solve page's B6): one held past its
     leaves' ends (a later pin's hold bought on it) leaves the clean-up on the first leaf, the
     frame the edit ran."""
-    from .animation import Parallel, Sequential, played
+    from .animation import Parallel, Sequential
 
     first = play.animations[0].item
     place = compiler.places.get(id(first)) if first is not None else None
@@ -856,15 +604,14 @@ def _unported(item) -> str | None:
     None."""
     from palladion.narration.narration import Narration
 
-    from .animation import Parallel, Sequential, played
+    from .animation import Parallel, Sequential
     from .composition import AnimationGroup, Succession
     from .presence import _own_presence
 
     it = played(item)
     name = type(it).__name__
     if getattr(it, "_native_beat", False):
-        # A legacy group cleans up at its end. Applying those lists over
-        # separate releases would resurrect a faded subject at full opacity.
+        # Manim's group cleans up at its end, where these members release at their own.
         return f"{name} uses native member intervals, which the model does not follow"
     if type(it) in (Sequential, Parallel, Narration) or SL._no_play(it):
         return None
@@ -898,7 +645,7 @@ def _unported(item) -> str | None:
         # its row's model class is `animation_of`'s branch by name (an empty group plays
         # `EmptyGroup`, at whose begin the model stops, as Manim raises)
         if isinstance(it, Succession) and _holds_succession(it):
-            return ("a Succession holds a Succession under a member: the arm's port of nested set-ups waits for "
+            return ("a Succession holds a Succession under a member: the port of nested set-ups waits for "
                     "a recorded case")
         own = _own_presence(it, Succession if isinstance(it, Succession) else AnimationGroup)
         return f"{name} has presence of its own ({', '.join(sorted(own))})" if own else None
@@ -978,7 +725,6 @@ def _native_class(cls) -> bool:
 
 def _holds_succession(group) -> bool:
     """Whether a Succession lies under any of `group`'s members."""
-    from .animation import played
     from .composition import Succession
 
     stack = [played(a) for a in group.animations]
@@ -990,4 +736,4 @@ def _holds_succession(group) -> bool:
     return False
 
 
-__all__ = ["MODEL", "TREE", "TREE_ONLY", "Step", "Verdicts", "table", "verdicts"]
+__all__ = ["Verdicts", "entries", "table", "verdicts"]

@@ -24,6 +24,10 @@ PAINTS = {N.GradientStop: ("offset", "fill_color", "opacity"), N.LinearGradient:
 SIZES_OF_PAINT = {"offset": 1, "start": 3, "end": 3, "layer_opacity": 1}
 
 
+def holds(a: N.Node, n: N.Node) -> bool:
+    return n is a or (n.parent is not None and holds(a, n.parent))
+
+
 def scene(seed: int, painted: bool = False) -> Scene:
     r = random.Random(seed)
     s = Scene(fps=10)
@@ -39,6 +43,7 @@ def scene(seed: int, painted: bool = False) -> Scene:
         clocks.append(n := N.Tracker())
         s.add(n)
         n.follow("value", lambda t: (t, 1), during=r.choice(beats), release=r.random() < .7)
+    slant = random.Random(1000 + seed)  # skews and drawing orders, apart: each scene is otherwise what it was
     world = [False]  # whether one reads world coordinates, which a view group would change
 
     def number(reads: str = "now"):  # or "captured" too, or "none"
@@ -157,6 +162,18 @@ def scene(seed: int, painted: bool = False) -> Scene:
                     n.add(cut := N.Path(square, [(r.random() - .5, r.random() - .5) for _ in range(3)]))
                     cut.group_part, cut.fill_opacity = part, 1.
                     animate(cut)
+        if (parent is not None or not isinstance(n, N.Group)) and slant.random() < .3:  # not the view group, which keeps one size
+            n.skew = (slant.uniform(-1, 1), 0., 0.)
+            if slant.random() < .5:
+                n.tween("skew", to=(slant.uniform(-1, 1), 0., 0.), during=slant.choice(beats))
+        # Drawn beside some that came before, but for those outside a clip or a mask it lies in, which it can't leave.
+        cuts = [a for a in above if a and any(c.group_part for c in a.children)]
+        if (others := [o for o in nodes if o not in above and all(holds(a, o) for a in cuts)]) and slant.random() < .4:
+            places = [0, *(n.beside(o, behind=slant.random() < .5) for o in slant.sample(others, min(2, len(others))))]
+            n.paint_order = slant.choice(places)
+            if slant.random() < .5:
+                turn = slant.uniform(0, .5), slant.choice(places), slant.choice(places)
+                n.follow("paint_order", lambda t: where(t < turn[0], *turn[1:]), during=slant.choice(beats))
         nodes.append(n)
     view = next((n for n in nodes if isinstance(n, N.Group) and n.parent is s.root), None)
     if view is not None and not world[0]:
@@ -311,6 +328,14 @@ def _at_its_end(s, first, second, third, a, b) -> None:
     b.visible = clock.read("value", 1) > 0
 
 
+def _masked(s, first, second, third, a, b) -> None:
+    """A group with a mask blends among itself alone, though the mask is off and the frame needs nothing of it."""
+    s.add(group := N.Group())
+    group.add(c := N.Path([0, 1, 1, 4], [(0., 0.), (1., 0.), (0., 1.)]), mask := N.Path([0, 1, 1, 4], [(0., 0.), (1., 0.), (0., 1.)]))
+    c.fill_opacity, c.blend, mask.fill_opacity, mask.group_part = 1., N.fb.BlendMode.Multiply, 1., N.fb.Part.Mask
+    mask.tween("visible", start=0., to=0., during=second)
+
+
 def _in_a_row(s, first, second, third, a, b) -> None:
     """More nodes than Python calls deep, each reading the one before."""
     before = a
@@ -321,7 +346,7 @@ def _in_a_row(s, first, second, third, a, b) -> None:
     b.opacity = before.read("opacity")
 
 
-@pytest.mark.parametrize("made", [_captured, _hidden, _off, _morphed, _lit, _ranged, _shared, _at_its_end, _in_a_row])
+@pytest.mark.parametrize("made", [_captured, _hidden, _off, _morphed, _lit, _ranged, _shared, _at_its_end, _masked, _in_a_row])
 def test_what_a_frame_takes_from_elsewhere(made, tmp_path) -> None:
     s = Scene(fps=10)
     beats = [s.beat(.4) for _ in range(3)]

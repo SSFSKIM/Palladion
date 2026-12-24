@@ -15,10 +15,6 @@ from palladion.ir import schema_fb as fb
 from palladion.rate import linear, smooth
 from palladion.theme import constants as C
 from palladion.timeline.animation import Animation, Change
-from palladion.timeline.listpresence import MODEL, TREE
-
-# TREE also computes the historical list verdicts; only MODEL can
-# draw from them. The native default uses declared placements.
 
 from .test_animate import Played
 from .wiremodel import Model
@@ -127,8 +123,8 @@ class Hide(Animation):
         return list(self.mobjects)
 
 
-def root_order(s: TL.Scene, arm=None) -> list:
-    model = Model(s._to_wire(arm))
+def root_order(s: TL.Scene) -> list:
+    model = Model(s.to_wire())
     return [model.keys[i] for i in range(model.comp.NodesLength()) if model.parents[i] == 0]
 
 
@@ -145,7 +141,7 @@ def test_a_morph_listed_before_its_source_takes_its_sources_slot() -> None:
     s = TL.Scene(fps=30)
     s.add(d)
     s.timeline = TL.Parallel(Morphish(a, b).at(3.0), Show(c).at(2.0), Show(a).at(1.0))
-    assert root_order(s) == ["d", "c", "a", "b"]
+    assert root_order(s) == ["d", "a", "b", "c"]
 
 
 def test_the_scenes_layer_methods_order_the_root_as_manims() -> None:
@@ -250,13 +246,13 @@ def test_a_foreground_object_stays_above_what_the_timeline_introduces() -> None:
     assert root_order(s) == ["a", "c", "b"]
 
 
-def test_paint_order_is_the_order_of_first_introduction_in_the_tree() -> None:
+def test_paint_order_is_the_order_in_which_things_come_on() -> None:
     x, y, z, w = subject("x"), subject("y"), subject("z"), subject("w")
     s = TL.Scene(fps=30)
     s.add(x, y)
-    # w is pinned before z in time but comes after it in the tree
+    # w comes after z in the tree and before it in time
     s.timeline = TL.Sequential(TL.Parallel(Show(z).at(3.0), Show(w).at(1.0)))
-    assert root_order(s) == ["x", "y", "z", "w"]
+    assert root_order(s) == ["x", "y", "w", "z"]
 
 
 # -- paint order on re-placement (AD5): z_index first, then the tree order of each node's
@@ -665,9 +661,9 @@ def test_clean_ups_of_one_node_are_asked_once_each() -> None:
         calls = [0]
         real = presence.PresenceMixin._instant_order
 
-        def counted(self, e, f):
+        def counted(self, e, f, **kw):
             calls[0] += 1
-            return real(self, e, f)
+            return real(self, e, f, **kw)
 
         presence.PresenceMixin._instant_order = counted
         try:
@@ -711,14 +707,14 @@ def z_writes(model, key: str) -> tuple:
     return model.base.get((i, P.PaintRank), (0.0,))[0], [c.end[0] for c in model.clips(i, P.PaintRank)]
 
 
-def test_a_node_placed_again_writes_its_new_rank_at_that_instant() -> None:
+def test_a_node_that_comes_back_writes_its_rank_at_that_instant() -> None:
     x, y = subject("x"), subject("y")
     s = TL.Scene(fps=30)
     s.add(x, y)
     s.timeline = TL.Sequential(TL.Wait(1), Hide(x), Show(x))
-    model = Model(s._to_wire(TREE))
+    model = Model(s.to_wire())
     (x0, xs), (y0, ys) = z_writes(model, "x"), z_writes(model, "y")
-    assert x0 < y0 and ys == [] and len(xs) == 1 and xs[0] > y0
+    assert x0 < y0 and ys == [] and len(xs) == 1 and x0 < xs[0] < y0
     assert x.z_index == 0  # the handle reads back what its author wrote
 
 
@@ -733,15 +729,15 @@ def test_introducing_what_is_on_screen_keeps_its_paint_place() -> None:
     s = TL.Scene(fps=30)
     s.add(a, b)
     s.timeline = TL.Sequential(TL.Wait(1 / 30), FadeIn(a), TL.Wait(1 / 30))
-    model = Model(s._to_wire(TREE))
-    assert root_order(s, TREE) == ["a", "b"]
+    model = Model(s.to_wire())
+    assert root_order(s) == ["a", "b"]
     assert z_writes(model, "a") == (0.0, []) and z_writes(model, "b") == (0.0, [])  # a below b at every frame
     x, y, z = subject("x"), subject("y"), subject("z")
     s = TL.Scene(fps=30)
     s.add(x, y)
     s.timeline = TL.Sequential(TL.Wait(1), Show(z), Show(x), Show(z), TL.Wait(1))
-    model = Model(s._to_wire(TREE))
-    assert root_order(s, TREE) == ["x", "y", "z"] and all(z_writes(model, k)[1] == [] for k in "xyz")
+    model = Model(s.to_wire())
+    assert root_order(s) == ["x", "y", "z"] and all(z_writes(model, k)[1] == [] for k in "xyz")
 
 
 def test_a_members_introduction_is_ordered_before_its_groups_cleanup() -> None:
@@ -751,8 +747,8 @@ def test_a_members_introduction_is_ordered_before_its_groups_cleanup() -> None:
     s = TL.Scene(fps=30)
     s.add(x, y)
     s.timeline = TL.Succession(Show(x), Hide(x))
-    model = Model(s._to_wire(TREE))
-    assert root_order(s, TREE) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
+    model = Model(s.to_wire())
+    assert root_order(s) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
 
 
 def test_introductions_at_one_instant_are_taken_in_authored_order() -> None:
@@ -760,8 +756,8 @@ def test_introductions_at_one_instant_are_taken_in_authored_order() -> None:
     x, y = subject("x"), subject("y")
     s = TL.Scene(fps=30)
     s.timeline = TL.AnimationGroup(Show(x), Show(y), Show(x))
-    model = Model(s._to_wire(TREE))
-    assert root_order(s, TREE) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
+    model = Model(s.to_wire())
+    assert root_order(s) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
 
 
 def test_repeated_introductions_in_a_sequence_cost_work_linear_in_their_number(monkeypatch) -> None:
@@ -796,7 +792,7 @@ def test_a_scene_placed_once_writes_no_ranks() -> None:
     s = TL.Scene(fps=30)
     s.add(x)
     s.timeline = TL.Sequential(Show(y))
-    model = Model(s._to_wire(TREE))
+    model = Model(s.to_wire())
     assert all((model.node(k), P.PaintRank) not in model.base and not model.clips(model.node(k), P.PaintRank)
                for k in ("x", "y"))
 
@@ -813,13 +809,13 @@ def test_placing_again_a_node_whose_z_index_is_an_expression_orders_as_its_value
     r.node.z_index = t.value if z == "expression" else 1.0
     s = TL.Scene(fps=30)
     s.add(r, g, b, t)
-    s.timeline = TL.Sequential(TL.Wait(1), Hide(g), Show(g), TL.Wait(1))
+    s.timeline = TL.Sequential(TL.Wait(1), BringToFront(g), TL.Wait(1))
     p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
-    assert {f: "".join(paint_order(pld_ir, f)) for f in (15, 75)} == {15: "gbr", 75: "bgr"}
+    assert {f: "".join(paint_order(pld_ir, f)) for f in (15, 45)} == {15: "gbr", 45: "bgr"}
 
 
-@pytest.mark.parametrize("case", ["again", "after removal", "z_index", "to back", "tree order", "batch to back",
+@pytest.mark.parametrize("case", ["again", "after removal", "z_index", "to back", "order in time", "batch to back",
                                   "timed placements", "morph hand-off", "morph before its source",
                                   "morph before its source, placed once", "foreground"])
 def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> None:
@@ -834,28 +830,28 @@ def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> Non
     elif case == "after removal":
         s.add(r, g)
         s.timeline = TL.Sequential(TL.Wait(1), Hide(r), Show(r), TL.Wait(1))
-        want = {15: "rg", 45: "rg", 60: "gr", 75: "gr"}  # Hide removes at its end, where Show begins
+        want = {15: "rg", 45: "rg", 60: "rg", 75: "rg"}  # back under what lay over it and is there still
     elif case == "z_index":  # z_index sorts first, whatever the placements
         b.set_z_index(-1)
         s.add(r, g, b)
         s.timeline = TL.Sequential(TL.Wait(1), Hide(r), Show(r), Hide(b), Show(b), TL.Wait(1))
-        want = {15: "brg", 75: "bgr", 135: "bgr"}
+        want = {15: "brg", 75: "brg", 135: "brg"}
     elif case == "to back":
         s.add(r, g, b)
         s.timeline = TL.Sequential(TL.Wait(1), BringToBack(b), TL.Wait(1), Show(b), TL.Wait(1))
         want = {15: "rgb", 30: "brg", 45: "brg", 75: "brg"}  # an introduction of what is on screen: no move
-    elif case == "tree order":  # slots follow the tree, not the solved times
+    elif case == "order in time":  # what comes on later lies on top, wherever the tree has it
         s.add(b)
         s.timeline = TL.Sequential(TL.Parallel(Show(r).at(2.0), Show(g).at(1.0)), TL.Wait(1))
-        want = {15: "b", 45: "bg", 75: "brg"}
+        want = {15: "b", 45: "bg", 75: "bgr"}
     elif case == "batch to back":  # Manim prepends the batch in its order
         s.add(r, g, b)
         s.timeline = TL.Sequential(TL.Wait(1), BringToBack(g, b), TL.Wait(1))
         want = {15: "rgb", 45: "gbr"}
-    elif case == "timed placements":  # r is placed at 1 s (tree rank 4) and at 3 s (tree rank 2)
+    elif case == "timed placements":  # each in its time, whatever the order the tree has them in
         s.add(g, b)
         s.timeline = TL.Parallel(BringToFront(r).at(3.0), BringToFront(g).at(2.0), Show(r).at(1.0))
-        want = {15: "gb", 45: "gbr", 75: "bgr", 105: "brg"}
+        want = {15: "gb", 45: "gbr", 75: "brg", 105: "bgr"}
     elif case == "morph before its source":  # g takes r's slot, whatever the order the tree visits them in
         s.add(b)
         s.timeline = TL.Parallel(Morphish(r, g).at(3.0), Show(b).at(2.0), Show(r).at(1.0))
@@ -869,10 +865,10 @@ def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> Non
         s.add_foreground_mobjects(r)
         s.timeline = TL.Sequential(TL.Wait(1), Show(g), Show(b), TL.Wait(1))
         want = {15: "gr", 45: "gr", 75: "gbr"}
-    else:  # g takes r's rank at the hand-off (2 s), not the rank r takes later in the tree (at 5 s)
+    else:  # g takes r's place at the hand-off (2 s); r comes back (at 5 s) under b, which lay over it
         s.add(r, b)
         s.timeline = TL.Parallel(Show(r).at(5.0), Morphish(r, g).at(1.0))
-        want = {15: "rb", 75: "gb", 165: "gbr"}
+        want = {15: "rb", 75: "gb", 165: "grb"}
     p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
     assert {f: "".join(paint_order(pld_ir, f)) for f in want} == want
@@ -891,12 +887,12 @@ def test_a_foreground_mobject_stays_above_ranked_nodes_of_its_z_index(pld_ir, fg
     s.add(g, b)
     s.add_foreground_mobjects(r)
     again = (Hide(r), Show(r)) if fg == "placed again" else ()
-    s.timeline = TL.Sequential(TL.Wait(1), Hide(g), Show(g), *again, TL.Wait(1))
+    s.timeline = TL.Sequential(TL.Wait(1), BringToFront(g), *again, TL.Wait(1))
     model = Model(s.to_wire())
     assert any(model.clips(i, P.PaintRank) for i in range(model.comp.NodesLength()))  # ranks are written
     p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
-    end = 135 if again else 75
+    end = 105 if again else 45
     assert {f: "".join(paint_order(pld_ir, f)) for f in (15, end)} == {15: "gbr", end: "bgr"}
 
 
@@ -935,7 +931,7 @@ def test_introductions_pinned_to_two_items_ends_write_two_steps() -> None:
     x, y = TL.Wait(0).at(1.0), TL.Wait(0).at(3.0)
     s = TL.Scene(fps=30)
     s.timeline = TL.Parallel(x, y, Show(a).at(y.end), Show(a).at(x.end))
-    model = Model(s._to_wire(TREE))
+    model = Model(s.to_wire())
     assert len(model.clips(model.node("a"), P.Visible)) == 2
 
 
@@ -1230,10 +1226,10 @@ def test_a_replacement_takes_the_sources_slot_at_the_start(pld_ir, case) -> None
         s.add(r, b)
         s.timeline = TL.Sequential(TL.Wait(1), Replace(g, r), TL.Wait(1))
         want = {15: "rb", 30: "gb", 45: "gb", 75: "gb"}
-    elif case == "then introduce the source":  # r is off screen after the replacement: back at the top
+    elif case == "then introduce the source":  # r comes back under b, which lay over it
         s.add(r, b)
         s.timeline = TL.Sequential(TL.Wait(1), Replace(g, r), Show(r), TL.Wait(1))
-        want = {15: "rb", 45: "gb", 75: "gbr"}
+        want = {15: "rb", 45: "gb", 75: "grb"}
     elif case == "then introduce the handle":  # g is on screen in r's slot: its introduction keeps it
         s.add(r, b)
         s.timeline = TL.Sequential(TL.Wait(1), Replace(g, r), Show(g), TL.Wait(1))
@@ -1267,8 +1263,8 @@ def test_introductions_of_a_parallels_members_at_one_instant_are_taken_in_author
     x, y = subject("x"), subject("y")
     s = TL.Scene(fps=30)
     s.timeline = TL.Parallel(Show(x), Show(y), Show(x))
-    model = Model(s._to_wire(TREE))
-    assert root_order(s, TREE) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
+    model = Model(s.to_wire())
+    assert root_order(s) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
 
 
 def test_a_replacement_right_after_a_succession_that_introduces_its_source_builds(pld_ir) -> None:
@@ -1874,9 +1870,7 @@ def test_a_folded_finish_that_reads_its_own_object_is_refused_whatever_the_other
 def test_a_cleanup_at_a_folded_frame_comes_after_the_members_introductions(pld_ir) -> None:
     """Manim's Succession cleans its members up when the play ends, after every finish:
     a FadeIn then a remover at one frame leave the object off screen (pinned with FadeOut,
-    Manim 0.20.1). The play's group holds the remover's subject, so Manim's play adds it at
-    the play's start and draws it from there (C3 AD17's release fact L4, run `succession` in
-    docs/doperpowers/ledgers/2026-12-12-p1-c3-v3-lift/)."""
+    Manim 0.20.1)."""
     from palladion.animation import FadeIn
 
     from .test_animate import square
@@ -1888,11 +1882,8 @@ def test_a_cleanup_at_a_folded_frame_comes_after_the_members_introductions(pld_i
     s.timeline = TL.Succession(*ms, lag_ratio=0)
     p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
-    model = Model(s._to_wire(MODEL))
-    steps = model.clips(model.node("a"), P.Visible)
-    assert [c.end for c in steps] == [(1.0,), (0.0,)]  # implicit placement in the historical replay
-    tree = Model(s.to_wire())
-    assert [c.end for c in tree.clips(tree.node("a"), P.Visible)] == [(0.0,)]  # the tree's: from the end alone
+    model = Model(s.to_wire())
+    assert [c.end for c in model.clips(model.node("a"), P.Visible)] == [(0.0,)]
 
 
 class Swap(Animation):
@@ -2124,9 +2115,19 @@ def test_instant_edits_a_group_can_order_still_build(pld_ir) -> None:
     assert got[15] == pytest.approx(10.5) and got[30] == pytest.approx(21.0)
 
 
-def test_the_explicit_legacy_clock_keeps_its_group_join() -> None:
-    a, b = _two_squares()
-    s = TL.Scene(fps=30, frame_clock="manim")
-    s.add(a, b)
-    s.timeline = TL.AnimationGroup(a.animate(run_time=0).shift(C.RIGHT), b.animate.move_to(a), key="g")
-    s.to_wire()
+def test_a_members_read_costs_the_same_at_any_group_size() -> None:
+    """`group_time` and `member_progress` of one member cost the same in a group of 100, 400
+    or 800 members. Timed per read, best of five."""
+    import time
+
+    per = {}
+    for n in (100, 400, 800):
+        g = TL.AnimationGroup(*[TL.Wait(0.1) for _ in range(n)], lag_ratio=1)
+        best = float("inf")
+        for _ in range(5):
+            t0 = time.perf_counter()
+            for k in range(n):
+                g.member_progress(k, g.group_time(0.5))
+            best = min(best, (time.perf_counter() - t0) / n)
+        per[n] = best
+    assert per[800] < 3 * per[100] and per[400] < 3 * per[100], per

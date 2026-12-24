@@ -36,7 +36,8 @@ class LoopPictures final : public PicturePath {
   std::uint32_t errors() const override { return by_.errors(); }
 
   std::optional<std::vector<ir::Hash>> keys(std::span<const std::int64_t> frames, ir::Diagnostics& d) override {
-    const auto shown = describe(frames, d);
+    Loose loose;
+    const auto shown = describe(frames, d, loose);
     if (!shown) return std::nullopt;
     std::vector<ir::Hash> out;
     for (const Shown& s : *shown) out.push_back(s.key);
@@ -96,26 +97,34 @@ class LoopPictures final : public PicturePath {
     return *making_;
   }
 
+  using Loose = std::vector<eval::LooseCurves>;  // by the package
+
   // One frame by the worker that then draws it, which has its values at hand.
-  std::optional<std::vector<Shown>> describe(std::span<const std::int64_t> frames, ir::Diagnostics& d) {
-    if (!mixed_.empty()) return describe_mixed(frames, d);
-    if (frames.size() != 1) return describe_frames(scene()->scene, frames, by_.blur, d);
-    const auto description = scene()->describe(frames[0], by_.blur, d);
-    if (!description) return std::nullopt;
-    return std::vector{shown_by(*scene()->scene, *description)};
+  std::optional<Shown> describe(std::uint32_t package, std::int64_t frame, ir::Diagnostics& d, Loose& loose) {
+    ir::Diagnostics said;
+    const auto description = scene(package)->describe(frame, by_.blur, said);
+    if (!description) {
+      for (const ir::Diagnostic& i : said.items()) d.add(*i.code, {}) = i;
+      return std::nullopt;
+    }
+    add_loose(*description, frame, loose[package]);
+    return shown_by(*scene(package)->scene, *description);
   }
 
-  std::optional<std::vector<Shown>> describe_mixed(std::span<const std::int64_t> frames, ir::Diagnostics& d) {
+  std::optional<std::vector<Shown>> describe(std::span<const std::int64_t> frames, ir::Diagnostics& d, Loose& loose) {
+    loose.resize(packages_.size());
+    if (mixed_.empty() && frames.size() != 1) return describe_frames(scene()->scene, frames, by_.blur, d, loose[0]);
     std::vector<Shown> out;
-    const auto shown = [&](std::uint32_t package, std::int64_t frame) -> std::optional<Shown> {
-      const auto description = scene(package)->describe(frame, by_.blur, d);
-      if (!description) return std::nullopt;
-      return shown_by(*scene(package)->scene, *description);
-    };
     for (const std::int64_t i : frames) {
+      if (mixed_.empty()) {
+        const std::optional<Shown> one = describe(0, i, d, loose);
+        if (!one) return std::nullopt;
+        out.push_back(*one);
+        continue;
+      }
       const W::MixedFrame& m = mixed_[std::size_t(i)];
-      const bool two = m.over() == W::Over::Picture;
-      const std::optional<Shown> first = shown(m.package(), m.frame()), second = two ? shown(m.over_package(), m.over_frame()) : Shown{};
+      const std::optional<Shown> first = describe(m.package(), m.frame(), d, loose);
+      const std::optional<Shown> second = m.over() == W::Over::Picture ? describe(m.over_package(), m.over_frame(), d, loose) : Shown{};
       if (!first || !second) return std::nullopt;
       out.push_back({mixed_key(m, first->key, second->key), first->has_3d || second->has_3d});
     }
@@ -154,12 +163,15 @@ class LoopPictures final : public PicturePath {
 
   dl::RenderStats drawn(std::span<const std::int64_t> frames, const PictureOrder& order,
                         const std::function<void(const Picture&)>& deliver, ir::Diagnostics& d) {
-    const auto shown = describe(frames, d);
+    Loose loose;
+    const auto shown = describe(frames, d, loose);
     if (!shown) {
       std::string why = "a frame has no description";
       for (const ir::Diagnostic& i : d.items()) why += "\n" + i.to_json();
       throw JobError(why);
     }
+    for (std::uint32_t i = 0; i < loose.size(); ++i)
+      if (!loose[i].empty()) report_loose(*scene(i)->scene, loose[i], d);
     by_.lap("description");
     // The frames the engine draws, and which picture each is; the ones between two of them repeat an earlier one.
     std::vector<std::int64_t> drawn, repeats(frames.size(), -1);

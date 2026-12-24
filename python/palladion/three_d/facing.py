@@ -12,10 +12,10 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.mobject.collection import VGroup
+from palladion.mobject.frame import add, mul
 from palladion.mobject.values import fold, is_expr, point
 
 from .camera import Camera, _at_start
-from .placing import add, mul
 
 _SHORT = 0.1  # of the frame: a direction seen shorter than this counts less and less
 

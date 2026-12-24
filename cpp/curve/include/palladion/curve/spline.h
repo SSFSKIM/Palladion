@@ -95,7 +95,11 @@ class Spline {
   // Throws std::invalid_argument unless every subpath begins with a move and the points and their
   // numbers match the verbs. A subpath with no curve (a lone move) is kept with count 0. The line
   // a Close draws comes back to the start's numbers, but for its distance along, which goes on.
-  static Spline of(const PathD& path);
+  // `pieces`, where the path's curves were cut into shorter ones (package.fbs PathVerbs.pieces): how
+  // many of its segments, in order, each curve before the cut became, equal parts of its parameter.
+  // It changes at_proportion alone. Throws where the counts do not add up to the path's segments, or
+  // one is 0 or runs over the end of a subpath.
+  static Spline of(const PathD& path, std::span<const std::uint32_t> pieces = {});
 
   const std::vector<Curve>& curves() const { return curves_; }
   const std::vector<Subpath>& subpaths() const { return subpaths_; }
@@ -109,7 +113,8 @@ class Spline {
   const double* numbers(std::size_t i) const { return each_ ? &numbers_[i * 4 * std::size_t(each_)] : nullptr; }
 
   // Manim's integer_interpolate(0, N, a): (N - 1, 1) for a >= 1, (0, 0) for a <= 0 or NaN, else
-  // (floor(a·N), a·N mod 1). Requires at least one curve.
+  // (floor(a·N), a·N mod 1). Requires at least one curve. With pieces, N counts the curves before
+  // the cut, and the position is on the piece that holds that parameter of its curve.
   CurvePos at_proportion(double a) const;
 
   // The part of the path between `from` and `to` (from <= to), as Manim's
@@ -123,6 +128,7 @@ class Spline {
   void carry(const PathD& path);
   std::vector<Curve> curves_;
   std::vector<Subpath> subpaths_;
+  std::vector<std::uint32_t> uncut_;  // with pieces: the first of each uncut curve's, else empty
   std::array<double, 2> first_{}, last_{};
   std::uint8_t carries_ = 0;
   int each_ = 0;

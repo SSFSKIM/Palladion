@@ -144,11 +144,11 @@ def test_what_can_be_traced(film) -> None:
     g = ax.plot(lambda x: x * x / 4)
     rod = P.Line(a.live.get_center(), b.live.get_center())
     of = [P.TracedPath(p) for p in (a, a.live.get_right(), a.get_center, lambda: a.get_center() + P.UP, rod,
-                                    ax.live.i2gp(t.value, g.live))]
+                                    ax.live.i2gp(t.value, g.live), a.live.get_center)]
     s.add(t, ax, g, rod, a, b, *of)
     s.play(a.animate.shift(P.UP), b.animate.shift(2 * P.UP), t.animate.set_value(2))
     f = film(s)
-    want = [(-1, 1), (-0.92, 1), (-1, 1), (-1, 2), (0, 1.5), ax.c2p(2, 1)[:2]]
+    want = [(-1, 1), (-0.92, 1), (-1, 1), (-1, 2), (0, 1.5), ax.c2p(2, 1)[:2], (-1, 1)]
     np.testing.assert_allclose([line[-1] for line in f.pieces(30)], want, atol=1e-6)
 
 

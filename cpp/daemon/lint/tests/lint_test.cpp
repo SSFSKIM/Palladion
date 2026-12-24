@@ -398,6 +398,17 @@ TEST(Lint, AShapePaintedOverSomeLetters) {
   EXPECT_EQ(codes(held(under)), "");
 }
 
+TEST(Lint, AShapeDrawnBesideAnotherCoversWhatItIsDrawnOver) {
+  for (const bool behind : {false, true}) {
+    et::Package p;
+    const std::uint32_t over = shape(p, 1.75, 0, 2.6, 1);  // before the text, so under it, but for its order
+    const std::uint32_t words = text(p, 0, 0);
+    p.pkg->composition->nodes[over]->order_by.emplace_back(words, behind ? S::OrderSide::Behind : S::OrderSide::InFront);
+    p.base(over, P::Order, constant({1}));
+    EXPECT_EQ(codes(held(p)), behind ? "" : "TEXT_STRUCK");
+  }
+}
+
 TEST(Lint, AShapePaintedOverPartOfOneLetter) {
   for (const auto& [x, says] : {std::pair{0.55, "TEXT_STRUCK"}, std::pair{0.45, "TEXT_STRUCK"}, std::pair{0.0, "COVERED"}, std::pair{0.63, ""}}) {
     et::Package p;  // the letter is 0.3 wide, the shape 1: over less than half of it, more, all, a graze
@@ -796,6 +807,28 @@ TEST(Lint, ATextInAGroupFadedAsOneTouchesNothing) {
   EXPECT_FALSE(under(0.6, 0.6));  // 0.36 of it shows
 }
 
+TEST(Lint, ATextIsAsFaintAsTheLayersItStandsInAndThoseItLeft) {
+  // Two texts on each other, one of them drawn beside a shape: which layer holds it, and which the shape.
+  const auto under = [](double texts, double shapes, bool nested = false) {
+    et::Package p;
+    text(p, 0, 0);
+    const auto g = p.group(), h = p.group(nested ? g : 0);
+    p.base(g, P::LayerOpacity, constant({texts}));
+    p.base(h, P::LayerOpacity, constant({shapes}));
+    const auto other = shape(p, 5, 3, 1, 1);
+    p.pkg->composition->nodes[other]->parent = std::int32_t(h);
+    const auto words = text(p, 0.6, 0.1, 4, g);
+    p.pkg->composition->nodes[words]->order_by.emplace_back(other, S::OrderSide::InFront);
+    p.base(words, P::Order, constant({1}));
+    return codes(held(p)).find("TEXT_OVERLAP") != std::string::npos;
+  };
+  EXPECT_TRUE(under(1, 1));
+  EXPECT_FALSE(under(0, 1));
+  EXPECT_FALSE(under(1, 0));
+  EXPECT_FALSE(under(0.6, 0.6));     // 0.36 of it shows
+  EXPECT_TRUE(under(0.6, 1, true));  // one fade over both is not taken twice
+}
+
 TEST(Lint, AFillThatBlendsOrThinsOutHidesNothing) {
   const auto under = [](const std::function<void(et::Package&, std::uint32_t)>& change) {
     et::Package p;  // two texts on each other, and a square over both
@@ -1058,6 +1091,78 @@ TEST(Moments, LongMotionIsLookedAtOnTheWay) {
   EXPECT_EQ(f.back(), 20 * kSecond - 1);
 }
 
+// ---------------------------------------------------------------- curves no sampling resolves
+
+palladion::eval::E waves(et::Package& p) { return sin(p.b.param(0) * 0x1p21); }
+
+TEST(Lint, ACurveNotResolvedIsOneFindingWithItsRunsOfFrames) {
+  // Drawn, hidden, and drawn again: as the film says it when it is rendered, before it is.
+  et::Package p;
+  const std::uint32_t a = p.frames(30), b = p.frames(12), c = p.frames(30);
+  p.t().root = p.seq({a, b, c});
+  const std::uint32_t plot = p.curve(0, p.b.param(0), waves(p), 0, 1);
+  paint(p, plot, 0, 1);
+  line_of(p, plot, 41);
+  p.tween(plot, P::Opacity, b, constant({0}), constant({0}));
+  p.tween(plot, P::Opacity, c, constant({1}), constant({1}));
+  const ir::Diagnostics d = lint_of(p);
+  ASSERT_EQ(codes(d), "PLOT_APPROXIMATE") << et::messages(d);
+  EXPECT_NE(d.items()[0].message.find("frames 0 to 29, 42 to 71"), std::string::npos) << et::messages(d);
+  EXPECT_EQ(d.items()[0].line, 41u);
+  EXPECT_FALSE(d.has_errors());
+}
+
+TEST(Lint, ACurveThatOnlyLendsItsBoxIsNamedToo) {
+  // The curve is never drawn; a square stands at the right side of its box.
+  for (const bool reads : {true, false}) {
+    et::Package p;
+    const std::uint32_t plot = p.curve(0, p.b.param(0), waves(p), 0, 1);
+    paint(p, plot, 0, 1);
+    p.base(plot, P::Opacity, constant({0}));
+    const std::uint32_t beside = shape(p, 0, 0, 1, 1);
+    if (reads) {
+      const auto side = p.b.read(read(p, plot, S::ReadChannel::PointsBox));
+      p.tween(beside, P::Translation, p.frames(1), et::expr({side.id, side.id, p.b.constant(0).id}),
+              et::expr({side.id, side.id, p.b.constant(0).id}));
+    }
+    const ir::Diagnostics d = held(p);
+    EXPECT_EQ(codes(d).find("PLOT_APPROXIMATE") != std::string::npos, reads) << et::messages(d);
+    if (reads) EXPECT_NE(et::messages(d).find("its box is read"), std::string::npos) << et::messages(d);
+  }
+}
+
+TEST(Lint, ACurveWithNoPointIsNamedWhereItIsShown) {
+  et::Package p;
+  const std::uint32_t before = p.frames(20), after = p.frames(20);
+  p.t().root = p.seq({before, after});
+  const std::uint32_t plot = p.curve(0, p.b.param(0), et::no_finite_point(p.b.param(0)), 0, 1);
+  paint(p, plot, 0, 1);
+  line_of(p, plot, 41);
+  p.base(plot, P::Opacity, constant({0}));
+  p.tween(plot, P::Opacity, after, constant({1}), constant({1}));
+  const ir::Diagnostics d = lint_of(p);
+  ASSERT_EQ(codes(d), "PLOT_EMPTY") << et::messages(d);
+  EXPECT_NE(d.items()[0].message.find("frames 20 to 39"), std::string::npos) << et::messages(d);
+  EXPECT_EQ(d.items()[0].line, 41u);
+  EXPECT_FALSE(d.has_errors());
+}
+
+TEST(Lint, ACurveThatCannotBeDrawnIsAnErrorAtItsFirstFrame) {
+  et::Package p;
+  const std::uint32_t before = p.frames(20), after = p.frames(20);
+  p.t().root = p.seq({before, after});
+  const std::uint32_t plot = p.curve(0, p.b.param(0), p.b.param(0), 0, 1);
+  p.overdash(plot);
+  paint(p, plot, 0, 1);
+  p.base(plot, P::Opacity, constant({0}));
+  p.tween(plot, P::Opacity, after, constant({1}), constant({1}));
+  const ir::Diagnostics d = lint_of(p);
+  ASSERT_NE(codes(d).find("PLOT_UNRESOLVED"), std::string::npos) << et::messages(d);
+  EXPECT_EQ(codes(d).find("PLOT_UNRESOLVED"), codes(d).rfind("PLOT_UNRESOLVED")) << et::messages(d);
+  EXPECT_NE(et::messages(d).find("frame 20, node " + std::to_string(plot)), std::string::npos) << et::messages(d);
+  EXPECT_TRUE(d.has_errors());
+}
+
 TEST(Lint, LayoutDumpNamesEntitiesAndBounds) {
   Fixture f = slide_in();
   const std::int64_t frames[] = {0, 8};
@@ -1161,6 +1266,31 @@ TEST(Lint, LayoutDumpNamesEachNodesZIndexAndPaintRank) {
   const std::string dump = lint::layout_dump(*built->container, *e, frames);
   EXPECT_NE(dump.find("\"z_index\": 1.5, \"paint_rank\": 7, \"opacity\""), std::string::npos) << dump;
   EXPECT_NE(dump.find("\"z_index\": 0, \"paint_rank\": -2.25, \"opacity\""), std::string::npos) << dump;
+}
+
+TEST(Lint, LayoutDumpNamesTheNodeOneIsDrawnBesideWhileItIs) {
+  et::Package p;
+  const std::uint32_t a = p.path(0, et::unit_square()), b = p.path(0, et::unit_square());
+  auto& by = p.pkg->composition->nodes[a]->order_by;
+  by.emplace_back(b, S::OrderSide::InFront);
+  by.emplace_back(b, S::OrderSide::Behind);
+  const std::uint32_t front = p.fixed(0), behind = p.fixed(0);
+  p.t().root = p.seq({p.frames(2), front, p.frames(2), behind, p.frames(2)});
+  p.tween(a, P::Order, front, constant({1}), constant({1}));
+  p.tween(a, P::Order, behind, constant({2}), constant({2}));
+  auto built = et::build(p);
+  ASSERT_TRUE(built);
+  auto e = et::evaluator(*built);
+  ASSERT_TRUE(e);
+  const char* says[] = {"\"paint_rank\": 0, \"opacity\"", "\"paint_rank\": 0, \"in_front_of\": 2, \"opacity\"",
+                        "\"paint_rank\": 0, \"behind\": 2, \"opacity\""};
+  for (std::int64_t k = 0; k < 3; ++k) {
+    const std::int64_t frames[] = {2 * k};
+    const std::string dump = lint::layout_dump(*built->container, *e, frames);
+    EXPECT_NE(dump.find(says[k]), std::string::npos) << dump;
+    EXPECT_EQ(dump.find("in_front_of") != std::string::npos, k == 1) << dump;
+    EXPECT_EQ(dump.find("behind") != std::string::npos, k == 2) << dump;
+  }
 }
 
 }  // namespace

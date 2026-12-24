@@ -221,28 +221,16 @@ std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id, ir::Diag
   return v;
 }
 
-// T * R * Rz(angle) * S of the node's constant base values (T only when asked for), with the
-// evaluator's arithmetic (cpp/eval/src/scene.cpp, local_transform).
+// T * R * Rz(angle) * K * S of the node's constant base values (T only when asked for), the evaluator's own
+// linear part (properties.h linear_part).
 Items::Affine Items::transform(std::uint32_t node, bool translation, ir::Diagnostics& d) {
   const auto q = eval::unit_quaternion(base(node, S::PropertyId::Rotation, d));
   const double angle = base(node, S::PropertyId::Angle, d)[0];
-  const auto s = base(node, S::PropertyId::Scale, d);
-  const double x = q[0], y = q[1], z = q[2], w = q[3];
-  const double r[3][3] = {
-      {1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)},
-      {2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)},
-      {2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)},
-  };
-  const eval::Turn turn = eval::turn_of(angle);  // the evaluator's two doubles for a turn (properties.h)
-  const double c = turn.cos, sn = turn.sin;
-  const double rz[3][3] = {{c, -sn, 0}, {sn, c, 0}, {0, 0, 1}};
+  const auto skew = base(node, S::PropertyId::Skew, d), s = base(node, S::PropertyId::Scale, d);
+  const eval::Linear linear = eval::linear_part(q, angle, skew, s);
   Affine a;
   for (int row = 0; row < 3; ++row)
-    for (int col = 0; col < 3; ++col) {
-      double v = 0;
-      for (int k = 0; k < 3; ++k) v = v + (r[row][k] * rz[k][col]);
-      a.m[row][col] = v * s[std::size_t(col)];
-    }
+    for (int col = 0; col < 3; ++col) a.m[row][col] = linear[std::size_t(row)][std::size_t(col)];
   if (translation) {
     const auto t = base(node, S::PropertyId::Translation, d);
     for (int row = 0; row < 3; ++row) a.m[row][3] = t[std::size_t(row)];
@@ -499,8 +487,8 @@ std::optional<double> Items::container_scale(std::uint32_t node, ir::Diagnostics
   if (const std::optional<double> s = uniform_scale3(m)) return s;
   at_node(d, pkg_, node,
           "a container nested in another is laid out under a positive uniform scale only (the same in x, y and z), "
-          "and this one's constant base Rotation, Angle or Scale turns, stretches, mirrors or collapses it (a named "
-          "limit): "
+          "and this one's constant base Rotation, Angle, Skew or Scale turns, slants, stretches, mirrors or collapses "
+          "it (a named limit): "
           "turn or stretch its items instead, give a row the other direction, or place the container outside the "
           "layout, where a root container is placed by its own transform");
   return std::nullopt;

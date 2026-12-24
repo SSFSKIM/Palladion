@@ -257,8 +257,7 @@ def test_a_tick_is_placed_without_reading_its_centre(monkeypatch) -> None:
         calls["get_angle"] += 1
         return get_angle(self)
 
-    # Undone by monkeypatch: the class has no `get_angle` of its own, so putting the read one back would leave it one.
     monkeypatch.setattr(Placement, "move_to", counted_move_to)
-    monkeypatch.setattr(NumberLine, "get_angle", counted_angle)
+    monkeypatch.setattr(NumberLine, "get_angle", counted_angle)  # inherited: put back by hand, it stays the class's own
     NumberLine(x_range=[0, 40, 1], rotation=0.3)
     assert calls == {"move_to": 0, "get_angle": 1}

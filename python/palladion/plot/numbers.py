@@ -18,9 +18,16 @@ node: the box of the whole string is the typesetter's.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT
+from palladion.theme.default import current_theme
+from palladion.theme.fonts import font_of
+from palladion.theme.text import NORMAL
+
+from ._fit import WORDS
 
 
 def _formatter(include_sign: bool, group_with_commas: bool, num_decimal_places: int, field_name: str = "") -> str:
@@ -43,6 +50,48 @@ def num_string(number, num_decimal_places: int = 2, include_sign: bool = False, 
     return s
 
 
+_RAISED = str.maketrans("0123456789-+.", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺·")
+
+
+class InWords:
+    """What makes the numbers of an axis that has a font, in place of `MathTex`: of the TeX an axis writes, a `Text`
+    in that face, as large as an equation of the same `font_size` looks."""
+
+    def __init__(self, font=None, weight=None, slant: str | None = None, *, by_theme: bool = False):
+        self.by_theme = by_theme
+        self.font, self.weight, self.slant = font_of(font or current_theme().font), weight or NORMAL, slant or NORMAL
+
+    def __call__(self, tex: str, font_size: float = DEFAULT_FONT_SIZE, **given):
+        from palladion.tex.following import words
+        from palladion.text import Text
+
+        s = re.sub(r"\^\{([-+.\d]+)\}", lambda m: m[1].translate(_RAISED), tex)
+        s = re.sub(r"\s*\\times\s*", " × ", s)
+        for written, own in words(self.font.family).items():
+            s = s.replace(written, own)
+        text = Text(s, font_size=WORDS * font_size, font=self.font, weight=self.weight, slant=self.slant, **given)
+        text._beside_numbers = WORDS
+        return text
+
+
+def beside(constructor, unit: str | None):
+    """What makes a number with `unit`: where that is TeX, an equation, as `DecimalNumber` is, unless the axis's
+    author gave it a font."""
+    from palladion.tex import MathTex
+    from palladion.tex.numbers import is_tex
+
+    if not isinstance(constructor, InWords) or not is_tex(unit):
+        return constructor
+    if not constructor.by_theme:
+        raise ValueError(f"numbers in a text's face have a unit in words, such as unit=\" °C\" or unit=\"%\", not TeX ({unit!r})")
+    return MathTex
+
+
+def resize(label, font_size: float) -> None:
+    """Makes a label as large as numbers of `font_size`."""
+    label.font_size = font_size * getattr(label, "_beside_numbers", 1)
+
+
 def decimal_number(number: float = 0, num_decimal_places: int = 2, mob_class=None, include_sign: bool = False,
                    group_with_commas: bool = True, digit_buff_per_font_unit: float = 0.001,
                    show_ellipsis: bool = False, unit: str | None = None, unit_buff_per_font_unit: float = 0,
@@ -53,13 +102,15 @@ def decimal_number(number: float = 0, num_decimal_places: int = 2, mob_class=Non
     it: one typeset node of `mob_class` (default `MathTex`) at `font_size`, of the
     number's string, then `\\dots` when `show_ellipsis`, then `unit`. Style keywords
     (`color`, ...) go to the node."""
+    from palladion.tex import MathTex
+
     if mob_class is None:
-        from palladion.tex import MathTex as mob_class
+        mob_class = MathTex
     s = num_string(number, num_decimal_places, include_sign, group_with_commas)
     if show_ellipsis:
         s += "\\dots"
     if unit is not None:
-        s += unit
+        s += r"\ " + unit.lstrip() if mob_class is MathTex and unit[:1].isspace() else unit
     mob = mob_class(s, font_size=font_size, key=key, **kwargs)
     if stroke_width != 0:
         mob.set_stroke(width=stroke_width)
@@ -67,6 +118,7 @@ def decimal_number(number: float = 0, num_decimal_places: int = 2, mob_class=Non
         mob.set_fill(opacity=fill_opacity)
     if include_background_rectangle:
         mob.add_background_rectangle()
+        mob.background_rectangle.z_index = mob.z_index  # over what the number is over, or it backs nothing there
     return mob
 
 

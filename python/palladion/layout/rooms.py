@@ -85,6 +85,8 @@ class NumberRoom(Mobject):
     def hold(self, box) -> None:
         """The room is `box`, in the item's coordinates, where the number stands now."""
         a, _ = self._in_item(_PROBE.copy())
+        if a.dtype == object:  # turned or sized by a value, which no layout takes (`item_checks`)
+            return
         at = np.linalg.solve((a[1:] - a[0]).T, (corners(*box) - a[0]).T).T
         if len(self._corners) and np.allclose(at, self._corners, rtol=0., atol=1e-12):
             return
@@ -144,6 +146,25 @@ def set_evenly(item) -> None:
     for h in changing(item):
         if not getattr(h, "KEEPS_ROOM", False) and h.value_range is not None:  # a `Readout` has set its own
             h._set_evenly()
+
+
+def as_large(item, side: float | None = None):
+    """What a matrix or a table arranges and stands beside for its entry `item`: the entry; where a number in it
+    changes and says how far, a box as large as its room, which nothing draws. `side`, of -1 to 1, is the edge the
+    entry is aligned by, which a number that is the entry then keeps, as what stands above and below it does; one
+    in a group keeps its own, by what stands beside it there."""
+    live = [h for h in numbers(item) if h.value_range is not None]
+    if not live:
+        return item
+    from .fitting import _kept_room, check_start
+
+    for h in live:
+        check_start(h, "a number in a matrix or a table")
+        if side is not None:
+            h._set_evenly(side=side if h is item else None)
+    room = Room()
+    room.hold(_kept_room(item))
+    return room
 
 
 def needs_room(item) -> bool:
@@ -272,5 +293,5 @@ def outside_of(owner) -> list | None:
     return out
 
 
-__all__ = ["Line", "NumberRoom", "Room", "changing", "corners", "needs_room", "numbers", "outside_of", "room_of", "same",
-           "set_evenly", "state_of"]
+__all__ = ["Line", "NumberRoom", "Room", "as_large", "changing", "corners", "needs_room", "numbers", "outside_of", "room_of",
+           "same", "set_evenly", "state_of"]
