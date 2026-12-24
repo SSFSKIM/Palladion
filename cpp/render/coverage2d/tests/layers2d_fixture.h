@@ -61,7 +61,7 @@ inline void register_pictures_check(graph::Registry& r, const DrawnNow& drawn) {
     using enum gpu::Access;
     Fragment f;
     PassTemplate p;
-    p.name = "expand", p.cost = Cost{Cost::Fs::fs(1'000'000'000'000), {}, {}};
+    p.name = "expand", p.cost = Cost{Cost::Fs::fs(1'000'000'000'000), {}, {}}, p.cost->dispatches = 64;
     for (uint32_t part = 0; part < 2; ++part) p.uses.push_back({SlotRef::input(0, 0, part), Read, gpu::kStageCompute});
     for (uint32_t part = 0; part < 2; ++part) p.uses.push_back({SlotRef::output(Port::Main, part), Write, gpu::kStageCompute});
     f.passes.push_back(std::move(p));
