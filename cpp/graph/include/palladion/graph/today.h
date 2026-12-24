@@ -133,6 +133,9 @@ using PassesOf = std::function<ShaderPasses(const scene::ShaderCall&)>;
 /// it `glass` where the frame has something transparent.
 struct Seen {
   Input view, wide, glass, overlay, motion;
+  /// Of `view`: what engine.view3d is given of it, its parameters and the scene's surfaces, for who draws the same view for more.
+  Params what{};
+  std::vector<Input> surfaces{};
 };
 /// What finishes a frame's picture (loop::add_finish over the description's): given the composite, what adds the package's
 /// effects over a picture, and what the composite saw, it returns what is shown. None is seen of a frame without 3D, nor of

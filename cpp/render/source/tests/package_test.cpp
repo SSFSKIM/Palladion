@@ -892,7 +892,7 @@ TEST_F(PackageTest, AMeasuredFrameIsTheMetersOfTheViewOrOfThePicture) {
     ASSERT_EQ(nodes[view3d::kMeter].size(), 1u);
     EXPECT_EQ(&frame->graph->picture(), nodes[view3d::kMeter][0]);
     const auto given = [&](std::size_t port) { return nodes[view3d::kMeter][0]->inputs[port].at(0).from != graph::Input::From::Absent; };
-    EXPECT_EQ((std::array{given(0), given(1), given(2)}), (std::array{mesh, mesh, !mesh}));
+    EXPECT_EQ((std::array{given(0), given(1), given(2), given(3)}), (std::array{mesh, mesh, !mesh, mesh}));
     EXPECT_EQ(nodes[loop::kFinish].size(), 0u);
     EXPECT_EQ(nodes[view3d::kGlowLight].size() + nodes[loop::kFinishSource].size(), 0u);
   }

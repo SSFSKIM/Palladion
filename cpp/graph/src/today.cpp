@@ -248,9 +248,12 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     }
     return out;
   };
+  const auto view_params = [&](std::size_t k) {
+    return Params{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
+  };
   if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
-      const Params what{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
+      const Params what = view_params(k);
       if (!roots.lit) {
         v3[k] = b.add("engine.view3d", what, {surfaces, cards});
         continue;
@@ -307,7 +310,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // Kept before the lists go into their nodes.
   const auto over = [&](std::size_t k) { return d.overlay.empty() ? Input::absent() : at(ov, k); };
   std::optional<Seen> seen;
-  if (has3d && !pair) seen = {at(v3, steps3 / 2), {}, {}, over(ov.size() / 2)};
+  if (has3d && !pair) seen = {at(v3, steps3 / 2), {}, {}, over(ov.size() / 2), {}, view_params(steps3 / 2), surfaces};
   if (!d.world.empty()) {
     if (!world || has3d || ov.size() > 1) {
       BuildResult r;

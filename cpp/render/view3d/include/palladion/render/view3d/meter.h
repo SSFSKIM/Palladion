@@ -3,8 +3,9 @@
 // one that any picture has: a pixel's three samples of engine.out.rgba8 hold two numbers of twelve bits, which unpack()
 // takes back. No frame that is shown has the node.
 //
-// Inputs: the view and the overlay as the frame's composite reads them (graph::Seen); or, of a frame without 3D, the
-// composed picture, which has no distances. The light is display-linear with white at 1, of the drawing that lies over it
+// Inputs: the view and the overlay as the frame's composite reads them (graph::Seen), and the distances in that view, which
+// engine.meter.distance finds, a node of the meter's own that draws the solid surfaces once more; or, of a frame without 3D,
+// the composed picture, which has no distances. The light is display-linear with white at 1, of the drawing that lies over it
 // too, without the scene's exposure.
 #pragma once
 #include <cmath>
