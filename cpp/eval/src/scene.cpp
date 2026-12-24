@@ -2386,7 +2386,7 @@ Mat4 SceneEvaluator::Impl::local_of(const EvaluatedNode& n, std::uint32_t i, std
     // frame's start is the left limit there: the previous frame's travel (its own
     // limit at t) or pose; at a travel's start with none before it, the travel's
     // `from`, as in S2 and S3.
-    const std::int64_t frame = grid.frame_at(t);
+    const std::int64_t frame = grid.frame_at(activation.as_of.value_or(t));
     const bool left = activation.steps && t == activation.before && grid.frame_start(frame) == t;
     const std::int64_t in_force = left ? frame - 1 : frame;
     const NodePrep::Travel* travel = p.travel_at(in_force);
@@ -3144,17 +3144,21 @@ std::shared_ptr<const SourcePrep::TimedCuts> SceneEvaluator::Impl::timed_cuts(co
     const std::shared_ptr<const ReadsAhead::Run> run = all.ahead ? run_of(*all.ahead, frame, ends) : nullptr;
     const std::span<const std::uint32_t> own = run ? std::span<const std::uint32_t>(all.ahead->reads) : std::span<const std::uint32_t>{};
     if (!own.empty() && reads.size() <= own.back()) reads.resize(own.back() + 1), between.resize(own.back() + 1);
+    std::array<std::vector<char>, 2> takes;
     for (int k = 0; k < 2; ++k) {
       for (std::size_t r = 0; r < own.size(); ++r) reads[own[r]] = run->values[k][r];
       s->ends[k].resize(instant.output_count());
       instant.evaluate(Point{FrameGrid::seconds(ends[k]), {}, reads}, std::span<double>(s->ends[k]));
-      if (all.chooses) taken_of(s->ends[k]);
+      if (all.chooses) takes[k] = taken_of(s->ends[k]);
     }
     if (same(s->ends[0], s->ends[1])) return;  // it stands, or comes back to where it was
     for (std::size_t r = 0; r < own.size(); ++r)
       between[own[r]] = Interval::of(std::min(run->values[0][r], run->values[1][r]), std::max(run->values[0][r], run->values[1][r]));
     s->around.resize(instant.output_count());
     instant.evaluate(Box{Interval::of(FrameGrid::seconds(ends[0]), FrameGrid::seconds(ends[1])), {}, between}, std::span<Interval>(s->around));
+    if (all.chooses)
+      for (std::size_t j = 0; j < s->around.size(); ++j)
+        if (!takes[0][j] && !takes[1][j]) s->around[j] = Interval::of(0, 0);
     const S::ParametricCurve& curve = *from.curve_source;
     s->cuts = cut_curve(from.curve_split->line, curve.t_min(), curve.t_max(), s->around, std::ldexp(1.0, exponent - 1), curve_cuts(curve));
   });

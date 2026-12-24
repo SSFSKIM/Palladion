@@ -1078,19 +1078,37 @@ ReadsAhead::InForce SceneEvaluator::Impl::in_force_at(const ReadsAhead& ahead, s
   for (std::uint32_t at : *walk->steps) {
     const EvalStep& step = graph.order[at];
     out.given = out.given && (step.kind == EvalStep::Kind::Property || step.kind == EvalStep::Kind::Transform);
-    // A layout's poses and travels move it by no clip.
-    out.given = out.given && nodes[step.node].layout.size() <= 1 && nodes[step.node].travels.empty();
     if (order_of[at] >= 0) out.steps.push_back(std::uint32_t(order_of[at]));
+    const auto running = [&](std::int64_t start, std::int64_t end) {
+      out.since = std::max(out.since, start), out.until = std::min(out.until, end);
+      out.from = std::max(out.from, start), out.to = std::min(out.to, end);
+    };
+    if (step.kind == EvalStep::Kind::Transform) {
+      // Where a layout places it (local_of): a pose is held as a clip's end is, the first from the start on, and a travel
+      // runs as a clip does.
+      const NodePrep& p = nodes[step.node];
+      const auto trip = std::ranges::upper_bound(p.travels, frame, {}, &NodePrep::Travel::start);
+      if (trip != p.travels.end()) out.to = std::min(out.to, trip->start);
+      const bool travels = trip != p.travels.begin() && frame < std::prev(trip)->until;
+      if (travels) running(std::prev(trip)->start, std::prev(trip)->until);
+      else if (trip != p.travels.begin()) out.from = std::max(out.from, std::prev(trip)->until);
+      for (std::size_t k = 1; k < p.layout.size(); ++k) {
+        const std::int64_t pose = p.layout[k].first;
+        if (frame < pose) {
+          out.to = std::min(out.to, pose);
+          break;
+        }
+        out.from = std::max(out.from, pose);
+        if (!travels) out.since = std::max(out.since, pose);
+      }
+      continue;
+    }
     const std::int32_t t = step.kind == EvalStep::Kind::Property ? clip_graph->track_of(step.node, step.property) : -1;
     if (t < 0) continue;
     const ClipGraph::Track& tr = clip_graph->tracks()[std::size_t(t)];
     const auto& clips = tr.clips;
-    const auto running = [&](const ClipGraph::Clip& c) {
-      out.since = std::max(out.since, c.start), out.until = std::min(out.until, c.end);
-      out.from = std::max(out.from, c.start), out.to = std::min(out.to, c.end);
-    };
     const ClipIndex::Selection on = tr.index.select(clips, frame, [](std::uint32_t) { return false; }, false);
-    if (on.active >= 0) running(clips[std::size_t(on.active)]);
+    if (on.active >= 0) running(clips[std::size_t(on.active)].start, clips[std::size_t(on.active)].end);
     else if (on.held >= 0) out.since = std::max(out.since, clips[std::size_t(on.held)].end);
     // Where the track has another selection.
     const auto s = std::ranges::upper_bound(tr.index.by_start, frame, {}, [&](std::uint32_t k) { return clips[k].start; });
@@ -1107,7 +1125,7 @@ ReadsAhead::InForce SceneEvaluator::Impl::in_force_at(const ReadsAhead& ahead, s
       if (frame < c.start) {
         out.to = std::min(out.to, c.start);
       } else if (frame < c.end) {
-        running(c);
+        running(c.start, c.end);
       } else {
         out.from = std::max(out.from, c.end);
         if (!c.released) out.since = std::max(out.since, c.end);  // a released one is gone, and says nothing

@@ -137,7 +137,8 @@ struct Activation {
   std::int64_t before = std::numeric_limits<std::int64_t>::min();
   const ClipEval* self = nullptr;
   bool steps = false;
-  /// The clips that give the values are those in force at this instant, whichever one is evaluated (ReadsAhead).
+  /// The clips that give the values, and a layout's pose or travel, are those in force at this instant, whichever one is
+  /// evaluated (ReadsAhead).
   std::optional<std::int64_t> as_of = std::nullopt;
   bool leaves_out(const ClipEval& c) const;
 };

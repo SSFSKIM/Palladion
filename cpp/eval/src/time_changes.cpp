@@ -144,7 +144,9 @@ TimeChanges::Holds TimeChanges::join(Holds a, const Holds& b) {
 
 void TimeChanges::trim(Holds& holds) const {
   const auto length = [](const Hold& h) { return h.from == kMin || h.to == kMax ? kMax : h.to - h.from; };
-  std::erase_if(holds, [&](const Hold& h) { return length(h) < shortest_; });
+  // A clock comes to a number a Flick beside the instant at which it was written to: a stretch of kShortest frames, wherever
+  // it lies, is one that counts.
+  std::erase_if(holds, [&](const Hold& h) { return length(h) < shortest_ - 4; });
   if (holds.size() <= kMost) return;
   std::nth_element(holds.begin(), holds.begin() + kMost, holds.end(), [&](const Hold& a, const Hold& b) { return length(a) > length(b); });
   holds.resize(kMost);

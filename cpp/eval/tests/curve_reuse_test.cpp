@@ -388,6 +388,16 @@ TEST(CurveReuse, WhatAChoiceLeavesOutSaysNothingOfACurveAtRest) {
   EXPECT_GT(in_runs(*built, wave, moves, 40), 5);
 }
 
+TEST(CurveReuse, WhatAChoiceLeavesOutNeedHaveNoValue) {
+  Package s;
+  const E t = s.b.param(0), now = s.b.time(), half = s.b.constant(0.5);
+  const auto wave = s.curve(0, t, s.b.op(ExprOp::Select, s.b.op(ExprOp::Lt, now, half), sin(3 * t + now), t * sqrt(now - half)), -2, 2);
+  s.t().root = s.frames(40);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  EXPECT_GT(in_runs(*built, wave, 0, 30), 20);
+}
+
 TEST(CurveReuse, WhatTheClockSetsGoingIsCutAsItWasAfterALongerLead) {
   // Four waves that start with a clamp of the scene's time and stop with another, at sizes of which one or another has cuts
   // that turn on where its runs begin. At 64 frames a second every instant is a binary fraction of one, so a later start
