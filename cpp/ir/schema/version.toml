@@ -47,5 +47,6 @@
 #     world and Draw2D.brightness.
 # 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
 # 56: a fill's edge: Edge and its EdgePlaces (EdgeSoftness, Grain), Path2D.edge; LinearGradient.grain, RadialGradient.grain.
-version = 56
-fingerprint = "9dfec997b3681f54ff0318eadafbb1bb18b4641fae6b2823dbe85e905d44297a"
+# 57: copies of what a node's children draw, one for each row of a table: Copies.
+version = 57
+fingerprint = "c3c3d0e21c486f70682c129868242b6a6bc41c847f9841fa9352f8cf5458b823"

@@ -7,6 +7,7 @@
 
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/shadows/shadows.h"
+#include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/render/view3d/takes.h"
 
@@ -59,14 +60,15 @@ struct Movers {
   bool any = false;                  // a thing that casts or is lit: a ray is of one moment then
   std::vector<std::uint32_t> draws;   // those whose surfaces move with a transform
   std::vector<std::uint32_t> shapes;  // those that change their shape: none of the others, though they may move as well
+  bool copies = false;                // whether some draw is of copies that move: which do so and how the GPU alone knows
 };
 Movers movers(const scene::FrameDescription&, std::uint32_t step);
 /// What follows Frame, as trace.slang has it: `taken` (taken_by's, or empty), and where `m.any` how each mover moves and
 /// whose each of view3d::chunk_draws' chunks is. put_after sets Frame::moves, writes past the Frame that will be at `base`,
-/// and gives the bytes, a multiple of 16. The view's data is read for `taken`'s images alone.
+/// and gives the bytes, a multiple of 16. The view's data is read for `taken`'s images and, where `m.copies`, with `copies`.
 std::size_t after_bytes(const view3d::Takes& taken, const Movers& m, std::size_t chunks);
 std::size_t put_after(const scene::FrameDescription&, const view3d::FrameData*, std::uint32_t step, const view3d::Takes& taken, const Movers& m,
-                      std::span<const std::uint32_t> chunks, Frame&, std::byte* base);
+                      std::span<const std::uint32_t> chunks, const view3d::Copies* copies, Frame&, std::byte* base);
 
 /// from_first.slang's: where the first view of a shutter had what the second shows. Then, where some draw moves between
 /// their steps, twelve floats a draw, and view3d::chunk_draws.
@@ -74,12 +76,15 @@ struct Was {
   float place[3][4];
   view3d::SurfaceCamera camera;
   std::uint32_t moves, draws, pad[2];
+  view3d::abi::CopiedPlaces copies;
 };
-static_assert(sizeof(Was) == 48 + 64 + 16);
+static_assert(sizeof(Was) == 48 + 64 + 16 + 80);
 bool moved(const scene::Scene3&, std::uint32_t step, std::uint32_t from);
-/// Those twelve: three rows a draw that take a point of its from where it is at `step` to where it is at `from`.
+/// Of them, whether copies do, whose places the product of engine.copies has.
+bool copies_moved(const scene::Scene3&, std::uint32_t step, std::uint32_t from);
+/// Those twelve, which leave copies where they are: three rows a draw that take a point of its from where it is at `step` to where it is at `from`.
 void put_carries(const scene::Scene3&, std::uint32_t step, std::uint32_t from, std::byte* to);
 void put_was(const view3d::SurfaceCamera& first, const scene::Scene3&, std::uint32_t step, std::uint32_t from,
-             std::span<const std::uint32_t> chunks, std::byte* to);
+             std::span<const std::uint32_t> chunks, const view3d::Copies* copies, std::byte* to);
 
 }  // namespace palladion::render::shadows

@@ -37,6 +37,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/tables.h"
 #include "palladion/eval/trail.h"
 
 namespace palladion::eval {
@@ -363,6 +364,22 @@ struct NodePrep : SourcePrep {
   S::Embedding embedding = S::Embedding::Screen;                // resolved
   S::RadiometricDomain domain = S::RadiometricDomain::Inherit;  // resolved, or Inherit
   std::int32_t card = -1;  // the in-world card this 2D content lies on (its root node)
+  std::int32_t copied = -1;  // the Copies above it, whose rows it is drawn for
+  std::uint32_t child = 0;   // and which of that one's children it is or lies below
+  /// Of a Copies (package.fbs): the columns by which its rows are placed; its table is `table`'s of Impl::rows.
+  struct CopiesPrep {
+    std::uint32_t table = kNone;
+    std::shared_ptr<const RowAsk> places;
+    /// What the surfaces below it have by the row, one for all of them: null for nothing. The k-th value wanted is a
+    /// surface's property.
+    std::shared_ptr<const RowAsk> looks;
+    std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
+    // What its Geometry step follows: the rows, as another node's follows its shape (row_sources).
+    std::vector<std::uint32_t> outputs;
+    std::int64_t sampled_until = 0;  // the last sample of a table that is read by the scene's own time
+    bool time = false;               // the rows change by themselves as time goes on
+  };
+  std::shared_ptr<const CopiesPrep> copies;
   /// Below the composition's view group (package.fbs Composition.view_group): its overlay
   /// draws carry Draw2D.scene_map, the product of the locals below the group (relative).
   bool in_view = false;
@@ -861,6 +878,7 @@ struct SceneEvaluator::Impl {
   FrameGrid grid{1, 1};
   std::int64_t duration = 0;
   Graph graph;
+  std::shared_ptr<const RowTables> rows;  // of a package with copies
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   std::vector<Ordered> ordered;  // the nodes with an order_by (NodePrep::ordered)
@@ -987,7 +1005,7 @@ struct SceneEvaluator::Impl {
   bool pictures = false;
   /// The scene has effects (Composition.effects), which none holds either.
   bool effects = false;
-  bool has_snapshots() const { return !pictures && !effects; }
+  bool has_snapshots() const { return !pictures && !effects && !rows; }
   /// The nodes with entries (package.fbs Node.world), and per entry how it is laid out (LayoutMemo), at entry_at[layer] on.
   /// `in_world`: an entry stands in the world, so the camera is asked for its pose and its lens.
   std::vector<LayerPrep> layers;

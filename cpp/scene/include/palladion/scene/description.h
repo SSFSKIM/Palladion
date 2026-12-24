@@ -44,6 +44,8 @@
 #include "palladion/ir/schema.h"
 #include "palladion/scene/frame_block.h"
 
+namespace palladion::eval { struct RowWork; }
+
 namespace palladion::scene {
 
 using ir::Hash;
@@ -404,6 +406,19 @@ inline Mat4 seen_from(const Pose& p, const Vec3d& origin) {
   return m;
 }
 
+/// The rows of a table that a draw is drawn for (package.fbs Copies): a copy is the draw's shape taken through `below`, then
+/// through its row's matrix, which engine.rows works out from `places` (eval/tables.h), then through the draw's model,
+/// which is the Copies' own with what its places are counted from.
+struct Copied {
+  std::shared_ptr<const eval::RowWork> places;
+  std::uint32_t child = 0;  // the rows that show it are those whose word is this
+  std::vector<Mat4> below;  // from the draw's own space to that of the Copies' child; per shutter step, or one
+  /// What of its material each copy has its own of, at the frame's instant: null for nothing; and for the colour, the
+  /// metalness, the roughness and the emission which of `looks`' values it is, eval::kNone for the material's own.
+  std::shared_ptr<const eval::RowWork> looks;
+  std::array<std::uint32_t, 4> own{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+};
+
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, or a kernel surface.
 struct Draw3 {
   enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1 };
@@ -415,6 +430,7 @@ struct Draw3 {
   std::optional<ValueColor> color_by;
   std::vector<SurfaceMap> maps;  // by kind; no FrameSnapshot holds one
   float cut = 0;                 // of a Cut's
+  std::shared_ptr<const Copied> copied;  // null: drawn once. No FrameSnapshot holds one
   std::optional<SurfaceLines> lines;  // Kind::Kernel alone; no FrameSnapshot holds them
   bool vertex_colors = false;    // its mesh has a colour at each vertex, which multiplies base_color; no FrameSnapshot holds one
   bool translucent = false;
@@ -458,6 +474,7 @@ struct Run3 {
   bool formula = false;      // is a kernel surface,
   bool coloured = false;     // has a colour by value,
   bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,
+  bool copied = false;       // is drawn for the rows of a table
   double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite
   /// Of a run that frames share, a number no other run of this process has; 0 of a frame's own. What a
   /// reader keeps of more than the look (the entity ids) goes by it: an address may come again for
@@ -754,7 +771,9 @@ bool lit(const Scene3& s);
 /// Every section's kind and hash: the view, the 3D scene, each card's content in card order,
 /// each layer in the world from back to front, each overlay step in step order.
 std::vector<Section> sections(const FrameDescription& d);
-
+/// Whether the copies of a draw go about over the shutter otherwise than with the draw's own model, so that no one matrix says where its
+/// surface went; not of one that is no copy.
+bool rows_move(const Draw3& d);
 /// The number of distinct 3D shutter steps: the largest count among the per-step vectors of the
 /// view and the 3D section, which the one encoding collapses to one entry when their steps are
 /// equal: the view's camera `steps`, every run's `steps` (each Draw3's `model`, and a kernel's `params`

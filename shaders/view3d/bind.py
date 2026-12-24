@@ -48,6 +48,8 @@ def generate(old, out):
     uint records;                // of `draws`; after them a bit for each draw: whether it is display-referred
     uint chunks;                 // how many the surfaces' triangles have; the numbers after them are cards', of the pictures
     uint more;                   // whose chunks are so many words after `draws`
+    uint copied;                 // the first chunk of a copy's
+    uint3 pad;
 """)
 
     # The GPU tool's include path is shaders/gpu only. Keep the relative includes
@@ -106,7 +108,7 @@ uint entitySlot(uint key) {
     o.nrm = place.normal(float3(corner.at[3], corner.at[4], corner.at[5]));
     o.faces = culledFaces(corner.chunk, place) | (place.mirrored ? kFacesMirrored : 0u);
     if ((corner.chunk.looks & kFlagColoured) != 0u) {
-        const Look d = lookOf(gScene.runs, corner.chunk.looks, corner.chunk.draw, gScene.step);
+        const Look d = lookOf(gScene.runs, corner.chunk.looks, lookIn(corner.chunk), gScene.step);
         o.value = dot(d.base.rgb, pos) + d.params.y;  // before the model, which may flatten it
     }
     return o;
@@ -128,7 +130,7 @@ Corners cornersIn(uint triangle, Chunk chunk, Placed place, out uint own) {
 Chunk chunkAt(uint triangle) { return gScene.chunks[triangle >> gScene.bits]; }
 Look lookAt(VSOut i) {
     const Chunk chunk = chunkAt(i.triangle);
-    Look d = lookOf(gScene.runs, chunk.looks, chunk.draw, gScene.step);
+    Look d = lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step);
     d.meta.y = (i.faces & kFacesMirrored) != 0u ? 1u : 0u;
     return d;
 }
@@ -151,7 +153,7 @@ uint coverAt(uint triangle, float4 pos) {
     const Placed place = placeOf(gScene.runs, chunk.places, chunk.place, gScene.step);
     uint own;
     const Corners t = cornersIn(triangle, chunk, place, own);
-    return cutCover(lookOf(gScene.runs, chunk.looks, chunk.draw, gScene.step), gScene.draws, t, uint2(pos.xy), float2(gScene.step.size.xy), chunk.place, own);
+    return cutCover(lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step), gScene.draws, t, uint2(pos.xy), float2(gScene.step.size.xy), chunk.place, own);
 }
 
 // A fragment's premultiplied colour:""")
@@ -208,6 +210,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     emit("view_motion", (here / "motion.slang").read_text())
     emit("view_moved", (here / "moved.slang").read_text())
     emit("view_shape", (here / "shape.slang").read_text())
+    emit("view_shape_copies", "#define SHAPE_COPIES\n" + (here / "shape.slang").read_text())
     emit("overlay_record", (here / "../regions/overlay_record.slang").read_text())
     emit("glass_pixel", (here / "glass_pixel.slang").read_text())
     emit("glass_samples", (here / "glass_samples.slang").read_text())
