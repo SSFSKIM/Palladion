@@ -132,7 +132,7 @@ SeenAt seen_by(const LaidOut& l, const SeeingCamera& now, double distance) {
     q[k] = (then.at[k] - now.at[k]) + then.right[k] * p.across[0] + then.up[k] * p.across[1] + then.ahead[k] * p.ahead;
   const double z = dot(q, now.ahead) - now.ahead_by();
   const Vec2d eye = now.across();
-  const double near = now.lens / std::max(z, kNearest);  // the frame's units for one across, on the layer's plane
+  const double near = now.lens / std::max(z, nearest(now.frame_distance));  // the frame's units for one across, on the layer's plane
   const Vec2d at = turned(now.turn, {(dot(q, now.right) - eye[0]) * near + now.shift[0], (dot(q, now.up) - eye[1]) * near + now.shift[1]});
   // About the anchor: the size its distance gives, and the turn of the frame and of the world's vertical.
   const double scale = near * (l.distance / then.lens);
@@ -203,7 +203,10 @@ double lens_disc(const SeeingCamera& now, double aperture, double focus, double 
   return std::min(disc, 0.32 * height);
 }
 
-double near_fade(double z) { return z >= 1 ? 1 : z > kNearest ? (z - kNearest) / (1 - kNearest) : 0; }
+double near_fade(double z, double frame_distance) {
+  const double none = nearest(frame_distance);
+  return z >= 2 * none ? 1 : z > none ? (z - none) / none : 0;
+}
 
 StandingLayer standing(const LaidOut& l, double distance, double z) {
   const SeeingCamera& c = l.camera;

@@ -336,10 +336,13 @@ TEST(WorldLayers, TheLensSpreadsAFarPointByItsAperture) {
   EXPECT_EQ(lens_disc(c, 0.01, -3, 0.25, 2, kHeight), lens_disc(c, 0.01, 0.25, 0.25, 2, kHeight));  // no nearer than near
   EXPECT_DOUBLE_EQ(lens_disc(c, 0.01, 0, 0, 2, kHeight), 0.32 * kHeight);
   EXPECT_DOUBLE_EQ(lens_disc(c, 10, 100, 0.1, 1, kHeight), 0.32 * kHeight);
-  EXPECT_EQ(near_fade(1), 1);
-    EXPECT_EQ(near_fade(0.75), 0.5);
-    EXPECT_EQ(near_fade(0.5), 0);
-    EXPECT_EQ(near_fade(-3), 0);
+  EXPECT_EQ(near_fade(1, 20), 1);
+  EXPECT_EQ(near_fade(0.75, 20), 0.5);
+  EXPECT_EQ(near_fade(0.5, 20), 0);
+  EXPECT_EQ(near_fade(-3, 20), 0);
+  EXPECT_EQ(near_fade(0.05, 1), 1);
+  EXPECT_NEAR(near_fade(0.0375, 1), 0.5, 1e-12);
+  EXPECT_EQ(near_fade(0.025, 1), 0);
 }
 
 TEST(WorldLayers, ACameraThatShowsNoLayerIsNamed) {
