@@ -37,6 +37,15 @@ class OnStage:
             return end <= at if ended else start < at
         return shapes.over(play, item) if ended else shapes.began(play, item)
 
+    def _may_begin(self, play, item) -> bool:
+        """Whether `play` began before `item`, or no one can say: that is asked again of what it puts on or takes off."""
+        from .shapes import ShapeOrder
+
+        try:
+            return self._before(play, item)
+        except ShapeOrder:
+            return True
+
     def puts(self, item, node, *, away: bool = False) -> bool:
         """Whether a replacement that begins at once with `item`, and is written before it, puts `node` in another's
         place; `away`: whether one that does, wherever it is written, puts another in `node`'s."""
@@ -65,7 +74,7 @@ class OnStage:
         for it in c.items:
             if it is item:
                 return
-            if not isinstance(it, Animation) or id(it) in self.seen or c._holds(it, item) or not self._before(it, item):
+            if not isinstance(it, Animation) or id(it) in self.seen or c._holds(it, item) or not self._may_begin(it, item):
                 continue
             self.seen.add(id(it))
             swaps, at = c.replacements.of(it), "end" if shapes.beside(it) else "start"

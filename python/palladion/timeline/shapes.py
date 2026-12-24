@@ -363,7 +363,7 @@ class Shapes:
                 if under is None:
                     under = self._carrier(shape).node
                 node = PathSwitch([], type_name="Unpaired")
-                node.site = item.site
+                node.site, node._of_a_play = item.site, True
                 c._enroll(under)
                 under.add(node)
                 if first and isinstance(leaf, N.DRAWS):
