@@ -103,7 +103,6 @@ How it is evaluated:
 
 - **A form's marks are its node's geometry step**: `values` is one program, evaluated once an instant however many paints name the form, and only while what it reads varies. A `FormPaint`'s user waits for that step, the lamps' places and its lights' properties.
 - **A lamp has no property for its place.** Its node is moved, parented to a hand or a flame, animated and read as any other. The way into a part is that of a `SoftPicture`'s source: both places in the world, as one map. A height, a reach and a far lamp's direction count sqrt |A| of the maps they go through. With C4's layers in scenes this becomes its `place_in(lamp, part)`, whose reasons a paint is refused by.
-- Five new properties, not more: a set of them is held in 64 bits, which C3 and C4 fill as well.
 
 Refused at load, by node: a form without pieces, or a mark that `values` doesn't give; a flattening that isn't above 0; ends out of order; a strokes' image without a reach, or with alpha; a `FormPaint` used in another unit than User, since its form is posed already; a picture of heights without its channel, or laid flat by its `place`; a grain where the paint has no strokes. A mark, lamp or number that isn't finite at an instant paints the base alone; a base or a stop whose colour is no number refuses the frame, as a gradient's does. A lamp with a reach that is grown from a scale of nothing lights nothing there.
 
