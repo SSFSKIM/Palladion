@@ -25,6 +25,15 @@
 #ifndef STRONG   // a lamp that may give more than this part of what arrives is in dispute where the 40 x 40 pixels about a tile disagree
 #define STRONG 0.3
 #endif
+#ifndef FITS     // a surface takes a block's light of the weak lamps where the blocks about lie as it does by this much; else it works them out itself
+#define FITS 0.3
+#endif
+#ifndef SURE     // how much of a lamp may arrive for all that a block believes: a surface that would get much of it asks
+#define SURE 0
+#endif
+#ifndef LIKE    // 1: light is shared less and less between surfaces whose measures differ by more than four times
+#define LIKE 1
+#endif
 #ifndef WIDEN
 #define WIDEN 1
 #endif
@@ -62,7 +71,7 @@ float3 mirrors(Lamp L, float3 p, Skin s) {
     float3 o = L.at.xyz - p, R = reflect(-s.v, s.n), x; float size, k;
     if (L.at.w > 1.5) { float r = L.u.w, r2 = max(dot(o, o), r * r * 1.02); float3 c = R * max(dot(o, R), 0) - o; x = o + c * saturate(r / max(length(c), 1e-6)); size = r; k = rimOf(L, -dot(L.w.xyz, o) * rsqrt(r2)) * fadeOf(L, r2); }
     else if (L.at.w > 0) { x = -L.w.xyz; float nl = dot(s.n, x); if (nl <= 0) return 0; float3 h = normalize(x + s.v); return F0schlick(s.f0, saturate(dot(s.v, h))) * (ggx(saturate(dot(s.n, h)), s.nv, nl, s.a) * nl); }
-    else { if (dot(-o, L.w.xyz) <= 0) return 0; float t = dot(o, L.w.xyz) / min(dot(R, L.w.xyz), -1e-3); float3 h0 = R * abs(t) - o; x = o + L.u.xyz * clamp(dot(h0, L.u.xyz), -L.u.w, L.u.w) + L.v.xyz * clamp(dot(h0, L.v.xyz), -L.v.w, L.v.w); size = (L.u.w + L.v.w) * .5; k = 4 * L.u.w * L.v.w * max(-dot(L.w.xyz, normalize(x)), 0) * fadeOf(L, dot(o, o)); }
+    else { if (dot(-o, L.w.xyz) <= 0) return 0; float t = dot(o, L.w.xyz) / min(dot(R, L.w.xyz), -1e-3); float3 h0 = R * abs(t) - o; x = o + L.u.xyz * clamp(dot(h0, L.u.xyz), -L.u.w, L.u.w) + L.v.xyz * clamp(dot(h0, L.v.xyz), -L.v.w, L.v.w); size = (L.u.w + L.v.w) * .5; { float A = 4 * L.u.w * L.v.w, r2 = dot(x, x); k = A * max(-dot(L.w.xyz, normalize(x)), 0) * fadeOf(L, dot(o, o)) * r2 / (r2 + A / kPi); } }  // however near, it fills no more than the half sphere
     if (k <= 0) return 0; float d = length(x); x /= d; float nl = dot(s.n, x); if (nl <= 0) return 0; float an = saturate(s.a + size / (2 * d)); float3 h = normalize(x + s.v);
     return F0schlick(s.f0, saturate(dot(s.v, h))) * (ggx(saturate(dot(s.n, h)), s.nv, nl, s.a) * (s.a * s.a) / (an * an) * nl * k / (d * d));
 }
@@ -158,7 +167,7 @@ uint turnTile(uint2 t) { return (t.x & 1) | (t.y & 1) << 1 | (t.x >> 1 & 1) << 2
 #ifndef WEAK   // a lamp that gives less than this part of what arrives is not asked again: how much of it arrives is known by the tile
 #define WEAK 0.05
 #endif
-#ifndef CAP    // the same for all such lamps of a tile together, by the weakest first; 0: WEAK, a lamp for itself
+#ifndef CAP    // nor may all such lamps of a tile together give more than this, the weakest counted first; 0: no such limit
 #define CAP 0.08
 #endif
 #ifndef RING   // 1: a lamp is in dispute where the 24 x 24 pixels about a tile disagree, not only the 16 x 16
@@ -258,7 +267,7 @@ void csMNeed(uint3 group : SV_GroupID, uint j : SV_GroupIndex) {
     // Weak lamps in doubt are left to the blocks, the weakest first, as long as all of them together do not show: eight that share one shadow do.
     bool unsure = here && (any1 == any0 || most > RISK * gThere * (chance * (HALF ? 128 : 256) + 1)); gUnsure[j] = unsure ? most : 0; GroupMemoryBarrierWithGroupSync();
     float below = 0; if (unsure) for (uint l = 0; l < P.lamps; ++l) if (gUnsure[l] < most || (gUnsure[l] == most && l <= j)) below += gUnsure[l];
-    bool dispute = unsure && (CAP > 0 ? below > CAP * gThere : most > WEAK * gThere);
+    bool dispute = unsure && (most > WEAK * gThere || (CAP > 0 && below > CAP * gThere));
     if (here && most > BIG) InterlockedOr(gFlag[6 + h], o);
     if (here) { if (dispute) InterlockedOr(gFlag[2 + h], o); else if (any1 || !any0 || (FARFREE && (gFar[2 + h] & o) != 0)) InterlockedOr(gFlag[most < SMALL * gThere ? 4 + h : h], o); } gA[j] = dispute ? 0 : most * part; GroupMemoryBarrierWithGroupSync();
     if (j == 0) { float c = 0, d = 0; for (uint l = 0; l < P.lamps; ++l) { c += gA[l]; if ((gFlag[2 + (l >> 5)] >> (l & 31) & 1) != 0) d += gAll[l]; } outOpen[t] = d > 0 ? c / d : 0; outTile[t] = uint4(gFlag[0], gFlag[1], gFlag[2], gFlag[3]); outFaint[t] = uint2(gFlag[4], gFlag[5]); outBig[t] = uint2(gFlag[6], gFlag[7]); }
@@ -311,14 +320,14 @@ void about(inout Know k, uint2 i, Surf s, Skin sk) {
         if (far && turned > .995) { float4 y = inFarS[q]; if (y.w != set) continue; float4 x = inFar[q]; k.far += x.xyz * k.w[c]; k.fit += k.w[c]; if (abs(x.w - sk.a) < .01) { k.farS += y.xyz * k.w[c]; k.fitS += k.w[c]; } }
     }
     k.lonely = best <= 0; k.seen = best > 0 && any(k.dispute != 0) ? inSeen2[bq] : 0;  // where none of them lies as it does, nothing is known of its lamps: it asks them all
-    if (sk.a < SMOOTH) k.fitS = 0; if (k.fit > .02 && k.fitS > .02) { k.far /= k.fit; k.farS /= k.fitS; } else { k.far = k.farS = 0; if (far) { k.free |= k.faint; if (!free) for (uint c = 0; c < 4; ++c) if (k.w[c] > 0) { int2 q = clamp(t + int2(c & 1, c >> 1), 0, lim); k.a[c] = inVisA[q]; if (P.lamps > 32) k.b[c] = inVisB[q]; } } }  // where no block fits, it works them out itself
+    if (sk.a < SMOOTH) k.fitS = 0; if (k.fit > FITS && k.fitS > FITS) { k.far /= k.fit; k.farS /= k.fitS; } else { k.far = k.farS = 0; if (far) { k.free |= k.faint; if (!free) for (uint c = 0; c < 4; ++c) if (k.w[c] > 0) { int2 q = clamp(t + int2(c & 1, c >> 1), 0, lim); k.a[c] = inVisA[q]; if (P.lamps > 32) k.b[c] = inVisB[q]; } } }  // where no block fits, it works them out itself
 }
 float arrives(Know k, uint j) {  // the part of a lamp not in dispute that arrives
     float s = 0, W = 1e-6; for (uint c = 0; c < 4; ++c) { uint v = (j < 32 ? k.a[c][j >> 3] : k.b[c][j - 32 >> 3]) >> 4 * (j & 7) & 15; if (v > 0) { s += k.w[c] * (v - 1); W += k.w[c]; } } return W > .002 ? s / (W * 14) : .5;
 }
 // The light of a surface by the lamps not in dispute.
 float freely(Know k, float3 p, Skin sk, float cd, inout float3 matte, inout float3 shine) {  // returns the most that is at stake with one of them
-    float stake = 0; matte += k.far / expo(); shine += k.farS * sk.f0 / expo(); Bits b = bits(k.free); while (b.any_()) { uint j = b.next(); float v = arrives(k, j); if (v <= 0) continue; Gives e = gives(theLamps[j], p, sk, cd); matte += e.matte * v; shine += e.shine * v; stake = max(stake, e.weight * min(v, 1 - v)); } return stake;
+    float stake = 0; matte += k.far / expo(); shine += k.farS * sk.f0 / expo(); Bits b = bits(k.free); while (b.any_()) { uint j = b.next(); float v = arrives(k, j); if (v <= 0 && SURE <= 0) continue; Gives e = gives(theLamps[j], p, sk, cd); matte += e.matte * v; shine += e.shine * v; stake = max(stake, e.weight * max(min(v, 1 - v), SURE)); } return stake;
 }
 bool doubt(float stake, float3 matte, float3 shine, float cd) { return stake > DOUBT * (dot(matte, kLum) * cd + dot(shine, kLum) + floor_()); }
 
@@ -412,6 +421,9 @@ void csMPlain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 la
 #ifndef DEEP     // a surface that asks for itself sends a lamp so many times its rays where they disagree
 #define DEEP 1
 #endif
+#ifndef DARK     // so many rays more to a lamp that none reached, where it would give more than twice all other light
+#define DARK 24
+#endif
 #ifndef LONELY   // rays of a surface that nothing about it speaks for, to all the lamps of its tile
 #define LONELY 32
 #endif
@@ -421,13 +433,14 @@ void csMPlain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 la
 // Many rays of one surface, to the lamps in `dispute`; lit, litS: the light known already.
 struct Own { float3 matte, shine; float2 weight; };
 Own ownRays(Surf s, uint g, Skin sk, uint2 dispute, float open_, float3 lit, float3 litS, uint set, float off, float cd, float f0, uint most = OWN) {
-    float3 con = 0, conS = 0, num = 0, den = 0, numS = 0, denS = 0; float C = 0, K = 0; Bits b = bits(dispute); while (b.any_()) { uint j = b.next(); float w = heed(theLamps[j], kept(j)); if (w <= 0) continue; C += w; K++; }
+    float3 con = 0, conS = 0, num = 0, den = 0, numS = 0, denS = 0; float known = dot(lit, kLum) * cd + dot(litS, kLum), C = 0, K = 0; Bits b = bits(dispute); while (b.any_()) { uint j = b.next(); float w = heed(theLamps[j], kept(j)); if (w <= 0) continue; C += w; K++; }
     if (C > 0) {
         // Lamps longer than a step are asked for certain, and count by their own light; a shorter one counts for those that were passed over (its light over its chance to be asked).
         most = clamp(APIECE * uint(K), most, max(most, 64u)); uint n = min(uint(float(most) * C / (C + open_) + .999), most); float step = C / n, plus = C * EVEN / K, run = 0; uint t = 0; b = bits(dispute);
         while (b.any_()) {
             uint j = b.next(); Lamp L = theLamps[j]; float h = heed(L, kept(j)); if (h <= 0) continue; float part = h * (1 - EVEN) + plus; run += part; Gives e = gives(L, s.p, sk, cd); con += e.matte; conS += e.shine; float open1 = 0, asked = 0, even = 0, evenOpen = 0; uint t0 = t;
-            for (; t < n && (float(t) + off) * step < run; ++t) { float width, w; bool v = open(L, s, g, point(L, s, 192 + set * 16 + t - t0), e.matte, width, w); if (w <= 0) continue; asked += w; even++; if (v) { open1 += w; evenOpen++; } if (even == SETTLED && (evenOpen == 0 || evenOpen == even)) { while (t < n && (float(t) + off) * step < run) ++t; break; } }
+            for (; t < n && (float(t) + off) * step < run; ++t) { float width, w; bool v = open(L, s, g, point(L, s, 192 + set * 16 + t - t0), e.matte, width, w); if (w <= 0) continue; asked += w; even++; if (v) { open1 += w; evenOpen++; } if (even == SETTLED && (evenOpen == even || (evenOpen == 0 && (DARK == 0 || e.weight <= 2 * (known + dot(num, kLum) * cd + dot(numS, kLum)))))) { while (t < n && (float(t) + off) * step < run) ++t; break; } }
+            if (evenOpen == 0 && even > 0 && e.weight > 2 * (known + dot(num, kLum) * cd + dot(numS, kLum))) for (uint q = t - t0, to = min(q + DARK, 64); q < to; ++q) { float width, w; bool v = open(L, s, g, point(L, s, 192 + q), e.matte, width, w); if (w <= 0) continue; asked += w; even++; if (v) { open1 += w; evenOpen++; } }  // nothing else lights the place: is it really dark?
             if (DEEP > 1 && set == 0 && evenOpen > 0 && evenOpen < even) for (uint q = t - t0, to = min(q * DEEP, 64); q < to; ++q) { float width, w; bool v = open(L, s, g, point(L, s, 192 + q), e.matte, width, w); if (w <= 0) continue; asked += w; even++; if (v) { open1 += w; evenOpen++; } }  // rays that disagree: an edge, and worth more
             if (asked <= 0) continue; float c = 1 / min(part / step, 1); den += e.matte * c; num += e.matte * (c * open1 / asked); denS += e.shine * c; numS += e.shine * (c * evenOpen / even);
         }
@@ -452,7 +465,7 @@ void csMOwn(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     bool lonely = (code >> 24 & 7) == 6; if (lonely) edges = tileActive[i.x / 8 + i.y / 8 * tilesX()]; else if ((code >> 24 & 7) != 7) {  // told by csMKnow
         for (uint c = 0; c < (code >> 24 & 7); ++c) { uint j = code >> 6 * c & 63; edges |= bit(j); } lit = inLit[uint3(i, k)].xyz * (ref.x / expo()); litS = inLitS[uint3(i, k)].xyz * sk.f0 * (ref.y / expo());
     } else {
-        Know K = knows(i); Deal d = deal(K.dispute, K.open_, s.p, sk, cd, f0); about(K, i, s, sk); uint4 U = split(K.dispute, K.seen, d); float stake = freely(K, s.p, sk, cd, lit, litS); if (doubt(stake, lit, litS, cd)) { float all_ = dot(lit, kLum) * cd + dot(litS, kLum); lit = K.far / expo(); litS = K.farS * sk.f0 / expo(); Bits f = bits(K.free); while (f.any_()) { uint j = f.next(); float v = arrives(K, j); if (v <= 0) continue; Gives y = gives(theLamps[j], s.p, sk, cd); if (y.weight * min(v, 1 - v) > DOUBT * .5 * (all_ + floor_())) U.zw |= bit(j); else { lit += y.matte * v; litS += y.shine * v; } } }
+        Know K = knows(i); Deal d = deal(K.dispute, K.open_, s.p, sk, cd, f0); about(K, i, s, sk); uint4 U = split(K.dispute, K.seen, d); float stake = freely(K, s.p, sk, cd, lit, litS); if (doubt(stake, lit, litS, cd)) { float all_ = dot(lit, kLum) * cd + dot(litS, kLum); lit = K.far / expo(); litS = K.farS * sk.f0 / expo(); Bits f = bits(K.free); while (f.any_()) { uint j = f.next(); float v = arrives(K, j); if (v <= 0 && SURE <= 0) continue; Gives y = gives(theLamps[j], s.p, sk, cd); if (y.weight * max(min(v, 1 - v), SURE) > DOUBT * .5 * (all_ + floor_())) U.zw |= bit(j); else { lit += y.matte * v; litS += y.shine * v; } } }
         Bits b = bits(U.xy); while (b.any_()) { Gives y = gives(theLamps[b.next()], s.p, sk, cd); lit += y.matte; litS += y.shine; }
         edges = U.zw;
     }
@@ -466,8 +479,8 @@ void csMGather(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 l
     uint2 i = tileAt(id, group, lane); if (any(i >= P.size)) return; uint2 a = tK[uint3(i, 0)]; uint n = a.y >> 28; int2 dir = P.pass == 0 ? int2(1, 0) : int2(0, 1); float3 wd = widthAt(i); bool any_ = wd.x > 0;
     for (uint k = 0; k < n; ++k) {
         float4 v0 = inV[uint3(i, k)]; float4 s0 = inS[uint3(i, k)]; uint along = (v0.w < 0 ? 1 : 0) | (s0.w < 0 ? 2 : 0); if (!any_ || (along != 0 && along != 1 + P.pass)) { outV[uint3(i, k)] = v0; outS2[uint3(i, k)] = s0; continue; }
-        if (k > 0) a = tK[uint3(i, k)]; float2 side; Near m = near(i, a, side); float3 three, five, nine; reach(wd, side[P.pass], three, five, nine); int far = nine.x > 0 ? 4 : five.x > 0 ? 2 : 1; float rough = inRough[uint3(i, k)], W = 2 * abs(v0.w), WS = 2 * abs(s0.w), F = 2; float3 sum = v0.xyz * W, sumS = s0.xyz * WS;
-        for (int x = -far; x <= far; ++x) { if (x == 0) continue; int2 q = int2(i) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; float w; uint j = match(m, q, w); if (j == 4) continue; float f = w * weight(abs(x), three, five, nine).x; float4 y = inV[uint3(q, j)], z = inS[uint3(q, j)]; y.w = abs(y.w) * f; z.w = abs(inRough[uint3(q, j)] - rough) < .01 ? abs(z.w) * f : 0; sum += y.xyz * y.w; W += y.w; sumS += z.xyz * z.w; WS += z.w; F += f; }
+        if (k > 0) a = tK[uint3(i, k)]; float2 side; Near m = near(i, a, side); float3 three, five, nine; reach(wd, side[P.pass], three, five, nine); int far = nine.x > 0 ? 4 : five.x > 0 ? 2 : 1; float2 ref = inRef[uint3(i, k)]; float rough = inRough[uint3(i, k)], W = 2 * abs(v0.w), WS = 2 * abs(s0.w), F = 2; float3 sum = v0.xyz * W, sumS = s0.xyz * WS;
+        for (int x = -far; x <= far; ++x) { if (x == 0) continue; int2 q = int2(i) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; float w; uint j = match(m, q, w); if (j == 4) continue; float f = w * weight(abs(x), three, five, nine).x; float4 y = inV[uint3(q, j)], z = inS[uint3(q, j)]; y.w = abs(y.w) * f; z.w = abs(inRough[uint3(q, j)] - rough) < .01 ? abs(z.w) * f : 0; if (LIKE) { float2 r1 = inRef[uint3(q, j)], u = saturate(4 * min(r1, ref) / max(r1, ref)); y.w *= u.x; z.w *= u.y; } sum += y.xyz * y.w; W += y.w; sumS += z.xyz * z.w; WS += z.w; F += f; }
         outV[uint3(i, k)] = float4(sum / W, W / F * (v0.w < 0 ? -1 : 1)); outS2[uint3(i, k)] = float4(sumS / WS, WS / F * (s0.w < 0 ? -1 : 1));
     }
 }
