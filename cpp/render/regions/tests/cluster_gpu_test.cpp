@@ -225,7 +225,7 @@ TEST(RegionsGpu, ClusteredSubmissionPreservesColourAndOriginalIds) {
   schema::PresetSettingsT settings;
   settings.output_width = settings.output_height = side;
   settings.shutter_steps = 2;
-  auto clip = [&](std::size_t i, U k) { return i ? front.model.at(k) : back.model.front(); };
+  auto clip = [&](std::size_t i, U k) { return seen_from(i ? front.model.at(k) : back.model.front(), {}); };
   MeshSchedule schedule(*frame, settings, [&](const ir::Hash&) { return &clusters; }, clip, true);
   std::array<Step, 2> steps;
   for (U k : {0u, 1u}) {

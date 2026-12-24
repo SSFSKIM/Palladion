@@ -962,8 +962,7 @@ class Realizer {
       std::vector<std::vector<float>> slices;
       for (const EvaluatedScene& sc : steps_.scenes) {  // each step's own time and reads
         std::vector<float> slice;
-        for (std::uint32_t leaf : k.leaves)
-          slice.push_back(f32(leaf == kTimeLeaf ? FrameGrid::seconds(sc.time) : sc.reads[leaf & ~kReadLeaf]));
+        for (double v : leaf_values(k, sc.time, sc.reads)) slice.push_back(f32(v));
         slices.push_back(std::move(slice));
       }
       const bool held = std::all_of(slices.begin(), slices.end(), [&](const std::vector<float>& s) {
@@ -1507,6 +1506,11 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   if (impl_->pictures) {
     diagnostics.add(ir::code("PAINT_UNSUPPORTED"),
                     "a FrameSnapshot holds no SoftPicture and no ImagePaint; the frame program (cpp/scene) describes this package's frames");
+    return std::nullopt;
+  }
+  if (impl_->effects) {
+    diagnostics.add(ir::code("SHADER_INVALID"),
+                    "a FrameSnapshot holds no shader; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
   // A spring or morph without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).

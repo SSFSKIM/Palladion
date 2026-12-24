@@ -58,7 +58,7 @@ At an instant the camera has a pose `P`, the angle `fov`, `LensShift` `h` and th
 - **A point** `(X, Y)` across and `D` ahead of the pose is seen at `R(θ)·(K·((X, Y) − c)/(D − f) + h)`. The lens's shift moves the picture and gives no parallax.
 - **Laid out** at its moment, with the values of that moment marked ₀ and `d₀` its `Distance` there: the layout's point `x` is seen at `L(x)`, which is `frame₀(x)`, or the entry before's map for `as_seen`. So it stands at `(X, Y) = c₀ + (R(θ₀)⁻¹·L(x) − h₀)·d₀/K₀`, `D = f₀ + d₀`, in the axes of `P₀`. This is the entry's constant map onto its plane. With `Distance = d` only `D` changes, to `f₀ + d`: a thing keeps its true size and its place across.
 - **Seen now, the pose only moved:** by the same formula.
-- **The pose turned:** the anchor's place in the world is seen by the formula; about it the layer faces the camera, at the size that the anchor's distance gives; and it is turned in the picture by the angle by which the world's vertical, seen at the anchor, has turned since the layout. So a tree stays upright under an orbit and rolls with a rolling camera. Where the layout's camera looked within 5 degrees of straight up or down, its own upward axis takes the vertical's place.
+- **The pose turned:** the anchor's place in the world is seen by the formula; about it the layer faces the camera, at the size that the anchor's distance gives; and it is turned in the picture by the angle by which the world's vertical `v`, in the picture's own axes (`atan2(v·right, v·up)`), has turned since the layout. (Not the vertical as it is seen at the anchor: under a tilted camera that leans in perspective, so a layer off the middle would snap by several degrees when a turn begins.) So a tree stays upright under an orbit and rolls with a rolling camera. Where the layout's camera looked within 5 degrees of straight up or down, its own upward axis takes the vertical's place.
 - **Flat:** `frame ∘ frame₀⁻¹ ∘ L`, which is `frame` unless `as_seen`. **Fixed:** the layout's coordinates are the frame's; with `as_seen`, `L` for good.
 - **Blur:** a disc on the screen of diameter `A·K·|z − s| / (z·s)`, with `z` the anchor's distance ahead of the eye and `s` the focus, held to at least 1; at most `0.32·H`.
 - **Near the lens** the opacity falls from 1 to 0 as `z` goes from 1 to 0.5, and nothing nearer is drawn.
@@ -88,7 +88,7 @@ FrameDescription.world: vector<SeenLayer>    // back to front; hashed; empty for
 ## The graph
 
 ```
-engine.layer2d    (content, cells, part, form)             kept: C12's
+engine.layer2d    (content, cells, part)                   kept: C12's, unchanged
 engine.layers2d   (this frame's changing layers)           ← the kept parts they hold; one picture each, at the frame's pixels
 engine.lens2d     (content, cells, part, width)            ← a picture's parts; light, premultiplied
 engine.world2d    (maps, widths, opacities, blends, …)     ← all of them, as lists; the picture in light, opaque
@@ -97,7 +97,7 @@ engine.composite                                           ← world2d on a port
 
 **Every layer reaches the lens and `world2d` as one picture.** A content that holds still for longer than the kept layers' reach is one kept picture; for a layer in the world it is kept whenever it is blurred, smeared or worth two covers. Else the frame draws it: what of it holds still is read from kept parts, the rest is drawn afresh, and they are joined in encoded values, as inside any overlay.
 
-**`engine.layers2d`** draws all changing layers of a frame in one run of the front passes, since a run for each costs about half a millisecond on an L4. Their cells are the frame's pixels, held as half floats, reaching past the frame's edge as far as blur and shutter need. So a scene at rest shows each layer exactly as drawn. Its product belongs to the frame and never enters the shared store. `render-research` builds it, the exact form first, after kept layers have landed.
+**`engine.layers2d`** draws all changing layers of a frame in one run of the front passes, since a run for each costs about half a millisecond on an L4. Their cells are the frame's pixels, held as half floats, reaching past the frame's edge as far as blur and shutter need. So a scene at rest shows each layer exactly as drawn. It is the function of `engine.overlay2d` over each layer's step, on a picture with an origin and a size of its own, and gives the same words (`motion.overlay.v2`), not cut at white. Its product belongs to the frame and never enters the shared store. `render-research` builds it after kept layers have landed. `lens2d` and `world2d` read a kept picture by `layerIn` and a frame's own by `overlayRecord`.
 
 **`engine.lens2d`** turns a picture's cells into light, averages them down, and gathers over a disc whose edge counts by how much of a cell it covers. Averaged as encoded values, fine dark and bright detail would come out too dark, so the averaging starts from cells near the picture's own.
 - *Widths* go in steps of `2^(1/4)` in the layer's own units, and `world2d` mixes the two around the wanted one. A move or a focus pull so makes a new copy only every few frames.

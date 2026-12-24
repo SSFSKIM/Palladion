@@ -21,8 +21,12 @@
 //   loop.p010-linear.v1  the same samples in one linear plane, as loop.nv12-linear.v1 lays it out with rows twice as long,
 //                   summed in that form's order; on vulkan_core only and preferred there.
 //
+// engine.out.surface10 has a second identity group on each class, ".wide", for the outputs beside sRGB (palladion/ir/
+// output_transform.h): the same forms, whose samples one kernel makes for all of them, from the output's block (output_block)
+// and its rows (video_rows). A preset's line names one group or the other, by its settings.output_transform (choose_output).
+//
 // The bytes: writeFinal's code (shaders/frame/composite_common.slang) decided exactly by thresholds, then the
-// conversion's BT.709 limited-range matrix (kVideoTags, cpp/media) on those codes as k / 255, in binary32 in a fixed
+// conversion's BT.709 limited-range matrix (videoTags, cpp/media) on those codes as k / 255, in binary32 in a fixed
 // order with contraction pinned off (engine.out.surface10 has the sRGB encoding by a table of 288 straight segments,
 // within 0.02 of its code, in the place of the 8-bit code); chroma the mean of each 2x2 block, sited at its centre. Each kind's bytes equal the
 // independent CPU reference's on every device (cpp/render/loop/tests/output_reference.h; the coordinator's gate).
@@ -42,6 +46,7 @@
 #include "palladion/graph/exec.h"
 #include "palladion/graph/registry.h"
 #include "palladion/graph/today.h"
+#include "palladion/ir/output_transform.h"
 #include "palladion/render/loop/row_hashes.h"
 
 namespace palladion::render::loop {
@@ -54,6 +59,8 @@ inline constexpr char kLinearSurfaceImplementation[] = "loop.out.surface-linear"
 inline constexpr char kSurface10Form[] = "loop.p010-surface.v1";
 inline constexpr char kLinearSurface10Form[] = "loop.p010-linear.v1";
 inline constexpr char kLinearSurface10Implementation[] = "loop.out.surface10-linear";
+inline constexpr char kWideSurface10Implementation[] = "loop.out.surface10.wide";
+inline constexpr char kWideLinearSurface10Implementation[] = "loop.out.surface10-linear.wide";
 
 /// The implementation of an output kind on both classes: "loop.out.rgba8", "loop.out.nv12", "loop.out.surface",
 /// "loop.out.surface10".
@@ -104,17 +111,34 @@ graph::Judgement judge_row_cells(std::uint32_t point, std::span<const std::span<
 /// they are in. Cheap enough for a completion's hook.
 RowHashes fold_row_cells(const RowCells& of, std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height);
 
-/// The matrix's rows in codes, as the present Converter's rows() makes them from kVideoTags (BT.709, limited range):
+/// The matrix's rows in codes, as the present Converter's rows() makes them from videoTags (BT.709, limited range):
 /// code = ((r * row[0] + g * row[1]) + b * row[2]) + row[3], rounded and clamped to 0..255, or to 0..1023 for `bits` of 10. The loop cannot include
-/// media's header until R7's split lands; a baseline test holds these equal to kVideoTags' derivation.
+/// media's header until R7's split lands; a baseline test holds these equal to videoTags' derivation.
 struct VideoRows {
   float y[4], cb[4], cr[4];
 };
-VideoRows video_rows(std::uint32_t bits = 8);
+/// PQ's are BT.2020's non-constant luminance; every other output's are BT.709's.
+VideoRows video_rows(std::uint32_t bits = 8, ir::OutputTransform output = ir::OutputTransform::Srgb);
+
+/// PQ in light: graphics white, and the peak that its curve takes. What is brighter is the peak.
+inline constexpr double kPqWhiteNits = 203, kPqPeakNits = 1000;
+/// What the kernels of the outputs beside sRGB read of one (shaders/loop/output_codes.slang, OutputBlock): kOutputBlockHead
+/// words, then a slope and a value at 0 for each segment of its transfer curve, 32 of equal length between each power of two
+/// and the next. The curve so made is within 0.023 of a 10-bit code of its definition, and the same bits on every device.
+/// std::logic_error for sRGB, which has kernels of its own.
+inline constexpr std::uint32_t kOutputBlockHead = 16;
+std::span<const float> output_block(ir::OutputTransform);
+/// Whether its chroma sits at the top left sample of each 2x2 block, by 1 2 1 each way, or at the centre, their mean.
+bool chroma_top_left(ir::OutputTransform);
+/// Has a preset's lines for engine.out.surface10 name the group that draws its settings.output_transform, in place of
+/// sRGB's. Before it is resolved, whoever set that output.
+void choose_output(schema::PresetT& preset);
 
 /// Each kind's pass's declared Cost on a class (what its fragment declares).
 graph::Cost output_cost(graph::OutputKind k, gpu::DeviceClass c);
-graph::Cost linear_surface_cost();  // of either depth, on vulkan_core, their one class
+graph::Cost linear_surface_cost();  // of either depth, on vulkan_core, their one class; for sRGB
+/// engine.out.surface10's for the outputs beside sRGB, its one linear plane or its two.
+graph::Cost wide_surface_cost(bool one_plane, gpu::DeviceClass c);
 
 /// The pushed blocks of the kinds' kernels (shaders/loop/outputs.slang), as record writes them; outputs.cpp asserts their
 /// layout against the shader tool's.
@@ -132,18 +156,18 @@ struct alignas(16) Nv12 {
   std::uint32_t width, height, src_width, src_height;
   Rows rows;
   std::uint32_t pair0, pairs, pitch, pad1;
-  std::uint64_t cells, picture;
+  std::uint64_t cells, output, picture;
 };
 struct alignas(16) Planes {
   Rows rows;
   std::uint32_t width, height, src_width, src_height, pair0, pairs, pad0, pad1;
-  std::uint64_t picture, luma, chroma;
+  std::uint64_t output, picture, luma, chroma;
 };
 /// video_rows as the blocks hold them.
-Rows video_rows_block(std::uint32_t bits = 8);
+Rows video_rows_block(std::uint32_t bits = 8, ir::OutputTransform output = ir::OutputTransform::Srgb);
 /// The threads of one group of each kernel (x, y).
 inline constexpr std::uint32_t kRgba8Group[2] = {8, 8};
-inline constexpr std::uint32_t kWideGroup[2] = {32, 2};  // csRgba32, csPack32 and csPack10
+inline constexpr std::uint32_t kWideGroup[2] = {32, 2};  // csRgba32, csPack32, csPack10 and csPackWide
 inline constexpr std::uint32_t kNv12Group[2] = {64, 1};
 inline constexpr std::uint32_t kPlanesGroup[2] = {8, 8};
 }  // namespace abi
@@ -155,8 +179,11 @@ void register_output_forms(graph::Registry& r);
 graph::Implementation output_implementation_of(graph::OutputKind k);
 /// The linear implementation of engine.out.surface, or of engine.out.surface10 for `bits` of 10, on vulkan_core.
 graph::Implementation linear_surface_implementation(std::uint32_t bits = 8);
+/// engine.out.surface10's for the outputs beside sRGB: its linear plane, or its two planes on both classes. Of the frame
+/// (InstanceContext::frame) they read regions::CompositeFrame::output.
+graph::Implementation wide_surface_implementation(bool linear);
 /// The forms and the implementations, each the line of its kind on both classes (a surface kind's on vulkan_core: the
-/// linear one, then the planes).
+/// linear one, then the planes; the outputs beside sRGB have no line of their own, choose_output).
 void register_output_kinds(graph::Registry& r);
 
 /// Why a sink's surface cannot be bound as a product of the surface form `form` for a picture of width x height, or

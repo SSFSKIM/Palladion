@@ -25,7 +25,7 @@ TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint3
 // The recording borrows no worker scratch or device address.
 struct FrameData final {
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&,
-            const ResourceFn&, loop::ResidentStore&);
+            const ResourceFn&, loop::ResidentStore&, std::vector<loop::ResidentRequest> also = {});
   const std::shared_ptr<const scene::FrameDescription> source;
   const std::uint32_t width, height, steps;
   const PreparedView view3d;

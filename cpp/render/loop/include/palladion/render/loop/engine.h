@@ -154,12 +154,18 @@ struct EngineJob {
   std::uint64_t estimateNs = 0;  // each unit's estimated GPU time, fixed (a test's); 0: learned per (plan, extent) (S6)
 };
 
+// What Engine::extend tells of a stream.
+struct StreamMore {
+  std::uint32_t positions = 0;  // in all, never fewer than before
+  bool last = false;            // no more will come
+};
+
 // One submitted segment, as a test playing the GPU needs it (EngineOptions::onSubmitted).
 struct SubmittedSegment {
   AttemptId att = 0;
   JobId job = 0;
   std::uint32_t pos = 0, unit = 0, round = 0, segment = 0;
-  bool producer = false;  // its unit publishes a product
+  bool producer = false;  // its unit is made for one product; else it is the frame's own, which may publish some too
   std::shared_ptr<gpu::Recording> recording;
   std::vector<std::uint32_t> readbacks;  // the judged readback slots this segment writes
 };
@@ -185,6 +191,9 @@ struct EngineOptions {
   std::function<void(bool held, double load)> onLoadGuard;
   // Every product is published, whatever else wants it.
   bool publishAll = false;
+  // An edit's frame writes what it publishes in its own unit (graph::Resolution::own_unit), so its views share scratch
+  // with it and with each other; false: each has a unit of its own, and scratch of its own.
+  bool hostProducts = true;
   // Tests only: resident ranges are written through staging copies, as where the device maps no resident memory.
   bool stageResident = false;
   // The percent more than an earlier frame needed that a later one asks for (0: none), so that one which needs a little
@@ -238,6 +247,10 @@ class Engine {
   void requestEnded(bool keep);
 
   void add(EngineJob job);
+  // More of an open stream of the job (StreamSpec::open; `stream` counts within it). The source answers for each
+  // position from here on. A stream that has drawn all it has holds nothing but what its sink does, and ends once it is
+  // told of the last. Nothing on a job that has ended. Any thread.
+  void extend(JobId job, std::uint32_t stream, StreamMore more);
   void cancel(JobId job);
   // A load sample, as the sampler takes one (getloadavg's one-minute figure): tests inject them.
   void sampleLoad(double oneMinute);
@@ -341,6 +354,7 @@ class Engine {
   void schedulerLoop();
   void readCharge(Event& e);
   void learnTiming(const Event& e);
+  void learnFits(const Event& e);
   Estimates::Key estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
                              std::uint32_t unit);
   std::uint64_t planHash(const std::shared_ptr<const graph::Plan>& plan);  // under estM_
@@ -458,6 +472,8 @@ class Engine {
   // what the frame pins within the derived budget. A lone picture publishes: an author's next edit may change what is drawn
   // over it alone. A frame of several does so where another wants the product, or asked for it before.
   bool keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool fits);
+  // Under eM_: whether the frame's unit may write a product the attempt publishes (EngineOptions::hostProducts).
+  bool mayHost(const AttRt& a, Key key) const;
   void dropWants(JobRt& j, const Where& at);  // under eM_
   void trimKept();                            // under eM_
 
@@ -476,8 +492,9 @@ class Engine {
 
   std::mutex pM_;
   std::condition_variable pCv_;
-  // The pool's tasks: an edit's and every submit, which go first, then a master's, each in order of arrival. A submit is
-  // short, its order was settled before it was queued, and an edit can be waiting for a master's.
+  // The pool's tasks: an edit's and every submit, which go first, then a master's, each in order of arrival, but a task
+  // goes before those of later frames of its stream. A submit is short, its order was settled before it was queued, and
+  // an edit can be waiting for a master's.
   std::deque<Effect> pq_[2];
   bool poolEmpty() const { return pq_[0].empty() && pq_[1].empty() && over_.empty(); }  // under pM_
   std::uint64_t rng_ = 0;
@@ -520,6 +537,17 @@ class Engine {
   static constexpr std::size_t kKeptBefore = 64;
   std::list<std::pair<Key, Where>> keptBefore_;
   std::unordered_map<Key, decltype(keptBefore_)::iterator> keptAt_;  // each one's place there: every product of every frame is looked up
+  // By a product's form, how the last ones of it did, with those a frame kept where they fitted. One that needs more than
+  // was guessed for it is rejected with all that its unit writes, so the frame's unit hosts only forms whose last ones all
+  // fitted: one of them, and after an overflow so many in a row, two frames' views at eight steps. The first of a form
+  // often overflows, its size unknown. A frame's many small layers, each at an estimate of its own, hardly ever come to
+  // that.
+  struct Fits {
+    std::uint32_t inARow = 0;
+    bool overflowed = false;
+  };
+  static constexpr std::uint32_t kFitsAfterOverflow = 16;
+  std::map<std::string, Fits, std::less<>> fits_;  // under eM_
   std::shared_ptr<Residents> residents_;
   // Lineages (gpu.h, Lineage): what a refused admission or creation handed back, presented by its retry so that the
   // layer tells a retry from an arrival (only a retry carrying its lineage can be answered Never). Kept from a Wait to

@@ -9,6 +9,7 @@
 #include "palladion/eval/expr_graph.h"
 
 #include "palladion/eval/expr_path.h"
+#include "palladion/eval/shaders.h"
 
 namespace palladion::eval {
 
@@ -65,6 +66,7 @@ std::string sampled_expression_problem(std::span<const std::uint8_t> bytes) {
   const std::size_t values = f->values() ? f->values()->size() : 0;
   if (dims == 0 || values % dims != 0 || values / dims < 2)
     return "holds fewer than 2 samples, or a number of values that is not a multiple of its dims";
+  if (values / dims > (1u << 24)) return "holds more than 2^24 samples";
   if (!(f->domain_min() < f->domain_max() && std::isfinite(f->domain_max() - f->domain_min())))
     return "has a domain that is not finite with its minimum below its maximum and a finite width";
   const auto& v = *f->values();
@@ -84,6 +86,7 @@ std::optional<SampledTable> sampled_table(std::span<const std::uint8_t> bytes) {
   t.domain_max = f->domain_max();
   t.dims = f->dims();
   t.values.assign(f->values()->begin(), f->values()->end());
+  t.corners = f->corners();
   return t;
 }
 
@@ -121,12 +124,10 @@ bool check_sampled_expressions(const S::ScenePackage& package, std::uint32_t cou
   if (expr == nullptr || expr->nodes() == nullptr) return true;
   const auto& nodes = *expr->nodes();
   bool ok = true;
-  bool any = false;
   std::map<std::uint32_t, std::string> problems;  // by resource: a table read by many nodes is checked once
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     const S::ExprNode& e = *nodes.Get(i);
     if (e.op() != S::ExprOp::Sampled) continue;
-    any = true;
     const S::ResourceRef* ref = e.resource();
     std::string p;
     if (ref == nullptr || ref->index() >= count) {
@@ -143,43 +144,6 @@ bool check_sampled_expressions(const S::ScenePackage& package, std::uint32_t cou
     }
     if (p.empty()) continue;
     diagnostics.add(ir::code("PACKAGE_INVALID"), "expression node " + std::to_string(i) + " (Sampled) " + p);
-    ok = false;
-  }
-  if (!any) return ok;
-  const auto* pnodes = comp->nodes();
-  if (pnodes == nullptr) return ok;
-  for (std::uint32_t k = 0; k < pnodes->size(); ++k) {
-    const S::Node& n = *pnodes->Get(k);
-    const S::Surface* s = n.kind_as_Surface();
-    const S::ParametricSurface* ps = s ? s->source_as_ParametricSurface() : nullptr;
-    if (ps == nullptr) continue;
-    // The first Sampled node the surface's outputs reach, depth first.
-    std::vector<std::uint32_t> stack{ps->x(), ps->y(), ps->z()};
-    std::vector<char> seen(nodes.size(), 0);
-    std::uint32_t found = kNone;
-    while (!stack.empty() && found == kNone) {
-      const std::uint32_t x = stack.back();
-      stack.pop_back();
-      if (x >= nodes.size() || seen[x]) continue;
-      seen[x] = 1;
-      const S::ExprNode& e = *nodes.Get(x);
-      if (e.op() == S::ExprOp::Sampled) found = x;
-      for (std::uint32_t o : {e.a(), e.b(), e.c()})
-        if (o != kNone) stack.push_back(o);
-      if (e.args())
-        for (std::uint32_t o : *e.args()) stack.push_back(o);
-    }
-    if (found == kNone) continue;
-    ir::Diagnostic& d = diagnostics.add(
-        ir::code("EXPR_SAMPLED_IN_KERNEL"),
-        (n.type_name() ? n.type_name()->str() : "node") + " (node " + std::to_string(k) +
-            "): its parametric surface reaches expression node " + std::to_string(found) +
-            ", a sampled function, which only the CPU evaluates; the surface's position is evaluated on the GPU");
-    d.node_id = n.id();
-    if (const auto* pv = n.provenance()) {
-      if (pv->file()) d.file = pv->file()->str();
-      d.line = pv->line();
-    }
     ok = false;
   }
   return ok;
@@ -233,6 +197,11 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);
     } else if (const S::ImagePaint* image = n.kind_as_ImagePaint()) {
       check(image->data(), "image", image_data_problem);
+    } else if (const S::Shader* shader = n.kind_as_Shader()) {
+      check(shader->source(), "shader source", shader_source_problem);
+      if (shader->textures())
+        for (const S::ShaderTexture* t : *shader->textures())
+          if (t->image()) check(t->image(), "image", image_data_problem);
     }
   }
   return ok;

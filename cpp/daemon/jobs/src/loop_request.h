@@ -135,9 +135,10 @@ class LoopRequest {
     std::shared_ptr<const graph::RegistrySnapshot> registry;
     std::shared_ptr<const graph::ResolvedPreset> preset, flat;  // the latter as PackageSource has it
     std::shared_ptr<const graph::Pipelines> pipelines;
+    ir::Hash epoch;  // the request's, or that of a package's shaders
   };
-  // `formulas`: those of every scene it draws (render/source's formulas_of; exprnodes::Package::join).
-  Making make(std::shared_ptr<const render::exprnodes::Package> formulas);
+  // `brought`: by every scene it draws (render/source's brought_by and join).
+  Making make(const render::source::Brought& brought);
   // The daemon's engine, made at the first request that draws.
   render::loop::Engine& engine();
   // Has the engine give the device back what nobody reads, once the other requests are over. This one may have no job, and

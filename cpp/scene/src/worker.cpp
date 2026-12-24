@@ -339,8 +339,8 @@ struct Worker::State {
   // reference, on this hold's own lines, and its description keeps it.
   std::weak_ptr<const detail::ResidentHold> hold;
   std::uint64_t epoch = ~std::uint64_t(0);
-  /// D20: this worker's blocks; its last frame's, whose records its next frame may keep (Writer::keep), held until
-  /// that frame is written; and that frame's serial.
+  /// D20: this worker's blocks; its last frame's, whose 2D records its next frame may keep (Writer::keep), held until
+  /// that frame is written, and null where it wrote none; and that frame's serial.
   std::shared_ptr<FrameBlocks> blocks = std::make_shared<FrameBlocks>();
   std::shared_ptr<FrameBlock> last_block;
   std::uint64_t block_serial = 0;
@@ -720,6 +720,7 @@ Worker::StateParts Worker::state_parts() const {
                x.transform_carried.capacity() + x.paint_carried.capacity() + x.paint_vo.capacity() + x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
                (s_->rerun.capacity() + s_->fresh.capacity()) * sizeof(std::uint32_t) +
                s_->hops.capacity() * sizeof(State::Hop);
+  if (const auto h = s_->hold.lock()) out.fixed += h->held3.capacity() * sizeof(detail::Stretch3);
   for (const State::Hop& h : s_->hops) out.fixed += h.run.capacity() * sizeof(std::uint32_t);  // every hop kept, planned or not
   out.owned_nodes = s_->o.owned.size();
   out.draw_slots = s_->o.draw_slots;
@@ -809,6 +810,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     ctx.frame = frame;
     ctx.steps = shutter.steps;
     ctx.resident = hold->generation.get();
+    ctx.held3 = hold->held3;
     ctx.resident_view = &resident;
     ctx.kept = kept;
     ctx.memos = &s.memos;
@@ -826,11 +828,12 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     ctx.pictures = s.pictures;
     ctx.inline_guess = &s.inline_guess;
     detail::Writer w(o, m, step, times, ctx);
-    // The frame's block is the worker's until its next frame, whatever comes of this one: its records may be in it.
+    // The frame's block is the worker's until its next frame, whatever comes of this one, where records are in it.
     struct Last {
       std::shared_ptr<FrameBlock>&last, &made;
-      ~Last() { last = std::move(made); }
-    } last{s.last_block, ctx.block};
+      const std::uint64_t &records, before = records;
+      ~Last() { last = records == before ? nullptr : std::move(made); }
+    } last{s.last_block, ctx.block, s.counts.records_made};
     auto d = w.run(std::move(hold));
     for (std::size_t u = 0; u < w.unresolved().size(); ++u) {
       const auto& [node, time] = w.unresolved()[u];
@@ -842,8 +845,12 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
       // check names it, with its message.
       bool ok = true;
       for (const CameraStep& c : d->view->steps) ok = ok && finite(c.view_from_world);
-      for (const Draw3& x : d->scene3->draws)
-        for (const Mat4& m4 : x.model) ok = ok && finite(m4);
+      double far = 0;  // the origin's largest coordinate: within float32 of every place in a run, which then is finite
+      for (const double x : d->scene3->origin) far = std::max(far, std::fabs(x));
+      for (const Scene3::Placed& p : d->scene3->runs)
+        if (!(p.run->reach + far < 0x1p126))
+          for (const Draw3& x : p.run->draws)
+            for (const Pose& place : x.model) ok = ok && finite(seen_from(place, d->scene3->origin));
       for (const Card& c : d->scene3->cards) {
         for (const Mat4& m4 : c.plane) ok = ok && finite(m4);
         for (const Draw2& x : c.content->draws) ok = ok && finite(x.transform);
@@ -853,9 +860,9 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
           ok = ok && ir::finite_light(v) && (l.kind != schema::LightKind::Rectangle || ir::square_panel(v.place));
       for (const SkyValue& v : d->scene3->sky.values) ok = ok && ir::finite_light(v);
       for (const Vec3& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
-      ok = ok && w.overlay_finite();  // every overlay record's, checked where it was written
-      if (!ok && o.e->pictures) {  // no snapshot holds them, to name the field
-        own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a gradient or a picture as paint (its place, its blur or what it shows) is not finite");
+      ok = ok && w.effects_finite() && w.overlay_finite();  // every overlay record's, checked where it was written
+      if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field
+        own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a gradient or a picture as paint (its place, its blur or what it shows) is not finite, or a shader's value or reach is no number");
       } else if (!ok) {
         const std::vector<std::uint8_t> bytes = to_snapshot(*d);
         const ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter.steps, ir::producer_snapshot_checks());
@@ -867,15 +874,15 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
   }
   if (ir::self_check()) {
     // The oracle (D4): the opened scene's own evaluator, its bytes and its refusal.
-    // A package with pictures has no snapshots: the description's oracle alone.
-    const bool pictures = o.e->pictures;
+    // A package with pictures or shaders has no snapshots: the description's oracle alone.
+    const bool alone = !o.e->has_snapshots();
     ir::Diagnostics want_d;
-    const auto want = pictures ? std::nullopt : ev.snapshot(frame, shutter, want_d);
-    if (!pictures && (!want != !out || messages(want_d) != messages(own)))
+    const auto want = alone ? std::nullopt : ev.snapshot(frame, shutter, want_d);
+    if (!alone && (!want != !out || messages(want_d) != messages(own)))
       defect(frame, shutter.steps,
              std::string("refused ") + (out ? "by the snapshot only" : (want ? "by N1 only" : "by both, differently")) +
                  "\nN1:\n" + messages(own) + "snapshot:\n" + messages(want_d));
-    if (out && (want || pictures)) {
+    if (out && (want || alone)) {
       if (want) {
         // Against production: byte for byte, or after composing where a draw is in view (D18).
         const detail::Comparison c = detail::compare_with_production(*out, *want, shutter.steps, o.view_depth);

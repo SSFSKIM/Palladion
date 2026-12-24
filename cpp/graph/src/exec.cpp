@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 
 #include "palladion/graph/registry.h"
 
@@ -82,6 +84,26 @@ gpu::PassEncoder* RecordContext::open() const {
     }
     default: return nullptr;
   }
+}
+
+TableRow RecordContext::table(const gpu::PassEncoder& encoder) const {
+  if (!tmpl.table) return {};
+  if (recording.pretends_) {  // memory of the context's own: an empty row would say that there is nothing to record
+    const std::uint64_t bytes = sizes.slots[*tmpl.table];
+    recording.row_.resize(bytes + kTableAlign);
+    void* first = recording.row_.data();
+    std::size_t room = recording.row_.size();
+    return {{static_cast<std::byte*>(std::align(kTableAlign, bytes, first, room)), bytes}, 1u << 16};
+  }
+  for (std::size_t u = 0; u < tmpl.uses.size(); ++u) {
+    const SlotRef& s = tmpl.uses[u].slot;
+    if (s.space != SlotRef::Space::Own || s.index != *tmpl.table || uses[u].empty()) continue;
+    const std::span<std::byte> rows = encoder.stream(uses[u][0]);
+    const std::uint64_t bytes = sizes.slots[s.index], at = row * table_stride(bytes);
+    if (rows.size() < at + bytes) return {};  // a stopped recording's: empty
+    return {rows.subspan(at, bytes), encoder.address(uses[u][0]) + at};
+  }
+  return {};
 }
 
 std::uint32_t parts_of(std::uint64_t bytes, std::uint32_t record_bytes, std::uint64_t limit) {

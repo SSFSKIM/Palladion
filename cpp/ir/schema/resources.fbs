@@ -19,6 +19,9 @@ table SampledFunction {
   domain_max:double (id: 1);
   dims:uint (id: 2);
   values:[double] (id: 3);
+  /// Its segments are straight and meet in corners (a folded strip, steps), and a surface over them is lit so. Without it
+  /// they stand for a smooth curve, and the surface is lit as one. The values are the same.
+  corners:bool (id: 4);
 }
 
 /// A triangle mesh in metres, counter-clockwise front faces.
@@ -37,6 +40,25 @@ table ImageData {
   width:uint (id: 0);
   height:uint (id: 1);
   pixels:[ubyte] (id: 2);
+}
+
+/// A file of a shader's source. `path` is as an import finds it, with forward slashes (`noise/cells.slang` for
+/// `import noise.cells;`): never where the author's copy lies.
+table ShaderFile {
+  path:string (id: 0);
+  text:string (id: 1);
+}
+
+/// What an author wrote of a shader: first the file that holds its type, then every file that one imports or includes, and
+/// those in turn, by path. The module palladion.shader is not among them (package.fbs ShaderBuild).
+table ShaderSource {
+  files:[ShaderFile] (id: 0);
+}
+
+/// A compiled shader: SPIR-V words, little-endian, or the text of a Metal library; and its entry point's name.
+table ShaderBinary {
+  entry:string (id: 0);
+  code:[ubyte] (id: 1);
 }
 
 /// A stateful domain's bake (FD6): samples every `step` Flicks of domain-local time
