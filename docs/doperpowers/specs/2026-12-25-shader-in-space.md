@@ -1,6 +1,6 @@
 # A shader that draws in space
 
-Format page, written 2026-12-25 by the schema's owner on findings by `science-animation`. Status: **draft, nothing built.** To read before it is settled: `C12-package-shaders` (would build it), `C12-densities` (how it is laid among the other layers), `C4-frame-output` (lens and finish), `C9`'s exact renderers, `C3-Manim-Advisor` (the words).
+Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner on findings by `science-animation`; read the same day by `C12-package-shaders`, `C12-densities`, `C4-frame-output`, `C9`, `Palladion-advisor` and `science-animation`, whose changes are in it. Status: **settled, not built.** `C12-package-shaders` builds it after the field's leaf and the material that answers light with colours of its own; `C12-densities` lays it among the air's layers. The words are `C3-Manim-Advisor`'s, open.
 
 ## What it is for
 
@@ -11,32 +11,39 @@ An author who had built none of the engine redrew the study's shot of waves and 
 - it runs after bloom and look, so they wrote both again;
 - it has no motion blur, since it has one set of values a frame.
 
-So what must be true: **an author writes what a ray meets, and the engine does the rest**: camera, solids in front and behind, glass, shutter, lens, exposure, look, bloom, finish. It is the way to what the engine has no thing for: a nebula by its author's own rule, light bent round a black hole, a field of stars, lines of light by the ten thousand, fire. That matters most for the films that 3D and space are held up beside, because it doesn't wait for us.
+So what must be true: **an author writes what a ray meets, and the engine does the rest**: camera, solids in front and behind, glass, shutter, lens, exposure, look, bloom, finish. It is the way to what the engine has no thing for: a nebula or an explosion by its author's own rule, the air round a planet, light bent round a black hole, fire, a few waves of light. That matters most for the films that 3D and space are held up beside, because it doesn't wait for us.
+
+*Not for lines or stars by the thousand.* A function of a ray would have to find which of 48,000 pieces lie near it, and the engine's own lists for that were up to four times dearer than blended squares. They are marks from a table, `C12-lines-3d`'s.
 
 ## The function
 
-The 3D picture's section 2 already has the contract, a layer's: *a ray, a moment, from this depth to that one; the light it adds and the light it lets through* ([page](2026-12-24-c12-3d-picture-design.md)). This gives it to a package.
+The 3D picture's section 2 already has the contract, a layer's: *a ray, a moment, from this depth to that one; the light it adds and the light it lets through* ([page](2026-12-24-c12-3d-picture-design.md)). This gives it to a package. The names are `C12-package-shaders`' to choose; it takes the place of the `Range air(Ray, from, to)` that three sessions had begun.
 
 ```slang
 public struct Ray {
     public float3 from, towards;   // in the drawing's own space, `towards` of length 1
     public float near, far;        // what to draw: what lies between these two distances. `far` may be infinite
-    public float width, spread;    // how wide a pixel is at the distance s: width + spread * s
-    public float start;            // 0 to 1, another for each ray: where a march puts its first step
+    public float width, spread;    // how wide a pixel is at the distance s: width + spread * s; both may be 0
+    public float opening, sharp;   // how wide the lens blurs there: opening * abs(1 - s / sharp); 0 for a closed one
+    // pixel(s) and lens(s) give the two widths. A number that differs by ray and frame is inside, for the marching helper
 }
 public struct Along {
     public float3 light;           // sent towards the eye, what stands in front of it within the drawing counted in
     public float3 through;         // the share of what lies behind that comes through: 1 for nothing there, 0 for a wall
-    public float at;               // the distance where most of that light, or of that wall, is
+    public float at;               // the distance where most of that light, or of that wall, is; not where the ray enters
 }
 public interface IAlongRay { associatedtype Params; static Along eval(Params p, Ray ray, uint seed); }
 ```
 
-- **The ray is any ray.** The pixel's is the commonest. A mirror's, a shadow's and the exact renderer's ask the same function, so nothing in it speaks of a pixel's place or of the frame. What a pixel covers is `width` and `spread`, and detail finer than that has to fade, as in every shader.
-- **Two pieces give what the whole gives:** `eval(a, c)` is `eval(a, b)` laid over `eval(b, c)`. The engine cuts where a pane or a solid stands and may ask for each piece. Light bent round a black hole is drawn by a function that lets nothing through and reads a picture of the stars in the bent direction; solids behind it aren't bent.
-- **It is asked at moments,** with the camera, the node and every value as they are then. So what it draws is blurred like the solids beside it, and what rests is asked once.
-- **Its light is scene light,** in the unit of `Material.emitting`: exposed, developed by the look, in bloom and lens as light. In the picture's parts it counts as a density does: `light` in `S`, `through` in `W`. With `shown` its colours are shown as written, as a card's are, and go to `O`.
-- **Its values** are a shader's: animated, with pictures, a [sampled field](2026-12-24-sampled-field.md), and textures made by other shaders. The explosion of `science-animation` is this with a field, before any density of the engine reads one.
+- **The ray is any ray.** The pixel's is the commonest. A mirror's, a shadow's and the exact renderer's ask the same function, so nothing in it speaks of a pixel's place or of the frame.
+- **What a pixel covers is given, and may be nothing.** Detail finer than the width has to fade, as in every shader. At width 0 the function gives the line's own value: the exact picture is the mean of many such lines. So nothing divides by the width or marches until a step is below it.
+- **Two pieces give what the whole gives,** as a limit: `eval(a, c)` is `eval(a, b)` laid over `eval(b, c)`, and halving the pieces of a march converges. The engine cuts where a pane or a solid stands, and the exact renderer finds a march's error so.
+- **Chance:** `seed` is the shader's own and the same for every ray, as everywhere, or a pattern made from it would differ from ray to ray. Where a march puts its first step is the helper's, which counts its steps from the ray's start and not from `near`. It is even over a step and differs from frame to frame; the mean over it is the value, and it is averaged as light, before the look.
+- **`at` changes smoothly from pixel to pixel.** It places the whole among other layers, tells the lens how far away it is and carries the smear.
+- **Its light is scene light,** in the unit of `Material.emitting`: exposed, developed by the look, in bloom and lens as light. In the picture's parts it counts as a density does: `light` in `S`, `through` in `W`, its cover in `C`. With `shown` its colours are shown as written, as a card's are, and go to `O`.
+- **Colour that passes** is kept by channel (root `I4`). One `W` for all three, by luminance, is good where they are close: by numbers over a white page, 0.1 code of 255 off in the mean for smoke whose three thicknesses are 10% apart and 4 at worst; for a strongly coloured glass up to 27. So the first form keeps one, and three come with the cuts.
+- **What stands behind isn't bent.** Light round a black hole is drawn by a function that lets nothing through and reads a picture of the stars in the bent direction.
+- **Its values** are a shader's: animated, with pictures, a [sampled field](2026-12-24-sampled-field.md), and textures made by other shaders at a size that the author states and not the frame's.
 
 ## The record
 
@@ -44,26 +51,34 @@ public interface IAlongRay { associatedtype Params; static Along eval(Params p, 
 // ShaderPoint: AlongRay
 /// Something in space that a shader draws. Its place, turn and size are the node's, Opacity thins it.
 table ShaderBody {
-  shader:uint (id: 0);        // a Shader node of point AlongRay
-  low:Vec3d (id: 1);          // the box in its own space outside which it is nothing; both absent: everywhere
-  high:Vec3d (id: 2);
-  shown:bool = false (id: 3); // its colours are shown and no light
-  shades:bool = false (id: 4);// `through` dims the lamps' light that passes it
+  shader:uint (id: 0);         // a Shader node of point AlongRay
+  low:Vec3 (id: 1);            // the box in its own space outside which it is nothing; both absent: everywhere
+  high:Vec3 (id: 2);
+  shown:bool = false (id: 3);  // its colours are shown and no light
+  shades:bool = false (id: 4); // `through` dims the lamps' light that passes it. Refused by name until step 2
+  moments:ubyte = 1 (id: 5);   // how often it is asked within the shutter
+  detail:float = 1 (id: 6);    // the share of the frame's size that it is drawn at; the edge along solids is laid back
 }
 ```
 
-The box is what keeps it cheap: the engine asks only the tiles it touches. One without a box is asked at every pixel, behind it all or around the eye.
+- **The box keeps it cheap:** the engine asks only the tiles it touches. One without a box is asked at every pixel.
+- **One moment is the default,** at the middle of the shutter, smeared along the way that its node and the camera give it at `at`, as every other layer is. That is right for what moves as one, and for what changes slowly within itself: in the explosion nobody could see the blur, which doubled the cost. Something that a *value* moves fast (a disc whose place is a number of the shader) stays sharp so, and its author moves the node or asks for `moments=8`. The engine can't know how fast something inside an author's function moves. It could look, at the opening and the close on a coarse grid, and choose by tile; that is worth trying once there are films to try it on.
+- **`detail=.5` from the first step on.** What marches is nearly always smooth: the explosion cost under a third at 1080p (7.8 ms against 27 on an L4), and nobody saw it. An author's choice, since a fine thread wouldn't survive it.
+- **A type that spreads its own light by the lens says so** by a constant of its own, and no lens step blurs it again: the same light, wider, with no picture blurred.
 
 ## In steps
 
-1. The function and the record; a kernel of its own writes `light`, `through` and `at` for each pixel up to the nearest solid, at each moment that a tile needs. The whole then takes its place among panes and densities by `at`. That is exact with no see-through thing inside the box, which is the usual case.
-2. Cut where panes and layers stand; mirrored rays; shadows from `shades`.
-3. Drawn at half the size where the author says so, laid back along the solids' edges: in the explosion that cost under a third at 1080p (7.8 ms against 27 on an L4), and nobody saw it.
+1. The function and the record. A kernel of its own, as a material's, over the tiles of the box, writes `light` with `at`, and `through`, for each pixel up to the nearest solid. An edge pixel has up to four depths, and each needs its own answer, or a solid before a bright body gets a wrong rim: an optional second form of the function answers several ends in one walk, and the plain one is called again in those few pixels where a type lacks it. The whole takes its place among panes, cards, drawings at a distance and densities by `at`.
+2. Cut where panes, cards, planes and layers stand; the lens asks once for each of its ranges of blur that the box spans, at most four, since the mean distance of a near and a far thread is a place where nothing is; mirrored rays; `shades`; `W` in three channels.
 
-**Not in it, and expected later beside it:** a solid by formula, for which the function gives the hit's distance, its normal and a `Material`, and the engine lights it and lets it cast (molecules, fractals, blended blobs); and asking the scene's lamps at a place on the ray, from the grid of lit air. Whoever builds the first leaves room for both.
+Until step 2 the guide says: what overlaps goes into one body, and a thin thing before a wide haze goes into two.
+
+**A solid by formula comes beside it,** and matters as much: the function gives the hit's distance, its normal and a `Material`, and the engine lights it, lets it cast and gives it a ray's exact outline (molecules, blended blobs, fractals). It should share one kernel with `C12-densities`' solid balls, so whoever builds the first of the two leaves room for the other. **Asking the scene's lamps** at a place on the ray, from the grid of lit air, comes later too.
 
 **Effects stay as they are:** they work on the finished picture, after the finish, with the values of the shutter's opening. The guide says so, and points here for what moves or shines.
 
 ## Checks
 
-A ball, a cone and a haze by formula against the engine's own; the two-piece rule at random cuts; one behind glass, in a mirror, half inside a solid; the shutter against the mean of many sharp frames; the study's waves drawn this way against their target, without the look, the bloom and the camera that their author had to write.
+*By the build,* at sampled rays: no light below 0, `through` from 0 to 1, no number that isn't finite, width 0 tried once, and two pieces against the whole at random cuts, within a march's own error; each failing with the author's line. The cost bound holds for a ray and is multiplied by moments and ends when a frame is planned.
+
+*Of the engine:* a ball, a cone and a haze by formula against the engine's own; one behind glass, in a mirror, half inside a solid; the shutter against the mean of many sharp frames; the study's waves drawn so against their target, without the look, the bloom and the camera that their author had to write. The exact renderer asks the same function along its own lines, compiled for processors, which `C12-package-shaders` hands out beside the GPU's code.
