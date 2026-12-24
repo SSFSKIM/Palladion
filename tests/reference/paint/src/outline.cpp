@@ -376,7 +376,7 @@ bool no_length(P2 start, const Segment& s) {
   return true;
 }
 
-std::vector<Edge> edges(const Region& region, double tolerance, Box within) {
+std::vector<Edge> edges(const Region& region, double tolerance, Box within, const std::function<void(std::vector<P2>&)>& to) {
   std::vector<Polygon> polygons;
   if (region.stroke) {
     if (region.half_width > 0) stroke(region, tolerance, within, polygons);
@@ -391,6 +391,8 @@ std::vector<Edge> edges(const Region& region, double tolerance, Box within) {
       if (p.size() > 2) polygons.push_back(std::move(p));
     }
   }
+  if (to)
+    for (Polygon& p : polygons) to(p);
   // The count of each edge in the direction that runs down; what two pieces share cancels.
   std::unordered_map<std::array<double, 4>, int, PairHash> count;
   for (const Polygon& p : polygons)

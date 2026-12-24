@@ -17,6 +17,7 @@
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/exprnodes/frame_data.h"
+#include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/package/node.h"
@@ -27,6 +28,8 @@
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
+#include "palladion/render/world2d/node.h"
+#include "palladion/scene/moments.h"
 #include "planned.h"
 
 namespace palladion::render::source {
@@ -49,15 +52,16 @@ Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
   if (!scene) throw std::invalid_argument("scene workers require an opened scene");
   std::vector<exprnodes::SurfaceKey> keys;
   for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs)});
-  return {exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container())};
+  return {exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container()), scene->has_world()};
 }
 
 Brought join(std::span<const Brought> all) {
   if (all.size() == 1) return all[0];
   std::vector<std::shared_ptr<const exprnodes::Package>> formulas;
   std::vector<std::shared_ptr<const package::Package>> shaders;
-  for (const Brought& b : all) formulas.push_back(b.formulas), shaders.push_back(b.shaders);
-  return {exprnodes::Package::join(formulas), package::Package::join(shaders)};
+  bool world = false;
+  for (const Brought& b : all) formulas.push_back(b.formulas), shaders.push_back(b.shaders), world = world || b.world;
+  return {exprnodes::Package::join(formulas), package::Package::join(shaders), world};
 }
 
 SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made, std::string named, Ahead ahead)
@@ -73,22 +77,76 @@ bool has_3d(const scene::FrameDescription& d) { return d.scene3 && (!d.scene3->r
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
     : scene_(std::move(scene)), worker_(scene_, options) {}
 
+Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, bool only_3d, Kept kept, bool two_views) {
+  const auto& settings = *preset.table.settings;
+  Blur out{eval::Shutter::of(settings), only_3d, kept};
+  if (!two_views || preset.group(view3d::kShutter).empty()) return out;
+  out.size = {settings.output_width, settings.output_height};
+  out.lit = registry.kind(view3d::kShutterLookup) != nullptr;
+  return out;
+}
+
+// Whether a lit frame's light can be drawn from two moments: rays ask at every eighth of the shutter, and where a thing
+// stands there the two tell; not what shape it has.
+static bool light_of_two(const scene::FrameDescription& d) {
+  return std::ranges::none_of(d.scene3->runs, [](const auto& placed) {
+    return placed.run->formula && placed.run->steps > 1 && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& w) {
+      return w.domain == schema::RadiometricDomain::SceneReferred && w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1;
+    });
+  });
+}
+
+std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
+  if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments || scene_->shows_world(frame)) return nullptr;
+  ir::Diagnostics later;  // what is wrong is said by the description at every step
+  auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur));
+  if (!two || later.has_errors()) return nullptr;
+  const bool still = scene::scene3_steps(*two) == 1;
+  if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
+  if (!still && scene::light_steps(*two->scene3).value_or(2) > 1) return nullptr;  // both views are lit as at one step
+  if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)) && !(blur.lit && light_of_two(*two))) return nullptr;
+  auto steps = scene::overlay_moments(*two, double(blur.size[1]) / two->view->frame_size[1], [&](const ir::Hash& path) {
+    const auto [at, is_new] = extents_.try_emplace(path);
+    if (is_new) at->second = scene::path_extent(resources_of(scene_)(path));
+    return at->second;
+  });
+  if (steps.empty() && !two->overlay.empty()) return nullptr;
+  // The composite takes one or every step; those that are the same are drawn once.
+  if (still && steps.size() > 1) {
+    std::vector<std::shared_ptr<const scene::OverlayStep>> every;
+    for (std::size_t k = 0; k < blur.shutter.steps; ++k) every.push_back(steps[k * steps.size() / blur.shutter.steps]);
+    steps = std::move(every);
+  }
+  if (steps != two->overlay) {
+    auto placed = std::make_shared<scene::FrameDescription>(*two);
+    placed->overlay = std::move(steps);
+    scene::seal(*placed);
+    two = std::move(placed);
+  }
+  return blur.middle && !still ? scene::with_middle(*two) : two;
+}
+
+std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
+  if (auto two = at_two(frame, blur)) return two;
+  return worker_.describe(frame, blur.shutter, diagnostics, keeps(blur));
+}
+
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
-  if (!blur.only_3d) return worker_.describe(frame, blur.shutter, diagnostics, blur.layers);
+  if (!blur.only_3d || scene_->shows_world(frame)) return blurred(frame, blur, diagnostics);
   // What lies in the 3D pass is read at the frame's start under any shutter, so both descriptions answer alike.
-  if (!scene_->draws_3d()) return worker_.describe(frame, {}, diagnostics, blur.layers);
+  if (!scene_->draws_3d()) return worker_.describe(frame, {}, diagnostics, keeps(blur));
   if (!flat_) {
     ir::Diagnostics later;  // what is wrong at a later step than the first is nothing to a frame that has the first alone
-    auto out = worker_.describe(frame, blur.shutter, later, blur.layers);
+    auto out = blurred(frame, blur, later);
     if (out && has_3d(*out)) {
       for (const ir::Diagnostic& i : later.items()) diagnostics.add(*i.code, i.message);
       return out;
     }
   }
-  auto out = worker_.describe(frame, {}, diagnostics, blur.layers);
+  auto out = worker_.describe(frame, {}, diagnostics, keeps(blur));
   flat_ = out && !has_3d(*out);
   if (!out || flat_) return out;
-  return worker_.describe(frame, blur.shutter, diagnostics, blur.layers);
+  return blurred(frame, blur, diagnostics);
 }
 
 std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, const Blur& blur,
@@ -149,10 +207,10 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
                              std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds,
                              Positions positions, std::span<const ir::Hash> keys,
                              OverlayStores kept, std::shared_ptr<graph::PlanMemo> plans,
-                             std::shared_ptr<const graph::ResolvedPreset> flat)
+                             std::shared_ptr<const graph::ResolvedPreset> flat, Kept whose)
     : workers_(std::move(workers)),
       maker_(std::move(registry), std::move(preset), std::move(store), std::move(roots), bounds, std::move(kept),
-             std::move(plans), std::move(flat)) {
+             std::move(plans), std::move(flat), whose) {
   if (!workers_) throw std::invalid_argument("package source requires an opened scene");
   if (!keys.empty() && keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
   const std::int64_t duration = workers_->scene->duration();
@@ -195,7 +253,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   auto result = maker_.make(
       name,
       [&](ir::Diagnostics& diagnostics) {
-        return workers_->describe(frame, {eval::Shutter::of(maker_.settings()), maker_.flat(), maker_.keeps()}, diagnostics);
+        return workers_->describe(frame, maker_.blur(), diagnostics);
       },
       resources_of(workers_->scene), workers_->brought, runs_.size() == 1);
   result->sizedAs = workers_->name;
@@ -205,9 +263,9 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
 FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
                        std::shared_ptr<const graph::ResolvedPreset> preset, std::shared_ptr<loop::ResidentStore> store,
                        graph::TodayRoots roots, ViewBounds bounds, OverlayStores kept, std::shared_ptr<graph::PlanMemo> plans,
-                       std::shared_ptr<const graph::ResolvedPreset> flat)
+                       std::shared_ptr<const graph::ResolvedPreset> flat, Kept whose)
     : registry_(std::move(registry)), preset_(std::move(preset)), flat_(std::move(flat)), store_(std::move(store)),
-      roots_(std::move(roots)), bounds_(bounds), plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()),
+      roots_(std::move(roots)), bounds_(bounds), whose_(whose), plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()),
       key_views_(std::make_shared<sky::KeptViews>()), draw_sets_(std::make_shared<view3d::DrawSets>()) {
   if (!registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("a frame is made with a registry, preset settings and a resident store");
@@ -216,7 +274,7 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
     paths_ = kept.paths ? std::move(kept.paths) : std::make_shared<coverage2d::bin::PathStore>();
     soft_ = kept.soft ? std::move(kept.soft) : std::make_shared<coverage2d::SoftStore>();
     reuse_ = std::make_shared<coverage2d::CpuReuse>();
-    if (keeps_layers(*preset_) && !roots_.ids)  // a kept picture has the ids of nothing in it
+    if (whose != Kept::None && keeps_layers(*preset_) && !roots_.ids)  // a kept picture has the ids of nothing in it
       layers_ = kept.layers ? std::move(kept.layers) : std::make_shared<coverage2d::LayerStore>();
     pictures_ = std::make_shared<coverage2d::PictureHistory>();
   }
@@ -225,6 +283,8 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
 std::shared_ptr<loop::Described> FrameMaker::make(
     std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&)>& describe,
     regions::ResourceFn resources, const Brought& brought, bool alone) const {
+  // What this scene's frames read, by the decision that they are described by (Blur::kept).
+  const std::shared_ptr<coverage2d::LayerStore> layers = whose_ == Kept::All || brought.world ? layers_ : nullptr;
   auto result = std::make_shared<loop::Described>();
   result->name = std::move(name);
   auto refuse = [&](const std::string& why) {
@@ -259,6 +319,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   auto roots = roots_;
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
+  const bool two = looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup) &&
+                   view3d::shutter_draws(*description, settings.output_width, settings.output_height);
   std::string wrong;  // what a shader asks for and is not made
   const graph::PassesOf passes = [&](const scene::ShaderCall& call) {
     if (!brought.shaders || !wrong.empty()) return graph::ShaderPasses{};
@@ -292,7 +354,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
       choice.bytes = mesh_bytes;
-      casters = rays::Scenes::of(description, settings.shutter_steps, choice);
+      choice.between = two;  // each view asks at every moment; one of a step's own asks at that
+      casters = rays::Scenes::of(description, std::uint32_t(scene::scene3_steps(*description)), choice);
     }
     if (casters.opaque || casters.translucent)
       roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity,
@@ -317,19 +380,28 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return refuse("frame preparation failed: " + why);
   };
   coverage2d::FrameReads kept;  // null: no step reads any
+  world2d::WorldReads world;
+  std::optional<graph::WorldInputs> in_world;
   std::vector<graph::LayeredStep> read;
+  if (!description->world.empty() && (!layers || preset.group(graph::kWorld2d).empty()))
+    return refuse("LAYER_UNSUPPORTED: a layer stands in the world, which only the frame loop on Vulkan draws, with layers kept and without entity ids");
   std::shared_ptr<const view3d::CardPictures> pictures;
   std::vector<graph::Params> card_parts;
   std::optional<graph::Params> drawn;
   try {
-    if (layers_) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers_, paths_, soft_,
+    if (!description->world.empty()) {
+      world = world2d::read_world(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_);
+      in_world = world2d::world_inputs(*world.world);
+    }
+    if (layers) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_,
                                                  coverage2d::kMostLayerBytes, alone && !preset.group(coverage2d::kPartsKind).empty());
     if (kept.layers) read = coverage2d::layered_steps(*kept.layers, kept.parts.get());
     // What draws and lights its two views as nodes of their own takes cards from their paths alone.
     const graph::Views views = graph::views_of(*description, roots);
-    if (roots.cards && layers_ && !roots.lit && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && views != graph::Views::Each &&
+    if (roots.cards && layers && !roots.lit && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && views != graph::Views::Each &&
         !(views == graph::Views::Two && roots.wide[0]))
-      pictures = view3d::card_pictures(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_, true, views == graph::Views::Two, store_.get());
+      pictures = view3d::card_pictures(*description, settings.output_width, settings.output_height, resources, layers->cells(), paths_, soft_, true, views == graph::Views::Two, store_.get(),
+                                       [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; });
     if (pictures) std::ranges::transform(pictures->layers.names, std::back_inserter(card_parts), coverage2d::layer_params);
     if (pictures && pictures->drawn) drawn = pictures->drawn->params();
   } catch (const std::exception& e) {
@@ -350,8 +422,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return data.view;
   };
   // How far a moving frame's two views reach past it is known before they are nodes.
-  if (looked_up(*description, roots) && (roots.lit || roots.wide[0]) && registry_->kind(view3d::kShutterLookup) &&
-      view3d::shutter_draws(*description, settings.output_width, settings.output_height)) {
+  if (two && (roots.lit || roots.wide[0])) {
     try {
       data.shutter = std::make_shared<const view3d::ShutterData>(view_of(), true);
       roots.wide = {settings.output_width + 2 * data.shutter->margin, settings.output_height + 2 * data.shutter->margin};
@@ -362,7 +433,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     roots.wide = {};
   }
   try {
-    auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr, passes);
+    auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr, passes, in_world ? &*in_world : nullptr);
     if (!wrong.empty()) return refuse(wrong);
     if (const std::string why = plan_into(*result, std::move(built), *plans_, preset, *registry_); !why.empty()) return refuse(why);
   } catch (const std::invalid_argument& e) {
@@ -373,7 +444,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const auto& nodes = result->graph->nodes();
   const bool in_3d = std::ranges::any_of(
       nodes, [](const auto& n) { return view3d::reads_view(n.kind->id); });
-  const auto light = in_3d ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
+  // An overlay that moves within the shutter is several to the processors, and one submission's passes to the GPU.
+  const bool moving = std::ranges::any_of(description->overlay, [&](const auto& step) { return step->hash != description->overlay[0]->hash; });
+  const auto light = in_3d && !moving ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
   try {
     // A frame's 3D and its shaders read one set, its overlay another, and the loop the two as one.
     std::shared_ptr<const loop::ResidentSet> first;
@@ -382,24 +455,27 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     for (const auto& node : nodes) {
       // Empty until the node's own preparation: a section already published is never built
       // (N5's may still have the input of its front passes laid out, which says which member would draw it).
-      if (node.kind->id == "engine.overlay2d" && !data.overlay && !data.coverage) {
+      if ((node.kind->id == "engine.overlay2d" || node.kind->id == coverage2d::kLayersKind) && !data.overlay && !data.coverage) {
         if (outlines_) {
           const coverage2d::KeepPictures keep{*store_, *pictures_, int(settings.output_width), int(settings.output_height), resources,
                                               room_beside(first.get(), store_->limit())};
-          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, &keep, kept.layers);
+          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, &keep, kept.layers,
+                                                       world.world ? world.world->drawn : nullptr);
         } else {
           data.overlay = overlay2d::FrameData::make(*description);
         }
       }
       if (node.kind->id == coverage2d::kLayerKind && !data.layers) {
         data.layers = kept.data;
-        if (pictures) {
-          auto all = pictures->contents;
+        if (pictures || world.world) {
+          auto all = pictures ? pictures->contents : world.world->contents;
           if (kept.layers) all.insert(all.end(), kept.layers->contents.begin(), kept.layers->contents.end());
-          data.layers = coverage2d::LayerData::make(std::move(all), layers_, paths_, soft_);
+          const std::shared_ptr<const coverage2d::LayerData> laid_out[] = {world.data, kept.data};
+          data.layers = coverage2d::LayerData::make(std::move(all), layers, paths_, soft_, laid_out);
         }
       }
       if (node.kind->id == coverage2d::kCardsKind) data.drawn = pictures->drawn;
+      if (node.kind->id == graph::kWorld2d) data.world = world.world;
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);

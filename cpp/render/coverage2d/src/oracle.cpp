@@ -427,7 +427,7 @@ class Folder {
 WalkPaint walk_paint(const Paint& paint, const Paints& of, int x, int y) {
   const C4 color = colour_at(paint, of, x, y);
   return {color, keep_of(paint, of, color, x, y), paint.blend(),
-          paint.kind() == PAINT_LAYER && color == C4{} ? PixelWalk::kNobody : paint.entity};  // where a layer shows nothing it is not picked
+          (paint.edge || paint.kind() == PAINT_LAYER) && color == C4{} ? PixelWalk::kNobody : paint.entity};  // where a layer or a soft edge shows nothing it is not picked
 }
 
 void step(PixelWalk& walk, uint32_t border, const GroupTable& groups) {
@@ -444,8 +444,9 @@ void step(PixelWalk& walk, uint32_t border, const GroupTable& groups) {
 
 }  // namespace
 
-Y5 pack(const C4& c, const std::array<float, 4>& t) {
-  return pack_units({float(c[0])*0x1p-24f, float(c[1])*0x1p-24f, float(c[2])*0x1p-24f, float(c[3])*0x1p-24f}, t);
+Y5 pack(const C4& c, const std::array<float, 4>& t, bool above) {
+  const float unit = above ? kAboveWhite * 0x1p-24f : 0x1p-24f;
+  return pack_units({float(c[0])*unit, float(c[1])*unit, float(c[2])*unit, float(c[3])*0x1p-24f}, t);
 }
 Y5 pack_units(const std::array<float, 4>& c, const std::array<float, 4>& t) {
   auto pair = [](float a, float b) { return uint32_t(half_bits(a)) | (uint32_t(half_bits(b)) << 16); };
@@ -965,7 +966,7 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
           else walk.area(paint, c.cov, c.bits);
         }
         const size_t pixel = size_t(py) * W + px;
-        out.pixels[pixel] = pack(walk.color(), walk.keep());
+        out.pixels[pixel] = pack(walk.color(), walk.keep(), paints && paints->above);
         out.entity[pixel] = walk.entity();
       }
     if (kn > 0) {
@@ -1027,7 +1028,7 @@ FlatValue composite_solids(Record entries, const Paints& paints) {
     if (e & kEdged || at >= paints.size() || paints[at].kind() != PAINT_SOLID) throw std::invalid_argument("coverage2d: not a solid");
     walk.area(walk_paint(paints[at], paints, 0, 0), 65536, 15);
   }
-  return {pack(walk.color(), walk.keep()), walk.entity()};
+  return {pack(walk.color(), walk.keep(), paints.above), walk.entity()};
 }
 
 namespace {
@@ -1143,7 +1144,7 @@ Overlay replay(Coverage coverage, const Paints& paints) {
   if (coverage.width > 0 && coverage.height > 0) out.pixels.resize(size_t(coverage.width) * size_t(coverage.height));
   out.entity.resize(out.pixels.size());
   walk_record(coverage, paints, false, [&](int x, int y, uint32_t same, const PixelWalk& walk, uint32_t) {
-    const Y5 value = pack(walk.color(), walk.keep());
+    const Y5 value = pack(walk.color(), walk.keep(), paints.above);
     for (; same; same &= same - 1) {
       const size_t pixel = size_t(y) * size_t(coverage.width) + size_t(x + std::countr_zero(same));
       out.pixels[pixel] = value;

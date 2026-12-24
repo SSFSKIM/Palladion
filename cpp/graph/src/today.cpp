@@ -159,12 +159,13 @@ bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
   const scene::Scene3& s3 = *d.scene3;
   if (!roots.two_views || roots.ids || (s3.runs.empty() && s3.cards.empty() && !scene::lit(s3))) return false;
   const std::size_t steps = scene::scene3_steps(d);
-  return steps >= 4 && steps % 4 == 0 && scene::moving_steps(d) > 1 && (d.overlay.size() <= 1 || (d.overlay.size() == steps && steps <= 8));
+  const std::size_t over = d.overlay.size();
+  return (steps == 2 || (steps >= 4 && steps % 4 == 0)) && scene::moving_steps(d) > 1 && (over < 3 || over == 4 || over == 8);
 }
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots,
                         std::span<const LayeredStep> layered, std::span<const Params> pictures, const Params* drawn,
-                        const PassesOf& passes) {
+                        const PassesOf& passes, const WorldInputs* world) {
   GraphBuilder b(registry);
   const scene::View& view = *d.view;
   const scene::Scene3& s3 = *d.scene3;
@@ -257,7 +258,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const std::optional<NodeRef>& n = v.size() == 1 ? v[0] : v[k];
     return n ? Input::of(*n) : Input::absent();
   };
-  const bool agree = (v3.size() == 1 || v3.size() == steps) && (ov.size() <= 1 || ov.size() == steps);
+  const bool agree = pair || ((v3.size() == 1 || v3.size() == steps) && (ov.size() <= 1 || ov.size() == steps));
   if (!agree) {
     BuildResult r;
     r.errors.push_back({"wiring", std::nullopt, "engine.composite", {}, {},
@@ -266,15 +267,37 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     return r;
   }
   std::vector<Input> view_in, overlay_in;
-  for (std::size_t k = 0; k < steps; ++k) {
+  if (pair)
+    for (const auto& n : ov) overlay_in.push_back(n ? Input::of(*n) : Input::absent());
+  for (std::size_t k = 0; k < steps && !pair; ++k) {
     view_in.push_back(at(v3, k));
     overlay_in.push_back(d.overlay.empty() ? Input::absent() : at(ov, k));
   }
+  if (overlay_in.empty()) overlay_in.push_back(Input::absent());
   const Value look = Value::u32(std::uint32_t(view.look));
   NodeRef comp;
-  if (pair && roots.wide[0]) {
-    // The views show the shutter's two halves from their middles (view3d's shutter_step.h, part()); both are lit as in the
-    // middle of the whole, or a thing that takes from both would stand out where a lamp dims.
+  if (!d.world.empty()) {
+    if (!world || has3d || ov.size() > 1) {
+      BuildResult r;
+      r.errors.push_back({"wiring", std::nullopt, kWorld2d, {}, {},
+                          !world ? "layers in the world, and nobody says what they read" : has3d ? "layers in the world beside 3D" : "an overlay that changes in the shutter, over layers in the world"});
+      return r;
+    }
+    const auto kept = [&](std::span<const Params> layers) {
+      std::vector<Input> all;
+      for (const Params& p : layers) all.push_back(Input::of(b.add("engine.layer2d", p)));
+      return all;
+    };
+    std::vector<Input> copies, fresh;
+    if (world->drawn) fresh.push_back(Input::of(b.add("engine.layers2d", *world->drawn, {kept(world->drawn_layers)})));
+    for (const auto& c : world->copies)
+      copies.push_back(Input::of(c.drawn ? b.add(kLens2dDrawn, c.params, {fresh}) : b.add(kLens2d, c.params, {kept(c.layers)})));
+    comp = b.add(kWorld2d, {Value::of(world->hash), Value::f32s(view.background), Value::f32s(view.frame_size)},
+                 {kept(world->layers), std::move(copies), std::move(fresh)});
+    if (!ov.empty() && ov[0]) comp = b.add(kOver2d, {}, {{Input::of(comp)}, {Input::of(*ov[0])}});
+  } else if (pair && roots.wide[0]) {
+    // The views show the shutter's two halves from about their middles (view3d's shutter_step.h, part()); both are lit as
+    // at the step after the whole's middle, or a thing that takes from both would stand out where a lamp dims.
     const std::uint32_t steps = std::uint32_t(steps3), first = view_step(0, steps), second = view_step(1, steps);
     const auto what = [&](std::uint32_t step) { return Params{Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(roots.wide[0]), Value::u32(roots.wide[1])}; };
     First taken;
@@ -298,7 +321,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     };
     // All of the first view; by what it shows the second one, in the tiles where it is wanted.
     Params all = what(steps);
-    all.push_back(Value::u32(ov.size() > 1 ? steps : 0));
+    all.push_back(Value::u32(ov.size() > 1 ? std::uint32_t(ov.size()) : 0));
     const NodeRef one = b.add("engine.surfaces.wide", what(first), {surfaces, {}});
     const Input light = lit(one, first, &taken);
     layer(light, first, {});
@@ -310,11 +333,11 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const NodeRef under = b.add("engine.surfaces.under.wide", what(first), {surfaces, {motion}, {need}});
     const Input below = lit(under, first);
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
-                 {surfaces, {need, motion}, {light, later, below}, {Input::of(under)}, ov.size() > 1 ? overlay_in : std::vector<Input>{overlay_in[0]}, std::move(glass)});
+                 {surfaces, {need, motion}, {light, later, below}, {Input::of(under)}, std::move(overlay_in), std::move(glass)});
   } else if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),
                                     Value::of(s3.hash), Value::u32(std::uint32_t(steps3))},
-                 {surfaces, ov.size() > 1 ? overlay_in : std::vector<Input>{overlay_in[0]}, cards});
+                 {surfaces, std::move(overlay_in), cards});
   } else {
     comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size), look},
                  {std::move(view_in), std::move(overlay_in)});

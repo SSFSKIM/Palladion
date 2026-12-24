@@ -450,7 +450,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
 #else
   if (complex) sc=meanOf(fr);
 #endif
-  uint4 y5=packY5(sc,tr);
+  uint4 y5=recordOf(sc,tr);
   if (g.fault!=0u && touched && all(p==uint2(0u))) {
     if (g.fault==1u) return;
     y5.x ^= 4u;  // more than the one unit that the comparison allows KosmicKrisp

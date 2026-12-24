@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <exception>
 #include <future>
 #include <mutex>
 #include <utility>
@@ -323,7 +324,7 @@ class LoopChunks final : public ChunkPath {
     source::FilmSource::With with;
     with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
     with.roots = {{kind}, false, false, by_.drawing.two_views};
-    with.kept = g_.overlay;
+    with.kept = g_.overlay, with.whose = by.kept;
     return {std::make_shared<source::FilmSource>(std::move(with)), {}, {}};
   }
   // One more, a shot of its own, or a passage with the shots whose pictures it shows; the film's positions now.

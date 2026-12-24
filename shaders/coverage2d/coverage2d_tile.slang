@@ -552,7 +552,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
 #else
   if (touching >= 2u) colour = meanOf(fragments);
 #endif
-  uint4 y5 = packY5(colour,keep);
+  uint4 y5 = recordOf(colour,keep);
   if (g.fault != 0u && edges && all(p == uint2(0u))) {
     if (g.fault == 1u) return;
     y5.x ^= 4u;  // more than the one unit that the comparison allows KosmicKrisp

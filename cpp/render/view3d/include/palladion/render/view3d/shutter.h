@@ -67,6 +67,9 @@ struct ShutterData {
   std::vector<DrawMotion> motions[2];
   std::vector<std::uint32_t> changing;  // the draws whose shape changes, ascending: their motion is drawn (shape.slang)
   std::vector<DrawEnds> ends[2];        // theirs
+  /// Of a frame with a step in the middle of its shutter (scene::with_middle), for one view there: `margin` is what that view
+  /// needs, `ends` its own alone, and its draws' ways are these poses and not `motions`. They are in px of the frame.
+  Poses poses;
 };
 
 /// The same picture from two views that other nodes draw and light, so that light which depends on what is in its way can be
@@ -103,7 +106,8 @@ struct ShutterData {
 /// light and then, or not at all, the light of the layer under the first; that layer's surfaces; the overlays, as
 /// engine.shutter has them; and the two views' engine.shutter.glass, or none.
 /// Known: the light of a surface is its mean over the shutter and goes with it (rays/shadows). Where something passes under a
-/// shadow that stands still, the shadow's edge is drawn out by as much as the thing moves, where the steps have it sharp.
+/// shadow that stands still, the shadow's edge is drawn out by as much as the thing moves, where the steps have it sharp: at 180
+/// degrees by half of its way from one frame to the next, 16 px at 1080p for what crosses the picture in two seconds.
 inline constexpr const char *kShutterNeed = "engine.shutter.need", *kShutterMotion = "engine.shutter.motion", *kShutterLookup = "engine.shutter.lookup", *kShutterGlass = "engine.shutter.glass";
 inline constexpr char kGlassForm[] = "shutter_glass.v1";
 enum ShutterGlassComponent : std::uint32_t { GlassLight, GlassDisplay, GlassNear, GlassTiles, GlassOw, GlassS, GlassEdge, GlassStore };

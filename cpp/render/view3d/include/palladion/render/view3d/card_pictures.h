@@ -3,7 +3,9 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "palladion/render/coverage2d/drawn_cards.h"
@@ -67,11 +69,13 @@ struct CardPictures {
 //
 // `shutter`: for a frame that engine.shutter makes; without it only one whose 3D is the same throughout has them. That
 // node lays what is drawn from paths, and transparent surfaces, as one sheet among the pictures, so a card between two of
-// those, or that goes through one, is drawn from its paths too. `store` tells where the surfaces are; without it they may be
-// anywhere.
+// those, or that goes through one, is drawn from its paths too. `store` tells where the meshes are, and `about` where a
+// surface given as a formula lies about at a step, in its own space, its least and then its greatest; without them they
+// may be anywhere.
+using FormulaBox = std::function<std::optional<std::array<float, 6>>(const scene::Kernel&, std::uint32_t step)>;
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
                                                   const coverage2d::CpuResources&, const std::shared_ptr<coverage2d::LayerCells>&,
                                                   std::shared_ptr<coverage2d::bin::PathStore> = {}, std::shared_ptr<coverage2d::SoftStore> = {}, bool ordered = true,
-                                                  bool shutter = false, loop::ResidentStore* store = nullptr);
+                                                  bool shutter = false, loop::ResidentStore* store = nullptr, const FormulaBox& about = {});
 
 }  // namespace palladion::render::view3d

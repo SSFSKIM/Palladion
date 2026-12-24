@@ -28,6 +28,12 @@ struct Placed {
   double depth = 0;  // everywhere on it
   bool parallel = false, seen = false;  // to the picture; between the near and the far plane
 };
+Affine to_pixels(const std::array<double, 16>& m, U width, U height) {
+  const double w = m[15];
+  return {m[0] / w * .5 * width, m[1] / w * -.5 * height, m[4] / w * .5 * width, m[5] / w * -.5 * height,
+          (m[12] / w * .5 + .5) * width, (.5 - m[13] / w * .5) * height};
+}
+bool between_planes(const std::array<double, 16>& m) { return m[15] > 0 && m[14] >= 0 && m[14] <= m[15] && m[0] * m[5] != m[1] * m[4]; }
 Placed placed(const scene::FrameDescription& d, U card, U step, U width, U height) {
   const auto m = card_clip(d, card, width, height, step);
   const double w = m[15];
@@ -44,15 +50,20 @@ Placed placed(const scene::FrameDescription& d, U card, U step, U width, U heigh
   }
   p.parallel = true;
   p.depth = m[14] / w;
-  p.seen = w > 0 && p.depth >= 0 && p.depth <= 1 && m[0] * m[5] != m[1] * m[4];
-  p.to = {m[0] / w * .5 * width, m[1] / w * -.5 * height, m[4] / w * .5 * width, m[5] / w * -.5 * height,
-          (m[12] / w * .5 + .5) * width, (.5 - m[13] / w * .5) * height};
+  p.seen = between_planes(m);
+  p.to = to_pixels(m, width, height);
   return p;
 }
 // The place at a moment of the shutter, 0 to 1. Step s stands at (s + 1/2) / steps; before the first and after the last it
-// goes on as between the two there.
-Affine at_moment(std::span<const Placed> steps, double moment) {
+// goes on as between the two there. A frame described at two moments says itself where the card is at any other, which may
+// be behind the camera, or nearer or farther than it sees: then nothing.
+std::optional<Affine> at_moment(const scene::FrameDescription& d, U card, std::span<const Placed> steps, double moment, U width, U height) {
   if (steps.size() < 2) return steps[0].to;
+  if (steps.size() == 2) {
+    const auto m = card_clip_at(d, card, width, height, 16 * moment);
+    if (!between_planes(m)) return std::nullopt;
+    return to_pixels(m, width, height);
+  }
   const double at = moment * double(steps.size()) - .5;
   const std::size_t from = std::min(std::size_t(std::max(at, 0.)), steps.size() - 2);
   Affine out;
@@ -300,24 +311,28 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
     }
     const Affine& to = at[c][seen_at[0]].to;
     std::vector<Affine> moments;  // and then the shutter's first and its last, as moment_cards.slang goes on to them
-    for (U k = 0; shutter && k < CardPictures::kMoments; ++k) moments.push_back(at_moment(at[c], (k + .5) / CardPictures::kMoments));
-    if (shutter)
+    bool seen = std::ranges::all_of(at[c], &Placed::seen);
+    for (U k = 0; shutter && seen && k < CardPictures::kMoments; ++k) {
+      const auto m = at_moment(d, c, at[c], (k + .5) / CardPictures::kMoments, width, height);
+      seen = m.has_value();
+      moments.push_back(m.value_or(to));
+    }
+    if (shutter && seen)
       for (const auto& [end, before] : {std::pair<std::size_t, std::size_t>{0, 1}, {CardPictures::kMoments - 1, CardPictures::kMoments - 2}}) {
         Affine m;
         for (std::size_t a = 0; a < 6; ++a) m[a] = 1.5 * moments[end][a] - .5 * moments[before][a];
         moments.push_back(m);
       }
     const bool moves = std::ranges::any_of(moments, [&](const Affine& m) { return m != to; });
-    const auto reach = std::ranges::all_of(at[c], &Placed::seen) ? reach_of(to, moments, width, height) : std::nullopt;
+    const auto reach = seen ? reach_of(to, moments, width, height) : std::nullopt;
     if (!reach) continue;
     auto content = std::make_shared<scene::PictureContent>();
     content->draws = card.content->draws, content->hash = card.content->hash;
     const auto box = cells->box(*content, resources);
     CardPictures::Card o;
     // One that shrinks to less than two thirds within the shutter would need more cells than are drawn for a pixel.
-    const bool upright = std::ranges::all_of(at[c], [&](const Placed& p) {
-      return std::fabs(p.to[1]) + std::fabs(p.to[2]) == 0 && std::max(to[0] / p.to[0], to[3] / p.to[3]) < 1.5;
-    });
+    const bool upright = std::ranges::all_of(at[c], [&](const Placed& p) { return std::fabs(p.to[1]) + std::fabs(p.to[2]) == 0; }) &&
+                         std::ranges::all_of(moments, [&](const Affine& m) { return std::min(m[0] / to[0], m[3] / to[3]) > 1 / 1.5; });
     if (!box) {
       o = read_drawn({}, to, {}, 0);
     } else if (!card.still && upright) {
@@ -375,7 +390,8 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
 
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription& d, U width, U height, const coverage2d::CpuResources& resources,
                                                   const std::shared_ptr<coverage2d::LayerCells>& cells, std::shared_ptr<coverage2d::bin::PathStore> paths,
-                                                  std::shared_ptr<coverage2d::SoftStore> soft, bool ordered, bool shutter, loop::ResidentStore* store) {
+                                                  std::shared_ptr<coverage2d::SoftStore> soft, bool ordered, bool shutter, loop::ResidentStore* store,
+                                                  const FormulaBox& about) {
   if (!d.scene3 || d.scene3->cards.empty() || (!shutter && scene::scene3_steps(d) != 1)) return nullptr;
   Barred barred;
   auto out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred);
@@ -386,10 +402,23 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
     std::vector<Extent> sheet;
     std::vector<ir::Hash> meshes;
     std::vector<U> of_meshes;
+    // Where a surface given as a formula lies is known about, or it may lie anywhere.
+    const auto formula = [&](U draw, const scene::Draw3& t) {
+      Extent all{{INFINITY, INFINITY}, {-INFINITY, -INFINITY}, 1, 0};
+      for (const U step : steps) {
+        const auto box = about && t.kind == scene::Draw3::Kind::Kernel ? about(t.kernel, step) : std::nullopt;
+        if (!box) return void(sheet.emplace_back());
+        const auto& b = *box;
+        const Extent one = extent_of({{b[0], b[1], b[2]}, {b[3], b[4], b[5]}}, {step, step}, width, height, [&](U s) { return draw_clip(d, draw, width, height, s); });
+        for (std::size_t a = 0; a < 2; ++a) all.lo[a] = std::min(all.lo[a], one.lo[a]), all.hi[a] = std::max(all.hi[a], one.hi[a]);
+        all.far = std::min(all.far, one.far), all.near = std::max(all.near, one.near);
+      }
+      sheet.push_back(all);
+    };
     d.scene3->each_draw([&](U draw, const scene::Draw3& t) {
       if (!t.translucent) return;
       if (t.kind == scene::Draw3::Kind::Mesh && store) meshes.push_back(t.mesh), of_meshes.push_back(draw);
-      else sheet.emplace_back();  // where a surface given as a formula lies, only the device knows
+      else formula(draw, t);
     });
     if (!meshes.empty()) {
       const auto set = resident_meshes(*store, std::move(meshes), resources);

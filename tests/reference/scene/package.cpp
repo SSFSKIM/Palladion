@@ -1,0 +1,743 @@
+#include "package.h"
+
+#include <atomic>
+#include <stdexcept>
+#include <thread>
+
+#include "palladion/eval/expr_program.h"
+#include "palladion/reference/overlay.h"
+#include "palladion/reference/scene_picture.h"
+
+namespace palladion::reference::scene {
+namespace {
+
+using schema::PropertyId;
+using Drawing = reference::Picture;  // of 2D; the other Picture is what a frame comes to
+
+Vec vec(const std::array<double, 4>& p) { return {p[0], p[1], p[2]}; }
+Vec vec(const schema::Vec3* v) { return v ? Vec{v->x(), v->y(), v->z()} : Vec{}; }
+
+bool rigid(const Place& p) {
+  const auto near = [](double a, double b) { return std::fabs(a - b) < 1e-9; };
+  return near(dot(p.x, p.x), 1) && near(dot(p.y, p.y), 1) && near(dot(p.z, p.z), 1) && near(dot(p.x, p.y), 0) &&
+         near(dot(p.y, p.z), 0) && near(dot(p.z, p.x), 0) && p.determinant() > 0;
+}
+
+std::string name_of(const schema::Node& n, std::size_t index) {
+  std::string s = n.key() ? n.key()->str() : n.label() ? n.label()->str() : n.type_name() ? n.type_name()->str() : "";
+  return s.empty() ? "node " + std::to_string(index) : s;
+}
+
+/// A ParametricSurface as its expressions give it, in binary64 (Param 0 = u, Param 1 = v).
+class Expression : public Formula {
+ public:
+  Expression(eval::Program program, double time, const std::vector<double>& reads, std::array<double, 4> domain, int value)
+      : program_(std::move(program)), time_(time), reads_(reads), domain_(domain), value_(value) {}
+
+  std::array<Vec, 3> moves(double u, double v) const override {
+    const auto d = duals(u, v);
+    return {d[0], d[1], d[2]};
+  }
+  At at(double u, double v) const override {
+    const auto d = duals(u, v);
+    Vec n = cross(d[1], d[2]);
+    // A pole, where one of the two directions has no length: its limit from inside the domain.
+    for (double step = 1e-7; step < 1e-2 && !(dot(n, n) > 1e-24 * std::pow(dot(d[1], d[1]) + dot(d[2], d[2]), 2)); step *= 10) {
+      const auto in = duals(u + (0.5 * (domain_[0] + domain_[1]) - u) * step, v + (0.5 * (domain_[2] + domain_[3]) - v) * step);
+      n = cross(in[1], in[2]);
+      n = n / std::max(length(n), 1e-300);
+    }
+    // Its front is where S_u × S_v points.
+    return {d[0], n / length(n), value_ < 0 ? 0 : value_ < 3 ? d[0][value_] : d[3].x};
+  }
+  bool has(double u, double v) const override {
+    const auto in = [](double x, double a, double b) { return x >= std::min(a, b) && x <= std::max(a, b); };
+    return in(u, domain_[0], domain_[1]) && in(v, domain_[2], domain_[3]);
+  }
+
+ private:
+  std::array<Vec, 4> duals(double u, double v) const {
+    const std::array<double, 2> params{u, v};
+    std::array<eval::Dual, 4> out;
+    program_.evaluate({.time = time_, .params = params, .reads = reads_}, std::span<eval::Dual>(out.data(), program_.output_count()));
+    return {Vec{out[0].v, out[1].v, out[2].v}, Vec{out[0].d[0], out[1].d[0], out[2].d[0]}, Vec{out[0].d[1], out[1].d[1], out[2].d[1]}, Vec{out[3].v, 0, 0}};
+  }
+  eval::Program program_;
+  double time_;
+  std::vector<double> reads_;
+  std::array<double, 4> domain_;
+  int value_;  // 0 to 2 a coordinate, 3 the fourth output, -1 none
+};
+
+template <class F>
+void each(std::size_t n, int threads, F&& f) {
+  std::atomic<std::size_t> next = 0;
+  std::vector<std::jthread> pool;
+  for (int i = 0; i < std::max(1, threads); ++i)
+    pool.emplace_back([&] {
+      for (std::size_t k; (k = next++) < n;) f(k);
+    });
+}
+
+/// Where a formula is cut: its lines of constant u and of constant v, as shares of their ranges from 0 to 1.
+struct Cells {
+  std::vector<double> u, v;
+};
+std::vector<double> even(std::size_t cells) {
+  std::vector<double> at;
+  for (std::size_t i = 0; i <= cells; ++i) at.push_back(double(i) / double(cells));
+  return at;
+}
+/// The same with each cell in `parts` where `cut` says so.
+template <class F>
+std::vector<double> finer(const std::vector<double>& at, std::size_t parts, F&& cut) {
+  std::vector<double> out{at[0]};
+  for (std::size_t i = 1; i < at.size(); ++i) {
+    for (std::size_t k = 1; cut(i - 1) && k < parts; ++k) out.push_back(at[i - 1] + (at[i] - at[i - 1]) * double(k) / double(parts));
+    out.push_back(at[i]);
+  }
+  return out;
+}
+
+/// How far, in pixels, the straight sides and the middles of a formula's cells lie from it.
+struct Departure {
+  std::vector<double> u, v;  // the most of those between two lines of u, and of v, by the direction that is to be cut finer
+  double most() const { return std::max(*std::max_element(u.begin(), u.end()), *std::max_element(v.begin(), v.end())); }
+};
+/// A cell in which it ends (a point is not finite, another is) lies as far off as it is large.
+Departure departure(const schema::ParametricSurface& s, const Formula& formula, const Place& place, const Camera& camera,
+                                const Choices& choices, const Cells& cells) {
+  const double u0 = s.u_min(), du = s.u_max() - s.u_min(), v0 = s.v_min(), dv = s.v_max() - s.v_min();
+  const auto point = [&](double i, double j) { return place.point(formula.moves(u0 + du * i, v0 + dv * j)[0]); };
+  const std::size_t nu = cells.u.size() - 1, nv = cells.v.size() - 1;
+  const auto pixels = [&](const Vec& p) {  // of a metre at p
+    const double depth = std::max(camera.near, dot(camera.place.at - p, camera.place.z));
+    return choices.height / (camera.height * (camera.perspective ? depth : 1));
+  };
+  std::vector<std::vector<double>> by_u(nv);  // of each row, by column
+  Departure out{.v = std::vector<double>(nv, 0)};
+  each(nv, choices.threads, [&](std::size_t j) {
+    std::vector<double>& off = by_u[j];
+    off.assign(nu, 0);
+    for (std::size_t i = 0; i < nu; ++i) {
+      const double x = cells.u[i], y = cells.v[j], x1 = cells.u[i + 1], y1 = cells.v[j + 1];
+      const Vec a = point(x, y), b = point(x1, y), c = point(x1, y1), d = point(x, y1);
+      const int there = finite(a) + finite(b) + finite(c) + finite(d);
+      if (there < 4) {
+        Vec some;
+        double size = 0;
+        for (const Vec* p : {&a, &b, &c, &d})
+          if (finite(*p)) some = *p;
+        for (const Vec* p : {&a, &b, &c, &d})
+          if (finite(*p)) size = std::max(size, length(*p - some));
+        if (there == 1) {  // about, by how it moves from its one corner
+          const auto moves = finite(a) ? formula.moves(u0 + du * x, v0 + dv * y) : finite(b) ? formula.moves(u0 + du * x1, v0 + dv * y)
+                             : finite(c) ? formula.moves(u0 + du * x1, v0 + dv * y1) : formula.moves(u0 + du * x, v0 + dv * y1);
+          for (const double way : {length(place.direction(moves[1])) * std::fabs(du) * (x1 - x), length(place.direction(moves[2])) * std::fabs(dv) * (y1 - y)})
+            if (std::isfinite(way)) size = std::max(size, way);
+        }
+        if (there && std::isfinite(size)) off[i] = std::max(off[i], size * pixels(some)), out.v[j] = std::max(out.v[j], size * pixels(some));
+        continue;
+      }
+      // Not at the middle alone, about which a bend may be even on both sides.
+      const auto departs = [&](const Vec& p, const Vec& q, double pi, double pj, double qi, double qj) {
+        double most = 0;
+        for (const double f : {0.5, 0.21, 0.68}) {
+          const Vec m = point(pi + (qi - pi) * f, pj + (qj - pj) * f), e = m - (p * (1 - f) + q * f);
+          most = std::max(most, finite(e) ? length(e) * pixels(m) : length(p - q) * pixels(p));  // or it has a hole here
+        }
+        return most;
+      };
+      const double middle = departs(a, c, x, y, x1, y1), along_u = departs(a, b, x, y, x1, y), along_v = departs(a, d, x, y, x, y1);
+      off[i] = std::max({off[i], along_u, along_u >= along_v ? middle : 0}), out.v[j] = std::max({out.v[j], along_v, along_v >= along_u ? middle : 0});
+    }
+  });
+  out.u.assign(nu, 0);
+  for (const std::vector<double>& row : by_u)
+    for (std::size_t i = 0; i < nu; ++i) out.u[i] = std::max(out.u[i], row[i]);
+  return out;
+}
+
+/// A formula's triangles, close enough that none lies `kDeparture` of a pixel from it, or the package's grid. Returns how
+/// far they do lie, in pixels, and in `cells` where it was cut.
+constexpr double kDeparture = 0.01;
+double take_formula(const schema::ParametricSurface& s, const Place& place, const Camera& camera, const Choices& choices, Cells& cells, Shape& body) {
+  constexpr std::size_t kMost = std::size_t(1) << 22;  // corners
+  // At least twice as fine as the engine's grid, on which a formula may be even.
+  const std::size_t times = choices.grid ? 1 : 2;
+  cells = {even((std::max(2u, s.u_samples()) - 1) * times), even((std::max(2u, s.v_samples()) - 1) * times)};
+  double worst = 0;
+  int rounds = 0;
+  for (bool last = choices.grid;;) {
+    const Departure off = departure(s, *body.formula, place, camera, choices, cells);
+    worst = off.most();
+    if (last) break;
+    // Only where it is needed: a formula that ends round, as a square root does, asks for ever more there and nowhere else.
+    Cells next{finer(cells.u, 2, [&](std::size_t i) { return off.u[i] > kDeparture; }), finer(cells.v, 2, [&](std::size_t j) { return off.v[j] > kDeparture; })};
+    if (worst <= kDeparture || next.u.size() * next.v.size() > kMost || ++rounds == 40) {
+      if (choices.finer == 1) break;
+      const auto all = [](std::size_t) { return true; };
+      cells = {finer(cells.u, std::size_t(choices.finer), all), finer(cells.v, std::size_t(choices.finer), all)}, last = true;
+      continue;
+    }
+    cells = std::move(next);
+  }
+  const std::size_t nu = cells.u.size() - 1, nv = cells.v.size() - 1;
+  const double u0 = s.u_min(), du = s.u_max() - s.u_min(), v0 = s.v_min(), dv = s.v_max() - s.v_min();
+  const std::size_t row = nu + 1;
+  body.points.resize(row * (nv + 1)), body.places.resize(body.points.size());
+  if (choices.grid) body.normals.resize(body.points.size()), body.values.resize(body.points.size());
+  each(nv + 1, choices.threads, [&](std::size_t j) {
+    for (std::size_t i = 0; i <= nu; ++i) {
+      const double u = u0 + du * cells.u[i], v = v0 + dv * cells.v[j];
+      const std::size_t k = j * row + i;
+      body.places[k] = {u, v};
+      const Formula::At at = body.formula->at(u, v);
+      body.points[k] = at.point;
+      if (choices.grid) body.normals[k] = finite(at.normal) ? at.normal : Vec{}, body.values[k] = at.value;
+    }
+  });
+  const bool turned = [&] {  // corners run counter-clockwise from the front, which is S_u × S_v's side
+    return (du < 0) != (dv < 0);
+  }();
+  const auto add = [&](std::size_t a, std::size_t b, std::size_t c) {
+    if (finite(body.points[a]) && finite(body.points[b]) && finite(body.points[c]))
+      body.triangles.push_back({std::uint32_t(a), std::uint32_t(turned ? c : b), std::uint32_t(turned ? b : c)});
+  };
+  for (std::size_t j = 0; j < nv; ++j)
+    for (std::size_t i = 0; i < nu; ++i) {
+      const std::size_t a = j * row + i;
+      add(a, a + 1, a + row + 1), add(a, a + row + 1, a + row);
+    }
+  for (Vec& p : body.points)
+    if (!finite(p)) p = {};  // no triangle has it
+  body.domain = {s.u_min(), s.u_max(), s.v_min(), s.v_max()};
+  if (choices.grid) {  // what images need of the formula, by corner
+    for (const auto& [u, v] : body.places) {
+      const Vec along = body.formula->moves(u, v)[1] * du;
+      body.uvs[0].push_back({(u - u0) / du, (v - v0) / dv}), body.tangents.push_back(finite(along) ? along : Vec{}), body.turns.push_back(turned ? -1 : 1);
+    }
+    body.formula.reset(), body.places.clear();
+  }
+  return worst;
+}
+
+std::shared_ptr<Shape> shape_of(const schema::MeshData& mesh) {
+  auto shape = std::make_shared<Shape>();
+  const auto threes = [](const auto* v, std::vector<Vec>& out) {
+    if (v)
+      for (std::uint32_t i = 0; i + 2 < v->size(); i += 3) out.push_back({double((*v)[i]), double((*v)[i + 1]), double((*v)[i + 2])});
+  };
+  const auto twos = [](const auto* v, std::vector<std::array<double, 2>>& out) {
+    if (v)
+      for (std::uint32_t i = 0; i + 1 < v->size(); i += 2) out.push_back({(*v)[i], (*v)[i + 1]});
+  };
+  twos(mesh.uvs(), shape->uvs[0]), twos(mesh.uvs2(), shape->uvs[1]);
+  if (const auto* t = mesh.tangents())
+    for (std::uint32_t i = 0; i + 3 < t->size(); i += 4) shape->tangents.push_back({(*t)[i], (*t)[i + 1], (*t)[i + 2]}), shape->turns.push_back((*t)[i + 3]);
+  threes(mesh.positions(), shape->points), threes(mesh.normals(), shape->normals);
+  if (const auto* c = mesh.colors()) {
+    const std::uint32_t each = c->size() == shape->points.size() * 4 ? 4 : 3;
+    for (std::uint32_t i = 0; i + each - 1 < c->size(); i += each) {
+      shape->colors.push_back({(*c)[i], (*c)[i + 1], (*c)[i + 2]});
+      if (each == 4) shape->alphas.push_back((*c)[i + 3]);
+    }
+  }
+  if (const auto* t = mesh.indices())
+    for (std::uint32_t i = 0; i + 2 < t->size(); i += 3) shape->triangles.push_back({(*t)[i], (*t)[i + 1], (*t)[i + 2]});
+  return shape;
+}
+
+template <class Kept>
+SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint& paint, Kept&& kept, const eval::SceneEvaluator& evaluator) {
+  if (paint.kind != eval::EvaluatedPaint::Kind::Image) throw Refused("an image pressed to a line on a surface");
+  SurfaceImage out{.place = paint.place, .set = map.uv_set(), .nearest = paint.pixelated, .alpha = map.alpha(), .strength = map.strength()};
+  using Kind = SurfaceImage::Kind;
+  switch (map.kind()) {
+    case schema::SurfaceMapKind::Color: out.kind = Kind::Color; break;
+    case schema::SurfaceMapKind::MetalRoughness: out.kind = Kind::MetalRoughness; break;
+    case schema::SurfaceMapKind::Normal: out.kind = Kind::Normal; break;
+    case schema::SurfaceMapKind::Occlusion: out.kind = Kind::Occlusion; break;
+    case schema::SurfaceMapKind::Emission: out.kind = Kind::Emission; break;
+    case schema::SurfaceMapKind::Cut: out.kind = Kind::Cut; break;
+    default: throw Refused("an image of a kind this renderer does not know");
+  }
+  const auto wrap = [](schema::Spread s) {
+    return s == schema::Spread::Pad ? SurfaceImage::Wrap::Pad : s == schema::Spread::Reflect ? SurfaceImage::Wrap::Reflect : SurfaceImage::Wrap::Repeat;
+  };
+  out.wrap_u = wrap(paint.wrap_u), out.wrap_v = wrap(paint.wrap_v);
+  std::shared_ptr<const Image>& image = kept(paint.image);
+  if (!image) {
+    const auto bytes = evaluator.resource(paint.image);
+    if (!bytes) throw std::runtime_error("an image the package does not hold");
+    const schema::ImageData& data = *flatbuffers::GetRoot<schema::ImageData>(bytes->data());
+    if (!data.pixels()) throw Refused("a picture of numbers on a surface");
+    image = std::make_shared<const Image>(Image{data.width(), data.height(), {data.pixels()->begin(), data.pixels()->end()}});
+  }
+  out.image = image;
+  return out;
+}
+
+Palette palette_of(const schema::ColorBy& by, double share, const schema::ScenePackage& package, std::uint32_t node) {
+  Palette p{.low = by.low(), .high = by.high(), .share = std::clamp(share, 0.0, 1.0)};
+  switch (by.interpolation()) {
+    case schema::Interpolation::Encoded: p.space = Palette::Space::Encoded; break;
+    case schema::Interpolation::Linear: p.space = Palette::Space::Linear; break;
+    case schema::Interpolation::OkLab: p.space = Palette::Space::OkLab; break;
+  }
+  for (const schema::PaletteStop* s : *by.palette()) p.stops.push_back({s->place(), {s->color().x(), s->color().y(), s->color().z()}});
+  if (by.automatic()) {
+    const schema::ColorRange* found = nullptr;
+    if (package.baked() && package.baked()->color_ranges())
+      for (const schema::ColorRange* r : *package.baked()->color_ranges())
+        if (r->node() == node) found = r;
+    if (!found) throw std::runtime_error("an automatic colour range that the package does not hold");
+    p.low = found->low(), p.high = found->high();
+  }
+  return p;
+}
+
+/// A view's overlay. The threads are for what is found of it once.
+class Laid : public Over {
+ public:
+  Laid(Drawing picture, int threads) : overlay_(std::move(picture), {.tolerance_codes = 0.05, .threads = threads}), image_(overlay_.draw(Ground::Nothing)) {
+    overlay_.nothing(0, 0);
+  }
+  const Drawing& picture() const { return overlay_.picture(); }
+  Paint mean(int x, int y) const override {
+    const double* v = &image_.rgba[at(x, y)];
+    return {{v[0], v[1], v[2]}, v[3] > 1 - 1e-9 ? 1 : v[3]};
+  }
+  double error(int x, int y) const override {
+    const float* e = &image_.error[at(x, y)];
+    return double(std::max({e[0], e[1], e[2]}) + e[3]);
+  }
+  double alpha(double x, double y) const override { return overlay_.alpha(x, y); }
+
+ private:
+  std::size_t at(int x, int y) const { return (std::size_t(y) * std::size_t(image_.width) + std::size_t(x)) * 4; }
+  Overlay overlay_;
+  OverlayImage image_;
+};
+
+/// A card's picture, by the card's own coordinates.
+class Drawn : public Sheet {
+ public:
+  Drawn(Drawing picture, P2 origin, double scale, int threads) : overlay_(std::move(picture), {.threads = threads}), origin_(origin), scale_(scale) {
+    overlay_.nothing(0, 0);
+  }
+  bool is(const Drawing& picture, P2 origin, double scale) const { return origin == origin_ && scale == scale_ && picture == overlay_.picture(); }
+  Paint at(double x, double y) const override {
+    const Rgba c = overlay_.at(origin_.x + scale_ * x, origin_.y - scale_ * y);
+    return {{c.r, c.g, c.b}, c.a};
+  }
+
+ private:
+  Overlay overlay_;
+  P2 origin_;
+  double scale_;
+};
+
+/// How large a card is seen where it is seen largest: pixels to one of its units. 0: it is not in front of the camera.
+double seen_scale(const reference::Card& card, const Place& place, const Camera& camera, const Choices& choices) {
+  const auto along = [&](std::size_t k, double f) {
+    const double from = (k ? -1 : 1) * (card.box[k] - (k ? card.origin.y : card.origin.x)), to = (k ? -1 : 1) * (card.box[k + 2] - (k ? card.origin.y : card.origin.x));
+    return (from + (to - from) * f) / card.pixels_per_unit;
+  };
+  const double unit = std::max(length(place.x), length(place.y));
+  double in_view = 0, in_front = 0;
+  constexpr int kAcross = 32;
+  for (int i = 0; i <= kAcross; ++i)
+    for (int j = 0; j <= kAcross; ++j) {
+      const Vec to = place.point({along(0, double(i) / kAcross), along(1, double(j) / kAcross), 0}) - camera.place.at;
+      const double depth = -dot(to, camera.place.z), size = camera.height * (camera.perspective ? depth : 1) / 2;
+      if (!(depth >= camera.near) || !(size > 0)) continue;
+      const double pixels = unit * choices.height / (2 * size);
+      in_front = std::max(in_front, pixels);
+      if (std::fabs(dot(to, camera.place.y) + 2 * size * camera.shift[1]) <= 1.1 * size &&
+          std::fabs(dot(to, camera.place.x) + 2 * size * camera.shift[0]) <= 1.1 * size * choices.width / choices.height)
+        in_view = std::max(in_view, pixels);
+    }
+  return in_view > 0 ? in_view : in_front;
+}
+
+/// Each draw of a picture in a picture of its own.
+std::vector<Drawing> parted(const Drawing& whole) {
+  if (whole.groups.size() > 1) throw Refused("groups on a card lit path by path");
+  std::vector<Drawing> out;
+  for (Draw d : whole.draws) {
+    Drawing one{.width = whole.width, .height = whole.height, .background = whole.background};
+    const auto take = [&](std::uint32_t& region) { one.regions.push_back(whole.regions[region]), region = std::uint32_t(one.regions.size() - 1); };
+    take(d.region);
+    for (std::uint32_t& c : d.clips) take(c);
+    one.draws = {std::move(d)};
+    out.push_back(std::move(one));
+  }
+  return out;
+}
+
+/// The lowest x and y and the highest that a picture's shapes may cover, no more than `whole`.
+std::array<double, 4> reach_of(const Drawing& picture, const std::array<double, 4>& whole) {
+  std::array<double, 4> box{1e300, 1e300, -1e300, -1e300};
+  for (const Draw& d : picture.draws) {
+    const Region& r = picture.regions[d.region];
+    const double grow = r.stroke ? r.half_width * std::max(1.5, r.miter_limit) : 0;  // a miter's tip, a square cap's corner
+    const auto take = [&](P2 p) {
+      box = {std::min(box[0], p.x - grow), std::min(box[1], p.y - grow), std::max(box[2], p.x + grow), std::max(box[3], p.y + grow)};
+    };
+    for (const Contour& c : r.contours) {
+      take(c.start);
+      for (const Segment& s : c.segments)
+        for (int k = 0; k < s.degree; ++k) take(s.p[std::size_t(k)]);
+    }
+  }
+  return {std::max(box[0], whole[0]), std::max(box[1], whole[1]), std::min(box[2], whole[2]), std::min(box[3], whole[3])};
+}
+
+}  // namespace
+
+const std::map<std::string, std::string>& may_leave_out() {
+  static const std::map<std::string, std::string> kinds = {
+      {"overlay", "2D over the 3D view"},
+      {"card", "2D in the world"},
+      {"mirrored-card", "with --mirror neighbours: 2D in the world as surfaces mirror it"},
+      {"curve-in-space", "lines in the world that face the viewer"},
+      {"surface-lines", "surfaces with lines of constant u and v"},
+      {"frame-effect", "shaders over the whole frame"},
+  };
+  return kinds;
+}
+
+namespace {
+bool draws_flat(schema::NodeKind k) {
+  return k == schema::NodeKind::Path2D || k == schema::NodeKind::Text || k == schema::NodeKind::Equation || k == schema::NodeKind::Glyph;
+}
+/// Of what draws in 2D.
+bool shows_ink(const eval::EvaluatedNode& e) {
+  return e.visible && e.geometry.kind != eval::NodeGeometry::Kind::None && eval::opacity_shows(e.opacity) &&
+         (e.paints || eval::fill_shows(e[PropertyId::FillOpacity][0]) || eval::stroke_shows(eval::stroke_width(e), e[PropertyId::StrokeOpacity][0]));
+}
+}  // namespace
+
+bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> times) {
+  const auto& nodes = *package.package()->composition()->nodes();
+  for (const std::int64_t t : times) {
+    const eval::EvaluatedScene now = evaluator.evaluate(t);
+    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+      const eval::EvaluatedNode& e = now.nodes[i];
+      if (nodes.Get(i)->kind_type() == schema::NodeKind::Surface ? e.visible && eval::opacity_shows(e.opacity)
+                                                                 : e.embedding != schema::Embedding::Screen && shows_ink(e))
+        return false;
+    }
+  }
+  return true;
+}
+
+struct Reader::Kept {
+  std::map<ir::Hash, std::shared_ptr<const Image>> images;
+  std::optional<eval::Graph> graph;
+  std::vector<eval::NodeFacts> facts;
+  std::map<std::pair<ir::Hash, std::uint32_t>, std::shared_ptr<const Shape>> meshes;  // the node where a colour reads its numbers, else ~0
+  struct Traced {
+    std::vector<double> inputs;
+    std::shared_ptr<const Shape> shape;
+    std::shared_ptr<const Formula> formula;  // also where the shape is the package's grid
+    Cells cells;
+    double departure = 0;
+  };
+  eval::EvaluatedScene held;
+  std::optional<std::int64_t> held_at;
+  std::map<std::uint32_t, Traced> formulas;  // by node, as it was at the last instant read
+  std::map<std::pair<std::uint32_t, std::size_t>, std::shared_ptr<const Drawn>> sheets;  // by node and part of it
+  std::shared_ptr<const Laid> overlay;
+};
+
+Reader::Reader(const ir::Container& package, const eval::SceneEvaluator& evaluator, const Choices& choices)
+    : package_(package), evaluator_(evaluator), choices_(choices), kept_(std::make_unique<Kept>()) {}
+Reader::~Reader() = default;
+
+Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
+  const ir::Container& package = package_;
+  const eval::SceneEvaluator& evaluator = evaluator_;
+  const Choices& choices = choices_;
+  Reading out;
+  World& world = out.world;
+  const schema::Composition& scene = *package.package()->composition();
+  const auto& nodes = *scene.nodes();
+  const eval::EvaluatedScene now = evaluator.evaluate(flicks);
+  if (opening && opening != kept_->held_at) kept_->held = evaluator.evaluate(*opening), kept_->held_at = opening;
+  const std::vector<eval::EvaluatedNode>& then = opening ? kept_->held.nodes : now.nodes;
+  world.background = decode(vec(scene.background()));
+  switch (scene.look()) {
+    case schema::Look::Film: world.look = "film"; break;
+    case schema::Look::Vivid: world.look = "vivid"; break;
+    case schema::Look::Soft: world.look = "soft"; break;
+    default: throw std::runtime_error("a look this renderer does not know");
+  }
+  if (scene.generated() && scene.generated()->size()) out.undrawn["generated-video"].push_back("the composition's generated clips");
+
+  std::vector<std::pair<std::uint32_t, std::size_t>> formulas;  // the node, and which body
+  std::vector<std::string> over, carded;                        // 2D that shows
+  if (scene.effects())
+    for (const std::uint32_t i : *scene.effects())
+      if (now.nodes[i][PropertyId::Visible][0] != 0) out.undrawn["frame-effect"].push_back(name_of(*nodes.Get(i), i));
+  const schema::Light* automatic = nullptr;
+  std::size_t automatic_node = 0;
+  bool has_camera = false;
+  std::vector<char> grouped(nodes.size(), 0);  // under a picture of its own: a blend mode, a mask, a clip, a LayerOpacity
+  for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+    const schema::Node& node = *nodes.Get(i);
+    const eval::EvaluatedNode& e = now.nodes[i];
+    const std::string name = name_of(node, i);
+    const auto refuse = [&](const char* kind) { out.undrawn[kind].push_back(name); };
+    grouped[i] = (node.parent() >= 0 && grouped[std::size_t(node.parent())]) || node.blend() != schema::BlendMode::Normal || node.isolate() ||
+                 node.part() != schema::Part::Content || e[PropertyId::LayerOpacity][0] != 1;
+    const Place place = Place::of(e.world);
+    if (node.kind_type() == schema::NodeKind::Camera && !has_camera) {
+      has_camera = true;
+      if (!rigid(place)) throw std::runtime_error(name + ": a camera whose transform is not rigid");
+      Camera& c = world.camera;
+      c.place = place;
+      c.perspective = node.kind_as_Camera()->projection() == schema::Projection::Perspective;
+      c.height = c.perspective ? 2 * std::tan(e[PropertyId::VerticalFov][0] / 2) : e[PropertyId::OrthoHeight][0];
+      c.near = e[PropertyId::NearClip][0], c.far = e[PropertyId::FarClip][0], c.ev100 = then[i][PropertyId::ExposureEv100][0];
+      if (c.perspective) c.aperture = e[PropertyId::Aperture][0], c.focus = e[PropertyId::FocusDistance][0];
+      for (std::size_t k = 0; k < 2; ++k) c.shift[k] = e[PropertyId::LensShift][k] / scene.frame_size()->y();
+    }
+    const bool surface_node = node.kind_type() == schema::NodeKind::Surface;
+    // What the opening's values are held of shows as it did then: a surface, and a card's drawings.
+    const eval::EvaluatedNode& shown = surface_node || e.embedding != schema::Embedding::Screen ? then[i] : e;
+    if (!(surface_node || draws_flat(node.kind_type()) ? shown : e).visible) continue;
+    switch (node.kind_type()) {
+      case schema::NodeKind::Group:
+      case schema::NodeKind::FlexContainer:
+      case schema::NodeKind::GridContainer:
+      case schema::NodeKind::Tracker:
+      case schema::NodeKind::Camera: break;
+      case schema::NodeKind::LinearGradient:
+      case schema::NodeKind::RadialGradient:
+      case schema::NodeKind::GradientStop:
+      case schema::NodeKind::StopList:
+      case schema::NodeKind::SoftPicture:
+      case schema::NodeKind::ImagePaint:
+      case schema::NodeKind::FieldPaint:
+      case schema::NodeKind::FieldSet:
+      case schema::NodeKind::Form:
+      case schema::NodeKind::FormLamp:
+      case schema::NodeKind::FormPaint:
+      case schema::NodeKind::FormLight:
+      case schema::NodeKind::RestMesh:
+      case schema::NodeKind::Table:
+      case schema::NodeKind::Shader:
+      case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
+      case schema::NodeKind::Path2D:
+      case schema::NodeKind::Text:
+      case schema::NodeKind::Equation:
+      case schema::NodeKind::Glyph: {
+        const bool inked = shows_ink(shown);
+        if (inked && e.embedding == schema::Embedding::Curve3D) refuse("curve-in-space");
+        else if (inked) (e.embedding == schema::Embedding::Screen ? over : carded).push_back(name);
+        break;
+      }
+      case schema::NodeKind::Light: {
+        const schema::Light& light = *node.kind_as_Light();
+        const Vec color = vec(e[PropertyId::LightColor]);
+        const double strength = e[PropertyId::Illuminance][0];
+        Lamp lamp{.name = name, .color = color, .casts_shadows = light.casts_shadows()};
+        switch (light.kind()) {
+          case schema::LightKind::Directional:
+            lamp.to = unit(place.z), lamp.lux = strength, lamp.across = light.angular_size();
+            if (lamp.lux > 0) world.lamps.push_back(lamp);
+            break;
+          case schema::LightKind::Rectangle:
+            lamp.kind = Lamp::Kind::Panel;
+            lamp.middle = place.at, lamp.right = place.x * light.width(), lamp.up = place.y * light.height();
+            lamp.way = -unit(place.z), lamp.lumens = e[PropertyId::Power][0], lamp.two_sided = light.two_sided();
+            if (lamp.lumens > 0) world.lamps.push_back(lamp);
+            break;
+          case schema::LightKind::Environment:
+            world.sky.overhead += color * strength, world.sky.horizon += color * strength, world.sky.ground += color * strength;
+            break;
+          case schema::LightKind::Sky:
+            world.sky.overhead += color * strength;
+            world.sky.horizon += vec(e[PropertyId::HorizonColor]) * strength;
+            world.sky.ground += vec(e[PropertyId::GroundColor]) * strength;
+            break;
+          case schema::LightKind::Fill:
+            if (light.automatic()) automatic = &light, automatic_node = i;
+            else world.fill.radiance += color * strength;
+            break;
+          default: refuse("light of a kind this renderer does not know");
+        }
+        break;
+      }
+      case schema::NodeKind::Surface: {
+        const schema::Surface& surface = *node.kind_as_Surface();
+        const eval::EvaluatedNode& m = then[i];  // its material
+        if (!eval::opacity_shows(m.opacity)) break;
+        bool drawn = true;
+        const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
+        if (grouped[i]) not_drawn("surface in a group that shows as one picture");
+        if (surface.lines() && (surface.lines()->u() || surface.lines()->v())) not_drawn("surface-lines");
+        const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
+        if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
+        if (!drawn) break;
+        Body body{.name = name,
+                  .color = vec(m[PropertyId::BaseColor]),
+                  .metalness = m[PropertyId::Metalness][0],
+                  .roughness = m[PropertyId::Roughness][0],
+                  .emission = vec(m[PropertyId::Emission]),
+                  .double_sided = surface.double_sided(),
+                  .casts_shadows = surface.casts_shadows()};
+        body.opacity = m.opacity, body.cut = surface.cut();
+        for (std::uint32_t k = 0; surface.maps() && k < surface.maps()->size(); ++k)
+          body.images.push_back(image_of(*surface.maps()->Get(k), m.paints->maps.at(k), [&](const ir::Hash& h) -> std::shared_ptr<const Image>& { return kept_->images[h]; }, evaluator));
+        body.display_referred = e.domain == schema::RadiometricDomain::DisplayReferred;
+        const schema::ColorBy* by = surface.color_by();
+        if (by) body.palette = palette_of(*by, m[PropertyId::ColorByShare][0], *package.package(), i);
+        body.node = i, body.place = place;
+        if (formula) formulas.push_back({i, world.bodies.size()});  // once the camera is known
+        else {
+          const bool numbers = by && by->value() != schema::SurfaceValue::Vertex;
+          std::shared_ptr<const Shape>& kept = kept_->meshes[{e.geometry.resource, by ? i : ~0u}];
+          if (!kept) {
+            const auto bytes = evaluator.resource(e.geometry.resource);
+            if (!bytes) throw std::runtime_error(name + ": a mesh the package does not hold");
+            const schema::MeshData& mesh = *flatbuffers::GetRoot<schema::MeshData>(bytes->data());
+            auto shape = shape_of(mesh);
+            // The format refuses the two together, and does not say how they would mix.
+            if (by && !shape->colors.empty()) throw Refused("a palette on a mesh with colours of its corners");
+            if (by)  // a coordinate in the surface's own space, or the mesh's numbers
+              for (std::uint32_t k = 0; k < shape->points.size(); ++k)
+                shape->values.push_back(numbers ? shape->points[k][int(by->value())] : (*mesh.values())[k]);
+            kept = std::move(shape);
+          }
+          body.shape = kept;
+        }
+        world.bodies.push_back(std::move(body));
+        break;
+      }
+      default: refuse("node of a kind this renderer does not know");
+    }
+  }
+  const auto flat = [&](const char* kind, const std::vector<std::string>& shown, auto&& take) {
+    if (shown.empty()) return;
+    if (choices.leave_out.contains(kind)) {
+      out.undrawn[kind] = shown;
+      return;
+    }
+    try {
+      take();
+    } catch (const Refused& e) {
+      out.undrawn[kind].push_back(e.what());
+    }
+  };
+  flat("overlay", over, [&] {
+    Drawing picture = screen_picture(package, evaluator, now, choices.width, choices.height);
+    if (picture.draws.empty()) return;
+    out.traced += picture.traced.size();
+    if (!picture.traced.empty()) out.traced_departure = std::max(out.traced_departure, choices.height * 0x1p-16);
+    if (!kept_->overlay || !(kept_->overlay->picture() == picture)) kept_->overlay = std::make_shared<const Laid>(std::move(picture), choices.threads);
+    out.overlay = kept_->overlay;
+  });
+  flat("card", carded, [&] {
+    if (!has_camera) throw std::runtime_error("a scene with cards and no camera");
+    const eval::EvaluatedScene& drawings = opening ? kept_->held : now;
+    // Their boxes tell how large each is seen; then each is drawn four times as large, so that its chords cannot show.
+    std::map<double, std::vector<std::uint32_t>> scales;
+    for (const reference::Card& c : cards(package, evaluator, drawings, 1)) {
+      if (choices.mirror_steps) out.undrawn["mirrored-card"].push_back(name_of(*nodes.Get(c.node), c.node));  // also behind the camera
+      const double seen = seen_scale(c, Place::of(now.nodes[c.node].world), world.camera, choices);
+      if (!(seen > 0) || !std::isfinite(seen)) continue;
+      if (const double unit = std::max(length(Place::of(now.nodes[c.node].world).x), length(Place::of(now.nodes[c.node].world).y)); !c.picture.traced.empty()) {
+        out.traced += c.picture.traced.size();  // each within that share of the frame's height, in metres of the world
+        out.traced_departure = std::max(out.traced_departure, scene.frame_size()->y() * 0x1p-16 * seen / unit);
+      }
+      const double size = std::max(c.box[2] - c.box[0], c.box[3] - c.box[1]) + 1;
+      const double scale = std::exp2(std::min(std::ceil(std::log2(4 * seen)), std::floor(std::log2(8192 / size))));
+      scales[scale].push_back(c.node);
+      out.chords = std::max(out.chords, 0.0005 * seen / scale);
+    }
+    std::map<std::pair<std::uint32_t, std::size_t>, std::shared_ptr<const Drawn>> sheets;
+    std::map<std::uint32_t, std::vector<scene::Card>> found;
+    for (const auto& [scale, these] : scales)
+      for (reference::Card& c : cards(package, evaluator, drawings, scale)) {
+        if (std::find(these.begin(), these.end(), c.node) == these.end()) continue;
+        std::vector<Drawing> parts;
+        if (choices.card_paths) parts = parted(c.picture);
+        else parts.push_back(std::move(c.picture));
+        for (std::size_t k = 0; k < parts.size(); ++k) {
+          const auto box = parts.size() == 1 ? c.box : reach_of(parts[k], c.box);
+          const std::pair key{c.node, k};
+          const auto before = kept_->sheets.find(key);
+          sheets[key] = before != kept_->sheets.end() && before->second->is(parts[k], c.origin, scale)
+                            ? before->second
+                            : std::make_shared<const Drawn>(std::move(parts[k]), c.origin, scale, choices.threads);
+          found[c.node].push_back({.name = name_of(*nodes.Get(c.node), c.node),
+                                   .node = c.node,
+                                   .sheet = sheets[key],
+                                   .box = {(box[0] - c.origin.x) / scale, (c.origin.y - box[3]) / scale, (box[2] - c.origin.x) / scale,
+                                           (c.origin.y - box[1]) / scale},
+                                   .place = Place::of(now.nodes[c.node].world),
+                                   .display_referred = c.display_referred});
+        }
+      }
+    kept_->sheets = std::move(sheets);
+    for (auto& [node, some] : found) world.cards.insert(world.cards.end(), some.begin(), some.end());
+    // Drawings mirror and annotations do not, and nothing in a package tells which of them a card is.
+    if (choices.mirror_steps)
+      for (scene::Card& c : world.cards) c.mirrored = false;
+  });
+  if (!has_camera && !world.bodies.empty()) throw std::runtime_error("a scene with surfaces and no camera");
+  for (const auto& [node, at] : formulas) {
+    const schema::Surface& surface = *nodes.Get(node)->kind_as_Surface();
+    const schema::ParametricSurface& p = *surface.source_as_ParametricSurface();
+    const schema::ColorBy* by = surface.color_by();
+    if (!kept_->graph) {
+      kept_->graph = eval::package_graph(*package.package(), {.bytes = [&](std::uint32_t r) { return package.resource(r); }, .count = std::uint32_t(package.resources.size())});
+      std::string error;
+      kept_->facts = eval::validate(*kept_->graph, error);
+      if (!error.empty()) throw std::runtime_error(error);
+    }
+    const bool numbered = by && by->value() == schema::SurfaceValue::Formula;
+    Reader::Kept::Traced& kept = kept_->formulas[node];
+    std::vector<double> inputs = evaluator.surface_inputs(node, now);
+    if (kept.shape && inputs == kept.inputs && !(numbered && (kept_->facts[by->formula()].has_time || kept_->facts[by->formula()].has_read))) {
+      // The same surface, but perhaps larger or nearer than when it was cut.
+      const double off = departure(p, *(kept.shape->formula ? kept.shape->formula : kept.formula), world.bodies[at].place, world.camera, choices, kept.cells).most();
+      if (choices.grid || off <= std::max(kDeparture, kept.departure)) {
+        out.departure = std::max(out.departure, off);
+        world.bodies[at].shape = kept.shape;
+        continue;
+      }
+    }
+    std::vector<std::uint32_t> outputs{p.x(), p.y(), p.z()};
+    if (numbered) outputs.push_back(by->formula());
+    std::string error;
+    auto program = eval::Program::compile(*kept_->graph, outputs, 2, error, kept_->facts);
+    if (!program) throw std::runtime_error(world.bodies[at].name + ": " + error);
+    auto shape = std::make_shared<Shape>();
+    shape->formula = std::make_shared<Expression>(std::move(*program), eval::FrameGrid::seconds(flicks), now.reads,
+                                                  std::array{p.u_min(), p.u_max(), p.v_min(), p.v_max()}, by ? int(by->value()) : -1);
+    const auto formula = shape->formula;
+    Cells cells;
+    const double off = take_formula(p, world.bodies[at].place, world.camera, choices, cells, *shape);
+    out.departure = std::max(out.departure, off);
+    kept = {std::move(inputs), shape, formula, std::move(cells), off};
+    world.bodies[at].shape = shape;
+  }
+  out.formulas = formulas.size();
+  if (automatic) {
+    const Vec stated = world.fill.radiance;
+    world.fill = automatic_fill(world.lamps, {vec(automatic->mean_color()), automatic->area(), vec(automatic->middle()), automatic->reach()}, now.nodes[automatic_node][PropertyId::Illuminance][0],
+                                choices.fill_lean);
+    const double own = luminance(world.fill.radiance), all = own + luminance(stated);
+    world.fill.radiance += stated;
+    if (all > 0) world.fill.lean = world.fill.lean * (own / all);
+  }
+  send_on(world.sky, world.fill, choices.sky_sent_on);
+  world.fill.reach = choices.fill_reach, world.fill.whole = choices.fill_whole, world.steps = choices.mirror_steps;
+  return out;
+}
+
+}  // namespace palladion::reference::scene

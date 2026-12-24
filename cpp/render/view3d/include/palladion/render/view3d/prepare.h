@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/ir/light.h"
 #include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/resources.h"
@@ -18,12 +19,17 @@
 
 namespace palladion::render::view3d {
 
-inline constexpr std::uint32_t kMaxLights = 8;
+inline constexpr std::uint32_t kMaxLights = ir::kMostLamps;
 inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 256, kFlagDoubleSided = 512;
-// Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the first entry of its images.
-inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 10;
 // Of a draw's flags beside a chunk's run (abi::kRunFrom), which has no first entry.
 inline constexpr std::uint32_t kFlagColoured = 1u << 10;
+// Whether its entries say more than its images: lines, a colour at each corner, or a number there that its colour follows (ImageHead).
+inline constexpr std::uint32_t kFlagMore = 1u << 11;
+// Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the first of its entries.
+inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 12;
+inline bool says_more(const scene::Draw3& d) {
+  return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
+}
 static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::MAX) < 8);
 
 // Shader records. The band and pool fields not known until recording are zero.
@@ -108,9 +114,11 @@ struct DrawList {
   std::vector<std::uint32_t> entities;  // the draws'
   // The draws with triangles, by their original indices, each part ascending: the opaque ones, then the transparent ones.
   // Of these, those whose nearest surfaces engine.surfaces.front finds, which are visible and lit, come first: the ones
-  // that fade, then those of glass (scene::Draw3::glass).
+  // that fade, then those of glass (scene::Draw3::glass). Films (see_through.slang), which may be drawn by themselves, end
+  // the first of these parts and the last, and begin that of glass.
   std::vector<std::uint32_t> order;
   std::uint32_t fading = 0, glass = 0, others = 0;  // where in it each part after the opaque ones begins
+  std::uint32_t films = 0, films_end = 0, other_films = 0;  // where the films begin and end, and where those of the last part do
   // Whether a draw has images, and whether one cuts holes into it, which take other pipelines. It keeps its place among the
   // others: of two surfaces at one depth the later one is in front.
   enum class Images : std::uint8_t { None, Some, Holes };
@@ -144,7 +152,7 @@ struct DrawList {
   static std::vector<Surface> surfaces_of(const scene::Scene3&, std::uint32_t steps3d);  // as of()
 
  private:
-  enum class Part : std::uint8_t { Opaque, Fading, Glass, Others };
+  enum class Part : std::uint8_t { Opaque, Fading, FadingFilm, GlassFilm, Glass, Others, OtherFilm };
   static Part part(const scene::Draw3&);
   std::vector<Part> parts_;  // per draw
 };
@@ -209,19 +217,42 @@ struct DrawMotion {
   float end[2][3][4]{};
 };
 static_assert(sizeof(DrawMotion) == 96);
-// One for each of the scene's draws and then of its cards, in px of the frame. `from` and `to` are steps.
-std::vector<DrawMotion> prepare_motion(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
-                                       std::uint32_t at, std::uint32_t from, std::uint32_t to);
+// A view's part of the shutter: `from` and `to` are steps, of the part that step `at` stands for, or in a frame described at
+// two steps the part's ends themselves (scene/moments.h).
+struct ViewPart {
+  std::uint32_t at, from, to;
+};
+// For each view one for each of the scene's draws and then of its cards, in px of the frame.
+std::vector<std::vector<DrawMotion>> prepare_motions(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
+                                                     std::span<const ViewPart> views);
+
+// The poses of a frame described at two instants (scene/moments.h), for one view in the middle of its shutter: where a draw
+// has what that view shows of it, at instants evenly spaced over the shutter from its opening to its close, the middle among
+// them. Between two neighbours the rows go straight. A draw that turns, or whose camera does, has as many as keep each step
+// of its turn under kPoseTurn, an odd number; one that does not has the two ends, which say it exactly; one that holds still
+// before a camera that does has none.
+inline constexpr double kPoseTurn = 4.5 * 3.14159265358979 / 180;
+struct PoseRows {
+  float x[4]{}, y[4]{}, w[4]{}, depth[4]{};  // what is added to (x px, y px, 1, depth), times w, of p = (x px, y px, depth, 1)
+};
+static_assert(sizeof(PoseRows) == 64);
+struct Poses {
+  struct Draw {
+    std::uint32_t first = 0, count = 0;  // draws that share their poses name the same ones
+  };
+  std::vector<Draw> draws;  // the scene's, then its cards
+  std::vector<PoseRows> rows;
+};
+Poses prepare_poses(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
 
 // Where the points of a draw are at the two ends, for one whose points themselves change: shape.slang's Ends, rows of
-// (x px, y px, 1) times w.
+// (x px, y px, 1, depth) times w.
 struct DrawEnds {
   float clip[16]{};  // and where step `at` has them: the draw's matrix to clip, column after column
-  float end[2][3][4]{};
+  float end[2][4][4]{};
 };
-static_assert(sizeof(DrawEnds) == 160);
-std::vector<DrawEnds> prepare_ends(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::span<const std::uint32_t> draws,
-                                   std::uint32_t at, std::uint32_t from, std::uint32_t to);
+static_assert(sizeof(DrawEnds) == 192);
+std::vector<DrawEnds> prepare_ends(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::span<const std::uint32_t> draws, ViewPart);
 
 // The draws' matrices to clip at a step, for work on the CPU.
 class ClipOf {
@@ -250,6 +281,8 @@ PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSe
                           std::shared_ptr<const DrawList> list = nullptr, const Pictured& = {}, std::span<const std::uint8_t> kept = {});
 // To clip, column-major, at a step: a card's plane, and what a draw's points are given in.
 std::array<double, 16> card_clip(const scene::FrameDescription&, std::size_t card, std::uint32_t width, std::uint32_t height, std::uint32_t step);
+// Of a frame described at two moments, at any other: `sixteenths` of the shutter after its start (scene::Between).
+std::array<double, 16> card_clip_at(const scene::FrameDescription&, std::size_t card, std::uint32_t width, std::uint32_t height, double sixteenths);
 std::array<double, 16> draw_clip(const scene::FrameDescription&, std::uint32_t draw, std::uint32_t width, std::uint32_t height, std::uint32_t step);
 
 // Optional, per preparation worker. Remembers decoded outlines by content hash across calls.
