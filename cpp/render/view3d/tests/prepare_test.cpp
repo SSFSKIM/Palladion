@@ -418,7 +418,7 @@ TEST(View3dPrepare, CardSupportCoversEveryStepAndKeepsClippedOrLitGlyphs) {
   auto perspective = view.steps.front();
   perspective.projection = schema::Projection::Perspective;
   perspective.ortho_height = 0;
-  perspective.vertical_fov = float(2 * std::atan(.5));
+  perspective.vertical_fov = float(2 * std::atan(2.5));
   view.steps.push_back(perspective);
   auto clipped = identity;
   clipped[14] = 4;  // on near
@@ -439,7 +439,7 @@ TEST(View3dPrepare, CardSupportCoversEveryStepAndKeepsClippedOrLitGlyphs) {
   const auto before = detail::prepare_tier1(*desc, s, {}), p = prepare_view(*desc, s, {});
   ASSERT_EQ(p.glyphs.size(), 5u);
   ASSERT_EQ(p.steps3d, 2u);
-  // A pixel is one unit at the first step and 5/64 at the second.
+  // A pixel is one unit at the first step and 25/64 at the second.
   EXPECT_NEAR(p.glyphs[0].box[2], plane_trial::radius + 1, 1e-6);
   EXPECT_LT(p.glyphs[1].box[0], -plane_trial::radius - .875);
   EXPECT_GT(p.glyphs[1].box[2], plane_trial::radius + .875);
