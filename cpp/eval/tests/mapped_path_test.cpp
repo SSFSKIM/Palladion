@@ -155,6 +155,21 @@ TEST(MappedPath, WhatIsNotKeptIsLeftOut) {
   EXPECT_EQ(least, 0u);
 }
 
+TEST(MappedPath, ATrimOfWhatComesAndGoesGoesByLength) {
+  for (const bool by_length : {false, true}) {
+    Package s;
+    s.t().root = s.frames(3);
+    const auto n = s.mapped_path(0, path_verbs(std::vector<V>{V::MoveTo, V::LineTo}), linear_data(2, {1, 2, 3, 4}),
+                                 {s.b.param(0), s.b.param(1)}, {s.b.param(0)});
+    s.base(n, P::TrimEnd, constant({0.5}));
+    if (by_length) s.pkg->composition->nodes[n]->kind.AsPath2D()->trim_mode = S::TrimMode::ArcLength;
+    ir::Diagnostics d;
+    if (const auto made = ir::build_package(s.wire(), d))
+      if (const auto c = ir::parse_container(made->file, ir::Verify::Full, d)) SceneEvaluator::create(*c, d);
+    EXPECT_EQ(messages(d).find("goes by length") != std::string::npos, !by_length) << messages(d);
+  }
+}
+
 TEST(MappedPath, OneOfASwitchsSources) {
   Package s;
   const auto now = s.frames(0);

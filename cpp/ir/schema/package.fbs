@@ -464,7 +464,10 @@ table LinearPath {
 /// `keep`, one output of the same Params, says which rows are there at an instant: one where it is not above 0 is left
 /// out as if the data had none, and `map` is not worked out for it. A subpath begins at its first row that is there, and
 /// one without any is none. So an outline has as many points as its size on the screen asks for, and none out of sight.
-/// Beside it the verbs are MoveTo, LineTo and Close, in one piece each; anything else is refused.
+/// Beside it the verbs are MoveTo, LineTo and Close, in one piece each, and a trim or a dash goes by length (TrimMode
+/// ArcLength; a dash with a pattern or of equal lengths), since the points it would count come and go; anything else is
+/// refused. It is worked out at each instant as `map` is: who writes it lets it read what holds for whole frames (a
+/// StepClip under SampleMode Hold), and the outline has the same points at every step of a frame's shutter.
 table MappedPath {
   verbs:ResourceRef (id: 0);
   data:ResourceRef (id: 1);

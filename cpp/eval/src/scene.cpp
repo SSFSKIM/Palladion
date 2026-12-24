@@ -244,6 +244,15 @@ void surface_points(const Program& surface, const KernelInfo& k, double seconds,
 
 // ------------------------------------------------------------------ preparation
 
+/// Whether the path, or one it chooses among, is a MappedPath that leaves rows out.
+bool keeps_rows(const S::Path2D& path) {
+  if (const auto* m = path.source_as_MappedPath()) return m->keep() != nullptr;
+  if (const auto* s = path.source_as_PathSwitch(); s && s->alternates())
+    for (const S::PathAlternate* a : *s->alternates())
+      if (const auto* m = a->source_as_MappedPath(); m && m->keep()) return true;
+  return false;
+}
+
 class Preparer {
  public:
   Preparer(SceneEvaluator::Impl& e, ir::Diagnostics& d) : e_(e), d_(d) {}
@@ -1265,6 +1274,11 @@ bool Preparer::geometry(std::uint32_t i) {
       if (const auto* props = n.properties())
         for (const S::Property* prop : *props)
           declared = declared || prop->id() == S::PropertyId::TrimStart || prop->id() == S::PropertyId::TrimEnd;
+      const S::Dash* dash = path.dash();
+      if (declared && keeps_rows(path) &&
+          (path.trim_mode() != S::TrimMode::ArcLength || (dash && (!dash->pattern() || dash->pattern()->empty()) && !dash->equal_lengths())))
+        return invalid(name + ": a trim or a dash on a MappedPath with `keep`, whose points come and go, goes by length: "
+                              "trim_mode ArcLength, and a dash of equal lengths or with a pattern", std::int32_t(i));
       if (p.lattice && (declared || warped_.count(i)))  // the read path is not what a frame draws
         return invalid(name + ": a LatticeLines path takes no trim, dash or warp", std::int32_t(i));
       if (const S::Morph* m = path.source_as_Morph())

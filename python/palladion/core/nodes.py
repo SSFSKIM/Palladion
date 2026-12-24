@@ -1465,6 +1465,8 @@ class MappedPath(_Path2D):
     others are left out of the outline, which is then of lines alone, and cost nothing."""
 
     def __init__(self, verbs, data, map, *children: Node, keep=None, **kw):
+        if keep is not None:
+            kw.setdefault("trim_mode", "arc_length")  # what a proportion would count comes and goes
         super().__init__(*children, **kw)
         self.verbs = _path_verbs(verbs)
         rows = _points_used(self.verbs)
