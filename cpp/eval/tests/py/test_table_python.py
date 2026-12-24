@@ -67,7 +67,8 @@ def traced_ops() -> dict[int, E.Expr]:
              np.sinh(x), np.cosh(x), np.tanh(x), np.exp(x), np.log(x), np.sqrt(x), abs(x), np.floor(x), np.ceil(x),
              np.minimum(x, y), np.maximum(x, y), c, x <= y, E.eq(x, y), ~c, c & (x > 0), c | (x > 0),
              np.where(c, x, y), loop, loop_result, E.read("a read's target"), x % y, E.sampled(TABLE, x),
-             E.Expr(E.Op.Column, E.Type.F64, (), 0.0, 0, "what a value of a table reads")]
+             E.Expr(E.Op.Column, E.Type.F64, (), 0.0, 0, "what a value of a table reads"),
+             E.Expr(E.Op.Field, E.Type.F64, (x, y), 0.0, 0, "what a value of a grid reads")]
     nodes = {e.op: e for e in built}
     g = E.Graph()
     g.index(loop_result)

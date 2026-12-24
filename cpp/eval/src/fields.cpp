@@ -4,6 +4,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <optional>
 
 #include "field_rule.h"
 #include "palladion/eval/time.h"
@@ -280,15 +281,60 @@ struct GridField::Reach {
                          : samples(f.axes_[a], std::floor(whole ? q[a].lo + 0.5 : q[a].lo), whole ? std::floor(q[a].hi + 0.5) : std::ceil(q[a].hi));
     return out;
   }
+  /// Where the box lies in at most two cells along each axis: from the values at the box's own corners in each of those cells,
+  /// between which a cell's rule is straight along each axis, so its bounds close in on one place. Of the component, or with
+  /// `along` below the axes how much it changes along that one from a cell's lower side to its upper.
+  std::optional<Span> cells(const std::array<Span, 3>& q, std::uint32_t j, std::uint32_t along = 3) const {
+    struct Piece {
+      double low, from, to;  // the cell, and the box's part of it as shares of the way through
+    };
+    std::array<std::array<Piece, 2>, 3> pieces{};
+    std::array<std::uint32_t, 3> count{1, 1, 1};
+    for (std::uint32_t a = 0; a < axes; ++a) {
+      const double low = std::floor(q[a].lo), last = std::max(low, std::ceil(q[a].hi) - 1);
+      if (last > low + 1) return {};
+      pieces[a][0] = {low, q[a].lo - low, std::min(q[a].hi - low, 1.0)};
+      if (last > low) pieces[a][1] = {last, 0, q[a].hi - last}, count[a] = 2;
+    }
+    Span r = kNothing;
+    double most = 0;
+    for (std::uint32_t z = 0; z < count[2]; ++z)
+      for (std::uint32_t y = 0; y < count[1]; ++y)
+        for (std::uint32_t x = 0; x < count[0]; ++x) {
+          const std::array<const Piece*, 3> in{&pieces[0][x], &pieces[1][y], &pieces[2][z]};
+          std::array<Four, 8> corner;
+          f.corners(column, k, {in[0]->low, in[1]->low, in[2]->low}, corner);
+          for (std::uint32_t n = 0; n < 1u << axes; ++n) most = std::max(most, std::fabs(corner[n][j]));
+          for (std::uint32_t n = 0; n < 1u << axes; ++n) {
+            std::array<double, 8> v;
+            for (std::uint32_t c = 0; c < 1u << axes; ++c) v[c] = corner[c][j];
+            for (std::uint32_t a = axes; a-- > 0;) {
+              const double w = n >> a & 1 ? in[a]->to : in[a]->from;
+              for (std::uint32_t c = 0; c < 1u << a; ++c) {
+                const double by = v[c + (1u << a)] - v[c];
+                v[c] = a == along ? by : v[c] + by * w;
+              }
+            }
+            r = hull(r, {v[0], v[0]});
+          }
+        }
+    const double off = 32 * std::numeric_limits<double>::epsilon() * most;  // each mix rounds
+    return Span{r.lo - off, r.hi + off};
+  }
   /// What the component can be over the places q; `straight`: of a Light's colour, not times its alpha.
   Span value(const std::array<Span, 3>& q, std::uint32_t j, bool straight = false) const {
+    if (!straight && f.columns_[column].kind != S::ColumnKind::Whole)
+      if (const auto v = cells(q, j)) return *v;
     return ask(touched(q), straight ? width * (1 + axes) + j : j * (1 + axes));
   }
   /// How much it can change along axis `a` from one sample to the next.
   Span slope(const std::array<Span, 3>& q, std::uint32_t j, std::uint32_t a) const {
     const Axis& x = f.axes_[a];
     if (x.count == 1) return {0, 0};
-    const Span by = about(q[a]);
+    std::array<Span, 3> near = q;  // a border at an end of the box is a corner: both sides of it
+    for (std::uint32_t b = 0; b < axes; ++b) near[b] = about(q[b]);
+    if (const auto d = cells(near, j, a)) return *d;
+    const Span by = near[a];
     double lo = std::floor(by.lo), hi = std::floor(by.hi);  // cells
     auto along = touched(q);
     const std::uint32_t n = j * (1 + axes) + 1 + a;
@@ -393,7 +439,7 @@ Interval GridField::over(std::uint32_t column, std::uint32_t j, std::span<const 
         x[a] = about(q[a] - gone[a] * *w), y[a] = about(q[a] + to_come[a] * left);
       }
       const Span A = here.value(x, j, straight), B = next.value(y, j, straight);
-      r.v = between(A, B, *w);
+      r.v = straight ? hull(A, B) : between(A, B, *w);  // a colour's weight in the mix is its alpha's too
       if (!sloped) return r;
       std::array<Span, 3> along{}, on{};
       for (std::uint32_t a = 0; a < axes; ++a) along[a] = here.slope(x, j, a), on[a] = next.slope(y, j, a);
@@ -412,7 +458,7 @@ Interval GridField::over(std::uint32_t column, std::uint32_t j, std::span<const 
     }
     const Span A = here.value(q, j, straight), B = next.value(q, j, straight);
     if (c.rate == kNone) {
-      r.v = between(A, B, *w);
+      r.v = straight ? hull(A, B) : between(A, B, *w);
       for (std::uint32_t a = 0; sloped && a < axes; ++a) r.d[a] = between(here.slope(q, j, a), next.slope(q, j, a), *w);
       r.d[3] = (B - A) * (1 / h);
       return r;
@@ -456,8 +502,16 @@ Interval GridField::over(std::uint32_t column, std::uint32_t j, std::span<const 
     const double off = 64 * std::numeric_limits<double>::epsilon() * std::max(std::fabs(v.lo), std::fabs(v.hi));  // each mix rounds
     r.lo -= off, r.hi += off;
   }
-  // A place where nothing is there, the colour being 0 of any that comes near it.
-  if (over_alpha && !(all(3, from, to, false, false).v.lo > 0)) r.may_jump = true, r.lo = std::min(r.lo, 0.0), r.hi = std::max(r.hi, 0.0);
+  if (over_alpha) {
+    const Span alpha = all(3, from, to, false, false).v;
+    if (alpha.lo > 0) {
+      const Span mixed = all(j, from, to, false, false).v * Span{1 / alpha.hi, 1 / alpha.lo};
+      const double off = 16 * std::numeric_limits<double>::epsilon() * std::max(std::fabs(mixed.lo), std::fabs(mixed.hi));
+      r.lo = std::max(r.lo, mixed.lo - off), r.hi = std::min(r.hi, mixed.hi + off);
+    } else {  // a place where nothing is there, the colour being 0 of any that comes near it
+      r.may_jump = true, r.lo = std::min(r.lo, 0.0), r.hi = std::max(r.hi, 0.0);
+    }
+  }
   if (slopes.empty()) return r;
 
   // A sample at an end of the box is a corner: both sides of it.
