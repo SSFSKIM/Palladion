@@ -196,7 +196,7 @@ TEST(Bin, FramesMadeAtOnceOutlineEachStrokeOnce) {
       for (int f = 0; f < kWorkers; ++f)
         team.emplace_back([&, f] {
           start.arrive_and_wait();
-          wrong += words(build(*frames[size_t(f)], 0, 64, 64, read, .05f, &store)) != fresh[size_t(f)];
+          wrong += words(build(*frames[size_t(f)], 0, 64, 64, read, kCurveTolerance, &store)) != fresh[size_t(f)];
         });
       for (auto& t : team) t.join();
       EXPECT_EQ(wrong, 0);
@@ -205,7 +205,7 @@ TEST(Bin, FramesMadeAtOnceOutlineEachStrokeOnce) {
       EXPECT_LE(store.outlined(), stroked.size() * (resource ? 1 : 2));
       const auto before = store.outlined();
       for (int again = 0; again < 2; ++again)
-        for (int f = 0; f < kWorkers; ++f) EXPECT_EQ(words(build(*frames[size_t(f)], 0, 64, 64, read, .05f, &store)), fresh[size_t(f)]);
+        for (int f = 0; f < kWorkers; ++f) EXPECT_EQ(words(build(*frames[size_t(f)], 0, 64, 64, read, kCurveTolerance, &store)), fresh[size_t(f)]);
       EXPECT_LE(store.outlined(), std::max<uint64_t>(before, 2 * stroked.size()));
     }
   }
