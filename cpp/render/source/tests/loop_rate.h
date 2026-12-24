@@ -29,7 +29,7 @@
 
 namespace palladion::render::source::rate {
 
-inline constexpr std::uint32_t kRing = 16;  // frames a run keeps, as in the legacy program
+inline constexpr std::uint32_t kRing = 16;  // frames a run keeps
 inline constexpr std::uint32_t kLongEnds = 500;  // frames compared at each end of the long job
 
 // An encoder's surfaces without the encoder: each is let go as its frame is committed.

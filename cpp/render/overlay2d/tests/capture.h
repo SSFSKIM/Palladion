@@ -1,4 +1,4 @@
-// The identity harness's capture (test-only, D13a): an implementation of engine.composite registered in the harness's
+// pld-overlay2d-check's capture (test-only, D13a): an implementation of engine.composite registered in the harness's
 // registry only, which reads the overlay port's element of each logical step and copies its 16-byte records into step k
 // of a Readback product (a Fill of zeros for an absent element), and copies the ids of element 0 (the opening step's)
 // into a Readback ids product. It computes nothing: what it reads back is the overlay node's bytes.

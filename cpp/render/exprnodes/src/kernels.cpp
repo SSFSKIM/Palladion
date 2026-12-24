@@ -81,7 +81,7 @@ std::shared_ptr<const gpu::ShaderModule> kernel_module(const expr::Lowered& lowe
   e.pushMask = 0;
   e.pushBytes = sizeof(ExprPush);
   m->entries = {e};
-  m->noContract = false;  // compiled as today's kernels are: identity with today's needs today's contraction
+  m->noContract = false;
   return m;
 }
 
