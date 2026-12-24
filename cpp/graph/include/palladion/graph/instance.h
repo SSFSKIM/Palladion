@@ -46,9 +46,11 @@
 //     answers and before anything is sized. A permitted product has a unit of its own by any of these rules, applied
 //     until none finds another; Instance::reports then names the product and the rule:
 //       - the frame's unit completed in an earlier attempt (retry): no unit is left to write it;
-//       - the instance reads a product that is not trusted (Resolution::trusted): nothing is hosted. A frame that hosts
-//         so waits for no other frame, and no circle of waits closes through it: with q made from p, frame A hosting p,
-//         frame B giving q a unit of its own that reads A's p, and A then told to read q, each would wait for the other;
+//       - a unit of the instance reads a product that is not trusted (Resolution::trusted), one that structures it reads
+//         name included (Form::names_inputs): nothing is hosted. A frame that hosts so waits for no other frame, and no
+//         circle of waits closes through it: with q made from p, frame A hosting p, frame B giving q a unit of its own
+//         that reads A's p, and A then told to read q, each would wait for the other. One that no unit reads
+//         (ProductAnswer::left_out) says nothing of the others;
 //       - a unit of its own reads it: that unit comes before the frame's;
 //       - the works of the frame's unit, kept products', ids' and shadow productions' included, can report more than
 //         kMaxCapacitiesPerSegment capacities: nothing is hosted, since a unit that hosts is one judged segment.
@@ -754,6 +756,11 @@ struct ProductAnswer {
   bool held = false;         // a retry: a match an earlier attempt took elides it, and this one takes it; answered keep, not asked
   bool names_private = false;  // its structures name one this frame keeps (Form::names_inputs); answered keep, not asked
   bool elided = false;       // kept, and a match the instance took covers it
+  /// Answered Read, and no unit of the instance reads it: it was named (InstanceContext::only), or structures that name it
+  /// were and dropped out. The frame's own instance has none. It bears on no other product's place (L4), so the caller
+  /// must not wait for its trust while products this instance publishes are open: of two instances that each leave out
+  /// what the other is making, each would wait for the other.
+  bool left_out = false;
   bool offset_read = false;  // a port with an offset reaches it (ProductRequest::offset_read)
   ir::Hash key;
   std::shared_ptr<gpu::Product> product;

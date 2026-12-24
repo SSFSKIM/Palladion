@@ -1245,6 +1245,8 @@ class Build {
       std::vector<std::uint32_t> stack;
       if (I_.only) {
         for (std::uint32_t q : made_alone_) stack.push_back(P.products[q].node);
+        for (std::uint32_t q = 0; q < P.products.size(); ++q)  // made in a unit of its own, whoever reads it
+          if (I_.answers[q].asked && I_.answers[q].answer == Answer::Publish) stack.push_back(P.products[q].node);
       } else {
         stack.push_back(P.picture);
         for (const Root& r : P.roots)
@@ -1551,7 +1553,12 @@ class Build {
         // It comes before the frame's unit, so what it reads cannot be made there; and what that reads in turn.
         if (hosted_[q] && unit != kFrameUnit) apart(q, "the unit of " + product_text(unit) + " reads it");
         if (a.asked && a.answer == Answer::Publish && !hosted_[q] && queued.insert(q).second) todo.push_back({q, {q}});
-        if (read_here(q, unit) || carried_in(unit, q) || seen[v]) continue;
+        if (read_here(q, unit)) {
+          for (const std::uint32_t in : named_by(q)) bound(in);  // rays asked of it read those too
+          bound(q);
+          continue;
+        }
+        if (carried_in(unit, q) || seen[v]) continue;
         seen[v] = 1;
         reached_[v] = 1;
         made[q] = 1;
@@ -1563,6 +1570,13 @@ class Build {
       }
     }
     return {};
+  }
+
+  /// A unit reads product `q`.
+  void bound(std::uint32_t q) {
+    ProductAnswer& a = I_.answers[q];
+    a.left_out = false;
+    if (early_.contains(q) && !untrusted_) untrusted_ = q;
   }
 
   std::string product_text(std::uint32_t q) const { return "product " + std::to_string(q) + " of " + who(ctx_.plan->products[q].node); }
@@ -1690,7 +1704,9 @@ class Build {
     a.asked = true;
     a.answer = r.answer;
     a.product = r.product;
-    if (r.answer == Answer::Read && !r.trusted && !untrusted_) untrusted_ = q;
+    a.left_out = r.answer == Answer::Read;  // until a unit reads it (bound)
+    if (a.left_out && !r.trusted) early_.insert(q);
+    if (r.answer == Answer::Publish && I_.only) main_side_.clear();  // another start
     if (r.answer == Answer::Publish && !r.own_unit) {
       permitted_[q] = 1;
       if (carry_ && carry_->frame_done) apart_[q] = "the frame's unit completed in an earlier attempt";
@@ -2035,6 +2051,7 @@ class Build {
                                                             : "the unit of product " + std::to_string(want.id) + ": ";
       if (u.kind == Unit::Kind::Frame && !chosen)
         if (std::string e = ids_side(u.works); !e.empty()) return where + e;
+      if (I_.only && u.works.empty()) continue;  // nothing is left for it, not even a bracket's timestamps
       for (std::uint32_t w : u.works)
         if (std::string e = sized(w); !e.empty()) return where + e;
       std::sort(u.works.begin(), u.works.end(), [&](std::uint32_t a, std::uint32_t b) {
@@ -2056,7 +2073,25 @@ class Build {
       for (std::uint32_t q : u.products) I_.answers[q].unit = std::uint32_t(I_.units.size());
       I_.units.push_back(std::move(u));
     }
+    if (std::string e = reads_hold(); !e.empty()) return e;
     return hosts_hold();
+  }
+
+  /// An internal check of the walk, on the finished units: none reads a product whose answer says that none does
+  /// (ProductAnswer::left_out: its caller doesn't wait for it), nor, where one hosts, a product that is not trusted.
+  std::string reads_hold() {
+    const bool hosts = std::ranges::find(hosted_, 1) != hosted_.end();
+    for (const Unit& u : I_.units)
+      for (std::uint32_t s = 0; s < u.slots.size(); ++s) {
+        if (u.slots[s].role != SlotSite::Role::Product || u.graph.slots[s].own != gpu::Ownership::SharedDerived || u.graph.slots[s].produced) continue;
+        const std::uint32_t q = u.slots[s].index;
+        if (!I_.answers[q].left_out && !(hosts && early_.contains(q))) continue;
+        return refuse(Refusal::Kind::Defect, ctx_.plan->products[q].node,
+                      "internal: a unit reads " + product_text(q) + (I_.answers[q].left_out
+                          ? ", which its answer says none does (ProductAnswer::left_out)"
+                          : ", which is not trusted yet, and the frame's unit hosts others"));
+      }
+    return {};
   }
 
   /// An internal check of choose_hosts: every hosted product is written by the frame's unit, and no unit before it reads
@@ -4117,7 +4152,8 @@ class Build {
   std::vector<std::uint8_t> permitted_;           // answered publish, with no unit of its own asked for
   std::vector<std::uint8_t> hosted_;              // of those, still hosted
   std::map<std::uint32_t, std::string> apart_;    // of those, why it has a unit of its own
-  std::optional<std::uint32_t> untrusted_;        // the first product read that is not trusted
+  std::set<std::uint32_t> early_;                 // answered Read, not trusted
+  std::optional<std::uint32_t> untrusted_;        // the first of those that a unit reads
   std::vector<std::uint32_t> made_alone_;         // of Instance::only, those answered Publish (walk)
   bool unsettled_ = false;                        // a rule changed `hosted_` since the walk began
   std::optional<std::vector<std::uint32_t>> frame_works_;  // where anything is hosted: the frame unit's works
@@ -5293,10 +5329,11 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
   carry.demands = prev.demands;
   carry.picks = prev.picks;
   carry.settled = prev.settled;
-  if (prev.only) {  // but those left out: read from the store, or refused room in it
+  if (prev.only) {  // but those left out, read from the store or refused room in it, and those made
     carry.only.emplace();
     for (std::uint32_t q : *prev.only)
-      if (const ProductAnswer& a = prev.answers[q]; a.asked ? a.answer == Answer::Publish : !a.names_private)
+      if (const ProductAnswer& a = prev.answers[q];
+          (a.asked ? a.answer == Answer::Publish : !a.names_private) && !(a.unit && !cutoff(outcomes[*a.unit])))
         carry.only->push_back(q);
   }
   for (std::uint32_t ui = 0; ui < prev.units.size(); ++ui) {
@@ -5456,7 +5493,8 @@ std::string Instance::print() const {
   for (std::size_t q = 0; q < answers.size(); ++q)
     if (answers[q].asked || answers[q].carried || answers[q].held || answers[q].names_private)
       o += "product " + std::to_string(q) + " " + (answers[q].carried ? std::string("carried") : name(answers[q].answer)) +
-           (answers[q].names_private ? " names-private" : "") + (answers[q].elided ? " elided" : "") + (answers[q].offset_read ? " offset-read" : "") + "\n";
+           (answers[q].names_private ? " names-private" : "") + (answers[q].elided ? " elided" : "") +
+           (answers[q].left_out ? " left-out" : "") + (answers[q].offset_read ? " offset-read" : "") + "\n";
   if (!chains.empty()) {
     o += "chains";
     for (std::uint32_t c : chains) o += " " + std::to_string(c);

@@ -295,15 +295,18 @@ TEST(Only, OneAnsweredKeepIsMadeOnlyForAnotherThatReadsIt) {
   f.res.forget();
 
   f.keep = {f.key(f.b), f.key(f.c)};
-  const Instantiated none = f.make({f.b, f.c});
-  ASSERT_TRUE(none.instance) << none.error;
-  EXPECT_TRUE(none.instance->units.empty());
+  for (const bool bracket : {false, true}) {
+    f.ctx.empty_bracket = bracket;
+    const Instantiated none = f.make({f.b, f.c});
+    ASSERT_TRUE(none.instance) << none.error;
+    EXPECT_TRUE(none.instance->units.empty()) << "not even one of a bracket's timestamps";
+  }
 }
 
 // Structures that name their inputs' (Form::names_inputs) are decided by what those inputs are, so these are asked for
 // first; and named where the frame keeps one of those, they are left out as if answered Keep, and no one is asked.
 TEST(Only, StructuresThatNameTheirInputsAskForThoseFirst) {
-  World w;
+  World w(false, DeviceClass::VulkanCore, Frame::options());
   gpu::DeviceOptions o;
   o.rays = true;
   w.td = gpu::trace::TraceDevice::create(w.cls, o);
@@ -316,7 +319,7 @@ TEST(Only, StructuresThatNameTheirInputsAskForThoseFirst) {
     ASSERT_TRUE(w.r.add_form(std::move(f), &e)) << e;
     NodeKind k;
     k.id = whole ? "t.rays.whole" : "t.rays.part";
-    k.stage = Stage::Data;
+    k.stage = Stage::Frame;
     k.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
     k.reuse = Reuse::Shared;
     if (whole) {
@@ -324,10 +327,11 @@ TEST(Only, StructuresThatNameTheirInputsAskForThoseFirst) {
       in.name = "parts", in.domain = Domain::Data, in.structure = Structure::Records, in.list = true;
       k.inputs = {in};
     } else {
+      k.inputs = {port("in", display())};
       k.params = {u32("seed")};
     }
     ASSERT_TRUE(w.r.add_kind(k, &e)) << e;
-    Implementation i = impl(k.id, k.id, "", whole ? PortForms{"t.whole", "", {{"t.part"}}} : PortForms{"t.part", "", {}},
+    Implementation i = impl(k.id, k.id, "", whole ? PortForms{"t.whole", "", {{"t.part"}}} : PortForms{"t.part", "", {{"t.rgba16"}}},
                             [](std::span<const NodeShape> s, const PlanContext&) {
                               Fragment f;
                               f.passes = {pass("build", gpu::PassKind::BuildStructures, {use(SlotRef::output(), gpu::Access::Write, gpu::kStageStructure)})};
@@ -342,6 +346,7 @@ TEST(Only, StructuresThatNameTheirInputsAskForThoseFirst) {
   }
   NodeKind lit;
   lit.id = "t.lit", lit.stage = Stage::Frame, lit.output = as_port(0);
+  lit.reuse = Reuse::Shared;
   lit.inputs = {port("in", display())};
   PortDecl rays;
   rays.name = "rays", rays.domain = Domain::Data, rays.structure = Structure::Records;
@@ -357,26 +362,36 @@ TEST(Only, StructuresThatNameTheirInputsAskForThoseFirst) {
       }));
   line(w.r, "t.lit", {"t.lit"});
   GraphBuilder b(*w.snapshot());
-  const NodeRef p1 = b.add("t.rays.part", seed(1)), p2 = b.add("t.rays.part", seed(2));
+  // The first part is of a product that a match elides where it is kept.
+  const NodeRef f = b.add("t.fill", den1());
+  const NodeRef elided = b.add("t.ids_offset", amount(0.5f), {{Input::of(b.add("t.ids_shared", tint(0.6f), {{Input::of(f)}}))}});
+  const NodeRef p1 = b.add("t.rays.part", seed(1), {{Input::of(elided)}}), p2 = b.add("t.rays.part", seed(2), {{Input::of(f)}});
   const NodeRef top = b.add("t.rays.whole", {}, {{Input::of(p1), Input::of(p2)}});
-  const NodeRef x = b.add("t.lit", {}, {{Input::of(b.add("t.fill", den1()))}, {Input::of(top)}});
+  const NodeRef x = b.add("t.lit", {}, {{Input::of(f)}, {Input::of(top)}});
   b.picture(x);
   b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(x)}}));
   const Graph g = built(b.build());
   const ResolvedPreset pr = w.preset();
   const Planned p = plan_of(g, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
-  std::uint32_t whole = 0;
-  for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v)
-    if (p.plan->nodes[v].shape.kind == "t.rays.whole") whole = *p.plan->nodes[v].main;
+  const auto main_of = [&](const std::string& kind) {
+    std::vector<std::uint32_t> out;
+    for (const PlanNode& n : p.plan->nodes)
+      if (n.shape.kind == kind) out.push_back(*n.main);
+    return out;
+  };
+  const std::uint32_t whole = main_of("t.rays.whole").at(0), shown = main_of("t.lit").at(0);
+  const std::vector<std::uint32_t> part_of = main_of("t.rays.part");
 
   struct Asked final : Resolver {
     explicit Asked(LocalResolver& r) : r(r) {}
     Resolution resolve(const ProductRequest& q) override {
-      labels.push_back(q.label.substr(0, q.label.find('@')));
-      return r.resolve(q);
+      labels.push_back(q.label.substr(0, q.label.find('@')) + (q.elidable ? " elidable" : ""));
+      const std::optional<Resolution> x = other ? other(q) : std::nullopt;
+      return x ? *x : r.resolve(q);
     }
     LocalResolver& r;
+    std::function<std::optional<Resolution>(const ProductRequest&)> other;
     std::vector<std::string> labels;
   };
   for (const bool kept : {false, true})
@@ -385,7 +400,8 @@ TEST(Only, StructuresThatNameTheirInputsAskForThoseFirst) {
       LocalResolver res(w.td->device(), w.td->device().derivedBudget());
       std::size_t parts = 0;
       res.policy = [&](const ProductRequest& q) {
-        return kept && q.label.starts_with("t.part") && parts++ ? Answer::Keep : Answer::Publish;
+        if (q.label.starts_with("t.rgba16")) return Answer::Keep;
+        return kept && parts++ ? Answer::Keep : Answer::Publish;
       };
       res.own_unit = [&](const ProductRequest&) { return own; };
       InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
@@ -396,7 +412,7 @@ TEST(Only, StructuresThatNameTheirInputsAskForThoseFirst) {
       ASSERT_TRUE(in.instance) << in.error;
       const ProductAnswer& a = in.instance->answers[whole];
       if (kept) {
-        EXPECT_EQ(asked.labels, (std::vector<std::string>{"t.part", "t.part"}));
+        EXPECT_EQ(asked.labels, (std::vector<std::string>{"t.part", "t.part", "t.rgba16 elidable"}));
         EXPECT_TRUE(a.names_private && a.answer == Answer::Keep);
         ASSERT_EQ(in.instance->units.size(), 1u) << "the other part, promised to the store";
         EXPECT_EQ(in.instance->units[0].kind, Unit::Kind::Producer);
@@ -409,16 +425,50 @@ TEST(Only, StructuresThatNameTheirInputsAskForThoseFirst) {
         const Instantiated rt = retry(*in.instance, failed, ctx);
         ASSERT_TRUE(rt.instance) << rt.error;
         EXPECT_TRUE(rt.instance->only && rt.instance->only->empty());
-        EXPECT_EQ(asked.labels, std::vector<std::string>{"t.part"});
+        EXPECT_EQ(asked.labels, std::vector<std::string>{"t.part"}) << "a match elides the other, as before";
         ASSERT_EQ(rt.instance->units.size(), 1u);
         EXPECT_EQ(rt.instance->units[0].product, part);
         continue;
       }
-      EXPECT_EQ(asked.labels, (std::vector<std::string>{"t.part", "t.part", "t.whole"}));
+      EXPECT_EQ(asked.labels, (std::vector<std::string>{"t.part", "t.part", "t.whole", "t.rgba16 elidable"}));
       EXPECT_EQ(a.answer, Answer::Publish);
       ASSERT_EQ(in.instance->units.size(), own ? 3u : 1u);
       EXPECT_EQ(in.instance->units.back().products.size(), own ? 1u : 3u);
     }
+
+  // A part another frame is making still (its Read is not trusted). Where a unit reads structures that name it, that unit
+  // asks rays of the part too: it is read, and nothing is hosted. Where they dropped out, no unit reads it.
+  const auto with = [&](bool stored, std::vector<std::uint32_t> only) {
+    LocalResolver res(w.td->device(), w.td->device().derivedBudget());
+    res.own_unit = [](const ProductRequest&) { return false; };
+    Asked asked(res);
+    std::size_t parts = 0;
+    asked.other = [&](const ProductRequest& q) -> std::optional<Resolution> {
+      const bool part = q.label.starts_with("t.part"), first = part && !parts++;
+      if (part && !first && !stored) return Resolution{Answer::Keep, nullptr, {}};
+      if (!part && (!q.label.starts_with("t.whole") || !stored)) return std::nullopt;
+      return Resolution{Answer::Read, w.td->device().product(w.td->device().derivedBudget(), q.components, q.label), {}, true, !first};
+    };
+    InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    ctx.resolver = &asked;
+    ctx.only = std::move(only);
+    Instantiated in = instantiate(ctx);
+    EXPECT_TRUE(in.instance) << in.error;
+    return in;
+  };
+  const Instantiated reads = with(true, {shown});
+  ASSERT_TRUE(reads.instance);
+  EXPECT_EQ(reads.instance->answers[whole].answer, Answer::Read);
+  for (std::uint32_t q : {part_of[0], part_of[1], whole}) EXPECT_FALSE(reads.instance->answers[q].left_out) << q;
+  ASSERT_EQ(reads.instance->units.size(), 1u);
+  EXPECT_EQ(reads.instance->units[0].kind, Unit::Kind::Producer);
+  ASSERT_EQ(reads.instance->reports.size(), 1u);
+  EXPECT_NE(reads.instance->reports[0].find("not trusted yet"), std::string::npos) << reads.instance->reports[0];
+  const Instantiated dropped = with(false, {whole});
+  ASSERT_TRUE(dropped.instance);
+  EXPECT_TRUE(dropped.instance->answers[whole].names_private);
+  EXPECT_NE(dropped.instance->answers[part_of[0]].left_out, dropped.instance->answers[part_of[1]].left_out) << "the one read";
+  EXPECT_TRUE(dropped.instance->units.empty());
 }
 
 // ---- The hosting rules ----------------------------------------------------------------------------------------------------
@@ -445,6 +495,39 @@ TEST(Only, AnUntrustedReadGivesEachAUnitOfItsOwn) {
   EXPECT_TRUE(all_completed(ran(f, *in.instance, run)));
   run.release();
   EXPECT_TRUE(f.stored(f.b) && f.stored(f.c));
+  // Named too, it is read all the same.
+  f.res.forget(f.key(f.b));
+  const Instantiated named = f.make({f.a, f.b});
+  ASSERT_TRUE(named.instance) << named.error;
+  EXPECT_EQ(named.instance->units.at(0).kind, Unit::Kind::Producer);
+  EXPECT_FALSE(named.instance->answers[f.a].left_out);
+}
+
+// One that is not trusted yet and that nothing here is made from takes nothing from the others: it is left out, and says
+// so, for a caller to wait for none of it.
+TEST(Only, AnUntrustedOneThatNothingReadsLeavesThePackWhole) {
+  Frame f;
+  Runner run(*f.w.td);
+  const Instantiated first = f.make({f.c});
+  ASSERT_TRUE(first.instance) << first.error;
+  EXPECT_TRUE(all_completed(ran(f, *first.instance, run)));
+  run.release();
+  f.res.trusted = [&](const ProductRequest& r) { return r.key != f.key(f.c); };
+  const Instantiated in = f.make({f.b, f.c, f.d});
+  ASSERT_TRUE(in.instance) << in.error;
+  ASSERT_EQ(in.instance->units.size(), 1u);
+  EXPECT_EQ(in.instance->units[0].kind, Unit::Kind::Frame);
+  EXPECT_EQ(in.instance->units[0].products, sorted({f.a, f.b, f.d, f.e}));
+  EXPECT_TRUE(in.instance->reports.empty());
+  for (std::uint32_t q = 0; q < in.instance->answers.size(); ++q) EXPECT_EQ(in.instance->answers[q].left_out, q == f.c) << q;
+  EXPECT_NE(in.instance->print().find("product " + std::to_string(f.c) + " read left-out"), std::string::npos);
+  EXPECT_TRUE(all_completed(ran(f, *in.instance, run)));
+  run.release();
+  // The frame reads it.
+  f.ctx.surfaces = f.w.td->surfaces(gpu::Format::RGBA8Unorm, f.w.width, f.w.height, 1);
+  const Instantiated frame = f.make({});
+  ASSERT_TRUE(frame.instance) << frame.error;
+  for (const ProductAnswer& a : frame.instance->answers) EXPECT_FALSE(a.left_out);
 }
 
 // ---- A retry ----------------------------------------------------------------------------------------------------------------
@@ -538,6 +621,31 @@ TEST(Only, ARetryOfUnitsOfTheirOwnMakesOnlyTheOneThatFailed) {
   EXPECT_TRUE(all_completed(ran(f, *in.instance, run)));
   run.release();
   EXPECT_TRUE(f.stored(f.a) && f.stored(f.b) && f.stored(f.c));
+}
+
+// Once the pack's own unit has completed, what it made is done with: a later retry asks for none of it, whatever the store
+// has by then.
+TEST(Only, ARetryAsksForNothingOfAPackThatCompleted) {
+  Frame f;
+  f.res.own_unit = [&](const ProductRequest& r) { return r.key == f.key(f.c); };
+  Runner run(*f.w.td);
+  Instantiated in = f.make({f.b, f.c});
+  ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_EQ(in.instance->units.size(), 2u) << "c's, and that of a and b";
+  for (std::uint32_t demand : {1u, 2u}) {
+    SCOPED_TRACE(demand);
+    overflow(run, *in.instance, f.p.plan->products[f.c].node);
+    const std::vector<UnitOutcome> out = ran(f, *in.instance, run);
+    f.res.forget(f.key(f.b));
+    Instantiated rt = f.again(*in.instance, out);
+    ASSERT_TRUE(rt.instance) << rt.error;
+    EXPECT_EQ(*rt.instance->only, Products{f.c});
+    ASSERT_EQ(f.asked.size(), 1u);
+    EXPECT_EQ(f.asked[0].key, f.key(f.c));
+    ASSERT_EQ(rt.instance->units.size(), 1u) << rt.instance->print();
+    in = std::move(rt);
+  }
+  run.release();
 }
 
 // ---- What is refused --------------------------------------------------------------------------------------------------------
