@@ -27,13 +27,13 @@ An author writes a lit scene with glass, glows, drawings on cards and labels, an
 
 | Part | Form in this design | Who | Now |
 |---|---|---|---|
-| Polished metal mirrors what is around it | rays along the mirrored lobe, only for surfaces that need them; one mirrored step ([definition](2026-12-24-3d-light-definition.md)); the light at the point a ray meets is taken from the picture where depth and draw agree, and shaded anew elsewhere | 3d-light; `C9` draws the exact pictures first | rays being built; the owner sees the look before the engine has it |
+| Polished metal mirrors what is around it | rays along the mirrored lobe, only for surfaces that need them, as a loop that goes on while the thing met is itself polished: two steps ended by the fill by default, one as the faster option, three if the third costs under a tenth of the clock's frame ([definition](2026-12-24-3d-light-definition.md), which follows the chain to its end). In the inside of a clock 59, 29 and 11% of the pixels are then visibly off with one, two and three steps (study 12). The light at the point a ray meets is taken from the picture where depth and draw agree, and shaded anew elsewhere | 3d-light; `C9` draws the exact pictures first | rays being built; the owner sees the look before the engine has it |
 | Many local lamps | lamps chosen by what they would bring | 3d-light | being built |
 | Images on surfaces, authors' own materials | the material as a description of scattering, a class of tiles of its own | C5-3d-content (#899, #900, #902), C12-package-shaders | offered; being built |
 | Glows, haze, clouds, shafts of light | densities as layers (section 3); the lamps' light in the air on a coarse grid | C12-densities, the grid with 3d-light | first frame |
 | Lens and finish; drawings on floors, walls and turned cards | section 5a | C4-frame-output, C12-cards | finish measured; planes designed |
-| Water and glass that bend light | a ray through the solid, a class of tiles of its own | open | waits for study 11's first figure, a matter of days |
-| Light thrown back by a room | light kept for the room, or paths | open | the same |
+| Water and glass that bend light | a ray through the solid, a class of tiles of its own | open | waits for study 11, after things that move |
+| Light thrown back by a room | **light kept in the scene:** cells on the surfaces (10 cm in the first form) that hold the light arriving from all round, made once from the package where nothing moves; frames read it, and so may the end of a mirrored chain, haze and glass | C12-film-light, with 3d-light; who builds it is decided when the form with movers stands | first figure (study 11): the matte part for a five-minute 1080p60 film in 2 to 4 minutes on an L4 where only the camera moves, blotches in the dark at 0.23 to 0.53 of a code by size; samples shared over 27 frames alone cost 10 to 20 times that |
 
 **Two studies stand above the parts.** Study 11 measures what one path-traced estimator for all light costs on an L4, with samples shared between neighbouring frames; if that is minutes for a five-minute film, several rows above become one. Study 12 finds what a viewer misses first beside the films that 3D is held up to, in the renderer and outside it; the order of the rows follows it.
 
