@@ -11,7 +11,9 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <optional>
 #include <span>
@@ -363,6 +365,20 @@ abi::Look& look_at(PreparedView& p, const scene::Scene3::Placed& run, size_t r, 
   return p.looks[p.runs[r].looks + i];
 }
 
+// SPIKE: the places of a file, 16 numbers each.
+const std::vector<double>& measured_crudely() {
+  static const std::vector<double> places = [] {
+    std::vector<double> out;
+    if (const char* path = std::getenv("PLD_SENT"); path && *path) {
+      std::ifstream in(path);
+      for (double v; in >> v;) out.push_back(v);
+      if (out.size() % 16 || out.size() > 16 * kFillPlaces) throw std::runtime_error("PLD_SENT");
+    }
+    return out;
+  }();
+  return places;
+}
+
 void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& view, std::span<const uint32_t> slots, const Pictured& pictured,
                    uint32_t width, uint32_t height, bool darkened) {
   // By a sky that differs by side a surface is shaded as by one that is darkened, of which all arrives.
@@ -378,6 +394,10 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
     for (size_t c = 0; c < 3; ++c) {
       a.overhead[c] = float(double(sky.overhead[c]) * exposure), a.horizon[c] = float(double(sky.horizon[c]) * exposure);
       a.ground[c] = float(double(sky.ground[c]) * exposure), a.fill[c] = float(double(fill.color[c]) * exposure), a.lean[c] = fill.lean[c];
+    }
+    if (const auto& m = measured_crudely(); !m.empty()) {
+      a.places = uint32_t(m.size() / 16);
+      for (size_t i = 0; i < m.size(); ++i) a.place[i / 16][i % 16] = float(i % 16 < 3 ? m[i] - s.origin[i % 16] : i % 16 == 3 ? m[i] : m[i] * exposure);
     }
     p.around.push_back(a);
   }

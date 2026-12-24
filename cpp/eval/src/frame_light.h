@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstdint>
 #include <numbers>
 #include <span>
@@ -150,7 +151,8 @@ class LightSteps {
     // Its mean over all ways: the upper half's is halfway between the horizon and overhead.
     std::array<double, 3> sent{};
     for (std::size_t k = 0; k < 3; ++k) {
-      sent[k] = !darkened_ ? 0 : kSkySentOn * ((even[k] + horizon[k]) / 2 + ground[k]) / 2;
+      static const bool spike = std::getenv("PLD_SENT") != nullptr;
+      sent[k] = spike ? 0 : !darkened_ ? 0 : kSkySentOn * ((even[k] + horizon[k]) / 2 + ground[k]) / 2;
       for (auto* part : {&even, &horizon, &ground}) (*part)[k] = std::max((*part)[k] - sent[k], 0.0);
       fill[k] = fill[k] + sent[k];
     }

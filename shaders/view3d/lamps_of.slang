@@ -9,7 +9,15 @@
 #define VIEW_ALL_ROUND
 #include "sky/parts.slang"
 #endif
-struct AroundLight { float4 overhead, horizon, ground, fill, lean; };  // the last: ir::FillValue's
+static const uint kFillPlaces = 64u;  // at most
+// What the scene's surfaces send back of its lights, as the build measured it (ir's): places in the world, each with what
+// arrives there on a surface that faces `way`: for a colour x + dot(yzw, way).
+struct FillPlace { float4 at, red, green, blue; };  // at.w: 1 over the square of how far such a place reaches
+struct AroundLight {
+    float4 overhead, horizon, ground, fill, lean;
+    uint places, pad0, pad1, pad2;  // 0: the fill is one colour that leans
+    FillPlace place[kFillPlaces];
+};
 
 // Where a view's Rounds are (sky/parts.slang).
 struct LitRound {
@@ -86,20 +94,36 @@ struct AllArrives : IArriving {
 // the crowd, where the openness alone is 4 to 34 off, too dark.
 float3 openByBounces(float open, float3 color) { return open / (1.0 - .9 * saturate(color) * (1.0 - open)); }
 
+// The places' light at a point, by how near each is: on a surface that faces `n`, and from the way `r`.
+void sentBack(AroundLight* c, float3 at, float3 n, float3 r, out float3 facing, out float3 from) {
+    float all = 0.0;
+    float4 red = 0.0, green = 0.0, blue = 0.0;
+    [loop] for (uint k = 0; k < c->places; ++k) {
+        const FillPlace f = c->place[k];
+        const float3 d = f.at.xyz - at;
+        const float near = 1.0 / (dot(d, d) * f.at.w + 0.02), w = near * near;
+        all += w, red += w * f.red, green += w * f.green, blue += w * f.blue;
+    }
+    const float4 a = float4(1.0, n), b = float4(1.0, r);
+    facing = max(float3(dot(red, a), dot(green, a), dot(blue, a)), 0.0) / all;
+    from = max(float3(dot(red, b), dot(green, b), dot(blue, b)), 0.0) / all;
+}
+
 // The sky and the fill, of which what `round` says arrives: of the mirrored part of the sky as much as its lobe finds open. Where
 // the shaded normal is not the one that this is told about, the eye is put where that one would mirror it alike.
 float3 allRound(AroundLight* c, Scattering s, Lobe lobe, Round round) {
     const float4 part = round.part;
     const float3 even = c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z;
     const float3 mirrored = skyLight(s, lobe, c->overhead.rgb, c->horizon.rgb, c->ground.rgb).mirrored;
-    const float3 fill = c->fill.rgb * max(1.0 + dot(c->lean.xyz, s.normal), 0.0);
     float3 open = 1.0;
     if (round.opens.a.x < .997 * kAllOpen) {
         const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = round.about * (2.0 * dot(round.about, goes)) - goes;
         open = mirroredOpen(s.f0, s.width, mul(openFrame(round.about), eye), round.opens.a, round.opens.b);
     }
+    float3 fill = c->fill.rgb * max(1.0 + dot(c->lean.xyz, s.normal), 0.0), glossy = fill;
+    if (c->places != 0u) sentBack(c, s.position, s.normal, s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, fill, glossy);
     const LampLight near = evenLight(s, lobe, fill);
-    return lobe.matte * even + mirrored * open + bothParts(near.diffuse * openByBounces(part.w, s.diffuse), near.mirrored * part.w) * near.light;
+    return lobe.matte * even + mirrored * open + near.diffuse * openByBounces(part.w, s.diffuse) * fill + near.mirrored * part.w * glossy;
 }
 #endif
 
