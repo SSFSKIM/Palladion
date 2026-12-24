@@ -870,7 +870,7 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
       pieces.push_back(p);
     }
     FormUse f;
-    f.form = make_form(from.melt, std::move(pieces));
+    f.form = scene::make_form(from.melt, std::move(pieces));
     f.place = g.place;
     f.base = {f32(g.color[0]), f32(g.color[1]), f32(g.color[2]), f32(g.color[3])};
     for (const auto& l : from.lights)
