@@ -263,19 +263,19 @@ Stage::Around Stage::around(const Spot& s, const Vec& way) const {
   ++rays();
   const double reach = world_.fill.reach;
   double nearest = std::numeric_limits<double>::infinity();
-  thread_local std::vector<std::pair<double, double>> thin;  // see-through ones: how far off, what they let by
+  thread_local std::vector<std::pair<double, double>> thin;  // see-through ones: how far off, how opaque
   thin.clear();
   walk({s.at, way}, nearest, [&](const Meeting& m, double& r) {
     const Body& b = world_.bodies[m.body];
     if (b.display_referred || own_grain(s, way, m)) return;
     if (b.opacity >= 1) nearest = r = m.at;
-    else if (b.casts_shadows) thin.push_back({m.at, 1 - b.opacity});
+    else if (b.casts_shadows) thin.push_back({m.at, b.opacity});
   });
   Around out;
   out.sky = nearest < 1e299 ? 0 : 1, out.fill = nearest < reach ? nearest / (2 * reach) : 1;
-  for (const auto& [at, left] : thin) {
-    out.sky *= left;
-    if (at < std::min(nearest, reach)) out.fill *= left;
+  for (const auto& [at, opacity] : thin) {
+    out.sky *= 1 - opacity;
+    if (at < std::min(nearest, reach)) out.fill *= 1 - opacity * (world_.fill.whole ? 1 : 1 - at / (2 * reach));  // as an opaque one's share
   }
   return out;
 }
@@ -451,6 +451,7 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v) const {
 
   s.body = hit.body, s.at = p + g * (1e-9 * (1 + largest(p))), s.g = g, s.frame = Frame(n), s.lobe = lobes_[hit.body].get();
   s.color = body.palette ? body.palette->color(value, body.color) : shape.colors.empty() ? body.color : mixed(shape.colors);
+  s.color = {std::clamp(s.color.x, 0.0, 1.0), std::clamp(s.color.y, 0.0, 1.0), std::clamp(s.color.z, 0.0, 1.0)};
   s.emission = body.emission;
   s.v = s.frame.in(v);
   s.nv = std::max(s.v.z, kLeastFacing);

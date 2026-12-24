@@ -25,6 +25,7 @@ struct Reading {
 struct Choices {
   double fill_reach = 1.2;  // metres
   double fill_lean = 0;     // the light definition's g
+  bool fill_whole = false;  // Fill::whole
   bool grid = false;        // a formula as the triangles its u_samples by v_samples make, not as itself
   int finer = 1;            // a formula's triangles this many times closer together than they need be
   // What the frame is drawn at: how fine a formula's triangles must be.

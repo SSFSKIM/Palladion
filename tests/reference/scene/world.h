@@ -91,6 +91,7 @@ struct Sky {
 struct Fill {
   Vec radiance;
   double reach = 1.2;
+  bool whole = false;  // a see-through layer takes its opacity at any distance, as engines did until 2026-12-24
   Vec lean;  // g t of an automatic fill: at a normal n its radiance is times max(0, 1 + n·lean)
 };
 

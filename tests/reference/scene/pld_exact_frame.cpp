@@ -18,7 +18,7 @@ using namespace palladion::reference;
 namespace {
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 1";
+constexpr const char* kRenderer = "exact-3d 2";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -44,6 +44,7 @@ const char* kUsage =
     "  --linear              also radiance.f32 and radiance_error.f32 (absolute): light before exposure and look\n"
     "  --fill-reach METRES   how far off a thing darkens the fill (1.2)\n"
     "  --fill-lean G         how far an automatic fill leans against the lamps (0)\n"
+    "  --fill-whole          see-through layers take their whole opacity of the fill, as engines did until 2026-12-24\n"
     "  --threads N           (half of the processors)\n"
     "  --leave-out A,B       kinds of content to draw the frame without, named in the record:\n";
 
@@ -99,7 +100,8 @@ int run(int argc, char** argv) {
     else if (a == "--surface") {
       surface = next();
       if (surface != "matte" && surface != "mirror") throw std::invalid_argument("--surface takes matte or mirror");
-    } else if (a == "--leave-out") {
+    } else if (a == "--fill-whole") choices.fill_whole = true;
+    else if (a == "--leave-out") {
       std::stringstream s(next());
       for (std::string k; std::getline(s, k, ',');) {
         if (!scene::may_leave_out().contains(k)) throw std::invalid_argument("--leave-out does not know '" + k + "'");
@@ -196,7 +198,7 @@ int run(int argc, char** argv) {
   else if (steps > 1) j.key("shutter").obj().kv("steps", steps).kv("angle", angle).end();
   else j.key("shutter").obj().kv("steps", 1).end();
   j.kv("look", view.name()).kv("held_at_opening", held || times.size() == 1).kv("renderer", kRenderer);
-  j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean);
+  j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole);
   j.kv("seed", (unsigned long long)ask.seed).kv("tolerance", ask.tolerance).kv("samples_times", int(ask.times));
   j.key("samples").obj().kv("min", drawn ? int(fewest) : 0).kv("mean", drawn ? points / double(drawn) : 0).kv("max", int(highest)).end();
   j.kv("pixels", drawn).kv("pixels_above_tolerance", above);

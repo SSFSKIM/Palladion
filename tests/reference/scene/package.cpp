@@ -155,7 +155,6 @@ std::shared_ptr<Shape> shape_of(const schema::MeshData& mesh) {
       for (std::uint32_t i = 0; i + 2 < v->size(); i += 3) out.push_back({double((*v)[i]), double((*v)[i + 1]), double((*v)[i + 2])});
   };
   threes(mesh.positions(), shape->points), threes(mesh.normals(), shape->normals), threes(mesh.colors(), shape->colors);
-  for (Vec& c : shape->colors) c = held(c, 1);
   if (const auto* t = mesh.indices())
     for (std::uint32_t i = 0; i + 2 < t->size(); i += 3) shape->triangles.push_back({(*t)[i], (*t)[i + 1], (*t)[i + 2]});
   return shape;
@@ -398,13 +397,10 @@ Reading Reader::at(std::int64_t flicks) {
     world.bodies[at].shape = shape;
   }
   out.formulas = formulas.size();
-  world.fill.reach = choices.fill_reach;
-  if (automatic) {
-    const double reach = world.fill.reach;
+  if (automatic)
     world.fill = automatic_fill(world.lamps, vec(automatic->mean_color()), automatic->area(), now.nodes[automatic_node][PropertyId::Illuminance][0],
                                 choices.fill_lean);
-    world.fill.reach = reach;
-  }
+  world.fill.reach = choices.fill_reach, world.fill.whole = choices.fill_whole;
   return out;
 }
 

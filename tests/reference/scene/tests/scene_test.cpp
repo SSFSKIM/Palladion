@@ -432,7 +432,7 @@ TEST(ExactScene, AStackOfGlass) {
 
 TEST(ExactScene, LightThroughGlass) {
   // A pane between a floor and what lights it takes its opacity's share, once for each surface, and only where it stands
-  // in the way and casts; the fill it dims only within the reach.
+  // in the way and casts; of the fill it takes less the farther off it stands, and past the reach nothing.
   Body floor = floor_of({{0.6, 0.6, 0.6}, 0, 1});
   Body high = quad("high", {0, 0, 3}, {1e5, 0, 0}, {0, 1e5, 0}), low = quad("low", {0, 0, 1e-4}, {1e4, 0, 0}, {0, 1e4, 0});
   high.opacity = 0.3, low.opacity = 0.4;
@@ -441,7 +441,7 @@ TEST(ExactScene, LightThroughGlass) {
     w.bodies = std::move(bodies);
     if (light == 0) w.lamps = {{.to = unit({0.1, 0.2, 1}), .lux = 2}};
     if (light == 1) w.sky = {{0.5, 0.5, 0.5}, {0.5, 0.5, 0.5}, {}};
-    if (light == 2) w.fill = {.radiance = {0.5, 0.5, 0.5}};
+    if (light == 2) w.fill = {.radiance = {0.5, 0.5, 0.5}};  // `low` is as good as at no distance
     w.camera = looking({0, 0, 1}, 1e-6);
     w.camera.place.at.z = 5e-5;  // under both panes
     w.look = "none";
@@ -481,6 +481,25 @@ class Dish : public Formula {
   double k_;
 };
 
+TEST(ExactScene, AFilmThatFadesInEndsAsAnOpaqueThing) {
+  // In the fill's way at half its reach: opacity · (1 − t / 2R) is taken, up to what an opaque one takes.
+  const Paper p{{0.7, 0.7, 0.7}, 0, 1};
+  const Vec v = slanted(25);
+  for (const double opacity : {0.3, 0.8, 1.0}) {
+    World w;
+    Body wall = quad("wall", {0.5, 0, 0}, {0, 1e5, 0}, {0, 0, 1e5});
+    wall.opacity = opacity;
+    w.bodies = {floor_of(p), wall};
+    w.fill = {.radiance = {0.5, 0.5, 0.5}, .reach = 1.2};
+    w.camera = looking(v, 1e-6);
+    const Vec want = p.under(v, [&](const Vec& l) {
+      const double t = l.x > 0 ? 0.5 / l.x : 1e300;
+      return Vec{0.5, 0.5, 0.5} * (t < 1.2 ? 1 - opacity * (1 - t / 2.4) : 1);
+    });
+    expect_everywhere(w, want, "opacity " + std::to_string(opacity), 0.05);
+  }
+}
+
 TEST(ExactScene, AFormulaIsItselfAndNotItsTriangles) {
   constexpr int n = 40;
   for (const double k : {1.0, -1.0}) {
@@ -519,6 +538,39 @@ TEST(ExactScene, AFormulaIsItselfAndNotItsTriangles) {
     EXPECT_GT(lit, 100);
     EXPECT_GT(dark, 20) << k;
   }
+}
+
+TEST(ExactScene, AnEdgeUnderAnOverlay) {
+  // Root I4's own case: a pixel half white and half black, half under an opaque white sheet. 128 with the sheet over the
+  // white half, 255 with it over the black one. Then a half-open sheet over a third of it, by I4's formula.
+  struct Sheet : Over {
+    double from, to, opacity;
+    Vec color;
+    Sheet(double f, double t, double o, Vec c) : from(f), to(t), opacity(o), color(c) {}
+    Paint mean(int, int) const override { return {color * (opacity * (to - from)), opacity * (to - from)}; }
+    double error(int, int) const override { return 0; }
+    double alpha(double x, double) const override { return x >= from && x < to ? opacity : 0; }
+  };
+  World w;
+  Body half = quad("half", {-50, 0, 0}, {50, 0, 0}, {0, 50, 0});
+  half.color = {}, half.emission = {1, 1, 1};
+  w.bodies = {half};  // its edge runs down the middle of the pixel; its right is the black background
+  w.camera = looking({0, 0, 1}, 1);
+  w.camera.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}};
+  const Stage stage(w, 1);
+  const auto under = [&](const Sheet& sheet) {
+    const Picture p = draw(stage, Look("none", ""), {.width = 1, .height = 1, .least = 1024, .threads = 1, .over = &sheet});
+    EXPECT_LT(p.error[0], 0.25);
+    return p.value[0] * 255;
+  };
+  EXPECT_NEAR(under(Sheet(0, 0.5, 1, {1, 1, 1})), 127.5, 0.01);
+  EXPECT_NEAR(under(Sheet(0.5, 1, 1, {1, 1, 1})), 255, 0.01);
+  EXPECT_NEAR(under(Sheet(0, 1, 1, {0.25, 0, 0})), 0.25 * 255, 1e-4);
+  EXPECT_NEAR(under(Sheet(0, 0, 0, {})), 255 * encode(0.5), 0.5);
+  // Over (1/3, 2/3) at 0.6: open white 1/3 + 1/6 · 0.4, open black 1/3 + 1/6 · 0.4, so the backdrop is 1/2 again.
+  EXPECT_NEAR(under(Sheet(1 / 3.0, 2 / 3.0, 0.6, {0.5, 0.5, 0.5})), 255 * (0.1 + 0.8 * encode(0.5)), 0.5);
+  // Over (0, 1/2) at 0.6: open white 0.2, black 0.5.
+  EXPECT_NEAR(under(Sheet(0, 0.5, 0.6, {0.5, 0.5, 0.5})), 255 * (0.15 + 0.7 * encode(0.2 / 0.7)), 0.5);
 }
 
 TEST(ExactScene, WhatMovesIsMetWhereItIs) {
