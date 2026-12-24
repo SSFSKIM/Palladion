@@ -27,7 +27,7 @@ from .places import Follow, is_place
 from .points import Place
 from .pose import Controls, Pose
 from .reads import Pair, all_captured, current_value, now, place_of, taken
-from .sheet import Sheet
+from .sheet import Nets, Sheet
 from .skeleton import _list, _near
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -53,7 +53,7 @@ class Posed(Layer):
         #: A point's reach: how much, and its goals, each a place of the scene that follows something or None, its share, and the
         #: value that keeps a plain place.
         self._hands: dict[str, tuple] = {}
-        self._nets: dict = {}  # under what it bends, by its ways (`sheet`)
+        self._nets = Nets()  # under what it bends
 
     def _made(self, key) -> GroupNode:
         node = GroupNode(key=key, type_name=self._TYPE)
@@ -141,16 +141,20 @@ class Posed(Layer):
 
     # -- its pose ------------------------------------------------------------------------
     def pose(self, says: Mapping | str | None = None, **more) -> Pose:
-        return self._controls.pose(says, **more)
+        return self._controls.pose(says, self._itself, **more)
 
     @property
     def rest(self) -> Pose:
         """As it was drawn."""
-        return self._controls.rest
+        return Pose(self._controls.rest, self._controls, self._itself)
 
     def get_pose(self) -> Pose:
-        """The pose at this line, every control in numbers."""
-        return self._pose_of(self.rest)
+        """The pose at this line, every control in numbers, and of the hands that are at places where these are."""
+        rest, said = self.rest, [c for c in self._all_said() if is_place(c[1])]
+        points = [(n, on[1]) for n, on in said if on[0] == "on"]
+        places = [*said, *((n, w) for n, what in said if what == "reach" for w in ("at x", "at y")), *((n, (w, p)) for n, p in points for w in ("by x", "by y"))]
+        whole = self._pose_of(dict.fromkeys((*rest, *places)))
+        return Pose({c: v for c, v in whole.items() if c in rest or whole[c[0], "reach"]}, self._controls, self._itself)
 
     def _pose_of(self, controls) -> Pose:
         """What some of the controls are at this line."""
@@ -158,7 +162,7 @@ class Posed(Layer):
         out, said = {c: at(c) for c in controls}, {c: v for c, v in all_said.items() if c in controls}
         if said:
             out |= dict(zip(said, now([current_value(v) for v in said.values()], "the pose").tolist()))
-        return Pose(self._whole_pose(out), self._controls)
+        return Pose(self._whole_pose(out), self._controls, self._itself)
 
     def _whole_pose(self, says: dict) -> dict:
         """The controls' values with those that follow from others."""

@@ -136,7 +136,8 @@ class Act(Animation):
         something played before the act may yet have moved."""
         ways = {c: w for c, w in act(self._poses, start, **self._how).items() if self._rig._has(c)}
         self.__dict__["_start"] = start
-        going = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) or self._new(c) and w.values[0] != start.get(c, 0.0)}
+        # Of where a hand is, what shows nothing as the act begins is at once where it is needed next (`places.through`).
+        going = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) or is_place(c[1]) and w.values[0] != start.get(c, 0.0)}
         seconds = max([float(w.times[-1]) for w in going.values()] or [max(self._poses) or 1.0])
         kept = {} if "_ways" not in self.__dict__ else {c for c in self._ways if c not in self._going}
         self.__dict__.update(_going=going, _stay={c: w for c, w in ways.items() if c not in going}, seconds=seconds)

@@ -233,7 +233,8 @@ def bendable(verbs, points, marks: Marks, *, reach: float | None = None, moves: 
 def widths_cut(verbs, points, widths, pieces: np.ndarray) -> np.ndarray:
     """A stroke's widths at the points an outline has once each of its curves was cut into so many `pieces`."""
     out, at = [], 0
-    for c, _ in cubics(verbs, np.column_stack([points, widths])):
+    for (c, _), (flat, _) in zip(cubics(verbs, np.column_stack([points, widths])), cubics(verbs, points)):
+        c = c[:len(flat)]  # one that comes back to its start with another width is closed there
         cut = _cut(c, np.asarray(pieces[at:at + len(c)], int))
         at += len(c)
         out += [cut[:1, 0, 2], cut[:, 1:, 2].reshape(-1)]
@@ -273,7 +274,7 @@ def bendables(outlines: Sequence[tuple], marks: Marks, *, reach: float | None = 
             p, w = cut[own], rows[own]
             verbs.append(np.r_[_V.MoveTo, np.full(len(p), _V.CubicTo), [_V.Close] * closed].astype(np.uint8))
             points += [p[:1, 0], p[:, 1:].reshape(-1, 2)]
-            weights += [w[:1, 0], w[:, 1:].reshape(-1, len(marks))]
+            weights += [w[:1, 0], w[:, 1:].reshape(3 * len(w), len(marks))]  # of no marks too
             pieces.append(r.astype(np.uint32))
         out.append(Bendable(*map(np.concatenate, (verbs, points, pieces, weights))))
     return out

@@ -387,7 +387,7 @@ class Rig(Posed):
     def pose(self, says: Mapping | None = None, **more) -> Pose:
         """A pose: `{"right elbow": angle}` turns what hangs from a joint, a chain's name bends the chain by so much in all,
         `{"back": {"stretch": .7}}` makes its bones that long. It names only what it moves."""
-        return self._controls.pose(says, **more)
+        return super().pose(says, **more)
 
     # -- the expressions -----------------------------------------------------------------
     def _write_out(self) -> None:

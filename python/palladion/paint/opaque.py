@@ -11,8 +11,8 @@ MOST = 160  # squares along the picture's longer side, by which the outline goes
 
 def outline(alpha: np.ndarray) -> list[np.ndarray] | None:
     """Closed ways round all that shows, `alpha` rows from the top: each the corners of a polygon in shares of the picture, x to
-    the right and y up. They keep a little away from the painting everywhere, so nothing of it is cut. None for a picture
-    that fills its frame, or shows nothing."""
+    the right and y up. They keep a little away from the painting, and go along the picture's frame where it comes up to that, so
+    nothing of it is cut. None for a picture that fills its frame, or shows nothing."""
     from scipy import ndimage
 
     h, w = alpha.shape
@@ -24,19 +24,34 @@ def outline(alpha: np.ndarray) -> list[np.ndarray] | None:
     if not seen.any():
         return None
     y, x = np.mgrid[-2:3, -2:3]
-    grown = ndimage.binary_dilation(seen, x * x + y * y < 8)
+    beyond = 3  # squares about the picture, in which the way round goes on where the painting goes to the frame
+    grown = ndimage.binary_dilation(np.pad(seen, beyond), x * x + y * y < 8)
     holes, n = ndimage.label(~np.pad(grown, 1))
     if n > 1:  # a gap between two strokes is no hole worth its corners
         count = np.bincount(holes.ravel())
         grown |= (count[holes] < 16)[1:-1, 1:-1] & ~grown
-    if grown.all():
+    if grown[beyond:-beyond, beyond:-beyond].all():
         return None
     out = []
     for ring in _rings(grown):
-        ring = _fewer(ring, 1.4)
+        ring = _framed((_fewer(ring, 1.4) - beyond) * size / (w, h))
         if len(ring) > 2:
-            out.append(np.clip(ring * size / (w, h), 0, 1) * (1, -1) + (0, 1))
+            out.append(ring * (1, -1) + (0, 1))
     return out
+
+
+def _framed(ring: np.ndarray) -> np.ndarray:
+    """What of a closed way lies between 0 and 1 both ways; where it goes out it goes along that side."""
+    for axis, side in ((0, 0), (0, 1), (1, 0), (1, 1)):
+        within, out = (1 - 2 * side) * (ring[:, axis] - side), []
+        for p, q, a, b in zip(np.roll(ring, 1, 0), ring, np.roll(within, 1), within):
+            if (a < 0) != (b < 0):
+                out.append(p + (q - p) * a / (a - b))
+                out[-1][axis] = side
+            if b >= 0:
+                out.append(q)
+        ring = np.array(out).reshape(-1, 2)
+    return ring[np.any(ring != np.roll(ring, 1, 0), axis=1)]
 
 
 def _rings(on: np.ndarray) -> list[np.ndarray]:

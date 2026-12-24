@@ -11,6 +11,7 @@ import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig.acting import Act
 from palladion.rig.drawn import Drawings
+from palladion.rig.figure import Rig
 from palladion.rig.spring import Spring
 
 from .test_figure import FPS, girl, keys, place, values, watched
@@ -191,17 +192,20 @@ def test_two_parts_of_one_figure_move_at_once_and_are_read_after(pld_ir, tmp_pat
     assert p["mouth", ("drawing", "oh")] == 1 and g["mouth"].get_height() == pytest.approx(.6)
 
 
-def test_drawings_with_marks_bend_along_a_limb_and_turn_with_its_end() -> None:
-    """An arm drawn with its hand, open and closed: the limb bends it, and the hand opens the same way round wherever it is turned."""
-    from palladion.rig import Rig
-
+def handed():
+    """An arm drawn with its hand, open and closed, on a limb."""
     def arm(tip):
         return P.Polygon((-.1, 2, 0), (.1, 2, 0), (.1, 1, 0), (.1, .2, 0), (tip, -.2, 0), (-.1, .2, 0), (-.1, 1, 0), fill_opacity=1, stroke_width=0)
 
     marks = lambda x: {"up": (0, 1.5), "l": (-.1, .2), "r": (.1, .2), "tip": (x, -.2)}  # noqa: E731
     hand = Drawings({"open": arm(.4), "shut": arm(-.1)}, marks={"open": marks(.4), "shut": marks(-.1)})
     g = Rig(joints={"shoulder": (0, 2), "elbow": (0, 1), "hand": (0, .2), "end": (0, -.2)}, chains={"arm": "shoulder elbow hand end"})
-    g.add(hand, on="arm", name="fist")
+    return g.add(hand, on="arm", name="fist"), hand
+
+
+def test_drawings_with_marks_bend_along_a_limb_and_turn_with_its_end() -> None:
+    """The limb bends them, and the hand opens the same way round wherever it is turned."""
+    g, hand = handed()
     assert np.allclose(hand["tip"].get_center(), (.4, -.2, 0), atol=1e-9)
     g.set_pose({"elbow": 90 * D, "hand": 90 * D})  # up again beside the upper arm
     wrist = g["hand"].get_center()
@@ -215,3 +219,68 @@ def test_drawings_with_marks_bend_along_a_limb_and_turn_with_its_end() -> None:
     assert nearest() < 5e-3
     hand["tip"].shift((0, .1, 0))
     assert np.allclose(hand["tip"].get_center(), (.6, 1.5, 0), atol=.02)
+
+
+def test_drawings_on_a_limb_are_read_and_moved_as_the_figure_stands_at_that_line() -> None:
+    """Whatever is asked first after a pose, and whether or not something of the figure was."""
+    reads = {"box": lambda g, d: d.get_right(), "mark": lambda g, d: d["tip"].get_center(), "beside": lambda g, d: P.Dot().next_to(d, P.RIGHT).get_center(),
+             "moved": lambda g, d: d["tip"].move_to((1, 1, 0)).get_center(), "drawn": lambda g, d: d["open"].get_corner(P.DR)}
+    for name, read in reads.items():
+        (g, d), (h, e) = handed(), handed()
+        g["elbow"].set_angle(.9)
+        h["elbow"].set_angle(.9)
+        h["hand"].get_center()
+        assert np.allclose(read(g, d), read(h, e), atol=1e-12), name
+        if name == "moved":
+            assert np.allclose(d["tip"].get_center(), (1, 1, 0), atol=1e-9)
+        assert np.linalg.norm(read(g, d) - read(*handed())) > .3 or name == "moved"
+
+
+def test_marks_that_go_nowhere_leave_a_drawing_as_it_is_until_one_is_moved(pld_ir, tmp_path) -> None:  # noqa: F811
+    square = lambda: P.Square(1, color=P.BLUE, fill_opacity=1, key="square")  # noqa: E731
+    at = {"l": (-.5, 0), "r": (.5, 0)}
+    for d in (Drawings({"a": square()}, marks={"a": at}), Drawings({"a": square(), "b": P.Circle(.5, fill_opacity=1)}, marks=at)):
+        s = P.Scene(fps=FPS)
+        s.add(d)
+        assert d.width == pytest.approx(1) and values(s, tmp_path, pld_ir)
+        d.set_light(P.Lamp((2, 2)))  # what bends has a net under its light, here one that nothing bends
+        assert values(s, tmp_path, pld_ir) and s.to_wire() == s.to_wire()
+        d["r"].shift((.3, 0, 0))
+        assert d.width == pytest.approx(1.3, abs=.02) and values(s, tmp_path, pld_ir)
+
+
+def swelling(x: float, key: str):
+    """A line down an arm, four times as wide at its middle as at its ends."""
+    from palladion.core import Path
+    from palladion.mobject.svg import SVGShape
+
+    at = np.array([(0, 2, 0), (x, 1.4, 0), (x, .4, 0), (0, -.2, 0)])
+    line = SVGShape(Path([0, 3], at[:, :2], key=key), at, ())
+    line._widths = np.array([.2, 1, 1, .2], np.float32)
+    line._lower_to_node()
+    return line.set_stroke("#222222", 10)
+
+
+def test_lines_that_swell_keep_their_widths_however_often_they_are_bent(pld_ir, tmp_path) -> None:  # noqa: F811
+    marks = lambda x: {"up": (0, 1.5), "low": (x, .2), "tip": (0, -.2)}  # noqa: E731
+    d = Drawings({"a": swelling(.1, "a"), "b": swelling(.3, "b")}, marks={"a": marks(.1), "b": marks(.3)})
+    s = P.Scene(fps=FPS)
+
+    def swells() -> None:
+        assert keys(s, tmp_path, pld_ir)
+        for n in "ab":
+            node = d[n].node
+            u = np.concatenate([[0], *((k + np.arange(1, 4) / 3) / node.pieces[0] for k in range(node.pieces[0]))])
+            ends = np.arange(0, len(u), 3)
+            assert len(node.widths) == len(u) == len(node.terms[0][0])
+            assert np.allclose(node.widths[ends], .2 + 2.4 * u[ends] * (1 - u[ends]), atol=1e-6)
+
+    s.add(d)
+    swells()
+    s.remove(d)
+    s.add(Rig(joints={"shoulder": (0, 2), "elbow": (0, 1), "hand": (0, 0)}, chains={"arm": "shoulder elbow hand"}).add(d, on="arm"))
+    before = len(d["a"].node.widths)
+    swells()
+    d["low"].shift((.1, 0, 0))
+    swells()
+    assert before > 4  # they are cut finer along the limb than the one curve each was drawn as
