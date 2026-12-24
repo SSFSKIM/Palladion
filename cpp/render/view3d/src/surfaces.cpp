@@ -126,11 +126,11 @@ void record(RecordContext& c, Of of) {
   if (!e) return;
   const auto& out = c.uses[2];
   const bool left = c.template_index == FindLeft;
-  const U begin = left ? 0 : U(c.chunk.begin), end = left ? c.height : U(c.chunk.end), pool = U(c.uses.size() - 1);
+  const U begin = left ? 0 : U(c.chunk.begin), end = left ? c.height : U(c.chunk.end), pool = c.uses.back()[0];
   if (left) e->bump({pool, 0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 3 * kRecordWords, 0, gpu::BumpForm::Guarded});
   U from = 1;  // the first number that it looks for
   if (of == Of::Front) from = front_of(c).count ? (front_of(c).first << data_of(c.frame).triangle_ids().bits) + 1 : UINT32_MAX;
-  const Find push{e->address(c.uses[3][0]), left ? e->address(c.uses[pool][0]) : 0, e->address(out[SurfacesRest]), e->address(c.uses[1][0]), {0, begin}, {c.width, end}, from, 0,
+  const Find push{e->address(c.uses[3][0]), left ? e->address(pool) : 0, e->address(out[SurfacesRest]), e->address(c.uses[1][0]), {0, begin}, {c.width, end}, from, 0,
                   e->handle(c.uses[0][0]), e->handle(out[SurfacesK]), e->handle(out[SurfacesS]), e->handle(out[SurfacesMore])};
   if (left) e->dispatchIndirect(c.pipelines.back(), &push, sizeof push, c.uses[1][0], 0);
   else e->dispatch(c.pipelines[2], &push, sizeof push, (c.width + 7) / 8, (end - begin + 7) / 8);
